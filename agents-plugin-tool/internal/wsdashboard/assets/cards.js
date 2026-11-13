@@ -1045,6 +1045,9 @@
     // relayout places everything again after the page's layout changed
     // (a width crossing, the layout menu).
     relayout: function () { if (board) arrange(null); },
+    // The framework owns all three maximize kinds: card, topic, and panel.
+    // A page's other data-max attributes (such as label limits) are unrelated.
+    maximized: function () { return !!maxed; },
     dragging: function () { return !!(dg && dg.on); },
     // move places a topic's or card's node as a drop does (to: pin and
     // index, or after and before in the open flow).

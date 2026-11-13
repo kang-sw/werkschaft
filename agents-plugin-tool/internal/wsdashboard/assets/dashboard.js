@@ -1101,7 +1101,7 @@
   // kept as a changed topic's section (ins), took off the board, or moved
   // to another parent.
   function boardKeep(el) {
-    if (!window.wbHistory || !window.wbHistory.keep || pageHidden() || !visible($("bcol")) || doc.querySelector("[data-max]")) return null;
+    if (!window.wbHistory || !window.wbHistory.keep || pageHidden() || !visible($("bcol")) || (window.WsCards && window.WsCards.maximized())) return null;
     var view = boardView(el);
     if (!view.length) return null;
     var h = window.wbHistory.keep(view[0].n, { observe: [el] }), s = h.scroller;
@@ -1141,7 +1141,7 @@
   // Hold starts use synchronous pre-morph rects, never the observer's last
   // (possibly stale) report. The same boardSpots read serves motion and holds.
   function boardHoldView(el, spots) {
-    if (pageHidden() || !visible($("bcol")) || doc.querySelector("[data-max]")) return null;
+    if (pageHidden() || !visible($("bcol")) || window.WsCards.maximized()) return null;
     var r = $("bcol").getBoundingClientRect(), top = Math.max(0, r.top), bottom = Math.min(window.innerHeight, r.bottom);
     return { top: top, bottom: bottom, end: el.getBoundingClientRect().bottom, entries: Array.prototype.map.call(el.children, function (n, i) {
       var name = topicKey(n), b = spots && spots["t:" + name], rect = b && b.rect || n.getBoundingClientRect();
@@ -1180,7 +1180,7 @@
   // explicit release). Overview can hook its deferral here without another
   // visibility source.
   function boardReleaseDeferred() {
-    return pageHidden() || !visible($("bcol")) || !!doc.querySelector("[data-max]") || editing() || !!(window.WsCards.dragging && window.WsCards.dragging());
+    return pageHidden() || !visible($("bcol")) || window.WsCards.maximized() || editing() || !!(window.WsCards.dragging && window.WsCards.dragging());
   }
   function boardHoldBusy(n) {
     var sel = window.getSelection && window.getSelection();

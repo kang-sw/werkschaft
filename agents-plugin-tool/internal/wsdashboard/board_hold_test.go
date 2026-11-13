@@ -33,7 +33,9 @@ function start(o) {
   o = o || {}; shHidden = false; columnVisible = true; maximized = false;
   boot({}, function () { return [geo(topic("a", 300), -200), geo(topic("b", 200), -100), geo(topic("t", 100), 100), geo(topic("u", 50), 200), reply()]; }, o);
   doc = page.doc; doc.hidden = false;
-  doc.querySelector = function () { return maximized ? {} : null; };
+  // The ordinary session header always has a data-max label limit.
+  doc.querySelector = function () { return { tagName: "SPAN" }; };
+  page.W.maximized = function () { return maximized; };
   window = { WsCards: page.W, innerHeight: 300, wbHistory: { seen: function () { throw new Error("hold start consulted stale observer state"); } } };
   geo(page.board, -300, 900); geo(page.W.pinList(), -300, 100);
 }
@@ -213,7 +215,7 @@ function q(sel, root) { return sel === "iframe.doc-frame" ? root.frames : root.k
 function region() { return el; }
 function topicKey(n) { return n.name; }
 var window = { getSelection: function () { return selection; }, wbHistory: { watch: function (n, opt) { watches.push({ node: n, opt: opt }); return { node: n }; } }, WsCards: {
-  dragging: function () { return drag; }, held: function (name) { return holds.get(name) || null; },
+  maximized: function () { return max; }, dragging: function () { return drag; }, held: function (name) { return holds.get(name) || null; },
   release: function (names) { calls.push(["release", names]); names.forEach(function (n) { holds.delete(n); }); return { board: el.kids }; },
   settle: function () { calls.push(["settle"]); }
 } };

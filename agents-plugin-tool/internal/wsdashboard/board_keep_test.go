@@ -65,6 +65,34 @@ func TestBoardKeepWiring(t *testing.T) {
 	}
 }
 
+// The normal session label uses data-max for a text limit, not a sheet.
+// Board viewing gates must ask the framework that owns all maximize kinds.
+func TestBoardViewingGuardsUnderNode(t *testing.T) {
+	runNode(t, "board viewing guards", `
+var bad = [], hidden = false, shown = true, maxed = false, keeps = 0;
+function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what); }
+var doc = { querySelector: function () { throw new Error("page-wide data-max query includes the session label"); }, scrollingElement: {} };
+var el = { children: [], getBoundingClientRect: function () { return { top: 0, bottom: 300 }; } };
+function $() { return el; }
+function pageHidden() { return hidden; }
+function visible() { return shown; }
+function editing() { return false; }
+function boardView() { return [{ n: el, y: 20 }]; }
+var window = { innerHeight: 300, WsCards: { maximized: function () { return maxed; } }, wbHistory: {
+  keep: function () { keeps++; return { scroller: doc.scrollingElement }; }
+} };
+`+whiteboardBridgeFunctions(t, mustAsset(t, "dashboard.js"), "boardKeep", "boardHoldView", "boardReleaseDeferred")+`
+["normal", "hidden", "column", "maximized"].forEach(function (gate) {
+  hidden = gate === "hidden"; shown = gate !== "column"; maxed = gate === "maximized";
+  keeps = 0;
+  check(gate + " keep", !!boardKeep(el), gate === "normal");
+  check(gate + " keep calls", keeps, gate === "normal" ? 1 : 0);
+  check(gate + " hold", !!boardHoldView(el), gate === "normal");
+  check(gate + " release", !!boardReleaseDeferred(), gate !== "normal");
+});
+process.stdout.write(bad.join("\n"));`)
+}
+
 // TestBoardKeepUnderNode runs the board's anchor pick, its settle after the
 // morph, watchBoard, and restoreScroll under node: the anchor is never an
 // entry the swap moves and a held one comes first; the session started on

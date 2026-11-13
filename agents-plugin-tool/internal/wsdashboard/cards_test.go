@@ -640,8 +640,11 @@ function scrims() { return page.doc.body.children.filter(function (n) { return n
 function esc() { var e = { key: "Escape", defaultPrevented: false, preventDefault: function () { this.defaultPrevented = true; } }; page.doc.listeners.keydown.forEach(function (fn) { fn(e); }); }
 function large() { return page.board.querySelectorAll("[data-max]").map(function (n) { return n.getAttribute("data-topic") || n.getAttribute("data-key") || "card"; }); }
 
+var labelLimit = mk("span.meta.sname", { "data-max": "64" });
+page.doc.body.appendChild(labelLimit);
+check("label length limit is not a maximized board", page.W.maximized(), false);
 click(btn(A, "d-max"));
-check("a topic's maximize button draws it large over the scrim", [large(), scrims()], [["a"], 1]);
+check("a topic's maximize button draws it large over the scrim", [large(), scrims(), page.W.maximized()], [["a"], 1, true]);
 var A2 = topic("a", 400);
 swap([A2, B, reply()]);
 check("a board update that brings the topic anew draws the new section large", [large(), scrims(), A.hasAttribute("data-max")], [["a"], 1, false]);
@@ -653,17 +656,17 @@ swap([A3, B, reply()], function (p) {
 });
 check("a grafted update keeps the old section large, with its buttons", [large(), !!btn(A2, "d-min"), scrims()], [["a"], true, 1]);
 click(btn(A2, "d-min"));
-check("the back button restores it and hides the scrim", [large(), scrims()], [[], 0]);
+check("the back button restores it and hides the scrim", [large(), scrims(), page.W.maximized()], [[], 0, false]);
 
 var d = B.querySelector("details.entry-panel"), e = click(pbtn(B, "d-max"));
-check("a panel's maximize button opens and draws it large without folding it", [large(), d.open, e.prevented, scrims()], [["entry:p1"], true, true, 1]);
+check("a panel's maximize button opens and draws it large without folding it", [large(), d.open, e.prevented, scrims(), page.W.maximized()], [["entry:p1"], true, true, 1, true]);
 check("its entry keeps its place", d.parentNode.style.height, "0px");
 check("its head does not fold it while large", click(d.querySelector("summary")).prevented, true);
 click(btn(A2, "d-max"));
 check("maximizing a topic restores the panel: one is large at a time", [large(), d.parentNode.style.height, scrims()], [["a"], "", 1]);
 var c = page.W.open("k", { name: "K" });
 c.maxBtn.fire("click");
-check("maximizing a card restores the topic", [large(), scrims()], [["card"], 1]);
+check("maximizing a card restores the topic", [large(), scrims(), page.W.maximized()], [["card"], 1, true]);
 click(pbtn(B, "d-max"));
 check("maximizing a panel restores the card", [large(), c.el.hasAttribute("data-max")], [["entry:p1"], false]);
 esc();
@@ -675,7 +678,7 @@ page.doc.body.children.filter(function (n) { return n.classList.contains("bc-scr
 check("the scrim restores the topic", [large(), scrims()], [[], 0]);
 click(btn(A2, "d-max"));
 swap([B, reply()]);
-check("a large topic the board no longer serves takes the scrim with it", [large(), scrims()], [[], 0]);
+check("a large topic the board no longer serves takes the scrim with it", [large(), scrims(), page.W.maximized()], [[], 0, false]);
 process.stdout.write(bad.join("\n"));
 `)
 }
