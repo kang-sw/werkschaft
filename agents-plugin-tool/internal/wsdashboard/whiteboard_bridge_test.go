@@ -38,6 +38,7 @@ func TestBoardEntryFrameBridgeStaysNarrow(t *testing.T) {
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 var calls = [], jumps = [], pending = null, mpend = null, cchips = {}, handler;
+function queueBoardRelease() {}
 var board = { name: "board" }, pins = { name: "pins" }, targets = {};
 function target(id, owned) { return targets[id] = { id: id, owned: owned, tagName: "DIV", parentNode: null, scrollIntoView: function () { jumps.push(id); } }; }
 var fold = { tagName: "DETAILS", owned: true, open: false, parentNode: null };
@@ -186,7 +187,7 @@ func TestBoardHistoryHooksSurroundSSESwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := whiteboardBridgeFunctions(t, string(data), "swap")
-	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html)")
+	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html, holdView)")
 	materialize, disclosure := strings.Index(js, "window.wbHistory.restore(n, history)"), strings.Index(js, "restoreOpen(n)")
 	lastRestore, outerScroll := strings.LastIndex(js, "window.wbHistory.restore(b, history)"), strings.Index(js, "restoreScroll(scroll)")
 	if capture < 0 || capture >= morph || materialize < morph || materialize >= disclosure || lastRestore <= outerScroll {

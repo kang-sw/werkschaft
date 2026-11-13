@@ -86,7 +86,7 @@ func TestBoardCardPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(board), "var plan = window.WsCards.weave(want), woven = plan.board;") || !strings.Contains(string(board), "window.WsCards.settle(el, plan);") {
+	if !strings.Contains(string(board), "var plan = window.WsCards.weave(want, holdView && function (natural, holds) { boardHoldStart(holdView, natural, holds); }), woven = plan.board;") || !strings.Contains(string(board), "window.WsCards.settle(el, plan);") {
 		t.Error("the board morph does not weave the cards in and settle around them")
 	}
 	runNode(t, "board card placement", `

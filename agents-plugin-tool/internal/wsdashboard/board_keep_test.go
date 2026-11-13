@@ -26,8 +26,8 @@ func TestBoardKeepWiring(t *testing.T) {
 	order := []string{
 		"var before = board && !still && !reducedMotion() ? boardSpots(el) : null;",
 		"var kept = board ? boardKeep(el) : null, boardTop = before && kept ? el.getBoundingClientRect().top : null;",
-		"ins = morphBoard(el, html);",
-		"if (kept) boardKeepSettle(kept, el, ins);",
+		"ins = morphBoard(el, html, holdView);",
+		"boardKeepSettle(kept, el, ins);",
 		"window.wbHistory.sweep(); ins.forEach(watchBoard);",
 		`q("iframe.doc-frame", n).forEach(function (f) { f.wbKeep = true; });`,
 		"if (kept) kept.h.apply();\n        startMotion(",
@@ -90,13 +90,14 @@ func TestBoardKeepUnderNode(t *testing.T) {
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 var log = [], owned = null;
+function queueBoardRelease() {}
 var window = { wbHistory: {
   keep: function (n, opt) { log.push("keep:" + n.name + ":" + opt.offset); return {}; },
   watch: function (n) { log.push("watch:" + n.name); return { node: n }; },
   keeping: function (el) { return el === owned ? {} : null; }
 } };
 function q(sel, root) { return root.kids || []; }
-function N(name, parent) { return { name: name, parentNode: parent || null, nodeType: 1, matches: function () { return !!this.section; } }; }
+function N(name, parent) { return { name: name, parentNode: parent || null, nodeType: 1, matches: function () { return !!this.section; }, addEventListener: function () {} }; }
 `+strings.Join(fns, "")+`
 // --- the anchor pick ---
 var box = N("box"), m = N("m", box), s1 = N("s1", box), s2 = N("s2", box);

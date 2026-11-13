@@ -48,6 +48,7 @@ doc.addEventListener = function () {};
 doc.title = "sess - ws dashboard";
 var root = { hasAttribute: function () { return false; }, clientWidth: 1200 };
 function region() { return null; }
+function boardBoxes() { return []; }
 function $() { return null; }
 var mode = "session", rid = "rid1", hiddenRegions = {}, modeHash = "", liveMode = false, tlHeld = {};
 function held() { return ""; }
