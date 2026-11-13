@@ -26,7 +26,7 @@ func TestBoardKeepWiring(t *testing.T) {
 	order := []string{
 		"var before = board && !still && !reducedMotion() ? boardSpots(el) : null;",
 		"var kept = board ? boardKeep(el) : null, boardTop = before && kept ? el.getBoundingClientRect().top : null;",
-		"ins = morphBoard(el, html, holdView);",
+		"ins = morphBoard(el, html, holdView, history);",
 		"boardKeepSettle(kept, el, ins);",
 		"window.wbHistory.sweep(); ins.forEach(watchBoard);",
 		`q("iframe.doc-frame", n).forEach(function (f) { f.wbKeep = true; });`,
@@ -48,10 +48,13 @@ func TestBoardKeepWiring(t *testing.T) {
 	if !strings.Contains(js, "var kept = f.wbKeep && Math.abs(to - from) >= 1 && b && b.contains(f) ? boardKept() || boardKeep(b) : null;\n        if (kept) f.wbKeep = false;\n        f.style.height = to + \"px\";\n        if (kept) kept.h.apply();") {
 		t.Error("a swapped-in frame's late height is not compensated")
 	}
+	if !strings.Contains(js, "maximize: function () { var k = boardKept(); if (k) k.h.end(); },") {
+		t.Error("maximizing must end an already-running board keep before the sheet changes layout")
+	}
 	if !strings.Contains(js, "\n  boardBoxes().forEach(watchBoard);\n") {
 		t.Error("the initial board's sections are not watched at load")
 	}
-	if !strings.Contains(js, "btn.parentNode.replaceChild(page, btn);\n      watchBoard(page);") {
+	if !strings.Contains(js, "if (window.WsCards) window.WsCards.closedPage(btn, page);\n      btn.parentNode.replaceChild(page, btn);\n      watchBoard(page);") {
 		t.Error("a fetched closed page's sections are not watched")
 	}
 	for _, re := range []string{

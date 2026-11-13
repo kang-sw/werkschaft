@@ -19,7 +19,7 @@ func TestBoardClosingTopicFolds(t *testing.T) {
 	}
 	js := string(data)
 	var src string
-	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "morphBoard", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft"} {
+	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "foldClosingHistory", "topicKey", "morphBoard", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft"} {
 		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
@@ -41,6 +41,7 @@ El.prototype.querySelectorAll = function (sel) {
   var out = [];
   (function walk(n) { n.kids.forEach(function (c) {
     if (c.tagName === "DETAILS" && (sel === "details" || (sel === "details[data-key]" && c.hasAttribute("data-key")))) out.push(c);
+    if (sel === ".wb-history[data-history]" && c.hasAttribute("data-history")) out.push(c);
     walk(c);
   }); })(this);
   return out;
@@ -61,7 +62,7 @@ function topic(name, closed, html) {
   s.body = body; s.row = row;
   return s;
 }
-function swap(board, nodes) { morphBoard(board, nodes).forEach(restoreOpen); }
+function swap(board, nodes, history) { morphBoard(board, nodes, null, history).forEach(restoreOpen); }
 function toggle(d, open) { d.open = open; openState[openKey(d)] = open; }
 function shown(board, name) {
   var s = board.children.filter(function (n) { return n.getAttribute("data-topic") === name; })[0];
@@ -90,6 +91,16 @@ check("a reopened topic keeps the remembered state", shown(board, "A"), [true, f
 openState["k:doc:B"] = true;
 swap(board, [topic("A", false, "A5"), topic("B", true, "B1")]);
 check("a topic first seen closed restores the remembered state", shown(board, "B"), [true, false]);
+
+// The shared history snapshot is restored twice after morph. Close must
+// invalidate its disclosures too, without losing the loaded window/position.
+var h = { key: "history:A", open: true, first: "e1", position: { top: 42 }, folds: [["run:e1", true]], systems: [["e1", true]] };
+var other = { key: "history:B", open: true, folds: [["run:e2", true]] };
+var next = topic("A", true, "A6");
+next.kids.push(new El("DIV", ["wb-history"], { "data-history": "history:A" }));
+swap(board, [next, topic("B", true, "B1")], [h, other]);
+check("closing history's server folds win over its pre-close snapshot", h, { key: "history:A", open: false, first: "e1", position: { top: 42 }, folds: [], systems: [] });
+check("other topic history is untouched", other, { key: "history:B", open: true, folds: [["run:e2", true]] });
 process.stdout.write(bad.join("\n"));
 `)
 }

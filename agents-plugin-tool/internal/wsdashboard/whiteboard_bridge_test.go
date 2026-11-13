@@ -187,7 +187,7 @@ func TestBoardHistoryHooksSurroundSSESwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	js := whiteboardBridgeFunctions(t, string(data), "swap")
-	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html, holdView)")
+	capture, morph := strings.Index(js, "captureBoardHistory()"), strings.Index(js, "morphBoard(el, html, holdView, history)")
 	materialize, disclosure := strings.Index(js, "window.wbHistory.restore(n, history)"), strings.Index(js, "restoreOpen(n)")
 	lastRestore, outerScroll := strings.LastIndex(js, "window.wbHistory.restore(b, history)"), strings.Index(js, "restoreScroll(scroll)")
 	if capture < 0 || capture >= morph || materialize < morph || materialize >= disclosure || lastRestore <= outerScroll {

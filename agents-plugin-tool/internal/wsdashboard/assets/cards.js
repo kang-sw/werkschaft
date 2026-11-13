@@ -111,6 +111,9 @@
     var flow = list.filter(function (c) { return !c.pinned; }).sort(function (a, b) { return b.at - a.at; });
     var out = pins.map(function (c) { return c.el; }), i = 0;
     base.forEach(function (n) {
+      // Template whitespace/comments are not a closed-flow boundary. Flushing
+      // here would seat cards and holds after the very first topic.
+      if (n.nodeType !== 1) { out.push(n); return; }
       var t = at(n);
       // A card stands below every open topic updated after it opened, and
       // above everything else.
@@ -273,7 +276,7 @@
     relayout();
     if (moved && moved.el && !isCard(moved.el)) leaveSlot(moved.el);
     var base = Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n) && !claimed(n); });
-    if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && moved.el.parentNode !== board) seat(base, moved.el);
+    if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && (moved.el.parentNode !== board || topicAt(moved.el) === null)) seat(base, moved.el);
     var p = split(base), box = moved && moved.el ? (p.pins.indexOf(moved.el) >= 0 ? pins : board) : null;
     if (box && moved.el.parentNode === box) {
       var want = box === pins ? p.pins : p.board, ref = want[want.indexOf(moved.el) + 1] || null;
@@ -590,6 +593,7 @@
       }
     }
     if (!c) return;
+    if (opt && opt.maximize) opt.maximize();
     if (!scrim) {
       scrim = mk("div", "bc-scrim");
       scrim.addEventListener("click", function () { maximize(null); });
@@ -698,6 +702,8 @@
   // eff is a flow node's place in time: a card's open time, a hand-moved
   // topic's time, another open topic's bar time; null for anything else.
   function eff(n) {
+    var h = holds.get(topicName(n));
+    if (h) return h.at;
     var u = unitOf(n);
     return u && !u.loose && !u.pinned && (u.at || isCard(n)) ? u.at : topicAt(n);
   }
@@ -707,6 +713,8 @@
   // closed section.
   function drop(u, to) {
     var was = !!u.pinned, topic = !isCard(u.el);
+    // An explicit hand move owns placement from now on, including drag-pin.
+    if (topic) holds.delete(u.name);
     if (topic && u.loose) { var el = u.el; u = topicRec(u.name); u.el = el; }
     if (to.pin) {
       // to.index counts the pins that show; a pinned topic still being
@@ -1035,6 +1043,12 @@
       return c;
     },
     list: function (kind) { return cards.filter(function (c) { return !kind || c.kind === kind; }); },
+    // loadClosed replaces a control outside weave. Keep the release base on
+    // that live page; nested page replacements update the same tree in place.
+    closedPage: function (control, page) {
+      var i = serverBase.indexOf(control);
+      if (i >= 0) serverBase.splice(i, 1, page);
+    },
     // weave and settle are the board morph's two steps (dashboard.js
     // morphBoard): weave takes the nodes the board wants and returns the
     // placement, {pins, board} (the pin list's nodes and the board

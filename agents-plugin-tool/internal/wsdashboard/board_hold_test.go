@@ -299,7 +299,7 @@ func TestBoardHoldStartWiring(t *testing.T) {
 	for _, s := range []string{
 		"var before = board && !still && !reducedMotion() ? boardSpots(el) : null;",
 		"var holdView = board ? boardHoldView(el, before) : null;",
-		"ins = morphBoard(el, html, holdView);",
+		"ins = morphBoard(el, html, holdView, history);",
 	} {
 		i := strings.Index(swap[at:], s)
 		if i < 0 {

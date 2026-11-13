@@ -571,7 +571,7 @@
     var ins = null;
     if (name === "entries") mergeEntriesRegion(el, html, pin);
     else if (board) {
-      ins = morphBoard(el, html, holdView);
+      ins = morphBoard(el, html, holdView, history);
       if (kept) {
         kept.view.forEach(function (c) {
           var name = topicKey(c.n);
@@ -718,6 +718,8 @@
         if (window.wbAgo) window.wbAgo(n);
         mermaid([n]);
       },
+      // A sheet must not inherit a board session that could write beneath it.
+      maximize: function () { var k = boardKept(); if (k) k.h.end(); },
       drag: function (on) {
         if (on) return;
         var h = boardDragHeld;
@@ -740,7 +742,7 @@
   }
   // morphBoard applies a board region event to el and returns the element
   // nodes it inserted, in order, for the caller to prepare.
-  function morphBoard(el, html, holdView) {
+  function morphBoard(el, html, holdView, history) {
     var src = frag(html), seen = {}, want = [], ins = [], live = {}, liveClosed = [], pages = [], more = null, grafts = [];
     var pinBox = window.WsCards.pinList();
     Array.prototype.forEach.call(el.children, function (n) {
@@ -774,7 +776,10 @@
       // server folds a closed topic's body and settled rows under the same
       // keys an open topic uses, so the user's earlier choices for them are
       // forgotten here, and later toggles are kept again.
-      if (live[key] && n.classList.contains("closed") && !live[key].classList.contains("closed")) { forgetOpen(live[key]); forgetOpen(n); }
+      if (live[key] && n.classList.contains("closed") && !live[key].classList.contains("closed")) {
+        forgetOpen(live[key]); forgetOpen(n);
+        foldClosingHistory(n, history);
+      }
       if (live[key] && boardSeen[key] === h) { want.push(live[key]); delete live[key]; }
       else {
         var g = live[key] && frameGraftable(live[key], n);
@@ -842,6 +847,13 @@
     });
     window.WsCards.settle(el, plan);
     return ins;
+  }
+  // History restoration has its own disclosure snapshot, apart from openState.
+  // Keep its loaded window/position on close, but let the server's folds win.
+  function foldClosingHistory(n, history) {
+    if (!history) return;
+    var keys = new Set(q(".wb-history[data-history]", n).map(function (h) { return h.getAttribute("data-history"); }));
+    history.forEach(function (s) { if (keys.has(s.key)) { s.open = false; s.folds = []; s.systems = []; } });
   }
   // --- a changed topic's body frame, double-buffered --------------------------
   // A changed topic's new section would bring a new body frame, blank until
@@ -1387,6 +1399,7 @@
         s.setAttribute("data-slot", name);
         t.parentNode.replaceChild(s, t);
       });
+      if (window.WsCards) window.WsCards.closedPage(btn, page);
       btn.parentNode.replaceChild(page, btn);
       watchBoard(page);
       if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate();

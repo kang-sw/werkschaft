@@ -96,7 +96,7 @@ function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(wan
 // A node is a name; a topic "T<time>" is open and updated then, "X..." is
 // closed or a control. A card "C..." carries its record.
 function at(n) { return n.name.charAt(0) === "T" ? +n.name.slice(1) : null; }
-function N(name) { this.name = name; this.parentNode = null; }
+function N(name) { this.name = name; this.nodeType = 1; this.parentNode = null; }
 function El() { this.kids = []; this.moves = []; }
 El.prototype = {
   get firstChild() { return this.kids[0] || null; },
@@ -123,6 +123,8 @@ check("a card newer than every topic heads the unpinned flow",
 check("a card older than every open topic still stands above the closed ones",
   names(order(nodes("T40 T30 Xclosed Xreply"), [card("Co", 1)], at)), ["T40", "T30", "Co", "Xclosed", "Xreply"]);
 check("an empty board holds its cards", names(order(nodes("Xempty"), [a, p1], at)), ["Cp1", "Ca", "Xempty"]);
+var space = new N("space"), comment = new N("comment"); space.nodeType = 3; comment.nodeType = 8;
+check("template whitespace and comments do not flush placed flow units", names(order([space].concat(nodes("T60"), [comment], nodes("T40 T10 Xclosed")), [a, b], at)), ["space", "T60", "comment", "Ca", "T40", "Cb", "T10", "Xclosed"]);
 check("a topic with no time is older than any card", names(order(nodes("T40 T0"), [card("Cz", 1)], at)), ["T40", "Cz", "T0"]);
 check("two cards opened at the same place keep newest first",
   names(order(nodes("T60 T10"), [card("C1", 30), card("C2", 40)], at)), ["T60", "C2", "C1", "T10"]);
@@ -296,7 +298,7 @@ function names(el) { return el.children.map(label); }
 // over store (a reload keeps it), with the pinned column shown when wide.
 function boot(store, served, o) {
   o = o || {};
-  page = { doc: null, store: store, layouts: [], closedCalls: [], adopted: [] };
+  page = { doc: null, store: store, layouts: [], closedCalls: [], adopted: [], maximizes: 0 };
   page.doc = new Doc();
   var dbody = page.doc.body.appendChild(new El("div", page.doc));
   page.board = dbody.appendChild(new El("div", page.doc));
@@ -311,6 +313,7 @@ function boot(store, served, o) {
     key: "cards", load: function (k) { return store[k] || null; }, save: function (k, v) { if (v === null) delete store[k]; else store[k] = v; },
     column: page.col, shows: function (n) { return !!o.wide && n > 0; },
     layout: function (on) { page.layouts.push(on); },
+    maximize: function () { page.maximizes++; },
     closed: function (from, done) { page.closedCalls.push(from); if (!o.pending) done(o.closed ? o.closed(from) : null); },
     adopted: function (n) { page.adopted.push(n.getAttribute("data-topic")); }
   });
@@ -553,7 +556,7 @@ func TestBoardPinnedClosedPagesCount(t *testing.T) {
 	}
 	js := string(data)
 	var src string
-	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "topicKey", "morphBoard", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft"} {
+	for _, name := range []string{"openKey", "restoreOpenOne", "restoreOpen", "forgetOpen", "foldClosingHistory", "topicKey", "morphBoard", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft"} {
 		f := regexp.MustCompile(`(?s)\n  function ` + name + `\(.*?\n  \}\n`).FindString(js)
 		if f == "" {
 			t.Fatalf("dashboard.js holds no %s", name)
@@ -644,7 +647,7 @@ var labelLimit = mk("span.meta.sname", { "data-max": "64" });
 page.doc.body.appendChild(labelLimit);
 check("label length limit is not a maximized board", page.W.maximized(), false);
 click(btn(A, "d-max"));
-check("a topic's maximize button draws it large over the scrim", [large(), scrims(), page.W.maximized()], [["a"], 1, true]);
+check("a topic's maximize button draws it large over the scrim", [large(), scrims(), page.W.maximized(), page.maximizes], [["a"], 1, true, 1]);
 var A2 = topic("a", 400);
 swap([A2, B, reply()]);
 check("a board update that brings the topic anew draws the new section large", [large(), scrims(), A.hasAttribute("data-max")], [["a"], 1, false]);
@@ -666,7 +669,7 @@ click(btn(A2, "d-max"));
 check("maximizing a topic restores the panel: one is large at a time", [large(), d.parentNode.style.height, scrims()], [["a"], "", 1]);
 var c = page.W.open("k", { name: "K" });
 c.maxBtn.fire("click");
-check("maximizing a card restores the topic", [large(), scrims(), page.W.maximized()], [["card"], 1, true]);
+check("maximizing a card restores the topic", [large(), scrims(), page.W.maximized(), page.maximizes], [["card"], 1, true, 4]);
 click(pbtn(B, "d-max"));
 check("maximizing a panel restores the card", [large(), c.el.hasAttribute("data-max")], [["entry:p1"], false]);
 esc();
