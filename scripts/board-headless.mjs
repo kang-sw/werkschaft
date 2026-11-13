@@ -732,13 +732,19 @@ async function scenarioObserver(ctx) {
   const inView = lay.filter((t) => t.where === "in");
   assert(inView.length >= 1, "no topic in view");
   const target = inView[0].name;
-  // Subscribe and wait for the first report (in view).
+  // seen() may already be visible from the dashboard's subscription. Wait
+  // for OUR subscription's report before scrolling: its onOut transition
+  // starts only after it has received a positive ratio of its own.
   await page.evaluate((name) => {
     const bh = window.__bh;
     bh.outs = 0;
-    bh.obsHandle = window.wbHistory.watch(bh.section(name), { onOut: () => { bh.outs++; } });
+    bh.obsVisible = false;
+    bh.obsHandle = window.wbHistory.watch(bh.section(name), {
+      onChange: (report) => { bh.obsVisible = report.visible; },
+      onOut: () => { bh.outs++; },
+    });
   }, target);
-  await page.waitForFunction((name) => { const r = window.wbHistory.seen(window.__bh.section(name)); return r && r.visible; }, target, { timeout: 2000 })
+  await page.waitForFunction(() => window.__bh.obsVisible, null, { timeout: 2000 })
     .catch(() => { throw new Failure(`no in-view report for ${target} after watch()`); });
   // Scroll it fully out of view (past its bottom), then further.
   await page.evaluate((name) => {
