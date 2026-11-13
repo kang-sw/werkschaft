@@ -562,6 +562,7 @@
     var frameH = board ? boardRead(frameHeights) : null;
     var history = board ? captureBoardHistory() : null;
     var before = board && !still && !reducedMotion() ? boardSpots(el) : null;
+    var holdView = board ? boardHoldView(el, before) : null;
     var kept = board ? boardKeep(el) : null, boardTop = before && kept ? el.getBoundingClientRect().top : null;
     // The entries merge and the board morph prepare only the nodes they
     // insert; any other region is replaced whole. A finished reply's mermaid
@@ -570,8 +571,17 @@
     var ins = null;
     if (name === "entries") mergeEntriesRegion(el, html, pin);
     else if (board) {
-      ins = morphBoard(el, html);
-      if (kept) boardKeepSettle(kept, el, ins);
+      ins = morphBoard(el, html, holdView);
+      if (kept) {
+        kept.view.forEach(function (c) {
+          var name = topicKey(c.n);
+          if (name !== null && window.WsCards.held(name)) {
+            c.held = true;
+            c.n = q("section.topic[data-topic]", el).filter(function (n) { return topicKey(n) === name; })[0] || c.n;
+          }
+        });
+        boardKeepSettle(kept, el, ins);
+      }
       if (window.wbHistory && window.wbHistory.sweep) { window.wbHistory.sweep(); ins.forEach(watchBoard); }
       ins.forEach(function (n) {
         // Materialize the reader's older pages before restoring disclosures
@@ -713,6 +723,7 @@
         var h = boardDragHeld;
         boardDragHeld = null;
         if (h) swap("board", h.hash, h.html, true);
+        queueBoardRelease();
       }
     });
     if (window.WsTerm) window.WsTerm.mount($("bcol"));
@@ -729,7 +740,7 @@
   }
   // morphBoard applies a board region event to el and returns the element
   // nodes it inserted, in order, for the caller to prepare.
-  function morphBoard(el, html) {
+  function morphBoard(el, html, holdView) {
     var src = frag(html), seen = {}, want = [], ins = [], live = {}, liveClosed = [], pages = [], more = null, grafts = [];
     var pinBox = window.WsCards.pinList();
     Array.prototype.forEach.call(el.children, function (n) {
@@ -821,7 +832,7 @@
     // The pinned topics are woven into the pin list, where an update moves
     // none of them, so a changed one whose old section stands there keeps
     // it.
-    var plan = window.WsCards.weave(want), woven = plan.board;
+    var plan = window.WsCards.weave(want, holdView && function (natural, holds) { boardHoldStart(holdView, natural, holds); }), woven = plan.board;
     var pinGrafts = grafts.filter(function (g) { return plan.pins.indexOf(g.n) >= 0 && g.old.parentNode === pinBox; });
     frameGrafts(el, woven, grafts.filter(function (g) { return plan.pins.indexOf(g.n) < 0; })).concat(pinGrafts).forEach(function (g) {
       frameGraft(g);
@@ -973,7 +984,7 @@
     var h = {}, top = el.getBoundingClientRect().top;
     boardQ("section.topic[data-topic]").forEach(function (n) {
       var r = n.getBoundingClientRect();
-      h["t:" + n.getAttribute("data-topic")] = { h: r.height, y: r.top - top, paged: n.parentNode !== el };
+      h["t:" + n.getAttribute("data-topic")] = { h: r.height, y: r.top - top, paged: n.parentNode !== el, rect: r };
     });
     Array.prototype.forEach.call(el.children, function (n) {
       if (n.hasAttribute("data-card")) h["c:" + n.getAttribute("data-card")] = { y: n.getBoundingClientRect().top - top };
@@ -1074,7 +1085,7 @@
     return q("section.topic[data-topic], [data-card]", el).filter(function (n) {
       var r = n.getBoundingClientRect();
       return r.height > 0 && r.bottom > top && r.top < bottom;
-    }).map(function (n) { return { n: n, y: layoutY(n), parent: n.parentNode }; }).sort(function (a, b) { return a.y - b.y; });
+    }).map(function (n) { return { n: n, y: layoutY(n), parent: n.parentNode, held: !!(window.WsCards && window.WsCards.held(topicKey(n))) }; }).sort(function (a, b) { return a.y - b.y; });
   }
   // boardAnchor picks the anchor from view: the first held entry, else the
   // first one moving(entry) does not claim, else null.
@@ -1090,7 +1101,7 @@
   // kept as a changed topic's section (ins), took off the board, or moved
   // to another parent.
   function boardKeep(el) {
-    if (!window.wbHistory || !window.wbHistory.keep || !visible($("bcol")) || doc.querySelector("[data-card][data-max]")) return null;
+    if (!window.wbHistory || !window.wbHistory.keep || pageHidden() || !visible($("bcol")) || doc.querySelector("[data-max]")) return null;
     var view = boardView(el);
     if (!view.length) return null;
     var h = window.wbHistory.keep(view[0].n, { observe: [el] }), s = h.scroller;
@@ -1117,8 +1128,84 @@
   function watchBoard(root) {
     if (!window.wbHistory || !window.wbHistory.watch || !root || root.nodeType !== 1) return;
     var list = root.matches("section.topic[data-topic]") ? [root] : q("section.topic[data-topic]", root);
-    list.forEach(function (n) { if (!n.wbWatch) n.wbWatch = window.wbHistory.watch(n); });
+    list.forEach(function (n) {
+      if (n.wbWatch) return;
+      n.wbWatch = window.wbHistory.watch(n, { onChange: function (r) {
+        n.wbHoldReport = pageHidden() ? null : r;
+        queueBoardRelease();
+      } });
+      n.addEventListener("pointerleave", queueBoardRelease);
+    });
   }
+
+  // Hold starts use synchronous pre-morph rects, never the observer's last
+  // (possibly stale) report. The same boardSpots read serves motion and holds.
+  function boardHoldView(el, spots) {
+    if (pageHidden() || !visible($("bcol")) || doc.querySelector("[data-max]")) return null;
+    var r = $("bcol").getBoundingClientRect(), top = Math.max(0, r.top), bottom = Math.min(window.innerHeight, r.bottom);
+    return { top: top, bottom: bottom, end: el.getBoundingClientRect().bottom, entries: Array.prototype.map.call(el.children, function (n, i) {
+      var name = topicKey(n), b = spots && spots["t:" + name], rect = b && b.rect || n.getBoundingClientRect();
+      return { n: n, name: name, i: i, rect: rect, at: window.WsCards.placement(n) };
+    }) };
+  }
+  function boardHoldStart(view, natural, holds) {
+    var old = new Map(view.entries.map(function (e) { return [e.n, e]; }));
+    var byName = new Map(view.entries.filter(function (e) { return e.name !== null; }).map(function (e) { return [e.name, e]; }));
+    function prior(n) { return old.get(n) || byName.get(topicKey(n)); }
+    var rises = new Set();
+    natural.forEach(function (n, i) {
+      var e = prior(n);
+      if (!e || e.name === null || n.classList.contains("closed")) return;
+      if (natural.slice(i + 1).some(function (next) { var p = prior(next); return p && p.i < e.i; })) rises.add(n);
+    });
+    natural.forEach(function (n, i) {
+      var e = prior(n), name = topicKey(n);
+      if (!e || name === null || holds.has(name) || !rises.has(n)) return;
+      var r = e.rect, overlap = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
+      if (overlap < Math.min(48, r.height) || r.height <= 0) return;
+      // A simultaneous rise is not a destination landmark. Use the next
+      // non-moving node after this slot, not the node formerly at its index.
+      var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x); })[0];
+      var y = next ? prior(next).rect.top : view.end;
+      if (y >= view.top && y < view.bottom) return;
+      holds.set(name, { at: e.at, closed: false });
+    });
+  }
+  var boardReleaseTimer = null;
+  function queueBoardRelease() {
+    if (boardReleaseTimer !== null) return;
+    boardReleaseTimer = setTimeout(function () { boardReleaseTimer = null; releaseBoardHolds(); }, 0);
+  }
+  // This is the common gate for observer releases (and the later badge's
+  // explicit release). Overview can hook its deferral here without another
+  // visibility source.
+  function boardReleaseDeferred() {
+    return pageHidden() || !visible($("bcol")) || !!doc.querySelector("[data-max]") || editing() || !!(window.WsCards.dragging && window.WsCards.dragging());
+  }
+  function boardHoldBusy(n) {
+    var sel = window.getSelection && window.getSelection();
+    return n.matches(":focus-within, :hover") || q("iframe.doc-frame", n).some(function (f) { return f.wbHoldSelection; }) ||
+      !!(sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(n));
+  }
+  function releaseBoardHolds() {
+    if (!window.WsCards || boardReleaseDeferred()) return;
+    var el = region("board"), names = [];
+    q("section.topic[data-topic]", el).forEach(function (n) {
+      var r = n.wbHoldReport;
+      if (window.WsCards.held(topicKey(n)) && r && r.ratio === 0 && !boardHoldBusy(n)) names.push(topicKey(n));
+    });
+    if (!names.length) return;
+    var before = !reducedMotion() ? boardSpots(el) : null, heights = boardRead(frameHeights), kept = boardKeep(el);
+    var top = before && kept ? el.getBoundingClientRect().top : null;
+    // Released topics are moving nodes and cannot anchor the release.
+    if (kept) kept.view = kept.view.filter(function (c) { return names.indexOf(topicKey(c.n)) < 0; });
+    window.WsCards.settle(el, window.WsCards.release(names));
+    if (kept) { boardKeepSettle(kept, el, []); kept.h.apply(); }
+    names.forEach(function (name) { q("section.topic[data-topic]", el).forEach(function (n) { if (topicKey(n) === name) setFrameHeights(n, heights); }); });
+    if (before) startMotion(slideBoard(el, before, top));
+  }
+  doc.addEventListener("selectionchange", queueBoardRelease);
+  doc.addEventListener("focusout", queueBoardRelease);
 
   // --- conversation entries: merged by key, never re-rendered ----------------
   // Each entry element carries data-entry, its ring entry name; names sort in
@@ -3508,6 +3595,8 @@
     } else if (m.wbDoc === "img") {
       relayImage(f, m);
     } else if (m.wbDoc === "sel") {
+      f.wbHoldSelection = !!str(m.text);
+      queueBoardRelease();
       if (cchips) frameMention(f, str(m.text), num(m.x), num(m.y));
     } else if (m.wbDoc === "rail") {
       railKey();
@@ -5703,6 +5792,15 @@
     tlHeld = {};
     tlCount();
     tlShown();
+    // A fresh observer report after show, including the first ratio 0,
+    // decides a deferred release; hidden-frame reports never do.
+    boardBoxes().forEach(function (box) {
+      q("section.topic[data-topic]", box).forEach(function (n) {
+        if (n.wbWatch) { n.wbWatch.unwatch(); n.wbWatch = null; }
+        n.wbHoldReport = null;
+        watchBoard(n);
+      });
+    });
   }
   doc.addEventListener("visibilitychange", showRegions);
   function banner(text) {

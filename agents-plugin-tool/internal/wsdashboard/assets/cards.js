@@ -71,6 +71,8 @@
   // board's width beside the column as the user dragged it (0: the
   // stylesheet's).
   var pins = null, col = null, colOn = false, boardw = 0, zone = null;
+  // Ephemeral placement overrides, deliberately separate from persisted topic records.
+  var holds = new Map(), serverBase = [];
 
   function licon(name) { return '<svg class="li" aria-hidden="true"><use href="#l-' + name + '"/></svg>'; }
   function mk(tag, cls, text) {
@@ -207,15 +209,40 @@
   }
   // split is the placement of base, the board's own nodes less the claimed
   // topics: the pin list's nodes and the board column's.
-  function split(base) {
+  function split(base, natural) {
     var flow = units().filter(function (u) { return !u.pinned; });
+    if (!natural) base = base.filter(function (n) {
+      var h = holds.get(topicName(n));
+      if (!h) return true;
+      flow.push({ el: n, at: h.at, pinned: 0 });
+      return false;
+    });
     var out = order(base, flow, topicAt);
     return { pins: pinned().map(function (u) { return u.el; }), board: colOn ? out : [pins].concat(out) };
   }
-  function weave(base) {
-    var rest = claim(base);
+  function weave(base, start) {
+    serverBase = base.slice();
+    var rest = claim(base), served = new Set(rest.map(topicName));
+    holds.forEach(function (h, name) { if (!served.has(name)) holds.delete(name); });
     relayout();
+    if (start) start(split(rest, true).board, holds);
     return split(rest);
+  }
+  // Only released topics move. Settling directly into the natural order of
+  // a closing hold would instead put every intervening topic ahead of it.
+  function release(names) {
+    var moving = new Set();
+    names.forEach(function (name) { if (holds.delete(name)) moving.add(name); });
+    var p = split(claim(serverBase));
+    for (var i = p.board.length - 1; i >= 0; i--) {
+      var n = p.board[i];
+      if (!moving.has(topicName(n))) continue;
+      var ref = p.board[i + 1] || null;
+      if (n.parentNode === board && n.nextSibling === ref) continue;
+      try { if (board.moveBefore && n.isConnected) board.moveBefore(n, ref); else board.insertBefore(n, ref); }
+      catch (e) { board.insertBefore(n, ref); }
+    }
+    return p;
   }
   // seat puts a topic that leaves the pin list without a place of its own
   // back among the board's nodes: an open one above the first open topic
@@ -264,6 +291,11 @@
     settle(pins, p.pins, function () { return false; }, new Set(p.board));
     settle(board, p.board, fixed, new Set(p.pins));
     p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null && topics[name]) topics[name].el = n; });
+    // Grafts replace a wanted section with its live predecessor. Remember
+    // that live node, not the detached parsed section, for observer releases.
+    var live = new Map();
+    p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null) live.set(name, n); });
+    serverBase = serverBase.map(function (n) { return live.get(topicName(n)) || n; });
     decorate();
   }
   // relayout asks the page whether it shows the pinned column for the pins
@@ -323,6 +355,7 @@
     var name = topicName(sec);
     if (name === null) return;
     var r = topicRec(name);
+    holds.delete(name);
     r.el = sec;
     r.pinned = on ? Date.now() : 0;
     r.at = 0;
@@ -1001,6 +1034,9 @@
     // placement, {pins, board} (the pin list's nodes and the board
     // region's, in order); settle settles both around the cards.
     weave: weave,
+    held: function (name) { return holds.get(name) || null; },
+    release: release,
+    placement: function (n) { var h = holds.get(topicName(n)), u = unitOf(n); return h ? h.at : u && u.at ? u.at : topicAt(n); },
     settle: function (el, p) { place(p, fixedNode); persist(); },
     // pinList is the pin list's node; pinnedTopic tells whether a topic
     // name is pinned on this page (its node stands in the pin list).
