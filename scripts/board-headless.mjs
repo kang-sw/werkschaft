@@ -21,6 +21,16 @@
 //   observer  The shared visibility source (wbHistory.watch / seen): a topic
 //             scrolled fully out of view fires onOut once, and a topic a swap
 //             inserts is watched from that swap on.
+//   hold      A visible rise holds within 1px through motion; scrolling it
+//             out releases it to the head without shifting the new reader.
+//   hold-selection  A real DOM text selection defers release until cleared.
+//   hold-batch Two simultaneously visible rises hold, then leave in one scroll:
+//             ONE public WsCards.settle and ONE new wbHistory.keep session
+//             (re-anchoring calls are counted separately, not as starts).
+//   hold-hidden An update waits while hidden, holds on show; a hidden exit
+//             waits for a fresh first-zero visibility report on the next show.
+//   hold-blur A board answer-note textarea defers a swap until blur; that
+//             still swap retains the hold and compensation without animation.
 //
 // The page kind is detected, not named: a page with #tabbar is an adapter
 // page (the board column #bcol scrolls); one without is a board-only page
@@ -372,7 +382,10 @@ const IN_PAGE = () => {
   // element, is not the one it had, or that loads a next frame beside the
   // old one (frameGraft keeps a changed topic's section and loads its new
   // frame beside the old one).
-  bh.update = async (names, add) => {
+  // allowDeferred permits the hidden/edit guards to queue the event. The
+  // caller must later inspectUpdate(hash) and assert the same faithfulness
+  // after it lands; existing callers still require an immediate swap.
+  bh.update = async (names, add, opt) => {
     const base = await bh.baseBoard();
     const t = document.createElement("template");
     t.innerHTML = base.html;
@@ -415,16 +428,50 @@ const IN_PAGE = () => {
     bh.mark("swap: " + (names || []).concat((add || []).map((a) => "+" + a.name)).join(", "));
     ws.onmessage({ data: JSON.stringify({ event: "region", data: { name: "board", hash, html } }) });
     bh.board = { hash, html };
-    if (bh.board_().getAttribute("data-h") !== hash) throw new Error("the board swap did not land (held: a hidden tab, an edit, or a drag?)");
-    const changed = [], added = [];
-    q("section.topic[data-topic]", bh.board_()).forEach((n) => {
-      const k = n.getAttribute("data-topic"), was = before.get(k), now = look(n);
-      if (!was) { added.push(k); return; }
-      const same = was.n === n && was.frames.length === now.frames.length && was.frames.every((f, i) => f === now.frames[i]) && !n.querySelector("iframe.doc-frame-next");
-      if (!same) changed.push(k);
-    });
-    const order = bh.topics().map((n) => n.getAttribute("data-topic"));
-    return { changed, added, order };
+    const inspect = () => {
+      const landed = bh.board_().getAttribute("data-h") === hash;
+      const changed = [], added = [];
+      q("section.topic[data-topic]", bh.board_()).forEach((n) => {
+        const k = n.getAttribute("data-topic"), was = before.get(k), now = look(n);
+        if (!was) { added.push(k); return; }
+        const same = was.n === n && was.frames.length === now.frames.length && was.frames.every((f, i) => f === now.frames[i]) && !n.querySelector("iframe.doc-frame-next");
+        if (!same) changed.push(k);
+      });
+      return { landed, hash, changed, added, order: bh.topics().map((n) => n.getAttribute("data-topic")) };
+    };
+    bh.inspectUpdate = (expected) => {
+      if (expected !== hash) throw new Error(`no saved injection for ${expected}`);
+      return inspect();
+    };
+    const result = inspect();
+    if (!result.landed && !(opt && opt.allowDeferred)) throw new Error("the board swap did not land (held: a hidden tab, an edit, or a drag?)");
+    return result;
+  };
+  // Public-boundary instrumentation only: no hold predicates, observers or
+  // timers are replaced. A keep call reusing the active handle is a reanchor,
+  // not a new session; counting calls alone would overcount boardKeepSettle.
+  bh.instrument = () => {
+    bh.events = [];
+    const cards = window.WsCards, history = window.wbHistory;
+    const settle = cards.settle, release = cards.release, keep = history.keep;
+    cards.settle = function (...args) {
+      bh.events.push({ type: "settle", t: performance.now() });
+      return settle.apply(this, args);
+    };
+    cards.release = function (names) {
+      bh.events.push({ type: "release", names: names.slice(), t: performance.now() });
+      return release.apply(this, arguments);
+    };
+    history.keep = function (...args) {
+      const prior = history.keeping(bh.scroller()), handle = keep.apply(this, args);
+      if (handle.scroller !== bh.scroller()) throw new Error("keep used an unexpected scroller");
+      bh.events.push({ type: prior === handle ? "reanchor" : "start", t: performance.now(), name: args[0].getAttribute("data-topic") });
+      return handle;
+    };
+  };
+  bh.hidden = (value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    document.dispatchEvent(new Event("visibilitychange"));
   };
   // The sampler records, per animation frame, each tracked topic's screen
   // top (getBoundingClientRect: what the user sees, transforms included)
@@ -733,9 +780,221 @@ async function scenarioObserver(ctx) {
   log(`ok: the inserted ${fresh} section is watched (wbWatch; first report ${first ? "in view" : "out of view"}; in view once scrolled in)`);
 }
 
+// Phase 2 fixtures use real topic geometry, stream events and observer
+// reports. No scenario calls release/settle itself or fabricates a report.
+async function prepareHolds(ctx, count = 1) {
+  const opened = await openBoard(ctx), { page, tab, kind } = opened;
+  await tab.mouse.move(1, 1); // release must not depend on the runner's pointer
+  const names = await page.evaluate((count) => {
+    const bh = window.__bh, topics = bh.topics(), i = Math.floor(topics.length / 2);
+    if (i < 3 || i + count + 2 >= topics.length) throw new Error("seed more topics for a middle-board hold fixture");
+    const s = bh.scroller(), top = bh.viewTop(s), bottom = bh.viewBottom(s);
+    const landmark = topics[i + count - 1];
+    const y = count === 1 ? top + 70 : (top + bottom) / 2;
+    s.scrollTop += landmark.getBoundingClientRect().top - y;
+    return topics.slice(i, i + count).map((n) => n.getAttribute("data-topic"));
+  }, count);
+  await waitQuiet(page);
+  const geometry = await page.evaluate((names) => {
+    const bh = window.__bh, s = bh.scroller();
+    return names.map((name) => {
+      const r = bh.section(name).getBoundingClientRect();
+      return { name, overlap: Math.min(r.bottom, bh.viewBottom(s)) - Math.max(r.top, bh.viewTop(s)), height: r.height };
+    });
+  }, names);
+  assert(geometry.every((r) => r.overlap >= Math.min(48, r.height)), `hold fixture not sufficiently visible: ${JSON.stringify(geometry)}`);
+  await page.evaluate(() => window.__bh.instrument());
+  log(`page kind: ${kind}; visible rise candidate(s): ${names.join(", ")}`);
+  return { ...opened, names };
+}
+
+async function checkStationary(ctx, page, names, label, noMotion = false) {
+  const samples = await page.evaluate(() => window.__bh.stopSampler());
+  assert(samples.filter((s) => s.y).length >= 8, `${label}: too few animation-frame samples`);
+  let worst = 0, transform = 0;
+  for (const seg of segments(samples, names)) {
+    for (const name of names) if (seg.worst[name]) worst = Math.max(worst, seg.worst[name].d);
+  }
+  for (const s of samples) if (s.ty) for (const name of names) transform = Math.max(transform, Math.abs(s.ty[name]));
+  log(`${label}: ${samples.filter((s) => s.y).length} frames, max |dy| ${worst.toFixed(2)}px; max |translateY| ${transform.toFixed(2)}px`);
+  if (worst > 1 || (noMotion && transform > 0.01) || ctx.args.trace) console.error(trace(samples, names[0]));
+  ctx.check(worst <= 1, `${label}: visible topic moved ${worst.toFixed(2)}px (limit 1px)`);
+  if (noMotion) ctx.check(transform <= 0.01, `${label}: a still swap animated with translateY ${transform.toFixed(2)}px`);
+}
+
+async function startHolds(ctx, page, names) {
+  await page.evaluate((names) => window.__bh.startSampler(names), names);
+  assertChanged(await page.evaluate((names) => window.__bh.update(names), names), names);
+  const held = await page.evaluate((names) => names.map((n) => window.WsCards.held(n)), names);
+  if (!held.every(Boolean)) {
+    const guards = await page.evaluate(() => ({
+      hidden: document.hidden,
+      maxMatches: Array.from(document.querySelectorAll("[data-max]")).map((n) => n.outerHTML.slice(0, 240)),
+      order: window.__bh.topics().slice(0, 3).map((n) => n.getAttribute("data-topic")),
+      keep: !!window.__bh.keeping(),
+    }));
+    throw new Failure(`visible rise failed to hold: ${JSON.stringify(held)}; guard evidence: ${JSON.stringify(guards)}`);
+  }
+  await sleep(450); // includes the entire 200ms board motion, not just its end
+  await checkStationary(ctx, page, names, "visible rise");
+  await waitQuiet(page);
+  assert(await page.evaluate((names) => names.every((n) => !!window.WsCards.held(n)), names), "hold disappeared while its topic remained visible");
+}
+
+// Set the new reading position and capture its baseline in the SAME task,
+// before IntersectionObserver can report the exit and drain the release batch.
+async function scrollOut(page, names) {
+  return page.evaluate((names) => {
+    const bh = window.__bh, s = bh.scroller();
+    if (bh.keeping()) throw new Error("release measurement must start after the swap's keep session ended");
+    bh.events = [];
+    const bottom = Math.max(...names.map((n) => bh.section(n).getBoundingClientRect().bottom));
+    s.scrollTop += bottom - bh.viewTop(s) + 60;
+    const tracked = bh.layout().filter((t) => t.where === "in" && !names.includes(t.name)).map((t) => t.name);
+    if (!tracked.length || names.some((n) => bh.section(n).getBoundingClientRect().bottom > bh.viewTop(s))) throw new Error("scroll-out fixture could not put the holds above a new reader");
+    bh.startSampler(tracked);
+    return tracked;
+  }, names);
+}
+
+async function waitReleased(page, names) {
+  await page.waitForFunction((names) => names.every((n) => !window.WsCards.held(n)), names, { timeout: 3000 })
+    .catch(async () => { throw new Failure(`holds did not release: ${JSON.stringify(await page.evaluate((names) => names.map((name) => {
+      const n = window.__bh.section(name), r = n && n.wbHoldReport;
+      return { name, held: window.WsCards.held(name), ratio: r && r.ratio, busy: n && n.matches(":focus-within, :hover"), selected: String(window.getSelection()) };
+    }), names))}`); });
+}
+
+async function checkRelease(ctx, page, names, tracked) {
+  await waitReleased(page, names);
+  await sleep(450);
+  await checkStationary(ctx, page, tracked, "observer release anchor");
+  const events = await page.evaluate(() => window.__bh.events);
+  const settles = events.filter((e) => e.type === "settle"), starts = events.filter((e) => e.type === "start"), reanchors = events.filter((e) => e.type === "reanchor"), releases = events.filter((e) => e.type === "release");
+  log(`release instrumentation: ${releases.length} batch(es), ${settles.length} public settle(s), ${starts.length} new keep session(s), ${reanchors.length} reanchor call(s)`);
+  ctx.check(releases.length === 1 && releases[0].names.length === names.length && names.every((n) => releases[0].names.includes(n)), `expected one release batch for [${names}], got ${JSON.stringify(releases)}`);
+  ctx.check(settles.length === 1, `expected ONE public WsCards.settle, got ${settles.length}`);
+  ctx.check(starts.length === 1, `expected ONE new wbHistory.keep session, got ${starts.length} (plus ${reanchors.length} reanchors)`);
+  await waitQuiet(page);
+  const order = await page.evaluate(() => window.__bh.topics().map((n) => n.getAttribute("data-topic")));
+  const expected = names.slice().reverse(); // update's last named is newest
+  ctx.check(expected.every((n, i) => order[i] === n), `released topics not at the server head: [${order.slice(0, names.length)}], expected [${expected}]`);
+}
+
+async function scenarioHold(ctx) {
+  const { page, names } = await prepareHolds(ctx);
+  await startHolds(ctx, page, names);
+  const tracked = await scrollOut(page, names);
+  await checkRelease(ctx, page, names, tracked);
+  await page.evaluate(() => { window.__bh.scroller().scrollTop = 0; });
+  await page.waitForFunction((name) => {
+    const bh = window.__bh, r = bh.section(name).getBoundingClientRect(), s = bh.scroller();
+    return r.bottom > bh.viewTop(s) && r.top < bh.viewBottom(s);
+  }, names[0], { timeout: 2000 });
+  log("ok: scrolling back shows the released topic at the head");
+}
+
+async function scenarioHoldSelection(ctx) {
+  const { page, names } = await prepareHolds(ctx), name = names[0];
+  await startHolds(ctx, page, names);
+  const selected = await page.evaluate((name) => {
+    const n = window.__bh.section(name), range = document.createRange(), sel = window.getSelection();
+    range.selectNodeContents(n.querySelector(".tname"));
+    sel.removeAllRanges(); sel.addRange(range);
+    return !sel.isCollapsed && sel.getRangeAt(0).intersectsNode(n) && String(sel);
+  }, name);
+  assert(selected, "could not create a non-collapsed DOM selection in the held topic");
+  const tracked = await scrollOut(page, names);
+  await page.waitForFunction((name) => { const r = window.__bh.section(name).wbHoldReport; return r && r.ratio === 0; }, name, { timeout: 2000 });
+  await sleep(150); // let the real zero-timeout release queue drain
+  const deferred = await page.evaluate((name) => ({ held: !!window.WsCards.held(name), events: window.__bh.events, text: String(window.getSelection()) }), name);
+  assert(deferred.held && deferred.text && !deferred.events.some((e) => e.type === "settle" || e.type === "release" || e.type === "start"), `selection did not defer the unseen release: ${JSON.stringify(deferred)}`);
+  log(`ok: ratio 0 with DOM selection ${JSON.stringify(deferred.text)} deferred release`);
+  await page.evaluate(() => { window.__bh.mark("clear DOM selection"); window.getSelection().removeAllRanges(); });
+  await checkRelease(ctx, page, names, tracked);
+}
+
+async function scenarioHoldBatch(ctx) {
+  const { page, names } = await prepareHolds(ctx, 2);
+  await startHolds(ctx, page, names);
+  const tracked = await scrollOut(page, names);
+  await checkRelease(ctx, page, names, tracked);
+}
+
+async function scenarioHoldHidden(ctx) {
+  const { page, names } = await prepareHolds(ctx), name = names[0];
+  const before = await page.evaluate(() => window.__bh.board_().getAttribute("data-h"));
+  await page.evaluate((names) => { window.__bh.startSampler(names); window.__bh.hidden(true); }, names);
+  const pending = await page.evaluate((names) => window.__bh.update(names, [], { allowDeferred: true }), names);
+  assert(!pending.landed, "hidden update landed before show");
+  assertChanged(pending, []);
+  await sleep(150);
+  assert(await page.evaluate(([name, hash]) => window.__bh.board_().getAttribute("data-h") === hash && !window.WsCards.held(name) && !window.__bh.keeping() && !window.__bh.events.length, [name, before]), "hidden update changed the board, started a hold or ran compensation");
+  await page.evaluate(() => { window.__bh.mark("show deferred update"); window.__bh.hidden(false); });
+  const landed = await page.evaluate((hash) => window.__bh.inspectUpdate(hash), pending.hash);
+  assert(landed.landed, "hidden update did not land on show");
+  assertChanged(landed, names);
+  assert(await page.evaluate((name) => !!window.WsCards.held(name), name), "shown update did not hold the visible topic");
+  await sleep(450);
+  await checkStationary(ctx, page, names, "hidden update / show");
+  await waitQuiet(page);
+  log("ok: hidden update waited; show evaluated geometry and held the visible rise");
+
+  // A hidden exit invalidates the dashboard report. On show a resubscription
+  // gets a FIRST ratio-0 report, not an onOut transition; onChange must release.
+  await page.evaluate((name) => { window.__bh.oldWatch = window.__bh.section(name).wbWatch; window.__bh.hidden(true); }, name);
+  const tracked = await scrollOut(page, names);
+  await page.waitForFunction((name) => { const r = window.wbHistory.seen(window.__bh.section(name)); return r && r.ratio === 0; }, name, { timeout: 2000 });
+  await sleep(150);
+  assert(await page.evaluate((name) => !!window.WsCards.held(name) && window.__bh.section(name).wbHoldReport === null && !window.__bh.events.length, name), "hidden observer exit released a hold or retained a usable hidden report");
+  await page.evaluate(() => { window.__bh.mark("show: fresh first-zero report"); window.__bh.hidden(false); });
+  await checkRelease(ctx, page, names, tracked);
+  assert(await page.evaluate((name) => {
+    const n = window.__bh.section(name);
+    return n.wbWatch !== window.__bh.oldWatch && n.wbHoldReport && n.wbHoldReport.ratio === 0;
+  }, name), "show did not replace the watch and consume a fresh zero report");
+  log("ok: hidden exit waited for the first fresh ratio-0 report on show");
+}
+
+async function scenarioHoldBlur(ctx) {
+  const { page, names } = await prepareHolds(ctx), name = names[0];
+  // The seeded body-only topics still have the real topic answer-note control;
+  // it participates in boardRead/writeAnswers and the same editing() guard as
+  // item answer inputs. Open it through its UI, not a test-created input.
+  await page.evaluate((name) => {
+    const n = window.__bh.section(name), toggle = n.querySelector(".tnote-toggle");
+    if (!toggle) throw new Error("topic has no answer-note toggle");
+    toggle.click();
+    const input = n.querySelector("textarea.tnote");
+    if (!input || input.hidden) throw new Error("answer-note textarea did not open");
+    input.focus({ preventScroll: true });
+  }, name);
+  await waitQuiet(page);
+  await page.evaluate((names) => { window.__bh.events = []; window.__bh.startSampler(names); }, names);
+  const pending = await page.evaluate((names) => window.__bh.update(names, [], { allowDeferred: true }), names);
+  assert(!pending.landed, "update landed while an answer input was focused");
+  assertChanged(pending, []);
+  await sleep(150);
+  assert(await page.evaluate((name) => document.activeElement === window.__bh.section(name).querySelector("textarea.tnote") && !window.WsCards.held(name) && !window.__bh.keeping() && !window.__bh.events.length, name), "focused answer did not defer the entire swap");
+  await page.evaluate(() => { window.__bh.mark("blur answer input"); document.activeElement.blur(); });
+  await page.waitForFunction((hash) => window.__bh.board_().getAttribute("data-h") === hash, pending.hash, { timeout: 2000 });
+  assertChanged(await page.evaluate((hash) => window.__bh.inspectUpdate(hash), pending.hash), names);
+  assert(await page.evaluate((name) => !!window.WsCards.held(name), name), "blurred still swap did not hold the visible rise");
+  await sleep(450);
+  await checkStationary(ctx, page, names, "deferred focusout still swap", true);
+  const events = await page.evaluate(() => window.__bh.events);
+  ctx.check(events.filter((e) => e.type === "start").length === 1, `blurred still swap did not start one compensation session: ${JSON.stringify(events)}`);
+  log("ok: answer-input blur landed the deferred swap with hold and compensation");
+}
+
 const SCENARIOS = {
   keep: scenarioKeep,
   observer: scenarioObserver,
+  hold: scenarioHold,
+  "hold-selection": scenarioHoldSelection,
+  "hold-batch": scenarioHoldBatch,
+  "hold-hidden": scenarioHoldHidden,
+  "hold-blur": scenarioHoldBlur,
 };
 
 // --- main ----------------------------------------------------------------------
