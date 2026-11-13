@@ -605,6 +605,63 @@ Verification:
     input in the board is focused lands on blur with no motion, and still
     holds the visible topic with compensation.
 
+### Result (0520c1301) - 2026-11-14
+
+- **VERIFIED:** Phase 2 lands through `308f6c5ce`, `6369d1ecd`,
+  `7f9d99736`, `63ea035ea`, `4d317c875`, `0520c1301`, and `6ae3b64d8`.
+  Holds live only in cards.js's separate Map, enter through weave/order,
+  retain their original placement on re-update, and lapse when no longer
+  served or when explicit hand movement/pinning owns placement. Drop
+  boundaries use held placement, not the topic's updated server time.
+- **VERIFIED:** Starts use synchronous pre-morph overlap and natural-order
+  destination landmarks. Observer reports drive one queued release batch,
+  with selection/focus/hover, hidden-page, hidden-column, maximize, edit and
+  drag guards. Show discards hidden reports and resubscribes for fresh ones.
+  Releases restore frame heights and compensate around non-released readers.
+- **VERIFIED:** Retry fixed the broad `[data-max]` guard: the ordinary session
+  label carries that attribute as a text limit. The three board guards now
+  query `WsCards.maximized()`, which owns card/topic/panel state. Opening a
+  sheet also ends a previously running board keep before its layout changes.
+- **VERIFIED:** The observer harness now waits on its own subscription's
+  visible `onChange`, not globally cached `seen()`. A deterministic Node
+  regression preserves the exactly-once `onOut` contract.
+- **VERIFIED:** Lite review of `2d46f8c1d..173b13826` reported two Critical
+  findings, both fixed in `0520c1301`: release could discard closed pages
+  loaded after the last weave, and manual moves used/retained obsolete hold
+  placement. `WsCards.closedPage(control, page)` synchronizes the release
+  base at loadClosed's replacement boundary; nested pages retain their live
+  tree. Node tests cover both findings, including one put per released
+  topic. The new `hold-page` browser regression performs the real fetch
+  after a hold, with no intervening swap. No re-review under lite allocation.
+- **VERIFIED:** Real closed-board markup exposed whitespace between topics.
+  `order()` now ignores text/comments as placement boundaries. Browser rise
+  tests assert the logical topic order too, so scroll compensation cannot
+  mask a hold seated in the wrong slot.
+
+Verification (final tree `6ae3b64d8`):
+- **VERIFIED:** `cd agents-plugin-tool && go test ./internal/wsdashboard/
+  ./internal/wswhiteboard/ -count=1 -timeout=5m` passes (129.144 s and
+  20.679 s). This includes hold placement/start/lifecycle/batching, manual
+  movement, visibility/keep, maximize, closed-route and shell-hidden cases.
+- **VERIFIED:** `node --test scripts/board-headless.test.mjs` passes 4 tests;
+  JS syntax checks and `git diff --check` pass.
+- **VERIFIED:** `node scripts/board-headless.mjs <scenario> --url <page>`
+  passes for `keep`, `observer`, `hold`, `hold-selection`, `hold-batch`,
+  `hold-hidden`, `hold-blur`, `hold-page`, and `hold-maximize` on both
+  adapter (`#bcol`) and board-only (document) pages. Final rise/release/
+  hidden/blur drift is 0 px; keep's worst drift is 0.45 px through both
+  swaps and a frame growing 300 px 1 s later. Releases use one batch,
+  one public settle and one new keep session; observer exits fire once.
+  Maximizing during a keep ends it, and a subsequent late frame height
+  causes no compensation calls or scrollTop writes.
+- **VERIFIED:** Only isolated `node scripts/board-headless.mjs serve`
+  instances were used; both were stopped. No shared daemon restart,
+  replacement, merge or push occurred.
+- **VERIFIED omitted:** WebKit, browser card/panel maximize variants and
+  browser execution without Element.moveBefore were not run; Node covers
+  all maximize kinds and insertBefore placement. Phase 4, including its
+  unresolved at-top policy and all indicator/i18n work, remains untouched.
+
 ### Phase 3: closing hold
 
 Decision 6. A visible topic closing stays folded in place, then moves to the
@@ -626,6 +683,46 @@ Verification:
 - Hold lifecycle (decision 3): a node test that a held-closing topic pushed
   past the closed-topic cap by later closes drops its hold, with no
   duplicate and no missing topic between the capped section and the pages.
+
+### Result (0520c1301) - 2026-11-14
+
+- **VERIFIED:** `e8b32ec48` and `0520c1301` implement closing holds through
+  the same ephemeral weave placement. A visible closing topic takes the
+  server's folded rendering at its last open-flow time, and releases to
+  the server closed section. Re-updates (including a held rise closing)
+  retain the original time. Reopen lapses the close hold, then evaluates a
+  new rise against the current synchronous geometry. Missing/past-cap
+  topics lose their hold without changing fetched-page contents or counts.
+- **VERIFIED:** Keep settlement re-anchors the running session when a held
+  close replaces its section; keeping the first entry record alone had
+  left its session pointing at the disconnected predecessor.
+- **VERIFIED:** The first closing browser run exposed a separate history
+  snapshot overriding forgetOpen: the body folded but topic-stream reopened.
+  Morph now resets the closing topic's saved history disclosure fields before
+  restoration, while preserving its loaded window/position and other topics.
+  The next run exposed the whitespace placement defect recorded in Phase 2.
+  Both were diagnosed independently and fixed before the final passing run.
+- **VERIFIED:** `173b13826` adds renderer-derived closed fixtures through
+  `serve --closed 65`, plus `hold-close` and `hold-reopen`. The scenarios
+  click real closed-more once, assert folded rendering and original logical
+  slot/screen y, retain topic identities and cursor counts, and compare a
+  held close's released result with an independent no-hold close.
+
+Verification (final tree `6ae3b64d8`):
+- **VERIFIED:** The full dashboard/whiteboard Go command in Phase 2 passes,
+  including `board_close_fold_test.go`, `closed_route_test.go`, new close/
+  re-update/reopen decision cases, and past-cap hold eviction. New review
+  regressions additionally preserve root/nested pages fetched between weave
+  and release, with one put per released topic.
+- **VERIFIED:** `node scripts/board-headless.mjs hold-close --url <page>`
+  and `hold-reopen --url <page>` pass on both isolated page kinds with
+  expanded closed pages. Close/reopen/release drift is 0 px. No duplicate or
+  missing topic occurs; data-closed-next is 61 after close (equal to the
+  no-hold control), and returns to 60 on reopen. Reopen creates a fresh
+  rising hold at the old placement. Each observer release is one settle
+  with one new keep session.
+- **VERIFIED omitted:** Same browser/platform limitations as Phase 2. No
+  Phase 4 work or ticket closure: the existing owner-decision block remains.
 
 ### Phase 4: indicator
 
