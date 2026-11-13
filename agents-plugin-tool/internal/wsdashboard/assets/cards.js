@@ -222,8 +222,14 @@
   }
   function weave(base, start) {
     serverBase = base.slice();
-    var rest = claim(base), served = new Set(rest.map(topicName));
-    holds.forEach(function (h, name) { if (!served.has(name)) holds.delete(name); });
+    var rest = claim(base), served = new Map(rest.map(function (n) { return [topicName(n), n]; }));
+    holds.forEach(function (h, name) {
+      var n = served.get(name);
+      // Reopening lapses a close hold before the start callback evaluates
+      // it again as a rise. A close/re-update retains the original place.
+      if (!n || (h.closed && !n.classList.contains("closed"))) holds.delete(name);
+      else h.closed = n.classList.contains("closed");
+    });
     relayout();
     if (start) start(split(rest, true).board, holds);
     return split(rest);

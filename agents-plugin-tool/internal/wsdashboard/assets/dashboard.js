@@ -1107,7 +1107,7 @@
     var h = window.wbHistory.keep(view[0].n, { observe: [el] }), s = h.scroller;
     var top = s === doc.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
     view.forEach(function (c) { c.off = c.y - top; });
-    return { h: h, view: view };
+    return { h: h, view: view, anchor: view[0].n };
   }
   // boardKept returns the session running on the board column's scroller,
   // in boardKeep's shape, or null.
@@ -1119,7 +1119,7 @@
     var moved = new Set(ins);
     var pick = boardAnchor(k.view, function (c) { return moved.has(c.n) || !el.contains(c.n) || c.n.parentNode !== c.parent; });
     if (!pick) k.h.end();
-    else if (pick !== k.view[0]) window.wbHistory.keep(pick.n, { offset: pick.off });
+    else if (pick !== k.view[0] || pick.n !== k.anchor) window.wbHistory.keep(pick.n, { offset: pick.off });
   }
   // watchBoard puts the board's topic sections under root (root itself
   // included) under the shared visibility source (wbHistory.watch), once
@@ -1145,7 +1145,7 @@
     var r = $("bcol").getBoundingClientRect(), top = Math.max(0, r.top), bottom = Math.min(window.innerHeight, r.bottom);
     return { top: top, bottom: bottom, end: el.getBoundingClientRect().bottom, entries: Array.prototype.map.call(el.children, function (n, i) {
       var name = topicKey(n), b = spots && spots["t:" + name], rect = b && b.rect || n.getBoundingClientRect();
-      return { n: n, name: name, i: i, rect: rect, at: window.WsCards.placement(n) };
+      return { n: n, name: name, i: i, rect: rect, at: window.WsCards.placement(n), closed: n.classList.contains("closed") };
     }) };
   }
   function boardHoldStart(view, natural, holds) {
@@ -1160,15 +1160,18 @@
     });
     natural.forEach(function (n, i) {
       var e = prior(n), name = topicKey(n);
-      if (!e || name === null || holds.has(name) || !rises.has(n)) return;
+      var closing = e && !e.closed && n.classList.contains("closed");
+      if (!e || name === null || holds.has(name) || (!closing && !rises.has(n))) return;
       var r = e.rect, overlap = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
       if (overlap < Math.min(48, r.height) || r.height <= 0) return;
       // A simultaneous rise is not a destination landmark. Use the next
       // non-moving node after this slot, not the node formerly at its index.
-      var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x); })[0];
-      var y = next ? prior(next).rect.top : view.end;
-      if (y >= view.top && y < view.bottom) return;
-      holds.set(name, { at: e.at, closed: false });
+      if (!closing) {
+        var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x); })[0];
+        var y = next ? prior(next).rect.top : view.end;
+        if (y >= view.top && y < view.bottom) return;
+      }
+      holds.set(name, { at: e.at, closed: closing });
     });
   }
   var boardReleaseTimer = null;

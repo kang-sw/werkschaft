@@ -141,7 +141,7 @@ var el = { contains: function (n) { return n !== gone; } }, gone = N("gone", box
 var h = { end: function () { ended++; } };
 function settle(entries, ins) {
   log = []; ended = 0;
-  var k = { h: h, view: entries.map(function (e) { return { n: e[0], off: e[1], parent: box }; }) };
+  var k = { h: h, anchor: entries[0][0], view: entries.map(function (e) { return { n: e[0], off: e[1], parent: box }; }) };
   boardKeepSettle(k, el, ins);
   return [log, ended];
 }
@@ -151,6 +151,10 @@ check("a removed topmost entry", settle([[gone, 10], [s2, 140]], []), [["keep:s2
 var moved = N("moved", N("page"));
 check("an entry moved to another parent", settle([[moved, 0], [s1, 50]], []), [["keep:s1:50"], 0]);
 check("everything in view moved: the session ends", settle([[m, 10]], [m]), [[], 1]);
+log = [];
+var replacement = N("folded", box);
+boardKeepSettle({ h: h, anchor: m, view: [{ n: replacement, held: true, off: 70, parent: box }] }, el, [replacement]);
+check("a held closing replacement re-anchors the same session on its live node", log, ["keep:folded:70"]);
 
 // --- watchBoard: each section once ---
 log = [];
