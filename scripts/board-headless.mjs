@@ -3,7 +3,7 @@
 // dashboard board's motion and scroll behaviour. Not shipped with any plugin
 // package.
 //
-//     node scripts/board-headless.mjs serve [--topics N] [--keep-tmp]
+//     node scripts/board-headless.mjs serve [--topics N] [--closed N] [--keep-tmp]
 //     node scripts/board-headless.mjs <scenario> --url <session page> [--width W] [--height H] [--headed] [--trace]
 //
 // Scenarios run in headless Chromium, 1440x900 by default. Each checks every
@@ -31,6 +31,11 @@
 //             waits for a fresh first-zero visibility report on the next show.
 //   hold-blur A board answer-note textarea defers a swap until blur; that
 //             still swap retains the hold and compensation without animation.
+//   hold-close  With serve --closed 65, expand one closed page, close a visible
+//             topic folded in place, then release to the closed head; compare
+//             identities and pagination with an offscreen, no-hold close.
+//   hold-reopen  Reopen a visible closing hold as a fresh rising hold, retaining
+//             its old placement and screen y, with expanded closed pages.
 //
 // The page kind is detected, not named: a page with #tabbar is an adapter
 // page (the board column #bcol scrolls); one without is a board-only page
@@ -178,7 +183,7 @@ function run(cmd, args, opts) {
 }
 
 function topicCommands(i) {
-  const name = `T${String(i).padStart(2, "0")}`;
+  const name = typeof i === "string" ? i : `T${String(i).padStart(2, "0")}`;
   const paras = [];
   for (let p = 0; p < 9; p++) {
     paras.push(`<p>${name} paragraph ${p + 1}: board motion fixture text that wraps over a couple of lines so the topic body frame stands well above a few hundred pixels tall, which is what makes the board overflow the viewport several times over.</p>`);
@@ -188,7 +193,7 @@ function topicCommands(i) {
 
 // seedSession makes a project with one ws session and a board of n topics,
 // and returns its reply id and canonical root.
-function seedSession(tmp, bin, label, n) {
+function seedSession(tmp, bin, label, n, closed) {
   const proj = path.join(tmp, `proj-${label}`);
   fs.mkdirSync(path.join(proj, "ai-docs"), { recursive: true });
   fs.writeFileSync(path.join(proj, "ai-docs", "_index.md"), `# ${label}\n`);
@@ -206,6 +211,13 @@ function seedSession(tmp, bin, label, n) {
     const m = /ai-docs\/whiteboards\/([a-z0-9]+)\/index\.html/.exec(out);
     if (m) rid = m[1];
   }
+  // Matching body-only closed topics provide renderer-derived close markup,
+  // including real folded details and frame documents (not tiny mock sections).
+  for (let i = 1; i <= closed; i++) {
+    const name = `C${String(i).padStart(2, "0")}`;
+    const commands = topicCommands(name) + `<wb:topic name="${name}"><wb:close result="done"/></wb:topic>`;
+    run(bin, ["call", "whiteboard.update", JSON.stringify({ session_key: fer.session_key, commands })], { cwd: proj, env });
+  }
   if (!rid) throw new Error(`no whiteboard reply id for the ${label} session`);
   return { rid, root: fer.root, key: fer.session_key };
 }
@@ -221,7 +233,8 @@ async function waitFor(fn, ms, what) {
 
 async function serve(args) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "board-headless-"));
-  const n = +(args.topics || 18);
+  const n = +(args.topics || 18), closed = +(args.closed || 0);
+  assert(Number.isInteger(closed) && closed >= 0, "--closed must be a nonnegative integer");
   let daemon = null, beat = null, stopping = false;
   const stop = (code) => {
     if (stopping) return;
@@ -245,9 +258,9 @@ async function serve(args) {
     const bin = path.join(tmp, "ws-mcp");
     log(`building ws-mcp from ${TOOL_DIR} ...`);
     run("go", ["build", "-o", bin, "./cmd/ws-mcp"], { cwd: TOOL_DIR });
-    log(`seeding two sessions (${n} topics each) ...`);
-    const adapter = seedSession(tmp, bin, "adapter", n);
-    const board = seedSession(tmp, bin, "board", n);
+    log(`seeding two sessions (${n} open, ${closed} closed topics each) ...`);
+    const adapter = seedSession(tmp, bin, "adapter", n, closed);
+    const board = seedSession(tmp, bin, "board", n, closed);
     const dashDir = path.join(tmp, "cache", "dashboard");
     const out = fs.openSync(path.join(tmp, "daemon.log"), "a");
     daemon = spawn(bin, ["dashboard", "--port", "0"], {
@@ -349,7 +362,7 @@ const IN_PAGE = () => {
   bh.viewTop = (s) => (s === document.scrollingElement ? 0 : Math.max(0, s.getBoundingClientRect().top + s.clientTop));
   bh.viewBottom = (s) => (s === document.scrollingElement ? innerHeight : Math.min(innerHeight, s.getBoundingClientRect().top + s.clientTop + s.clientHeight));
   bh.topics = () => q("section.topic[data-topic]", bh.board_()).filter((n) => !n.classList.contains("closed"));
-  bh.section = (name) => bh.topics().find((n) => n.getAttribute("data-topic") === name) || null;
+  bh.section = (name) => q("section.topic[data-topic]", bh.board_()).find((n) => n.getAttribute("data-topic") === name) || null;
   // Topics by where they stand against the scroller's viewport.
   bh.layout = () => {
     const s = bh.scroller(), top = bh.viewTop(s), bottom = bh.viewBottom(s);
@@ -420,12 +433,13 @@ const IN_PAGE = () => {
       stamp(sec, ++now);
       box.insertBefore(sec, head());
     }
+    if (opt && opt.transition) bh.transitionBoard(box, opt.transition, ++now);
     const html = t.innerHTML, hash = "bh" + now.toString(16);
     const ws = bh.sockets.find((s) => s.readyState === 1 && typeof s.onmessage === "function");
     if (!ws) throw new Error("no open stream socket on the page");
     const look = (n) => ({ n, frames: q("iframe.doc-frame:not(.doc-frame-next)", n) });
     const before = new Map(q("section.topic[data-topic]", bh.board_()).map((n) => [n.getAttribute("data-topic"), look(n)]));
-    bh.mark("swap: " + (names || []).concat((add || []).map((a) => "+" + a.name)).join(", "));
+    bh.mark("swap: " + (opt && opt.transition || (names || []).concat((add || []).map((a) => "+" + a.name)).join(", ")));
     ws.onmessage({ data: JSON.stringify({ event: "region", data: { name: "board", hash, html } }) });
     bh.board = { hash, html };
     const inspect = () => {
@@ -496,6 +510,90 @@ const IN_PAGE = () => {
   };
   bh.mark = (label) => { if (bh.sampling && bh.sampling.on) bh.sampling.samples.push({ t: performance.now() - bh.sampling.t0, mark: label }); };
   bh.stopSampler = () => { bh.sampling.on = false; return bh.sampling.samples; };
+};
+
+// Phase 3 keeps a server-order closed inventory separate from rendered pages.
+// Only the capped section is injected; morphBoard, not the harness, reconciles
+// the pages the user fetched. Closed bodies come from the same seeded renderer
+// as the open bodies, renamed like update()'s new-topic fixture.
+const PHASE3_IN_PAGE = async (name) => {
+  const bh = window.__bh, parse = (html) => {
+    const t = document.createElement("template"); t.innerHTML = html; return t.content;
+  };
+  const base = parse((await bh.baseBoard()).html);
+  const capped = Array.from(base.children).filter((n) => n.matches("section.topic.closed[data-topic]"));
+  const more = base.querySelector("button.closed-more[data-closed-next]");
+  if (capped.length !== 30 || !more) throw new Error("Phase 3 needs serve --closed 65 (a full closed cap plus fetched and remaining pages)");
+  const inventory = capped.slice();
+  let from = +more.getAttribute("data-closed-next");
+  while (from) {
+    const url = new URL(location.href); url.search = ""; url.pathname += "/closed"; url.searchParams.set("from", from);
+    const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error(`closed fixture fetch: HTTP ${response.status}`);
+    const page = parse((await response.json()).html);
+    inventory.push(...page.querySelectorAll("section.topic.closed[data-topic]"));
+    const next = page.querySelector("button.closed-more[data-closed-next]");
+    const index = next ? +next.getAttribute("data-closed-next") : 0;
+    if (index && index <= from) throw new Error("closed fixture cursor did not advance");
+    from = index;
+  }
+  if (inventory.length <= 60) throw new Error("Phase 3 needs more than 60 closed topics so one click leaves a pagination cursor; use serve --closed 65");
+  const original = base.querySelector(`section.topic[data-topic="${name}"]`);
+  if (!original || original.classList.contains("closed")) throw new Error(`no open fixture ${name}`);
+  const source = capped[0], sourceName = source.getAttribute("data-topic");
+  // The optional fixture uses identical body text apart from topic names.
+  // Remap stream ids too: a copied close must not duplicate the source's ids.
+  let html = source.outerHTML.split(sourceName).join(name);
+  for (const n of source.querySelectorAll("[id]")) {
+    const id = n.getAttribute("id");
+    html = html.split(id).join(`bh-${name}-${id}`);
+  }
+  const closed = parse(html).firstElementChild;
+  const frame = closed.querySelector("details.tdoc:not([open]) iframe.doc-frame"), openFrame = original.querySelector("iframe.doc-frame");
+  if (!frame || !openFrame) throw new Error("renderer fixtures need open and folded framed bodies");
+  const bodyHTML = (f) => new DOMParser().parseFromString(f.getAttribute("srcdoc"), "text/html").querySelector(".doc-body").innerHTML;
+  if (bodyHTML(frame) !== bodyHTML(openFrame)) throw new Error("renamed closed fixture body differs from the target; use matching serve fixtures");
+  const names = (list) => list.map((n) => n.getAttribute("data-topic"));
+  function closedOrder(list, target, closing) {
+    return closing ? [target, ...list.filter((n) => n !== target)] : list.filter((n) => n !== target);
+  }
+  bh.phase3 = { name, original: original.outerHTML, closed: closed.outerHTML, inventory, promoted: names(capped).at(-1), closing: false };
+  bh.transitionBoard = (box, operation, now) => {
+    const state = bh.phase3, closing = operation === "close";
+    if (!["close", "reopen"].includes(operation) || state.closing === closing) throw new Error(`invalid transition ${operation}`);
+    const live = box.querySelector(`section.topic[data-topic="${name}"]`);
+    if (!live || live.classList.contains("closed") !== !closing) throw new Error(`unexpected source state for ${operation}`);
+    const section = parse(closing ? state.closed : state.original).firstElementChild;
+    const time = section.querySelector(".tbar time[data-at]");
+    if (!time) throw new Error("transition fixture has no renderer timestamp");
+    time.setAttribute("data-at", String(now));
+    time.setAttribute("datetime", new Date(now).toISOString().replace(/\.\d+Z$/, "Z"));
+    live.remove();
+    const byName = new Map(state.inventory.map((n) => [n.getAttribute("data-topic"), n]));
+    byName.set(name, section);
+    const order = closedOrder(names(state.inventory), name, closing);
+    state.inventory = order.map((key) => byName.get(key));
+    const anchor = box.querySelector("section.topic.closed, button.closed-more");
+    if (!closing) box.insertBefore(section, box.querySelector("section.topic:not(.closed)"));
+    // Replace only the server's cap, leaving the live fetched pages to morphBoard.
+    const marker = document.createComment("closed cap"); box.insertBefore(marker, anchor);
+    Array.from(box.children).filter((n) => n.matches("section.topic.closed, button.closed-more")).forEach((n) => n.remove());
+    state.inventory.slice(0, 30).forEach((n) => box.insertBefore(n.cloneNode(true), marker));
+    const button = more.cloneNode(true), remaining = state.inventory.length - 30;
+    if (!/\d+/.test(button.textContent)) throw new Error("closed-more label has no rendered count");
+    button.textContent = button.textContent.replace(/\d+/, String(remaining));
+    box.insertBefore(button, marker); marker.remove();
+    state.closing = closing;
+  };
+  bh.closedSnapshot = () => {
+    const board = bh.board_(), all = Array.from(board.querySelectorAll("section.topic[data-topic]"));
+    return {
+      identities: names(all).sort(),
+      cursors: Array.from(board.querySelectorAll("button.closed-more[data-closed-next]")).map((n) => n.getAttribute("data-closed-next")),
+      pages: board.querySelectorAll(".closed-page").length,
+    };
+  };
+  return { promoted: bh.phase3.promoted, inventory: inventory.length };
 };
 
 // Browsers openBoard launched; main closes them on every exit path.
@@ -871,7 +969,7 @@ async function waitReleased(page, names) {
     }), names))}`); });
 }
 
-async function checkRelease(ctx, page, names, tracked) {
+async function checkRelease(ctx, page, names, tracked, closed = false) {
   await waitReleased(page, names);
   await sleep(450);
   await checkStationary(ctx, page, tracked, "observer release anchor");
@@ -882,7 +980,9 @@ async function checkRelease(ctx, page, names, tracked) {
   ctx.check(settles.length === 1, `expected ONE public WsCards.settle, got ${settles.length}`);
   ctx.check(starts.length === 1, `expected ONE new wbHistory.keep session, got ${starts.length} (plus ${reanchors.length} reanchors)`);
   await waitQuiet(page);
-  const order = await page.evaluate(() => window.__bh.topics().map((n) => n.getAttribute("data-topic")));
+  const order = await page.evaluate((closed) => closed
+    ? Array.from(window.__bh.board_().children).filter((n) => n.matches("section.topic.closed[data-topic]")).map((n) => n.getAttribute("data-topic"))
+    : window.__bh.topics().map((n) => n.getAttribute("data-topic")), closed);
   const expected = names.slice().reverse(); // update's last named is newest
   ctx.check(expected.every((n, i) => order[i] === n), `released topics not at the server head: [${order.slice(0, names.length)}], expected [${expected}]`);
 }
@@ -993,6 +1093,104 @@ async function scenarioHoldBlur(ctx) {
   log("ok: answer-input blur landed the deferred swap with hold and compensation");
 }
 
+async function prepareClosing(ctx) {
+  const opened = await prepareHolds(ctx), { page, tab, names } = opened, name = names[0];
+  const fixture = await page.evaluate(PHASE3_IN_PAGE, name);
+  await page.click("#r-board > button.closed-more[data-closed-next]");
+  await page.waitForFunction(() => document.querySelector("#r-board .closed-page button.closed-more[data-closed-next='60']"), null, { timeout: 5000 });
+  await tab.mouse.move(1, 1);
+  await page.evaluate((name) => {
+    const bh = window.__bh, s = bh.scroller();
+    s.scrollTop += bh.section(name).getBoundingClientRect().top - bh.viewTop(s) - 70;
+  }, name);
+  await waitQuiet(page);
+  const initial = await page.evaluate(() => window.__bh.closedSnapshot());
+  assert(initial.pages === 1 && initial.cursors.join() === "60", `real closed-more click did not expand exactly one page: ${JSON.stringify(initial)}`);
+  assert(new Set(initial.identities).size === initial.identities.length, "fixture already contains duplicate topic identities");
+  log(`closed fixture: ${fixture.inventory} closed topics; real closed-more click expanded one page`);
+  return { ...opened, fixture, initial };
+}
+
+function assertClosedIdentity(snapshot, initial, cursor) {
+  assert(new Set(snapshot.identities).size === snapshot.identities.length, `duplicate topic identities: ${JSON.stringify(snapshot)}`);
+  assert(JSON.stringify(snapshot.identities) === JSON.stringify(initial.identities), `topic identity set lost or gained a topic: ${JSON.stringify(snapshot)}`);
+  assert(snapshot.pages === initial.pages && snapshot.cursors.join() === String(cursor), `closed-page reconciliation changed pages or cursor unexpectedly: ${JSON.stringify(snapshot)}`);
+}
+
+async function startClosing(ctx, opened) {
+  const { page, names, initial } = opened, name = names[0];
+  const before = await page.evaluate((name) => {
+    const bh = window.__bh, n = bh.section(name), s = bh.scroller(), r = n.getBoundingClientRect();
+    if (Math.min(r.bottom, bh.viewBottom(s)) - Math.max(r.top, bh.viewTop(s)) < Math.min(48, r.height)) throw new Error("closing fixture not sufficiently visible");
+    bh.events = []; bh.startSampler([name]);
+    return { at: window.WsCards.placement(n), order: bh.topics().map((n) => n.getAttribute("data-topic")) };
+  }, name);
+  assertChanged(await page.evaluate(() => window.__bh.update([], [], { transition: "close" })), names);
+  await sleep(450);
+  await checkStationary(ctx, page, names, "visible close folds in place");
+  await waitQuiet(page);
+  const after = await page.evaluate((name) => {
+    const bh = window.__bh, n = bh.section(name), h = window.WsCards.held(name);
+    return { held: h, order: Array.from(bh.board_().children).filter((n) => n.matches("section.topic") && (!n.classList.contains("closed") || n.getAttribute("data-topic") === name)).map((n) => n.getAttribute("data-topic")), closed: n.classList.contains("closed"), folded: !!n.querySelector("details.tdoc:not([open]) iframe.doc-frame"), openFolds: n.querySelectorAll("details.tdoc[open], details.topic-stream[open], details.settled[open]").length, snapshot: bh.closedSnapshot() };
+  }, name);
+  assert(after.held && after.held.closed && after.held.at === before.at, `visible close did not retain its old placement: ${JSON.stringify(after)}`);
+  assert(after.closed && after.folded && after.openFolds === 0, "closing hold did not take the server's folded closed rendering");
+  assert(JSON.stringify(after.order) === JSON.stringify(before.order), "closing hold left its old open-flow slot");
+  assertClosedIdentity(after.snapshot, initial, 61);
+  log("ok: visible close is folded at its old placement, with no duplicate/lost topic and cursor 61");
+  return before;
+}
+
+async function scenarioHoldClose(ctx) {
+  const opened = await prepareClosing(ctx), { page, names, initial } = opened;
+  await startClosing(ctx, opened);
+  const tracked = await scrollOut(page, names);
+  await checkRelease(ctx, page, names, tracked, true);
+  const released = await page.evaluate(() => window.__bh.closedSnapshot());
+  assertClosedIdentity(released, initial, 61);
+
+  // An independent page receives the identical synthetic server close while
+  // the target is offscreen. Compare the actual morph's no-hold result, not
+  // just an arithmetic expectation for its pagination.
+  const control = await prepareClosing(ctx);
+  assert(control.names[0] === names[0], "no-hold control selected a different topic");
+  await control.page.evaluate(() => { window.__bh.scroller().scrollTop = 0; });
+  await waitQuiet(control.page);
+  assert(await control.page.evaluate((name) => {
+    const bh = window.__bh; return bh.section(name).getBoundingClientRect().top >= bh.viewBottom(bh.scroller());
+  }, names[0]), "no-hold control target is not offscreen");
+  assertChanged(await control.page.evaluate(() => window.__bh.update([], [], { transition: "close" })), names);
+  await waitQuiet(control.page);
+  assert(await control.page.evaluate((name) => !window.WsCards.held(name), names[0]), "offscreen control unexpectedly started a hold");
+  const unheld = await control.page.evaluate(() => window.__bh.closedSnapshot());
+  assertClosedIdentity(unheld, control.initial, 61);
+  assert(JSON.stringify(released) === JSON.stringify(unheld), `held release differs from no-hold identity/pagination result: ${JSON.stringify({ released, unheld })}`);
+  log("ok: closing hold released to the server closed head; identities and data-closed-next match the no-hold path");
+}
+
+async function scenarioHoldReopen(ctx) {
+  const opened = await prepareClosing(ctx), { page, names, initial, fixture } = opened, name = names[0];
+  const before = await startClosing(ctx, opened);
+  await page.evaluate((name) => {
+    const bh = window.__bh; bh.oldClosingHold = window.WsCards.held(name); bh.startSampler([name]);
+  }, name);
+  const result = await page.evaluate(() => window.__bh.update([], [], { transition: "reopen" }));
+  // Reopening pulls the former cap tail out of the fetched page into the
+  // capped section. morphBoard replaces that node as well as the reopened one.
+  assertChanged(result, [name, fixture.promoted]);
+  await sleep(450);
+  await checkStationary(ctx, page, names, "closing hold reopens as a rise");
+  await waitQuiet(page);
+  const reopened = await page.evaluate((name) => {
+    const bh = window.__bh, h = window.WsCards.held(name);
+    return { held: h, fresh: h !== bh.oldClosingHold, closed: bh.section(name).classList.contains("closed"), order: bh.topics().map((n) => n.getAttribute("data-topic")), snapshot: bh.closedSnapshot() };
+  }, name);
+  assert(reopened.fresh && reopened.held && !reopened.held.closed && reopened.held.at === before.at && !reopened.closed, `reopen did not replace the closing hold with a rise at the original placement: ${JSON.stringify(reopened)}`);
+  assert(JSON.stringify(reopened.order) === JSON.stringify(before.order), "reopened rising hold left its old slot");
+  assertClosedIdentity(reopened.snapshot, initial, 60);
+  log("ok: in-view reopen lapses the closing hold and starts a fresh rising hold at the old place; closed cursor restored to 60");
+}
+
 const SCENARIOS = {
   keep: scenarioKeep,
   observer: scenarioObserver,
@@ -1001,6 +1199,8 @@ const SCENARIOS = {
   "hold-batch": scenarioHoldBatch,
   "hold-hidden": scenarioHoldHidden,
   "hold-blur": scenarioHoldBlur,
+  "hold-close": scenarioHoldClose,
+  "hold-reopen": scenarioHoldReopen,
 };
 
 // --- main ----------------------------------------------------------------------
@@ -1010,7 +1210,7 @@ async function main() {
   const name = args._[0];
   if (name === "serve") return serve(args);
   if (!name || !SCENARIOS[name] || !args.url || args.url === true) {
-    console.error("usage: node scripts/board-headless.mjs serve [--topics N] [--keep-tmp]");
+    console.error("usage: node scripts/board-headless.mjs serve [--topics N] [--closed N] [--keep-tmp]");
     console.error(`       node scripts/board-headless.mjs <${Object.keys(SCENARIOS).join("|")}> --url <session page> [--width W] [--height H] [--headed]`);
     process.exit(2);
   }

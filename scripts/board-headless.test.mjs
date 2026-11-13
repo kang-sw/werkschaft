@@ -67,3 +67,33 @@ test("observer waits for its own visible report despite cached seen visibility",
   assert.equal(firstWait, false);
   assert.equal(win.__bh.outs, 1, "repeated zero reports must still produce exactly one onOut");
 });
+
+function extractedFunction(name) {
+  const source = harness.match(new RegExp(`  function ${name}\\([^]*?\\n  }|^function ${name}\\([^]*?\\n}`, "m"));
+  assert.ok(source, `missing harness function ${name}`);
+  return vm.runInNewContext(`(${source[0]})`, {
+    assert: (value, message) => assert.ok(value, message),
+  });
+}
+
+test("closed fixture order shifts the cap tail into pages and restores it on reopen", () => {
+  const order = extractedFunction("closedOrder");
+  const inventory = Array.from({ length: 65 }, (_, i) => `C${65 - i}`);
+  const closed = Array.from(order(inventory, "T09", true));
+  assert.equal(closed.length, 66);
+  assert.deepEqual(closed.slice(0, 30), ["T09", ...inventory.slice(0, 29)]);
+  assert.equal(closed[30], inventory[29], "former cap tail must become the first paged topic");
+  assert.deepEqual(closed.slice(30, 61), inventory.slice(29, 60), "loaded page retains its topics plus the displaced cap tail");
+  assert.equal(closed.length - 61, inventory.length - 60, "unloaded remainder is unchanged");
+  assert.deepEqual(Array.from(order(closed, "T09", false)), inventory);
+  assert.deepEqual(inventory, Array.from({ length: 65 }, (_, i) => `C${65 - i}`), "inventory input is not mutated");
+});
+
+test("closed snapshot contract rejects duplication, loss, and cursor drift", () => {
+  const check = extractedFunction("assertClosedIdentity");
+  const initial = { identities: ["C01", "T09"], pages: 1, cursors: ["60"] };
+  check({ ...initial, cursors: ["61"] }, initial, 61);
+  assert.throws(() => check({ ...initial, identities: ["C01", "C01", "T09"] }, initial, 60), /duplicate/);
+  assert.throws(() => check({ ...initial, identities: ["C01"] }, initial, 60), /lost or gained/);
+  assert.throws(() => check(initial, initial, 61), /cursor/);
+});
