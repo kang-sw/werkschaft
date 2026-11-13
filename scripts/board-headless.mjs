@@ -31,6 +31,10 @@
 //             waits for a fresh first-zero visibility report on the next show.
 //   hold-blur A board answer-note textarea defers a swap until blur; that
 //             still swap retains the hold and compensation without animation.
+//   hold-page  Load a real closed page after a rising hold, with no board swap;
+//             release preserves its identities/cursor and batches exactly once.
+//   hold-maximize  Maximize a held topic during an active keep; the sheet ends
+//             that session and a late frame height starts no compensation.
 //   hold-close  With serve --closed 65, expand one closed page, close a visible
 //             topic folded in place, then release to the closed head; compare
 //             identities and pagination with an offscreen, no-hold close.
@@ -363,6 +367,14 @@ const IN_PAGE = () => {
   bh.viewBottom = (s) => (s === document.scrollingElement ? innerHeight : Math.min(innerHeight, s.getBoundingClientRect().top + s.clientTop + s.clientHeight));
   bh.topics = () => q("section.topic[data-topic]", bh.board_()).filter((n) => !n.classList.contains("closed"));
   bh.section = (name) => q("section.topic[data-topic]", bh.board_()).find((n) => n.getAttribute("data-topic") === name) || null;
+  bh.closedSnapshot = () => {
+    const board = bh.board_();
+    return {
+      identities: q("section.topic[data-topic]", board).map((n) => n.getAttribute("data-topic")).sort(),
+      cursors: q("button.closed-more[data-closed-next]", board).map((n) => n.getAttribute("data-closed-next")),
+      pages: q(".closed-page", board).length,
+    };
+  };
   // Topics by where they stand against the scroller's viewport.
   bh.layout = () => {
     const s = bh.scroller(), top = bh.viewTop(s), bottom = bh.viewBottom(s);
@@ -584,14 +596,6 @@ const PHASE3_IN_PAGE = async (name) => {
     button.textContent = button.textContent.replace(/\d+/, String(remaining));
     box.insertBefore(button, marker); marker.remove();
     state.closing = closing;
-  };
-  bh.closedSnapshot = () => {
-    const board = bh.board_(), all = Array.from(board.querySelectorAll("section.topic[data-topic]"));
-    return {
-      identities: names(all).sort(),
-      cursors: Array.from(board.querySelectorAll("button.closed-more[data-closed-next]")).map((n) => n.getAttribute("data-closed-next")),
-      pages: board.querySelectorAll(".closed-page").length,
-    };
   };
   return { promoted: bh.phase3.promoted, inventory: inventory.length };
 };
@@ -926,8 +930,15 @@ async function checkStationary(ctx, page, names, label, noMotion = false) {
   if (noMotion) ctx.check(transform <= 0.01, `${label}: a still swap animated with translateY ${transform.toFixed(2)}px`);
 }
 
+function assertTopicOrder(actual, expected) {
+  assert(JSON.stringify(actual) === JSON.stringify(expected), `hold changed logical topic order: [${actual}], expected [${expected}]`);
+}
+
 async function startHolds(ctx, page, names) {
-  await page.evaluate((names) => window.__bh.startSampler(names), names);
+  const originalOrder = await page.evaluate((names) => {
+    const bh = window.__bh; bh.startSampler(names);
+    return bh.topics().map((n) => n.getAttribute("data-topic"));
+  }, names);
   assertChanged(await page.evaluate((names) => window.__bh.update(names), names), names);
   const held = await page.evaluate((names) => names.map((n) => window.WsCards.held(n)), names);
   if (!held.every(Boolean)) {
@@ -939,10 +950,12 @@ async function startHolds(ctx, page, names) {
     }));
     throw new Failure(`visible rise failed to hold: ${JSON.stringify(held)}; guard evidence: ${JSON.stringify(guards)}`);
   }
+  assertTopicOrder(await page.evaluate(() => window.__bh.topics().map((n) => n.getAttribute("data-topic"))), originalOrder);
   await sleep(450); // includes the entire 200ms board motion, not just its end
   await checkStationary(ctx, page, names, "visible rise");
   await waitQuiet(page);
   assert(await page.evaluate((names) => names.every((n) => !!window.WsCards.held(n)), names), "hold disappeared while its topic remained visible");
+  assertTopicOrder(await page.evaluate(() => window.__bh.topics().map((n) => n.getAttribute("data-topic"))), originalOrder);
 }
 
 // Set the new reading position and capture its baseline in the SAME task,
@@ -1093,6 +1106,75 @@ async function scenarioHoldBlur(ctx) {
   log("ok: answer-input blur landed the deferred swap with hold and compensation");
 }
 
+async function scenarioHoldPage(ctx) {
+  const { page, names } = await prepareHolds(ctx);
+  await startHolds(ctx, page, names);
+  const before = await page.evaluate(() => {
+    const bh = window.__bh, button = bh.board_().querySelector("button.closed-more[data-closed-next]");
+    if (!button || button.getAttribute("data-closed-next") !== "30") throw new Error("hold-page needs an unexpanded closed cap; use serve --closed 65");
+    return { snapshot: bh.closedSnapshot(), hash: bh.board_().getAttribute("data-h") };
+  });
+  // Playwright click would scroll this bottom-of-board control into view and
+  // release the hold first. DOM click still runs the real delegated handler,
+  // fetch and loadClosed replacement, without changing the reading position.
+  await page.evaluate(() => window.__bh.board_().querySelector("button.closed-more[data-closed-next]").click());
+  await page.waitForFunction(() => document.querySelector("#r-board .closed-page button.closed-more[data-closed-next='60']"), null, { timeout: 5000 });
+  const loaded = await page.evaluate((names) => {
+    const bh = window.__bh;
+    bh.loadedClosedPage = bh.board_().querySelector(".closed-page");
+    bh.loadedClosedTopics = Array.from(bh.loadedClosedPage.querySelectorAll("section.topic[data-topic]"));
+    return { snapshot: bh.closedSnapshot(), held: names.every((n) => !!window.WsCards.held(n)), hash: bh.board_().getAttribute("data-h") };
+  }, names);
+  assert(loaded.held, "hold released before the real closed page finished loading");
+  assert(loaded.hash === before.hash, "board swap intervened between hold and closed-page load");
+  assert(loaded.snapshot.pages === 1 && loaded.snapshot.identities.length === before.snapshot.identities.length + 30 && before.snapshot.identities.every((n) => loaded.snapshot.identities.includes(n)), "closed-page load lost topics or did not add the next 30 topics");
+  assertClosedIdentity(loaded.snapshot, loaded.snapshot, 60);
+  log("ok: real closed-more fetch loaded 30 topics after the hold, without a board swap or premature release");
+  await waitQuiet(page);
+  const tracked = await scrollOut(page, names);
+  await checkRelease(ctx, page, names, tracked);
+  const released = await page.evaluate(() => {
+    const bh = window.__bh;
+    return { snapshot: bh.closedSnapshot(), samePage: bh.loadedClosedPage.isConnected && bh.loadedClosedPage === bh.board_().querySelector(".closed-page"), sameTopics: bh.loadedClosedTopics.every((n) => n.isConnected && bh.section(n.getAttribute("data-topic")) === n), hash: bh.board_().getAttribute("data-h") };
+  });
+  assert(released.samePage && released.sameTopics && released.hash === before.hash, "release replaced the fetched page/topic nodes or a board swap intervened");
+  assertClosedIdentity(released.snapshot, loaded.snapshot, 60);
+  log("ok: one release/settle/new keep retained the fetched page, topic identities and cursor 60");
+}
+
+async function scenarioHoldMaximize(ctx) {
+  const { page, names } = await prepareHolds(ctx), name = names[0];
+  // The swap, active-session check and real maximize click share one task.
+  // No quiet wait can let the session expire before the callback is exercised.
+  const opened = await page.evaluate(async (name) => {
+    const bh = window.__bh, order = bh.topics().map((n) => n.getAttribute("data-topic"));
+    const update = await bh.update([name]);
+    if (!window.WsCards.held(name)) throw new Error("maximize fixture did not start a visible hold");
+    if (!bh.keeping()) throw new Error("maximize fixture has no active board keep session");
+    const n = bh.section(name), button = n.querySelector(".tbar .d-max");
+    if (!button) throw new Error("topic has no real maximize button");
+    button.click();
+    return { update, order, actualOrder: bh.topics().map((n) => n.getAttribute("data-topic")), maximized: window.WsCards.maximized() && n.hasAttribute("data-max"), ended: !bh.keeping(), writes: bh.writesOn(bh.scroller()), keepCalls: bh.events.filter((e) => e.type === "start" || e.type === "reanchor").length };
+  }, name);
+  assertChanged(opened.update, names);
+  assertTopicOrder(opened.actualOrder, opened.order);
+  assert(opened.maximized && opened.ended, "real topic maximize callback did not end the active board keep session");
+  log("ok: real topic maximize button ended the active board keep session before sheet layout");
+  // Let the swapped-in frame take its place normally. Do not alter wbKeep,
+  // the height callback, or any viewing guard to manufacture coverage.
+  await page.waitForFunction((name) => !window.__bh.section(name).querySelector("iframe.doc-frame-next"), name, { timeout: 5000 });
+  assert(await page.evaluate((name) => !!window.__bh.section(name).querySelector("iframe.doc-frame").wbKeep, name), "swapped-in frame no longer has its pending late-height keep marker");
+  await growFrame(page, name, 300);
+  await sleep(450);
+  const after = await page.evaluate((name) => {
+    const bh = window.__bh;
+    return { maximized: window.WsCards.maximized() && bh.section(name).hasAttribute("data-max"), keep: !!bh.keeping(), writes: bh.writesOn(bh.scroller()), keepCalls: bh.events.filter((e) => e.type === "start" || e.type === "reanchor").length };
+  }, name);
+  assert(after.maximized && !after.keep, "late frame height started compensation under the maximized topic");
+  assert(after.writes === opened.writes && after.keepCalls === opened.keepCalls, `late frame height wrote scrollTop or called keep under maximize: ${JSON.stringify({ opened, after })}`);
+  log(`ok: late swapped-in body grew 300px under maximize; no compensation calls or scrollTop writes (${opened.writes} -> ${after.writes})`);
+}
+
 async function prepareClosing(ctx) {
   const opened = await prepareHolds(ctx), { page, tab, names } = opened, name = names[0];
   const fixture = await page.evaluate(PHASE3_IN_PAGE, name);
@@ -1199,6 +1281,8 @@ const SCENARIOS = {
   "hold-batch": scenarioHoldBatch,
   "hold-hidden": scenarioHoldHidden,
   "hold-blur": scenarioHoldBlur,
+  "hold-page": scenarioHoldPage,
+  "hold-maximize": scenarioHoldMaximize,
   "hold-close": scenarioHoldClose,
   "hold-reopen": scenarioHoldReopen,
 };

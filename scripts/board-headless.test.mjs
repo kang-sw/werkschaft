@@ -76,6 +76,14 @@ function extractedFunction(name) {
   });
 }
 
+test("logical hold order assertion rejects a wrong slot even with unchanged screen y", () => {
+  const check = extractedFunction("assertTopicOrder");
+  const original = ["a", "b", "t", "u"];
+  check(["a", "b", "t", "u"], original);
+  assert.throws(() => check(["a", "t", "b", "u"], original), /logical topic order/);
+  assert.throws(() => check(["a", "b", "u"], original), /logical topic order/);
+});
+
 test("closed fixture order shifts the cap tail into pages and restores it on reopen", () => {
   const order = extractedFunction("closedOrder");
   const inventory = Array.from({ length: 65 }, (_, i) => `C${65 - i}`);
