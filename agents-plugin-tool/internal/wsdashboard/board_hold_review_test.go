@@ -8,14 +8,14 @@ start(); var a = node("a"), b = node("b"), u = node("u"), t = topic("t", 400);
 update([t, a, b, u, reply()]); geo(t, 100);
 var card = page.W.open("k", { name: "C" });
 page.W.move(card.el, { pin: false, after: b, before: t });
-check("drop between a normal and held neighbor uses their flow times", names(page.board), ["PINS", "a", "b", "C", "t", "u", "reply"]);
+check("drop between a normal and held neighbor uses their flow times", names(page.board), ["TOOLBAR", "PINS", "a", "b", "C", "t", "u", "reply"]);
 card.close();
 page.W.move(t, { pin: false, after: a, before: b });
 var hand = page.W.placement(t);
-check("an explicit hand move lapses the hold and owns placement", [page.W.held("t"), hand > 200 && hand < 300, names(page.board)], [null, true, ["PINS", "a", "t", "b", "u", "reply"]]);
+check("an explicit hand move lapses the hold and owns placement", [page.W.held("t"), hand > 200 && hand < 300, names(page.board)], [null, true, ["TOOLBAR", "PINS", "a", "t", "b", "u", "reply"]]);
 var next = topic("t", 500);
 update([next, a, b, u, reply()]);
-check("a later own update holds at the new hand place, not the old hold", [page.W.held("t").at, names(page.board)], [hand, ["PINS", "a", "t", "b", "u", "reply"]]);
+check("a later own update holds at the new hand place, not the old hold", [page.W.held("t").at, names(page.board)], [hand, ["TOOLBAR", "PINS", "a", "t", "b", "u", "reply"]]);
 page.W.move(next, { pin: true, index: 0 });
 check("drag-pin lapses the hold just as the pin button does", [page.W.held("t"), pinsOf()], [null, ["t"]]);
 
@@ -24,7 +24,7 @@ start(); a = node("a"); b = node("b"); u = node("u");
 t = topic("t", 0, true);
 update([a, b, u, t, reply()]);
 page.W.move(t, { pin: false, after: a, before: b });
-check("hand-moving a closing hold releases it into the closed section", [page.W.held("t"), names(page.board)], [null, ["PINS", "a", "b", "u", "t/c", "reply"]]);
+check("hand-moving a closing hold releases it into the closed section", [page.W.held("t"), names(page.board)], [null, ["TOOLBAR", "PINS", "a", "b", "u", "t/c", "reply"]]);
 process.stdout.write(bad.join("\n"));`)
 }
 

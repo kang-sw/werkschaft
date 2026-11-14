@@ -484,6 +484,10 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 .achip.mchip { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
 .achip.mchip .anote { font-style: italic; }
 .achip.mchip .anote::before { content: none; }
+/* a picked page element and a console block: mention capsules whose bold
+   part is a selector (clipped, monospace) or the error count */
+.achip.pchip b { font-family: var(--wb-mono); font-weight: 600; min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.achip.cchip { box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
 /* the floating button by a board selection that adds it as a mention */
 .wbmention { position: fixed; z-index: 60; border: 0; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--wb-primary-fg); background: var(--wb-primary); box-shadow: var(--wb-shadow-hi); }
 .wbmention:hover { background: color-mix(in srgb, var(--wb-primary) 85%, var(--wb-fg)); }
@@ -546,12 +550,10 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
    pressure (.hi) stays. */
 .r-ctx:empty, .r-sline:empty { display: none; }
 .r-sline { container-type: inline-size; }
-/* the composer's last row: the sline region, and on a page that offers
-   terminals the terminal slot beside it (outside the region, so a swap
-   keeps the slot); the row collapses with an empty region and no slot */
+/* The composer's status row collapses when its region is empty. */
 .cfoot { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .cfoot > .r-sline { flex: 1 1 auto; min-width: 0; }
-.cfoot:has(> .r-sline:empty):not(:has(> .tslot)) { display: none; }
+.cfoot:has(> .r-sline:empty) { display: none; }
 .sb { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 12px; min-width: 0; font-size: 12.5px; line-height: 1.3; padding: 0 2px; }
 .sb .i { width: 13px; height: 13px; }
 .sb-top { flex-wrap: nowrap; padding-top: 2px; }
@@ -645,9 +647,9 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 .bcard.drag .bc-body { pointer-events: none; }
 .bcard.flash .bc-in { animation: bc-flash .9s ease-out; }
 @keyframes bc-flash { from { box-shadow: 0 0 0 2px var(--wb-primary), var(--wb-shadow-hi); } to { box-shadow: var(--wb-shadow); } }
-.bc-scrim { position: fixed; inset: 0; z-index: 47; background: var(--scrim); }
+.bc-scrim { position: fixed; inset: 0; z-index: calc(var(--z-modal) - 1); background: var(--scrim); }
 .bc-scrim[hidden] { display: none; }
-.bcard[data-max] .bc-in { position: fixed; z-index: 48; top: 52px; left: 16px; right: 16px; bottom: 12px; box-shadow: var(--wb-shadow-hi); }
+.bcard[data-max] .bc-in { position: fixed; z-index: var(--z-modal); top: 52px; left: 16px; right: 16px; bottom: 12px; box-shadow: var(--wb-shadow-hi); }
 .bcard[data-max] .bc-body { display: block; flex: 1 1 0; height: auto !important; }
 .bcard[data-max] .bc-folded, .bcard[data-max] .bc-grip, .bcard[data-max] .bc-pin, .bcard[data-max] .bc-fold, .bcard[data-max] .bc-max, .bcard[data-max] .bc-close { display: none; }
 .bcard[data-max] .bc-min { display: inline-grid; }
@@ -660,7 +662,7 @@ details.peer > summary:hover { background: color-mix(in srgb, var(--wb-muted) 60
 .tbar .d-max, .tbar .d-min { color: inherit; opacity: .45; }
 .tbar:hover .d-max, .tbar:hover .d-min, .tbar .d-max:focus-visible, .tbar .d-min:focus-visible { opacity: .9; }
 .tbar > .d-min, summary > .d-min { display: none; }
-section.topic[data-max], details.entry-panel[data-max] { position: fixed; z-index: 48; top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); }
+section.topic[data-max], details.entry-panel[data-max] { position: fixed; z-index: var(--z-modal); top: 52px; left: 16px; right: 16px; bottom: 12px; margin: 0; overflow: auto; overscroll-behavior: contain; box-shadow: var(--wb-shadow-hi); }
 section.topic[data-max] { background: var(--wb-card); }
 section.topic[data-max] > .tophead, details.entry-panel[data-max] > summary { position: sticky; top: 0; z-index: 2; }
 details.entry-panel[data-max] > summary { background: var(--wb-bg); cursor: default; }
@@ -668,6 +670,47 @@ section.topic[data-max] > .tophead > .tbar > .d-max, section.topic[data-max] > .
 section.topic[data-max] > .tophead > .tbar > .d-min, details.entry-panel[data-max] > summary > .d-min { display: inline-grid; }
 @media (max-width: 640px) { section.topic[data-max], details.entry-panel[data-max] { top: 46px; left: 8px; right: 8px; bottom: 8px; } }
 @media (prefers-reduced-motion: reduce) { .bcard.flash .bc-in { animation: none; } .bc-grip::after { transition: none; } }
+
+/* ===== overview picker (overview.js) =====
+   Only the view folds: no card record or disclosure is changed. Keeping
+   off-screen items renderable avoids remembered unfolded intrinsic sizes. */
+:root[data-overview] body { background: color-mix(in srgb, var(--wb-bg) 28%, #000); }
+:root[data-overview] :is(.dwrap > .top, #rail, .composer, .convo, .fpane, .chead, .tabbar, .r-tree, .splitter, .dr-handle) { filter: brightness(.28) saturate(.4); }
+:root[data-overview] .r-board :is(section.topic, .bcard) { content-visibility: visible !important; cursor: pointer; }
+:root[data-overview] .r-board section.topic:not([data-overview-motion]) > :not(.tophead),
+:root[data-overview] .r-board .tophead > .tnote,
+:root[data-overview] .r-board .bcard:not([data-overview-motion]) :is(.bc-body, .bc-grip, .bc-folded),
+:root[data-overview] .r-board > .reply { display: none !important; }
+:root[data-overview] .r-board .tophead, :root[data-overview] .r-board .bc-hd { position: static !important; }
+:root[data-overview] .r-board .trecap .rtext { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+:root[data-overview] .r-board :is(.tnote-toggle, .d-max, .d-min, .bc-acts, .bc-fold, .bc-max, .bc-close),
+:root[data-overview] .r-board .tpin:not([aria-pressed="true"]),
+:root[data-overview] .r-board .bc-pin:not([aria-pressed="true"]) { opacity: 0; pointer-events: none; }
+:root[data-overview] .r-board :is(.tpin, .bc-pin)[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); pointer-events: none; }
+:root[data-overview] .r-board :is(section.topic, .bcard) { position: relative; margin-bottom: 6px; }
+:root[data-overview] .r-board :is(section.topic, .bcard):is(:hover, :focus-visible) { outline: 1px solid var(--wb-primary); outline-offset: -1px; }
+.overview-here::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--wb-primary); z-index: 3; pointer-events: none; }
+:root[data-overview][data-pincol] .r-board > .bpins { border: 0; padding: 0; margin-bottom: 0; }
+:root[data-overview][data-pincol] .r-board > .bpins::before { display: none; }
+:root[data-overview]:not([data-pincol]) .r-board > .bpins::before { filter: brightness(.28) saturate(.4); }
+:root[data-overview] .r-board > .bpins:not(:empty) { display: flow-root; }
+.r-board [data-overview-motion], .bpins [data-overview-motion] { content-visibility: visible !important; position: relative; }
+:is(.r-board, .bpins) [data-overview-motion] :is(.tophead, .bc-hd) { position: static !important; }
+:is(.r-board, .bpins) [data-overview-motion] .trecap .rtext { display: block; overflow: hidden; }
+.overview-spacer, .overview-slot { flex: none; pointer-events: none; }
+.overview-ghost { position: fixed; z-index: 46; pointer-events: none; box-sizing: border-box; overflow: hidden; border-radius: var(--wb-radius); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.overview-ghost > .tophead, .overview-ghost > .bc-hd { position: static !important; }
+.overview-ghost .rtext { overflow: hidden; }
+.overview-ghost :is(.tnote-toggle, .d-max, .d-min, .bc-acts, .bc-fold, .bc-max, .bc-close) { opacity: 0; }
+.overview-ghost-body { height: 100%; background: var(--wb-card); }
+:root[data-shell] :is(.dwrap > .top, #rail), .dash :is(.dwrap > .top, #rail, .composer, .convo, .fpane, .chead, .tabbar, .r-tree, .splitter, .dr-handle) { transition: filter 240ms cubic-bezier(.2,.8,.2,1); }
+.overview-spacer { flex: none; pointer-events: none; }
+.overview-flash { animation: overview-flash 1.2s ease-out; }
+@keyframes overview-flash { from { outline: 3px solid var(--wb-primary); outline-offset: 0; } to { outline: 0 solid transparent; outline-offset: 3px; } }
+@media (prefers-reduced-motion: reduce) {
+  .overview-flash { animation: none; outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+  :root[data-shell] :is(.dwrap > .top, #rail), .dash :is(.dwrap > .top, #rail, .composer, .convo, .fpane, .chead, .tabbar, .r-tree, .splitter, .dr-handle) { transition: none; }
+}
 
 /* ===== preview cards (preview.js) =====
    What a preview card's body holds, one per kind the preview route
@@ -717,23 +760,25 @@ section.topic[data-max] > .tophead > .tbar > .d-min, details.entry-panel[data-ma
 .tm-end .btn { flex: none; height: 24px; font-size: 12px; font-weight: 700; color: var(--wb-fg); }
 .bcard[data-exited] .bc-kind { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
 .tm-fold { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
-/* the "+ Terminal" button (terminal.js) in its slot at the right end of the
-   composer's status line (dashboard.tmpl cfoot): an icon button whose
-   negative margin keeps the line's height, so showing it moves nothing. A
-   page without a composer fixes the slot at its bottom right (.tfix), and
-   its board's sticky copy-answers bar keeps clear of it. The
-   folder popover opens above the button, right-aligned to it; terminal.js
-   moves it right while its left edge would leave the viewport. */
-.tslot { position: relative; flex: none; display: flex; margin-left: auto; }
-.tslot.tfix { position: fixed; right: 16px; bottom: 16px; z-index: 30; }
-.tnew { width: 24px; height: 22px; margin: -3px -2px -3px 0; padding: 0; background: transparent; color: var(--wb-muted-fg); }
-.tnew:hover, .tnew:focus-visible { background: var(--wb-muted); color: var(--wb-fg); }
-.tnew .li { width: 15px; height: 15px; }
-.tnew[aria-expanded="true"] { background: var(--wb-primary); color: var(--wb-primary-fg); }
-.tfix .tnew { width: 36px; height: 36px; margin: 0; background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); }
-.tfix .tnew .li { width: 18px; height: 18px; }
-body:has(> .tfix) .r-board .reply { margin-right: 44px; }
-.tpop { position: absolute; bottom: calc(100% + 8px); right: 0; z-index: 20; width: 340px; max-width: calc(100vw - 16px); background: var(--wb-card); color: var(--wb-fg); border-radius: 10px; box-shadow: var(--wb-shadow-hi); padding: 8px; }
+/* Board infrastructure, not a card: it scrolls with the board and never
+   joins the topic rail or the drag flow. Collapse by its own column width. */
+.board-toolbar { container: board-toolbar / inline-size; flex: none; position: relative; z-index: 3; min-width: 0; margin-bottom: 10px; border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-card); }
+.board-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 7px 8px; }
+.board-action { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border: 1px solid transparent; border-radius: 8px; background: var(--wb-muted); color: var(--wb-fg); font: inherit; font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.board-action .li { width: 14px; height: 14px; flex: none; }
+.board-action:hover, .board-action:focus-visible { border-color: var(--wb-muted-fg); }
+.board-action[aria-pressed="true"], .tnew[aria-expanded="true"], .wnew[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); color: var(--wb-primary); border-color: color-mix(in srgb, var(--wb-primary) 45%, transparent); }
+.board-action kbd { font: 600 10.5px ui-monospace, Menlo, monospace; color: var(--wb-muted-fg); border: 1px solid var(--wb-line); border-radius: 4px; padding: 0 4px; }
+.board-count { margin-left: auto; font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; }
+.board-term-slot, .board-web-slot { position: relative; display: flex; flex: none; }
+.board-term-slot:empty, .board-web-slot:empty { display: none; }
+@container board-toolbar (max-width: 540px) {
+  .board-action:not(.board-overview) .board-label, .board-action kbd { display: none; }
+  .board-action:not(.board-overview) { padding-inline: 8px; }
+}
+/* The folder popover opens below the toolbar button; terminal.js keeps it
+   inside the viewport and gives its options a scroll box when necessary. */
+.tpop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 20; box-sizing: border-box; width: 340px; max-width: calc(100vw - 16px); overflow: auto; background: var(--wb-card); color: var(--wb-fg); border-radius: 10px; box-shadow: var(--wb-shadow-hi); padding: 8px; }
 .tpop[hidden] { display: none; }
 .tpop .lb { font-size: 11px; font-weight: 800; color: var(--wb-muted-fg); margin: 2px 4px 6px; }
 .tpop .lb + .topts { margin-bottom: 8px; }
@@ -748,6 +793,28 @@ body:has(> .tfix) .r-board .reply { margin-right: 44px; }
 .tprow .btn.pr { background: var(--wb-primary); color: var(--wb-primary-fg); }
 .tpop.busy { cursor: progress; }
 .tpop button:disabled, .tpop input:disabled { opacity: .6; }
+
+/* ===== web cards (webcard.js) =====
+   The body holds the address bar, a note (a refusal, or a page that did
+   not come up), and the frame of the card's wrapper, which fills the rest.
+   The header's pick toggle shows pressed while the page is in pick mode;
+   the attach button carries the page's error count. "+ Web" stands in the
+   status-line slot beside "+ Terminal" and shares its popover's look. */
+.bcard[data-kind="web"] .bc-body, .bcard[data-kind="web"][data-max] .bc-body { display: flex; flex-direction: column; overflow: hidden; }
+.bcard[data-kind="web"][data-size="fold"] .bc-body { display: none; }
+.wc-bar { flex: none; display: flex; padding: 5px 8px; border-bottom: 1px solid var(--wb-muted); }
+.wc-bar .fpin { flex: 1 1 auto; min-width: 0; }
+.wc-note { flex: none; padding: 6px 12px; font-size: 12.5px; color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 8%, var(--wb-card)); overflow-wrap: anywhere; }
+.wc-note[hidden] { display: none; }
+.wc-frame { flex: 1 1 0; min-height: 0; width: 100%; border: 0; display: block; background: #fff; }
+.wc-frame[hidden] { display: none; }
+.bc-acts .ibtn:disabled { opacity: .3; cursor: default; background: transparent; }
+.ibtn.wc-pick[aria-pressed="true"] { background: color-mix(in srgb, var(--wb-primary) 18%, transparent); }
+.ibtn.wc-att { position: relative; }
+.wc-badge { position: absolute; top: -1px; right: -3px; min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box; border-radius: 999px; font-size: 9.5px; font-weight: 800; line-height: 14px; text-align: center; font-variant-numeric: tabular-nums; background: var(--wb-fail); color: var(--wb-card); pointer-events: none; }
+.wc-badge[hidden] { display: none; }
+.ibtn.wc-att:has(.wc-badge:not([hidden])) { opacity: 1; color: var(--wb-fail); }
+.tnew + .tnew { margin-left: 2px; }
 /* the holder card's terminals whose session is gone */
 .hdterms { display: grid; gap: 2px; }
 .hdsub { font-size: 11.5px; font-weight: 800; color: var(--wb-muted-fg); padding: 0 2px; }
@@ -898,14 +965,16 @@ body:has(> .tfix) .r-board .reply { margin-right: 44px; }
 @media (prefers-reduced-motion: reduce) { .fpane .fr .ch .li { transition: none; } }
 
 /* board-first page: no live layer; the board in one readable column that
-   the page scrolls */
+   the page scrolls. As in the live board column, topicResized owns band
+   height compensation: native document anchoring must not add it again. */
+:root[data-mode="board"] { overflow-anchor: none; }
 .dgrid.board { display: block; max-width: 900px; margin: 0 auto; }
 @media (min-width: 1600px) { .dgrid.board { margin: 0; } }
 
 /* A changed topic's next body frame loads over the frame it replaces,
    unseen and out of the layout, until it has loaded and drawn (the page
    script's board morph, frameGraft). */
-.doc-body.framed { position: relative; }
+.doc-body.framed { position: relative; z-index: var(--z-cards); }
 iframe.doc-frame.doc-frame-next { position: absolute; top: 0; left: 0; opacity: 0; pointer-events: none; }
 
 /* ===== drawer: the side panels pulled down from the top =====
@@ -925,7 +994,7 @@ iframe.doc-frame.doc-frame-next { position: absolute; top: 0; left: 0; opacity: 
    close, never a drag or a resize. The sheet shows every present panel as a
    card in a wrapping grid (below), or the git sheet (gitbody). */
 :root { --drhw: 0px; --dpad: 16px; }
-.drawer { position: fixed; top: 0; left: 0; right: 0; height: 0; z-index: 40; pointer-events: none; }
+.drawer { position: fixed; top: 0; left: 0; right: 0; height: 0; z-index: var(--z-panels); pointer-events: none; }
 .dr-in { position: relative; max-width: 1680px; margin: 0; }
 .dr-clip { position: absolute; top: var(--drtop, 48px); left: var(--dpad); right: var(--dpad); height: 0; overflow: hidden; pointer-events: auto; visibility: hidden; border-radius: 0 0 var(--wb-radius) var(--wb-radius); box-shadow: var(--wb-shadow-hi); }
 .drawer.open .dr-clip, .drawer.drag .dr-clip { visibility: visible; }
@@ -1531,6 +1600,7 @@ a[data-wl="file"]:not([href]) { color: inherit; }
   :root[data-pincol].rail-open .rail { transform: none; visibility: visible; transition: transform .22s cubic-bezier(.2, .7, .3, 1); }
   :root[data-pincol] .rscrim { display: block; position: fixed; inset: 0; z-index: 44; background: var(--scrim); opacity: 0; pointer-events: none; transition: opacity .22s; }
   :root[data-pincol].rail-open .rscrim { opacity: 1; pointer-events: auto; }
+  :root[data-pincol] .rail .rkids { margin-left: 10px; }
   :root[data-pincol] .top > .back { display: inline-flex; }
 }
 @media (min-width: 2200px) {
@@ -1602,32 +1672,51 @@ a[data-wl="file"]:not([href]) { color: inherit; }
 .rail .wsbody { padding-top: 2px; }
 .rail .rwt { padding: 4px 0 2px; }
 .rail .rwt.empty .wthd { opacity: .6; }
-.rail .wthd { display: flex; align-items: center; gap: 6px; padding: 2px 12px; font-size: 12px; font-weight: 800; color: var(--wb-muted-fg); min-width: 0; }
+.rail .wthd { display: flex; align-items: center; gap: 6px; padding: 2px 12px 2px 28px; font-size: 12px; font-weight: 800; color: var(--wb-muted-fg); min-width: 0; }
 .rail .wthd .i { width: 12px; height: 12px; }
 .rail .wthd .br { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .rail .wthd .wf { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .wthd .gs { margin-left: auto; font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rail .wsbody > .rsessions { margin-top: 4px; }
-.rail .rsessions { margin: 0 8px 0 18px; padding-left: 4px; border-left: 2px solid var(--wb-muted); }
+/* the hierarchy reads in three columns: the workspace icon at 12px, the
+   branch icon at 28px with the worktree's guide line under it, and the
+   harness icon at 49px; a row's grip takes the 14px between the guide line
+   and its harness icon */
+.rail .rsessions { margin: 0 8px 0 33px; padding-left: 0; border-left: 2px solid var(--wb-muted); }
 .rail .rended .rsessions { margin: 0; padding: 0; border: 0; }
 .rail .rended > summary { list-style: none; font-size: 11.5px; color: var(--wb-muted-fg); padding: 4px 8px 2px 14px; cursor: pointer; }
 .rail .rended > summary::-webkit-details-marker { display: none; }
 .rail .rended > summary::after { content: " \25b8"; }
 .rail .rended[open] > summary::after { content: " \25be"; }
 .rail .rended > summary:hover { color: var(--wb-primary); }
-.rail .rs { position: relative; display: flex; align-items: flex-start; gap: 0; border-radius: 6px; }
+.rail .rs { position: relative; display: flex; align-items: flex-start; gap: 0; padding-left: 14px; border-radius: 6px; }
 .rail .rs:hover { background: color-mix(in srgb, var(--wb-primary) 6%, var(--wb-card)); }
 .rail .rs.cur { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
 .rail .rs.ended { opacity: .75; }
 /* drag to reorder (dashboard.js, rail drag): a row or a workspace bar
-   selects no text and opens no long-press menu, so a held press drags;
-   the dragged one dims and a line shows where it lands */
+   selects no text and opens no browser long-press menu, so a held press
+   drags a bar and opens a row's own menu (the rail row menu); the dragged
+   one dims and a line shows where it lands */
 .rail .rs { -webkit-user-select: none; user-select: none; }
 .rail .rs, .rail .wsbar { -webkit-touch-callout: none; }
 .rail .rs.rdrag, .rail .rws.rdrag { opacity: .45; }
 .rdragging, .rdragging * { cursor: grabbing !important; }
 .rdrop { position: fixed; z-index: 46; height: 2px; border-radius: 1px; background: var(--wb-primary); opacity: .7; pointer-events: none; }
-.rail .star { width: 16px; height: 16px; margin: 6px 5px 0 4px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; background: transparent; border-radius: 4px; color: var(--wb-muted-fg); cursor: pointer; transition: opacity .12s; }
+/* a live row's grip, the only part of a row that drags (the rest is its
+   link): shown while the row is hovered or focused, always on a touch
+   screen, where it takes the touch from scrolling; over a place the drop is
+   refused the cursor says no and a hint beside the pointer says why */
+.rail .drgrip { position: absolute; left: 0; top: 0; bottom: 0; width: 14px; display: flex; justify-content: center; padding-top: 6px; box-sizing: border-box; color: var(--wb-muted-fg); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; opacity: 0; transition: opacity .12s; }
+.rail .drgrip .i { width: 10px; height: 14px; stroke-width: 2.4; }
+.rail .rs:hover .drgrip, .rail .rs:focus-within .drgrip { opacity: .7; }
+.rail .drgrip:hover { opacity: 1; color: var(--wb-fg); }
+@media (pointer: coarse) { .rail .drgrip { opacity: .55; } }
+.rdragging.drno, .rdragging.drno * { cursor: not-allowed !important; }
+.drhint { position: fixed; z-index: 47; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-bg); font-size: 12px; font-weight: 600; white-space: nowrap; box-shadow: var(--wb-shadow-hi); pointer-events: none; }
+/* the star follows the name: hidden until the row is hovered or focused
+   (a starred row always shows it), keeping its width meanwhile so the name
+   never moves, and the name ellipsizes before it */
+.rail .star { width: 16px; height: 16px; margin: 0; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; background: transparent; border-radius: 4px; color: var(--wb-muted-fg); cursor: pointer; transition: opacity .12s; }
 .rail .star .i { width: 13px; height: 13px; stroke-width: 1.4; }
 .rail .star:hover { background: var(--wb-muted); }
 .rail .star[aria-pressed="true"] { opacity: 1; color: var(--star); }
@@ -1636,6 +1725,34 @@ a[data-wl="file"]:not([href]) { color: inherit; }
 .rail .rs:hover .star[aria-pressed="false"], .rail .rs:focus-within .star[aria-pressed="false"] { opacity: .6; }
 .rail .rs .star[aria-pressed="false"]:hover, .rail .star[aria-pressed="false"]:focus-visible { opacity: 1; }
 @media (hover: none) { .rail .star[aria-pressed="false"] { opacity: .35; } }
+/* the tree: a parent's children box (.rkids) indents its rows one step
+   from the harness column (16px; 12px in the overlay rail) under a guide
+   line. The parent's toggle (chevron and child count) turns while the
+   page collapses it (kcol), which hides the box and shows the children's
+   roll-ups on the parent: the "?" approval badge and the working orb on
+   its harness icon. A child shows no star and no message line, and its
+   branch tag names its worktree when that is not its parent's. During a
+   drag the valid parent under the pointer's middle is the child zone
+   (rdkid): an accent outline and tint and a trailing arrow, no line. */
+.rail .rkids { margin-left: 14px; border-left: 2px solid var(--wb-muted); }
+/* the overlay rail's step, after the rule it overrides (the pinned
+   column's overlay, with its higher specificity, sits in its own block) */
+@media (max-width: 1599.98px) { .rail .rkids { margin-left: 10px; } }
+.rail .rs.kcol + .rkids { display: none; }
+.rail .rs:not(.kcol) .kap, .rail .rs:not(.kcol) .kidorb { display: none; }
+.rail .rkids .star, .rail .rkids .drmsg { display: none; }
+.rail .kidtog { flex: none; display: inline-flex; align-items: center; gap: 1px; height: 16px; padding: 0 4px 0 1px; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rail .kidtog .i { width: 12px; height: 12px; stroke-width: 1.8; transition: transform .15s; }
+.rail .kidtog:hover, .rail .kidtog:focus-visible { color: var(--wb-primary); background: var(--wb-muted); outline: none; }
+.rail .rs.kcol .kidtog .i { transform: rotate(-90deg); }
+.rail .rbt { display: inline-flex; align-items: center; gap: 2px; flex: 0 1 auto; min-width: 0; max-width: 45%; font-family: var(--wb-mono); font-size: 10.5px; font-weight: 600; color: var(--wb-muted-fg); white-space: nowrap; }
+.rail .rbt .i { width: 10px; height: 10px; flex: none; }
+.rail .rbt span { overflow: hidden; text-overflow: ellipsis; }
+.rail .rs.rdkid { outline: 1.5px solid var(--wb-primary); outline-offset: -1.5px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.rail .rs.rdkid::after { content: "\21b3"; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 14px; font-weight: 800; color: var(--wb-primary); pointer-events: none; }
+.rdragging .rail .rs .dracts { display: none; }
+.rdragging .rail .rs .drslot { visibility: visible; }
+.rail .rs.rdkid .drslot { visibility: hidden; }
 /* the revive entry of an ended row: always shown, so a touch screen reaches
    it; a blocked one stays readable and says why on hover and to a reader */
 .rail .rrev { flex: none; align-self: center; margin: 0 6px 0 0; padding: 2px 7px; border: 1px solid var(--wb-line); border-radius: 999px; background: var(--wb-card); color: var(--wb-primary); font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -1644,9 +1761,35 @@ a[data-wl="file"]:not([href]) { color: inherit; }
 .rail .rrev[aria-disabled="true"] { color: var(--wb-muted-fg); border-style: dashed; cursor: not-allowed; }
 .rail .rrev[aria-disabled="true"]:hover { background: var(--wb-card); }
 .rail .rrev.busy { opacity: .55; cursor: progress; }
-.rail .rl { display: block; flex: 1 1 auto; min-width: 0; padding: 5px 8px 5px 0; color: inherit; text-decoration: none; border-radius: 6px; }
+/* a row's link is split around the star (no button inside a link): the
+   name part (.rl, the one tab stop), the rest of the first line (.drtail),
+   and the message line (.drmsg) all open the session */
+.rail .drbody { flex: 1 1 auto; min-width: 0; }
+.rail .rl { display: flex; align-items: center; gap: 6px; flex: 0 1 auto; min-width: 0; padding: 5px 0; color: inherit; text-decoration: none; border-radius: 6px; }
 .rail .rl:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
-.rail .s1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rail .s1 { position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rail .s1 [hidden] { display: none; }
+.rail .drtail { flex: 1 1 0; align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding: 5px 8px 5px 0; color: inherit; text-decoration: none; }
+.rail .drmsg { display: block; margin-top: -4px; padding: 0 8px 5px 0; color: inherit; text-decoration: none; }
+/* the time slot on the first line's right edge, wide enough for the hover
+   pencil and clipboard that take it (the time hides), so neither the name
+   nor the badges move */
+.rail .drslot { flex: none; min-width: 44px; text-align: right; }
+.rail .dracts { position: absolute; top: 0; bottom: 0; right: 8px; display: none; align-items: center; gap: 2px; }
+.rail .dracts button { display: inline-grid; place-items: center; width: 20px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.rail .dracts .i { width: 13px; height: 13px; stroke-width: 1.6; }
+.rail .dracts button:hover, .rail .dracts button:focus-visible { color: var(--wb-primary); background: var(--wb-muted); outline: none; }
+@media (hover: hover) {
+  .rail .rs:hover .dracts { display: flex; }
+  .rail .rs:hover .drslot { visibility: hidden; }
+}
+.rail .rs:focus-within .dracts { display: flex; }
+.rail .rs:focus-within .drslot { visibility: hidden; }
+/* a row's rename: the input stands where the name was */
+.rail .drinp { flex: 1 1 0; min-width: 60px; margin: 3px 0; padding: 1px 4px; font: inherit; font-size: 12.5px; color: var(--wb-fg); background: var(--wb-card); border: 1px solid var(--wb-primary); border-radius: 4px; outline: none; -webkit-user-select: text; user-select: text; }
+.rail .rs .s1:has(.drinp) .drtail { flex: none; }
+.rail .rs .s1:has(.drinp) .dracts { display: none; }
+.rail .rs .s1:has(.drinp) .drslot { visibility: visible; }
 .rail .rid { font-family: var(--wb-mono); font-size: 12.5px; font-weight: 700; color: var(--wb-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rail .rid.lbl { font-family: var(--wb-sans); font-weight: 600; }
 .rail .rs.cur .rid { color: var(--wb-fg); }
@@ -1688,7 +1831,7 @@ a[data-wl="file"]:not([href]) { color: inherit; }
    the page script outside the rail region (which every update replaces)
    and placed fixed against the + that opened them; the tracker support
    chat's selection popover look */
-.rpop { position: fixed; z-index: 55; width: 330px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+.rpop { position: fixed; z-index: var(--z-popovers); width: 330px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
   background: var(--wb-card); color: var(--wb-fg); border-radius: 10px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); padding: 10px 12px; font-size: 12.5px; }
 .rpop[hidden] { display: none; }
 .rpop [hidden] { display: none !important; }
@@ -1817,6 +1960,22 @@ html:not([data-sysopen]) .rail .rdel { display: none; }
 .rpop .spact .i { width: 14px; height: 14px; flex: none; margin-top: 2px; }
 .rpop .spact .gs { display: block; font-size: 11.5px; color: var(--wb-muted-fg); font-weight: 400; }
 .rpop .spact.danger { color: var(--wb-fail); }
+/* a rail row's menu (dashboard.js, rail row menu): items as the link menu's,
+   the "move under" list opening in place below its item, indented, and a
+   hosted row's session menu below them; the live line its moves (and the
+   keyboard path's) are said in is read aloud, never shown */
+.rpop.rmenu { width: auto; min-width: 220px; max-width: min(330px, calc(100vw - 16px)); gap: 4px; padding: 5px; }
+.rpop .rmlist, .rpop .rmsub { display: grid; gap: 2px; min-width: 0; }
+.rpop .rmsub { max-height: 184px; overflow-y: auto; overscroll-behavior: contain; margin: 0 0 2px 20px; padding-left: 4px; border-left: 1px solid var(--wb-muted); }
+.rpop .rmi { display: flex; align-items: center; gap: 8px; min-width: 0; border: 0; background: transparent; border-radius: 7px; padding: 6px 9px; text-align: left; cursor: pointer; color: inherit; font: inherit; font-size: 13px; }
+.rpop .rmi:hover, .rpop .rmi:focus-visible { background: var(--wb-muted); outline: none; }
+.rpop .rmi[aria-disabled="true"] { opacity: .45; cursor: default; }
+.rpop .rmi .i { width: 14px; height: 14px; flex: none; }
+.rpop .rmi .rmt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpop .rmi .rmgo { transform: rotate(-90deg); transition: transform .12s; }
+.rpop .rmi[aria-expanded="true"] .rmgo { transform: none; }
+.rpop .rmsess { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; padding: 8px 7px 4px; border-top: 1px solid var(--wb-muted); }
+.rlive { position: fixed; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; }
 .host.hbtn { cursor: pointer; }
 .host.hbtn .i { width: 11px; height: 11px; stroke-width: 2; }
 .host.hbtn:hover, .host.hbtn[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-muted)); color: var(--wb-fg); }
@@ -1877,6 +2036,7 @@ html:not([data-sysopen]) .rail .rdel { display: none; }
   .bgbadge { animation: none; }
   .rail .bots .i { animation: none; }
   .rail .hi .rrun, .rail .hi.perm { animation: none; }
+  .rail .kidtog .i { transition: none; }
 }
 
 /* ===== iframe shell (the "shell" template, shell.js) =====
@@ -1900,11 +2060,16 @@ html:not([data-sysopen]) .rail .rdel { display: none; }
    but its placeholder rail button. Framed, the index lays out as a session
    page does: its list (ixmain) beside the rail's placeholder, left-aligned
    at its own width, and the tracker's drawer as a session page's. */
+/* Page layers, shared with the shell: an iframe's overlays cannot escape
+   its stacking context, so the shell lifts the whole frame while open. */
+:root { --z-cards: 1; --z-panels: 40; --z-popovers: 60; --z-modal: 70; }
 :root[data-shell], :root[data-shell] body { overflow: hidden; }
 .frames { position: fixed; inset: 0; z-index: 0; }
 .frames > iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; background: var(--wb-bg); }
 .frames > iframe.on { visibility: visible; z-index: 1; }
-:root[data-shell] .dwrap { position: relative; z-index: 1; pointer-events: none; }
+:root[data-shell] .dwrap { position: relative; z-index: var(--z-cards); pointer-events: none; }
+:root[data-shell][data-fpopover] .frames { z-index: var(--z-popovers); }
+:root[data-shell][data-fdim] .frames { z-index: var(--z-modal); }
 :root[data-shell] .dwrap > .top > *, :root[data-shell] #rail { pointer-events: auto; }
 :root[data-shell][data-fdim] .dwrap > .top, :root[data-shell][data-fdim] #rail { filter: brightness(var(--fdim, 1)); }
 :root[data-shell][data-fdim] .dwrap > .top > *, :root[data-shell][data-fdim] #rail { pointer-events: none; }

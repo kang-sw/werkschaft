@@ -31,7 +31,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard.css assets/dashboard.js assets/sprite.svg assets/tracker.css assets/tracker.js assets/mention.js assets/toast.js assets/rail.js assets/memo.js assets/memo.css assets/cards.js assets/preview.js assets/files.js assets/terminal.js assets/shell.js
+//go:embed assets/dashboard.tmpl assets/dashboard.css assets/dashboard.js assets/sprite.svg assets/tracker.css assets/tracker.js assets/mention.js assets/toast.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage.css assets/cards.js assets/preview.js assets/files.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js
 var dashboardFS embed.FS
 
 // Region names. The session page's regions in order; the index page has one.
@@ -112,8 +112,9 @@ type pageAssetsData struct {
 	// RailScript is the session rail's browser-side state (rail.js,
 	// window.WsRail): per-session drafts, stars, and the rail's own
 	// toggles, which the session page's script uses.
-	RailScript template.JS
-	MemoScript template.JS
+	RailScript  template.JS
+	MemoScript  template.JS
+	UsageScript template.JS
 	// ShellScript is the iframe shell's pure helpers (shell.js,
 	// window.WsShell): the frame LRU, the paths a shell frames, and the
 	// shell-frame message shapes, which the shell and its frames both load.
@@ -124,13 +125,18 @@ type pageAssetsData struct {
 	// window.WsFiles); LucideSprite holds the vendored icons they draw
 	// (lucide.go). A session page loads them before its own script, which
 	// mounts them.
-	CardsScript   template.JS
-	PreviewScript template.JS
-	FilesScript   template.JS
+	OverviewScript template.JS
+	CardsScript    template.JS
+	PreviewScript  template.JS
+	FilesScript    template.JS
 	// TerminalScript is the terminal card kind (terminal.js,
 	// window.WsTerm), which only a page that offers terminals carries
 	// (sessionPageData.Terminal).
 	TerminalScript template.JS
+	// WebScript is the web card kind (webcard.js, window.WsWeb), which
+	// only a page asked for by a browser on this machine carries
+	// (sessionPageData.SysOpen).
+	WebScript template.JS
 	// XtermCSS is the vendored terminal emulator's stylesheet, which a
 	// page that offers terminals inlines (sessionPageData.Terminal).
 	XtermCSS     template.CSS
@@ -202,7 +208,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		return nil, lerr
 	}
 	a := &dashboardAssets{data: pageAssetsData{
-		CSS:              template.CSS(get("dashboard.css") + "\n" + get("memo.css")),
+		CSS:              template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 		Script:           template.JS(get("dashboard.js")),
 		Sprite:           template.HTML(strings.TrimSpace(get("sprite.svg"))),
 		TrackerCSS:       template.CSS(get("tracker.css")),
@@ -211,11 +217,14 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		ToastScript:      template.JS(get("toast.js")),
 		RailScript:       template.JS(get("rail.js")),
 		MemoScript:       template.JS(get("memo.js")),
+		UsageScript:      template.JS(get("usage.js")),
 		ShellScript:      template.JS(get("shell.js")),
+		OverviewScript:   template.JS(get("overview.js")),
 		CardsScript:      template.JS(get("cards.js")),
 		PreviewScript:    template.JS(get("preview.js")),
 		FilesScript:      template.JS(get("files.js")),
 		TerminalScript:   template.JS(get("terminal.js")),
+		WebScript:        template.JS(get("webcard.js")),
 		XtermCSS:         xtermStyle(),
 		LucideSprite:     lucide,
 		WhiteboardCSS:    wb.CSS,
@@ -1116,12 +1125,19 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "label" {
 		d.handleSessionLabel(w, r, replyID)
 		return
+	} else if sub == "web" || strings.HasPrefix(sub, "web/") {
+		d.handleWeb(w, r, replyID, strings.TrimPrefix(sub, "web"))
+		return
 	}
 	if !readMethod(w, r) {
 		return
 	}
 	if name, _ := wswhiteboard.MermaidAsset(); rest == name {
 		serveMermaid(w)
+		return
+	}
+	if data, ctype, ok := wswhiteboard.FrameAsset(rest); ok {
+		serveFrameAsset(w, data, ctype)
 		return
 	}
 	if name, _ := XtermAsset(); rest == name {
@@ -1362,6 +1378,16 @@ func serveMermaid(w http.ResponseWriter) {
 	_, _ = w.Write(data)
 }
 
+// serveFrameAsset serves a shared topic-body frame asset
+// (wswhiteboard.FrameAsset). Its name carries its hash, so, like the mermaid
+// script, the browser may cache it for good.
+func serveFrameAsset(w http.ResponseWriter, data []byte, ctype string) {
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
 func readMethod(w http.ResponseWriter, r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1409,7 +1435,10 @@ func admitShellFrame(w http.ResponseWriter, csp string) {
 // Content-Security-Policy includes frameAncestorsNone in it (or, for a page
 // the shell frames, frameAncestorsSelf: admitShellFrame); without one the
 // page gets frameAncestorsNone alone, and X-Frame-Options DENY unless the
-// caller set SAMEORIGIN.
+// caller set SAMEORIGIN. The one daemon page that does not go through it is
+// the web card's wrapper frame (writeWebFrame, webcard_routes.go), which the
+// session page frames: it sends frame-ancestors 'self' and X-Frame-Options
+// SAMEORIGIN instead.
 func writeHTML(w http.ResponseWriter, html string) { writeHTMLStatus(w, http.StatusOK, html) }
 
 // writeHTMLStatus is writeHTML with the status the page answers.

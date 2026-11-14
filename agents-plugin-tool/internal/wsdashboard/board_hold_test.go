@@ -64,26 +64,26 @@ var t2 = topic("t", 400);
 var callback = 0, view = boardHoldView(page.board, null);
 var p = page.W.weave([t2, a, b, u, reply()], function (natural, holds) {
   callback++;
-  check("start callback gets natural board order including cards and pins", natural.map(label), ["PINS", "t", "a", "C", "b", "u", "reply"]);
+  check("start callback gets natural board order including cards and pins", natural.map(label), ["TOOLBAR", "PINS", "t", "a", "C", "b", "u", "reply"]);
   check("callback receives the ephemeral Map", holds instanceof Map, true);
   boardHoldStart(view, natural, holds);
 });
 page.W.settle(page.board, p);
 check("one start callback per weave", callback, 1);
-check("a card above T stays above its held place", names(page.board), ["PINS", "a", "C", "b", "t", "u", "reply"]);
+check("a card above T stays above its held place", names(page.board), ["TOOLBAR", "PINS", "a", "C", "b", "t", "u", "reply"]);
 check("hold uses pre-update time, not the new bar", [page.W.held("t").at, page.W.placement(t2)], [100, 100]);
 check("content is the freshly served node in its old slot", node("t") === t2, true);
 geo(t2, 100);
 var t3 = topic("t", 500), original = page.W.held("t");
 update([t3, a, b, u, reply()]);
-check("re-update retains original record and time without creeping", [page.W.held("t") === original, page.W.placement(t3), names(page.board)], [true, 100, ["PINS", "a", "C", "b", "t", "u", "reply"]]);
+check("re-update retains original record and time without creeping", [page.W.held("t") === original, page.W.placement(t3), names(page.board)], [true, 100, ["TOOLBAR", "PINS", "a", "C", "b", "t", "u", "reply"]]);
 var during = page.W.open("k", { name: "During" }, 150);
-check("card arrangement also uses held time rather than updated bar", names(page.board), ["PINS", "a", "C", "b", "During", "t", "u", "reply"]);
+check("card arrangement also uses held time rather than updated bar", names(page.board), ["TOOLBAR", "PINS", "a", "C", "b", "During", "t", "u", "reply"]);
 during.close();
 var moves = [], put = page.board.insertBefore;
 page.board.insertBefore = function (n, ref) { moves.push(label(n)); return put.call(this, n, ref); };
 unhold(["t"]);
-check("release returns to latest server order around a fixed card", names(page.board), ["PINS", "t", "a", "C", "b", "u", "reply"]);
+check("release returns to latest server order around a fixed card", names(page.board), ["TOOLBAR", "PINS", "t", "a", "C", "b", "u", "reply"]);
 check("release moves only its topic once, not the intervening entries or card", moves, ["t"]);
 check("release drops override", [page.W.held("t"), page.W.placement(t3)], [null, 500]);
 
@@ -91,17 +91,17 @@ check("release drops override", [page.W.held("t"), page.W.placement(t3)], [null,
 start(); a = node("a"); b = node("b"); u = node("u");
 card = page.W.open("k", { name: "C" }, 450); geo(card.el, -100); geo(a, 20);
 update([topic("t", 400), a, b, u, reply()]);
-check("destination below an above-T card is visible: no hold", [page.W.held("t"), names(page.board)], [null, ["PINS", "C", "t", "a", "b", "u", "reply"]]);
+check("destination below an above-T card is visible: no hold", [page.W.held("t"), names(page.board)], [null, ["TOOLBAR", "PINS", "C", "t", "a", "b", "u", "reply"]]);
 
 // Both candidates rise past one another's old visible slot. Neither moving
 // node may be mistaken for the nonmoving destination landmark.
 start(); a = node("a"); b = node("b");
 update([topic("t", 500), topic("u", 400), a, b, reply()]);
-check("two simultaneous rises both hold by their original times", [page.W.held("t").at, page.W.held("u").at, names(page.board)], [100, 50, ["PINS", "a", "b", "t", "u", "reply"]]);
+check("two simultaneous rises both hold by their original times", [page.W.held("t").at, page.W.held("u").at, names(page.board)], [100, 50, ["TOOLBAR", "PINS", "a", "b", "t", "u", "reply"]]);
 moves = []; put = page.board.insertBefore;
 page.board.insertBefore = function (n, ref) { moves.push(label(n)); return put.call(this, n, ref); };
 unhold(["t", "u"]);
-check("batch release restores both server slots", names(page.board), ["PINS", "t", "u", "a", "b", "reply"]);
+check("batch release restores both server slots", names(page.board), ["TOOLBAR", "PINS", "t", "u", "a", "b", "reply"]);
 check("each released topic gets one put and no stable topic moves", moves.sort(), ["t", "u"]);
 
 [false, true].forEach(function (wide) {
@@ -112,7 +112,7 @@ check("each released topic gets one put and no stable topic moves", moves.sort()
   check("pinned topic never holds, layout wide=" + wide, [page.W.held("t"), pinsOf(), page.W.pinList().parentNode === page.col], [null, ["t", "PC"], wide]);
   geo(b, 20);
   update([topic("u", 600), a, b, topic("t", 500), reply()]);
-  check("unpinned rise holds below pins, layout wide=" + wide, [page.W.held("u").at, names(page.board)], [50, (wide ? [] : ["PINS"]).concat(["a", "b", "u", "reply"])]);
+  check("unpinned rise holds below pins, layout wide=" + wide, [page.W.held("u").at, names(page.board)], [50, ["TOOLBAR"].concat(wide ? [] : ["PINS"], ["a", "b", "u", "reply"])]);
 });
 
 start(); a = node("a"); b = node("b"); u = node("u");
@@ -120,21 +120,21 @@ var t = node("t"); page.W.move(t, { pin: false, after: a, before: b }); geo(t, 1
 var hand = page.W.placement(t);
 check("hand placement differs from bar time", hand > 200 && hand < 300, true);
 update([topic("t", 500), a, b, u, reply()]);
-check("own update lapses hand move but holds at hand place", [page.W.held("t").at, names(page.board)], [hand, ["PINS", "a", "t", "b", "u", "reply"]]);
+check("own update lapses hand move but holds at hand place", [page.W.held("t").at, names(page.board)], [hand, ["TOOLBAR", "PINS", "a", "t", "b", "u", "reply"]]);
 check("hold is not a persisted hand-move record", page.store.cards, undefined);
 unhold(["t"]);
-check("after release a lapsed hand move does not return", [page.W.placement(node("t")), names(page.board)], [500, ["PINS", "t", "a", "b", "u", "reply"]]);
+check("after release a lapsed hand move does not return", [page.W.placement(node("t")), names(page.board)], [500, ["TOOLBAR", "PINS", "t", "a", "b", "u", "reply"]]);
 
 start(); a = node("a"); b = node("b"); u = node("u");
 update([topic("t", 400), a, b, u, reply()]);
 check("ordinary holds are never persisted", page.store.cards, undefined);
 var store = page.store;
 boot(store, function () { return [topic("t", 400), topic("a", 300), topic("b", 200), reply()]; });
-check("reload drops ephemeral holds", [page.W.held("t"), names(page.board)], [null, ["PINS", "t", "a", "b", "reply"]]);
+check("reload drops ephemeral holds", [page.W.held("t"), names(page.board)], [null, ["TOOLBAR", "PINS", "t", "a", "b", "reply"]]);
 start(); a = node("a"); b = node("b"); u = node("u");
 update([topic("t", 400), a, b, u, reply()]);
 update([a, b, u, reply()]);
-check("deleted topic loses hold and node", [page.W.held("t"), node("t"), names(page.board)], [null, null, ["PINS", "a", "b", "u", "reply"]]);
+check("deleted topic loses hold and node", [page.W.held("t"), node("t"), names(page.board)], [null, null, ["TOOLBAR", "PINS", "a", "b", "u", "reply"]]);
 process.stdout.write(bad.join("\n"));`)
 }
 
@@ -198,7 +198,7 @@ func TestBoardHoldReleaseUnderNode(t *testing.T) {
 	runNode(t, "board hold release", `
 var bad = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
-var timers = [], watches = [], events = {}, hidden = false, shown = true, max = false, edit = false, drag = false, reduced = false, selection = null;
+var timers = [], watches = [], events = {}, hidden = false, shown = true, max = false, edit = false, drag = false, overview = false, reduced = false, selection = null;
 var calls = [], holds = new Map(), kept;
 function setTimeout(fn) { timers.push(fn); return timers.length; }
 function flush() { var all = timers; timers = []; all.forEach(function (fn) { fn(); }); }
@@ -214,7 +214,7 @@ var a = N("a"), b = N("b"), stable = N("stable"), el = { nodeType: 1, matches: f
 function q(sel, root) { return sel === "iframe.doc-frame" ? root.frames : root.kids; }
 function region() { return el; }
 function topicKey(n) { return n.name; }
-var window = { getSelection: function () { return selection; }, wbHistory: { watch: function (n, opt) { watches.push({ node: n, opt: opt }); return { node: n }; } }, WsCards: {
+var window = { WsOverview: { holding: function () { return overview; } }, getSelection: function () { return selection; }, wbHistory: { watch: function (n, opt) { watches.push({ node: n, opt: opt }); return { node: n }; } }, WsCards: {
   maximized: function () { return max; }, dragging: function () { return drag; }, held: function (name) { return holds.get(name) || null; },
   release: function (names) { calls.push(["release", names]); names.forEach(function (n) { holds.delete(n); }); return { board: el.kids }; },
   settle: function () { calls.push(["settle"]); }
@@ -236,7 +236,7 @@ function startMotion() { calls.push(["motion"]); }
 function reset() {
   calls = []; timers = []; boardReleaseTimer = null; holds = new Map([["a", {}], ["b", {}]]);
   a.wbHoldReport = b.wbHoldReport = null; a.focus = a.hover = b.focus = b.hover = false; a.frames = b.frames = [];
-  hidden = false; shown = true; max = edit = drag = reduced = false; selection = null;
+  hidden = false; shown = true; max = edit = drag = overview = reduced = false; selection = null;
 }
 function report(n, ratio) { watches.filter(function (w) { return w.node === n; })[0].opt.onChange({ node: n, ratio: ratio }); }
 function batches() { return calls.filter(function (c) { return c[0] === "release"; }); }
@@ -256,11 +256,11 @@ check("no report never releases", batches(), []);
 reset(); report(a, 0); report(a, 1); flush();
 check("latest report wins before batch drains", batches(), []);
 
-["hidden", "column", "max", "editing", "drag"].forEach(function (gate) {
-  reset(); hidden = gate === "hidden"; shown = gate !== "column"; max = gate === "max"; edit = gate === "editing"; drag = gate === "drag";
+["hidden", "column", "max", "editing", "drag", "overview"].forEach(function (gate) {
+  reset(); hidden = gate === "hidden"; shown = gate !== "column"; max = gate === "max"; edit = gate === "editing"; drag = gate === "drag"; overview = gate === "overview";
   report(a, 0); flush();
   check(gate + " defers without measuring or releasing", calls, []);
-  hidden = false; shown = true; max = edit = drag = false;
+  hidden = false; shown = true; max = edit = drag = overview = false;
   queueBoardRelease(); flush();
   if (gate === "hidden") {
     check("hidden report cannot release on return", batches(), []);

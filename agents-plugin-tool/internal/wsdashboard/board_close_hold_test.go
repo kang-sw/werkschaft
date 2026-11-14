@@ -10,7 +10,7 @@ func TestBoardClosingHoldUnderNode(t *testing.T) {
 start();
 var a = node("a"), b = node("b"), u = node("u"), closed = topic("t", 0, true);
 update([a, b, u, closed, reply()]);
-check("a visible close stays at its last open-flow time", [page.W.held("t"), names(page.board)], [{ at: 100, closed: true }, ["PINS", "a", "b", "t/c", "u", "reply"]]);
+check("a visible close stays at its last open-flow time", [page.W.held("t"), names(page.board)], [{ at: 100, closed: true }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
 geo(closed, 100);
 var original = page.W.held("t"), again = topic("t", 0, true, true);
 update([a, b, u, again, reply()]);
@@ -18,7 +18,7 @@ check("a closing re-update keeps the original hold", [page.W.held("t") === origi
 var moves = [], put = page.board.insertBefore;
 page.board.insertBefore = function (n, ref) { moves.push(label(n)); return put.call(this, n, ref); };
 unhold(["t"]);
-check("close releases to its server slot", [page.W.held("t"), names(page.board)], [null, ["PINS", "a", "b", "u", "t/c*", "reply"]]);
+check("close releases to its server slot", [page.W.held("t"), names(page.board)], [null, ["TOOLBAR", "PINS", "a", "b", "u", "t/c*", "reply"]]);
 check("a closing release moves only its own node, once", moves, ["t/c*"]);
 
 // Closing a rising hold does not let it creep to its updated bar time.
@@ -27,7 +27,7 @@ var rise = topic("t", 500);
 update([rise, a, b, u, reply()]); geo(rise, 100);
 original = page.W.held("t");
 update([a, b, u, topic("t", 0, true), reply()]);
-check("a held rise that closes retains its first placement", [page.W.held("t") === original, page.W.held("t"), names(page.board)], [true, { at: 100, closed: true }, ["PINS", "a", "b", "t/c", "u", "reply"]]);
+check("a held rise that closes retains its first placement", [page.W.held("t") === original, page.W.held("t"), names(page.board)], [true, { at: 100, closed: true }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
 
 // Reopen always lapses the close hold, even when starting a new hold is gated.
 [
@@ -45,7 +45,7 @@ check("a held rise that closes retains its first placement", [page.W.held("t") =
   var h = page.W.held("t");
   check("reopen " + c.name, [!!h, h === old, h && h.closed, h && h.at, names(page.board)],
     [c.hold, false, c.hold ? false : null, c.hold ? 100 : null,
-      c.hold ? ["PINS", "a", "b", "t", "u", "reply"] : ["PINS", "t", "a", "b", "u", "reply"]]);
+      c.hold ? ["TOOLBAR", "PINS", "a", "b", "t", "u", "reply"] : ["TOOLBAR", "PINS", "t", "a", "b", "u", "reply"]]);
 });
 
 // A closed node no longer in the capped server list may have been transferred
