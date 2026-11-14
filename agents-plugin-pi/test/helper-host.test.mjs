@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -65,7 +65,10 @@ for (const requireBranch of [false, true]) {
     const resolved = helperHost(linked);
     assert.equal(resolved.sdk, sdk);
     assert.deepEqual(resolved.alias, expected);
-    file('host/node_modules/@earendil-works/pi-ai/package.json', JSON.stringify({ name: '@earendil-works/pi-ai', type: 'module', exports: { '.': conditional('./index.js') } }));
-    assert.throws(() => helperHost(linked), /export|resolve|module|package/i, 'missing host compat must not fall back to the outer copy');
+    // A loaded package's exports are cached independently of moduleCache.
+    // Make the negative host cold; keep the outer compat decoy unchanged.
+    cpSync(join(root, 'host'), join(root, 'cold-host'), { recursive: true });
+    file('cold-host/node_modules/@earendil-works/pi-ai/package.json', JSON.stringify({ name: '@earendil-works/pi-ai', type: 'module', exports: { '.': conditional('./index.js') } }));
+    assert.throws(() => helperHost(join(root, 'cold-host/dist/bundle/cli.js')), /export|resolve|module|package/i, 'missing host compat must not fall back to the outer copy');
   });
 }
