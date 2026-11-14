@@ -34,6 +34,14 @@ After MAIN's 08:39 direction, EXEC 1's root `ws-agent-send` to settled operation
 
 EXEC 1 instead successfully sent command-text preparation to the same retained implementer `09ac01b1`. This is another reported continuation occurrence, not evidence of a proven common cause. Recording it adds no diagnosis or repair scope.
 
+### Fifth continuation occurrence and evidence-access refusal — EXEC 1, 2026-11-14
+
+The gated read-only current-identity measurement executor `7ef4c3a2-f51c-4660-98e2-7a69220044fd` settled with a report of exit 0, no timeout and complete measurement, but omitted the required JSON output. EXEC 1 requested only forwarding the already-returned output, without another command or measurement. `ws-agent-send` returned exactly `ws-pi-agent: owned session home is unavailable during resume`.
+
+One `ws-agent-transcript` pointer request then returned `ws-pi-agent: history unavailable — owned session home is busy, gone, or unreadable; retry the reference`. Neither operation was retried, and no ownership, credential or file-access bypass was attempted. The worker-reported exit is not independently consumed measurement evidence: the root could not read the concrete input/body identities and therefore stopped content binding and transaction runtime approval. No replacement measurement, fixture allocation or transaction test was run automatically.
+
+The approved measurement command ID is `call_adbaad913d854dc8bad43cff52faff4d|fc_04312faf6abf1e41016af823119cb887d0819fa5e234cd469b`. EXEC 1's retained lead transcript is `/Users/kang-sw/.cache/ws@kang-sw-devenv/dashboard/sessions/suspectcaboosetalonunretired/pi/session.jsonl`. These are a continuation occurrence and a related evidence-access refusal; neither proves a common cause or deletion of the owned home. Recording them authorizes no diagnosis, repair or retry.
+
 ## Constraints
 
 - Preserve the original session and ownership records before diagnosing cleanup or lifetime behavior.
