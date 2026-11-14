@@ -38,6 +38,13 @@
 //   observer  The shared visibility source (wbHistory.watch / seen): a topic
 //             scrolled fully out of view fires onOut once, and a topic a swap
 //             inserts is watched from that swap on.
+//   hold-indicator  Phase 4 badge, top compensation, distinct counts, static
+//             mount fixed point and release-all. --case idle|top|click|hand|overview.
+//             --theme light|dark and --reduced-motion select capture variants.
+//   hold-momentum  Native wheel before first keep/watch (--case helper|watched),
+//             or swap/release/late-height deferral (--case board). Helper also
+//             runs on the renderer's standalone file URL. A live keep handle
+//             during momentum is allowed; a compensation write is not.
 //   hold      A visible rise holds within 1px through motion; scrolling it
 //             out releases it to the head without shifting the new reader.
 //   hold-selection  A real DOM text selection defers release until cleared.
@@ -416,7 +423,12 @@ const INIT = () => {
   // same-origin page then reuses, so the frame's URL is not checked here.
   // The body frames are grandchildren and are skipped.
   if (window.top !== window && window.parent !== window.top) return;
-  const bh = (window.__bh = { sockets: [], board: null, writes: [], resizeDeliveries: [], historyLoads: [], observerErrors: [], observerErrorDetails: [] });
+  const bh = (window.__bh = { sockets: [], board: null, writes: [], resizeDeliveries: [], callbacks: [], scrolls: [], historyLoads: [], observerErrors: [], observerErrorDetails: [] });
+  bh.describe = (n) => n === document.scrollingElement ? 'document' : n?.id ? '#' + n.id : n?.getAttribute?.('data-topic') ? 'topic:' + n.getAttribute('data-topic') : n?.tagName || 'unknown';
+  bh.recordScroll = (e) => {
+    const s = e.target === document ? document.scrollingElement : e.target;
+    bh.scrolls.push({ t: performance.now(), scroller: bh.describe(s), top: s.scrollTop, trusted: e.isTrusted });
+  };
   // Observe actual native deliveries; never invoke a callback or re-observe
   // on the harness's behalf. Filter to the history's own observer, excluding
   // the shared keep observer which also watches history-live.
@@ -427,9 +439,17 @@ const INIT = () => {
       lastHistoryDelivery: bh.resizeDeliveries.at(-1)?.id || null });
   });
   const NativeResize = window.ResizeObserver;
+  let observerId = 0;
   window.ResizeObserver = class extends NativeResize {
     constructor(callback) {
+      const id = ++observerId, created = new Error().stack;
       super((entries, observer) => {
+        const delivery = { id: bh.callbacks.length + 1, observer: id, callback: callback.name || '(anonymous)', created,
+          t: performance.now(), stack: new Error().stack,
+          entries: entries.map((e) => ({ target: bh.describe(e.target), height: e.contentRect.height, border: e.borderBoxSize?.[0]?.blockSize })) };
+        bh.callbacks.push(delivery);
+        const active = bh.activeCallback;
+        bh.activeCallback = delivery;
         const targets = entries.filter((e) => e.target.matches?.('.history-live') &&
           e.target.closest('.wb-history')?._wbHistoryObserver === observer);
         const snapshot = (live) => {
@@ -445,6 +465,7 @@ const INIT = () => {
         finally {
           if (record) record.after = targets.map((e) => snapshot(e.target));
           bh.activeResize = previous;
+          bh.activeCallback = active;
         }
       });
     }
@@ -467,7 +488,11 @@ const INIT = () => {
   Object.defineProperty(Element.prototype, "scrollTop", {
     configurable: true,
     get() { return d.get.call(this); },
-    set(v) { bh.writes.push({ el: this, t: performance.now() }); d.set.call(this, v); },
+    set(v) {
+      const record = { el: this, t: performance.now(), scroller: bh.describe(this), from: d.get.call(this), requested: v,
+        stack: new Error().stack, callback: bh.activeCallback ? { id: bh.activeCallback.id, observer: bh.activeCallback.observer, name: bh.activeCallback.callback } : null };
+      d.set.call(this, v); record.to = d.get.call(this); bh.writes.push(record);
+    },
   });
 };
 
@@ -478,6 +503,7 @@ const IN_PAGE = () => {
   // Document. Bind document events here, not in that initial document's INIT.
   if (bh.historyLoadDocument !== document) {
     bh.historyLoadDocument = document;
+    document.addEventListener('scroll', bh.recordScroll, { capture: true, passive: true });
     document.addEventListener('wbhistoryload', (e) => {
       const h = e.detail?.root;
       if (h?.matches('.wb-history')) bh.historyLoads.push({ t: performance.now(), name: h.dataset.history,
@@ -648,15 +674,16 @@ const IN_PAGE = () => {
     const s = bh.scroller(), t0 = performance.now(), samples = [];
     const state = bh.sampling = { samples, on: true, t0 };
     const take = (phase) => {
-      const y = {}, ty = {};
+      const y = {}, ty = {}, nudge = {};
       for (const name of names) {
         const n = bh.section(name) || document.getElementById(name);
         y[name] = n ? n.getBoundingClientRect().top : null;
         const m = n && /^matrix(3d)?\((.*)\)$/.exec(getComputedStyle(n).transform || "");
         ty[name] = m ? +m[2].split(",")[m[1] ? 13 : 5] : 0;
+        nudge[name] = n && getComputedStyle(n).animationName.split(',').map((s) => s.trim()).includes('board-hold-nudge') ? ty[name] : 0;
       }
       const h = bh.history && bh.history();
-      samples.push({ t: performance.now() - t0, phase, st: s.scrollTop, keep: !!bh.keeping(), y, ty,
+      samples.push({ t: performance.now() - t0, phase, st: s.scrollTop, keep: !!bh.keeping(), y, ty, nudge,
         history: h ? { steps: h._wbHistorySteps, target: h._wbHistoryTarget?.id || null } : undefined });
     };
     take('baseline');
@@ -755,7 +782,7 @@ const PHASE3_IN_PAGE = async (name) => {
 };
 
 // Browsers openBoard launched; main closes them on every exit path.
-const BROWSERS = [];
+const BROWSERS = [], PAGES = [];
 
 // openBoard opens url in a fresh headless Chromium, waits for the board, its
 // stream socket (dashboard only) and its body frames' first heights, shows the board column
@@ -774,7 +801,8 @@ async function openBoard(ctx) {
     process.exit(2);
   }
   BROWSERS.push(browser);
-  const tab = await browser.newPage({ viewport: { width: ctx.width, height: ctx.height } });
+  const tab = await browser.newPage({ viewport: { width: ctx.width, height: ctx.height },
+    colorScheme: ctx.args.theme || 'light', reducedMotion: ctx.args['reduced-motion'] ? 'reduce' : 'no-preference' });
   tab.on("pageerror", (e) => ctx.errors.push(String(e)));
   await tab.addInitScript(INIT);
   await tab.goto(ctx.args.url, { waitUntil: "load" });
@@ -784,6 +812,7 @@ async function openBoard(ctx) {
     await page.waitForLoadState("load");
   }
   await page.evaluate(IN_PAGE);
+  PAGES.push({ page, tab });
   await page.waitForFunction(() => window.__bh.board_()?.querySelector("section.topic[data-topic]"), null, { timeout: 10000 });
   const kind = await page.evaluate(() => window.__bh.kind());
   if (kind !== "standalone") await page.waitForFunction(() => window.__bh.sockets.some((s) => s.readyState === 1 && typeof s.onmessage === "function"), null, { timeout: 10000 });
@@ -802,7 +831,7 @@ async function openBoard(ctx) {
 async function waitQuiet(page, ms = 8000) {
   await page.waitForFunction(() => {
     const bh = window.__bh, sig = JSON.stringify(bh.layout().map((t) => Math.round(t.top))) + bh.scroller().scrollTop;
-    if (bh.keeping()) { bh.quietSig = null; return false; }
+    if (bh.keeping() || performance.now() - (bh.scrolls?.at(-1)?.t || 0) < 160) { bh.quietSig = null; return false; }
     if (bh.quietSig === sig) { bh.quietN = (bh.quietN || 0) + 1; } else { bh.quietSig = sig; bh.quietN = 0; }
     return bh.quietN >= 5;
   }, null, { timeout: ms, polling: "raf" });
@@ -901,7 +930,14 @@ async function scenarioKeep(ctx) {
   // At most 2.5 viewports down: the topic updated above rises to the
   // head, which must stay within the viewport bands' far band (4 viewports)
   // for its frame to stay mounted and report late.
-  const lay = await scrollToMiddle(page, 2.5);
+  let lay = await scrollToMiddle(page, 2.5);
+  // Long-history seeds put log-only cards before framed topics. Stay inside
+  // the four-view far band, but find a stop with two actual mounted bodies.
+  for (const views of [3, 3.5]) {
+    const count = await page.evaluate(() => __bh.layout().filter((t) => t.where === 'above' && __bh.section(t.name).querySelector('.tdoc iframe.doc-frame')).length);
+    if (count >= 2) break;
+    lay = await scrollToMiddle(page, views);
+  }
   const above = lay.filter((t) => t.where === "above"), below = lay.filter((t) => t.where === "below"), inView = lay.filter((t) => t.where === "in");
   assert(above.length >= 3 && below.length >= 1 && inView.length >= 1, `the board must overflow both ways from the middle (above ${above.length}, in view ${inView.length}, below ${below.length}); seed more topics`);
   // The update above is the second topic (it rises past the head, off
@@ -1087,10 +1123,15 @@ async function checkStationary(ctx, page, names, label, noMotion = false) {
   const samples = await page.evaluate(() => window.__bh.stopSampler());
   assert(samples.filter((s) => s.y).length >= 8, `${label}: too few animation-frame samples`);
   let worst = 0, transform = 0;
-  for (const seg of segments(samples, names)) {
+  // The approved 3px nudge is presentation, not layout drift. Remove ONLY
+  // that named animation's translation; keep the raw trace and assert its cap.
+  const layout = samples.map((s) => s.y ? { ...s, y: Object.fromEntries(names.map((n) => [n, s.y[n] == null ? null : s.y[n] - (s.nudge?.[n] || 0)])) } : s);
+  for (const seg of segments(layout, names)) {
     for (const name of names) if (seg.worst[name]) worst = Math.max(worst, seg.worst[name].d);
   }
-  for (const s of samples) if (s.ty) for (const name of names) transform = Math.max(transform, Math.abs(s.ty[name]));
+  const nudge = Math.max(0, ...samples.flatMap((s) => names.map((n) => Math.abs(s.nudge?.[n] || 0))));
+  ctx.check(nudge <= 3.01, `${label}: approved nudge exceeded 3px: ${nudge}`);
+  for (const s of samples) if (s.ty) for (const name of names) transform = Math.max(transform, Math.abs(s.ty[name] - (s.nudge?.[name] || 0)));
   log(`${label}: ${samples.filter((s) => s.y).length} frames, max |dy| ${worst.toFixed(2)}px; max |translateY| ${transform.toFixed(2)}px`);
   if (worst > 1 || (noMotion && transform > 0.01) || ctx.args.trace) console.error(trace(samples, names[0]));
   ctx.check(worst <= 1, `${label}: visible topic moved ${worst.toFixed(2)}px (limit 1px)`);
@@ -1475,6 +1516,193 @@ async function scenarioHoldReopen(ctx) {
   assert(JSON.stringify(reopened.order) === JSON.stringify(before.order), "reopened rising hold left its old slot");
   assertClosedIdentity(reopened.snapshot, initial, 60);
   log("ok: in-view reopen lapses the closing hold and starts a fresh rising hold at the old place; closed cursor restored to 60");
+}
+
+// --- Phase 4: badge, explicit release, and native momentum ---------------------
+
+async function checkpoint(ctx, opened, label, extra = {}) {
+  const { page, tab } = opened;
+  const state = await page.evaluate((label) => {
+    const bh = window.__bh, s = bh.scroller(), badge = document.querySelector('.board-totop');
+    const r = badge?.getBoundingClientRect(), css = badge && getComputedStyle(badge);
+    const state = { label, t: performance.now(), top: s.scrollTop, keep: !!bh.keeping(),
+      badge: badge && { hidden: badge.hidden, pending: badge.classList.contains('pending'), label: badge.querySelector('.board-update-label').textContent,
+        title: badge.title, aria: badge.getAttribute('aria-label'), width: r.width, height: r.height, animation: css.animationName, color: css.color },
+      holds: bh.topics().filter((n) => window.WsCards?.held(n.dataset.topic)).map((n) => ({ name: n.dataset.topic, tag: n.querySelector('.board-hold-tag')?.textContent,
+        animation: getComputedStyle(n).animationName })), fresh: bh.topics().filter((n) => n.classList.contains('board-fresh')).map((n) => n.dataset.topic) };
+    (bh.checkpoints ||= []).push(state); return state;
+  }, label);
+  const dest = ctx.args['capture-dir'] || ctx.args.artifacts;
+  if (dest) {
+    const dir = path.resolve(dest); fs.mkdirSync(dir, { recursive: true });
+    await tab.screenshot({ path: path.join(dir, `${label}.png`) });
+    fs.writeFileSync(path.join(dir, `${label}.json`), JSON.stringify({ ...state, ...extra }, null, 2));
+  }
+  log(`${label}: ${JSON.stringify(state)}`);
+  return state;
+}
+
+async function scenarioHoldIndicator(ctx) {
+  const which = ctx.args.case || 'all';
+  assert(['all', 'idle', 'top', 'click', 'hand', 'overview'].includes(which), `unknown hold-indicator case ${which}`);
+  if (which === 'all' || which === 'idle' || which === 'top') {
+    const opened = await openBoard(ctx), { page } = opened;
+    await page.evaluate(() => { __bh.scroller().scrollTop = 0; }); await waitQuiet(page);
+    const idle = await checkpoint(ctx, opened, 'idle-top');
+    assert(idle.badge.hidden && !idle.badge.pending, 'idle top must hide the badge');
+    if (which !== 'top') {
+      await scrollToMiddle(page, 1);
+      const down = await checkpoint(ctx, opened, 'idle-down');
+      assert(!down.badge.hidden && !down.badge.pending && Math.abs(down.badge.width - 32) < .1 && down.badge.height === 32 && down.badge.title === down.badge.aria,
+        'idle down must show a symmetric accessible 32x32 button');
+      await page.evaluate(() => { __bh.scroller().scrollTop = 0; }); await waitQuiet(page);
+    }
+    if (which !== 'idle') {
+      const tracked = await page.evaluate(() => { const names = __bh.layout().filter((n) => n.where === 'in').map((n) => n.name); __bh.startSampler(names); return names; });
+      const from = tracked[0];
+      assertChanged(await page.evaluate((from) => __bh.update([], [{ from, name: 'BHHEAD' }]), from), [], ['BHHEAD']);
+      await sleep(1600); await checkStationary(ctx, page, tracked, 'head insertion at top');
+      const pending = await checkpoint(ctx, opened, 'top-head-pending1');
+      assert(pending.top > 4 && pending.badge.pending && !pending.badge.hidden, 'head insertion at top must compensate down and show pending');
+      assert(await page.evaluate(() => !WsCards.held('BHHEAD')), 'new head topic must not acquire a hidden hold');
+      await page.evaluate(() => { __bh.scroller().scrollTop = 0; }); await waitQuiet(page);
+      const rise = await page.evaluate(() => { const names = __bh.layout().filter((n) => n.where === 'in').map((n) => n.name); __bh.startSampler(names); return { names, target: __bh.topics().at(-2).dataset.topic }; });
+      assertChanged(await page.evaluate((n) => __bh.update([n]), rise.target), [rise.target]);
+      await sleep(1600); await checkStationary(ctx, page, rise.names, 'offscreen rise at top');
+      const p = await checkpoint(ctx, opened, 'top-rise-pending1');
+      assert(p.top > 4 && p.badge.pending && !p.badge.hidden, 'offscreen rise at top must compensate down and show pending');
+    }
+  }
+  if (which === 'all' || which === 'click' || which === 'hand' || which === 'overview') {
+    const opened = await prepareHolds(ctx, 2), { page, names } = opened;
+    await startHolds(ctx, page, names.slice(0, 1));
+    const one = await checkpoint(ctx, opened, 'one-hold-pending1');
+    assert(one.holds.length === 1 && one.badge.pending && !/ · \d+$/.test(one.badge.label), 'one changed topic needs pending without a count suffix');
+    await startHolds(ctx, page, names.slice(1));
+    const two = await checkpoint(ctx, opened, 'two-holds-pending2');
+    assert(two.holds.length === 2 && / · 2$/.test(two.badge.label), 'two distinct changes need exactly count 2');
+    assertChanged(await page.evaluate((n) => __bh.update([n]), names[1]), [names[1]]);
+    await waitQuiet(page);
+    const stable = await page.evaluate(async () => {
+      const bh = __bh, badge = document.querySelector('.board-totop'), label = badge.textContent, top = bh.scroller().scrollTop;
+      let churn = 0, bad = 0; const observer = new MutationObserver((list) => list.forEach((m) => {
+        for (const n of [...m.addedNodes, ...m.removedNodes]) if (n.nodeType === 1) churn += (n.matches('iframe.doc-frame') ? 1 : 0) + n.querySelectorAll('iframe.doc-frame').length;
+      })); observer.observe(bh.board_(), { subtree: true, childList: true });
+      const start = performance.now(); await new Promise((resolve) => { const tick = () => {
+        if (badge.textContent !== label || Math.abs(top - bh.scroller().scrollTop) > 1) bad++;
+        if (performance.now() - start >= 4000) resolve(); else requestAnimationFrame(tick);
+      }; requestAnimationFrame(tick); }); observer.disconnect(); return { churn, bad, label };
+    });
+    assert(stable.churn === 0 && stable.bad === 0 && / · 2$/.test(stable.label), `static count/mount fixed point failed: ${JSON.stringify(stable)}`);
+    if (ctx.args['reduced-motion']) assert(two.badge.animation === 'none' && two.holds.every((h) => h.animation === 'none'), 'reduced motion still animates badge/nudge');
+    if (which === 'overview') {
+      await ovEnter(page); const hidden = await checkpoint(ctx, opened, 'overview-gated');
+      const before = await page.evaluate(() => { __bh.events = []; document.querySelector('.board-totop').click(); return __bh.events; });
+      assert(hidden.badge.hidden && !before.some((e) => ['release', 'settle', 'start'].includes(e.type)), 'overview badge must hide and gate click');
+      return;
+    }
+    if (which === 'hand') {
+      // Move to the top in the same task as the baseline: no release call is
+      // permitted on this path, even though a later observer may release out-of-view holds.
+      const result = await page.evaluate((names) => {
+        __bh.events = []; __bh.scroller().scrollTop = 0;
+        return { held: names.map((n) => !!WsCards.held(n)), order: __bh.topics().map((n) => n.dataset.topic) };
+      }, names);
+      await sleep(50); const hand = await checkpoint(ctx, opened, 'hand-top');
+      assert(hand.badge.hidden && !hand.badge.pending && result.held.every(Boolean), 'hand-top must clear count, not explicitly release holds');
+      assert(await page.evaluate(() => !__bh.events.some((e) => e.type === 'release')), 'hand-top released while destination cards remain in view');
+      return;
+    }
+    // A real click owns release-all. Capture actual keep/release calls and
+    // setters, and deliver a real frame report plus stream swap mid-scroll.
+    const click = await page.evaluate(async (names) => {
+      const bh = __bh; bh.events = []; bh.startSampler(names);
+      document.querySelector('.board-totop').click();
+      const immediate = { top: bh.scroller().scrollTop, keep: !!bh.keeping(), held: names.map((n) => !!WsCards.held(n)), events: bh.events.slice() };
+      const pending = await bh.update([names[0]], [], { allowDeferred: true });
+      return { immediate, pending, t: performance.now() };
+    }, names);
+    assert(!click.immediate.keep && click.immediate.held.every((v) => !v), 'click must end keep and release both holds synchronously');
+    assert(click.immediate.events.filter((e) => e.type === 'release').length === 1 && click.immediate.events.filter((e) => e.type === 'settle').length === 1 && !click.immediate.events.some((e) => e.type === 'start'), 'click must make one release/settle and no keep');
+    if (!ctx.args['reduced-motion']) assert(!click.pending.landed, 'swap injected during smooth scroll must defer');
+    await growFrame(page, names[1], 80);
+    await page.waitForFunction(() => __bh.scroller().scrollTop === 0, null, { timeout: 2500 });
+    const landed = await checkpoint(ctx, opened, 'click-top');
+    const samples = await page.evaluate(() => __bh.stopSampler());
+    const firstTop = samples.find((s) => s.y && s.st <= 4);
+    assert(!samples.some((s) => s.y && (!firstTop || s.t < firstTop.t) && s.keep), 'late height/swap started keep before to-top arrival');
+    assert(landed.top === 0 && landed.badge.hidden && !landed.badge.pending, 'click must land at exactly zero and clear count');
+    if (ctx.args['reduced-motion']) assert(click.immediate.top === 0 && !landed.fresh.length, 'reduced-motion click must be instant without flash');
+    await page.waitForFunction((hash) => __bh.board_().getAttribute('data-h') === hash, click.pending.hash, { timeout: 3000 });
+    assertChanged(await page.evaluate((hash) => __bh.inspectUpdate(hash), click.pending.hash), [names[0]]);
+    assert(await page.evaluate((name) => __bh.topics()[0].dataset.topic === name, names[0]), 'newest update must land first');
+  }
+}
+
+async function scenarioHoldMomentum(ctx) {
+  const which = ctx.args.case || 'helper';
+  assert(['helper', 'watched', 'board'].includes(which), `unknown hold-momentum case ${which}`);
+  if (which === 'helper' || which === 'watched') {
+    const opened = await openBoard(ctx), { page, tab } = opened;
+    await page.evaluate((watched) => {
+      const s = document.createElement('div'); s.id = 'bh-native-scroller';
+      s.style.cssText = 'position:fixed;z-index:2147483647;left:50px;top:100px;width:600px;height:300px;overflow:auto;overflow-anchor:none;background:white;color:black';
+      s.innerHTML = '<div id="bh-pad" style="height:100px"></div><section class="topic" data-topic="BH-NATIVE">Native wheel fixture</section><div style="height:3000px"></div>';
+      document.body.appendChild(s); __bh.nativeScroller = s;
+      if (watched) __bh.nativeWatch = wbHistory.watch(s.querySelector('section'));
+    }, which === 'watched');
+    await tab.mouse.move(300, 200); await tab.mouse.wheel(0, 100);
+    await page.waitForFunction(() => __bh.nativeScroller.scrollTop > 0);
+    const begin = await page.evaluate(() => {
+      const bh = __bh, s = bh.nativeScroller, node = s.querySelector('section');
+      bh.nativeHandle = wbHistory.keep(node, { observe: [s.firstElementChild] });
+      const before = bh.writesOn(s), t = performance.now(), last = bh.scrolls.filter((e) => e.scroller === '#bh-native-scroller').at(-1);
+      s.firstElementChild.style.height = '180px'; bh.nativeHandle.apply();
+      return { t, last, before, after: bh.writesOn(s), live: wbHistory.keeping(s) === bh.nativeHandle, top: s.scrollTop };
+    });
+    assert(begin.last && begin.t - begin.last.t < 100, `fixture missed native momentum: ${JSON.stringify(begin)}`);
+    assert(begin.live && begin.before === begin.after, `keep must return a live handle but defer writes during native movement: ${JSON.stringify(begin)}`);
+    await page.waitForFunction(() => __bh.writesOn(__bh.nativeScroller) > 0, null, { timeout: 1000 });
+    const correction = await page.evaluate(() => {
+      const bh = __bh, s = bh.nativeScroller, writes = bh.writes.filter((w) => w.el === s);
+      return { writes: writes.map(({ el, ...w }) => w), scrolls: bh.scrolls.filter((e) => e.scroller === '#bh-native-scroller'), live: wbHistory.keeping(s) === bh.nativeHandle };
+    });
+    assert(correction.writes.length === 1 && correction.writes[0].t - begin.last.t >= 119 && correction.writes[0].stack.includes('topicResized') && correction.live,
+      `first keep must correct once after 120ms quiet through topicResized: ${JSON.stringify(correction)}`);
+    const second = await page.evaluate(() => {
+      const bh = __bh, s = bh.nativeScroller; s.firstElementChild.style.height = '220px'; bh.nativeHandle.apply();
+      const result = { writes: bh.writesOn(s), live: wbHistory.keeping(s) === bh.nativeHandle }; bh.nativeHandle.end(); return result;
+    });
+    assert(second.writes === 2 && second.live, 'own correction renewed momentum or deadlocked keep');
+    await checkpoint(ctx, opened, `momentum-${which}`, { begin, correction, second });
+    log('ok: native wheel before first keep/watch returns live handle; sole writer defers, then own writes do not renew momentum');
+    return;
+  }
+  const opened = await prepareHolds(ctx), { page, tab, names } = opened;
+  await startHolds(ctx, page, names);
+  const setup = await page.evaluate((name) => {
+    const bh = __bh, s = bh.scroller(), r = s === document.scrollingElement ? { left: 0, width: innerWidth } : s.getBoundingClientRect();
+    bh.events = []; return { x: r.left + r.width / 2, y: (bh.viewTop(s) + bh.viewBottom(s)) / 2,
+      delta: bh.section(name).getBoundingClientRect().bottom - bh.viewTop(s) + 100, target: bh.topics()[1].dataset.topic };
+  }, names[0]);
+  await tab.mouse.move(setup.x, setup.y); await tab.mouse.wheel(0, setup.delta);
+  await page.waitForFunction(() => performance.now() - (__bh.scrolls.at(-1)?.t || 0) < 100);
+  const pending = await page.evaluate((name) => __bh.update([name], [], { allowDeferred: true }), setup.target);
+  assert(!pending.landed, 'swap landed during continuous wheel');
+  const grow = growFrame(page, names[0], 80);
+  for (let i = 0; i < 6; i++) { await tab.mouse.wheel(0, 35); await sleep(40); }
+  const moving = await page.evaluate((hash) => {
+    const bh = __bh, s = bh.scroller(), last = bh.scrolls.filter((e) => e.scroller === bh.describe(s)).at(-1);
+    return { t: performance.now(), last, landed: bh.board_().getAttribute('data-h') === hash, events: bh.events,
+      writes: bh.writes.filter((w) => w.el === s && w.t >= last.t - 250).map(({ el, ...w }) => w) };
+  }, pending.hash);
+  assert(!moving.landed && !moving.events.some((e) => e.type === 'release' || e.type === 'start') && !moving.writes.some((w) => w.stack.includes('topicResized')),
+    `swap/release/height fought continuous wheel: ${JSON.stringify(moving)}`);
+  await grow;
+  await page.waitForFunction((hash) => __bh.board_().getAttribute('data-h') === hash, pending.hash, { timeout: 3000 });
+  await waitReleased(page, names); await waitQuiet(page);
+  const quiet = await checkpoint(ctx, opened, 'momentum-board-quiet', { moving });
+  assert(!quiet.keep, 'quiet board never settled');
 }
 
 // --- toolbar / overview QA ----------------------------------------------------
@@ -2906,6 +3134,8 @@ const SCENARIOS = {
   keep: scenarioKeep,
   observer: scenarioObserver,
   hold: scenarioHold,
+  'hold-indicator': scenarioHoldIndicator,
+  'hold-momentum': scenarioHoldMomentum,
   "hold-selection": scenarioHoldSelection,
   "hold-overview": scenarioHoldOverview,
   "hold-batch": scenarioHoldBatch,
@@ -2948,6 +3178,24 @@ async function main() {
     console.error(`FAIL ${name}: ${e instanceof Failure ? e.message : e.stack || e}`);
     process.exitCode = 1;
   } finally {
+    const dest = args['capture-dir'] || args.artifacts;
+    if (dest) {
+      const dir = path.resolve(dest); fs.mkdirSync(dir, { recursive: true });
+      for (const [i, { page, tab }] of PAGES.entries()) {
+        try {
+          const evidence = await page.evaluate(() => {
+            const bh = window.__bh;
+            return { url: location.href, writes: bh.writes.map(({ el, ...w }) => w), callbacks: bh.callbacks,
+              scrolls: bh.scrolls, events: bh.events || [], samples: bh.sampling?.samples || [], checkpoints: bh.checkpoints || [],
+              observerErrors: bh.observerErrors };
+          });
+          fs.writeFileSync(path.join(dir, `${name}-${i}-callbacks.json`), JSON.stringify(evidence, null, 2));
+          await tab.screenshot({ path: path.join(dir, `${name}-${i}-final.png`) });
+        } catch (e) { console.error(`evidence save failed: ${e.message}`); process.exitCode = 1; }
+      }
+      fs.writeFileSync(path.join(dir, `${name}-result.json`), JSON.stringify({ args, source: run('git', ['rev-parse', 'HEAD'], { cwd: REPO }).trim(), failures: ctx.failures, errors: ctx.errors, exitCode: process.exitCode || 0 }, null, 2));
+      log(`evidence: ${dir}`);
+    }
     for (const b of BROWSERS) await b.close().catch(() => {});
   }
 }

@@ -97,6 +97,62 @@ test("closed fixture order shifts the cap tail into pages and restores it on reo
   assert.deepEqual(inventory, Array.from({ length: 65 }, (_, i) => `C${65 - i}`), "inventory input is not mutated");
 });
 
+test("scroll setter evidence retains actual values, stack and native callback provenance", () => {
+  let delivery;
+  class Element {
+    constructor() { this.value = 10; this.id = 'scroller'; }
+    get scrollTop() { return this.value; }
+    set scrollTop(value) { this.value = Math.min(100, value); }
+  }
+  const document = { addEventListener() {}, scrollingElement: null };
+  const win = {
+    document, addEventListener() {}, WebSocket: class {},
+    ResizeObserver: class { constructor(callback) { delivery = callback; } },
+  };
+  win.top = win;
+  const init = harness.slice(harness.indexOf('const INIT = () => {'), harness.indexOf('// IN_PAGE installs'));
+  vm.runInNewContext(`${init}\nINIT()`, { window: win, document, Element, performance: { now: () => 42 } });
+  const scroller = new Element();
+  const callback = vm.runInNewContext('(function topicResized() { scroller.scrollTop = 150; })', { scroller });
+  const observer = new win.ResizeObserver(callback);
+  delivery([{ target: { tagName: 'SECTION', matches: () => false }, contentRect: { height: 80 }, borderBoxSize: [{ blockSize: 90 }] }], observer);
+  const bh = win.__bh, write = bh.writes[0];
+  assert.equal(write.from, 10);
+  assert.equal(write.requested, 150);
+  assert.equal(write.to, 100, 'trace must record actual clamping, not requested value');
+  assert.equal(write.scroller, '#scroller');
+  assert.equal(write.t, 42);
+  assert.match(write.stack, /topicResized/);
+  assert.equal(write.callback.name, 'topicResized');
+  assert.equal(write.callback.id, bh.callbacks[0].id);
+  assert.equal(bh.callbacks[0].callback, 'topicResized');
+  assert.equal(bh.callbacks[0].entries[0].height, 80);
+  assert.equal(bh.callbacks[0].entries[0].border, 90);
+  assert.match(bh.callbacks[0].created, /Error/);
+  assert.equal(bh.activeCallback, undefined, 'active provenance must end with the callback');
+  assert.doesNotThrow(() => JSON.stringify(bh.writes.map(({ el, ...record }) => record)));
+});
+
+test("stationary holds isolate only the approved named nudge, not other layout drift", async () => {
+  const source = harness.slice(harness.indexOf('async function checkStationary('), harness.indexOf('function assertTopicOrder('));
+  const sample = (y, ty, nudge) => ({ t: 0, y: { topic: y }, ty: { topic: ty }, nudge: { topic: nudge } });
+  const run = vm.runInNewContext(`${source}\ncheckStationary`, {
+    segments: vm.runInNewContext(`(${harness.slice(harness.indexOf('function segments('), harness.indexOf('// assertChanged checks'))})`),
+    assert: (value, message) => assert.ok(value, message), log() {}, trace: () => '', console: { error() {} },
+  });
+  const checks = [];
+  const ctx = { args: {}, check: (value, message) => { checks.push({ value, message }); } };
+  const page = (drift, nudge) => ({ evaluate: async () => [sample(100, 0, 0), ...Array.from({ length: 8 }, () => sample(97 + drift, -3, nudge))] });
+  await run(ctx, page(0, -3), ['topic'], 'approved');
+  assert.ok(checks.every((c) => c.value));
+  checks.length = 0;
+  await run(ctx, page(1.5, -3), ['topic'], 'layout drift');
+  assert.ok(checks.some((c) => !c.value && /limit 1px/.test(c.message)));
+  checks.length = 0;
+  await run(ctx, page(0, 0), ['topic'], 'unapproved translation');
+  assert.ok(checks.some((c) => !c.value && /limit 1px/.test(c.message)));
+});
+
 test("closed snapshot contract rejects duplication, loss, and cursor drift", () => {
   const check = extractedFunction("assertClosedIdentity");
   const initial = { identities: ["C01", "T09"], pages: 1, cursors: ["60"] };
