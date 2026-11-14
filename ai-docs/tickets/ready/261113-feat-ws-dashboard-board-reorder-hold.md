@@ -32,6 +32,15 @@ slide. Then `restoreScroll()` writes back the old absolute `scrollTop`. So:
 - a topic rising from above or below the viewport past it shifts every
   visible topic by its height, because nothing anchors the view.
 
+Current policy (owner (629)=a, via MAIN, 2026-11-14): never move the
+cards the user is looking at. Reorder off-screen and compensate the scroll
+position automatically, including at the top. Decisions 2, 4, 5 and 7 below
+apply this policy; it overrides the mockups' at-top behaviour. It supersedes
+(618)-(621), (623), (624) and the former Blocked option (i); option (ii) is
+the direction, applied everywhere. (622), (630) and (631) are approved
+technical details. (621)/(632) are dropped: new topics always land at the
+head, above the view, so no hidden insertion hold for new topics is needed.
+
 Approved visual reference: mockup v2, archived at
 `ai-docs/tickets/assets/261113-feat-ws-dashboard-board-reorder-hold/reorder-hold-mockup-v2.html`.
 Approved badge reference (owner (572)=ok, (590)=ok, 2026-11-14): back-to-top
@@ -48,29 +57,41 @@ badge mockup v2, archived at
    flow-placed by `at`) all see the held order with no double move. Hold
    records live in their own map: they are not `topicRec` fields and are
    never written by `persist()`. A reload drops them.
-2. **Hold starts** on a board swap when, for topic T:
+2. **Hold starts when a swap change would move a visible card**
+   (revised 2026-11-14 by owner (629)=a, (622)/(630)/(631)=ok).
    - T is in the board column (`#bcol`), not pinned. Pinned topics never
      move (`boardSpots` paged) and never hold.
-   - The swap moves T: an open T moves to an earlier slot (it rises), or a
-     visible T becomes closed (515=b).
-   - T is in view: at least `min(48px, T's height)` intersects the viewport.
-     This test reads rects at swap time, in the same pre-morph layout read
-     as `boardSpots` (`dashboard.js#L508`). A still or reduced-motion swap
-     skips `boardSpots`, so there the test reads the rects itself. The
-     IntersectionObserver (decision 8) is not consulted here: it reports
-     asynchronously and gives a ratio, not a pixel overlap. It stays the
-     single visibility source for release (decision 5) and for the
-     topic-history collapse. Rejected: deriving the start test from the
-     observer's last report, which can be one frame stale at swap time.
-   - For a rise: T's destination slot is not in view. The destination is
-     T's computed slot in the server order after weave: below the pin list
-     when it stands atop the board, and below any card that `order()`
-     places above T. It is not the region top. If the destination is in
-     view, T moves now with the existing slide and does not hold.
-     The destination's position is read from the next NON-moving node
-     after T's slot in the new order. When another topic rises in the same
-     swap, the node at T's index is itself moving, so it gives the wrong
-     answer (found by MAIN's mockup v2 headless run).
+   - A visible open T rising to ANY destination holds, including a
+     destination in view. A visible T closing holds too (515=b). The old
+     destination-in-view exemption is removed.
+   - An insertion into or removal from the visible region between visible
+     cards, below the keep anchor, holds if it would shift visible cards.
+     Changes above the anchor never hold: a head insertion or a topic
+     rising from off-screen to the head applies with compensation
+     (decision 4). New topics always land at the head; no hidden insertion
+     hold is needed for them ((621)/(632) dropped).
+   - Not a move (technical, consequence of (629)/(630)): a card's own
+     height change in place (an in-place content update, a closing topic
+     taking its folded rendering per decision 6, a frame reporting its
+     height) shifts the cards below it and is accepted, as today; the keep
+     anchor (decision 4) holds the cards above it. A topic the board no
+     longer serves (deleted, or past the closed-topic cap) leaves at once,
+     as decision 3 says: there is nothing left to hold.
+   - The visible region starts below the sticky toolbar and sticky heads
+     (the board's sticky header), and is clipped by the scroller. Any
+     partial intersection counts as visible. A card covered only by the
+     sticky header counts as off-screen; the old 48 px threshold is gone.
+     Read rects synchronously at swap time, in the same pre-morph layout
+     read as `boardSpots` (`dashboard.js#L508`). A still or reduced-motion
+     swap skips `boardSpots`, so it reads the rects itself. Do not use the
+     observer's last report for hold start: it can be one frame stale.
+     The shared observer remains the source for release (decisions 5, 8).
+   - The destination is T's computed slot in the server order after weave,
+     below the pin list and any card `order()` places above T, not the
+     region top. Use the next NON-moving node after that slot as its
+     landmark; another topic rising in the same swap is not a stable
+     landmark. Track the cards around the destination slot that the move
+     would shift as well as T for release (a).
    - The page counts as viewing the board: the board column is shown
      (`visible(bcol)`) and no card is maximized. Otherwise nothing holds,
      and every move applies at once with compensation (decision 4).
@@ -83,8 +104,14 @@ badge mockup v2, archived at
    that updates while in view becomes a hold candidate, with its hand place
    as its old place.
 4. **Scroll compensation on every board swap and every observer-driven hold
-   release ((a), (b)), continuous until layout settles ((516)=ok).** Release
-   (c) is the exception (decision 5).
+   release ((a), (b)), continuous until layout settles ((516)=ok).**
+   (revised 2026-11-14 by owner (629)=a, (622)/(630)/(631)=ok).
+   Release (c) is the exception (decision 5).
+   - Keep applies everywhere, including `scrollTop <= 4`. At the top, a
+     topic landing at the head goes above the viewport; the keep session
+     scrolls down by its height without moving the visible cards on screen.
+     The board is then no longer at the top and the badge shows its pending
+     form. There is no pinned-to-top exception.
    - Anchor: the topmost visible held topic, else the topmost visible topic
      or card the swap does not move. Never a moving node. Its offset from
      the scroller's top is measured before the swap, in layout terms (rect
@@ -98,7 +125,19 @@ badge mockup v2, archived at
      history pages (`wbHistory.restore`, `dashboard.js#L554-L555`).
    - The session ends when no layout change has come for 500 ms (hard cap
      5 s), or at the first user scroll. A user scroll is a `scrollTop` that
-     differs from the last one the session wrote.
+     differs from the last one the compensation writer wrote; the session
+     then stops writing.
+   - Momentum guard: a `scrollTop` write during trackpad or inertial
+     scrolling cancels the momentum. So a board swap is deferred while the
+     board scroller is scrolling (a scroll event within about 120 ms), the
+     same way `editing()` and a card drag defer it, and lands once scrolling
+     is quiet; its compensation then runs at once. Rejected: queueing a
+     correction during momentum and rebasing it on the user's new position
+     (more state, and the content shift would still show mid-scroll).
+   - Single compensation writer: performance Phase 2 made `topicResized`
+     the sole `scrollTop` compensation writer (merged on develop at
+     `3bb39c07f`). Route Phase 4 corrections through it; do not add a second
+     writer in the keep helper or dashboard.
    - **The scroller is the board's nearest scroller, not always `#bcol`.**
      `.bcol` scrolls (`overflow: auto`) only on Adapter pages (mode `live`:
      `dashboard.css#L763`, with the split and wide overrides at
@@ -132,33 +171,37 @@ badge mockup v2, archived at
      and offset, measured at call time in layout terms, replace the anchor.
      The call's observed nodes join the session's ResizeObserver. The
      500 ms quiescence window and the 5 s cap restart from that call. Only
-     the session writes `scrollTop` on its scroller, so a write from outside
-     every session is the only thing that counts as a user scroll.
+     the session requests compensation through `topicResized` on its
+     scroller. Record those writes so they do not count as user scrolls;
+     external changes follow the user-scroll and momentum rules above.
      Rejected: one session per call, where two sessions on one scroller
      would each take the other's writes for a user scroll and cancel, or
      would compensate the same change twice.
    - Decided: manual compensation over native `overflow-anchor`, because
      WebKit support is uncertain and the late frame heights need the same
      path anyway.
-5. **Release** (517, batched):
-   - (a) T is fully out of view (the IntersectionObserver ratio is 0). The
-     move happens out of sight, so a frame reload there is unseen.
-   - (b) The destination coming into view releases nothing while T is in
-     view. It only counts once T is off-screen, so it is (a).
-   - (c) The back-to-top badge is clicked, or the user scrolls the board
-     back to its top by hand (decision 7): every hold releases now in one
-     settle with the slide. Both triggers start no compensation session:
-     at the top nothing above the viewport can grow. Both are gated by the
-     same release-deferral predicate as (a) and (b) under `pageHidden()`
-     and by the one that `261114-feat-ws-dashboard-board-toolbar-overview`
-     Decision 13 hooks in for overview, so neither releases while overview
-     is shown. On browsers without `Element.moveBefore`, a
-     released T's body frame reloads; this is accepted for an explicit
-     click. T's frame height is restored through the `setFrameHeights` path
-     so the reload does not collapse it.
+5. **Release** (517, batched)
+   (revised 2026-11-14 by owner (629)=a, (622)/(630)/(631)=ok):
+   - (a) Every card involved is fully off-screen: T and the cards around its
+     destination slot that the move would shift. Use the existing observer
+     path, with visibility below the sticky header (decisions 2, 8), and
+     recheck all involved cards before applying. A partially visible card
+     prevents release. The move and any frame reload happen out of sight.
+   - (b) The destination coming into view releases nothing. Only when all
+     involved cards are off-screen can the change apply, so this is (a).
+   - (c) The back-to-top badge is clicked: every hold releases in one settle
+     with the slide. This is the only explicit release-all. A hand scroll
+     to the top does NOT release holds: it clears N and flashes counted
+     topics in view (decision 7), leaving pending holds to (a). The click
+     starts no compensation session. It is gated by `pageHidden()` and by
+     the release-deferral predicate that
+     `261114-feat-ws-dashboard-board-toolbar-overview` Decision 13 hooks in
+     for overview, so it cannot release while overview is shown. On
+     browsers without `Element.moveBefore`, a released T's body frame
+     reloads; this is accepted for an explicit click. T's frame height is
+     restored through `setFrameHeights` so the reload does not collapse it.
    - The click's scroll target is the board top (revised with decision 7).
-     The click ends any running keep session first, then releases, then
-     scrolls the scroller to `top: 0` (smooth; instant under reduced
+     The click ends any running keep session first, then releases, then scrolls the scroller to `top: 0` (smooth; instant under reduced
      motion). At `top: 0` nothing above the viewport can grow, so a released
      frame's late height change needs no compensation and no keep session
      is started. Until the to-top scroll lands, board keep sessions are
@@ -176,11 +219,12 @@ badge mockup v2, archived at
    - Every hold that meets a condition at the same moment releases in ONE
      settle with ONE compensation session; release (c) starts none
      (below).
-   - Releases (a) and (b) are deferred while T holds a non-collapsed text
-     selection, has `:focus-within`, or is under the pointer (`:hover`).
-     They fire when that ends (`selectionchange`, `focusout`,
-     `pointerleave`). A badge click or a hand scroll to the top (c) does not
-     wait for these.
+   - Releases (a) and (b) keep the selection, `:focus-within` and `:hover`
+     deferrals for involved cards, as well as the `pageHidden()` and
+     overview gates. They retry when the deferral ends (`selectionchange`,
+     `focusout`, `pointerleave`, page show or overview exit), and release
+     only if every involved card is still fully off-screen. A badge click
+     (c) does not wait for selection, focus or hover.
    - A closing hold releases into the closed section on the same rules.
 6. **Closing hold (515=b).** A visible topic that the server closes takes its
    folded closed rendering (the server's fold, `forgetOpen` as today) and
@@ -195,14 +239,15 @@ badge mockup v2, archived at
    - A closing hold counts toward the badge's N like any held or moved
      topic (decision 7, revised) and carries a "closed" tag instead of
      "moved ↑".
-7. **Indicator (525=b; revised 2026-11-14 by owner (572)=ok, (590)=ok,
-   (573)=a, (574)=b on the v2 badge mockup).**
+7. **Indicator (525=b; v2 badge approved by owner (572)=ok, (590)=ok,
+   (573)=a, (574)=b).**
+   (revised 2026-11-14 by owner (629)=a, (622)/(630)/(631)=ok).
    - A held rising topic gets a static accent: a left border in the accent
      colour and a small "moved ↑" tag in its `.tbar`.
    - One 3 px upward nudge, 300 ms, plays when the hold starts and on each
      re-update of a held topic. Nothing periodic. Under
      `prefers-reduced-motion`: no nudge, the accent only.
-   - **Back-to-top badge** (supersedes the "N개 업데이트됨 ↑" pill; approved
+   - **Back-to-top badge** (supersedes the old update-count pill; approved
      reference
      `ai-docs/tickets/assets/261113-feat-ws-dashboard-board-reorder-hold/board-totop-badge-mockup-v2.html`):
      - One badge, centered at the top edge of the board scroller, shown
@@ -210,13 +255,20 @@ badge mockup v2, archived at
        top ("at the top" below).
      - Idle form: a symmetric 32x32 round ↑ button, no label; `title` and
        `aria-label` "Back to top" (ko "맨 위로").
-     - Pending form, while N >= 1 updates are pending: the accent colours, a
-       dot, and the label "Board updated" (ko "보드 업데이트됨"), plus
-       " · N" when N >= 2. N counts the distinct topics that a board swap
-       changed since the user scrolled down from the top: rising holds,
-       closing holds, topics moved at once (in or out of view), newly
-       created topics, and in-place updates (the mockup's `send()` counts
-       every update while not at the top).
+     - Pending form, while N >= 1 updates are pending: the accent colours,
+       a dot, and the label "Board updated" (ko "보드 업데이트됨"), plus
+       " · N" when N >= 2 (unchanged from the approved v2 badge). N counts
+       distinct topics changed by board swaps since the last clear: rising
+       holds, closing holds, topics moved at once (in or out of view), newly
+       created topics, and in-place updates. Count the head update that
+       compensation takes above the viewport even if the swap began at
+       the top. Clear N on the badge click or a hand scroll to the top;
+       N is not the number of holds still pending.
+     - This badge is the only indicator/control for pending board changes.
+       No apply button and no `js.board.hold.apply` key. The card accents
+       and tags remain as specified above. Phase 4 stacks after
+       `fix/pill-count-churn`: derive N from data, never from mounted DOM
+       nodes, and preserve zero mount churn on a static viewport.
      - Motion while pending: the whole capsule moves with `translateX` only,
        no rotation, decaying -4/+4/-3/+2/-1 px over about 0.9 s, then about
        1.7 s still, looping (the mockup's `ttShake`, 2.6 s). None under
@@ -225,12 +277,18 @@ badge mockup v2, archived at
        board smooth-scrolls to its top (the toolbar), newest update first;
        every counted topic flashes once (the mockup's `.fresh` ring, about
        0.6 s). Instant scroll and no flash animation under reduced motion.
-     - Scrolling back to the top by hand also releases every hold (as (c)),
-       flashes the counted topics, and clears N.
+     - Scrolling back to the top by hand clears N and flashes only the
+       counted topics in view. It releases no holds and must not move a
+       held visible card. Holds still pending auto-apply under (a) once
+       all involved cards are off-screen.
      - "At the top" is `scrollTop <= 4` (the mockup's threshold), so
        sub-pixel or clamp residue from a keep session does not show the
-       badge. The badge sits at the top edge of the board's scroller (the
-       nearest scroller, decision 4); on a document-scrolled board page that
+       badge. This is only a badge threshold, never a keep exemption:
+       decision 4 applies at the top too, taking a head insertion above
+       the view and showing the pending badge after compensation. The
+       policy (629) overrides the mockup's no-badge-at-top behaviour and
+       its `atTop()` send path. The badge sits at the top edge of the board's
+       scroller (the nearest scroller, decision 4); on a document-scrolled board page that
        is the document, and fixed vs sticky placement is the implementer's
        call.
      - The badge is hidden while overview
@@ -253,15 +311,20 @@ badge mockup v2, archived at
      The `js.board.` prefix is new. No existing prefix covers the board
      motion, and `js.pins.` is the pinned column's.
    - Rejected (the pre-revision text): a pill shown only while rising holds
-     exist with "{0}개 업데이트됨 ↑" plural keys, and a click that scrolls to
+     exist with plural update-count keys, and a click that scrolls to
      the topmost destination just below the pill. The owner chose the v2
      badge.
 8. **One visibility source and one keep-in-place helper, shared.**
+   (revised 2026-11-14 by owner (629)=a, (622)/(630)/(631)=ok).
    - The visibility source is IntersectionObserver with `root: null`.
      It clips by ancestor scrollers, so it works whether `#bcol`, `#bpins`
      or the document scrolls (narrow layouts included). It observes the
      board's topic sections and is re-pointed at the nodes `morphBoard`
-     inserts and removes.
+     inserts and removes. For board hold start/release and anchor choice,
+     account for the sticky toolbar and sticky heads: the visible region
+     starts below them, a header-covered card is off-screen, and any
+     partial intersection below them is visible. Keep this in the shared
+     visibility path rather than adding a second release observer.
    - The anchor session of decision 4 is a helper: keep node N at its
      screen offset in its nearest scroll container until layout settles.
    - `261113-feat-ws-whiteboard-topic-history-load-more` needs both on the
@@ -297,14 +360,16 @@ badge mockup v2, archived at
        now, in layout terms (rect minus any running transform), in its
        nearest scroller (decision 4). Call it BEFORE the DOM change it
        compensates. `offset` (px from the scroller's top) overrides the
-       measured offset: the session then writes the scroll that puts
-       `node` there (Phase 1's `boardKeepSettle`, `dashboard.js:1078`, uses
+       measured offset: the session requests compensation through
+       `topicResized` to put `node` there (Phase 1's `boardKeepSettle`, `dashboard.js:1078`, uses
        it; decision 5's badge click scrolls to the top without a session). `observe` lists
        extra elements for the session's ResizeObserver; by default the
        session observes the scroller's content. `apply()` corrects
-       synchronously; the caller calls it right after its DOM change.
-       `end()` ends the session. `onEnd(reason)` reports `"quiet"`, `"cap"`,
-       `"user"` or `"ended"`. A call on a scroller with a running session
+       through the single `topicResized` compensation writer; the caller
+       calls it right after its DOM change (swaps already land only when
+       scrolling is quiet, decision 4). `end()` ends the session.
+       `onEnd(reason)`
+       reports `"quiet"`, `"cap"`, `"user"` or `"ended"`. A call on a scroller with a running session
        re-anchors that session and returns its handle (decision 4).
      - `wbHistory.keeping(scroller)` returns the running session on that
        scroller or `null`. `restoreScroll` uses it to skip an owned
@@ -405,26 +470,6 @@ badge mockup v2, archived at
 | risk.fit | moderate | overlaps in-flight iframe-shell and board performance tickets on dashboard.js and stream.js; sticky-head already landed in the same markup |
 | risk.test | moderate | layout-dependent behavior needs a headless browser harness that does not exist yet; WebKit unverified |
 | risk.security_or_contract | low | T0 frontend assets and i18n keys only, no route, MCP tool, store, or tracker event change (decision 10) |
-
-## Blocked (2026-11-14): Phase 4 waits on an owner decision
-
-Phases 2 and 3 are not blocked. Phase 4 waits on one owner question (routed
-through MAIN as POLICY, since it touches the owner-approved decision 4,
-(516)=ok): what a board swap does while the board sits at the top
-(`scrollTop <= 4`).
-
-- (i) The board stays pinned to the top: no keep session at the top, and the
-  update lands at the head, in view, with the flash. This is what the
-  approved badge mockup v2 shows ("맨 위에서는 배지 없음"; its `send()` with
-  `atTop()`).
-- (ii) Decision 4 applies at the top too, as Phase 1 does today
-  (`boardKeep`, `dashboard.js:1059`, anchors the topmost in-view non-moving
-  entry): a topic rising to the head goes in above the viewport, the view
-  scrolls down by its height, and the badge appears in its pending form.
-
-Lead recommendation: (i). The owner approved the mockup after (516), and
-under (ii) "back to top" is undone by the next update. Remove this section
-when the answer is written into decisions 4 and 7.
 
 ## Phases
 
@@ -724,39 +769,86 @@ Verification (final tree `6ae3b64d8`):
 - **VERIFIED omitted:** Same browser/platform limitations as Phase 2. No
   Phase 4 work or ticket closure: the existing owner-decision block remains.
 
-### Phase 4: indicator
+### Phase 4: keep everywhere, revised hold start/release, and indicator
 
-Decision 7 (revised): accent + "moved ↑"/"closed" tags, one nudge, the
-back-to-top badge (idle ↑ and pending "Board updated · N" forms, the
-capsule sway, reduced motion), the badge click and the hand scroll to the
-top as release (c) with the scroll to the board top and the landed-topic
-flash (decision 5), the board scroller's `overflow-anchor: none` kept, and the
-i18n keys decision 7 names (`js.board.hold.pill`,
-`js.board.hold.pill.title`, `js.board.hold.moved`, `js.board.hold.closed`)
-in all 11 tables.
+Stack after `fix/pill-count-churn`, which counts pending topics from data
+and stops mount churn on a static viewport. Do not restore count-from-DOM.
+
+- Apply revised Decision 2 to the Phase 2 hold-start code: remove the
+  destination-in-view exemption for a visible rise, and hold an insertion
+  into or removal from the visible region between visible cards below the
+  keep anchor when it would shift them. Keep applies at the top too (629):
+  a head insertion goes above the view and compensation keeps the visible
+  cards still. No hidden insertion holds for new topics ((621)/(632)
+  dropped).
+- Auto-apply held changes through the existing release (a) observer path
+  only when every involved card is fully off-screen: the held topic and
+  the cards around its destination slot that the move would shift. Keep
+  selection, focus-within, hover, pageHidden and overview deferrals. A
+  hand scroll to the top only clears N and flashes counted topics in view;
+  it releases no holds. The badge click alone explicitly releases all.
+- Measure visibility below the sticky toolbar and sticky heads, counting
+  partially visible cards as visible and header-covered cards as off-screen.
+  Defer board swaps while the scroller is scrolling (trackpad/inertial
+  momentum; a scroll event within about 120 ms) and land them once quiet
+  (decision 4's momentum guard).
+- Route all compensation through performance Phase 2's single writer,
+  `topicResized` (develop `3bb39c07f`); add no second compensation writer.
+  Keep the board scroller's `overflow-anchor: none`.
+- Fix load-time `watchBoard`: call it after `window.wbForm()`, as
+  performance Phase 2's load-time band pass does, instead of leaving the
+  initial call a no-op.
+- Build Decision 7's accent, "moved ↑"/"closed" tags, one nudge, and the
+  back-to-top badge: idle ↑, pending "Board updated · N", capsule sway,
+  reduced motion, and the click behaviour (622). The click ends any keep
+  session, releases every hold in one settle, scrolls to top 0, flashes,
+  and clears N. No apply button or `js.board.hold.apply` key.
+- Add `js.board.hold.pill`, `js.board.hold.pill.title`,
+  `js.board.hold.moved` and `js.board.hold.closed` in all 11 i18n tables.
 
 Verification:
 - `go test ./internal/wsi18n/...` passes. `keys_test.go` checks that every
   table holds every English key.
-- `scripts/board-headless.mjs`:
-  - The badge is hidden at `scrollTop` 0 and shows its idle form after any
-    scroll down.
-  - An update arriving while scrolled down switches it to the pending form;
-    N counts distinct moved or held topics ("Board updated" alone at N = 1,
-    " · 2" at N = 2).
-  - A badge click with two holds releases both in one settle, ends at
-    `scrollTop` 0 with the newest update first, flashes the landed topics,
-    and clears N; a hand scroll to the top does the same release and clears
-    N.
-  - With reduced motion emulated, the pending badge has no animation and
-    the click scroll is instant.
+- Node regressions cover the revised hold-start table, all-involved-cards
+  release gate and deferrals, sticky-header visibility, deferred momentum
+  correction through one writer, and initial `watchBoard` subscription
+  after `window.wbForm()`.
+- `scripts/board-headless.mjs` cases on adapter and document scrollers:
+  - With no update, the badge is hidden at `scrollTop` 0 and shows its idle
+    form after scrolling down.
+  - At the top, a head insertion keeps visible cards' screen offsets within
+    1 px, compensates down by the inserted height, and shows the pending
+    badge. Repeat for an off-screen topic rising to the head.
+  - A visible topic rising to an in-view destination holds. It auto-applies
+    after the user scrolls it and all affected destination cards fully
+    off-screen, without shifting the cards still in view.
+  - An insertion between visible cards holds rather than shifting them;
+    removal below the anchor obeys the same rule. A partial card blocks
+    release; a card covered only by the sticky header does not.
+  - A hand scroll to the top clears N and flashes counted topics in view
+    without moving a held visible card or releasing its hold. It can still
+    auto-apply once every involved card is off-screen.
+  - An update while scrolled down switches to the pending form. N counts
+    distinct changed topics from data: "Board updated" alone at N = 1 and
+    "Board updated · 2" at N = 2, independent of mounted nodes.
+  - A badge click with two holds releases both in one settle, ends any
+    keep session, lands at `scrollTop` 0 with the newest update first,
+    flashes the landed topics, and clears N. Late frame heights and swaps
+    during the to-top scroll do not start a keep session.
+  - A swap arriving during continuous scrolling lands only after about
+    120 ms without a scroll event, and no compensation write happens while
+    scrolling.
+  - A static viewport shows zero mount churn and a stable pending count.
+  - With reduced motion emulated, the pending badge and nudge have no
+    animation, the click scroll is instant, and compensation still runs.
 - Side-by-side LOOK check of result captures against both approved
   references: the badge against
   `ai-docs/tickets/assets/261113-feat-ws-dashboard-board-reorder-hold/board-totop-badge-mockup-v2.html`
   (idle, pending N = 1, pending N >= 2, the sway, the click result), and
   the accent, tags and nudge against
   `ai-docs/tickets/assets/261113-feat-ws-dashboard-board-reorder-hold/reorder-hold-mockup-v2.html`.
-  Where a mockup differs from the Decisions (hover deferral,
+  Where the mockup's top behaviour (no badge at the top, its `atTop()` send
+  path) differs, (629) wins. For other differences (hover deferral,
   quiescence-ended compensation, slide on release, no reopen / maximize /
   hidden-column cases), the Decisions win.
 - `scripts/board-headless.mjs` screenshots at 1440 px and 700 px widths,
