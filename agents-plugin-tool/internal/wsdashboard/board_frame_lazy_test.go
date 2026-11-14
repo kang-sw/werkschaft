@@ -383,6 +383,13 @@ frameMessage({ source: frames[11].contentWindow, data: { wbDoc: "height", docKey
 raf.shift()();
 check("a bands-mounted frame's first height that changes it lands once", frames[10].wbLanded === true && !frames[10].wbFirst);
 check("one landing at the height it stood at marks nothing", frames[11].style.height === "112px" && !frames[11].wbLanded && !frames[11].wbFirst);
+var life = { cancelled: false };
+frames[12].wbKeep = life; frames[12].wbFirst = true;
+frameMessage({ source: frames[12].contentWindow, data: { wbDoc: "height", docKey: "entry:e12", height: 500 } });
+raf.shift()();
+check("a consumed keep passes its lifetime to first-height observation", !frames[12].wbKeep && frames[12].wbLanded === life);
+life.cancelled = true;
+check("cancellation after height application still reaches the pending observer", frames[12].wbLanded.cancelled === true);
 if (bad.length) console.log(bad.join("\n"));
 `)
 }

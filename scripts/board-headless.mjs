@@ -424,10 +424,13 @@ const INIT = () => {
   // The body frames are grandchildren and are skipped.
   if (window.top !== window && window.parent !== window.top) return;
   const bh = (window.__bh = { sockets: [], board: null, writes: [], resizeDeliveries: [], callbacks: [], scrolls: [], historyLoads: [], observerErrors: [], observerErrorDetails: [] });
-  bh.describe = (n) => n === document.scrollingElement ? 'document' : n?.id ? '#' + n.id : n?.getAttribute?.('data-topic') ? 'topic:' + n.getAttribute('data-topic') : n?.tagName || 'unknown';
+  // INIT can belong to the reused about:blank realm. Resolve the live
+  // WindowProxy's document and clock at delivery, not that realm's globals.
+  const now = () => window.performance.now();
+  bh.describe = (n) => n === window.document.scrollingElement ? 'document' : n?.id ? '#' + n.id : n?.getAttribute?.('data-topic') ? 'topic:' + n.getAttribute('data-topic') : n?.tagName || 'unknown';
   bh.recordScroll = (e) => {
-    const s = e.target === document ? document.scrollingElement : e.target;
-    bh.scrolls.push({ t: performance.now(), scroller: bh.describe(s), top: s.scrollTop, trusted: e.isTrusted });
+    const s = e.target.nodeType === 9 ? e.target.scrollingElement : e.target;
+    if (s) bh.scrolls.push({ t: now(), scroller: bh.describe(s), top: s.scrollTop, trusted: e.isTrusted });
   };
   // Observe actual native deliveries; never invoke a callback or re-observe
   // on the harness's behalf. Filter to the history's own observer, excluding
@@ -435,7 +438,7 @@ const INIT = () => {
   window.addEventListener('error', (e) => {
     if (!/ResizeObserver.*loop/i.test(e.message || '')) return;
     bh.observerErrors.push(e.message);
-    bh.observerErrorDetails.push({ message: e.message, t: performance.now(), phase: bh.regressionPhase || 'startup',
+    bh.observerErrorDetails.push({ message: e.message, t: now(), phase: bh.regressionPhase || 'startup',
       lastHistoryDelivery: bh.resizeDeliveries.at(-1)?.id || null });
   });
   const NativeResize = window.ResizeObserver;
@@ -445,8 +448,10 @@ const INIT = () => {
       const id = ++observerId, created = new Error().stack;
       super((entries, observer) => {
         const delivery = { id: bh.callbacks.length + 1, observer: id, callback: callback.name || '(anonymous)', created,
-          t: performance.now(), stack: new Error().stack,
-          entries: entries.map((e) => ({ target: bh.describe(e.target), height: e.contentRect.height, border: e.borderBoxSize?.[0]?.blockSize })) };
+          t: now(), stack: new Error().stack,
+          entries: entries.map((e) => ({ target: bh.describe(e.target), height: e.contentRect.height, border: e.borderBoxSize?.[0]?.blockSize,
+            landings: Array.from(e.target.querySelectorAll?.('iframe.doc-frame') || []).filter((f) => f.wbLanded).map((f) => ({
+              key: f.getAttribute('data-doc'), cancelled: !!f.wbLanded.cancelled, keepCancelled: !!f.wbKeep?.cancelled })) })) };
         bh.callbacks.push(delivery);
         const active = bh.activeCallback;
         bh.activeCallback = delivery;
@@ -457,7 +462,7 @@ const INIT = () => {
           return { name: h.dataset.history, pages: h.querySelectorAll('template[data-history-page]').length,
             rows: live.querySelectorAll('.wb-entry').length, height: live.scrollHeight, steps: h._wbHistorySteps };
         };
-        const record = targets.length ? { id: bh.resizeDeliveries.length + 1, t: performance.now(),
+        const record = targets.length ? { id: bh.resizeDeliveries.length + 1, t: now(),
           before: targets.map((e) => snapshot(e.target)) } : null;
         const previous = bh.activeResize;
         if (record) { bh.resizeDeliveries.push(record); bh.activeResize = record.id; }
@@ -489,7 +494,7 @@ const INIT = () => {
     configurable: true,
     get() { return d.get.call(this); },
     set(v) {
-      const record = { el: this, t: performance.now(), scroller: bh.describe(this), from: d.get.call(this), requested: v,
+      const record = { el: this, t: now(), scroller: bh.describe(this), from: d.get.call(this), requested: v,
         stack: new Error().stack, callback: bh.activeCallback ? { id: bh.activeCallback.id, observer: bh.activeCallback.observer, name: bh.activeCallback.callback } : null };
       d.set.call(this, v); record.to = d.get.call(this); bh.writes.push(record);
     },
@@ -803,7 +808,7 @@ async function openBoard(ctx) {
   BROWSERS.push(browser);
   const tab = await browser.newPage({ viewport: { width: ctx.width, height: ctx.height },
     colorScheme: ctx.args.theme || 'light', reducedMotion: ctx.args['reduced-motion'] ? 'reduce' : 'no-preference' });
-  tab.on("pageerror", (e) => ctx.errors.push(String(e)));
+  tab.on("pageerror", (e) => ctx.errors.push(e.stack || String(e)));
   await tab.addInitScript(INIT);
   await tab.goto(ctx.args.url, { waitUntil: "load" });
   let page = tab;
@@ -990,7 +995,9 @@ async function scenarioKeep(ctx) {
   assert(above2.length >= 3, "too few topics above the viewport for the user-scroll part");
   const framedAbove2 = await page.evaluate((names) => names.filter((n) => window.__bh.section(n).querySelector('.tdoc iframe.doc-frame')), above2.map((t) => t.name));
   assert(framedAbove2.length >= 1, 'need a framed topic above for the post-user-scroll height probe');
-  const up2 = above2[1].name, grow2 = framedAbove2.at(-1);
+  // Probe the very frame whose swap owned the cancelled lifetime, not an
+  // unrelated already-mounted frame above it.
+  const up2 = framedAbove2.at(-1), grow2 = up2;
   assertChanged(await page.evaluate((n) => window.__bh.update([n]), up2), [up2]);
   const running = await page.evaluate(() => !!window.__bh.keeping());
   assert(running, "no keep session runs right after a board swap");

@@ -516,7 +516,9 @@
       // All margins/subscribers of a topic share its one resize subscription.
       if (win.ResizeObserver && node.matches && node.matches("section.topic[data-topic]") && !sizes.has(node)) {
         sizes.set(node, null);
-        (topicRO || (topicRO = new win.ResizeObserver(topicResized))).observe(node);
+        // RO's second callback argument is its observer, not the writer's
+        // optional internal request. Keep that native argument out of it.
+        (topicRO || (topicRO = new win.ResizeObserver(function (entries) { topicResized(entries); }))).observe(node);
         scrolling(scrollerOf(node));
       }
       return handle;
@@ -631,9 +633,10 @@
         sizes.set(t, h);
         var banded = false;
         Array.prototype.forEach.call(t.querySelectorAll("iframe.doc-frame"), function (f) {
-          if (!f.wbLanded) return;
+          var landed = f.wbLanded;
+          if (!landed) return;
           f.wbLanded = false;
-          if (!(f.wbKeep && f.wbKeep.cancelled)) banded = true;
+          if (!landed.cancelled && !(f.wbKeep && f.wbKeep.cancelled)) banded = true;
         });
         if (!banded || !was || !h || Math.abs(h - was) < 0.5 || t.hasAttribute("data-max")) return;
         var scroller = scrollerOf(t), s = sessions.get(scroller), r = t.getBoundingClientRect();

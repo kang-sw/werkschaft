@@ -105,6 +105,16 @@ html.scrollHeight = 5000; html.clientHeight = 800;
 function topic(parent, name, sc, y) { var n = parent.add(new El(name)); n.sc = sc; n.y = y; return n; }
 `
 
+func TestViewKitNativeResizeCallback(t *testing.T) {
+	runViewKitNode(t, `
+var k = viewKit(win), t = topic(board, "native", bcol, 0); t.isTopic = true; k.watch(t);
+// Native ResizeObserver supplies itself as a second argument. It is not an
+// internal compensation request and must never become an undefined scroller.
+ros[0].cb([{ target: t, borderBoxSize: [{ blockSize: 100 }] }], ros[0]);
+check("native first delivery changes no scroll", bcol.scrollTop, 0);
+`)
+}
+
 // TestViewKitBandWriterUnderNode migrates the dashboard's private writer cases
 // to real watch/ResizeObserver deliveries, without extending wbHistory's API.
 func TestViewKitBandWriterUnderNode(t *testing.T) {
@@ -234,6 +244,13 @@ advance(1); check("band delta delivered once quiet", bcol.scrollTop, scroll + 50
 var life = { cancelled: true }; t.frames = [{ wbLanded: true, wbKeep: life }]; t.h = 200;
 ro.cb([{ target: t, borderBoxSize: [{ blockSize: 200 }] }]);
 check("cancelled lifetime prevents band restart", [k.keeping(bcol), bcol.scrollTop, t.frames[0].wbLanded], [null, scroll + 50, false]);
+// applyFrameHeights consumes wbKeep before RO delivers. The first-height
+// marker must retain that lifetime even if cancellation follows consumption.
+life = { cancelled: false }; t.frames = [{ wbLanded: life, wbKeep: false }];
+life.cancelled = true; t.h = 250;
+ro.cb([{ target: t, borderBoxSize: [{ blockSize: 250 }] }]);
+advance(200);
+check("consumed keep cannot escape through a deferred band correction", [k.keeping(bcol), bcol.scrollTop, t.frames[0].wbLanded], [null, scroll + 50, false]);
 `)
 }
 

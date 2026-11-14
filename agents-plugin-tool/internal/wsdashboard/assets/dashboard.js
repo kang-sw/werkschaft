@@ -3946,7 +3946,7 @@
     // (wbFirst). The marks a board swap left for a frame's first height
     // (wbKeep, wbGrow) stay on a frame unmounted before that height.
     if (!p.style.height || p.wbUnmounted) f.wbFirst = true;
-    if (p.wbKeep) f.wbKeep = true;
+    if (p.wbKeep) f.wbKeep = p.wbKeep;
     if (p.wbGrow) f.wbGrow = true;
     if (p.parentNode) p.parentNode.replaceChild(f, p);
     return f;
@@ -4046,7 +4046,7 @@
   function unmountFrame(f) {
     var p = doc.createElement("div");
     p.wbUnmounted = true;
-    if (f.wbKeep) p.wbKeep = true;
+    if (f.wbKeep) p.wbKeep = f.wbKeep;
     if (f.wbGrow) p.wbGrow = true;
     Array.prototype.forEach.call(f.attributes, function (a) { if (a.name !== "srcdoc" && a.name !== "sandbox") p.setAttribute(a.name, a.value); });
     p.setAttribute("data-sandbox", f.getAttribute("sandbox") || "");
@@ -4214,7 +4214,12 @@
     batch.forEach(function (h, f) {
       if (!f.wbKeep || f.wbKeep.cancelled || boardReturning || Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) < 1 || !b || !b.contains(f)) return;
       if (!kept) kept = boardKept() || boardKeep(b, f.wbKeep);
-      if (kept) f.wbKeep = false;
+      if (kept) {
+        // RO can deliver after a user ends this keep. Do not turn its
+        // first height into an unrelated band correction when consuming it.
+        if (f.wbFirst) f.wbLanded = f.wbKeep;
+        f.wbKeep = false;
+      }
     });
     batch.forEach(function (h, f) {
       var from = parseFloat(f.style.height) || 0, to = Math.ceil(h);
@@ -4223,7 +4228,7 @@
       // by the bands' doing once, when its first height changes it.
       if (f.wbFirst) {
         f.wbFirst = false;
-        if (Math.abs(to - from) >= 1) f.wbLanded = true;
+        if (Math.abs(to - from) >= 1) f.wbLanded = f.wbLanded || f.wbKeep || true;
       }
       // The first height a frame of a moving board swap reports eases
       // from the height the frame stood at (board motion, slideBoard).

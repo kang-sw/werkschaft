@@ -106,12 +106,12 @@ test("scroll setter evidence retains actual values, stack and native callback pr
   }
   const document = { addEventListener() {}, scrollingElement: null };
   const win = {
-    document, addEventListener() {}, WebSocket: class {},
+    document, performance: { now: () => 42 }, addEventListener() {}, WebSocket: class {},
     ResizeObserver: class { constructor(callback) { delivery = callback; } },
   };
   win.top = win;
   const init = harness.slice(harness.indexOf('const INIT = () => {'), harness.indexOf('// IN_PAGE installs'));
-  vm.runInNewContext(`${init}\nINIT()`, { window: win, document, Element, performance: { now: () => 42 } });
+  vm.runInNewContext(`${init}\nINIT()`, { window: win, document, Element, performance: { now: () => 7 } });
   const scroller = new Element();
   const callback = vm.runInNewContext('(function topicResized() { scroller.scrollTop = 150; })', { scroller });
   const observer = new win.ResizeObserver(callback);
@@ -131,6 +131,12 @@ test("scroll setter evidence retains actual values, stack and native callback pr
   assert.match(bh.callbacks[0].created, /Error/);
   assert.equal(bh.activeCallback, undefined, 'active provenance must end with the callback');
   assert.doesNotThrow(() => JSON.stringify(bh.writes.map(({ el, ...record }) => record)));
+  const liveDocument = { nodeType: 9, scrollingElement: scroller };
+  win.document = liveDocument;
+  bh.recordScroll({ target: liveDocument, isTrusted: true });
+  assert.equal(bh.scrolls[0].scroller, 'document', 'native scroll must use the live document, not initial about:blank');
+  assert.equal(bh.scrolls[0].top, 100);
+  assert.equal(bh.scrolls[0].t, write.t, 'native deliveries and setters must share the live clock');
 });
 
 test("stationary holds isolate only the approved named nudge, not other layout drift", async () => {

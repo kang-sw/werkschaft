@@ -71,7 +71,8 @@ check("a toggle open in a near topic mounts", mounted(C1));
 var fa1 = el(A1), fa2 = el(A2);
 fa1.setAttribute("style", "height: 120px"); fa1.setAttribute("data-relay", "/s/r/x");
 frameSizes.set(fa2, 77.2);
-fa1.wbKeep = true; fa2.wbGrow = true;
+var life = { cancelled: false };
+fa1.wbKeep = life; fa2.wbGrow = true;
 report(A, NEAR, false);
 check("between the bands a topic keeps its frames", el(A1) === fa1 && el(A2) === fa2);
 report(A, FAR, false);
@@ -81,14 +82,14 @@ check("the placeholder keeps the frame's attributes: " + JSON.stringify(pa1.attr
   pa1.getAttribute("data-srcdoc") === A1.getAttribute("data-srcdoc") && pa1.getAttribute("data-sandbox") === SANDBOX && pa1.getAttribute("data-doc-key") === "topic:a" &&
   !pa1.hasAttribute("srcdoc") && !pa1.hasAttribute("sandbox"));
 check("a height not landed yet goes to the placeholder", pa2.style.height === "78px" && !frameSizes.has(fa2));
-check("a swap's first-height marks go to the placeholder", pa1.wbKeep === true && pa2.wbGrow === true && !pa1.wbGrow && !pa2.wbKeep);
+check("a swap's first-height marks go to the placeholder", pa1.wbKeep === life && pa2.wbGrow === true && !pa1.wbGrow && !pa2.wbKeep);
 report(A, NEAR, true);
 check("coming near again remounts them", mounted(pa1) && mounted(pa2) && el(pa1).getAttribute("style") === "height: 120px");
 check("a frame mounted with no height yet is marked for its first height", fa1.wbFirst === true);
 check("a frame mounted again is marked for its first height", pa1.wbUnmounted === true && el(pa1).wbFirst === true && el(pa2).wbFirst === true);
 var P1 = frame("topic:p"); P1.style.height = "50px";
 check("a frame mounted at a height a swap gave it is not", !mountFrame(P1).wbFirst);
-check("the frame mounted again takes the swap's first-height marks", el(pa1).wbKeep === true && el(pa2).wbGrow === true);
+check("the frame mounted again takes the swap's first-height marks", el(pa1).wbKeep === life && el(pa2).wbGrow === true);
 
 // Frames the page holds stay mounted.
 var held = [el(pa1), el(pa2), el(C1)];
