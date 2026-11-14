@@ -8,8 +8,8 @@ related:
   261114-feat-ws-dashboard-board-toolbar-overview: "its overview mode defers hold releases (its Decision 13); the badge's (c) triggers honour that gate, and the badge is hidden in overview"
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-completeness-reviewed: 705b92d96f93c00a
-sage-review-design-reviewed: 705b92d96f93c00a
+sage-review-completeness-reviewed: 2de650e363e18d29
+sage-review-design-reviewed: 2de650e363e18d29
 ---
 
 # Dashboard board: hold a topic the user is reading in place when the server reorders it
@@ -131,7 +131,12 @@ badge mockup v2, archived at
      scrolling cancels the momentum. So a board swap is deferred while the
      board scroller is scrolling (a scroll event within about 120 ms), the
      same way `editing()` and a card drag defer it, and lands once scrolling
-     is quiet; its compensation then runs at once. Rejected: queueing a
+     is quiet; its compensation then runs at once. The guard covers every
+     path that starts or restarts a keep session, not only swaps: an
+     observer-driven hold release (`releaseBoardHolds()`) and a late frame
+     height on a `wbKeep` frame also wait until scrolling is quiet, and a
+     late frame height never restarts a session that a user scroll ended.
+     So no compensation write happens while the scroller is scrolling. Rejected: queueing a
      correction during momentum and rebasing it on the user's new position
      (more state, and the content shift would still show mid-scroll).
    - Single compensation writer: performance Phase 2 made `topicResized`
@@ -789,9 +794,11 @@ and stops mount churn on a static viewport. Do not restore count-from-DOM.
   it releases no holds. The badge click alone explicitly releases all.
 - Measure visibility below the sticky toolbar and sticky heads, counting
   partially visible cards as visible and header-covered cards as off-screen.
-  Defer board swaps while the scroller is scrolling (trackpad/inertial
-  momentum; a scroll event within about 120 ms) and land them once quiet
-  (decision 4's momentum guard).
+  Defer board swaps, observer-driven hold releases, and late-frame keep
+  restarts while the scroller is scrolling (trackpad/inertial momentum; a
+  scroll event within about 120 ms) and run them once quiet (decision 4's
+  momentum guard); a late frame height never restarts a session a user
+  scroll ended.
 - Route all compensation through performance Phase 2's single writer,
   `topicResized` (develop `3bb39c07f`); add no second compensation writer.
   Keep the board scroller's `overflow-anchor: none`.
@@ -835,9 +842,9 @@ Verification:
     keep session, lands at `scrollTop` 0 with the newest update first,
     flashes the landed topics, and clears N. Late frame heights and swaps
     during the to-top scroll do not start a keep session.
-  - A swap arriving during continuous scrolling lands only after about
-    120 ms without a scroll event, and no compensation write happens while
-    scrolling.
+  - A swap, an observer-driven release, and a late frame height arriving
+    during continuous scrolling run only after about 120 ms without a
+    scroll event, and no compensation write happens while scrolling.
   - A static viewport shows zero mount churn and a stable pending count.
   - With reduced motion emulated, the pending badge and nudge have no
     animation, the click scroll is instant, and compensation still runs.
