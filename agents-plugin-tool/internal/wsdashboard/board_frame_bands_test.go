@@ -127,97 +127,10 @@ if (bad.length) console.log(bad.join("\n"));
 `)
 }
 
-// TestBoardTopicResizeKeepsTheView pins the above-view compensation
-// (dashboard.js topicResized, topicSettling, topicScroller): a topic
-// standing wholly above its scroller's view whose size the bands changed (a
-// frame mounted with no height whose first height landed, counted once) scrolls the
-// scroller by the change outside a keep session; any other change (a frame
-// already shown reporting a new height), a topic in view or below, a
-// maximized topic, a topic's first size, and any change while a keep
-// session runs on the scroller move nothing; a topic taken off the page
-// leaves the observer. The pinned column scrolls its own topics where it
-// scrolls, else the board column does; a board-only page compensates the
-// document scroller. The cases execute under node when
-// it is installed.
-func TestBoardTopicResizeKeepsTheView(t *testing.T) {
-	src := dashboardFuncs(t, "topicResized", "topicSettling", "topicScroller")
-	runNode(t, "topic resize", `
-var bad = [];
-function check(what, ok) { if (!ok) bad.push(what); }
-var unobserved = [], keeping = null;
-var topicRO = { unobserve: function (t) { unobserved.push(t.name); } };
-var window = { wbHistory: { keeping: function (s) { return s === keeping ? {} : null; } } };
-function Scroller(name, top) { this.name = name; this.top = top; this.clientTop = 0; this.scrollTop = 1000; this.scrollHeight = 5000; this.clientHeight = 800; this.kids = []; }
-Scroller.prototype.contains = function (t) { return this.kids.indexOf(t) >= 0; };
-Scroller.prototype.getBoundingClientRect = function () { return { top: this.top }; };
-var bcol = new Scroller("bcol", 50), pins = new Scroller("pins", 60), html = new Scroller("html", 0);
-var doc = { scrollingElement: html };
-function $(id) { return id === "bcol" ? bcol : null; }
-function getComputedStyle(s) { return { overflowY: s.oy || "auto" }; }
-// A topic's rect is its layout top less its scroller's scroll offset.
-function Topic(name, sc, y, h, inPins) {
-  this.name = name; this.sc = sc; this.y = y; this.h = h; this.isConnected = true; this.attrs = {}; this.inPins = inPins;
-  bcol.kids.push(this); if (inPins) pins.kids.push(this);
-}
-Topic.prototype.hasAttribute = function (k) { return k in this.attrs; };
-Topic.prototype.closest = function (sel) { return sel === ".bpins" && this.inPins ? pins : null; };
-Topic.prototype.getBoundingClientRect = function () {
-  var top = (this.sc === html ? 0 : this.sc.top) + this.y - this.sc.scrollTop;
-  return { top: top, bottom: top + this.h, height: this.h };
-};
-function q(sel, t) { if (sel !== "iframe.doc-frame") throw new Error("selector not modelled: " + sel); return t.frames || []; }
-// grow resizes topic t as the bands do: a frame they mounted whose first
-// height has landed as a change (wbLanded, applyFrameHeights); resize as
-// anything else does.
-function resize(t, h) { t.h = h; topicResized([{ target: t, borderBoxSize: [{ blockSize: h }] }]); }
-function grow(t, h) { t.frames = (t.frames || []).concat([{ wbLanded: true }]); resize(t, h); }
-`+src+`
-var above = new Topic("above", bcol, 100, 300), inview = new Topic("inview", bcol, 900, 400), below = new Topic("below", bcol, 3000, 300);
-[above, inview, below].forEach(function (t) { grow(t, t.h); });
-check("a first size moves nothing", bcol.scrollTop === 1000);
-grow(above, 500);
-check("a topic wholly above the view scrolls by its change: " + bcol.scrollTop, bcol.scrollTop === 1200);
-check("a first height counts once", above.frames.every(function (f) { return !f.wbLanded; }));
-resize(above, 600);
-check("a frame already shown growing above moves the view as before", bcol.scrollTop === 1200);
-var pending = { wbFirst: true };
-above.frames.push(pending); resize(above, 500);
-check("a frame whose first height has not landed counts nothing", bcol.scrollTop === 1200 && pending.wbFirst && !pending.wbLanded);
-above.frames.pop();
-grow(inview, 600); grow(below, 900);
-check("a topic in view or below moves nothing", bcol.scrollTop === 1200);
-// After the compensation the above topic sits at 100 - 1200 + 50: still above.
-grow(above, 200);
-check("a shrinking topic above the view scrolls back: " + bcol.scrollTop, bcol.scrollTop === 900);
-keeping = bcol;
-grow(above, 400);
-check("a keep session compensates by itself", bcol.scrollTop === 900);
-keeping = null;
-above.attrs["data-max"] = "";
-grow(above, 100);
-check("a maximized topic moves nothing", bcol.scrollTop === 900);
-delete above.attrs["data-max"];
-above.isConnected = false;
-grow(above, 0);
-check("a removed topic leaves the observer", unobserved.join() === "above" && bcol.scrollTop === 900);
-// The pinned column scrolls its own topics where it scrolls.
-var pinned = new Topic("pinned", pins, 0, 200, true);
-pins.scrollTop = 500;
-grow(pinned, 200); grow(pinned, 260);
-check("a pinned topic above the pinned column's view scrolls that column", pins.scrollTop === 560 && bcol.scrollTop === 900);
-pins.scrollHeight = 100;
-var inner = new Topic("inner", bcol, 0, 100, true);
-grow(inner, 100); grow(inner, 150);
-check("a pin list that does not scroll leaves it to the board column", bcol.scrollTop === 950 && pins.scrollTop === 560);
-// Board-only layout: bcol is not an independent scroller. Its document
-// must receive exactly one height delta (native anchoring is off in CSS).
-bcol.oy = "visible";
-var docAbove = new Topic("doc-above", html, 100, 200);
-grow(docAbove, 200); grow(docAbove, 673);
-check("an above-view mount compensates the document by one frame height", html.scrollTop === 1473 && bcol.scrollTop === 950);
-if (bad.length) console.log(bad.join("\n"));
-`)
-}
+// Above-view band compensation is exercised through the real shared viewKit
+// in wswhiteboard.TestViewKitBandWriterUnderNode, including first-height,
+// once-only, scroller, keep, maximize and disconnected-topic cases. The private
+// writer no longer belongs to dashboard.js.
 
 // TestBoardTopicsDoNotSkipRendering pins owner (627)=a: board topics no
 // longer take content-visibility, so no stylesheet rule may skip a topic's

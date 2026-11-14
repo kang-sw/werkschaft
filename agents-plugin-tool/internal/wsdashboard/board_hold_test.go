@@ -28,9 +28,11 @@ function visible() { return columnVisible; }
 function rect(y, h) { return { top: y, bottom: y + h, height: h }; }
 function geo(n, y, h) { n.getBoundingClientRect = function () { return rect(y, h === undefined ? 80 : h); }; return n; }
 function topicKey(n) { return n && n.tagName === "SECTION" ? n.getAttribute("data-topic") : null; }
-function q(sel, root) { return root.querySelectorAll(sel); }
+var stickyHeads = [];
+function q(sel, root) { return sel === ".board-toolbar, .tophead, .bc-hd" ? stickyHeads : root.querySelectorAll(sel); }
+function getComputedStyle(n) { return { position: n.sticky ? "sticky" : "static", top: "0px" }; }
 function start(o) {
-  o = o || {}; shHidden = false; columnVisible = true; maximized = false;
+  o = o || {}; shHidden = false; columnVisible = true; maximized = false; stickyHeads = [];
   boot({}, function () { return [geo(topic("a", 300), -200), geo(topic("b", 200), -100), geo(topic("t", 100), 100), geo(topic("u", 50), 200), reply()]; }, o);
   doc = page.doc; doc.hidden = false;
   // The ordinary session header always has a data-max label limit.
@@ -52,7 +54,7 @@ function unhold(names) {
   var p = page.W.release(names);
   if (p) page.W.settle(page.board, p);
 }
-` + whiteboardBridgeFunctions(t, mustAsset(t, "dashboard.js"), "pageHidden", "boardHoldView", "boardHoldStart")
+` + whiteboardBridgeFunctions(t, mustAsset(t, "dashboard.js"), "pageHidden", "boardBounds", "boardIdentity", "boardHoldView", "boardHoldStart")
 }
 
 func TestBoardHoldPlacementUnderNode(t *testing.T) {
@@ -72,6 +74,7 @@ page.W.settle(page.board, p);
 check("one start callback per weave", callback, 1);
 check("a card above T stays above its held place", names(page.board), ["TOOLBAR", "PINS", "a", "C", "b", "t", "u", "reply"]);
 check("hold uses pre-update time, not the new bar", [page.W.held("t").at, page.W.placement(t2)], [100, 100]);
+check("release tracks stable crossed topics/cards by identity", page.W.held("t").involved, ["t:a", "c:" + card.el.getAttribute("data-card"), "t:b"]);
 check("content is the freshly served node in its old slot", node("t") === t2, true);
 geo(t2, 100);
 var t3 = topic("t", 500), original = page.W.held("t");
@@ -91,7 +94,7 @@ check("release drops override", [page.W.held("t"), page.W.placement(t3)], [null,
 start(); a = node("a"); b = node("b"); u = node("u");
 card = page.W.open("k", { name: "C" }, 450); geo(card.el, -100); geo(a, 20);
 update([topic("t", 400), a, b, u, reply()]);
-check("destination below an above-T card is visible: no hold", [page.W.held("t"), names(page.board)], [null, ["TOOLBAR", "PINS", "C", "t", "a", "b", "u", "reply"]]);
+check("visible rise holds even with an in-view destination below a card", [page.W.held("t").at, names(page.board)], [100, ["TOOLBAR", "PINS", "C", "a", "b", "t", "u", "reply"]]);
 
 // Both candidates rise past one another's old visible slot. Neither moving
 // node may be mistaken for the nonmoving destination landmark.
@@ -143,13 +146,17 @@ func TestBoardHoldStartDecisionTableUnderNode(t *testing.T) {
 var cases = [
   { name: "visible rise to offscreen slot", hold: true },
   { name: "fully out of view", y: 310, hold: false },
-  { name: "47px is insufficient", y: 253, hold: false },
+  { name: "47px overlap is visible", y: 253, hold: true },
+  { name: "one pixel overlap is visible", y: 299, hold: true },
+  { name: "at bottom is out", y: 300, hold: false },
+  { name: "sticky-covered is out", y: 0, h: 40, sticky: 40, hold: false },
+  { name: "one pixel below sticky is visible", y: 0, h: 41, sticky: 40, hold: true },
   { name: "48px is enough", y: 252, hold: true },
   { name: "short section wholly visible", y: 280, h: 20, hold: true },
-  { name: "short section partly visible", y: 281, h: 20, hold: false },
+  { name: "short section partly visible", y: 281, h: 20, hold: true },
   { name: "zero height", h: 0, hold: false },
-  { name: "destination visible", dest: 10, hold: false },
-  { name: "destination at viewport top", dest: 0, hold: false },
+  { name: "destination visible", dest: 10, hold: true },
+  { name: "destination at viewport top", dest: 0, hold: true },
   { name: "destination at viewport bottom is out", dest: 300, hold: true },
   { name: "column hidden", column: false, hold: false },
   { name: "maximized", max: true, hold: false },
@@ -158,19 +165,31 @@ var cases = [
   { name: "pinned atop", pin: true, hold: false },
   { name: "pinned column", pin: true, wide: true, hold: false },
   { name: "in-place update", still: true, hold: false },
-  { name: "downward move", down: true, hold: false }
+  { name: "visible removal below anchor holds", down: true, hold: true }
 ];
 cases.forEach(function (c) {
   start({ wide: !!c.wide });
   var a = node("a"), b = node("b"), t = node("t"), u = node("u");
   geo(t, c.y === undefined ? 100 : c.y, c.h === undefined ? 80 : c.h);
   if (c.dest !== undefined) geo(a, c.dest);
+  if (c.sticky) stickyHeads = [{ sticky: true, getBoundingClientRect: function () { return rect(0, c.sticky); } }];
   if (c.pin) clickPin(t);
   columnVisible = c.column !== false; maximized = !!c.max; doc.hidden = !!c.hidden; shHidden = !!c.shell;
   var t2 = topic("t", c.down ? 25 : 400);
   update(c.still ? [a, b, t2, u, reply()] : c.down ? [a, b, u, t2, reply()] : [t2, a, b, u, reply()]);
   check(c.name, !!page.W.held("t"), c.hold);
 });
+
+start();
+var a = node("a"), b = node("b"), t = node("t"), u = node("u");
+geo(a, 10); geo(b, 100); geo(t, 500); geo(u, 200);
+update([a, topic("t", 250), b, u, reply()]);
+check("offscreen insertion between visible cards below anchor holds", !!page.W.held("t"), true);
+start();
+a = node("a"); b = node("b"); t = node("t"); u = node("u");
+geo(a, 10); geo(b, 100);
+update([topic("new", 500), a, b, t, u, reply()]);
+check("new head insertion has no hidden insertion hold", page.W.held("new"), null);
 
 // Motion supplies pre-morph rects. Still/reduced-motion swaps have no spots
 // and must synchronously read the same geometry, never wbHistory.seen.
@@ -204,16 +223,24 @@ function setTimeout(fn) { timers.push(fn); return timers.length; }
 function flush() { var all = timers; timers = []; all.forEach(function (fn) { fn(); }); }
 function pageHidden() { return hidden; }
 function visible() { return shown; }
-function $() { return {}; }
+function $() { return { getBoundingClientRect: function () { return { top: 0, bottom: 300 }; } }; }
+function getComputedStyle() { return { position: "static" }; }
+var boardReturning = false, scrolling = false, afterScroll = 0;
+function boardScrolling() { return scrolling; }
+function boardAfterScroll() { afterScroll++; }
+function paintBoardHolds() {}
 function editing() { return edit; }
 var doc = { querySelector: function () { return max ? {} : null; }, addEventListener: function (name, fn) { events[name] = fn; } };
 function N(name) { return { name: name, nodeType: 1, focus: false, hover: false, frames: [], listeners: {},
-  matches: function (s) { return s === "section.topic[data-topic]" || this.focus || this.hover; },
+  getBoundingClientRect: function () { return { top: this.y, bottom: this.y + 80, height: 80 }; },
+  hasAttribute: function (k) { return k === "data-card" && !!this.card; },
+  getAttribute: function () { return this.name; },
+  matches: function (s) { return s === "section.topic[data-topic]" ? !this.card : s === ":focus-within, :hover" ? this.focus || this.hover : false; },
   addEventListener: function (name, fn) { this.listeners[name] = fn; } }; }
 var a = N("a"), b = N("b"), stable = N("stable"), el = { nodeType: 1, matches: function () { return false; }, kids: [a, b, stable], getBoundingClientRect: function () { return { top: 10 }; } };
-function q(sel, root) { return sel === "iframe.doc-frame" ? root.frames : root.kids; }
+function q(sel, root) { return sel === "iframe.doc-frame" ? root.frames : sel === ".board-toolbar, .tophead, .bc-hd" ? [] : root.kids; }
 function region() { return el; }
-function topicKey(n) { return n.name; }
+function topicKey(n) { return n.card ? null : n.name; }
 var window = { WsOverview: { holding: function () { return overview; } }, getSelection: function () { return selection; }, wbHistory: { watch: function (n, opt) { watches.push({ node: n, opt: opt }); return { node: n }; } }, WsCards: {
   maximized: function () { return max; }, dragging: function () { return drag; }, held: function (name) { return holds.get(name) || null; },
   release: function (names) { calls.push(["release", names]); names.forEach(function (n) { holds.delete(n); }); return { board: el.kids }; },
@@ -232,10 +259,12 @@ function boardKeepSettle(k) { calls.push(["anchor", k.view.map(function (c) { re
 function setFrameHeights(n, h) { calls.push(["frame", n.name, h.frame]); }
 function slideBoard() { calls.push(["slide"]); return []; }
 function startMotion() { calls.push(["motion"]); }
-`+whiteboardBridgeFunctions(t, js, "watchBoard")+release+`
+`+whiteboardBridgeFunctions(t, js, "boardBounds", "watchBoard")+release+`
 function reset() {
   calls = []; timers = []; boardReleaseTimer = null; holds = new Map([["a", {}], ["b", {}]]);
-  a.wbHoldReport = b.wbHoldReport = null; a.focus = a.hover = b.focus = b.hover = false; a.frames = b.frames = [];
+  a.wbHoldReport = b.wbHoldReport = null; a.focus = a.hover = b.focus = b.hover = stable.focus = stable.hover = false; a.frames = b.frames = stable.frames = [];
+  a.y = b.y = stable.y = -100; stable.card = false; el.kids = [a, b, stable];
+  boardReturning = scrolling = false; afterScroll = 0;
   hidden = false; shown = true; max = edit = drag = overview = reduced = false; selection = null;
 }
 function report(n, ratio) { watches.filter(function (w) { return w.node === n; })[0].opt.onChange({ node: n, ratio: ratio }); }
@@ -286,6 +315,33 @@ reset(); selection = { isCollapsed: true, rangeCount: 1 }; report(a, 0); flush()
 check("collapsed selection does not defer", batches(), [["release", ["a"]]]);
 reset(); selection = { isCollapsed: false, rangeCount: 1, getRangeAt: function () { return { intersectsNode: function () { return false; } }; } }; report(a, 0); flush();
 check("selection elsewhere does not defer", batches(), [["release", ["a"]]]);
+// Every stable destination/shifted card must be out and idle too. A fresh
+// replacement with the same identity participates without a stale node ref.
+[false, true].forEach(function (card) {
+  reset(); stable.card = card; holds.get("a").involved = [(card ? "c:" : "t:") + "stable"];
+  stable.y = 299; report(a, 0); flush();
+  check("partial destination blocks release card=" + card, batches(), []);
+  stable.y = -100; stable.hover = true; queueBoardRelease(); flush();
+  check("busy destination blocks release card=" + card, batches(), []);
+  var replacement = N("stable"); replacement.card = card; replacement.y = 299;
+  el.kids = [a, b, replacement]; queueBoardRelease(); flush();
+  check("replacement identity remains involved card=" + card, batches(), []);
+  replacement.y = -100; queueBoardRelease(); flush();
+  check("all involved out releases once card=" + card, batches(), [["release", ["a"]]]);
+});
+["focus", "selection", "frame"].forEach(function (busy) {
+  reset(); holds.get("a").involved = ["t:stable"];
+  stable.focus = busy === "focus";
+  if (busy === "frame") stable.frames = [{ wbHoldSelection: true }];
+  if (busy === "selection") selection = { isCollapsed: false, rangeCount: 1, getRangeAt: function () { return { intersectsNode: function (n) { return n === stable; } }; } };
+  report(a, 0); flush(); check("involved " + busy + " blocks release", batches(), []);
+  stable.focus = false; stable.frames = []; selection = null; events.selectionchange(); flush();
+  check("involved " + busy + " retries", batches(), [["release", ["a"]]]);
+});
+reset(); scrolling = true; report(a, 0); flush();
+check("momentum queues release without layout", [calls, afterScroll], [[], 1]);
+scrolling = false; queueBoardRelease(); flush(); check("quiet releases once", batches(), [["release", ["a"]]]);
+reset(); boardReturning = true; report(a, 0); flush(); check("returning suppresses release", calls, []);
 reset(); reduced = true; report(a, 0); report(b, 0); flush();
 check("reduced motion still batches and compensates", [batches(), calls.filter(function (c) { return c[0] === "keep" || c[0] === "apply"; })], [[["release", ["a", "b"]]], [["keep"], ["apply"]]]);
 check("reduced motion reads no spots and starts no slide", calls.filter(function (c) { return c[0] === "spots" || c[0] === "slide"; }), []);

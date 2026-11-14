@@ -29,7 +29,7 @@ func TestBoardKeepWiring(t *testing.T) {
 		"ins = morphBoard(el, html, holdView, history);",
 		"boardKeepSettle(kept, el, ins);",
 		"window.wbHistory.sweep(); ins.forEach(watchBoard);",
-		`q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });`,
+		`q(".doc-frame", n).forEach(function (f) { f.wbKeep = kept ? kept.life : { cancelled: true }; });`,
 		"if (kept) kept.h.apply();\n        startMotion(",
 		"restoreScroll(scroll);",
 		"if (kept) kept.h.apply();",
@@ -47,14 +47,15 @@ func TestBoardKeepWiring(t *testing.T) {
 	// The height batch (applyFrameHeights) starts one session for every such
 	// frame before any height lands and applies it after (behaviour:
 	// TestBoardFrameHeightsBatch).
-	if !strings.Contains(js, "if (!kept) kept = boardKept() || boardKeep(b);\n      if (kept) f.wbKeep = false;") || !strings.Contains(js, "      postTheme(f);\n    });\n    if (kept) kept.h.apply();\n  }") {
+	if !strings.Contains(js, "if (!kept) kept = boardKept() || boardKeep(b, f.wbKeep);\n      if (kept) f.wbKeep = false;") || !strings.Contains(js, "      postTheme(f);\n    });\n    if (kept) kept.h.apply();\n  }") {
 		t.Error("a swapped-in frame's late height is not compensated")
 	}
 	if !strings.Contains(js, "maximize: function () { var k = boardKept(); if (k) k.h.end(); },") {
 		t.Error("maximizing must end an already-running board keep before the sheet changes layout")
 	}
-	if !strings.Contains(js, "\n  boardBoxes().forEach(watchBoard);\n") {
-		t.Error("the initial board's sections are not watched at load")
+	form, watch := strings.LastIndex(js, "if (window.wbForm) window.wbForm();"), strings.LastIndex(js, "\n  boardBoxes().forEach(watchBoard);\n")
+	if form < 0 || watch <= form || strings.Count(js, "\n  boardBoxes().forEach(watchBoard);\n") != 1 {
+		t.Error("the initial board's sections must be watched once after wbForm initializes wbHistory")
 	}
 	if !strings.Contains(js, "if (window.WsCards) window.WsCards.closedPage(btn, page);\n      btn.parentNode.replaceChild(page, btn);\n      watchBoard(page);") {
 		t.Error("a fetched closed page's sections are not watched")
@@ -74,7 +75,10 @@ func TestBoardKeepWiring(t *testing.T) {
 // Board viewing gates must ask the framework that owns all maximize kinds.
 func TestBoardViewingGuardsUnderNode(t *testing.T) {
 	runNode(t, "board viewing guards", `
-var bad = [], hidden = false, shown = true, maxed = false, keeps = 0;
+var bad = [], hidden = false, shown = true, maxed = false, keeps = 0, boardReturning = false, scrolling = false;
+function boardScrolling() { return scrolling; }
+function q() { return []; }
+function getComputedStyle() { return { position: "static" }; }
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what); }
 var doc = { querySelector: function () { throw new Error("page-wide data-max query includes the session label"); }, scrollingElement: {} };
 var el = { children: [], getBoundingClientRect: function () { return { top: 0, bottom: 300 }; } };
@@ -86,7 +90,7 @@ function boardView() { return [{ n: el, y: 20 }]; }
 var window = { innerHeight: 300, WsCards: { maximized: function () { return maxed; } }, wbHistory: {
   keep: function () { keeps++; return { scroller: doc.scrollingElement }; }
 } };
-`+whiteboardBridgeFunctions(t, mustAsset(t, "dashboard.js"), "boardKeep", "boardHoldView", "boardReleaseDeferred")+`
+`+whiteboardBridgeFunctions(t, mustAsset(t, "dashboard.js"), "boardBounds", "boardKeep", "boardHoldView", "boardReleaseDeferred")+`
 ["normal", "hidden", "column", "maximized"].forEach(function (gate) {
   hidden = gate === "hidden"; shown = gate !== "column"; maxed = gate === "maximized";
   keeps = 0;
@@ -95,6 +99,11 @@ var window = { innerHeight: 300, WsCards: { maximized: function () { return maxe
   check(gate + " hold", !!boardHoldView(el), gate === "normal");
   check(gate + " release", !!boardReleaseDeferred(), gate !== "normal");
 });
+hidden = false; shown = true; maxed = false;
+boardReturning = true; check("returning suppresses keep", boardKeep(el), null);
+boardReturning = false; scrolling = true; check("momentum suppresses keep", boardKeep(el), null);
+scrolling = false; check("cancelled life suppresses keep", boardKeep(el, { cancelled: true }), null);
+var life = { cancelled: false }; check("live lifetime is preserved", boardKeep(el, life).life === life, true);
 process.stdout.write(bad.join("\n"));`)
 }
 

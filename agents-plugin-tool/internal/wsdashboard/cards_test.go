@@ -570,7 +570,7 @@ func TestBoardPinnedClosedPagesCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	runNode(t, "pinned closed pages count", "var CARDS = "+string(lit)+";\n"+cardsDOM+`
-var window = {}, doc = null, openState = {}, boardSeen = {};
+var window = {}, doc = null, openState = {}, boardSeen = {}, boardPending = new Set();
 function q(sel, el) { try { return el.querySelectorAll(sel); } catch (e) { return []; } }
 function frag(nodes) { return { childNodes: nodes }; }
 function isPeer() { return false; }

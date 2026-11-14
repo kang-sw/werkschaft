@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func runViewKitNode(t *testing.T, cases string) {
+	t.Helper()
+	data, err := embeddedAsset("stream.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kit := regexp.MustCompile(`(?s)\n  function viewKit\(win\) \{.*?\n  \}\n`).FindString(string(data))
+	if kit == "" {
+		t.Fatal("stream.js holds no viewKit")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; view kit cases not executed")
+	}
+	out, err := nodeScript(node, viewKitPrelude+kit+cases+`process.stdout.write(bad.join("\n"));`).CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	if s := strings.TrimSpace(string(out)); s != "" {
+		t.Errorf("view kit cases failed:\n%s", s)
+	}
+}
+
 // viewKitPrelude is a fake window for stream.js's viewKit: a virtual clock,
 // IntersectionObserver and ResizeObserver doubles the cases drive by hand,
 // and elements laid out in their scroller's content (y), each one's rect
@@ -28,7 +51,11 @@ function advance(ms) {
   now = end;
 }
 function El(name) { this.name = name; this.children = []; this.parentElement = null; this.style = {}; this.oy = "visible"; this.ty = 0; this.y = 0; this.top = 0;
-  this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; this.clientTop = 0; this.connected = true; this.on = {}; }
+  this.scrollTop = 0; this.scrollHeight = 0; this.clientHeight = 0; this.clientTop = 0; this.connected = true; this.on = {}; this.h = 80; this.frames = []; this.attrs = {}; }
+El.prototype.matches = function () { return !!this.isTopic; };
+El.prototype.hasAttribute = function (k) { return k in this.attrs; };
+El.prototype.querySelectorAll = function (sel) { return sel === "iframe.doc-frame" ? this.frames : this.heads || []; };
+El.prototype.closest = function () { return this.host || null; };
 Object.defineProperty(El.prototype, "isConnected", { get: function () { return this.connected; } });
 El.prototype.add = function (c) { c.parentElement = this; this.children.push(c); return c; };
 El.prototype.addEventListener = function (t, f) { (this.on[t] = this.on[t] || []).push(f); };
@@ -38,13 +65,15 @@ El.prototype.fire = function (t) { (this.on[t] || []).slice().forEach(function (
 // element's is its scroller's content top plus its y, less the scroll,
 // plus every transform from it up to the scroller.
 El.prototype.getBoundingClientRect = function () {
-  if (!this.sc) return { top: this.top };
+  if (!this.sc) return { top: this.top, bottom: this.top + this.clientHeight, height: this.clientHeight };
   var y = (this.sc === html ? 0 : this.sc.top) + this.y - this.sc.scrollTop;
   for (var p = this; p && p !== this.sc; p = p.parentElement) y += p.ty;
-  return { top: y };
+  return { top: y, bottom: y + this.h, height: this.h };
 };
 var html = new El("html"), body = html.add(new El("body"));
-var document = { documentElement: html, body: body, scrollingElement: html };
+var docOn = {};
+var document = { documentElement: html, body: body, scrollingElement: html, addEventListener: function (t, fn) { (docOn[t] = docOn[t] || []).push(fn); } };
+function docFire(t, target) { (docOn[t] || []).slice().forEach(function (fn) { fn({ target: target }); }); }
 var winOn = {};
 var ios = [];
 function IO(cb, opt) { this.cb = cb; this.opt = opt; this.obs = []; this.log = []; ios.push(this); }
@@ -54,11 +83,12 @@ IO.prototype.report = function (n, ratio) { this.cb([{ target: n, intersectionRa
 var ros = [];
 function RO(cb) { this.cb = cb; this.obs = []; this.off = false; ros.push(this); }
 RO.prototype.observe = function (n) { this.obs.push(n.name); };
+RO.prototype.unobserve = function (n) { this.obs = this.obs.filter(function (name) { return name !== n.name; }); };
 RO.prototype.disconnect = function () { this.off = true; };
 RO.prototype.fire = function () { if (!this.off) this.cb([]); };
 var win = {
-  document: document, IntersectionObserver: IO, ResizeObserver: RO, setTimeout: setTimeout, clearTimeout: clearTimeout,
-  getComputedStyle: function (el) { return { overflowY: el.oy, transform: el.ty ? "matrix(1, 0, 0, 1, 0, " + el.ty + ")" : "none" }; },
+  document: document, innerHeight: 800, performance: { now: function () { return now; } }, IntersectionObserver: IO, ResizeObserver: RO, setTimeout: setTimeout, clearTimeout: clearTimeout,
+  getComputedStyle: function (el) { return { overflowY: el.oy, position: el.position || "static", top: el.cssTop || "0px", transform: el.ty ? "matrix(1, 0, 0, 1, 0, " + el.ty + ")" : "none" }; },
   addEventListener: function (t, f) { (winOn[t] = winOn[t] || []).push(f); },
   removeEventListener: function (t, f) { var l = winOn[t] || [], i = l.indexOf(f); if (i >= 0) l.splice(i, 1); }
 };
@@ -74,6 +104,180 @@ var fits = plain.add(new El("fits")); fits.oy = "auto"; fits.scrollHeight = 100;
 html.scrollHeight = 5000; html.clientHeight = 800;
 function topic(parent, name, sc, y) { var n = parent.add(new El(name)); n.sc = sc; n.y = y; return n; }
 `
+
+// TestViewKitBandWriterUnderNode migrates the dashboard's private writer cases
+// to real watch/ResizeObserver deliveries, without extending wbHistory's API.
+func TestViewKitBandWriterUnderNode(t *testing.T) {
+	runViewKitNode(t, `
+var k = viewKit(win);
+function watched(parent, name, sc, y, h) {
+  var t = topic(parent, name, sc, y); t.h = h; t.isTopic = true; k.watch(t); return t;
+}
+function topicRO() { return ros.filter(function (r) { return !r.off && r.obs.indexOf("above") >= 0; })[0]; }
+function resize(t, h, landed, fallback) {
+  t.h = h;
+  if (landed) t.frames.push({ wbLanded: true });
+  ro.cb([{ target: t, borderBoxSize: fallback ? null : [{ blockSize: h }], contentRect: { height: h } }]);
+}
+function grow(t, h) { resize(t, h, true); }
+function countWrites(s) {
+  var value = s.scrollTop, log = [];
+  Object.defineProperty(s, "scrollTop", { configurable: true, get: function () { return value; }, set: function (v) { value = v; log.push(v); } });
+  return log;
+}
+bcol.scrollTop = 1000;
+var above = watched(board, "above", bcol, 100, 300), inview = watched(board, "inview", bcol, 900, 400), below = watched(board, "below", bcol, 3000, 300);
+var ro = topicRO();
+[above, inview, below].forEach(function (t) { grow(t, t.h); });
+check("first sizes move nothing", bcol.scrollTop, 1000);
+grow(above, 500); check("above-view first height compensates", bcol.scrollTop, 1200);
+check("first height consumed once", above.frames.every(function (f) { return !f.wbLanded; }), true);
+resize(above, 600); check("ordinary shown-frame resize is not band compensation", bcol.scrollTop, 1200);
+var pending = { wbFirst: true }; above.frames.push(pending); resize(above, 500);
+check("unlanded first height counts nothing", [bcol.scrollTop, pending.wbFirst, !!pending.wbLanded], [1200, true, false]);
+above.frames.pop(); grow(inview, 600); grow(below, 900);
+check("in-view and below-view resizes move nothing", bcol.scrollTop, 1200);
+grow(above, 200); check("above-view shrink compensates back", bcol.scrollTop, 900);
+var anchor = topic(board, "anchor", bcol, 1000), h = k.keep(anchor);
+grow(above, 400); check("active keep is sole anchor correction, not a band delta", bcol.scrollTop, 900);
+h.end(); above.attrs["data-max"] = ""; grow(above, 100);
+check("maximized topic never band compensates", bcol.scrollTop, 900); delete above.attrs["data-max"];
+// Keep and band callbacks for the SAME change must make only one assignment,
+// regardless of delivery order; zero correction must not assign scrollTop.
+[false, true].forEach(function (bandFirst) {
+  var h = k.keep(anchor), sessionRO = ros[ros.length - 1], writes = countWrites(bcol);
+  anchor.y += 80; above.h += 80; above.frames.push({ wbLanded: true });
+  var entry = { target: above, borderBoxSize: [{ blockSize: above.h }] };
+  if (bandFirst) { ro.cb([entry]); sessionRO.fire(); } else { sessionRO.fire(); ro.cb([entry]); }
+  h.apply();
+  check("band and keep deliver one write, bandFirst=" + bandFirst, writes.length, 1);
+  h.end();
+});
+var unchanged = bcol.scrollTop;
+above.connected = false; grow(above, 0);
+check("disconnected topic unobserved without writing", [ro.obs.indexOf("above"), bcol.scrollTop], [-1, unchanged]);
+above.connected = true; k.sweep(); // reconnecting alone does not add a subscription
+// Pinned scroller, a pin list that fits in the board, and a standalone
+// document each receive exactly their own height delta.
+var pinned = watched(bpins, "pinned", bpins, 0, 200); bpins.scrollTop = 500;
+grow(pinned, 200); grow(pinned, 260);
+check("pinned compensation uses pinned scroller", [bpins.scrollTop, bcol.scrollTop], [560, unchanged]);
+var innerPins = board.add(new El("innerPins")); innerPins.oy = "auto"; innerPins.scrollHeight = 100; innerPins.clientHeight = 200;
+var inner = watched(innerPins, "inner", bcol, 0, 100);
+grow(inner, 100); grow(inner, 150);
+check("nonoverflowing pin list uses board scroller", [bcol.scrollTop, bpins.scrollTop], [unchanged + 50, 560]);
+bcol.oy = "visible"; html.scrollTop = 1000;
+var standalone = watched(board, "standalone", html, 100, 200);
+grow(standalone, 200); resize(standalone, 673, true, true);
+check("document receives one delta with contentRect fallback", html.scrollTop, 1473);
+`)
+}
+
+func TestViewKitTopicWatchAndStickyUnderNode(t *testing.T) {
+	runViewKitNode(t, `
+var k = viewKit(win), a = topic(board, "a", bcol, 0); a.isTopic = true;
+var outs = [], changes = [];
+var one = k.watch(a, { onOut: function () { outs.push("one"); }, onChange: function (r) { changes.push(r.ratio); } });
+var two = k.watch(a), wide = k.watch(a, { margin: "100% 0px" });
+check("topic resize subscription deduplicated across subscribers/margins", [ros.length, ros[0].obs], [1, ["a"]]);
+one.unwatch(); two.unwatch(); check("wide handle retains resize observation", ros[0].obs, ["a"]);
+wide.unwatch(); check("final handle removes resize observation", ros[0].obs, []);
+k.watch(a); k.watch(a, { margin: "400% 0px" });
+check("reattachment observes once", ros[0].obs, ["a"]);
+a.connected = false; k.sweep(); check("sweep removes final resize observation", ros[0].obs, []);
+// A generic non-topic watch keeps its unmodified per-margin IO geometry.
+var generic = topic(board, "generic", bcol, 0), genericOut = 0;
+k.watch(generic, { onOut: function () { genericOut++; } });
+check("generic watch adds no topic resize subscription", ros[0].obs, []);
+var io = ios[0]; io.report(generic, 0); io.report(generic, 0.2); io.report(generic, 0); io.report(generic, 0);
+check("generic onOut is transition-only", genericOut, 1);
+var t = topic(board, "sticky", bcol, 0); t.isTopic = true; t.h = 40; t.host = board;
+var head = new El("head"); head.top = 50; head.clientHeight = 40; head.position = "sticky"; board.heads = [head];
+var seen = [], out = 0;
+k.watch(t, { onChange: function (r) { seen.push(r.visible); }, onOut: function () { out++; } });
+function report(ratio) { io.cb([{ target: t, intersectionRatio: ratio, boundingClientRect: t.getBoundingClientRect() }]); }
+report(1); check("sticky-covered topic reports out", [k.seen(t).ratio, k.seen(t).visible], [0, false]);
+t.y = 1; report(1); check("any positive partial below sticky is visible", k.seen(t).ratio, 1 / 40);
+t.y = 0; docFire("scroll"); check("scroll refresh detects sticky crossing without IO threshold", [k.seen(t).visible, out], [false, 1]);
+k.watch(t, { margin: "100% 0px" });
+ios[1].cb([{ target: t, intersectionRatio: 1, boundingClientRect: t.getBoundingClientRect() }]);
+check("wide mount margin retains raw visibility", [k.seen(t, "100% 0px").ratio, k.seen(t, "0px").ratio], [1, 0]);
+`)
+}
+
+func TestViewKitMomentumAndCancellationUnderNode(t *testing.T) {
+	runViewKitNode(t, `
+var k = viewKit(win), a = topic(board, "a", bcol, 1000), ends = [];
+bcol.scrollTop = 900;
+var h = k.keep(a, { onEnd: function (reason) { ends.push(reason); } }), oldRO = ros[0];
+bcol.scrollTop += 40; bcol.fire("scroll");
+check("user ends keep", [k.keeping(bcol), ends], [null, ["user"]]);
+var scroll = bcol.scrollTop; a.y += 80; oldRO.cb([]); h.apply();
+check("late own RO and ended handle cannot revive", [k.keeping(bcol), bcol.scrollTop], [null, scroll]);
+var fresh = k.keep(a); a.y += 60; fresh.apply();
+check("new keep during momentum cannot write", bcol.scrollTop, scroll);
+advance(119); fresh.apply(); check("less than 120ms remains quiet-gated", bcol.scrollTop, scroll);
+advance(1); check("quiet timer delivers one correction", bcol.scrollTop, scroll + 60);
+fresh.end();
+// Bands use the same momentum gate without an active keep.
+var t = topic(board, "band", bcol, 0); t.isTopic = true; t.h = 100; k.watch(t);
+var ro = ros[ros.length - 1];
+ro.cb([{ target: t, borderBoxSize: [{ blockSize: 100 }] }]);
+bcol.scrollTop += 20; bcol.fire("scroll"); scroll = bcol.scrollTop;
+t.frames = [{ wbLanded: true }]; t.h = 150;
+ro.cb([{ target: t, borderBoxSize: [{ blockSize: 150 }] }]);
+check("band writer does not interrupt momentum", bcol.scrollTop, scroll);
+advance(119); check("band delta still deferred", bcol.scrollTop, scroll);
+advance(1); check("band delta delivered once quiet", bcol.scrollTop, scroll + 50);
+// A user-cancelled frame's delayed first height must not resurrect either
+// compensation path, even after momentum has stopped.
+var life = { cancelled: true }; t.frames = [{ wbLanded: true, wbKeep: life }]; t.h = 200;
+ro.cb([{ target: t, borderBoxSize: [{ blockSize: 200 }] }]);
+check("cancelled lifetime prevents band restart", [k.keeping(bcol), bcol.scrollTop, t.frames[0].wbLanded], [null, scroll + 50, false]);
+`)
+}
+
+func TestViewKitReanchorRestartsCapUnderNode(t *testing.T) {
+	runViewKitNode(t, `
+var k = viewKit(win), a = topic(board, "a", bcol, 1000), b = topic(board, "b", bcol, 2000), ends = [];
+var h = k.keep(a, { onEnd: function (reason) { ends.push(reason); } }), ro = ros[0];
+for (var i = 0; i < 10; i++) { advance(400); ro.fire(); }
+var next = k.keep(b, { offset: 20 });
+check("reanchor retains one session/observer", [next === h, ros.length, bcol.scrollTop], [true, 1, 1980]);
+for (var i = 0; i < 12; i++) { advance(400); b.y += 1; ro.fire(); }
+check("original cap no longer ends reanchored session", [k.keeping(bcol) === h, ends], [true, []]);
+advance(200); check("cap is five seconds from reanchor", [k.keeping(bcol), ends], [null, ["cap"]]);
+`)
+}
+
+// An idle native scroll precedes the first keep on this scroller. Tracking
+// momentum only when a keep starts misses that event on an unseen scroller.
+func TestViewKitIdleScrollBeforeFirstKeep(t *testing.T) {
+	for _, watched := range []bool{true, false} {
+		name, setup := "unseen", ""
+		if watched {
+			name, setup = "watched", "a.isTopic = true; k.watch(a);"
+		}
+		t.Run(name, func(t *testing.T) {
+			runViewKitNode(t, `
+var k = viewKit(win), a = topic(board, "idle", bcol, 1000);
+`+setup+`
+advance(1000); bcol.scrollTop = 600;
+// Native scroll reaches document capture as well as the element listener.
+docFire("scroll", bcol); bcol.fire("scroll");
+var value = bcol.scrollTop, writes = [];
+Object.defineProperty(bcol, "scrollTop", { get: function () { return value; }, set: function (v) { value = v; writes.push({ at: now, value: v }); } });
+advance(20); var h = k.keep(a); a.y += 80; h.apply();
+check("first keep returns a live handle during momentum", k.keeping(bcol) === h, true);
+check("no correction twenty ms after native event", writes, []);
+advance(99); h.apply(); check("no writer correction before last-event plus 120ms", writes, []);
+advance(1); h.apply();
+check("one correction after quiet, not a rejected keep", writes, [{ at: 1120, value: 680 }]);
+h.end();
+`)
+		})
+	}
+}
 
 // TestViewKitUnderNode runs stream.js's viewKit (the shared visibility source
 // and keep-in-place helper on wbHistory) against the fake window: the

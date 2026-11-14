@@ -39,7 +39,7 @@ El.prototype.moveBefore = function (c, ref) {
 var body = new El("body");
 doc.appendChild(body);
 doc.body = body;
-var openState = {}, boardSeen = {}, frameRevealMs = 1500;
+var openState = {}, boardSeen = {}, boardPending = new Set(), frameRevealMs = 1500;
 function frameShow() {}
 function frameReveal() {}
 var window = { WsCards: {

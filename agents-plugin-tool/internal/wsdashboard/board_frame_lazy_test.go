@@ -326,6 +326,11 @@ function boardQ(sel) { if (sel === "iframe.doc-frame") queries++; return frames.
 function inBoard(f) { return frames.indexOf(f) >= 0; }
 var frameWins = new Map(), frameSizes = new Map(), frameSizeFrame = 0, frameMessage;
 var board = { contains: function (f) { return frames.indexOf(f) >= 0; } }, keeps = [], applied = 0;
+var boardReturning = false;
+function pageHidden() { return false; }
+function boardScrolling() { return false; }
+function topicScroller() { return board; }
+function boardAfterScroll() { throw new Error("unexpected deferral in quiet height batch"); }
 function region(name) { return name === "board" ? board : null; }
 function boardKept() { return null; }
 function boardKeep(b) { keeps.push(frames.slice(7, 10).map(function (f) { return f.style.height; }).join()); return { h: { apply: function () { applied++; } } }; }
@@ -365,7 +370,7 @@ check("a stranger's message changes nothing", raf.length === 0 && frames[6].styl
 // Frames a board swap brought (wbKeep) start one keep session for the
 // batch, before any height lands, applied once after; a wbKeep frame whose
 // height does not change keeps its mark for a later report.
-frames[7].wbKeep = frames[8].wbKeep = frames[9].wbKeep = true;
+frames[7].wbKeep = frames[8].wbKeep = frames[9].wbKeep = { cancelled: false };
 [7, 8].forEach(function (i) { frameMessage({ source: frames[i].contentWindow, data: { wbDoc: "height", docKey: "entry:e" + i, height: 500 } }); });
 frameMessage({ source: frames[9].contentWindow, data: { wbDoc: "height", docKey: "entry:e9", height: 110 } });
 raf.shift()();

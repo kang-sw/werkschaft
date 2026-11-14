@@ -24,7 +24,7 @@ function q(sel, el) { return Array.prototype.slice.call(el.querySelectorAll(sel)
 function frag(nodes) { return { childNodes: nodes }; }
 function isPeer() { return false; }
 var window = { WsCards: { weave: function (w) { return { pins: [], board: w }; }, settle: function (el, p) { el.children = p.board; }, pinList: function () { return null; } } };
-var openState = {}, boardSeen = {}, doc = {};
+var openState = {}, boardSeen = {}, boardPending = new Set(), doc = {};
 `+src+`
 function topic(name, th, html) { var a = { "data-topic": name }; if (th) a["data-th"] = th; return new El("SECTION", ["topic"], a, html); }
 var board = new El("DIV"), a = topic("A", "h1", "A served"), b = topic("B", null, "B1");

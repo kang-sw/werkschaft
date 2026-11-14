@@ -51,7 +51,7 @@ function frag(nodes) { return { childNodes: nodes }; }
 function isPeer() { return false; }
 function isPanel() { return false; }
 var window = { WsCards: { weave: function (w) { return { pins: [], board: w }; }, settle: function (el, p) { el.children = p.board; }, pinList: function () { return null; } } };
-var openState = {}, boardSeen = {}, doc = {};
+var openState = {}, boardSeen = {}, boardPending = new Set(), doc = {};
 `+src+`
 // topic builds a topic section whose body and one settled row the server
 // renders folded; html stands for the section's markup version.
@@ -101,6 +101,14 @@ next.kids.push(new El("DIV", ["wb-history"], { "data-history": "history:A" }));
 swap(board, [next, topic("B", true, "B1")], [h, other]);
 check("closing history's server folds win over its pre-close snapshot", h, { key: "history:A", open: false, first: "e1", position: { top: 42 }, folds: [], systems: [] });
 check("other topic history is untouched", other, { key: "history:B", open: true, folds: [["run:e2", true]] });
+// Pending counts track incoming topic hashes, not newly inserted/mounted frames.
+boardPending.clear();
+swap(board, [topic("A", true, "A6"), topic("B", true, "B1")]);
+check("unchanged topics add no pending count", Array.from(boardPending), []);
+swap(board, [topic("A", true, "A7"), topic("B", true, "B2"), topic("C", false, "C1")]);
+check("all changed/new topics count once without mounted frames", Array.from(boardPending).sort(), ["A", "B", "C"]);
+swap(board, [topic("A", true, "A8"), topic("B", true, "B2"), topic("C", false, "C1")]);
+check("re-updates do not inflate distinct pending topics", boardPending.size, 3);
 process.stdout.write(bad.join("\n"));
 `)
 }

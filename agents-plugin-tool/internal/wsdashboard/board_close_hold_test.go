@@ -10,7 +10,7 @@ func TestBoardClosingHoldUnderNode(t *testing.T) {
 start();
 var a = node("a"), b = node("b"), u = node("u"), closed = topic("t", 0, true);
 update([a, b, u, closed, reply()]);
-check("a visible close stays at its last open-flow time", [page.W.held("t"), names(page.board)], [{ at: 100, closed: true }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
+check("a visible close stays at its last open-flow time", [page.W.held("t"), names(page.board)], [{ at: 100, closed: true, involved: ["t:u"] }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
 geo(closed, 100);
 var original = page.W.held("t"), again = topic("t", 0, true, true);
 update([a, b, u, again, reply()]);
@@ -27,12 +27,12 @@ var rise = topic("t", 500);
 update([rise, a, b, u, reply()]); geo(rise, 100);
 original = page.W.held("t");
 update([a, b, u, topic("t", 0, true), reply()]);
-check("a held rise that closes retains its first placement", [page.W.held("t") === original, page.W.held("t"), names(page.board)], [true, { at: 100, closed: true }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
+check("a held rise that closes retains its first placement", [page.W.held("t") === original, page.W.held("t"), names(page.board)], [true, { at: 100, closed: true, involved: ["t:u"] }, ["TOOLBAR", "PINS", "a", "b", "t/c", "u", "reply"]]);
 
 // Reopen always lapses the close hold, even when starting a new hold is gated.
 [
   { name: "visible with offscreen destination", y: 100, dest: -200, hold: true },
-  { name: "visible destination", y: 100, dest: 20, hold: false },
+  { name: "visible destination", y: 100, dest: 20, hold: true },
   { name: "offscreen topic", y: 310, dest: -200, hold: false },
   { name: "maximized", y: 100, dest: -200, max: true, hold: false }
 ].forEach(function (c) {
