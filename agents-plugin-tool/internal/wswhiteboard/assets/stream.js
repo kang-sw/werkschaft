@@ -411,28 +411,77 @@
   // While a session runs its scroller takes overflow-anchor: none, so the
   // browser's own anchoring does not compensate a second time.
   function viewKit(win) {
-    var doc = win.document, observers = {}, reports = new WeakMap(), sessions = new Map();
+    var doc = win.document, observers = {}, reports = new WeakMap(), sessions = new Map(), motion = new Map(), sizes = new Map(), topicRO = null;
+    var MOMENTUM = 120;
+    function clock() { return win.performance ? win.performance.now() : Date.now(); }
+    function scrolling(scroller) {
+      var m = motion.get(scroller);
+      if (m) return m;
+      m = { until: 0, wrote: scroller.scrollTop, timer: 0, delta: 0 };
+      motion.set(scroller, m);
+      (scroller === docScroller() ? win : scroller).addEventListener("scroll", function () {
+        if (Math.abs(scroller.scrollTop - m.wrote) <= 1) return;
+        m.until = clock() + MOMENTUM;
+        win.clearTimeout(m.timer);
+        m.timer = win.setTimeout(function () {
+          var s = sessions.get(scroller);
+          if (s) s.handle.apply();
+          else if (m.delta) topicResized([], { scroller: scroller, delta: m.delta });
+        }, MOMENTUM);
+      }, { passive: true });
+      return m;
+    }
+    // Zero-margin visibility is the reading area, below stuck heads. Wider
+    // mount bands retain their raw observer geometry and node identities.
+    function readingRect(node, rect) {
+      var top = 0, bottom = win.innerHeight || Infinity;
+      for (var p = node.parentElement; p && p !== doc.body; p = p.parentElement) {
+        var css = win.getComputedStyle(p);
+        if (/auto|scroll|hidden|clip/.test(css.overflowY || "")) {
+          var pr = p.getBoundingClientRect();
+          top = Math.max(top, pr.top + (p.clientTop || 0));
+          bottom = Math.min(bottom, pr.bottom);
+        }
+      }
+      var host = node.closest && node.closest(".wb-rail, .bpins");
+      if (host) Array.prototype.forEach.call(host.querySelectorAll(".board-toolbar, .tophead, .bc-hd"), function (head) {
+        var css = win.getComputedStyle(head), r = head.getBoundingClientRect();
+        if (css.position === "sticky" && r.top <= top + (parseFloat(css.top) || 0) + 1 && r.bottom > top) top = r.bottom;
+      });
+      return Math.max(0, Math.min(bottom, rect.bottom) - Math.max(top, rect.top));
+    }
+    function deliver(o, node, raw) {
+      var list = o.subs.get(node);
+      if (!list) return;
+      var ratio = raw.intersectionRatio;
+      if (o.margin === "0px" && node.matches && node.matches("section.topic[data-topic]") && raw.boundingClientRect.height) ratio = Math.min(ratio, readingRect(node, raw.boundingClientRect) / raw.boundingClientRect.height);
+      var r = { node: node, ratio: ratio, visible: ratio > 0, rect: raw.boundingClientRect };
+      var saved = reports.get(node) || { by: {} };
+      saved.by[o.margin] = r; saved.last = r; reports.set(node, saved);
+      list.slice().forEach(function (sub) {
+        if (sub.gone) return;
+        var was = sub.ratio;
+        sub.ratio = r.ratio;
+        if (sub.onChange) sub.onChange(r);
+        if (sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
+      });
+    }
+    // A sticky edge can be crossed without crossing an IO threshold. Refresh
+    // the same subscriptions on scroll, not a second visibility observer.
+    function refreshReading() {
+      var o = observers["0px"];
+      if (!o) return;
+      o.subs.forEach(function (list, node) {
+        if (node.isConnected && node.matches && node.matches("section.topic[data-topic]")) deliver(o, node, { intersectionRatio: 1, boundingClientRect: node.getBoundingClientRect() });
+      });
+    }
+    if (doc.addEventListener) doc.addEventListener("scroll", refreshReading, { capture: true, passive: true });
     var QUIET = 500, CAP = 5000, IO = win.IntersectionObserver, bands = !!(IO && IO.prototype && "scrollMargin" in IO.prototype);
     function observer(margin) {
       if (observers[margin]) return observers[margin];
-      var o = observers[margin] = { subs: new Map(), io: null };
+      var o = observers[margin] = { subs: new Map(), io: null, margin: margin };
       o.io = new win.IntersectionObserver(function (entries) {
-        entries.forEach(function (e) {
-          var list = o.subs.get(e.target);
-          if (!list) return;
-          var r = { node: e.target, ratio: e.intersectionRatio, visible: e.intersectionRatio > 0, rect: e.boundingClientRect };
-          var s = reports.get(e.target) || { by: {} };
-          s.by[margin] = r;
-          s.last = r;
-          reports.set(e.target, s);
-          list.slice().forEach(function (sub) {
-            if (sub.gone) return;
-            var was = sub.ratio;
-            sub.ratio = r.ratio;
-            if (sub.onChange) sub.onChange(r);
-            if (sub.onOut && was > 0 && r.ratio === 0) sub.onOut(r);
-          });
-        });
+        entries.forEach(function (e) { deliver(o, e.target, e); });
       }, bands ? { root: null, rootMargin: margin, scrollMargin: margin, threshold: [0] } : { root: null, rootMargin: margin, threshold: [0] });
       return o;
     }
@@ -443,6 +492,10 @@
       if (!list) return;
       list.splice(list.indexOf(sub), 1);
       if (!list.length) { o.subs.delete(sub.node); o.io.unobserve(sub.node); }
+      if (sizes.has(sub.node) && !Object.keys(observers).some(function (m) { return observers[m].subs.has(sub.node); })) {
+        if (topicRO) topicRO.unobserve(sub.node);
+        sizes.delete(sub.node);
+      }
     }
     function watch(node, opt) {
       opt = opt || {};
@@ -454,6 +507,12 @@
       // again gives the new subscription its first report.
       if (list) { list.push(sub); o.io.unobserve(node); } else o.subs.set(node, [sub]);
       o.io.observe(node);
+      // All margins/subscribers of a topic share its one resize subscription.
+      if (win.ResizeObserver && node.matches && node.matches("section.topic[data-topic]") && !sizes.has(node)) {
+        sizes.set(node, null);
+        (topicRO || (topicRO = new win.ResizeObserver(topicResized))).observe(node);
+        scrolling(scrollerOf(node));
+      }
       return handle;
     }
     function unwatch(handle) { if (handle && handle.unwatch) handle.unwatch(); }
@@ -511,12 +570,15 @@
       var main = scroller === docScroller(), anchorEl = main ? doc.documentElement : scroller, target = main ? win : scroller;
       var was = anchorEl.style.overflowAnchor;
       anchorEl.style.overflowAnchor = "none";
+      scrolling(scroller);
       function apply() {
         if (s.done) return;
         if (!s.node.isConnected) { end("ended"); return; }
-        var d = layoutTop(s.node, scroller) - scrollerTop(scroller) - s.offset;
-        if (Math.abs(d) >= 0.5) scroller.scrollTop += d;
-        s.wrote = scroller.scrollTop;
+        if (Math.abs(scroller.scrollTop - s.wrote) > 1) {
+          var max = scroller.scrollHeight - scroller.clientHeight;
+          if (!(s.wrote > max + 1 && Math.abs(scroller.scrollTop - max) <= 1)) { end("user"); return; }
+        }
+        topicResized([], { scroller: scroller, session: s });
       }
       function end(reason) {
         if (s.done) return;
@@ -551,6 +613,42 @@
       target.addEventListener("scroll", onScroll, { passive: true });
       sessions.set(scroller, s);
       return s;
+    }
+    // The sole compensation writer, shared by keep.apply and band resizes.
+    // A delivery can describe several topics on one scroller: collect their
+    // deltas before writing, and never add a band delta to an active keep.
+    function topicResized(list, request) {
+      var pending = new Map();
+      list.forEach(function (e) {
+        var t = e.target, was = sizes.get(t), box = e.borderBoxSize && e.borderBoxSize[0], h = box ? box.blockSize : e.contentRect.height;
+        if (!t.isConnected) { if (topicRO) topicRO.unobserve(t); sizes.delete(t); return; }
+        sizes.set(t, h);
+        var banded = false;
+        Array.prototype.forEach.call(t.querySelectorAll("iframe.doc-frame"), function (f) {
+          if (!f.wbLanded) return;
+          f.wbLanded = false;
+          if (!(f.wbKeep && f.wbKeep.cancelled)) banded = true;
+        });
+        if (!banded || !was || !h || Math.abs(h - was) < 0.5 || t.hasAttribute("data-max")) return;
+        var scroller = scrollerOf(t), s = sessions.get(scroller), r = t.getBoundingClientRect();
+        if (s) pending.set(scroller, { scroller: scroller, session: s });
+        else if (r.height && r.bottom - (h - was) <= scrollerTop(scroller)) {
+          var req = pending.get(scroller) || { scroller: scroller, delta: 0 };
+          req.delta += h - was; pending.set(scroller, req);
+        }
+      });
+      if (request) pending.set(request.scroller, request);
+      pending.forEach(function (req, scroller) {
+        var m = scrolling(scroller), s = req.session;
+        if (s && !request) { s.handle.apply(); return; }
+        if (s && (s.done || !s.node.isConnected)) return;
+        if (clock() < m.until) { if (!s) m.delta += req.delta || 0; return; }
+        var delta = s ? layoutTop(s.node, scroller) - scrollerTop(scroller) - s.offset : (req.delta || 0);
+        m.delta = 0;
+        if (Math.abs(delta) >= 0.5) scroller.scrollTop += delta;
+        m.wrote = scroller.scrollTop;
+        if (s) s.wrote = scroller.scrollTop;
+      });
     }
     function keeping(scroller) { var s = sessions.get(scroller); return s ? s.handle : null; }
     return { watch: watch, unwatch: unwatch, sweep: sweep, seen: seen, keep: keep, keeping: keeping, bands: bands };

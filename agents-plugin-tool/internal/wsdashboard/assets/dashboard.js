@@ -127,7 +127,7 @@
   // The board frames' paced mount list and the viewport bands' state
   // (mountFramesPaced, frameNear: the lazy frames block), set here, before
   // the page load's first mount pass runs.
-  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "400% 0px", topicNear = {}, topicRO = null;
+  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "400% 0px", topicNear = {};
   // boardBoxes are the elements holding the board's topics: the board
   // region and, while the pinned column shows, the pin list there
   // (cards.js), whose topics are the board's as much as the region's.
@@ -567,6 +567,7 @@
     var board = name === "board";
     if (el.getAttribute("data-h") === hash) { if (board) deferred = null; if (name === "rail" && railGate) railGate.forget(); return; }
     if (board && window.WsOverview && window.WsOverview.holding()) { boardOverviewHeld = { hash: hash, html: html }; return; }
+    if (board && (boardReturning || boardScrolling())) { boardScrollHeld = { hash: hash, html: html, still: still }; boardAfterScroll(); return; }
     if (board && editing()) { deferred = { hash: hash, html: html }; return; }
     if (board && window.WsCards && window.WsCards.dragging && window.WsCards.dragging()) { boardDragHeld = { hash: hash, html: html }; return; }
     // A rail render from before the layout change this page saw applied
@@ -623,7 +624,7 @@
         writeAnswers(n, answers);
         // A placeholder a swap brought (the viewport bands mount it later)
         // takes the mark too, and its frame takes it once mounted.
-        q(".doc-frame", n).forEach(function (f) { f.wbKeep = true; });
+        q(".doc-frame", n).forEach(function (f) { f.wbKeep = kept ? kept.life : { cancelled: true }; });
       });
       if (before) {
         var moves = topicMotion(before, ins).map(function (m) { return growTopic(m.n, m.from); });
@@ -645,6 +646,7 @@
       if (window.wbForm) window.wbForm();
       mermaid(ins);
       syncChips();
+      paintBoardHolds(ins);
       // The notes came back with their markers (writeAnswers); their image
       // rows go back after them, and a note the swap took drops its images.
       if (ctext) { syncMarkers(); renderImgs(); }
@@ -657,6 +659,7 @@
     if (name === "git") gitSwapped();
     restoreScroll(scroll);
     if (kept) kept.h.apply();
+    if (board) paintBoardBadge();
     if (pin) pinConvo();
     if (live && TAB[name] && !tabShown(TAB[name])) {
       var dot = tabDot(TAB[name]);
@@ -805,7 +808,6 @@
     if (window.WsWeb) window.WsWeb.mount($("bcol"));
     if (PIN_WIDE && PIN_WIDE.addEventListener) PIN_WIDE.addEventListener("change", function () { window.WsCards.relayout(); });
   }
-  boardBoxes().forEach(watchBoard);
   // --- the Files pane (files.js): mounted once, loaded when first shown -------
   if (live && fpane && window.WsFiles) {
     window.WsFiles.mount(fpane, {
@@ -846,6 +848,7 @@
       }
       var h = topicSeen(n), key = "t:" + k;
       seen[key] = h;
+      if (boardSeen[key] !== h) boardPending.add(k);
       // A topic that closes while the page shows it folds once: the
       // server folds a closed topic's body and settled rows under the same
       // keys an open topic uses, so the user's earlier choices for them are
@@ -1237,8 +1240,16 @@
     var m = /^matrix(3d)?\((.*)\)$/.exec(getComputedStyle(n).transform || ""), v = m ? m[2].split(",").map(parseFloat) : null;
     return n.getBoundingClientRect().top - (v ? (m[1] ? v[13] : v[5]) || 0 : 0);
   }
+  function boardBounds(el) {
+    var c = $("bcol").getBoundingClientRect(), top = Math.max(0, c.top), bottom = Math.min(window.innerHeight, c.bottom), edge = top;
+    q(".board-toolbar, .tophead, .bc-hd", el).forEach(function (head) {
+      var css = getComputedStyle(head), r = head.getBoundingClientRect();
+      if (css.position === "sticky" && r.top <= edge + (parseFloat(css.top) || 0) + 1 && r.bottom > top) top = r.bottom;
+    });
+    return { top: top, bottom: bottom };
+  }
   function boardView(el) {
-    var c = $("bcol").getBoundingClientRect(), top = Math.max(0, c.top), bottom = Math.min(window.innerHeight, c.bottom);
+    var bounds = boardBounds(el), top = bounds.top, bottom = bounds.bottom;
     return q("section.topic[data-topic], [data-card]", el).filter(function (n) {
       var r = n.getBoundingClientRect();
       return r.height > 0 && r.bottom > top && r.top < bottom;
@@ -1257,20 +1268,22 @@
   // moved everything in view. A moving entry is one the morph inserted or
   // kept as a changed topic's section (ins), took off the board, or moved
   // to another parent.
-  function boardKeep(el) {
-    if (!window.wbHistory || !window.wbHistory.keep || pageHidden() || !visible($("bcol")) || (window.WsCards && window.WsCards.maximized())) return null;
+  function boardKeep(el, life) {
+    if (!window.wbHistory || !window.wbHistory.keep || boardReturning || boardScrolling() || (life && life.cancelled) || pageHidden() || !visible($("bcol")) || (window.WsCards && window.WsCards.maximized())) return null;
     var view = boardView(el);
     if (!view.length) return null;
-    var h = window.wbHistory.keep(view[0].n, { observe: [el] }), s = h.scroller;
+    life = life || { cancelled: false };
+    var h = window.wbHistory.keep(view[0].n, { observe: [el], onEnd: function (reason) { if (reason === "user") life.cancelled = true; } }), s = h.scroller;
+    h.wbBoardLife = life;
     var top = s === doc.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
     view.forEach(function (c) { c.off = c.y - top; });
-    return { h: h, view: view, anchor: view[0].n };
+    return { h: h, view: view, anchor: view[0].n, life: life };
   }
   // boardKept returns the session running on the board column's scroller,
   // in boardKeep's shape, or null.
   function boardKept() {
     var w = window.wbHistory, h = w && w.keeping ? w.keeping($("bcol")) || w.keeping(doc.scrollingElement) : null;
-    return h ? { h: h } : null;
+    return h && !boardReturning ? { h: h, life: h.wbBoardLife } : null;
   }
   function boardKeepSettle(k, el, ins) {
     var moved = new Set(ins);
@@ -1299,8 +1312,8 @@
   // (possibly stale) report. The same boardSpots read serves motion and holds.
   function boardHoldView(el, spots) {
     if (pageHidden() || !visible($("bcol")) || window.WsCards.maximized()) return null;
-    var r = $("bcol").getBoundingClientRect(), top = Math.max(0, r.top), bottom = Math.min(window.innerHeight, r.bottom);
-    return { top: top, bottom: bottom, end: el.getBoundingClientRect().bottom, entries: Array.prototype.map.call(el.children, function (n, i) {
+    var bounds = boardBounds(el);
+    return { top: bounds.top, bottom: bounds.bottom, end: el.getBoundingClientRect().bottom, entries: Array.prototype.map.call(el.children, function (n, i) {
       var name = topicKey(n), b = spots && spots["t:" + name], rect = b && b.rect || n.getBoundingClientRect();
       return { n: n, name: name, i: i, rect: rect, at: window.WsCards.placement(n), closed: n.classList.contains("closed") };
     }) };
@@ -1315,20 +1328,24 @@
       if (!e || e.name === null || n.classList.contains("closed")) return;
       if (natural.slice(i + 1).some(function (next) { var p = prior(next); return p && p.i < e.i; })) rises.add(n);
     });
+    function inView(e) { return e && e.rect.height > 0 && e.rect.bottom > view.top && e.rect.top < view.bottom; }
+    var anchor = view.entries.filter(inView)[0];
     natural.forEach(function (n, i) {
-      var e = prior(n), name = topicKey(n);
+      var e = prior(n), name = topicKey(n), h = holds.get(name);
       var closing = e && !e.closed && n.classList.contains("closed");
-      if (!e || name === null || holds.has(name) || (!closing && !rises.has(n))) return;
-      var r = e.rect, overlap = Math.min(r.bottom, view.bottom) - Math.max(r.top, view.top);
-      if (overlap < Math.min(48, r.height) || r.height <= 0) return;
-      // A simultaneous rise is not a destination landmark. Use the next
-      // non-moving node after this slot, not the node formerly at its index.
-      if (!closing) {
-        var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x); })[0];
-        var y = next ? prior(next).rect.top : view.end;
-        if (y >= view.top && y < view.bottom) return;
-      }
-      holds.set(name, { at: e.at, closed: closing });
+      if (!e || name === null) return;
+      // Never use another rising topic as a destination landmark. The stable
+      // cards the move crosses belong to its release gate too.
+      var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x) && x !== n; })[0];
+      var dest = next ? prior(next) : null, y = dest ? dest.rect.top : view.end;
+      var crossed = view.entries.filter(function (p) {
+        return p.n !== e.n && (dest ? p.i >= Math.min(e.i, dest.i) && p.i <= Math.max(e.i, dest.i) : p.i > e.i);
+      });
+      var reordered = rises.has(n) || (n !== e.n && crossed.some(function (p) { return natural.indexOf(p.n) < i && p.i > e.i; }));
+      var insertInView = reordered && anchor && y > Math.max(view.top, anchor.rect.top) && y < view.bottom && crossed.some(inView);
+      if (!h && !(closing && inView(e)) && !(reordered && inView(e)) && !insertInView) return;
+      if (!h) { h = { at: e.at, closed: closing }; holds.set(name, h); }
+      h.involved = crossed.map(function (p) { return boardIdentity(p.n); }).filter(Boolean);
     });
   }
   var boardReleaseTimer = null;
@@ -1347,11 +1364,18 @@
       !!(sel && !sel.isCollapsed && sel.rangeCount && sel.getRangeAt(0).intersectsNode(n));
   }
   function releaseBoardHolds() {
-    if (!window.WsCards || boardReleaseDeferred()) return;
+    if (!window.WsCards || boardReturning || boardReleaseDeferred()) return;
+    if (boardScrolling()) { boardAfterScroll(); return; }
     var el = region("board"), names = [];
-    q("section.topic[data-topic]", el).forEach(function (n) {
-      var r = n.wbHoldReport;
-      if (window.WsCards.held(topicKey(n)) && r && r.ratio === 0 && !boardHoldBusy(n)) names.push(topicKey(n));
+    var bounds = boardBounds(el), nodes = q("section.topic[data-topic], [data-card]", el);
+    function out(n) {
+      var r = n.getBoundingClientRect();
+      return (!r.height || r.bottom <= bounds.top || r.top >= bounds.bottom) && !boardHoldBusy(n);
+    }
+    nodes.forEach(function (n) {
+      var h = window.WsCards.held(topicKey(n)), r = n.wbHoldReport;
+      if (!h || !r || r.ratio !== 0 || !out(n)) return;
+      if ((h.involved || []).every(function (key) { var involved = nodes.filter(function (p) { return boardIdentity(p) === key; })[0]; return !involved || out(involved); })) names.push(topicKey(n));
     });
     if (!names.length) return;
     var before = !reducedMotion() ? boardSpots(el) : null, heights = boardRead(frameHeights), kept = boardKeep(el);
@@ -1362,9 +1386,133 @@
     if (kept) { boardKeepSettle(kept, el, []); kept.h.apply(); }
     names.forEach(function (name) { q("section.topic[data-topic]", el).forEach(function (n) { if (topicKey(n) === name) setFrameHeights(n, heights); }); });
     if (before) startMotion(slideBoard(el, before, top));
+    paintBoardHolds([]);
+  }
+  function boardIdentity(n) {
+    var name = topicKey(n);
+    return name !== null ? "t:" + name : n.hasAttribute("data-card") ? "c:" + n.getAttribute("data-card") : null;
   }
   doc.addEventListener("selectionchange", queueBoardRelease);
   doc.addEventListener("focusout", queueBoardRelease);
+
+  // Scroll quiet gates every board entry point, including delayed frame
+  // heights. Keep-owned scroll events are not user momentum. The shared kit
+  // independently enforces this at its sole writer (also on standalone pages).
+  var boardScrollHeld = null, boardQuietTimer = 0, boardScrollTimes = new Map();
+  var boardPending = new Set(), boardBadge = null, boardReturning = false;
+  function boardScrolling(scroller) {
+    var el = region("board");
+    var s = scroller || (el && topicScroller(el));
+    return !!(s && performance.now() < (boardScrollTimes.get(s) || 0));
+  }
+  function boardAfterScroll() {
+    clearTimeout(boardQuietTimer);
+    boardQuietTimer = setTimeout(function () {
+      boardQuietTimer = 0;
+      if (pageHidden() || (window.WsOverview && window.WsOverview.holding())) return;
+      if (boardReturning) { boardAfterScroll(); return; }
+      if (boardScrolling() || Array.from(frameSizes.keys()).some(function (f) { return boardScrolling(topicScroller(f)); })) { boardAfterScroll(); return; }
+      var h = boardScrollHeld;
+      boardScrollHeld = null;
+      if (h) swap("board", h.hash, h.html, h.still);
+      releaseBoardHolds();
+      if (frameSizes.size && !frameSizeFrame) frameSizeFrame = requestAnimationFrame(applyFrameHeights);
+    }, 120);
+  }
+  doc.addEventListener("scroll", function (e) {
+    if (!region("board")) return;
+    var s = e.target === doc ? doc.scrollingElement : e.target;
+    if (s !== doc.scrollingElement && s !== $("bcol") && s.id !== "bpins") return;
+    var w = window.wbHistory, h = w && w.keeping(s);
+    // The session's listener gets the same event and ends it on user scroll.
+    setTimeout(function () {
+      if (!h || w.keeping(s) !== h) { boardScrollTimes.set(s, performance.now() + 120); boardAfterScroll(); }
+      if (s === topicScroller(region("board"))) {
+        if (s.scrollTop <= 4 && !boardReturning && !(w && w.keeping(s))) clearBoardPending(true);
+        paintBoardBadge();
+      }
+    }, 0);
+  }, { capture: true, passive: true });
+  doc.addEventListener("visibilitychange", boardAfterScroll);
+  doc.addEventListener("ws-overview", function () { paintBoardBadge(); boardAfterScroll(); });
+
+  function paintBoardHolds(changed) {
+    boardQ("section.topic[data-topic]").forEach(function (n) {
+      var h = window.WsCards.held(topicKey(n)), tag = n.querySelector(".board-hold-tag"), bar = n.querySelector(".tbar");
+      if (h) {
+        n.setAttribute("data-board-held", h.closed ? "closed" : "moved");
+        if (!tag && bar) { tag = doc.createElement("span"); tag.className = "board-hold-tag"; bar.appendChild(tag); }
+        if (tag) tag.textContent = wsT(h.closed ? "js.board.hold.closed" : "js.board.hold.moved");
+        if (changed.indexOf(n) >= 0 && !reducedMotion()) {
+          n.classList.remove("board-hold-nudge"); void n.offsetWidth; n.classList.add("board-hold-nudge");
+        }
+      } else {
+        n.removeAttribute("data-board-held"); n.classList.remove("board-hold-nudge");
+        if (tag) tag.remove();
+      }
+    });
+  }
+  function flashBoard(names, onlyVisible) {
+    if (reducedMotion()) return;
+    var el = region("board"), bounds = boardBounds(el);
+    boardQ("section.topic[data-topic]").forEach(function (n) {
+      if (!names.has(topicKey(n))) return;
+      var r = n.getBoundingClientRect();
+      if (onlyVisible && (r.bottom <= bounds.top || r.top >= bounds.bottom)) return;
+      n.classList.remove("board-fresh"); void n.offsetWidth; n.classList.add("board-fresh");
+      setTimeout(function () { n.classList.remove("board-fresh"); }, 650);
+    });
+  }
+  function clearBoardPending(onlyVisible) {
+    var names = new Set(boardPending);
+    boardPending.clear();
+    flashBoard(names, onlyVisible);
+    return names;
+  }
+  function paintBoardBadge() {
+    if (!boardBadge) return;
+    var el = region("board"), s = topicScroller(el), c = $("bcol").getBoundingClientRect();
+    var main = s === doc.scrollingElement, edge = main ? 0 : Math.max(0, s.getBoundingClientRect().top);
+    boardBadge.hidden = boardReturning || s.scrollTop <= 4 || pageHidden() || !visible($("bcol")) || !!(window.WsOverview && window.WsOverview.holding()) || !!window.WsCards.maximized();
+    boardBadge.style.left = (c.left + c.width / 2) + "px";
+    boardBadge.style.top = (edge + 8) + "px";
+    boardBadge.classList.toggle("pending", boardPending.size > 0);
+    boardBadge.querySelector(".board-update-label").textContent = wsT("js.board.hold.pill") + (boardPending.size >= 2 ? " · " + boardPending.size : "");
+  }
+  function boardToTop() {
+    if (boardReleaseDeferred()) return;
+    var el = region("board"), s = topicScroller(el), w = window.wbHistory, h = w && w.keeping(s);
+    boardReturning = true;
+    boardQ(".doc-frame").forEach(function (f) { if (f.wbKeep) f.wbKeep.cancelled = true; });
+    if (h) h.end();
+    var names = clearBoardPending(false), held = boardQ("section.topic[data-topic]").map(topicKey).filter(function (name) { return window.WsCards.held(name); });
+    var heights = boardRead(frameHeights), before = !reducedMotion() ? boardSpots(el) : null;
+    if (held.length) window.WsCards.settle(el, window.WsCards.release(held));
+    boardBoxes().forEach(function (b) { setFrameHeights(b, heights); });
+    paintBoardHolds([]);
+    if (before) startMotion(slideBoard(el, before));
+    paintBoardBadge();
+    s.scrollTo({ top: 0, behavior: reducedMotion() ? "instant" : "smooth" });
+    var done = false, guard;
+    function finish() {
+      if (done) return;
+      done = true; clearTimeout(guard);
+      if (s.scrollTop > 0) s.scrollTop = 0;
+      boardReturning = false;
+      flashBoard(names, false); paintBoardBadge(); boardAfterScroll();
+    }
+    guard = setTimeout(finish, 1500);
+    function landed() { if (done) return; if (s.scrollTop <= 4) finish(); else requestAnimationFrame(landed); }
+    requestAnimationFrame(landed);
+  }
+  function mountBoardBadge() {
+    if (!region("board") || !window.WsCards) return;
+    boardBadge = doc.createElement("button"); boardBadge.className = "board-totop"; boardBadge.type = "button";
+    boardBadge.title = wsT("js.board.hold.pill.title"); boardBadge.setAttribute("aria-label", boardBadge.title);
+    boardBadge.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg><span class="board-update-dot"></span><span class="board-update-label"></span>';
+    boardBadge.addEventListener("click", boardToTop); doc.body.appendChild(boardBadge);
+    window.addEventListener("resize", paintBoardBadge); paintBoardBadge();
+  }
 
   // --- conversation entries: merged by key, never re-rendered ----------------
   // Each entry element carries data-entry, its ring entry name; names sort in
@@ -3869,7 +4017,6 @@
       w.watch(t, { margin: NEAR, onChange: function (r) { topicBand(t, r, true); } }),
       w.watch(t, { margin: FAR, onChange: function (r) { topicBand(t, r, false); } })
     ];
-    if (window.ResizeObserver) (topicRO || (topicRO = new ResizeObserver(topicResized))).observe(t);
   }
   // topicBand takes a band report for topic t. A report with no box (a
   // hidden board column, a topic taken off the page) tells no distance.
@@ -3907,42 +4054,8 @@
     if (f.parentNode) f.parentNode.replaceChild(p, f);
     return p;
   }
-  // The board's scrollers take no native scroll anchoring (dashboard.css),
-  // so what the bands themselves change above the view would move what the
-  // user reads: a frame mounted as its topic comes near resizes the topic
-  // when its first height lands at another height than it stood at
-  // (wbFirst, then wbLanded: applyFrameHeights).
-  // topicResized scrolls by such a change of a topic standing wholly above
-  // the view. A running keep session (a swap, a jump, a history load)
-  // compensates by itself, a topic in view or below it moves nothing the
-  // user reads, and any other change (a frame already shown reporting a new
-  // height) is left as it was before the bands.
-  function topicResized(list) {
-    var w = window.wbHistory;
-    list.forEach(function (e) {
-      var t = e.target, was = t.wbSize, box = e.borderBoxSize && e.borderBoxSize[0], h = box ? box.blockSize : e.contentRect.height;
-      if (!t.isConnected) { topicRO.unobserve(t); return; }
-      t.wbSize = h;
-      var banded = topicSettling(t);
-      if (!banded || !was || !h || Math.abs(h - was) < 0.5 || t.hasAttribute("data-max")) return;
-      var s = topicScroller(t);
-      if (w && w.keeping && w.keeping(s)) return;
-      var r = t.getBoundingClientRect(), top = s === doc.scrollingElement ? 0 : s.getBoundingClientRect().top + s.clientTop;
-      if (r.height && r.bottom - (h - was) <= top) s.scrollTop += h - was;
-    });
-  }
-  // topicSettling tells whether topic t's last size change is the bands'
-  // own: it holds a frame whose first height has just landed as a change
-  // (each one counts once).
-  function topicSettling(t) {
-    var any = false;
-    q("iframe.doc-frame", t).forEach(function (f) {
-      if (!f.wbLanded) return;
-      f.wbLanded = false;
-      any = true;
-    });
-    return any;
-  }
+  // Band resize observation and compensation live in viewKit alongside
+  // keep.apply: one private topicResized writer for every board host.
   // topicScroller is the element scrolling topic t: the pinned column or
   // the board column where it scrolls, else the document.
   function topicScroller(t) {
@@ -4084,8 +4197,9 @@
     // would overwrite the saved inline heights that exit uses to restore the
     // unfolded layout, causing a height jump at the end of the exit motion.
     // Re-queue until overview releases.
-    if (window.WsOverview && window.WsOverview.holding()) {
-      frameSizeFrame = requestAnimationFrame(applyFrameHeights);
+    if ((window.WsOverview && window.WsOverview.holding()) || pageHidden() || boardScrolling() || Array.from(frameSizes.keys()).some(function (f) { return boardScrolling(topicScroller(f)); })) {
+      frameSizeFrame = 0;
+      boardAfterScroll();
       return;
     }
     var batch = frameSizes, b = region("board"), kept = null;
@@ -4098,8 +4212,8 @@
     // anchor the swap picked (the topmost entry in view may be one the swap
     // moved).
     batch.forEach(function (h, f) {
-      if (!f.wbKeep || Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) < 1 || !b || !b.contains(f)) return;
-      if (!kept) kept = boardKept() || boardKeep(b);
+      if (!f.wbKeep || f.wbKeep.cancelled || boardReturning || Math.abs(Math.ceil(h) - (parseFloat(f.style.height) || 0)) < 1 || !b || !b.contains(f)) return;
+      if (!kept) kept = boardKept() || boardKeep(b, f.wbKeep);
       if (kept) f.wbKeep = false;
     });
     batch.forEach(function (h, f) {
@@ -9183,7 +9297,9 @@
   // whole board's mounting never lengthens one long task, and once the
   // board's script (wbForm) has set up wbHistory, whose visibility source
   // the viewport bands watch through.
+  boardBoxes().forEach(watchBoard);
   boardBoxes().forEach(bandBoard);
+  mountBoardBadge();
   mountFramesPaced(doc);
   if (cardBoard) mountBoardOverview();
   applySent();
