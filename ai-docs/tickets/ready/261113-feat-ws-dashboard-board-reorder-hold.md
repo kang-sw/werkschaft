@@ -8,8 +8,8 @@ related:
   261114-feat-ws-dashboard-board-toolbar-overview: "its overview mode defers hold releases (its Decision 13); the badge's (c) triggers honour that gate, and the badge is hidden in overview"
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-completeness-reviewed: 2de650e363e18d29
-sage-review-design-reviewed: 2de650e363e18d29
+sage-review-completeness-reviewed: ab9ce1a54df687d8
+sage-review-design-reviewed: ab9ce1a54df687d8
 ---
 
 # Dashboard board: hold a topic the user is reading in place when the server reorders it
@@ -139,10 +139,16 @@ badge mockup v2, archived at
      So no compensation write happens while the scroller is scrolling. Rejected: queueing a
      correction during momentum and rebasing it on the user's new position
      (more state, and the content shift would still show mid-scroll).
-   - Single compensation writer: performance Phase 2 made `topicResized`
-     the sole `scrollTop` compensation writer (merged on develop at
-     `3bb39c07f`). Route Phase 4 corrections through it; do not add a second
-     writer in the keep helper or dashboard.
+   - Single compensation writer is the approved Phase 4 target, not an
+     already-landed property. Performance Phase 2 (`3bb39c07f`) added
+     `topicResized` for band-caused above-view changes; it skips an active
+     keep, whose shared helper still writes its own anchor correction
+     (`agents-plugin-tool/internal/wsdashboard/assets/dashboard.js#L3920-L3931`;
+     `agents-plugin-tool/internal/wswhiteboard/assets/stream.js#L514-L519`).
+     Phase 4 reconciles these existing paths so compensation requests use
+     the single `topicResized` writer, including keep-helper requests.
+     Preserve the helper/scroller contract below; no additional writer is
+     authorized.
    - **The scroller is the board's nearest scroller, not always `#bcol`.**
      `.bcol` scrolls (`overflow: auto`) only on Adapter pages (mode `live`:
      `dashboard.css#L763`, with the split and wide overrides at
@@ -459,22 +465,23 @@ badge mockup v2, archived at
 - ef5f0647 (2026-11-13, commit): "Helper ownership set to board-reorder-hold Phase 1 over whichever-lands-first, so two parallel workers cannot each build a copy of the visibility observer and keep-in-place helper." — bearing: supports
 - 261113-feat-ws-whiteboard-topic-history-load-more (2026-11-13, Decisions): "Scroll compensation ... through the keep-in-place helper and the visibility observer that `261113-feat-ws-dashboard-board-reorder-hold` Phase 1 builds in `wswhiteboard/assets/" — bearing: supports
 - 261113-feat-ws-whiteboard-board-frontend-performance (2026-11-13, Decisions): "Viewport mount/unmount ((532)=a, Phase 2) ... through the visibility observer that `261113-feat-ws-dashboard-board-reorder-hold` Phase 1 builds in `wswhiteboard/assets/stre" — bearing: supports
+- 261113-feat-ws-whiteboard-board-frontend-performance (2026-11-14, Result (232f25ded)): "A running keep session compensates by itself. Any other above-view growth stays uncompensated, as before; the keep scenario pins that." — bearing: constrains
 
 ## Route Facts
 
 | fact | value | evidence |
 |---|---|---|
-| scope.span | multi-file | agents-plugin-tool/internal/wsdashboard/assets/dashboard.js, assets/cards.js, assets/dashboard.css, wswhiteboard/assets/stream.js, wsi18n/tables/*.json (11 tables) |
-| scope.surface | cross-module | shared helpers on window.wbHistory in wswhiteboard/assets/stream.js consumed by dashboard.js; hold enters through WsCards order/weave in cards.js |
-| scope.new_public_symbol | yes | wbHistory.watch / unwatch / sweep / seen / keep / keeping (contract in decision 8), js.board.hold.* i18n keys (decision 7) |
-| scope.new_type_contract | yes | the two shared helper signatures and the hold record map (hold.at); no Go, MCP, or store type |
-| scope.test_surface | new-files | existing: wsdashboard/board_motion_test.go, cards_test.go, board_close_fold_test.go, closed_route_test.go; the phases add node unit tests and the committed headless harness scripts/board-headless.mjs (Phase 1) |
-| complexity.reuse_points | confirmed | cards.js order/claim/weave/settle and topicAt, dashboard.js boardSpots/slideBoard/growTopic/setFrameHeights/frameGrafts, wbHistory in stream.js; all read in the tree |
-| complexity.side_effect_risk | high | a node move reloads frames without Element.moveBefore, and the hold touches closed-page reconciliation and scroll writes on every board swap |
-| risk.correctness | high | placement override, visibility and scroll compensation across layout changes, and closed-page counts must all stay consistent |
-| risk.fit | moderate | overlaps in-flight iframe-shell and board performance tickets on dashboard.js and stream.js; sticky-head already landed in the same markup |
-| risk.test | moderate | layout-dependent behavior needs a headless browser harness that does not exist yet; WebKit unverified |
-| risk.security_or_contract | low | T0 frontend assets and i18n keys only, no route, MCP tool, store, or tracker event change (decision 10) |
+| scope.span | multi-file | Remaining Phase 4: agents-plugin-tool/internal/wsdashboard/assets/dashboard.js, assets/cards.js, assets/dashboard.css, agents-plugin-tool/internal/wswhiteboard/assets/stream.js, agents-plugin-tool/internal/wsi18n/tables/*.json (11 tables), scripts/board-headless.mjs |
+| scope.surface | cross-module | dashboard.js compensation and holds consume the shared window.wbHistory helper in wswhiteboard/assets/stream.js; history and overview also consume that helper |
+| scope.new_public_symbol | yes | Phase 4 adds js.board.hold.* i18n keys (Decision 7); wbHistory.watch/unwatch/sweep/seen/keep/keeping already exist at agents-plugin-tool/internal/wswhiteboard/assets/stream.js#L558-L560 |
+| scope.new_type_contract | no | Phase 4 explicitly preserves the existing helper/scroller signatures and hold map; no new helper interface is selected; stream.js#L496-L560 |
+| scope.test_surface | existing | scripts/board-headless.mjs; agents-plugin-tool/internal/wsdashboard/board_keep_test.go, board_hold_test.go, board_frame_bands_test.go; agents-plugin-tool/internal/wswhiteboard/view_kit_test.go already cover the reused paths |
+| complexity.reuse_points | confirmed | Read cards.js#L260-L355 (weave/hold/release), dashboard.js#L3920-L3931 (topicResized), stream.js#L496-L560 (keep/re-anchor/end/keeping), board_keep_test.go and view_kit_test.go |
+| complexity.side_effect_risk | high | Reconciles two existing scroll writers used by swaps, late frame heights, history and overview while retaining per-scroller session ownership |
+| risk.correctness | high | Active-keep exclusion and direct keep writes currently coexist; user-ended restart failure remains open; placement, release and closed-page counts must remain consistent |
+| risk.fit | moderate | Performance Phase 2, iframe shell, history and overview are integrated at 60172600; Phase 4 must preserve their shared keep/scroller contracts and overview release gate |
+| risk.test | high | Existing harness has retained FAIL keep and FAIL history-cards; later history checks were unreached, exact callback and parent browser outcomes remain unknown; WebKit unverified |
+| risk.security_or_contract | moderate | T0 assets/i18n only (Decision 10), but reconciling dashboard topicResized with shared stream.js keep must preserve the helper/scroller contract for dashboard, history, overview and standalone consumers |
 
 ## Phases
 
@@ -779,6 +786,30 @@ Verification (final tree `6ae3b64d8`):
 Stack after `fix/pill-count-churn`, which counts pending topics from data
 and stops mount churn on a static viewport. Do not restore count-from-DOM.
 
+Implementation baseline after merge `60172600` (2026-11-14):
+
+- `dashboard.js` `topicResized` skips active keeps and writes band-size
+  compensation (`agents-plugin-tool/internal/wsdashboard/assets/dashboard.js#L3920-L3931`);
+  `stream.js`'s keep `apply` independently writes anchor correction
+  (`agents-plugin-tool/internal/wswhiteboard/assets/stream.js#L514-L519`). This is the current two-path
+  implementation, not evidence that Decision 4's single-writer target has
+  landed. The performance ticket's Phase 2 Result records this division.
+- The retained `keep` browser run failed after user scroll: `scrollTop`
+  changed `2916 -> 3172`, with script writes `28 -> 29`. Phase 4 owns the
+  no-user-ended-restart guard. The exact writing callback was not traced;
+  unchanged-parent browser outcomes are unknown. Merge record `60172600`
+  preserves the failed run, its independent review and evidence locations.
+- The retained `history-cards` run failed at its initial exact-640px
+  assertion with a 659px clip/max-height. Later paging, anchoring,
+  late-height and pinned-column checks were unreached. The assertion and
+  entry-boundary snap path are inherited from the incoming parent; the
+  precise extra 19px cause is untraced. This separate verification gap
+  remains open, without attribution to the concurrent panel-count/history-fit
+  correction. Neither failed run is green or closed by the base merge
+  (`scripts/board-headless.mjs#L2384-L2391`;
+  `agents-plugin-tool/internal/wswhiteboard/assets/stream.js#L28-L71`;
+  merge record `60172600`).
+
 - Apply revised Decision 2 to the Phase 2 hold-start code: remove the
   destination-in-view exemption for a visible rise, and hold an insertion
   into or removal from the visible region between visible cards below the
@@ -799,9 +830,13 @@ and stops mount churn on a static viewport. Do not restore count-from-DOM.
   scroll event within about 120 ms) and run them once quiet (decision 4's
   momentum guard); a late frame height never restarts a session a user
   scroll ended.
-- Route all compensation through performance Phase 2's single writer,
-  `topicResized` (develop `3bb39c07f`); add no second compensation writer.
-  Keep the board scroller's `overflow-anchor: none`.
+- Reconcile the current `topicResized` band-compensation path and shared
+  keep helper's direct anchor-correction path to implement Decision 4's
+  approved single-writer target. Route all compensation requests, including
+  keep-helper requests, through `topicResized`; do not assume the current
+  active-keep exclusion already supplies this property. Preserve the shared
+  helper/scroller contracts and the board scroller's `overflow-anchor: none`.
+  No new helper interface or alternative writer mechanism is selected here.
 - Fix load-time `watchBoard`: call it after `window.wbForm()`, as
   performance Phase 2's load-time band pass does, instead of leaving the
   initial call a no-op.
@@ -819,7 +854,15 @@ Verification:
 - Node regressions cover the revised hold-start table, all-involved-cards
   release gate and deferrals, sticky-header visibility, deferred momentum
   correction through one writer, and initial `watchBoard` subscription
-  after `window.wbForm()`.
+  after `window.wbForm()`. Verify that keep-helper corrections and band-size
+  corrections use the same writer without duplicate scroll writes, while
+  retaining the existing keep session/re-anchoring/scroller contract.
+- Re-run the retained `keep` cancellation case on adapter and document
+  scrollers: a user-ended session is not restarted by a late frame height,
+  and no compensation write follows that cancellation. Record actual
+  callback/write evidence rather than closing the failed baseline by
+  inference. Report the separate retained history verification gap and any
+  unreached checks accurately; this premise correction resolves neither.
 - `scripts/board-headless.mjs` cases on adapter and document scrollers:
   - With no update, the badge is hidden at `scrollTop` 0 and shows its idle
     form after scrolling down.
