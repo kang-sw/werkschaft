@@ -419,16 +419,6 @@
       if (m) return m;
       m = { until: 0, wrote: scroller.scrollTop, timer: 0, delta: 0 };
       motion.set(scroller, m);
-      (scroller === docScroller() ? win : scroller).addEventListener("scroll", function () {
-        if (Math.abs(scroller.scrollTop - m.wrote) <= 1) return;
-        m.until = clock() + MOMENTUM;
-        win.clearTimeout(m.timer);
-        m.timer = win.setTimeout(function () {
-          var s = sessions.get(scroller);
-          if (s) s.handle.apply();
-          else if (m.delta) topicResized([], { scroller: scroller, delta: m.delta });
-        }, MOMENTUM);
-      }, { passive: true });
       return m;
     }
     // Zero-margin visibility is the reading area, below stuck heads. Wider
@@ -468,7 +458,23 @@
     }
     // A sticky edge can be crossed without crossing an IO threshold. Refresh
     // the same subscriptions on scroll, not a second visibility observer.
-    function refreshReading() {
+    function refreshReading(event) {
+      // Capture is the one momentum detector, including movement before a
+      // scroller's first watch/keep. Own compensation has already recorded
+      // its final scrollTop, so its event never renews the quiet window.
+      if (event && event.target) {
+        var scroller = event.target === doc ? docScroller() : event.target;
+        var prior = motion.get(scroller), m = scrolling(scroller);
+        if (!prior || Math.abs(scroller.scrollTop - m.wrote) > 1) {
+          m.until = clock() + MOMENTUM;
+          win.clearTimeout(m.timer);
+          m.timer = win.setTimeout(function () {
+            var s = sessions.get(scroller);
+            if (s) s.handle.apply();
+            else if (m.delta) topicResized([], { scroller: scroller, delta: m.delta });
+          }, MOMENTUM);
+        }
+      }
       var o = observers["0px"];
       if (!o) return;
       o.subs.forEach(function (list, node) {

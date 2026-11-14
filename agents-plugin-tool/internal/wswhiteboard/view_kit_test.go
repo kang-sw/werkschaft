@@ -60,7 +60,7 @@ Object.defineProperty(El.prototype, "isConnected", { get: function () { return t
 El.prototype.add = function (c) { c.parentElement = this; this.children.push(c); return c; };
 El.prototype.addEventListener = function (t, f) { (this.on[t] = this.on[t] || []).push(f); };
 El.prototype.removeEventListener = function (t, f) { var l = this.on[t] || [], i = l.indexOf(f); if (i >= 0) l.splice(i, 1); };
-El.prototype.fire = function (t) { (this.on[t] || []).slice().forEach(function (f) { f(); }); };
+El.prototype.fire = function (t) { docFire(t, this); (this.on[t] || []).slice().forEach(function (f) { f(); }); };
 // A scroller's rect top is its own top (0 for the document's); any other
 // element's is its scroller's content top plus its y, less the scroll,
 // plus every transform from it up to the scroller.
@@ -92,7 +92,7 @@ var win = {
   addEventListener: function (t, f) { (winOn[t] = winOn[t] || []).push(f); },
   removeEventListener: function (t, f) { var l = winOn[t] || [], i = l.indexOf(f); if (i >= 0) l.splice(i, 1); }
 };
-function winFire(t) { (winOn[t] || []).slice().forEach(function (f) { f(); }); }
+function winFire(t) { docFire(t, document); (winOn[t] || []).slice().forEach(function (f) { f(); }); }
 // The board column scrolls (overflow auto, content taller than it); the
 // pinned column scrolls on its own; a plain column and a column whose
 // content fits leave the scroll to the document.

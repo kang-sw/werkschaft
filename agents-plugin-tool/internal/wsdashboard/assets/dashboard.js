@@ -1333,7 +1333,7 @@
     natural.forEach(function (n, i) {
       var e = prior(n), name = topicKey(n), h = holds.get(name);
       var closing = e && !e.closed && n.classList.contains("closed");
-      if (!e || name === null) return;
+      if (!e || name === null || (!h && e.closed && n.classList.contains("closed"))) return;
       // Never use another rising topic as a destination landmark. The stable
       // cards the move crosses belong to its release gate too.
       var next = natural.slice(i + 1).filter(function (x) { return prior(x) && !rises.has(x) && x !== n; })[0];
