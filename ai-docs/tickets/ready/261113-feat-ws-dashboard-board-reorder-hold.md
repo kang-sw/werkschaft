@@ -903,3 +903,39 @@ Verification:
   hidden-column cases), the Decisions win.
 - `scripts/board-headless.mjs` screenshots at 1440 px and 700 px widths,
   light and dark, with one and two holds and with reduced motion emulated.
+
+## Blocked (2026-11-14)
+
+- **Stop (f): non-convergence.** Phase 4 is incomplete and not accepted.
+  Production, harness and tests are frozen at
+  `1afb2c1393bc3010b8b7b354b6ed3f8e4d0b561d` on
+  `impl/develop/perm-unlit-icon`; this block records status only, not a retry
+  or a phase Result. Wait for MAIN's reserved next step; no renewed repair
+  authorization has been relayed.
+- **VERIFIED browser failure:** after native wheel scrolling ended keep, an
+  actual private `topicResized` timer wrote `#bcol` from 4025 to 4004
+  (requested 4003.765625; script writes 8 to 9). Keep remained ended; the
+  cause of that post-cancellation write and any restart attribution remain
+  unproven. Setter stacks and ResizeObserver records are preserved under
+  `/tmp/board-p4-sanctuary/adapter/keep-corrected/keep-0-callbacks.json`.
+- **Instrumentation did not converge:** the corrected helper run reported
+  106.3 ms against its quiet-window assertion. A reused-document clock
+  mismatch is **INFERRED**, not established. Undefined-`scrollTop` page-error
+  messages were emitted, but their error stacks were **NOT captured**.
+- The remaining adapter/document browser matrix, pinned/standalone and
+  first-watch/continuous-movement proof, requested product/reference captures
+  and visual comparison, and independent lite review are incomplete. The
+  retained history-cards 659 px versus exact-640 px failure remains unresolved
+  and was not rerun; unchanged-parent browser outcomes remain unknown. No
+  Phase 4 safety or timestamp-unblocking claim is made.
+- **VERIFIED cleanup:** owned server parent 21454 and daemon 42174 were
+  stopped; no owned fixture processes remained, and port 63956 refused
+  connections. Evidence index:
+  `/tmp/board-p4-sanctuary/index.json`; cleanup record:
+  `/tmp/board-p4-sanctuary/cleanup-proof.json`.
+- **Consent attribution correction:** the unchanged evidence index's
+  `omitted` field says "user accepted stop(f)". That attribution is incorrect:
+  the root acknowledged the stop only; no owner acceptance or renewed repair
+  approval has been relayed. Preserve the original index as evidence, not as
+  authorization. This ticket-only housekeeping does not authorize retries,
+  new leaves, diagnosis, integration or runtime activation.
