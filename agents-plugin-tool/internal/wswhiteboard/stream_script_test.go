@@ -4,6 +4,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsi18n"
 )
 
 func TestHistoryScriptHeightRevealAndSwapUnderNode(t *testing.T) {
@@ -12,6 +14,10 @@ func TestHistoryScriptHeightRevealAndSwapUnderNode(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	asset, err := embeddedAsset("stream.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ago, err := embeddedAsset("ago.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +36,7 @@ Object.defineProperty(E.prototype, 'nextElementSibling', { get: function () { re
 Object.defineProperty(E.prototype, 'open', { get: function () { return 'open' in this.attrs; }, set: function (v) { if (v) this.attrs.open = ''; else delete this.attrs.open; } });
 E.prototype.matches = function (s) { return one(this, s); };
 E.prototype.remove = function () { this.parent.children.splice(this.parent.children.indexOf(this), 1); this.parent = null; };
-E.prototype.cloneNode = function () { var n = new E(this.tag, Object.assign({}, this.attrs)); layout(n); this.children.forEach(function (c) { var child = c.cloneNode(true); child.parent = n; n.children.push(child); }); if (this.content) n.content = this.content.cloneNode(true); return n; };
+E.prototype.cloneNode = function () { var n = new E(this.tag, Object.assign({}, this.attrs)); n.textContent = this.textContent; layout(n); this.children.forEach(function (c) { var child = c.cloneNode(true); child.parent = n; n.children.push(child); }); if (this.content) n.content = this.content.cloneNode(true); return n; };
 E.prototype.insertBefore = function (node, before) { var list = node.tag === '#fragment' ? node.children.slice() : [node], self = this; list.forEach(function(c) { if(c.parent) c.remove(); }); var i = before ? this.children.indexOf(before) : this.children.length; this.children.splice.apply(this.children, [i, 0].concat(list)); list.forEach(function (c) { c.parent = self; }); };
 Object.defineProperty(E.prototype, 'isConnected', { get: function () { for(var p=this;p;p=p.parent) if(p===root) return true; return false; } });
 E.prototype.contains = function (n) { for (;n;n=n.parent) if(n===this) return true; return false; };
@@ -411,6 +417,52 @@ check('older click after graft loads remaining page', h.querySelectorAll('.wb-en
 check('older click after graft preserves chronological bounds', [h.querySelector('.wb-entry').id, h.querySelectorAll('.wb-entry').slice(-1)[0].id], ['e1', 'e161']);
 check('older click after graft expands height', h._wbHistorySteps, 3);
 check('older click after graft emits one bubbling load', [loads - beforeLoads, loadSeen], [1, [true, true, true]]);
+// The real minute refresher shares its wording with topic updates but restores
+// immutable server clocks at one hour. Templates stay inert until materialized.
+var now=1700000000000, intervals=[];
+Date.now=function(){return now;};
+function setInterval(fn,ms) { intervals.push({fn:fn,ms:ms}); return intervals.length; }
+function clock(i,age) { return '<time class="entry-at" data-at="'+(now-age)+'" data-stamp="exact '+i+'" datetime="event '+i+'" title="exact '+i+'">10:'+String(i).padStart(2,'0')+'</time>'; }
+function timed(html) { return html.replace(/(<article[^>]* id="e(\d+)"[^>]*>)/g,function(all,tag,id){return tag+clock(+id, +id===9 ? 59000 : 59*60000);}); }
+root=parse('<section class="topic"><div class="wb-history" data-history="recent"><button class="history-older">older</button><div class="history-live">'+timed(run(3,systems(3,4,false)+agents(5,6),false)+agents(7,9))+'</div><template data-history-page>'+timed(run(1,systems(1,2,false),false))+'</template></div></section>');
+prepare(); h=root.querySelector('.wb-history');
+` + string(wsi18n.SubsetScript("en", "js.wb.")) + `var wsT=window.wsT;` + string(ago) + `
+function timeOf(id) { return document.querySelector('[id="e'+id+'"]').querySelector('time'); }
+check('first hour log and system wording', [timeOf(3).textContent,timeOf(5).textContent,timeOf(9).textContent], ['59 min ago','59 min ago','just now']);
+check('inert older clock is not relabeled', h.querySelector('template').content.querySelector('time').textContent, '10:01');
+var clockAttrs=Object.assign({},timeOf(9).attrs);
+document.on.mouseover[0]({target:timeOf(9)});
+check('exact tooltip remains discoverable', timeOf(9).title, 'just now · exact 9');
+window.wbHistory.init(document);
+var recentSnapshot=window.wbHistory.capture(document), beforeLoads=loads, beforeKeeps=keeps.length;
+now+=1000; intervals[0].fn(); resize(h);
+check('already-open minute boundary uses existing tick', timeOf(9).textContent, '1 min ago');
+check('minute text resize loads nothing and keeps scroll intent', [loads,keeps.length,window.wbHistory.capture(document)], [beforeLoads,beforeKeeps,recentSnapshot]);
+check('original metadata stays immutable', timeOf(9).attrs, clockAttrs);
+// Materialization works without an optional host binder too, and merging
+// uses original clocks from both inert older and already-relative newer rows.
+var hostBind=window.wbBindBoard; window.wbBindBoard=null;
+window.wbHistory.loadTarget(document,'e1');
+window.wbBindBoard=hostBind;
+var merged=h.querySelector('.run-fold'), chip=merged.querySelector('.system-run');
+check('newly loaded times refresh immediately', timeOf(1).textContent, '59 min ago');
+check('run range never reads relative child text', merged.querySelector('.lbl').textContent, 'Log 6 · 10:01–10:06');
+check('system range never reads relative child text', chip.children[0].textContent, 'System events 4 · 10:01–10:04');
+check('merge preserves chronological entries', h.querySelectorAll('.wb-entry').map(function(e){return e.id;}), ['e1','e2','e3','e4','e5','e6','e7','e8','e9']);
+var stableSnapshot=window.wbHistory.capture(document); beforeLoads=loads;
+now+=59000; intervals[0].fn(); resize(h);
+check('exact sixty minutes restores server clock', [timeOf(1).textContent,timeOf(3).textContent,timeOf(9).textContent], ['10:01','10:03','1 min ago']);
+check('clock restoration leaves keys/order/window and loads alone', [window.wbHistory.capture(document),loads], [stableSnapshot,beforeLoads]);
+document.on.mouseover[0]({target:timeOf(3)});
+check('older hover still includes exact stamp',timeOf(3).title,'1 h ago · exact 3');
+// A board swap adds panel and historical-version clocks to an already-bound
+// page. Keep the existing single timer, and use actual Korean translations.
+root=parse('<section class="topic"><article class="wb-entry panel"><details class="entry-panel"><summary>'+clock(10,0)+'</summary><details class="panel-versions"><article class="wb-entry panel historical"><summary>'+clock(11,2*60000)+'</summary></article></details></details></article><time class="tago" data-at="'+(now-2*3600000)+'">08:00</time></section>');
+` + string(wsi18n.SubsetScript("ko", "js.wb.")) + `wsT=window.wsT;` + string(ago) + `
+window.wbBindBoard(root);
+check('localized panel and historical-version clocks', root.querySelectorAll('time.entry-at').map(function(t){return t.textContent;}), ['방금','2분 전']);
+check('topic updates keep their existing older relative policy', root.querySelector('time.tago').textContent, '2시간 전');
+check('swaps reuse the existing minute timer', [intervals.length,intervals[0].ms], [1,60000]);
 if (bad.length) throw new Error(bad.join('\n'));
 `
 	cmd := nodeScript(node, script)

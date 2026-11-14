@@ -177,7 +177,7 @@
   // after a merge, as the server writes them (EntryPage.Segments).
   function relabel(fold) {
     var events = Array.from(fold.querySelectorAll('.wb-entry')), run = fold.classList.contains('run-fold');
-    var clock = function (e) { var t = e.querySelector('time.entry-at'); return t ? t.textContent : ''; };
+    var clock = function (e) { var t = e.querySelector('time.entry-at'); return t ? (t._wbClock === undefined ? t.textContent : t._wbClock) : ''; };
     var from = clock(events[0]), to = clock(events[events.length - 1]), range = from === to ? from : from + '–' + to;
     fold.setAttribute('data-key', (run ? 'run:' : 'system:') + events[0].id);
     fold.setAttribute('data-history-anchor', events[0].id);
@@ -227,6 +227,7 @@
     live.insertBefore(page.content.cloneNode(true), live.firstChild);
     page.remove();
     if (boundary) joinBoundary(live, boundary);
+    if (window.wbAgo) window.wbAgo(h);
     if (window.wbBindBoard) window.wbBindBoard(h);
     h.dispatchEvent(new CustomEvent('wbhistoryload', { bubbles: true, detail: { root: h } }));
     // Joining closed runs can add a page without changing content size.
@@ -324,6 +325,7 @@
     });
   }
   function init(root) {
+    if (window.wbAgo) window.wbAgo(root || document);
     histories(root).forEach(function (h) {
       if (h._wbHistoryBound) { updateControl(h); return; }
       h._wbHistoryBound = true;
