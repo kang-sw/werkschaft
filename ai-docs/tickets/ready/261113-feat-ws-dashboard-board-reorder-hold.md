@@ -32,7 +32,8 @@ slide. Then `restoreScroll()` writes back the old absolute `scrollTop`. So:
 - a topic rising from above or below the viewport past it shifts every
   visible topic by its height, because nothing anchors the view.
 
-Current policy (owner (629)=a, via MAIN, 2026-11-14): never move the
+Previous policy (owner (629)=a, via MAIN, 2026-11-14; superseded at the
+top by Decision 11): never move the
 cards the user is looking at. Reorder off-screen and compensate the scroll
 position automatically, including at the top. Decisions 2, 4, 5 and 7 below
 apply this policy; it overrides the mockups' at-top behaviour. It supersedes
@@ -427,6 +428,17 @@ badge mockup v2, archived at
      keep sessions.
 10. **Compatibility tier: T0.** Frontend assets plus new i18n keys only. No
     MCP tool, store shape, tracker event, or manifest change.
+11. **Current at-top policy: stable layout plus Apply updates** (owner
+    (593)=a, confirmed again in MAIN's owner (694) brief, 2026-11-14).
+    Keep the reader's visible layout stable even at `scrollTop <= 4`;
+    offer an Apply updates button near the back-to-top badge instead of
+    inserting incoming updates automatically. This answer supersedes the
+    automatic head-insertion/compensate-down policy in the Background,
+    Decision 4's first bullet, Decision 7's no-apply-button/at-top text,
+    and their frozen Phase 4 verification premises. It is confirmed
+    authority, not an open question. The retained implementation and its
+    top-insertion harness still implement the older premise; this policy's
+    implementation remains unfinished after the bounded owner (694) round.
 
 ## Constraints
 
@@ -939,3 +951,74 @@ Verification:
   approval has been relayed. Preserve the original index as evidence, not as
   authorization. This ticket-only housekeeping does not authorize retries,
   new leaves, diagnosis, integration or runtime activation.
+
+## Blocked after owner 694 one-round verification (2026-11-14)
+
+This is a stopped partial outcome, not a Phase 4 Result, acceptance or renewed
+repair authorization. All earlier phase plans and Results remain unchanged.
+
+- **VERIFIED authority:** MAIN relayed owner (694) for one fresh-worker
+  diagnosis/fix/test round from clean `dd3e67d5cc0d4ade771cf0ef5ecb6aa7bf65f9d1`
+  on `impl/develop/perm-unlit-icon`. This superseded the preceding historical
+  Blocked section's execution hold only for that round. The unchanged plan
+  is `ai-docs/.plans/2026-11/14-2042-reorder-hold-694-one-round.md`
+  (SHA-256 `514514e39f4452df700c3a5b335fd4298e781011c58daeb923f9c5e515de2959`).
+- **VERIFIED diagnosis:** native ResizeObserver supplies `(entries, observer)`;
+  the directly registered `topicResized(list, request)` mistook that observer
+  for an internal request and dereferenced an undefined scroller. Native-shaped
+  deterministic delivery reproduced the retained undefined-`scrollTop` error.
+  Separately, consuming `wbKeep` before the first-height observer delivery and
+  replacing its lifetime object with `true` during mount/unmount lost user
+  cancellation ownership. Regressions reproduced both identity losses and a
+  cancelled first height escaping through a deferred band write (`1120`
+  rather than unchanged `1070`). Evidence: `/tmp/board-p4-694/diagnostic-tests.log`
+  and `/tmp/board-p4-694/native-callback-baseline.log`.
+- **VERIFIED candidate:** `32a27c0b9d58fd13fcbf9f8268201fa61d836acc` wraps
+  native resize delivery, preserves lifetime identity through mount/unmount,
+  and passes that lifetime to the pending first-height marker before consuming
+  `wbKeep`. It retains one private writer and existing helper signatures.
+  Harness evidence uses the live document/clock, retains page-error stacks,
+  and grows the frame its cancellation swap actually brought. No threshold
+  was relaxed. The candidate and assigned immutable plan are committed.
+- **VERIFIED single verification pass:**
+  `cd agents-plugin-tool && go test ./internal/wsdashboard/ ./internal/wswhiteboard/
+  ./internal/wsi18n/... -count=1 -timeout=5m` returned **exit 1**. Complete
+  stdout/stderr was read at `/tmp/board-p4-694/candidate-go-tests.log`:
+  dashboard FAIL (231.268 s), whiteboard PASS (75.788 s), i18n PASS (11.352 s).
+  The exact dashboard failures are:
+  - `TestDevAssetsIDFollowsTheServedFiles` (3.67 s), `assets_id_test.go:104`:
+    GET `http://127.0.0.1:64516/s/livesession?frame=1` exceeded its client
+    timeout awaiting headers. **INFERRED only:** host contention may have
+    contributed; no matched parent run establishes its cause.
+  - `TestBoardKeepWiring` (0.00 s), `board_keep_test.go:51`:
+    "a swapped-in frame's late height is not compensated". **VERIFIED:**
+    the unchanged exact-string assertion requires immediate
+    `if (kept) f.wbKeep = false;`; the candidate deliberately inserts lifetime
+    transfer at that boundary. The behavioral batch/native/cancellation cases
+    did not fail in this run. No stale-test correction or rerun was attempted.
+- **VERIFIED other completed checks:**
+  `go build -o /tmp/board-p4-694/ws-mcp-candidate ./cmd/ws-mcp` returned exit 0
+  (`candidate-build.log`, empty stdout/stderr); `node --test
+  scripts/board-headless.test.mjs` passed 6/6 (`candidate-node-tests.log`).
+  Syntax checks of both harness files, dashboard.js and stream.js, plus
+  `git diff --check`, returned exit 0 (`candidate-syntax.log`). These partial
+  passes do not turn the full-suite exit 1 into acceptance.
+- **VERIFIED throttle and inventory:** MAIN's 11:51 load throttle prohibits new
+  heavy verification until a single explicit slot grant. No browser was
+  launched, no follow-on build/test or matched baseline was started after
+  the boundary, and there were no child agents at the 11:56:34 UTC snapshot.
+  The already-running fixture finished seeding: parent PID 32136 and isolated
+  daemon PID 45845 were sleeping at 0.0% CPU, with total CPU times 0.52 s and
+  0.88 s; the daemon had no children. Port 65483 and retained temp directory
+  `board-headless-JxGGa7` are recorded in `/tmp/board-p4-694/server.log`.
+  They were left idle, not stopped, because MAIN explicitly prohibited daemon
+  actions; ownership is retained for subsequent authorized cleanup. No owned
+  build/test/browser command remained in flight. Independent lite review is
+  read-only and pending when this immutable outcome is committed.
+- **VERIFIED unfinished:** no browser claim, screenshots or visual comparison
+  was produced in this round. All prior browser/matrix/pinned/standalone gaps,
+  the retained history-cards exact-640/659 gap, and Decision 11's confirmed
+  Apply updates UI remain unfinished. The previous sanctuary artifacts are
+  unchanged. No main checkout movement, merge, release, push, installer or
+  shared-runtime change occurred. Lead owns integration only after EXEC2's
+  explicit (649) merged hash. This failed round stops without another repair.
