@@ -72,7 +72,7 @@ test('packed install/update carries the pinned search license and resolves host 
   assert.equal(JSON.parse(readFileSync(join(cloneRoot, 'node_modules', 'undici', 'package.json'), 'utf8')).version, JSON.parse(readFileSync(trackedLock, 'utf8')).packages['node_modules/undici'].version, 'clone install honors the tracked lockfile');
   const extDir = join(cloneRoot, 'agents-plugin-pi');
   mkdirSync(join(extDir, 'src'), { recursive: true });
-  cpSync(join(packageRoot, 'src', 'web-search-helper.mjs'), join(extDir, 'src', 'web-search-helper.mjs'));
+  for (const name of ['web-search-helper.mjs', 'helper-host.mjs']) cpSync(join(packageRoot, 'src', name), join(extDir, 'src', name));
   const clonePeerScope = join(cloneRoot, 'node_modules', '@earendil-works');
   mkdirSync(clonePeerScope, { recursive: true });
   for (const name of ['pi-ai', 'pi-coding-agent', 'pi-tui']) {
