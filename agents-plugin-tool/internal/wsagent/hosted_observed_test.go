@@ -185,6 +185,8 @@ func TestHostedObservedPiOutputNotSettingsOrLegacyRate(t *testing.T) {
 		observedPiLine("no-time", "physical", "", "high", 0),
 		observedPiLine("no-model", "", "", "high", 125456),
 		[]byte(`{"type":"message_end","message":{"role":"assistant","responseId":"pending","model":"not-final","stopReason":"pending","timestamp":123,"content":[]}}`),
+		[]byte(`{"type":"message_end","message":{"role":"assistant","responseId":"error","model":"request-only","stopReason":"error","timestamp":123,"content":[]}}`),
+		[]byte(`{"type":"message_end","message":{"role":"assistant","responseId":"aborted","model":"request-only","stopReason":"aborted","timestamp":123,"content":[]}}`),
 	} {
 		if got := observedEvents(t, m.mapLine(raw, nopReplies{})); len(got) != 0 {
 			t.Fatalf("Pi unsupported evidence accepted from %s: %+v", raw, got)

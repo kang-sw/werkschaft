@@ -1160,7 +1160,7 @@ func piObservation(msg piMessage, raw json.RawMessage) *wslive.ModelObservation 
 	if model == "" {
 		model = strings.TrimSpace(msg.Model)
 	}
-	if msg.Role != "assistant" || msg.StopReason == "pending" || model == "" || msg.Timestamp <= 0 {
+	if msg.Role != "assistant" || (msg.StopReason == "pending" || msg.StopReason == "error" || msg.StopReason == "aborted") || model == "" || msg.Timestamp <= 0 {
 		return nil
 	}
 	id := msg.ResponseID

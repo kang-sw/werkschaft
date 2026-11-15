@@ -59,6 +59,34 @@ type ObservedRecord struct {
 // neither rewrite nor prune this additive directory (unlike the bounded ring).
 const ObservedDirName = "model-evidence"
 
+// Change is the latest transition, absent before a second model was observed.
+func (o *ObservedModel) Change() *ModelChange {
+	if o == nil || len(o.History) < 2 {
+		return nil
+	}
+	v := o.History[len(o.History)-1]
+	return &v
+}
+
+func cloneObservation(o *ModelObservation) *ModelObservation {
+	if o == nil {
+		return nil
+	}
+	v := *o
+	if o.OutputTps != nil {
+		rate := *o.OutputTps
+		v.OutputTps = &rate
+	}
+	return &v
+}
+
+func (o *ObservedModel) clone() *ObservedModel {
+	if o == nil {
+		return nil
+	}
+	return &ObservedModel{Current: *cloneObservation(&o.Current), History: append([]ModelChange(nil), o.History...)}
+}
+
 func observationKey(r ObservedRecord) string { return r.AgentID + "\x00" + r.Source + "\x00" + r.ID }
 
 func (st *State) cleanObservation(o *ModelObservation) *ModelObservation {
@@ -75,6 +103,12 @@ func (st *State) cleanObservation(o *ModelObservation) *ModelObservation {
 	out.Model = cleanLine(st.scrub.scrub(o.Model), ModelRunes)
 	if out.ID == "" || out.Model == "" {
 		return nil
+	}
+	if strings.HasPrefix(out.Source, "claude.") {
+		switch out.Model {
+		case "opus", "sonnet", "haiku", "fable", "default":
+			return nil
+		}
 	}
 	out.Effort = cleanLine(st.scrub.scrub(o.Effort), EffortRunes)
 	if out.EffortSource != "message" && out.EffortSource != "request" {
@@ -172,6 +206,18 @@ func OverlayObserved(snap *Snapshot, records []ObservedRecord) {
 		}
 	}
 	overlay("", &snap.Lead.Observed)
+	histories := make(map[string]*ObservedModel, len(snap.ObservedAgents))
+	for id, o := range snap.ObservedAgents {
+		histories[id] = o
+	}
+	for id, o := range st.observed {
+		if id != "" && (histories[id] == nil || o.Current.At >= histories[id].Current.At) {
+			histories[id] = o
+		}
+	}
+	if len(histories) > 0 {
+		snap.ObservedAgents = histories
+	}
 	// Clone before modifying: dashboard cache snapshots can share their slices.
 	snap.Agents = append([]Agent(nil), snap.Agents...)
 	for i := range snap.Agents {
@@ -242,6 +288,7 @@ func ReadObserved(dir string) ([]ObservedRecord, error) {
 		return nil, err
 	}
 	st := NewState("")
+	var records []ObservedRecord
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
@@ -256,8 +303,9 @@ func ReadObserved(dir string) ([]ObservedRecord, error) {
 		if err != nil || len(raw) > 4096 || json.Unmarshal(raw, &r) != nil {
 			continue
 		}
-		st.SeedObserved([]ObservedRecord{r})
+		records = append(records, r)
 	}
+	st.SeedObserved(records)
 	out := make([]ObservedRecord, 0, len(st.observations))
 	for _, r := range st.observations {
 		out = append(out, r)

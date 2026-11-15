@@ -142,6 +142,9 @@ type Snapshot struct {
 	HeartbeatMs int64   `json:"heartbeatMs,omitempty"`
 	Lead        Lead    `json:"lead"`
 	Agents      []Agent `json:"agents,omitempty"`
+	// ObservedAgents retains evidence-only histories after live-tree eviction.
+	// It never recreates activity or implies that a child is running.
+	ObservedAgents map[string]*ObservedModel `json:"observedAgents,omitempty"`
 	// Usage is the session's usage figures as its adapter last reported them
 	// (a status event); absent before the first one.
 	Usage *Usage `json:"usage,omitempty"`

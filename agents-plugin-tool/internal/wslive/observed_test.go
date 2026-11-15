@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -82,18 +83,42 @@ func TestObservedValidationRateAndRedaction(t *testing.T) {
 	ev = observedEvent("secret-session-key", "secret-session-key", 900)
 	res, _ = st.Apply(ev, 1000)
 	raw, _ := json.Marshal(res.Observed)
-	if string(raw) == "" || containsString(string(raw), "secret-session-key") {
+	if string(raw) == "" || strings.Contains(string(raw), "secret-session-key") {
 		t.Fatalf("leaked key: %s", raw)
 	}
 }
 
-func containsString(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
+func TestObservedLastTurnRateAndSnapshotOwnership(t *testing.T) {
+	st := NewState("test-session")
+	_, _ = st.Apply(Event{Kind: KindTurnStart, At: 100}, 100)
+	ev := observedEvent("answer", "physical", 200)
+	rate := 42.0
+	ev.Observed.OutputTps = &rate
+	_, _ = st.Apply(ev, 250)
+	_, _ = st.Apply(Event{Kind: KindTurnEnd, At: 300}, 300)
+	snap := st.Snapshot(400)
+	if snap.Lead.LastTurnOutput == nil || *snap.Lead.LastTurnOutput.OutputTps != 42 || snap.Lead.LastTurnOutput.At != 200 {
+		t.Fatalf("last-turn evidence: %+v", snap.Lead)
+	}
+	snap.Lead.Observed.History[0].Model = "tampered"
+	*snap.Lead.LastTurnOutput.OutputTps = 999
+	if got := st.Snapshot(500); got.Lead.Observed.History[0].Model != "physical" || *got.Lead.LastTurnOutput.OutputTps != 42 {
+		t.Fatal("snapshot aliases mutable state")
+	}
+	// A later turn with no eligible output cannot keep the old turn's rate.
+	_, _ = st.Apply(Event{Kind: KindTurnStart, At: 600}, 600)
+	_, _ = st.Apply(Event{Kind: KindTurnEnd, At: 700}, 700)
+	if st.Snapshot(800).Lead.LastTurnOutput != nil {
+		t.Fatal("empty turn inherited old rate")
+	}
+	for _, alias := range []string{"opus", "sonnet", "haiku", "fable", "default"} {
+		ev := observedEvent("alias-"+alias, alias, 900)
+		ev.Observed.Source = "claude.step"
+		res, err := st.Apply(ev, 900)
+		if err != nil || len(res.Observed) != 0 {
+			t.Fatalf("configured alias promoted: %+v %v", res, err)
 		}
 	}
-	return false
 }
 
 func TestObservedDurableHistorySurvivesLegacySnapshotWriters(t *testing.T) {

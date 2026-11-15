@@ -1002,8 +1002,8 @@ func (st *State) Snapshot(now int64) Snapshot {
 		UpdatedAt:     now,
 		HeartbeatMs:   HeartbeatInterval.Milliseconds(),
 		Lead: Lead{
-			Observed:       st.observed[""],
-			LastTurnOutput: st.lastTurnOutput,
+			Observed:       st.observed[""].clone(),
+			LastTurnOutput: cloneObservation(st.lastTurnOutput),
 			Activity:       st.lead.view(),
 			TurnStartedAt:  st.turnStartedAt,
 			TurnOrigin:     st.turnOrigin,
@@ -1032,7 +1032,7 @@ func (st *State) Snapshot(now int64) Snapshot {
 			TurnStartedAt: a.turnStartedAt,
 			AgentKind:     a.kind,
 
-			Observed:      st.observed[a.id],
+			Observed:      st.observed[a.id].clone(),
 			Model:         a.model,
 			Effort:        a.effort,
 			ContextTokens: a.contextTokens,
@@ -1046,6 +1046,15 @@ func (st *State) Snapshot(now int64) Snapshot {
 		return snap.Agents[i].ID < snap.Agents[j].ID
 	})
 	snap.Agents = mergeSpawnAgents(snap.Agents, st.spawnAliases)
+	for id, o := range st.observed {
+		if id == "" {
+			continue
+		}
+		if snap.ObservedAgents == nil {
+			snap.ObservedAgents = map[string]*ObservedModel{}
+		}
+		snap.ObservedAgents[id] = o.clone()
+	}
 	return snap
 }
 
