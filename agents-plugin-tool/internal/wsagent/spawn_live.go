@@ -26,7 +26,7 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	}
 	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: "pi:" + st.ID,
 		AgentKind: wslive.AgentKindPi, Label: label, Status: status,
-		Model: st.Model, Effort: st.Effort, SessionKey: key,
+		Model: st.Model, Effort: st.Effort, Observed: st.Observed, SessionKey: key,
 		ContextTokens: st.ContextTokens, OutputTps: st.OutputTps,
 		ActiveMs: st.ActiveMs}
 	if st.Status == StatusRunning {
