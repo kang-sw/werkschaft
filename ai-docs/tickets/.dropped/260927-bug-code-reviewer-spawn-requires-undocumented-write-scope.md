@@ -1,5 +1,6 @@
 ---
 title: "Document or automate the required review artifact scope for code reviewers"
+dropped: 2026-11-15
 ---
 
 # Document or automate the required review artifact scope for code reviewers
@@ -15,3 +16,8 @@ The rendered review procedure and the Pi spawn enforcement should agree so the d
 ### Phase 1: Align code-reviewer dispatch guidance with spawn enforcement
 
 Determine whether review playbooks should declare and receive a generated artifact path automatically or whether `lead-review` must explicitly generate and bind it. Update the authoritative procedure and tests so all partition reviewer dispatches satisfy the exactly-one-file requirement on their first attempt.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-pi-reviewer-spawn-write-scope-contract. The survivor preserves the three-partition release-sweep failure and inferred report-path handoff, leaving allocation ownership unsettled. Unresolved investigation transfers; no implementation completion is claimed.

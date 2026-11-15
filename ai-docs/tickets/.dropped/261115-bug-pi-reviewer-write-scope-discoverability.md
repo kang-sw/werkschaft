@@ -1,5 +1,6 @@
 ---
 title: Pi reviewer spawn requires an undisclosed exact-file write scope
+dropped: 2026-11-15
 ---
 
 # Pi reviewer spawn requires an undisclosed exact-file write scope
@@ -20,3 +21,8 @@ This is an interface discoverability finding, not evidence that the existing rev
 ### Phase 1: Make reviewer dispatch requirements discoverable
 
 Verify the reviewer-specific spawn validation against the tool schema, rendered review prompts and Pi lead routing guidance. Propose the smallest consistent discoverability correction and regression coverage so a caller can construct the required bounded dispatch before its first attempt. Settle any observable behavior or protocol change before implementation.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-pi-reviewer-spawn-write-scope-contract. The survivor preserves the code-review-lite failure despite a named destination, Pi routing-guide gap, D-C2/UI-T5 context, successful reviewer identity and confinement constraints. No implementation completion is claimed.

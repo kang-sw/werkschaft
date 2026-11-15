@@ -1,5 +1,6 @@
 ---
 title: Investigate Pi fork authority for acquired worktree session keys
+dropped: 2026-11-15
 ---
 
 # Investigate Pi fork authority for acquired worktree session keys
@@ -34,3 +35,8 @@ None selected. Inspect the fork key lineage, acquired worker-key ownership, and 
 ### Rejected Alternatives
 
 No product alternatives were settled. Bypassing the creation primitive, modifying the shared root, and blind retries were not used as recovery actions.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261114-bug-ws-pi-fork-acquired-worktree-key-authority. The survivor preserves the fork-reported housekeeping refusal, clean release, root-owned successful capture, parent evidence and unresolved authority questions. No security finding, authority expansion or mechanism is inferred.

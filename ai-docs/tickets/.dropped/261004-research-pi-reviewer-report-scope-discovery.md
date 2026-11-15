@@ -1,5 +1,6 @@
 ---
 title: "Investigate discoverability of Pi code-reviewer report write scopes"
+dropped: 2026-11-15
 ---
 
 # Investigate discoverability of Pi code-reviewer report write scopes
@@ -46,3 +47,8 @@ None selected.
 ### Rejected Alternatives
 
 None.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-pi-reviewer-spawn-write-scope-contract. The survivor preserves October render metadata, exact refusal, missing grant discovery, unverified retry-success status and open allocation questions. The research selected no repair or decision.

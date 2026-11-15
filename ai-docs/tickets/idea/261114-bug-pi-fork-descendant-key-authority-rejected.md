@@ -1,5 +1,7 @@
 ---
 title: Pi fork rejects its freshly minted descendant key on read-only calls
+related:
+  - 261114-bug-ws-pi-fork-acquired-worktree-key-authority
 ---
 
 # Pi fork rejects its freshly minted descendant key on read-only calls
@@ -25,6 +27,17 @@ ws-pi-agent: session key is outside this agent's authority
 Expected caller behavior: a fork can use the descendant key returned by its own successful ferrule call for the scoped read-only operations it minted it to perform. Actual behavior: the adapter rejected all three calls before those operations completed. Whether that expectation should be implemented by adoption, a different minting contract or another mechanism is not settled here.
 
 Source of record supplied and fully read by root: generated artifact `894e6d76-01-common-interface-working-draft-questions.md`, final section. This ticket preserves the root-relayed report, not an independent reproduction or a root-cause finding.
+
+## Deduplication boundary (2026-11-15)
+
+Retained separately from `261114-bug-ws-pi-fork-acquired-worktree-key-authority`:
+this record concerns a key returned by an explicit `ferrule` call and rejection
+of `git.status`, `git.log` and `tickets.query`, while that survivor concerns
+keys returned by worktree acquisition. Both report the same bridge error, but
+no common admission path or root cause has been established. The acquired-key
+survivor also preserves a later read-only refusal; read versus write alone is
+therefore not the distinction. Keep the provisioning contracts distinct until
+investigation establishes whether they should converge. No fix is selected.
 
 ## Constraints
 

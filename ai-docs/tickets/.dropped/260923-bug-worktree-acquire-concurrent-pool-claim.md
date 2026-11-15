@@ -1,5 +1,6 @@
 ---
 title: Concurrent worktree acquisitions race for the same idle pool entry
+dropped: 2026-11-15
 ---
 
 # Concurrent worktree acquisitions race for the same idle pool entry
@@ -18,3 +19,8 @@ During a three-ticket parallel `lead-run` batch on 2026-09-23, three simultaneou
 ### Phase 1: Make parallel pool acquisition reliable
 
 Investigate the pool claim race and settle its synchronization and verification contract before promoting this idea to an actionable ticket. Preserve existing branch ownership and pool hygiene safety checks.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-ws-worktree-acquire-concurrent-pool-claim. The survivor preserves the three-request September collision, sequential recovery and open verification questions alongside later recurrences. Consolidation only; no synchronization mechanism or implementation approved.

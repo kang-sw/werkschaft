@@ -1,5 +1,6 @@
 ---
 title: "Parallel worktree acquisition can reuse the same pooled entry"
+dropped: 2026-11-15
 ---
 
 # Parallel worktree acquisition can reuse the same pooled entry
@@ -14,3 +15,8 @@ Concurrent independent acquisitions should claim distinct, exclusively reserved 
 
 - What evidence identifies the pool-selection and reservation race without assuming a source-level root cause?
 - What regression verification proves that concurrent independent acquisitions receive unique, exclusively reserved entries and requested branches, while preserving the existing retry and hygiene safety checks?
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-ws-worktree-acquire-concurrent-pool-claim. The survivor preserves the full-profile Windows-branch reproduction, pooled paths, historical keys, safe serial retry and unresolved regression questions. No root cause is inferred.

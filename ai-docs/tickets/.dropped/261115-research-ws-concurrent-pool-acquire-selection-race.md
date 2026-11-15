@@ -1,5 +1,6 @@
 ---
 title: Investigate concurrent worktree pool acquisition selection
+dropped: 2026-11-15
 ---
 
 # Investigate concurrent worktree pool acquisition selection
@@ -34,3 +35,8 @@ Inspect pool selection, lease reservation and cross-call synchronization before 
 ### Rejected Alternatives
 
 No product alternatives were settled. Deleting the lock or assuming pins from a pooled path was not used as recovery.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-ws-worktree-acquire-concurrent-pool-claim. The survivor preserves the baseline/candidate pins, parent-session evidence, recovery, uncertainty and non-authoritative research questions; no product decision is inferred.

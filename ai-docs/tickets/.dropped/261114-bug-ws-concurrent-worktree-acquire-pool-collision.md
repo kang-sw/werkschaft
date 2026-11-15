@@ -1,5 +1,6 @@
 ---
 title: "Concurrent worktree acquire calls collide on one idle pooled checkout"
+dropped: 2026-11-15
 ---
 
 # Concurrent worktree acquire calls collide on one idle pooled checkout
@@ -35,3 +36,8 @@ lease safety, and cover the observed different-branch collision in a bounded
 regression before choosing a correction. Distinguish an index-lock collision
 from an actually occupied branch in diagnostics. No implementation or
 verification result is recorded by this capture.
+
+
+## Resolution (2026-11-15)
+
+Duplicate of 261115-bug-ws-worktree-acquire-concurrent-pool-claim. The survivor preserves the housekeeping collision, branch names, misleading occupancy diagnostic, safety constraints and MAIN owner-policy boundary. Unresolved investigation transfers rather than claiming implementation completion.
