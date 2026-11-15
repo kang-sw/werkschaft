@@ -278,6 +278,10 @@ type Activity struct {
 // Lead is the snapshot's root entry.
 type Lead struct {
 	Activity
+	Observed *ObservedModel `json:"observed,omitempty"`
+	// LastTurnOutput is the last completed turn's own response evidence;
+	// absent if that turn supplied none. It is not a heartbeat-derived rate.
+	LastTurnOutput *ModelObservation `json:"lastTurnOutput,omitempty"`
 	// TurnStartedAt is the current turn's start; absent while idle.
 	TurnStartedAt int64 `json:"turnStartedAt,omitempty"`
 	// TurnOrigin is what started the current turn (terminal, whiteboard,
@@ -297,9 +301,10 @@ type Lead struct {
 // Agent is one subagent in the tree, keyed by the host's native agent id.
 type Agent struct {
 	Activity
-	ID       string `json:"id"`
-	ParentID string `json:"parentId,omitempty"`
-	Label    string `json:"label,omitempty"`
+	Observed *ObservedModel `json:"observed,omitempty"`
+	ID       string         `json:"id"`
+	ParentID string         `json:"parentId,omitempty"`
+	Label    string         `json:"label,omitempty"`
 	// ReplyID labels a delegate that holds a ws session key.
 	ReplyID string `json:"replyId,omitempty"`
 	// AgentKind marks a subagent the host does not run itself
