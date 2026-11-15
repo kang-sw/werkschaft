@@ -87,6 +87,24 @@ func (o *ObservedModel) clone() *ObservedModel {
 	return &ObservedModel{Current: *cloneObservation(&o.Current), History: append([]ModelChange(nil), o.History...)}
 }
 
+// ObservedResponses returns one producer's immutable response metadata in
+// evidence order, including responses coalesced before a parent reads state.
+func (st *State) ObservedResponses(agentID string) []ModelObservation {
+	var out []ModelObservation
+	for _, r := range st.observations {
+		if r.AgentID == agentID {
+			out = append(out, *cloneObservation(&r.ModelObservation))
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At < out[j].At
+		}
+		return out[i].Source+"\x00"+out[i].ID < out[j].Source+"\x00"+out[j].ID
+	})
+	return out
+}
+
 func observationKey(r ObservedRecord) string { return r.AgentID + "\x00" + r.Source + "\x00" + r.ID }
 
 func (st *State) cleanObservation(o *ModelObservation) *ModelObservation {
@@ -106,7 +124,7 @@ func (st *State) cleanObservation(o *ModelObservation) *ModelObservation {
 	}
 	if strings.HasPrefix(out.Source, "claude.") {
 		switch out.Model {
-		case "opus", "sonnet", "haiku", "fable", "default":
+		case "opus", "sonnet", "haiku", "fable", "default", "<synthetic>":
 			return nil
 		}
 	}

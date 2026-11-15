@@ -613,9 +613,11 @@ func newClaudeMapper(spec StartSpec) *claudeMapper {
 func (m *claudeMapper) lead() bool { return m.spec.Lead != nil }
 
 type claudeLine struct {
-	Type    string          `json:"type"`
-	Subtype string          `json:"subtype"`
-	Message json.RawMessage `json:"message"`
+	LocalCommandSource json.RawMessage `json:"local_command_source"`
+	IsSynthetic        bool            `json:"isSynthetic"`
+	Type               string          `json:"type"`
+	Subtype            string          `json:"subtype"`
+	Message            json.RawMessage `json:"message"`
 	// UUID is the line's own id; a re-emitted line keeps it.
 	UUID      string `json:"uuid"`
 	Timestamp string `json:"timestamp"`

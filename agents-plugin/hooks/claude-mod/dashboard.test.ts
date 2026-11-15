@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
+import { writeFileSync } from 'node:fs'
 
 import {
   ADAPTER,
@@ -1068,11 +1069,44 @@ describe('observed response evidence', () => {
     await advance(RETRY_MS)
     const retry = h.calls.findLast((c) => c.events[0]?.kind === 'reset')!.events
     expect(observed(retry)).toEqual([])
-    expect(retry.filter((e) => e.kind === 'reply' && e.final === true).length).toBe(3)
+    expect(retry.filter((e) => e.kind === 'reply' && e.final === true).length).toBe(0) // Replies stay ordered with their held response evidence.
     await advance()
+    expect(h.calls.at(-1)!.events.filter((e) => e.kind === 'reply' && e.final === true).length).toBe(3)
     expect(observed(h.calls.at(-1)!.events).map((o) => o.model)).toEqual(['model-0', 'model-1', 'model-2'])
     expect(observed(h.calls.at(-1)!.events).every((o) => o.at === at)).toBe(true)
     expect(sent().filter((e) => e.observed !== undefined && e.kind === 'status').at(-1)?.context).toEqual({ tokens: 20, window: 100 })
+  })
+
+  test('an eligible own response stays inside its turn across rejection and status renegotiation', async () => {
+    const t = await started()
+    const { h, dash, advance } = t
+    await negotiate(t)
+    h.answers.push(new Error('offline'))
+    const start = h.now
+    dash.turnStarted(undefined)
+    dash.stepBegan(undefined, 'rate-response', { effort: 'high' })
+    dash.stepChunk(undefined, 'rate-response', { kind: 'text', index: 0, text: '' })
+    h.now += 1000
+    dash.stepChunk(undefined, 'rate-response', { kind: 'text', index: 0, text: '' })
+    const at = h.now
+    dash.stepEnded(undefined, 'rate-response', { answer: 'done', usage: { model: 'claude-opus-5-5', output_tokens: 100 } })
+    dash.turnCompleted(undefined, 'done', 'answer')
+    await advance()
+    await advance(RETRY_MS)
+    await advance()
+    const recovery = h.calls.findLastIndex((c) => c.events[0]?.kind === 'reset')
+    const events = h.calls.slice(recovery).flatMap((c) => c.events)
+    const begin = events.findIndex((e) => e.kind === 'turn_start')
+    const output = events.findIndex((e) => e.observed !== undefined)
+    const end = events.findIndex((e) => e.kind === 'turn_end')
+    expect(begin).toBeGreaterThanOrEqual(0)
+    expect(output > begin && end > output).toBe(true)
+    expect(events[begin]?.at).toBe(start)
+    // Offline cross-language verification feeds these actual recovered adapter
+    // events through the Go intake/reducer, not a test-side model of it.
+    const capture = process.env.WS_CLAUDE_RETRY_CAPTURE
+    if (capture?.startsWith('/tmp/')) writeFileSync(capture, JSON.stringify(events))
+    expect(observed(events)).toEqual([{ id: 'rate-response', model: 'claude-opus-5-5', source: 'claude.step', at, effort: 'high', effortSource: 'request', outputTps: 100 }])
   })
 
   test('confirmed children keep every response through finished-tree pruning and retries; evicted unconfirmed evidence stays out', async () => {

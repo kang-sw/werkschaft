@@ -1207,9 +1207,9 @@ export function createDashboard(edges: DashboardEdges): Dashboard {
 
   /** The conversation events of an undelivered call, which a resync cannot rebuild from current state. */
   function requeue(events: DashboardEvent[]): void {
-    holdEvidence(events.filter((e) => e.observed !== undefined), true, true)
+    holdEvidence(events.filter((e) => e.observed !== undefined && e.kind !== STATUS_KIND), true, true)
     const kept = events.filter(
-      (e) => e.kind === 'user' || e.kind === 'turn_start' || e.kind === 'turn_end' || (e.kind === 'reply' && e.final === true) || (e.kind === COMPACT_KIND && e.phase !== 'start') ||
+      (e) => (e.kind === STATUS_KIND && e.observed !== undefined) || e.kind === 'user' || e.kind === 'turn_start' || e.kind === 'turn_end' || (e.kind === 'reply' && e.final === true) || (e.kind === COMPACT_KIND && e.phase !== 'start') ||
         e.kind === COMMAND_KIND || e.kind === 'wake',
     )
     pending = [...kept, ...pending]
@@ -1252,10 +1252,17 @@ export function createDashboard(edges: DashboardEdges): Dashboard {
     // answer (or a replacement daemon). Old status readers reject new fields.
     // Retain the entire discrete prefix during recovery negotiation so a
     // turn cannot overtake the wake that started it.
-    const hold = !wakeAccepted && pending.some((event) => event.kind === 'wake')
+    const hold = (!wakeAccepted && pending.some((event) => event.kind === 'wake')) || (!statusAccepted && pending.some((event) => event.kind === STATUS_KIND && event.observed !== undefined))
     const discrete = hold ? [] : pending
     if (!hold) pending = []
+    const seenEvidence = new Set<string>()
     let events = [...discrete, ...dirtyEvents()].flatMap((event): DashboardEvent[] => {
+      if (event.observed !== undefined) {
+        const o = event.observed as Observation
+        const identity = JSON.stringify([event.agentId, o.source, o.id])
+        if (seenEvidence.has(identity)) return []
+        seenEvidence.add(identity)
+      }
       if (event.kind !== STATUS_KIND) return [event]
       if (!statusAccepted) {
         if (event.observed !== undefined) holdEvidence([event])
@@ -1301,8 +1308,15 @@ export function createDashboard(edges: DashboardEdges): Dashboard {
       if (delivered) markSent(events)
       // Only an answered call's `accepts:` line turns status on; any other outcome turns it off.
       const accepted = accepts.includes(STATUS_KIND)
-      if (accepted && !statusAccepted) statusDirty = status !== undefined
+      if (accepted && !statusAccepted) {
+        statusDirty = status !== undefined
+        holdEvidence([...lead().observations.values()].map((o) => observationEvent(LEAD,o)))
+      }
       statusAccepted = accepted
+      if (delivered && !accepted) {
+        pending = pending.filter((event) => event.kind !== STATUS_KIND || event.observed === undefined)
+        evidence = evidence.filter(({ event }) => event.kind !== STATUS_KIND)
+      }
       wakeAccepted = accepts.includes('wake')
       if (delivered && !wakeAccepted) pending = pending.filter((event) => event.kind !== 'wake')
       const countsOn = accepted && accepts.includes('task_counts')
@@ -1593,7 +1607,11 @@ export function createDashboard(edges: DashboardEdges): Dashboard {
         }
         r.observations.set(step, observed)
         if (r.observations.size > PENDING_EVENT_CAP) r.observations.delete(r.observations.keys().next().value!)
-        holdEvidence([observationEvent(id, observed)])
+        if (id === LEAD && statusAccepted) {
+          // Keep own evidence between its original turn boundaries, including
+          // an undelivered call held while status support is renegotiated.
+          push(observationEvent(id, observed))
+        } else holdEvidence([observationEvent(id, observed)])
         scheduleFlush()
       }
       if (stepEnded(r.buf, step, result.toolUses ?? [], edges.now(), tokens) || telemetry) markDirty(id)

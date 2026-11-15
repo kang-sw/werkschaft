@@ -75,7 +75,7 @@ func (m *claudeMapper) observation(l claudeLine, msg claudeMessage) *wslive.Mode
 	if id == "" {
 		id = l.UUID
 	}
-	if id == "" || strings.TrimSpace(msg.Model) == "" || rawString(l.Error) != "" || rawString(l.APIError) != "" {
+	if id == "" || strings.TrimSpace(msg.Model) == "" || msg.Model == "<synthetic>" || l.IsSynthetic || (len(l.LocalCommandSource) > 0 && string(l.LocalCommandSource) != "null") || rawString(l.Error) != "" || rawString(l.APIError) != "" {
 		return nil
 	}
 	for _, observed := range m.evidence {

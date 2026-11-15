@@ -419,6 +419,7 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 		settleC:    make(chan struct{}),
 	}
 	c.live.beforeSnapshot = c.seedSpawnRows
+	c.observations = c.live.st.ObservedResponses("")
 	own := c.live.st.Snapshot(r.opts.Now().UnixMilli())
 	if own.Lead.Observed != nil {
 		observed := own.Lead.Observed.Current
@@ -1069,6 +1070,9 @@ type State struct {
 	// Observed is this conversation's own response evidence, not its settings
 	// or a descendant's output. It remains available when the turn ends.
 	Observed *wslive.ModelObservation `json:"observed,omitempty"`
+	// Observations is an internal reconciliation window, not a REST payload.
+	// Parent refresh notifications coalesce; latest-only state would lose changes.
+	Observations []wslive.ModelObservation `json:"-"`
 	// ContextTokens and OutputTps are the child's own latest usage; the
 	// approximate streaming rate is absent when no turn runs.
 	ContextTokens *float64           `json:"contextTokens,omitempty"`
@@ -1152,6 +1156,11 @@ func (r *Runner) closedState(rec Record) State {
 	if snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(dir)); err == nil {
 		if records, err := wslive.ReadObserved(dir); err == nil {
 			wslive.OverlayObserved(&snap, records)
+			for _, rec := range records {
+				if rec.AgentID == "" {
+					st.Observations = append(st.Observations, rec.ModelObservation)
+				}
+			}
 		}
 		if snap.Lead.Observed != nil {
 			observed := snap.Lead.Observed.Current
@@ -1219,6 +1228,7 @@ type conv struct {
 	contextTokens *float64
 	outputTps     *float64
 	observed      *wslive.ModelObservation
+	observations  []wslive.ModelObservation
 	batches       []wslive.BatchView
 	// approvals are a lead's waiting tool permission prompts, oldest first;
 	// activeMode and bgTasks are what its harness last reported.
@@ -1597,6 +1607,7 @@ func (c *conv) state() State {
 		observed := *c.observed
 		st.Observed = &observed
 	}
+	st.Observations = append([]wslive.ModelObservation(nil), c.observations...)
 	st.Batches = c.batches
 	if c.turn && !c.closed {
 		st.OutputTps = c.outputTps
@@ -1809,6 +1820,12 @@ func (c *conv) apply(ev wslive.Event, quiet ...bool) {
 		c.r.notify(c.rec.ReplyID, c.rec.Root)
 	}
 	if ev.Kind == wslive.KindStatus && ev.Observed != nil {
+		observations := c.live.st.ObservedResponses("")
+		c.setStatus(func() {
+			if !reflect.DeepEqual(c.observations, observations) {
+				c.observations, usageChanged = observations, true
+			}
+		})
 		if own := c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Observed; own != nil {
 			c.setStatus(func() {
 				if c.observed == nil || !reflect.DeepEqual(*c.observed, own.Current) {

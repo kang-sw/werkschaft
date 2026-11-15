@@ -44,6 +44,25 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	return ev
 }
 
+// SpawnAgentEvents reconciles all own response evidence after a coalesced
+// parent wake or holder replay, while projecting the lifecycle only once.
+func SpawnAgentEvents(st State, key string) []wslive.Event {
+	row := SpawnAgentEvent(st, key)
+	if len(st.Observations) == 0 {
+		return []wslive.Event{row}
+	}
+	row.Observed = nil
+	out := []wslive.Event{row}
+	for _, o := range st.Observations {
+		ev := row
+		ev.Batches, ev.Model, ev.Effort, ev.ContextTokens, ev.OutputTps = nil, "", "", nil, nil
+		observed := o
+		ev.Observed = &observed
+		out = append(out, ev)
+	}
+	return out
+}
+
 // SpawnLead traces a spawned conversation to its owning lead, failing closed
 // for an unknown or malformed parent chain. get must be a read-only lookup.
 func SpawnLead(st State, get func(string) (State, error)) string {
@@ -122,7 +141,9 @@ func (c *conv) seedSpawnRows() {
 		}
 		rec, ok := c.r.recordOf(st.ID)
 		if ok {
-			c.live.applyQuiet(SpawnAgentEvent(st, rec.WSKey))
+			for _, ev := range SpawnAgentEvents(st, rec.WSKey) {
+				c.live.applyQuiet(ev)
+			}
 		}
 	}
 }
