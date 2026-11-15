@@ -4,12 +4,13 @@
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.WS_VIEWED_PERF_PLAYWRIGHT);
+const {launchOwned} = require('./viewed-owned-browser.cjs');
 const origin = process.argv[2];
 const report = {N:12, rationale:'12 completed serial events expose repeated per-update cost without an overlapping flood', events:[], violations:[], limits:[], setup:false};
 const output = process.env.WS_VIEWED_LIVE_REPORT || '/tmp/viewed-live-report.json';
 const check = (ok,message) => { if (!ok) report.violations.push(message); };
 (async () => {
- const browser = await chromium.launch({headless:true, executablePath:process.env.WS_VIEWED_PERF_CHROMIUM,args:['--disable-background-networking','--no-proxy-server']});
+ const {browser,close} = await launchOwned(chromium,{headless:true, executablePath:process.env.WS_VIEWED_PERF_CHROMIUM,args:['--disable-background-networking','--no-proxy-server']});
  try {
   const context = await browser.newContext({viewport:{width:1400,height:900}});
   await context.route('**/*',route => { const u = route.request().url(); return u.startsWith(origin+'/') || u.startsWith('data:') || u==='about:blank' ? route.continue() : route.abort(); });
@@ -98,6 +99,6 @@ const check = (ok,message) => { if (!ok) report.violations.push(message); };
   report.worstMs=Math.max(...report.events.map(e=>e.taskMs));report.targetCount=sessions.size;
   report.limits.push('Per-update gate: no top-level long task >=50ms from the update request through settle. taskMs (CDP TaskDuration) is reported, not gated: it sums every attached frame target over the settle window, so it is not one main-thread block.','CDP TaskDuration sums unique attached targets; detached targets and targets that attach during a stimulus have incomplete start samples.','Cold wheel is sent immediately after DOMContentLoaded; pre-DOMContentLoaded synchronous work cannot receive Playwright input.','Cold metrics cover first paint, history initialization and initial capture together; wrappers report callback cost, not mutually exclusive CPU attribution.');
  }catch(e){report.error={message:e.message,stack:e.stack};}
- finally {await browser.close();fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));}
+ finally {await close();fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');console.log(JSON.stringify(report,null,2));}
  if(report.error||report.violations.length)process.exitCode=1;
 })().catch(e=>{console.error(e);process.exitCode=1;});

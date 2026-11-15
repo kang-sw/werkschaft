@@ -23,6 +23,11 @@ func TestBoardViewedReloadBrowser(t *testing.T) {
 	for i := 0; i < 18; i++ {
 		topic := wswhiteboard.TopicDoc{Name: fmt.Sprintf("Topic%02d", i), Changed: 100 - i}
 		topic.Entries = []wswhiteboard.Entry{{ID: fmt.Sprintf("e%d", i+1), Kind: wswhiteboard.EntryPanel, PanelID: fmt.Sprintf("p%d", i+1), Recap: "Stable panel", Text: `<div style="height:240px">Reading material</div>`, At: "2026-11-15T00:00:00Z"}}
+		if i == 8 {
+			// Keep an older image panel inert until an explicit gap admission.
+			older := wswhiteboard.Entry{ID: "e180", Kind: wswhiteboard.EntryPanel, PanelID: "p180", Recap: "Deferred older panel", Text: `<div style="height:240px">Older reading material</div>`, At: "2026-11-15T00:00:00Z"}
+			topic.Entries = append([]wswhiteboard.Entry{older}, topic.Entries...)
+		}
 		if i == 9 {
 			// The reading target starts outside the newest three-panel window.
 			for j := 0; j < 3; j++ {
@@ -59,6 +64,10 @@ func TestBoardViewedReloadBrowser(t *testing.T) {
 	// A content-only update above the reader: no recency/order change.
 	state.Topics[0].Entries = append(state.Topics[0].Entries, wswhiteboard.Entry{ID: "e99", Kind: wswhiteboard.EntryAgent, Text: "One new chronological log line above the reader.", At: "2026-11-15T00:00:01Z"})
 	changed := render()[regionBoard]
+	// A nearby topic above the reader replaces only its panel contents. Its
+	// opaque frame then grows by 21px after the synchronous swap has ended.
+	state.Topics[8].Entries[1].Text = `<div id="late" style="height:240px">Revised reading material</div><script>setTimeout(function(){document.getElementById('late').style.height='261px';},700);</script>`
+	asyncChanged := render()[regionBoard]
 	mux := http.NewServeMux()
 	mux.HandleFunc("/s/reloadtest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
@@ -67,6 +76,10 @@ func TestBoardViewedReloadBrowser(t *testing.T) {
 	mux.HandleFunc("/board-update", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, changed.HTML)
+	})
+	mux.HandleFunc("/board-async-update", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, asyncChanged.HTML)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if data, ct, ok := wswhiteboard.FrameAsset(path.Base(r.URL.Path)); ok {

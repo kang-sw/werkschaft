@@ -2,16 +2,17 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { chromium } = require(process.env.WS_VIEWED_PERF_PLAYWRIGHT);
+const { launchOwned } = require('./viewed-owned-browser.cjs');
 const [origin, variantsFile] = process.argv.slice(2);
 const variants = JSON.parse(fs.readFileSync(variantsFile, 'utf8'));
 const summary = { updates: [], failures: [] };
-let browser;
+let browser, close;
 function gate(name, ok) {
   if (!ok) { summary.failures.push(name); console.error('FAIL gate: ' + name); }
 }
 (async () => {
   try {
-    browser = await chromium.launch({ executablePath: process.env.WS_VIEWED_PERF_CHROMIUM, headless: true });
+    ({browser, close} = await launchOwned(chromium, { executablePath: process.env.WS_VIEWED_PERF_CHROMIUM, headless: true }));
     const context = await browser.newContext({ viewport: { width: 1400, height: 900 }, reducedMotion: 'reduce' });
     context.setDefaultTimeout(10000);
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
@@ -193,7 +194,7 @@ function gate(name, ok) {
     console.error('HARNESS ERROR: ' + error.stack);
     process.exitCode = 1;
   } finally {
-    if (browser) await browser.close();
+    if (close) await close();
     console.log(JSON.stringify(summary));
     if (summary.failures.length) process.exitCode = 1;
   }

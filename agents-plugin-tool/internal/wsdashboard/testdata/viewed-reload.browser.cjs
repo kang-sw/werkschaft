@@ -1,15 +1,11 @@
 'use strict';
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
+const {launchOwned} = require('./viewed-owned-browser.cjs');
 const {chromium} = require(process.env.WS_VIEWED_PERF_PLAYWRIGHT);
 const origin = process.argv[2];
 (async () => {
- const server = await chromium.launchServer({headless:true, executablePath:process.env.WS_VIEWED_PERF_CHROMIUM,args:['--disable-background-networking','--no-proxy-server']});
- const rootPID=server.process().pid;
- const processes=()=>execFileSync('ps',['-axo','pid=,ppid=,command='],{encoding:'utf8'}).trim().split('\n').map(row=>{const m=row.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/);return {pid:+m[1],ppid:+m[2],command:m[3]};});
- let browser;
+ const {browser,close} = await launchOwned(chromium,{headless:true, executablePath:process.env.WS_VIEWED_PERF_CHROMIUM,args:['--disable-background-networking','--no-proxy-server']});
  try {
-  browser = await chromium.connect(server.wsEndpoint());
   const context = await browser.newContext({viewport:{width:1400,height:900},reducedMotion:'reduce'});
   await context.route('**/*',r=>r.request().url().startsWith(origin+'/') ? r.continue() : r.abort());
   await context.addInitScript(() => {
@@ -51,6 +47,37 @@ const origin = process.argv[2];
   assert(a.above>b.above,'topic above must really grow: '+JSON.stringify({b,a}));
   assert(Math.abs(a.top-b.top)<=3,'content-only growth escaped owner: '+JSON.stringify({b,a}));
   console.log('PASS content-only growth above reader',JSON.stringify({b,a}));
+  // An opaque frame's late layout must be owned separately from the swap.
+  const asyncBefore=await geometry();
+  await page.evaluate(async()=>{
+   window.__growth=[];
+   const end=performance.now()+2000;
+   function sample(){
+    const t=document.querySelector('[data-topic="Topic08"]'),f=t.querySelector('iframe'),p=document.getElementById('p10'),s=document.getElementById('bcol');
+    window.__growth.push({at:performance.now(),topic:t.getBoundingClientRect().height,frame:f?.getBoundingClientRect().height,top:p.getBoundingClientRect().top,scroll:s.scrollTop,gaps:t.querySelectorAll('.history-gap').length,rows:t.querySelectorAll('.timeline-row').length});
+    if(performance.now()<end)requestAnimationFrame(sample);
+   }
+   requestAnimationFrame(sample);
+   const html=await(await fetch('/board-async-update')).text();
+   window.__sockets[0].onmessage({data:JSON.stringify({event:'region',data:{name:'board',hash:'async-content-only',html}})});
+  });
+  await page.waitForTimeout(2300);
+  const asyncAfter=await geometry(),samples=await page.evaluate(()=>window.__growth);
+  const changes=samples.filter((s,i)=>!i||s.topic!==samples[i-1].topic||s.frame!==samples[i-1].frame||s.top!==samples[i-1].top||s.scroll!==samples[i-1].scroll);
+  assert(changes.some((s,i)=>i&&s.frame>=changes[0].frame+21),'late frame must actually grow');
+  assert(samples.every(s=>s.gaps===samples[0].gaps&&s.rows===samples[0].rows),'late growth must not depend on timeline membership changes');
+  assert(Math.abs(asyncAfter.top-asyncBefore.top)<=1,'late content growth escaped owner: '+JSON.stringify({asyncBefore,asyncAfter}));
+  assert(samples.every(s=>Math.abs(s.top-asyncBefore.top)<=1),'late frame must not move the reader between settled snapshots');
+  console.log('PASS delayed 21px content-only frame growth',JSON.stringify({asyncBefore,asyncAfter,changes}));
+  // Admit an older inert panel above the reader without navigating away.
+  // Its initial frame hydration finishes after synchronous gap admission.
+  const gapBefore=await geometry();
+  assert.equal(await page.locator('#p180').count(),0,'older panel starts inert');
+  await page.evaluate(()=>document.querySelector('[data-topic="Topic08"] .history-gap [data-load="up"]').click());
+  await page.waitForFunction(()=>parseFloat(document.querySelector('#p180 iframe')?.style.height)>=262,null,{timeout:5000});
+  await settle();const gapAfter=await geometry();
+  assert(Math.abs(gapAfter.top-gapBefore.top)<=1,'asynchronous gap admission escaped owner: '+JSON.stringify({gapBefore,gapAfter}));
+  console.log('PASS asynchronous gap admission above reader',JSON.stringify({gapBefore,gapAfter}));
   // A closed topic past the live-topic cap must be rematerialized by the
   // history owner, not replaced with a numeric scroll fallback.
   await mount();
@@ -143,11 +170,6 @@ const origin = process.argv[2];
   console.log('PASS stale/page guards and pre-restore user-input cancellation');
   await context.close();
  } finally {
-  const before=processes(), ids=new Set([rootPID]);
-  for(let i=0;i<8;i++)for(const p of before)if(ids.has(p.ppid))ids.add(p.pid);
-  if(browser)await browser.close();await server.close();
-  const remaining=processes().filter(p=>ids.has(p.pid));
-  console.log('OWNED_PROCESS_SCAN',JSON.stringify({rootPID,tracked:[...ids],remaining}));
-  assert.deepEqual(remaining,[],'owned browser processes must exit');
+  await close();
  }
 })().catch(e=>{console.error(e);process.exitCode=1;});
