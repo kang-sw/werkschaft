@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -34,13 +36,8 @@ func TestBoardViewedUpdatePerfBrowser(t *testing.T) {
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	SetDevAssets(nil)
-	f := startPageFixture(t, func(o *DaemonOptions) {
-		o.Tracker = &fakeTracker{}
-		o.Port = 0
-		o.LAN = false
-		o.bindHost = "127.0.0.1"
-	})
-	writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000})
+	// Pure renderers and a disposable loopback server: no daemon or providers.
+	var page string
 	order := []string{"base"}
 	for k := 1; k <= 12; k++ {
 		order = append(order, fmt.Sprintf("u%d", k))
@@ -56,13 +53,33 @@ func TestBoardViewedUpdatePerfBrowser(t *testing.T) {
 		}
 		variants[variant] = string(regions.Board)
 		if variant == "base" {
-			f.src.setPage("livesession", PageContent{HasBoard: true, Seq: 100, Board: regions})
-			f.src.mu.Lock()
-			f.src.boards["livesession"] = st
-			f.src.mu.Unlock()
+			view := SessionView{ReplyID: "livesession", Adapter: true, Live: true, HasBoard: true, Seq: 100, Board: regions.Board, Panels: regions.Panels}
+			sessionRegions, err := renderSessionRegions(view, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err = renderSessionPage(view, sessionRegions, false, "")
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
-	f.d.Index().Refresh()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/s/livesession", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, page)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if data, ct, ok := wswhiteboard.FrameAsset(path.Base(r.URL.Path)); ok {
+			w.Header().Set("Content-Type", ct)
+			w.Write(data)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
 	raw, err := json.Marshal(variants)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +90,7 @@ func TestBoardViewedUpdatePerfBrowser(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/viewed-update-perf.browser.cjs", f.base, path)
+	cmd := exec.CommandContext(ctx, "node", "testdata/viewed-update-perf.browser.cjs", server.URL, path)
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {

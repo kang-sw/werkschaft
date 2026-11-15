@@ -38,7 +38,7 @@ const check = (ok,message) => { if (!ok) report.violations.push(message); };
   const delta=(a,b)=>Object.keys(b).reduce((n,k)=>n+Math.max(0,(b[k].TaskDuration||0)-(a[k]?.TaskDuration||0)),0)*1000;
   async function work(){return page.evaluate(()=>structuredClone(window.__viewed));}
   async function geometry(){return page.evaluate(()=>{
-   const s=document.querySelector('#bcol'),t=document.querySelector('section.topic[data-topic="B"]'),h=t?.querySelector('.wb-history'),clip=h?.querySelector('.history-clip'),live=h?.querySelector('.history-live');
+   const s=document.querySelector('#bcol'),t=document.querySelector('section.topic[data-topic="B"]'),h=t?.querySelector('.wb-history'),clip=h?.querySelector('.history-live'),live=h?.querySelector('.history-live');
    const box=n=>{if(!n)return null;const r=n.getBoundingClientRect();return {top:r.top,bottom:r.bottom,height:r.height,width:r.width};};
    const sr=s.getBoundingClientRect();return {scroll:s.scrollTop,scroller:box(s),topic:box(t),clip:box(clip),clipScroll:clip?.scrollTop,transform:live&&getComputedStyle(live).transform,historyHeight:h?.style.getPropertyValue('--wb-history-height'),visible:Array.from(t?.querySelectorAll('.wb-entry')||[]).map(n=>({id:n.id,...box(n)})).filter(r=>r.height>0&&r.bottom>Math.max(0,sr.top)&&r.top<Math.min(innerHeight,sr.bottom))};
   });}
@@ -50,11 +50,19 @@ const check = (ok,message) => { if (!ok) report.violations.push(message); };
   await settle();
   report.cold={elapsedMs:Date.now()-start,taskMs:delta(initial,await metrics()),work:await work(),paint:await page.evaluate(()=>performance.getEntriesByType('paint').map(p=>({name:p.name,startTime:p.startTime}))),wheel:await geometry()};
   assert.equal(await page.locator('section.topic').count(),100,'setup: all heavy topics rendered');
-  assert.equal(await page.locator('.wb-entry').count(),1200,'setup: all chronological entries rendered');
-  assert.equal(await page.locator('.entry-panel[open]').count(),300,'setup: all open image panels rendered');
+  const membership = await page.evaluate(() => {
+   function count(root, selector) { return root.querySelectorAll(selector).length + Array.from(root.querySelectorAll('template')).reduce((n,t)=>n+count(t.content,selector),0); }
+   return {entries:count(document,'.wb-entry'),panels:count(document,'.entry-panel[open]'),live:document.querySelectorAll('.wb-entry').length,gaps:document.querySelectorAll('template[data-history-gap]').length};
+  });
+  assert.equal(membership.entries,1200,'setup: all chronological entries retained live or in inert gaps');
+  assert.equal(membership.panels,300,'setup: all open image panels retained live or in inert gaps');
+  assert(membership.gaps>0 && membership.live<1200,'setup: production timeline must keep older rows inert');
   await page.waitForFunction(()=>window.wbHistory&&document.querySelector('[data-region="board"]'));
-  // Position B using native layout, without calling any product anchoring API.
-  await page.evaluate(()=>{const s=document.querySelector('#bcol'),b=document.querySelector('section.topic[data-topic="B"] .history-clip');s.scrollTop+=b.getBoundingClientRect().top-s.getBoundingClientRect().top-330;});
+  // Admit the image panels used by the fixture; timeline gaps are inert
+  // until owner navigation. Position B with native layout after admission.
+  await page.evaluate(()=>{for(const [topic,id] of [['A','p3'],['B','p6']])window.wbHistory.loadTarget(document.querySelector('section.topic[data-topic="'+topic+'"]'),id);});
+  await settle();await page.waitForTimeout(2200);
+  await page.evaluate(()=>{const s=document.querySelector('#bcol'),b=document.querySelector('section.topic[data-topic="B"] .history-live');s.scrollTop+=b.getBoundingClientRect().top-s.getBoundingClientRect().top-330;});
   await settle();report.before=await geometry();
   assert(report.before.scroller.height<=900 && report.before.scroller.height>0,'setup: #bcol must be the actual bounded native scroller');
   assert(report.before.scroll>0 && report.before.visible.length>0 && report.before.clip.height>0,'setup: B must have exposed entries after actual scrolling');

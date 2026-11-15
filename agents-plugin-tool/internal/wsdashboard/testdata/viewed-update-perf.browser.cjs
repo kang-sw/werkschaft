@@ -28,10 +28,7 @@ function gate(name, ok) {
     });
     const page = await context.newPage();
     await page.goto(origin + '/s/livesession');
-    const active = page.locator('iframe.sframe.on');
-    await active.waitFor({ state: 'visible' });
-    const frame = await (await active.elementHandle()).contentFrame();
-    assert(frame, 'active session contentFrame');
+    const frame = page.mainFrame();
     await frame.waitForFunction(() => window.wbHistory && document.getElementById('r-board') &&
       window.__viewedSockets.some(s => s.url.includes('/s/livesession/events') && s.onmessage));
     if (!(await frame.locator('#bcol').isVisible())) await frame.locator('[data-tab="board"]:visible').first().click();
@@ -85,7 +82,7 @@ function gate(name, ok) {
     const settle = () => frame.evaluate(() => new Promise(resolve =>
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 400)))));
     const centerMouse = async () => {
-      const host = await (await frame.frameElement()).boundingBox();
+      const host = {x:0,y:0};
       const point = await frame.evaluate(() => {
         const r = window.scroller().getBoundingClientRect(), v = window.perfViewport();
         return { x: Math.max(1, Math.min(innerWidth - 1, r.left + r.width / 2)), y: (v.top + v.bottom) / 2 };
@@ -157,7 +154,10 @@ function gate(name, ok) {
     // Put a panel the next revision changes in view, so the revision is
     // actually staged and the wheel runs through the pending release path.
     await frame.evaluate(() => {
-      const n = document.querySelector('#r-board section[data-topic="T001"] .entry-panel'), v = window.perfViewport();
+      // The revision changes the oldest panel, now retained in an inert gap.
+      // Admit that exact target before testing the viewed-revision hold.
+      const topic = document.querySelector('#r-board section[data-topic="T001"]');
+      const n = window.wbHistory.loadTarget(topic, 'p13'), v = window.perfViewport();
       window.scroller().scrollTop += n.getBoundingClientRect().top - (v.top + 120);
     });
     await page.waitForTimeout(300);
