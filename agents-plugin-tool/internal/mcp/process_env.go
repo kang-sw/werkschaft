@@ -207,7 +207,6 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.pi.agents = opts.Agents
 	s.exec, s.conversation, s.processGen = opts.Exec, opts.Conversation, opts.ProcessGen
 	s.turnCalls = opts.TurnCalls
-	s.exec, s.conversation = opts.Exec, opts.Conversation
 	if s.conversation != "" {
 		s.execCutover = opts.ExecCutover
 	}

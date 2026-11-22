@@ -738,6 +738,14 @@ var agyReplayAwake *fakeAwake
 // restarted runner of startAgyUnresolvedReplay starts.
 var agyReplayPrep func(h *leadHarness, holder string)
 
+// agyReplayScanGate, when set, makes startAgyUnresolvedReplay hold the
+// restarted runner's first holder scan and return as soon as the scan is
+// reached, before it is done: the test releases it.
+var agyReplayScanGate *struct {
+	entered <-chan struct{}
+	release func()
+}
+
 // startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
 // of the restarted daemon; blockFirst blocks the first worker's loop (as
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
@@ -830,9 +838,21 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 		h.opts.keepAwake = agyReplayAwake
 		setKeepAwake(t, h.opts.Config, "true")
 	}
+	if agyReplayScanGate != nil {
+		agyReplayScanGate.entered, agyReplayScanGate.release = h.gateScan()
+		t.Cleanup(agyReplayScanGate.release)
+	}
 	h.startAt("http://127.0.0.1:1")
 	if agyReplayAwake != nil {
 		h.runner.ReloadGlobalConfig()
+	}
+	if agyReplayScanGate != nil {
+		select {
+		case <-agyReplayScanGate.entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for the gated holder scan")
+		}
+		return r
 	}
 	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
 	if blockFirst {
@@ -1306,13 +1326,33 @@ func TestAgyLeadToolCallOfAReplacedProcessGenerationLeavesTheSlot(t *testing.T) 
 func TestAgyFailedRejoinDropsKeepAwakeButKeepsTheSlotCounted(t *testing.T) {
 	fake := &fakeAwake{}
 	agyReplayAwake = fake
-	t.Cleanup(func() { agyReplayAwake = nil })
+	agyReplayScanGate = &struct {
+		entered <-chan struct{}
+		release func()
+	}{}
+	t.Cleanup(func() { agyReplayAwake, agyReplayScanGate = nil, nil })
+	gate := agyReplayScanGate
 	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinStuck, func(*Record) {})
 	defer r.release()
+	// The scan is still gated: the refused attach already took the worker out
+	// of the keep-awake count (it never held the assertion past the failure),
+	// its holder is not retired before the scan, and it is counted.
+	awaitAwake(t, r.h.runner, fake, 0, false)
+	if _, acquires := fake.state(); acquires != 0 {
+		t.Fatalf("the failed rejoin took the keep-awake assertion before the scan: acquires=%d", acquires)
+	}
+	if got := r.h.holders.opCount("stop " + r.holder); got != 0 {
+		t.Fatalf("the holder was stopped before the scan: stops=%d", got)
+	}
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the failed rejoin's holder is not counted before the scan: active=%d", got)
+	}
+	gate.release()
+	wait(t, "the holder scan", r.h.runner.rejoined)
+	eventually(t, "the stuck holder's stop retried", func() bool { return r.h.holders.opCount("stop "+r.holder) >= 1 })
 	eventually(t, "the live holder counted and the queued worker waiting", func() bool {
 		return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
 	})
-	awaitAwake(t, r.h.runner, fake, 0, false)
 	// Stays so past the heartbeat's retries of the stuck holder.
 	r.h.runner.conv(r.first).do(func() {})
 	if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
@@ -1320,6 +1360,9 @@ func TestAgyFailedRejoinDropsKeepAwakeButKeepsTheSlotCounted(t *testing.T) {
 	}
 	if n := r.h.runner.awake.Members(); n != 0 {
 		t.Fatalf("the failed rejoin's turn is a keep-awake member: %d", n)
+	}
+	if _, acquires := fake.state(); acquires != 0 {
+		t.Fatalf("the failed rejoin took the keep-awake assertion: acquires=%d", acquires)
 	}
 }
 
