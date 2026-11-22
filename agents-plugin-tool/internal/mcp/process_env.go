@@ -93,6 +93,11 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// ProcessGen is the generation of the process that token was drawn for
+	// (wsdashboard.ProxyHello.ProcessGen), bound with Conversation when the
+	// token resolved; a call of a connection whose process has been replaced
+	// is then not counted against the successor's turn.
+	ProcessGen uint64
 	// TurnCalls is the daemon's turn accounting for the calls of the
 	// conversation above. It attributes by Conversation alone.
 	TurnCalls TurnCalls
@@ -196,7 +201,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 		s.observeHarness("hello", opts.Harness)
 	}
 	s.pi.agents = opts.Agents
-	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.exec, s.conversation, s.processGen = opts.Exec, opts.Conversation, opts.ProcessGen
 	s.turnCalls = opts.TurnCalls
 	s.pi.worktreeChildren = opts.WorktreeChildren
 	if s.pi.worktreeChildren == nil && opts.Agents != nil {

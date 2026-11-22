@@ -33,6 +33,9 @@ type fakeBackend struct {
 	// steers makes its processes take a child's report mid-turn
 	// (reportSteerer).
 	steers bool
+	// sendHook, when set, runs inside every send, before the text is
+	// delivered: what a harness does while it takes a prompt.
+	sendHook func(text string)
 }
 
 // takeSendFailure reports whether the next send fails (failSends).
@@ -234,6 +237,14 @@ func (p *fakeProc) gateClose(t *testing.T) *gate {
 func (p *fakeProc) Events() <-chan Event { return p.events }
 
 func (p *fakeProc) Send(text string) error {
+	if p.backend != nil {
+		p.backend.mu.Lock()
+		hook := p.backend.sendHook
+		p.backend.mu.Unlock()
+		if hook != nil {
+			hook(text)
+		}
+	}
 	if p.backend != nil && p.backend.takeSendFailure() {
 		return errors.New("write |1: broken pipe")
 	}

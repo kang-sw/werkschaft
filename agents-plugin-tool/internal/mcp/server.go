@@ -64,6 +64,9 @@ type Server struct {
 	// (server_exec_hosted.go); nil and empty where there is none.
 	exec         func() *execjob.Hosted
 	conversation string
+	// processGen is the generation of the process the conversation's token
+	// was drawn for, bound when the token resolved (ServerOptions.ProcessGen).
+	processGen uint64
 	// turnCalls counts the ws MCP calls this connection's conversation has
 	// in flight against its turn slot (turn_calls.go); nil keeps the
 	// connection out of turn accounting.
@@ -328,6 +331,15 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 			defer op.finish()
 			defer finish()
 			defer cancel()
+			if turnCall != nil {
+				// The client's abandonment counts the turn again at once,
+				// not when this handler gets to its reply: whatever ends
+				// the request context (a cancel notification, the
+				// connection's end) does it, and a finished call has
+				// nothing left to count.
+				stopCancel := context.AfterFunc(reqCtx, turnCall.Cancel)
+				defer stopCancel()
+			}
 			defer requests.Delete(id)
 			// Every reply of the call, a result, an intake refusal or a
 			// recovered panic, takes the turn's slot again first. The wait

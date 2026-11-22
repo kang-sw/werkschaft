@@ -72,6 +72,9 @@ type turnSlot struct {
 	// turns, so a late callback of an ended turn is told apart.
 	live bool
 	gen  uint64
+	// procGen is the generation of the process (its MCP token) the live
+	// turn runs on; a ws MCP call is counted only when it carries it.
+	procGen uint64
 	// counted: the conversation holds one unit of its harness's count. A
 	// counted slot that is not live is a reservation for a send about to
 	// happen.
@@ -113,24 +116,34 @@ func (g *turnGate) removeLocked(w *turnWaiter) {
 	}
 }
 
-// drainLocked grants the queue's head while the head's own cap admits it,
-// and returns the conversations whose wait changed (granted, or moved up).
+// drainLocked grants the queue: the first waiting claim while its own cap
+// admits it, and any waiting claim whose cap is 0 (unlimited) wherever it
+// stands, since a claim that needs no slot does not wait behind one that
+// does. It returns the conversations whose wait changed (granted, or moved
+// up).
 func (g *turnGate) drainLocked(h string) []*conv {
 	var wake []*conv
 	for {
 		q := g.fifo[h]
-		if len(q) == 0 {
+		live := q[:0:0]
+		for _, w := range q {
+			if w.state == waiterWaiting {
+				live = append(live, w)
+			}
+		}
+		g.fifo[h] = live
+		pick := -1
+		for i, w := range live {
+			if w.cap == 0 || (i == 0 && g.count[h] < w.cap) {
+				pick = i
+				break
+			}
+		}
+		if pick < 0 {
 			break
 		}
-		w := q[0]
-		if w.state != waiterWaiting {
-			g.fifo[h] = q[1:]
-			continue
-		}
-		if w.cap != 0 && g.count[h] >= w.cap {
-			break
-		}
-		g.fifo[h] = q[1:]
+		w := live[pick]
+		g.fifo[h] = append(live[:pick:pick], live[pick+1:]...)
 		s := &w.c.slot
 		if w.gen != 0 {
 			grp := s.group
@@ -191,7 +204,7 @@ func (g *turnGate) endTurnLocked(c *conv) []*conv {
 // (live). A turn that begins is counted, without waiting, unless a
 // reservation already counts it; a turn that ends releases its slot; a
 // reservation nothing used is returned.
-func (g *turnGate) sync(c *conv, live bool, capHint int) {
+func (g *turnGate) sync(c *conv, live bool, capHint int, procGen uint64) {
 	g.mu.Lock()
 	s := &c.slot
 	var wake []*conv
@@ -199,6 +212,7 @@ func (g *turnGate) sync(c *conv, live bool, capHint int) {
 	case live && !s.live:
 		s.live = true
 		s.gen++
+		s.procGen = procGen
 		if capHint >= 0 {
 			s.cap = capHint
 		}
@@ -355,15 +369,18 @@ type MCPCall struct {
 // accounting of the ws MCP calls its conversation's model has in flight.
 type MCPCallAccounting interface {
 	// BeginMCPCall starts counting a call for conversation (the trusted
-	// binding of the connection). It never returns nil.
-	BeginMCPCall(conversation string) *MCPCall
+	// binding of the connection) made over the process generation the
+	// connection's token named when it resolved (wsdashboard.ProxyHello
+	// ProcessGen). A call of any other generation is not counted. It never
+	// returns nil.
+	BeginMCPCall(conversation string, processGen uint64) *MCPCall
 }
 
 // BeginMCPCall releases the conversation's turn slot for as long as its
 // calls are in flight (the model waits on them), once for an overlapping
 // group. A conversation with no running turn, or none known, leaves turn
 // accounting alone.
-func (r *Runner) BeginMCPCall(conversation string) *MCPCall {
+func (r *Runner) BeginMCPCall(conversation string, processGen uint64) *MCPCall {
 	c := r.conv(conversation)
 	if c == nil {
 		return &MCPCall{}
@@ -371,7 +388,9 @@ func (r *Runner) BeginMCPCall(conversation string) *MCPCall {
 	g := r.turnGate()
 	g.mu.Lock()
 	s := &c.slot
-	if !s.live {
+	if !s.live || s.procGen != processGen {
+		// No turn runs, or the call comes from a process that is not the
+		// one this turn runs on (an old connection's late request).
 		g.mu.Unlock()
 		return &MCPCall{}
 	}
@@ -457,6 +476,37 @@ func (m *MCPCall) Ready(ctx context.Context) {
 	c.signalInbox()
 }
 
+// Cancel is the call's cancellation (the client abandoned the request): the
+// turn counts again at once if the call's group gave the slot up and nobody
+// is waiting to take it, whether or not the handler has reached Ready. It
+// ends the call's own wait for a slot, which the caller's context also does,
+// and a later Ready does nothing.
+func (m *MCPCall) Cancel() {
+	if m == nil || m.c == nil {
+		return
+	}
+	m.mu.Lock()
+	again := m.ready
+	m.ready = true
+	m.mu.Unlock()
+	if again {
+		return
+	}
+	g, c, grp := m.g, m.c, m.grp
+	g.mu.Lock()
+	s := &c.slot
+	var wake []*conv
+	if s.group == grp && s.live && s.gen == m.gen && grp.released && grp.w == nil {
+		g.count[s.harness]++
+		s.counted = true
+		grp.released = false
+		wake = g.drainLocked(s.harness)
+	}
+	g.mu.Unlock()
+	nudge(wake)
+	c.signalInbox()
+}
+
 // End finishes the call; it is idempotent. The last call of a group ends
 // the group, and a turn still without its slot (no reply took it) counts.
 func (m *MCPCall) End() {
@@ -503,8 +553,9 @@ func (c *conv) signalSlot() {
 }
 
 // turnLive reports whether the conversation's model works now: a turn runs,
-// or its compact command does.
-func (c *conv) turnLive() bool { return c.turn || c.compactCommand }
+// its compact command does, or a prompt is being sent for one (the harness
+// may already work on it while the send returns).
+func (c *conv) turnLive() bool { return c.turn || c.compactCommand || c.slotSending }
 
 // syncSlot reconciles turn accounting with the conversation's state. It
 // takes no lock when nothing changed.
@@ -518,24 +569,33 @@ func (c *conv) syncSlot() {
 		return
 	}
 	capHint := -1
-	if live && !c.slotWasLive && !c.rec.Lead {
-		capHint = c.turnCap()
+	var procGen uint64
+	if live && !c.slotWasLive {
+		if !c.rec.Lead {
+			capHint = c.turnCap()
+		}
+		procGen = c.r.mcpGen(c.rec.ReplyID)
 	}
 	c.slotWasLive = live
 	c.slotReserved = false
-	c.r.turnGate().sync(c, live, capHint)
+	c.r.turnGate().sync(c, live, capHint, procGen)
 }
 
 // turnCap is the conversation's concurrent-turn cap from its layered config
-// (0: unlimited), read when its process starts and cached for the turns
-// after it: a turn start reads no file once the process runs.
+// (0: unlimited). It is read once for each process the conversation runs,
+// by the first admission or turn start after the process started or ended
+// (dropTurnCap), and kept: no later admission, retry or turn start reads a
+// file.
 func (c *conv) turnCap() int {
-	if c.turnCapLoaded && c.proc != nil {
-		return c.turnCapValue
+	if !c.turnCapLoaded {
+		c.loadTurnCap()
 	}
-	c.loadTurnCap()
 	return c.turnCapValue
 }
+
+// dropTurnCap forgets the cached cap at a process boundary, so the next
+// admission reads the layered config again.
+func (c *conv) dropTurnCap() { c.turnCapLoaded = false }
 
 func (c *conv) loadTurnCap() {
 	c.turnCapValue, c.turnCapLoaded = 0, true
@@ -575,6 +635,13 @@ func (c *conv) admitTurn() bool {
 	if c.turnLive() {
 		return true
 	}
+	if c.r.countsHeld() {
+		// The first holder scan of this daemon has not finished rebuilding
+		// the turns that run: nothing starts, and nothing queues, until it
+		// has (holdersScanned kicks again).
+		c.slotWaiting = false
+		return false
+	}
 	cap := c.turnCap()
 	ok := c.r.turnGate().admit(c, cap)
 	c.slotWaiting = !ok
@@ -609,7 +676,7 @@ func (c *conv) slotChanged() {
 func (c *conv) releaseSlot() {
 	c.cancelTurnWait()
 	c.slotWasLive = false
-	c.r.turnGate().sync(c, false, -1)
+	c.r.turnGate().sync(c, false, -1, 0)
 }
 
 // slotReleasedForTool reports a ws tool call in flight whose reply has not

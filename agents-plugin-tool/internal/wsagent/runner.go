@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -298,6 +299,12 @@ type Runner struct {
 
 	// holders routes the session holders' events to the lead processes.
 	holders holderTable
+	// mcpGenSeq numbers the MCP tokens drawn, under mu (mcpToken.gen).
+	mcpGenSeq uint64
+	// countHold is set at Start while a holder manager's first scan and the
+	// replays it starts have not rebuilt which turns run: a worker admits no
+	// turn meanwhile (countsHeld).
+	countHold atomic.Bool
 
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex

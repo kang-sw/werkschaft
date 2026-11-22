@@ -72,6 +72,7 @@ type conv struct {
 	slotWasLive   bool
 	slotReserved  bool
 	slotWaiting   bool
+	slotSending   bool
 	turnCapLoaded bool
 	turnCapValue  int
 
@@ -1371,6 +1372,9 @@ func (c *conv) kickInput() {
 		}
 	}
 	c.setStatus(func() { c.turn, c.lastErr = true, "" })
+	// The turn counts from here, before the send: the harness may work on the
+	// prompt, and call ws tools, before the send returns.
+	c.syncSlot()
 	// The turn reaches the page only once its send went through: a failed
 	// send leaves no user entry or turn line of its own (its error shows),
 	// so its retry shows the message once. The process's events for the

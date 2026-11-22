@@ -32,10 +32,10 @@ func (rig *gateRig) conv(id, harness string, lead bool) *conv {
 }
 
 // run is a turn that starts: the loop syncs it live, counted.
-func (rig *gateRig) run(c *conv, capHint int) { rig.g.sync(c, true, capHint) }
+func (rig *gateRig) run(c *conv, capHint int) { rig.g.sync(c, true, capHint, 0) }
 
 // end is the turn's end as the loop syncs it.
-func (rig *gateRig) end(c *conv) { rig.g.sync(c, false, -1) }
+func (rig *gateRig) end(c *conv) { rig.g.sync(c, false, -1, 0) }
 
 func (rig *gateRig) active(h string) int { return rig.g.active(h) }
 
@@ -243,14 +243,14 @@ func TestTurnGateReleasesExactlyOnceAndStaleReservationGoesBack(t *testing.T) {
 		t.Fatal("admission reserves a slot")
 	}
 	// A send that never started a turn: the loop's sync returns it.
-	rig.g.sync(a, false, -1)
+	rig.g.sync(a, false, -1, 0)
 	if rig.active("agy") != 0 {
 		t.Fatalf("stale reservation kept: %d", rig.active("agy"))
 	}
 	rig.run(a, 1)
 	rig.end(a)
 	rig.end(a)
-	rig.g.sync(a, false, -1)
+	rig.g.sync(a, false, -1, 0)
 	if rig.active("agy") != 0 {
 		t.Fatalf("repeated ends over-released: %d", rig.active("agy"))
 	}
@@ -261,11 +261,11 @@ func TestMCPCallReleasesOnceForOverlapAndReacquiresBeforeTheFirstReply(t *testin
 	a := rig.conv("a", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	c1 := rig.r.BeginMCPCall("a")
+	c1 := rig.r.BeginMCPCall("a", 0)
 	if rig.active("agy") != 0 {
 		t.Fatalf("a call in flight must release the slot, active = %d", rig.active("agy"))
 	}
-	c2 := rig.r.BeginMCPCall("a")
+	c2 := rig.r.BeginMCPCall("a", 0)
 	if rig.active("agy") != 0 {
 		t.Fatal("an overlapping call released again")
 	}
@@ -279,7 +279,7 @@ func TestMCPCallReleasesOnceForOverlapAndReacquiresBeforeTheFirstReply(t *testin
 	}
 	// The group still counts the turn until it drains: a call joining it
 	// releases nothing.
-	c3 := rig.r.BeginMCPCall("a")
+	c3 := rig.r.BeginMCPCall("a", 0)
 	if rig.active("agy") != 1 {
 		t.Fatal("a call joining a running group released the slot")
 	}
@@ -291,7 +291,7 @@ func TestMCPCallReleasesOnceForOverlapAndReacquiresBeforeTheFirstReply(t *testin
 		t.Fatalf("a drained group must leave the turn counted once, active = %d", rig.active("agy"))
 	}
 	// The next call, after the group drained, releases again.
-	c4 := rig.r.BeginMCPCall("a")
+	c4 := rig.r.BeginMCPCall("a", 0)
 	if rig.active("agy") != 0 {
 		t.Fatal("a call after the group drained must release")
 	}
@@ -309,7 +309,7 @@ func TestMCPCallReacquireWaitsInFIFOForASlotAndReturnsAfterTheBound(t *testing.T
 	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	call := rig.r.BeginMCPCall("a")
+	call := rig.r.BeginMCPCall("a", 0)
 	// While a's call is in flight b takes the freed slot.
 	if !rig.g.admit(b, 1) {
 		t.Fatal("b must be admitted into the slot a released")
@@ -344,7 +344,7 @@ func TestMCPCallReacquireIsGrantedByARelease(t *testing.T) {
 	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	call := rig.r.BeginMCPCall("a")
+	call := rig.r.BeginMCPCall("a", 0)
 	rig.g.admit(b, 1)
 	rig.run(b, 1)
 	done := make(chan struct{})
@@ -377,7 +377,7 @@ func TestMCPCallLeadReacquiresWithoutWaiting(t *testing.T) {
 	shortReacquire(t, 5*time.Second)
 	lead, w := rig.conv("lead", "agy", true), rig.conv("w", "agy", false)
 	rig.run(lead, 1)
-	call := rig.r.BeginMCPCall("lead")
+	call := rig.r.BeginMCPCall("lead", 0)
 	rig.g.admit(w, 1)
 	rig.run(w, 1)
 	started := time.Now()
@@ -397,7 +397,7 @@ func TestMCPCallCancelCountsALiveTurnWithoutWaitingAndLateResultAddsNothing(t *t
 	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	call := rig.r.BeginMCPCall("a")
+	call := rig.r.BeginMCPCall("a", 0)
 	rig.g.admit(b, 1)
 	rig.run(b, 1)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -437,7 +437,7 @@ func TestMCPCallOfAnEndedOrReplacedTurnCannotMoveTheSuccessorsCount(t *testing.T
 	a := rig.conv("a", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	old := rig.r.BeginMCPCall("a")
+	old := rig.r.BeginMCPCall("a", 0)
 	rig.end(a)
 	if rig.active("agy") != 0 {
 		t.Fatalf("turn end with a call in flight: active = %d", rig.active("agy"))
@@ -455,14 +455,14 @@ func TestMCPCallOfAnEndedOrReplacedTurnCannotMoveTheSuccessorsCount(t *testing.T
 	}
 	// A call begun while no turn runs is inert.
 	rig.end(a)
-	idle := rig.r.BeginMCPCall("a")
+	idle := rig.r.BeginMCPCall("a", 0)
 	idle.Ready(context.Background())
 	idle.End()
 	if rig.active("agy") != 0 {
 		t.Fatalf("an idle conversation's call counted: %d", rig.active("agy"))
 	}
 	// So is a call for a conversation the runner does not know.
-	rig.r.BeginMCPCall("nobody").End()
+	rig.r.BeginMCPCall("nobody", 0).End()
 }
 
 func TestMCPCallTurnEndWhileWaitingReleasesTheWaiter(t *testing.T) {
@@ -471,7 +471,7 @@ func TestMCPCallTurnEndWhileWaitingReleasesTheWaiter(t *testing.T) {
 	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
 	rig.g.admit(a, 1)
 	rig.run(a, 1)
-	call := rig.r.BeginMCPCall("a")
+	call := rig.r.BeginMCPCall("a", 0)
 	rig.g.admit(b, 1)
 	rig.run(b, 1)
 	var wg sync.WaitGroup
@@ -536,5 +536,110 @@ func TestTurnGateCapChangedToZeroWhileWaitingAdmitsTheWaiter(t *testing.T) {
 	}
 	if !rig.granted(b) {
 		t.Fatal("cap 0 must admit the waiter at once")
+	}
+}
+
+// An abandoned request counts the turn again when it is abandoned, before
+// its handler (still running) reaches Ready or End.
+func TestMCPCallCancelBeforeReadyCountsTheTurnAtOnceWithoutWaiting(t *testing.T) {
+	rig := newGateRig(t)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a", 0)
+	if !rig.g.admit(b, 1) {
+		t.Fatal("b must take the slot a's call released")
+	}
+	rig.run(b, 1)
+	if rig.active("agy") != 1 {
+		t.Fatalf("active = %d while a's call is in flight, want b's turn", rig.active("agy"))
+	}
+	call.Cancel()
+	if rig.active("agy") != 2 {
+		t.Fatalf("the cancelled call must count a's turn at once (over the cap, as a bound does): active = %d", rig.active("agy"))
+	}
+	if rig.g.groupReleased(a) {
+		t.Fatal("a's group still reads as released after the cancel: a completion steer would stay held")
+	}
+	// The handler that is still running reaches Ready and End later.
+	call.Ready(context.Background())
+	call.End()
+	call.Cancel()
+	if rig.active("agy") != 2 {
+		t.Fatalf("a late Ready/End/Cancel changed the count: active = %d", rig.active("agy"))
+	}
+	rig.end(a)
+	rig.end(b)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after both turns", rig.active("agy"))
+	}
+}
+
+// A request resolved against an earlier process of the conversation cannot
+// release the slot of the successor's turn.
+func TestMCPCallOfAnotherProcessGenerationIsNotCounted(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	rig.g.admit(a, 1)
+	rig.g.sync(a, true, 1, 7)
+	stale := rig.r.BeginMCPCall("a", 6)
+	if rig.active("agy") != 1 || rig.g.groupReleased(a) {
+		t.Fatalf("a call of an older process released the successor's slot: active = %d", rig.active("agy"))
+	}
+	stale.Ready(context.Background())
+	stale.Cancel()
+	stale.End()
+	if rig.active("agy") != 1 {
+		t.Fatalf("a stale call changed the count: active = %d", rig.active("agy"))
+	}
+	unbound := rig.r.BeginMCPCall("a", 0)
+	unbound.End()
+	if rig.active("agy") != 1 {
+		t.Fatalf("an unbound call changed the count: active = %d", rig.active("agy"))
+	}
+	current := rig.r.BeginMCPCall("a", 7)
+	if rig.active("agy") != 0 {
+		t.Fatalf("a call of the running process must release: active = %d", rig.active("agy"))
+	}
+	current.Ready(context.Background())
+	current.End()
+	rig.end(a)
+}
+
+// A queued tail whose cap becomes 0 does not wait behind a finite head that
+// is still blocked.
+func TestQueuedTailWhoseCapBecomesZeroBypassesABlockedHead(t *testing.T) {
+	rig := newGateRig(t)
+	a, head, tail := rig.conv("a", "agy", false), rig.conv("head", "agy", false), rig.conv("tail", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.g.admit(head, 1) || rig.g.admit(tail, 1) {
+		t.Fatal("head and tail must queue behind a")
+	}
+	if rig.g.position(head) != 1 || rig.g.position(tail) != 2 {
+		t.Fatalf("positions = %d, %d", rig.g.position(head), rig.g.position(tail))
+	}
+	// The tail's cap is now 0 (unlimited): it needs no slot.
+	if rig.g.admit(tail, 0) {
+		t.Fatal("the grant is taken by the next admit, not this one")
+	}
+	if !rig.granted(tail) {
+		t.Fatal("a cap-0 waiter stayed behind a blocked finite head")
+	}
+	if rig.g.position(head) != 1 {
+		t.Fatalf("the head lost its place: %d", rig.g.position(head))
+	}
+	if !rig.g.admit(tail, 0) {
+		t.Fatal("the tail did not take its grant")
+	}
+	rig.run(tail, 0)
+	rig.end(a)
+	// The tail's turn counts (without a wait), so the head's cap still holds.
+	if rig.granted(head) {
+		t.Fatal("the head was granted while the tail's turn holds the only slot")
+	}
+	rig.end(tail)
+	if !rig.granted(head) {
+		t.Fatal("the head must be granted once the count falls under its cap")
 	}
 }

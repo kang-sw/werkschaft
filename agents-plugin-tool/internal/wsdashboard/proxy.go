@@ -81,6 +81,10 @@ type ProxyHello struct {
 	// session the daemon started. It is never decoded from a launcher's
 	// hello, so a client cannot name one.
 	Conversation string `json:"-"`
+	// ProcessGen is the generation of the process the token belongs to
+	// (set with Conversation, never decoded from a hello): a turn's ws MCP
+	// calls are counted only for the process generation that runs it.
+	ProcessGen uint64 `json:"-"`
 }
 
 // ProxyAccept is the daemon's one-line answer to the hello: accepted, and

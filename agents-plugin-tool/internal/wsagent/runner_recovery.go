@@ -231,6 +231,8 @@ func (c *conv) restartIfDue() bool {
 // for input like after a turn.
 func (c *conv) restartProcess() error {
 	c.stopProcess("")
+	// The replacement is a new process: its cap is read again.
+	c.dropTurnCap()
 	if err := c.startProcess(); err != nil {
 		c.setStatus(func() { c.lastErr = err.Error() })
 		c.live.writeSnapshot()

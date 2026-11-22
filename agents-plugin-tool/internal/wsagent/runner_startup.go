@@ -65,6 +65,11 @@ func (r *Runner) Start(notify func(replyID, project string)) {
 	if notify != nil {
 		r.notify = notify
 	}
+	if r.opts.Holders != nil {
+		// A holder's processes run on from the last daemon: no worker admits
+		// a turn until their replays have rebuilt the turn count.
+		r.countHold.Store(true)
+	}
 	entries, _ := wsstate.ReadDir(filepath.Join(r.opts.Dir, "sessions"))
 	var open []Record
 	for _, e := range entries {
@@ -260,6 +265,13 @@ func (r *Runner) holdersScanned() {
 	}
 	r.mu.Unlock()
 	owned := map[string]bool{}
+	// The hold on worker admissions ends off this goroutine: the replays it
+	// waits for must not delay the rejoin the daemon's other callers wait on.
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		r.openCounts(convs)
+	}()
 	for _, c := range convs {
 		c.do(func() {
 			c.checkReattach()
@@ -296,6 +308,53 @@ func (r *Runner) holdersScanned() {
 		if err := r.opts.Holders.Stop(info.ID); err != nil {
 			fmt.Fprintf(r.opts.Log, "agent: stop holder %s: %v\n", info.ID, err)
 		}
+	}
+}
+
+// replayCountWait bounds how long the first holder scan's replays hold back
+// the workers' turns (a var for tests).
+var replayCountWait = 30 * time.Second
+
+// countsHeld reports whether the turn count still waits for the first
+// holder scan and its replays to rebuild which turns run.
+func (r *Runner) countsHeld() bool { return r.countHold.Load() }
+
+// openCounts ends the hold on worker admissions once every rejoined
+// conversation of convs has replayed its holder's records (a replay that
+// does not end within replayCountWait, or a daemon that closes, ends the
+// wait), then asks each conversation to submit what it held back.
+func (r *Runner) openCounts(convs []*conv) {
+	deadline := time.Now().Add(replayCountWait)
+	for {
+		pending := false
+		for _, c := range convs {
+			c.do(func() {
+				// The replay's turn state counts here at the latest.
+				c.syncSlot()
+				// A worker being retired runs no turn, replaying or not.
+				pending = pending || (c.replaying && !c.workerRetiring)
+			})
+		}
+		if !pending || time.Now().After(deadline) {
+			break
+		}
+		select {
+		case <-r.quit:
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	r.countHold.Store(false)
+	// Every conversation now, not only those listed at the scan: a worker
+	// spawned meanwhile was held back too.
+	r.mu.Lock()
+	all := make([]*conv, 0, len(r.convs))
+	for _, c := range r.convs {
+		all = append(all, c)
+	}
+	r.mu.Unlock()
+	for _, c := range all {
+		c.do(func() { c.kick() })
 	}
 }
 

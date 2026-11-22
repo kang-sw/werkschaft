@@ -15,6 +15,8 @@ import (
 type fakeTurnCalls struct {
 	mu      sync.Mutex
 	begins  []string
+	gens    []uint64
+	cancels int
 	ready   []string
 	ends    int
 	hold    chan struct{}
@@ -27,10 +29,11 @@ type fakeTurnCall struct {
 	n int
 }
 
-func (f *fakeTurnCalls) BeginMCPCall(conversation string) TurnCall {
+func (f *fakeTurnCalls) BeginMCPCall(conversation string, processGen uint64) TurnCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.begins = append(f.begins, conversation)
+	f.gens = append(f.gens, processGen)
 	return &fakeTurnCall{f: f, n: len(f.begins)}
 }
 
@@ -52,6 +55,12 @@ func (c *fakeTurnCall) Ready(ctx context.Context) {
 			close(done)
 		}
 	}
+}
+
+func (c *fakeTurnCall) Cancel() {
+	c.f.mu.Lock()
+	c.f.cancels++
+	c.f.mu.Unlock()
 }
 
 func (c *fakeTurnCall) End() {
@@ -88,9 +97,16 @@ func (l *lockedBuffer) String() string {
 // input and waits for the server.
 func serveWith(t *testing.T, conversation string, calls TurnCalls) (send func(lines ...string), out *lockedBuffer, stop func()) {
 	t.Helper()
+	return serveWithGen(t, conversation, 0, calls)
+}
+
+// serveWithGen is serveWith for a connection whose token named process
+// generation gen.
+func serveWithGen(t *testing.T, conversation string, gen uint64, calls TurnCalls) (send func(lines ...string), out *lockedBuffer, stop func()) {
+	t.Helper()
 	useLeadProfile(t)
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
-	server := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: conversation, TurnCalls: calls})
+	server := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: conversation, ProcessGen: gen, TurnCalls: calls})
 	in, w := io.Pipe()
 	out = &lockedBuffer{}
 	done := make(chan error, 1)
@@ -146,6 +162,9 @@ func TestTurnCallsCountsOnlyQualifyingToolCallsOnceThroughTheEnvelope(t *testing
 	begins, ready, ends := f.counts()
 	if begins != 3 || ready != 3 || ends != 3 {
 		t.Fatalf("begins/ready/ends = %d/%d/%d, want 3 each (direct, nested, unknown)", begins, ready, ends)
+	}
+	if f.cancels != 0 {
+		t.Fatalf("calls that finished were cancelled %d times", f.cancels)
 	}
 	for _, conv := range f.begins {
 		if conv != "conv-1" {
@@ -236,6 +255,58 @@ func TestTurnCallsClientCancelEndsTheSlotWait(t *testing.T) {
 		t.Fatal("the cancel did not reach the slot wait's context")
 	}
 	stop()
+}
+
+func TestTurnCallsCarryTheProcessGenerationTheTokenBound(t *testing.T) {
+	f := &fakeTurnCalls{}
+	send, _, stop := serveWithGen(t, "conv-1", 7, f)
+	send(call("a", "runtime.read", `{}`), call("b", "call", `{"tool":"runtime.read","arguments":{"session_key":"x"}}`))
+	stop()
+	if len(f.gens) != 2 || f.gens[0] != 7 || f.gens[1] != 7 {
+		t.Fatalf("generations = %v, want the bound 7 for both", f.gens)
+	}
+}
+
+// A client that abandons a request whose handler is still running counts the
+// turn again at the cancellation, before the handler reaches Ready.
+func TestTurnCallsCancelCountsTheTurnBeforeTheHandlerReachesReady(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	testPanicHook = func(name string) {
+		if name == "todo.add" {
+			close(entered)
+			<-release
+		}
+	}
+	t.Cleanup(func() { testPanicHook = nil })
+	f := &fakeTurnCalls{}
+	send, _, stop := serveWith(t, "conv-1", f)
+	released := false
+	defer func() {
+		if !released {
+			close(release)
+		}
+	}()
+	send(call("slow", "todo.add", `{}`))
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the handler did not start")
+	}
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"slow","reason":"HTTP request closed"}}`)
+	eventually(t, "the cancellation reaching the turn accounting", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.cancels == 1
+	})
+	if _, ready, ends := f.counts(); ready != 0 || ends != 0 {
+		t.Fatalf("the handler was still running: ready/ends = %d/%d", ready, ends)
+	}
+	close(release)
+	released = true
+	stop()
+	if _, _, ends := f.counts(); ends != 1 {
+		t.Fatalf("ends = %d, want 1", ends)
+	}
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {

@@ -687,6 +687,7 @@ func (c *conv) processExited() {
 	}
 	c.setStatus(func() {
 		c.proc = nil
+		c.dropTurnCap()
 		if c.lastErr == "" {
 			if c.modelWaitFailErr != "" {
 				c.lastErr = c.modelWaitFailErr
@@ -716,6 +717,7 @@ func (c *conv) processGone() {
 		hp.Detach()
 	}
 	c.setStatus(func() { c.proc = nil })
+	c.dropTurnCap()
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
 		if !rec.Lead {
@@ -879,6 +881,7 @@ func (c *conv) stopProcess(reason string) {
 	c.events = nil
 	_ = proc.Close()
 	c.setStatus(func() { c.proc = nil })
+	c.dropTurnCap()
 	c.releaseHolder(proc)
 	// Close waits for the holder manager's exit write. Record the runner's
 	// intent afterwards: EOF may otherwise look like a plain child exit.

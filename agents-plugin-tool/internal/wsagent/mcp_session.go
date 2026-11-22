@@ -64,6 +64,10 @@ type MCPSession struct {
 // mcpToken is one live token's state, under Runner.mu.
 type mcpToken struct {
 	id string
+	// gen is the token's process generation (Runner.mcpGenSeq): a ws MCP
+	// call is counted against a turn only on the generation of the process
+	// that runs it.
+	gen uint64
 	// env is the ws-mcp entry's environment, laid over the harness's.
 	env map[string]string
 	cwd string
@@ -106,7 +110,8 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 		return nil
 	}
 	r.voidMCPLocked(id)
-	t := &mcpToken{id: id, env: env, cwd: cwd, ready: make(chan struct{}), void: make(chan struct{}), connected: make(chan struct{})}
+	r.mcpGenSeq++
+	t := &mcpToken{id: id, gen: r.mcpGenSeq, env: env, cwd: cwd, ready: make(chan struct{}), void: make(chan struct{}), connected: make(chan struct{})}
 	if r.mcpTokens == nil {
 		r.mcpTokens, r.mcpTokenOf = map[string]*mcpToken{}, map[string]string{}
 	}
@@ -135,6 +140,17 @@ func (r *Runner) attachMCP(id, token string, env map[string]string, cwd string, 
 			close(t.ready)
 		},
 	}
+}
+
+// mcpGen is the process generation of conversation id's current token, 0
+// when it has none.
+func (r *Runner) mcpGen(id string) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if t := r.mcpTokens[r.mcpTokenOf[id]]; t != nil {
+		return t.gen
+	}
+	return 0
 }
 
 // voidMCPLocked voids conversation id's token, if any; r.mu is held.
@@ -188,6 +204,9 @@ func (r *Runner) ResolveMCPToken(token string) (wsdashboard.ProxyHello, <-chan s
 	hello := t.hello
 	// The token is the binding: only this resolution names the conversation.
 	hello.Conversation = t.id
+	// The generation is bound here, with the token: a request that resolved
+	// before the process was replaced still carries the old one.
+	hello.ProcessGen = t.gen
 	return hello, t.void, true
 }
 

@@ -2,13 +2,18 @@ package wsagent
 
 import (
 	"context"
+	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 )
 
@@ -39,6 +44,9 @@ func agyGateHarness(t *testing.T, capValue string) (*harness, *leverTimers) {
 		wsconfig.ItemAgyModelWaitRetries:        "1",
 		wsconfig.ItemAgyMaxConcurrentTurns:      capValue,
 	} {
+		if value == "" {
+			continue // the test leaves this key to another layer
+		}
 		if err := resolver.Set(key, value, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
 		}
@@ -222,40 +230,96 @@ func TestAgyWorkerCompletionSteersWithoutASlotAndWakeQueues(t *testing.T) {
 	}
 }
 
-func TestAgyRepositoryOverrideCapsAtThreeAndSurvivesAnOlderConfigEdit(t *testing.T) {
-	root := t.TempDir()
-	// The repository's own file, as shipped in this tree.
+// v0508RepoEdit writes one override the way v0.50.8's wsconfig does
+// (updateRepoConfigFile): it reads the file's members, takes only the generic
+// overrides and structured_overrides maps (any key a newer ws wrote stays in
+// them), sets name, and writes every member back.
+func v0508RepoEdit(t *testing.T, path, name, value string) {
+	t.Helper()
+	members := map[string]json.RawMessage{}
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &members); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overrides := map[string]string{}
+	if v, ok := members["overrides"]; ok {
+		if err := json.Unmarshal(v, &overrides); err != nil {
+			t.Fatal(err)
+		}
+	}
+	structured := map[string]json.RawMessage{}
+	if v, ok := members["structured_overrides"]; ok {
+		if err := json.Unmarshal(v, &structured); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overrides[name] = value
+	for member, v := range map[string]any{"overrides": overrides, "structured_overrides": structured} {
+		encoded, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(encoded) == "{}" || string(encoded) == "null" {
+			delete(members, member)
+			continue
+		}
+		members[member] = encoded
+	}
+	payload, err := json.MarshalIndent(members, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(payload, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestAgyRepositoryOverrideAfterAV0508StyleWriteAdmitsThreeAndQueuesTheFourth
+// builds the repository's override file the way v0.50.8 writes one (each
+// shipped override through its generic overrides map, then an unrelated edit),
+// and runs the real admission on it: three agy workers run, the fourth
+// queues. Nothing of this test sets the cap through this version's resolver.
+func TestAgyRepositoryOverrideAfterAV0508StyleWriteAdmitsThreeAndQueuesTheFourth(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".ws-workflow", "config.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, ".ws-workflow"), 0o755); err != nil {
+	var shipped struct {
+		Overrides map[string]string `json:"overrides"`
+	}
+	if err := json.Unmarshal(raw, &shipped); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, ".ws-workflow", "config.json"), raw, 0o644); err != nil {
+	if shipped.Overrides[wsconfig.ItemAgyMaxConcurrentTurns] != "3" {
+		t.Fatalf("the shipped repository override = %q, want 3", shipped.Overrides[wsconfig.ItemAgyMaxConcurrentTurns])
+	}
+	h, _ := agyGateHarness(t, "")
+	path := filepath.Join(h.root, ".ws-workflow", "config.json")
+	for _, name := range slices.Sorted(maps.Keys(shipped.Overrides)) {
+		v0508RepoEdit(t, path, name, shipped.Overrides[name])
+	}
+	v0508RepoEdit(t, path, "sage_review_completeness", "auto")
+	written, err := os.ReadFile(path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	cfg := wsconfig.Options{RepoRoot: root, ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
-	read := func() string {
-		r := wsconfig.NewResolver(cfg, map[string]string{wsconfig.ItemAgyMaxConcurrentTurns: "0"}, nil, nil)
-		rv, err := r.Get("", wsconfig.ItemAgyMaxConcurrentTurns)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rv.Value
+	if !strings.Contains(string(written), wsconfig.ItemAgyMaxConcurrentTurns) || !strings.Contains(string(written), ProfilePrefix+"chat") {
+		t.Fatalf("the v0.50.8-style writes lost a member:\n%s", written)
 	}
-	if got := read(); got != "3" {
-		t.Fatalf("repository cap = %q, want 3", got)
+
+	var running []*fakeProc
+	for i := 0; i < 3; i++ {
+		_, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "agy.small", Authority: "read-only"})
+		running = append(running, p)
 	}
-	// An older ws, which knows no such key, edits the same file through its
-	// generic overrides map: the entry stays.
-	r := wsconfig.NewResolver(cfg, nil, nil, nil)
-	if err := r.Set("sage_review_completeness", "auto", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeRepo}); err != nil {
-		t.Skipf("older-version edit unavailable here: %v", err)
+	eventually(t, "three turns counted", func() bool { return h.runner.turnGate().active(BackendAgy) == 3 })
+	fourth := spawnAgyWorker(h, "four")
+	eventually(t, "the fourth worker queued behind the cap of 3", func() bool { return h.state(fourth).QueuePosition == 1 })
+	if got := h.runner.turnGate().active(BackendAgy); got != 3 {
+		t.Fatalf("active = %d, want the cap of 3", got)
 	}
-	if got := read(); got != "3" {
-		t.Fatalf("cap after an unrelated repo-scope edit = %q, want 3", got)
-	}
+	_ = running
 }
 
 func TestAgyWatchdogContinueKeepsTheTurnsSlotAgainstTheQueue(t *testing.T) {
@@ -363,7 +427,7 @@ func TestAgyLeadToolCallFreesItsSlotAndHoldsTheNoticeUntilCountedAgain(t *testin
 	eventually(t, "p1 sent", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
 	eventually(t, "the lead's turn counted", func() bool { return h.runner.turnGate().active(BackendAgy) == 1 })
 
-	call := h.runner.BeginMCPCall(id)
+	call := h.runner.BeginMCPCall(id, h.runner.mcpGen(id))
 	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
 		t.Fatalf("a lead's in-flight call kept its slot: active = %d", got)
 	}
@@ -409,7 +473,7 @@ func TestAgyWorkerToolCallLetsTheQueueRunAndTheResultWaitsForASlot(t *testing.T)
 	second := spawnAgyWorker(h, "two")
 	eventually(t, "second queued", func() bool { return h.state(second).QueuePosition == 1 })
 
-	call := h.runner.BeginMCPCall(first)
+	call := h.runner.BeginMCPCall(first, h.runner.mcpGen(first))
 	p2 := h.backend.waitProc(t, procs)
 	p2.nextSent(t)
 	eventually(t, "the queue took the released slot", func() bool { return h.state(second).QueuePosition == 0 && h.runner.turnGate().active(BackendAgy) == 1 })
@@ -477,4 +541,227 @@ func TestAgyUnsolicitedWakeCountsWithoutWaiting(t *testing.T) {
 	if h.state(idle).QueuePosition != 0 {
 		t.Fatal("an unsolicited wake was queued")
 	}
+}
+
+// TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount pins the
+// startup ordering itself: the first holder scan is done (the scan gate is
+// open) but the replay of an agy worker's holder has not reached the runner,
+// and that replay is the only thing that shows the worker's turn (its record
+// holds no open turn; the ring lost records). A second worker that asks for a
+// turn in that window must neither start nor take a place in the queue until
+// the replay has been counted; then it waits behind the replayed turn.
+func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendAgy, true)
+	h.runner.Close()
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, "1", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	h.startAt("http://127.0.0.1:1")
+	first, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+	res, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "second", Tier: "agy.small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := agentID(res.Address)
+	eventually(t, "the second worker queued behind the first", func() bool { return h.state(second).QueuePosition == 1 })
+
+	h.runner.Close()
+	h.holders.restart()
+	// The first worker's record shows no open turn; its holder's replay loses
+	// records, and only the replay shows that a turn runs.
+	dir := wsdashboard.SessionDir(h.dir, first)
+	rec, err := readRecord(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = false, 0, 0
+	if err := writeRecord(dir, rec); err != nil {
+		t.Fatal(err)
+	}
+	h.holders.gapOnReplay(holder, 1, 2)
+	h.holders.mu.Lock()
+	h.holders.replayGate = make(chan struct{})
+	gate := h.holders.replayGate
+	h.holders.mu.Unlock()
+	opened := false
+	defer func() {
+		if !opened {
+			close(gate)
+		}
+	}()
+	launches := h.holders.opCount("launch")
+	h.startAt("http://127.0.0.1:1")
+	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
+	// The scan's own pass kicks the second worker, whose input still waits:
+	// that is the admission the replay must come before. A start that was
+	// going to happen has by now (the loops answer, after a settling pause).
+	time.Sleep(300 * time.Millisecond)
+	h.runner.conv(second).do(func() {})
+	h.runner.conv(first).do(func() {})
+	if got := h.holders.opCount("launch"); got != launches {
+		t.Fatalf("a worker started a process while the replay was not counted: launches %d -> %d", launches, got)
+	}
+	if pos := h.state(second).QueuePosition; pos != 0 {
+		t.Fatalf("a held worker took queue place %d before the count was rebuilt", pos)
+	}
+	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("active = %d before the replay reached the runner, want 0 (the test needs a turn only the replay shows)", got)
+	}
+
+	close(gate)
+	opened = true
+	eventually(t, "the replayed turn counted and the held worker queued behind it", func() bool {
+		return h.runner.turnGate().active(BackendAgy) == 1 && h.state(second).QueuePosition == 1
+	})
+	if got := h.holders.opCount("launch"); got != launches {
+		t.Fatalf("the held worker started beside the replayed turn: launches %d -> %d", launches, got)
+	}
+}
+
+// TestAgyToolCallDuringThePromptSendReleasesTheSlot: a harness may call a ws
+// tool while the send of its prompt has not returned (the loop writes records
+// after it). The call counts against the turn that is being sent, so its
+// slot goes back at once.
+func TestAgyToolCallDuringThePromptSendReleasesTheSlot(t *testing.T) {
+	h, _ := agyGateHarness(t, "1")
+	var once sync.Once
+	var call *MCPCall
+	seen := -1
+	h.backend.mu.Lock()
+	h.backend.sendHook = func(string) {
+		once.Do(func() {
+			for _, st := range h.runner.List() {
+				if st.Backend == BackendAgy && !st.Lead {
+					call = h.runner.BeginMCPCall(st.ID, h.runner.mcpGen(st.ID))
+					seen = h.runner.turnGate().active(BackendAgy)
+				}
+			}
+		})
+	}
+	h.backend.mu.Unlock()
+	id, p := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "one", Tier: "agy.small", Authority: "read-only"})
+	if call == nil {
+		t.Fatal("the send hook never ran")
+	}
+	if seen != 0 {
+		t.Fatalf("a call made during the send kept the slot: active = %d, want 0", seen)
+	}
+	call.Ready(context.Background())
+	call.End()
+	if got := h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the reply must count the turn again: active = %d", got)
+	}
+	p.reply("one done")
+	eventually(t, "the slot freed once", func() bool { return h.runner.turnGate().active(BackendAgy) == 0 })
+	_ = id
+}
+
+// TestAgyQueuedWorkerKeepsItsCapAcrossRetriesAndReadsItAgainAtARestart: a
+// queued worker's retries read no layered config (the cap was read once for
+// its process); a restarted process reads it again.
+func TestAgyQueuedWorkerKeepsItsCapAcrossRetriesAndReadsItAgainAtARestart(t *testing.T) {
+	h, _ := agyGateHarness(t, "1")
+	_, p1 := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "one", Tier: "agy.small", Authority: "read-only"})
+	procs := h.backend.startCount()
+	second := spawnAgyWorker(h, "two")
+	eventually(t, "second queued", func() bool { return h.state(second).QueuePosition == 1 })
+
+	resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, "0", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	// Retries of the queued admission (the loop is woken as a move of the
+	// queue wakes it) do not read the file again.
+	c := h.runner.conv(second)
+	for i := 0; i < 3; i++ {
+		c.signalSlot()
+		c.do(func() {})
+	}
+	if got := h.state(second).QueuePosition; got != 1 || h.backend.startCount() != procs {
+		t.Fatalf("a retry re-read the cap: position %d, starts %d -> %d", got, procs, h.backend.startCount())
+	}
+	p1.reply("one done")
+	p2 := h.backend.waitProc(t, procs)
+	p2.nextSent(t)
+	p2.reply("two done")
+	eventually(t, "idle", func() bool { return h.runner.turnGate().active(BackendAgy) == 0 })
+
+	// Another worker's turn runs (count 1). The config now allows 3, but this
+	// worker's process read 1: its next turn queues until the process
+	// restarts and reads the config again.
+	_, p3 := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "three", Tier: "agy.small", Authority: "read-only"})
+	_ = p3
+	if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, "3", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.runner.Send(second, "next"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the next turn queued under the cap read before", func() bool { return h.state(second).QueuePosition == 1 })
+	c.do(func() {
+		if err := c.restartProcess(); err != nil {
+			t.Errorf("restart: %v", err)
+		}
+	})
+	eventually(t, "the restarted process read the new cap and the turn started", func() bool { return h.state(second).QueuePosition == 0 && h.runner.turnGate().active(BackendAgy) == 2 })
+}
+
+// TestResolveMCPTokenBindsAProcessGenerationThatAReplacementChanges: the
+// generation a connection's hello carries is the one of the token it
+// resolved; a replacement process draws a new token, so a request that
+// resolved before it carries a generation the successor's turn does not.
+func TestResolveMCPTokenBindsAProcessGenerationThatAReplacementChanges(t *testing.T) {
+	r := &Runner{endpoint: "http://127.0.0.1:1"}
+	first := r.attachMCP("conv", "", nil, "", 1, BackendAgy)
+	first.Started(nil, 1)
+	h1, _, ok := r.ResolveMCPToken(first.Token)
+	if !ok || h1.Conversation != "conv" || h1.ProcessGen == 0 {
+		t.Fatalf("first hello = %+v, ok %v", h1, ok)
+	}
+	second := r.attachMCP("conv", "", nil, "", 1, BackendAgy)
+	second.Started(nil, 1)
+	h2, _, ok := r.ResolveMCPToken(second.Token)
+	if !ok || h2.ProcessGen == h1.ProcessGen || h2.ProcessGen == 0 {
+		t.Fatalf("second hello generation %d must differ from the first's %d", h2.ProcessGen, h1.ProcessGen)
+	}
+	if got := r.mcpGen("conv"); got != h2.ProcessGen {
+		t.Fatalf("current generation = %d, want %d", got, h2.ProcessGen)
+	}
+	if _, _, ok := r.ResolveMCPToken(first.Token); ok {
+		t.Fatal("the replaced process's token still resolves")
+	}
+}
+
+// A late request of a replaced process, with its older generation, releases
+// nothing of the successor's running turn.
+func TestAgyLeadToolCallOfAReplacedProcessGenerationLeavesTheSlot(t *testing.T) {
+	h, f := newAgyLeadHarness(t)
+	h.startAt("http://127.0.0.1:1")
+	id := h.lead(BackendAgy, LeadOptions{}).ID
+	f.replyID = id
+	h.send(id, "p1")
+	holder := h.holder(id)
+	eventually(t, "p1 sent", func() bool { return len(agyPromptIDs(h, holder)) == 1 })
+	eventually(t, "the lead's turn counted", func() bool { return h.runner.turnGate().active(BackendAgy) == 1 })
+	gen := h.runner.mcpGen(id)
+	if gen == 0 {
+		t.Fatal("the hosted lead has no process generation")
+	}
+	stale := h.runner.BeginMCPCall(id, gen-1)
+	if got := h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("a request of an older process generation released the slot: active = %d", got)
+	}
+	stale.Ready(context.Background())
+	stale.End()
+	if got := h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("a stale call changed the count: %d", got)
+	}
+	live := h.runner.BeginMCPCall(id, gen)
+	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("a call of the running process must release: active = %d", got)
+	}
+	live.Ready(context.Background())
+	live.End()
 }

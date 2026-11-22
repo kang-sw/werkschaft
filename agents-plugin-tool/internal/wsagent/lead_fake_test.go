@@ -122,6 +122,9 @@ type fakeHolders struct {
 	// scanHook, when set, runs at the start of each Scan, before it takes
 	// the lock (gateScan).
 	scanHook func()
+	// replayGate, when set, holds every record delivery to a runner until it
+	// is closed: a replay that has not reached the runner yet.
+	replayGate chan struct{}
 	// failInput fails the next n inputs whose first line has a type (a
 	// negative n fails every one), as a write to a gone child does; the
 	// failed input reaches no child.
@@ -175,7 +178,11 @@ func (f *fakeHolders) deliverLocked(h *fakeHolder, ev wsholder.Event) {
 	h.stream.push(func() {
 		f.mu.Lock()
 		sinks := slices.Clone(f.sinks)
+		gate := f.replayGate
 		f.mu.Unlock()
+		if gate != nil {
+			<-gate
+		}
 		for _, sink := range sinks {
 			sink.HolderEvent(id, ev)
 		}

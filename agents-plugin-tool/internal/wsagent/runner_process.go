@@ -50,6 +50,11 @@ func (c *conv) restorePromptBoundary(before Record) {
 // sendStandalonePrompt persists the boundary for prompts sent outside the
 // inbox drain. Internal prompts wait for ACP without opening a parent result.
 func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
+	// The turn counts before the send, as an ordinary turn does: a failed
+	// send ends it at the loop's next sync.
+	c.slotSending = true
+	c.syncSlot()
+	defer func() { c.slotSending = false }()
 	before := c.record()
 	if !before.heldAgyWorker() {
 		return send()
@@ -637,6 +642,7 @@ func (c *conv) checkReattach() {
 					c.r.holders.reject(id)
 					hp.Detach()
 					c.setStatus(func() { c.proc = nil })
+					c.dropTurnCap()
 					c.events = nil
 					c.update(func(rec *Record) {
 						rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
