@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "重试前等待模型响应的时间。",
   "js.settings.key.agy.model_wait_retries.label": "模型等待重试次数",
   "js.settings.key.agy.model_wait_retries.description": "等待模型响应超时后的重试次数。",
+  "js.settings.key.agy.max_concurrent_turns.label": "agy 并发轮次",
+  "js.settings.key.agy.max_concurrent_turns.description": "守护进程同时运行的 agy 模型活跃轮次上限；超出的 worker 轮次按顺序排队（0 表示不限）。",
   "js.settings.key.dashboard.enabled.label": "仪表板会话登记",
   "js.settings.key.dashboard.enabled.description": "登记会话并将活动转发至仪表板。",
   "js.settings.key.dashboard.port.label": "仪表板端口",

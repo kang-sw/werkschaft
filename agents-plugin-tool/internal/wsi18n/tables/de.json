@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "Wartezeit auf eine Modellantwort vor einem erneuten Versuch.",
   "js.settings.key.agy.model_wait_retries.label": "Wiederholungen bei Modell-Timeout",
   "js.settings.key.agy.model_wait_retries.description": "Anzahl der Versuche nach Ablauf des Zeitlimits für Modellantworten.",
+  "js.settings.key.agy.max_concurrent_turns.label": "Gleichzeitige agy-Turns",
+  "js.settings.key.agy.max_concurrent_turns.description": "Maximale Anzahl gleichzeitig modellaktiver agy-Turns des Daemons; weitere Worker-Turns warten der Reihe nach (0 ist unbegrenzt).",
   "js.settings.key.dashboard.enabled.label": "Dashboard-Registrierung",
   "js.settings.key.dashboard.enabled.description": "Registriert Sitzungen und übermittelt ihre Aktivität an das Dashboard.",
   "js.settings.key.dashboard.port.label": "Dashboard-Port",

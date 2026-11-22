@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "Tempo de espera pela resposta do modelo antes de tentar novamente.",
   "js.settings.key.agy.model_wait_retries.label": "Tentativas após o tempo limite",
   "js.settings.key.agy.model_wait_retries.description": "Número de novas tentativas se o tempo de resposta do modelo expirar.",
+  "js.settings.key.agy.max_concurrent_turns.label": "Turnos agy simultâneos",
+  "js.settings.key.agy.max_concurrent_turns.description": "Máximo de turnos agy ativos no modelo ao mesmo tempo; turnos de worker excedentes aguardam em fila (0 é ilimitado).",
   "js.settings.key.dashboard.enabled.label": "Registro no painel",
   "js.settings.key.dashboard.enabled.description": "Registra as sessões e encaminha suas atividades ao painel.",
   "js.settings.key.dashboard.port.label": "Porta do painel",

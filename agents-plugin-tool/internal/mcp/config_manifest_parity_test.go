@@ -188,10 +188,12 @@ func TestShippedAgyModelWaitConfig(t *testing.T) {
 		"ws": {
 			"agy.model_wait_timeout_seconds": 120,
 			"agy.model_wait_retries":         3,
+			"agy.max_concurrent_turns":       0,
 		},
 		"wsflow": {
 			"agy.model_wait_timeout_seconds": 0,
 			"agy.model_wait_retries":         3,
+			"agy.max_concurrent_turns":       0,
 		},
 	}
 	for _, pkg := range []struct {

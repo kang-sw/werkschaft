@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "Time to wait for a model response before a retry.",
   "js.settings.key.agy.model_wait_retries.label": "Model wait retries",
   "js.settings.key.agy.model_wait_retries.description": "Number of times to retry after the model wait timeout.",
+  "js.settings.key.agy.max_concurrent_turns.label": "Concurrent agy turns",
+  "js.settings.key.agy.max_concurrent_turns.description": "Maximum model-active agy turns the daemon runs at once; extra worker turns queue in order (0 is unlimited).",
   "js.settings.key.dashboard.enabled.label": "Dashboard registration",
   "js.settings.key.dashboard.enabled.description": "Register sessions and forward their activity to the dashboard.",
   "js.settings.key.dashboard.port.label": "Dashboard port",

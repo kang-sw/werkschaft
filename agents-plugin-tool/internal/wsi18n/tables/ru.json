@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "Время ожидания ответа модели до новой попытки.",
   "js.settings.key.agy.model_wait_retries.label": "Повторные попытки после тайм-аута",
   "js.settings.key.agy.model_wait_retries.description": "Сколько раз повторять попытку после истечения времени ответа модели.",
+  "js.settings.key.agy.max_concurrent_turns.label": "Одновременные ходы agy",
+  "js.settings.key.agy.max_concurrent_turns.description": "Максимум одновременно активных ходов agy в демоне; лишние ходы исполнителей ждут в очереди (0 — без ограничений).",
   "js.settings.key.dashboard.enabled.label": "Регистрация на панели",
   "js.settings.key.dashboard.enabled.description": "Регистрирует сеансы и передаёт их активность на панель.",
   "js.settings.key.dashboard.port.label": "Порт панели",

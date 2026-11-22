@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "再試行の前に応答を待つ時間です。",
   "js.settings.key.agy.model_wait_retries.label": "モデル応答の再試行回数",
   "js.settings.key.agy.model_wait_retries.description": "モデルの応答がタイムアウトした後の再試行回数です。",
+  "js.settings.key.agy.max_concurrent_turns.label": "agyの同時ターン数",
+  "js.settings.key.agy.max_concurrent_turns.description": "デーモンが同時に実行するagyのモデル稼働ターンの上限です。超過したワーカーのターンは順番に待機します（0は無制限）。",
   "js.settings.key.dashboard.enabled.label": "ダッシュボード登録",
   "js.settings.key.dashboard.enabled.description": "セッションを登録し、活動をダッシュボードに送ります。",
   "js.settings.key.dashboard.port.label": "ダッシュボードのポート",

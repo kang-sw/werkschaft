@@ -407,7 +407,7 @@ func TestAgyManifestExposureAndValidationBothPackages(t *testing.T) {
 			if len(view.ManifestErrors) != 0 {
 				t.Fatalf("unexpected manifest errors: %v", view.ManifestErrors)
 			}
-			for _, setting := range []string{"agy.model_wait_timeout_seconds", "agy.model_wait_retries"} {
+			for _, setting := range []string{"agy.model_wait_timeout_seconds", "agy.model_wait_retries", "agy.max_concurrent_turns"} {
 				knob := requireTuningKnob(t, tuningCatalog{Knobs: view.Knobs}, setting)
 				if knob.Writer.Tool != "config.tune" || knob.Writer.FixedArguments["key"] != setting {
 					t.Fatalf("%s writer = %+v", setting, knob.Writer)

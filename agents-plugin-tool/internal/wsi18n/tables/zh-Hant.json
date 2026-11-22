@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "重試前等待模型回應的時間。",
   "js.settings.key.agy.model_wait_retries.label": "模型等待重試次數",
   "js.settings.key.agy.model_wait_retries.description": "等待模型回應逾時後的重試次數。",
+  "js.settings.key.agy.max_concurrent_turns.label": "agy 並行輪次",
+  "js.settings.key.agy.max_concurrent_turns.description": "常駐程式同時執行的 agy 模型活躍輪次上限；超出的 worker 輪次依序排隊（0 表示不限）。",
   "js.settings.key.dashboard.enabled.label": "儀表板工作階段登錄",
   "js.settings.key.dashboard.enabled.description": "登錄工作階段，並將活動轉送到儀表板。",
   "js.settings.key.dashboard.port.label": "儀表板連接埠",

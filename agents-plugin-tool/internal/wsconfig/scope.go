@@ -205,6 +205,11 @@ const (
 	// Package manifests supply the defaults.
 	ItemAgyModelWaitTimeoutSeconds = "agy.model_wait_timeout_seconds"
 	ItemAgyModelWaitRetries        = "agy.model_wait_retries"
+
+	// ItemAgyMaxConcurrentTurns caps the model-active agy worker turns the
+	// daemon runs at once (a turn-granular semaphore shared by every
+	// conversation on that harness). Integer >= 0; zero is unlimited.
+	ItemAgyMaxConcurrentTurns = "agy.max_concurrent_turns"
 )
 
 func init() {

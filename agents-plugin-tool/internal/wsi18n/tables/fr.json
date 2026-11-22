@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "Temps d’attente d’une réponse du modèle avant une nouvelle tentative.",
   "js.settings.key.agy.model_wait_retries.label": "Tentatives après expiration du délai",
   "js.settings.key.agy.model_wait_retries.description": "Nombre de nouvelles tentatives après expiration du délai du modèle.",
+  "js.settings.key.agy.max_concurrent_turns.label": "Tours agy simultanés",
+  "js.settings.key.agy.max_concurrent_turns.description": "Nombre maximal de tours agy actifs sur le modèle en même temps ; les tours de worker en trop attendent en file (0 : illimité).",
   "js.settings.key.dashboard.enabled.label": "Inscription au tableau de bord",
   "js.settings.key.dashboard.enabled.description": "Inscrit les sessions et transmet leur activité au tableau de bord.",
   "js.settings.key.dashboard.port.label": "Port du tableau de bord",

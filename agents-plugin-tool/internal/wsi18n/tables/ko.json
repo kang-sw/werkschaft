@@ -2937,6 +2937,8 @@
   "js.settings.key.agy.model_wait_timeout_seconds.description": "호스팅된 Antigravity (agy) 리드·워커에서 raw ACP session/update가 없을 때 중단·복구를 시작할 대기 초 (0은 끔).",
   "js.settings.key.agy.model_wait_retries.label": "자동 재시도 최대 횟수",
   "js.settings.key.agy.model_wait_retries.description": "모델 대기 침묵 또는 인밴드 모델 실패 시 논리적 턴당 자동 재개(continue) 최대 시도 횟수 (0은 끔).",
+  "js.settings.key.agy.max_concurrent_turns.label": "agy 동시 턴 수",
+  "js.settings.key.agy.max_concurrent_turns.description": "데몬이 동시에 실행하는 agy 모델 활성 턴의 최대 수입니다. 초과한 작업자 턴은 순서대로 대기합니다 (0은 제한 없음).",
   "js.settings.key.dashboard.enabled.label": "대시보드 세션 노출",
   "js.settings.key.dashboard.enabled.description": "MCP 서버가 이 리드 세션을 머신 대시보드 목록에 올리고 브라우저를 열지 여부.",
   "js.settings.key.dashboard.port.label": "대시보드 데몬 포트",

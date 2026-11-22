@@ -15,6 +15,13 @@
       "minimum": 0,
       "default": 3,
       "description": "Hosted Antigravity (agy) only (unused on other hosts): maximum automatic continue attempts per logical turn after model-wait silence or a terminal in-band model failure. The shared budget resets for each new user turn; exhaustion fails the turn and adds a visible diagnostic. 0 disables automatic retries. Read at process start for hosted leads and workers."
+    },
+    {
+      "key": "agy.max_concurrent_turns",
+      "type": "integer",
+      "minimum": 0,
+      "default": 0,
+      "description": "Hosted Antigravity (agy) only (unused on other hosts): maximum model-active agy turns the daemon runs at once across all hosted agy sessions. A worker turn over the limit waits in a first-in-first-out queue (shown in agent.list and the dashboard rail); hosted lead turns are counted but never held back. A turn gives its slot back while a ws tool call is in flight and takes it again before the tool result returns (waiting at most 20 seconds). The limit is read from the requesting session's own configuration, so a repository override applies to that repository's workers. 0 is unlimited. Read when a turn starts."
     }
   ]
 }
