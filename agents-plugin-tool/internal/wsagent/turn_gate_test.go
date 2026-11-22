@@ -489,3 +489,52 @@ func TestMCPCallTurnEndWhileWaitingReleasesTheWaiter(t *testing.T) {
 	}
 	call.End()
 }
+
+func TestTurnGateUnsolicitedWakeWhileQueuedCountsOnceAndReleasesOnce(t *testing.T) {
+	rig := newGateRig(t)
+	a, b, c := rig.conv("a", "agy", false), rig.conv("b", "agy", false), rig.conv("c", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.g.admit(b, 1) || rig.g.admit(c, 1) {
+		t.Fatal("b and c must queue")
+	}
+	// b's harness starts a turn on its own while b waits.
+	rig.run(b, 1)
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d, want 2 (the wake counts over the cap)", rig.active("agy"))
+	}
+	if rig.g.position(b) != 0 || rig.g.position(c) != 1 {
+		t.Fatalf("b's queued claim must go with its wake: b %d c %d", rig.g.position(b), rig.g.position(c))
+	}
+	rig.end(a)
+	rig.end(b)
+	if rig.active("agy") != 1 {
+		t.Fatalf("active = %d, want only c's reservation: the wake's turn was counted twice", rig.active("agy"))
+	}
+	if !rig.g.admit(c, 1) {
+		t.Fatal("c is next")
+	}
+	rig.run(c, 1)
+	rig.end(c)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after every turn ended", rig.active("agy"))
+	}
+}
+
+func TestTurnGateCapChangedToZeroWhileWaitingAdmitsTheWaiter(t *testing.T) {
+	rig := newGateRig(t)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.g.admit(b, 1) {
+		t.Fatal("b must queue")
+	}
+	if rig.g.admit(b, 0) {
+		// The answer is false (a grant is taken by the next admit), but the
+		// grant itself must already be made.
+		t.Fatal("a waiting admission answers with its grant on the next call")
+	}
+	if !rig.granted(b) {
+		t.Fatal("cap 0 must admit the waiter at once")
+	}
+}

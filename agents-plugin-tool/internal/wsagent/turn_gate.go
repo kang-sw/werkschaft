@@ -206,6 +206,19 @@ func (g *turnGate) sync(c *conv, live bool, capHint int) {
 			s.counted = true
 			g.count[s.harness]++
 		}
+		// A turn that starts on its own (an unsolicited wake) while the
+		// conversation waits for a slot is counted once, as running: its
+		// queued claim goes, and the input it held asks again at the turn's
+		// end. A grant it already took is the unit this turn now holds.
+		if w := s.pending; w != nil {
+			s.pending = nil
+			if w.state == waiterWaiting {
+				g.removeLocked(w)
+				w.state = waiterCancelled
+				close(w.ch)
+				wake = g.drainLocked(s.harness)
+			}
+		}
 	case !live && s.live:
 		s.live = false
 		wake = g.endTurnLocked(c)
@@ -223,7 +236,11 @@ func (g *turnGate) sync(c *conv, live bool, capHint int) {
 // turn starts.
 func (g *turnGate) admit(c *conv, cap int) bool {
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	var wake []*conv
+	defer func() {
+		g.mu.Unlock()
+		nudge(wake)
+	}()
 	s := &c.slot
 	s.cap = cap
 	if s.live {
@@ -234,7 +251,11 @@ func (g *turnGate) admit(c *conv, cap int) bool {
 			s.pending = nil
 			return true
 		}
-		w.cap = cap
+		if w.cap != cap {
+			// The conversation's cap changed while it waited (0 admits it).
+			w.cap = cap
+			wake = g.drainLocked(s.harness)
+		}
 		return false
 	}
 	if s.lead || cap == 0 || s.counted {

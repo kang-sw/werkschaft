@@ -732,6 +732,10 @@ func (c *conv) processGone() {
 // processEnded settles what ends with a process: its turn, its waiting
 // prompts, and what it last reported.
 func (c *conv) processEnded() {
+	// A process's end closes its turn's accounting before any successor
+	// process opens another, so a late call of this one finds a new
+	// generation (turn_gate.go).
+	defer c.syncSlot()
 	failure := c.modelWaitBackoffFailure
 	if c.modelWaitCancelling || c.modelWaitFailErr != "" {
 		failure = c.modelWaitFailure
