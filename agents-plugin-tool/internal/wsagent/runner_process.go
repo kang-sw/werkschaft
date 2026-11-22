@@ -578,6 +578,10 @@ func (c *conv) retireHolder() error {
 		}
 	})
 	c.writeRegistration()
+	if c.rejoinFailed {
+		// The holder a failed rejoin left is gone: its turn is lost.
+		c.lostRejoinTurn()
+	}
 	return nil
 }
 
@@ -610,18 +614,25 @@ func (c *conv) reattach() {
 		// takes input again (its next start ends the holder first).
 		c.replaying, c.replayAsked = false, false
 		if c.proc == nil && !rec.Lead {
+			// The holder may still run a turn: it counts toward the cap, and
+			// the restored turn stays open, until the first holder scan
+			// ends the holder or finds it gone (retireHolder).
 			c.rejoinFailed = true
-			c.lostRejoinTurn()
+			if c.r.opts.Holders == nil {
+				// No holder scan will come to end or find it gone.
+				c.lostRejoinTurn()
+			}
 		}
 	}
 }
 
-// lostRejoinTurn ends the turn a failed rejoin restored: startConvWith set
-// c.turn from the record before reattach, and with no process nothing will
-// ever end it, so it would hold its slot (turnLive counts c.turn) and keep
-// kick from starting the conversation's input. A dead holder's turn is
-// recorded the same way (interrupted).
+// lostRejoinTurn ends the turn a failed rejoin restored, once its holder is
+// known gone (retireHolder ended it or found it unlisted): startConvWith set
+// c.turn from the record before reattach, and with no process nothing else
+// ends it. It is recorded as a dead holder's turn is (interrupted); the steers
+// the lost turn never took are queued again, as a process end does.
 func (c *conv) lostRejoinTurn() {
+	c.rejoinFailed = false
 	c.interrupted()
 	internal := c.compactInternalTurn
 	c.compactInternalTurn = false
@@ -632,6 +643,9 @@ func (c *conv) lostRejoinTurn() {
 	}
 	if internal {
 		c.clearAgyInternalPrompt()
+	}
+	if c.requeueSteered() && !c.closed && !c.quitting {
+		c.signalInbox()
 	}
 	c.syncSlot()
 }

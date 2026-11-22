@@ -603,7 +603,9 @@ func (c *conv) syncSlot() {
 		// A conversation that ends or is archived leaves the queue.
 		c.cancelTurnWait()
 	}
-	live := c.turnLive()
+	// A worker whose rejoin failed counts while its holder may still run a
+	// turn (rejoinFailed, until the first scan ends or finds it gone).
+	live := c.turnLive() || c.rejoinFailed
 	assumed := c.slotAssumed.Load()
 	if assumed && !live && c.replayUnresolved() {
 		// Counted as running until the replay says otherwise (assumeRunning).
@@ -720,6 +722,7 @@ func (c *conv) admitTurn() bool {
 		// until it has (openCounts kicks again). An unlimited worker's turn
 		// waits for no count.
 		c.slotWaiting = false
+		c.countHeldBack.Store(true)
 		return false
 	}
 	ok := c.r.turnGate().admit(c, cap)

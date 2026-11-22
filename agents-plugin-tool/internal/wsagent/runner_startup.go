@@ -283,16 +283,16 @@ func (r *Runner) holdersScanned() {
 			}
 			if c.rejoinFailed && c.proc == nil && c.rec.HolderID != "" {
 				// A rejoin that found no process leaves its holder, whose
-				// process may still run a turn no count shows: end it now
-				// (the worker's next start would) rather than let it run
-				// beside the turns the cap admits. A holder that cannot be
-				// ended stays in the record, and no new process starts.
+				// process may still run a turn: it has counted toward the cap
+				// since the rejoin failed. End it now (the worker's next start
+				// would); a holder that is gone or ended loses its turn
+				// (retireHolder), and one that cannot be ended stays counted
+				// and in the record, and no new process starts.
 				if err := c.retireHolder(); err != nil {
 					fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 					c.setStatus(func() { c.lastErr = err.Error() })
 				}
 			}
-			c.rejoinFailed = false
 			if c.proc == nil {
 				// A start kick put off until the scan (a rejoin that failed).
 				c.kick()
@@ -411,8 +411,10 @@ func (r *Runner) openCounts(convs []*conv) {
 		}
 	}
 	r.countHold.Store(false)
-	// Every conversation now, not only those listed at the scan: a worker
-	// spawned meanwhile was held back too.
+	// The conversations listed at the scan, and any other whose admission
+	// the hold turned away (a worker spawned meanwhile): a conversation the
+	// hold never touched has no admission to retry, and a retry of its
+	// retained input would be a start nothing asked for.
 	r.mu.Lock()
 	all := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
@@ -420,7 +422,9 @@ func (r *Runner) openCounts(convs []*conv) {
 	}
 	r.mu.Unlock()
 	for _, c := range all {
-		c.signalSlot()
+		if c.countHeldBack.Swap(false) || slices.Contains(convs, c) {
+			c.signalSlot()
+		}
 	}
 }
 

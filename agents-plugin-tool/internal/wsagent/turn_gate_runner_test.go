@@ -708,7 +708,9 @@ func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testi
 
 const (
 	rejoinRefused = "refused"
-	rejoinNoExec  = "noexec"
+	// rejoinStuck refuses the attach as well, and the holder cannot be ended.
+	rejoinStuck  = "stuck"
+	rejoinNoExec = "noexec"
 )
 
 // attachRefusingBackend starts what it wraps, but fails an attach to a held
@@ -740,7 +742,7 @@ type agyUnresolvedReplay struct {
 // is the cap the restarted daemon reads; rejoin "refused" makes the
 // restarted daemon's backend refuse every attach to a held process, and
 // "noexec" makes it find no agy executable (an attach needs none).
-func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap, rejoin string, keepTurnOpen ...bool) *agyUnresolvedReplay {
+func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap, rejoin string, edit ...func(*Record)) *agyUnresolvedReplay {
 	t.Helper()
 	h, _ := workerRecoveryHarness(t, BackendAgy, true)
 	h.runner.Close()
@@ -767,10 +769,14 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(keepTurnOpen) == 0 || !keepTurnOpen[0] {
+	if len(edit) == 0 {
 		rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = false, 0, 0
-	} else if !rec.TurnOpen {
-		t.Fatal("the first worker's record shows no open turn to keep")
+	} else {
+		// The record is kept as it was (an open turn), but for the edit.
+		if !rec.TurnOpen {
+			t.Fatal("the first worker's record shows no open turn to keep")
+		}
+		edit[0](&rec)
 	}
 	if err := writeRecord(dir, rec); err != nil {
 		t.Fatal(err)
@@ -795,7 +801,12 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 	}
 	r.stopFirst = func() {}
 	switch rejoin {
-	case rejoinRefused:
+	case rejoinRefused, rejoinStuck:
+		if rejoin == rejoinStuck {
+			h.holders.mu.Lock()
+			h.holders.stopErr = errors.New("holder: stop failed")
+			h.holders.mu.Unlock()
+		}
 		reg := h.opts.Backends[BackendAgy]
 		reg.Backend = attachRefusingBackend{reg.Backend}
 		h.opts.Backends[BackendAgy] = reg
@@ -879,14 +890,15 @@ func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
 }
 
 // A worker whose record keeps an open turn, and whose rejoin fails (the
-// attach is refused), has no process to end that turn: the turn is recorded
-// as interrupted as a dead holder's is, so it holds no slot and the worker
-// waiting behind it is admitted (cap 1). Its holder is ended by the scan.
+// attach is refused), has no process to end that turn once its holder is
+// ended by the first scan: the turn is then recorded as interrupted as a dead
+// holder's is, it holds no slot, and the worker waiting behind it starts
+// (cap 1).
 func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinRefused, true)
+	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinRefused, func(*Record) {})
 	defer r.release()
-	eventually(t, "the failed rejoin's open turn released its slot", func() bool {
-		return r.h.runner.turnGate().active(BackendAgy) == 0 && r.h.state(r.second).QueuePosition == 0
+	eventually(t, "the holder ended and the queued worker started", func() bool {
+		return r.h.state(r.second).QueuePosition == 0 && r.h.holders.opCount("launch") == r.launches+1
 	})
 	if got := r.h.holders.opCount("stop " + r.holder); got != 1 {
 		t.Fatalf("the failed rejoin's holder was stopped %d times, want 1", got)
@@ -898,6 +910,73 @@ func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
 	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
 		t.Fatalf("the lost turn is not recorded as interrupted: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
 	}
+}
+
+// A failed attach proves nothing about the holder: while it is listed and
+// cannot be ended, its process may run a turn, so it counts toward the cap
+// and the open turn is not recorded as interrupted. The worker queued behind
+// it waits. Both staging variants: a record with an open turn, and one with
+// none (the replay is what would show it).
+func TestAgyFailedRejoinCountsALiveHolderUntilItIsEnded(t *testing.T) {
+	for _, open := range []bool{true, false} {
+		name := "record without an open turn"
+		var edit []func(*Record)
+		if open {
+			name = "record with an open turn"
+			edit = []func(*Record){func(*Record) {}}
+		}
+		t.Run(name, func(t *testing.T) {
+			r := startAgyUnresolvedReplay(t, 0, false, "", rejoinStuck, edit...)
+			defer r.release()
+			eventually(t, "the live holder counted and the queued worker waiting", func() bool {
+				return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+			})
+			time.Sleep(500 * time.Millisecond)
+			if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+				t.Fatalf("the live holder holds %d units, want 1", got)
+			}
+			if got := r.h.holders.opCount("launch"); got != r.launches {
+				t.Fatalf("a worker started beside a live holder: launches %d -> %d", r.launches, got)
+			}
+			rec, err := readRecord(wsdashboard.SessionDir(r.h.dir, r.first))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if open && (!rec.TurnOpen || (rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnInterrupted)) {
+				t.Fatalf("a turn of a holder still alive was recorded as lost: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+			}
+		})
+	}
+}
+
+// The steers an open turn never took stay with the conversation across a
+// failed rejoin and block its next turn (canKick). Once the holder is ended
+// they are queued again, so the worker starts.
+func TestAgyFailedRejoinRequeuesTheSteersOfTheLostTurn(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinRefused, func(rec *Record) {
+		rec.Steered = []steeredReport{{Text: "steered note", Seq: 1}}
+		rec.SteerSeq = 1
+	})
+	defer r.release()
+	c := r.h.runner.conv(r.first)
+	// Each start the fake backend gets waits for an agy initialize no one
+	// answers (5s), so the second launch is the first worker's own start
+	// finishing and the slot passing on: two launches mean the first worker
+	// started, one means it stayed blocked by its steers.
+	deadline := time.Now().Add(30 * time.Second)
+	for r.h.holders.opCount("launch") < r.launches+2 {
+		if time.Now().After(deadline) {
+			steers := -1
+			c.do(func() { steers = len(c.steered) })
+			t.Fatalf("the first worker never started: launches %d -> %d, steers still held: %d", r.launches, r.h.holders.opCount("launch"), steers)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	c.do(func() {
+		if len(c.steered) != 0 {
+			t.Errorf("the lost turn's steers were not requeued: %d held", len(c.steered))
+		}
+	})
 }
 
 // A rejoin that finds no process (the attach is refused) has no replay to

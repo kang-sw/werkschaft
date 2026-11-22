@@ -76,6 +76,8 @@ type conv struct {
 	// slotAssumed is set by the gate (assumeRunning, under its lock) for a
 	// conversation counted as running while its replay was unresolved.
 	slotAssumed atomic.Bool
+	// countHeldBack is set when the startup hold turned an admission away.
+	countHeldBack atomic.Bool
 	// mcpRestoredProc is the rejoined process whose bearer checkReattach
 	// restored.
 	mcpRestoredProc Process
