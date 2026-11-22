@@ -705,7 +705,7 @@ type agyUnresolvedReplay struct {
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
 // is the cap the restarted daemon reads; agyMissing makes the restarted
 // daemon find no agy executable, so no worker's process rejoins.
-func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string, agyMissing bool) *agyUnresolvedReplay {
+func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string, agyMissing bool, keepTurnOpen ...bool) *agyUnresolvedReplay {
 	t.Helper()
 	h, _ := workerRecoveryHarness(t, BackendAgy, true)
 	h.runner.Close()
@@ -732,7 +732,11 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = false, 0, 0
+	if len(keepTurnOpen) == 0 || !keepTurnOpen[0] {
+		rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = false, 0, 0
+	} else if !rec.TurnOpen {
+		t.Fatal("the first worker's record shows no open turn to keep")
+	}
 	if err := writeRecord(dir, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -832,6 +836,25 @@ func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
 	eventually(t, "the unlimited worker started during the hold", func() bool {
 		return r.h.holders.opCount("launch") == r.launches+1
 	})
+}
+
+// A worker whose record keeps an open turn, and whose rejoin fails (the agy
+// executable is gone at startup), has no process to end that turn: the turn is
+// recorded as interrupted as a dead holder's is, so it holds no slot and the
+// worker waiting behind it is admitted (cap 1).
+func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 0, false, "", true, true)
+	defer r.release()
+	eventually(t, "the failed rejoin's open turn released its slot", func() bool {
+		return r.h.runner.turnGate().active(BackendAgy) == 0 && r.h.state(r.second).QueuePosition == 0
+	})
+	rec, err := readRecord(wsdashboard.SessionDir(r.h.dir, r.first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
+		t.Fatalf("the lost turn is not recorded as interrupted: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+	}
 }
 
 // A rejoin that finds no process (the agy executable is gone) has no replay

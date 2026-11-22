@@ -609,7 +609,30 @@ func (c *conv) reattach() {
 		// No process rejoined, so no replay will end: the conversation
 		// takes input again (its next start ends the holder first).
 		c.replaying, c.replayAsked = false, false
+		if c.proc == nil {
+			c.lostRejoinTurn()
+		}
 	}
+}
+
+// lostRejoinTurn ends the turn a failed rejoin restored: startConvWith set
+// c.turn from the record before reattach, and with no process nothing will
+// ever end it, so it would hold its slot (turnLive counts c.turn) and keep
+// kick from starting the conversation's input. A dead holder's turn is
+// recorded the same way (interrupted).
+func (c *conv) lostRejoinTurn() {
+	c.interrupted()
+	internal := c.compactInternalTurn
+	c.compactInternalTurn = false
+	if c.turn {
+		// A turn with no open record (a harness-initiated one).
+		c.setStatus(func() { c.turn = false })
+		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
+	}
+	if internal {
+		c.clearAgyInternalPrompt()
+	}
+	c.syncSlot()
 }
 
 // checkReattach tells a rejoined process where the holder's replay ends,
