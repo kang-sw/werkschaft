@@ -949,6 +949,78 @@ func TestAgyFailedRejoinCountsALiveHolderUntilItIsEnded(t *testing.T) {
 	}
 }
 
+// Only a harness with a turn cap needs its failed rejoin's holder counted and
+// ended: a worker of any other harness keeps the base behavior, where the
+// first scan leaves a holder the record still names alone (a replacement
+// daemon that cannot attach, e.g. its PATH lacks the executable, must not
+// kill a running turn).
+func TestFailedRejoinOfAWorkerWithoutATurnCapKeepsItsHolder(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendCodex)
+	h.runner.Close()
+	h.startAt("http://127.0.0.1:1")
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+	h.runner.Close()
+	h.holders.restart()
+	reg := h.opts.Backends[BackendCodex]
+	reg.Backend = attachRefusingBackend{reg.Backend}
+	h.opts.Backends[BackendCodex] = reg
+	h.startAt("http://127.0.0.1:1")
+	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
+	h.runner.conv(id).do(func() {})
+	time.Sleep(300 * time.Millisecond)
+	if got := h.holders.opCount("stop " + holder); got != 0 {
+		t.Fatalf("the scan stopped the holder of a failed rejoin of a harness with no turn cap %d times", got)
+	}
+	if rec := h.record(id); rec.HolderID != holder || !rec.TurnOpen {
+		t.Fatalf("the record lost its holder or open turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+	}
+}
+
+// A holder a failed rejoin left that could not be ended is tried again at a
+// heartbeat: once it ends, the turn is lost, and the worker waiting behind
+// it starts.
+func TestAgyFailedRejoinRetriesAHolderItCouldNotEnd(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinStuck, func(*Record) {})
+	defer r.release()
+	eventually(t, "the live holder counted and the queued worker waiting", func() bool {
+		return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+	})
+	r.h.holders.mu.Lock()
+	r.h.holders.stopErr = nil
+	r.h.holders.mu.Unlock()
+	c := r.h.runner.conv(r.first)
+	c.do(c.heartbeat)
+	eventually(t, "the holder ended at the beat and the queued worker started", func() bool {
+		return r.h.holders.opCount("launch") == r.launches+1 && r.h.state(r.second).QueuePosition == 0
+	})
+	rec, err := readRecord(wsdashboard.SessionDir(r.h.dir, r.first))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
+		t.Fatalf("the lost turn is not recorded as interrupted: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+	}
+}
+
+// A finite-cap worker whose admission reads the startup hold set must be woken
+// when the hold opens, even when the open runs between its read of the hold
+// and anything it does next (a worker spawned after the scan's snapshot).
+func TestAgyAdmissionThatReadTheHoldIsWokenWhenItOpens(t *testing.T) {
+	h, _ := agyGateHarness(t, "1")
+	h.runner.countHold.Store(true)
+	var once sync.Once
+	admitHoldHook = func() {
+		once.Do(func() {
+			h.runner.countHold.Store(false)
+			h.runner.wakeHeldBack(nil)
+		})
+	}
+	t.Cleanup(func() { admitHoldHook = nil })
+	procs := h.backend.startCount()
+	spawnAgyWorker(h, "one")
+	eventually(t, "the worker started after the hold opened", func() bool { return h.backend.startCount() == procs+1 })
+}
+
 // The steers an open turn never took stay with the conversation across a
 // failed rejoin and block its next turn (canKick). Once the holder is ended
 // they are queued again, so the worker starts.

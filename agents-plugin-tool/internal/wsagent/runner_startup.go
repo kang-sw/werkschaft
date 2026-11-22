@@ -281,18 +281,10 @@ func (r *Runner) holdersScanned() {
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 				}
 			}
-			if c.rejoinFailed && c.proc == nil && c.rec.HolderID != "" {
-				// A rejoin that found no process leaves its holder, whose
-				// process may still run a turn: it has counted toward the cap
-				// since the rejoin failed. End it now (the worker's next start
-				// would); a holder that is gone or ended loses its turn
-				// (retireHolder), and one that cannot be ended stays counted
-				// and in the record, and no new process starts.
-				if err := c.retireHolder(); err != nil {
-					fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
-					c.setStatus(func() { c.lastErr = err.Error() })
-				}
-			}
+			// A rejoin that found no process leaves its holder (it has
+			// counted toward the cap since): end it now, as the worker's
+			// next start would.
+			c.endFailedRejoin()
 			if c.proc == nil {
 				// A start kick put off until the scan (a rejoin that failed).
 				c.kick()
@@ -411,10 +403,16 @@ func (r *Runner) openCounts(convs []*conv) {
 		}
 	}
 	r.countHold.Store(false)
-	// The conversations listed at the scan, and any other whose admission
-	// the hold turned away (a worker spawned meanwhile): a conversation the
-	// hold never touched has no admission to retry, and a retry of its
-	// retained input would be a start nothing asked for.
+	r.wakeHeldBack(convs)
+}
+
+// wakeHeldBack wakes the conversations listed at the scan, and any other whose
+// admission the hold turned away (a worker spawned meanwhile): a conversation
+// the hold never touched has no admission to retry, and a retry of its
+// retained input would be a start nothing asked for. admitTurn marks a
+// conversation before it reads the hold, so one that read the hold set is
+// marked by the time the hold is cleared and this runs.
+func (r *Runner) wakeHeldBack(listed []*conv) {
 	r.mu.Lock()
 	all := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
@@ -422,7 +420,7 @@ func (r *Runner) openCounts(convs []*conv) {
 	}
 	r.mu.Unlock()
 	for _, c := range all {
-		if c.countHeldBack.Swap(false) || slices.Contains(convs, c) {
+		if c.countHeldBack.Swap(false) || slices.Contains(listed, c) {
 			c.signalSlot()
 		}
 	}

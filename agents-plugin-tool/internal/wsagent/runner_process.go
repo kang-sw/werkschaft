@@ -613,16 +613,32 @@ func (c *conv) reattach() {
 		// No process rejoined, so no replay will end: the conversation
 		// takes input again (its next start ends the holder first).
 		c.replaying, c.replayAsked = false, false
-		if c.proc == nil && !rec.Lead {
-			// The holder may still run a turn: it counts toward the cap, and
-			// the restored turn stays open, until the first holder scan
-			// ends the holder or finds it gone (retireHolder).
+		if c.proc == nil && !rec.Lead && turnCapKey(rec.Backend) != "" {
+			// Only for a harness with a turn cap: its holder may still run a
+			// turn, which counts toward the cap, and the restored turn stays
+			// open, until the first holder scan ends the holder or finds it
+			// gone (retireHolder). Any other keeps the holder in the record.
 			c.rejoinFailed = true
 			if c.r.opts.Holders == nil {
 				// No holder scan will come to end or find it gone.
 				c.lostRejoinTurn()
 			}
 		}
+	}
+}
+
+// endFailedRejoin ends the holder a failed rejoin left, once the first scan
+// is done (so an unlisted holder is known gone). A holder that cannot be
+// ended stays counted and in the record, and is tried again at a heartbeat.
+func (c *conv) endFailedRejoin() {
+	if !c.rejoinFailed || c.proc != nil || c.rec.HolderID == "" || !c.r.scanDone() {
+		return
+	}
+	if err := c.retireHolder(); err != nil {
+		if c.lastErr != err.Error() {
+			fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+		}
+		c.setStatus(func() { c.lastErr = err.Error() })
 	}
 }
 

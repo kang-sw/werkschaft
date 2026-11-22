@@ -705,6 +705,10 @@ func (c *conv) loadTurnCap() {
 	c.turnCapValue = n
 }
 
+// admitHoldHook, when set, runs where admitTurn has read the startup hold set
+// (a test).
+var admitHoldHook func()
+
 // admitTurn gates a new turn of the conversation: true when it may send now.
 // A queued worker returns false before anything is drained, persisted, or
 // timed; the grant wakes the loop through slotC.
@@ -716,14 +720,23 @@ func (c *conv) admitTurn() bool {
 		return true
 	}
 	cap := c.turnCap()
-	if cap != 0 && c.r.countsHeld() {
-		// The first holder scan of this daemon has not finished rebuilding
-		// the turns that run: no finite-cap turn starts, and none queues,
-		// until it has (openCounts kicks again). An unlimited worker's turn
-		// waits for no count.
-		c.slotWaiting = false
+	if cap != 0 {
+		// Marked before the hold is read: the open clears the hold and then
+		// wakes the marked, so a turn admission that read the hold set is
+		// always woken.
 		c.countHeldBack.Store(true)
-		return false
+		if c.r.countsHeld() {
+			// The first holder scan of this daemon has not finished
+			// rebuilding the turns that run: no finite-cap turn starts, and
+			// none queues, until it has (openCounts wakes it). An unlimited
+			// worker's turn waits for no count.
+			if admitHoldHook != nil {
+				admitHoldHook()
+			}
+			c.slotWaiting = false
+			return false
+		}
+		c.countHeldBack.Store(false)
 	}
 	ok := c.r.turnGate().admit(c, cap)
 	c.slotWaiting = !ok

@@ -751,6 +751,13 @@ func (c *conv) heartbeat() {
 		// A holder that attached late (a rescan) is found here.
 		c.checkReattach()
 	}
+	if c.rejoinFailed {
+		// A holder a failed rejoin left that could not be ended is tried again.
+		c.endFailedRejoin()
+		if !c.rejoinFailed {
+			c.kick()
+		}
+	}
 	if !registrationDue {
 		c.checkRow()
 	}
