@@ -83,6 +83,9 @@ type turnSlot struct {
 	group   *toolGroup
 	// cap is the conversation's last resolved cap (0: unlimited).
 	cap int
+	// closed: the conversation's loop has ended (closeSlot); nothing counts
+	// for it any more.
+	closed bool
 }
 
 type turnGate struct {
@@ -263,11 +266,13 @@ func (g *turnGate) admit(c *conv, cap int) bool {
 	if w := s.pending; w != nil {
 		if w.state == waiterGranted {
 			s.pending = nil
-			if cap != 0 && g.count[s.harness] > cap {
+			if cap != 0 && w.cap != cap && g.count[s.harness] > cap {
 				// The grant was taken under a cap this process no longer has
-				// (it ended and read the config again): the count with this
-				// unit is over the cap now, so the claim goes back to the
-				// queue's tail as a new one.
+				// (it ended and read the config again) and the count with
+				// this unit is over the new one: the claim goes back to the
+				// queue's tail as a new one. A grant under the cap the
+				// conversation still has stands, whatever the total is: the
+				// queue granted it in order.
 				s.counted = false
 				g.count[s.harness]--
 				wake = g.drainLocked(s.harness)
@@ -600,7 +605,7 @@ func (c *conv) syncSlot() {
 	}
 	live := c.turnLive()
 	assumed := c.slotAssumed.Load()
-	if assumed && !live && c.replaying && !c.workerRetiring {
+	if assumed && !live && c.replayUnresolved() {
 		// Counted as running until the replay says otherwise (assumeRunning).
 		return
 	}
@@ -639,13 +644,30 @@ func (c *conv) turnCap() int {
 // admission reads the layered config again.
 func (c *conv) dropTurnCap() { c.turnCapLoaded = false }
 
+// replayUnresolved: the conversation's rejoined process still replays its
+// holder's records, which are what shows whether its turn runs. A rejoin
+// that found no process (proc nil), or one being retired, runs no turn.
+func (c *conv) replayUnresolved() bool {
+	return c.replaying && c.proc != nil && !c.workerRetiring
+}
+
+// closeSlot ends the conversation's share of the gate for good: what it
+// counts goes back, and no later assumeRunning counts it again.
+func (g *turnGate) closeSlot(c *conv) {
+	g.mu.Lock()
+	c.slot.closed = true
+	g.mu.Unlock()
+	g.sync(c, false, -1, 0)
+}
+
 // assumeRunning counts a conversation whose holder replay has not yet shown
 // whether its turn runs, as running: the unit it holds stays until the
-// replay ends (syncSlot) or its turn begins.
+// replay ends (syncSlot) or its turn begins. A conversation whose loop has
+// ended counts nothing: no loop remains to give the unit back.
 func (g *turnGate) assumeRunning(c *conv) {
 	g.mu.Lock()
 	s := &c.slot
-	if !s.counted && !s.live && s.pending == nil {
+	if !s.closed && !s.counted && !s.live && s.pending == nil {
 		s.counted = true
 		g.count[s.harness]++
 		c.slotAssumed.Store(true)
@@ -733,7 +755,7 @@ func (c *conv) slotChanged() {
 func (c *conv) releaseSlot() {
 	c.cancelTurnWait()
 	c.slotWasLive = false
-	c.r.turnGate().sync(c, false, -1, 0)
+	c.r.turnGate().closeSlot(c)
 }
 
 // slotReleasedForTool reports a ws tool call in flight whose reply has not

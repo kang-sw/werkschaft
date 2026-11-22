@@ -75,9 +75,12 @@ type conv struct {
 	slotSending  bool
 	// slotAssumed is set by the gate (assumeRunning, under its lock) for a
 	// conversation counted as running while its replay was unresolved.
-	slotAssumed   atomic.Bool
-	turnCapLoaded bool
-	turnCapValue  int
+	slotAssumed atomic.Bool
+	// mcpRestoredProc is the rejoined process whose bearer checkReattach
+	// restored.
+	mcpRestoredProc Process
+	turnCapLoaded   bool
+	turnCapValue    int
 
 	activeMode string
 	bgTasks    int

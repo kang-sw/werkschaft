@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -485,6 +486,48 @@ func TestAgyRestoredWorkersToolCallReleasesTheReplayedTurnsSlot(t *testing.T) {
 	}
 }
 
+// A failed holder status makes the next heartbeat check the rejoin again;
+// the bearer it restored stays, so the generation the replayed turn adopted
+// is still the one the process's calls carry.
+func TestAgyRestoredWorkersBearerIsNotRestoredAgainByAStatusRetry(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendAgy, true)
+	h.runner.Close()
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, "1", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	h.startAt("http://127.0.0.1:1")
+	id, _ := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	eventually(t, "the running turn counted", func() bool { return h.runner.turnGate().active(BackendAgy) == 1 })
+	h.runner.Close()
+	h.holders.restart()
+	h.opts.heartbeat = time.Hour
+	h.holders.mu.Lock()
+	h.holders.statusFails = 1
+	h.holders.mu.Unlock()
+	h.startAt("http://127.0.0.1:1")
+	eventually(t, "the restored worker's token registered", func() bool { return h.runner.mcpGen(id) != 0 })
+	first := h.runner.mcpGen(id)
+	call := h.runner.BeginMCPCall(id, first)
+	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("a call of the restored process was ignored: active = %d", got)
+	}
+	call.Ready(context.Background())
+	call.End()
+	// The holder's status failed once: the heartbeat asks again.
+	c := h.runner.conv(id)
+	c.do(c.heartbeat)
+	if got := h.runner.mcpGen(id); got != first {
+		t.Fatalf("the retry restored the bearer again: generation %d -> %d", first, got)
+	}
+	call = h.runner.BeginMCPCall(id, h.runner.mcpGen(id))
+	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("a call after the status retry was ignored: active = %d", got)
+	}
+	call.Ready(context.Background())
+	call.End()
+}
+
 // TestAgyLeadToolCallFreesItsSlotAndHoldsTheNoticeUntilCountedAgain: a hosted
 // lead's turn counts without waiting; its in-flight ws call releases the slot
 // (the model waits on the tool), the completion notice that would replace the
@@ -624,7 +667,7 @@ func TestAgyUnsolicitedWakeCountsWithoutWaiting(t *testing.T) {
 // turn in that window must neither start nor take a place in the queue until
 // the replay has been counted; then it waits behind the replayed turn.
 func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "")
+	r := startAgyUnresolvedReplay(t, 0, false, "", false)
 	defer r.release()
 	if got := r.h.holders.opCount("launch"); got != r.launches {
 		t.Fatalf("a worker started a process while the replay was not counted: launches %d -> %d", r.launches, got)
@@ -660,8 +703,9 @@ type agyUnresolvedReplay struct {
 // startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
 // of the restarted daemon; blockFirst blocks the first worker's loop (as
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
-// is the cap the restarted daemon reads.
-func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string) *agyUnresolvedReplay {
+// is the cap the restarted daemon reads; agyMissing makes the restarted
+// daemon find no agy executable, so no worker's process rejoins.
+func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string, agyMissing bool) *agyUnresolvedReplay {
 	t.Helper()
 	h, _ := workerRecoveryHarness(t, BackendAgy, true)
 	h.runner.Close()
@@ -711,6 +755,17 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 		t.Cleanup(func() { replayCountWait = old })
 	}
 	r.stopFirst = func() {}
+	if agyMissing {
+		reg := h.opts.Backends[BackendAgy]
+		reg.Backend = AgyBackend{}
+		h.opts.Backends[BackendAgy] = reg
+		setLookPath(t, func(file string) (string, error) {
+			if file == "agy" {
+				return "", errors.New("executable file not found")
+			}
+			return file, nil
+		})
+	}
 	h.startAt("http://127.0.0.1:1")
 	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
 	if blockFirst {
@@ -745,7 +800,7 @@ func TestAgyStartupDeadlineOpensAdmissionAndCountsAnUnresolvedReplay(t *testing.
 			name = "first conversation's loop blocked"
 		}
 		t.Run(name, func(t *testing.T) {
-			r := startAgyUnresolvedReplay(t, 700*time.Millisecond, blocked, "")
+			r := startAgyUnresolvedReplay(t, 700*time.Millisecond, blocked, "", false)
 			defer r.release()
 			eventually(t, "admission opened at the deadline and the unresolved replay counted", func() bool {
 				return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
@@ -772,11 +827,28 @@ func TestAgyStartupDeadlineOpensAdmissionAndCountsAnUnresolvedReplay(t *testing.
 // The hold on admissions is for finite caps only (S15): a worker whose cap is
 // 0 starts at once, while the replay that rebuilds the count is unresolved.
 func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "0")
+	r := startAgyUnresolvedReplay(t, 0, false, "0", false)
 	defer r.release()
 	eventually(t, "the unlimited worker started during the hold", func() bool {
 		return r.h.holders.opCount("launch") == r.launches+1
 	})
+}
+
+// A rejoin that finds no process (the agy executable is gone) has no replay
+// to wait for: the deadline counts nothing for it, and a worker whose input
+// waits can start its own process (the holder is ended first).
+func TestAgyStartupDeadlineCountsNothingForAWorkerWhoseRejoinFailed(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 700*time.Millisecond, false, "", true)
+	defer r.release()
+	time.Sleep(1500 * time.Millisecond) // the deadline passes
+	r.h.runner.conv(r.first).do(func() {
+		if r.h.runner.conv(r.first).replaying {
+			t.Error("a failed rejoin left the conversation replaying")
+		}
+	})
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("a worker with no process holds %d units after the deadline", got)
+	}
 }
 
 // TestAgyToolCallDuringThePromptSendReleasesTheSlot: a harness may call a ws

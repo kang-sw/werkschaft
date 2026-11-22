@@ -788,7 +788,7 @@ func TestQueuePositionCountsAToolResultWaitingAhead(t *testing.T) {
 func TestAssumedRunningConversationReleasesWhenItsReplayEndsWithoutATurn(t *testing.T) {
 	rig := newGateRig(t)
 	a := rig.conv("a", "agy", false)
-	a.replaying = true
+	a.replaying, a.proc = true, &fakeProc{}
 	rig.g.assumeRunning(a)
 	if rig.active("agy") != 1 {
 		t.Fatalf("an unresolved replay was not counted: %d", rig.active("agy"))
@@ -814,5 +814,54 @@ func TestAssumedRunningConversationReleasesWhenItsReplayEndsWithoutATurn(t *test
 	a.syncSlot()
 	if rig.active("agy") != 0 {
 		t.Fatalf("active = %d after the turn", rig.active("agy"))
+	}
+}
+
+// Two claims granted in order, the head under cap 1 and the tail under cap
+// 2, each keep their grant: the head's own cap has not changed, whatever the
+// total is.
+func TestGrantsInOrderUnderTheirOwnCapsAreNotDemotedByTheTotal(t *testing.T) {
+	rig := newGateRig(t)
+	a, head, tail := rig.conv("a", "agy", false), rig.conv("head", "agy", false), rig.conv("tail", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.g.admit(head, 1) || rig.g.admit(tail, 2) {
+		t.Fatal("head and tail must queue behind a")
+	}
+	rig.end(a)
+	if !rig.granted(head) || !rig.granted(tail) {
+		t.Fatal("the head and then the tail must be granted in order")
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d, want both grants counted", rig.active("agy"))
+	}
+	if !rig.g.admit(head, 1) {
+		t.Fatal("the head's grant under its own cap was revoked by the total")
+	}
+	if !rig.g.admit(tail, 2) {
+		t.Fatal("the tail's grant was revoked")
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d after both took their grants", rig.active("agy"))
+	}
+}
+
+// A conversation whose loop has ended counts nothing, even for an assumption
+// that arrives late; what it counted when it ended goes back.
+func TestAssumeRunningAfterTheLoopEndedCountsNothing(t *testing.T) {
+	rig := newGateRig(t)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.assumeRunning(b)
+	if rig.active("agy") != 1 {
+		t.Fatalf("assumption not counted: %d", rig.active("agy"))
+	}
+	rig.g.closeSlot(b)
+	if rig.active("agy") != 0 {
+		t.Fatalf("the closed conversation kept its unit: %d", rig.active("agy"))
+	}
+	rig.g.closeSlot(a)
+	rig.g.assumeRunning(a)
+	if rig.active("agy") != 0 {
+		t.Fatalf("a late assumption counted for an ended loop: %d", rig.active("agy"))
 	}
 }

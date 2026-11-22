@@ -356,7 +356,7 @@ func (r *Runner) openCounts(convs []*conv) {
 					// The replay's turn state counts here at the latest.
 					c.syncSlot()
 					// A worker being retired runs no turn, replaying or not.
-					p = c.replaying && !c.workerRetiring
+					p = c.replayUnresolved()
 				})
 				answers <- answer{c, p}
 			}()

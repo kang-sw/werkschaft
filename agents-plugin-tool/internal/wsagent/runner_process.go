@@ -606,6 +606,9 @@ func (c *conv) reattach() {
 	if err != nil {
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
+		// No process rejoined, so no replay will end: the conversation
+		// takes input again (its next start ends the holder first).
+		c.replaying, c.replayAsked = false, false
 	}
 }
 
@@ -663,8 +666,14 @@ func (c *conv) checkReattach() {
 				} else if _, _, err := c.r.childAdmission(rec, rp.Definition); err != nil {
 					fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin permission admission (advisory; applies on next launch): %v\n", c.rec.ReplyID, err)
 				}
-				c.r.restoreToken(c.record())
-				c.restoreWorkerMCP()
+				if c.mcpRestoredProc != c.proc {
+					// Once for each process: a retry of this check (a failed
+					// holder status) must not draw the process a new bearer
+					// generation than the turn it runs counts calls under.
+					c.r.restoreToken(c.record())
+					c.restoreWorkerMCP()
+					c.mcpRestoredProc = c.proc
+				}
 				c.events = c.proc.Events()
 				if gated, ok := c.proc.(interface{ allowHolderReplay() }); ok {
 					gated.allowHolderReplay()

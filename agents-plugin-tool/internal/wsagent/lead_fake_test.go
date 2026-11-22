@@ -109,6 +109,8 @@ type fakeHolders struct {
 	// calls that ran into it.
 	callTimeout time.Duration
 	timeouts    int
+	// statusFails is how many of the next Status calls fail.
+	statusFails int
 	// spawnErr fails Spawn and stopErr Stop (the holder stays).
 	spawnErr, stopErr error
 	// refuse answers a control request of a subtype with an error; any
@@ -405,6 +407,15 @@ func (f *fakeHolders) Input(id string, data []byte, eof bool) error {
 }
 
 func (f *fakeHolders) Status(id string) (wsholder.AttachInfo, error) {
+	f.mu.Lock()
+	failed := f.statusFails > 0
+	if failed {
+		f.statusFails--
+	}
+	f.mu.Unlock()
+	if failed {
+		return wsholder.AttachInfo{}, errors.New("holder: status failed")
+	}
 	if err := f.call(id, "status"); err != nil {
 		return wsholder.AttachInfo{}, err
 	}
