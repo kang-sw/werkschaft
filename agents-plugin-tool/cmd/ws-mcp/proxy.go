@@ -132,6 +132,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		if acct, ok := h.agents.(wsagent.MCPCallAccounting); ok {
 			opts.TurnCalls = turnCallAdapter{acct}
 		}
+		opts.ExecCutover = hello.ExecCutover
 		server := mcp.NewServerWithOptions(opts)
 		h.applyLANChange(server)
 		return &proxyMCPSession{server: server}, nil

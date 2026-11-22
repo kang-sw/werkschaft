@@ -71,6 +71,10 @@ type Server struct {
 	// in flight against its turn slot (turn_calls.go); nil keeps the
 	// connection out of turn accounting.
 	turnCalls TurnCalls
+	// process launched with native shell tools removed (wsagent's exec
+	// cutover): the exec tools are listed, and Codex's fs.* read tools
+	// exist, only then. Empty elsewhere.
+	execCutover string
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of pi.agents, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.

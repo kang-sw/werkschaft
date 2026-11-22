@@ -77,6 +77,9 @@ type mcpToken struct {
 	ready     chan struct{}
 	void      chan struct{}
 	connected chan struct{}
+	// cutover is the backend of a process started under the exec cutover
+	// (markMCPCutover), "" otherwise.
+	cutover string
 }
 
 // newMCPToken draws a token, or "" when no random source answers.
@@ -207,6 +210,7 @@ func (r *Runner) ResolveMCPToken(token string) (wsdashboard.ProxyHello, <-chan s
 	// The generation is bound here, with the token: a request that resolved
 	// before the process was replaced still carries the old one.
 	hello.ProcessGen = t.gen
+	hello.ExecCutover = t.cutover
 	return hello, t.void, true
 }
 

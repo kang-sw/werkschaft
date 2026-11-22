@@ -101,6 +101,10 @@ type ServerOptions struct {
 	// TurnCalls is the daemon's turn accounting for the calls of the
 	// conversation above. It attributes by Conversation alone.
 	TurnCalls TurnCalls
+	// ExecCutover is the bound conversation's harness when its process
+	// launched under the exec cutover (wsdashboard.ProxyHello.ExecCutover);
+	// empty otherwise and on every launcher connection.
+	ExecCutover string
 	// MailGroups keeps the audiences of fan-out sends for mailbox.recipients;
 	// nil is this process's shared store, which every connection a daemon
 	// hosts uses.
@@ -203,6 +207,10 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	s.pi.agents = opts.Agents
 	s.exec, s.conversation, s.processGen = opts.Exec, opts.Conversation, opts.ProcessGen
 	s.turnCalls = opts.TurnCalls
+	s.exec, s.conversation = opts.Exec, opts.Conversation
+	if s.conversation != "" {
+		s.execCutover = opts.ExecCutover
+	}
 	s.pi.worktreeChildren = opts.WorktreeChildren
 	if s.pi.worktreeChildren == nil && opts.Agents != nil {
 		if reader, ok := opts.Agents.(WorktreeChildrenReader); ok {

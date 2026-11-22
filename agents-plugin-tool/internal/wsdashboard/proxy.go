@@ -85,6 +85,10 @@ type ProxyHello struct {
 	// (set with Conversation, never decoded from a hello): a turn's ws MCP
 	// calls are counted only for the process generation that runs it.
 	ProcessGen uint64 `json:"-"`
+	// ExecCutover is that conversation's harness when its current process
+	// launched under the exec cutover (native shell tools removed in favour
+	// of the ws exec tools); set with Conversation and never decoded.
+	ExecCutover string `json:"-"`
 }
 
 // ProxyAccept is the daemon's one-line answer to the hello: accepted, and
