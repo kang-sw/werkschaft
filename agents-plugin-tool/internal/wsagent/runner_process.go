@@ -589,13 +589,23 @@ func (c *conv) retireHolder() error {
 	if id == "" {
 		return nil
 	}
-	for _, info := range c.r.opts.Holders.List().Holders {
+	listing := c.r.opts.Holders.List()
+	listed := false
+	for _, info := range listing.Holders {
 		if info.ID != id {
 			continue
 		}
+		listed = true
 		if err := c.r.opts.Holders.Stop(id); err != nil && !errors.Is(err, wsholder.ErrUnknownHolder) {
 			return fmt.Errorf("the session's previous process could not be ended (holder %s): %w", id, err)
 		}
+	}
+	if !listed && listing.Incomplete {
+		// The last scan could not read every holder's registration: an ID it
+		// does not list may run unlisted, so it is not known gone. The
+		// record keeps it, it keeps counting, and nothing starts beside it;
+		// a later scan that lists or clears it settles this.
+		return fmt.Errorf("the session's previous process may still run (holder %s is not in the last holder scan, which was incomplete)", id)
 	}
 	c.update(func(rec *Record) {
 		rec.HolderID, rec.HostPID, rec.HolderSeq = "", 0, 0
@@ -697,12 +707,7 @@ func (c *conv) lostRejoinTurn() {
 	c.rejoinFailed = false
 	reason := c.rejoinErr
 	c.rejoinErr = ""
-	// A turn with no open record (a harness-initiated one).
-	stray := c.turn && !c.rec.TurnOpen
 	c.recoveryFailed("rejoin: " + reason)
-	if stray {
-		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	}
 	c.syncSlot()
 	c.syncAwake()
 }
@@ -736,7 +741,8 @@ func (c *conv) checkReattach() {
 	}
 	id, _, _ := hp.HolderInfo()
 	listed, attached := false, false
-	for _, info := range c.r.opts.Holders.List().Holders {
+	listing := c.r.opts.Holders.List()
+	for _, info := range listing.Holders {
 		if info.ID == id {
 			listed, attached = true, info.Attached
 			if !attached {
@@ -786,6 +792,12 @@ func (c *conv) checkReattach() {
 		}
 	}
 	if !listed {
+		if listing.Incomplete {
+			// An ID absent from a scan that could not read every holder's
+			// registration is not known gone: the replay stays unresolved
+			// (the turn keeps counting) and the next beat asks again.
+			return
+		}
 		c.processGone()
 		return
 	}
@@ -880,7 +892,13 @@ func (c *conv) replayDone(lost bool) {
 // launches another process on the strength of a failed probe.
 func (c *conv) recoveryFailed(reason string) {
 	text := "Worker recovery failed: " + reason
+	hadTurn := c.turn
 	c.setStatus(func() { c.turn = false; c.lastErr = text })
+	if hadTurn {
+		// The page's running turn ends with it: processEnded, run below for a
+		// failed rejoin, sees c.turn already cleared.
+		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
+	}
 	if c.rec.TurnOpen {
 		c.settleTurn(TurnFailed, text, c.turnMark)
 	}

@@ -277,24 +277,18 @@ func v0508RepoEdit(t *testing.T, path, name, value string) {
 }
 
 // TestAgyRepositoryOverrideAfterAV0508StyleWriteAdmitsThreeAndQueuesTheFourth
-// builds the repository's override file the way v0.50.8 writes one (each
-// shipped override through its generic overrides map, then an unrelated edit),
-// and runs the real admission on it: three agy workers run, the fourth
-// queues. Nothing of this test sets the cap through this version's resolver.
+// builds a repository override file the way v0.50.8 writes one (each override
+// through its generic overrides map, then an unrelated edit), and runs the
+// real admission on it: three agy workers run, the fourth queues. Nothing of
+// this test sets the cap through this version's resolver.
 func TestAgyRepositoryOverrideAfterAV0508StyleWriteAdmitsThreeAndQueuesTheFourth(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", ".ws-workflow", "config.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var shipped struct {
-		Overrides map[string]string `json:"overrides"`
-	}
-	if err := json.Unmarshal(raw, &shipped); err != nil {
-		t.Fatal(err)
-	}
-	if shipped.Overrides[wsconfig.ItemAgyMaxConcurrentTurns] != "3" {
-		t.Fatalf("the shipped repository override = %q, want 3", shipped.Overrides[wsconfig.ItemAgyMaxConcurrentTurns])
-	}
+	// The overrides a repository could carry: the repo's own file no longer
+	// sets the cap (it stays unlimited there), so this pins the shape of one
+	// that does.
+	shipped := struct{ Overrides map[string]string }{map[string]string{
+		"sage_review_design":               "auto",
+		wsconfig.ItemAgyMaxConcurrentTurns: "3",
+	}}
 	h, _ := agyGateHarness(t, "")
 	path := filepath.Join(h.root, ".ws-workflow", "config.json")
 	for _, name := range slices.Sorted(maps.Keys(shipped.Overrides)) {
@@ -740,6 +734,10 @@ type agyUnresolvedReplay struct {
 // startAgyUnresolvedReplay runs over, with the setting on.
 var agyReplayAwake *fakeAwake
 
+// agyReplayPrep, when set, runs on the first worker's holder just before the
+// restarted runner of startAgyUnresolvedReplay starts.
+var agyReplayPrep func(h *leadHarness, holder string)
+
 // startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
 // of the restarted daemon; blockFirst blocks the first worker's loop (as
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
@@ -824,6 +822,9 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 			}
 			return file, nil
 		})
+	}
+	if agyReplayPrep != nil {
+		agyReplayPrep(h, holder)
 	}
 	if agyReplayAwake != nil {
 		h.opts.keepAwake = agyReplayAwake
@@ -920,6 +921,14 @@ func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
 	}
 	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || !strings.Contains(rec.LastTurn.Result.Error, "rejoin: attach refused") {
 		t.Fatalf("the lost turn is not recorded as failed by the rejoin: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+	}
+	// The page's turn ends with the record's: startup showed the restored
+	// turn as running, and nothing else ends it.
+	c := r.h.runner.conv(r.first)
+	var started int64
+	c.do(func() { started = c.live.st.Snapshot(time.Now().UnixMilli()).Lead.TurnStartedAt })
+	if started != 0 {
+		t.Fatalf("the live snapshot still shows the lost turn running since %d", started)
 	}
 }
 
@@ -1311,5 +1320,101 @@ func TestAgyFailedRejoinDropsKeepAwakeButKeepsTheSlotCounted(t *testing.T) {
 	}
 	if n := r.h.runner.awake.Members(); n != 0 {
 		t.Fatalf("the failed rejoin's turn is a keep-awake member: %d", n)
+	}
+}
+
+// A holder the last scan could not read the registration of (Incomplete) may
+// run unlisted: its absence from the listing is not proof it exited, so a
+// failed rejoin's holder stays counted and in the record, and nothing starts
+// beside it, until a complete scan shows it gone.
+func TestAgyIncompleteScanDoesNotCountAFailedRejoinsHolderGone(t *testing.T) {
+	agyReplayPrep = func(h *leadHarness, holder string) {
+		h.holders.set(func() { h.holders.holders[holder].unlisted, h.holders.incomplete = true, true })
+	}
+	t.Cleanup(func() { agyReplayPrep = nil })
+	r := startAgyUnresolvedReplay(t, 500*time.Millisecond, false, "", rejoinRefused, func(*Record) {})
+	defer r.release()
+	c := r.h.runner.conv(r.first)
+	c.do(func() {})
+	time.Sleep(200 * time.Millisecond) // a few beats' retries
+	c.do(func() {})
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the unlisted holder stopped counting: active=%d", got)
+	}
+	if got := r.h.holders.opCount("launch"); got != r.launches {
+		t.Fatalf("a process started beside a holder the scan could not read: launches %d -> %d", r.launches, got)
+	}
+	if rec := r.h.record(r.first); rec.HolderID != r.holder || !rec.TurnOpen {
+		t.Fatalf("the record forgot the holder or its turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+	}
+	if st := r.h.state(r.second); st.QueuePosition != 1 {
+		t.Fatalf("the queued worker was admitted: %+v", st)
+	}
+	// A later complete scan shows the holder absent: now it is gone.
+	r.h.holders.set(func() { r.h.holders.incomplete = false })
+	eventually(t, "the holder known gone and the queued worker started", func() bool {
+		return r.h.holders.opCount("launch") == r.launches+1 && r.h.state(r.second).QueuePosition == 0
+	})
+	if rec := r.h.record(r.first); rec.HolderID != "" || rec.TurnOpen {
+		t.Fatalf("the gone holder stayed in the record: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+	}
+}
+
+// The same holds for a rejoin whose transport attached: a holder absent from
+// the first scan's incomplete listing is not a process that ended, so its
+// unresolved replay keeps counting and nothing starts beside it, until a
+// complete scan lacks it.
+func TestAgyIncompleteScanDoesNotEndARejoinedHoldersTurn(t *testing.T) {
+	agyReplayPrep = func(h *leadHarness, holder string) {
+		h.holders.set(func() { h.holders.holders[holder].unlisted, h.holders.incomplete = true, true })
+	}
+	t.Cleanup(func() { agyReplayPrep = nil })
+	r := startAgyUnresolvedReplay(t, 500*time.Millisecond, false, "", "", func(*Record) {})
+	defer r.release()
+	c := r.h.runner.conv(r.first)
+	c.do(func() {})
+	time.Sleep(200 * time.Millisecond)
+	c.do(func() {})
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the unlisted holder's turn stopped counting: active=%d", got)
+	}
+	if got := r.h.holders.opCount("launch"); got != r.launches {
+		t.Fatalf("a process started beside a holder the scan could not read: launches %d -> %d", r.launches, got)
+	}
+	if rec := r.h.record(r.first); rec.HolderID != r.holder || !rec.TurnOpen {
+		t.Fatalf("the record forgot the holder or its turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+	}
+	r.h.holders.set(func() { r.h.holders.incomplete = false })
+	eventually(t, "the holder known gone and the queued worker started", func() bool {
+		return r.h.holders.opCount("launch") == r.launches+1 && r.h.state(r.second).QueuePosition == 0
+	})
+}
+
+// A held agy worker that owns a live exec job keeps holding its done report
+// when a child's report opens its successor turn: the held turn is superseded
+// by the successor, which reports later, not published at the successor's
+// send.
+func TestAgyHeldWorkerKeepsItsReportForALiveExecJobAtAChildReport(t *testing.T) {
+	h, got := workerRecoveryHarness(t, BackendAgy)
+	jobs := newFakeExecJobs()
+	h.runner.BindExecJobs(jobs)
+	id, holder := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	jobs.set(id, 1)
+	h.runner.ExecJobsChanged()
+	completeRecoveryWorker(t, h, BackendAgy, holder)
+	c := h.runner.conv(id)
+	eventually(t, "the done turn held for the live job", func() bool {
+		var held bool
+		c.do(func() { held = c.heldRes != nil })
+		return held
+	})
+	c.do(func() {
+		c.update(func(rec *Record) { rec.Reports = append(rec.Reports, "child result") })
+		c.signalInbox()
+	})
+	eventually(t, "the child report's successor turn", func() bool { return len(agyPromptIDs(h, holder)) == 2 })
+	c.do(func() {})
+	if reps := got.list(); len(reps) != 0 {
+		t.Fatalf("the held report was published at the successor's send while its exec job runs: %+v", reps)
 	}
 }

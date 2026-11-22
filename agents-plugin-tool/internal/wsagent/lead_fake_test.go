@@ -90,6 +90,9 @@ type fakeHolder struct {
 	// an earlier daemon left is listed from the first scan on, as the real
 	// manager learns its holders by scanning.
 	known bool
+	// unlisted keeps the holder out of every listing and scan: one the
+	// manager could not read the registration of (wsholder.Listing.Incomplete).
+	unlisted bool
 }
 
 // fakeHolders is a HolderHost with no process behind it. Holders outlive
@@ -213,7 +216,7 @@ func (f *fakeHolders) Scan() {
 	defer f.mu.Unlock()
 	for _, id := range f.order {
 		h := f.holders[id]
-		if h == nil {
+		if h == nil || h.unlisted {
 			continue
 		}
 		h.known = true
@@ -240,7 +243,7 @@ func (f *fakeHolders) List() wsholder.Listing {
 	out := wsholder.Listing{Incomplete: f.incomplete}
 	for _, id := range f.order {
 		h := f.holders[id]
-		if h == nil || !h.known {
+		if h == nil || !h.known || h.unlisted {
 			continue
 		}
 		info := wsholder.Info{ID: h.id, PID: 9000 + h.pid, Attached: h.attached, Session: h.session}
