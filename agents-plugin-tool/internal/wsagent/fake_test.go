@@ -36,6 +36,21 @@ type fakeBackend struct {
 	// sendHook, when set, runs inside every send, before the text is
 	// delivered: what a harness does while it takes a prompt.
 	sendHook func(text string)
+	// sendGate, when set, holds every Send until released (gateSends).
+	sendGate *gate
+}
+
+// gateSends holds every Send until the gate is released.
+func (b *fakeBackend) gateSends(t *testing.T) *gate {
+	g := newGate(t, func() {
+		b.mu.Lock()
+		b.sendGate = nil
+		b.mu.Unlock()
+	})
+	b.mu.Lock()
+	b.sendGate = g
+	b.mu.Unlock()
+	return g
 }
 
 // takeSendFailure reports whether the next send fails (failSends).
@@ -243,6 +258,14 @@ func (p *fakeProc) Send(text string) error {
 		p.backend.mu.Unlock()
 		if hook != nil {
 			hook(text)
+		}
+	}
+	if p.backend != nil {
+		p.backend.mu.Lock()
+		g := p.backend.sendGate
+		p.backend.mu.Unlock()
+		if g != nil {
+			g.wait()
 		}
 	}
 	if p.backend != nil && p.backend.takeSendFailure() {

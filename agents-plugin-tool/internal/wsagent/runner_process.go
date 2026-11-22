@@ -52,6 +52,13 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	c.slotSending = true
 	c.syncSlot()
 	defer func() { c.slotSending = false }()
+	// The prompt is a keep-awake member while its send is in flight. A
+	// successful send's caller opens the turn (beginTurn, or compactCommand
+	// for a native compaction) before the loop step ends, so membership
+	// carries over; a failed one is dropped by that step's sync.
+	c.awakeSending = true
+	c.syncAwake()
+	defer func() { c.awakeSending = false }()
 	heldAgy := c.record().heldAgyWorker()
 	startedAt := c.r.opts.Now().UnixMilli()
 	if err := send(); err != nil || !heldAgy {
@@ -630,6 +637,16 @@ func (c *conv) reattach() {
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
 		if rec.Lead {
+			// No process came back, so no replay will ever settle the turn
+			// the record showed open: end the replay and drop that turn, or
+			// the keep-awake membership it froze would hold the assertion
+			// for good.
+			c.replaying = false
+			if c.turn {
+				c.setStatus(func() { c.turn = false })
+				c.live.applyQuiet(wslive.Event{Kind: wslive.KindTurnEnd})
+			}
+			c.publishAwake(c.wantAwake())
 			return
 		}
 		// The recovery ends after the first scan (checkReattach), instead of
@@ -647,6 +664,9 @@ func (c *conv) reattach() {
 				c.lostRejoinTurn()
 			}
 		}
+		// The failure leaves keep-awake membership now (wantAwake: rejoinErr
+		// set), not after the scan; the slot stays counted (rejoinFailed).
+		c.publishAwake(c.wantAwake())
 	}
 }
 
@@ -684,6 +704,7 @@ func (c *conv) lostRejoinTurn() {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
 	}
 	c.syncSlot()
+	c.syncAwake()
 }
 
 // checkReattach tells a rejoined process where the holder's replay ends,

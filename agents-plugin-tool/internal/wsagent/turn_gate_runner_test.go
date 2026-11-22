@@ -736,6 +736,10 @@ type agyUnresolvedReplay struct {
 	stopFirst     func()
 }
 
+// agyReplayAwake, when set, is the keep-awake backend the restarted runner of
+// startAgyUnresolvedReplay runs over, with the setting on.
+var agyReplayAwake *fakeAwake
+
 // startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
 // of the restarted daemon; blockFirst blocks the first worker's loop (as
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
@@ -821,7 +825,14 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 			return file, nil
 		})
 	}
+	if agyReplayAwake != nil {
+		h.opts.keepAwake = agyReplayAwake
+		setKeepAwake(t, h.opts.Config, "true")
+	}
 	h.startAt("http://127.0.0.1:1")
+	if agyReplayAwake != nil {
+		h.runner.ReloadGlobalConfig()
+	}
 	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
 	if blockFirst {
 		c := h.runner.conv(first)
@@ -1276,4 +1287,29 @@ func TestAgyLeadToolCallOfAReplacedProcessGenerationLeavesTheSlot(t *testing.T) 
 	}
 	live.Ready(context.Background())
 	live.End()
+}
+
+// Both accountings fire when a cap-harness worker's rejoin fails while its
+// holder cannot be ended: the keep-awake membership drops at once (the dead
+// turn must not hold the machine awake while the scan runs), and the slot stays
+// counted (the holder may still run a turn) with the worker queued behind it
+// waiting, until the holder is ended.
+func TestAgyFailedRejoinDropsKeepAwakeButKeepsTheSlotCounted(t *testing.T) {
+	fake := &fakeAwake{}
+	agyReplayAwake = fake
+	t.Cleanup(func() { agyReplayAwake = nil })
+	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinStuck, func(*Record) {})
+	defer r.release()
+	eventually(t, "the live holder counted and the queued worker waiting", func() bool {
+		return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+	})
+	awaitAwake(t, r.h.runner, fake, 0, false)
+	// Stays so past the heartbeat's retries of the stuck holder.
+	r.h.runner.conv(r.first).do(func() {})
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the failed rejoin's holder stopped counting: active=%d", got)
+	}
+	if n := r.h.runner.awake.Members(); n != 0 {
+		t.Fatalf("the failed rejoin's turn is a keep-awake member: %d", n)
+	}
 }

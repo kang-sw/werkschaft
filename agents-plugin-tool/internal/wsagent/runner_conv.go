@@ -313,6 +313,11 @@ type conv struct {
 	// first Send (or close), so awakeLocked counts a newly registered spawn
 	// with no gap after pendingSpawns handoff. Under mu.
 	spawnPending bool
+	// Keep-awake membership (keep_awake.go), loop-owned: awakeMember is what
+	// this instance last published, awakeSending is set while a standalone
+	// prompt's send is in flight.
+	awakeMember  bool
+	awakeSending bool
 
 	// Turn settles (spawn.go). sends counts Runner.Send's messages and
 	// settled is the last settled turn, settleC closed and replaced at each
@@ -631,6 +636,9 @@ func (c *conv) loop() {
 	defer close(c.done)
 	defer c.live.closeSlot()
 	defer c.releaseSlot()
+	// Whatever way the loop ends (close, hand-off, shutdown), this
+	// instance's membership goes with it.
+	defer c.publishAwake(false)
 	defer func() {
 		c.stopCompactWatchdog()
 		c.stopModelWaitTimer()
@@ -665,6 +673,9 @@ func (c *conv) loop() {
 		return
 	}
 	c.syncSlot()
+	// A rejoined child whose record shows its turn open runs it under a
+	// trusted holder: publish that before the replay settles it.
+	c.publishAwake(c.wantAwake())
 	for {
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, spawnC, bgGraceC <-chan time.Time
 		leverC = c.leverC
@@ -766,6 +777,7 @@ func (c *conv) loop() {
 			return
 		}
 		c.syncSlot()
+		c.syncAwake()
 		if c.settle() {
 			return
 		}
@@ -1418,6 +1430,9 @@ func (c *conv) kickInput() {
 	// The turn counts from here, before the send: the harness may work on the
 	// prompt, and call ws tools, before the send returns.
 	c.syncSlot()
+	// The admitted turn is a keep-awake member before its send is tried; a
+	// failed send clears turn below, and the loop step's sync drops it.
+	c.syncAwake()
 	// The turn reaches the page only once its send went through: a failed
 	// send leaves no user entry or turn line of its own (its error shows),
 	// so its retry shows the message once. The process's events for the
