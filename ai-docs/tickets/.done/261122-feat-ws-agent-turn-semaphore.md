@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: a6b1ef3c13a78477
 sage-review-completeness-reviewed: a6b1ef3c13a78477
+completed: 2026-11-22
 ---
 
 # Agent turn semaphore
@@ -249,3 +250,93 @@ Verification:
   tail's cap permits admission. After admitting the head, check the next
   worker against its own cap using the updated shared count. Verify a
   cap-`0` request can enter while a finite-cap worker waits.
+
+### Result (4ff301b15) - 2026-11-22
+
+Implemented S1–S16 in one phase (commits `5d0897022` config key, `6452d3df4`
+semaphore, `4ff301b15` review fix).
+
+**What landed**
+
+- `wsagent/turn_gate.go`: the daemon-wide per-harness count plus worker FIFO,
+  all under one `turnGate.mu` that no code holds across a wait, file access or
+  call into a conversation (conversations are woken through `slotC`/`inboxC`
+  after unlock). Liveness is derived from `c.turn || c.compactCommand` by
+  `syncSlot` (loop thread: end of every iteration, top of `kick`, before the
+  loop, `processEnded`, loop exit), so completion, cancellation, failure, EOF
+  and process replacement release exactly once without per-site hooks; a
+  counted slot that is not live is a reservation, returned by
+  `dropIdleReservation`. A turn generation bumps on each live transition.
+- Admission (`admitTurn`) sits in `kickInput` after the nothing-to-send check
+  and before process start, inbox drain, prompt-boundary persistence, the
+  active mark and any timer (S16), and in the three standalone compaction
+  branches and the compaction nudge before they mutate state. Leads, cap-0
+  sessions and unsolicited ACP wakes count without waiting; sends inside a live
+  turn (watchdog continue, native retry, ws continue, steers) reuse its slot.
+- `mcp.Server` begins accounting for each qualifying `tools/call` at ingress
+  (alias-aware; nested `call` counts once as the outer call; schema-only `call`,
+  `initialize` and `dashboard.*` do not) and `Ready` takes the slot again before
+  any reply (result, early error or recovered panic), 20 s bound, lead and HTTP
+  cancel counting without waiting, outside the response writer lock. Attribution
+  is `ServerOptions.Conversation` alone (set only by `ResolveMCPToken`);
+  `cmd/ws-mcp/proxy.go` adapts the Runner. `holdsNotices` also holds while a
+  tool group released the slot and has not counted it again.
+- Cap: `agy.max_concurrent_turns` (integer ≥ 0, default 0) in both agy
+  manifests, settings catalog, all 11 locale tables, adapter read limits and
+  the `ws-mcp.md` manifest sentence; this repository's `.ws-workflow/config.json`
+  sets `"agy.max_concurrent_turns": "3"`. The cap is read from the requesting
+  session's layered config when its process starts and cached per process.
+- Status: `State.QueuePosition`, `AgentStatus` `queued`, `agent.list` text
+  `queued for agy slot (#n)`, and the child's rail row label suffix
+  ` - queued for agy slot (#n)` (the existing row label, no new component).
+
+**Compatibility (T0).** The key is additive. Daemons from this change on read
+it (`conv.loadTurnCap`) and any version's `config.tune`/dashboard writes it
+into the layered `overrides` map. Versions up to v0.50.8 have no reader and
+treat it as an unknown generic `Overrides` entry; the old decode/encode path
+keeps unknown keys, so reopening keeps the override after an intervening
+old-version config edit (`TestAgyRepositoryOverrideCapsAtThreeAndSurvivesAnOlderConfigEdit`
+reads this repository's own file as `3`, performs an unrelated repo-scope
+edit, and reads `3` again). MCP shapes are unchanged.
+
+**Verification** (tests in `wsagent/turn_gate_test.go`,
+`turn_gate_runner_test.go`, `mcp/turn_calls_test.go`)
+
+- `go test ./internal/wsagent -run 'TestTurnGate|TestMCPCall|TestAgy…' -race`: pass
+  (gate: per-harness count, FIFO, head-cap/tail rule, cap-0 bypass, lead
+  non-blocking, lead frees slot for children, cancelled waits, exactly-once
+  release, S4/S14 overlap/bound/lead/cancel/late-result/replaced turn,
+  unsolicited wake while queued; runner: queue before input/timers/process,
+  FIFO positions, cancelled input, completion steer vs wake, watchdog continue,
+  standalone compaction queueing with request intact, EOF and terminal failure,
+  runner replacement rebuild with a running replayed turn, lead tool-call hold,
+  worker tool-call release, `agent.list` and rail label).
+- `go test ./internal/wsagent -count=1` on the final code tree: `ok` (282.8 s,
+  shared machine at load ~20; an earlier run on an idle-ish tree: `ok` 146.8 s).
+- `go test ./internal/mcp -run TestTurnCalls -race`: pass (qualifying set,
+  envelope once, attribution by binding only, reply held while unrelated reply
+  flows, panic reply, client cancel).
+- `generate-package-assets.py --check` and `go test ./internal/mcp
+  ./internal/wsi18n ./internal/wspackage -run 'Settings|Manifest|Agy'`: pass.
+- Pre-existing reds, identical on base `474f3a301` (run in a detached base
+  checkout): `mcp` `TestPlaybookPrintGoldenExplore{Claude,Codex,Unknown,Junk}Harness`,
+  `TestWaitingOnNudgeProductionTicketTreeRestartAndReblock`,
+  `TestWhiteboardCommandAcceptanceFirstTextRetryAndSequence`; `cmd/ws-mcp`
+  `TestProxyWhiteboardLinkHasNoLoginCode`,
+  `TestWhiteboardConstructionBeforeDashboardBind`; `wsdashboard`
+  `TestWideExplorerRouting`, `TestShellStreamsTheRailAndItsFramesTheirRegions`;
+  `wsagent` `TestAgyLeadOverACP` under `-race` and the flaky
+  `TestDaemonStartDeletesAnExpiredSubtreeWithoutALoop` (fails 27/30 on base,
+  20/30 here, in isolation).
+
+**Decisions**
+
+- Quiet window: a tool call that arrives between a turn's send and the loop's
+  next sync is uncounted for that call; accepted (far below model latency).
+- A worker's queued claim is dropped when its harness starts a turn on its own;
+  its input asks again at that turn's end (tail position).
+- Intake-failure replies (S14) cannot occur for a counted call: `op.await`
+  fails only for `dashboard.intake`, which is excluded; the shared `reply`
+  path still covers them.
+- A granted-but-unused claim keeps its unit while `canKick` is false
+  (replaying, steered input, lever hold); bounded by those short states.
