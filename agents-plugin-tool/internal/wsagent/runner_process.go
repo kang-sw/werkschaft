@@ -41,34 +41,24 @@ func (c *conv) setPromptBoundary(rec *Record, startedAt int64, reportable bool) 
 	rec.TurnStartSeq = max(c.seq, c.lineOpen)
 }
 
-func (c *conv) restorePromptBoundary(before Record) {
-	c.update(func(rec *Record) {
-		rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = before.TurnOpen, before.TurnStartedAt, before.TurnStartSeq
-	})
-}
-
 // sendStandalonePrompt persists the boundary for prompts sent outside the
 // inbox drain. Internal prompts wait for ACP without opening a parent result.
+// The boundary is recorded only once the holder accepted the prompt: one
+// recorded before it would leave a successor waiting for a response to a
+// prompt that never reached the harness.
 func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	// The turn counts before the send, as an ordinary turn does: a failed
 	// send ends it at the loop's next sync.
 	c.slotSending = true
 	c.syncSlot()
 	defer func() { c.slotSending = false }()
-	before := c.record()
-	if !before.heldAgyWorker() {
-		return send()
+	heldAgy := c.record().heldAgyWorker()
+	startedAt := c.r.opts.Now().UnixMilli()
+	if err := send(); err != nil || !heldAgy {
+		return err
 	}
-	err := c.update(func(rec *Record) { c.setPromptBoundary(rec, c.r.opts.Now().UnixMilli(), reportable) })
-	if err != nil {
-		err = fmt.Errorf("persist turn start: %w", err)
-	} else {
-		err = send()
-	}
-	if err != nil {
-		c.restorePromptBoundary(before)
-	}
-	return err
+	c.update(func(rec *Record) { c.setPromptBoundary(rec, startedAt, reportable) })
+	return nil
 }
 
 // startProcess resolves the profile again (it may have changed since the
@@ -610,19 +600,21 @@ func (c *conv) reattach() {
 	if err != nil {
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
-		if c.proc == nil && !rec.Lead && turnCapKey(rec.Backend) != "" {
-			// Only for a harness with a turn cap: no process rejoined, so no
-			// replay will end, and the conversation takes input again (its
-			// next start ends the holder first). Its holder may still run a
-			// turn, which counts toward the cap, and the restored turn stays
-			// open, until the first holder scan ends the holder or finds it
-			// gone (retireHolder). Any other harness behaves as before the
-			// cap: replaying stays set, so nothing starts beside the holder
-			// the record still names.
-			c.replaying, c.replayAsked = false, false
+		if rec.Lead {
+			return
+		}
+		// The recovery ends after the first scan (checkReattach), instead of
+		// waiting on a replay with no process.
+		c.rejoinErr = err.Error()
+		if c.proc == nil && turnCapKey(rec.Backend) != "" {
+			// A harness with a turn cap: the holder may still run a turn, which
+			// counts toward the cap, and the restored turn stays open, until the
+			// first holder scan ends the holder or finds it gone (retireHolder
+			// by endFailedRejoin, after checkReattach settled the turn).
 			c.rejoinFailed = true
 			if c.r.opts.Holders == nil {
-				// No holder scan will come to end or find it gone.
+				// No holder scan will come to end or find it gone, nor to end
+				// the recovery.
 				c.lostRejoinTurn()
 			}
 		}
@@ -644,26 +636,23 @@ func (c *conv) endFailedRejoin() {
 	}
 }
 
-// lostRejoinTurn ends the turn a failed rejoin restored, once its holder is
-// known gone (retireHolder ended it or found it unlisted): startConvWith set
-// c.turn from the record before reattach, and with no process nothing else
-// ends it. It is recorded as a dead holder's turn is (interrupted); the steers
-// the lost turn never took are queued again, as a process end does.
+// lostRejoinTurn ends the recovery of a failed rejoin once its holder is known
+// gone (retireHolder ended it or found it unlisted): startConvWith set c.turn
+// from the record before reattach, and with no process nothing else ends it.
+// The turn fails with the rejoin's error and the per-process state restored
+// for the held process (an internal compaction turn, steers the lost turn never
+// took) is cleaned up, as checkReattach does for a harness without a cap; it
+// waits for the holder so that a turn the holder may still run is not
+// recorded as lost.
 func (c *conv) lostRejoinTurn() {
 	c.rejoinFailed = false
-	c.interrupted()
-	internal := c.compactInternalTurn
-	c.compactInternalTurn = false
-	if c.turn {
-		// A turn with no open record (a harness-initiated one).
-		c.setStatus(func() { c.turn = false })
+	reason := c.rejoinErr
+	c.rejoinErr = ""
+	// A turn with no open record (a harness-initiated one).
+	stray := c.turn && !c.rec.TurnOpen
+	c.recoveryFailed("rejoin: " + reason)
+	if stray {
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	}
-	if internal {
-		c.clearAgyInternalPrompt()
-	}
-	if c.requeueSteered() && !c.closed && !c.quitting {
-		c.signalInbox()
 	}
 	c.syncSlot()
 }
@@ -675,6 +664,15 @@ func (c *conv) lostRejoinTurn() {
 func (c *conv) checkReattach() {
 	// Before the first scan an unlisted holder may be one not attached yet;
 	// holdersScanned asks again after it.
+	if c.replaying && c.proc == nil && c.rejoinErr != "" && !c.rejoinFailed && c.r.scanDone() {
+		// A worker rejoin that failed (reattach) has no process to replay
+		// into. End the recovery so the start put off until the scan runs;
+		// it ends the held process first (retireHolder).
+		reason := "rejoin: " + c.rejoinErr
+		c.rejoinErr = ""
+		c.recoveryFailed(reason)
+		return
+	}
 	if !c.replaying || c.replayAsked || c.proc == nil || !c.r.scanDone() {
 		return
 	}
@@ -833,7 +831,15 @@ func (c *conv) recoveryFailed(reason string) {
 	if c.rec.TurnOpen {
 		c.settleTurn(TurnFailed, text, c.turnMark)
 	}
+	hadProc := c.proc != nil
 	c.stopProcess("")
+	if !hadProc {
+		// A failed rejoin has no process, so stopProcess returned before
+		// processEnded; the state restored for the held process (an
+		// internal compaction turn, steered reports) still needs that
+		// end-of-process cleanup, or it discards or blocks the next turn.
+		c.processEnded()
+	}
 	c.r.revokeToken(c.rec.ReplyID)
 	if c.rec.Capability != "" || c.rec.MCPToken != "" {
 		c.update(func(rec *Record) { rec.Capability = ""; rec.forgetMCP() })

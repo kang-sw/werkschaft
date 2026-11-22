@@ -891,7 +891,7 @@ func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
 
 // A worker whose record keeps an open turn, and whose rejoin fails (the
 // attach is refused), has no process to end that turn once its holder is
-// ended by the first scan: the turn is then recorded as interrupted as a dead
+// ended by the first scan: the turn is then recorded as failed by the rejoin, as a dead
 // holder's is, it holds no slot, and the worker waiting behind it starts
 // (cap 1).
 func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
@@ -907,8 +907,8 @@ func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
-		t.Fatalf("the lost turn is not recorded as interrupted: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || !strings.Contains(rec.LastTurn.Result.Error, "rejoin: attach refused") {
+		t.Fatalf("the lost turn is not recorded as failed by the rejoin: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
 	}
 }
 
@@ -942,19 +942,18 @@ func TestAgyFailedRejoinCountsALiveHolderUntilItIsEnded(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if open && (!rec.TurnOpen || (rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnInterrupted)) {
+			if open && (!rec.TurnOpen || (rec.LastTurn != nil && rec.LastTurn.Result.Status == TurnFailed)) {
 				t.Fatalf("a turn of a holder still alive was recorded as lost: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
 			}
 		})
 	}
 }
 
-// Only a harness with a turn cap needs its failed rejoin's holder counted and
-// ended: a worker of any other harness keeps the base behavior, where the
-// first scan leaves a holder the record still names alone (a replacement
-// daemon that cannot attach, e.g. its PATH lacks the executable, must not
-// kill a running turn).
-func TestFailedRejoinOfAWorkerWithoutATurnCapKeepsItsHolder(t *testing.T) {
+// Only a harness with a turn cap counts a failed rejoin's holder and defers
+// the lost turn until it is ended: a worker of any other harness ends its
+// recovery at the first scan (checkReattach), failing the open turn at once,
+// and leaves the holder to the worker's next start, which ends it first.
+func TestFailedRejoinOfAWorkerWithoutATurnCapEndsItsRecoveryAtTheScan(t *testing.T) {
 	for _, pending := range []bool{false, true} {
 		name := "open turn"
 		if pending {
@@ -986,18 +985,28 @@ func TestFailedRejoinOfAWorkerWithoutATurnCapKeepsItsHolder(t *testing.T) {
 			reg.Backend = attachRefusingBackend{reg.Backend}
 			h.opts.Backends[BackendCodex] = reg
 			h.startAt("http://127.0.0.1:1")
-			eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
-			h.runner.conv(id).do(func() {})
-			time.Sleep(300 * time.Millisecond)
-			h.runner.conv(id).do(func() {})
+			wait(t, "the first holder scan", h.runner.rejoined)
+			conv := h.runner.conv(id)
+			if pending {
+				// The queued input starts the worker, which ends the holder first.
+				eventually(t, "the next start ended the holder and launched", func() bool {
+					return h.holders.opCount("stop "+holder) == 1 && h.holders.opCount("launch") == launches+1
+				})
+				return
+			}
+			eventually(t, "the failed rejoin ended the recovery", func() bool {
+				var replaying, turn bool
+				conv.do(func() { replaying, turn = conv.replaying, conv.turn })
+				rec := h.record(id)
+				return !replaying && !turn && !rec.TurnOpen && rec.LastTurn != nil &&
+					rec.LastTurn.Result.Status == TurnFailed && strings.Contains(rec.LastTurn.Result.Error, "rejoin: attach refused")
+			})
+			conv.do(func() {})
 			if got := h.holders.opCount("stop " + holder); got != 0 {
-				t.Fatalf("the holder of a failed rejoin of a harness with no turn cap was stopped %d times", got)
+				t.Fatalf("a harness with no turn cap ended the holder with no start asking: stopped %d times", got)
 			}
 			if got := h.holders.opCount("launch"); got != launches {
-				t.Fatalf("a process started beside the holder the record names: launches %d -> %d", launches, got)
-			}
-			if rec := h.record(id); rec.HolderID != holder || (!pending && !rec.TurnOpen) {
-				t.Fatalf("the record lost its holder or open turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+				t.Fatalf("a process started with nothing to run: launches %d -> %d", launches, got)
 			}
 		})
 	}
@@ -1024,8 +1033,8 @@ func TestAgyFailedRejoinRetriesAHolderItCouldNotEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnInterrupted {
-		t.Fatalf("the lost turn is not recorded as interrupted: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
+	if rec.TurnOpen || rec.LastTurn == nil || rec.LastTurn.Result.Status != TurnFailed || !strings.Contains(rec.LastTurn.Result.Error, "rejoin: attach refused") {
+		t.Fatalf("the lost turn is not recorded as failed by the rejoin: open=%v last=%+v", rec.TurnOpen, rec.LastTurn)
 	}
 }
 

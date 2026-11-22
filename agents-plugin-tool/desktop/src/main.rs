@@ -8,6 +8,7 @@ mod accelerator;
 mod close;
 mod daemon;
 mod daemon_package;
+mod downloads;
 mod endpoint;
 #[cfg(all(test, unix))]
 mod full_stop_e2e;
@@ -84,6 +85,7 @@ fn build_webview(
                 }
             }
         })
+        .on_download(downloads::handler(connection.clone()))
         .on_new_window(move |url, _features| {
             let pin = state.pinned_url();
             match popup(&url, pin.as_ref()) {
@@ -179,6 +181,8 @@ fn open_secondary(app: AppHandle, state: Arc<Connection>, pin: Url, url: Url) {
 
 fn restore_main(app: &AppHandle, connection: &Arc<Connection>) {
     if let Some(window) = app.get_webview_window(close::MAIN_WINDOW) {
+        #[cfg(target_os = "macos")]
+        macos::keep_shown();
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
@@ -362,6 +366,9 @@ fn main() {
             } if close::checks_draft(&label) => {
                 if let Some(window) = app.get_webview_window(&label) {
                     api.prevent_close();
+                    #[cfg(target_os = "macos")]
+                    macos::hide_to_tray(&window);
+                    #[cfg(not(target_os = "macos"))]
                     let _ = window.hide();
                 }
             }
