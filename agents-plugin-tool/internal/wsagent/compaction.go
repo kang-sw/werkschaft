@@ -403,6 +403,9 @@ func (c *conv) compactIdle() bool {
 		if err := c.sendStandalonePrompt(false, func() error { return c.runCommand(cmd) }); err != nil {
 			req.err = err
 			c.compactCommand = false
+			// The failed send gave its turn up: the slot goes back before
+			// anything else asks for one.
+			c.syncSlot()
 			c.stopCompactWatchdog()
 			c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
 			c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
@@ -420,6 +423,7 @@ func (c *conv) compactIdle() bool {
 		c.compactResume = false
 		if err := c.sendStandalonePrompt(!c.compactResumeInternal, func() error { return c.proc.Send(text) }); err != nil {
 			c.compactResumeInternal = false
+			c.syncSlot()
 			c.setStatus(func() { c.lastErr = err.Error() })
 			c.releaseHeld()
 			return false
@@ -440,6 +444,7 @@ func (c *conv) compactIdle() bool {
 		}
 		text := c.renderPendingNote(c.compactNote)
 		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
+			c.syncSlot()
 			c.setStatus(func() { c.lastErr = err.Error() })
 			c.releaseHeld()
 			return false
@@ -651,6 +656,7 @@ func (c *conv) sendCompactionNudge() bool {
 	if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(c.compactNudge.text) }); err != nil {
 		// Leave the crossing unconsumed for the next fresh usage sample.
 		// Ordinary input, if any, can restart the harness.
+		c.syncSlot()
 		c.setStatus(func() { c.lastErr = "send compaction advisory: " + err.Error() })
 		c.stopProcess("")
 		return false

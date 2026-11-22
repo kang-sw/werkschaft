@@ -374,6 +374,49 @@ func TestAgyStandaloneCompactionWaitsForASlotWithItsRequestIntact(t *testing.T) 
 	eventually(t, "queue left", func() bool { return h.state(idle).QueuePosition == 0 })
 }
 
+// A compaction whose command fails to send gave its turn up: its slot goes
+// to the head of the queue, and the worker's own waiting input queues behind
+// it, instead of reusing the slot the failed turn held.
+func TestAgyFailedStandaloneCompactionSendReleasesItsSlotToTheQueue(t *testing.T) {
+	h, _ := agyGateHarness(t, "1")
+	idle, pIdle := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "idle", Tier: "agy.small", Authority: "read-only"})
+	pIdle.reply("idle done")
+	eventually(t, "first worker idle and slot free", func() bool {
+		return h.state(idle).Status == StatusIdle && h.runner.turnGate().active(BackendAgy) == 0
+	})
+	_, pBusy := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "busy", Tier: "agy.small", Authority: "read-only"})
+	resume := false
+	if result := h.runner.Compact(h.record(idle).WSKey, "", &resume); result.Status != "queued" {
+		t.Fatalf("compact result = %+v", result)
+	}
+	eventually(t, "compaction queued behind the busy worker", func() bool { return h.state(idle).QueuePosition == 1 })
+	if _, err := h.runner.Send(idle, "next"); err != nil {
+		t.Fatal(err)
+	}
+	third := spawnAgyWorker(h, "third")
+	eventually(t, "the third worker queued behind the compaction", func() bool { return h.state(third).QueuePosition == 2 })
+	starts := h.backend.startCount()
+	h.backend.setFailSends(1)
+	pBusy.reply("busy done")
+	// The compaction's send fails; the slot it was granted goes on to the
+	// third worker at once.
+	p3 := h.backend.waitProc(t, starts)
+	p3.nextSent(t)
+	eventually(t, "the third worker runs on the slot the failed compaction gave up", func() bool {
+		return h.state(third).QueuePosition == 0 && h.runner.turnGate().active(BackendAgy) == 1
+	})
+	eventually(t, "the worker's own input queued behind the third", func() bool { return h.state(idle).QueuePosition == 1 })
+	if len(pIdle.sent) != 0 {
+		t.Fatalf("the worker's input was sent on the failed compaction's slot: %v", pIdle.sent)
+	}
+	p3.reply("third done")
+	if sent := pIdle.nextSent(t); !strings.Contains(sent, "next") {
+		t.Fatalf("the worker's input = %q", sent)
+	}
+	pIdle.reply("next done")
+	eventually(t, "everything released", func() bool { return h.runner.turnGate().active(BackendAgy) == 0 })
+}
+
 // TestAgyRunnerReplacementRebuildsActiveCountsBeforeAdmittingNewWorkers
 // replaces the runner while an agy worker's turn is unresolved (no end in
 // the holder's replay): the new runner counts it as running, so a new
@@ -410,6 +453,36 @@ func TestAgyRunnerReplacementRebuildsActiveCountsBeforeAdmittingNewWorkers(t *te
 	completeRecoveryWorker(t, h, BackendAgy, holder)
 	eventually(t, "the replayed turn's end frees the slot for the waiting worker", func() bool { return h.state(second).QueuePosition == 0 && h.holders.opCount("launch") == 2 })
 	_ = id
+}
+
+// A worker rejoined with an open turn counts live before its token is
+// restored; its ws tool call, of the generation the restored token carries,
+// still releases the slot.
+func TestAgyRestoredWorkersToolCallReleasesTheReplayedTurnsSlot(t *testing.T) {
+	h, _ := workerRecoveryHarness(t, BackendAgy, true)
+	h.runner.Close()
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, "1", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	h.startAt("http://127.0.0.1:1")
+	id, _ := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+	eventually(t, "the running turn counted", func() bool { return h.runner.turnGate().active(BackendAgy) == 1 })
+	h.runner.Close()
+	h.holders.restart()
+	h.startAt("http://127.0.0.1:1")
+	eventually(t, "the replayed turn counted again", func() bool { return h.runner.turnGate().active(BackendAgy) == 1 })
+	eventually(t, "the restored worker's token registered", func() bool { return h.runner.mcpGen(id) != 0 })
+	gen := h.runner.mcpGen(id)
+	call := h.runner.BeginMCPCall(id, gen)
+	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("a call of the restored process was ignored: active = %d, want 0", got)
+	}
+	call.Ready(context.Background())
+	call.End()
+	if got := h.runner.turnGate().active(BackendAgy); got != 1 {
+		t.Fatalf("the reply must count the turn again: %d", got)
+	}
 }
 
 // TestAgyLeadToolCallFreesItsSlotAndHoldsTheNoticeUntilCountedAgain: a hosted
@@ -551,6 +624,45 @@ func TestAgyUnsolicitedWakeCountsWithoutWaiting(t *testing.T) {
 // turn in that window must neither start nor take a place in the queue until
 // the replay has been counted; then it waits behind the replayed turn.
 func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 0, false, "")
+	defer r.release()
+	if got := r.h.holders.opCount("launch"); got != r.launches {
+		t.Fatalf("a worker started a process while the replay was not counted: launches %d -> %d", r.launches, got)
+	}
+	if pos := r.h.state(r.second).QueuePosition; pos != 0 {
+		t.Fatalf("a held worker took queue place %d before the count was rebuilt", pos)
+	}
+	if got := r.h.runner.turnGate().active(BackendAgy); got != 0 {
+		t.Fatalf("active = %d before the replay reached the runner, want 0 (the test needs a turn only the replay shows)", got)
+	}
+
+	r.release()
+	eventually(t, "the replayed turn counted and the held worker queued behind it", func() bool {
+		return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+	})
+	if got := r.h.holders.opCount("launch"); got != r.launches {
+		t.Fatalf("the held worker started beside the replayed turn: launches %d -> %d", r.launches, got)
+	}
+}
+
+// agyUnresolvedReplay is a daemon that restarted with a cap of 1: the first
+// holder scan is done, a worker's replay (the only thing that shows its turn)
+// is held back by the test, and a second worker's input waits.
+type agyUnresolvedReplay struct {
+	h             *leadHarness
+	first, second string
+	holder        string
+	launches      int
+	release       func()
+	stopFirst     func()
+}
+
+// startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
+// of the restarted daemon; blockFirst blocks the first worker's loop (as
+// holder I/O would) until stopFirst or the test's end; restartCap, when set,
+// is the cap the restarted daemon reads.
+func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string) *agyUnresolvedReplay {
+	t.Helper()
 	h, _ := workerRecoveryHarness(t, BackendAgy, true)
 	h.runner.Close()
 	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
@@ -580,44 +692,91 @@ func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testi
 	if err := writeRecord(dir, rec); err != nil {
 		t.Fatal(err)
 	}
+	if restartCap != "" {
+		if err := resolver.Set(wsconfig.ItemAgyMaxConcurrentTurns, restartCap, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h.holders.gapOnReplay(holder, 1, 2)
 	h.holders.mu.Lock()
 	h.holders.replayGate = make(chan struct{})
 	gate := h.holders.replayGate
 	h.holders.mu.Unlock()
-	opened := false
-	defer func() {
-		if !opened {
-			close(gate)
-		}
-	}()
-	launches := h.holders.opCount("launch")
+	var once sync.Once
+	r := &agyUnresolvedReplay{h: h, first: first, second: second, holder: holder, launches: h.holders.opCount("launch"),
+		release: func() { once.Do(func() { close(gate) }) }}
+	if wait > 0 {
+		old := replayCountWait
+		replayCountWait = wait
+		t.Cleanup(func() { replayCountWait = old })
+	}
+	r.stopFirst = func() {}
 	h.startAt("http://127.0.0.1:1")
 	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
+	if blockFirst {
+		c := h.runner.conv(first)
+		stop := make(chan struct{})
+		started := make(chan struct{})
+		go c.do(func() { close(started); <-stop })
+		<-started
+		var once sync.Once
+		r.stopFirst = func() { once.Do(func() { close(stop) }) }
+		t.Cleanup(r.stopFirst)
+		return r
+	}
 	// The scan's own pass kicks the second worker, whose input still waits:
 	// that is the admission the replay must come before. A start that was
 	// going to happen has by now (the loops answer, after a settling pause).
 	time.Sleep(300 * time.Millisecond)
 	h.runner.conv(second).do(func() {})
 	h.runner.conv(first).do(func() {})
-	if got := h.holders.opCount("launch"); got != launches {
-		t.Fatalf("a worker started a process while the replay was not counted: launches %d -> %d", launches, got)
-	}
-	if pos := h.state(second).QueuePosition; pos != 0 {
-		t.Fatalf("a held worker took queue place %d before the count was rebuilt", pos)
-	}
-	if got := h.runner.turnGate().active(BackendAgy); got != 0 {
-		t.Fatalf("active = %d before the replay reached the runner, want 0 (the test needs a turn only the replay shows)", got)
-	}
+	return r
+}
 
-	close(gate)
-	opened = true
-	eventually(t, "the replayed turn counted and the held worker queued behind it", func() bool {
-		return h.runner.turnGate().active(BackendAgy) == 1 && h.state(second).QueuePosition == 1
-	})
-	if got := h.holders.opCount("launch"); got != launches {
-		t.Fatalf("the held worker started beside the replayed turn: launches %d -> %d", launches, got)
+// The wait for the replays has a real deadline: when it passes while a
+// replay is still unresolved, admission opens and the unresolved turn counts
+// as running, so a finite-cap worker queues instead of starting beside it.
+// With the first conversation's loop blocked as well (holder I/O), the
+// deadline still holds.
+func TestAgyStartupDeadlineOpensAdmissionAndCountsAnUnresolvedReplay(t *testing.T) {
+	for _, blocked := range []bool{false, true} {
+		name := "replay never arrives"
+		if blocked {
+			name = "first conversation's loop blocked"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := startAgyUnresolvedReplay(t, 700*time.Millisecond, blocked, "")
+			defer r.release()
+			eventually(t, "admission opened at the deadline and the unresolved replay counted", func() bool {
+				return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+			})
+			if got := r.h.holders.opCount("launch"); got != r.launches {
+				t.Fatalf("the worker started beside an unresolved replay: launches %d -> %d", r.launches, got)
+			}
+			// The replay arrives later and shows the turn: it holds the one
+			// unit, and its end frees it for the waiting worker.
+			r.stopFirst()
+			r.release()
+			time.Sleep(300 * time.Millisecond)
+			if got := r.h.runner.turnGate().active(BackendAgy); got != 1 {
+				t.Fatalf("the replayed turn holds %d units after the assumption, want 1", got)
+			}
+			completeRecoveryWorker(t, r.h, BackendAgy, r.holder)
+			eventually(t, "the replayed turn's end frees the slot for the waiting worker", func() bool {
+				return r.h.state(r.second).QueuePosition == 0 && r.h.holders.opCount("launch") == r.launches+1
+			})
+		})
 	}
+}
+
+// The hold on admissions is for finite caps only (S15): a worker whose cap is
+// 0 starts at once, while the replay that rebuilds the count is unresolved.
+func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 0, false, "0")
+	defer r.release()
+	eventually(t, "the unlimited worker started during the hold", func() bool {
+		return r.h.holders.opCount("launch") == r.launches+1
+	})
 }
 
 // TestAgyToolCallDuringThePromptSendReleasesTheSlot: a harness may call a ws

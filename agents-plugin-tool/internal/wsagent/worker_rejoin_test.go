@@ -144,6 +144,9 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 				t.Fatal(err)
 			}
 		}
+		// The process's cap was read (a turn started on it); the retirement
+		// ends the process, so the next one reads it again.
+		c.do(func() { c.turnCap() })
 		c.do(c.heartbeat)
 		if stopError == "queued mail" {
 			eventually(t, "queued input wakes without restart", func() bool {
@@ -157,6 +160,14 @@ func testDowngradeRetirement(t *testing.T, stopError string) {
 		}
 	}
 	eventually(t, "silent retirement", func() bool { return h.record(worker.ID).HolderID == "" })
+	if stopError != "" {
+		c := h.runner.conv(worker.ID)
+		c.do(func() {
+			if c.turnCapLoaded {
+				t.Error("a retired process's turn cap stayed cached for its successor")
+			}
+		})
+	}
 	assertSleeping := func() {
 		rec := h.record(worker.ID)
 		if rec.TurnOpen || rec.TurnStartedAt != 0 || rec.HolderID != "" || rec.HostPID != 0 || rec.HolderSeq != 0 || rec.HandedOffAt != "" || rec.ClosedAt != "" || rec.LastTurn != nil {

@@ -67,12 +67,15 @@ type conv struct {
 	mcpCalls atomic.Int64
 	// slot is the conversation's turn-semaphore share (turn_gate.go); the
 	// loop owns the fields after it, and slotC wakes it on a grant.
-	slot          turnSlot
-	slotC         chan struct{}
-	slotWasLive   bool
-	slotReserved  bool
-	slotWaiting   bool
-	slotSending   bool
+	slot         turnSlot
+	slotC        chan struct{}
+	slotWasLive  bool
+	slotReserved bool
+	slotWaiting  bool
+	slotSending  bool
+	// slotAssumed is set by the gate (assumeRunning, under its lock) for a
+	// conversation counted as running while its replay was unresolved.
+	slotAssumed   atomic.Bool
 	turnCapLoaded bool
 	turnCapValue  int
 

@@ -78,6 +78,7 @@ func (c *conv) retireDowngradedWorker(hp holderProcess) bool {
 		return true
 	}
 	c.setStatus(func() { c.proc, c.lastErr = nil, "" })
+	c.dropTurnCap()
 	c.r.revokeToken(rec.ReplyID)
 	c.update(func(rec *Record) {
 		finishActiveTurn(rec, c.r.opts.Now().UnixMilli())

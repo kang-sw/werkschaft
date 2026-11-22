@@ -263,6 +263,19 @@ func (g *turnGate) admit(c *conv, cap int) bool {
 	if w := s.pending; w != nil {
 		if w.state == waiterGranted {
 			s.pending = nil
+			if cap != 0 && g.count[s.harness] > cap {
+				// The grant was taken under a cap this process no longer has
+				// (it ended and read the config again): the count with this
+				// unit is over the cap now, so the claim goes back to the
+				// queue's tail as a new one.
+				s.counted = false
+				g.count[s.harness]--
+				wake = g.drainLocked(s.harness)
+				nw := &turnWaiter{c: c, harness: s.harness, cap: cap, ch: make(chan struct{})}
+				s.pending = nw
+				g.fifo[s.harness] = append(g.fifo[s.harness], nw)
+				return false
+			}
 			return true
 		}
 		if w.cap != cap {
@@ -325,7 +338,9 @@ func (g *turnGate) position(c *conv) int {
 	}
 	n := 0
 	for _, have := range g.fifo[w.harness] {
-		if have.state != waiterWaiting || have.gen != 0 {
+		// A tool result waiting to take its turn's slot again holds a place
+		// in the queue as a turn's admission does.
+		if have.state != waiterWaiting {
 			continue
 		}
 		n++
@@ -385,9 +400,18 @@ func (r *Runner) BeginMCPCall(conversation string, processGen uint64) *MCPCall {
 	if c == nil {
 		return &MCPCall{}
 	}
+	// The process's current generation, read outside the gate's lock.
+	current := r.mcpGen(conversation)
 	g := r.turnGate()
 	g.mu.Lock()
 	s := &c.slot
+	if s.live && s.procGen == 0 && processGen != 0 && processGen == current {
+		// The turn was synced live before its process's token existed (a
+		// rejoined worker restores its token after the replay's turn state
+		// counts): the first call of the process that runs now is its
+		// generation.
+		s.procGen = processGen
+	}
 	if !s.live || s.procGen != processGen {
 		// No turn runs, or the call comes from a process that is not the
 		// one this turn runs on (an old connection's late request).
@@ -477,10 +501,10 @@ func (m *MCPCall) Ready(ctx context.Context) {
 }
 
 // Cancel is the call's cancellation (the client abandoned the request): the
-// turn counts again at once if the call's group gave the slot up and nobody
-// is waiting to take it, whether or not the handler has reached Ready. It
-// ends the call's own wait for a slot, which the caller's context also does,
-// and a later Ready does nothing.
+// turn counts again at once if the call's group gave the slot up, whether or
+// not the handler has reached Ready, and an overlapping call that waits for
+// the slot stops waiting (its context may not end with this one's). A later
+// Ready of this call does nothing.
 func (m *MCPCall) Cancel() {
 	if m == nil || m.c == nil {
 		return
@@ -496,7 +520,17 @@ func (m *MCPCall) Cancel() {
 	g.mu.Lock()
 	s := &c.slot
 	var wake []*conv
-	if s.group == grp && s.live && s.gen == m.gen && grp.released && grp.w == nil {
+	if s.group == grp && s.live && s.gen == m.gen && grp.released {
+		// An overlapping call's wait for the slot ends with it: the
+		// cancellation counts the turn at once, whoever waited.
+		if w := grp.w; w != nil {
+			if w.state == waiterWaiting {
+				g.removeLocked(w)
+				w.state = waiterForced
+				close(w.ch)
+			}
+			grp.w = nil
+		}
 		g.count[s.harness]++
 		s.counted = true
 		grp.released = false
@@ -565,8 +599,16 @@ func (c *conv) syncSlot() {
 		c.cancelTurnWait()
 	}
 	live := c.turnLive()
-	if live == c.slotWasLive && !c.slotReserved {
+	assumed := c.slotAssumed.Load()
+	if assumed && !live && c.replaying && !c.workerRetiring {
+		// Counted as running until the replay says otherwise (assumeRunning).
 		return
+	}
+	if live == c.slotWasLive && !c.slotReserved && !assumed {
+		return
+	}
+	if assumed {
+		c.slotAssumed.Store(false)
 	}
 	capHint := -1
 	var procGen uint64
@@ -596,6 +638,20 @@ func (c *conv) turnCap() int {
 // dropTurnCap forgets the cached cap at a process boundary, so the next
 // admission reads the layered config again.
 func (c *conv) dropTurnCap() { c.turnCapLoaded = false }
+
+// assumeRunning counts a conversation whose holder replay has not yet shown
+// whether its turn runs, as running: the unit it holds stays until the
+// replay ends (syncSlot) or its turn begins.
+func (g *turnGate) assumeRunning(c *conv) {
+	g.mu.Lock()
+	s := &c.slot
+	if !s.counted && !s.live && s.pending == nil {
+		s.counted = true
+		g.count[s.harness]++
+		c.slotAssumed.Store(true)
+	}
+	g.mu.Unlock()
+}
 
 func (c *conv) loadTurnCap() {
 	c.turnCapValue, c.turnCapLoaded = 0, true
@@ -635,14 +691,15 @@ func (c *conv) admitTurn() bool {
 	if c.turnLive() {
 		return true
 	}
-	if c.r.countsHeld() {
+	cap := c.turnCap()
+	if cap != 0 && c.r.countsHeld() {
 		// The first holder scan of this daemon has not finished rebuilding
-		// the turns that run: nothing starts, and nothing queues, until it
-		// has (holdersScanned kicks again).
+		// the turns that run: no finite-cap turn starts, and none queues,
+		// until it has (openCounts kicks again). An unlimited worker's turn
+		// waits for no count.
 		c.slotWaiting = false
 		return false
 	}
-	cap := c.turnCap()
 	ok := c.r.turnGate().admit(c, cap)
 	c.slotWaiting = !ok
 	if ok {

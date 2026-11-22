@@ -643,3 +643,176 @@ func TestQueuedTailWhoseCapBecomesZeroBypassesABlockedHead(t *testing.T) {
 		t.Fatal("the head must be granted once the count falls under its cap")
 	}
 }
+
+// Call A of an overlapping group waits for a slot; call B's cancellation
+// counts the turn at once, and A stops waiting with it (S14).
+func TestMCPCallCancelOfAnOverlappingCallCountsTheTurnWhileAnotherWaits(t *testing.T) {
+	rig := newGateRig(t)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	callA := rig.r.BeginMCPCall("a", 0)
+	callB := rig.r.BeginMCPCall("a", 0)
+	if !rig.g.admit(b, 1) {
+		t.Fatal("b must take the slot the group released")
+	}
+	rig.run(b, 1)
+	done := make(chan struct{})
+	go func() { callA.Ready(context.Background()); close(done) }()
+	eventually(t, "a's result queued for a slot", func() bool {
+		rig.g.mu.Lock()
+		defer rig.g.mu.Unlock()
+		return a.slot.group != nil && a.slot.group.w != nil
+	})
+	callB.Cancel()
+	if rig.active("agy") != 2 {
+		t.Fatalf("the cancel did not count a's turn while another call waited: active = %d, want 2", rig.active("agy"))
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the waiting call kept waiting after its group was counted")
+	}
+	callA.End()
+	callB.End()
+	if rig.active("agy") != 2 {
+		t.Fatalf("a late End changed the count: %d", rig.active("agy"))
+	}
+	rig.end(a)
+	rig.end(b)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after both turns", rig.active("agy"))
+	}
+}
+
+// A turn synced live before its process's token existed (a rejoined worker)
+// still releases its slot for a call of the process that runs now, and only
+// for that process.
+func TestMCPCallAdoptsTheProcessGenerationOfATurnSyncedBeforeItsToken(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1) // procGen 0: no token yet
+	rig.r.mu.Lock()
+	rig.r.mcpTokens = map[string]*mcpToken{"tok": {id: "a", gen: 5}}
+	rig.r.mcpTokenOf = map[string]string{"a": "tok"}
+	rig.r.mu.Unlock()
+	stale := rig.r.BeginMCPCall("a", 4)
+	if rig.active("agy") != 1 {
+		t.Fatalf("a call of another generation released the slot: %d", rig.active("agy"))
+	}
+	stale.End()
+	call := rig.r.BeginMCPCall("a", 5)
+	if rig.active("agy") != 0 {
+		t.Fatalf("a call of the running process was ignored: active = %d, want 0", rig.active("agy"))
+	}
+	call.Ready(context.Background())
+	call.End()
+	if rig.active("agy") != 1 {
+		t.Fatalf("the reply must count the turn again: %d", rig.active("agy"))
+	}
+	rig.end(a)
+}
+
+// A grant taken under the cap an earlier process read is not used once the
+// restarted process reads a smaller one: the claim goes back to the queue.
+func TestGrantedWaiterUnderAStaleCapQueuesAgainWhenTheFreshCapIsSmaller(t *testing.T) {
+	rig := newGateRig(t)
+	x, y, b := rig.conv("x", "agy", false), rig.conv("y", "agy", false), rig.conv("b", "agy", false)
+	for _, c := range []*conv{x, y} {
+		rig.g.admit(c, 3)
+		rig.run(c, 3)
+	}
+	z := rig.conv("z", "agy", false)
+	rig.g.admit(z, 3)
+	rig.run(z, 3)
+	if rig.g.admit(b, 3) {
+		t.Fatal("b must queue at cap 3 with three turns running")
+	}
+	rig.end(z)
+	if !rig.granted(b) {
+		t.Fatal("b must be granted the slot z freed")
+	}
+	// b's process restarted and read cap 1; x and y still run.
+	if rig.g.admit(b, 1) {
+		t.Fatal("b started beside two running turns under a cap of 1")
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("the stale grant's unit was kept: active = %d, want 2", rig.active("agy"))
+	}
+	if rig.g.position(b) != 1 {
+		t.Fatalf("b's claim is not queued again: position %d", rig.g.position(b))
+	}
+	rig.end(x)
+	if rig.granted(b) {
+		t.Fatal("b granted with one turn still running at cap 1")
+	}
+	rig.end(y)
+	if !rig.granted(b) {
+		t.Fatal("b must be granted once nothing runs")
+	}
+}
+
+// A worker queued behind a tool result's wait for its turn's slot is behind
+// it in the position it reports.
+func TestQueuePositionCountsAToolResultWaitingAhead(t *testing.T) {
+	rig := newGateRig(t)
+	a, b, c := rig.conv("a", "agy", false), rig.conv("b", "agy", false), rig.conv("c", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a", 0)
+	if !rig.g.admit(b, 1) {
+		t.Fatal("b must take the released slot")
+	}
+	rig.run(b, 1)
+	go call.Ready(context.Background())
+	eventually(t, "a's result queued", func() bool {
+		rig.g.mu.Lock()
+		defer rig.g.mu.Unlock()
+		return a.slot.group != nil && a.slot.group.w != nil
+	})
+	if rig.g.admit(c, 1) {
+		t.Fatal("c must queue")
+	}
+	if got := rig.g.position(c); got != 2 {
+		t.Fatalf("c's position = %d, want 2 behind a's waiting tool result", got)
+	}
+	rig.end(b)
+	call.End()
+	rig.end(a)
+}
+
+// A conversation counted as running while its replay was unresolved gives
+// the unit back when the replay ends with no turn, and keeps it while the
+// replay runs.
+func TestAssumedRunningConversationReleasesWhenItsReplayEndsWithoutATurn(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	a.replaying = true
+	rig.g.assumeRunning(a)
+	if rig.active("agy") != 1 {
+		t.Fatalf("an unresolved replay was not counted: %d", rig.active("agy"))
+	}
+	a.syncSlot()
+	if rig.active("agy") != 1 {
+		t.Fatalf("the unit went back while the replay still runs: %d", rig.active("agy"))
+	}
+	a.replaying = false
+	a.syncSlot()
+	if rig.active("agy") != 0 {
+		t.Fatalf("the unit stayed after the replay ended with no turn: %d", rig.active("agy"))
+	}
+	// A replay that shows a turn keeps the one unit.
+	a.replaying = true
+	rig.g.assumeRunning(a)
+	a.replaying, a.turn = false, true
+	a.syncSlot()
+	if rig.active("agy") != 1 {
+		t.Fatalf("the replayed turn must hold exactly one unit: %d", rig.active("agy"))
+	}
+	a.turn = false
+	a.syncSlot()
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after the turn", rig.active("agy"))
+	}
+}

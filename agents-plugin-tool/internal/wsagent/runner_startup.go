@@ -319,29 +319,83 @@ var replayCountWait = 30 * time.Second
 // holder scan and its replays to rebuild which turns run.
 func (r *Runner) countsHeld() bool { return r.countHold.Load() }
 
-// openCounts ends the hold on worker admissions once every rejoined
-// conversation of convs has replayed its holder's records (a replay that
-// does not end within replayCountWait, or a daemon that closes, ends the
-// wait), then asks each conversation to submit what it held back.
+// openCounts ends the hold on finite-cap admissions once every rejoined
+// conversation of convs has replayed its holder's records, then asks each
+// conversation to submit what it held back. The wait is bounded by
+// replayCountWait whatever the conversations' loops do: a loop that is busy
+// (holder I/O) does not answer, and does not hold admission past the limit.
+// A conversation still unresolved at the limit is counted as running, and
+// its unit returns when its replay ends or its turn begins (assumeRunning).
+// A daemon that closes ends the wait.
 func (r *Runner) openCounts(convs []*conv) {
-	deadline := time.Now().Add(replayCountWait)
+	type answer struct {
+		c       *conv
+		pending bool
+	}
+	timer := time.NewTimer(replayCountWait)
+	defer timer.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	answers := make(chan answer, len(convs))
+	pending := map[*conv]bool{}
+	asked := map[*conv]bool{}
+	for _, c := range convs {
+		pending[c] = true
+	}
 	for {
-		pending := false
 		for _, c := range convs {
-			c.do(func() {
-				// The replay's turn state counts here at the latest.
-				c.syncSlot()
-				// A worker being retired runs no turn, replaying or not.
-				pending = pending || (c.replaying && !c.workerRetiring)
-			})
+			if asked[c] || !pending[c] {
+				continue
+			}
+			asked[c] = true
+			// Off this goroutine: the loop answers when it is free. A loop
+			// that ends answers false (do), so the ask never lingers.
+			go func() {
+				p := false
+				c.do(func() {
+					// The replay's turn state counts here at the latest.
+					c.syncSlot()
+					// A worker being retired runs no turn, replaying or not.
+					p = c.replaying && !c.workerRetiring
+				})
+				answers <- answer{c, p}
+			}()
 		}
-		if !pending || time.Now().After(deadline) {
-			break
-		}
+		expired := false
 		select {
 		case <-r.quit:
 			return
-		case <-time.After(10 * time.Millisecond):
+		case <-timer.C:
+			expired = true
+		case <-tick.C:
+		}
+	drain:
+		for {
+			select {
+			case a := <-answers:
+				asked[a.c] = false
+				pending[a.c] = a.pending
+			default:
+				break drain
+			}
+		}
+		unresolved := 0
+		for _, c := range convs {
+			if pending[c] {
+				unresolved++
+			}
+		}
+		if unresolved == 0 {
+			break
+		}
+		if expired {
+			for _, c := range convs {
+				if pending[c] {
+					r.turnGate().assumeRunning(c)
+					c.signalSlot()
+				}
+			}
+			break
 		}
 	}
 	r.countHold.Store(false)
@@ -354,7 +408,7 @@ func (r *Runner) openCounts(convs []*conv) {
 	}
 	r.mu.Unlock()
 	for _, c := range all {
-		c.do(func() { c.kick() })
+		c.signalSlot()
 	}
 }
 
