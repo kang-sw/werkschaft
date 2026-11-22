@@ -610,14 +610,16 @@ func (c *conv) reattach() {
 	if err != nil {
 		// The holder stays in the record: the next start ends it first.
 		fmt.Fprintf(c.r.opts.Log, "agent %s: rejoin holder %s: %v\n", rec.ReplyID, rec.HolderID, err)
-		// No process rejoined, so no replay will end: the conversation
-		// takes input again (its next start ends the holder first).
-		c.replaying, c.replayAsked = false, false
 		if c.proc == nil && !rec.Lead && turnCapKey(rec.Backend) != "" {
-			// Only for a harness with a turn cap: its holder may still run a
+			// Only for a harness with a turn cap: no process rejoined, so no
+			// replay will end, and the conversation takes input again (its
+			// next start ends the holder first). Its holder may still run a
 			// turn, which counts toward the cap, and the restored turn stays
 			// open, until the first holder scan ends the holder or finds it
-			// gone (retireHolder). Any other keeps the holder in the record.
+			// gone (retireHolder). Any other harness behaves as before the
+			// cap: replaying stays set, so nothing starts beside the holder
+			// the record still names.
+			c.replaying, c.replayAsked = false, false
 			c.rejoinFailed = true
 			if c.r.opts.Holders == nil {
 				// No holder scan will come to end or find it gone.

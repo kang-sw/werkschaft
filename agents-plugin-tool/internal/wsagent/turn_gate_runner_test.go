@@ -955,24 +955,51 @@ func TestAgyFailedRejoinCountsALiveHolderUntilItIsEnded(t *testing.T) {
 // daemon that cannot attach, e.g. its PATH lacks the executable, must not
 // kill a running turn).
 func TestFailedRejoinOfAWorkerWithoutATurnCapKeepsItsHolder(t *testing.T) {
-	h, _ := workerRecoveryHarness(t, BackendCodex)
-	h.runner.Close()
-	h.startAt("http://127.0.0.1:1")
-	id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
-	h.runner.Close()
-	h.holders.restart()
-	reg := h.opts.Backends[BackendCodex]
-	reg.Backend = attachRefusingBackend{reg.Backend}
-	h.opts.Backends[BackendCodex] = reg
-	h.startAt("http://127.0.0.1:1")
-	eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
-	h.runner.conv(id).do(func() {})
-	time.Sleep(300 * time.Millisecond)
-	if got := h.holders.opCount("stop " + holder); got != 0 {
-		t.Fatalf("the scan stopped the holder of a failed rejoin of a harness with no turn cap %d times", got)
-	}
-	if rec := h.record(id); rec.HolderID != holder || !rec.TurnOpen {
-		t.Fatalf("the record lost its holder or open turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+	for _, pending := range []bool{false, true} {
+		name := "open turn"
+		if pending {
+			name = "no open turn, input waiting"
+		}
+		t.Run(name, func(t *testing.T) {
+			h, _ := workerRecoveryHarness(t, BackendCodex)
+			h.runner.Close()
+			h.startAt("http://127.0.0.1:1")
+			id, holder := spawnHeldRecoveryWorker(t, h, BackendCodex, "workdir-write")
+			h.runner.Close()
+			h.holders.restart()
+			if pending {
+				// A standalone conversation persists no open turn; its running
+				// turn's holder is the only sign, and more input waits.
+				dir := wsdashboard.SessionDir(h.dir, id)
+				rec, err := readRecord(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				rec.TurnOpen, rec.TurnStartedAt, rec.TurnStartSeq = false, 0, 0
+				rec.Queued = []QueuedInput{{Text: "next"}}
+				if err := writeRecord(dir, rec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			launches := h.holders.opCount("launch")
+			reg := h.opts.Backends[BackendCodex]
+			reg.Backend = attachRefusingBackend{reg.Backend}
+			h.opts.Backends[BackendCodex] = reg
+			h.startAt("http://127.0.0.1:1")
+			eventually(t, "the first holder scan done", func() bool { return h.runner.scanDone() })
+			h.runner.conv(id).do(func() {})
+			time.Sleep(300 * time.Millisecond)
+			h.runner.conv(id).do(func() {})
+			if got := h.holders.opCount("stop " + holder); got != 0 {
+				t.Fatalf("the holder of a failed rejoin of a harness with no turn cap was stopped %d times", got)
+			}
+			if got := h.holders.opCount("launch"); got != launches {
+				t.Fatalf("a process started beside the holder the record names: launches %d -> %d", launches, got)
+			}
+			if rec := h.record(id); rec.HolderID != holder || (!pending && !rec.TurnOpen) {
+				t.Fatalf("the record lost its holder or open turn: holder=%q open=%v", rec.HolderID, rec.TurnOpen)
+			}
+		})
 	}
 }
 
@@ -1006,6 +1033,10 @@ func TestAgyFailedRejoinRetriesAHolderItCouldNotEnd(t *testing.T) {
 // when the hold opens, even when the open runs between its read of the hold
 // and anything it does next (a worker spawned after the scan's snapshot).
 func TestAgyAdmissionThatReadTheHoldIsWokenWhenItOpens(t *testing.T) {
+	// Registered before the harness, so it runs after the harness stops its
+	// runner (cleanups run last-in first): a worker still being admitted
+	// there keeps the hook until then, and no later test inherits it.
+	t.Cleanup(func() { admitHoldHook = nil })
 	h, _ := agyGateHarness(t, "1")
 	h.runner.countHold.Store(true)
 	var once sync.Once
@@ -1015,7 +1046,6 @@ func TestAgyAdmissionThatReadTheHoldIsWokenWhenItOpens(t *testing.T) {
 			h.runner.wakeHeldBack(nil)
 		})
 	}
-	t.Cleanup(func() { admitHoldHook = nil })
 	procs := h.backend.startCount()
 	spawnAgyWorker(h, "one")
 	eventually(t, "the worker started after the hold opened", func() bool { return h.backend.startCount() == procs+1 })
