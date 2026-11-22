@@ -185,7 +185,14 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	}
 	command, pre, err := harnessCommand(b.Command, "agy")
 	if err != nil {
-		return nil, fmt.Errorf("agy backend: %w", err)
+		if !attach {
+			return nil, fmt.Errorf("agy backend: %w", err)
+		}
+		// A rejoin attaches to the running process and never executes this
+		// command (startChild ignores cmd). A missing executable must not
+		// turn a live held process into one the daemon has no handle on: its
+		// turn would run uncounted beside the turns the cap admits.
+		command, pre = "agy", nil
 	}
 	// Both roles use the user's agy home and default agent. A rejoin
 	// attaches to the running process; startChild ignores cmd.

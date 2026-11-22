@@ -197,8 +197,11 @@ type conv struct {
 	// replaying is set from a rejoin of the holder's process (reattach)
 	// until its replay ends: no turn is submitted meanwhile, since the
 	// replay is what tells whether one runs.
-	replaying       bool
-	replayAsked     bool
+	replaying   bool
+	replayAsked bool
+	// rejoinFailed marks a worker whose rejoin found no process while its
+	// holder may still run one: the first holder scan ends that holder.
+	rejoinFailed    bool
 	replayTurnError string
 	// replayGap is set when records left the holder's ring during the
 	// replay, and replayBoundary when the replay showed a turn begin or

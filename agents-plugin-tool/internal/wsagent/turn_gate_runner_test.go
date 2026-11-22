@@ -516,7 +516,25 @@ func TestAgyRestoredWorkersBearerIsNotRestoredAgainByAStatusRetry(t *testing.T) 
 	call.End()
 	// The holder's status failed once: the heartbeat asks again.
 	c := h.runner.conv(id)
+	// The failed status resets replayAsked from its own goroutine, after the
+	// failure is taken: a beat before that exits early and retries nothing.
+	eventually(t, "the failed status taken and its reset applied", func() bool {
+		h.holders.mu.Lock()
+		taken := h.holders.statusFails == 0
+		h.holders.mu.Unlock()
+		asked := true
+		c.do(func() { asked = c.replayAsked })
+		return taken && !asked
+	})
+	h.holders.mu.Lock()
+	statuses := h.holders.statusCalls
+	h.holders.mu.Unlock()
 	c.do(c.heartbeat)
+	eventually(t, "the beat asked the holder's status again", func() bool {
+		h.holders.mu.Lock()
+		defer h.holders.mu.Unlock()
+		return h.holders.statusCalls > statuses
+	})
 	if got := h.runner.mcpGen(id); got != first {
 		t.Fatalf("the retry restored the bearer again: generation %d -> %d", first, got)
 	}
@@ -667,7 +685,7 @@ func TestAgyUnsolicitedWakeCountsWithoutWaiting(t *testing.T) {
 // turn in that window must neither start nor take a place in the queue until
 // the replay has been counted; then it waits behind the replayed turn.
 func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "", false)
+	r := startAgyUnresolvedReplay(t, 0, false, "", "")
 	defer r.release()
 	if got := r.h.holders.opCount("launch"); got != r.launches {
 		t.Fatalf("a worker started a process while the replay was not counted: launches %d -> %d", r.launches, got)
@@ -688,6 +706,22 @@ func TestAgyStartupHoldsWorkerAdmissionUntilHolderReplayRebuiltTheCount(t *testi
 	}
 }
 
+const (
+	rejoinRefused = "refused"
+	rejoinNoExec  = "noexec"
+)
+
+// attachRefusingBackend starts what it wraps, but fails an attach to a held
+// process (a rejoin).
+type attachRefusingBackend struct{ Backend }
+
+func (b attachRefusingBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	if spec.Holder != nil && spec.Holder.id != "" {
+		return nil, errors.New("attach refused")
+	}
+	return b.Backend.Start(ctx, spec)
+}
+
 // agyUnresolvedReplay is a daemon that restarted with a cap of 1: the first
 // holder scan is done, a worker's replay (the only thing that shows its turn)
 // is held back by the test, and a second worker's input waits.
@@ -703,9 +737,10 @@ type agyUnresolvedReplay struct {
 // startAgyUnresolvedReplay builds it. wait, when above 0, is the replay wait
 // of the restarted daemon; blockFirst blocks the first worker's loop (as
 // holder I/O would) until stopFirst or the test's end; restartCap, when set,
-// is the cap the restarted daemon reads; agyMissing makes the restarted
-// daemon find no agy executable, so no worker's process rejoins.
-func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap string, agyMissing bool, keepTurnOpen ...bool) *agyUnresolvedReplay {
+// is the cap the restarted daemon reads; rejoin "refused" makes the
+// restarted daemon's backend refuse every attach to a held process, and
+// "noexec" makes it find no agy executable (an attach needs none).
+func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool, restartCap, rejoin string, keepTurnOpen ...bool) *agyUnresolvedReplay {
 	t.Helper()
 	h, _ := workerRecoveryHarness(t, BackendAgy, true)
 	h.runner.Close()
@@ -759,7 +794,12 @@ func startAgyUnresolvedReplay(t *testing.T, wait time.Duration, blockFirst bool,
 		t.Cleanup(func() { replayCountWait = old })
 	}
 	r.stopFirst = func() {}
-	if agyMissing {
+	switch rejoin {
+	case rejoinRefused:
+		reg := h.opts.Backends[BackendAgy]
+		reg.Backend = attachRefusingBackend{reg.Backend}
+		h.opts.Backends[BackendAgy] = reg
+	case rejoinNoExec:
 		reg := h.opts.Backends[BackendAgy]
 		reg.Backend = AgyBackend{}
 		h.opts.Backends[BackendAgy] = reg
@@ -804,7 +844,7 @@ func TestAgyStartupDeadlineOpensAdmissionAndCountsAnUnresolvedReplay(t *testing.
 			name = "first conversation's loop blocked"
 		}
 		t.Run(name, func(t *testing.T) {
-			r := startAgyUnresolvedReplay(t, 700*time.Millisecond, blocked, "", false)
+			r := startAgyUnresolvedReplay(t, 700*time.Millisecond, blocked, "", "")
 			defer r.release()
 			eventually(t, "admission opened at the deadline and the unresolved replay counted", func() bool {
 				return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
@@ -831,23 +871,26 @@ func TestAgyStartupDeadlineOpensAdmissionAndCountsAnUnresolvedReplay(t *testing.
 // The hold on admissions is for finite caps only (S15): a worker whose cap is
 // 0 starts at once, while the replay that rebuilds the count is unresolved.
 func TestAgyStartupHoldLeavesAnUnlimitedWorkerAlone(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "0", false)
+	r := startAgyUnresolvedReplay(t, 0, false, "0", "")
 	defer r.release()
 	eventually(t, "the unlimited worker started during the hold", func() bool {
 		return r.h.holders.opCount("launch") == r.launches+1
 	})
 }
 
-// A worker whose record keeps an open turn, and whose rejoin fails (the agy
-// executable is gone at startup), has no process to end that turn: the turn is
-// recorded as interrupted as a dead holder's is, so it holds no slot and the
-// worker waiting behind it is admitted (cap 1).
+// A worker whose record keeps an open turn, and whose rejoin fails (the
+// attach is refused), has no process to end that turn: the turn is recorded
+// as interrupted as a dead holder's is, so it holds no slot and the worker
+// waiting behind it is admitted (cap 1). Its holder is ended by the scan.
 func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 0, false, "", true, true)
+	r := startAgyUnresolvedReplay(t, 0, false, "", rejoinRefused, true)
 	defer r.release()
 	eventually(t, "the failed rejoin's open turn released its slot", func() bool {
 		return r.h.runner.turnGate().active(BackendAgy) == 0 && r.h.state(r.second).QueuePosition == 0
 	})
+	if got := r.h.holders.opCount("stop " + r.holder); got != 1 {
+		t.Fatalf("the failed rejoin's holder was stopped %d times, want 1", got)
+	}
 	rec, err := readRecord(wsdashboard.SessionDir(r.h.dir, r.first))
 	if err != nil {
 		t.Fatal(err)
@@ -857,11 +900,12 @@ func TestAgyFailedRejoinOfAnOpenTurnReleasesItsSlotToTheQueue(t *testing.T) {
 	}
 }
 
-// A rejoin that finds no process (the agy executable is gone) has no replay
-// to wait for: the deadline counts nothing for it, and a worker whose input
-// waits can start its own process (the holder is ended first).
+// A rejoin that finds no process (the attach is refused) has no replay to
+// wait for: the deadline counts nothing for it. Its holder, whose process
+// could still run a turn the count does not show, is ended by the first scan,
+// and the worker whose input waits can start its own process.
 func TestAgyStartupDeadlineCountsNothingForAWorkerWhoseRejoinFailed(t *testing.T) {
-	r := startAgyUnresolvedReplay(t, 700*time.Millisecond, false, "", true)
+	r := startAgyUnresolvedReplay(t, 700*time.Millisecond, false, "", rejoinRefused)
 	defer r.release()
 	time.Sleep(1500 * time.Millisecond) // the deadline passes
 	r.h.runner.conv(r.first).do(func() {
@@ -871,6 +915,30 @@ func TestAgyStartupDeadlineCountsNothingForAWorkerWhoseRejoinFailed(t *testing.T
 	})
 	if got := r.h.runner.turnGate().active(BackendAgy); got != 0 {
 		t.Fatalf("a worker with no process holds %d units after the deadline", got)
+	}
+	if got := r.h.holders.opCount("stop " + r.holder); got != 1 {
+		t.Fatalf("the holder of a failed rejoin was stopped %d times, want 1 (it may run a turn nothing counts)", got)
+	}
+	eventually(t, "the waiting worker started once the holder was ended", func() bool {
+		return r.h.state(r.second).QueuePosition == 0 && r.h.holders.opCount("launch") == r.launches+1
+	})
+}
+
+// A rejoin does not need the agy executable (it attaches to the running
+// process and executes nothing): with it gone at startup, the held process is
+// still the worker's, its unresolved replay counts at the deadline, and the
+// worker waiting behind it queues instead of running beside a live turn.
+func TestAgyRejoinOfAHeldProcessNeedsNoExecutable(t *testing.T) {
+	r := startAgyUnresolvedReplay(t, 700*time.Millisecond, false, "", rejoinNoExec)
+	defer r.release()
+	eventually(t, "the held process counted at the deadline", func() bool {
+		return r.h.runner.turnGate().active(BackendAgy) == 1 && r.h.state(r.second).QueuePosition == 1
+	})
+	if got := r.h.holders.opCount("launch"); got != r.launches {
+		t.Fatalf("a worker started beside the held process: launches %d -> %d", r.launches, got)
+	}
+	if got := r.h.holders.opCount("stop " + r.holder); got != 0 {
+		t.Fatalf("the held process was stopped %d times", got)
 	}
 }
 

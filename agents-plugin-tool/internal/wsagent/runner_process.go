@@ -609,7 +609,8 @@ func (c *conv) reattach() {
 		// No process rejoined, so no replay will end: the conversation
 		// takes input again (its next start ends the holder first).
 		c.replaying, c.replayAsked = false, false
-		if c.proc == nil {
+		if c.proc == nil && !rec.Lead {
+			c.rejoinFailed = true
 			c.lostRejoinTurn()
 		}
 	}

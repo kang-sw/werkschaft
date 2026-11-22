@@ -281,6 +281,18 @@ func (r *Runner) holdersScanned() {
 					c.setStatus(func() { c.lastErr = "archive process: " + err.Error() })
 				}
 			}
+			if c.rejoinFailed && c.proc == nil && c.rec.HolderID != "" {
+				// A rejoin that found no process leaves its holder, whose
+				// process may still run a turn no count shows: end it now
+				// (the worker's next start would) rather than let it run
+				// beside the turns the cap admits. A holder that cannot be
+				// ended stays in the record, and no new process starts.
+				if err := c.retireHolder(); err != nil {
+					fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+					c.setStatus(func() { c.lastErr = err.Error() })
+				}
+			}
+			c.rejoinFailed = false
 			if c.proc == nil {
 				// A start kick put off until the scan (a rejoin that failed).
 				c.kick()
