@@ -246,7 +246,9 @@ func formatAgentList(children []wsagent.AgentChild) string {
 	for _, c := range children {
 		state := c.State
 		if c.State == wsagent.AgentQueued && c.QueuePosition > 0 {
-			state = fmt.Sprintf("queued for %s slot (#%d)", orDash(c.Tier), c.QueuePosition)
+			// The queue is the harness's shared pool, not the tier's.
+			pool, _, _ := strings.Cut(c.Tier, ".")
+			state = fmt.Sprintf("queued for %s slot (#%d)", orDash(pool), c.QueuePosition)
 		}
 		fmt.Fprintf(&b, "%s  %s  %s  %s  %s/%s  %s", c.Address, state, orDash(c.Tier), orDash(string(c.Authority)), orDash(c.Model), orDash(c.Effort), orDash(c.Cwd))
 		if c.Label != "" {

@@ -633,3 +633,14 @@ func TestAgentWakeRefusedMailsTheSender(t *testing.T) {
 		t.Fatalf("one mail per refusal: %q", out)
 	}
 }
+
+// A queued agent waits in its harness's shared pool: the list names the
+// harness (agy), not the tier (agy.small) whose workers share the cap.
+func TestAgentListNamesTheHarnessPoolAQueuedWorkerWaitsIn(t *testing.T) {
+	out := formatAgentList([]wsagent.AgentChild{{
+		Address: "agent:kid1", Tier: "agy.small", State: wsagent.AgentQueued, QueuePosition: 2,
+	}})
+	if !strings.Contains(out, "queued for agy slot (#2)") || strings.Contains(out, "agy.small slot") {
+		t.Fatalf("list = %q, want the harness pool named", out)
+	}
+}
