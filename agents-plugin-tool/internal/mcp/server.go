@@ -64,6 +64,10 @@ type Server struct {
 	// (server_exec_hosted.go); nil and empty where there is none.
 	exec         func() *execjob.Hosted
 	conversation string
+	// turnCalls counts the ws MCP calls this connection's conversation has
+	// in flight against its turn slot (turn_calls.go); nil keeps the
+	// connection out of turn accounting.
+	turnCalls TurnCalls
 	// agentBackendSource exposes the daemon's registered backend descriptors
 	// independently of pi.agents, so token-forwarding workers resolve their
 	// harness descriptor without receiving a lead runner handle.
@@ -301,16 +305,38 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 			}
 			continue
 		}
+		// The call's turn accounting is scoped here, at ingress, before any
+		// intake or handler wait: a slot released now is the one this
+		// connection's conversation holds in its current turn.
+		turnCall := s.beginTurnCall(req)
+		readyTurn := func(ctx context.Context) {
+			if turnCall != nil {
+				turnCall.Ready(ctx)
+			}
+		}
 		op := s.intake.ingress(req)
 		reqCtx, cancel := context.WithCancel(ctx)
 		requests.Store(id, cancel)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			defer func() {
+				if turnCall != nil {
+					turnCall.End()
+				}
+			}()
 			defer op.finish()
 			defer finish()
 			defer cancel()
 			defer requests.Delete(id)
+			// Every reply of the call, a result, an intake refusal or a
+			// recovered panic, takes the turn's slot again first. The wait
+			// is here, outside the response writer's lock, so other
+			// replies keep flowing.
+			reply := func(resp response) error {
+				readyTurn(reqCtx)
+				return writeResponse(resp)
+			}
 			// This defer is appended after the three above, so on unwind it
 			// runs FIRST (Go LIFO defer order): a panic inside s.handle is
 			// caught and converted into a visible JSON-RPC error before
@@ -321,7 +347,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 					stack := debug.Stack()
 					s.recordPanic(req.Method, id, r, stack)
 					resp := errorResponse(req.ID, -32000, fmt.Sprintf("internal error: request handler panicked (%s)", req.Method))
-					if err := writeResponse(resp); err != nil {
+					if err := reply(resp); err != nil {
 						s.debugEvent("response.write_error", map[string]any{"id": id, "error": err.Error()})
 					}
 				}
@@ -330,10 +356,10 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 			// replayed initialize's reply means the rail sees them live.
 			<-reconnectDone
 			if err := op.await(s); err != nil {
-				_ = writeResponse(toolTextResponse(req.ID, "", err))
+				_ = reply(toolTextResponse(req.ID, "", err))
 				return
 			}
-			if err := writeResponse(s.handle(reqCtx, req)); err != nil {
+			if err := reply(s.handle(reqCtx, req)); err != nil {
 				s.debugEvent("response.write_error", map[string]any{"id": id, "error": err.Error()})
 			}
 		}()

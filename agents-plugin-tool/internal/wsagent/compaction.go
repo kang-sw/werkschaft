@@ -382,6 +382,11 @@ func (c *conv) compactIdle() bool {
 			c.releaseHeld()
 			return false
 		}
+		// A compaction that opens a new turn waits for a slot like any
+		// other worker turn, with its request intact.
+		if !c.admitTurn() {
+			return true
+		}
 		c.compactPending = nil
 		c.compactResume, c.compactCommand = req.resume, true
 		c.compactResumeInternal = req.resume && req.internal
@@ -408,6 +413,9 @@ func (c *conv) compactIdle() bool {
 		return true
 	}
 	if c.compactResume && c.compactNote != "" && c.proc != nil {
+		if !c.admitTurn() {
+			return true
+		}
 		text := c.renderPendingNote(c.compactNote) + "\nContinue the work that was pending."
 		c.compactResume = false
 		if err := c.sendStandalonePrompt(!c.compactResumeInternal, func() error { return c.proc.Send(text) }); err != nil {
@@ -426,6 +434,9 @@ func (c *conv) compactIdle() bool {
 			// Let the ordinary turn path prepend the bundle instead of opening
 			// a standalone restore turn ahead of input that already waits.
 			return false
+		}
+		if !c.admitTurn() {
+			return true
 		}
 		text := c.renderPendingNote(c.compactNote)
 		if err := c.sendStandalonePrompt(true, func() error { return c.proc.Send(text) }); err != nil {
@@ -634,6 +645,9 @@ func (c *conv) sendCompactionNudge() bool {
 		return false
 	}
 	c.releaseHeld()
+	if !c.admitTurn() {
+		return true
+	}
 	if err := c.sendStandalonePrompt(false, func() error { return c.proc.Send(c.compactNudge.text) }); err != nil {
 		// Leave the crossing unconsumed for the next fresh usage sample.
 		// Ordinary input, if any, can restart the harness.

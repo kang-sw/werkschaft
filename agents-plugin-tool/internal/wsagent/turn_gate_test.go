@@ -1,0 +1,491 @@
+package wsagent
+
+import (
+	"context"
+	"sync"
+	"testing"
+	"time"
+)
+
+// gateRig is a Runner shell with hand-driven conversations: the gate's
+// behavior with no loop, so every interleaving is spelled out.
+type gateRig struct {
+	t *testing.T
+	r *Runner
+	g *turnGate
+}
+
+func newGateRig(t *testing.T) *gateRig {
+	t.Helper()
+	r := &Runner{convs: map[string]*conv{}}
+	return &gateRig{t: t, r: r, g: r.turnGate()}
+}
+
+func (rig *gateRig) conv(id, harness string, lead bool) *conv {
+	c := &conv{r: rig.r, slotC: make(chan struct{}, 1), inboxC: make(chan struct{}, 1)}
+	c.rec.ReplyID, c.rec.Backend, c.rec.Lead = id, harness, lead
+	c.slot.harness, c.slot.lead = harness, lead
+	rig.r.mu.Lock()
+	rig.r.convs[id] = c
+	rig.r.mu.Unlock()
+	return c
+}
+
+// run is a turn that starts: the loop syncs it live, counted.
+func (rig *gateRig) run(c *conv, capHint int) { rig.g.sync(c, true, capHint) }
+
+// end is the turn's end as the loop syncs it.
+func (rig *gateRig) end(c *conv) { rig.g.sync(c, false, -1) }
+
+func (rig *gateRig) active(h string) int { return rig.g.active(h) }
+
+// granted reports a grant to c's queued admission; the loop was nudged for
+// it, as for any move of the queue.
+func (rig *gateRig) granted(c *conv) bool {
+	rig.t.Helper()
+	select {
+	case <-c.slotC:
+	default:
+	}
+	rig.g.mu.Lock()
+	defer rig.g.mu.Unlock()
+	w := c.slot.pending
+	return w != nil && w.state == waiterGranted
+}
+
+func shortReacquire(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := turnReacquireWait
+	turnReacquireWait = d
+	t.Cleanup(func() { turnReacquireWait = old })
+}
+
+func TestTurnGateCountsPerHarnessAndAdmitsWorkersInFIFOOrder(t *testing.T) {
+	rig := newGateRig(t)
+	a, b, c := rig.conv("a", "agy", false), rig.conv("b", "agy", false), rig.conv("c", "agy", false)
+	other := rig.conv("o", "claude", false)
+	if !rig.g.admit(a, 1) {
+		t.Fatal("first worker under the cap must be admitted")
+	}
+	rig.run(a, 1)
+	if rig.g.admit(b, 1) || rig.g.admit(c, 1) {
+		t.Fatal("workers over the cap must queue")
+	}
+	if got := rig.g.position(b); got != 1 {
+		t.Fatalf("b position = %d, want 1", got)
+	}
+	if got := rig.g.position(c); got != 2 {
+		t.Fatalf("c position = %d, want 2", got)
+	}
+	// Another harness counts apart.
+	if !rig.g.admit(other, 1) {
+		t.Fatal("another harness must not share the count")
+	}
+	rig.end(a)
+	if !rig.granted(b) {
+		t.Fatal("the head must be woken once a slot frees")
+	}
+	if rig.g.position(c) != 1 {
+		t.Fatalf("c position after head grant = %d, want 1", rig.g.position(c))
+	}
+	// A later arrival cannot pass the queue even while the grant is untaken.
+	d := rig.conv("d", "agy", false)
+	if rig.g.admit(d, 1) {
+		t.Fatal("a new worker passed the queue")
+	}
+	if !rig.g.admit(b, 1) {
+		t.Fatal("the granted head must take its grant")
+	}
+	rig.run(b, 1)
+	rig.end(b)
+	if !rig.granted(c) || !rig.g.admit(c, 1) {
+		t.Fatal("c is next")
+	}
+	if rig.active("agy") != 1 {
+		t.Fatalf("active = %d, want 1 (c's reservation)", rig.active("agy"))
+	}
+}
+
+func TestTurnGateHeadCapGovernsTailAndTailUsesItsOwnCapAfterwards(t *testing.T) {
+	rig := newGateRig(t)
+	a1, a2 := rig.conv("a1", "agy", false), rig.conv("a2", "agy", false)
+	low, high := rig.conv("low", "agy", false), rig.conv("high", "agy", false)
+	for _, c := range []*conv{a1, a2} {
+		if !rig.g.admit(c, 3) {
+			t.Fatal("running workers admit")
+		}
+		rig.run(c, 3)
+	}
+	// Count is 2. The lower-cap worker (2) heads the queue; the higher-cap
+	// one (3) would pass its own cap but not the head.
+	if rig.g.admit(low, 2) || rig.g.admit(high, 3) {
+		t.Fatal("both must queue")
+	}
+	if rig.g.position(high) != 2 {
+		t.Fatalf("tail position = %d", rig.g.position(high))
+	}
+	rig.end(a1)
+	// Count is 1: the head (cap 2) is admitted (2), then the tail is checked
+	// against its own cap 3 with the updated count and admitted too.
+	if !rig.granted(low) || !rig.granted(high) {
+		t.Fatal("both must be granted in order")
+	}
+	if rig.active("agy") != 3 {
+		t.Fatalf("active = %d, want 3", rig.active("agy"))
+	}
+	// A head whose cap is exhausted holds the tail even though the tail's
+	// cap has room.
+	rig2 := newGateRig(t)
+	x1, x2, head, tail := rig2.conv("x1", "agy", false), rig2.conv("x2", "agy", false), rig2.conv("h", "agy", false), rig2.conv("t", "agy", false)
+	for _, c := range []*conv{x1, x2} {
+		rig2.g.admit(c, 5)
+		rig2.run(c, 5)
+	}
+	if rig2.g.admit(head, 2) || rig2.g.admit(tail, 5) {
+		t.Fatal("both queue")
+	}
+	if rig2.granted(tail) || rig2.g.position(tail) != 2 {
+		t.Fatal("the tail bypassed the head")
+	}
+}
+
+func TestTurnGateCapZeroAdmitsWhileFiniteCapWaits(t *testing.T) {
+	rig := newGateRig(t)
+	a, b, free := rig.conv("a", "agy", false), rig.conv("b", "agy", false), rig.conv("free", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.g.admit(b, 1) {
+		t.Fatal("b must wait")
+	}
+	if !rig.g.admit(free, 0) {
+		t.Fatal("a cap-0 request must enter while a finite-cap worker waits")
+	}
+	rig.run(free, 0)
+	// Its turn still counts toward the finite caps.
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d, want 2", rig.active("agy"))
+	}
+	rig.end(a)
+	if rig.granted(b) {
+		t.Fatal("b must keep waiting: the unlimited turn still counts")
+	}
+	rig.end(free)
+	if !rig.granted(b) {
+		t.Fatal("b is granted once the count drops")
+	}
+}
+
+func TestTurnGateLeadTurnsCountButNeverWait(t *testing.T) {
+	rig := newGateRig(t)
+	lead, w := rig.conv("lead", "agy", true), rig.conv("w", "agy", false)
+	rig.g.admit(w, 1)
+	rig.run(w, 1)
+	if !rig.g.admit(lead, 1) {
+		t.Fatal("a hosted lead is never held back")
+	}
+	rig.run(lead, 1)
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d, want 2 (the lead counts over the cap)", rig.active("agy"))
+	}
+	w2 := rig.conv("w2", "agy", false)
+	if rig.g.admit(w2, 1) {
+		t.Fatal("the lead's count must hold workers back")
+	}
+}
+
+func TestTurnGateLeadFreesItsSlotWhenItsTurnEndsSoChildrenProgress(t *testing.T) {
+	rig := newGateRig(t)
+	lead := rig.conv("lead", "agy", true)
+	child := rig.conv("child", "agy", false)
+	rig.run(lead, 1)
+	if rig.g.admit(child, 1) {
+		t.Fatal("child over the cap behind the lead's turn")
+	}
+	// The lead ends its turn to wait for its child's report.
+	rig.end(lead)
+	if !rig.granted(child) || !rig.g.admit(child, 1) {
+		t.Fatal("the child must run once the lead's turn ended")
+	}
+	rig.run(child, 1)
+	rig.end(child)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after both ended", rig.active("agy"))
+	}
+}
+
+func TestTurnGateCancelledWaitLeavesQueueAndUnblocksNext(t *testing.T) {
+	rig := newGateRig(t)
+	a, b, c := rig.conv("a", "agy", false), rig.conv("b", "agy", false), rig.conv("c", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	rig.g.admit(b, 1)
+	rig.g.admit(c, 1)
+	rig.g.cancelWait(b)
+	if rig.g.position(b) != 0 || rig.g.position(c) != 1 {
+		t.Fatalf("positions after cancel: b %d c %d", rig.g.position(b), rig.g.position(c))
+	}
+	// A grant already made returns to the pool when its wait is cancelled.
+	rig.end(a)
+	if !rig.granted(c) {
+		t.Fatal("c granted")
+	}
+	rig.g.cancelWait(c)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d: a cancelled grant leaked its slot", rig.active("agy"))
+	}
+}
+
+func TestTurnGateReleasesExactlyOnceAndStaleReservationGoesBack(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	rig.g.admit(a, 1)
+	if rig.active("agy") != 1 {
+		t.Fatal("admission reserves a slot")
+	}
+	// A send that never started a turn: the loop's sync returns it.
+	rig.g.sync(a, false, -1)
+	if rig.active("agy") != 0 {
+		t.Fatalf("stale reservation kept: %d", rig.active("agy"))
+	}
+	rig.run(a, 1)
+	rig.end(a)
+	rig.end(a)
+	rig.g.sync(a, false, -1)
+	if rig.active("agy") != 0 {
+		t.Fatalf("repeated ends over-released: %d", rig.active("agy"))
+	}
+}
+
+func TestMCPCallReleasesOnceForOverlapAndReacquiresBeforeTheFirstReply(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	c1 := rig.r.BeginMCPCall("a")
+	if rig.active("agy") != 0 {
+		t.Fatalf("a call in flight must release the slot, active = %d", rig.active("agy"))
+	}
+	c2 := rig.r.BeginMCPCall("a")
+	if rig.active("agy") != 0 {
+		t.Fatal("an overlapping call released again")
+	}
+	c1.Ready(context.Background())
+	if rig.active("agy") != 1 {
+		t.Fatalf("the first ready reply must take the slot, active = %d", rig.active("agy"))
+	}
+	c2.Ready(context.Background())
+	if rig.active("agy") != 1 {
+		t.Fatal("the group took the slot twice")
+	}
+	// The group still counts the turn until it drains: a call joining it
+	// releases nothing.
+	c3 := rig.r.BeginMCPCall("a")
+	if rig.active("agy") != 1 {
+		t.Fatal("a call joining a running group released the slot")
+	}
+	c1.End()
+	c1.End()
+	c2.End()
+	c3.End()
+	if rig.active("agy") != 1 {
+		t.Fatalf("a drained group must leave the turn counted once, active = %d", rig.active("agy"))
+	}
+	// The next call, after the group drained, releases again.
+	c4 := rig.r.BeginMCPCall("a")
+	if rig.active("agy") != 0 {
+		t.Fatal("a call after the group drained must release")
+	}
+	c4.Ready(context.Background())
+	c4.End()
+	rig.end(a)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d after the turn", rig.active("agy"))
+	}
+}
+
+func TestMCPCallReacquireWaitsInFIFOForASlotAndReturnsAfterTheBound(t *testing.T) {
+	rig := newGateRig(t)
+	shortReacquire(t, 80*time.Millisecond)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a")
+	// While a's call is in flight b takes the freed slot.
+	if !rig.g.admit(b, 1) {
+		t.Fatal("b must be admitted into the slot a released")
+	}
+	rig.run(b, 1)
+	started := time.Now()
+	done := make(chan struct{})
+	go func() { call.Ready(context.Background()); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the result returned with no slot free before the bound")
+	case <-time.After(20 * time.Millisecond):
+	}
+	<-done
+	if elapsed := time.Since(started); elapsed < 60*time.Millisecond {
+		t.Fatalf("returned after %v, before the bound", elapsed)
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("after the bound the cap is exceeded, not blocked: active = %d, want 2", rig.active("agy"))
+	}
+	call.End()
+	rig.end(b)
+	rig.end(a)
+	if rig.active("agy") != 0 {
+		t.Fatalf("active = %d", rig.active("agy"))
+	}
+}
+
+func TestMCPCallReacquireIsGrantedByARelease(t *testing.T) {
+	rig := newGateRig(t)
+	shortReacquire(t, 5*time.Second)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a")
+	rig.g.admit(b, 1)
+	rig.run(b, 1)
+	done := make(chan struct{})
+	go func() { call.Ready(context.Background()); close(done) }()
+	eventually(t, "re-acquire queued", func() bool {
+		rig.g.mu.Lock()
+		defer rig.g.mu.Unlock()
+		return len(rig.g.fifo["agy"]) == 1
+	})
+	select {
+	case <-done:
+		t.Fatal("returned without a slot")
+	default:
+	}
+	// An unrelated reply is not held up by the wait.
+	rig.end(b)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the release did not grant the waiting result")
+	}
+	if rig.active("agy") != 1 {
+		t.Fatalf("active = %d, want 1", rig.active("agy"))
+	}
+	call.End()
+}
+
+func TestMCPCallLeadReacquiresWithoutWaiting(t *testing.T) {
+	rig := newGateRig(t)
+	shortReacquire(t, 5*time.Second)
+	lead, w := rig.conv("lead", "agy", true), rig.conv("w", "agy", false)
+	rig.run(lead, 1)
+	call := rig.r.BeginMCPCall("lead")
+	rig.g.admit(w, 1)
+	rig.run(w, 1)
+	started := time.Now()
+	call.Ready(context.Background())
+	if time.Since(started) > time.Second {
+		t.Fatal("a lead waited for a slot")
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("active = %d, want 2", rig.active("agy"))
+	}
+	call.End()
+}
+
+func TestMCPCallCancelCountsALiveTurnWithoutWaitingAndLateResultAddsNothing(t *testing.T) {
+	rig := newGateRig(t)
+	shortReacquire(t, 5*time.Second)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a")
+	rig.g.admit(b, 1)
+	rig.run(b, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { call.Ready(ctx); close(done) }()
+	eventually(t, "re-acquire queued", func() bool {
+		rig.g.mu.Lock()
+		defer rig.g.mu.Unlock()
+		return len(rig.g.fifo["agy"]) == 1
+	})
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("cancel did not stop the wait")
+	}
+	if rig.active("agy") != 2 {
+		t.Fatalf("a cancelled call must count the live turn: active = %d, want 2", rig.active("agy"))
+	}
+	// The result arrives after the cancel: nothing more is counted.
+	call.Ready(context.Background())
+	call.End()
+	if rig.active("agy") != 2 {
+		t.Fatalf("late result changed the count: %d", rig.active("agy"))
+	}
+	// The queue holds no ghost of the cancelled wait.
+	rig.g.mu.Lock()
+	queued := len(rig.g.fifo["agy"])
+	rig.g.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("queue = %d after cancel", queued)
+	}
+}
+
+func TestMCPCallOfAnEndedOrReplacedTurnCannotMoveTheSuccessorsCount(t *testing.T) {
+	rig := newGateRig(t)
+	a := rig.conv("a", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	old := rig.r.BeginMCPCall("a")
+	rig.end(a)
+	if rig.active("agy") != 0 {
+		t.Fatalf("turn end with a call in flight: active = %d", rig.active("agy"))
+	}
+	// The successor turn starts (a replaced process, a new prompt).
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	if rig.active("agy") != 1 {
+		t.Fatal("successor must count")
+	}
+	old.Ready(context.Background())
+	old.End()
+	if rig.active("agy") != 1 {
+		t.Fatalf("a late callback of the ended turn moved the successor's count: %d", rig.active("agy"))
+	}
+	// A call begun while no turn runs is inert.
+	rig.end(a)
+	idle := rig.r.BeginMCPCall("a")
+	idle.Ready(context.Background())
+	idle.End()
+	if rig.active("agy") != 0 {
+		t.Fatalf("an idle conversation's call counted: %d", rig.active("agy"))
+	}
+	// So is a call for a conversation the runner does not know.
+	rig.r.BeginMCPCall("nobody").End()
+}
+
+func TestMCPCallTurnEndWhileWaitingReleasesTheWaiter(t *testing.T) {
+	rig := newGateRig(t)
+	shortReacquire(t, 5*time.Second)
+	a, b := rig.conv("a", "agy", false), rig.conv("b", "agy", false)
+	rig.g.admit(a, 1)
+	rig.run(a, 1)
+	call := rig.r.BeginMCPCall("a")
+	rig.g.admit(b, 1)
+	rig.run(b, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() { defer wg.Done(); call.Ready(context.Background()) }()
+	eventually(t, "queued", func() bool {
+		rig.g.mu.Lock()
+		defer rig.g.mu.Unlock()
+		return len(rig.g.fifo["agy"]) == 1
+	})
+	rig.end(a) // the turn ends (failure, EOF) while its result waits
+	wg.Wait()
+	if rig.active("agy") != 1 {
+		t.Fatalf("active = %d, want only b's", rig.active("agy"))
+	}
+	call.End()
+}

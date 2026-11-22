@@ -244,7 +244,11 @@ func formatAgentList(children []wsagent.AgentChild) string {
 	}
 	var b strings.Builder
 	for _, c := range children {
-		fmt.Fprintf(&b, "%s  %s  %s  %s  %s/%s  %s", c.Address, c.State, orDash(c.Tier), orDash(string(c.Authority)), orDash(c.Model), orDash(c.Effort), orDash(c.Cwd))
+		state := c.State
+		if c.State == wsagent.AgentQueued && c.QueuePosition > 0 {
+			state = fmt.Sprintf("queued for %s slot (#%d)", orDash(c.Tier), c.QueuePosition)
+		}
+		fmt.Fprintf(&b, "%s  %s  %s  %s  %s/%s  %s", c.Address, state, orDash(c.Tier), orDash(string(c.Authority)), orDash(c.Model), orDash(c.Effort), orDash(c.Cwd))
 		if c.Label != "" {
 			fmt.Fprintf(&b, "  %q", oneLine(c.Label))
 		}

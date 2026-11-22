@@ -446,5 +446,7 @@ func (r *Runner) MCPCallBegin(token string) (end func()) {
 // call's end signals the inbox, which steers them then; a turn that ends
 // first takes them at its end.
 func (c *conv) holdsNotices(ctl processControls) bool {
-	return ctl.replacesTurn && c.mcpCalls.Load() > 0
+	// A call whose reply has not taken the turn's slot again holds them
+	// too: the turn must be counted again before it is replaced.
+	return ctl.replacesTurn && (c.mcpCalls.Load() > 0 || c.slotReleasedForTool())
 }

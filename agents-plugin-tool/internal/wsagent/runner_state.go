@@ -49,6 +49,9 @@ type State struct {
 	Batches       []wslive.BatchView `json:"batches,omitempty"`
 	// Held counts the messages waiting for the next turn.
 	Held int `json:"held"`
+	// QueuePosition is a worker's place (1 is next) in its harness's turn
+	// queue while it waits for a slot; 0 when it does not wait.
+	QueuePosition int `json:"queue_position,omitempty"`
 	// Page is the conversation's dashboard page path.
 	Page string `json:"page"`
 	// Error combines the last launch, turn, or command error (cleared when a

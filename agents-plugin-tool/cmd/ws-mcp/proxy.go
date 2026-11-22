@@ -128,6 +128,9 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		// that owns hosted exec jobs.
 		opts.Exec = h.exec.Load
 		opts.Conversation = hello.Conversation
+		if acct, ok := h.agents.(wsagent.MCPCallAccounting); ok {
+			opts.TurnCalls = turnCallAdapter{acct}
+		}
 		server := mcp.NewServerWithOptions(opts)
 		h.applyLANChange(server)
 		return &proxyMCPSession{server: server}, nil
@@ -496,4 +499,11 @@ func daemonStartWithEnsure(args []string, ensure func(context.Context, wsdashboa
 	if outcome == wsdashboard.OutcomeUnavailable {
 		os.Exit(1)
 	}
+}
+
+// turnCallAdapter lends the runner's call accounting to a hosted server.
+type turnCallAdapter struct{ runner wsagent.MCPCallAccounting }
+
+func (a turnCallAdapter) BeginMCPCall(conversation string) mcp.TurnCall {
+	return a.runner.BeginMCPCall(conversation)
 }

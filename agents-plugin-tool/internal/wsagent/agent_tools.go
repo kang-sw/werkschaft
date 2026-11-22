@@ -133,8 +133,11 @@ type AgentChild struct {
 	Effort     string `json:"effort,omitempty"`
 	Cwd        string `json:"cwd,omitempty"`
 	Held       int    `json:"held,omitempty"`
-	Error      string `json:"error,omitempty"`
-	CreatedAt  string `json:"created_at"`
+	// QueuePosition is the worker's place in its harness's turn queue while
+	// State is queued.
+	QueuePosition int    `json:"queue_position,omitempty"`
+	Error         string `json:"error,omitempty"`
+	CreatedAt     string `json:"created_at"`
 	// Activity carries the runner's compact-list inputs across the token route.
 	Activity *AgentChildActivity `json:"activity,omitempty"`
 }
@@ -185,7 +188,10 @@ const (
 	AgentStarting   = "starting"
 	AgentIdle       = "idle"
 	AgentWaiting    = "waiting"
-	AgentClosed     = "closed"
+	// AgentQueued: the worker's next turn waits in its harness's turn queue
+	// for a slot (AgentChild.QueuePosition says where).
+	AgentQueued = "queued"
+	AgentClosed = "closed"
 )
 
 // AgentStatus is st's agent.* status.
@@ -195,6 +201,8 @@ func AgentStatus(st State) string {
 		return AgentClosed
 	case st.Status == StatusRunning:
 		return AgentRunning
+	case st.QueuePosition > 0:
+		return AgentQueued
 	case st.BackgroundTasks > 0:
 		return AgentBackground
 	case st.Process:

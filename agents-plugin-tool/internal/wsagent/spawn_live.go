@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -26,6 +27,10 @@ func SpawnAgentEvent(st State, key string) wslive.Event {
 	label := st.Label
 	if label == "" {
 		label = "subagent " + st.ID
+	}
+	if st.QueuePosition > 0 && st.Status != StatusClosed {
+		// The row's existing label carries the wait: the rail shows it.
+		label += fmt.Sprintf(" - queued for %s slot (#%d)", st.Backend, st.QueuePosition)
 	}
 	ev := wslive.Event{Kind: wslive.KindAgent, AgentID: "pi:" + st.ID,
 		AgentKind: wslive.AgentKindPi, Harness: st.Backend, Label: label, Status: status,

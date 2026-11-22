@@ -93,6 +93,9 @@ type ServerOptions struct {
 	// launcher connection. Only it attributes hosted exec jobs: a supplied
 	// session_key grants a root, never ownership.
 	Conversation string
+	// TurnCalls is the daemon's turn accounting for the calls of the
+	// conversation above. It attributes by Conversation alone.
+	TurnCalls TurnCalls
 	// MailGroups keeps the audiences of fan-out sends for mailbox.recipients;
 	// nil is this process's shared store, which every connection a daemon
 	// hosts uses.
@@ -194,6 +197,7 @@ func NewServerWithOptions(opts ServerOptions) *Server {
 	}
 	s.pi.agents = opts.Agents
 	s.exec, s.conversation = opts.Exec, opts.Conversation
+	s.turnCalls = opts.TurnCalls
 	s.pi.worktreeChildren = opts.WorktreeChildren
 	if s.pi.worktreeChildren == nil && opts.Agents != nil {
 		if reader, ok := opts.Agents.(WorktreeChildrenReader); ok {

@@ -243,6 +243,11 @@ type Runner struct {
 	// and process start. Ordinary conversations still resolve on every start.
 	fixedProfile *ResolvedProfile
 
+	// gate is the daemon-wide agent turn semaphore (turn_gate.go), built at
+	// first use so a Runner literal needs none.
+	gate     *turnGate
+	gateOnce sync.Once
+
 	mu            sync.Mutex
 	convs         map[string]*conv
 	closed        map[string]Record

@@ -64,7 +64,17 @@ type conv struct {
 	acceptedEvents map[string]struct{}
 	// mcpCalls counts the ws MCP tool calls in flight on the conversation's
 	// session token (Runner.MCPCallBegin).
-	mcpCalls   atomic.Int64
+	mcpCalls atomic.Int64
+	// slot is the conversation's turn-semaphore share (turn_gate.go); the
+	// loop owns the fields after it, and slotC wakes it on a grant.
+	slot          turnSlot
+	slotC         chan struct{}
+	slotWasLive   bool
+	slotReserved  bool
+	slotWaiting   bool
+	turnCapLoaded bool
+	turnCapValue  int
+
 	activeMode string
 	bgTasks    int
 	background *int
@@ -576,6 +586,7 @@ func (c *conv) loop() {
 	defer c.r.wg.Done()
 	defer close(c.done)
 	defer c.live.closeSlot()
+	defer c.releaseSlot()
 	defer func() {
 		c.stopCompactWatchdog()
 		c.stopModelWaitTimer()
@@ -609,6 +620,7 @@ func (c *conv) loop() {
 	if c.settle() {
 		return
 	}
+	c.syncSlot()
 	for {
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, spawnC, bgGraceC <-chan time.Time
 		leverC = c.leverC
@@ -642,6 +654,8 @@ func (c *conv) loop() {
 			fn()
 		case <-c.inboxC:
 			c.inboxChanged()
+		case <-c.slotC:
+			c.slotChanged()
 		case <-c.mailC:
 			c.mailChanged()
 		case <-c.spawnC:
@@ -707,6 +721,7 @@ func (c *conv) loop() {
 			}
 			return
 		}
+		c.syncSlot()
 		if c.settle() {
 			return
 		}
@@ -817,6 +832,7 @@ func (c *conv) stateWithKeyCheck(checkKey bool) State {
 		st.Lifecycle = wsdashboard.SessionChildWaiting
 	}
 	st.Held = c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
+	st.QueuePosition = c.r.turnGate().position(c)
 	st.Error = c.lastErr
 	if c.rejoinKeyPending && checkKey {
 		if err := c.r.opts.LeadKeys.EnsureLead(c.rec.Root, c.rec.WSKey); err != nil {
@@ -1220,6 +1236,10 @@ func (c *conv) canKick() bool {
 }
 
 func (c *conv) kick() {
+	// A turn that just ended returns its slot before the next one asks.
+	c.syncSlot()
+	// A slot admitted for a send that did not happen goes back.
+	defer c.dropIdleReservation()
 	if !c.canKick() {
 		return
 	}
@@ -1250,7 +1270,15 @@ func (c *conv) kickInput() {
 	// mail does.
 	reports := c.rec.Reports
 	if (err != nil || len(held) == 0) && len(mail) == 0 && len(c.rec.Queued) == 0 && len(reports) == 0 {
+		// A queued wait whose input was cancelled from the page ends too.
+		c.cancelTurnWait()
 		c.voidCancelled()
+		return
+	}
+	// A worker over its cap waits here, before the inbox is drained, the
+	// prompt boundary persisted, the turn marked active, or any timer
+	// started: the input stays recoverable.
+	if !c.admitTurn() {
 		return
 	}
 	if c.proc == nil {

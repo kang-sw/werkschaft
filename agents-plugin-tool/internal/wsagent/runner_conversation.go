@@ -103,7 +103,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 		mailC:        make(chan struct{}, 1),
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
+		slotC:        make(chan struct{}, 1),
 	}
+	c.slot.harness, c.slot.lead = rec.Backend, rec.Lead
 	c.refreshAmbient()
 	if !rec.Lead {
 		if level, source, err := r.currentWorkerPermission(rec); err == nil {
@@ -217,6 +219,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 		// process, and end this one to do it.
 		c.reattach()
 	}
+	// A turn the restored process still runs counts before any other
+	// conversation's first admission (the scan gate holds those back).
+	c.syncSlot()
 	r.mu.Lock()
 	r.convs[rec.ReplyID] = c
 	r.indexChildLocked(rec)

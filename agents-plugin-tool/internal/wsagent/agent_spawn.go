@@ -296,18 +296,19 @@ func (r *Runner) AgentList(caller AgentCaller) []AgentChild {
 			activity.LastActiveAt = rec.ClosedAt
 		}
 		child := AgentChild{
-			Address:   AgentAddress(st.ID),
-			Label:     rec.Label,
-			Tier:      st.Backend,
-			Authority: childLevel(wsdashboard.SessionDir(r.opts.Dir, st.ID)),
-			State:     AgentStatus(st),
-			Model:     st.Model,
-			Effort:    st.Effort,
-			Cwd:       rec.workDir(),
-			Held:      st.Held,
-			Error:     st.Error,
-			CreatedAt: st.CreatedAt,
-			Activity:  activity,
+			Address:       AgentAddress(st.ID),
+			Label:         rec.Label,
+			Tier:          st.Backend,
+			Authority:     childLevel(wsdashboard.SessionDir(r.opts.Dir, st.ID)),
+			State:         AgentStatus(st),
+			Model:         st.Model,
+			Effort:        st.Effort,
+			Cwd:           rec.workDir(),
+			Held:          st.Held,
+			QueuePosition: st.QueuePosition,
+			Error:         st.Error,
+			CreatedAt:     st.CreatedAt,
+			Activity:      activity,
 		}
 		if rec.Tier != "" {
 			child.Tier = st.Backend + "." + rec.Tier
