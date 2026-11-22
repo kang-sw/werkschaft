@@ -1,6 +1,5 @@
 {
   "overrides": {
-    "sage_review_design": "auto",
-    "agy.max_concurrent_turns": "3"
+    "sage_review_design": "auto"
   }
 }
