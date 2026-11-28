@@ -75,7 +75,7 @@ func (s *Store) flushPending() {
 		info.mu.Lock()
 		if r := info.ring; r != nil && r.readOnly == nil {
 			if payload := r.pendingLines(); len(payload) > 0 {
-				if s.writeLocked(info, payload) == nil {
+				if s.writeLocked(info, payload, nil) == nil {
 					r.clearPending()
 				}
 			}
@@ -96,7 +96,7 @@ func (s *Store) shutdown() {
 		info.mu.Lock()
 		if r := info.ring; r != nil {
 			if payload := r.pendingLines(); len(payload) > 0 && r.readOnly == nil {
-				if s.writeLocked(info, payload) == nil {
+				if s.writeLocked(info, payload, nil) == nil {
 					r.clearPending()
 				}
 			}
@@ -265,7 +265,7 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 		return err
 	}
 	payload := append(r.pendingLines(), evLine...)
-	if werr := s.writeLocked(info, payload); werr != nil {
+	if werr := s.writeLocked(info, payload, nil); werr != nil {
 		s.dropped.Add(1)
 		s.logf("drop %s event of session %s: write: %v", ev.Kind, ev.Session, werr)
 		if id != nil && !checkpoint {
@@ -282,12 +282,13 @@ func (s *Store) appendEvent(raw wsaudit.Envelope, id *wsaudit.SourceID, rec wsau
 }
 
 // writeLocked writes payload to info's ring, first making room under the
-// store total, and syncs the byte accounting. info.mu is held.
-func (s *Store) writeLocked(info *sessionInfo, payload []byte) error {
+// store total (preserving protect when non-nil), and syncs the byte accounting.
+// info.mu is held.
+func (s *Store) writeLocked(info *sessionInfo, payload []byte, protect *sessionInfo) error {
 	r := info.ring
 	err := r.writeBounded(payload, s.limits.SegmentBytes(), s.limits.EffectiveSessionBytes(), func(n int64) {
 		s.account(info) // the ring's own trim first
-		s.makeRoom(info, n)
+		s.makeRoom(info, n, protect)
 	})
 	s.noteEvictErr(info)
 	s.mu.Lock()

@@ -1335,7 +1335,7 @@ func TestControlOnlyRingsAreEvictableAndTombstonesGoLast(t *testing.T) {
 		busy := s.sessions["busy"]
 		s.mu.Unlock()
 		busy.mu.Lock()
-		s.makeRoom(busy, lim.TotalBytes)
+		s.makeRoom(busy, lim.TotalBytes, nil)
 		busy.mu.Unlock()
 	}}); err != nil {
 		t.Fatal(err)
