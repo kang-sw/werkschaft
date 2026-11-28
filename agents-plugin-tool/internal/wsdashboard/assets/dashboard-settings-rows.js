@@ -301,8 +301,6 @@
         if (row.getAttribute("aria-busy") === "true") return;
         var selection = getSelection();
         var snapshot = getSnapshot();
-        var activeSection = getActiveSection();
-        var preferenceEditor = getPreferenceEditor();
         var hadFocus = row.contains(document.activeElement);
         var id = entryID(entry), operation = {key: entry.key, selectors: entry.selectors, action: action};
         if (action === "set") operation.value = value;
@@ -322,7 +320,7 @@
             var affected = new Map((result.affected_entries || [result.entry]).map(item => [entryID(item), item]));
             snapshot.entries = snapshot.entries.map(item => affected.get(entryID(item)) || item);
             warnings.set(id, result.warnings || []);
-            if ((entry.key === "dashboard.companion_enabled" || entry.key === "dashboard.companion_director") && activeSection === "companion") {
+            if ((entry.key === "dashboard.companion_enabled" || entry.key === "dashboard.companion_director") && getActiveSection() === "companion") {
               ctx.renderCounts();
               ctx.renderContent();
             } else {
@@ -330,13 +328,16 @@
               refreshDependentRows(entry.key);
               ctx.renderCounts();
             }
-            if (extension.onMutate) extension.onMutate({
-              section: activeSection,
-              list: content.querySelector(".klist"),
-              entries: ctx.sectionEntries(activeSection),
-              bucketState: bucketState,
-              bucketTitle: bucketTitle
-            });
+            if (extension.onMutate) {
+              var section = getActiveSection();
+              extension.onMutate({
+                section: section,
+                list: content.querySelector(".klist"),
+                entries: ctx.sectionEntries(section),
+                bucketState: bucketState,
+                bucketTitle: bucketTitle
+              });
+            }
           } else {
             queued = !!pending;
             status.textContent = "";
@@ -347,7 +348,7 @@
         } finally {
           inputs.forEach(function (node) { node.disabled = queued && node.classList.contains("save-btn"); });
           row.removeAttribute("aria-busy");
-          if (entry.key === preferences?.legacyKey) preferenceEditor?.sync();
+          if (entry.key === preferences?.legacyKey) getPreferenceEditor()?.sync();
         }
       };
     }
@@ -663,7 +664,6 @@
     async function submitConfig(entry, action, value) {
       var selection = getSelection();
       var snapshot = getSnapshot();
-      var activeSection = getActiveSection();
       var operation = { key: entry.key, selectors: entry.selectors || {}, action: action };
       if (action === "set") operation.value = value;
       var pending = extension.submit && extension.submit(operation, selection);
@@ -677,13 +677,16 @@
         warnings.set(entryID(entry), result.warnings || []);
         ctx.renderCounts();
         ctx.renderContent();
-        if (extension.onMutate) extension.onMutate({
-          section: activeSection,
-          list: content.querySelector(".klist"),
-          entries: ctx.sectionEntries(activeSection),
-          bucketState: bucketState,
-          bucketTitle: bucketTitle
-        });
+        if (extension.onMutate) {
+          var section = getActiveSection();
+          extension.onMutate({
+            section: section,
+            list: content.querySelector(".klist"),
+            entries: ctx.sectionEntries(section),
+            bucketState: bucketState,
+            bucketTitle: bucketTitle
+          });
+        }
       }
       return result;
     }
