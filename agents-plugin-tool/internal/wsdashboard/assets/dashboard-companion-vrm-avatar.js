@@ -1,0 +1,609 @@
+(function (C) {
+  "use strict";
+
+  // ============================================================================
+  // VRM Avatar Rigging, Framing, VRMA Playback, Pose & LookAt Controller
+  // ============================================================================
+
+  const {
+    DEG,
+    BASE_FOV,
+    vrmGestures
+  } = C.vrmExprInternals;
+  const { conjugateVrm0Euler } = C.vrmMath;
+
+  // ============================================================================
+  // Calm Standing Bust Rest Pose + Subtle Breathing + Clamped Head/Eye Gaze
+  // ============================================================================
+  const BASE_BONES = [
+    "spine", "chest", "upperChest", "neck", "head",
+    "leftShoulder", "rightShoulder",
+    "leftUpperArm", "leftLowerArm", "rightUpperArm", "rightLowerArm",
+    "leftHand", "rightHand"
+  ];
+  // Body bones + 30 humanoid finger bones (rigs missing finger bones skip them).
+  const POSE_BONES = Object.freeze(BASE_BONES.concat(C.vrmCoLeadPose?.FINGER_BONES || []));
+  const ZERO_EULER = Object.freeze([0, 0, 0]);
+  const EXTRA_VRMA_BONES = [
+    "hips",
+    "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg",
+    "leftFoot", "rightFoot", "leftToes", "rightToes"
+  ];
+
+  // Relaxed lowered-arm bust stand with gentle chest/spine/shoulder breathing.
+  // Normalized VRM 1.0 axes (+X character-left, +Y up, +Z forward):
+  //   leftUpperArm Z < 0 lowers arm naturally along the side;
+  //   rightUpperArm Z > 0 lowers arm naturally along the side.
+  function computeStandTargets(t, headPitchCue, headGazeYaw, headGazePitch, swayScale) {
+    const breath = Math.sin(t * 1.45);
+    const sway = Math.sin(t * 0.72) * (swayScale ?? 1);
+    const neckPitch = headPitchCue * 0.42 + headGazePitch * 0.35;
+    const headPitch = headPitchCue * 0.58 + headGazePitch * 0.65;
+    const neckYaw = headGazeYaw * 0.35;
+    const headYaw = headGazeYaw * 0.65 + sway * 0.016;
+    return {
+      spine: [breath * 0.012, sway * 0.010, 0],
+      chest: [breath * 0.018, 0, 0],
+      upperChest: [breath * 0.010, 0, 0],
+      neck: [neckPitch, neckYaw, 0],
+      head: [headPitch, headYaw, sway * 0.012],
+      leftShoulder: [0, 0, -0.04 + breath * 0.014],
+      rightShoulder: [0, 0, 0.04 - breath * 0.014],
+      leftUpperArm: [0.04, 0.03, -1.26 - breath * 0.010],
+      leftLowerArm: [0.04, -0.08, -0.08],
+      rightUpperArm: [0.04, -0.03, 1.26 + breath * 0.010],
+      rightLowerArm: [0.04, 0.08, 0.08],
+      leftHand: [0, 0, 0.04],
+      rightHand: [0, 0, -0.04]
+    };
+  }
+
+  // Measure posed world-space mesh bounds (including SkinnedMesh hair, ears,
+  // hats, and accessories) so bust framing always gives comfortable headroom.
+  function computePosedMeshBounds(THREE, loadedVrm, waistY) {
+    if (typeof THREE.Box3 !== "function") return null;
+    const fullBox = new THREE.Box3();
+    const upperBox = new THREE.Box3();
+    const meshBox = new THREE.Box3();
+    let found = false;
+    loadedVrm.scene.traverse(obj => {
+      if (!obj || !obj.isMesh || obj.visible === false || !obj.geometry) return;
+      if (obj.isSkinnedMesh && typeof obj.computeBoundingBox === "function") {
+        obj.computeBoundingBox();
+        if (!obj.boundingBox || obj.boundingBox.isEmpty()) return;
+        meshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
+      } else {
+        if (!obj.geometry.boundingBox && typeof obj.geometry.computeBoundingBox === "function") {
+          obj.geometry.computeBoundingBox();
+        }
+        if (!obj.geometry.boundingBox || obj.geometry.boundingBox.isEmpty()) return;
+        meshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+      }
+      if (!Number.isFinite(meshBox.max.y) || !Number.isFinite(meshBox.min.y)) return;
+      fullBox.union(meshBox);
+      if (meshBox.min.y >= waistY - 0.12) upperBox.union(meshBox);
+      found = true;
+    });
+    return found ? { fullBox, upperBox } : null;
+  }
+
+  function create(deps) {
+    const S = deps.state;
+    let isVrm0 = false, fingerBoneCount = 0, calibFrames = 0, calibPasses = 0;
+    let mixer = null, activeVrmaAction = null, activeVrmaKey = "";
+    const vrmaClips = new Map(), vrmaLoading = new Set(), vrmaFailed = new Set();
+    let armChains = null, activeSentinelKey = "", activeVrmaIsSentinel = false, activeVrmaClip = null, activeVrmaLoop = true, activeVrmaCacheKey = "";
+    let vrmaSyncGen = 0, wantedVrmaKey = "", wantedVrmaCacheKey = "";
+    let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
+    const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
+    const boneRotations = new Map();
+    let cameraFraming = {
+      headY: 1.45, chestY: 1.18, waistY: 0.98, topY: 1.72,
+      centerX: 0, headZ: 0,
+      bustSpan: 0.27, targetY: 1.38, frameHeight: 0.85,
+      headroomRatio: 0.13, cameraZ: 1.85, usedBox3: false
+    };
+
+    function disposeVrmState() {
+      vrmaSyncGen++;
+      wantedVrmaKey = "";
+      wantedVrmaCacheKey = "";
+      if (activeVrmaAction) {
+        activeVrmaAction.stop();
+        activeVrmaAction = null;
+        activeVrmaKey = "";
+      }
+      activeVrmaIsSentinel = false;
+      activeVrmaClip = null;
+      activeVrmaLoop = true;
+      activeVrmaCacheKey = "";
+      if (mixer) {
+        mixer.stopAllAction();
+        mixer = null;
+      }
+      vrmaClips.clear();
+      vrmaLoading.clear();
+      vrmaFailed.clear();
+      boneRotations.clear();
+    }
+
+    function applyImmediateStandPose(loadedVrm, vrm0Flag) {
+      const targets = S.coLead && C.vrmCoLeadMath
+        ? C.vrmCoLeadMath.computeCoLeadTargets({ elapsed: 0, typingWeight: 1, glanceWeight: 0, sleepyWeight: 0, reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 5.6 * DEG, headPitchCue: 0 })
+        : computeStandTargets(0, 0, 0, 0, 1);
+      for (const boneName of POSE_BONES) {
+        const node = loadedVrm.humanoid?.getNormalizedBoneNode(boneName);
+        if (!node) continue;
+        const rawTarget = targets[boneName] || ZERO_EULER;
+        const [tx, ty, tz] = conjugateVrm0Euler(rawTarget[0], rawTarget[1], rawTarget[2], vrm0Flag);
+        boneRotations.set(boneName, [tx, ty, tz]);
+        node.rotation.set(tx, ty, tz, "XYZ");
+      }
+      loadedVrm.update(0);
+      loadedVrm.scene.updateMatrixWorld(true);
+    }
+
+    function autoFrameBust(loadedVrm) {
+      if (!loadedVrm || !S.camera || !S.runtime) return;
+      const { THREE } = S.runtime;
+      loadedVrm.scene.updateMatrixWorld(true);
+      const headNode = loadedVrm.humanoid?.getNormalizedBoneNode("head");
+      const chestNode =
+        loadedVrm.humanoid?.getNormalizedBoneNode("upperChest") ||
+        loadedVrm.humanoid?.getNormalizedBoneNode("chest") ||
+        loadedVrm.humanoid?.getNormalizedBoneNode("spine");
+      const hipsNode = loadedVrm.humanoid?.getNormalizedBoneNode("hips");
+      const leftArmNode = loadedVrm.humanoid?.getNormalizedBoneNode("leftUpperArm");
+      const rightArmNode = loadedVrm.humanoid?.getNormalizedBoneNode("rightUpperArm");
+
+      const headPos = new THREE.Vector3(0, 1.45, 0);
+      const chestPos = new THREE.Vector3(0, 1.18, 0);
+      if (headNode) headNode.getWorldPosition(headPos);
+      if (chestNode) chestNode.getWorldPosition(chestPos);
+
+      const bustSpan = Math.max(0.18, headPos.y - chestPos.y);
+      let waistY = chestPos.y - bustSpan * 1.05;
+      if (hipsNode) {
+        const hipsPos = new THREE.Vector3();
+        hipsNode.getWorldPosition(hipsPos);
+        if (Number.isFinite(hipsPos.y) && hipsPos.y < chestPos.y) {
+          waistY = hipsPos.y + (chestPos.y - hipsPos.y) * 0.32;
+        }
+      }
+
+      let shoulderSpan = bustSpan * 1.25;
+      if (leftArmNode && rightArmNode) {
+        const lp = new THREE.Vector3(), rp = new THREE.Vector3();
+        leftArmNode.getWorldPosition(lp);
+        rightArmNode.getWorldPosition(rp);
+        const span = Math.abs(lp.x - rp.x);
+        if (Number.isFinite(span) && span > 0.12) shoulderSpan = span;
+      }
+
+      const bounds = computePosedMeshBounds(THREE, loadedVrm, waistY);
+      const minHeadMargin = Math.max(0.18, bustSpan * 0.72);
+      const maxHeadMargin = Math.max(0.75, bustSpan * 3.0);
+      let topY = headPos.y + minHeadMargin;
+      let frontOffset = 0.10;
+      let centerX = headPos.x;
+      let upperWidth = shoulderSpan * 1.85;
+      let usedBox3 = false;
+
+      if (bounds && !bounds.fullBox.isEmpty()) {
+        usedBox3 = true;
+        const rawTop = Math.min(bounds.fullBox.max.y, headPos.y + maxHeadMargin);
+        topY = Math.max(topY, rawTop);
+        frontOffset = C.clamp(bounds.fullBox.max.z - headPos.z, 0.08, 0.42);
+        if (!bounds.upperBox.isEmpty()) {
+          const halfW = Math.max(
+            Math.abs(bounds.upperBox.max.x - headPos.x),
+            Math.abs(bounds.upperBox.min.x - headPos.x)
+          );
+          upperWidth = Math.max(upperWidth, Math.min(halfW * 2.12, shoulderSpan * 3.2));
+        }
+      }
+
+      // Calibrated 12% headroom above the true hair/ear/hat top on the head plane
+      // (10-14% across 220-360px rails); width-limited slots grow downward only.
+      const anchorRect = S.vp.getAnchorRect();
+      const slotAspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
+      S.camera.fov = BASE_FOV;
+      S.camera.aspect = slotAspect;
+      const fr = C.vrmStudio.solveBustFraming({ topY, waistY, bustSpan, upperWidth, frontOffset, aspect: slotAspect, fov: BASE_FOV });
+      S.camera.position.set(centerX, fr.targetY, headPos.z + fr.dist);
+      S.camera.lookAt(centerX, fr.targetY, headPos.z);
+      S.camera.updateProjectionMatrix();
+      cameraFraming = {
+        headY: headPos.y, chestY: chestPos.y, waistY, topY, centerX, headZ: headPos.z, bustSpan,
+        targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
+        cameraZ: headPos.z + fr.dist, usedBox3, upperWidth, limitedBy: fr.limitedBy
+      };
+      cameraFraming.qa = C.vrmStudio.measureFraming(THREE, S.camera, cameraFraming);
+      S.coLead?.layoutProp(cameraFraming, S.camera);
+      S.studio?.attachPropEnvironment(S.coLead?.getPropObjects?.());
+      S.vp.markLaptopBoundsDirty();
+      calibFrames = 6;
+      calibPasses = 0;
+    }
+
+    // Pixel-true headroom: once per framing, read the docked slot alpha after render
+    // and slide the camera vertically so the visible silhouette top (not alpha-cut
+    // card bounds) lands on the solved headroom ratio. At most two corrections.
+    function calibrateHeadroom(R, bounds) {
+      const fr = cameraFraming;
+      if (!S.camera || !(fr.frameHeight > 0)) return;
+      const { width, height, overlayMode } = S.vp.getDimensions();
+      const rect = overlayMode ? R : { left: 0, top: 0, width, height };
+      const probe = C.vrmStudio?.measureAlphaTopRow?.(S.renderer.getContext?.(), rect, overlayMode ? bounds.vh : height, S.renderer.getPixelRatio?.() || 1);
+      if (!probe || probe.ratio < 0) {
+        // Unreadable or empty slot (e.g. a frame before the avatar shows): bounded retry.
+        if (++calibPasses <= 2) calibFrames = 4;
+        return;
+      }
+      const err = probe.ratio - fr.headroomRatio;
+      fr.qa = { ...(fr.qa || {}), pixelHeadroomPct: Number((probe.ratio * 100).toFixed(2)), calibPasses };
+      if (Math.abs(err) < 0.006 || calibPasses >= 2) return;
+      // Clamp so a mis-read can never throw the avatar out of frame.
+      const dy = C.clamp(err, -0.06, 0.08) * fr.frameHeight;
+      S.camera.position.y -= dy;
+      fr.targetY -= dy;
+      S.camera.updateMatrixWorld?.(true);
+      calibPasses++;
+      calibFrames = 2;
+      S.coLead?.layoutProp(fr, S.camera);
+      S.vp.markLaptopBoundsDirty();
+    }
+
+    function maybeCalibrateHeadroom(R, bounds) {
+      if (calibFrames > 0 && S.vp.getRenderMode() === "docked" && --calibFrames === 0) {
+        calibrateHeadroom(R, bounds);
+      }
+    }
+
+    async function parseVrmBuffer(buffer) {
+      if (S.disposed || !S.runtime || !S.scene) return;
+      const { GLTFLoader, VRMLoaderPlugin, VRMAnimationLoaderPlugin, VRMUtils, THREE } = S.runtime;
+      const loader = new GLTFLoader();
+      loader.register(parser => new VRMLoaderPlugin(parser));
+      loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+      const gltf = await loader.parseAsync(buffer.slice(0), "");
+      if (S.disposed || !S.scene) return;
+      const loaded = gltf.userData?.vrm;
+      if (!loaded) throw new Error("Asset does not contain a valid VRM payload");
+
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.combineSkeletons(gltf.scene);
+      VRMUtils.rotateVRM0(loaded);
+
+      deps.disposeVrmOnly();
+      loaded.scene.traverse(obj => { obj.frustumCulled = false; });
+      vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
+      vrmBaseRot = { x: loaded.scene.rotation?.x || 0, y: loaded.scene.rotation?.y || 0, z: loaded.scene.rotation?.z || 0 };
+      S.scene.add(loaded.scene);
+      S.vrm = loaded;
+      isVrm0 = String(loaded.meta?.metaVersion ?? "") === "0";
+      fingerBoneCount = POSE_BONES.slice(BASE_BONES.length).filter(n => loaded.humanoid?.getNormalizedBoneNode(n)).length;
+      if (loaded.lookAt && S.lookTarget) loaded.lookAt.target = S.lookTarget;
+      mixer = new THREE.AnimationMixer(loaded.scene);
+
+      S.exprCtrl.attach(loaded);
+      S.exprCtrl.setState(S.activeExpression);
+      // Apply the relaxed standing bust pose and update skeleton matrices BEFORE
+      // computing THREE.Box3 skinned bounds so autoFrameBust measures the posed avatar.
+      applyImmediateStandPose(loaded, isVrm0);
+      if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
+      autoFrameBust(loaded);
+      S.vp.invalidateBounds();
+      deps.setOverlay("");
+      deps.renderTick(0.016, S.gaze, null, S.activeBeatMeta);
+      S.options.onReady?.();
+    }
+
+    async function ensureVrmaClip(key, clipFile) {
+      const fromClip = !!clipFile;
+      const cacheKey = fromClip ? ("clip:" + clipFile) : key;
+      if (!S.vrm || !S.runtime || (!fromClip && (!S.pack?.animations || !Object.hasOwn(S.pack.animations, key)))) return null;
+      if (vrmaClips.has(cacheKey)) return vrmaClips.get(cacheKey);
+      if (vrmaLoading.has(cacheKey) || vrmaFailed.has(cacheKey)) return null;
+      vrmaLoading.add(cacheKey);
+      try {
+        const fetched = fromClip
+          ? await C.fetchPackClip(S.pack, clipFile, S.loadCancel.signal)
+          : await C.fetchPackAsset(S.pack, S.pack.animations[key], S.loadCancel.signal);
+        if (S.disposed || !S.vrm || !S.runtime) return null;
+        const { GLTFLoader, VRMAnimationLoaderPlugin, createVRMAnimationClip } = S.runtime;
+        const loader = new GLTFLoader();
+        loader.register(parser => new VRMAnimationLoaderPlugin(parser));
+        const gltf = await loader.parseAsync(fetched.buffer.slice(0), "");
+        if (S.disposed || !S.vrm || !S.runtime) return null;
+        const anims = gltf.userData?.vrmAnimations;
+        if (anims && anims.length) {
+          const clip = createVRMAnimationClip(anims[0], S.vrm);
+          vrmaClips.set(cacheKey, clip);
+          return clip;
+        }
+        vrmaFailed.add(cacheKey);
+      } catch (_) {
+        if (!S.disposed && !S.loadCancel.signal.aborted) vrmaFailed.add(cacheKey);
+      } finally {
+        vrmaLoading.delete(cacheKey);
+      }
+      return null;
+    }
+
+    function resetExtraVrmaBones() {
+      if (!S.vrm?.humanoid) return;
+      for (const boneName of EXTRA_VRMA_BONES) {
+        const node = S.vrm.humanoid.getNormalizedBoneNode(boneName);
+        if (node) node.rotation.set(0, 0, 0, "XYZ");
+      }
+    }
+
+    function syncBoneCacheFromRig() {
+      if (!S.vrm) return;
+      for (const boneName of POSE_BONES) {
+        const node = S.vrm.humanoid?.getNormalizedBoneNode(boneName);
+        if (node) boneRotations.set(boneName, [node.rotation.x, node.rotation.y, node.rotation.z]);
+      }
+    }
+
+    function syncVrma(key, clipEntry, isSentinel) {
+      if (!mixer || !S.vrm) return;
+      const clipFile = clipEntry && clipEntry.source !== "animations" ? (clipEntry.file || "") : "";
+      const cacheKey = clipFile ? ("clip:" + clipFile) : key;
+      const wanted = key && !vrmaFailed.has(cacheKey) && (clipFile || (S.pack?.animations && Object.hasOwn(S.pack.animations, key))) ? key : "";
+      const wantedCache = wanted ? cacheKey : "";
+      if (wanted !== wantedVrmaKey || wantedCache !== wantedVrmaCacheKey) {
+        vrmaSyncGen++;
+        wantedVrmaKey = wanted;
+        wantedVrmaCacheKey = wantedCache;
+      }
+      if (!wanted) {
+        if (activeVrmaAction) {
+          syncBoneCacheFromRig();
+          activeVrmaAction.fadeOut(0.18);
+          activeVrmaAction.stop();
+          activeVrmaAction = null;
+          activeVrmaKey = "";
+          activeVrmaIsSentinel = false;
+          activeVrmaClip = null;
+          activeVrmaLoop = true;
+          activeVrmaCacheKey = "";
+          resetExtraVrmaBones();
+        }
+        return;
+      }
+      const isOneShot = !!(clipEntry && clipEntry.loop === false);
+      if (wanted === activeVrmaKey && activeVrmaAction && activeVrmaCacheKey === cacheKey && activeVrmaLoop === !isOneShot) return;
+      const clip = vrmaClips.get(cacheKey);
+      if (!clip) {
+        const gen = vrmaSyncGen;
+        ensureVrmaClip(wanted, clipFile).then(loaded => {
+          if (loaded && !S.disposed && gen === vrmaSyncGen && wantedVrmaKey === wanted && wantedVrmaCacheKey === cacheKey) {
+            syncVrma(wanted, clipEntry, isSentinel);
+          }
+        });
+        return;
+      }
+      const nextAction = mixer.clipAction(clip);
+      nextAction.reset();
+      if (isOneShot) {
+        if (S.runtime?.THREE?.LoopOnce !== undefined && typeof nextAction.setLoop === "function") {
+          nextAction.setLoop(S.runtime.THREE.LoopOnce, 1);
+        }
+        nextAction.clampWhenFinished = true;
+      } else {
+        if (S.runtime?.THREE?.LoopRepeat !== undefined && typeof nextAction.setLoop === "function") {
+          nextAction.setLoop(S.runtime.THREE.LoopRepeat, Infinity);
+        }
+        nextAction.clampWhenFinished = false;
+      }
+      nextAction.fadeIn(0.18);
+      nextAction.play();
+      if (activeVrmaAction && activeVrmaAction !== nextAction) {
+        activeVrmaAction.crossFadeTo(nextAction, 0.18, false);
+      }
+      activeVrmaAction = nextAction;
+      activeVrmaKey = wanted;
+      activeVrmaIsSentinel = !!isSentinel;
+      activeVrmaClip = clip;
+      activeVrmaLoop = !isOneShot;
+      activeVrmaCacheKey = cacheKey;
+    }
+
+    function isVrmaOneShotActive() {
+      if (!activeVrmaAction || activeVrmaIsSentinel) return false;
+      if (!activeVrmaLoop) {
+        if (typeof activeVrmaAction.isRunning === "function" && !activeVrmaAction.isRunning()) return false;
+        const dur = activeVrmaAction.getClip?.()?.duration ?? activeVrmaClip?.duration;
+        if (Number.isFinite(dur) && dur > 0 && Number.isFinite(activeVrmaAction.time) && activeVrmaAction.time >= dur - 1e-4) return false;
+      }
+      return true;
+    }
+
+    function setBoneEuler(boneName, rx, ry, rz) {
+      const node = S.vrm?.humanoid?.getNormalizedBoneNode(boneName);
+      if (!node) return;
+      const [cx, cy, cz] = conjugateVrm0Euler(rx, ry, rz, isVrm0);
+      boneRotations.set(boneName, [cx, cy, cz]);
+      node.rotation.set(cx, cy, cz, "XYZ");
+    }
+
+    function updatePoseAndLook(dt, currentGaze, physics, extra) {
+      if (!S.vrm || !S.runtime) return null;
+      const { THREE } = S.runtime;
+      S.elapsed += dt;
+
+      if (S.coLead) {
+        const domRid = deps.readDocRid();
+        if (domRid) {
+          const curRid = S.coLead.getCoLeadState().activeSessionId;
+          if (!curRid) S.coLead.syncInitialSession(domRid);
+          else if (domRid !== curRid) S.coLead.onSessionSwitch(domRid, { source: "shell-rid" });
+        }
+      }
+
+      const gx = C.clamp(Number.isFinite(currentGaze?.x) ? currentGaze.x : S.gaze.x, -1, 1);
+      const gy = C.clamp(Number.isFinite(currentGaze?.y) ? currentGaze.y : S.gaze.y, -1, 1);
+
+      let coState = null;
+      let clipEyeOverride = null;
+      let headPitchCue = 0;
+      if (S.activeExpression === "idle_doze") headPitchCue = 0.12 + Math.sin(S.elapsed * 0.85) * 0.04;
+      else if (S.activeExpression === "cry") headPitchCue = 0.11;
+      else if (S.activeExpression === "half_lid" || S.activeExpression === "oo") headPitchCue = -0.03;
+      else if (S.activeExpression === "focused") headPitchCue = 0.02;
+
+      if (S.coLead) {
+        const domHover = !!(S.container?.closest?.(".ws-companion")?.dataset?.hover === "1");
+        coState = S.coLead.step({
+          dt, elapsed: S.elapsed, expression: S.activeExpression, rawPose: S.rawPose, rawGesture: S.rawGesture,
+          scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
+          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim
+        });
+        const br = coState?.breakout;
+        if (br) S.vp.applyBreakoutTransition(br);
+      }
+      activeSentinelKey = coState?.activeSentinel || "";
+      const clipSync = S.clipRt ? S.clipRt.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs), S.clipTriggerSeq) : null;
+      const legacyVrmaKey = !clipSync?.vrmaEntry && !clipSync?.clipEntry
+        ? ((S.activeGesture && S.pack?.animations && Object.hasOwn(S.pack.animations, S.activeGesture))
+            ? S.activeGesture
+            : (S.activePose && S.pack?.animations && Object.hasOwn(S.pack.animations, S.activePose)) ? S.activePose : "")
+        : "";
+      if (clipSync?.vrmaEntry) syncVrma(clipSync.vrmaEntry.key, clipSync.vrmaEntry, clipSync.isSentinel);
+      else if (legacyVrmaKey || activeVrmaAction) syncVrma(legacyVrmaKey, null, false);
+
+      if (activeVrmaAction && mixer) {
+        S.exprCtrl.setCoLeadOverlay(null);
+        S.exprCtrl.setClipTargets(null);
+        mixer.update(dt);
+        syncBoneCacheFromRig();
+      } else {
+        let targets;
+        if (coState) {
+          S.exprCtrl.setCoLeadOverlay(coState.exprOverlay);
+          targets = coState.boneTargets;
+        } else {
+          S.exprCtrl.setCoLeadOverlay(null);
+          const gazeScale = S.activeExpression === "idle_doze" ? 0.15 : 1.0;
+          const headFollowAlpha = 1 - Math.exp(-5.2 * dt);
+          smoothedHead.yaw += (gx * 12 * DEG * gazeScale - smoothedHead.yaw) * headFollowAlpha;
+          smoothedHead.pitch += (gy * 8 * DEG * gazeScale - smoothedHead.pitch) * headFollowAlpha;
+          targets = computeStandTargets(S.elapsed, headPitchCue, smoothedHead.yaw, smoothedHead.pitch, S.activeExpression === "focused" ? 0.45 : 1);
+        }
+        const steppedClip = S.clipRt ? S.clipRt.step(dt) : null;
+        if (steppedClip && C.vrmClip?.applySampleToTargets) {
+          const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
+          const hp = S.headPosVec || (S.headPosVec = new THREE.Vector3(0, cameraFraming.headY, 0));
+          if (headNode) headNode.getWorldPosition(hp); else hp.set(0, cameraFraming.headY, 0);
+          const applied = C.vrmClip.applySampleToTargets(steppedClip.sample, targets, steppedClip.weight, {
+            vrm: S.vrm, THREE, camera: S.camera, chains: armChains, headPos: [hp.x, hp.y, hp.z],
+            getPropAnchorWorld: (pid, anc) => S.coLead?.getPropAnchorWorld?.(THREE, pid, anc)
+          });
+          S.exprCtrl.setClipTargets(applied?.expressionTargets || null);
+          if (applied && (applied.eyeYaw !== null || applied.eyePitch !== null)) clipEyeOverride = applied;
+        } else {
+          S.exprCtrl.setClipTargets(null);
+        }
+
+        const lerpAlpha = 1 - Math.exp(-8.5 * dt);
+        // Inline VRM 0.x conjugation ([-x, y, -z]) so the 45-bone loop allocates nothing.
+        const conjSign = isVrm0 ? -1 : 1;
+        for (const boneName of POSE_BONES) {
+          const node = S.vrm.humanoid?.getNormalizedBoneNode(boneName);
+          if (!node) continue;
+          const rawTarget = targets[boneName] || ZERO_EULER;
+          const tx = conjSign * (Number.isFinite(rawTarget[0]) ? rawTarget[0] : 0);
+          const ty = Number.isFinite(rawTarget[1]) ? rawTarget[1] : 0;
+          const tz = conjSign * (Number.isFinite(rawTarget[2]) ? rawTarget[2] : 0);
+          let cur = boneRotations.get(boneName);
+          if (!cur) {
+            cur = [tx, ty, tz];
+            boneRotations.set(boneName, cur);
+          } else {
+            cur[0] += (tx - cur[0]) * lerpAlpha;
+            cur[1] += (ty - cur[1]) * lerpAlpha;
+            cur[2] += (tz - cur[2]) * lerpAlpha;
+          }
+          node.rotation.set(cur[0], cur[1], cur[2], "XYZ");
+        }
+
+        // Clean gesture extension seam: invokes a registered gesture handler when present.
+        const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
+        if (gestureHandler) {
+          const ctx = {
+            vrm: S.vrm,
+            THREE,
+            isVrm0,
+            dt,
+            elapsed: S.elapsed,
+            progress: Number.isFinite(extra?.progress) ? extra.progress : 0,
+            expression: S.activeExpression,
+            physics,
+            extra,
+            setBoneEuler
+          };
+          if (typeof gestureHandler === "function") gestureHandler(ctx);
+          else gestureHandler.update(ctx);
+        }
+      }
+
+      // Clamped LookAt eye tracking wired to Co-Lead gaze choreography or normalized gaze.{x, y}.
+      if (S.vrm.lookAt && S.lookTarget) {
+        const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
+        const headPos = S.headPosVec || (S.headPosVec = new THREE.Vector3());
+        headPos.set(0, cameraFraming.headY, 0);
+        if (headNode) headNode.getWorldPosition(headPos);
+        const targetYaw = clipEyeOverride?.eyeYaw ?? (coState ? coState.eyeYaw : gx * 26 * DEG);
+        const targetPitch = clipEyeOverride?.eyePitch ?? (coState ? coState.eyePitch : -gy * 16 * DEG);
+        const la = 1 - Math.exp(-9.0 * dt);
+        smoothedLook.yaw += (targetYaw - smoothedLook.yaw) * la;
+        smoothedLook.pitch += (targetPitch - smoothedLook.pitch) * la;
+        const dist = 1.6;
+        S.lookTarget.position.set(
+          headPos.x + Math.sin(smoothedLook.yaw) * dist,
+          headPos.y + Math.sin(smoothedLook.pitch) * dist,
+          headPos.z + Math.cos(smoothedLook.yaw) * Math.cos(smoothedLook.pitch) * dist
+        );
+      }
+      return coState;
+    }
+
+    return {
+      disposeVrmState,
+      applyImmediateStandPose,
+      autoFrameBust,
+      calibrateHeadroom,
+      maybeCalibrateHeadroom,
+      parseVrmBuffer,
+      ensureVrmaClip,
+      resetExtraVrmaBones,
+      syncVrma,
+      isVrmaOneShotActive,
+      syncBoneCacheFromRig,
+      setBoneEuler,
+      updatePoseAndLook,
+      getCameraFraming: () => cameraFraming,
+      getBaseTransform: () => ({ pos: vrmBasePos, rot: vrmBaseRot }),
+      getDebugFields: () => ({
+        isVrm0,
+        activeVrmaKey,
+        activeSentinel: activeSentinelKey,
+        framing: { ...cameraFraming },
+        fingerBoneCount,
+        headroomCalibPending: calibFrames > 0
+      })
+    };
+  }
+
+  C.vrmAvatar = {
+    create,
+    BASE_BONES,
+    POSE_BONES,
+    EXTRA_VRMA_BONES,
+    ZERO_EULER,
+    computeStandTargets,
+    computePosedMeshBounds
+  };
+})(window.WsCompanion);

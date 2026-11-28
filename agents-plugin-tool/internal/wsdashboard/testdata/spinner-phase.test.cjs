@@ -22,7 +22,7 @@ function element(owner) {
 
 test('animation period table matches CSS durations', () => {
   const { context } = animationContext();
-  const conversation = fs.readFileSync(path.join(__dirname, '../assets/dashboard-conversation.css'), 'utf8');
+  const conversation = fs.readFileSync(path.join(__dirname, '../assets/dashboard-composer.css'), 'utf8');
   const dashboard = fs.readFileSync(path.join(__dirname, '../assets/dashboard.css'), 'utf8');
   const rules = [
     // Conic spinners and the permission halo animate a pseudo-element that

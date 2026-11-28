@@ -146,7 +146,7 @@ const busy = (r, on, job) => {
 }
 
 // --- delivery: the lifecycle block in a VM ------------------------------------
-const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-lifecycle.js'), 'utf8');
+const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-notifications.js'), 'utf8');
 const start = lifecycle.indexOf('  // --- notifications ---');
 const end = lifecycle.indexOf('  if (hostedPage) {\n    doc.addEventListener("click"');
 assert.ok(start >= 0 && end > start, 'notification block found');

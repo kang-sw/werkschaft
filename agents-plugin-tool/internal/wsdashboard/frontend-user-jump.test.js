@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-const conversationSource = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
+const conversationSource = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
 const jumpSection = conversationSource.slice(
   conversationSource.indexOf('  // --- chat jump arrow'),
   conversationSource.indexOf('  // mermaid draws')

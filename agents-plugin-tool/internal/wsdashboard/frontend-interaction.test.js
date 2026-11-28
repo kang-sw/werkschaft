@@ -273,7 +273,7 @@ test('resize and fullscreenchange reveal the board while visible; focus reveals 
 });
 
 test('shNativeNudge passes the nudge to the shown frame only, before one layout read', () => {
-  const lc = read(__dirname + '/assets/dashboard-lifecycle.js');
+  const lc = readAssetSource('wsdashboard', 'dashboard.js');
   const order = [];
   const frameWin = { __wsNativeVisibilityNudge: r => order.push('nudge:' + r), __wsNativeVisibilityHidden: r => order.push('hidden:' + r) };
   const ent = { el: { contentWindow: frameWin, get offsetHeight() { order.push('read'); return 1; },
@@ -349,7 +349,7 @@ function chatActions(answer, extra) {
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}
   }, extra);
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard-conversation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
+  vm.runInContext(section(read(__dirname + '/assets/dashboard-conv-navigation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
   const click = target => { const e = { target, prevented: false, preventDefault() { this.prevented = true; } }; handler(e); return e; };
   const settle = () => new Promise(r => setImmediate(r));
   return { blocks, fetched, copied, toasts, timers, click, settle };

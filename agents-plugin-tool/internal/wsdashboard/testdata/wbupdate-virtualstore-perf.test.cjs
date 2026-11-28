@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const convSrc = readAssetSource('wsdashboard', 'dashboard-conversation.js');
+const convSrc = readAssetSource('wsdashboard', 'dashboard-wbupdate-state.js') + readAssetSource('wsdashboard', 'dashboard-wbupdate-cards.js');
 const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');

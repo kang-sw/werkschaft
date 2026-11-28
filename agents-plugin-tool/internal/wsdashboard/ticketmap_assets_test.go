@@ -200,7 +200,7 @@ func TestTicketMapSourcesNameNoRepositoryTickets(t *testing.T) {
 	for _, name := range []string{
 		"assets/dashboard-ticketmap.js", "assets/dashboard-ticketmap-viewb.js", "assets/dashboard-ticketmap.css",
 		"assets/dashboard-ticketmap-geom.js", "assets/dashboard-ticketmap-graph.js",
-		"assets/dashboard-drawer.js", "assets/dashboard-lifecycle.js", "assets/overview.js", "pages.go",
+		"assets/dashboard-drawer.js", "assets/dashboard-shell-host.js", "assets/dashboard-shell-bridge.js", "assets/dashboard-lifecycle.js", "assets/overview.js", "pages.go",
 	} {
 		raw, err := os.ReadFile(name)
 		if err != nil {

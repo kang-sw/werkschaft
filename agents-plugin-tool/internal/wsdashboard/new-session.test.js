@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 function makeEnv(opts = {}) {
   class Element {
@@ -53,9 +54,9 @@ function makeEnv(opts = {}) {
     railPost: opts.railPost || (() => {})
   };
   vm.createContext(c);
-  const source = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
+  const source = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissions.js', 'utf8');
   const modal = fs.readFileSync(__dirname + '/assets/dashboard-new-session.js', 'utf8');
-  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source.slice(0, source.indexOf('  // The session menu of the viewed hosted session')) + modal, c);
+  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source + modal, c);
   const p = c.rpLeadMake(), btn = new Element('button');
   const all = (el, pred) => [ ...(pred(el) ? [el] : []), ...el.children.flatMap(x => all(x, pred)) ];
   const find = (el, pred) => all(el, pred)[0];
@@ -807,7 +808,7 @@ test('creating a session never triggers post-navigation auto-rename (with label 
 
   // 3. Rail and shell lifecycle scripts carry no post-create auto-rename hook while keeping manual rename.
   const railSrc = fs.readFileSync(__dirname + '/assets/dashboard-rail.js', 'utf8');
-  const lifeSrc = fs.readFileSync(__dirname + '/assets/dashboard-lifecycle.js', 'utf8');
+  const lifeSrc = readAssetSource('wsdashboard', 'dashboard.js');
   const actionsSrc = fs.readFileSync(__dirname + '/assets/dashboard-actions.js', 'utf8');
   assert.equal(/RENAME_NEW|railRenameNew|ws\.dashboard\.renameNew/.test(railSrc), false);
   assert.equal(/railRenameNew/.test(lifeSrc), false);

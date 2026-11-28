@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -690,7 +690,15 @@ test("companion settings section renders clean empty-state when companion_pack i
       return { ok: true, status: 200, json: async () => ({}) };
     }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion.js"), "utf8"), ctx);
+  for (const file of [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), ctx);
+  }
 
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-catalog.json"), "utf8"));
   const specs = new Map(catalog.map(s => [s.key, s]));

@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function makeFakeElement(tag) {
   const el = {
@@ -294,7 +295,7 @@ test("stage quip enforces textContent-only XSS safety, 140-rune clamp, head-rela
 
 test("stream and lifecycle wire companion-brain-state SSE to reflex and Messenger handoff", () => {
   const stream = fs.readFileSync(path.join(__dirname, "assets", "dashboard-stream.js"), "utf8");
-  const lifecycle = fs.readFileSync(path.join(__dirname, "assets", "dashboard-lifecycle.js"), "utf8");
+  const lifecycle = readAssetSource("wsdashboard", "dashboard.js");
   assert.match(stream, /"companion-brain-state":\s*onCompanionBrainState/);
   assert.match(stream, /new CustomEvent\("ws-companion-brain-state"/);
   assert.match(lifecycle, /addEventListener\("ws-companion-brain-state"/);

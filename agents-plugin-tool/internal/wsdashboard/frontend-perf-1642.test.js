@@ -673,7 +673,7 @@ test('#9a shShow sequences WS handoff via wsHideFrame + hidden-ack, cancels stal
   assert.ok(shellWin.WsShell.message({ wsShell: 'hidden-ack', token: 7 }), 'hidden-ack with numeric token is valid');
   assert.equal(shellWin.WsShell.message({ wsShell: 'hidden-ack' }), null, 'hidden-ack without token is rejected');
 
-  const lcSrc = readAsset(DASH_ASSETS, 'dashboard-lifecycle.js');
+  const lcSrc = readAssetSource('wsdashboard', 'dashboard.js');
   assert.doesNotMatch(lcSrc, /srcdocCache|cacheSrcdoc/i, '#9b about:srcdoc caching must not be implemented');
 
   const funcs = [

@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const jsSource = readAssetSource('wsdashboard', 'dashboard.js');
-const cssSource = readAssetSource('wsdashboard', 'dashboard-conversation.css');
+const cssSource = readAssetSource('wsdashboard', 'dashboard.css');
 
 function extractBlock(src, re, label) {
   const m = src.match(re);

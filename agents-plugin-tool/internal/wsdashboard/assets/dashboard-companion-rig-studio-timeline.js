@@ -1,0 +1,573 @@
+(function (C) {
+  "use strict";
+
+  // Control-Rig & Pack Clip Studio UI store, internal bridge (C._rigStudio),
+  // viewport state appliers, clip rail, timeline rendering, and shared inspector
+  // header/slider helpers.
+  if (typeof document === "undefined" || !document.getElementById("studioApp")) return;
+
+  const {
+    SENTINEL_KEYS,
+    SENTINEL_DEFAULTS,
+    MAX_STUDIO_KEYFRAMES,
+    MAX_EXPOSED_ACTIONS,
+    formatActionsPreview,
+    makeDefaultClip
+  } = C.rigStudio;
+  const S = C._rigStudio;
+  const { SPEED_OPTIONS, tr } = S;
+
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+
+  const ui = {
+    packPill: $("packPill"), packDot: $("packDot"), packName: $("packName"), packMenu: $("packMenu"),
+    kitChip: $("kitChip"), sumBadge: $("sumBadge"),
+    vrmaFileInput: $("vrmaFileInput"), btnImport: $("btnImport"), btnExport: $("btnExport"),
+    btnSave: $("btnSave"), saveLbl: $("saveLbl"), saveCnt: $("saveCnt"),
+    banner: $("studioBanner"), bannerMsg: $("studioBannerMsg"),
+    bannerReload: $("studioBannerReload"), bannerDismiss: $("studioBannerDismiss"),
+    errorSec: $("studioError"), errorTitle: $("studioErrorTitle"), errorBody: $("studioErrorBody"), errorPacks: $("studioErrorPacks"),
+    work: $("studioWork"), railScroll: $("railScroll"), railFootL: $("railFootL"), railFootR: $("railFootR"),
+    vp: $("vp"), canvas: $("studioCanvas"), overlay: $("studioOverlay"),
+    vpHint: $("vpHint"), vpLoading: $("vpLoading"), toast: $("toast"),
+    segModes: $("segModes"), segSlot: $("segSlot"), segProp: $("segProp"), segTheme: $("segTheme"), btnCamReset: $("btnCamReset"),
+    btnPlay: $("btnPlay"), btnLoop: $("btnLoop"), tlTime: $("tlTime"),
+    pSpeed: $("pSpeed"), vSpeed: $("vSpeed"), pDur: $("pDur"), vDur: $("vDur"), pEase: $("pEase"), vEase: $("vEase"),
+    btnSnap: $("btnSnap"), track: $("track"), ruler: $("ruler"), lane: $("lane"), playhead: $("playhead"),
+    inspHead: $("inspHead"), inspBody: $("inspBody"), expoStrip: $("expoStrip"), tabBadge: $("tabBadge"),
+    exportScrim: $("exportScrim"), mdTitle: $("mdTitle"), mdPre: $("mdPre"),
+    mdDownload: $("mdDownload"), mdCopy: $("mdCopy"), mdClose: $("mdClose"),
+    importScrim: $("importScrim"), impFileName: $("impFileName"), impPickBtn: $("impPickBtn"),
+    impKeyInp: $("impKeyInp"), impSentinelRow: $("impSentinelRow"), impSentinelSwt: $("impSentinelSwt"), impSentinelChk: $("impSentinelChk"),
+    impReplaceRow: $("impReplaceRow"), impReplaceSwt: $("impReplaceSwt"), impReplaceChk: $("impReplaceChk"),
+    impErr: $("impErr"), impCancel: $("impCancel"), impSubmit: $("impSubmit")
+  };
+
+  const state = {
+    boot: window.WsRigStudioBoot || {},
+    packs: [],
+    packInfo: null,
+    manifest: null,
+    rev: "",
+    items: new Map(), // key -> { key, isSentinel, saved, kind, file, description, expression, prop, expose_to_agent, loop, duration_s, rawEntry, clip, vrmaBuffer, dirty, loading }
+    calibration: { props: {} },
+    calibrationDirty: false,
+    selectedKey: "idle",
+    selectedKfIdx: 0,
+    inspectorTab: "rig",
+    mode: "ik",
+    handSide: "right",
+    slotPx: 280,
+    theme: (document.documentElement.dataset.theme === "light" ? "light" : "dark"),
+    propId: "none",
+    playing: false,
+    playTime: 0,
+    speedIdx: 1,
+    saving: false,
+    pendingVrmaFile: null,
+    holdHandle: null,
+    toastTimer: 0,
+    vrmMeta: null
+  };
+
+  let selectGen = 0;
+
+  function showToast(msg) {
+    ui.toast.textContent = String(msg || "");
+    ui.toast.classList.add("show");
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => ui.toast.classList.remove("show"), 2600);
+  }
+
+  function showBanner(msg, opts) {
+    ui.bannerMsg.textContent = String(msg || "");
+    ui.banner.classList.toggle("err", !!opts?.error);
+    ui.bannerReload.hidden = !opts?.reload;
+    ui.banner.hidden = false;
+  }
+
+  function hideBanner() { ui.banner.hidden = true; }
+
+  function showErrorState(title, body, authorablePacks) {
+    ui.work.hidden = true;
+    ui.errorSec.hidden = false;
+    ui.errorTitle.textContent = title;
+    ui.errorBody.textContent = body;
+    ui.errorPacks.replaceChildren();
+    for (const p of authorablePacks || []) {
+      const a = el("a", "rs-tbtn", p.name || p.id);
+      a.href = "/companion/studio?pack=" + encodeURIComponent(p.id);
+      ui.errorPacks.appendChild(a);
+    }
+    ui.btnImport.disabled = true;
+    ui.btnExport.disabled = true;
+    ui.btnSave.disabled = true;
+  }
+
+  function getSelectedItem() { return state.items.get(state.selectedKey) || null; }
+
+  function dirtyItems() {
+    const out = [];
+    for (const it of state.items.values()) if (it.dirty) out.push(it);
+    return out;
+  }
+
+  function customActionsList() {
+    const out = [];
+    for (const it of state.items.values()) if (!it.isSentinel) out.push(it);
+    return out;
+  }
+
+  function currentSpeed() { return SPEED_OPTIONS[state.speedIdx] || 1.0; }
+
+  function syncTopBar() {
+    const dirtyCount = dirtyItems().length + (state.calibrationDirty ? 1 : 0);
+    ui.btnSave.disabled = state.saving || !state.packInfo || dirtyCount === 0;
+    ui.saveCnt.textContent = String(dirtyCount);
+    ui.saveCnt.hidden = dirtyCount === 0;
+    const item = getSelectedItem();
+    ui.btnExport.disabled = !item || item.kind !== "clip" || !item.clip;
+    ui.btnImport.disabled = !state.packInfo;
+
+    const preview = formatActionsPreview(customActionsList());
+    ui.tabBadge.textContent = String(preview.exposedCount);
+    ui.tabBadge.classList.toggle("off", preview.exposedCount === 0);
+    ui.sumBadge.textContent = tr("js.companion.rig_studio.exposed_summary", preview.exposedCount, MAX_EXPOSED_ACTIONS);
+    ui.sumBadge.hidden = !state.packInfo;
+  }
+
+  function applyTheme(next) {
+    state.theme = next === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = state.theme;
+    ui.vp.dataset.theme = state.theme;
+    for (const b of ui.segTheme.querySelectorAll("button")) b.classList.toggle("on", b.dataset.theme === state.theme);
+    S.stage?.setTheme(state.theme);
+  }
+
+  function applySlot(px) {
+    state.slotPx = Number(px) || 280;
+    ui.vp.dataset.slot = String(state.slotPx);
+    for (const b of ui.segSlot.querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.slot) === state.slotPx);
+    S.stage?.setSlot(state.slotPx);
+  }
+
+  function applyProp(propId) {
+    state.propId = propId === "laptop" || propId === "smartphone" ? propId : "none";
+    for (const b of ui.segProp.querySelectorAll("button")) b.classList.toggle("on", b.dataset.prop === state.propId);
+    S.stage?.setProp(state.propId);
+    if (state.inspectorTab === "rig") S.renderInspector?.();
+  }
+
+  function applyMode(mode) {
+    state.mode = mode;
+    for (const b of ui.segModes.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === mode);
+    S.stage?.setMode(mode);
+    const hints = {
+      ik: tr("js.companion.rig_studio.hint.ik"),
+      pole: tr("js.companion.rig_studio.hint.pole"),
+      look: tr("js.companion.rig_studio.hint.look"),
+      prop: tr("js.companion.rig_studio.hint.prop")
+    };
+    ui.vpHint.textContent = hints[mode] || "";
+  }
+
+  function evaluateCurrentPose() {
+    const item = getSelectedItem();
+    const stage = S.stage;
+    if (!item || !stage) return;
+    if (item.kind === "vrma") return;
+    if (!item.clip) {
+      stage.applyClipSample(C.vrmClip.sampleClip(makeDefaultClip(item.key), 0), null);
+      return;
+    }
+    const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
+    const kf = item.clip.keyframes[state.selectedKfIdx] || item.clip.keyframes[0] || null;
+    stage.applyClipSample(sample, state.playing ? null : kf);
+  }
+
+  function renderPackMenu(authorable) {
+    ui.packMenu.replaceChildren();
+    for (const p of authorable) {
+      const btn = el("button", "rs-pack-opt" + (state.packInfo && p.id === state.packInfo.id ? " on" : ""));
+      btn.type = "button";
+      btn.dataset.packId = p.id;
+      btn.setAttribute("role", "menuitem");
+      btn.append(el("span", "", p.name || p.id), el("span", "rs-mono", p.id));
+      btn.addEventListener("click", () => {
+        ui.packMenu.hidden = true;
+        ui.packPill.setAttribute("aria-expanded", "false");
+        if (state.packInfo && p.id === state.packInfo.id) return;
+        window.location.href = "/companion/studio?pack=" + encodeURIComponent(p.id);
+      });
+      ui.packMenu.appendChild(btn);
+    }
+  }
+
+  function renderRail() {
+    const frag = document.createDocumentFragment();
+    const sentOverrides = SENTINEL_KEYS.filter(k => {
+      const it = state.items.get(k);
+      return it && (it.saved || it.dirty);
+    }).length;
+    const sLbl = el("div", "rs-sec-lbl");
+    sLbl.append(el("span", "", tr("js.companion.rig_studio.sentinels")), el("small", "", sentOverrides + "/" + SENTINEL_KEYS.length));
+    frag.appendChild(sLbl);
+    frag.appendChild(el("div", "rs-sec-hint", tr("js.companion.rig_studio.sentinels_hint")));
+
+    for (const key of SENTINEL_KEYS) {
+      const it = state.items.get(key);
+      const isOver = !!(it && (it.saved || it.dirty));
+      const btn = el("button", "rs-clip-row" + (state.selectedKey === key ? " cur" : ""));
+      btn.type = "button";
+      btn.dataset.clipKey = key;
+      const dotCls = isOver ? (it.kind === "vrma" ? "vrma" : "override") : "";
+      const main = el("span", "rs-cr-main");
+      main.append(
+        el("span", "rs-cr-key", key),
+        el("span", "rs-cr-meta", isOver ? (it.kind === "vrma" ? ".vrma" : (it.duration_s || it.clip?.duration_s || 1.4) + "s") : SENTINEL_DEFAULTS[key].beat)
+      );
+      const end = el("span", "rs-cr-end");
+      if (it?.dirty) end.appendChild(el("span", "rs-cr-dirty"));
+      end.appendChild(el("span", "rs-cr-tag", isOver ? tr("js.companion.rig_studio.tag.override") : tr("js.companion.rig_studio.tag.builtin")));
+      btn.append(el("span", "rs-cr-dot " + dotCls), main, end);
+      btn.addEventListener("click", () => selectClip(key));
+      frag.appendChild(btn);
+    }
+
+    const actions = customActionsList();
+    const cLbl = el("div", "rs-sec-lbl spaced");
+    cLbl.append(el("span", "", tr("js.companion.rig_studio.custom_actions")), el("small", "", String(actions.length)));
+    frag.appendChild(cLbl);
+
+    for (const it of actions) {
+      const btn = el("button", "rs-clip-row" + (state.selectedKey === it.key ? " cur" : ""));
+      btn.type = "button";
+      btn.dataset.clipKey = it.key;
+      const dotCls = !it.saved ? "draft" : (it.kind === "vrma" ? "vrma" : "clip");
+      const main = el("span", "rs-cr-main");
+      main.append(
+        el("span", "rs-cr-key", it.key),
+        el("span", "rs-cr-meta", it.description || (it.kind === "vrma" ? ".vrma" : (it.clip?.duration_s || it.duration_s || 1.4) + "s"))
+      );
+      const end = el("span", "rs-cr-end");
+      if (it.dirty) end.appendChild(el("span", "rs-cr-dirty"));
+      end.appendChild(el("span", "rs-cr-tag ex" + (it.expose_to_agent ? "" : " off"),
+        it.expose_to_agent ? tr("js.companion.rig_studio.tag.exposed") : tr("js.companion.rig_studio.tag.private")));
+      btn.append(el("span", "rs-cr-dot " + dotCls), main, end);
+      btn.addEventListener("click", () => selectClip(it.key));
+      frag.appendChild(btn);
+    }
+
+    const addBtn = el("button", "rs-add-row", "+ " + tr("js.companion.rig_studio.new_clip"));
+    addBtn.type = "button";
+    addBtn.id = "btnNewClip";
+    addBtn.addEventListener("click", createNewActionClip);
+    frag.appendChild(addBtn);
+
+    ui.railScroll.replaceChildren(frag);
+    const exposedN = actions.filter(a => a.expose_to_agent).length;
+    ui.railFootL.textContent = tr("js.companion.rig_studio.rail_foot_clips", actions.length + sentOverrides);
+    ui.railFootR.textContent = tr("js.companion.rig_studio.rail_foot_exposed", exposedN);
+  }
+
+  function createNewActionClip() {
+    let idx = customActionsList().length + 1;
+    let key = "custom_action_" + idx;
+    while (state.items.has(key) || SENTINEL_KEYS.includes(key)) key = "custom_action_" + (++idx);
+    const clip = makeDefaultClip(key);
+    const item = {
+      key,
+      isSentinel: false,
+      saved: false,
+      kind: "clip",
+      file: "clips/" + key + ".clip.json",
+      description: "",
+      expression: "",
+      prop: "",
+      expose_to_agent: false,
+      loop: false,
+      duration_s: clip.duration_s,
+      rawEntry: null,
+      clip,
+      dirty: true
+    };
+    state.items.set(key, item);
+    selectClip(key);
+    showToast(tr("js.companion.rig_studio.toast.new_clip", key));
+  }
+
+  async function selectClip(key) {
+    const gen = ++selectGen;
+    state.selectedKey = key;
+    state.selectedKfIdx = 0;
+    state.playTime = 0;
+    setPlaying(false);
+    S.stage?.stopVrma();
+
+    let item = state.items.get(key);
+    if (!item && SENTINEL_KEYS.includes(key)) {
+      item = {
+        key,
+        isSentinel: true,
+        saved: false,
+        kind: "builtin",
+        file: "",
+        loop: SENTINEL_DEFAULTS[key].loop,
+        duration_s: 1.4,
+        rawEntry: null,
+        clip: null,
+        dirty: false
+      };
+      state.items.set(key, item);
+    }
+
+    if (item && item.saved && item.kind === "clip" && !item.clip && !item.loading) {
+      item.loading = true;
+      try {
+        const res = await C.fetchPackClip({ id: state.packInfo.id, rev: state.rev }, item.file);
+        if (res?.rev) state.rev = res.rev;
+        if (res?.json) item.clip = res.json;
+      } catch (err) {
+        if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
+      } finally {
+        item.loading = false;
+      }
+      if (gen !== selectGen) return;
+    } else if (item && item.saved && item.kind === "vrma") {
+      try {
+        if (!item.vrmaBuffer) {
+          const res = await C.fetchPackClip({ id: state.packInfo.id, rev: state.rev }, item.file);
+          if (res?.rev) state.rev = res.rev;
+          item.vrmaBuffer = res?.buffer || null;
+          if (gen !== selectGen) return;
+        }
+        if (item.vrmaBuffer && S.stage) {
+          const info = await S.stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop);
+          if (gen !== selectGen) return;
+          if (info?.duration_s && !item.duration_s) item.duration_s = info.duration_s;
+        }
+      } catch (err) {
+        if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
+      }
+      if (gen !== selectGen) return;
+    }
+
+    if (gen !== selectGen) return;
+    if (item?.prop && item.prop !== "none") applyProp(item.prop);
+    else if (item?.clip?.prop?.id) applyProp(item.clip.prop.id);
+
+    renderRail();
+    renderTimeline();
+    S.renderInspector?.();
+    S.renderExpoStrip?.();
+    syncTopBar();
+    evaluateCurrentPose();
+  }
+
+  function setPlaying(flag) {
+    const item = getSelectedItem();
+    if (!item || (item.kind !== "clip" && item.kind !== "vrma") || (item.kind === "clip" && !item.clip)) flag = false;
+    state.playing = !!flag;
+    ui.btnPlay.textContent = state.playing ? "❚❚" : "▶";
+    S.stage?.setPlaying(state.playing, item?.kind === "vrma" ? "vrma" : "clip");
+  }
+
+  function renderTimeline() {
+    const item = getSelectedItem();
+    const isEditableClip = !!(item && item.kind === "clip" && item.clip);
+    const dur = isEditableClip ? (Number(item.clip.duration_s) || 1.4) : (Number(item?.duration_s) || 1.4);
+    ui.btnPlay.disabled = !item || (item.kind !== "clip" && item.kind !== "vrma");
+    ui.btnLoop.classList.toggle("on", !!item?.loop);
+    ui.btnLoop.disabled = !item || item.kind === "builtin";
+    ui.pDur.disabled = !isEditableClip;
+    ui.pEase.disabled = !isEditableClip;
+    ui.btnSnap.disabled = !isEditableClip || (item.clip.keyframes.length >= MAX_STUDIO_KEYFRAMES);
+    ui.vSpeed.textContent = currentSpeed().toFixed(1) + "x";
+    ui.vDur.textContent = dur.toFixed(1) + "s";
+    ui.vEase.textContent = isEditableClip ? (item.clip.easing || "ease_in_out") : (item?.kind === "vrma" ? ".vrma" : "—");
+    updateTimelineTimeReadout(dur);
+
+    // Ruler ticks
+    ui.ruler.replaceChildren();
+    const steps = 8;
+    for (let i = 0; i <= steps; i++) {
+      const pct = (i / steps) * 100;
+      const major = i % 2 === 0;
+      const tick = el("span", "rs-tick" + (major ? " maj" : ""));
+      tick.style.left = pct + "%";
+      ui.ruler.appendChild(tick);
+      if (major) {
+        const lbl = el("span", "rs-tick-l", ((dur * i) / steps).toFixed(1) + "s");
+        lbl.style.left = pct + "%";
+        ui.ruler.appendChild(lbl);
+      }
+    }
+
+    // Keyframe cards
+    ui.lane.replaceChildren();
+    if (isEditableClip) {
+      item.clip.keyframes.forEach((kf, idx) => {
+        const pct = Math.max(0, Math.min(100, (kf.t / Math.max(0.1, dur)) * 100));
+        const card = el("button", "rs-kfc" + (idx === state.selectedKfIdx ? " sel" : ""));
+        card.type = "button";
+        card.style.left = pct + "%";
+        card.dataset.kfIdx = String(idx);
+        const kt = el("span", "rs-kt");
+        kt.append(el("b", "", kf.label || ("kf_" + (idx + 1))), el("span", "", kf.t.toFixed(2) + "s"));
+        card.append(el("span", "rs-kfc-dot"), kt);
+        if (item.clip.keyframes.length > 1) {
+          const del = el("span", "rs-kx", "×");
+          del.title = tr("js.companion.rig_studio.remove_kf");
+          del.addEventListener("click", ev => {
+            ev.stopPropagation();
+            item.clip.keyframes.splice(idx, 1);
+            state.selectedKfIdx = Math.max(0, Math.min(state.selectedKfIdx, item.clip.keyframes.length - 1));
+            item.dirty = true;
+            renderTimeline();
+            S.renderInspector?.();
+            syncTopBar();
+            evaluateCurrentPose();
+          });
+          card.appendChild(del);
+        }
+        card.addEventListener("click", ev => {
+          ev.stopPropagation();
+          state.selectedKfIdx = idx;
+          state.playTime = kf.t;
+          setPlaying(false);
+          renderTimeline();
+          S.renderInspector?.();
+          evaluateCurrentPose();
+        });
+        ui.lane.appendChild(card);
+      });
+    }
+  }
+
+  function updateTimelineTimeReadout(dur) {
+    const d = Math.max(0.1, Number(dur) || 1.4);
+    ui.tlTime.replaceChildren(el("b", "", state.playTime.toFixed(2)), document.createTextNode(" / " + d.toFixed(2) + "s"));
+    const laneRect = ui.lane.getBoundingClientRect();
+    const trackRect = ui.track.getBoundingClientRect();
+    if (laneRect.width > 0 && trackRect.width > 0) {
+      const leftPx = (laneRect.left - trackRect.left) + (Math.max(0, Math.min(1, state.playTime / d)) * laneRect.width);
+      ui.playhead.style.left = leftPx.toFixed(1) + "px";
+    } else {
+      ui.playhead.style.left = "52px";
+    }
+  }
+
+  function makeSlider(label, value, min, max, step, unit, onInput) {
+    const row = el("div", "rs-sl-row");
+    const lbl = el("label", "", label);
+    const inp = document.createElement("input");
+    inp.type = "range";
+    inp.min = String(min);
+    inp.max = String(max);
+    inp.step = String(step);
+    inp.value = String(value);
+    const out = el("output", "", formatVal(value, step, unit));
+    inp.addEventListener("input", () => {
+      const v = Number(inp.value);
+      out.textContent = formatVal(v, step, unit);
+      onInput(v);
+    });
+    row.append(lbl, inp, out);
+    return row;
+  }
+
+  function formatVal(v, step, unit) {
+    const n = Number(v) || 0;
+    const dec = step < 0.05 ? 2 : (step < 1 ? 1 : 0);
+    return n.toFixed(dec) + (unit || "");
+  }
+
+  function ensureKf(item) {
+    if (!item?.clip?.keyframes?.length) return null;
+    const kf = item.clip.keyframes[state.selectedKfIdx] || item.clip.keyframes[0];
+    if (!kf.head) kf.head = { yaw_deg: 0, pitch_deg: 0, roll_deg: 0, lean_deg: 0, turn_deg: 0 };
+    if (!kf.hands) kf.hands = {};
+    if (!kf.hands.left) kf.hands.left = { ik: [0.38, -0.42, 0.28], pole: [0.3, -0.4, -0.85], fingers: { preset: "relaxed" } };
+    if (!kf.hands.right) kf.hands.right = { ik: [-0.38, -0.42, 0.28], pole: [-0.3, -0.4, -0.85], fingers: { preset: "relaxed" } };
+    if (!kf.expression) kf.expression = {};
+    return kf;
+  }
+
+  function renderInspectorHeader(item) {
+    if (state.holdHandle) { state.holdHandle.destroy(); state.holdHandle = null; }
+    ui.inspHead.replaceChildren();
+    if (!item) return;
+    ui.inspHead.appendChild(el("span", "rs-ck", item.key));
+    const kindLbl = item.isSentinel
+      ? (item.kind === "builtin" ? tr("js.companion.rig_studio.badge.builtin") : tr("js.companion.rig_studio.badge.sentinel_override"))
+      : (item.kind === "vrma" ? ".vrma" : ".clip.json");
+    ui.inspHead.appendChild(el("span", "rs-badge " + (item.kind === "vrma" ? "info" : "ok"), kindLbl));
+    ui.inspHead.appendChild(el("span", "rs-grow"));
+
+    if (item.saved) {
+      const delBtn = el("button", "rs-hold-btn");
+      delBtn.type = "button";
+      delBtn.id = "btnHoldDelete";
+      delBtn.appendChild(el("span", "", tr("js.companion.rig_studio.hold_delete")));
+      ui.inspHead.appendChild(delBtn);
+      if (window.WsHoldConfirm) {
+        state.holdHandle = window.WsHoldConfirm.attach(delBtn, {
+          duration: 1100,
+          onConfirm: () => S.deleteClipFromPack?.(item)
+        });
+      }
+    } else if (!item.isSentinel || item.dirty) {
+      const disc = el("button", "rs-linkbtn", tr("js.companion.rig_studio.discard"));
+      disc.type = "button";
+      disc.addEventListener("click", () => {
+        if (item.isSentinel) {
+          item.kind = "builtin"; item.clip = null; item.dirty = false;
+        } else {
+          state.items.delete(item.key);
+          state.selectedKey = "idle";
+        }
+        renderRail(); renderTimeline(); S.renderInspector?.(); S.renderExpoStrip?.(); syncTopBar(); evaluateCurrentPose();
+      });
+      ui.inspHead.appendChild(disc);
+    }
+  }
+
+  Object.assign(S, {
+    $,
+    el,
+    ui,
+    state,
+    stage: null,
+    showToast,
+    showBanner,
+    hideBanner,
+    showErrorState,
+    getSelectedItem,
+    dirtyItems,
+    customActionsList,
+    currentSpeed,
+    syncTopBar,
+    applyTheme,
+    applySlot,
+    applyProp,
+    applyMode,
+    evaluateCurrentPose,
+    renderPackMenu,
+    renderRail,
+    createNewActionClip,
+    selectClip,
+    setPlaying,
+    renderTimeline,
+    updateTimelineTimeReadout,
+    makeSlider,
+    formatVal,
+    ensureKf,
+    renderInspectorHeader
+  });
+})(window.WsCompanion);
