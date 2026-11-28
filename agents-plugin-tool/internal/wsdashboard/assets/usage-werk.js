@@ -361,7 +361,7 @@
     }
 
     function buildWerkDonut(sc, vals, tipEl, panelEl, onHover, onPin) {
-      var size = 124, thick = 20, r1 = size / 2 - 3, r0 = r1 - thick;
+      var size = 106, thick = 17, r1 = size / 2 - 3, r0 = r1 - thick;
       var svg = svgNode("svg", { "class": "up-w-dsvg", viewBox: "0 0 " + size + " " + size, width: size, height: size, role: "img", "aria-label": t("werkDonutTitle") });
       var tot = werkSum(vals), nz = 0;
       for (var i = 0; i < vals.length; i++) if (tot > 0 && vals[i] / tot > 0.0005) nz++;
@@ -393,7 +393,7 @@
         paths.push(p);
       });
       var t1 = svgNode("text", { x: size / 2, y: size / 2 - 3, "class": "up-w-dc1" });
-      var t2 = svgNode("text", { x: size / 2, y: size / 2 + 13, "class": "up-w-dc2" });
+      var t2 = svgNode("text", { x: size / 2, y: size / 2 + 12, "class": "up-w-dc2" });
       svg.appendChild(t1); svg.appendChild(t2);
       return {
         svg: svg,
@@ -463,8 +463,8 @@
         bodyEl.appendChild(el("div", "up-w-empty", t("werkNoSpend")));
         return { applyModelHi: function () {} };
       }
-      var W = Math.max(240, Math.round(bodyEl.clientWidth || 340)), H = W < 360 ? 222 : 210;
-      var L = werkMetric === "cost" ? 36 : 40, R = hasCurve ? 50 : 12, T = 25, B = 30, yb = H - B;
+      var W = Math.max(240, Math.round(bodyEl.clientWidth || 340)), H = W < 360 ? 188 : 182;
+      var L = werkMetric === "cost" ? 36 : 40, R = hasCurve ? 50 : 12, T = 22, B = 28, yb = H - B;
       var plotW = Math.max(100, W - L - R), spanMs = Math.max(1, sc.windowEnd - sc.windowStart);
       var Xt = function (ts) { return L + ((ts - sc.windowStart) / spanMs) * plotW; };
       var Xb = function (idx) { return Xt(sc.windowStart + idx * sc.bucketMs); };
@@ -630,8 +630,8 @@
         bodyEl.appendChild(el("div", "up-w-empty", t("werkNoSpend")));
         return { applyModelHi: function () {} };
       }
-      var W = Math.max(240, Math.round(bodyEl.clientWidth || 560)), H = W < 440 ? 222 : 212;
-      var L = werkMetric === "cost" ? 42 : 46, R = 52, T = 25, B = 30, yb = H - B;
+      var W = Math.max(240, Math.round(bodyEl.clientWidth || 560)), H = W < 440 ? 190 : 182;
+      var L = werkMetric === "cost" ? 42 : 46, R = 52, T = 22, B = 28, yb = H - B;
       var plotW = Math.max(100, W - L - R), spanMs = Math.max(1, sc.windowEnd - sc.windowStart);
       var Xt = function (ts) { return L + ((ts - sc.windowStart) / spanMs) * plotW; };
       var Xb = function (idx) { return Xt(sc.windowStart + idx * sc.bucketMs); };
@@ -842,40 +842,44 @@
       }
       ctrl.appendChild(subCtrls);
       topCard.appendChild(ctrl);
-      root.appendChild(topCard);
 
-      // 2. Balance Progress Strip + Werk OpenAI SIWC Badge
+      // 2. Balance Progress Strip + Werk OpenAI SIWC Badge (folded inside .up-w-top)
       var showBalBar = sc.hasLiveBalance && sc.totalCredits > 0;
-      if (showBalBar || sc.oai) {
+      var showOaiStrip = !!(sc.oai && sc.hasOpenRouter);
+      var bindOaiTip = function (targetEl) {
+        var oaiTip = el("div", "up-w-tip"); oaiTip.hidden = true; root.appendChild(oaiTip);
+        targetEl.addEventListener("pointerenter", function (ev) {
+          var rows = sc.oai.models.map(function (m) { return { l: m[0], v: werkTok(m[1]) + (m[2] > 0 ? " \u00b7 \u2248" + werkUsd(m[2]) : "") }; });
+          fillWerkTip(oaiTip, t("werkOaiTipTitle"), rows, sc.oai.paused ? t("werkOaiTipPaused") : t("werkOaiTipOk"));
+          var rr = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
+          var cw = (rr && rr.width) || root.clientWidth || 320, ch = (rr && rr.height) || root.clientHeight || 260;
+          positionWerkTip(oaiTip, cw, ch, (ev && rr && rr.width) ? (ev.clientX - rr.left) : cw - 40, (ev && rr && rr.height) ? (ev.clientY - rr.top) : 96);
+        });
+        targetEl.addEventListener("pointerleave", function () { oaiTip.hidden = true; });
+      };
+      if (!sc.hasOpenRouter && sc.oai) bindOaiTip(kpi);
+      if (showBalBar || showOaiStrip) {
         var bstrip = el("div", "up-w-bstrip");
         if (showBalBar) {
-          var bb = el("div", "up-w-bbal"), bt = el("div", "up-w-bbal-t");
-          bt.appendChild(el("b", sc.tone !== "ok" ? sc.tone : "", werkUsd(sc.balance)));
-          bt.appendChild(el("span", "", t("werkBalOf", werkUsd(sc.totalCredits), werkPct(sc.balance / sc.totalCredits, 1))));
+          var bb = el("div", "up-w-bbal"), bt = el("div", "up-w-bbal-t" + (sc.tone !== "ok" ? " " + sc.tone : ""));
+          bt.appendChild(el("span", sc.tone !== "ok" ? sc.tone : "", t("werkBalOf", werkUsd(sc.totalCredits), werkPct(sc.balance / sc.totalCredits, 1))));
           var track = el("div", "up-w-btrack" + (sc.tone !== "ok" ? " " + sc.tone : "")), fill = el("i");
           fill.style.width = Math.max(2, Math.min(100, (sc.balance / sc.totalCredits) * 100)).toFixed(1) + "%";
           track.appendChild(fill); bb.appendChild(bt); bb.appendChild(track); bstrip.appendChild(bb);
         }
-        if (sc.oai) {
-          var oaiTip = el("div", "up-w-tip"); oaiTip.hidden = true; root.appendChild(oaiTip);
+        if (showOaiStrip) {
           var oNode = el("div", "up-w-estrip" + (sc.oai.paused ? " paused" : "")), woTag = el("span", "up-w-hb", "WO");
           woTag.setAttribute("data-k", "wo");
           oNode.appendChild(woTag);
           oNode.appendChild(el("span", "nm", t("werkOpenai")));
           oNode.appendChild(el("span", "up-pill sm dot " + (sc.oai.paused ? "warn" : "ok"), sc.oai.paused ? t("planPaused") : t("werkOaiIntegrated")));
           oNode.appendChild(el("span", "tk", "\u00b7 " + werkTok(sc.oai.tokens) + " " + t("keyTok")));
-          oNode.addEventListener("pointerenter", function (ev) {
-            var rows = sc.oai.models.map(function (m) { return { l: m[0], v: werkTok(m[1]) + (m[2] > 0 ? " \u00b7 \u2248" + werkUsd(m[2]) : "") }; });
-            fillWerkTip(oaiTip, t("werkOaiTipTitle"), rows, sc.oai.paused ? t("werkOaiTipPaused") : t("werkOaiTipOk"));
-            var rr = root.getBoundingClientRect ? root.getBoundingClientRect() : null;
-            var cw = (rr && rr.width) || root.clientWidth || 320, ch = (rr && rr.height) || root.clientHeight || 260;
-            positionWerkTip(oaiTip, cw, ch, (ev && rr && rr.width) ? (ev.clientX - rr.left) : cw - 40, (ev && rr && rr.height) ? (ev.clientY - rr.top) : 96);
-          });
-          oNode.addEventListener("pointerleave", function () { oaiTip.hidden = true; });
+          bindOaiTip(oNode);
           bstrip.appendChild(oNode);
         }
-        root.appendChild(bstrip);
+        topCard.appendChild(bstrip);
       }
+      root.appendChild(topCard);
 
       // 3. Tab Page Content
       var vals = sc.models.map(function (_, i) { return werkMetric === "cost" ? sc.mcost[i] : sc.mtok[i]; }), totVals = werkSum(vals);

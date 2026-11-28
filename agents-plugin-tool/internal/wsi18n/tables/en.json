@@ -3921,7 +3921,7 @@
   "js.usage.werk_axis_dyn": "Dynamic Y",
   "js.usage.werk_axis_label": "Right Y-axis scale",
   "js.usage.werk_axis_zero": "$0 Baseline",
-  "js.usage.werk_bal_of": "of {0} ({1} left)",
+  "js.usage.werk_bal_of": "{1} of {0} left",
   "js.usage.werk_chip_hint": "Click to pin {0}",
   "js.usage.werk_credits_restricted": "Credits restricted",
   "js.usage.werk_days": "{0}d",

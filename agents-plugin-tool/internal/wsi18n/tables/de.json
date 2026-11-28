@@ -3921,7 +3921,7 @@
   "js.usage.werk_axis_dyn": "Dynamische Y",
   "js.usage.werk_axis_label": "Rechte Y-Achse",
   "js.usage.werk_axis_zero": "$0-Basis",
-  "js.usage.werk_bal_of": "von {0} ({1} übrig)",
+  "js.usage.werk_bal_of": "{1} von {0} übrig",
   "js.usage.werk_chip_hint": "Klicken, um {0} anzupinnen",
   "js.usage.werk_credits_restricted": "Guthaben eingeschränkt",
   "js.usage.werk_days": "{0}T",

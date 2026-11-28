@@ -779,3 +779,67 @@ test('Finding #4: sub-cent spend stays visible without rounding to $0, and $0-co
   }
   pTiny1.close();
 });
+
+test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes, and wide-mode stretch CSS', async () => {
+  const now = Date.UTC(2026, 10, 29, 12, 0);
+  const env = makeEnv({ now, innerWidth: 1440 });
+  env.set(richWerkPayload(now, { balance: 44.0, totalCredits: 100, topups: [{ b: 28, amt: 50 }], extraModels: 5 }));
+  const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); await flush();
+
+  // .up-w-bstrip is folded inside .up-w-top (never a direct child of .up-w-root).
+  const wRoot = pop.el.querySelector('.up-w-root');
+  const topCard = pop.el.querySelector('.up-w-top');
+  const bstrip = pop.el.querySelector('.up-w-bstrip');
+  assert.ok(topCard && bstrip);
+  assert.equal(bstrip.parentNode, topCard);
+  assert.equal(wRoot.children.some(c => hasClass(c, 'up-w-bstrip')), false);
+
+  // .up-w-bbal-t uses standalone phrasing without duplicating the $44.00 balance KPI.
+  const bbalText = pop.el.querySelector('.up-w-bbal-t').textContent;
+  assert.equal(bbalText, '44.0% of $100.00 left');
+  assert.equal(pop.el.querySelector('.up-w-bal').textContent, '$44.00');
+
+  // Compact donut (106x106) and Tab 1 chart (H=188 at narrow bodyEl, or 182 at >=360).
+  const donutSvg = pop.el.querySelector('.up-w-dsvg');
+  assert.equal(donutSvg.getAttribute('width'), '106');
+  assert.equal(donutSvg.getAttribute('height'), '106');
+  assert.equal(donutSvg.getAttribute('viewBox'), '0 0 106 106');
+
+  const tab1Svg = pop.el.querySelector('.up-w-svg');
+  const tab1Vb = tab1Svg.getAttribute('viewBox').split(' ').map(Number);
+  assert.ok(tab1Vb[3] >= 182 && tab1Vb[3] <= 188, `expected compact Tab 1 height 182..188, got ${tab1Vb[3]}`);
+
+  // Tab 2 chart uses compact height (190 at <440, 182 at >=440).
+  nodes(pop.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2').emit('click', { stopPropagation() {} });
+  const tab2Svg = pop.el.querySelector('.up-w-svg');
+  const tab2Vb = tab2Svg.getAttribute('viewBox').split(' ').map(Number);
+  assert.ok(tab2Vb[3] >= 182 && tab2Vb[3] <= 190, `expected compact Tab 2 height 182..190, got ${tab2Vb[3]}`);
+  pop.close();
+
+  // Werk-OpenAI-only omits .up-w-bstrip and binds OpenAI breakdown tooltip on .up-w-kpi.
+  const envWo = makeEnv({ now, innerWidth: 1440 });
+  envWo.set(richWerkPayload(now, { withGroup1: false, withOpenRouter: false, withWerkOpenAI: true }));
+  const mWo = envWo.window.WsUsage.mount(envWo.doc, envWo.top); await flush();
+  const pWo = mWo.makePopover(() => {}, () => {});
+  pWo.open(); await flush();
+  assert.equal(pWo.el.querySelector('.up-w-bstrip'), null);
+  const kpi = pWo.el.querySelector('.up-w-kpi');
+  kpi.emit('pointerenter', { clientX: 160, clientY: 50 });
+  const woTip = nodes(pWo.el, '.up-w-tip').find(n => !n.hidden);
+  assert.ok(woTip && woTip.textContent.includes('GPT-5 Codex'));
+  kpi.emit('pointerleave', {});
+  assert.equal(woTip.hidden, true);
+  pWo.close();
+
+  // CSS assertions: wide-mode bidirectional stretch & scoped flex isolation.
+  const css = fs.readFileSync(path.join(__dirname, 'assets/usage.css'), 'utf8');
+  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*stretch;/);
+  assert.doesNotMatch(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*start;/);
+  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-grp1\s*>\s*\.up-rows\s*\{[^}]*flex:\s*1 1 auto;/);
+  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-sess\s*\{[^}]*margin-top:\s*auto;/);
+  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-bgrid\s*\{[^}]*flex:\s*1 1 auto;[^}]*align-items:\s*stretch;/);
+  assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-w-foot\s*\{[^}]*margin-top:\s*auto;/);
+  assert.match(css, /\.up-w-bstrip\s*\{[^}]*border-top:\s*1px solid/);
+});
