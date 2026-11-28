@@ -149,6 +149,6 @@ test('gantt left labels stay single-line with ellipsis, indent cap, and title to
   const tipped = c.titleRef('i1', true);
   assert.ok(!plain.includes('data-tip='), 'default titleRef omits data-tip');
   assert.ok(tipped.includes('data-tip="Very long &quot;quoted&quot; &amp; &lt;escaped> timeline title"'), tipped);
-  const ganttSrc = fs.readFileSync(path.join(__dirname, 'assets/tracker-window.js'), 'utf8');
+  const ganttSrc = fs.readFileSync(path.join(__dirname, 'assets/tracker-drawer-views.js'), 'utf8');
   assert.match(ganttSrc, /titleRef\(it\.id,\s*true\)/, 'ganttBody passes tip=true to titleRef');
 });

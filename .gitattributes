@@ -28,8 +28,9 @@ agents-plugin*/native-pi/first-party-manifest.json linguist-generated=true
 # Owner (130)=a 2026-11-18: one cohesive tool file at 1048 lines; raise its own soft limit.
 /agents-plugin-tool/internal/mcp/whiteboard_tools.go ws-size-guard=1300
 
-# Third-party minified bundle; not project source (not split, not counted).
+# Third-party minified bundles; not project source (not split, not counted).
 agents-plugin-tool/internal/wswhiteboard/assets/mermaid/mermaid.min.js linguist-vendored
+agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 # Owner (1853)=b 2026-11-20: holder manager tests (1014) and tracker render (1006) passed 1000 lines; raise their own soft limits.
 /agents-plugin-tool/internal/wsdashboard/assets/tracker-render.js ws-size-guard=1300
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-ticketmap-graph.js ws-size-guard=1300
@@ -41,6 +42,8 @@ agents-plugin-tool/internal/wswhiteboard/assets/mermaid/mermaid.min.js linguist-
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-settings.js ws-size-guard=1300
 /ai-docs/assets/mockups/261122/config-settings-ui-v3/mockup.html -ws-size-guard
 /ai-docs/assets/mockups/** -ws-size-guard
+/ai-docs/ref/*-mockup/** -ws-size-guard
+/ai-docs/tickets/assets/**/*.html -ws-size-guard
 # Owner (2123) 2026-11-22: every test file and test directory gets one 3000-line soft limit
 # (supersedes the earlier per-file test limits). Go tests sit beside their package, so the
 # limit is keyed on test file names and test/testdata directories rather than one folder.
@@ -50,6 +53,7 @@ agents-plugin-tool/internal/wswhiteboard/assets/mermaid/mermaid.min.js linguist-
 *.test.mjs ws-size-guard=3000
 *.test.ts ws-size-guard=3000
 *.test.tsx ws-size-guard=3000
+**/test_*.py ws-size-guard=3000
 **/test/** ws-size-guard=3000
 **/tests/** ws-size-guard=3000
 **/testdata/** ws-size-guard=3000
@@ -58,3 +62,5 @@ agents-plugin-tool/internal/wswhiteboard/assets/mermaid/mermaid.min.js linguist-
 /agents-plugin-tool/internal/wsholder/holder.py ws-size-guard=2700
 # Owner (1799)=a 2026-11-28: auto-generated esbuild bundle (Three.js/TransformControls); exempt from the size guard.
 /agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio-runtime.mjs -ws-size-guard
+# Auto-generated esbuild bundle (Three.js/VRM runtime); exempt from the size guard.
+/agents-plugin-tool/internal/wsdashboard/assets/companion-vrm-runtime.mjs -ws-size-guard

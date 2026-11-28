@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const wb = __dirname + '/../wswhiteboard/';
 const read = file => fs.readFileSync(file, 'utf8');
 function fixture(file, name) { return read(wb + file).split('const ' + name + ' = `')[1].split('`')[0]; }
@@ -272,7 +273,7 @@ test('resize and fullscreenchange reveal the board while visible; focus reveals 
 });
 
 test('shNativeNudge passes the nudge to the shown frame only, before one layout read', () => {
-  const lc = read(__dirname + '/assets/dashboard-lifecycle.js');
+  const lc = readAssetSource('wsdashboard', 'dashboard.js');
   const order = [];
   const frameWin = { __wsNativeVisibilityNudge: r => order.push('nudge:' + r), __wsNativeVisibilityHidden: r => order.push('hidden:' + r) };
   const ent = { el: { contentWindow: frameWin, get offsetHeight() { order.push('read'); return 1; },

@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const DASH_ASSETS = path.join(__dirname, 'assets');
 const WB_ASSETS = path.join(__dirname, '..', 'wswhiteboard', 'assets');
@@ -672,7 +673,7 @@ test('#9a shShow sequences WS handoff via wsHideFrame + hidden-ack, cancels stal
   assert.ok(shellWin.WsShell.message({ wsShell: 'hidden-ack', token: 7 }), 'hidden-ack with numeric token is valid');
   assert.equal(shellWin.WsShell.message({ wsShell: 'hidden-ack' }), null, 'hidden-ack without token is rejected');
 
-  const lcSrc = readAsset(DASH_ASSETS, 'dashboard-lifecycle.js');
+  const lcSrc = readAssetSource('wsdashboard', 'dashboard.js');
   assert.doesNotMatch(lcSrc, /srcdocCache|cacheSrcdoc/i, '#9b about:srcdoc caching must not be implemented');
 
   const funcs = [

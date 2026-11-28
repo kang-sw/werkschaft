@@ -17,7 +17,7 @@ const wsAdmSrc = readAssetSource('wsdashboard', 'dashboard-workspace-admission.j
 const railSrc = readAssetSource('wsdashboard', 'rail.js');
 const dashRailSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
 const shellSrc = readAssetSource('wsdashboard', 'shell.js');
-const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard-lifecycle.js');
+const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
 
 function extractFunc(source, name) {
