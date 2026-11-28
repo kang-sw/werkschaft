@@ -14,7 +14,7 @@ function loadRigStudio() {
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",
-    "dashboard-companion-rig-studio.js"
+    "dashboard-companion-rig-studio-model.js"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", file), "utf8"),
