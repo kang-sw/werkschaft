@@ -159,7 +159,7 @@ func TestTicketMapPageIntegration(t *testing.T) {
 	if !regexp.MustCompile(`t\.closest\("[^"]*\.d-tm-back[^"]*"\)\) return "palette"`).MatchString(classify) {
 		t.Errorf("overview.js classify() palette selector does not list .d-tm-back:\n%s", classify)
 	}
-	cards, err := dashboardFS.ReadFile("assets/cards.js")
+	cards, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}

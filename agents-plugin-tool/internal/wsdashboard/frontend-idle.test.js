@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
@@ -144,7 +145,7 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
   assert.match(diff, /\.pdg-hit:hover \.pdg-bar[^{]*\{ transform: scaleX\(1\.6667\); \}/);
   assert.doesNotMatch(diff + rail + conversation, /transition: [^;}]*\b(width|left) \.(06|1|12)s/);
   assert.doesNotMatch(conversation.match(/\.sb-bar \.fill \{[^}]*\}/)[0], /transition/);
-  assert.match(read(dashboard, 'cards.js'), /fill\.style\.transform = f/);
+  assert.match(readAssetSource('wsdashboard', 'cards.js'), /fill\.style\.transform = f/);
 });
 
 test('HUD node animations pause when hidden and disable under reduced motion', () => {

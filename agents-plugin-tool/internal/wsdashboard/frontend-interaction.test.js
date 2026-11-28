@@ -2,6 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 const wb = __dirname + '/../wswhiteboard/';
 const read = file => fs.readFileSync(file, 'utf8');
 function fixture(file, name) { return read(wb + file).split('const ' + name + ' = `')[1].split('`')[0]; }
@@ -53,7 +54,7 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
     scroller() { walks++; return scroller; }, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
+  vm.runInContext(section(readAssetSource('wsdashboard', 'cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
   assert.equal(frames.length, 1); frames.shift()();
   assert.ok(order.lastIndexOf('read') < order.indexOf('write'));
   order.length = 0;

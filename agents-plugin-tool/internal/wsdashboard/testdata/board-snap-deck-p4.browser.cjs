@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -236,7 +237,7 @@ window.wbToast = function () {};
 function buildBootstrapScript(opts = {}) {
   const galleryJs = readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
-  const cardsJs = readAsset(WSD, 'cards.js');
+  const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
   const anchorJs = readAsset(WSD, 'dashboard-board-anchor.js');
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
