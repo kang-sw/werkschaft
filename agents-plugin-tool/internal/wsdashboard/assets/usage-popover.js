@@ -174,7 +174,7 @@
     function buildProviderRow(def, now, withSlots) {
       var e = entryOf(def);
       var slots = withSlots && switcherOn ? slotsOf(def.harness) : [];
-      if (!e && !slots.length) return null;
+      if (!e && !slots.some(function (s) { return s && !s.implicit; })) return null;
       var r = el("div", "up-hr");
       r.setAttribute("data-k", def.k);
       var rec = { k: def.k, el: r, liveCells: [], liveStatus: [], prevCells: [], nocacheEls: [] };

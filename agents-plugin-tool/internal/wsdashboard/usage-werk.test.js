@@ -439,10 +439,17 @@ test('Finding #2: live-daemon empty slot maps and uninstalled pi-rpc keep werk-o
   await flush();
   const pop = mounted.makePopover(() => {}, () => {});
 
-  // 1. Live daemon returns empty slot arrays for every SlotLoginHarnesses() key + empty pi-rpc.
+  // 1. Live daemon always prepends implicit default slots for claude/codex and empty/uninstalled pi-rpc.
   env.setAccount({
     loopback_peer: true,
-    slots: { claude: [], codex: [], agy: [], 'pi-rpc': [] },
+    pi_runtime: { installed: false },
+    slots: {
+      claude: [{ id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true }],
+      codex: [{ id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true }],
+      agy: [],
+      'pi-rpc': [{ id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true }]
+    },
+    harness_auth: [{ harness: 'other', single_slot: true, available: true }],
     conversations: []
   });
   env.set(richWerkPayload(now, { withGroup1: false }));
@@ -452,32 +459,52 @@ test('Finding #2: live-daemon empty slot maps and uninstalled pi-rpc keep werk-o
   assert.equal(pop.el.querySelector('.up-col2').hidden, false);
   assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
 
-  // Without Group 2, same live-daemon empty slot map activates empty layout.
+  // Without Group 2, same live-daemon implicit-only slot map activates empty layout.
   env.set({ entries: [], warnPercent: 80, critPercent: 95 });
   pop.open(); await flush();
   assert.equal(pop.el.attributes['data-layout'], 'empty');
   assert.equal(pop.el.querySelector('.up-empty-state').hidden, false);
   assert.equal(pop.el.querySelector('.up-scroll').hidden, true);
 
-  // 2. Uninstalled pi-rpc with implicit default slot + non-agy single_slot harness_auth still yields werk-only / empty.
+  // 2. Empty slot arrays + non-bare unknown agy group entry also keep werk-only / empty accurate (parity with drawGroup1).
+  env.setAccount({
+    loopback_peer: true,
+    slots: { claude: [], codex: [], agy: [], 'pi-rpc': [] },
+    conversations: []
+  });
+  env.set({
+    entries: [{ harness: 'agy', group: 'unregistered_group', status: 'ok' }].concat(richWerkPayload(now, { withGroup1: false }).entries),
+    werkHistory: richWerkPayload(now, { withGroup1: false }).werkHistory,
+    warnPercent: 80, critPercent: 95
+  });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'werk-only');
+
+  env.set({ entries: [{ harness: 'agy', group: 'unregistered_group', status: 'ok' }], warnPercent: 80, critPercent: 95 });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'empty');
+
+  // 2b. Adding a non-implicit custom slot activates Group 1 -> wide with Group 2, single without Group 2.
   env.setAccount({
     loopback_peer: true,
     pi_runtime: { installed: false },
     slots: {
-      claude: [],
-      codex: [],
+      claude: [
+        { id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true },
+        { id: 'work', harness: 'claude', label: 'Work', active: false }
+      ],
+      codex: [{ id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true }],
       'pi-rpc': [{ id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true }]
     },
-    harness_auth: [{ harness: 'other', single_slot: true, available: true }],
     conversations: []
   });
   env.set(richWerkPayload(now, { withGroup1: false }));
   pop.open(); await flush();
-  assert.equal(pop.el.attributes['data-layout'], 'werk-only');
+  assert.equal(pop.el.attributes['data-layout'], 'wide');
 
   env.set({ entries: [], warnPercent: 80, critPercent: 95 });
   pop.open(); await flush();
-  assert.equal(pop.el.attributes['data-layout'], 'empty');
+  assert.equal(pop.el.attributes['data-layout'], 'single');
 
   // 3. Installed pi-rpc (or multi-slot pi-rpc) activates Group 1 -> wide with Group 2, single without Group 2.
   env.setAccount({
@@ -700,4 +727,55 @@ test('Finding #4: sub-cent spend stays visible without rounding to $0, and $0-co
   pFree.open(); await flush();
   assert.equal(nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'cost').getAttribute('aria-selected'), 'true', 'explicit user metric choice must survive redraw');
   pFree.close();
+
+  // 3. Single $0.0001 spend produces distinct Tab 1 and Tab 2 Y-axis tick labels (no duplicate "$0.0001").
+  const envTiny1 = makeEnv({ now, innerWidth: 1440 });
+  envTiny1.set({
+    entries: [{ harness: 'openrouter', label: 'OpenRouter', asOf: now, openrouter: { creditsRestricted: true } }],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 1, inputTokens: 800, outputTokens: 200, costUsd: 0.0001 }
+      ],
+      balanceBuckets: []
+    }
+  });
+  const mTiny1 = envTiny1.window.WsUsage.mount(envTiny1.doc, envTiny1.top); await flush();
+  const pTiny1 = mTiny1.makePopover(() => {}, () => {}); pTiny1.open(); await flush();
+  const svgT1 = pTiny1.el.querySelector('.up-w-svg');
+  const glsT1 = nodes(svgT1, '.up-w-gl');
+  const ticksT1 = nodes(svgT1, 'text').filter(n => n.getAttribute('text-anchor') === 'end' && !n.getAttribute('class')).map(n => n.textContent);
+  assert.equal(ticksT1.length, glsT1.length);
+  assert.equal(new Set(ticksT1).size, ticksT1.length, `Tab 1 $0.0001 Y-axis ticks must be distinct: ${JSON.stringify(ticksT1)}`);
+
+  // 4. Micro-costs (1e-9 and 1e-12) in Tab 1 & Tab 2 stay bounded with all gridlines within [T, yb].
+  for (const microCost of [1e-9, 1e-12]) {
+    const envMicro = makeEnv({ now, innerWidth: 1440 });
+    envMicro.set({
+      entries: [{ harness: 'openrouter', label: 'OpenRouter', asOf: now, openrouter: { creditsRestricted: true } }],
+      werkHistory: {
+        schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+        modelBuckets: [
+          { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 1, inputTokens: 100, outputTokens: 20, costUsd: microCost }
+        ],
+        balanceBuckets: []
+      }
+    });
+    const mMicro = envMicro.window.WsUsage.mount(envMicro.doc, envMicro.top); await flush();
+    const pMicro = mMicro.makePopover(() => {}, () => {}); pMicro.open(); await flush();
+    for (const tab of ['tab1', 'tab2']) {
+      if (tab === 'tab2') nodes(pMicro.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2').emit('click', { stopPropagation() {} });
+      const svgM = pMicro.el.querySelector('.up-w-svg');
+      const clipM = nodes(svgM, 'clipPath')[0].children[0];
+      const topY = Number(clipM.getAttribute('y')), botY = topY + Number(clipM.getAttribute('height'));
+      const glsM = nodes(svgM, '.up-w-gl');
+      assert.ok(glsM.length >= 2 && glsM.length <= 8, `${tab} microCost=${microCost} gridline count=${glsM.length}`);
+      glsM.forEach(gl => {
+        const y = Number(gl.getAttribute('y1'));
+        assert.ok(y >= topY - 1 && y <= botY + 1, `${tab} microCost=${microCost} gridline y=${y} outside [${topY}, ${botY}]`);
+      });
+    }
+    pMicro.close();
+  }
+  pTiny1.close();
 });

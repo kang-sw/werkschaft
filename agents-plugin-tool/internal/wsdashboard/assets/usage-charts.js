@@ -576,7 +576,7 @@
     function activeGroupDefs() {
       var list = DEFS.filter(function (def) {
         if (entryOf(def)) return true;
-        if (!def.group && slotsOf(def.harness).length > 0) return true;
+        if (!def.group && switcherOn && slotsOf(def.harness).some(function (s) { return s && !s.implicit; })) return true;
         return false;
       });
       return list;

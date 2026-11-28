@@ -17,9 +17,10 @@
       }
       return (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
     }
-    function werkAxisUsd(v, axis, intCut) {
+    function werkAxisUsd(v, step) {
       if (Math.abs(v) > 0 && Math.abs(v) < 0.01) return werkUsd(v);
-      return axis ? werkUsd(v, Math.abs(v) >= intCut ? 0 : (Math.abs(v) < 0.1 ? 2 : 1)) : werkUsd(v);
+      var d = step < 0.01 ? 3 : (step < 0.1 ? 2 : (step < 1 || Math.abs(step - Math.round(step)) > 1e-9 ? 1 : 0));
+      return werkUsd(v, d);
     }
     function werkTok(n) {
       if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "0";
@@ -68,7 +69,7 @@
     function hasGroup1Data() {
       if (activeGroupDefs().length > 0) return true;
       var entries = data.entries || [];
-      for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].harness === "agy") return true;
+      for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].harness === "agy" && !entries[i].group) return true;
       var piSlots = switcherOn ? slotsOf("pi-rpc") : [];
       if (piSlots.length > 0 && ((accountData && accountData.pi_runtime && accountData.pi_runtime.installed) || piSlots.length > 1)) return true;
       return !!(accountData && Array.isArray(accountData.harness_auth) && accountData.harness_auth.some(function (x) {
@@ -470,11 +471,11 @@
       var maxBarW = Math.min(26, (plotW / 7) * 0.56);
 
       var dayTotals = werkMetric === "cost" ? sc.dayCostTot : sc.dayTokTot;
-      var maxDay = Math.max.apply(null, dayTotals.concat([0])), floorDay = Math.max(maxDay, werkMetric === "cost" ? 1e-4 : 1);
+      var maxDay = Math.max.apply(null, dayTotals.concat([0])), floorDay = Math.max(maxDay, werkMetric === "cost" ? 3e-4 : 1);
       var leftStep = werkNiceStep((floorDay * 1.18) / 3);
       var leftMax = Math.max(leftStep, Math.ceil((floorDay * 1.12) / leftStep) * leftStep);
       var YL = function (v) { return yb - (v / leftMax) * (yb - T); };
-      var fmtLeft = function (v, axis) { return v === 0 ? "0" : (werkMetric === "cost" ? werkAxisUsd(v, axis, 1) : werkTok(v)); };
+      var fmtLeft = function (v, axis) { return v === 0 ? "0" : (werkMetric === "cost" ? (axis ? werkAxisUsd(v, leftStep) : werkUsd(v)) : werkTok(v)); };
 
       var col = werkCurveColor(sc), lay = hasCurve ? computeWerkRightAxis(sc, yb, T) : null, YR = lay ? lay.YR : null;
       var stage = el("div", "up-w-stage");
@@ -485,7 +486,7 @@
       svg.appendChild(svgNode("text", { "class": "up-w-xl-now", x: W - R - 3, y: 10, "text-anchor": "end" }, "\u25cf " + t("now")));
       if (hasCurve) svg.appendChild(svgNode("text", { "class": "up-w-ax-hdr", x: W - R + 8, y: 10, "text-anchor": "start", style: "fill:" + col }, t("werkT1AxisR")));
 
-      for (var lv = 0; lv <= leftMax + 1e-6; lv += leftStep) {
+      for (var lv = 0; lv <= leftMax + leftStep * 1e-6; lv += leftStep) {
         var ylv = YL(lv);
         svg.appendChild(svgNode("line", { "class": "up-w-gl", x1: L, x2: W - R, y1: ylv, y2: ylv }));
         svg.appendChild(svgNode("text", { x: L - 6, y: ylv + 3, "text-anchor": "end" }, fmtLeft(lv, true)));
@@ -496,7 +497,7 @@
         svg.appendChild(svgNode("line", { "class": "up-w-ax-line", x1: rx, x2: rx, y1: T - 2, y2: yb }));
         var zoomedSingle = lay.pieces.length === 1 && lay.pieces[0].lo > 0, breakY = yb - 9, placedY = [];
         lay.pieces.forEach(function (tp) {
-          for (var rv = Math.ceil(tp.lo / tp.st - 1e-9) * tp.st; rv <= tp.hi + 1e-6; rv += tp.st) {
+          for (var rv = Math.ceil(tp.lo / tp.st - 1e-9) * tp.st; rv <= tp.hi + tp.st * 1e-6; rv += tp.st) {
             var yr = YR(rv);
             if (yr < T - 2 || yr > yb + 2 || (zoomedSingle && Math.abs(yr - breakY) < 15)) continue;
             if (placedY.some(function (py) { return Math.abs(py - yr) < 14; })) continue;
@@ -634,9 +635,10 @@
       var plotW = Math.max(100, W - L - R), spanMs = Math.max(1, sc.windowEnd - sc.windowStart);
       var Xt = function (ts) { return L + ((ts - sc.windowStart) / spanMs) * plotW; };
       var Xb = function (idx) { return Xt(sc.windowStart + idx * sc.bucketMs); };
-      var step = werkNiceStep((finalTotal * 1.08) / 4), ymax = Math.max(step, Math.ceil((finalTotal * 1.05) / step) * step);
+      var floorTotal = Math.max(finalTotal, werkMetric === "cost" ? 4e-4 : 1);
+      var step = werkNiceStep((floorTotal * 1.08) / 4), ymax = Math.max(step, Math.ceil((floorTotal * 1.05) / step) * step);
       var Y = function (v) { return yb - (v / ymax) * (yb - T); };
-      var fmtV = function (v, axis) { return v === 0 ? (werkMetric === "cost" ? "$0" : "0") : (werkMetric === "cost" ? werkAxisUsd(v, axis, 5) : werkTok(v)); };
+      var fmtV = function (v, axis) { return v === 0 ? (werkMetric === "cost" ? "$0" : "0") : (werkMetric === "cost" ? (axis ? werkAxisUsd(v, step) : werkUsd(v)) : werkTok(v)); };
 
       var stage = el("div", "up-w-stage");
       var svg = svgNode("svg", { "class": "up-w-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": t("werkT2Title") });
@@ -644,7 +646,7 @@
 
       svg.appendChild(svgNode("text", { "class": "up-w-ax-hdr", x: L - 6, y: 10, "text-anchor": "end" }, werkMetric === "cost" ? t("werkT2AxisCost") : t("werkT2AxisTok")));
       svg.appendChild(svgNode("text", { "class": "up-w-xl-now", x: L + plotW - 3, y: 10, "text-anchor": "end" }, "\u25cf " + t("now")));
-      for (var v = 0; v <= ymax + 1e-6; v += step) {
+      for (var v = 0; v <= ymax + step * 1e-6; v += step) {
         var yv = Y(v);
         svg.appendChild(svgNode("line", { "class": "up-w-gl", x1: L, x2: L + plotW, y1: yv, y2: yv }));
         svg.appendChild(svgNode("text", { x: L - 6, y: yv + 3, "text-anchor": "end" }, fmtV(v, true)));

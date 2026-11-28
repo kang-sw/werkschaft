@@ -438,6 +438,11 @@ func TestPlanUsageOpenRouterProbeSerializationAndStaleTimestampGuard(t *testing.
 		_ = meta.Close()
 		t.Fatalf("stale probe regressed RAM balance bucket: %+v", wh)
 	}
+	if entries := s.entries(); len(entries) != 1 || entries[0].OpenRouter == nil || entries[0].OpenRouter.Balance == nil || math.Abs(*entries[0].OpenRouter.Balance-90) > 1e-9 || entries[0].AsOf != now.UnixMilli() {
+		s.close(ctx)
+		_ = meta.Close()
+		t.Fatalf("stale probe regressed openRouterSnap / entries() hero KPI: %+v", entries)
+	}
 
 	// Probe 3 with newer AsOf advances both RAM and SQLite cleanly.
 	nowMu.Lock()
@@ -452,6 +457,12 @@ func TestPlanUsageOpenRouterProbeSerializationAndStaleTimestampGuard(t *testing.
 	fake.mu.Unlock()
 	s.refreshOpenRouter()
 	s.probes.Wait()
+
+	if entries := s.entries(); len(entries) != 1 || entries[0].OpenRouter == nil || entries[0].OpenRouter.Balance == nil || math.Abs(*entries[0].OpenRouter.Balance-85) > 1e-9 || entries[0].AsOf != now3.UnixMilli() {
+		s.close(ctx)
+		_ = meta.Close()
+		t.Fatalf("newer probe did not advance openRouterSnap / entries(): %+v", entries)
+	}
 
 	s.close(ctx)
 	if err := meta.Close(); err != nil {

@@ -139,7 +139,10 @@ func (s *planUsageStore) refreshOpenRouter() {
 		switch {
 		case err == nil:
 			cp := snap
-			s.openRouterSnap = &cp
+			staleSnap := s.openRouterSnap != nil && s.openRouterSnap.AsOf > 0 && cp.AsOf > 0 && cp.AsOf < s.openRouterSnap.AsOf
+			if !staleSnap {
+				s.openRouterSnap = &cp
+			}
 			s.openRouterStatus = ""
 			if c := cp.Credits; c != nil {
 				tc := c.TotalCredits
