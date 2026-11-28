@@ -51,13 +51,14 @@ async function captureSettingsFull(page, frame, outPath) {
     const header = stage ? Math.max(64, stage.getBoundingClientRect().height - el.clientHeight) : 64;
     return Math.ceil(el.scrollHeight + header + 24);
   });
+  const prevViewport = page.viewportSize() || { width: 1680, height: 920 };
   const targetH = Math.max(920, Math.min(2400, contentHeight));
   await page.setViewportSize({ width: 1440, height: targetH + 64 });
   await modal.evaluate((el, h) => { el.style.height = h + 'px'; el.style.maxHeight = 'none'; }, targetH);
   await page.waitForTimeout(160);
   await iframeEl.screenshot({ path: outPath });
   await modal.evaluate((el, h) => { el.style.height = h; el.style.maxHeight = ''; }, prevHeight);
-  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.setViewportSize(prevViewport);
   await page.waitForTimeout(100);
 }
 
