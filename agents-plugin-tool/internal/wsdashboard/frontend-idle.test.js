@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 function read(dir, file) { return fs.readFileSync(path.join(dir, file), 'utf8'); }
 
 test('whiteboard clock skips hidden pages and catches up once shown', () => {
@@ -126,7 +127,7 @@ test('conic spinners rotate a pseudo-element by transform and every pseudo anima
 test('continuous motion stays off the main thread: hidden subtrees pause and no bar animates width', () => {
   const rail = read(dashboard, 'dashboard-rail.css');
   const drawer = read(dashboard, 'dashboard-drawer.css');
-  const tracker = read(dashboard, 'tracker.css');
+  const tracker = readAssetSource('wsdashboard', 'tracker.css');
   const conversation = read(dashboard, 'dashboard-conversation.css');
   const diff = read(whiteboard, 'page-panel-diff.css');
   // An animation under a visibility: hidden target cannot be composited and ticks every frame.

@@ -1,0 +1,177 @@
+/* The "⋯" menu button: on hover or focus of its row, card, or entry; always on the item window
+   header and on touch layouts (no hover). */
+.tk .mbtn { opacity: 0; }
+.tk .irow:is(:hover, :focus-within, .sel) .mbtn, .tk .kcard:is(:hover, :focus-within) .mbtn, .tk .citem:is(:hover, :focus-within) .mbtn,
+.tk .grow-row:is(:hover, :focus-within) .mbtn, .tk .mbtn:focus-visible, .tk .mbtn[aria-expanded="true"], .tk .iw-head .mbtn { opacity: 1; }
+.tk .kcard .kmore { position: absolute; top: 3px; right: 3px; background: var(--wb-card); }
+.tk .kcard .kc-t { padding-right: 18px; }
+.tk .citem .cmore, .tk .glabel .gmore { width: 20px; height: 18px; margin-left: auto; }
+.tk .citem .cmore .i, .tk .glabel .gmore .i { width: 13px; height: 13px; }
+@media (hover: none) {
+  .tk .mbtn { opacity: 1; }
+  .tk .ir-acts { display: inline-flex; }
+  .tk .ir-main .title { min-width: 4em; }
+}
+/* a status icon the viewer can set opens the menu's status part */
+.tk button.stb { border: 0; padding: 0; background: transparent; color: inherit; cursor: pointer; border-radius: 50%; }
+.tk button.stb:hover { box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 20%, transparent); }
+.tk button.stb:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+
+/* the context menu and the status popover: one fixed panel over everything, the item window included */
+.tk.tk-menu { position: fixed; z-index: 90; min-width: 220px; max-width: min(340px, calc(100vw - 12px)); max-height: calc(100vh - 12px); overflow: auto; padding: 4px; border-radius: 10px;
+  background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font-size: 13px; }
+.tk.tk-menu[hidden] { display: none; }
+.tk.tk-menu.wide { width: min(380px, calc(100vw - 12px)); max-width: none; }
+.tk.tk-menu.spopw { width: min(360px, calc(100vw - 12px)); max-width: none; }
+/* the date range picker (the 'due' step): one or two month panels, a span between two half-circle
+   handles, and a date input per end; two panels take the wide menu, stacked at 640px or less */
+.tk.tk-menu.rwide { width: min(580px, calc(100vw - 12px)); max-width: none; }
+.tk-menu .rgp { padding: 2px 2px 4px; }
+.tk-menu .rgcal { display: flex; gap: 10px; justify-content: center; }
+.tk-menu .rgm { flex: none; width: 266px; box-sizing: border-box; padding: 8px 7px 10px; border: 1px solid var(--wb-line); border-radius: 10px; }
+.tk-menu .rghd { display: flex; align-items: center; justify-content: space-between; margin: 0 2px 6px; }
+.tk-menu .rghd b { font-size: 13px; font-family: var(--wb-mono); }
+.tk-menu .rgnav { font-size: 16px; line-height: 1; }
+.tk-menu .rgg { display: grid; grid-template-columns: repeat(7, 36px); row-gap: 4px; justify-content: center; }
+.tk-menu .rgw { text-align: center; font-size: 11px; color: var(--wb-muted-fg); }
+.tk-menu .rgd { position: relative; height: 30px; line-height: 30px; text-align: center; font-size: 12.5px; user-select: none; -webkit-user-select: none; }
+.tk-menu .rgd.in { background: color-mix(in srgb, var(--wb-primary) 22%, transparent); }
+.tk-menu .rgd.in.s { border-radius: 15px 0 0 15px; }
+.tk-menu .rgd.in.d { border-radius: 0 15px 15px 0; }
+.tk-menu .rgd.in.s.d { border-radius: 15px; }
+.tk-menu .rgd.now .rgn { color: var(--wb-primary); }
+.tk-menu .rgd.s .rgn, .tk-menu .rgd.d .rgn { font-weight: 700; color: var(--wb-fg); }
+.tk-menu .rgn { position: relative; pointer-events: none; }
+/* a handle draws 10px wide and takes a 24px hit area; touch-action keeps a touch drag from scrolling */
+.tk-menu .rgk { position: absolute; top: 0; z-index: 1; width: 24px; height: 30px; cursor: ew-resize; touch-action: none; }
+.tk-menu .rgk.ks { left: -7px; }
+.tk-menu .rgk.kd { right: -7px; }
+.tk-menu .rgk::before { content: ""; position: absolute; top: 0; width: 10px; height: 30px; box-sizing: border-box; background: var(--wb-primary); }
+.tk-menu .rgk.ks::before { left: 7px; border-radius: 15px 0 0 15px; }
+.tk-menu .rgk.kd::before { right: 7px; border-radius: 0 15px 15px 0; }
+.tk-menu .rgk.ghost::before { top: 1px; height: 28px; background: transparent; border: 1px dashed var(--wb-primary); }
+.tk-menu .rgk.ks.ghost::before { border-right: 0; }
+.tk-menu .rgk.kd.ghost::before { border-left: 0; }
+.tk-menu .rgp.tk-rbad .rgk::before { background: var(--tk-fail); }
+.tk-menu .rgin { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 0 4px; }
+.tk-menu .rgp.two .rgin { flex-direction: row; gap: 14px; }
+.tk-menu .rgf { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; }
+.tk-menu .rgf label { flex: none; min-width: 28px; font-size: 12px; color: var(--wb-muted-fg); }
+.tk-menu .rgf input { flex: 1 1 auto; min-width: 0; height: 26px; padding: 0 8px; border: 1px solid var(--wb-line); border-radius: 6px; background: var(--wb-bg); color: var(--wb-fg); font: 12px var(--wb-mono); }
+.tk-menu .rgf input[aria-invalid="true"] { border-color: var(--tk-fail); }
+.tk-menu .rgerr { margin: 6px 4px 0; font-size: 12px; color: var(--tk-fail); }
+.tk-menu .rgerr[hidden] { display: none; }
+@media (max-width: 640px) {
+  .tk.tk-menu.rwide { width: auto; max-width: min(340px, calc(100vw - 12px)); }
+  .tk-menu .rgcal { flex-direction: column; align-items: center; }
+  .tk-menu .rgp.two .rgin { flex-direction: column; gap: 6px; }
+}
+/* the discard capsule of the range and label pickers: a red pill floating beside the menu */
+.tk.tk-mcap { position: fixed; z-index: 91; display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px 0 10px; border: 0; border-radius: 14px;
+  background: var(--tk-fail); color: var(--tk-on-fail); font: inherit; font-size: 12.5px; font-weight: 700; box-shadow: var(--wb-shadow-hi); cursor: pointer; }
+.tk.tk-mcap[hidden] { display: none; }
+.tk.tk-mcap .i { width: 14px; height: 14px; }
+.tk.tk-mcap:focus-visible { outline: 2px solid var(--wb-fg); outline-offset: 2px; }
+.tk-menu .mh { display: flex; align-items: center; gap: 6px; padding: 4px 8px 6px; font-size: 12px; color: var(--wb-muted-fg); min-width: 0; }
+.tk-menu .mh .idcopy { flex: none; }
+.tk-menu .mlpick { margin: 2px 8px 6px; }
+.tk-menu .mlpick .chip.lbl:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.tk-menu .mh b { color: var(--wb-fg); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tk-menu .mi { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-fg); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.tk-menu .mi:hover, .tk-menu .mi:focus-visible { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); outline: none; }
+.tk-menu .mi .i { width: 15px; height: 15px; color: var(--wb-muted-fg); flex: none; }
+.tk-menu .mi .ml { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-menu .mi .mv { flex: none; font-size: 11.5px; color: var(--wb-muted-fg); }
+.tk-menu .mi .mch { transform: rotate(-90deg); }
+.tk-menu .mi.go { color: var(--wb-primary); font-weight: 700; }
+.tk-menu .mi.go .i { color: var(--wb-primary); }
+.tk-menu .mi.danger, .tk-menu .mi.danger .i { color: var(--tk-fail); }
+.tk-menu .mi .av { margin-left: 0; width: 18px; height: 18px; font-size: 8.5px; }
+.tk-menu .msep { height: 1px; margin: 4px 2px; background: var(--wb-line); }
+/* the status options sit on one row and the menu widens to fit them (up to the window); the
+   title gives up its say in the width so a long one still ellipsizes; a window too narrow for
+   the row scrolls it sideways instead of wrapping */
+.tk.tk-menu:has(.mst) { max-width: calc(100vw - 12px); }
+.tk-menu:has(.mst) .mh { contain: inline-size; }
+.tk-menu .mst { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(max-content, 1fr); gap: 2px; padding: 2px; overflow-x: auto; }
+.tk-menu .mst .mr { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 6px 4px; border: 0; border-radius: 8px; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 11.5px; cursor: pointer; }
+.tk-menu .mst .mr span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.tk-menu .mst .mr:hover, .tk-menu .mst .mr:focus-visible { background: var(--wb-muted); color: var(--wb-fg); outline: none; }
+.tk-menu .mst .mr[aria-checked="true"] { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); font-weight: 700; }
+.tk-menu .mst .mr:focus-visible { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.tk-menu .mst .mr:disabled { opacity: .45; cursor: default; }
+.tk-menu .mst .mr.pick { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 55%, transparent); color: var(--wb-fg); }
+/* the row's hover preview stays out of the way while a menu is open */
+body.tk-menuon .tk .ir-more { visibility: hidden !important; }
+.tk-menu .mr .rdo { flex: none; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
+.tk-menu .mr[aria-checked="true"] .rdo { box-shadow: inset 0 0 0 4px var(--wb-primary); }
+/* the quick-add label picker: a checkbox row per label, an admin's rename and remove beside it */
+.tk-menu .mlrow { display: flex; align-items: center; gap: 2px; }
+.tk-menu .mlrow .mi { flex: 1 1 auto; min-width: 0; width: auto; }
+.tk-menu .mlrow .ia.danger:hover, .tk-menu .mlrow .ia.danger:focus-visible { color: var(--tk-fail); }
+.tk-menu .mr .cbx { flex: none; position: relative; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
+.tk-menu .mr[aria-checked="true"] .cbx { background: var(--wb-primary); box-shadow: none; }
+.tk-menu .mr[aria-checked="true"] .cbx::after { content: ""; position: absolute; left: 4px; top: 1px; width: 3px; height: 7px; border: solid var(--wb-primary-fg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.tk-menu .mnote { display: flex; align-items: center; gap: 4px; margin: 2px 4px 4px; padding: 0 6px 0 8px; border-radius: 8px; background: var(--wb-muted); flex: 1 1 auto; }
+.tk-menu .mnote:focus-within { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.tk-menu .mnote input { flex: 1 1 auto; min-width: 0; height: 26px; border: 0; outline: 0; background: transparent; color: var(--wb-fg); font: inherit; font-size: 12.5px; }
+.tk-menu .mnote .mk { color: var(--wb-muted-fg); font-size: 12px; }
+.tk-menu .mrow { display: flex; align-items: center; gap: 6px; padding: 2px 4px 4px; }
+.tk-menu .mrow .mnote { margin: 0; }
+.tk-menu .mrow input[type=date], .tk-menu .mrow input[type=text]:not(#tkmnote) { flex: 1 1 auto; min-width: 0; font: inherit; font-size: 12.5px; height: 26px; padding: 0 8px; border: 1px solid var(--wb-line); border-radius: 8px; background: var(--wb-bg); color: var(--wb-fg); }
+.tk-menu .mtitle { padding: 2px 8px 0; font-weight: 700; font-size: 13px; }
+.tk-menu .mintro { margin: 2px 8px 6px; font-size: 12px; color: var(--wb-muted-fg); }
+.tk-menu .mintro.mwhy { margin-top: 4px; font-size: 11.5px; }
+.tk-menu .mempty { margin: 4px 8px 6px; font-size: 12px; color: var(--wb-muted-fg); }
+.tk-menu .mlist { max-height: 220px; overflow: auto; }
+/* the "Move to..." step's tree: destinations as menu items, the ancestors that take nothing as context lines */
+.tk-menu .mi.mvo { padding-left: calc(8px + var(--ind, 0) * 14px); }
+.tk-menu .mvctx { display: flex; align-items: center; gap: 6px; min-height: 24px; padding: 0 8px 0 calc(8px + var(--ind, 0) * 14px); font-size: 12px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tk-menu .mvctx .mv { font-size: 11.5px; }
+.tk-menu .mvstuck { color: var(--tk-warn); }
+/* the assign popover (asgHtml): chips, the search field, the people and rule rows, then completion and apply */
+.tk-menu .ap { display: grid; gap: 6px; padding: 0 4px 4px; }
+.tk-menu .ap-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.tk-menu .ap-chips:empty { display: none; }
+.tk-menu .achip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; height: 22px; padding: 0 1px 0 4px; border-radius: 11px; background: color-mix(in srgb, var(--wb-primary) 13%, var(--wb-card)); font-size: 12px; }
+.tk-menu .achip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.tk-menu .achip .av { margin-left: 0; width: 16px; height: 16px; font-size: 7.5px; }
+.tk-menu .achip > .i { width: 13px; height: 13px; color: var(--wb-primary); flex: none; }
+.tk-menu .achip .ax { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.tk-menu .achip .ax:hover, .tk-menu .achip .ax:focus-visible { background: var(--wb-muted); color: var(--wb-fg); outline: none; }
+.tk-menu .achip .ax .i { width: 11px; height: 11px; }
+.tk-menu .ap-q { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 8px; background: var(--wb-muted); }
+.tk-menu .ap-q:focus-within { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.tk-menu .ap-q .i { width: 14px; height: 14px; color: var(--wb-muted-fg); flex: none; }
+.tk-menu .ap-q input { flex: 1 1 auto; min-width: 0; height: 26px; border: 0; outline: 0; background: transparent; color: var(--wb-fg); font: inherit; font-size: 12.5px; }
+.tk-menu .ap-list { list-style: none; margin: 0; padding: 0; max-height: 250px; overflow: auto; }
+.tk-menu .agrp { padding: 6px 8px 2px; font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); }
+.tk-menu .aopt { display: flex; align-items: center; gap: 7px; min-height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; font-size: 13px; min-width: 0; }
+.tk-menu .aopt.on { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+.tk-menu .aopt.off { opacity: .55; cursor: default; }
+.tk-menu .aopt .ack { flex: none; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px var(--wb-muted-fg); }
+.tk-menu .aopt[aria-selected="true"] .ack { background: var(--wb-primary); box-shadow: none; }
+.tk-menu .aopt[aria-selected="true"] .ack::after { content: ''; display: block; width: 4px; height: 8px; margin: 1.5px 0 0 4.5px; border: solid var(--wb-primary-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.tk-menu .aopt .av { margin-left: 0; width: 18px; height: 18px; font-size: 8.5px; }
+.tk-menu .aopt > .i { width: 15px; height: 15px; color: var(--wb-muted-fg); flex: none; }
+.tk-menu .aopt .an { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-menu .aopt .aid { flex: none; font-size: 11px; color: var(--wb-muted-fg); }
+.tk-menu .aopt code.aid { font-family: var(--wb-mono); }
+.tk-menu .aopt .amk { margin-left: auto; flex: none; font-size: 11px; color: var(--wb-muted-fg); }
+.tk-menu .aopt .amk.pend { color: var(--tk-teal); }
+.tk-menu .ap-foot { display: flex; align-items: center; gap: 6px; padding-top: 6px; border-top: 1px solid var(--wb-line); }
+.tk-menu .ap-cm { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: var(--wb-muted); }
+.tk-menu .ap-cm button { border: 0; border-radius: 6px; padding: 2px 8px; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 11.5px; cursor: pointer; }
+.tk-menu .ap-cm button[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); font-weight: 700; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.tk-menu .ap-cm button:focus-visible { outline: none; box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.tk-menu .ap-mix { font-size: 11.5px; }
+.tk-menu .ap-foot .btn { margin-left: auto; padding: 3px 14px; }
+.tk-menu .ap-foot .btn:disabled { opacity: .45; cursor: default; }
+.tk-menu .spop { display: grid; gap: 4px; padding: 0 8px 6px; font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.tk-menu .spop b { color: var(--wb-fg); }
+.tk-menu .spop code { font-family: var(--wb-mono); font-size: 11px; color: var(--wb-fg); }
+.tk-menu .spop .err { color: var(--tk-fail); }
+.tk-menu .spop ul.plain { margin: 2px 0; padding-left: 16px; }
+.tk-menu .spop p { margin: 2px 0 0; }
+.tk-menu .mtools { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; padding: 4px 8px 6px; border-top: 1px solid var(--wb-line); }
+

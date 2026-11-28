@@ -22,7 +22,7 @@ func TestSearchPaletteAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	css, err := dashboardFS.ReadFile("assets/tracker.css")
+	css, err := dashboardTestAsset("assets/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestSearchPaletteChromeDeletions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	css, err := dashboardFS.ReadFile("assets/tracker.css")
+	css, err := dashboardTestAsset("assets/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}

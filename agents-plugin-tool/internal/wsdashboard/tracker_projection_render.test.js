@@ -129,7 +129,7 @@ test('due chips and row dates are equivalent with projections and legacy clock',
 });
 
 test('gantt left labels stay single-line with ellipsis, indent cap, and title tooltip', () => {
-  const css = fs.readFileSync(path.join(__dirname, 'assets/tracker.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'tracker.css');
   assert.match(css, /\.tk\s+\.grow-axis,\s*\.tk\s+\.grow-row\s*\{[^}]*grid-template-columns:\s*minmax\(220px,\s*38%\)\s+1fr/);
   assert.match(css, /\.tk\s+\.glabel\s*\{[^}]*flex-wrap:\s*nowrap[^}]*overflow:\s*hidden[^}]*calc\(min\(var\(--ind,\s*0\),\s*5\)\s*\*\s*14px\)/);
   assert.match(css, /\.tk\s+\.glabel\s+\.title\s*\{[^}]*white-space:\s*nowrap[^}]*overflow:\s*hidden[^}]*text-overflow:\s*ellipsis[^}]*min-width:\s*0[^}]*flex:\s*1\s+1\s+0/);
