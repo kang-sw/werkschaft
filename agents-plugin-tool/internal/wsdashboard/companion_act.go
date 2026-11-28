@@ -41,16 +41,18 @@ const (
 // active), CompanionAct broadcasts immediately without renewing leases,
 // consuming phone unread inbox, or sleeping.
 type CompanionActRequest struct {
-	SessionID    string `json:"session_id,omitempty"`
-	Expression   string `json:"expression,omitempty"`
-	Gesture      string `json:"gesture,omitempty"`
-	Prop         string `json:"prop,omitempty"`
-	FX           string `json:"fx,omitempty"`
-	Speech       string `json:"speech,omitempty"`
-	DelayMS      int    `json:"delay_ms,omitempty"`
-	HasDelay     bool   `json:"-"`
-	CosmeticOnly bool   `json:"cosmetic_only,omitempty"`
-	Priority     string `json:"priority,omitempty"`
+	SessionID      string `json:"session_id,omitempty"`
+	Expression     string `json:"expression,omitempty"`
+	Gesture        string `json:"gesture,omitempty"`
+	Prop           string `json:"prop,omitempty"`
+	FX             string `json:"fx,omitempty"`
+	Speech         string `json:"speech,omitempty"`
+	Breakout       string `json:"breakout,omitempty"`
+	BreakoutTarget string `json:"breakout_target,omitempty"`
+	DelayMS        int    `json:"delay_ms,omitempty"`
+	HasDelay       bool   `json:"-"`
+	CosmeticOnly   bool   `json:"cosmetic_only,omitempty"`
+	Priority       string `json:"priority,omitempty"`
 }
 
 // CompanionKnockEvent describes a glass-knock interaction delivered via
@@ -242,6 +244,7 @@ func (b *companionBurstHub) reset(owner string) {
 func (d *Daemon) ensureCompanionActWired() {
 	d.companionActOnce.Do(func() {
 		d.companionPhone.SetOnUserMessage(d.companionAct.notifyUserMessage)
+		d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
 	})
 }
 
@@ -315,15 +318,17 @@ func (d *Daemon) CompanionAct(ctx context.Context, owner string, req CompanionAc
 	// unread inbox, or sleeping.
 	if req.CosmeticOnly || !d.companionPhone.EmbodimentLeaseActive() {
 		d.PublishCompanionCommand(CompanionCommand{
-			Priority:   priority,
-			Source:     "act",
-			SessionID:  sessionID,
-			Expression: strings.TrimSpace(req.Expression),
-			Gesture:    strings.TrimSpace(req.Gesture),
-			Prop:       strings.TrimSpace(req.Prop),
-			FX:         strings.TrimSpace(req.FX),
-			Quip:       strings.TrimSpace(req.Speech),
-			TTLms:      delayMS,
+			Priority:       priority,
+			Source:         "act",
+			SessionID:      sessionID,
+			Expression:     strings.TrimSpace(req.Expression),
+			Gesture:        strings.TrimSpace(req.Gesture),
+			Prop:           strings.TrimSpace(req.Prop),
+			FX:             strings.TrimSpace(req.FX),
+			Quip:           strings.TrimSpace(req.Speech),
+			Breakout:       strings.TrimSpace(req.Breakout),
+			BreakoutTarget: strings.TrimSpace(req.BreakoutTarget),
+			TTLms:          delayMS,
 		})
 		return CompanionActResult{
 			WakeReason: CompanionActWakeCosmetic,
@@ -344,15 +349,17 @@ func (d *Daemon) CompanionAct(ctx context.Context, owner string, req CompanionAc
 	defer d.companionAct.unregister(waiter)
 
 	d.PublishCompanionCommand(CompanionCommand{
-		Priority:   priority,
-		Source:     "act",
-		SessionID:  sessionID,
-		Expression: strings.TrimSpace(req.Expression),
-		Gesture:    strings.TrimSpace(gesture),
-		Prop:       strings.TrimSpace(req.Prop),
-		FX:         strings.TrimSpace(req.FX),
-		Quip:       strings.TrimSpace(req.Speech),
-		TTLms:      delayMS,
+		Priority:       priority,
+		Source:         "act",
+		SessionID:      sessionID,
+		Expression:     strings.TrimSpace(req.Expression),
+		Gesture:        strings.TrimSpace(gesture),
+		Prop:           strings.TrimSpace(req.Prop),
+		FX:             strings.TrimSpace(req.FX),
+		Quip:           strings.TrimSpace(req.Speech),
+		Breakout:       strings.TrimSpace(req.Breakout),
+		BreakoutTarget: strings.TrimSpace(req.BreakoutTarget),
+		TTLms:          delayMS,
 	})
 
 	timerC, stopTimer := d.companionAct.startTimer(time.Duration(delayMS) * time.Millisecond)

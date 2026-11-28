@@ -115,6 +115,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-quip.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
+	"dashboard-companion-vrm-motion.js",
 	"dashboard-companion-vrm-props.js",
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",

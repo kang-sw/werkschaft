@@ -333,6 +333,7 @@
     let lastLaptopHitBox = null;
     const lastLaptopHitStyle = { hidden: true, left: "", top: "", width: "", height: "", source: "" };
     let latestPhoneSnap = null;
+    let latestMood = null;
     // Phone gesture received while no rig was mounted; replayed after the
     // latest phone snapshot once a rig mounts unless a newer snapshot came.
     let pendingPhoneGesture = "";
@@ -370,6 +371,13 @@
         },
         onLaptopBoundsChange: bounds => {
           if (rig === next) syncLaptopHit(bounds);
+        },
+        onRenderModeChange: mode => {
+          if (rig === next) {
+            node.dataset.renderMode = mode || "docked";
+            measureCharacter();
+            syncLaptopHit();
+          }
         },
         onContextLost: () => {
           cancelAnimationFrame(frame);
@@ -504,8 +512,39 @@
 
     const knockTimers = new Set();
 
+    function isModalDimActive() {
+      return !!(root?.hasAttribute?.("data-fdim"));
+    }
+
+    function abortVrmBreakout(reason) {
+      if (!isVrm()) return false;
+      const was = !!rig?.abortBreakout?.(reason);
+      vrmBreakoutActive = false;
+      node.dataset.renderMode = "docked";
+      if (vrmRailVisible && size > 0 && vrmHeight > 0) {
+        bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
+        bodyBox.height = vrmHeight;
+        bodyBox.x = home.x - size / 2;
+        bodyBox.y = home.y - vrmHeight;
+        const wStr = bodyBox.width + "px", hStr = bodyBox.height + "px";
+        const tStr = "translate3d(" + bodyBox.x + "px," + bodyBox.y + "px,0) rotate(0rad) scale(1,1)";
+        if (wStr !== lastHitW) { hit.style.width = wStr; lastHitW = wStr; }
+        if (hStr !== lastHitH) { hit.style.height = hStr; lastHitH = hStr; }
+        if (tStr !== lastHitTransform) { hit.style.transform = tStr; lastHitTransform = tStr; }
+      }
+      syncLaptopHit();
+      return was;
+    }
+
+    function setMood(mood) {
+      if (!C.record(mood)) return null;
+      latestMood = mood;
+      return rig?.setMood?.(mood) ?? null;
+    }
+
     function replayPhoneToRig() {
       if (!rig) return;
+      if (latestMood) rig.setMood?.(latestMood);
       if (latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(latestPhoneSnap)) rig.setPhoneState?.(latestPhoneSnap);
       if (pendingPhoneGesture) {
         const g = pendingPhoneGesture;
@@ -559,6 +598,7 @@
       // an older phone_active snapshot never overwrites a newer putdown/idle.
       if (!phoneSnapNewer(latestPhoneSnap, snap)) return;
       latestPhoneSnap = snap;
+      if (C.record(snap.mood)) latestMood = snap.mood;
       updateUnreadBadge(snap.unreadClient || 0);
       if (rig?.setPhoneState && !C.reflex?.suppressPhoneSnapshot?.(snap)) {
         rig.setPhoneState(snap);
@@ -580,6 +620,8 @@
       if (!C.record(payload)) return false;
       if (payload.sessionId !== "*" && (!activeRid || payload.sessionId !== activeRid)) return false;
       if (C.reflex && C.reflex.onCommand(payload) === false) return false;
+      const hasMood = C.record(payload.mood);
+      if (hasMood) setMood(payload.mood);
       if (!rig) {
         // Buffer phone choreography until a rig mounts so pickup/putdown are
         // never dropped while the pack loads.
@@ -587,14 +629,24 @@
           pendingPhoneGesture = payload.gesture;
           return true;
         }
-        return false;
+        return hasMood;
       }
       const directed = C.directedCommand(payload, model, sharedPack, runner);
       if (isVrm() && typeof payload.gesture === "string" && payload.gesture) {
         rig.triggerGesture?.(payload.gesture);
       }
+      const breakoutMode = payload.breakout === "bleed" || payload.breakout === "roam" ? payload.breakout : "";
+      let breakoutStarted = false;
+      if (isVrm() && breakoutMode && vrmRailVisible && !doc.hidden && !isModalDimActive()) {
+        rig.triggerBreakout?.(breakoutMode, {
+          target: payload.breakout_target || payload.breakoutTarget || "",
+          reason: "directed-" + breakoutMode,
+          duration: Number.isFinite(payload.ttl_ms) && payload.ttl_ms > 0 ? payload.ttl_ms / 1000 : undefined
+        });
+        breakoutStarted = true;
+      }
       if (!directed) {
-        if (isVrm() && typeof payload.gesture === "string" && payload.gesture) {
+        if ((isVrm() && typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
           markVrmActivity();
           schedule();
           return true;
@@ -638,7 +690,10 @@
       nextIdle = now + 45000;
       lastBusy = now;
       switchedAt = switched ? now : -Infinity;
-      if (switched) fire("route.switch");
+      if (switched) {
+        abortVrmBreakout("session-switch");
+        fire("route.switch");
+      }
       updatePosture();
       requestPack();
       invalidated();
@@ -701,6 +756,10 @@
       guards.pose = view?.pose || "stand";
       guards.idleMs = posture.activity === "idle" ? now - lastBusy : 0;
       runner.fire(kind, now, guards, signal);
+      if (isVrm() && vrmRailVisible && !doc.hidden && !isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
+        rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
+        markVrmActivity();
+      }
       if (kind.startsWith("user.")) {
         lastBusy = now;
         nextIdle = now + 45000;
@@ -883,6 +942,7 @@
     }
 
     function hideVrmForNarrow() {
+      abortVrmBreakout(root?.getAttribute?.("data-rail-collapsed") === "true" ? "rail-collapsed" : "narrow-viewport");
       clearRailDock();
       vrmRailVisible = false;
       vrmPointer = null;
@@ -1088,14 +1148,18 @@
       nodes.forEach(el => railResize.observe(el));
       observed = nodes;
     }
-    const railChanges = new MutationObserver(() => { observeRailLayout(); invalidated(); });
+    const railChanges = new MutationObserver(() => {
+      if (isModalDimActive()) abortVrmBreakout("modal-dim");
+      observeRailLayout();
+      invalidated();
+    });
     if (rail) {
       railChanges.observe(rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
       rail.addEventListener("scroll", invalidated, { ...options, capture: true });
       rail.addEventListener("transitionend", invalidated, options);
       observeRailLayout();
     }
-    railChanges.observe(root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed"] });
+    railChanges.observe(root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim"] });
     window.addEventListener("resize", invalidated, options);
     wideMq?.addEventListener?.("change", invalidated, options);
 
@@ -1159,10 +1223,12 @@
 
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     function placeCharacter(seconds, extra) {
-      const { x, y, width, height } = bodyBox, b = view.bounds;
       if (isVrm()) {
         rig.setGaze?.(gaze);
         view.render(seconds, gaze, beat.stage === "pendulum-drag" ? physics : null, extra);
+        // Re-read bodyBox after view.render so a natural roam->docked or modalDim
+        // transition inside coLead.step() updates hit geometry on the exact same frame.
+        const { x, y, width, height } = bodyBox;
         const wStr = width + "px";
         const hStr = height + "px";
         const tStr = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
@@ -1172,6 +1238,7 @@
         controls.place(position.x + width / 2 + 6, y + height, vw, vh);
         return;
       }
+      const { x, y, width, height } = bodyBox, b = view.bounds;
       const widthPixels = Math.ceil(size * dpr);
       if (canvas.width !== widthPixels || canvas.height !== widthPixels) canvas.width = canvas.height = widthPixels;
       const art = view.render(seconds, gaze, beat.stage === "pendulum-drag" && view.articulatedDrag ? physics : null);
@@ -1496,7 +1563,8 @@
         playing,
         position: { x: position.x, y: position.y },
         marks,
-        viewport: { width: vw, height: vh }
+        viewport: { width: vw, height: vh },
+        modalDim: isModalDimActive()
       } : null;
       placeCharacter(age, vrmExtra);
       effects(playing, progress, age);
@@ -1547,6 +1615,7 @@
     doc.addEventListener("visibilitychange", () => {
       captureCursor();
       if (doc.hidden) {
+        abortVrmBreakout("hidden");
         cancelAnimationFrame(frame);
         if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
         frame = 0;
@@ -1778,8 +1847,19 @@
     }
     requestPack();
     const api = {
-      apply, reset, context, trackFrame, command, phoneState, closeMenu: controls.close,
+      apply, reset, context, trackFrame, command, phoneState, setMood, closeMenu: controls.close,
       packsChanged, resetSize, returnHome,
+      triggerBreakout(mode, spec) {
+        if (!isVrm() || !vrmRailVisible || doc.hidden || isModalDimActive()) return "docked";
+        const res = rig?.triggerBreakout?.(mode, spec) ?? "docked";
+        node.dataset.renderMode = res;
+        syncLaptopHit();
+        markVrmActivity();
+        lastVrmRenderAt = -Infinity;
+        schedule();
+        return res;
+      },
+      abortBreakout(reason) { return abortVrmBreakout(reason); },
       setVrmRenderMode(mode) {
         const res = rig?.setRenderMode?.(mode) ?? "docked";
         node.dataset.renderMode = res;
@@ -1856,9 +1936,15 @@
   }
 
   const vrmSetRenderMode = C.setVrmRenderMode;
+  const vrmSetMood = C.setCompanionMood;
+  const vrmTriggerBreakout = C.triggerVrmBreakout;
+  const vrmAbortBreakout = C.abortVrmBreakout;
   Object.assign(C, { mount, railSignals, signalPairs, resizeControl, phoneSnapNewer,
     debugStage() { return mountedStage?.debugState?.() || null; },
     setVrmRenderMode(mode) { return mountedStage ? mountedStage.setVrmRenderMode(mode) : (vrmSetRenderMode?.(mode) ?? "docked"); },
+    setCompanionMood(mood) { return mountedStage ? mountedStage.setMood(mood) : (vrmSetMood?.(mood) ?? null); },
+    triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
+    abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

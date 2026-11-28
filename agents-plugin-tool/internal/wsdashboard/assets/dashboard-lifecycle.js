@@ -1854,6 +1854,10 @@
     doc.addEventListener("ws-companion-brain-state", function (event) {
       var detail = event.detail;
       if (!detail || typeof detail !== "object") return;
+      if (detail.mood && typeof detail.mood === "object") {
+        if (shCompanion && typeof shCompanion.setMood === "function") shCompanion.setMood(detail.mood);
+        else window.WsCompanion?.setCompanionMood?.(detail.mood);
+      }
       window.WsCompanion?.reflex?.onBrainState?.(detail);
       if (detail.kind === "handoff") window.WsCompanionMessenger?.onBrainChanged?.(detail);
     });

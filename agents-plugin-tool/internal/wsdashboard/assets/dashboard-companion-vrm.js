@@ -240,9 +240,14 @@
         overlay?.mode === "annoyed-tap" || overlay?.mode === "phone-buzz" || overlay?.mode === "phone-facedown-merong";
       const explicitBlink = sleepyOverride || actionOverride || overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake";
       const allowBlink = !explicitBlink && (!BLINK_SUPPRESSED.has(this.currentState) || !!overlay?.allowBlink);
+      let blinkPulse = 0;
       let autoBlink = 0;
       if (allowBlink) {
-        if (this.blinkProgress >= 0) {
+        if (overlay && Number.isFinite(overlay.autoBlink)) {
+          blinkPulse = Math.max(0, Math.min(1, overlay.autoBlink));
+          autoBlink = Math.max(0, Math.min(1, Math.max(blinkPulse, overlay.lidDroop || 0)));
+          this.blinkProgress = -1;
+        } else if (this.blinkProgress >= 0) {
           this.blinkProgress += dt;
           if (this.blinkProgress >= this.blinkDuration) {
             this.blinkProgress = -1;
@@ -250,7 +255,8 @@
           } else {
             // Smooth quick-close, gentle-open blink envelope.
             const u = this.blinkProgress / this.blinkDuration;
-            autoBlink = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.82)), 1.35);
+            blinkPulse = Math.pow(Math.sin(Math.PI * Math.pow(u, 0.82)), 1.35);
+            autoBlink = blinkPulse;
           }
         } else {
           this.blinkTimer -= dt;
@@ -468,7 +474,7 @@
           state: this.currentState,
           overlay,
           allowBlink,
-          autoBlink,
+          autoBlink: blinkPulse,
           targets,
           keys: { blink: kBlink, blinkLeft: kBlinkLeft, blinkRight: kBlinkRight, happy: kHappy, surprised: kSurprised, sad: kSad },
           visemeKeys,
@@ -578,6 +584,8 @@
     const cachedCharBounds = { x: 0, y: 0, width: 0, height: 0, viewportX: 0, viewportY: 0 };
     let hasCachedCharBounds = false, charBoundsDirty = true, lastCharBoundsAt = -Infinity;
     let cachedLaptopBounds = null, laptopBoundsDirty = true, lastLaptopVisible = null;
+    let lastLaptopPosX = NaN, lastLaptopPosY = NaN, lastLaptopPosZ = NaN;
+    let lastLaptopRotX = NaN, lastLaptopRotY = NaN, lastLaptopRotZ = NaN;
     const invalidateBounds = () => { charBoundsDirty = true; lastCharBoundsAt = -Infinity; laptopBoundsDirty = true; };
     let vrmaClips = new Map(), vrmaLoading = new Set(), vrmaFailed = new Set();
     const loadCancel = new AbortController();
@@ -603,7 +611,8 @@
     let activePose = "stand", activeGesture = null, activeExpression = "idle";
     let rawPose = "stand", rawGesture = null;
     let activeBeatMeta = null;
-    let pendingAccent = null, pendingCoLeadBeat = null, pendingHover = null, pendingPhoneState = null, pendingGesture = "";
+    let pendingAccent = null, pendingCoLeadBeat = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
+    let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
     // Arrival order of the buffered gesture and phone state (0 = none).
     let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
     let pendingInitialRid = "", pendingSessionSwitch = null;
@@ -684,6 +693,9 @@
       vrm = null;
       hasCachedCharBounds = false;
       cachedLaptopBounds = null;
+      lastLaptopVisible = null;
+      lastLaptopPosX = lastLaptopPosY = lastLaptopPosZ = NaN;
+      lastLaptopRotX = lastLaptopRotY = lastLaptopRotZ = NaN;
       invalidateBounds();
       boneRotations.clear();
     }
@@ -731,6 +743,10 @@
       lastTopbarH = b.topbarH;
       lastBotbarH = b.botbarH;
       cachedChromeBounds = b;
+      if (container?.style && typeof container.style.setProperty === "function") {
+        container.style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
+        container.style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
+      }
       return b;
     }
 
@@ -764,6 +780,8 @@
       style.setProperty("--vrm-fade-start", fadeStartPct + "%");
       style.setProperty("--vrm-fade-mid", fadeMidPct + "%");
       style.setProperty("--vrm-fade-end", "100%");
+      style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
+      style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
     }
 
     function applyAsymmetricProjection(rect) {
@@ -867,6 +885,7 @@
         if (pendingAccent !== null) coLead.setLaptopAccent(pendingAccent);
         if (pendingCoLeadBeat !== null) coLead.setCoLeadBeat(pendingCoLeadBeat);
         if (pendingHover !== null) coLead.setHover(pendingHover);
+        if (pendingMood !== null) coLead.setMood?.(pendingMood);
         // Replay buffered gesture and phone state in arrival order so neither
         // overwrites the other: a gesture that arrived before the latest phone
         // snapshot plays first and the snapshot settles the final posture.
@@ -1082,6 +1101,8 @@
 
       disposeVrmOnly();
       loaded.scene.traverse(obj => { obj.frustumCulled = false; });
+      vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
+      vrmBaseRot = { x: loaded.scene.rotation?.x || 0, y: loaded.scene.rotation?.y || 0, z: loaded.scene.rotation?.z || 0 };
       scene.add(loaded.scene);
       vrm = loaded;
       isVrm0 = String(loaded.meta?.metaVersion ?? "") === "0";
@@ -1340,6 +1361,19 @@
       return "";
     }
 
+    function applyBreakoutWorldOffset(wo) {
+      if (!vrm?.scene) return;
+      const dx = Number.isFinite(wo?.dx) ? wo.dx : 0;
+      const dy = Number.isFinite(wo?.dy) ? wo.dy : 0;
+      const dz = Number.isFinite(wo?.dz) ? wo.dz : 0;
+      const yaw = Number.isFinite(wo?.yaw) ? wo.yaw : 0;
+      const pitch = Number.isFinite(wo?.pitch) ? wo.pitch : 0;
+      const roll = Number.isFinite(wo?.roll) ? wo.roll : 0;
+      const rotSign = Math.cos(vrmBaseRot.y) >= 0 ? 1 : -1;
+      vrm.scene.position?.set?.(vrmBasePos.x + dx, vrmBasePos.y + dy, vrmBasePos.z + dz);
+      vrm.scene.rotation?.set?.(vrmBaseRot.x + pitch * rotSign, vrmBaseRot.y + yaw, vrmBaseRot.z + roll * rotSign);
+    }
+
     function updatePoseAndLook(dt, currentGaze, physics, extra) {
       if (!vrm || !runtime) return null;
       const { THREE } = runtime;
@@ -1370,8 +1404,26 @@
         coState = coLead.step({
           dt, elapsed, expression: activeExpression, rawPose, rawGesture,
           scenarioId: extra?.playing?.entry?.id || "", beat: extra?.beat || null,
-          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover
+          gazeX: gx, gazeY: gy, headPitchCue, hover: domHover, modalDim: !!extra?.modalDim
         });
+        const br = coState?.breakout;
+        if (br) {
+          applyBreakoutWorldOffset(br.worldOffset);
+          if (!br.manualOverride) {
+            if (br.mode === "bleed" && br.pad) bleedPadding = { ...br.pad };
+            else if (br.mode === "docked") bleedPadding = { ...DEFAULT_BLEED_PADDING };
+            if (br.mode !== renderMode) {
+              renderMode = br.mode;
+              syncSlotStyleVars();
+              refreshChromeBounds();
+              if (overlayMode && renderMode === "docked") {
+                activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
+              }
+              invalidateBounds();
+              options.onRenderModeChange?.(renderMode);
+            }
+          }
+        }
       }
       activeSentinelKey = coState?.activeSentinel || "";
       const clipSync = clipRt ? clipRt.sync(activeGesture, activeSentinelKey, durs => coLead?.setSentinelDurations?.(durs), clipTriggerSeq) : null;
@@ -1636,6 +1688,16 @@
       const lapObj = coLead?.getLaptopObject?.();
       const lapVis = !!(lapObj && lapObj.visible !== false);
       if (lapVis !== lastLaptopVisible) { lastLaptopVisible = lapVis; laptopBoundsDirty = true; }
+      if (lapVis && lapObj?.position) {
+        const px = lapObj.position.x || 0, py = lapObj.position.y || 0, pz = lapObj.position.z || 0;
+        const rx = lapObj.rotation?.x || 0, ry = lapObj.rotation?.y || 0, rz = lapObj.rotation?.z || 0;
+        if (!(Math.abs(px - lastLaptopPosX) <= 1e-3 && Math.abs(py - lastLaptopPosY) <= 1e-3 && Math.abs(pz - lastLaptopPosZ) <= 1e-3 &&
+            Math.abs(rx - lastLaptopRotX) <= 1e-3 && Math.abs(ry - lastLaptopRotY) <= 1e-3 && Math.abs(rz - lastLaptopRotZ) <= 1e-3)) {
+          lastLaptopPosX = px; lastLaptopPosY = py; lastLaptopPosZ = pz;
+          lastLaptopRotX = rx; lastLaptopRotY = ry; lastLaptopRotZ = rz;
+          laptopBoundsDirty = true;
+        }
+      }
       if (laptopBoundsDirty) updateLaptopBounds();
     }
 
@@ -1876,6 +1938,7 @@
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
         if (!rid) return coLead ? coLead.getCoLeadState() : null;
+        if (renderMode !== "docked") rigApi.abortBreakout("session-switch");
         if (!coLead) {
           pendingSessionSwitch = { rid, meta };
           return {
@@ -1912,12 +1975,55 @@
       setPhoneState(snap) {
         pendingPhoneState = snap || null;
         pendingPhoneOrder = ++pendingOrder;
+        if (snap?.mood && typeof snap.mood === "object") pendingMood = snap.mood;
         if (!coLead && /^phone_/.test(pendingGesture)) {
           // A newer phone snapshot is authoritative over a buffered phone
           // gesture (a stale pickup must not replay over a putdown).
           pendingGesture = "";
         }
         return coLead ? coLead.setPhoneState(snap) : null;
+      },
+      setMood(mood) {
+        pendingMood = mood || null;
+        return coLead ? coLead.setMood?.(mood) : (C.vrmMotion?.normalizeMood?.(mood) || null);
+      },
+      triggerBreakout(mode, spec) {
+        const next = coLead ? coLead.triggerBreakout?.(mode, spec) : (mode === "bleed" || mode === "roam" ? mode : "docked");
+        if (next && next !== renderMode) {
+          renderMode = next;
+          syncSlotStyleVars();
+          refreshChromeBounds();
+          invalidateBounds();
+          options.onRenderModeChange?.(renderMode);
+        }
+        return next || "docked";
+      },
+      abortBreakout(reason) {
+        const was = coLead ? !!coLead.abortBreakout?.(reason) : false;
+        const changed = renderMode !== "docked";
+        renderMode = "docked";
+        bleedPadding = { ...DEFAULT_BLEED_PADDING };
+        applyBreakoutWorldOffset(null);
+        syncSlotStyleVars();
+        refreshChromeBounds();
+        if (overlayMode) {
+          const b = readChromeBounds();
+          const dockRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, b);
+          activeScissorRect = dockRect;
+          if (renderer && !disposed && !contextLost && prevScissorRect && !C.vrmOverlayMath.rectContains(dockRect, prevScissorRect)) {
+            const pvy = Math.max(0, b.vh - (prevScissorRect.top + prevScissorRect.height));
+            renderer.setScissorTest?.(true);
+            renderer.setScissor?.(prevScissorRect.left, pvy, prevScissorRect.width, prevScissorRect.height);
+            renderer.setViewport?.(prevScissorRect.left, pvy, prevScissorRect.width, prevScissorRect.height);
+            renderer.clear?.(true, true, true);
+            shrinkClearCount++;
+            prevScissorRect = null;
+            needsFullClear = true;
+          }
+        }
+        invalidateBounds();
+        if (changed || was) options.onRenderModeChange?.("docked");
+        return was || changed;
       },
       setViewport(vw, vh, nextDpr) {
         const nextW = Number.isFinite(vw) && vw > 0 ? Math.max(64, Math.round(vw)) : viewport.width;
@@ -1967,6 +2073,9 @@
         renderMode = next;
         syncSlotStyleVars();
         refreshChromeBounds();
+        if (overlayMode && renderMode === "docked") {
+          activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
+        }
         coLead?.setBreakoutState?.(renderMode);
         invalidateBounds();
         return renderMode;
@@ -2155,6 +2264,9 @@
     setVrmRenderMode(mode) { return activeVrmRig?.setRenderMode?.(mode) ?? "docked"; },
     setVrmBleedPadding(pad) { return activeVrmRig?.setBleedPadding?.(pad) ?? null; },
     getVrmRenderMetrics() { return activeVrmRig?.getRenderMetrics?.() ?? null; },
+    setCompanionMood(mood) { return activeVrmRig?.setMood?.(mood) ?? null; },
+    triggerVrmBreakout(mode, spec) { return activeVrmRig?.triggerBreakout?.(mode, spec) ?? "docked"; },
+    abortVrmBreakout(reason) { return activeVrmRig?.abortBreakout?.(reason) ?? false; },
     raycastVrmAt(x, y) { return activeVrmRig?.raycastAt?.(x, y) ?? null; },
     VrmExpressionController,
     resolveVrmScenario: resolveScenario,

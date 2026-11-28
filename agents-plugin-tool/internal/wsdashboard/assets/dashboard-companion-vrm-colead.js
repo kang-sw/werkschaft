@@ -13,142 +13,59 @@
   const DEG = Math.PI / 180;
   const Props = C.vrmCoLeadProps;
   const Pose = C.vrmCoLeadPose;
+  const Motion = C.vrmMotion;
 
-  const {
-    DEFAULT_ACCENT,
-    SESSION_ACCENT_PALETTE,
-    normalizeHexColor,
-    sessionAccentForKey,
-    findPaletteEntryByHex,
-    createCoLeadProps
-  } = Props;
-
-  const {
-    clamp,
-    dampAlpha,
-    damp,
-    hashPhase,
-    mirrorLR,
-    classifyActivity,
-    computeCoLeadTargets,
-    evalDizzyBeat,
-    evalSwapBeat,
-    evalKnockBeat,
-    evalPhoneBeat,
-    evalPhonePropTarget
-  } = Pose;
+  const { DEFAULT_ACCENT, SESSION_ACCENT_PALETTE, normalizeHexColor, sessionAccentForKey, findPaletteEntryByHex, createCoLeadProps } = Props;
+  const { clamp, dampAlpha, damp, hashPhase, mirrorLR, classifyActivity, computeCoLeadTargets, evalDizzyBeat, evalSwapBeat, evalKnockBeat, evalPhoneBeat, evalPhonePropTarget } = Pose;
 
   const VALID_BEATS = new Set([
     "auto", "typing", "glance-up", "working", "sleepy", "reading-left", "reading-right",
     "swap-out", "swap-in", "dizzy", "dizzy-shake", "dizzy-recover",
     "knock-startle", "annoyed-tap", "wakeup-jolt",
-    "phone-buzz", "phone-pickup", "phone-typing", "phone-putdown", "phone-facedown-merong"
+    "phone-buzz", "phone-pickup", "phone-typing", "phone-putdown", "phone-facedown-merong",
+    "bleed", "roam"
   ]);
 
-  const SWAP_OUT_DURATION = 0.30;
-  const SWAP_IN_DURATION = 0.35;
-  const SWAP_SETTLE_DURATION = 0.20;
-
-  const DIZZY_WINDOW_SEC = 2.8;
-  const DIZZY_TRIGGER_COUNT = 4;
-  const DIZZY_SWAY_DURATION = 2.85;
-  const DIZZY_RECOVER_DURATION = 0.75;
-  const DIZZY_TOTAL_DURATION = DIZZY_SWAY_DURATION + DIZZY_RECOVER_DURATION;
-  const DIZZY_COOLDOWN_SEC = 1.2;
-
-  const KNOCK_WINDOW_SEC = 4.0;
-  const KNOCK_ANNOYED_COUNT = 3;
-  const KNOCK_STARTLE_DURATION = 1.05;
-  const KNOCK_WAKEUP_DURATION = 1.35;
-  const KNOCK_ANNOYED_DURATION = 1.85;
-  const PHONE_PUTDOWN_DURATION = 0.72;
-  const PHONE_MERONG_DURATION = 1.75;
-
-  function workingWOffset(w) {
-    return w * 1.1;
-  }
+  const SWAP_OUT_DURATION = 0.30, SWAP_IN_DURATION = 0.35, SWAP_SETTLE_DURATION = 0.20;
+  const DIZZY_WINDOW_SEC = 2.8, DIZZY_TRIGGER_COUNT = 4, DIZZY_SWAY_DURATION = 2.85, DIZZY_RECOVER_DURATION = 0.75;
+  const DIZZY_TOTAL_DURATION = DIZZY_SWAY_DURATION + DIZZY_RECOVER_DURATION, DIZZY_COOLDOWN_SEC = 1.2;
+  const KNOCK_WINDOW_SEC = 4.0, KNOCK_ANNOYED_COUNT = 3, KNOCK_STARTLE_DURATION = 1.05, KNOCK_WAKEUP_DURATION = 1.35, KNOCK_ANNOYED_DURATION = 1.85;
+  const PHONE_PUTDOWN_DURATION = 0.72, PHONE_MERONG_DURATION = 1.75;
+  const workingWOffset = w => w * 1.1;
 
   function createVrmCoLead(opts = {}) {
     const props = createCoLeadProps(opts);
-
-    let accentHex = DEFAULT_ACCENT;
-    let targetAccentHex = DEFAULT_ACCENT;
-    let accentId = "sapphire";
-    let activeSessionId = "";
-    let activeSessionMeta = null;
-    let overrideBeat = "auto";
-    let explicitHover = null;
-
+    let accentHex = DEFAULT_ACCENT, targetAccentHex = DEFAULT_ACCENT, accentId = "sapphire";
+    let activeSessionId = "", activeSessionMeta = null, overrideBeat = "auto", explicitHover = null;
     // Monotonic clock bridging simulated step(dt) and live browser wall time.
-    let simClockSec = 0;
-    let lastStepWallMs = 0;
-    let lastObservedSec = 0;
-
-    // Rhythm state machine.
-    let phase = "typing"; // 'typing' | 'reading' | 'glance-up'
-    let phaseTimer = 2.1;
-    let phaseCycle = 0;
-    let timeSinceGlance = 0;
-    let nextGlanceInterval = 8.4;
-    let glanceTiltDir = 1;
-    let lastActivity = "idle";
-
+    let simClockSec = 0, lastStepWallMs = 0, lastObservedSec = 0;
+    // Rhythm state machine ('typing' | 'reading' | 'glance-up').
+    let phase = "typing", phaseTimer = 2.1, phaseCycle = 0, timeSinceGlance = 0, nextGlanceInterval = 8.4, glanceTiltDir = 1, lastActivity = "idle";
     // Session-switch laptop swap choreography (~0.85s, smoothly interruptible).
-    let swapActive = false;
-    let swapElapsed = 0;
-    let swapOutDuration = SWAP_OUT_DURATION;
-    let swapDir = 1;
-    let swapSwitchedColor = false;
+    let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 1, swapSwitchedColor = false;
     let swapStartPose = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
-
     // Rapid-switch sliding-window dizzy easter egg (>=4 distinct switches within 2.8s).
     const switchTimestamps = [];
-    let dizzyPhase = "none"; // 'none' | 'sway' | 'recover'
-    let dizzyElapsed = 0;
-    let dizzyCooldownUntil = -Infinity;
-    let dizzyFxAlpha = 0;
-
+    let dizzyPhase = "none", dizzyElapsed = 0, dizzyCooldownUntil = -Infinity, dizzyFxAlpha = 0;
     // Cosmetic glass knock state machine.
     const knockTimestamps = [];
-    let knockKind = ""; // '' | 'knock-startle' | 'wakeup-jolt' | 'annoyed-tap'
-    let knockElapsed = 0;
-    let knockDuration = 0;
-    let knockCount = 0;
-
+    let knockKind = "", knockElapsed = 0, knockDuration = 0, knockCount = 0;
     // Smartphone 3D prop & 4-state choreography state.
-    let phoneMode = "desk"; // 'desk' | 'buzz' | 'pickup' | 'typing' | 'putdown' | 'facedown-merong'
-    let phoneFaceDown = false;
-    let phoneAnimElapsed = 0;
-    let phoneUnreadAgent = 0;
-    let phoneLastSnapState = "laptop_ambient";
+    let phoneMode = "desk", phoneFaceDown = false, phoneAnimElapsed = 0, phoneUnreadAgent = 0, phoneLastSnapState = "laptop_ambient";
     // Server-confirmed hold: null until the first snapshot, then whether the
     // latest snapshot said the phone is held. A pickup/typing pose the server
     // does not confirm within PHONE_UNCONFIRMED_GRACE is put back down, so a
     // lost putdown command can never strand the phone in hand.
-    let phoneSnapHeld = null;
-    let phoneUnconfirmedElapsed = 0;
+    let phoneSnapHeld = null, phoneUnconfirmedElapsed = 0;
     const PHONE_UNCONFIRMED_GRACE = 4;
-    let phoneHoldWeight = 0;
-    let phoneTypingWeight = 0;
-    let phoneMerongWeight = 0;
-    let knockJoltWeight = 0;
-    let annoyedTapWeight = 0;
-    let actionFxKind = "";
-    let actionFxAlpha = 0;
-
-    // Metafiction breakout state hook (driven by VRM rig render mode & Phase 3 choreography).
-    let breakoutActive = false;
-    let breakoutMode = "docked"; // 'docked' | 'bleed' | 'roam'
+    let phoneHoldWeight = 0, phoneTypingWeight = 0, phoneMerongWeight = 0, knockJoltWeight = 0, annoyedTapWeight = 0, actionFxKind = "", actionFxAlpha = 0;
+    // Phase 3 organic motion: phase accumulators, head spring, eye saccades/blink, Soul mood, breakout.
+    const phaseClock = Motion.createPhaseClock(), headSpring = Motion.createSpringSet(["yaw", "pitch", "roll"]);
+    const eyeBehavior = Motion.createEyeBehavior(1), breakout = Motion.createBreakoutController(opts);
+    let moodProfile = Motion.deriveMoodProfile(null), snapHeadNextFrame = false;
+    let breakoutActive = false, breakoutMode = "docked";
     const sentinelDurations = Object.create(null);
-
-    // Smoothly damped blending weights (frame-rate independent).
-    let typingWeight = 1.0;
-    let glanceWeight = 0.0;
-    let sleepyWeight = 0.0;
-    let reactionWeight = 0.0;
-    let workingWeight = 0.0;
-    let swapWeight = 0.0;
-    let dizzyWeight = 0.0;
+    let typingWeight = 1.0, glanceWeight = 0.0, sleepyWeight = 0.0, reactionWeight = 0.0, workingWeight = 0.0, swapWeight = 0.0, dizzyWeight = 0.0;
 
     function readWallMs() {
       if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -238,7 +155,7 @@
         if (phase !== "glance-up") glanceTiltDir = -glanceTiltDir;
         phase = "glance-up";
         timeSinceGlance = 0;
-        phaseTimer = Math.max(phaseTimer, 0.45);
+        phaseTimer = 0.45;
         return;
       }
 
@@ -249,12 +166,12 @@
           phase = "typing";
           phaseTimer = 1.4 + hashPhase(phaseCycle) * 1.0;
           timeSinceGlance = 0;
-          nextGlanceInterval = 7.4 + hashPhase(phaseCycle + 17) * 3.2;
+          nextGlanceInterval = (7.4 + hashPhase(phaseCycle + 17) * 3.2) / moodProfile.glanceFreqScale;
         }
         return;
       }
 
-      timeSinceGlance += dt;
+      timeSinceGlance += dt * moodProfile.glanceFreqScale;
       if (timeSinceGlance >= nextGlanceInterval) {
         phaseCycle++;
         glanceTiltDir = -glanceTiltDir;
@@ -270,7 +187,7 @@
         const r = hashPhase(phaseCycle);
         if (phase === "typing") {
           phase = "reading";
-          phaseTimer = 2.5 + r * 2.1;
+          phaseTimer = (2.5 + r * 2.1) * moodProfile.gazeHoldScale;
         } else {
           phase = "typing";
           phaseTimer = 1.25 + r * 1.15;
@@ -282,6 +199,7 @@
       const dt = Number.isFinite(ctx.dt) && ctx.dt > 0 ? Math.min(ctx.dt, 0.2) : 0.016;
       const elapsed = Number.isFinite(ctx.elapsed) ? ctx.elapsed : 0;
       const hovered = explicitHover !== null ? explicitHover : !!ctx.hover;
+      if (ctx.modalDim && breakoutMode !== "docked") abortBreakout("modal-open");
 
       simClockSec += dt;
       const wallMs = readWallMs();
@@ -292,17 +210,7 @@
       let activity = classifyActivity(ctx);
       if (overrideBeat === "working") activity = "working";
       else if (overrideBeat === "sleepy") activity = "sleepy";
-      else if (
-        overrideBeat === "typing" || overrideBeat === "glance-up" ||
-        overrideBeat === "reading-left" || overrideBeat === "reading-right" ||
-        overrideBeat === "swap-out" || overrideBeat === "swap-in" ||
-        overrideBeat === "dizzy" || overrideBeat === "dizzy-shake" || overrideBeat === "dizzy-recover" ||
-        overrideBeat === "knock-startle" || overrideBeat === "annoyed-tap" || overrideBeat === "wakeup-jolt" ||
-        overrideBeat === "phone-buzz" || overrideBeat === "phone-pickup" || overrideBeat === "phone-typing" ||
-        overrideBeat === "phone-putdown" || overrideBeat === "phone-facedown-merong"
-      ) {
-        activity = "idle";
-      }
+      else if (overrideBeat !== "auto") activity = "idle";
 
       if (overrideBeat === "auto") {
         if (knockKind) {
@@ -427,9 +335,12 @@
         (overrideBeat === "auto" && phase === "typing")
       );
 
+      const moodDrowsyTarget = (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && overrideBeat === "auto" && (activity === "idle" || activity === "working") && !hovered && moodProfile.drowsy)
+        ? moodProfile.drowsyWeight * (activity === "idle" ? 0.78 : 0.48) : 0;
+
       typingWeight = damp(typingWeight, wantTyping ? 1 : 0, wantTyping ? 6.5 : 10.0, dt);
       glanceWeight = damp(glanceWeight, wantGlance ? 1 : 0, wantGlance ? 5.8 : 5.2, dt);
-      sleepyWeight = damp(sleepyWeight, wantSleepy ? 1 : 0, 3.6, dt);
+      sleepyWeight = damp(sleepyWeight, wantSleepy ? 1 : moodDrowsyTarget, 3.6, dt);
       reactionWeight = damp(reactionWeight, wantReaction ? 1 : 0, 8.0, dt);
       workingWeight = damp(workingWeight, wantWorking ? 1 : 0, 5.2, dt);
       swapWeight = damp(swapWeight, inSwap ? 1 : 0, inSwap ? 11.0 : 8.5, dt);
@@ -440,11 +351,31 @@
       knockJoltWeight = damp(knockJoltWeight, wantKnockJolt ? 1 : 0, wantKnockJolt ? 16.0 : 9.0, dt);
       annoyedTapWeight = damp(annoyedTapWeight, wantAnnoyedTap ? 1 : 0, 10.0, dt);
 
+      // Step monotonic phase accumulators with mood-scaled cadence (zero phase jump on rate shift).
+      const cadence = moodProfile.cadenceScale;
+      const phases = phaseClock.step(dt, {
+        breath: Math.max(0.55, (1.42 - sleepyWeight * 0.42 + workingWeight * 0.14) * cadence),
+        sway: 0.68 * (0.85 + cadence * 0.15),
+        idleRoll: 0.48 * cadence,
+        sleepyNod: 0.82,
+        typing: (6.2 + workingWeight * 3.4) * cadence,
+        readingA: (wantWorking ? 1.55 : 0.88) * moodProfile.scanSteadiness,
+        readingB: (wantWorking ? 2.8 : 1.45) * moodProfile.scanSteadiness,
+        thumb: 10.5 * cadence,
+        tapGlass: 11.0,
+        flickerA: 9.3 * cadence,
+        flickerB: 15.7 * cadence,
+        phoneVibA: 52.0,
+        phoneVibB: 46.0,
+        phoneGlow: 14.0,
+        dizzy: 3.6
+      });
+
       const gx = clamp(Number.isFinite(ctx.gazeX) ? ctx.gazeX : 0, -1, 1);
       const gy = clamp(Number.isFinite(ctx.gazeY) ? ctx.gazeY : 0, -1, 1);
 
-      let readingScan = Math.sin(elapsed * (wantWorking ? 1.55 : 0.88)) * (wantWorking ? 0.58 : 0.42) +
-        Math.sin(elapsed * (wantWorking ? 2.8 : 1.45) + 1.1) * 0.18;
+      let readingScan = (Math.sin(phases.readingA) * (wantWorking ? 0.58 : 0.42) +
+        Math.sin(phases.readingB + 1.1) * 0.18) * moodProfile.scanSteadiness;
       if (overrideBeat === "reading-left") readingScan = -0.82;
       else if (overrideBeat === "reading-right") readingScan = 0.82;
 
@@ -570,10 +501,10 @@
           (activePhoneStage === "desk" && phoneFaceDown);
       const { phoneTarget, targetPhoneGlow, targetBuzzRingAlpha } = evalPhonePropTarget({
         activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow,
-        elapsed, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY
+        elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY
       });
 
-      const keyFlicker = (Math.sin(elapsed * 9.3) * 0.5 + Math.sin(elapsed * 15.7 + 1.2) * 0.5) * 0.016 * typingWeight;
+      const keyFlicker = (Math.sin(phases.flickerA) * 0.5 + Math.sin(phases.flickerB + 1.2) * 0.5) * 0.016 * typingWeight;
       let targetGlow = 0.13 + keyFlicker * 0.5;
       if (wantSleepy) targetGlow = 0.03;
       else if (wantWorking) targetGlow = 0.24 + keyFlicker;
@@ -584,17 +515,35 @@
       const emblemTarget = wantSleepy ? 0.26 : (inDizzySway ? 0.42 : (wantWorking ? 0.96 : 0.88));
 
       props.updateVisuals({
-        dt,
-        elapsed,
-        accentHex,
-        targetOffset,
-        immediateOffset,
-        phoneTarget,
-        targetPhoneGlow,
-        targetBuzzRingAlpha,
-        targetGlow,
-        emblemTarget
+        dt, elapsed, accentHex, targetOffset, immediateOffset,
+        phoneTarget, targetPhoneGlow, targetBuzzRingAlpha, targetGlow, emblemTarget
       });
+
+      // Step eye micro-saccades + single/double blink and live breakout choreography.
+      const allowEyeSaccade = overrideBeat === "auto" && !inAnyDizzy && !wantSleepy && !inAnyKnock && !wantPhoneMerong;
+      const allowEyeBlink = !wantSleepy && !inDizzySway && !inDizzyShake && !inAnyKnock && !wantPhoneMerong && activePhoneStage !== "buzz";
+      const eyeState = eyeBehavior.step(dt, {
+        allowSaccade: allowEyeSaccade,
+        allowBlink: allowEyeBlink,
+        focus: moodProfile.mood.focus,
+        energy: moodProfile.mood.energy,
+        stress: moodProfile.mood.stress
+      });
+      eyeYaw += eyeState.saccadeYaw;
+      eyePitch += eyeState.saccadePitch;
+
+      const allowIdleRoam = overrideBeat === "auto" && activity === "idle" && !hovered &&
+        !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
+      const br = breakout.step(dt, { allowIdleRoam });
+      breakoutMode = br.mode;
+      breakoutActive = br.active;
+
+      // Critically damped spring follower for head yaw/pitch/roll (snapped on forced beats).
+      const headGoal = { yaw: wantHeadYaw, pitch: wantHeadPitch, roll: extraHeadRoll };
+      const headLive = (overrideBeat !== "auto" && snapHeadNextFrame)
+        ? headSpring.snap(headGoal)
+        : headSpring.step(headGoal, inAnyKnock ? 24 : 16, dt);
+      snapHeadNextFrame = false;
 
       if (targetActionFxKind) actionFxKind = targetActionFxKind;
       actionFxAlpha = damp(actionFxAlpha, targetActionFxAlpha, targetActionFxAlpha > actionFxAlpha ? 14.0 : 10.0, dt);
@@ -610,37 +559,31 @@
         if (overrideBeat === "sleepy") {
           exprOverlay = { mode: "sleepy", blink: 0.92, relaxed: 0.44, happy: 0.0 };
         } else if (activity === "idle" || activity === "working") {
-          const baseHappy = activity === "working" ? 0.08 : 0.15;
-          const baseRelaxed = activity === "working" ? 0.06 : 0.08;
+          const baseHappy = Math.min(0.25, Math.max(activity === "working" ? 0.08 : 0.15, moodProfile.smileBias));
+          const baseRelaxed = (activity === "working" ? 0.06 : 0.08) + moodProfile.postureSoftening * 0.06;
           exprOverlay = {
             mode: wantGlance ? "glance-up" : activity,
-            happy: baseHappy * (1 - glanceWeight) + 0.42 * glanceWeight,
-            relaxed: baseRelaxed * (1 - glanceWeight) + 0.14 * glanceWeight,
-            allowBlink: true
+            happy: clamp(baseHappy * (1 - glanceWeight) + 0.42 * glanceWeight, 0, 1),
+            relaxed: clamp(baseRelaxed * (1 - glanceWeight) + 0.14 * glanceWeight, 0, 1),
+            allowBlink: true,
+            autoBlink: eyeState.blink,
+            lidDroop: moodProfile.lidDroop * (1 - glanceWeight)
           };
         }
+      } else if (exprOverlay.allowBlink) {
+        exprOverlay.autoBlink = eyeState.blink;
       }
 
       const boneTargets = computeCoLeadTargets({
-        elapsed,
-        typingWeight,
-        glanceWeight,
-        sleepyWeight,
-        reactionWeight,
-        workingWeight,
-        swapSweep,
-        swapWeight,
-        dizzyWeight,
-        dizzyTime,
-        phoneHoldWeight,
-        phoneTypingWeight,
-        phoneMerongWeight,
-        knockJoltWeight,
-        annoyedTapWeight,
-        extraHeadRoll,
+        elapsed, phases, moodProfile, breakoutPose: br.poseDelta,
+        typingWeight, glanceWeight, sleepyWeight, reactionWeight, workingWeight,
+        swapSweep, swapWeight, dizzyWeight, dizzyTime,
+        phoneHoldWeight, phoneTypingWeight, phoneMerongWeight,
+        knockJoltWeight, annoyedTapWeight,
+        extraHeadRoll: headLive.roll,
         tiltDir: glanceTiltDir,
-        headYaw: wantHeadYaw,
-        headPitch: wantHeadPitch,
+        headYaw: headLive.yaw,
+        headPitch: headLive.pitch,
         headPitchCue: ctx.headPitchCue || 0,
         fingerOut: fingerScratch
       });
@@ -668,29 +611,14 @@
 
       const updatedMetrics = props.getMetrics();
       return {
-        beat: activeMode,
-        mode: activeMode,
-        activeSentinel,
-        activity,
-        boneTargets,
-        eyeYaw,
-        eyePitch,
-        exprOverlay,
-        screenGlow: updatedMetrics.screenGlow,
-        typing: typingWeight > 0.35,
-        glanceUp: glanceWeight > 0.35,
-        swapActive: inSwap,
-        swapProgress,
-        dizzyActive: inAnyDizzy,
-        dizzyFxAlpha,
-        dizzyTime,
-        actionFxKind,
-        actionFxAlpha,
-        breakoutActive,
-        breakoutMode,
+        beat: activeMode, mode: activeMode, activeSentinel, activity, boneTargets,
+        eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: updatedMetrics.screenGlow,
+        typing: typingWeight > 0.35, glanceUp: glanceWeight > 0.35,
+        swapActive: inSwap, swapProgress, dizzyActive: inAnyDizzy, dizzyFxAlpha, dizzyTime,
+        actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
+        mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneFaceDown: phoneIsFacedownNow,
-        hover: hovered
+        phoneFaceDown: phoneIsFacedownNow, hover: hovered
       };
     }
 
@@ -734,6 +662,7 @@
       const nowSec = currentClockSec(meta?.nowMs);
       activeSessionId = rid;
       activeSessionMeta = meta && typeof meta === "object" ? { ...meta } : null;
+      abortBreakout("session-switch");
       const entry = sessionAccentForKey(rid);
       targetAccentHex = entry.hex;
       accentId = entry.id;
@@ -770,43 +699,41 @@
       return { ...getCoLeadState(), swapped: true, dizzyTriggered: false };
     }
 
+    function zeroWeights() {
+      typingWeight = glanceWeight = sleepyWeight = workingWeight = swapWeight = dizzyWeight = dizzyFxAlpha = 0;
+      knockJoltWeight = annoyedTapWeight = phoneHoldWeight = phoneTypingWeight = phoneMerongWeight = 0;
+    }
+
     function setCoLeadBeat(beat) {
-      if (beat === null || beat === undefined || beat === "") {
-        overrideBeat = "auto";
-        return overrideBeat;
-      }
+      if (beat === null || beat === undefined || beat === "") { overrideBeat = "auto"; return overrideBeat; }
       const key = String(beat).trim().toLowerCase();
       if (!VALID_BEATS.has(key)) return overrideBeat;
       overrideBeat = key;
+      snapHeadNextFrame = true;
       if (key === "auto") {
         dizzyFxAlpha = dizzyPhase === "sway" ? 1 : 0;
-      } else if (key === "glance-up") {
-        glanceTiltDir = 1; glanceWeight = 1; typingWeight = 0; sleepyWeight = 0; workingWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-      } else if (key === "typing") {
-        typingWeight = 1; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-      } else if (key === "working") {
-        typingWeight = 1; workingWeight = 1; glanceWeight = 0; sleepyWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-      } else if (key === "sleepy") {
-        sleepyWeight = 1; typingWeight = 0; glanceWeight = 0; workingWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-      } else if (key === "reading-left" || key === "reading-right") {
-        typingWeight = 0.85; glanceWeight = 0; sleepyWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-      } else if (key === "swap-out" || key === "swap-in") {
-        typingWeight = 0; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; dizzyWeight = 0; swapWeight = 1; dizzyFxAlpha = 0;
-      } else if (key === "dizzy") {
-        typingWeight = 0; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; swapWeight = 0; dizzyWeight = 1; dizzyFxAlpha = 1;
-      } else if (key === "dizzy-shake" || key === "dizzy-recover") {
-        typingWeight = 0; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; swapWeight = 0; dizzyWeight = 0;
-        dizzyFxAlpha = key === "dizzy-shake" ? 0.30 : 0;
-      } else if (key === "knock-startle" || key === "wakeup-jolt" || key === "annoyed-tap") {
-        typingWeight = 0; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; swapWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-        phoneHoldWeight = 0; phoneTypingWeight = 0; phoneMerongWeight = 0;
+        return overrideBeat;
+      }
+      if (key === "bleed" || key === "roam") {
+        overrideBeat = "auto";
+        triggerBreakout(key, { reason: "beat-" + key });
+        return key;
+      }
+      zeroWeights();
+      if (key === "glance-up") { glanceTiltDir = 1; glanceWeight = 1; }
+      else if (key === "typing") typingWeight = 1;
+      else if (key === "working") { typingWeight = 1; workingWeight = 1; }
+      else if (key === "sleepy") sleepyWeight = 1;
+      else if (key === "reading-left" || key === "reading-right") typingWeight = 0.85;
+      else if (key === "swap-out" || key === "swap-in") swapWeight = 1;
+      else if (key === "dizzy") { dizzyWeight = 1; dizzyFxAlpha = 1; }
+      else if (key === "dizzy-shake" || key === "dizzy-recover") dizzyFxAlpha = key === "dizzy-shake" ? 0.30 : 0;
+      else if (key === "knock-startle" || key === "wakeup-jolt" || key === "annoyed-tap") {
         knockJoltWeight = key === "annoyed-tap" ? 0 : 1;
         annoyedTapWeight = key === "annoyed-tap" ? 1 : 0;
         actionFxKind = key;
         actionFxAlpha = 1;
-      } else if (key === "phone-buzz" || key === "phone-pickup" || key === "phone-typing" || key === "phone-putdown" || key === "phone-facedown-merong") {
-        typingWeight = 0; glanceWeight = 0; sleepyWeight = 0; workingWeight = 0; swapWeight = 0; dizzyWeight = 0; dizzyFxAlpha = 0;
-        knockJoltWeight = 0; annoyedTapWeight = 0;
+      } else if (key.startsWith("phone-")) {
         phoneHoldWeight = (key === "phone-pickup" || key === "phone-typing") ? 1 : 0;
         phoneTypingWeight = key === "phone-typing" ? 1 : 0;
         phoneMerongWeight = key === "phone-facedown-merong" ? 1 : 0;
@@ -819,33 +746,27 @@
 
     function triggerKnock(opts = {}) {
       const nowSec = currentClockSec(opts?.nowMs);
-      while (knockTimestamps.length && nowSec - knockTimestamps[0] > KNOCK_WINDOW_SEC) {
-        knockTimestamps.shift();
-      }
+      while (knockTimestamps.length && nowSec - knockTimestamps[0] > KNOCK_WINDOW_SEC) knockTimestamps.shift();
       const isSleepy = !!opts?.sleepy || sleepyWeight > 0.35 || overrideBeat === "sleepy" || lastActivity === "sleepy";
       if (overrideBeat === "sleepy") overrideBeat = "auto";
       knockTimestamps.push(nowSec);
       knockCount = knockTimestamps.length;
 
       if (isSleepy) {
-        knockTimestamps.length = 0;
-        knockCount = 1;
-        sleepyWeight = 0;
-        knockKind = "wakeup-jolt";
-        knockElapsed = 0;
+        knockTimestamps.length = 0; knockCount = 1; sleepyWeight = 0;
+        knockKind = "wakeup-jolt"; knockElapsed = 0;
         knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION;
+        if (!breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: knockDuration });
         return { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true };
       }
       if (knockTimestamps.length >= KNOCK_ANNOYED_COUNT) {
         knockTimestamps.length = 0;
-        knockKind = "annoyed-tap";
-        knockElapsed = 0;
-        knockDuration = KNOCK_ANNOYED_DURATION;
+        knockKind = "annoyed-tap"; knockElapsed = 0; knockDuration = KNOCK_ANNOYED_DURATION;
         return { kind: "annoyed_tap", count: knockCount, wokeFromSleepy: false };
       }
-      knockKind = "knock-startle";
-      knockElapsed = 0;
+      knockKind = "knock-startle"; knockElapsed = 0;
       knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION;
+      if (!breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: knockDuration });
       return { kind: "knock_startle", count: knockCount, wokeFromSleepy: false };
     }
 
@@ -864,45 +785,61 @@
       if (g === "phone_pickup") { phoneFaceDown = false; phoneMode = "pickup"; phoneAnimElapsed = 0; return true; }
       if (g === "phone_typing") { phoneFaceDown = false; phoneMode = "typing"; phoneAnimElapsed = 0; return true; }
       if (g === "phone_putdown") {
-        // The server always emits putdown when it clears a hold, so a putdown
-        // that finds the phone already resting is a no-op, not a replay.
         if (phoneMode === "desk" || phoneMode === "buzz" || phoneMode === "putdown") return true;
         phoneFaceDown = false; phoneMode = "putdown"; phoneAnimElapsed = 0; return true;
       }
-      if (g === "phone_merong_facedown") { phoneFaceDown = true; phoneMode = "facedown-merong"; phoneAnimElapsed = 0; return true; }
+      if (g === "phone_merong_facedown") {
+        phoneFaceDown = true; phoneMode = "facedown-merong"; phoneAnimElapsed = 0;
+        if (!breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: PHONE_MERONG_DURATION });
+        return true;
+      }
       if (g === "knock_startle") { knockKind = "knock-startle"; knockElapsed = 0; knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION; return true; }
       if (g === "wakeup_jolt") { knockKind = "wakeup-jolt"; knockElapsed = 0; knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION; return true; }
       if (g === "annoyed_tap") { knockKind = "annoyed-tap"; knockElapsed = 0; knockDuration = KNOCK_ANNOYED_DURATION; return true; }
       return false;
     }
 
+    function setMood(rawMood) {
+      moodProfile = Motion.deriveMoodProfile(rawMood);
+      return { ...moodProfile.mood };
+    }
+
+    function triggerBreakout(mode, spec = {}) {
+      const norm = mode === "roam" ? "roam" : (mode === "bleed" ? "bleed" : "docked");
+      if (norm === "docked") { abortBreakout(spec?.reason || "docked"); return "docked"; }
+      if (norm === "roam") breakout.triggerRoam(spec);
+      else breakout.triggerBleed(spec);
+      breakoutMode = norm;
+      breakoutActive = true;
+      return breakoutMode;
+    }
+
+    function abortBreakout(reason = "interrupted") {
+      const was = breakout.abortBreakout(reason);
+      breakoutMode = "docked";
+      breakoutActive = false;
+      return was;
+    }
+
     function setPhoneState(snap) {
       if (!snap || typeof snap !== "object") return getCoLeadState();
+      if (snap.mood && typeof snap.mood === "object") setMood(snap.mood);
       const prevState = phoneLastSnapState;
       const nextState = typeof snap.state === "string" && snap.state ? snap.state : "laptop_ambient";
       const nextPosture = typeof snap.posture === "string" && snap.posture ? snap.posture : "laptop";
       const unread = Number.isFinite(snap.unreadAgent) ? Math.max(0, snap.unreadAgent) : 0;
       const faceDown = !!snap.phoneFaceDown;
-      phoneUnreadAgent = unread;
-      phoneFaceDown = faceDown;
-      phoneLastSnapState = nextState;
+      phoneUnreadAgent = unread; phoneFaceDown = faceDown; phoneLastSnapState = nextState;
       phoneSnapHeld = nextState === "phone_active" || nextPosture === "phone";
       phoneUnconfirmedElapsed = 0;
 
       if (phoneSnapHeld) {
-        if (phoneMode !== "pickup" && phoneMode !== "typing") {
-          phoneMode = "pickup";
-          phoneAnimElapsed = 0;
-        }
+        if (phoneMode !== "pickup" && phoneMode !== "typing") { phoneMode = "pickup"; phoneAnimElapsed = 0; }
       } else if (unread > 0) {
-        phoneMode = "buzz";
-        phoneAnimElapsed = 0;
-      } else if (prevState === "phone_active") {
-        phoneMode = faceDown ? "facedown-merong" : "putdown";
-        phoneAnimElapsed = 0;
-      } else if (phoneMode === "pickup" || phoneMode === "typing" || phoneMode === "buzz") {
-        phoneMode = faceDown ? "facedown-merong" : "putdown";
-        phoneAnimElapsed = 0;
+        phoneMode = "buzz"; phoneAnimElapsed = 0;
+      } else if (prevState === "phone_active" || phoneMode === "pickup" || phoneMode === "typing" || phoneMode === "buzz") {
+        phoneMode = faceDown ? "facedown-merong" : "putdown"; phoneAnimElapsed = 0;
+        if (faceDown && !breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: PHONE_MERONG_DURATION });
       }
       return getCoLeadState();
     }
@@ -912,7 +849,7 @@
     }
 
     function setBreakoutState(mode) {
-      const next = mode === "bleed" || mode === "roam" ? mode : "docked";
+      const next = breakout.setManualMode(mode);
       breakoutMode = next;
       breakoutActive = next !== "docked";
       return breakoutActive;
@@ -943,47 +880,35 @@
             : dizzyPhase === "sway" ? clamp(dizzyElapsed / DIZZY_TOTAL_DURATION, 0, 1)
               : dizzyPhase === "recover" ? clamp((DIZZY_SWAY_DURATION + dizzyElapsed) / DIZZY_TOTAL_DURATION, 0, 1) : 0;
       const pm = props.getMetrics();
+      const brState = breakout.getState();
       return {
-        mode,
-        beat: mode,
-        overrideBeat,
-        activity: lastActivity,
-        activeSessionId,
-        typing: typingWeight > 0.35,
-        typingWeight: Number(typingWeight.toFixed(3)),
-        glanceUp: glanceWeight > 0.35,
-        glanceWeight: Number(glanceWeight.toFixed(3)),
-        sleepyWeight: Number(sleepyWeight.toFixed(3)),
-        workingWeight: Number(workingWeight.toFixed(3)),
+        mode, beat: mode, overrideBeat, activity: lastActivity, activeSessionId,
+        typing: typingWeight > 0.35, typingWeight: Number(typingWeight.toFixed(3)),
+        glanceUp: glanceWeight > 0.35, glanceWeight: Number(glanceWeight.toFixed(3)),
+        sleepyWeight: Number(sleepyWeight.toFixed(3)), workingWeight: Number(workingWeight.toFixed(3)),
         hover: explicitHover === true,
-        laptopAccent: accentHex,
-        targetLaptopAccent: targetAccentHex,
-        laptopAccentId: accentId,
+        laptopAccent: accentHex, targetLaptopAccent: targetAccentHex, laptopAccentId: accentId,
         swapActive: overrideBeat === "swap-out" || overrideBeat === "swap-in" || swapActive,
         swapProgress: Number(swapProg.toFixed(3)),
         liveLaptopOffsetY: Number(pm.liveLaptopOffset.dy.toFixed(4)),
         liveLaptopOffsetX: Number(pm.liveLaptopOffset.dx.toFixed(4)),
         dizzyActive: dizzyActiveNow,
-        dizzyPhase: overrideBeat === "dizzy" ? "sway"
-          : (overrideBeat === "dizzy-shake" || overrideBeat === "dizzy-recover") ? "recover"
-            : dizzyPhase,
-        dizzyProgress: Number(dizzyProg.toFixed(3)),
-        dizzyFxAlpha: Number(dizzyFxAlpha.toFixed(3)),
+        dizzyPhase: overrideBeat === "dizzy" ? "sway" : (overrideBeat === "dizzy-shake" || overrideBeat === "dizzy-recover") ? "recover" : dizzyPhase,
+        dizzyProgress: Number(dizzyProg.toFixed(3)), dizzyFxAlpha: Number(dizzyFxAlpha.toFixed(3)),
         recentSwitchCount: switchTimestamps.length,
-        screenGlow: Number(pm.screenGlow.toFixed(3)),
-        hasLaptopProp: pm.hasLaptopProp,
-        hasPhoneProp: pm.hasPhoneProp,
+        screenGlow: Number(pm.screenGlow.toFixed(3)), hasLaptopProp: pm.hasLaptopProp, hasPhoneProp: pm.hasPhoneProp,
         phoneMode: overrideBeat.startsWith("phone-") ? overrideBeat : phoneMode,
-        phonePose: phoneHoldWeight > 0.35 ? "held"
-          : (overrideBeat === "phone-buzz" || phoneMode === "buzz") ? "buzz"
-            : (overrideBeat === "phone-facedown-merong" || phoneFaceDown) ? "facedown" : "desk",
+        phonePose: phoneHoldWeight > 0.35 ? "held" : (overrideBeat === "phone-buzz" || phoneMode === "buzz") ? "buzz" : (overrideBeat === "phone-facedown-merong" || phoneFaceDown) ? "facedown" : "desk",
         phoneFaceDown: overrideBeat === "phone-facedown-merong" ? true : phoneFaceDown,
         phoneScreenGlow: Number(pm.phoneScreenGlow.toFixed(3)),
         knockActive: !!knockKind || overrideBeat === "knock-startle" || overrideBeat === "wakeup-jolt" || overrideBeat === "annoyed-tap",
         knockKind: (overrideBeat === "knock-startle" || overrideBeat === "wakeup-jolt" || overrideBeat === "annoyed-tap") ? overrideBeat : knockKind,
         knockCount,
-        breakoutActive,
-        breakoutMode,
+        breakoutActive, breakoutMode, breakoutReason: brState.reason, breakoutPhase: brState.phase,
+        breakoutAbortCount: brState.abortCount, breakoutLastAbortReason: brState.lastAbortReason,
+        breakout: brState,
+        mood: { ...moodProfile.mood },
+        eyeBehavior: { blinkCount: eyeBehavior.state.blinkCount, doubleBlinkCount: eyeBehavior.state.doubleBlinkCount },
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
@@ -992,27 +917,12 @@
     }
 
     return {
-      layoutProp,
-      step,
-      syncPhoneToHand,
-      setLaptopAccent,
-      syncInitialSession,
-      onSessionSwitch,
-      setCoLeadBeat,
-      setHover,
-      setBreakoutState,
-      triggerKnock,
-      triggerGesture,
-      setPhoneState,
-      setSentinelDurations,
-      setCalibration: props.setCalibration,
-      getPropAnchorWorld: props.getPropAnchorWorld,
-      getLaptopObject: props.getLaptopObject,
-      projectLaptopBounds: props.projectLaptopBounds,
-      getPropObjects: props.getPropObjects,
-      getCoLeadState,
-      debugState: getCoLeadState,
-      dispose: props.dispose
+      layoutProp, step, syncPhoneToHand, setLaptopAccent, syncInitialSession, onSessionSwitch,
+      setCoLeadBeat, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
+      triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
+      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
+      getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
+      getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };
   }
 

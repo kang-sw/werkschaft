@@ -278,16 +278,84 @@ func companionMoodEventForDirectorTrigger(kind string) CompanionMoodEvent {
 	}
 }
 
+// CompanionMoodPayload is the additive T0 wire projection of CompanionMoodState
+// delivered on companion SSE/command and phone-state payloads so the frontend
+// ambient motion bridge receives the 5-axis [0, 1] vector and qualitative label.
+// Zero disk I/O; older clients ignore this field.
+type CompanionMoodPayload struct {
+	Energy  float64 `json:"energy"`
+	Focus   float64 `json:"focus"`
+	Rapport float64 `json:"rapport"`
+	Stress  float64 `json:"stress"`
+	Empathy float64 `json:"empathy"`
+	Label   string  `json:"label"`
+}
+
+// Payload returns a normalized [0, 1] wire copy of the mood state with its
+// deterministic qualitative label.
+func (s CompanionMoodState) Payload() *CompanionMoodPayload {
+	clamped := CompanionMoodState{
+		Energy:  clampMoodUnit(s.Energy),
+		Focus:   clampMoodUnit(s.Focus),
+		Rapport: clampMoodUnit(s.Rapport),
+		Stress:  clampMoodUnit(s.Stress),
+		Empathy: clampMoodUnit(s.Empathy),
+	}
+	return &CompanionMoodPayload{
+		Energy:  clamped.Energy,
+		Focus:   clamped.Focus,
+		Rapport: clamped.Rapport,
+		Stress:  clamped.Stress,
+		Empathy: clamped.Empathy,
+		Label:   clamped.Label(),
+	}
+}
+
+func normalizeCompanionMoodPayload(p *CompanionMoodPayload) *CompanionMoodPayload {
+	if p == nil {
+		return nil
+	}
+	clamped := CompanionMoodState{
+		Energy:  clampMoodUnit(p.Energy),
+		Focus:   clampMoodUnit(p.Focus),
+		Rapport: clampMoodUnit(p.Rapport),
+		Stress:  clampMoodUnit(p.Stress),
+		Empathy: clampMoodUnit(p.Empathy),
+	}
+	label := strings.TrimSpace(p.Label)
+	if label == "" || len(label) > companionCommandIDLimit {
+		label = clamped.Label()
+	}
+	return &CompanionMoodPayload{
+		Energy:  clamped.Energy,
+		Focus:   clamped.Focus,
+		Rapport: clamped.Rapport,
+		Stress:  clamped.Stress,
+		Empathy: clamped.Empathy,
+		Label:   label,
+	}
+}
+
 // CompanionMoodSnapshot returns Tier-1's current in-memory mood state (after
 // applying idle decay up to now). Zero disk writes.
 func (d *Daemon) CompanionMoodSnapshot() CompanionMoodState {
 	return d.companionMood.Snapshot()
 }
 
+func (d *Daemon) companionMoodPayload() *CompanionMoodPayload {
+	if d == nil {
+		return nil
+	}
+	return d.companionMood.Snapshot().Payload()
+}
+
 // ObserveCompanionMood applies an in-memory mood transition event on the
-// daemon's Tier-1 mood tracker. Zero disk writes.
+// daemon's Tier-1 mood tracker and invalidates any cached phone SSE payload
+// so subsequent Current() reads reflect the updated mood. Zero disk writes.
 func (d *Daemon) ObserveCompanionMood(event CompanionMoodEvent) CompanionMoodState {
-	return d.companionMood.Observe(event)
+	next := d.companionMood.Observe(event)
+	d.companionPhone.InvalidatePayload()
+	return next
 }
 
 // SetCompanionMoodClock installs an injectable clock on the daemon's mood

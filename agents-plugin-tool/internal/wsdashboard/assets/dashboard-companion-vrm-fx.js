@@ -394,15 +394,49 @@
     return { left, right, top, bottom, near, far, scale, slotCenterX, slotCenterY };
   }
 
+  const AABB_EDGES = Object.freeze([
+    [0, 1], [2, 3], [4, 5], [6, 7],
+    [0, 2], [1, 3], [4, 6], [5, 7],
+    [0, 4], [1, 5], [2, 6], [3, 7]
+  ]);
+  const projViewCorners = new Float64Array(24);
+
   function projectRootsToViewportRect(roots, bounds, camera, projMeshBox, projCornerVec, applyProj, padPx = 32) {
     if (!camera || !projMeshBox || !projCornerVec || typeof projCornerVec.project !== "function") return null;
     applyProj({ left: 0, top: 0, width: bounds.vw, height: bounds.vh });
     camera.updateMatrixWorld?.();
 
+    const canClipNear = !!(
+      camera.matrixWorldInverse &&
+      camera.projectionMatrix &&
+      typeof projCornerVec.applyMatrix4 === "function"
+    );
+    const nearPlaneZ = -(Number.isFinite(camera.near) && camera.near > 0 ? camera.near : 0.08) - 1e-4;
+
     let uMinX = Infinity, uMinY = Infinity, uMaxX = -Infinity, uMaxY = -Infinity;
     let pMinX = Infinity, pMinY = Infinity, pMaxX = -Infinity, pMaxY = -Infinity;
     let any = false;
     let anyPrimary = false;
+
+    const pushNdc = (ndcX, ndcY, ndcZ, isPrimary) => {
+      if (!Number.isFinite(ndcX) || !Number.isFinite(ndcY) || !Number.isFinite(ndcZ)) return;
+      if (ndcZ < -1.0005 || ndcZ > 1.0005) return;
+      const sx = (ndcX * 0.5 + 0.5) * bounds.vw;
+      const sy = (-ndcY * 0.5 + 0.5) * bounds.vh;
+      if (sx < uMinX) uMinX = sx;
+      if (sx > uMaxX) uMaxX = sx;
+      if (sy < uMinY) uMinY = sy;
+      if (sy > uMaxY) uMaxY = sy;
+      any = true;
+      if (isPrimary) {
+        if (sx < pMinX) pMinX = sx;
+        if (sx > pMaxX) pMaxX = sx;
+        if (sy < pMinY) pMinY = sy;
+        if (sy > pMaxY) pMaxY = sy;
+        anyPrimary = true;
+      }
+    };
+
     for (let rootIdx = 0; rootIdx < roots.length; rootIdx++) {
       const rootObj = roots[rootIdx];
       if (!rootObj || typeof rootObj.traverse !== "function") continue;
@@ -424,27 +458,53 @@
         const min = projMeshBox.min, max = projMeshBox.max;
         if (!Number.isFinite(min.x) || !Number.isFinite(min.y) || !Number.isFinite(min.z) ||
             !Number.isFinite(max.x) || !Number.isFinite(max.y) || !Number.isFinite(max.z)) return;
+        if (!canClipNear) {
+          for (let i = 0; i < 8; i++) {
+            projCornerVec.set(
+              (i & 1) ? max.x : min.x,
+              (i & 2) ? max.y : min.y,
+              (i & 4) ? max.z : min.z
+            ).project(camera);
+            pushNdc(projCornerVec.x, projCornerVec.y, projCornerVec.z, isPrimary);
+          }
+          return;
+        }
+        let inFrontMask = 0;
         for (let i = 0; i < 8; i++) {
           projCornerVec.set(
             (i & 1) ? max.x : min.x,
             (i & 2) ? max.y : min.y,
             (i & 4) ? max.z : min.z
-          ).project(camera);
-          if (!Number.isFinite(projCornerVec.x) || !Number.isFinite(projCornerVec.y) || !Number.isFinite(projCornerVec.z)) continue;
-          if (projCornerVec.z < -1 || projCornerVec.z > 1) continue;
-          const sx = (projCornerVec.x * 0.5 + 0.5) * bounds.vw;
-          const sy = (-projCornerVec.y * 0.5 + 0.5) * bounds.vh;
-          if (sx < uMinX) uMinX = sx;
-          if (sx > uMaxX) uMaxX = sx;
-          if (sy < uMinY) uMinY = sy;
-          if (sy > uMaxY) uMaxY = sy;
-          any = true;
-          if (isPrimary) {
-            if (sx < pMinX) pMinX = sx;
-            if (sx > pMaxX) pMaxX = sx;
-            if (sy < pMinY) pMinY = sy;
-            if (sy > pMaxY) pMaxY = sy;
-            anyPrimary = true;
+          ).applyMatrix4(camera.matrixWorldInverse);
+          const off = i * 3;
+          projViewCorners[off] = projCornerVec.x;
+          projViewCorners[off + 1] = projCornerVec.y;
+          projViewCorners[off + 2] = projCornerVec.z;
+          if (projCornerVec.z <= nearPlaneZ) {
+            inFrontMask |= (1 << i);
+            projCornerVec.applyMatrix4(camera.projectionMatrix);
+            pushNdc(projCornerVec.x, projCornerVec.y, projCornerVec.z, isPrimary);
+          }
+        }
+        // Clip any AABB edge straddling the camera near plane so close-up roam
+        // choreography never loses screen coverage when corners pass behind near.
+        if (inFrontMask > 0 && inFrontMask < 255) {
+          for (let e = 0; e < 12; e++) {
+            const a = AABB_EDGES[e][0], b = AABB_EDGES[e][1];
+            const aIn = (inFrontMask & (1 << a)) !== 0;
+            const bIn = (inFrontMask & (1 << b)) !== 0;
+            if (aIn === bIn) continue;
+            const ao = a * 3, bo = b * 3;
+            const az = projViewCorners[ao + 2], bz = projViewCorners[bo + 2];
+            const denom = bz - az;
+            if (Math.abs(denom) < 1e-9) continue;
+            const t = (nearPlaneZ - az) / denom;
+            projCornerVec.set(
+              projViewCorners[ao] + (projViewCorners[bo] - projViewCorners[ao]) * t,
+              projViewCorners[ao + 1] + (projViewCorners[bo + 1] - projViewCorners[ao + 1]) * t,
+              nearPlaneZ
+            ).applyMatrix4(camera.projectionMatrix);
+            pushNdc(projCornerVec.x, projCornerVec.y, projCornerVec.z, isPrimary);
           }
         }
       });

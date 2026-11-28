@@ -323,10 +323,10 @@ func (d *Daemon) directorBrainIdle(sessionID string) {
 // 250ms in-memory coalescing window (with high-priority preemption) before
 // admitting a Puppeteer LLM call.
 func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
-	d.PublishCompanionBrainState(kind, replyID)
 	if ev := companionMoodEventForBrainTrigger(kind); ev != "" {
 		d.ObserveCompanionMood(ev)
 	}
+	d.PublishCompanionBrainState(kind, replyID)
 	if !d.directorActive() {
 		return
 	}
