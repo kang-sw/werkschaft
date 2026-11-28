@@ -9,10 +9,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-lifecycle.js'), 'utf8');
+const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-drafts.js'), 'utf8');
 const start = lifecycle.indexOf('  // --- per-session drafts ---');
 const end = lifecycle.indexOf('  if (draftStore) {\n    ["input"');
-assert.ok(start > 0 && end > start, 'the draft block is found');
+assert.ok(start >= 0 && end > start, 'the draft block is found');
 const block = lifecycle.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
