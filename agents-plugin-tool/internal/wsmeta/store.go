@@ -484,6 +484,35 @@ var schema = []string{
 		updated_at INTEGER NOT NULL DEFAULT 0,
 		PRIMARY KEY(provider, account_key, model)
 	)`,
+
+	// Werk 3-hour UTC per-model usage buckets with 14-day retention pruning.
+	// T0 additive table: SchemaVersion stays 1 so older binaries ignore it cleanly.
+	`CREATE TABLE IF NOT EXISTS werk_model_usage_buckets (
+		bucket_start INTEGER NOT NULL,
+		provider TEXT NOT NULL,
+		account_key TEXT NOT NULL DEFAULT '',
+		model TEXT NOT NULL,
+		requests INTEGER NOT NULL DEFAULT 0,
+		input_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+		reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+		cost_usd REAL NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY(bucket_start, provider, account_key, model)
+	)`,
+
+	// OpenRouter 3-hour UTC balance snapshots and detected top-up totals.
+	// T0 additive table: SchemaVersion stays 1 so older binaries ignore it cleanly.
+	`CREATE TABLE IF NOT EXISTS openrouter_balance_buckets (
+		bucket_start INTEGER NOT NULL PRIMARY KEY,
+		balance_usd REAL NOT NULL DEFAULT 0,
+		total_credits REAL NOT NULL DEFAULT 0,
+		total_usage REAL NOT NULL DEFAULT 0,
+		topup_usd REAL NOT NULL DEFAULT 0,
+		updated_at INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

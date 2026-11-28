@@ -2,12 +2,15 @@ package wsmeta_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	_ "modernc.org/sqlite"
 )
 
 func TestWerkModelUsageRefusesBeforeImport(t *testing.T) {
@@ -103,5 +106,134 @@ func TestWerkModelUsageDeltasPersistReloadAndKeepAccountSeparation(t *testing.T)
 	ob := snap.WerkModelUsage[wsmeta.WerkModelUsageKey{Provider: "openai", AccountKey: "acct-b", Model: "gpt-5.4"}]
 	if ob.Requests != 1 || ob.InputTokens != 800 || ob.OutputTokens != 200 || ob.CostUSD != 0 || ob.UpdatedAt != 1200 {
 		t.Fatalf("unexpected openai acct-b row: %+v", ob)
+	}
+}
+
+func TestWerkUsageBucketsAccumulatePruneAndKeepT0Compatibility(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "dashboard")
+	s, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Cutover(ctx, wsmeta.CutoverOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	base := time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC).UnixMilli()
+	oldBucket := base - 16*24*int64(time.Hour/time.Millisecond)
+	keepBucket := base - 2*wsmeta.WerkUsageBucketMs
+	pruneBefore := base - 14*24*int64(time.Hour/time.Millisecond)
+
+	// Flush 1: insert both an old bucket (to be pruned later) and a recent bucket.
+	if err := s.AddWerkModelUsageAndBucketDeltas(ctx,
+		[]wsmeta.WerkModelUsage{{
+			Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+			Requests: 2, InputTokens: 1000, OutputTokens: 300, CostUSD: 0.05, UpdatedAt: keepBucket + 5000,
+		}},
+		[]wsmeta.WerkModelUsageBucket{
+			{
+				BucketStart: oldBucket, Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+				Requests: 1, InputTokens: 200, OutputTokens: 50, CostUSD: 0.01, UpdatedAt: oldBucket + 1000,
+			},
+			{
+				BucketStart: keepBucket + 1234, // unaligned: FloorWerkBucketStart must normalize
+				Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+				Requests: 2, InputTokens: 1000, OutputTokens: 300, CachedTokens: 150, CostUSD: 0.05, UpdatedAt: keepBucket + 5000,
+			},
+		},
+		0,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// Flush 2: accumulate into keepBucket and prune rows older than 14 days in the same tx.
+	if err := s.AddWerkModelUsageAndBucketDeltas(ctx,
+		[]wsmeta.WerkModelUsage{{
+			Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+			Requests: 1, InputTokens: 500, OutputTokens: 100, CostUSD: 0.025, UpdatedAt: keepBucket + 9000,
+		}},
+		[]wsmeta.WerkModelUsageBucket{{
+			BucketStart: keepBucket, Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5",
+			Requests: 1, InputTokens: 500, OutputTokens: 100, CachedTokens: 50, CostUSD: 0.025, UpdatedAt: keepBucket + 9000,
+		}},
+		pruneBefore,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// OpenRouter balance buckets: write an old bucket, then write a current bucket with pruning.
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: oldBucket, BalanceUSD: 50, TotalCredits: 100, TotalUsage: 50, TopupUSD: 0, UpdatedAt: oldBucket + 100,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: keepBucket + 555, BalanceUSD: 42.5, TotalCredits: 120, TotalUsage: 77.5, TopupUSD: 20, UpdatedAt: keepBucket + 2000,
+	}, pruneBefore); err != nil {
+		t.Fatal(err)
+	}
+	// NaN balance must be ignored cleanly without error.
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: keepBucket, BalanceUSD: math.NaN(), TotalCredits: 120, TotalUsage: 77.5,
+	}, pruneBefore); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// T0 old-reader-shaped check: schema_version stays 1 and reading werk_model_usage works untouched.
+	db, err := sql.Open("sqlite", filepath.Join(dir, wsmeta.DBName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schemaVer string
+	if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'schema_version'`).Scan(&schemaVer); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if schemaVer != "1" {
+		_ = db.Close()
+		t.Fatalf("schema_version = %q, want \"1\"", schemaVer)
+	}
+	var lifetimeReq int64
+	if err := db.QueryRow(`SELECT requests FROM werk_model_usage WHERE provider='openrouter' AND model='anthropic/claude-sonnet-4.5'`).Scan(&lifetimeReq); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if lifetimeReq != 3 {
+		_ = db.Close()
+		t.Fatalf("lifetime requests = %d, want 3", lifetimeReq)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reopen via wsmeta and verify snapshot loaded accumulated & pruned buckets.
+	reopened, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+	snap, err := reopened.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.WerkModelUsageBuckets) != 1 {
+		t.Fatalf("len(WerkModelUsageBuckets) = %d, want 1 (old bucket pruned): %+v", len(snap.WerkModelUsageBuckets), snap.WerkModelUsageBuckets)
+	}
+	bk := wsmeta.WerkModelUsageBucketKey{BucketStart: keepBucket, Provider: "openrouter", Model: "anthropic/claude-sonnet-4.5"}
+	b, ok := snap.WerkModelUsageBuckets[bk]
+	if !ok || b.Requests != 3 || b.InputTokens != 1500 || b.OutputTokens != 400 || b.CachedTokens != 200 || math.Abs(b.CostUSD-0.075) > 1e-9 || b.UpdatedAt != keepBucket+9000 {
+		t.Fatalf("unexpected model bucket: %+v (ok=%v)", b, ok)
+	}
+	if len(snap.OpenRouterBalanceBuckets) != 1 {
+		t.Fatalf("len(OpenRouterBalanceBuckets) = %d, want 1 (old balance pruned): %+v", len(snap.OpenRouterBalanceBuckets), snap.OpenRouterBalanceBuckets)
+	}
+	bal, ok := snap.OpenRouterBalanceBuckets[keepBucket]
+	if !ok || math.Abs(bal.BalanceUSD-42.5) > 1e-9 || math.Abs(bal.TotalCredits-120) > 1e-9 || math.Abs(bal.TotalUsage-77.5) > 1e-9 || math.Abs(bal.TopupUSD-20) > 1e-9 || bal.UpdatedAt != keepBucket+2000 {
+		t.Fatalf("unexpected balance bucket: %+v (ok=%v)", bal, ok)
 	}
 }

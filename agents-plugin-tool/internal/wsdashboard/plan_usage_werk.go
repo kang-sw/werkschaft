@@ -8,10 +8,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
-const defaultWerkUsageFlushDebounce = 30 * time.Second
+const (
+	defaultWerkUsageFlushDebounce = 30 * time.Second
+	werkUsageRetentionDays        = 14
+	werkUsageRetentionMs          = int64(werkUsageRetentionDays) * 24 * int64(time.Hour/time.Millisecond)
+	werkHistoryWindowDays         = 8
+	werkHistoryWindowMs           = int64(werkHistoryWindowDays) * 24 * int64(time.Hour/time.Millisecond)
+)
 
 // WerkUsageDelta carries one completed werk model request's token and cost
 // figures into the daemon's batched per-model usage store. AccountKey is
@@ -43,15 +50,65 @@ type werkModelUsageRow struct {
 	UpdatedAt        int64   `json:"updatedAt,omitempty"`
 }
 
+// werkHistoryPayload is the additive /rail/usage?history=1 werkHistory payload.
+type werkHistoryPayload struct {
+	SchemaVersion  int                        `json:"schemaVersion"`
+	BucketMs       int64                      `json:"bucketMs"`
+	WindowEnd      int64                      `json:"windowEnd"`
+	RetentionDays  int                        `json:"retentionDays"`
+	ModelBuckets   []werkModelBucketView      `json:"modelBuckets"`
+	BalanceBuckets []openRouterBalanceViewRow `json:"balanceBuckets"`
+}
+
+type werkModelBucketView struct {
+	BucketStart      int64   `json:"bucketStart"`
+	Provider         string  `json:"provider"`
+	Model            string  `json:"model"`
+	Requests         int64   `json:"requests,omitempty"`
+	InputTokens      int64   `json:"inputTokens"`
+	OutputTokens     int64   `json:"outputTokens"`
+	CachedTokens     int64   `json:"cachedTokens,omitempty"`
+	CacheWriteTokens int64   `json:"cacheWriteTokens,omitempty"`
+	ReasoningTokens  int64   `json:"reasoningTokens,omitempty"`
+	CostUSD          float64 `json:"costUsd,omitempty"`
+}
+
+type openRouterBalanceViewRow struct {
+	BucketStart  int64   `json:"bucketStart"`
+	Balance      float64 `json:"balance"`
+	TotalCredits float64 `json:"totalCredits"`
+	TotalUsage   float64 `json:"totalUsage"`
+	TopupUSD     float64 `json:"topupUsd"`
+	UpdatedAt    int64   `json:"updatedAt"`
+}
+
 func (s *planUsageStore) loadWerkUsageFromMetaLocked(snap *wsmeta.Snapshot) {
-	if snap == nil || len(snap.WerkModelUsage) == 0 {
+	if snap == nil {
 		return
 	}
-	if s.werkUsage == nil {
-		s.werkUsage = make(map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage, len(snap.WerkModelUsage))
+	if len(snap.WerkModelUsage) > 0 {
+		if s.werkUsage == nil {
+			s.werkUsage = make(map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage, len(snap.WerkModelUsage))
+		}
+		for k, v := range snap.WerkModelUsage {
+			s.werkUsage[k] = v
+		}
 	}
-	for k, v := range snap.WerkModelUsage {
-		s.werkUsage[k] = v
+	if len(snap.WerkModelUsageBuckets) > 0 {
+		if s.werkBuckets == nil {
+			s.werkBuckets = make(map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket, len(snap.WerkModelUsageBuckets))
+		}
+		for k, v := range snap.WerkModelUsageBuckets {
+			s.werkBuckets[k] = v
+		}
+	}
+	if len(snap.OpenRouterBalanceBuckets) > 0 {
+		if s.openRouterBuckets == nil {
+			s.openRouterBuckets = make(map[int64]wsmeta.OpenRouterBalanceBucket, len(snap.OpenRouterBalanceBuckets))
+		}
+		for k, v := range snap.OpenRouterBalanceBuckets {
+			s.openRouterBuckets[k] = v
+		}
 	}
 }
 
@@ -109,6 +166,25 @@ func foldWerkUsage(dst *wsmeta.WerkModelUsage, add wsmeta.WerkModelUsage) {
 	}
 }
 
+func foldWerkUsageBucket(dst *wsmeta.WerkModelUsageBucket, add wsmeta.WerkModelUsageBucket) {
+	if dst.Provider == "" {
+		dst.BucketStart = add.BucketStart
+		dst.Provider = add.Provider
+		dst.AccountKey = add.AccountKey
+		dst.Model = add.Model
+	}
+	dst.Requests += add.Requests
+	dst.InputTokens += add.InputTokens
+	dst.OutputTokens += add.OutputTokens
+	dst.CachedTokens += add.CachedTokens
+	dst.CacheWriteTokens += add.CacheWriteTokens
+	dst.ReasoningTokens += add.ReasoningTokens
+	dst.CostUSD += add.CostUSD
+	if add.UpdatedAt > dst.UpdatedAt {
+		dst.UpdatedAt = add.UpdatedAt
+	}
+}
+
 func (s *planUsageStore) werkDebounce() time.Duration {
 	if s.werkFlushDebounce > 0 {
 		return s.werkFlushDebounce
@@ -130,6 +206,24 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 		delta.UpdatedAt = s.nowTime().UnixMilli()
 	}
 	key := delta.Key()
+	bucketStart := wsmeta.FloorWerkBucketStart(delta.UpdatedAt)
+	var bDelta wsmeta.WerkModelUsageBucket
+	if bucketStart > 0 {
+		bDelta = wsmeta.WerkModelUsageBucket{
+			BucketStart:      bucketStart,
+			Provider:         delta.Provider,
+			AccountKey:       delta.AccountKey,
+			Model:            delta.Model,
+			Requests:         delta.Requests,
+			InputTokens:      delta.InputTokens,
+			OutputTokens:     delta.OutputTokens,
+			CachedTokens:     delta.CachedTokens,
+			CacheWriteTokens: delta.CacheWriteTokens,
+			ReasoningTokens:  delta.ReasoningTokens,
+			CostUSD:          delta.CostUSD,
+			UpdatedAt:        delta.UpdatedAt,
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -140,6 +234,16 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 	foldWerkUsage(&cur, delta)
 	s.werkUsage[key] = cur
 
+	if bucketStart > 0 {
+		if s.werkBuckets == nil {
+			s.werkBuckets = map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket{}
+		}
+		bk := bDelta.Key()
+		bCur := s.werkBuckets[bk]
+		foldWerkUsageBucket(&bCur, bDelta)
+		s.werkBuckets[bk] = bCur
+	}
+
 	if s.meta == nil {
 		return
 	}
@@ -149,6 +253,16 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 	pend := s.werkPending[key]
 	foldWerkUsage(&pend, delta)
 	s.werkPending[key] = pend
+
+	if bucketStart > 0 {
+		if s.werkBucketPending == nil {
+			s.werkBucketPending = map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket{}
+		}
+		bk := bDelta.Key()
+		bPend := s.werkBucketPending[bk]
+		foldWerkUsageBucket(&bPend, bDelta)
+		s.werkBucketPending[bk] = bPend
+	}
 
 	if s.closed {
 		return
@@ -161,7 +275,7 @@ func (s *planUsageStore) recordWerkUsage(d WerkUsageDelta) {
 func (s *planUsageStore) flushWerkUsageFromTimer() {
 	s.mu.Lock()
 	s.werkFlushTimer = nil
-	if s.closed || s.meta == nil || len(s.werkPending) == 0 {
+	if s.closed || s.meta == nil || (len(s.werkPending) == 0 && len(s.werkBucketPending) == 0) {
 		s.mu.Unlock()
 		return
 	}
@@ -179,9 +293,17 @@ func (s *planUsageStore) stopWerkFlushLocked() {
 	}
 }
 
-// flushWerkUsage drains accumulated in-memory per-model deltas into wsmeta in
-// one WAL transaction. Transient write errors restore the drained batch so no
-// usage is dropped.
+func werkRetentionCutoffMs(nowMs int64) int64 {
+	if nowMs <= werkUsageRetentionMs {
+		return 0
+	}
+	return wsmeta.FloorWerkBucketStart(nowMs - werkUsageRetentionMs)
+}
+
+// flushWerkUsage drains accumulated in-memory per-model lifetime and 3-hour
+// bucket deltas into wsmeta in one WAL transaction with 14-day retention
+// pruning. Transient write errors restore both drained batches so no usage is
+// dropped.
 func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 	if s == nil {
 		return nil
@@ -189,7 +311,7 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 	s.mu.Lock()
 	s.stopWerkFlushLocked()
 	meta := s.meta
-	if meta == nil || len(s.werkPending) == 0 {
+	if meta == nil || (len(s.werkPending) == 0 && len(s.werkBucketPending) == 0) {
 		s.mu.Unlock()
 		return nil
 	}
@@ -198,22 +320,41 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 		batch = append(batch, v)
 	}
 	s.werkPending = nil
+	bucketBatch := make([]wsmeta.WerkModelUsageBucket, 0, len(s.werkBucketPending))
+	for _, v := range s.werkBucketPending {
+		bucketBatch = append(bucketBatch, v)
+	}
+	s.werkBucketPending = nil
+	pruneBefore := werkRetentionCutoffMs(s.nowTime().UnixMilli())
 	s.mu.Unlock()
 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	err := meta.AddWerkModelUsageDeltas(ctx, batch)
+	err := meta.AddWerkModelUsageAndBucketDeltas(ctx, batch, bucketBatch, pruneBefore)
 	if err != nil && !errors.Is(err, wsmeta.ErrClosed) {
 		s.mu.Lock()
-		if s.werkPending == nil {
-			s.werkPending = make(map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage, len(batch))
+		if len(batch) > 0 {
+			if s.werkPending == nil {
+				s.werkPending = make(map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage, len(batch))
+			}
+			for _, v := range batch {
+				k := v.Key()
+				cur := s.werkPending[k]
+				foldWerkUsage(&cur, v)
+				s.werkPending[k] = cur
+			}
 		}
-		for _, v := range batch {
-			k := v.Key()
-			cur := s.werkPending[k]
-			foldWerkUsage(&cur, v)
-			s.werkPending[k] = cur
+		if len(bucketBatch) > 0 {
+			if s.werkBucketPending == nil {
+				s.werkBucketPending = make(map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket, len(bucketBatch))
+			}
+			for _, v := range bucketBatch {
+				k := v.Key()
+				cur := s.werkBucketPending[k]
+				foldWerkUsageBucket(&cur, v)
+				s.werkBucketPending[k] = cur
+			}
 		}
 		if !s.closed && s.werkFlushTimer == nil {
 			s.werkFlushTimer = time.AfterFunc(s.werkDebounce(), s.flushWerkUsageFromTimer)
@@ -221,7 +362,133 @@ func (s *planUsageStore) flushWerkUsage(ctx context.Context) error {
 		s.mu.Unlock()
 		return err
 	}
+	if err == nil && pruneBefore > 0 {
+		s.mu.Lock()
+		for k := range s.werkBuckets {
+			if k.BucketStart < pruneBefore {
+				delete(s.werkBuckets, k)
+			}
+		}
+		s.mu.Unlock()
+	}
 	return err
+}
+
+// werkHistoryView projects sparse 3-hour model usage buckets and OpenRouter
+// balance snapshots across the last 8 days strictly from RAM (zero disk I/O).
+func (s *planUsageStore) werkHistoryView(nowMs int64) *werkHistoryPayload {
+	if s == nil {
+		return nil
+	}
+	bucketNow := wsmeta.FloorWerkBucketStart(nowMs)
+	if bucketNow <= 0 {
+		return nil
+	}
+	windowEnd := bucketNow + wsmeta.WerkUsageBucketMs
+	cutoff := windowEnd - werkHistoryWindowMs
+
+	var activeOpenAIClientID string
+	openAIStore := s.openAIStore()
+	if openAIStore != nil {
+		if id := openAIStore.ActiveOpenAIUsageIdentity(); id.Configured {
+			activeOpenAIClientID = strings.TrimSpace(id.ClientID)
+		}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if activeOpenAIClientID == "" && openAIStore == nil {
+		activeOpenAIClientID = strings.TrimSpace(s.werkOpenAIClientID)
+	}
+
+	type aggKey struct {
+		bucketStart int64
+		provider    string
+		model       string
+	}
+	openRouterProvider := string(wscred.ProviderOpenRouter)
+	openAIProvider := string(wscred.ProviderOpenAI)
+
+	agg := map[aggKey]*werkModelBucketView{}
+	for _, b := range s.werkBuckets {
+		if b.BucketStart < cutoff {
+			continue
+		}
+		switch b.Provider {
+		case openRouterProvider:
+		case openAIProvider:
+			if activeOpenAIClientID == "" || b.AccountKey != activeOpenAIClientID {
+				continue
+			}
+		default:
+			continue
+		}
+		if b.Requests == 0 && b.InputTokens == 0 && b.OutputTokens == 0 &&
+			b.CachedTokens == 0 && b.CacheWriteTokens == 0 && b.ReasoningTokens == 0 && b.CostUSD == 0 {
+			continue
+		}
+		k := aggKey{bucketStart: b.BucketStart, provider: b.Provider, model: b.Model}
+		row := agg[k]
+		if row == nil {
+			row = &werkModelBucketView{
+				BucketStart: b.BucketStart,
+				Provider:    b.Provider,
+				Model:       b.Model,
+			}
+			agg[k] = row
+		}
+		row.Requests += b.Requests
+		row.InputTokens += b.InputTokens
+		row.OutputTokens += b.OutputTokens
+		row.CachedTokens += b.CachedTokens
+		row.CacheWriteTokens += b.CacheWriteTokens
+		row.ReasoningTokens += b.ReasoningTokens
+		row.CostUSD += b.CostUSD
+	}
+
+	modelBuckets := make([]werkModelBucketView, 0, len(agg))
+	for _, row := range agg {
+		modelBuckets = append(modelBuckets, *row)
+	}
+	sort.Slice(modelBuckets, func(i, j int) bool {
+		if modelBuckets[i].BucketStart != modelBuckets[j].BucketStart {
+			return modelBuckets[i].BucketStart < modelBuckets[j].BucketStart
+		}
+		if modelBuckets[i].Provider != modelBuckets[j].Provider {
+			return modelBuckets[i].Provider < modelBuckets[j].Provider
+		}
+		return modelBuckets[i].Model < modelBuckets[j].Model
+	})
+
+	balanceBuckets := make([]openRouterBalanceViewRow, 0, len(s.openRouterBuckets))
+	for _, b := range s.openRouterBuckets {
+		if b.BucketStart < cutoff {
+			continue
+		}
+		balanceBuckets = append(balanceBuckets, openRouterBalanceViewRow{
+			BucketStart:  b.BucketStart,
+			Balance:      b.BalanceUSD,
+			TotalCredits: b.TotalCredits,
+			TotalUsage:   b.TotalUsage,
+			TopupUSD:     b.TopupUSD,
+			UpdatedAt:    b.UpdatedAt,
+		})
+	}
+	sort.Slice(balanceBuckets, func(i, j int) bool {
+		return balanceBuckets[i].BucketStart < balanceBuckets[j].BucketStart
+	})
+
+	if len(modelBuckets) == 0 && len(balanceBuckets) == 0 {
+		return nil
+	}
+	return &werkHistoryPayload{
+		SchemaVersion:  1,
+		BucketMs:       wsmeta.WerkUsageBucketMs,
+		WindowEnd:      windowEnd,
+		RetentionDays:  werkUsageRetentionDays,
+		ModelBuckets:   modelBuckets,
+		BalanceBuckets: balanceBuckets,
+	}
 }
 
 // werkModelRowsLocked returns per-model usage rows for provider and accountKey
