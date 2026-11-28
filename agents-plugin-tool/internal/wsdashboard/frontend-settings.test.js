@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 function read(name) {
   return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
@@ -239,7 +240,7 @@ test("rail gears preserve native activation and separate it from row actions", (
   assert.match(markup, /<a class="settings-page-link" href="\/settings">/);
   const rail = read("dashboard-rail.js");
   assert.match(rail, /gear && root.hasAttribute\("data-can-control"\)\) \{\s+e.preventDefault\(\);\s+e.stopPropagation\(\);/);
-  const css = read("dashboard-rail.css");
+  const css = readAssetSource("wsdashboard", "dashboard.css");
   assert.match(css, /\.r-config-gear \{[^}]*opacity: 0;/);
   assert.match(css, /\.r-config-gear:hover,\n:root\[data-can-control\] \.rail \.r-config-gear:focus-visible,\n:root\[data-can-control\] \.rail \.r-config-gear\[aria-current="page"\] \{ opacity: 1; \}/);
   assert.match(markup, /<div class="wsbar">[\s\S]*?\{\{template "r-config-gear" \(settingsgear "project" \.SettingsID ""\)\}\}<button type="button" class="memo-count"[\s\S]*?<\/button><span class="ct"/);

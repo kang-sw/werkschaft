@@ -77,7 +77,7 @@ func TestGalleryNoReservedColumnWithoutAPage(t *testing.T) {
 		}
 	}
 	at := strings.Index(css, "/* ===== paged docking gallery")
-	end := strings.Index(css, ".rail .rhd {")
+	end := strings.Index(css, "/* Redesigned New Session modal")
 	if at < 0 || end < at {
 		t.Fatal("dashboard.css lacks the gallery block")
 	}

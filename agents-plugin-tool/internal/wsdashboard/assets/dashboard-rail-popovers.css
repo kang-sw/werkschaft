@@ -1,0 +1,492 @@
+/* the rail's popovers (add workspace, add worktree): one at a time, made by
+   the page script outside the rail region (which every update replaces)
+   and placed fixed against the + that opened them; the tracker support
+   chat's selection popover look */
+.rpop { position: fixed; z-index: var(--z-popovers); width: 330px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  background: var(--wb-card); color: var(--wb-fg); border-radius: 10px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); padding: 10px 12px; font-size: 12.5px; }
+.rpop[hidden] { display: none; }
+.rpop [hidden] { display: none !important; }
+/* Compact read-only hover cards share the rail popover surface, outside SSE regions. */
+.rpop.shp { position: fixed; z-index: calc(var(--z-popovers, 60) + 1); width: 320px; box-sizing: border-box; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow: auto; gap: 9px; pointer-events: none; }
+.rpop.shp * { pointer-events: none; }
+.rpop.shp[hidden] { display: none; }
+/* The archived/deleted popup (rpFoldMake): hangs from the fold row as wide as
+   the rail; the list is bounded and scrolls on its own, so a long history
+   never moves the live rows. It sits inside .rail, so its copied rows take
+   the rail's own row styles; the rows carry no grip. */
+.rpop.rfpop { gap: 8px; padding: 10px 10px 8px; overflow: hidden; min-width: 0; }
+.rfpop .rfphd { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.rfpop .rfpt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 800; }
+.rfpop .rfx { flex: none; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.rfpop .rfx .i { width: 14px; height: 14px; }
+.rfpop .rfx:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rfpop .rfx:focus-visible, .rfpop .rftab:focus-visible, .rfpop .rfq:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.rfpop .rftabs { display: flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--wb-muted); }
+.rfpop .rftab { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px; font: inherit; font-size: 12px; font-weight: 600; border: 0; border-radius: 999px; padding: 3px 8px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; white-space: nowrap; }
+.rfpop .rftab .i { width: 12px; height: 12px; stroke-width: 1.7; flex: none; }
+.rfpop .rftab .d-n { font-variant-numeric: tabular-nums; }
+.rfpop .rftab[aria-selected="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow); }
+.rfpop .rftab:disabled { opacity: .45; cursor: default; }
+.rfpop .rfq { font: inherit; font-size: 12.5px; width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-radius: 8px; padding: 5px 9px; background: var(--wb-muted); color: inherit; }
+.rfpop .rflist { max-height: min(60vh, 420px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; min-width: 0; margin: 0 -4px; padding: 0 4px; }
+.rfpop .rflist .rs { padding-left: 6px; }
+.rfpop .rfnone { margin: 0; padding: 14px 4px; text-align: center; font-size: 12px; color: var(--wb-muted-fg); }
+.shp-hd { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.shp-nm { font-size: 13px; font-weight: 800; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shp-hd .phase, .shp-hd .chip { margin-left: auto; height: 18px; font-size: 11px; padding: 0 7px 0 6px; gap: 5px; flex: none; }
+.shp-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin-top: -6px; padding-left: 31px; font: 11px/1.5 var(--wb-mono); color: var(--wb-muted-fg); min-width: 0; overflow-wrap: anywhere; }
+.shp-sub > span + span::before { content: "\00b7"; margin-right: 6px; opacity: .7; font-family: var(--wb-sans); }
+.shp-model { display: flex; align-items: flex-start; gap: 8px; min-width: 0; padding: 7px 9px; border-radius: 8px; background: var(--wb-wash); }
+.shp-mtx { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.shp-mid { font: 700 12.5px/1.4 var(--wb-mono); overflow-wrap: anywhere; }
+.shp-eff { flex: none; align-self: center; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--wb-card); box-shadow: inset 0 0 0 1px var(--wb-line); white-space: nowrap; }
+.shp-unk { font-size: 12.5px; font-weight: 600; color: var(--wb-muted-fg); }
+.shp-last { font-size: 10.5px; color: var(--wb-muted-fg); font-family: var(--wb-sans); overflow-wrap: anywhere; }
+.shp.stale .shp-mid, .shp.stale .shp-eff { opacity: .72; }
+/* r-ctx renders the existing status-band markup directly into the popup. */
+.shp .sb-top { padding: 4px 0 0; }
+.shp .sb-ctx { gap: 7px; min-width: 0; }
+.shp .sb-pct { font-size: 15px; }
+.shp .sb-bar { height: 8px; min-width: 60px; }
+.shp .sb-tok { font-size: 11px; }
+.shp .sb-native, .shp .ctx-tip { display: none; }
+.shp.stale .sb-ctx { --c: var(--wb-muted-fg); }
+.shp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.shp-stat { min-width: 0; display: grid; gap: 1px; padding: 5px 8px 6px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.shp-stat b { font: 700 14px/1.25 var(--wb-mono); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shp-stat b small { font-size: 10.5px; font-weight: 600; margin-left: 2px; }
+.shp-stat b.tps { color: var(--wb-primary); }
+.shp-stat b.na { color: var(--wb-muted-fg); font-weight: 500; }
+.shp-stat > span { font-size: 10.5px; line-height: 1.25; color: var(--wb-muted-fg); white-space: normal; overflow-wrap: anywhere; }
+.modelhistory-trigger { width: 24px; padding: 0; justify-content: center; border: 0; font: inherit; cursor: pointer; }
+.modelhistory-trigger:hover, .modelhistory-trigger[aria-expanded="true"] { color: var(--wb-fg); background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); }
+.modelhistory-trigger:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.modelhistory-popover { width: 360px; }
+.modelhistory { display: grid; gap: 9px; font-size: 12px; color: var(--wb-muted-fg); }
+.modelhistory-agent { display: grid; gap: 3px; min-width: 0; }
+.modelhistory-label { color: var(--wb-fg); font-weight: 700; overflow-wrap: anywhere; }
+/* Observed-model rows carry no leading .mk marker, so drop .brow's 16px marker column here. */
+.modelhistory .brow { grid-template-columns: minmax(0, 1fr) auto; }
+.shp-foot { display: flex; flex-wrap: wrap; gap: 2px 0; font-size: 11.5px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+.shp-foot > span { white-space: nowrap; }
+.shp-foot > span + span::before { content: "\00b7"; margin: 0 6px; opacity: .7; }
+.shp-foot b { color: var(--wb-fg); font-weight: 600; }
+.shp-note { margin: 0; font-size: 11.5px; color: var(--wb-muted-fg); padding: 6px 8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); overflow-wrap: anywhere; }
+.shp-note.exit { color: var(--wb-fg); }
+.shp-note.exit b { font-weight: 700; }
+
+.rpop .sphd { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; font-weight: 800; }
+.rpop .spctx { font-family: var(--wb-mono); font-size: 11.5px; font-weight: 600; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rpop .spsec { display: grid; gap: 5px; min-width: 0; }
+.rpop .splbl { display: flex; align-items: baseline; gap: 8px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); }
+.rpop .spreset { font: inherit; font-size: 11px; font-weight: 400; text-transform: none; letter-spacing: 0; border: 0; background: none; padding: 0; color: var(--wb-primary); cursor: pointer; margin-left: auto; }
+.rpop .spreset:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; border-radius: 3px; }
+.rpop .spseg { display: flex; flex-wrap: wrap; gap: 2px; width: fit-content; background: var(--wb-muted); border-radius: 999px; padding: 2px; }
+.rpop .spseg button { font: inherit; font-size: 12px; font-weight: 600; border: 0; border-radius: 999px; padding: 2px 12px; background: transparent; color: var(--wb-muted-fg); cursor: pointer; }
+.rpop .spseg button[aria-checked="true"] { background: var(--wb-card); color: var(--wb-fg); box-shadow: inset 0 0 0 1px var(--wb-line); }
+.rpop .spseg button:disabled { opacity: .45; cursor: not-allowed; }
+.rpop .spseg button:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.rpop .spline { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.rpop .spq { font: inherit; font-size: 12.5px; width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-radius: 8px; padding: 4px 8px; background: var(--wb-muted); color: inherit; }
+.rpop .spq.mono { font-family: var(--wb-mono); font-size: 12px; }
+.rpop .spq:focus-visible, .rpop .spsel:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.rpop .spfrom { font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; }
+.rpop .spsel { font: 12px var(--wb-mono); max-width: 45%; border: 0; border-radius: 8px; padding: 4px 6px; background: var(--wb-muted); color: inherit; }
+.rpop .splist { list-style: none; margin: 0; padding: 0; max-height: 110px; overflow-y: auto; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.rpop .splist li { padding: 3px 8px; cursor: pointer; font-family: var(--wb-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rpop .splist li:hover { background: var(--wb-muted); }
+.rpop .splist li[aria-selected="true"] { color: var(--wb-primary); font-weight: 700; }
+.rpop .splist li.spnone { cursor: default; color: var(--wb-muted-fg); font-family: inherit; }
+.rpop .splist li.spnone:hover { background: none; }
+.rpop .spnote { margin: 0; font-size: 11.5px; color: var(--wb-muted-fg); font-weight: 400; text-transform: none; letter-spacing: 0; overflow-wrap: anywhere; }
+.rpop .spnote code, .rpop .spdir code, .rpop .spres code { font-family: var(--wb-mono); font-size: 11px; }
+.rpop .spnote.err { color: var(--wb-fail); }
+.rpop .spnote.spterms { padding: 5px 8px; border-radius: 8px; color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-warn) 45%, transparent); }
+.rpop .spnote.spterms[hidden] { display: none; }
+.rpop .spdir { display: grid; gap: 3px; padding: 6px 8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.rpop .spdir > code, .rpop .spres code { font-size: 12px; overflow-wrap: anywhere; }
+.rpop .spown { display: grid; gap: 3px; }
+.rpop .spres { display: grid; gap: 2px; min-height: 34px; overflow-wrap: anywhere; box-sizing: border-box; padding: 5px 8px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); font-size: 12px; }
+.rpop .spres .k { font-size: 11px; color: var(--wb-muted-fg); }
+.rpop .spres.bad { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-warn-ink) 60%, transparent); }
+.rpop .spres.bad .k { color: var(--wb-warn-ink); }
+.rpop .sprow { display: flex; align-items: center; gap: 6px; }
+.rpop .sprow .spnote { margin-right: auto; min-width: 0; }
+.rpop .pbtn { white-space: nowrap; flex: none; font: inherit; font-size: 12px; font-weight: 700; border: 0; border-radius: 999px; padding: 3px 12px; cursor: pointer; background: var(--wb-muted); color: var(--wb-muted-fg); }
+.rpop .pbtn.go { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rpop .pbtn:disabled { opacity: .45; cursor: default; }
+.rpop .pbtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+/* the rail's worktree delete modal: a <dialog> the page script makes once
+   outside the rail region and shows modal from a row's trash button (which,
+   like the new-session +, only a browser on the daemon's machine sees). The
+   check's facts (the changed files in a scrolling list, the holders with a
+   live one marked as blocking), the refusal note, the force notice, the
+   typed-name confirmation, and a danger-coloured Delete */
+dialog.rdeldlg { width: min(460px, calc(100vw - 24px)); height: fit-content; max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; border: 0; border-radius: 12px;
+  background: var(--wb-card); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); font-size: 12.5px; }
+/* Flex column instead of display:grid so macOS WKWebView's top-layer dialog
+   grid sizing cannot stretch the modal and its action row to max-height. */
+dialog.rdeldlg[open] { display: flex; flex-direction: column; gap: 10px; }
+dialog.rdeldlg > * { flex: none; min-width: 0; }
+dialog.rdeldlg::backdrop { background: var(--scrim, rgb(0 0 0 / .35)); }
+dialog.rdeldlg [hidden] { display: none !important; }
+.rdeldlg .rdhd { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: 800; }
+.rdeldlg .rdhd .i { width: 15px; height: 15px; flex: none; color: var(--wb-fail); }
+.rdeldlg .rdpath { margin-top: -6px; padding: 0; background: none; font-family: var(--wb-mono); font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.rdeldlg .rdfacts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 8px 10px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.rdeldlg .rdfacts:empty { display: none; }
+.rdeldlg .rdfact { display: flex; align-items: flex-start; gap: 7px; min-width: 0; overflow-wrap: anywhere; }
+.rdeldlg .rdfact .i { width: 13px; height: 13px; flex: none; margin-top: 2px; color: var(--wb-muted-fg); }
+.rdeldlg .rdfact.warn, .rdeldlg .rdfact.warn .i { color: var(--wb-warn-ink); }
+.rdeldlg .rdfact.bad, .rdeldlg .rdfact.bad .i { color: var(--wb-fail); }
+.rdeldlg .rdpaths { list-style: none; margin: 0 0 0 20px; padding: 4px 8px; max-height: 132px; overflow-y: auto; overscroll-behavior: contain; border-radius: 6px; background: var(--wb-muted); font: 11.5px/1.5 var(--wb-mono); }
+.rdeldlg .rdpaths li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rdeldlg .rdpaths li.more { font-family: var(--wb-sans); color: var(--wb-muted-fg); }
+.rdeldlg .rdsub { margin-top: 3px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--wb-muted-fg); }
+.rdeldlg .rdholders { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; }
+.rdeldlg .rdholders li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rdeldlg .rdholders .nm { font-family: var(--wb-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.rdeldlg .rdholders .rdst { margin-left: auto; flex: none; font-size: 11px; font-weight: 700; padding: 0 7px; border-radius: 999px; background: var(--wb-muted); color: var(--wb-muted-fg); }
+.rdeldlg .rdholders li.live .rdst { background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-card)); color: var(--wb-fail); }
+.rdeldlg .rdnote, .rdeldlg .rdforce { margin: 0; padding: 7px 10px; border-radius: 8px; overflow-wrap: anywhere; }
+.rdeldlg .rdnote.bad { background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); color: var(--wb-fail); }
+.rdeldlg .rdnote.warn, .rdeldlg .rdforce { background: color-mix(in srgb, var(--wb-warn) 14%, var(--wb-card)); color: color-mix(in srgb, var(--wb-warn-ink) 80%, var(--wb-fg)); /* the shared ink alone is 4.29:1 on this tint in the light theme; the text colour deepens it there and lifts it in the dark theme */ }
+.rdeldlg .rdforcehd { font-weight: 800; }
+.rdeldlg .rdforce ul { margin: 3px 0 0; padding-left: 18px; }
+.rdeldlg .rdconf { display: grid; gap: 5px; }
+.rdeldlg .rdconft { font-size: 12px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.rdeldlg .rdconft code { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); background: var(--wb-muted); padding: 0 4px; border-radius: 4px; }
+.rdeldlg .rdq { width: 100%; box-sizing: border-box; font: 12.5px var(--wb-mono); border: 0; border-radius: 8px; padding: 5px 8px; background: var(--wb-muted); color: inherit; }
+.rdeldlg .rdq:focus-visible { outline: 1.5px solid var(--wb-fail); }
+.rdeldlg .rdmsg { margin: 0; font-size: 11.5px; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.rdeldlg .rdmsg.err { color: var(--wb-fail); }
+.rdeldlg .rdrow { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
+.rdeldlg .pbtn { white-space: nowrap; flex: none; font: inherit; font-size: 12px; font-weight: 700; border: 0; border-radius: 999px; padding: 4px 14px; cursor: pointer; background: var(--wb-muted); color: var(--wb-muted-fg); }
+.rdeldlg .pbtn.danger { background: var(--wb-fail); color: var(--wb-card); }
+.rdeldlg.rgitdlg .rdhd .i { color: var(--wb-primary); }
+.rdeldlg .pbtn.go { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.rdeldlg .rdlead { margin: 0; word-break: keep-all; color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.rdeldlg .rdlead code { font-family: var(--wb-mono); font-weight: 700; color: var(--wb-fg); background: var(--wb-muted); padding: 0 4px; border-radius: 4px; }
+.rgitdlg .rdnote.bad { word-break: keep-all; }
+.rdeldlg .pbtn:disabled { opacity: .45; cursor: default; }
+/* the sleep modal: the delete modal's frame, a list of the sessions it will
+   stop (harness badge, name, workspace and branch, last activity) */
+dialog.rsleepdlg { line-height: 1.4; }
+.rdeldlg.rsleepdlg .rdhd .i { color: var(--wb-primary); }
+.rsleepdlg .rdlead b { color: var(--wb-fg); font-weight: 700; }
+.rsleepdlg .rdsleeplist { margin: 0; padding: 4px; list-style: none; max-height: 218px; overflow-y: auto; overscroll-behavior: contain; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.rsleepdlg .rdsleeplist li { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 5px 6px; border-radius: 6px; }
+.rsleepdlg .rdsleeplist li + li { box-shadow: 0 -1px 0 var(--wb-muted); }
+.rsleepdlg .who { min-width: 0; flex: 1 1 auto; display: grid; }
+.rsleepdlg .who .nm { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rsleepdlg .who .pj { font-family: var(--wb-mono); font-size: 11px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rsleepdlg .ago { flex: none; font-size: 11px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+.rsleepdlg .rdnote { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.rsleepdlg .pbtn.go { display: inline-flex; align-items: center; gap: 5px; }
+.rsleepdlg .pbtn.go .i { width: 12px; height: 12px; }
+.rdeldlg .pbtn:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+/* ===== Inline Collapsible Unregistered Workspace Admission Panel =====
+   Lives inside #rlist directly after registered workspaces (before #rlist's
+   bottom scroll clearance) so sparse rails have no mid-rail void and rich rails
+   scroll it cleanly above the foreground Companion overlay. */
+.rail details.rws-unreg {
+  flex: none;
+  margin-top: 8px;
+  border-top: 0;
+  background: transparent;
+}
+
+.rail details.rws-unreg > summary.unreg-sum {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 12px;
+  cursor: pointer;
+  user-select: none;
+  background: color-mix(in srgb, var(--wb-topic) 54%, transparent);
+  color: var(--wb-muted-fg);
+  font-size: 12px;
+  font-weight: 700;
+}
+.rail details.rws-unreg > summary.unreg-sum::-webkit-details-marker { display: none; }
+.rail details.rws-unreg > summary.unreg-sum:hover { background: color-mix(in srgb, var(--wb-topic) 86%, transparent); color: var(--wb-fg); }
+.rail details.rws-unreg > summary.unreg-sum:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -2px; }
+
+.rail .unreg-chev { width: 12px; height: 12px; flex: none; transition: transform .14s ease; opacity: .78; }
+.rail details.rws-unreg[open] > summary.unreg-sum .unreg-chev { transform: rotate(90deg); }
+
+.rail .unreg-dot {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: color-mix(in srgb, var(--wb-warn) 78%, var(--wb-muted-fg));
+  opacity: .85;
+}
+.rail .unreg-dot.zero { background: var(--wb-muted-fg); opacity: .38; }
+
+.rail .unreg-lbl { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+.rail details.rws-unreg[open] > summary.unreg-sum .unreg-lbl { color: var(--wb-fg); }
+
+.rail .unreg-draft-pill {
+  flex: none; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary);
+}
+.rail .unreg-count {
+  flex: none;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.rail .unreg-body {
+  border-top: 0;
+  background: transparent;
+  padding: 4px 0 4px;
+}
+
+.rail .unreg-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 4px;
+  font-size: 11px;
+  color: var(--wb-muted-fg);
+}
+.rail .unreg-pend-stat { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; color: var(--wb-warn-ink); }
+.rail .unreg-pend-stat .pn {
+  padding: 0 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-warn) 18%, transparent);
+  font-variant-numeric: tabular-nums;
+}
+.rail .unreg-reject-all {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--wb-line);
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-fail);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rail .unreg-reject-all:hover { background: color-mix(in srgb, var(--wb-fail) 10%, var(--wb-card)); border-color: color-mix(in srgb, var(--wb-fail) 45%, transparent); }
+.rail .unreg-reject-all[aria-pressed="true"] { background: var(--wb-fail); color: var(--wb-card); border-color: var(--wb-fail); }
+
+.rail .unreg-filter-wrap { position: relative; padding: 2px 10px 6px; }
+.rail .unreg-filter-wrap .i { position: absolute; left: 18px; top: 50%; transform: translateY(-60%); width: 12px; height: 12px; color: var(--wb-muted-fg); pointer-events: none; }
+.rail .unreg-filter {
+  width: 100%; height: 24px; padding: 0 8px 0 24px;
+  border: 1px solid var(--wb-line); border-radius: 7px;
+  background: var(--wb-muted); color: var(--wb-fg); font-size: 11.5px; outline: none;
+}
+.rail .unreg-filter:focus { border-color: var(--wb-primary); background: var(--wb-card); }
+.rail .unreg-filter::placeholder { color: var(--wb-muted-fg); }
+
+.rail .unreg-list {
+  overflow-x: hidden;
+  padding: 0 4px 2px;
+}
+.rail .unreg-empty-filter { padding: 12px 10px; text-align: center; font-size: 11.5px; color: var(--wb-muted-fg); }
+
+/* Pending Root Row (mirrors .rwt.d-pend + .tg.ap / .tg.rj) */
+.rail .rwt.d-pend.unreg-row {
+  padding: 4px 6px;
+  margin: 1px 0;
+  border-radius: 7px;
+  transition: background .1s;
+}
+.rail .rwt.d-pend.unreg-row:hover { background: var(--wb-wash); }
+.rail .rwt.d-pend.unreg-row.m-ap { background: color-mix(in srgb, var(--wb-ok) 9%, var(--wb-card)); }
+.rail .rwt.d-pend.unreg-row.m-rj { background: color-mix(in srgb, var(--wb-fail) 6%, var(--wb-card)); }
+
+.rail .unreg-row-main { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.rail .unreg-row .tgs { display: inline-flex; gap: 3px; flex: none; margin-left: 0; margin-top: 1px; }
+.rail .unreg-row .tg { width: 20px; height: 20px; display: inline-grid; place-items: center; padding: 0; border: 1px solid var(--wb-line); border-radius: 6px; background: var(--wb-card); color: var(--wb-muted-fg); cursor: pointer; }
+.rail .unreg-row .tg .i { width: 11px; height: 11px; stroke-width: 2.1; }
+.rail .unreg-row .tg.ap:hover { color: var(--wb-ok); border-color: color-mix(in srgb, var(--wb-ok) 50%, transparent); }
+.rail .unreg-row .tg.rj:hover { color: var(--wb-fail); border-color: color-mix(in srgb, var(--wb-fail) 50%, transparent); }
+.rail .unreg-row .tg.ap[aria-pressed="true"] { color: var(--wb-card); background: var(--wb-ok); border-color: var(--wb-ok); }
+.rail .unreg-row .tg.rj[aria-pressed="true"] { color: var(--wb-card); background: var(--wb-fail); border-color: var(--wb-fail); }
+.rail .unreg-row .tg:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+
+.rail .unreg-info { flex: 1 1 0; min-width: 0; display: grid; gap: 1px; }
+.rail .unreg-name { font-size: 12px; font-weight: 700; line-height: 1.3; color: var(--wb-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .unreg-parent { font-family: var(--wb-mono); font-size: 10px; line-height: 1.25; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .88; }
+.rail .unreg-row.m-ap .unreg-name { color: var(--wb-ok); }
+.rail .unreg-row.m-rj .unreg-name { text-decoration: line-through; text-decoration-color: var(--wb-fail); opacity: .72; }
+.rail .unreg-row.m-rj .unreg-parent { opacity: .55; }
+
+.rail .unreg-scount {
+  flex: none;
+  margin-top: 1px;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--wb-line);
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-muted-fg);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  cursor: pointer;
+}
+.rail .unreg-scount:hover, .rail .unreg-scount[aria-expanded="true"] { color: var(--wb-primary); border-color: color-mix(in srgb, var(--wb-primary) 45%, transparent); background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+
+.rail .unreg-sessions {
+  margin: 4px 0 2px 46px;
+  padding-left: 8px;
+  border-left: 2px solid var(--wb-muted);
+  display: grid;
+  gap: 2px;
+}
+.rail .unreg-slink {
+  display: flex; align-items: center; gap: 5px;
+  padding: 3px 6px; border-radius: 5px;
+  text-decoration: none; color: inherit; font-size: 11.5px; min-width: 0;
+}
+.rail .unreg-slink:hover { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.rail .unreg-slink .unreg-stitle { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--wb-primary); }
+.rail .unreg-slink .unreg-stime { flex: none; font-size: 10px; color: var(--wb-muted-fg); font-variant-numeric: tabular-nums; }
+
+/* Nested Rejected List (mirrors .rrej + .admission-undo) */
+.rail .rws-unreg .rrej { margin-top: 4px; border-top: 1px solid var(--wb-muted); padding-top: 2px; }
+.rail .rws-unreg .rrej > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 5px; padding: 4px 10px 4px 10px; font-size: 11.5px; color: var(--wb-muted-fg); user-select: none; }
+.rail .rws-unreg .rrej > summary::-webkit-details-marker { display: none; }
+.rail .rws-unreg .rrej > summary:hover { color: var(--wb-primary); }
+.rail .rws-unreg .rrej > summary > .i { width: 12px; height: 12px; color: var(--wb-fail); }
+.rail .rws-unreg .rrej .fl { white-space: nowrap; }
+.rail .rws-unreg .rrej .fl::after { content: " \25b8"; }
+.rail .rws-unreg .rrej[open] .fl::after { content: " \25be"; }
+.rail .rws-unreg .rrej .d-n { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rail .rws-unreg .rrej-list { max-height: 120px; overflow-y: auto; padding: 0 6px 4px 10px; display: grid; gap: 3px; }
+.rail .rws-unreg .rrej-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px 4px; border-radius: 5px; }
+.rail .rws-unreg .rrej-row-info { flex: 1 1 0; min-width: 0; }
+.rail .rws-unreg .rrej-row-name { font-size: 11.5px; font-weight: 600; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .rws-unreg .rrej-row-path { font-family: var(--wb-mono); font-size: 9.5px; color: var(--wb-muted-fg); opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail .unreg-undo { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 2px 7px; border: 1px solid var(--wb-line); border-radius: 999px; background: var(--wb-card); color: var(--wb-primary); font: 600 10.5px var(--wb-sans); white-space: nowrap; cursor: pointer; }
+.rail .unreg-undo:hover { background: var(--wb-muted); }
+.rail .unreg-undo .i { width: 10px; height: 10px; stroke-width: 1.8; }
+
+
+.rail .unreg-sessions[hidden], .rail .unreg-filter-empty[hidden], .rail .unreg-draft-pill[hidden] { display: none; }
+.rail .unreg-row[hidden] { display: none; }
+.rail .rws-unreg .unreg-row, .rail .rws-unreg .unreg-list, .rail .rws-unreg .unreg-body { min-width: 0; box-sizing: border-box; }
+
+/* Settings gears reserve their space so the rail does not shift on hover. */
+.rail [data-scope-entry] { display: none; }
+:root[data-can-control] .rail .rfoot > .r-config-global { display: inline-flex; flex: 2 1 0; }
+:root[data-can-control] .rail .rfoot > .settings-toggle { flex: 0 0 32px; }
+:root[data-can-control] .rail .rfoot > .settings-toggle::after { content: none; }
+:root[data-can-control] .rail .r-config-gear {
+  display: inline-grid;
+  place-items: center;
+  flex: 0 0 21px;
+  width: 21px;
+  height: 21px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  color: var(--wb-muted-fg);
+  background: transparent;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity .14s, background .12s, color .12s;
+}
+:root[data-can-control] .rail .wsbar .r-config-gear { color: inherit; }
+:root[data-can-control] .rail .wsbar > .r-config-gear,
+:root:not([data-can-control]) .rail .wsbar > .r-config-gear + * { margin-left: auto; }
+.rail .r-config-gear .i { width: 13px; height: 13px; }
+.rail .rs .r-config-gear { margin-right: 5px; }
+.rail .rs .dracts { right: 32px; }
+:root:not([data-can-control]) .rail .rs .dracts,
+:root[data-can-control] .rail .rs.ended .dracts,
+:root[data-can-control] .rail .rs.archived .dracts { right: 8px; }
+:root[data-can-control] .rail :is(.wsbar, .wthd):hover > .r-config-gear,
+:root[data-can-control] .rail :is(.wsbar, .wthd):focus-within > .r-config-gear,
+:root[data-can-control] .rail .rs:hover > .drbody > .s1 > .r-config-gear,
+:root[data-can-control] .rail .rs:focus-within > .drbody > .s1 > .r-config-gear { opacity: .82; }
+:root[data-can-control] .rail .r-config-gear:hover,
+:root[data-can-control] .rail .r-config-gear:focus-visible,
+:root[data-can-control] .rail .r-config-gear[aria-current="page"] { opacity: 1; }
+:root[data-can-control] .rail :is(.wthd, .rs) .r-config-gear:hover {
+  background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card));
+  color: var(--wb-primary);
+}
+:root[data-can-control] .rail .wsbar .r-config-gear:hover,
+:root[data-can-control] .rail .wsbar .r-config-gear:focus-visible { background: color-mix(in srgb, var(--wb-on-topic) 14%, transparent); }
+@media (hover: none) { :root[data-can-control] .rail .r-config-gear { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { :root[data-can-control] .rail .r-config-gear { transition: none; } }
+.rail [data-scope-entry]:focus-visible, .settings-page-link:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.rail .r-config-gear[aria-current="page"], .rail .rfoot > .r-config-global[aria-current="page"] {
+  background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.rail .wsbar .r-config-gear[aria-current="page"] {
+  background: color-mix(in srgb, var(--wb-on-topic) 18%, transparent);
+  color: var(--wb-on-topic);
+}
+.settings-page-link {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  margin-top: 5px;
+  border-radius: 7px;
+  color: var(--wb-primary);
+  font-weight: 700;
+  text-decoration: none;
+}
+.settings-page-link:hover { background: var(--wb-muted); }
+:root:not([data-can-control]) .rail .rfoot > .r-config-global { display: none; }
+
+/* The settings sheet keeps the docked rail width variable from 1600px and uses the overlay drawer below. */
+@media (min-width: 1600px) {
+  :root[data-settings-shell] .dwrap > .top { margin-inline-start: var(--rail-reserve, 288px); }
+  :root[data-settings-shell] .dwrap > .top > .back { display: none; }
+  :root[data-settings-shell] .dbody {
+    display: grid;
+    grid-template-columns: var(--rail-w, 280px) minmax(0, 1fr);
+    gap: 0 8px;
+    flex: 1 1 0;
+    min-height: 0;
+    align-items: stretch;
+  }
+  :root[data-settings-shell] #rail {
+    position: relative;
+    inset: auto;
+    width: auto;
+    max-width: none;
+    margin: calc(-1 * var(--toph)) 0 0 -4px;
+    visibility: visible;
+    transform: none;
+    transition: none;
+  }
+  :root[data-settings-shell] #rscrim { display: none; }
+}
+
+/* Hosted decisions use the conversation trace grammar after the card is answered. */
+.apcard .aph.conv-row { display: grid; }
+.apcard .row-content code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.apcard .row-time { color: var(--wb-muted-fg); }
+.apanswered { font-size: 13px; color: var(--wb-muted-fg); }
+.apanswered .row-content { flex-wrap: wrap; }
+.apanswered .row-content code { font: 12px var(--wb-mono); overflow-wrap: anywhere; }
+.apanswered .row-details { background: none; box-shadow: none; border: 0; padding: 4px 26px 8px 36px; }
+.apanswered .apin { margin: 0; padding: 0; background: none; border: 0; box-shadow: none; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 var(--wb-mono); }
+.apanswered > .conv-audit-items { margin-left: 36px; }
+.apanswered:not([open]) > .conv-audit-items { display: none; }
+
