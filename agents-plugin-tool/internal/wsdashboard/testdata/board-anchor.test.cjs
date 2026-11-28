@@ -16,7 +16,12 @@ const anchorSrc = [
 ].map(f => readAssetSource('wsdashboard', f)).join('');
 const cssSrc = readAssetSource('wsdashboard', 'dashboard-board.css');
 const railSrc = readAssetSource('wswhiteboard', 'rail.js');
-const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');
+const boardSrc = [
+  'dashboard-board.js',
+  'dashboard-board-mount.js',
+  'dashboard-board-export.js',
+  'dashboard-board-staging.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
 function funcs(source, names) {
   return names.map(name => {

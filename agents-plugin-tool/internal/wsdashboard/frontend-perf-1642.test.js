@@ -350,7 +350,7 @@ test('#3 rendered() fast-rejects filtered/offwindow nodes without checkVisibilit
     'overview exit() must call keepFrames() before removing data-overview'
   );
 
-  const boardSrc = readAsset(DASH_ASSETS, 'dashboard-board.js');
+  const boardSrc = readAsset(DASH_ASSETS, 'dashboard-board-staging.js');
   const boardKeepSrc = extractFunction(boardSrc, 'boardKeep');
   assert.match(boardKeepSrc, /root\.hasAttribute\("data-overview"\)/, 'boardKeep skips #r-board in Overview');
 });

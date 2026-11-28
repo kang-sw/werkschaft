@@ -28,7 +28,7 @@ test('hide completes an in-flight docframe replacement before parking its placeh
     setTimeout(fn){timers.push(fn);return timers.length;}, clearTimeout(){}, cancelAnimationFrame(){}, requestAnimationFrame(fn){return 1;}
   };
   vm.createContext(context);
-  const board=readAssetSource('wsdashboard','dashboard-board.js'), frames=readAssetSource('wsdashboard','dashboard-frames.js');
+  const board=readAssetSource('wsdashboard','dashboard-board-staging.js'), frames=readAssetSource('wsdashboard','dashboard-frames.js');
   vm.runInContext(['frameNext','frameReveal'].map(n=>func(board,n)).join('')+['mountFrame','unmountFrame','suspendDocFrames'].map(n=>func(frames,n)).join(''),context);
   context.frameNext(next,old); context.shHidden=true; context.suspendDocFrames();
   assert.equal(root.children.length,1); const placeholder=root.children[0];

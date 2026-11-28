@@ -85,7 +85,7 @@ test('idle CSS bounds animation rates and contains without paint or size contain
   // keeps its toolbar controls above the body-level scrim.
   assert.doesNotMatch(layout, /#bcol[^{]*\{[^}]*contain/);
   assert.doesNotMatch(layout, /#bcol:has\(/);
-  const board = read(dashboard, 'dashboard-board.js');
+  const board = read(dashboard, 'dashboard-board-mount.js');
   assert.match(board, /sheet\.id = "toolbar-files"/);
   assert.match(board, /doc\.body\.appendChild\(sheet\)/);
   assert.match(clocks, /time\.tago, time\.entry-at\[data-at\] \{[^}]*contain: layout style;/);

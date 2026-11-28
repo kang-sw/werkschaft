@@ -370,7 +370,12 @@ function createHarness(opts = {}) {
   win.document = doc;
   vm.createContext(sandbox);
 
-  const boardSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-board.js'), 'utf8');
+  const boardSrc = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
   const wrapped = '(function(){\n' + boardSrc + '\n})();';
   vm.runInContext(wrapped, sandbox, { filename: 'dashboard-board.js' });
 

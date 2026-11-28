@@ -222,7 +222,12 @@ function buildBootstrapScript(savedCards) {
   ].map(f => readAsset(WSD, f)).join('');
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
   const framesJs = readAsset(WSD, 'dashboard-frames.js');
-  const boardJs = readAsset(WSD, 'dashboard-board.js');
+  const boardJs = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => readAsset(WSD, f)).join('');
   const convoJs = readAsset(WSD, 'dashboard-conversation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker.js');
   const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
