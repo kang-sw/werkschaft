@@ -83,6 +83,78 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 	}
 }
 
+// TestCompanionEmptyStateBrowser verifies the VRM-only empty-state and T1
+// legacy-2D degradation contract in Chromium: when no VRM pack is installed
+// (including when companion_pack points to a legacy ws-companion/v1 folder left
+// on disk), the rail stage stays cleanly empty with zero console/page/HTTP
+// errors, Settings -> Companion shows clean VRM upload & Pack Sources without
+// legacy 2D controls, and the legacy 2D files on disk are never deleted.
+// When WS_COMPANION_EMPTY_QA_SHOTS (absolute) is set, captures 2x QA shots.
+func TestCompanionEmptyStateBrowser(t *testing.T) {
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
+	}
+	qaShots := os.Getenv("WS_COMPANION_EMPTY_QA_SHOTS")
+	if qaShots != "" && !filepath.IsAbs(qaShots) {
+		t.Fatal("WS_COMPANION_EMPTY_QA_SHOTS must be absolute")
+	}
+	ensurePlaywrightBrowsersPath(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	t.Setenv("WS_CONFIG_HOME", t.TempDir())
+	SetDevAssets(nil)
+
+	backend := companionSettingsBackend(t, CompanionConfig{
+		Enabled:              true,
+		Director:             "rules",
+		Pack:                 "legacy-2d",
+		Preset:               "",
+		AgentCooldownSeconds: 30,
+		AgentHourlyCap:       20,
+		Sources:              companionBrowserSource,
+	})
+	paths, err := companionPaths(backend.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stage a legacy 2D ws-companion/v1 folder on disk to verify T1 degradation
+	// and non-destructive retention.
+	legacyDir := filepath.Join(paths.packs, "legacy-2d")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyManifest := filepath.Join(legacyDir, "pack.json")
+	legacySprite := filepath.Join(legacyDir, "stand.png")
+	if err := os.WriteFile(legacyManifest, []byte(`{"schema":"ws-companion/v1","id":"legacy-2d","name":"Legacy 2D","version":"1.0.0","assets":{"stand":"stand.png"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacySprite, []byte{137, 80, 78, 71, 13, 10, 26, 10}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.Port = 0
+		o.LAN = false
+		o.bindHost = "127.0.0.1"
+		o.Config = backend
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/companion-empty-state.browser.cjs", f.base, qaShots).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium companion empty-state QA: %v", err)
+	}
+	for _, kept := range []string{legacyManifest, legacySprite} {
+		if _, err := os.Stat(kept); err != nil {
+			t.Fatalf("legacy 2D file %s was removed or modified: %v", kept, err)
+		}
+	}
+}
+
 const companionBrowserSource = "https://example.invalid/packs.git"
 
 func ensurePlaywrightBrowsersPath(t *testing.T) {
