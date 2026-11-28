@@ -1471,7 +1471,7 @@ test("tier models distinguish endpoints and preserve inherited providers", async
 });
 
 test("lead model picks retain endpoint identity for spawning and active-lead switching", () => {
-  const source = read("dashboard-leads.js");
+  const source = read("dashboard-lead-permissions.js");
   const helpers = source.slice(source.indexOf("  function leadModelKey("), source.indexOf("  function leadEfforts("));
   const harness = {model_providers: ["openrouter", "local/office", "local/home"], models: [
     {id: "same"}, {id: "same", provider: "local/office"}, {id: "same", provider: "local/home"}

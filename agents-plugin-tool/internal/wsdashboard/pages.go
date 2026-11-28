@@ -86,6 +86,8 @@ var dashboardScriptFiles = []string{
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
 	"dashboard-holders.js",
+	"dashboard-lead-permissions.js",
+	"dashboard-lead-menu.js",
 	"dashboard-leads.js",
 	"dashboard-harness-switch.js",
 	"dashboard-new-session.js",
