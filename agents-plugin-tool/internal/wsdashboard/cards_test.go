@@ -85,7 +85,7 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 // topics, the board's own controls); and a board update that settles
 // around the cards without ever moving one, whatever the topics do.
 func TestBoardCardPlacement(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSharedCardActionSnapshots(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardTopicRevealUsesFoldOwner(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ function paneOf(n) { return n.parentNode && n.parentNode.classList.contains("gal
 // every pin; a topic of a fetched closed page gets its pin button; a pin dropped while
 // a pinned topic is still being fetched keeps that topic's order.
 func TestBoardTopicPins(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ process.stdout.write(bad.join("\n"));
 // neither a page switch, a width crossing nor a board morph moves a
 // docked unit's node.
 func TestBoardGallery(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -847,7 +847,7 @@ func TestGalleryRecordInPreviousBuild(t *testing.T) {
 	if got := fmt.Sprintf("%x", sha256.Sum256(old)); got != "980be0e0581b7188b4aa8b1b449a0fa85b9ef7c73c2f1c042a263561637d9b8d" {
 		t.Fatal("previous build fixture changed: " + got)
 	}
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -919,7 +919,7 @@ process.stdout.write(bad.join("\n"));
 // ws.dashboard.bgal.w on release; dblclick resets to 540px; non-primary buttons
 // drag nothing; legacy per-session w/bw/bb fields are ignored.
 func TestPinnedColumnWidth(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -991,7 +991,7 @@ process.stdout.write(bad.join("\n"));
 // after a reload; a one-column grid drags nothing; a double click goes
 // back to the stylesheet's split; a press of another button drags nothing.
 func TestConversationSplitWidth(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1051,7 +1051,7 @@ process.stdout.write(bad.join("\n"));
 // as cw, keeping SPLITB_MIN for the board) without ever writing retired
 // --boardw / data-boardw / bw / bb.
 func TestColumnGrabsPush(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1097,7 +1097,7 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardModeWidthsSurviveOtherModeSaves(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1138,7 +1138,7 @@ process.stdout.write(bad.join("\n"));
 // at the pages' head, so the next page starts where the server's index
 // does, neither skipping a topic nor showing one twice.
 func TestBoardPinnedClosedPagesCount(t *testing.T) {
-	cards, err := dashboardFS.ReadFile("assets/cards.js")
+	cards, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1264,7 +1264,7 @@ process.stdout.write(bad.join("\n"));
 // large panel's head does not fold it; a large node the board stops serving
 // takes the scrim with it.
 func TestBoardSheet(t *testing.T) {
-	data, err := dashboardFS.ReadFile("assets/cards.js")
+	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}

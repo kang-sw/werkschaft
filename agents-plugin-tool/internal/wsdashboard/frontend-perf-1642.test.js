@@ -182,7 +182,7 @@ test('#2 overview filter avoids duplicate relayout and cards countTopics guards 
   assert.match(overviewSrc, /if \(next && canPreview\(\)\) showPreview\(next\);\s*else if \(hadPreview && window\.WsCards && window\.WsCards\.relayout\) window\.WsCards\.relayout\(\);/);
   assert.match(overviewSrc, /if \(!\(opts && opts\.skipRelayout\) && window\.WsCards && window\.WsCards\.relayout\) window\.WsCards\.relayout\(\);/);
 
-  const cardsSrc = readAsset(DASH_ASSETS, 'cards.js');
+  const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
   const filterFns = [
     extractFunction(cardsSrc, 'toolbarContentSig'),
     extractFunction(cardsSrc, 'applyToolbarFit'),

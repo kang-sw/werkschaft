@@ -4,9 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const gallerySrc = fs.readFileSync(path.join(__dirname, '../assets/gallery.js'), 'utf8');
-const cardsSrc = fs.readFileSync(path.join(__dirname, '../assets/cards.js'), 'utf8');
+const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const panelSrc = fs.readFileSync(path.join(__dirname, '../assets/panelcard.js'), 'utf8');
 const framesSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-frames.js'), 'utf8');
 const boardSrc = [
