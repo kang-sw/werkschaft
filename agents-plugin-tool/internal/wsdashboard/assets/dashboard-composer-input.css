@@ -1,0 +1,184 @@
+.crow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; }
+.wsc-backing { display: none !important; }
+.wsc-editor { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.wsc-editor:empty::before { content: attr(data-placeholder); color: var(--wb-muted-fg); pointer-events: none; }
+.wsc-editor:focus { outline: 1.5px solid var(--wb-primary); }
+.wsc-backing[hidden] + .wsc-editor { display: none; }
+.wsc-editor[aria-disabled="true"] { opacity: .6; cursor: default; }
+.wsc-capsule { display: inline; white-space: normal; box-decoration-break: clone; -webkit-box-decoration-break: clone; overflow-wrap: anywhere; font-size: 12px; line-height: 1.5; padding: 0 6px; border-radius: 5px; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 28%, transparent); }
+.wsc-skill { font: 11.5px/1.5 var(--wb-mono); }
+.wsc-answer, .wsc-topic-note { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
+.wsc-panel, .wsc-ticket { color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.wsc-mention, .wsc-selection, .wsc-pick { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
+.wsc-console { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
+.wsc-mailbox { color: var(--wb-fg); background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); font-weight: 600; }
+.composer textarea, .composer textarea + .wsc-editor { font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; color: inherit; background: var(--wb-muted); border: 0; border-radius: 10px; padding: 8px 10px; resize: none; min-height: 38px; max-height: 160px; width: 100%; display: block; }
+/* Contenteditable blocks already size to their content; JS must not fix height. */
+.composer textarea + .wsc-editor { box-sizing: border-box; overflow: auto; }
+#ctext { field-sizing: content; }
+.composer textarea:focus { outline: 1.5px solid var(--wb-primary); }
+/* the message box over its mention layer: the layer is laid out like the
+   textarea (same font, padding, and wrapping) and drawn behind it with
+   transparent text, so only each @ mention's pill shows under the
+   textarea's own text; the page script keeps its scroll and right padding
+   (the textarea's scrollbar) in step */
+.cfield { position: relative; min-width: 0; background: var(--wb-muted); border-radius: 10px; }
+.composer .cfield textarea { position: relative; background: transparent; white-space: pre-wrap; overflow-wrap: break-word; }
+.chl { position: absolute; inset: 0; overflow: hidden; pointer-events: none; padding: 8px 10px; border-radius: 10px; font: 13.5px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; white-space: pre-wrap; overflow-wrap: break-word; color: transparent; }
+/* Legacy textarea sizing: measure text/placeholder in the layer's geometry,
+   out of sight, without resetting the visible field's height. */
+.chl.chm { bottom: auto; height: auto; overflow: visible; visibility: hidden; }
+.wsm-pill { border-radius: 4px; background: color-mix(in srgb, var(--wb-primary) 20%, transparent); box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 20%, transparent); }
+/* the @ file-mention popup (mention.js), fixed at the @ it completes */
+.wsm-pop { position: fixed; z-index: 80; width: min(440px, calc(100vw - 16px)); max-height: 260px; overflow: auto; list-style: none; margin: 0; padding: 4px; background: var(--wb-card); color: var(--wb-fg); border-radius: 10px; box-shadow: var(--wb-shadow-hi); }
+.wsm-pop[hidden] { display: none; }
+.wsm-opt { display: flex; align-items: baseline; gap: 8px; padding: 4px 8px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-family: var(--wb-mono); min-width: 0; }
+.wsm-opt.on { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.wsm-name { flex: none; max-width: 65%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wsm-dir { min-width: 0; font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the slash-command picker's rows: /name, the description, the source muted;
+   a heading over each layer when the host tells who may invoke a command */
+.wsm-head { padding: 6px 8px 2px; font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--wb-muted-fg); }
+.wsm-desc { flex: 1 1 auto; min-width: 0; font: 11.5px system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans KR", sans-serif; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wsm-src { flex: none; margin-left: auto; font-size: 10.5px; color: var(--wb-muted-fg); opacity: .8; }
+/* the composer's slash-command selection: a capsule before the message box,
+   whose text is then the command's arguments */
+.r-cmds { display: none; }
+.crow.hascmd { grid-template-columns: auto minmax(0, 1fr) auto; }
+.ccmd { align-self: start; display: inline-flex; align-items: center; gap: 4px; max-width: 40vw; min-height: 38px; padding: 0 3px 0 10px; border-radius: 10px; font: 600 12.5px/1.2 var(--wb-mono); color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); }
+.ccmd[hidden] { display: none; }
+.ccmd-name { white-space: nowrap; }
+.ccmd-args { min-width: 0; font-weight: 400; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ccmd-args[hidden] { display: none; }
+.csend-wrap { position: relative; display: inline-flex; align-items: stretch; }
+.csend, .wbmention button { display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; cursor: pointer; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); }
+.csend { width: 34px; padding: 0; box-sizing: border-box; }
+.csend:hover, .wbmention button:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
+.csend:focus-visible, .wbmention button:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.csend .i, .wbmention button .i { width: 17px; height: 17px; }
+/* Variant B temporary multiline send button: 2-row stack + sibling corner revert */
+.csend.is-multiline { width: 48px; padding: 3px 3px; flex-direction: column; gap: 2px; background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 48%, transparent); }
+.csend.is-multiline:hover { background: color-mix(in srgb, var(--wb-primary) 30%, var(--wb-card)); }
+.csend.is-multiline .i { width: 14px; height: 14px; flex: none; }
+.csend-kbd { order: 1; font: 700 9.5px/1.1 var(--wb-mono); padding: 1.5px 3.5px; border-radius: 4px; background: color-mix(in srgb, var(--wb-primary) 22%, transparent); color: color-mix(in srgb, var(--wb-primary) 25%, var(--wb-fg)); white-space: nowrap; }
+.csend-kbd[hidden] { display: none; }
+.csend-revert { position: absolute; top: -5px; right: -5px; z-index: 2; width: 16px; height: 16px; padding: 0; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--wb-primary) 65%, transparent); background: var(--wb-card); color: var(--wb-primary); font: 700 10px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 5px rgb(0 0 0 / .35); }
+.csend-revert[hidden] { display: none; }
+.csend-revert:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
+.csend-revert:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.cchips { display: flex; flex-wrap: wrap; gap: 5px; }
+/* sends the daemon has not answered yet, one dimmed line each, above the message box; none is a conversation bubble until the daemon holds it */
+.d-outbox { display: flex; flex-direction: column; gap: 2px; }
+.d-outbox[hidden] { display: none; }
+.d-outbox-row { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--wb-muted-fg); opacity: .75; }
+.d-outbox-row .spin { width: 10px; height: 10px; color: var(--wb-primary); }
+.d-outbox-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.d-outbox-recovery .d-outbox-row { flex-wrap: wrap; gap: 4px 8px; padding: 6px 8px; border-radius: 8px; background: var(--wb-muted); opacity: 1; }
+.d-outbox-recovery strong { color: var(--wb-fg); }
+.d-outbox-recovery .d-outbox-text { flex: 1 1 160px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.d-outbox-recovery button { cursor: pointer; border: 0; border-radius: 6px; padding: 3px 7px; font: inherit; background: var(--wb-card); color: var(--wb-fg); }
+.d-outbox-recovery button:focus-visible { outline: 2px solid var(--wb-primary); }
+.cchips:empty { display: none; }
+.achip { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; font-size: 12px; padding: 2px 4px 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); }
+.achip b { font-variant-numeric: tabular-nums; }
+.achip.close-request-chip { border-radius: 8px; flex-wrap: wrap; align-items: center; }
+.close-request-chip > b { min-width: 0; overflow-wrap: anywhere; }
+.close-request-reason { flex: 1 1 18ch; min-width: 0; width: 22ch; max-width: 100%; resize: vertical; border: 0; border-radius: 4px; padding: 3px 5px; background: var(--wb-card); color: var(--wb-fg); font: inherit; }
+.close-request-reason:focus-visible { outline: 1px solid var(--wb-primary); }
+.close-request-reason + .wsc-editor { flex: 1 1 18ch; min-width: 0; width: 22ch; max-width: 100%; min-height: 22px; max-height: 96px; overflow: auto; border-radius: 4px; padding: 3px 5px; background: var(--wb-card); color: var(--wb-fg); font: inherit; }
+.close-request-chip > .unchip { margin-left: auto; }
+.achip .anote { color: var(--wb-muted-fg); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+.achip .anote::before { content: " · "; }
+.achip.tchip { cursor: pointer; background: var(--wb-muted); box-shadow: inset 0 0 0 1px var(--wb-line); }
+.achip.tchip .anote::before { content: none; }
+/* a board mention: "[topic] (id)" and the selected text, quoted */
+.achip.mchip { background: var(--wb-muted); box-shadow: inset 3px 0 0 var(--wb-primary), inset 0 0 0 1px var(--wb-line); }
+.achip.mchip .anote { font-style: italic; }
+.achip.mchip .anote::before { content: none; }
+.mchip-open { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.mchip-open:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; border-radius: 999px; }
+/* a picked page element and a console block: mention capsules whose bold
+   part is a selector (clipped, monospace) or the error count */
+.achip.pchip b { font-family: var(--wb-mono); font-weight: 600; min-width: 0; max-width: 28ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.achip.cchip { box-shadow: inset 3px 0 0 var(--wb-warn), inset 0 0 0 1px var(--wb-line); }
+/* One captured selection keeps its sources, memo and images together. */
+.selection-bundle { position: relative; box-sizing: border-box; min-width: 0; max-width: 100%; padding: 8px; border: 1px solid var(--wb-line); border-left: 3px solid var(--wb-primary); border-radius: 9px; background: var(--wb-muted); }
+.selection-bundle + .selection-bundle { margin-top: 6px; }
+.selection-bundle .anote { max-width: none; white-space: pre-wrap; overflow-wrap: anywhere; }
+.selection-bundle > .unchip { position: absolute; top: 6px; right: 4px; }
+/* In the history the bundle is one capsule split top and bottom: each source
+   is a paragraph whose topic tag flows inline with its quote, and the memo,
+   when there is one, sits below a divider. */
+section.selection-bundle { padding: 0; }
+.selection-quotes { padding: 7px 10px; font-size: 12px; }
+.selection-quote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.selection-quote + .selection-quote { margin-top: 5px; }
+.selection-topic { font-variant-numeric: tabular-nums; }
+.selection-quote .anote { font-style: italic; color: var(--wb-muted-fg); }
+.selection-comment { display: block; box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: 7px 10px; border-top: 1px solid var(--wb-line); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--wb-fg); }
+.selection-comment:empty { display: none; }
+section.selection-bundle > .thumbs { margin: 0; padding: 0 10px 8px; }
+/* Composer bundles use the mention capsule, not the history's outer frame. */
+.cchips > .selection-chip { display: inline-flex; flex: 0 1 auto; flex-wrap: wrap; align-items: baseline; gap: 4px; margin: 0; padding: 2px 4px 2px 9px; border: 0; border-radius: 999px; }
+.selection-chip > .selection-edit { flex: 1; }
+.selection-source { display: inline-flex; align-items: baseline; gap: 4px; min-width: 0; }
+.selection-source b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selection-chip .anote { max-width: 22ch; white-space: nowrap; overflow-wrap: normal; }
+.selection-chip > .unchip { position: static; flex: none; }
+.selection-note { flex: none; color: var(--wb-muted-fg); font-size: 11px; }
+.selection-note[hidden] { display: none; }
+.selection-chip > .selection-images { flex-basis: 100%; }
+.selection-images { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin-top: 6px; }
+.selection-images:empty { display: none; }
+/* The selection note stays next to its attach action, within the viewport. */
+.wbmention { position: fixed; z-index: var(--z-popovers, 60); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; box-sizing: border-box; width: 320px; max-width: calc(100vw - 8px); padding: 6px; border: 1px solid var(--wb-line); border-radius: 12px; color: var(--wb-fg); background: var(--wb-card); box-shadow: var(--wb-shadow-hi); }
+.wbmention-note { flex: 1 1 180px; min-width: 0; width: 0; box-sizing: border-box; resize: none; max-height: 30vh; padding: 5px 7px; border: 1px solid var(--wb-line); border-radius: 7px; font: inherit; font-size: 12px; color: var(--wb-fg); background: var(--wb-bg); }
+.wbmention button { flex: none; align-self: stretch; gap: 5px; padding: 5px 10px; font: inherit; font-size: 12px; font-weight: 600; }
+.wbmention button .i { pointer-events: none; }
+.wbmention-note + .wsc-editor { flex: 1 1 180px; min-width: 0; max-height: 30vh; overflow: auto; box-sizing: border-box; padding: 5px 7px; border: 1px solid var(--wb-line); border-radius: 7px; font-size: 12px; color: var(--wb-fg); background: var(--wb-bg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.wbmention > .selection-images { flex-basis: 100%; order: 1; margin-top: 0; }
+.wbmention .unimg { padding: 0; border-radius: 999px; align-self: auto; font-size: 13px; }
+.wbmention :focus-visible { outline-offset: 2px; }
+.wbmention-note:focus-visible { outline: 1.5px solid var(--wb-fg); }
+.wbmention[hidden], .wbmention [data-wbmention][hidden] { display: none; }
+.unchip { border: 0; background: transparent; color: var(--wb-muted-fg); cursor: pointer; font-size: 13px; line-height: 1; padding: 0 5px; border-radius: 999px; }
+.unchip:hover { background: var(--wb-muted); color: var(--wb-fg); }
+/* composer image chips and message thumbnails */
+.cimgs { display: flex; flex-wrap: wrap; gap: 6px; max-height: 132px; overflow-y: auto; }
+.cimgs:empty { display: none; }
+.ichip { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; background: var(--wb-muted); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); flex: none; }
+.ichip[data-icapsule] { cursor: pointer; }
+.ichip[data-icapsule]:hover, .ichip[data-icapsule][aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.ichip[data-icapsule]:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.ichip img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.unimg, .untxt { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; border: 0; border-radius: 999px; padding: 0; line-height: 18px; font-size: 13px; cursor: pointer; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); }
+.unimg:hover, .untxt:hover { background: var(--wb-card); }
+.txtchip, .textref-thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; display: inline-flex; align-items: center; justify-content: center; background: var(--wb-muted); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); flex: none; cursor: pointer; }
+.txtchip:hover, .txtchip[aria-expanded="true"], .textref-thumb:hover, .textref-thumb[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-fg); box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.txtchip:focus-visible, .textref-thumb:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+.txtchip-ico, .textref-ico { display: grid; place-items: center; padding-bottom: 6px; pointer-events: none; }
+.txtchip-ico .li, .textref-ico .li { width: 22px; height: 22px; stroke-width: 1.75; }
+.inum, .thumbs .tnum { position: absolute; left: 2px; bottom: 2px; font-size: 10px; font-weight: 800; line-height: 1; padding: 2px 4px; border-radius: 4px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--wb-card) 85%, transparent); color: var(--wb-fg); pointer-events: none; }
+.composer.drop { outline: 2px dashed var(--wb-primary); outline-offset: -4px; }
+/* A board note's image chips: a row right after its note, aligned with it,
+   hidden while the note is closed. */
+.nimgs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.note + .wsc-editor { width: 100%; box-sizing: border-box; margin-top: 8px; font: inherit; line-height: 1.4; color: inherit; background: var(--wb-card); border: 0; border-bottom: 2px solid var(--wb-muted-fg); border-radius: 6px 6px 0 0; padding: 6px 9px; }
+.note + .wsc-editor:focus { outline: none; border-bottom-color: var(--wb-primary); }
+.arow > .note + .wsc-editor, .ckrow > .note + .wsc-editor { flex-basis: 100%; width: auto; margin: 0 10px 8px 34px; }
+.srow .note + .wsc-editor { flex-basis: 100%; margin-top: 4px; }
+.note[hidden] + .nimgs, .note[hidden] + .wsc-editor + .nimgs { display: none; }
+.arow > .nimgs, .ckrow > .nimgs { flex-basis: 100%; margin: 0 10px 8px 34px; }
+.srow > .nimgs { flex-basis: 100%; margin-top: 4px; }
+.tophead > .nimgs { margin: 0 10px 6px; }
+.topic.quiet > .tophead > .nimgs { margin: 0 6px 4px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; white-space: normal; }
+.thumbs .thumb { position: relative; display: block; }
+.thumbs .thumb img { display: block; max-width: 160px; max-height: 120px; border-radius: 6px; object-fit: contain; background: var(--wb-muted); }
+.thumbs .ipath { font-size: 12px; color: var(--wb-muted-fg); word-break: break-all; }
+/* an "[Image #N]" or "[Text #N]" marker in a message's text */
+.imgtag { display: inline-block; font-size: 11px; font-weight: 800; line-height: 1.3; padding: 0 5px; border-radius: 4px; font-variant-numeric: tabular-nums; vertical-align: 1px; background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); color: var(--wb-fg); }
+.txttag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 700; line-height: 1.3; padding: 1px 6px; margin: 0 1px; border-radius: 5px; font-variant-numeric: tabular-nums; vertical-align: baseline; background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 35%, transparent); color: var(--wb-fg); cursor: pointer; }
+.txttag .li { width: 12px; height: 12px; flex: none; color: var(--wb-primary); }
+.txttag:hover, .txttag[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); box-shadow: inset 0 0 0 1px var(--wb-primary); }
+.txttag:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }

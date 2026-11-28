@@ -7,6 +7,9 @@ const vm = require('node:vm');
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
 function read(dir, file) { return fs.readFileSync(path.join(dir, file), 'utf8'); }
+function readConversationCss() {
+  return ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => read(dashboard, f)).join('');
+}
 
 test('whiteboard clock skips hidden pages and catches up once shown', () => {
   const code = read(whiteboard, 'ago.js');
@@ -69,7 +72,7 @@ test('dashboard tick interval stops and restarts across visibility changes', () 
 test('idle CSS bounds animation rates and contains without paint or size containment', () => {
   const base = read(dashboard, 'dashboard.css');
   const rail = read(dashboard, 'dashboard-rail.css');
-  const conversation = read(dashboard, 'dashboard-conversation.css');
+  const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
   const clocks = read(whiteboard, 'page-items.css');
   assert.match(base, /dash-spin \.8s steps\(12\) infinite/);
@@ -93,7 +96,7 @@ test('idle CSS bounds animation rates and contains without paint or size contain
 
 test('conic spinners rotate a pseudo-element by transform and every pseudo animation pauses and honours reduced motion', () => {
   const base = read(dashboard, 'dashboard.css');
-  const conversation = read(dashboard, 'dashboard-conversation.css');
+  const conversation = readConversationCss();
   const exec = read(dashboard, 'dashboard-exec-hud.css');
   const rail = read(dashboard, 'dashboard-rail.css');
   const all = base + conversation + exec + rail;
@@ -127,7 +130,7 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
   const rail = read(dashboard, 'dashboard-rail.css');
   const drawer = read(dashboard, 'dashboard-drawer.css');
   const tracker = read(dashboard, 'tracker.css');
-  const conversation = read(dashboard, 'dashboard-conversation.css');
+  const conversation = readConversationCss();
   const diff = read(whiteboard, 'page-panel-diff.css');
   // An animation under a visibility: hidden target cannot be composited and ticks every frame.
   const pause = ' { animation-play-state: paused !important; }';
@@ -149,7 +152,7 @@ test('continuous motion stays off the main thread: hidden subtrees pause and no 
 
 test('HUD node animations pause when hidden and disable under reduced motion', () => {
   const base = read(dashboard, 'dashboard.css');
-  const conversation = read(dashboard, 'dashboard-conversation.css');
+  const conversation = readConversationCss();
   for (const name of ['hud-spin', 'hud-hold-breathe', 'hud-perm-pulse']) {
     assert.match(conversation, new RegExp(`@keyframes ${name}\\b`), `missing @keyframes ${name}`);
   }

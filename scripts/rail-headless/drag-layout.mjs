@@ -1,0 +1,512 @@
+import {
+  assert,
+  layoutOp,
+  makeContext,
+  near,
+  readStoredLayout,
+  same,
+  sleep,
+  swapped,
+  until,
+} from "./harness.mjs";
+
+export const DRAG_LAYOUT_SCENARIOS = [
+  {
+    name: "offsets",
+    about: "workspace / branch / harness icons at 12 / 28 / 49 px, the guide line and the grip column between them",
+    async run(t) {
+      await t.open("rail-f-1");
+      const m = await t.page.evaluate(() => {
+        const L = document.getElementById("rlist").getBoundingClientRect().left;
+        const left = (s) => document.querySelector(s).getBoundingClientRect().left - L;
+        const g = document.querySelector("#rlist .rwt .rsessions .rs:not(.ended) .drgrip").getBoundingClientRect();
+        return { ws: left("#rlist .wsbar .wsi"), br: left("#rlist .wthd > svg"), hi: left("#rlist .rs:not(.ended) .hi"), endedHi: left("#rlist .rended .rs .hi"), guide: left("#rlist .rwt > .rsessions"), gripL: g.left - L, gripW: g.width };
+      });
+      near(m.ws, 12, "workspace icon");
+      near(m.br, 28, "branch icon");
+      near(m.hi, 49, "harness icon");
+      near(m.endedHi, 49, "an ended row's harness icon");
+      near(m.guide, 33, "guide line");
+      near(m.gripL, 35, "grip column");
+      near(m.gripW, 14, "grip width");
+    },
+  },
+  {
+    name: "star",
+    about: "the star follows the name, hidden until hover or focus, always on when starred; a click stars without navigating, and the daemon's render pins the row; a long name ellipsizes before it",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const row = t.sel("rail-a-03"), url = page.url();
+      const shape = await page.evaluate((s) => {
+        const r = document.querySelector(s), star = r.querySelector(".star"), name = r.querySelector(".rid");
+        return { prev: star.previousElementSibling.className, inLink: !!star.closest("a"), gap: star.getBoundingClientRect().left - name.getBoundingClientRect().right, w: star.getBoundingClientRect().width };
+      }, row);
+      assert(shape.prev === "rl" && !shape.inLink, `the star must follow the name's link, outside it (after .${shape.prev})`);
+      assert(shape.gap >= 0 && shape.gap < 12, `the star stands ${shape.gap}px after the name`);
+      near(shape.w, 16, "a hidden star's width");
+      assert(await t.style(`${row} .star`, "opacity") === "0", "an unstarred star shows before hover");
+      await page.hover(`${row} .rid`);
+      await sleep(250);
+      assert(+(await t.style(`${row} .star`, "opacity")) > 0, "hover does not show the star");
+      await page.mouse.move(1695, 5);
+      await page.focus(`${row} .rl`);
+      await sleep(250);
+      assert(+(await t.style(`${row} .star`, "opacity")) > 0, "focus does not show the star");
+      await page.evaluate(() => document.activeElement.blur());
+      await page.click(`${row} .star`);
+      await sleep(300);
+      assert(page.url() === url, `a star click navigated to ${page.url()}`);
+      assert(await page.getAttribute(`${row} .star`, "aria-pressed") === "true", "the click did not star the row");
+      await page.mouse.move(1695, 5);
+      await sleep(250);
+      assert(await t.style(`${row} .star`, "opacity") === "1", "a starred row hides its star");
+      // The star shows pressed at once; the row moves with the daemon's
+      // render after the op.
+      await until("the starred row pinned first", async () => (await t.group("rail-a-03"))[0] === t.rid("rail-a-03"));
+      assert(await t.starred("rail-a-03"), "the daemon's render does not show the star");
+      const long = await page.evaluate((s) => {
+        const r = document.querySelector(s), name = r.querySelector(".rid"), star = r.querySelector(".star");
+        const n = name.getBoundingClientRect(), st = star.getBoundingClientRect(), rr = r.getBoundingClientRect();
+        return { cut: name.scrollWidth > name.clientWidth + 1, ellipsis: getComputedStyle(name).textOverflow, starIn: st.left >= n.right - 0.5 && st.right <= rr.right };
+      }, t.sel("rail-a-05"));
+      assert(long.cut && long.ellipsis === "ellipsis", "the long name is not ellipsized");
+      assert(long.starIn, "the long name's star left the row or overlaps the name");
+    },
+  },
+  {
+    name: "grip",
+    about: "the grip: touch-action none, shown on hover, live rows only",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const row = t.sel("rail-a-04");
+      assert(await t.style(`${row} .drgrip`, "touchAction") === "none", "the grip's touch-action is not none");
+      assert(await t.style(`${row} .drgrip`, "cursor") === "grab", "the grip's cursor is not grab");
+      assert(await t.style(`${row} .drgrip`, "userSelect") === "none", "the grip selects text");
+      assert(await t.style(`${row} .drgrip`, "opacity") === "0", "the grip shows before hover");
+      await page.hover(`${row} .rid`);
+      await sleep(250);
+      assert(+(await t.style(`${row} .drgrip`, "opacity")) > 0, "hover does not show the grip");
+      assert(await page.locator("#rlist .rs.ended .drgrip").count() === 0, "an ended row has a grip");
+    },
+  },
+  {
+    name: "body-press",
+    about: "a press on the row body never drags, and a click on it navigates",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const before = await t.group("rail-a-04");
+      const b = await t.box(`${t.sel("rail-a-04")} .rid`);
+      await page.mouse.move(b.x + 10, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(b.x + 10, b.y + 80, { steps: 8 });
+      assert(!(await t.dragging()) && !(await t.line()), "a press on the row body started a drag");
+      await page.mouse.up();
+      assert(JSON.stringify(await t.group("rail-a-04")) === JSON.stringify(before), "a body press moved a row");
+      await Promise.all([page.waitForURL(`**/s/${t.rid("rail-a-04")}`), page.click(`${t.sel("rail-a-04")} .rid`)]);
+      // The rest of the line past the name and star navigates too: a short
+      // name leaves room there left of the hover's pencil and clipboard.
+      await t.open("rail-f-1");
+      const tail = await t.box(`${t.sel("rail-a-02")} .drtail`);
+      assert(tail.width > 60, `the short name's tail is ${tail.width}px wide`);
+      await page.hover(`${t.sel("rail-a-02")} .rid`);
+      const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest(".drtail"), [tail.x + 6, tail.y + tail.height / 2]);
+      assert(hit, "the tail's left end is covered");
+      await Promise.all([page.waitForURL(`**/s/${t.rid("rail-a-02")}`), page.mouse.click(tail.x + 6, tail.y + tail.height / 2)]);
+    },
+  },
+  {
+    name: "grip-reorder",
+    about: "a grip drag reorders, with a rail swap injected mid-press held until the press ends; the order is the daemon's",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const wait = await t.swapWait();
+      const g = await t.group("rail-a-04"), x = t.keyOf(g[3]), first = t.keyOf(g[0]);
+      const node = await page.$(t.sel(x));
+      const at = await t.press(x);
+      const h0 = await t.railHash();
+      await t.relabel("rail-b-1", "swap during press");
+      await sleep(wait);
+      assert(await t.railHash() === h0, "a rail swap landed during the press");
+      assert(await node.evaluate((n) => n.isConnected), "the pressed row was replaced");
+      await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+      assert(await t.dragging(), "the grip press did not start a drag past the slop");
+      const fb = await t.box(t.sel(first));
+      await page.mouse.move(at.x, fb.y + 3, { steps: 10 });
+      assert(await t.line(), "no drop line over the first row");
+      await page.mouse.up();
+      const after = await t.group(x);
+      assert(after[0] === g[3] && after.length === g.length, `the drop did not put the row first: ${after.join(" ")}`);
+      await until("the held swap to land", async () => (await t.railNames()).includes("swap during press"));
+      assert((await t.group(x))[0] === g[3], "the held swap undid the drop");
+      // The daemon keeps the order: nothing is stored locally, and a fresh
+      // load shows it.
+      assert((await t.legacy()).every((v) => v === null), "the drop stored a local order");
+      await t.open("rail-f-1");
+      const loaded = await t.group(x);
+      assert(JSON.stringify(loaded) === JSON.stringify([g[3], ...g.filter((r) => r !== g[3])]), `a fresh load shows ${loaded.join(" ")}`);
+    },
+  },
+  {
+    name: "swap-after-drop",
+    about: "a rail swap right after a drop keeps the dropped order",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      await t.swapWait();
+      const g = await t.group("rail-a-04"), x = t.keyOf(g[1]), last = t.keyOf(g[5]);
+      const at = await t.press(x);
+      await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+      const lb = await t.box(t.sel(last));
+      await page.mouse.move(at.x, lb.y + lb.height - 3, { steps: 10 });
+      await page.mouse.up();
+      await t.relabel("rail-b-1", "swap after drop");
+      const want = g.slice(0, 1).concat(g.slice(2, 6), [g[1]], g.slice(6));
+      assert(JSON.stringify(await t.group(x)) === JSON.stringify(want), `the drop order is ${(await t.group(x)).join(" ")}`);
+      await until("the swap after the drop", async () => (await t.railNames()).includes("swap after drop"));
+      assert(JSON.stringify(await t.group(x)) === JSON.stringify(want), "the swap after the drop re-ordered the rows");
+    },
+  },
+  {
+    name: "refused-hint",
+    about: "a refused drop shows the not-allowed cursor and a hint saying why, and moves nothing",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const g = await t.group("rail-a-04"), feat = await t.group("rail-f-1"), beta = await t.group("rail-b-1");
+      const at = await t.press("rail-a-04");
+      await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+      await page.locator(t.sel("rail-b-1")).scrollIntoViewIfNeeded().catch(() => {});
+      let b = await t.box(`${t.sel("rail-b-1")} .rid`);
+      await page.mouse.move(b.x + 20, b.y + b.height / 2, { steps: 10 });
+      assert(await t.hint() === "Can't move to another workspace", `over another workspace the hint is "${await t.hint()}"`);
+      assert(await page.evaluate(() => getComputedStyle(document.body).cursor) === "not-allowed", "the cursor does not say no");
+      assert(!(await t.line()), "a refused place shows a drop line");
+      // A live row of its own workspace is a parent the dragged row may
+      // attach to by its middle (the tree scenario), so the other
+      // worktree's and the starred row's refusals are read at a row's top
+      // edge, a line before it.
+      b = await t.box(`${t.sel("rail-f-2")} .rid`);
+      await page.mouse.move(b.x + 20, (await t.box(t.sel("rail-f-2"))).y + 3, { steps: 10 });
+      assert(await t.hint() === "Can't move to another worktree", `over another worktree the hint is "${await t.hint()}"`);
+      await page.mouse.up();
+      assert(!(await t.hint()) && !(await page.evaluate(() => document.documentElement.classList.contains("drno"))), "the hint outlived the drag");
+      for (const [k, want] of [["rail-a-04", g], ["rail-f-1", feat], ["rail-b-1", beta]]) {
+        assert(JSON.stringify(await t.group(k)) === JSON.stringify(want), `a refused drop moved rows in ${k}'s group`);
+      }
+      // Across the stars: the starred row is pinned first (once the
+      // daemon's render lands), so both rows are in view from the top.
+      await page.click(`${t.sel("rail-a-10")} .star`);
+      await until("the starred row pinned first", async () => (await t.group("rail-a-10"))[0] === t.rid("rail-a-10"));
+      await t.setScroll(0);
+      const at2 = await t.press("rail-a-03");
+      await page.mouse.move(at2.x, at2.y + 8, { steps: 2 });
+      b = await t.box(`${t.sel("rail-a-10")} .rid`);
+      await page.mouse.move(b.x + 20, (await t.box(t.sel("rail-a-10"))).y + 3, { steps: 10 });
+      assert(await t.hint() === "Can't move across the starred sessions", `over the starred row the hint is "${await t.hint()}"`);
+      await page.mouse.up();
+      // A one-row group drags (to say why it cannot go elsewhere).
+      const at3 = await t.press("rail-n-1");
+      await page.mouse.move(at3.x, at3.y - 8, { steps: 2 });
+      assert(await t.dragging(), "a group's only row does not drag");
+      b = await t.box(`${t.sel("rail-b-2")} .rid`);
+      await page.mouse.move(b.x + 20, b.y + b.height / 2, { steps: 10 });
+      assert(await t.hint() === "Can't move to another workspace", `the lone row over another workspace: "${await t.hint()}"`);
+      await page.mouse.up();
+    },
+  },
+  {
+    name: "layout-shared",
+    about: "the layout is the daemon's: a reorder, a star, and a workspace reorder in one browser show in another, and a fresh load keeps them",
+    async run(t, browser) {
+      const { page } = t;
+      const o = await makeContext(browser, t.base, t.fx);
+      try {
+        await t.open("rail-f-1");
+        await o.open("rail-b-1");
+        // A reorder: the fourth row to the top.
+        const g = await t.group("rail-a-04"), x = t.keyOf(g[3]);
+        const moved = [g[3], ...g.filter((r) => r !== g[3])];
+        const at = await t.press(x);
+        await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+        const fb = await t.box(t.sel(t.keyOf(g[0])));
+        await page.mouse.move(at.x, fb.y + 3, { steps: 10 });
+        await page.mouse.up();
+        await until("the reorder in the other browser", async () => JSON.stringify(await o.group(x)) === JSON.stringify(moved));
+        // A star: pinned first in both.
+        const star = "rail-a-07";
+        const pinned = [t.rid(star), ...moved.filter((r) => r !== t.rid(star))];
+        await page.click(`${t.sel(star)} .star`);
+        await until("the star in the other browser", async () => (await o.starred(star)) && JSON.stringify(await o.group(star)) === JSON.stringify(pinned));
+        await until("the star in this browser", async () => JSON.stringify(await t.group(star)) === JSON.stringify(pinned));
+        // A workspace reorder: a section before the small one above it (not
+        // alpha's, whose bar would scroll out of view).
+        const ws = await t.wsOrder();
+        const i = ws.findIndex((p, j) => p !== t.fx.dirs.alpha && j + 1 < ws.length);
+        assert(i >= 0, `no small workspace with one after it: ${ws.join(" ")}`);
+        const above = ws[i], mover = ws[i + 1];
+        const wantWS = [...ws.slice(0, i), mover, above, ...ws.slice(i + 2)];
+        const ab = await t.barAt(above);
+        const bat = await t.pressBar(mover);
+        await page.mouse.move(bat.x, bat.y - 8, { steps: 2 });
+        assert(await t.dragging(), "the workspace bar press did not start a drag");
+        await page.mouse.move(bat.x, ab.y + 3, { steps: 10 });
+        assert(await t.line(), "no drop line over the workspace above");
+        await page.mouse.up();
+        await until("the workspace order in the other browser", async () => JSON.stringify(await o.wsOrder()) === JSON.stringify(wantWS));
+        await until("the workspace order in this browser", async () => JSON.stringify(await t.wsOrder()) === JSON.stringify(wantWS));
+        // A fresh load keeps all three, and the layout is on disk.
+        await o.open("rail-n-1");
+        assert(JSON.stringify(await o.group(star)) === JSON.stringify(pinned), `a fresh load shows ${(await o.group(star)).join(" ")}`);
+        assert(await o.starred(star), "a fresh load lost the star");
+        assert(JSON.stringify(await o.wsOrder()) === JSON.stringify(wantWS), `a fresh load shows the workspaces ${(await o.wsOrder()).join(" ")}`);
+        // Counterpart: move that workspace down again, through the pointer
+        // path, and prove the reverse placement persists in both browsers.
+        await t.barAt(above);
+        const down = await t.pressBar(mover);
+        await page.mouse.move(down.x, down.y + 8, { steps: 2 });
+        assert(await t.dragging(), "the downward workspace press did not start a drag");
+        const section = await t.box(`#rlist .rws[data-ws="${above}"]`);
+        await page.mouse.move(down.x, section.y + section.height - 3, { steps: 10 });
+        assert(await t.line(), "no drop line below the workspace");
+        await page.mouse.up();
+        assert(same(await t.wsOrder(), ws), "downward workspace placement is not immediate");
+        await until("the downward workspace order in the other browser", async () => same(await o.wsOrder(), ws));
+        await swapped(t, "workspace down persisted");
+        assert(same(await t.wsOrder(), ws), "swap lost downward workspace placement");
+        await o.open("rail-n-1");
+        assert(same(await o.wsOrder(), ws), "reload lost downward workspace placement");
+        assert((await t.legacy()).every((v) => v === null) && (await o.legacy()).every((v) => v === null), "a layout change was stored locally");
+        const stored = JSON.stringify(await readStoredLayout(t.fx.daemonState, t.fx));
+        assert(stored.includes(t.rid(star)) && stored.includes(mover), "metadata.sqlite does not hold the star and the workspace order");
+      } finally {
+        await o.context.close();
+      }
+    },
+  },
+  {
+    name: "layout-import",
+    about: "an empty layout imports a browser's retired local order, stars, and workspace order once, and the browser drops them",
+    async run(t, browser) {
+      await t.open("rail-f-1");
+      const g = await t.group("rail-a-04"), ws = await t.wsOrder();
+      const order = [...g].reverse(), stars = [t.rid("rail-a-05")], wsorder = [...ws].reverse();
+      const a = await makeContext(browser, t.base, t.fx);
+      try {
+        const posts = [];
+        a.page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/rail/layout")) posts.push(r.postDataJSON()); });
+        await a.seedLegacy({ order, stars, wsorder });
+        await a.open("rail-f-1");
+        await until("the import to drop the local keys", async () => (await a.legacy()).every((v) => v === null));
+        const want = [stars[0], ...order.filter((r) => r !== stars[0])];
+        await until("the imported layout", async () => JSON.stringify(await a.group("rail-a-04")) === JSON.stringify(want) && JSON.stringify(await a.wsOrder()) === JSON.stringify(wsorder));
+        assert(await a.starred("rail-a-05"), "the imported star does not show");
+        assert(posts.length === 1 && posts[0].op === "import", `the page posted ${JSON.stringify(posts)}`);
+        // The other browser, with no keys, shows the imported layout too.
+        await until("the import in the other browser", async () => JSON.stringify(await t.group("rail-a-04")) === JSON.stringify(want) && JSON.stringify(await t.wsOrder()) === JSON.stringify(wsorder));
+        // A reload imports nothing more.
+        await a.open("rail-f-1");
+        await sleep(await a.swapWait());
+        assert(posts.length === 1, `a reload posted ${JSON.stringify(posts.slice(1))}`);
+      } finally {
+        await a.context.close();
+      }
+    },
+  },
+  {
+    name: "layout-stale-keys",
+    about: "a later browser with retired local keys over a layout the daemon already holds drops them unimported and shows the daemon's order",
+    async run(t, browser) {
+      await t.open("rail-f-1");
+      const g = await t.group("rail-a-04"), ws = await t.wsOrder();
+      // The daemon's layout: a star and a workspace order.
+      for (const body of [{ op: "star", rid: t.rid("rail-a-06") }, { op: "wsmove", path: ws[ws.length - 1], before: ws[0] }]) {
+        const a = await layoutOp(t.base, t.fx.cookie, body);
+        assert(a.status === 200 && a.reply.applied === true, `${body.op}: HTTP ${a.status} ${JSON.stringify(a.reply)}`);
+      }
+      const want = [t.rid("rail-a-06"), ...g.filter((r) => r !== t.rid("rail-a-06"))];
+      const wantWS = [ws[ws.length - 1], ...ws.slice(0, -1)];
+      const b = await makeContext(browser, t.base, t.fx);
+      try {
+        const posts = [];
+        b.page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/rail/layout")) posts.push(r.postDataJSON()); });
+        await b.seedLegacy({ order: [...g].reverse(), stars: [t.rid("rail-a-09")], wsorder: [...ws].reverse() });
+        await b.open("rail-f-1");
+        await until("the stale keys dropped", async () => (await b.legacy()).every((v) => v === null));
+        assert(JSON.stringify(await b.group("rail-a-04")) === JSON.stringify(want), `the rail shows ${(await b.group("rail-a-04")).join(" ")}`);
+        assert(JSON.stringify(await b.wsOrder()) === JSON.stringify(wantWS), `the rail shows the workspaces ${(await b.wsOrder()).join(" ")}`);
+        assert(await b.starred("rail-a-06") && !(await b.starred("rail-a-09")), "the stars are not the daemon's");
+        await sleep(await b.swapWait());
+        assert(posts.length === 0, `the page posted ${JSON.stringify(posts)}`);
+      } finally {
+        await b.context.close();
+      }
+    },
+  },
+  {
+    name: "layout-import-race",
+    about: "two browsers importing into one empty layout at once: exactly one import applies, and both drop their keys",
+    async run(t, browser) {
+      await t.open("rail-f-1");
+      const g = await t.group("rail-a-04"), ws = await t.wsOrder();
+      const b = await makeContext(browser, t.base, t.fx);
+      try {
+        // Both imports are held until both have posted.
+        const held = [];
+        for (const c of [t, b]) await c.context.route("**/rail/layout", (route) => { held.push(route); });
+        const mine = { order: [...g].reverse(), stars: [t.rid("rail-a-05")], wsorder: [...ws].reverse() };
+        const theirs = { order: g, stars: [t.rid("rail-a-09")], wsorder: ws };
+        await t.seedLegacy(mine);
+        await b.seedLegacy(theirs);
+        await t.open("rail-f-1");
+        await b.open("rail-b-1");
+        await until("both imports to post", () => held.length === 2);
+        const answers = [t.page, b.page].map((p) => p.waitForResponse((r) => r.url().endsWith("/rail/layout")).then((r) => r.json()));
+        await Promise.all(held.map((r) => r.continue()));
+        const got = await Promise.all(answers);
+        const applied = got.filter((v) => v.applied === true), other = got.filter((v) => v.applied === false && v.reason === "not_applied");
+        assert(applied.length === 1 && other.length === 1, `the imports answered ${JSON.stringify(got)}`);
+        for (const c of [t, b]) await until("the local keys dropped", async () => (await c.legacy()).every((v) => v === null));
+        // Both show the one import that applied.
+        const won = got[0].applied ? mine : theirs;
+        const want = [won.stars[0], ...won.order.filter((r) => r !== won.stars[0])];
+        for (const c of [t, b]) {
+          await until("the applied import's layout", async () => JSON.stringify(await c.group("rail-a-04")) === JSON.stringify(want) && JSON.stringify(await c.wsOrder()) === JSON.stringify(won.wsorder));
+        }
+      } finally {
+        await b.context.close();
+      }
+    },
+  },
+  {
+    name: "clamp",
+    about: "with the pointer past the list's edge the drop line shows clamped at the edge, and the list scrolls",
+    contexts: [{ viewport: { width: 1700, height: 640 } }],
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      let lb = await t.listBox();
+      assert(lb.scroll > 300, `the rail list scrolls only ${lb.scroll}px; the fixture needs more rows`);
+      await t.setScroll(260);
+      lb = await t.listBox();
+      // The first alpha row well inside the view.
+      const g = await t.group("rail-a-04");
+      let key = null;
+      for (const rid of g) {
+        const b = await t.box(`#rlist .rs[data-rid="${rid}"]`);
+        if (b.y > lb.top + 70 && b.y + b.height < lb.bottom - 70) { key = t.keyOf(rid); break; }
+      }
+      assert(key, "no alpha row inside the view");
+      const at = await t.press(key);
+      await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+      await page.mouse.move(at.x, lb.top - 14, { steps: 6 });
+      const line = await t.line(), lb2 = await t.listBox();
+      assert(line, "past the list's top edge the drop line is hidden");
+      assert(line.top >= lb2.top - 0.5 && line.top <= lb2.top + 2.5, `the line stands at ${line.top}, want clamped at the list's top ${lb2.top}`);
+      await sleep(400);
+      assert((await t.listBox()).scrollTop < lb2.scrollTop, "past the edge the list does not scroll");
+      await page.mouse.up();
+    },
+  },
+  {
+    name: "edge-scroll",
+    about: "a pointer 40px inside the list's edge scrolls it (the zone is 48px); 60px inside does not",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      await t.setScroll(0);
+      const lb = await t.listBox();
+      assert(lb.scroll > 100, "the rail list does not scroll");
+      const at = await t.press("rail-a-02");
+      await page.mouse.move(at.x, at.y + 8, { steps: 2 });
+      await page.mouse.move(at.x, lb.bottom - 60, { steps: 8 });
+      await sleep(400);
+      assert((await t.listBox()).scrollTop === 0, "60px inside the edge the list scrolled");
+      await page.mouse.move(at.x, lb.bottom - 40, { steps: 3 });
+      await sleep(400);
+      assert((await t.listBox()).scrollTop > 0, "40px inside the edge the list did not scroll");
+      await page.mouse.up();
+    },
+  },
+  {
+    name: "rename",
+    about: "the pencil renames through /s/<rid>/label, a swap during the edit waits, Escape cancels, the viewed row's rename reaches the head",
+    async run(t) {
+      const { page } = t;
+      await t.open("rail-f-1");
+      const wait = await t.swapWait();
+      const row = t.sel("rail-a-07"), rid = t.rid("rail-a-07");
+      const nameAt = await t.box(`${row} .rid`);
+      await page.hover(`${row} .rid`);
+      await sleep(250);
+      const hov = await t.box(`${row} .rid`);
+      assert(hov.x === nameAt.x && hov.width === nameAt.width, "hover moved or resized the name");
+      assert(await t.style(`${row} .dracts`, "display") === "flex", "hover does not show the pencil and clipboard");
+      assert(await t.style(`${row} .drslot`, "visibility") === "hidden", "hover does not hide the time");
+      const posts = [];
+      page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/label")) posts.push(new URL(r.url()).pathname); });
+      await page.click(`${row} .drren`);
+      assert(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains("drinp")), "the pencil did not open a focused input");
+      assert(await page.getAttribute(`${row} .drinp`, "placeholder") === rid, "the input's placeholder is not the reply-id");
+      await page.keyboard.type("Renamed row");
+      const h0 = await t.railHash();
+      await t.relabel("rail-b-1", "swap during edit");
+      posts.length = 0;
+      await sleep(wait);
+      assert(await t.railHash() === h0, "a rail swap landed during the edit");
+      assert(await page.inputValue(`${row} .drinp`) === "Renamed row", "the swap dropped the typing");
+      assert(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains("drinp")), "the swap took the focus");
+      await page.keyboard.press("Enter");
+      await until("the rename to show", async () => (await page.locator(`${row} .drinp`).count()) === 0 && (await page.textContent(`${row} .rid`)) === "Renamed row");
+      assert(JSON.stringify(posts) === JSON.stringify([`/s/${rid}/label`]), `the rename posted to ${posts.join(", ")}`);
+      assert((await page.getAttribute(`${row} .drcopy`, "data-copy")).endsWith(">Renamed row</mailbox>"), "the copy tag does not name the new label");
+      await until("the held swap to land", async () => (await t.railNames()).includes("swap during edit"));
+      assert(await page.textContent(`${row} .rid`) === "Renamed row", "the server's render lost the label");
+      // Escape cancels.
+      posts.length = 0;
+      await page.hover(`${row} .rid`);
+      await page.click(`${row} .drren`);
+      await page.keyboard.type("nope");
+      await page.keyboard.press("Escape");
+      await sleep(300);
+      assert(posts.length === 0 && (await page.locator(`${row} .drinp`).count()) === 0, "Escape did not cancel");
+      assert(await page.textContent(`${row} .rid`) === "Renamed row", "Escape changed the name");
+      // The viewed session: the head follows.
+      const vrow = t.sel("rail-f-1");
+      await page.hover(`${vrow} .rid`);
+      await page.click(`${vrow} .drren`);
+      await page.keyboard.type("Viewed renamed");
+      await page.keyboard.press("Enter");
+      await until("the head to follow", async () => (await page.textContent(".sname .snm")) === "Viewed renamed" && (await page.textContent(`${vrow} .rid`)) === "Viewed renamed");
+      assert((await page.getAttribute(".sname .snm", "data-copy")).endsWith(">Viewed renamed</mailbox>"), "the head's copy tag does not name the new label");
+    },
+  },
+  {
+    name: "copy",
+    about: "the clipboard copies the very string the head's name copies",
+    async run(t) {
+      const { page } = t;
+      for (const key of ["rail-f-1", "rail-a-sub", "rail-a-02"]) {
+        await t.open(key);
+        const row = t.sel(key);
+        // Both sides have read git: the head's badge and the rail's list.
+        await until(`${key}'s tags to name the branch`, async () => (await page.getAttribute(".sname .snm", "data-copy") || "").includes(' branch="') && (await page.getAttribute(`${row} .drcopy`, "data-copy") || "").includes(' branch="'));
+        await page.evaluate(() => navigator.clipboard.writeText(""));
+        await page.click(".sname .snm");
+        const head = await until("the head's copy", async () => (await t.clip()) || null);
+        await page.evaluate(() => navigator.clipboard.writeText(""));
+        await page.hover(`${row} .rid`);
+        await page.click(`${row} .drcopy`);
+        const rail = await until("the rail's copy", async () => (await t.clip()) || null);
+        assert(rail === head, `${key}: the rail copies\n  ${rail}\nthe head copies\n  ${head}`);
+        assert(head.startsWith(`<mailbox id="`) && head.includes(` dir="${t.fx.project[key]}"`), `${key}: an odd tag ${head}`);
+        if (key === "rail-a-sub") assert(head.includes(` root="${t.fx.dirs.alpha}"`), `a folder session's tag names no root: ${head}`);
+        if (key === "rail-f-1") assert(head.includes(' branch="feat/x"') && head.includes(' harness="codex"'), `the worktree session's tag: ${head}`);
+        if (key === "rail-a-02") assert(head.endsWith(">Build bot</mailbox>"), `the labeled session's tag: ${head}`);
+      }
+    },
+  },
+];

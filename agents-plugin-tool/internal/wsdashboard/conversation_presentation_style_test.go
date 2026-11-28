@@ -11,7 +11,7 @@ import (
 
 // Static contracts complement, rather than claim, browser overflow/focus coverage.
 func TestConversationPresentationStyleContract(t *testing.T) {
-	data, err := os.ReadFile("assets/dashboard-conversation.css")
+	data, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestConversationPresentationTranslationContract(t *testing.T) {
 
 // Option C compact whiteboard-update capsule contract (chat-wb-card-compact).
 func TestWbUpdateCapsuleCompactOptionCContract(t *testing.T) {
-	data, err := os.ReadFile("assets/dashboard-conversation.css")
+	data, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}

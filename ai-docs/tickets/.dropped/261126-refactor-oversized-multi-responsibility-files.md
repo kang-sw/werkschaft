@@ -2,6 +2,7 @@
 title: "1000행 초과·다중 책임 혼재 소스 파일 전수 조사 및 책임별 분할"
 related:
   261126-bug-win-worktree-remove-cwd-lock-and-async-trash: triggered runner_conv.go size_hard_limit advisory
+dropped: 2026-11-29
 ---
 
 # Audit and Split Oversized Multi-Responsibility Source Files (>1000 Lines)
@@ -32,3 +33,8 @@ Rather than silencing `.gitattributes` limits ad hoc or mixing structural refact
 1. **Audit (pre-ready fact population):** Scan non-generated source files across `agents-plugin-tool/`, `agents-plugin/`, and `agents-plugin-wsflow/` exceeding 1000 lines, inspect each candidate's responsibilities, and separate actionable split targets from justified cohesive exclusions. Include the three already-flagged candidates (`dashboard-composer-delivery.js`, `dashboard-board-anchor.js`, `runner_conv.go`) plus any other oversized multi-responsibility files discovered.
 2. **Split by responsibility:** Decompose each confirmed target into focused sibling files (same package / script bundle) with clean naming, minimal diff noise, and preserved invariants.
 3. **Verification:** Run full affected Go tests/vet (`-race`, remote `w5090`), Windows cross-build, and local Node frontend test suites to confirm zero behavioral regressions and clean `ws-size-guard` status on all split files.
+
+
+## Resolution (2026-11-29)
+
+Superseded and consolidated into 261127-refactor-split-oversized-multi-responsibility-files.

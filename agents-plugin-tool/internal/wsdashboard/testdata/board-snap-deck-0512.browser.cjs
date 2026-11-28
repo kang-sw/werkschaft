@@ -228,7 +228,7 @@ function buildBootstrapScript(savedCards) {
     'dashboard-board-export.js',
     'dashboard-board-staging.js',
   ].map(f => readAsset(WSD, f)).join('');
-  const convoJs = readAsset(WSD, 'dashboard-conversation.js');
+  const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker.js');
   const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');

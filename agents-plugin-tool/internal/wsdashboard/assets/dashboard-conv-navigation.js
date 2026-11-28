@@ -1,0 +1,575 @@
+  // Conversation cards navigate only this session's board and validated IDs.
+  // The existing card/filter and history owners retain all geometry decisions.
+  var effectJumpEpoch = 0;
+  function effectTopic(id) {
+    if (typeof id !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(id)) return null;
+    return boardQ("section.topic[data-topic]").filter(function (n) { return n.id === id && inBoard(n); })[0] || null;
+  }
+  function effectJump(topicID, id, done) {
+    if (typeof topicID !== "string" || !/^topic-(?:[0-9a-f]{2})+$/.test(topicID) ||
+        typeof id !== "string" || (id !== topicID && !/^(?:(?:item|check)-[1-9][0-9]{0,5}|[ep][1-9][0-9]*)$/.test(id))) return;
+    var epoch = ++effectJumpEpoch, seen = Object.create(null), waited = false;
+    if (doc.body.classList.contains("tk-paged") && tkApi) tkApi.leavePage();
+    if (grid && !tabShown("board")) setTab("board");
+    function result(topic, exact) { if (epoch === effectJumpEpoch && done) done(topic, exact); }
+    function step() {
+      if (epoch !== effectJumpEpoch) return;
+      if (window.wbPill && window.wbPill.apply && !window.wbPill.apply(step)) return;
+      var topic = effectTopic(topicID);
+      if (!topic) {
+        // Closed topics already have a paginated route. Do not invent a new
+        // anchor/store API or search another session when a target is absent.
+        var more = boardQ("button.closed-more[data-closed-next]")[0];
+        var cursor = more && more.getAttribute("data-closed-next");
+        if (!more || more.disabled || seen[cursor]) { result(false, false); return; }
+        seen[cursor] = true;
+        var pending = loadClosed(more);
+        if (!pending || !pending.then) { result(false, false); return; }
+        pending.then(function (loaded) { if (loaded) step(); else result(false, false); });
+        return;
+      }
+      var cards = window.WsCards, unfold = cards && cards.unfoldTopic;
+      function reveal() {
+        if (epoch !== effectJumpEpoch) return;
+        // SSE may have replaced the topic while overview/filter restore ran.
+        if (effectTopic(topicID) !== topic) { step(); return; }
+        // Hydrate collapsed far topics before target lookup or lazy-gap loading
+        // so stashed revisions, live rows, and inert history gaps exist in DOM.
+        if (window.WsBoardAnchor && window.WsBoardAnchor.hydrate) {
+          window.WsBoardAnchor.hydrate(topic, { immediate: true });
+        }
+        var target = topic, loaded = false;
+        if (id !== topicID) {
+          var alternate = id.replace(/^(item|check)-/, function (s) { return s === "item-" ? "check-" : "item-"; });
+          if (window.wbHistory && window.wbHistory.loadTarget) target = window.wbHistory.loadTarget(topic, id, unfold) || (alternate !== id && window.wbHistory.loadTarget(topic, alternate, unfold));
+          else target = /^item-/.test(id) ? topic.querySelector('[id="' + id + '"]') : null;
+          loaded = !!target && !!(window.wbHistory && window.wbHistory.loadTarget);
+          if (!target && alternate !== id) target = topic.querySelector('[id="' + alternate + '"]');
+          if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target) || target.closest("section.topic[data-topic]") !== topic ||
+              (/^(?:item|check)-/.test(id) && !target.matches(".card.policy[data-id], .arow[data-id], .ckrow[data-id], .srow"))) target = null;
+          if (!target) loaded = false;
+          // A target in history the page has not fetched yet: decide once
+          // its topic arrives.
+          var waiting = !target && !waited && window.wbHistory && window.wbHistory.loading &&
+            [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
+          if (waiting && waiting.length) { waited = true; Promise.all(waiting).then(reveal); return; }
+        }
+        var exact = !!target;
+        if (!target) target = topic;
+        if (unfold) unfold(target);
+        // A target on a docked page not shown (or, in the narrow view, on
+        // the Main Board while a docked page shows) has its page shown first.
+        for (var p = target; p && inBoard(p); p = p.parentNode) if (p.tagName === "DETAILS") p.open = true;
+        if (!loaded && window.wbHistory && window.wbHistory.navigate) window.wbHistory.navigate(target);
+        else if (!loaded && cards && cards.activate) cards.activate(target);
+        // loadTarget owns lazy-history positioning, including version folds.
+        if (!target.closest(".wb-history")) {
+          if (!loaded && (!window.wbHistory || !window.wbHistory.navigate)) {
+            var anchor = window.WsBoardAnchor, card = anchor && anchor.owner && anchor.owner(target);
+            if (card) anchor.select(card, { smooth: target === card });
+            if (target !== card) {
+              target.scrollIntoView({ block: "start" });
+              if (card && anchor.land) anchor.land(target);
+            }
+          }
+          if (window.wbHistory && window.wbHistory.keep) window.wbHistory.keep(target);
+          // Entry/item flashes belong to loadTarget; topic-only navigation
+          // (including an absent element's fallback) uses the existing pulse.
+          if (target === topic || !window.wbHistory || !window.wbHistory.loadTarget) {
+            target.classList.remove("palette-flash");
+            void target.offsetWidth;
+            target.classList.add("palette-flash");
+            setTimeout(function () { target.classList.remove("palette-flash"); }, 1600);
+          }
+        }
+        target.setAttribute("tabindex", "-1");
+        target.focus({ preventScroll: true });
+        result(true, exact);
+      }
+      if (cards && cards.revealTopic) cards.revealTopic(topic, reveal); else reveal();
+    }
+    step();
+  }
+  function effectJumpTo(card, id) {
+    effectJump(card.getAttribute("data-wb-topic"), id, function (found, exact) {
+      var status = card.querySelector(".wbupdate-status");
+      if (status) status.textContent = !found ? wsT("js.whiteboard.jump.missing") : !exact ? wsT("js.whiteboard.jump.elementmissing") : "";
+    });
+  }
+  function effectJumpClick(e) {
+    var t = e.target, box = entriesBox();
+    if (!t || !t.closest || !box || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (t.closest("[data-wb-nav]")) return;
+    var card = t.closest(".wbupdate-topic[data-wb-topic]");
+    if (!card || !box.contains(card)) return;
+    var link = t.closest("a[data-wb-jump]");
+    if (!link && t.closest("a, summary, button, input, textarea, select")) return;
+    var selection = window.getSelection && window.getSelection();
+    if (!link && selection && !selection.isCollapsed) return;
+    e.preventDefault();
+    var row = t.closest("[data-wb-element]");
+    if (row && card.contains && !card.contains(row)) row = null;
+    var id = link ? link.getAttribute("data-wb-jump") : row ? row.getAttribute("data-wb-element") : card.getAttribute("data-wb-topic");
+    effectJumpTo(card, id);
+  }
+  function effectJumpKey(e) {
+    if ((e.key !== "Enter" && e.key !== " ") || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var t = e.target, box = entriesBox();
+    if (!t || !t.closest || !box) return;
+    if (t.closest("[data-wb-nav], a, summary, button, input, textarea, select")) return;
+    var row = t.closest(".wbupdate-row[data-wb-element]");
+    var card = row && row.closest(".wbupdate-topic[data-wb-topic]");
+    if (!row || !card || !box.contains(card)) return;
+    e.preventDefault();
+    effectJumpTo(card, row.getAttribute("data-wb-element"));
+  }
+  doc.addEventListener("click", effectJumpClick);
+  doc.addEventListener("keydown", effectJumpKey);
+
+  // User chips and references in committed previews share the card jump owner.
+  // Delegation also covers held bubbles and subsequently paged conversation rows.
+  function conversationBoardActivate(e) {
+    if (e.type === "keydown" ? e.key !== "Enter" : e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var link = e.target && e.target.closest && e.target.closest("[data-wb-nav]");
+    var box = entriesBox(), held = region("convlive"), pop = typeof icapsulePop !== "undefined" ? icapsulePop : null;
+    if (!link || !((box && box.contains(link)) || (held && held.contains(link)) || (pop && pop.contains(link)))) return;
+    var selection = window.getSelection && window.getSelection();
+    if (e.type !== "keydown" && selection && !selection.isCollapsed) return;
+    e.preventDefault();
+    var topic = link.getAttribute("data-wb-topic"), target = link.getAttribute("data-wb-nav");
+    if (!topic) { toast(wsT("js.whiteboard.jump.itemmissing")); return; }
+    if (typeof icapsuleClose === "function" && pop && pop.contains(link)) icapsuleClose(false);
+    effectJump(topic, target, function (found, exact) {
+      if (!found || !exact) toast(wsT("js.whiteboard.jump.itemmissing"));
+    });
+  }
+  doc.addEventListener("click", conversationBoardActivate);
+  doc.addEventListener("keydown", conversationBoardActivate);
+
+  // --- chat block actions (msgacts, dashboard.tmpl) ---------------------------
+  // Copy fetches the block's stored text from the entry text route
+  // (entry_text_route.go) and copies it quietly: the button confirms
+  // (data-done, with its pill pinned) for 1.6 s, so no toast doubles it. A
+  // batch's bubbles share one entry key; the route answers one text per
+  // bubble, in order, and the bubble's index picks its own. Where the async
+  // Clipboard API takes a pending item, the write starts inside the click,
+  // so a browser that ties clipboard writes to the gesture still allows it
+  // after the fetch; elsewhere the fetched text goes through copyText. A
+  // disabled action (rewind, edit) only shows its tooltip.
+  var ACT_CONFIRM_MS = 1600;
+  function entryText(msg) {
+    var holder = msg.closest("[data-entry]"), key = holder && holder.getAttribute("data-entry");
+    if (!key || !window.fetch) return Promise.reject(new Error("no entry"));
+    var index = holder === msg ? 0 : Array.prototype.indexOf.call(holder.querySelectorAll(".msg.user"), msg);
+    return fetch("/s/" + rid + "/entry?key=" + encodeURIComponent(key), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (ans) {
+      var text = ans && ans.blocks && ans.blocks[index];
+      if (typeof text !== "string") throw new Error("no text");
+      return text;
+    });
+  }
+  function copyEntry(msg) {
+    var text = entryText(msg);
+    function viaCopyText() { return text.then(function (s) { return copyText(s, true); }); }
+    if (window.ClipboardItem && window.isSecureContext && navigator.clipboard && navigator.clipboard.write) {
+      var item = null;
+      try { item = new ClipboardItem({ "text/plain": text.then(function (s) { return new Blob([s], { type: "text/plain" }); }) }); } catch (e) { item = null; }
+      if (item) return navigator.clipboard.write([item]).then(function () { return true; }, viaCopyText);
+    }
+    return viaCopyText();
+  }
+  // actConfirm shows b's tooltip (a disabled action), or its done state with
+  // its pill pinned (a copy), for ACT_CONFIRM_MS.
+  function actConfirm(b, done) {
+    var bar = b.parentNode;
+    clearTimeout(b.wsActTimer);
+    b.setAttribute(done ? "data-done" : "data-tipshow", "");
+    if (done) bar.setAttribute("data-pinned", "");
+    b.wsActTimer = setTimeout(function () {
+      b.removeAttribute("data-done");
+      b.removeAttribute("data-tipshow");
+      bar.removeAttribute("data-pinned");
+    }, ACT_CONFIRM_MS);
+  }
+  function msgActClick(e) {
+    var t = e.target, box = entriesBox();
+    var b = t && t.closest ? t.closest(".d-act") : null;
+    if (!b || !box || !box.contains(b)) return;
+    e.preventDefault();
+    if (b.getAttribute("aria-disabled") === "true") { actConfirm(b, false); return; }
+    if (b.getAttribute("data-act") !== "copy" || b.wsActBusy) return;
+    b.wsActBusy = true;
+    copyEntry(b.closest(".msg")).then(function (ok) {
+      b.wsActBusy = false;
+      if (!ok) throw new Error("copy refused");
+      actConfirm(b, true);
+    }).catch(function () {
+      b.wsActBusy = false;
+      toast(wsT("js.entry.copyfail"));
+    });
+  }
+  doc.addEventListener("click", msgActClick);
+
+  // --- older history: loaded a page at a time when scrolled to the top -------
+  // The region draws the newest entries; older ones come from the history
+  // route and are prepended with the scroll position kept. histBefore is the
+  // next page's cursor ("" asks for the newest page, so a page that drew no
+  // entries can still start loading); null takes it from the box's oldest
+  // entry. histReset forgets the cursor and the end once the box's oldest
+  // entry changed under it (evicted, or the box started over), and its epoch
+  // drops a page still in flight, which would no longer join what the box
+  // holds.
+  var histBefore = null, histEnd = false, histBusy = false, histEpoch = 0, histPromise = null;
+  function histReset() {
+    var s = liveCallStore(); s.map = Object.create(null); s.order = []; s.turnOpen = false;
+    histBefore = null; histEnd = false; histBusy = false; histPromise = null; histEpoch++; emitAuditEvent("ws-history-reset", {});
+  }
+  function fetchHistoryPage(opts) {
+    opts = opts || {};
+    if (histEnd || !window.fetch || !convo || (!opts.force && !visible(convo))) return Promise.resolve({ end: !!histEnd, skipped: true });
+    if (histBusy) return histPromise || Promise.resolve({ end: !!histEnd, skipped: true });
+    var box = entriesBox();
+    if (!box) return Promise.resolve({ end: true, skipped: true });
+    var prevOldest = firstEntryEl(box), prevOldestAt = prevOldest ? prevOldest.getAttribute("data-at") || "" : "";
+    if (histBefore === null) {
+      histBefore = prevOldest ? prevOldest.getAttribute("data-entry") || "" : "";
+    }
+    histBusy = true;
+    var epoch = histEpoch;
+    var url = "/s/" + rid + "/history?n=50" + (histBefore ? "&before=" + encodeURIComponent(histBefore) : "");
+    var p = fetch(url, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (res) {
+      if (epoch !== histEpoch) return { aborted: true, end: !!histEnd };
+      histBusy = false;
+      histPromise = null;
+      var h = convo.scrollHeight, top = convo.scrollTop;
+      var added = mergeEntries(box, frag(res.html || ""));
+      added.forEach(sweepOutImgs);
+      // Pagination supersedes any WS restoration queued before this fetch
+      // completed; its compensated reading position is now authoritative.
+      scrollRestore.delete(convo);
+      // Keep what the user was reading in place: the prepended height goes
+      // above the scroll offset.
+      var nextTop = top + (convo.scrollHeight - h);
+      if (typeof setConvoScrollTop === "function") setConvoScrollTop(nextTop);
+      else convo.scrollTop = nextTop;
+      mermaid(added);
+      if (res.before) histBefore = res.before;
+      if (res.end || !res.before) histEnd = true;
+      var nextOldest = firstEntryEl(box), nextOldestAt = nextOldest ? nextOldest.getAttribute("data-at") || "" : "";
+      emitAuditEvent("ws-history-page", { prevOldestAt: prevOldestAt, oldestAt: nextOldestAt, end: !!histEnd, empty: !nextOldest });
+      if (!opts.skipNearTop) nearTop();
+      return { added: added, end: !!histEnd };
+    }, function () {
+      // A failed fetch (daemon replaced, network) is retried on the next
+      // scroll to the top, after a pause.
+      if (epoch === histEpoch) {
+        histPromise = null;
+        setTimeout(function () { if (epoch === histEpoch) histBusy = false; }, 3000);
+      }
+      return { error: true, end: !!histEnd };
+    });
+    histPromise = p;
+    return p;
+  }
+  function loadHistory() { fetchHistoryPage(); }
+  // nearTop loads older entries when the conversation is scrolled to (or
+  // too short to scroll away from) its top.
+  function nearTop() { if (convo && visible(convo) && convo.scrollTop < 160) loadHistory(); }
+  if (convo) convo.addEventListener("scroll", nearTop);
+
+  // --- #entry=<key> jump: paginate up to 5 pages, highlight, or show notice --
+  var ENTRY_JUMP_MAX_PAGES = 5, ENTRY_FLASH_MS = 1800, ENTRY_NOTICE_MS = 4500;
+  var entryJumpEpoch = 0, entryJumpPending = "", entryNoticeEl = null, entryNoticeTimer = 0;
+  function parseEntryHash(h) {
+    var raw = String(h || "");
+    if (raw.charAt(0) === "#") raw = raw.slice(1);
+    var m = /(?:^|&)entry=([^&]+)/.exec(raw);
+    if (!m) return "";
+    try { return decodeURIComponent(m[1]).trim(); } catch (_) { return m[1].trim(); }
+  }
+  function entryJumpNotice(text) {
+    if (!convo) return;
+    if (!entryNoticeEl || !entryNoticeEl.isConnected) {
+      var wrap = doc.createElement("div");
+      wrap.className = "conv-entry-notice-wrap";
+      var pill = doc.createElement("div");
+      pill.className = "conv-entry-notice";
+      pill.setAttribute("role", "status");
+      pill.setAttribute("aria-live", "polite");
+      pill.hidden = true;
+      wrap.appendChild(pill);
+      convo.insertBefore(wrap, convo.firstChild);
+      entryNoticeEl = pill;
+    }
+    entryNoticeEl.textContent = text;
+    entryNoticeEl.hidden = false;
+    if (entryNoticeTimer) clearTimeout(entryNoticeTimer);
+    entryNoticeTimer = setTimeout(function () {
+      entryNoticeTimer = 0;
+      if (entryNoticeEl) entryNoticeEl.hidden = true;
+    }, ENTRY_NOTICE_MS);
+  }
+  function entryJumpRevealTarget(box, el, key) {
+    var target = el;
+    if (el.getAttribute && el.getAttribute("data-wb-folded") === "1") {
+      var turns = box.querySelectorAll("[data-conv-turn][data-replies]");
+      for (var i = 0; i < turns.length; i++) {
+        var ids = (turns[i].getAttribute("data-replies") || "").split(" ");
+        var idx = ids.indexOf(key);
+        if (idx >= 0) {
+          turns[i].open = true;
+          var clones = turns[i].querySelectorAll("[data-wb-clone]");
+          var exact = null;
+          for (var c = 0; c < clones.length; c++) {
+            if (clones[c].getAttribute && clones[c].getAttribute("data-wb-clone-entry") === key) { exact = clones[c]; break; }
+          }
+          target = exact || clones[idx] || clones[0] || turns[i];
+          break;
+        }
+      }
+    }
+    // A row inside a whiteboard-only cluster is hidden until its cluster opens.
+    if (typeof wbRevealClustered === "function") wbRevealClustered(box, target);
+    for (var p = target; p && p !== box; p = p.parentNode) {
+      if (p.tagName === "DETAILS") p.open = true;
+    }
+    return target;
+  }
+  function entryJumpFlash(target) {
+    if (!target || !target.classList) return;
+    target.classList.remove("conv-entry-flash");
+    void target.offsetWidth;
+    target.classList.add("conv-entry-flash");
+    clearTimeout(target.wsEntryFlashTimer);
+    target.wsEntryFlashTimer = setTimeout(function () {
+      target.classList.remove("conv-entry-flash");
+    }, ENTRY_FLASH_MS);
+  }
+  function entryJumpTo(key) {
+    if (!key || !convo) return Promise.resolve(false);
+    if (typeof shHidden !== "undefined" && shHidden) {
+      entryJumpPending = key;
+      return Promise.resolve(false);
+    }
+    entryJumpPending = "";
+    if (grid && typeof tabShown === "function" && !tabShown("convo")) {
+      if (typeof setTab === "function") setTab("convo");
+      if (typeof setCtab === "function") setCtab("convo");
+    }
+    var epoch = ++entryJumpEpoch;
+    var pages = 0;
+    function finishFound(box, el) {
+      if (epoch !== entryJumpEpoch) return false;
+      // Flush any pending async whiteboard-only fold before revealing/flashing
+      // so newly paginated replies are already cloned into their turn drawer.
+      if (typeof wbOnlyOn === "function" && wbOnlyOn() && typeof wbFoldSync === "function") wbFoldSync();
+      var target = entryJumpRevealTarget(box, el, key);
+      stick = false;
+      if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
+      if (typeof target.scrollIntoView === "function") {
+        target.scrollIntoView({ block: "center", behavior: typeof reducedMotion === "function" && reducedMotion() ? "instant" : "smooth" });
+      }
+      entryJumpFlash(target);
+      return true;
+    }
+    function step() {
+      if (epoch !== entryJumpEpoch) return Promise.resolve(false);
+      var box = entriesBox();
+      if (!box) return Promise.resolve(false);
+      var hit = entryKeys(box)[key];
+      if (hit) return Promise.resolve(finishFound(box, hit));
+      if (histEnd || pages >= ENTRY_JUMP_MAX_PAGES || !window.fetch) {
+        entryJumpNotice(wsT("js.conv.entry.not_found"));
+        return Promise.resolve(false);
+      }
+      var wait = histBusy && histPromise ? histPromise : null;
+      if (wait) {
+        return wait.then(function () { return step(); });
+      }
+      pages++;
+      return fetchHistoryPage({ force: true, skipNearTop: true }).then(function (res) {
+        if (epoch !== entryJumpEpoch) return false;
+        if (res && (res.aborted || res.error || res.skipped)) {
+          entryJumpNotice(wsT("js.conv.entry.not_found"));
+          return false;
+        }
+        return step();
+      });
+    }
+    return step();
+  }
+  function entryJumpFromHash(h) {
+    var key = parseEntryHash(h !== undefined ? h : location.hash);
+    if (!key) return Promise.resolve(false);
+    return entryJumpTo(key);
+  }
+  function entryJumpRunPending() {
+    if (!entryJumpPending) return;
+    var key = entryJumpPending;
+    entryJumpPending = "";
+    entryJumpTo(key);
+  }
+  if (typeof window !== "undefined") {
+    window.wsEntryJumpFromHash = entryJumpFromHash;
+    window.addEventListener("hashchange", function () { entryJumpFromHash(); });
+  }
+
+  // --- chat jump arrow (top-left of #convo) --------------------------------
+  // Single arrow that jumps to the user's most recent own message not
+  // currently visible in #convo; points up when above, down when below, and
+  // hides when the latest own message is already visible (or none exist).
+  function userJumpTarget(msgs, viewTop, viewBottom) {
+    var latest = null, rect = null;
+    for (var i = msgs.length - 1; i >= 0; i--) {
+      var r = msgs[i].getBoundingClientRect();
+      if (!r || (!r.width && !r.height)) continue;
+      latest = msgs[i];
+      rect = r;
+      break;
+    }
+    if (!latest) return null;
+    if (rect.bottom > viewTop && rect.top < viewBottom) return null;
+    return { el: latest, dir: rect.bottom <= viewTop ? "up" : "down" };
+  }
+  var userJumpBtn = null, userJumpCur = null, userJumpFrame = 0;
+  function ensureUserJump() {
+    if (!convo) return null;
+    if (userJumpBtn && userJumpBtn.isConnected) return userJumpBtn;
+    var wrap = doc.createElement("div");
+    wrap.className = "d-jump-wrap";
+    var btn = doc.createElement("button");
+    btn.type = "button";
+    btn.className = "d-jump-btn";
+    btn.hidden = true;
+    btn.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
+    btn.addEventListener("click", function () {
+      if (!userJumpCur || !userJumpCur.el || userJumpCur.el.isConnected === false) return;
+      stick = false;
+      if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
+      userJumpCur.el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
+    });
+    wrap.appendChild(btn);
+    convo.insertBefore(wrap, convo.firstChild);
+    userJumpBtn = btn;
+    return btn;
+  }
+  function updateUserJump() {
+    userJumpFrame = 0;
+    var btn = ensureUserJump();
+    if (!btn) return;
+    if (!visible(convo)) {
+      userJumpCur = null;
+      if (!btn.hidden) btn.hidden = true;
+      return;
+    }
+    var cr = convo.getBoundingClientRect();
+    var hit = userJumpTarget(convo.querySelectorAll(".msg.user"), cr.top, cr.bottom);
+    userJumpCur = hit;
+    var hide = !hit;
+    if (btn.hidden !== hide) btn.hidden = hide;
+    if (!hit) return;
+    if (btn.getAttribute("data-dir") !== hit.dir) btn.setAttribute("data-dir", hit.dir);
+    var tip = hit.dir === "down" ? wsT("js.convo.jump.down") : wsT("js.convo.jump.up");
+    if (btn.title !== tip) btn.title = tip;
+    if (btn.getAttribute("aria-label") !== tip) btn.setAttribute("aria-label", tip);
+  }
+  function scheduleUserJump() {
+    if (!convo || userJumpFrame) return;
+    userJumpFrame = requestAnimationFrame(updateUserJump);
+  }
+  if (convo) {
+    convo.addEventListener("scroll", scheduleUserJump, { passive: true });
+    window.addEventListener("resize", scheduleUserJump);
+    if (window.ResizeObserver) new ResizeObserver(scheduleUserJump).observe(convo);
+    if (window.MutationObserver) {
+      new MutationObserver(function (recs) {
+        if (recs.some(function (r) {
+          var n = r.target;
+          return !(n && n.closest && n.closest(".d-jump-wrap"));
+        })) scheduleUserJump();
+      }).observe(convo, { childList: true, subtree: true });
+    }
+    scheduleUserJump();
+  }
+
+  // mermaid draws every undrawn mermaid block, loading the shared script
+  // once; a call while it loads is covered by the draw its onload runs, and
+  // a failed load (daemon restarting) is retried by the next call. roots
+  // (an element or a list of them: what a swap just inserted) limits the
+  // look for undrawn blocks to them; omitted, the whole page is looked at.
+  var mermaidLoading = false;
+  function mermaid(roots) {
+    var list = roots == null ? [doc] : Array.isArray(roots) ? roots : [roots];
+    if (!window.wbMermaidFile || !list.some(function (r) { return !!r.querySelector("pre.mermaid:not([data-processed])"); })) return;
+    if (window.mermaid) { window.wbMermaid(); return; }
+    if (mermaidLoading) return;
+    mermaidLoading = true;
+    var s = doc.createElement("script");
+    s.src = window.wbMermaidFile; // relative: the server serves it beside the page
+    s.onload = function () { window.wbMermaid(); };
+    s.onerror = function () { mermaidLoading = false; s.parentNode.removeChild(s); };
+    doc.head.appendChild(s);
+  }
+
+  // --- closed topics past the board's cap: fetched on request ---------------
+  // The board renders the most recently closed topics up to its cap, then a
+  // show-more control naming the next index (data-closed-next); a click
+  // fetches the next page from the closed route into the control's place,
+  // ending with the next control when more remain. The fetched pages stay
+  // across board swaps (morphBoard).
+  function boardTopicPresent(name) {
+    return boardQ("section.topic[data-topic]").some(function (shown) { return shown.getAttribute("data-topic") === name; }) ||
+      !!(window.WsCards && window.WsCards.pinnedTopic(name));
+  }
+  function boardImageStamp() {
+    var marker = doc.querySelector('template[data-history-images]');
+    return marker && marker.getAttribute('data-history-images');
+  }
+  function loadClosed(btn) {
+    if (!window.fetch || btn.disabled) return;
+    btn.disabled = true;
+    var from = +btn.getAttribute("data-closed-next"), images = boardImageStamp();
+    return fetch("/s/" + rid + "/closed?from=" + from, { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (res) {
+      var page = frag(res.html || "").firstElementChild;
+      // A board swap meanwhile replaced the control, or moved the index it
+      // names (a topic closed or reopened): the page fetched may not follow
+      // what shows now, and the control is clicked again.
+      if (!btn.parentNode || !page || +btn.getAttribute("data-closed-next") !== from) { btn.disabled = false; return; }
+      if (images !== boardImageStamp()) { btn.disabled = false; return loadClosed(btn); }
+      // Pinned topics and closed topics materialized by a panel jump already
+      // stand on the board; slots retain their place in the page count.
+      q("section.topic[data-topic]", page).forEach(function (t) {
+        var name = t.getAttribute("data-topic");
+        if (!boardTopicPresent(name)) { boardPaged[name] = t.cloneNode(true); return; }
+        var s = doc.createElement("span");
+        s.className = "closed-slot";
+        s.hidden = true;
+        s.setAttribute("data-slot", name);
+        t.parentNode.replaceChild(s, t);
+      });
+      var kept = boardKeep();
+      btn.parentNode.replaceChild(page, btn);
+      watchBoard(page);
+      bandBoard(page);
+      if (window.WsCards && window.WsCards.decorate) window.WsCards.decorate();
+      restoreOpen(page);
+      if (window.wbBindBoard) window.wbBindBoard(page);
+      bindCapsuleNotes();
+      if (window.wbAgo) window.wbAgo(page);
+      mermaid(page);
+      if (kept) kept.h.apply();
+      if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+      if (typeof boardDialSync === "function") boardDialSync();
+      if (typeof syncWbUpdateItems === "function") syncWbUpdateItems();
+      return true;
+    }, function () { btn.disabled = false; return false; });
+  }
+

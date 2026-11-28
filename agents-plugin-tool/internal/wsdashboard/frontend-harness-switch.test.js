@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const leadPermSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissions.js', 'utf8');
+const leadMenuSrc = fs.readFileSync(__dirname + '/assets/dashboard-lead-menu.js', 'utf8');
 const leadsSrc = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
 const switchSrc = fs.readFileSync(__dirname + '/assets/dashboard-harness-switch.js', 'utf8');
 
@@ -189,10 +191,11 @@ function makeEnv(opts = {}) {
 
   vm.createContext(ctx);
   const sessAndGone =
-    extractSlice(leadsSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
-    extractSlice(leadsSrc, '  function leadErr(', '  // Shared by the child header') +
-    extractSlice(leadsSrc, '  function leadChoices(', '  // The session menu of the viewed hosted session') +
-    extractSlice(leadsSrc, '  var leadActions = new Set();', '  // leadFetch reads the viewed session') +
+    extractSlice(leadPermSrc, '  var LEAD_MODES =', '  // lead is the viewed hosted session') +
+    extractSlice(leadPermSrc, '  function leadErr(', '  // Shared by the child header') +
+    leadPermSrc.slice(leadPermSrc.indexOf('  function leadChoices(')) +
+    leadMenuSrc.slice(leadMenuSrc.indexOf('  var leadActions = new Set();')) +
+    extractSlice(leadsSrc, '  // leadGone reports', '  // leadFetch reads the viewed session') +
     extractSlice(leadsSrc, '  var quotaState = { busy: false, sig: "" };', '  // leadKey is the conversation');
 
   vm.runInContext(sessAndGone + '\n' + switchSrc, ctx);

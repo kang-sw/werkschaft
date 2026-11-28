@@ -1,0 +1,612 @@
+package wsagent
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+// refreshHeld reads only this conversation's inbox, never a global listing.
+// It lists the inbox on every call, since another process may add or claim
+// an entry, but opens only names it has not read yet: a held entry file is
+// never rewritten (wsinbox.ReadHeld), so a known name's kind stays valid.
+// The count is what wsinbox.Held would return: readable non-interrupt
+// entries. An unreadable entry is not remembered and is retried next time.
+func (c *conv) refreshHeld() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.r.opts.stateInboxRead != nil {
+		c.r.opts.stateInboxRead(c.rec.ReplyID)
+	}
+	names, err := wsinbox.Names(c.inbox)
+	if err != nil {
+		return
+	}
+	kinds := make(map[string]bool, len(names))
+	held := 0
+	for _, name := range names {
+		message, known := c.heldKinds[name]
+		if !known {
+			entry, err := wsinbox.ReadHeld(c.inbox, name)
+			if err != nil {
+				continue
+			}
+			message = !entry.Interrupt
+		}
+		kinds[name] = message
+		if message {
+			held++
+		}
+	}
+	c.heldKinds, c.held = kinds, held
+}
+
+func (c *conv) state() State { return c.stateWithKeyCheck(true) }
+
+func (c *conv) memoryState() State { return c.stateWithKeyCheck(false) }
+
+func (c *conv) stateWithKeyCheck(checkKey bool) State {
+	c.mu.Lock()
+	st := closedState(c.rec)
+	st.Status, st.ClosedAt = StatusIdle, ""
+	if c.turn {
+		st.Status = StatusRunning
+		if !c.closed && c.rec.Parent != nil && c.rec.TurnOpen {
+			st.TurnStartedAt = c.rec.TurnStartedAt
+		}
+	}
+	if c.closed {
+		st.Status, st.ClosedAt = StatusClosed, c.rec.ClosedAt
+		if c.rec.ClosedAt == "" && c.rec.handedOff() {
+			st.Status, st.HandedOffAt = StatusHandedOff, c.rec.HandedOffAt
+			st.ResumeCommand = c.r.resumeCommand(c.rec, c.dir)
+		}
+	}
+	st.WakeBlocked = !c.closed && (c.releasedLocked() != "" || c.r.deadBindingRefusal(c.rec, "") != nil)
+	st.Process = c.proc != nil
+	st.ConvHistoryAccess = c.rec.ConvHistoryAccess
+	if c.proc != nil {
+		st.ConvHistoryAccessEffective = c.convHistoryAccessEffective
+	} else {
+		st.ConvHistoryAccessEffective = c.rec.ConvHistoryAccess
+	}
+	selfSafe := c.safeStopSelfLocked()
+	replyID, isLead := c.rec.ReplyID, c.rec.Lead
+	st.Holding = c.holding && !c.closed
+	st.HoldingShell = st.Holding && c.holdingShell
+	st.Hidden = c.hidden
+	if c.rec.Lead && !c.closed {
+		st.Lifecycle = wsdashboard.SessionAsleep
+		if c.hidden {
+			st.Lifecycle = wsdashboard.SessionArchived
+		} else if c.proc != nil {
+			st.Lifecycle = wsdashboard.SessionActiveOn
+		}
+	} else if c.childWaitingLocked() {
+		st.Lifecycle = wsdashboard.SessionChildWaiting
+	}
+	st.Held = c.held + len(c.rec.Mail) + len(c.rec.Queued) + len(c.rec.Reports)
+	st.Error = c.lastErr
+	if c.unrequestedCmdWarn != "" {
+		st.Error = appendDiagnostic(st.Error, c.unrequestedCmdWarn)
+	}
+	if c.rejoinKeyPending && checkKey {
+		if err := c.r.opts.LeadKeys.EnsureLead(c.rec.Root, c.rec.WSKey); err != nil {
+			st.Error = appendDiagnostic(st.Error, "rejoin ws session key (advisory): "+err.Error())
+		} else {
+			c.rejoinKeyPending = false
+		}
+	}
+	st.ContextTokens = c.contextTokens
+	st.ContextWindow, st.ContextCompaction = c.contextWindow, cloneUsageCompaction(c.contextCompaction)
+	st.Compacting, st.Compactions, st.CompactOrigin = c.cmpActive && !c.closed, c.cmpCount, c.cmpLast
+	if c.observed != nil {
+		observed := *c.observed
+		st.Observed = &observed
+	}
+	st.Observations = append([]wslive.ModelObservation(nil), c.observations...)
+	st.Batches = c.batches
+	if c.turn && !c.closed {
+		st.OutputTps = c.outputTps
+	}
+	st.BackgroundTasks = c.bgTasks
+	st.Background, st.Monitors = copyCount(c.background), copyCount(c.monitors)
+	if c.rec.Lead {
+		st.ActiveMode, st.ActionNeeded = c.activeMode, c.actionNeeded
+		st.DashboardControlAccess = c.rec.DashboardControlAccess
+		if c.proc != nil && !c.closed {
+			st.DashboardControlAccessEffective = c.dashboardControlEffective
+		} else {
+			st.DashboardControlAccessEffective = c.rec.DashboardControlAccess
+		}
+		st.Approvals = append([]ApprovalRequest(nil), c.approvals...)
+		if c.failure != nil {
+			f := *c.failure
+			st.Failure = &f
+		}
+		st.QuotaContinuation = cloneQuotaContinuation(c.rec.QuotaContinuation)
+		st.MCPBroken = slices.Clone(c.mcpBroken)
+	}
+	if c.caps != nil {
+		caps := c.caps.clone()
+		st.Capabilities = &caps
+	}
+	if !c.rec.Lead {
+		st.PermissionLevel = c.workerPermissionLevel
+		st.PermissionSource = c.workerPermissionSource
+		if st.PermissionLevel != "" {
+			st.PermissionEnforcement = c.r.permissionPolicy(c.rec.Backend).quality(st.PermissionLevel, "")
+		}
+	}
+	st.IsChild = c.r.isChildRecord(c.rec)
+	if c.rec.Lead {
+		st = c.r.permissionState(st, c.rec, c.dir)
+	}
+	c.mu.Unlock()
+	if selfSafe {
+		st.SafeStop = c.r.descendantsAllowSafeStop(replyID, isLead)
+	}
+	return st
+}
+
+func (c *conv) record() Record {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rec
+}
+
+// update changes the record under mu and persists it; wmu keeps the
+// writes in the order of the changes.
+func (c *conv) update(fn func(rec *Record)) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	fn(&c.rec)
+	c.syncStateLocked()
+	c.mu.Unlock()
+	if c.deferRecordPersist {
+		return nil
+	}
+	return c.persistRecord()
+}
+
+// writeRecord persists rec via the test hook (when set) and runner store.
+// Caller holds wmu.
+func (c *conv) writeRecord(rec Record) error {
+	if c.onPersistRecord != nil {
+		if err := c.onPersistRecord(rec); err != nil {
+			if c.r != nil && c.r.opts.Log != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
+			}
+			return err
+		}
+	}
+	err := c.r.persistAgentRecord(c.dir, rec)
+	if err != nil && c.r != nil && c.r.opts.Log != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
+	}
+	return err
+}
+
+// persistRecord requires wmu, so an immediate write also flushes deferred sends
+// without letting an older copy overwrite a newer change.
+func (c *conv) persistRecord() error {
+	if c.deferRecordPersist {
+		c.recordDirty = true
+		return nil
+	}
+	err := c.writeRecord(c.record())
+	c.recordDirty = err != nil
+	return err
+}
+
+func (c *conv) flushRecord() {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	if c.recordDirty {
+		c.persistRecord()
+	}
+}
+
+func (c *conv) setStatus(fn func()) {
+	c.mu.Lock()
+	fn()
+	c.syncStateLocked()
+	c.mu.Unlock()
+}
+
+// writeRegistration writes the conversation's row and reports whether it
+// did. A lead's row may have been taken by a terminal login (the session
+// then is that harness's), so its write is one step with the check that
+// the row is still the daemon's (lockRow): a row found taken is left as it
+// is.
+func (c *conv) writeRegistration() bool {
+	rec := c.record()
+	var previousRow *wsdashboard.Registration
+	if rec.Lead {
+		unlock, previous, ok := c.lockRowRead()
+		if !ok {
+			return false
+		}
+		defer unlock()
+		if previous != nil {
+			previousRow = previous
+		}
+	}
+	// Take the timestamp after the lead's row lock. A heartbeat sweep that won
+	// the flock first therefore cannot be rolled back by this full-row write.
+	now := c.r.opts.Now()
+	reg := registration(rec, now)
+	// WriteRegistration normalizes this default before persisting it.
+	reg.SchemaVersion = 1
+	if rec.Lead {
+		reg.HostStopped = rec.HostPID == 0 && !c.spawning
+		// The holder manager writes the last exit independently of the
+		// runner's heartbeat; a regenerated row must not discard it.
+		if previousRow != nil {
+			reg.HostExitCode = previousRow.HostExitCode
+			reg.HostExitSignal = previousRow.HostExitSignal
+			reg.HostExitReason = previousRow.HostExitReason
+			reg.HostStoppedAt = previousRow.HostStoppedAt
+		}
+	}
+	// Reuse only the row already read under the lead's ownership lock, not
+	// process-local evidence: a spawn needs a real reservation on disk.
+	if previousRow != nil {
+		previous := *previousRow
+		previous.HeartbeatAt = reg.HeartbeatAt
+		if previous == reg {
+			c.setLastRow(reg)
+			return true // no semantic change: nothing to write or announce
+		}
+	} else if last, ok := c.lastRow(); ok && !rec.Lead {
+		last.HeartbeatAt = reg.HeartbeatAt
+		if last == reg {
+			return true
+		}
+	}
+	err := wsdashboard.WriteRegistration(c.r.opts.Dir, reg)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: registration write: %v\n", rec.ReplyID, err)
+		return false
+	}
+	c.setLastReg(now)
+	c.setLastRow(reg)
+	c.r.notify(rec.ReplyID, rec.Root)
+	return true
+}
+
+// lastRow is the row this conversation last wrote or found equal on disk; a
+// write of a row equal to it (heartbeat aside) is skipped.
+func (c *conv) lastRow() (wsdashboard.Registration, bool) {
+	c.regMu.Lock()
+	defer c.regMu.Unlock()
+	return c.lastWritten, c.haveWritten
+}
+
+func (c *conv) setLastRow(reg wsdashboard.Registration) {
+	c.regMu.Lock()
+	c.lastWritten, c.haveWritten = reg, true
+	c.regMu.Unlock()
+}
+
+func (c *conv) isForeign() bool { return c.foreignRow.Load() }
+
+func (c *conv) markForeign() { c.foreignRow.Store(true) }
+
+func (c *conv) lastRegAt() time.Time {
+	c.regMu.Lock()
+	defer c.regMu.Unlock()
+	return c.lastReg
+}
+
+func (c *conv) setLastReg(now time.Time) {
+	c.regMu.Lock()
+	c.lastReg = now
+	c.regMu.Unlock()
+}
+
+func (c *conv) regDue(now time.Time) bool {
+	return now.Sub(c.lastRegAt()) >= wsdashboard.HeartbeatInterval
+}
+
+// rowForeign reports whether a session's row, as read, is no longer the
+// daemon's: it exists and is neither a hosted nor an agent row. A terminal
+// harness that logged in with the session's key while no process of the
+// daemon's ran rewrote it (a hand to the terminal). A missing or unreadable
+// row is the daemon's to write.
+func rowForeign(dir, replyID string) bool {
+	return isForeignRow(wsdashboard.ReadRegistration(dir, replyID))
+}
+
+// isForeignRow is rowForeign's test of a row as read.
+func isForeignRow(row wsdashboard.Registration, err error) bool {
+	// An agent row is no terminal's either, since a terminal login never
+	// writes Agent: a daemon of a release that knew no hosted lead served
+	// the session as an agent conversation while it ran, and its row is
+	// the daemon's to take back.
+	return err == nil && !row.Hosted && !row.Agent
+}
+
+// lockRow takes a lead session's row lock and checks the row is still the
+// daemon's: the step every row write, mail claim, and spawn is guarded by.
+// It returns the lock's release and true to go on. False means nothing may
+// be done now: the row is a terminal harness's (foreignRow is set, and the
+// loop lets the session go), or the lock could not be taken (logged; the
+// caller's next try asks again).
+func (c *conv) lockRow() (unlock func(), ok bool) {
+	unlock, _, ok = c.lockRowRead()
+	return unlock, ok
+}
+
+// lockRowRead is lockRow that also returns the row it checked under the
+// lock (nil when missing or unreadable), so a caller that needs the row
+// reads it once per lock: the live writer takes this lock for every ring
+// and snapshot write (lockSummaryWriter).
+func (c *conv) lockRowRead() (unlock func(), row *wsdashboard.Registration, ok bool) {
+	if c.isForeign() {
+		return nil, nil, false
+	}
+	flockUnlock, err := wsdashboard.LockRegistration(c.r.opts.Dir, c.rec.ReplyID)
+	if err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+		return nil, nil, false
+	}
+	c.rowHeld.Add(1)
+	c.rowReads.Add(1)
+	unlock = func() {
+		c.rowHeld.Add(-1)
+		flockUnlock()
+	}
+	read, err := wsdashboard.ReadRegistration(c.r.opts.Dir, c.rec.ReplyID)
+	if isForeignRow(read, err) {
+		c.markForeign()
+		unlock()
+		return nil, nil, false
+	}
+	if err == nil {
+		row = &read
+	}
+	return unlock, row, true
+}
+
+// checkRow reads a lead session's row between its own writes, without the
+// lock, so a hand to the terminal shows within a heartbeat. Nothing is
+// decided on this read alone: every guarded step checks again under the
+// lock, and the row leaves the daemon only through a terminal login, which
+// never gives it back.
+func (c *conv) checkRow() {
+	if !c.rec.Lead || c.isForeign() {
+		return
+	}
+	// One stat, not a read: the daemon owns the row and writes it only on a
+	// change it records (setRowStamp). A different mtime or size means another
+	// writer (a terminal login) replaced it, and only then is it read.
+	path := wsdashboard.RegistrationPath(c.r.opts.Dir, c.rec.ReplyID)
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	stamp := rowStamp{mod: info.ModTime().UnixNano(), size: info.Size()}
+	c.regMu.Lock()
+	known, same := c.rowStampSet, c.rowStampV == stamp
+	c.regMu.Unlock()
+	if known && same {
+		return
+	}
+	if rowForeign(c.r.opts.Dir, c.rec.ReplyID) {
+		c.markForeign()
+		return
+	}
+	c.regMu.Lock()
+	c.rowStampSet, c.rowStampV = true, stamp
+	c.regMu.Unlock()
+}
+
+type rowStamp struct {
+	mod  int64
+	size int64
+}
+
+// release lets a lead session go to the terminal harness that took its
+// row: the process and its holder end (the login was accepted only with no
+// live process), mail claimed and not delivered goes back to the session's
+// mailbox, held dashboard messages are dropped as a close drops them, and
+// the record becomes a handed-off one, which no daemon start serves again.
+// The row is the terminal's: nothing here writes it. The loop ends after
+// (settle), which stops the mail watch.
+func (c *conv) release() {
+	c.stopProcess("")
+	if err := c.retireHolder(); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
+	}
+	mail := c.rec.Mail
+	if len(mail) > 0 && c.r.opts.Mail != nil {
+		if err := c.r.opts.Mail.Return(c.rec.Root, c.rec.WSKey, mail); err != nil {
+			// Kept in the record: a later takeover delivers it.
+			fmt.Fprintf(c.r.opts.Log, "agent %s: return claimed mail: %v\n", c.rec.ReplyID, err)
+		} else {
+			mail = nil
+		}
+	}
+	c.stopQuotaTimer()
+	c.update(func(rec *Record) {
+		rec.HandedOffAt = c.r.opts.Now().UTC().Format(time.RFC3339)
+		rec.Mail = mail
+		rec.QuotaContinuation = nil
+		rec.PendingCompaction = nil
+		c.closed = true
+	})
+	c.syncHost(false)
+	c.dropHeld()
+	c.live.setAdapter("")
+	rec := c.record()
+	st := c.memoryState()
+	c.r.mu.Lock()
+	if c.r.convs[rec.ReplyID] == c {
+		delete(c.r.convs, rec.ReplyID)
+		c.r.liveOwners.CompareAndDelete(rec.ReplyID, c)
+	}
+	c.r.closed[rec.ReplyID] = rec
+	if c.r.closedRows == nil {
+		c.r.closedRows = map[string]State{}
+	}
+	c.r.closedRows[rec.ReplyID] = st
+	c.r.mu.Unlock()
+	fmt.Fprintf(c.r.opts.Log, "agent %s: handed to a terminal session\n", rec.ReplyID)
+	c.r.notify(rec.ReplyID, rec.Root)
+}
+
+// dropHeld drops the dashboard messages held for a conversation that takes
+// no more turns, the ones drained and still queued, and its pending
+// interrupt requests.
+func (c *conv) dropHeld() []wsinbox.Record {
+	if len(c.rec.Queued) > 0 {
+		c.update(func(rec *Record) { rec.Queued = nil })
+	}
+	removed := 0
+	var dropped []wsinbox.Record
+	if held, err := wsinbox.Held(c.inbox); err == nil {
+		for _, rec := range held {
+			if _, err := wsinbox.Cancel(c.inbox, rec.Name); err == nil {
+				removed++
+				dropped = append(dropped, rec)
+			}
+		}
+		c.cutoverInstructionLeft(dropped)
+	}
+	c.inboxMutated(removed)
+	_, _ = wsinbox.DrainInterrupt(c.inbox)
+	c.setStatus(func() { c.held = 0 })
+	return dropped
+}
+
+// apply applies a wslive event and tells the daemon when it wrote. quiet
+// (a replayed holder record) applies it to the state alone.
+func (c *conv) apply(ev wslive.Event, quiet ...bool) {
+	replayed := len(quiet) > 0 && quiet[0]
+	c.applyMode(ev, replayed, false)
+}
+
+// applyCoalesced applies a mapper status whose immediately following TurnEnd
+// is its recovery boundary, avoiding a redundant file-only snapshot rewrite.
+func (c *conv) applyCoalesced(ev wslive.Event, quiet bool) {
+	c.applyMode(ev, quiet, true)
+}
+
+func (c *conv) applyMode(ev wslive.Event, quiet, coalesceTurnEnd bool) {
+	if c.stageAgyNativeReplay(ev, quiet) {
+		return
+	}
+	if ev.Kind == wslive.KindCompact && !quiet && c.compactOrigin != "" {
+		// A compaction ws requested is recorded as that request's origin, not
+		// the harness's own trigger: a harness reports the command that ran
+		// it ("manual") whoever sent it.
+		ev.Trigger = c.compactOrigin
+		if ev.Phase == wslive.CompactEnd || ev.Phase == wslive.CompactFailed {
+			defer func() { c.compactOrigin = "" }()
+		}
+	}
+	if !quiet {
+		c.observeCompaction(ev)
+	}
+	if ev.Kind == wslive.KindStatus && ev.Context != nil && ev.Context.Compaction == nil {
+		if !quiet {
+			c.refreshCompaction()
+		}
+		if comp := c.usageCompaction(ev.Context.Window); comp != nil {
+			ctx := *ev.Context
+			ctx.Compaction = comp
+			ev.Context = &ctx
+		}
+	}
+	if ev.Kind == wslive.KindReset {
+		c.spawnDirty = true
+		if !quiet {
+			c.passive.clearAdvisory()
+		}
+	}
+	usageChanged := false
+	if ev.Kind == wslive.KindStatus {
+		c.setStatus(func() {
+			if ctx := ev.Context; ctx != nil {
+				// An explicit unknown context (e.g. after compaction) clears
+				// the previous figure in the row as well as the child's band.
+				tokens := float64(0)
+				if ctx.Tokens != nil {
+					tokens = float64(*ctx.Tokens)
+				}
+				if tokens >= 0 && tokens <= wslive.MaxContextTokens && (c.contextTokens == nil || *c.contextTokens != tokens) {
+					c.contextTokens, usageChanged = &tokens, true
+				}
+				if ctx.Window > 0 && (c.contextWindow != ctx.Window || !reflect.DeepEqual(c.contextCompaction, ctx.Compaction)) {
+					comp := cloneUsageCompaction(ctx.Compaction)
+					c.contextWindow, c.contextCompaction, usageChanged = ctx.Window, comp, true
+				}
+			}
+			if rate := ev.OutputTps; rate != nil && *rate >= 0 && *rate <= wslive.MaxOutputTps && (c.outputTps == nil || *c.outputTps != *rate) {
+				v := *rate
+				c.outputTps, usageChanged = &v, true
+			}
+		})
+	}
+	// A native subagent row (agy, Codex) publishes RAM-only through the live
+	// slot, under the in-memory ownership fence, and never calls the
+	// recovery writer itself: it reaches disk with the next heartbeat or
+	// turn-end write, so a chatty child costs no file touches on the event
+	// path.
+	nativeRow := ev.Kind == wslive.KindAgent && wslive.NativeAgentID(ev.AgentID)
+	if quiet {
+		c.live.applyQuiet(ev)
+	} else if nativeRow {
+		c.live.applyRAM(ev)
+	} else if coalesceTurnEnd {
+		c.live.applyCoalesced(ev)
+	} else {
+		c.live.apply(ev)
+	}
+	if ev.Kind == wslive.KindStatus && ev.Observed != nil {
+		observations := c.live.st.ObservedResponses("")
+		c.setStatus(func() {
+			if !reflect.DeepEqual(c.observations, observations) {
+				c.observations, usageChanged = observations, true
+			}
+		})
+		if own := c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Observed; own != nil {
+			c.setStatus(func() {
+				if c.observed == nil || !reflect.DeepEqual(*c.observed, own.Current) {
+					observed := own.Current
+					c.observed, usageChanged = &observed, true
+				}
+			})
+		}
+	}
+	activityChanged := false
+	if (ev.Kind == wslive.KindAgent && ev.AgentID == "" && ev.Batches != nil) || ev.Kind == wslive.KindReset || ev.Kind == wslive.KindTurnEnd || ev.Kind == wslive.KindReply {
+		batches := c.live.st.Snapshot(c.r.opts.Now().UnixMilli()).Lead.Batches
+		c.setStatus(func() {
+			if !reflect.DeepEqual(c.batches, batches) {
+				c.batches, activityChanged = batches, true
+			}
+		})
+	}
+	if usageChanged || activityChanged {
+		c.watched()
+	}
+}
+
+// snapshotCoverage is the holder records the live state applied, for the
+// recovery file (liveWriter.coverage): every whole line of the current
+// holder through c.seq. A rejoin's replay writes no file until it folded
+// what it staged (liveWriter.diskHold), so c.seq, already at the holder's
+// mark while it runs, is never written ahead of the state. Loop-owned
+// fields, read on the loop like every snapshot write.
+func (c *conv) snapshotCoverage() (string, uint64) {
+	return c.rec.HolderID, c.seq
+}
