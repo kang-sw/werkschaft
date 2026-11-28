@@ -4,12 +4,13 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '../assets');
 const trackerRenderSrc = fs.readFileSync(path.join(assetsDir, 'tracker-render.js'), 'utf8');
 const trackerMountSrc = fs.readFileSync(path.join(assetsDir, 'tracker-mount.js'), 'utf8');
 const dashboardRailSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-rail.js'), 'utf8');
-const dashboardLifecycleSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-lifecycle.js'), 'utf8');
+const dashboardLifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const shellSrc = fs.readFileSync(path.join(assetsDir, 'shell.js'), 'utf8');
 
 function extractFn(source, name, endMarker) {
