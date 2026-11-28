@@ -13,7 +13,6 @@ import (
 
 const (
 	companionPackVRMSchema   = "ws-companion-vrm/v1"
-	companionPackRenderer2D  = "2d"
 	companionPackRendererVRM = "vrm"
 
 	companionVrmAssetCap  = 32 << 20
@@ -48,14 +47,12 @@ func validCompanionVRMAsset(name string) bool {
 	return validCompanionRaster(name) || validCompanionVRMFile(name) || validCompanionVRMAFile(name)
 }
 
-func companionAssetCapFor(schema, name string) int {
-	if schema == companionPackVRMSchema {
-		switch {
-		case validCompanionVRMFile(name):
-			return companionVrmAssetCap
-		case validCompanionVRMAFile(name):
-			return companionVrmaAssetCap
-		}
+func companionAssetCapFor(_, name string) int {
+	switch {
+	case validCompanionVRMFile(name):
+		return companionVrmAssetCap
+	case validCompanionVRMAFile(name):
+		return companionVrmaAssetCap
 	}
 	return companionAssetCap
 }
@@ -247,21 +244,4 @@ func validateCompanionVRMA(data []byte) error {
 		return errors.New("GLB extensions.VRMC_vrm_animation must be a JSON object")
 	}
 	return nil
-}
-
-// peekCompanionManifestSchema extracts only the top-level "schema" string from
-// a raw pack.json payload without running full validation.
-func peekCompanionManifestSchema(raw []byte) string {
-	if !utf8.Valid(raw) {
-		return ""
-	}
-	obj, err := parseCompanionObject(raw)
-	if err != nil {
-		return ""
-	}
-	var schema string
-	if err := obj.field("schema", &schema); err != nil {
-		return ""
-	}
-	return schema
 }

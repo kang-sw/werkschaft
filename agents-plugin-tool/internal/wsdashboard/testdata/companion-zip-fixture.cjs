@@ -73,4 +73,29 @@ function zip(files) {
   return Buffer.concat([...locals, dir, end]);
 }
 
-module.exports = { png, zip };
+// vrm1 builds a minimal valid GLB 2.0 container carrying the VRMC_vrm 1.0 extension.
+function vrm1(seed = 1) {
+  const jsonText = JSON.stringify({
+    asset: { version: '2.0' },
+    extensions: { VRMC_vrm: { specVersion: '1.0' } },
+    extras: { seed }
+  });
+  const jsonRaw = Buffer.from(jsonText, 'utf8');
+  const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
+  const jsonChunk = Buffer.concat([jsonRaw, Buffer.alloc(jsonPad, 0x20)]);
+  const binChunk = Buffer.from([seed & 0xff, 1, 2, 3]);
+  const total = 12 + 8 + jsonChunk.length + 8 + binChunk.length;
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0); // 'glTF'
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(total, 8);
+  const jsonHead = Buffer.alloc(8);
+  jsonHead.writeUInt32LE(jsonChunk.length, 0);
+  jsonHead.writeUInt32LE(0x4e4f534a, 4); // 'JSON'
+  const binHead = Buffer.alloc(8);
+  binHead.writeUInt32LE(binChunk.length, 0);
+  binHead.writeUInt32LE(0x004e4942, 4); // 'BIN\0'
+  return Buffer.concat([header, jsonHead, jsonChunk, binHead, binChunk]);
+}
+
+module.exports = { png, vrm1, zip };

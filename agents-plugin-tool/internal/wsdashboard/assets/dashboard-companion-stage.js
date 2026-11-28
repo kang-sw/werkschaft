@@ -1,16 +1,13 @@
 (function (C) {
   "use strict";
-  const { clamp, mix, finite } = C;
+  const { clamp, mix } = C;
   const landmarks = ["composer-top", "whiteboard-ask", "hud-roster"];
-  const dragSnapLandmarks = ["composer-top", "whiteboard-ask", "hud-roster"];
   const RAIL_MIN_WIDTH = 1600;
   const VRM_BREAKOUT_FPS = 60;
   const VRM_ACTIVE_FPS = 30;
   const VRM_IDLE_FPS = 6;
   const VRM_IDLE_AFTER_MS = 5000;
   const VRM_SPLITTER_TRIM_PX = 4;
-  // The companion config payload fields the rig's wardrobe reads.
-  const wardrobeFields = ["outfit", "hair", "eyes", "attachments", "palette"];
   const railRowSelector = ".rs[data-rid]";
   let mountedRailObserver, mountedStage = null;
 
@@ -106,9 +103,9 @@
   }
 
   function resizeControl(grip, options, currentSize, changed, limits = {}) {
-    const key = limits.key || "ws.companion.size";
-    const minSize = limits.min ?? 64;
-    const maxSize = limits.max ?? 240;
+    const key = limits.key || "ws.companion.vrmHeight";
+    const minSize = limits.min ?? 152;
+    const maxSize = limits.max ?? 360;
     const isActive = limits.active || (() => true);
     const invertX = !!limits.invertX;
     const verticalOnly = !!limits.verticalOnly;
@@ -222,6 +219,8 @@
     const cancel = new AbortController(), options = { signal: cancel.signal };
     const node = doc.createElement("div");
     node.className = "ws-companion";
+    node.dataset.renderer = "none";
+    node.dataset.dock = "hidden";
     const hit = doc.createElement("div");
     hit.className = "ws-companion-hit";
     const character = doc.createElement("button");
@@ -235,20 +234,17 @@
     stageOverlay.className = "ws-companion-stage-overlay";
     stageOverlay.setAttribute("aria-hidden", "true");
     stageOverlay.hidden = true;
-    const canvas = doc.createElement("canvas");
-    canvas.setAttribute("aria-hidden", "true");
     const vrmContainer = doc.createElement("div");
     vrmContainer.className = "ws-companion-vrm-wrap";
     vrmContainer.setAttribute("aria-hidden", "true");
     vrmContainer.hidden = true;
     stageOverlay.append(vrmContainer);
-    character.append(canvas);
     const grip = doc.createElement("div");
     grip.className = "ws-companion-resize";
     grip.tabIndex = 0;
     grip.setAttribute("role", "slider");
     grip.setAttribute("aria-label", wsT("js.companion.resize"));
-    grip.setAttribute("aria-valuemin", "64");
+    grip.setAttribute("aria-valuemin", "152");
     const gear = doc.createElement("button");
     gear.type = "button";
     gear.className = "ws-companion-gear";
@@ -304,7 +300,6 @@
     knockFxLayer.setAttribute("aria-hidden", "true");
     hit.append(character, laptopHit, knockFxLayer, grip, chatBtn, gear);
     hit.hidden = true;
-    const ctx = canvas.getContext("2d");
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", character.title);
@@ -312,22 +307,22 @@
     node.append(stageOverlay, hit, menu);
     doc.body.append(node);
 
-    let model, sharedPack = null, rig, view, runner = C.scenarioRunner(), timing = C.timing(), fxContext = null;
+    let model = null, rig = null, view = null, runner = C.scenarioRunner(), timing = C.timing();
     let state = window.WsShell.companionContext();
     let activeRid = root.dataset.rid || "", posture = { activity: "idle", rid: "" }, switchedAt = -Infinity;
     let markedRid, railMark;
     const railEvents = railSignals(), pairs = signalPairs();
-    let currentConfig = config, preset = config.preset;
+    let currentConfig = config;
     let frame = 0, idleTimer = 0, last = 0, now = 0, viewStart = 0, lastBusy = 0, nextIdle = 45000;
     let lastVrmRenderAt = -Infinity, lastVrmActivityAt = 0, vrmIdleMode = false, vrmBreakoutActive = false, vrmTargetFps = VRM_ACTIVE_FPS, lastVrmGazeX = 0, lastVrmGazeY = 0;
     let vrmRailVisible = false, cursorSeen = false, lastVrmW = 0, lastVrmH = 0, lastVrmDpr = 0;
     let lastVrmVw = 0, lastVrmVh = 0, lastVrmAnchorLeft = NaN, lastVrmAnchorTop = NaN;
-    let beat = null, viewBeat, viewPlaying, prop, fx, propCanvas, propCtx, decoration, fxWidth = 36, fxHeight = 24, lastCount;
+    let beat = null, viewBeat = null, viewPlaying = null, fx = null, decoration = null, fxWidth = 36, fxHeight = 24, lastCount = null;
     const quipCtrl = C.quip?.create?.(node, doc) || null;
     let lastQuipPlaying = null, lastQuipText = "", wasVrmSpeaking = false;
     let size = 96, vrmHeight = 240, dpr = 1, vw = 0, vh = 0, dirty = true;
     let frameElement = null, frameInput = null, frameBox = null;
-    let home = { x: 60, y: 96 }, arrived = false, custom = null, drag = null, suppressClick = false;
+    let home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
     let vrmPointer = null, lastVrmPointer = null, hitArea = "";
     let companionHover = false;
     let lastLaptopHitBox = null;
@@ -338,11 +333,8 @@
     // latest phone snapshot once a rig mounts unless a newer snapshot came.
     let pendingPhoneGesture = "";
     const wideMq = typeof window.matchMedia === "function" ? window.matchMedia("(min-width: 1600px)") : null;
-    const physics = { swing: 0, swingVel: 0 };
-    const beatOrigin = { x: 0, y: 0 };
-    const position = { x: 0, y: 0 }, cursor = { x: 0, y: 0 }, gaze = { x: 0, y: 0, prop: false };
-    const propPosition = { x: 0, y: 0 }, propStart = { x: 0, y: 0 }, propEnd = { x: 0, y: 0 };
-    const physical = {}, propFrame = {}, bodyBox = {};
+    const position = { x: 0, y: 0 }, cursor = { x: 0, y: 0 }, gaze = { x: 0, y: 0 };
+    const bodyBox = {};
     const guards = { routeKind: "home", pose: "stand", idleMs: 0 };
     let marks = Object.create(null);
 
@@ -356,13 +348,69 @@
     }
 
     // The focus report carries the session this stage shows and the pack it
-    // renders; before the first pack is drawn nothing is reported.
+    // renders; when no VRM pack is active, empty pack is reported.
     function reportFocus() { C.focus?.show(activeRid, model?.id || ""); }
     function notice(key) { window.WsToast?.show(wsT("js.companion." + key), { kind: "notice" }); }
-    const loader = C.packLoader((pack, shared) => {
-      const nextIsVrm = pack.renderer === "vrm";
+
+    function clearStage() {
+      abortVrmBreakout("pack-cleared");
+      if (rig && typeof rig.dispose === "function") rig.dispose();
+      rig = null;
+      model = null;
+      view = null;
+      beat = null;
+      viewBeat = null;
+      viewPlaying = null;
+      fx = null;
+      lastCount = null;
+      vrmRailVisible = false;
+      vrmIdleMode = false;
+      vrmBreakoutActive = false;
+      vrmPointer = null;
+      lastVrmPointer = null;
+      lastVrmW = 0;
+      lastVrmH = 0;
+      lastVrmDpr = 0;
+      lastVrmVw = 0;
+      lastVrmVh = 0;
+      lastVrmAnchorLeft = NaN;
+      lastVrmAnchorTop = NaN;
+      clearRailDock();
+      setHitArea("");
+      node.dataset.pack = "";
+      node.dataset.rev = "";
+      node.dataset.renderer = "none";
+      node.dataset.dock = "hidden";
+      node.dataset.avoiding = "0";
+      node.removeAttribute("data-render-mode");
+      stageOverlay.hidden = true;
+      vrmContainer.hidden = true;
+      hit.hidden = true;
+      syncLaptopHit();
+      controls.close();
+      if (decoration) decoration.hidden = true;
+      quipCtrl?.hide?.();
+      lastQuipPlaying = null;
+      lastQuipText = "";
+      if (frame) { cancelAnimationFrame(frame); frame = 0; }
+      if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+      last = 0;
+      lastVrmRenderAt = -Infinity;
+      home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
+      reportFocus();
+    }
+
+    const loader = C.packLoader(pack => {
+      if (!pack || pack.renderer !== "vrm") {
+        clearStage();
+        return;
+      }
       const makeAdapter = C.makeVrmAdapter || C.makeVrmRig;
-      const next = nextIsVrm ? makeAdapter(pack, {
+      if (typeof makeAdapter !== "function") {
+        clearStage();
+        return;
+      }
+      const next = makeAdapter(pack, {
         onReady: () => {
           if (!vrmRailVisible) { next.pause?.(); return; }
           syncLaptopHit(next.getLaptopBounds?.());
@@ -402,14 +450,11 @@
             schedule();
           }
         }
-      }) : C.makeRig(pack, shared, preset, currentConfig);
-      // Prepare the neutral body and its tint cache before replacing the active rig.
+      });
       next.view("stand", null, "idle", []);
       const prevRig = rig;
-      const switchedRenderer = (prevRig?.renderer || "2d") !== (next.renderer || "2d");
       if (prevRig && prevRig !== next && typeof prevRig.dispose === "function") prevRig.dispose();
       model = pack;
-      sharedPack = shared || null;
       rig = next;
       replayPhoneToRig();
       runner = C.scenarioRunner(pack.manifest.scenarios);
@@ -417,17 +462,10 @@
       if (now - switchedAt < 900) runner.fire("route.switch", switchedAt, guards);
       viewBeat = null;
       dirty = true;
-      if (switchedRenderer) {
-        custom = null;
-        arrived = false;
-      }
       node.dataset.pack = pack.id;
       node.dataset.rev = pack.rev;
-      node.dataset.renderer = nextIsVrm ? "vrm" : "2d";
-      canvas.hidden = nextIsVrm;
-      vrmContainer.hidden = !nextIsVrm;
-      stageOverlay.hidden = !nextIsVrm;
-      if (propCanvas && nextIsVrm) propCanvas.hidden = true;
+      node.dataset.renderer = "vrm";
+      vrmContainer.hidden = false;
       vrmRailVisible = false;
       lastVrmW = 0;
       lastVrmH = 0;
@@ -437,35 +475,29 @@
       lastVrmAnchorLeft = NaN;
       lastVrmAnchorTop = NaN;
       clearRailDock();
-      if (nextIsVrm) {
-        layout();
-        const slotEl = rail?.querySelector("#rail-companion-slot");
-        const sr = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
-        const anchorW = Math.max(160, Math.round(sr && sr.width > 0 ? sr.width : size));
-        const anchorH = Math.max(140, Math.round(sr && sr.height > 0 ? sr.height : vrmHeight));
-        const anchorL = sr && Number.isFinite(sr.left) && sr.width > 0 ? sr.left : Math.max(0, home.x - anchorW / 2);
-        const anchorT = sr && Number.isFinite(sr.top) && sr.height > 0 ? sr.top : Math.max(0, home.y - anchorH);
-        const nextDpr = Math.min(dpr, 2);
-        next.mount?.(vrmContainer, {
-          width: anchorW,
-          height: anchorH,
-          dpr: nextDpr,
-          viewport: { width: Math.max(64, Math.round(vw || window.innerWidth || anchorW)), height: Math.max(64, Math.round(vh || window.innerHeight || anchorH)), dpr: nextDpr },
-          anchorRect: { left: anchorL, top: anchorT, width: anchorW, height: anchorH }
-        });
-        if (vrmRailVisible) {
-          markVrmActivity();
-          stageOverlay.hidden = false;
-          hit.hidden = false;
-        } else {
-          next.pause?.();
-          stageOverlay.hidden = true;
-          hit.hidden = true;
-        }
-      } else {
-        layout();
-        stageOverlay.hidden = true;
+      layout();
+      const slotEl = rail?.querySelector("#rail-companion-slot");
+      const sr = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
+      const anchorW = Math.max(160, Math.round(sr && sr.width > 0 ? sr.width : size));
+      const anchorH = Math.max(140, Math.round(sr && sr.height > 0 ? sr.height : vrmHeight));
+      const anchorL = sr && Number.isFinite(sr.left) && sr.width > 0 ? sr.left : Math.max(0, home.x - anchorW / 2);
+      const anchorT = sr && Number.isFinite(sr.top) && sr.height > 0 ? sr.top : Math.max(0, home.y - anchorH);
+      const nextDpr = Math.min(dpr, 2);
+      next.mount?.(vrmContainer, {
+        width: anchorW,
+        height: anchorH,
+        dpr: nextDpr,
+        viewport: { width: Math.max(64, Math.round(vw || window.innerWidth || anchorW)), height: Math.max(64, Math.round(vh || window.innerHeight || anchorH)), dpr: nextDpr },
+        anchorRect: { left: anchorL, top: anchorT, width: anchorW, height: anchorH }
+      });
+      if (vrmRailVisible) {
+        markVrmActivity();
+        stageOverlay.hidden = false;
         hit.hidden = false;
+      } else {
+        next.pause?.();
+        stageOverlay.hidden = true;
+        hit.hidden = true;
       }
       reportFocus();
       if (!menu.hidden) controls.rebuild();
@@ -475,38 +507,27 @@
     function placeMenu() {
       if (menu.hidden) return;
       controls.measure();
-      const charH = isVrm() ? vrmHeight : size;
       const rightEdge = position.x + (bodyBox.width || size) / 2 + 6;
-      const bottomEdge = (Number.isFinite(bodyBox.y) ? bodyBox.y : position.y - charH) + (bodyBox.height || charH);
+      const bottomEdge = (Number.isFinite(bodyBox.y) ? bodyBox.y : position.y - vrmHeight) + (bodyBox.height || vrmHeight);
       controls.place(rightEdge, bottomEdge, vw, vh);
     }
 
     const controls = C.quickMenu(node, character, menu, options, {
-      returnHome, resetSize, mute, applyPreset, notice, openSettings,
+      returnHome, resetSize, mute, applyPreset: () => {}, notice, openSettings,
       extraTriggers: [laptopHit],
       onOpen() {
         placeMenu();
         if (isVrm() && vrmRailVisible) { markVrmActivity(); schedule(); }
       },
-      presets: () => ({ available: Object.keys(model?.manifest.presets || {}), preset }),
+      presets: () => ({ available: [], preset: "" }),
       async reloadPack() {
         await loader.reload(cancel.signal);
         if (!cancel.signal.aborted) requestPack(true);
       }
     });
 
-    // apply takes a live config broadcast. A wardrobe change re-dresses the
-    // loaded rig in place; the rig clears its view and tint caches.
     function apply(next) {
-      const changed = currentConfig.preset !== next.preset;
-      const dressed = wardrobeFields.some(field => currentConfig[field] !== next[field]);
       currentConfig = next;
-      if (changed) applyPreset(next.preset);
-      if (dressed && rig) {
-        rig.setWardrobe(next);
-        viewBeat = null;
-        schedule();
-      }
       requestPack();
     }
 
@@ -549,7 +570,7 @@
       if (pendingPhoneGesture) {
         const g = pendingPhoneGesture;
         pendingPhoneGesture = "";
-        if (isVrm()) rig.triggerGesture?.(g);
+        rig.triggerGesture?.(g);
       }
     }
 
@@ -631,13 +652,13 @@
         }
         return hasMood;
       }
-      const directed = C.directedCommand(payload, model, sharedPack, runner);
-      if (isVrm() && typeof payload.gesture === "string" && payload.gesture) {
+      const directed = C.directedCommand(payload, model, runner);
+      if (typeof payload.gesture === "string" && payload.gesture) {
         rig.triggerGesture?.(payload.gesture);
       }
       const breakoutMode = payload.breakout === "bleed" || payload.breakout === "roam" ? payload.breakout : "";
       let breakoutStarted = false;
-      if (isVrm() && breakoutMode && vrmRailVisible && !doc.hidden && !isModalDimActive()) {
+      if (breakoutMode && vrmRailVisible && !doc.hidden && !isModalDimActive()) {
         rig.triggerBreakout?.(breakoutMode, {
           target: payload.breakout_target || payload.breakoutTarget || "",
           reason: "directed-" + breakoutMode,
@@ -646,7 +667,7 @@
         breakoutStarted = true;
       }
       if (!directed) {
-        if ((isVrm() && typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
+        if ((typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
           markVrmActivity();
           schedule();
           return true;
@@ -655,26 +676,16 @@
       }
       runner.direct(directed.beats, now, directed.ttl, directed.id);
       viewBeat = null;
-      if (isVrm()) markVrmActivity();
+      markVrmActivity();
       schedule();
       return true;
     }
 
-    function applyPreset(id) {
-      if (preset === id) return;
-      preset = id;
-      rig?.setPreset(id);
-      viewBeat = null;
-      if (!menu.hidden) controls.rebuild();
-      schedule();
-    }
-
     function requestPack(force) {
-      loader.load(currentConfig.pack || "default", state, force);
+      loader.load(currentConfig.pack || "", state, force);
     }
 
     function reset(id, switched) {
-      if (custom?.mark) custom = { x: position.x, y: position.y };
       activeRid = id || "";
       state = window.WsShell.companionContext(activeRid ? "session" : "home");
       marks = Object.create(null);
@@ -766,7 +777,6 @@
       }
     }
 
-    const sizing = resizeControl(grip, options, () => size, invalidated, { active: () => !isVrm() });
     const vrmSizing = resizeControl(grip, options, () => vrmHeight, invalidated, {
       key: "ws.companion.vrmHeight",
       min: 152,
@@ -776,8 +786,7 @@
     });
 
     function resetSize() {
-      if (isVrm()) vrmSizing.reset();
-      else sizing.reset();
+      vrmSizing.reset();
       controls.close();
     }
 
@@ -801,37 +810,30 @@
     }
 
     function syncLaptopHit(boundsOverride) {
-      const dock = node.dataset.dock || "";
-      if (hit.hidden || (isVrm() && (!vrmRailVisible || activeVrmRenderMode() === "roam")) || (!isVrm() && dock !== "rail-2d")) {
+      if (hit.hidden || !isVrm() || !vrmRailVisible || activeVrmRenderMode() === "roam") {
         applyLaptopHitStyle(true, 0, 0, 0, 0, "");
         return;
       }
-      const hitW = Math.max(0, Math.round(bodyBox.width > 0 ? bodyBox.width : (isVrm() ? Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX) : size)));
-      const hitH = Math.max(0, Math.round(bodyBox.height > 0 ? bodyBox.height : (isVrm() ? vrmHeight : size)));
+      const hitW = Math.max(0, Math.round(bodyBox.width > 0 ? bodyBox.width : Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX)));
+      const hitH = Math.max(0, Math.round(bodyBox.height > 0 ? bodyBox.height : vrmHeight));
       if (hitW < 24 || hitH < 24) {
         applyLaptopHitStyle(true, 0, 0, 0, 0, "");
         return;
       }
-      if (isVrm()) {
-        const b = boundsOverride !== undefined ? boundsOverride : rig?.getLaptopBounds?.();
-        if (b && Number.isFinite(b.width) && Number.isFinite(b.height) && b.width > 0 && b.height > 0) {
-          const pad = 4;
-          const rawX = Number.isFinite(b.viewportX) && Number.isFinite(bodyBox.x) ? Math.round(b.viewportX - bodyBox.x) : Math.round(b.x || 0);
-          const rawY = Number.isFinite(b.viewportY) && Number.isFinite(bodyBox.y) ? Math.round(b.viewportY - bodyBox.y) : Math.round(b.y || 0);
-          const x1 = clamp(rawX - pad, 0, Math.max(0, hitW - 24));
-          const y1 = clamp(rawY - pad, 0, Math.max(0, hitH - 20));
-          const x2 = clamp(rawX + Math.round(b.width) + pad, x1 + 24, hitW);
-          const y2 = clamp(rawY + Math.round(b.height) + pad, y1 + 20, hitH);
-          applyLaptopHitStyle(false, x1, y1, x2 - x1, y2 - y1, "projected");
-          return;
-        }
-        const fw = Math.min(hitW, Math.max(48, Math.round(hitW * 0.64)));
-        const fh = Math.min(hitH, Math.max(32, Math.round(hitH * 0.24)));
-        applyLaptopHitStyle(false, Math.round((hitW - fw) * 0.5), Math.max(0, hitH - fh - 2), fw, fh, "fallback");
+      const b = boundsOverride !== undefined ? boundsOverride : rig?.getLaptopBounds?.();
+      if (b && Number.isFinite(b.width) && Number.isFinite(b.height) && b.width > 0 && b.height > 0) {
+        const pad = 4;
+        const rawX = Number.isFinite(b.viewportX) && Number.isFinite(bodyBox.x) ? Math.round(b.viewportX - bodyBox.x) : Math.round(b.x || 0);
+        const rawY = Number.isFinite(b.viewportY) && Number.isFinite(bodyBox.y) ? Math.round(b.viewportY - bodyBox.y) : Math.round(b.y || 0);
+        const x1 = clamp(rawX - pad, 0, Math.max(0, hitW - 24));
+        const y1 = clamp(rawY - pad, 0, Math.max(0, hitH - 20));
+        const x2 = clamp(rawX + Math.round(b.width) + pad, x1 + 24, hitW);
+        const y2 = clamp(rawY + Math.round(b.height) + pad, y1 + 20, hitH);
+        applyLaptopHitStyle(false, x1, y1, x2 - x1, y2 - y1, "projected");
         return;
       }
-      const fw = Math.min(hitW, Math.max(40, Math.round(hitW * 0.64)));
-      const fh = Math.min(hitH, Math.max(24, Math.round(hitH * 0.30)));
+      const fw = Math.min(hitW, Math.max(48, Math.round(hitW * 0.64)));
+      const fh = Math.min(hitH, Math.max(32, Math.round(hitH * 0.24)));
       applyLaptopHitStyle(false, Math.round((hitW - fw) * 0.5), Math.max(0, hitH - fh - 2), fw, fh, "fallback");
     }
 
@@ -925,17 +927,8 @@
       }
     }
 
-    let beforeUnreg = null;
-    function setBeforeUnreg(el) {
-      if (beforeUnreg === el) return;
-      beforeUnreg?.removeAttribute("data-companion-before-unreg");
-      beforeUnreg = el || null;
-      beforeUnreg?.setAttribute("data-companion-before-unreg", "");
-    }
-
     function clearRailDock() {
       rail?.removeAttribute("data-companion-dock");
-      setBeforeUnreg(null);
       rail?.style.removeProperty("--companion-slot");
       const slotEl = rail?.querySelector("#rail-companion-slot");
       if (slotEl) slotEl.hidden = true;
@@ -983,138 +976,105 @@
       dpr = window.devicePixelRatio || 1;
       frameBox = frameElement?.getBoundingClientRect();
       if (!menu.hidden) controls.measure();
-      if (isVrm()) {
-        const wide = vw >= RAIL_MIN_WIDTH && (!wideMq || wideMq.matches) && root?.getAttribute?.("data-rail-collapsed") !== "true";
-        const railRect = rail?.getBoundingClientRect();
-        const slotEl = rail?.querySelector("#rail-companion-slot");
-        const railStyle = rail && typeof getComputedStyle === "function" ? getComputedStyle(rail) : null;
-        const railShown = !!(wide && rail && slotEl && railRect && railRect.width > 0 && railRect.height > 0 &&
-          (!railStyle || (railStyle.visibility !== "hidden" && railStyle.display !== "none")));
-        if (!railShown) {
-          hideVrmForNarrow();
-          home = { x: 0, y: 0, vrm: true, rail: false, hidden: true, avoiding: false };
-          return;
-        }
-        const wasVisible = vrmRailVisible;
-        vrmRailVisible = true;
-        custom = null;
-        drag = null;
-        const defaultH = computeRailVrmHeight(railRect);
-        const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || vh) * 0.48)));
-        const targetH = Math.round(vrmSizing.value(defaultH, Math.max(vw, 400), maxRailH + 24));
-        const slotCss = targetH + "px";
-        if (rail.style.getPropertyValue("--companion-slot") !== slotCss) rail.style.setProperty("--companion-slot", slotCss);
-        if (rail.dataset.companionDock !== "rail-slot") rail.dataset.companionDock = "rail-slot";
-        setBeforeUnreg(null);
-        if (slotEl.hidden) slotEl.hidden = false;
-        const slotRect = slotEl.getBoundingClientRect();
-        const nextW = Math.max(160, Math.round(slotRect.width || railRect.width));
-        const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() ? targetH : (slotRect.height || targetH)));
-        const nextVw = Math.max(64, Math.round(vw));
-        const nextVh = Math.max(64, Math.round(vh));
-        const nextDpr = Math.min(dpr, 2);
-        const anchorLeft = Number.isFinite(slotRect.left) && slotRect.width > 0 ? slotRect.left : railRect.left;
-        const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
-        const anchorTop = Number.isFinite(slotRect.top) && slotRect.height > 0 ? slotRect.top : (anchorBottom - nextH);
-        const prevHomeX = home.x;
-        const prevHomeY = home.y;
-        let slotChanged = false;
-        size = nextW;
-        vrmHeight = nextH;
-        const viewportChanged = nextVw !== lastVrmVw || nextVh !== lastVrmVh || nextDpr !== lastVrmDpr;
-        const anchorChanged = nextW !== lastVrmW || nextH !== lastVrmH ||
-          !Number.isFinite(lastVrmAnchorLeft) || Math.abs(anchorLeft - lastVrmAnchorLeft) > 0.5 ||
-          !Number.isFinite(lastVrmAnchorTop) || Math.abs(anchorTop - lastVrmAnchorTop) > 0.5;
-        if (typeof rig?.setViewport === "function" && typeof rig?.setAnchorRect === "function") {
-          if (viewportChanged) {
-            lastVrmVw = nextVw;
-            lastVrmVh = nextVh;
-            lastVrmDpr = nextDpr;
-            rig.setViewport(nextVw, nextVh, nextDpr);
-            slotChanged = true;
-          }
-          if (anchorChanged) {
-            lastVrmW = nextW;
-            lastVrmH = nextH;
-            lastVrmAnchorLeft = anchorLeft;
-            lastVrmAnchorTop = anchorTop;
-            rig.setAnchorRect({ left: anchorLeft, top: anchorTop, width: nextW, height: nextH });
-            slotChanged = true;
-          }
-        } else if (nextW !== lastVrmW || nextH !== lastVrmH || nextDpr !== lastVrmDpr) {
-          lastVrmW = nextW;
-          lastVrmH = nextH;
-          lastVrmDpr = nextDpr;
-          rig?.resize?.(size, vrmHeight, nextDpr);
-          slotChanged = true;
-        }
-        home = { x: anchorLeft + size / 2, y: anchorBottom, vrm: true, rail: true, hidden: false, avoiding: false };
-        if (Math.abs(home.x - prevHomeX) > 0.5 || Math.abs(home.y - prevHomeY) > 0.5) slotChanged = true;
-        position.x = home.x;
-        position.y = home.y;
-        arrived = true;
-        node.dataset.dock = "rail-slot";
+      if (!isVrm()) {
+        clearRailDock();
+        vrmRailVisible = false;
+        stageOverlay.hidden = true;
+        hit.hidden = true;
+        node.dataset.dock = "hidden";
         node.dataset.avoiding = "0";
-        if (slotChanged && wasVisible && !doc.hidden) {
-          markVrmActivity();
-          lastVrmRenderAt = -Infinity;
-        }
-        if (!wasVisible) {
-          stageOverlay.hidden = false;
-          hit.hidden = false;
-          if (!doc.hidden) {
-            rig?.resume?.();
-            markVrmActivity();
-          }
-        }
-        if (latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(latestPhoneSnap)) rig?.setPhoneState?.(latestPhoneSnap);
-        if (slotChanged || !wasVisible) {
-          bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
-          bodyBox.height = vrmHeight;
-          bodyBox.x = anchorLeft;
-          bodyBox.y = anchorBottom - vrmHeight;
-          syncLaptopHit();
-        }
-        window.WsCompanionMessenger?.reposition?.();
-        return;
-      }
-      node.dataset.avoiding = "0";
-      setHitArea("");
-      const slotEl = rail?.querySelector("#rail-companion-slot");
-      if (slotEl && !slotEl.hidden) slotEl.hidden = true;
-      const rect = rail?.getBoundingClientRect();
-      const open = vw >= RAIL_MIN_WIDTH || root.classList.contains("rail-open");
-      const railStyle = rail && typeof getComputedStyle === "function" ? getComputedStyle(rail) : null;
-      const docked = rect && open && rect.right > 0 && (!railStyle || railStyle.visibility !== "hidden");
-      if (!docked) {
-        node.dataset.dock = "viewport";
-        rail?.removeAttribute("data-companion-dock");
-        setBeforeUnreg(null);
-        size = sizing.value(clamp(Math.min(vw - 24, vh - 24), 48, 104), vw, vh);
-        const composer = marks["composer-top"];
-        home = composer ? {
-          x: clamp(composer.left + size / 2, 12 + size / 2, vw - size / 2),
-          y: clamp(composer.y - 2, size, vh - 12)
-        } : { x: 12 + size / 2, y: vh - 12, corner: true };
+        home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
         syncLaptopHit();
         return;
       }
-
-      node.dataset.dock = "rail-2d";
-      size = sizing.value(clamp(Math.min(rect.width * 0.44, rect.height * 0.36), 88, 152), vw, vh);
-      const footer = rail.querySelector(".rfoot, .r-config-global");
-      const reserve = !custom && !drag;
-      const slot = Math.ceil(size) + 4;
-      rail.style.setProperty("--companion-slot", slot + "px");
-      setBeforeUnreg(null);
-      if (reserve) {
-        rail.dataset.companionDock = "footer";
-      } else {
-        rail.removeAttribute("data-companion-dock");
+      const wide = vw >= RAIL_MIN_WIDTH && (!wideMq || wideMq.matches) && root?.getAttribute?.("data-rail-collapsed") !== "true";
+      const railRect = rail?.getBoundingClientRect();
+      const slotEl = rail?.querySelector("#rail-companion-slot");
+      const railStyle = rail && typeof getComputedStyle === "function" ? getComputedStyle(rail) : null;
+      const railShown = !!(wide && rail && slotEl && railRect && railRect.width > 0 && railRect.height > 0 &&
+        (!railStyle || (railStyle.visibility !== "hidden" && railStyle.display !== "none")));
+      if (!railShown) {
+        hideVrmForNarrow();
+        home = { x: 0, y: 0, vrm: true, rail: false, hidden: true, avoiding: false };
+        return;
       }
-      const divider = footer?.getBoundingClientRect().top ?? rect.bottom;
-      home = { x: rect.left + rect.width / 2, y: divider - 2, rail: true };
-      syncLaptopHit();
+      const wasVisible = vrmRailVisible;
+      vrmRailVisible = true;
+      const defaultH = computeRailVrmHeight(railRect);
+      const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || vh) * 0.48)));
+      const targetH = Math.round(vrmSizing.value(defaultH, Math.max(vw, 400), maxRailH + 24));
+      const slotCss = targetH + "px";
+      if (rail.style.getPropertyValue("--companion-slot") !== slotCss) rail.style.setProperty("--companion-slot", slotCss);
+      if (rail.dataset.companionDock !== "rail-slot") rail.dataset.companionDock = "rail-slot";
+      if (slotEl.hidden) slotEl.hidden = false;
+      const slotRect = slotEl.getBoundingClientRect();
+      const nextW = Math.max(160, Math.round(slotRect.width || railRect.width));
+      const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() ? targetH : (slotRect.height || targetH)));
+      const nextVw = Math.max(64, Math.round(vw));
+      const nextVh = Math.max(64, Math.round(vh));
+      const nextDpr = Math.min(dpr, 2);
+      const anchorLeft = Number.isFinite(slotRect.left) && slotRect.width > 0 ? slotRect.left : railRect.left;
+      const anchorBottom = Number.isFinite(slotRect.bottom) && slotRect.height > 0 ? slotRect.bottom : railRect.bottom;
+      const anchorTop = Number.isFinite(slotRect.top) && slotRect.height > 0 ? slotRect.top : (anchorBottom - nextH);
+      const prevHomeX = home.x;
+      const prevHomeY = home.y;
+      let slotChanged = false;
+      size = nextW;
+      vrmHeight = nextH;
+      const viewportChanged = nextVw !== lastVrmVw || nextVh !== lastVrmVh || nextDpr !== lastVrmDpr;
+      const anchorChanged = nextW !== lastVrmW || nextH !== lastVrmH ||
+        !Number.isFinite(lastVrmAnchorLeft) || Math.abs(anchorLeft - lastVrmAnchorLeft) > 0.5 ||
+        !Number.isFinite(lastVrmAnchorTop) || Math.abs(anchorTop - lastVrmAnchorTop) > 0.5;
+      if (typeof rig?.setViewport === "function" && typeof rig?.setAnchorRect === "function") {
+        if (viewportChanged) {
+          lastVrmVw = nextVw;
+          lastVrmVh = nextVh;
+          lastVrmDpr = nextDpr;
+          rig.setViewport(nextVw, nextVh, nextDpr);
+          slotChanged = true;
+        }
+        if (anchorChanged) {
+          lastVrmW = nextW;
+          lastVrmH = nextH;
+          lastVrmAnchorLeft = anchorLeft;
+          lastVrmAnchorTop = anchorTop;
+          rig.setAnchorRect({ left: anchorLeft, top: anchorTop, width: nextW, height: nextH });
+          slotChanged = true;
+        }
+      } else if (nextW !== lastVrmW || nextH !== lastVrmH || nextDpr !== lastVrmDpr) {
+        lastVrmW = nextW;
+        lastVrmH = nextH;
+        lastVrmDpr = nextDpr;
+        rig?.resize?.(size, vrmHeight, nextDpr);
+        slotChanged = true;
+      }
+      home = { x: anchorLeft + size / 2, y: anchorBottom, vrm: true, rail: true, hidden: false, avoiding: false };
+      if (Math.abs(home.x - prevHomeX) > 0.5 || Math.abs(home.y - prevHomeY) > 0.5) slotChanged = true;
+      position.x = home.x;
+      position.y = home.y;
+      node.dataset.dock = "rail-slot";
+      node.dataset.avoiding = "0";
+      if (slotChanged && wasVisible && !doc.hidden) {
+        markVrmActivity();
+        lastVrmRenderAt = -Infinity;
+      }
+      if (!wasVisible) {
+        stageOverlay.hidden = false;
+        hit.hidden = false;
+        if (!doc.hidden) {
+          rig?.resume?.();
+          markVrmActivity();
+        }
+      }
+      if (latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(latestPhoneSnap)) rig?.setPhoneState?.(latestPhoneSnap);
+      if (slotChanged || !wasVisible) {
+        bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
+        bodyBox.height = vrmHeight;
+        bodyBox.x = anchorLeft;
+        bodyBox.y = anchorBottom - vrmHeight;
+        syncLaptopHit();
+      }
+      window.WsCompanionMessenger?.reposition?.();
     }
 
     function invalidated() {
@@ -1163,10 +1123,6 @@
     window.addEventListener("resize", invalidated, options);
     wideMq?.addEventListener?.("change", invalidated, options);
 
-    function target() {
-      return custom?.mark ? marks[custom.mark] || custom : custom || home;
-    }
-
     function railLandmark(id) {
       if (markedRid === id) return railMark;
       markedRid = id;
@@ -1193,95 +1149,52 @@
     }
 
     function measureCharacter() {
-      if (isVrm()) {
-        if (activeVrmRenderMode() === "roam") {
-          const cb = rig?.getCharacterBounds?.();
-          if (cb && Number.isFinite(cb.viewportX) && Number.isFinite(cb.viewportY) && cb.width > 0 && cb.height > 0) {
-            bodyBox.x = cb.viewportX;
-            bodyBox.y = cb.viewportY;
-            bodyBox.width = cb.width;
-            bodyBox.height = cb.height;
-            return;
-          }
+      if (activeVrmRenderMode() === "roam") {
+        const cb = rig?.getCharacterBounds?.();
+        if (cb && Number.isFinite(cb.viewportX) && Number.isFinite(cb.viewportY) && cb.width > 0 && cb.height > 0) {
+          bodyBox.x = cb.viewportX;
+          bodyBox.y = cb.viewportY;
+          bodyBox.width = cb.width;
+          bodyBox.height = cb.height;
+          return;
         }
-        // Trim 4px on the right so Variant D .rail-splitter (left: calc(--rail-w - 4px)) is never blocked.
-        bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
-        bodyBox.height = vrmHeight;
-        bodyBox.x = position.x + physical.tx * size - size / 2;
-        bodyBox.y = position.y + physical.lift * vrmHeight - vrmHeight;
-        return;
       }
-      const v = view, b = v.bounds;
-      const width = (b[2] - b[0]) * size, height = (b[3] - b[1]) * size;
-      const perching = v.pose === "perched" && (home.rail || custom?.mark);
-      const bottom = perching ? v.seat ?? b[3] : b[3];
-      bodyBox.width = width;
-      bodyBox.height = height;
-      bodyBox.x = position.x + physical.tx * size - width / 2;
-      bodyBox.y = position.y + (physical.lift + b[1] - bottom) * size;
+      // Trim 4px on the right so Variant D .rail-splitter (left: calc(--rail-w - 4px)) is never blocked.
+      bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
+      bodyBox.height = vrmHeight;
+      bodyBox.x = position.x - size / 2;
+      bodyBox.y = position.y - vrmHeight;
     }
 
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     function placeCharacter(seconds, extra) {
-      if (isVrm()) {
-        rig.setGaze?.(gaze);
-        view.render(seconds, gaze, beat.stage === "pendulum-drag" ? physics : null, extra);
-        // Re-read bodyBox after view.render so a natural roam->docked or modalDim
-        // transition inside coLead.step() updates hit geometry on the exact same frame.
-        const { x, y, width, height } = bodyBox;
-        const wStr = width + "px";
-        const hStr = height + "px";
-        const tStr = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
-        if (wStr !== lastHitW) { hit.style.width = wStr; lastHitW = wStr; }
-        if (hStr !== lastHitH) { hit.style.height = hStr; lastHitH = hStr; }
-        if (tStr !== lastHitTransform) { hit.style.transform = tStr; lastHitTransform = tStr; }
-        controls.place(position.x + width / 2 + 6, y + height, vw, vh);
-        return;
-      }
-      const { x, y, width, height } = bodyBox, b = view.bounds;
-      const widthPixels = Math.ceil(size * dpr);
-      if (canvas.width !== widthPixels || canvas.height !== widthPixels) canvas.width = canvas.height = widthPixels;
-      const art = view.render(seconds, gaze, beat.stage === "pendulum-drag" && view.articulatedDrag ? physics : null);
-      ctx.clearRect(0, 0, widthPixels, widthPixels);
-      ctx.drawImage(art, 0, 0, widthPixels, widthPixels);
-      hit.style.width = width + "px";
-      hit.style.height = height + "px";
-      hit.style.transform = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
-      if (node.dataset.dock === "rail-2d") {
-        const w2 = Math.round(width) + "px", h2 = Math.round(height) + "px";
-        if (w2 !== lastHitW || h2 !== lastHitH) { lastHitW = w2; lastHitH = h2; syncLaptopHit(); }
-      }
-      canvas.style.width = canvas.style.height = size + "px";
-      canvas.style.left = -b[0] * size + "px";
-      canvas.style.top = -b[1] * size + "px";
+      rig.setGaze?.(gaze);
+      view.render(seconds, gaze, null, extra);
+      // Re-read bodyBox after view.render so a natural roam->docked or modalDim
+      // transition inside coLead.step() updates hit geometry on the exact same frame.
+      const { x, y, width, height } = bodyBox;
+      const wStr = width + "px";
+      const hStr = height + "px";
+      const tStr = "translate3d(" + x + "px," + y + "px,0) rotate(0rad) scale(1,1)";
+      if (wStr !== lastHitW) { hit.style.width = wStr; lastHitW = wStr; }
+      if (hStr !== lastHitH) { hit.style.height = hStr; lastHitH = hStr; }
+      if (tStr !== lastHitTransform) { hit.style.transform = tStr; lastHitTransform = tStr; }
       controls.place(position.x + width / 2 + 6, y + height, vw, vh);
     }
 
     function propAction(item) { return typeof item === "string" ? item : item?.id; }
 
-    function propBehavior(selector, data) {
-      const motion = selector?.motion || data.behavior || "attach";
-      return C.own(timing.prop, motion) ? motion : C.own(timing.prop, data.behavior) ? data.behavior : "attach";
-    }
-
     function setBeat(next, playing) {
       viewBeat = next;
       viewPlaying = playing;
       beat = next;
-      beatOrigin.x = position.x;
-      beatOrigin.y = position.y;
       viewStart = now;
-      const propId = propAction(next.prop);
-      const attach = rig.prop(propId);
-      const attached = attach.data && propBehavior(next.prop, attach.data) === "attach" &&
-        (!attach.data.anchor || attach.data.anchor === "behind-head" || attach.data.anchor === "body");
       const renderPose = next.pose || "stand";
-      view = rig.view(renderPose, next.gesture, next.expression || "idle", attached ? [propId] : []);
+      view = rig.view(renderPose, next.gesture, next.expression || "idle", []);
       markVrmActivity();
       node.dataset.pose = view.pose;
       node.dataset.scenario = playing?.entry.id || "";
-      prop = !attached && attach.data ? attach : null;
-      const rawFx = rig.prop(propAction(next.fx), "fx");
+      const rawFx = rig.prop?.(propAction(next.fx), "fx");
       fx = rawFx?.data ? rawFx : { ...(rawFx || { drawable: false, draw() {} }), data: C.own(C.fxDefaults, propAction(next.fx)) };
       lastCount = null;
       const nextQuip = typeof next.quip === "string" ? next.quip.trim() : "";
@@ -1303,73 +1216,8 @@
       }
     }
 
-    function handPosition(out) {
-      const ox = bodyBox.width * 0.5, oy = bodyBox.height * 0.8;
-      const x = (size * (view.handAnchor[0] / rig.width - view.bounds[0]) - ox) * physical.sx;
-      const y = (size * (view.handAnchor[1] / rig.height - view.bounds[1]) - oy) * physical.sy;
-      const cos = Math.cos(physical.angle), sin = Math.sin(physical.angle);
-      out.x = bodyBox.x + ox + x * cos - y * sin;
-      out.y = bodyBox.y + oy + x * sin + y * cos;
-    }
-
-    function propPoint(out, id, homeSide) {
-      if (id === "hand") { handPosition(out); return; }
-      const mark = C.own(marks, id), rest = target();
-      out.x = mark?.x ?? (homeSide ? position.x : rest.x + size * 1.25);
-      out.y = mark?.y ?? (homeSide ? position.y - size * 0.52 : rest.y - size * 0.8);
-    }
-
-    function propRecoil(progress) {
-      if (!prop) return;
-      const recoil = timing.prop[propBehavior(beat.prop, prop.data)].recoil;
-      if (!recoil || progress <= recoil.start || progress >= recoil.end) return;
-      const envelope = progress <= recoil.peak ? (progress - recoil.start) / (recoil.peak - recoil.start) :
-        (recoil.end - progress) / (recoil.end - recoil.peak);
-      physical.lift += envelope * (recoil.lift || 0);
-      physical.angle += envelope * (recoil.angle || 0) * (position.x < vw / 2 ? 1 : -1);
-    }
-
-    function positionProp(progress, age) {
-      if (!prop) {
-        if (propCanvas) propCanvas.hidden = true;
-        return;
-      }
-      if (!propCanvas) {
-        propCanvas = doc.createElement("canvas");
-        propCanvas.className = "ws-companion-prop";
-        propCanvas.setAttribute("aria-hidden", "true");
-        node.insertBefore(propCanvas, menu);
-        propCtx = propCanvas.getContext("2d");
-      }
-      const behavior = propBehavior(beat.prop, prop.data), curve = timing.prop[behavior];
-      const hand = behavior === "hand-liftoff" ? "hand" : undefined;
-      const returning = beat.prop?.action === "return";
-      const destination = beat.prop?.to || prop.data.anchor;
-      propPoint(propStart, beat.prop?.from || (returning ? destination : hand), !returning);
-      propPoint(propEnd, beat.prop?.to || (returning ? hand : destination), returning ||
-        behavior === "burst" || !!curve.edge);
-      if (curve.edge) {
-        const right = curve.edge === "right" || curve.edge === "away" && position.x < vw / 2;
-        propStart.x = right ? vw + size / 2 : -size / 2;
-        propStart.y = clamp(propEnd.y - size * 1.1, 12, vh - 12);
-      }
-      curve.sample(progress, propFrame);
-      propPosition.x = mix(propStart.x, propEnd.x, propFrame.along) + size * propFrame.offsetX;
-      propPosition.y = mix(propStart.y, propEnd.y, propFrame.along) + size * (propFrame.arcY + propFrame.offsetY);
-      const pixels = Math.ceil(dpr * size);
-      if (propCanvas.width !== pixels || propCanvas.height !== pixels) propCanvas.width = propCanvas.height = pixels;
-      propCtx.setTransform(pixels / rig.width, 0, 0, pixels / rig.height, 0, 0);
-      propCtx.clearRect(0, 0, rig.width, rig.height);
-      prop.draw(propCtx, age);
-      propCanvas.hidden = false;
-      propCanvas.style.opacity = String(propFrame.alpha);
-      propCanvas.style.width = propCanvas.style.height = size + "px";
-      propCanvas.style.transform = "translate3d(" + (propPosition.x - size / 2) + "px," + (propPosition.y - size / 2) +
-        "px,0) rotate(" + propFrame.rotDeg + "deg) scale(" + propFrame.scale + ")";
-    }
-
     function effects(playing, progress, age) {
-      const def = fx.data, count = playing?.count || 1;
+      const def = fx?.data, count = playing?.count || 1;
       if (!playing) progress = def?.kind === "float" ? age % 2.3 / 2.3 : 0;
       if (!def && count < 2) {
         if (decoration) decoration.hidden = true;
@@ -1383,54 +1231,33 @@
         if (lastCount !== count) {
           lastCount = count;
           decoration.replaceChildren();
-          if (fx.drawable) {
-            const image = doc.createElement("canvas");
-            image.width = image.height = 96;
-            decoration.append(image);
-            fxContext = image.getContext("2d");
-          } else {
-            fxContext = null;
-            const glyphs = def?.kind === "particles" && Array.isArray(def.glyphs) ? def.glyphs : [def?.text || ""];
-            for (const text of glyphs.slice(0, 8)) {
-              const icon = doc.createElement("span");
-              icon.textContent = typeof text === "string" ? text : "";
-              decoration.append(icon);
-            }
+          const glyphs = def?.kind === "particles" && Array.isArray(def.glyphs) ? def.glyphs : [def?.text || ""];
+          for (const text of glyphs.slice(0, 8)) {
+            const icon = doc.createElement("span");
+            icon.textContent = typeof text === "string" ? text : "";
+            decoration.append(icon);
           }
           if (count > 1) decoration.append("×" + count);
           decoration.style.color = typeof def?.color === "string" ? def.color : "";
           decoration.dataset.kind = def?.kind || "badge";
           decoration.hidden = false;
-          fxWidth = decoration.offsetWidth || (fxContext ? 96 : 36);
-          fxHeight = decoration.offsetHeight || (fxContext ? 96 : 24);
-        }
-        if (fxContext) {
-          fxContext.setTransform(96 / rig.width, 0, 0, 96 / rig.height, 0, 0);
-          fxContext.clearRect(0, 0, rig.width, rig.height);
-          fx.draw(fxContext, age);
+          fxWidth = decoration.offsetWidth || 36;
+          fxHeight = decoration.offsetHeight || 24;
         }
         decoration.hidden = false;
-        const charH = isVrm() ? vrmHeight : size;
         const padX = def?.kind === "particles" ? 36 : 8;
         const padTop = def?.kind === "particles" ? 18 : 8;
         const fxW = fxWidth || 36;
         const fxH = fxHeight || 24;
-        let fxX, fxY;
-        if (isVrm()) {
-          // Keep FX badges neatly perched near the upper-right of the bust,
-          // anchored in document.body so .rail { overflow: hidden } never clips them.
-          const minX = Math.max(padX, bodyBox.x + 12);
-          const maxX = Math.max(minX, Math.min(vw - fxW - padX, bodyBox.x + bodyBox.width + 24));
-          fxX = clamp(position.x + size * 0.24, minX, maxX);
-          const rawY = bodyBox.y + Math.round(charH * 0.14) - Math.round(Math.min(24, charH * 0.09) * progress);
-          const minY = Math.max(padTop, bodyBox.y - 12);
-          const maxY = Math.max(minY, Math.min(vh - fxH - 8, bodyBox.y + bodyBox.height - fxH - 8));
-          fxY = clamp(rawY, minY, maxY);
-        } else {
-          fxX = clamp(position.x + size * 0.26, padX, Math.max(padX, vw - fxW - padX));
-          const rawY = position.y - charH * (0.77 + progress * 0.36);
-          fxY = clamp(rawY, padTop, Math.max(padTop, vh - fxH - 8));
-        }
+        // Keep FX badges neatly perched near the upper-right of the bust,
+        // anchored in document.body so .rail { overflow: hidden } never clips them.
+        const minX = Math.max(padX, bodyBox.x + 12);
+        const maxX = Math.max(minX, Math.min(vw - fxW - padX, bodyBox.x + bodyBox.width + 24));
+        const fxX = clamp(position.x + size * 0.24, minX, maxX);
+        const rawY = bodyBox.y + Math.round(vrmHeight * 0.14) - Math.round(Math.min(24, vrmHeight * 0.09) * progress);
+        const minY = Math.max(padTop, bodyBox.y - 12);
+        const maxY = Math.max(minY, Math.min(vh - fxH - 8, bodyBox.y + bodyBox.height - fxH - 8));
+        const fxY = clamp(rawY, minY, maxY);
         decoration.style.transform = "translate3d(" + Math.round(fxX) + "px," + Math.round(fxY) + "px,0)";
         decoration.style.opacity = String(Math.min(1, (1 - progress) * 4, !playing && progress ? progress * 12 : 1));
         if (def?.kind === "particles") {
@@ -1442,26 +1269,21 @@
         }
       }
       if (quipCtrl?.isVisible()) {
-        quipCtrl.position({ vw, vh, isVrm: isVrm(), projectedBounds: isVrm() ? rig?.getCharacterBounds?.() : null, bodyBox, position, vrmHeight, size });
+        quipCtrl.position({ vw, vh, isVrm: true, projectedBounds: rig?.getCharacterBounds?.(), bodyBox, position, vrmHeight, size });
       }
     }
 
     function look(age, dt, playing) {
       const key = beat.gaze;
-      const charH = isVrm() ? vrmHeight : size;
-      let x = isVrm() && home.rail && !cursorSeen ? 0.24 : (cursor.x - position.x) / 150;
-      let y = isVrm() && home.rail && !cursorSeen ? -0.06 : (cursor.y - position.y + charH * 0.6) / 120;
+      let x = home.rail && !cursorSeen ? 0.24 : (cursor.x - position.x) / 150;
+      let y = home.rail && !cursorSeen ? -0.06 : (cursor.y - position.y + vrmHeight * 0.6) / 120;
       const mark = gazeMark(key, playing);
-      gaze.prop = !!prop && key === "prop:" + propAction(beat.prop);
-      if (gaze.prop) {
-        x = (propPosition.x - position.x) / size;
-        y = (propPosition.y - position.y + charH * 0.61) / size;
-      } else if (mark) {
+      if (mark) {
         x = (mark.x - position.x) / 160;
-        y = (mark.y - position.y + charH * 0.61) / 160;
+        y = (mark.y - position.y + vrmHeight * 0.61) / 160;
       } else if (key === "scan") { x = Math.sin(age * 3); y = 0.2; }
       else if (key === "up" || key === "down") { x = 0; y = key === "up" ? -1 : 1; }
-      const easing = 1 - Math.exp(-dt / (gaze.prop ? 36 : 75));
+      const easing = 1 - Math.exp(-dt / 75);
       gaze.x = mix(gaze.x, clamp(x, -1, 1), easing);
       gaze.y = mix(gaze.y, clamp(y, -1, 1), easing);
     }
@@ -1469,94 +1291,56 @@
     function animate(stamp) {
       frame = 0;
       if (doc.hidden || cancel.signal.aborted || rig?.isContextLost?.()) return;
-      if (!rig) return;
+      if (!isVrm()) return;
       if (dirty) layout();
-      if (isVrm() && !vrmRailVisible) return;
-      if (isVrm()) {
-        const co = rig?.getCoLeadState?.();
-        const mode = activeVrmRenderMode();
-        const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
-        const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
-        const clipOneShot = !!rig?.isClipOneShotActive?.();
-        const speaking = !!rig?.isSpeaking?.();
-        const activeNow = !!viewPlaying || !!drag?.moving || posture.activity !== "idle" || coActive || clipOneShot || speaking ||
-          Math.abs(position.x - target().x) > 0.5 || Math.abs(position.y - target().y) > 0.5;
-        if (activeNow) markVrmActivity();
-        else if (wasVrmSpeaking && !speaking) lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
-        wasVrmSpeaking = speaking;
-        const idleElapsed = performance.now() - lastVrmActivityAt;
-        vrmIdleMode = !activeNow && idleElapsed >= VRM_IDLE_AFTER_MS;
-        vrmBreakoutActive = breakoutActive;
-        const targetFps = breakoutActive ? VRM_BREAKOUT_FPS : (vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
-        vrmTargetFps = targetFps;
-        const minInterval = 1000 / targetFps;
-        const jitterSlack = targetFps >= 60 ? 2 : (targetFps >= 30 ? 5.5 : 4);
-        if (lastVrmRenderAt > -Infinity && stamp - lastVrmRenderAt < minInterval - jitterSlack) {
-          schedule(stamp);
-          return;
-        }
-        lastVrmRenderAt = stamp;
+      if (!vrmRailVisible) return;
+      const co = rig?.getCoLeadState?.();
+      const mode = activeVrmRenderMode();
+      const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
+      const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
+      const clipOneShot = !!rig?.isClipOneShotActive?.();
+      const speaking = !!rig?.isSpeaking?.();
+      const activeNow = !!viewPlaying || posture.activity !== "idle" || coActive || clipOneShot || speaking ||
+        Math.abs(position.x - home.x) > 0.5 || Math.abs(position.y - home.y) > 0.5;
+      if (activeNow) markVrmActivity();
+      else if (wasVrmSpeaking && !speaking) lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
+      wasVrmSpeaking = speaking;
+      const idleElapsed = performance.now() - lastVrmActivityAt;
+      vrmIdleMode = !activeNow && idleElapsed >= VRM_IDLE_AFTER_MS;
+      vrmBreakoutActive = breakoutActive;
+      const targetFps = breakoutActive ? VRM_BREAKOUT_FPS : (vrmIdleMode ? VRM_IDLE_FPS : VRM_ACTIVE_FPS);
+      vrmTargetFps = targetFps;
+      const minInterval = 1000 / targetFps;
+      const jitterSlack = targetFps >= 60 ? 2 : (targetFps >= 30 ? 5.5 : 4);
+      if (lastVrmRenderAt > -Infinity && stamp - lastVrmRenderAt < minInterval - jitterSlack) {
+        schedule(stamp);
+        return;
       }
-      const dt = last ? clamp(stamp - last, 0, isVrm() && vrmIdleMode ? 200 : 50) : 16;
+      lastVrmRenderAt = stamp;
+      const dt = last ? clamp(stamp - last, 0, vrmIdleMode ? 200 : 50) : 16;
       now += dt;
       last = stamp;
-      if (posture.activity !== "idle" || drag) nextIdle = now + 45000;
+      if (posture.activity !== "idle") nextIdle = now + 45000;
       else if (now >= nextIdle) { fire("idle.long"); nextIdle = now + 45000; }
-      const playing = runner.tick(now, !!drag?.moving);
+      const playing = runner.tick(now, false);
       const beats = timing.passive;
       const idleMs = now - lastBusy;
       const dozing = posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000;
       const passive = dozing ? beats.doze : C.own(beats, posture.activity) || beats.idle;
       const next = playing?.beat || passive;
       if (viewBeat !== next || viewPlaying !== playing) setBeat(next, playing);
-      const rest = target();
-      let x = rest.x, y = rest.y;
-      if (rest.corner) x = 12 + ((view.bounds[2] - view.bounds[0]) * size) / 2;
-      if (drag?.moving) { x = drag.x; y = drag.y; }
+      position.x = home.x;
+      position.y = home.y;
       const age = (now - viewStart) / 1000;
       const progress = playing?.beat.ms ? clamp((now - playing.start) / playing.beat.ms, 0, 1) : playing ? 0 : age % 2.3 / 2.3;
-      const mark = !isVrm() && playing && next.stage === "hop-bounce" && gazeMark(next.gaze, playing);
-      if (mark && !drag?.moving) {
-        const toward = progress * progress * (3 - 2 * progress);
-        x = mix(beatOrigin.x, clamp(mark.x, size / 2, vw - size / 2), toward);
-        y = mix(beatOrigin.y, clamp(mark.y, size, vh - 12), toward);
-      }
-      const amount = arrived && !drag?.moving && !(isVrm() && home.rail) ? 1 - Math.exp(-dt / 85) : 1;
-      position.x = mix(position.x, x, amount);
-      position.y = mix(position.y, y, amount);
-      arrived = true;
-      const { stiffness, damping, maxSwing, bodyFallbackScale } = timing.drag;
-      // Substep the spring so the upper pack damping bound stays stable at
-      // the largest frame interval we accept after a stall.
-      const steps = Math.ceil(dt / 16) || 1, step = dt / (1000 * steps);
-      for (let i = 0; i < steps; i++) {
-        physics.swingVel += (-physics.swing * stiffness - physics.swingVel * damping) * step;
-        physics.swing = clamp(physics.swing + physics.swingVel * step, -maxSwing, maxSwing);
-      }
-      const pendulum = next.stage === "pendulum-drag";
-      if (isVrm()) {
-        // Ground-zero VRM baseline: stay calmly grounded with zero vertical
-        // hopping/bouncing, squash/stretch, or prop recoil.
-        physical.tx = 0;
-        physical.lift = 0;
-        physical.sx = 1;
-        physical.sy = 1;
-        physical.rotDeg = 0;
-        physical.angle = 0;
-      } else {
-        (C.own(timing.stage, next.stage) || timing.stage.stay).sample(progress, physical);
-        physical.angle = physical.rotDeg * C.RAD + (pendulum && !view.articulatedDrag ? physics.swing * bodyFallbackScale : 0);
-        propRecoil(progress);
-      }
       measureCharacter();
-      positionProp(progress, age);
       look(age, dt, playing);
-      if (isVrm() && (Math.abs(gaze.x - lastVrmGazeX) > 0.015 || Math.abs(gaze.y - lastVrmGazeY) > 0.015)) {
+      if (Math.abs(gaze.x - lastVrmGazeX) > 0.015 || Math.abs(gaze.y - lastVrmGazeY) > 0.015) {
         lastVrmGazeX = gaze.x;
         lastVrmGazeY = gaze.y;
         markVrmActivity();
       }
-      const vrmExtra = isVrm() ? {
+      const vrmExtra = {
         progress,
         age,
         beat: next,
@@ -1565,15 +1349,15 @@
         marks,
         viewport: { width: vw, height: vh },
         modalDim: isModalDimActive()
-      } : null;
+      };
       placeCharacter(age, vrmExtra);
       effects(playing, progress, age);
       schedule(stamp);
     }
 
     function schedule(stamp) {
-      if (frame || idleTimer || !rig || doc.hidden || cancel.signal.aborted || rig?.isContextLost?.() || (isVrm() && !vrmRailVisible)) return;
-      if (isVrm() && vrmIdleMode) {
+      if (frame || idleTimer || !isVrm() || doc.hidden || cancel.signal.aborted || rig?.isContextLost?.() || !vrmRailVisible) return;
+      if (vrmIdleMode) {
         const nowMs = typeof stamp === "number" ? stamp : performance.now();
         const elapsedSinceRender = lastVrmRenderAt > -Infinity ? Math.max(0, nowMs - lastVrmRenderAt) : 1000 / VRM_IDLE_FPS;
         const remaining = (1000 / VRM_IDLE_FPS) - elapsedSinceRender;
@@ -1584,7 +1368,7 @@
         const delay = Math.max(16, Math.round(remaining - 10));
         idleTimer = setTimeout(() => {
           idleTimer = 0;
-          if (!frame && rig && !doc.hidden && !cancel.signal.aborted && (!isVrm() || vrmRailVisible)) frame = requestAnimationFrame(animate);
+          if (!frame && isVrm() && !doc.hidden && !cancel.signal.aborted && vrmRailVisible) frame = requestAnimationFrame(animate);
         }, delay);
         return;
       }
@@ -1627,7 +1411,7 @@
         rig?.stopSpeech?.();
         rig?.pause?.();
       } else {
-        if (!isVrm() || vrmRailVisible) {
+        if (isVrm() && vrmRailVisible) {
           rig?.resume?.();
           markVrmActivity();
         }
@@ -1669,8 +1453,7 @@
     }, { ...options, passive: true });
 
     function returnHome() {
-      custom = null;
-      drag = null;
+      abortVrmBreakout("return-home");
       runner.clear();
       controls.close();
       invalidated();
@@ -1678,121 +1461,73 @@
     character.addEventListener("pointerdown", event => {
       if (event.button !== 0) return;
       controls.close();
-      suppressClick = false;
-      if (isVrm() && home.rail) {
-        vrmPointer = {
-          id: event.pointerId,
-          button: event.button,
-          startX: event.clientX,
-          startY: event.clientY,
-          moved: false,
-          downArea: hitTestVrmPoint(event.clientX, event.clientY)
-        };
-        lastVrmPointer = null;
-        return;
-      }
-      drag = { id: event.pointerId, startX: event.clientX, startY: event.clientY, x: position.x, y: position.y, lastX: event.clientX };
-      character.setPointerCapture(event.pointerId);
+      if (!isVrm() || !home.rail) return;
+      vrmPointer = {
+        id: event.pointerId,
+        button: event.button,
+        startX: event.clientX,
+        startY: event.clientY,
+        moved: false,
+        downArea: hitTestVrmPoint(event.clientX, event.clientY)
+      };
+      lastVrmPointer = null;
     }, options);
     character.addEventListener("pointermove", event => {
-      if (isVrm() && home.rail) {
-        trackVrmPointerMove(event);
-        setHitArea(hitTestVrmPoint(event.clientX, event.clientY));
-        return;
-      }
-      if (drag?.id !== event.pointerId) return;
-      const dx = event.clientX - drag.startX, dy = event.clientY - drag.startY;
-      if (!drag.moving) {
-        if (Math.hypot(dx, dy) < 5) return;
-        drag.moving = true;
-        drag.originX = position.x;
-        drag.originY = position.y;
-        fire("user.drag");
-        dirty = true;
-      }
-      drag.x = clamp(drag.originX + dx, size / 3, vw - size / 3);
-      drag.y = clamp(drag.originY + dy, size / 2, vh - 8);
-      if (timing.drag.maxSwing) {
-        physics.swingVel = clamp(physics.swingVel - (event.clientX - drag.lastX) * timing.drag.impulse, -5, 5);
-      }
-      drag.lastX = event.clientX;
+      if (!isVrm() || !home.rail) return;
+      trackVrmPointerMove(event);
+      setHitArea(hitTestVrmPoint(event.clientX, event.clientY));
     }, options);
     function drop(event) {
-      if (isVrm() && home.rail) {
-        if (event.type === "pointerup") finishVrmPointerUp(event);
-        else cancelVrmPointer(event);
-        return;
-      }
-      if (drag?.id !== event.pointerId) return;
-      if (drag.moving) {
-        suppressClick = true;
-        let distance = Math.hypot(home.x - drag.x, home.y - drag.y), mark = "";
-        for (const id of dragSnapLandmarks) {
-          const m = marks[id];
-          if (!m) continue;
-          const d = Math.hypot(m.x - drag.x, m.y - drag.y);
-          if (d < distance) { distance = d; mark = id; }
-        }
-        custom = distance < size * 0.65 ? (mark ? { mark, x: drag.x, y: drag.y } : null) : { x: drag.x, y: drag.y };
-        runner.clear();
-        fire("session.idle");
-      }
-      drag = null;
-      markVrmActivity();
-      invalidated();
+      if (!isVrm() || !home.rail) return;
+      if (event.type === "pointerup") finishVrmPointerUp(event);
+      else cancelVrmPointer(event);
     }
     for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) character.addEventListener(name, drop, options);
     character.addEventListener("click", event => {
       const ptr = lastVrmPointer;
       lastVrmPointer = null;
-      if (!suppressClick) {
-        markVrmActivity();
-        if (isVrm() && home.rail) {
-          if (event?.button !== undefined && event.button !== 0) return;
-          if (ptr && (ptr.moved || ptr.button !== 0)) return;
-          const hasCoords = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY) &&
-            (event.clientX !== 0 || event.clientY !== 0 || !!ptr);
-          const renderMode = activeVrmRenderMode();
-          let area = ptr ? ptr.downArea : (hasCoords ? hitTestVrmPoint(event.clientX, event.clientY) : "character");
-          if (renderMode === "roam" && hasCoords && typeof rig?.raycastAt === "function") {
-            const ray = rig.raycastAt(event.clientX, event.clientY);
-            area = ray?.hit ? "character" : null;
-          }
-          if (area === "messenger") {
-            controls.close();
-            window.WsCompanionMessenger?.toggle?.(chatBtn);
-            schedule();
-            return;
-          }
-          if (area !== "character") return;
-          // Pure cosmetic glass knock: NEVER opens the messenger popup or menu.
-          const co = rig?.getCoLeadState?.();
-          const isSleepy = beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
-            latestPhoneSnap?.state === "laptop_sleepy";
-          const res = rig?.triggerKnock?.({ sleepy: isSleepy });
-          const label = res?.wokeFromSleepy
-            ? tOr("js.companion.knock.wakeup", "화들짝!")
-            : res?.kind === "annoyed_tap"
-              ? tOr("js.companion.knock.annoyed", "콕!")
-              : tOr("js.companion.knock.cue", "톡톡");
-          spawnKnockFx(event?.clientX, event?.clientY, label);
-          if (typeof fetch === "function") {
-            fetch("/api/companion/knock", {
-              method: "POST",
-              credentials: "same-origin",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-                count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-              })
-            }).catch(() => {});
-          }
-          schedule();
-        } else {
-          fire("user.poke");
-        }
+      if (!isVrm() || !home.rail) return;
+      markVrmActivity();
+      if (event?.button !== undefined && event.button !== 0) return;
+      if (ptr && (ptr.moved || ptr.button !== 0)) return;
+      const hasCoords = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY) &&
+        (event.clientX !== 0 || event.clientY !== 0 || !!ptr);
+      const renderMode = activeVrmRenderMode();
+      let area = ptr ? ptr.downArea : (hasCoords ? hitTestVrmPoint(event.clientX, event.clientY) : "character");
+      if (renderMode === "roam" && hasCoords && typeof rig?.raycastAt === "function") {
+        const ray = rig.raycastAt(event.clientX, event.clientY);
+        area = ray?.hit ? "character" : null;
       }
-      suppressClick = false;
+      if (area === "messenger") {
+        controls.close();
+        window.WsCompanionMessenger?.toggle?.(chatBtn);
+        schedule();
+        return;
+      }
+      if (area !== "character") return;
+      // Pure cosmetic glass knock: NEVER opens the messenger popup or menu.
+      const co = rig?.getCoLeadState?.();
+      const isSleepy = beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
+        latestPhoneSnap?.state === "laptop_sleepy";
+      const res = rig?.triggerKnock?.({ sleepy: isSleepy });
+      const label = res?.wokeFromSleepy
+        ? tOr("js.companion.knock.wakeup", "화들짝!")
+        : res?.kind === "annoyed_tap"
+          ? tOr("js.companion.knock.annoyed", "콕!")
+          : tOr("js.companion.knock.cue", "톡톡");
+      spawnKnockFx(event?.clientX, event?.clientY, label);
+      if (typeof fetch === "function") {
+        fetch("/api/companion/knock", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
+            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
+          })
+        }).catch(() => {});
+      }
+      schedule();
     }, options);
     character.addEventListener("dblclick", () => { markVrmActivity(); returnHome(); }, options);
 
@@ -1881,7 +1616,7 @@
         const slotEl = rail?.querySelector("#rail-companion-slot");
         const slotRect = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
         return {
-          renderer: rig?.renderer || "2d",
+          renderer: rig?.renderer || "none",
           pack: model?.id || "",
           dock: node.dataset.dock || "",
           hidden: hit.hidden,

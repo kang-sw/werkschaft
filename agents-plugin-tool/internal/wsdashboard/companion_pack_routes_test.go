@@ -27,7 +27,7 @@ func companionTestRequest(d *Daemon, cookie *http.Cookie, method, path, origin s
 
 func TestCompanionPackHTTP(t *testing.T) {
 	home := t.TempDir()
-	manifest := companionTestManifest("one", "stand.webp", "")
+	manifest := companionTestManifest("one", "model.vrm", "")
 	dir := companionTestPack(t, home, "one", manifest)
 	if err := os.WriteFile(filepath.Join(dir, "hidden.png"), []byte("hidden"), 0o600); err != nil {
 		t.Fatal(err)
@@ -83,11 +83,11 @@ func TestCompanionPackHTTP(t *testing.T) {
 	if w := companionTestRequest(d, cookie, "GET", base+"/one/pack.json", ""); w.Body.String() != string(manifest) {
 		t.Fatalf("manifest body changed: %s", w.Body)
 	}
-	if w := companionTestRequest(d, cookie, "GET", base+"/default/assets/stand.png", ""); w.Code != 200 ||
-		w.Header().Get("Content-Type") != "image/png" || w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
-		t.Fatalf("embedded PNG: %d %+v", w.Code, w.Header())
+	// Retired embedded default pack is gone (404).
+	if w := companionTestRequest(d, cookie, "GET", base+"/default/pack.json", ""); w.Code != 404 {
+		t.Fatalf("retired default pack.json: %d", w.Code)
 	}
-	for _, tc := range []struct{ path, typ string }{{"/one/pack.json", "application/json"}, {"/one/assets/stand.webp", "image/webp"}} {
+	for _, tc := range []struct{ path, typ string }{{"/one/pack.json", "application/json"}, {"/one/assets/model.vrm", "model/gltf-binary"}} {
 		for _, query := range []string{"", "?rev=" + rev} {
 			w = companionTestRequest(d, cookie, "GET", base+tc.path+query, "")
 			cache := "private, no-cache"
@@ -97,8 +97,8 @@ func TestCompanionPackHTTP(t *testing.T) {
 			if w.Code != 200 || w.Header().Get("Content-Type") != tc.typ || w.Header().Get("ETag") != `"`+rev+`"` || w.Header().Get("Cache-Control") != cache || w.Header().Get("X-Content-Type-Options") != "nosniff" {
 				t.Fatalf("%s%s: %d %+v", tc.path, query, w.Code, w.Header())
 			}
-			if tc.typ == "image/webp" && w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
-				t.Fatal("missing raster CSP")
+			if tc.typ == "model/gltf-binary" && w.Header().Get("Content-Security-Policy") != "default-src 'none'; sandbox" {
+				t.Fatal("missing asset CSP")
 			}
 			r := authRequest("GET", base+tc.path+query, "")
 			r.AddCookie(cookie)
@@ -112,20 +112,21 @@ func TestCompanionPackHTTP(t *testing.T) {
 			t.Fatalf("unknown rev: %d %+v", w.Code, w.Header())
 		}
 	}
-	for _, path := range []string{"/one/assets/hidden.png", "/one/assets/%2e%2e%2fstand.webp", "/one/assets/stand.svg", "/missing/pack.json"} {
+	for _, path := range []string{"/one/assets/hidden.png", "/one/assets/%2e%2e%2fmodel.vrm", "/one/assets/stand.svg", "/missing/pack.json"} {
 		if w = companionTestRequest(d, cookie, "GET", base+path, ""); w.Code != 404 {
 			t.Errorf("%s: %d", path, w.Code)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stand.webp"), []byte("new raster"), 0o600); err != nil {
+	updatedVRM := syntheticVRM0GLB()
+	if err := os.WriteFile(filepath.Join(dir, "model.vrm"), updatedVRM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	w = companionTestRequest(d, cookie, "POST", base+"/reload", companionTestOrigin)
 	if w.Code != 200 {
 		t.Fatalf("reload %d %s", w.Code, w.Body.String())
 	}
-	w = companionTestRequest(d, cookie, "GET", base+"/one/assets/stand.webp?rev="+rev, "")
-	r := authRequest("GET", base+"/one/assets/stand.webp?rev="+rev, "")
+	w = companionTestRequest(d, cookie, "GET", base+"/one/assets/model.vrm?rev="+rev, "")
+	r := authRequest("GET", base+"/one/assets/model.vrm?rev="+rev, "")
 	r.AddCookie(cookie)
 	r.Header.Set("If-None-Match", `"`+rev+`"`)
 	if stale := authServe(d, r); stale.Code != http.StatusConflict {
@@ -135,16 +136,16 @@ func TestCompanionPackHTTP(t *testing.T) {
 	if w.Code != 409 || newRev == "" || newRev == rev {
 		t.Fatalf("stale %d %s", w.Code, newRev)
 	}
-	if w = companionTestRequest(d, cookie, "GET", base+"/one/assets/stand.webp?rev="+newRev, ""); w.Code != 200 || w.Body.String() != "new raster" {
-		t.Fatalf("new revision: %d %s", w.Code, w.Body.String())
+	if w = companionTestRequest(d, cookie, "GET", base+"/one/assets/model.vrm?rev="+newRev, ""); w.Code != 200 || string(w.Body.Bytes()) != string(updatedVRM) {
+		t.Fatalf("new revision: %d", w.Code)
 	}
-	if err := os.Remove(filepath.Join(dir, "stand.webp")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "model.vrm")); err != nil {
 		t.Fatal(err)
 	}
 	if w := companionTestRequest(d, cookie, "POST", base+"/reload", companionTestOrigin); w.Code != 200 {
 		t.Fatalf("reload after removing asset: %d %s", w.Code, w.Body)
 	}
-	if w = companionTestRequest(d, cookie, "GET", base+"/one/assets/stand.webp?rev="+newRev, ""); w.Code != 404 {
+	if w = companionTestRequest(d, cookie, "GET", base+"/one/assets/model.vrm?rev="+newRev, ""); w.Code != 404 {
 		t.Fatalf("removed file: %d", w.Code)
 	}
 	if err := os.Remove(filepath.Join(dir, "hidden.png")); err != nil {
@@ -166,7 +167,7 @@ func TestCompanionPackHTTP(t *testing.T) {
 
 func TestCompanionPackConcurrentReload(t *testing.T) {
 	home := t.TempDir()
-	dir := companionTestPack(t, home, "one", companionTestManifest("one", "stand.webp", ""))
+	dir := companionTestPack(t, home, "one", companionTestManifest("one", "model.vrm", ""))
 	d := authFixture(t)
 	d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
 	cookie := authCookie(t, d)
@@ -176,7 +177,7 @@ func TestCompanionPackConcurrentReload(t *testing.T) {
 	if w.Code != 200 || len(old) < 2 {
 		t.Fatalf("initial: %d", w.Code)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stand.webp"), []byte("changed"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "model.vrm"), syntheticVRM0GLB(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	entered, release := make(chan struct{}), make(chan struct{})
@@ -216,7 +217,7 @@ func TestCompanionPackConcurrentReload(t *testing.T) {
 		t.Fatalf("reload: %d", got.Code)
 	}
 	rev := old[1 : len(old)-1]
-	if got := companionTestRequest(d, cookie, "GET", base+"/one/assets/stand.webp?rev="+rev, ""); got.Code != 409 || got.Header().Get("X-Companion-Current-Rev") == "" {
+	if got := companionTestRequest(d, cookie, "GET", base+"/one/assets/model.vrm?rev="+rev, ""); got.Code != 409 || got.Header().Get("X-Companion-Current-Rev") == "" {
 		t.Fatalf("stale after reload: %d", got.Code)
 	}
 }

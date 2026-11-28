@@ -148,13 +148,12 @@ async function saveDockShot(page, name) {
       document.dispatchEvent(new CustomEvent('ws-companion-command', { detail }));
     }, cmd);
 
-    // 2. Enable companion on default 2D pack: still 0 VRM runtime fetches and 0 WebGL contexts.
-    await applyConfig({ enabled: true, director: 'rules', pack: 'default', preset: 'werkschaft-d1' });
-    await page.locator('.ws-companion-hit:not([hidden])').waitFor();
-    await page.waitForTimeout(500);
-    assert.equal(vrmRuntimeRequests.length, 0, '2D pack must not fetch VRM runtime');
-    assert.equal(await page.evaluate(() => window.__webglContextsCreated), 0, '2D pack must create 0 WebGL contexts');
-    assert.equal(await page.evaluate(() => window.WsCompanion.debugStage().renderer), '2d');
+    // 2. Enable companion with empty pack (clean empty-state): 0 VRM runtime fetches, 0 WebGL contexts, renderer === 'none'.
+    await applyConfig({ enabled: true, director: 'rules', pack: '', preset: '' });
+    await page.waitForTimeout(400);
+    assert.equal(vrmRuntimeRequests.length, 0, 'empty pack must not fetch VRM runtime');
+    assert.equal(await page.evaluate(() => window.__webglContextsCreated), 0, 'empty pack must create 0 WebGL contexts');
+    assert.equal(await page.evaluate(() => window.WsCompanion.debugStage().renderer), 'none');
 
     const vrmPacks = [
       vrm1ID ? { id: vrm1ID, label: 'vrm1', expectVrm0: false } : null,
@@ -302,8 +301,7 @@ async function saveDockShot(page, name) {
       }, null, { timeout: 3000 });
 
       // Verify gear routes to Dashboard Settings (/settings?section=companion)
-      // without the retired floating modal, and 2D paper-doll wardrobe controls
-      // are replaced by the VRM-active notice.
+      // without the retired floating modal and with zero 2D wardrobe controls.
       await page.evaluate(async packId => {
         for (const [key, value] of [['dashboard.companion_enabled', true], ['dashboard.companion_pack', packId]]) {
           const res = await fetch('/api/config/set', {
@@ -319,9 +317,10 @@ async function saveDockShot(page, name) {
       await page.locator('#workflow-settings[open]').waitFor();
       const settingsFrame = page.frameLocator('#workflow-settings[open] > iframe');
       await settingsFrame.locator('[data-companion-settings-panel]').waitFor();
-      await settingsFrame.locator('[data-companion-wardrobe-vrm-note]').waitFor();
       assert.equal(await settingsFrame.locator('[data-companion-wardrobe-grid]').count(), 0,
-        `VRM Dashboard Settings must hide 2D wardrobe controls for ${pack.label}`);
+        `VRM Dashboard Settings must not render 2D wardrobe controls for ${pack.label}`);
+      assert.equal(await settingsFrame.locator('[data-companion-wardrobe-vrm-note]').count(), 0,
+        `VRM Dashboard Settings must not render retired 2D wardrobe note for ${pack.label}`);
       await settingsFrame.locator('[data-settings-close]').click();
       await page.locator('#workflow-settings').waitFor({ state: 'hidden' });
       await page.mouse.move(120, 120);
@@ -491,13 +490,13 @@ async function saveDockShot(page, name) {
     assert.ok(idleFps >= 4.8 && idleFps <= 7.2, `idleFps=${idleFps.toFixed(2)} outside 6 ±20% (4.8..7.2)`);
     assert.ok(activeFps >= 24 && activeFps <= 36, `activeFps=${activeFps.toFixed(2)} outside 30 ±20% (24..36)`);
 
-    // 7. Switch back to 2D pack and (in Phase 2) run 10x VRM <-> 2D switch soak check.
+    // 7. Switch back to empty-state and (in Phase 2) run 10x VRM <-> empty-state switch soak check.
     let switchCycles = 1;
     if (phase === '2') {
       switchCycles = 10;
       for (let cycle = 0; cycle < switchCycles; cycle++) {
-        await applyConfig({ enabled: true, director: 'rules', pack: 'default', preset: 'werkschaft-d1' });
-        await page.waitForFunction(() => window.WsCompanion.debugStage()?.renderer === '2d', null, { timeout: 5000 });
+        await applyConfig({ enabled: true, director: 'rules', pack: '', preset: '' });
+        await page.waitForFunction(() => window.WsCompanion.debugStage()?.renderer === 'none', null, { timeout: 5000 });
         await applyConfig({ enabled: true, director: 'rules', pack: vrm1ID, preset: '' });
         await page.waitForFunction(() => {
           const st = window.WsCompanion.debugStage();
@@ -505,8 +504,8 @@ async function saveDockShot(page, name) {
         }, null, { timeout: 15000 });
       }
     }
-    await applyConfig({ enabled: true, director: 'rules', pack: 'default', preset: 'werkschaft-d1' });
-    await page.waitForFunction(() => window.WsCompanion.debugStage()?.renderer === '2d', null, { timeout: 5000 });
+    await applyConfig({ enabled: true, director: 'rules', pack: '', preset: '' });
+    await page.waitForFunction(() => window.WsCompanion.debugStage()?.renderer === 'none', null, { timeout: 5000 });
 
     assert.deepEqual(badResponses, [], `unexpected 4xx/5xx responses: ${badResponses}`);
     assert.deepEqual(pageErrors, [], 'unexpected page errors');

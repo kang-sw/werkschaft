@@ -24,8 +24,7 @@ const companionOfficialSource = "official"
 // for the install click that usually follows a listing.
 const companionSourceCacheTTL = 10 * time.Minute
 
-// The official marketplace ships with the binary. It lists only official
-// packs; the embedded default pack is shown beside it as built in.
+// The official marketplace ships with the binary and lists official VRM packs.
 //
 //go:embed assets/companion/official/marketplace.json
 var companionOfficialMarketplace []byte
@@ -120,7 +119,6 @@ func (d *Daemon) handleCompanionSourceFetch(w http.ResponseWriter, r *http.Reque
 		companionOperationError(w, err)
 		return
 	}
-	d.companionOfficialBuiltin(&result.Listing, plan.origin)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -143,7 +141,6 @@ func (d *Daemon) handleCompanionSourceInstall(w http.ResponseWriter, r *http.Req
 		companionOperationError(w, err)
 		return
 	}
-	d.companionOfficialBuiltin(&result.Listing, plan.origin)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -217,18 +214,4 @@ func (d *Daemon) companionSourcePlan(ctx context.Context, source string, useCach
 		err = errors.New("the source did not return a zip archive")
 	}
 	return fail(http.StatusUnprocessableEntity, fetched.origin, err)
-}
-
-// companionOfficialBuiltin lists the embedded default pack first in the
-// official listing, as built in and installed. It has no install record, so
-// no action is offered for it.
-func (d *Daemon) companionOfficialBuiltin(listing *companionListing, origin companionInstallOrigin) {
-	if !origin.Official {
-		return
-	}
-	item := companionListingPack{ID: companionDefaultID, Name: companionDefaultID, Status: companionStatusBuiltin}
-	if pack := d.companionPacks.snapshot(d.companionOptions()).byID[companionDefaultID]; pack != nil {
-		item.Name, item.Rev = pack.info.Name, pack.info.Rev
-	}
-	listing.Packs = append([]companionListingPack{item}, listing.Packs...)
 }

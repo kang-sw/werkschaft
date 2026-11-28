@@ -67,8 +67,8 @@
         "description": { "allOf": [{ "$ref": "#/$defs/text" }, { "maxLength": 280 }] },
         "format": {
           "type": "string",
-          "enum": ["2d", "vrm"],
-          "description": "Optional renderer format of the pack (2d or vrm)."
+          "enum": ["vrm"],
+          "description": "Optional renderer format of the pack (vrm)."
         },
         "vroidSourceUrl": {
           "$ref": "#/$defs/httpsUrl",

@@ -58,7 +58,7 @@ func companionSourceFixture(t *testing.T, srv *companionSourceServer, enabled bo
 	client := companionFetchClient(srv.srv)
 	f.d.companionFetch.tls, f.d.companionFetch.proxy, f.d.companionFetch.refuse = client.tls, client.proxy, client.refuse
 	f.d.companion.snapshot.Store(&companionConfigSnapshot{wake: make(chan struct{}), config: CompanionConfig{
-		Enabled: enabled, Director: "rules", Pack: "default", Preset: "werkschaft-d1", Sources: sources}})
+		Enabled: enabled, Director: "rules", Pack: "", Preset: "werkschaft-d1", Sources: sources}})
 	return f
 }
 
@@ -95,8 +95,8 @@ func TestCompanionPackSourceRoutesGate(t *testing.T) {
 		disabledSource := disabledSrv.srv.URL + "/packs.zip"
 		disabledSrv.serve("/packs.zip", companionTestZip(t, companionTestBundle(t, "", "alpha")...))
 		farZip := companionTestZip(t,
-			companionZipEntry{name: "pack.json", data: companionTestManifest("far", "stand.png", "")},
-			companionZipEntry{name: "stand.png", data: companionTestPNG(t, 8, 8)})
+			companionZipEntry{name: "pack.json", data: companionTestManifest("far", "model.vrm", "")},
+			companionZipEntry{name: "model.vrm", data: syntheticVRM1GLB()})
 		disabledSrv.serve("/far.zip", farZip)
 		f := companionSourceFixture(t, disabledSrv, false, disabledSource)
 		for _, body := range [][]byte{companionSourceBody(disabledSource), companionSourceBody(companionOfficialSource)} {
@@ -218,7 +218,7 @@ func TestCompanionPackSourceRoutesZip(t *testing.T) {
 		t.Fatalf("alpha after install listed as %+v", p)
 	}
 	changed := companionTestBundle(t, "", "alpha", "beta")
-	changed[2].data = companionTestPNG(t, 9, 9) // alpha's stand.png
+	changed[2].data = syntheticVRM0GLB() // alpha's model.vrm (changed bytes)
 	srv.serve("/packs.zip", companionTestZip(t, changed...))
 	w = f.post(companionSourcesRoute+"/fetch", companionSourceBody(source))
 	if p := companionListed(companionRouteDecode[companionInstallResult](t, w), "alpha"); p.Status != companionStatusUpdate {
@@ -257,15 +257,14 @@ func TestCompanionPackSourceRoutesOfficial(t *testing.T) {
 	w := f.post(companionSourcesRoute+"/fetch", companionSourceBody(companionOfficialSource))
 	listing := companionRouteDecode[companionInstallResult](t, w)
 	if w.Code != http.StatusOK || !listing.Listing.Official || listing.Listing.Source != companionOfficialSource ||
-		len(listing.Listing.Packs) != 1 || listing.Listing.Packs[0].ID != companionDefaultID ||
-		listing.Listing.Packs[0].Status != companionStatusBuiltin || listing.Listing.Packs[0].Rev == "" {
+		len(listing.Listing.Packs) != 0 {
 		t.Fatalf("official listing = %d %s", w.Code, w.Body)
 	}
 
-	// A later release lists official packs by url and sha256.
+	// Official marketplace lists VRM packs by url and sha256.
 	packZip := companionTestZip(t,
-		companionZipEntry{name: "pack.json", data: companionTestManifest("extra", "stand.png", "")},
-		companionZipEntry{name: "stand.png", data: companionTestPNG(t, 8, 8)})
+		companionZipEntry{name: "pack.json", data: companionTestManifest("extra", "model.vrm", "")},
+		companionZipEntry{name: "model.vrm", data: syntheticVRM1GLB()})
 	srv.serve("/extra.zip", packZip)
 	saved := companionOfficialMarketplace
 	t.Cleanup(func() { companionOfficialMarketplace = saved })
@@ -290,7 +289,7 @@ func TestCompanionPackSourceRoutesOfficial(t *testing.T) {
 	if n := srv.requests(); n != 1 {
 		t.Fatalf("an official install made %d requests, want 1", n)
 	}
-	if p := companionListed(installed, companionDefaultID); p == nil || p.Status != companionStatusBuiltin {
-		t.Fatalf("the built-in pack left the official listing: %s", w.Body)
+	if p := companionListed(installed, "extra"); p == nil || p.Status != companionStatusInstalled {
+		t.Fatalf("installed official pack status = %+v, want installed", p)
 	}
 }

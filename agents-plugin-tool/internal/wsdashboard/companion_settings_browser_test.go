@@ -56,7 +56,7 @@ func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 		Enabled:              true,
 		Director:             "rules",
 		Pack:                 "studio-vrm",
-		Preset:               "werkschaft-d1",
+		Preset:               "",
 		AgentCooldownSeconds: 30,
 		AgentHourlyCap:       20,
 		Sources:              companionBrowserSource,
@@ -144,8 +144,8 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		{Key: "workflow.lang", Type: "string", Default: "English"},
 		{Key: "dashboard.companion_enabled", Type: "boolean", Default: "false", GlobalOnly: true, Decode: parseBool, Normalize: normBool},
 		{Key: "dashboard.companion_director", Type: "enum", Enum: []string{"rules", "agent"}, Default: "rules", GlobalOnly: true},
-		{Key: "dashboard.companion_pack", Type: "string", Default: "default", GlobalOnly: true},
-		{Key: "dashboard.companion_preset", Type: "string", Default: "werkschaft-d1", GlobalOnly: true},
+		{Key: "dashboard.companion_pack", Type: "string", Default: "", GlobalOnly: true},
+		{Key: "dashboard.companion_preset", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_outfit", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_hair", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_eyes", Type: "string", Default: "", GlobalOnly: true},
@@ -295,12 +295,17 @@ func runCompanionBrowser(t *testing.T, script, sources string) {
 	backend := companionSettingsBackend(t, CompanionConfig{
 		Enabled:              true,
 		Director:             "rules",
-		Pack:                 "default",
-		Preset:               "werkschaft-d1",
+		Pack:                 "studio-vrm",
+		Preset:               "",
 		AgentCooldownSeconds: 30,
 		AgentHourlyCap:       20,
 		Sources:              sources,
 	})
+	paths, err := companionPaths(backend.Options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stageSyntheticVrmPack(t, paths.packs, "studio-vrm", "Fixture Fox", true)
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.Port = 0
 		o.LAN = false

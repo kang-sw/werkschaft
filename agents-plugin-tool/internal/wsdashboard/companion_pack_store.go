@@ -1,7 +1,6 @@
 package wsdashboard
 
 import (
-	"embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -23,12 +22,8 @@ const (
 	companionMaxPacks     = 32
 	companionManifestCap  = 512 << 10
 	companionAssetCap     = 2 << 20
-	companionPackCap      = 16 << 20
 	companionCacheCap     = 128 << 20
 )
-
-//go:embed assets/companion/default/*
-var companionDefaultAssets embed.FS
 
 // CompanionPackStore loads one immutable catalog on demand. Reloads are
 // serialized with first use, and readers of a loaded catalog never wait on disk.
@@ -131,41 +126,16 @@ func (s *CompanionPackStore) reload(opts wsconfig.Options) *companionSnapshot {
 }
 
 // load is called with scanMu held. It finishes the full snapshot before the
-// atomic swap. The embedded pack is reused across local reloads.
+// atomic swap.
 func (s *CompanionPackStore) load(opts wsconfig.Options) *companionSnapshot {
 	next := &companionSnapshot{
 		packs:  []companionPackInfo{},
 		errors: []companionPackError{},
 		byID:   make(map[string]*companionPack),
 	}
-	var embedded *companionPack
-	if current := s.active.Load(); current != nil {
-		embedded = current.byID[companionDefaultID]
-	}
-	if embedded == nil {
-		pack, path, err := loadCompanionPack(companionDefaultID, "embedded", companionPackCap, companionEmbeddedFile)
-		if err != nil {
-			next.addError(companionDefaultID, path, err.Error())
-		}
-		embedded = pack
-	}
-	if embedded != nil {
-		next.add(embedded)
-	}
 	s.scanLocal(next, opts)
 	s.active.Store(next)
 	return next
-}
-
-func companionEmbeddedFile(name string, limit int) ([]byte, error) {
-	data, err := companionDefaultAssets.ReadFile("assets/companion/default/" + name)
-	if err != nil {
-		return nil, fmt.Errorf("cannot read embedded file")
-	}
-	if len(data) > limit {
-		return nil, errCompanionFileLimit
-	}
-	return data, nil
 }
 
 func (s *CompanionPackStore) scanLocal(snapshot *companionSnapshot, opts wsconfig.Options) {
@@ -219,6 +189,11 @@ func (s *CompanionPackStore) scanLocal(snapshot *companionSnapshot, opts wsconfi
 			visited++
 			pack, name, err := loadCompanionLocal(open, root, id, companionCacheCap-cached)
 			if err != nil {
+				// Gracefully skip legacy 2D (ws-companion/v1) directories left on disk
+				// without deleting them or polluting the catalog error list (T1).
+				if errors.Is(err, errCompanionLegacy2DPack) {
+					continue
+				}
 				snapshot.addError(id, name, err.Error())
 				continue
 			}
@@ -299,7 +274,7 @@ func loadCompanionPackWithValidator(
 	read func(string, int) ([]byte, error),
 	validate func([]byte, string) (companionManifest, []string, error),
 ) (*companionPack, string, error) {
-	packCap := companionPackCap
+	packCap := companionVrmPackCap
 	readWithinBudget := func(name string, fileCap, used int) ([]byte, error) {
 		cacheLeft, packLeft := budget-used, packCap-used
 		data, err := read(name, min(fileCap, cacheLeft, packLeft))
@@ -322,27 +297,20 @@ func loadCompanionPackWithValidator(
 	if err != nil {
 		return nil, companionManifestName, err
 	}
-	renderer := companionPackRenderer2D
-	if manifest.Schema == companionPackVRMSchema {
-		renderer = companionPackRendererVRM
-		packCap = companionVrmPackCap
-	}
 	pack := &companionPack{manifest: raw, assets: make(map[string][]byte, len(files)), size: len(raw), files: files}
 	for _, name := range files {
 		data, err := readWithinBudget(name, companionAssetCapFor(manifest.Schema, name), pack.size)
 		if err != nil {
 			return nil, name, err
 		}
-		if manifest.Schema == companionPackVRMSchema {
-			switch {
-			case validCompanionVRMFile(name):
-				if _, err := inspectCompanionVRM(data); err != nil {
-					return nil, name, err
-				}
-			case validCompanionVRMAFile(name):
-				if err := validateCompanionVRMA(data); err != nil {
-					return nil, name, err
-				}
+		switch {
+		case validCompanionVRMFile(name):
+			if _, err := inspectCompanionVRM(data); err != nil {
+				return nil, name, err
+			}
+		case validCompanionVRMAFile(name):
+			if err := validateCompanionVRMA(data); err != nil {
+				return nil, name, err
 			}
 		}
 		pack.size += len(data)
@@ -357,15 +325,13 @@ func loadCompanionPackWithValidator(
 		auto.Models = []string{}
 	}
 	pack.info = companionPackInfo{
-		ID: id, Name: manifest.Name, Schema: manifest.Schema, Renderer: renderer, Source: source,
+		ID: id, Name: manifest.Name, Schema: manifest.Schema, Renderer: companionPackRendererVRM, Source: source,
 		Rev: companionPackRevision(raw, files, pack.assets, nil), Presets: sortedCompanionKeys(manifest.Presets), AutoMatch: auto,
 		Persona: manifest.Persona,
 	}
-	if manifest.Schema == companionPackVRMSchema {
-		// The validator accepted the manifest, so it is a JSON object.
-		if obj, err := parseCompanionObject(raw); err == nil {
-			pack.catalog, pack.info.ClipWarnings = parseCompanionClipCatalog(obj)
-		}
+	// The validator accepted the manifest, so it is a JSON object.
+	if obj, err := parseCompanionObject(raw); err == nil {
+		pack.catalog, pack.info.ClipWarnings = parseCompanionClipCatalog(obj)
 	}
 	return pack, "", nil
 }
@@ -389,7 +355,7 @@ func (s *companionSnapshot) addError(id, path, message string) {
 
 func (s *companionSnapshot) catalog(harness, model string) companionCatalog {
 	result := companionCatalog{Packs: s.packs, Errors: s.errors,
-		ResolvedAuto: companionAutoResolution{PackID: companionDefaultID, MatchedBy: "default"}}
+		ResolvedAuto: companionAutoResolution{}}
 	if harness == "" && model == "" {
 		return result
 	}

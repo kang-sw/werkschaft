@@ -449,9 +449,6 @@ func (d *Daemon) directorFireBrain(sessionID, kind string) {
 	if pack == "" {
 		pack = cfg.Pack
 	}
-	if pack == "" {
-		pack = companionDefaultID
-	}
 	reason := ""
 	switch {
 	case tierErr:

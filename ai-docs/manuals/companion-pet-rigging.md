@@ -398,3 +398,21 @@ Local 3D VRM packs (`ws-companion-vrm/v1`, hand-made or `Kind: "local"` imported
 - The Studio uses a separate esbuild runtime bundle (`/s/companion-rig-studio-<hash>.mjs`, ≤ 360 KiB gz) so the main dashboard VRM bundle (`companion-vrm-runtime.mjs`) stays byte-identical and free of `OrbitControls`/`TransformControls`. Shared dashboard playback modules (`dashboard-companion-vrm-ik.js` + `dashboard-companion-vrm-clip.js`) stay within 24 KiB unminified.
 - After saving, importing, or deleting a clip in `/companion/studio`, the Studio posts `{ type: "companion-packs-changed", pack, rev }` on `BroadcastChannel("ws-companion-packs")`; open dashboards refresh their pack snapshot in place with no page reload.
 
+### VRM Pack Manifest Field Reference (`ws-companion-vrm/v1`)
+
+Legacy 2D companion packs (`ws-companion/v1`) and the built-in 2D `default` pack are retired (owner decision `(1777)=a`, T0/T1); local scan silently skips legacy 2D directories on disk without deleting them. Active packs use `ws-companion-vrm/v1`:
+
+| Field | Role |
+|---|---|
+| `schema` | Required format marker: `"ws-companion-vrm/v1"`. |
+| `id` | Required pack ID matching the directory name (`^[a-z0-9][a-z0-9_-]{0,63}$`; `default` and `auto` reserved). |
+| `name` | Required non-blank display name. |
+| `model` | Required plain `.vrm` filename in the pack directory (GLB v2 with `VRM` 0.x or `VRMC_vrm` 1.0 extension, ≤ 32 MiB). |
+| `thumbnail` | Optional plain `.png` or `.webp` preview filename (≤ 2 MiB, ≤ 4096 px per side). |
+| `vroidSourceUrl` | Optional `https://` link to the original character model page. |
+| `autoMatch` | Optional `{ "harnesses": [...], "models": [...] }` hint tags (≤ 32 tags each, 1–128 printable ASCII chars). |
+| `persona` | Optional untrusted character voice `{ "name", "voice", "quipLanguage", "voice_by_lang" }`. |
+| `expressionMap` | Optional map (≤ 16 entries) from expression ID to `{ "preset" | "custom", "weight"? }` (`weight` in `0..1`). |
+| `animations` | Optional map (≤ 16 entries) from animation ID to plain `.vrma` filename (GLB v2 with `VRMC_vrm_animation`, ≤ 4 MiB). |
+
+

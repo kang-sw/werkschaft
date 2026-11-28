@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -8,55 +9,46 @@ import (
 )
 
 func TestCompanionPackSchema(t *testing.T) {
-	const minimal = `{"schema":"ws-companion/v1","id":"my-buddy","name":"My Buddy",
-		"canvas":[512,512],"poses":{"stand":{"layers":[{"file":"stand.webp"}]}}}`
+	const minimal = `{"schema":"ws-companion-vrm/v1","id":"my-buddy","name":"My Buddy","model":"avatar.vrm"}`
 	_, files, err := validateCompanionManifest([]byte(minimal), "my-buddy")
-	if err != nil || !reflect.DeepEqual(files, []string{"stand.webp"}) {
+	if err != nil || !reflect.DeepEqual(files, []string{"avatar.vrm"}) {
 		t.Fatalf("minimal manifest: files=%v err=%v", files, err)
 	}
 
+	// Legacy 2D manifests are identified with errCompanionLegacy2DPack so the store can skip them gracefully (T1).
+	const legacy2D = `{"schema":"ws-companion/v1","id":"my-buddy","name":"My Buddy","canvas":[512,512],"poses":{"stand":{"layers":[{"file":"stand.webp"}]}}}`
+	if _, _, err := validateCompanionManifest([]byte(legacy2D), "my-buddy"); !errors.Is(err, errCompanionLegacy2DPack) {
+		t.Fatalf("legacy 2D schema err = %v, want errCompanionLegacy2DPack", err)
+	}
+
 	const custom = `{
-		"schema":"ws-companion/v1","id":"my-buddy","name":"My Buddy","canvas":[64,2048],
+		"schema":"ws-companion-vrm/v1","id":"my-buddy","name":"My Buddy",
+		"model":"avatar.vrm","thumbnail":"thumb.png",
+		"vroidSourceUrl":"https://example.invalid/models/my-buddy",
 		"future":{"file":"unused.svg"},
-		"head":{"egg":{"skinFill":"egg.webp","line":"ink.png"},"eyes":{"sclera":"eye.webp","maxPan":[7,4]},"mouths":{"laugh":"mouth.png"}},
-		"hairs":{"tuft":{"front":{"hairFill":"hair.webp","line":"ink.png"}}},
-		"motions":{"wobble":{"oscillate":{"ty":[0,-2],"hz":0.35}},"tap":{"keyframes":[{"t":0,"tx":0},{"t":0.5,"tx":2}],"loop":true}},
-		"poses":{"stand":{"layers":[{"file":"stand.webp","motion":"breathe"}]},"reading":{"fallback":"stand","layers":[{"detail":"body.webp","line":"ink.png","motion":{"use":"wobble","phase":3.14}}]}},
-		"gestures":{"juggle":{"pose":"reading","replaces":["arm"],"layers":[{"fps":5,"frames":[{"line":"ink.png","detail":"arm.webp"},"arm2.webp"],"motion":"tap"}]}},
-		"expressions":{"smug":{"lid":0.4,"mouth":"laugh"},"grimace":{"decal":"face.png"}},
-		"props":{"teacup":{"file":"cup.png","behavior":"orbit"}},
-		"fx":{"stars":{"file":"stars.webp","kind":"particles"},"text":{"kind":"float"}},
-		"scenarios":{"juggling":{"on":["user.poke"],"when":{"streak":2,"windowMs":500,"hourRange":[23,6],"routeKind":"session","pose":"reading"},"steps":[{"ms":100,"gesture":"juggle"},{"ms":1000,"expression":"smug"}]},"muted":{"disabled":true}},
-		"presets":{"evening":{"hair":"tuft"}}
+		"autoMatch":{"harnesses":["claude"],"models":["opus"]},
+		"expressionMap":{"happy":{"preset":"happy","weight":0.85},"smirk":{"custom":"Smirk"}},
+		"animations":{"wave":"wave.vrma","nod":"nod.vrma"}
 	}`
-	manifest, files, err := validateCompanionManifest([]byte(custom), "my-buddy")
-	want := []string{"arm.webp", "arm2.webp", "body.webp", "cup.png", "egg.webp", "eye.webp", "face.png", "hair.webp", "ink.png", "mouth.png", "stand.webp", "stars.webp"}
-	if err != nil || !reflect.DeepEqual(files, want) || manifest.Presets["evening"] == nil {
+	_, files, err = validateCompanionManifest([]byte(custom), "my-buddy")
+	want := []string{"avatar.vrm", "nod.vrma", "thumb.png", "wave.vrma"}
+	if err != nil || !reflect.DeepEqual(files, want) {
 		t.Fatalf("custom manifest: files=%v err=%v", files, err)
 	}
 
 	for _, tc := range []struct{ name, old, replacement string }{
-		{"legacy schema", "ws-companion/v1", "ws-companion/v3"},
+		{"unknown schema", "ws-companion-vrm/v1", "ws-companion/v3"},
 		{"id mismatch", "my-buddy", "another"},
-		{"canvas overflow", "[512,512]", "[512,512,512]"},
-		{"canvas bound", "[512,512]", "[63,512]"},
-		{"missing stand", `"stand":`, `"sleeping":`},
-		{"empty layer", `{"file":"stand.webp"}`, `{}`},
-		{"wrong case", `"file":`, `"FILE":`},
-		{"unsafe shadow", `"file":"stand.webp"`, `"file":"../escape.png","FILE":"stand.webp"`},
-		{"svg", "stand.webp", "stand.svg"},
-		{"traversal", "stand.webp", "../stand.webp"},
-		{"backslash", "stand.webp", `parts\\stand.webp`},
-		{"null byte", "stand.webp", `stand\u0000.webp`},
-		{"empty frame loop", `"file":"stand.webp"`, `"frames":[],"fps":3`},
-		{"unbounded fps", `"file":"stand.webp"`, `"frames":["stand.webp"],"fps":30.1`},
-		{"null frame", `"file":"stand.webp"`, `"frames":[null],"fps":1`},
-		{"invalid motion", `"file":"stand.webp"`, `"file":"stand.webp","motion":{"use":"breathe","keyframes":[{"t":0}]}`},
-		{"undeclared motion", `"file":"stand.webp"`, `"file":"stand.webp","motion":"unknown"`},
-		{"unsafe guard", `"poses":`, `"scenarios":{"bad":{"when":{"eval":"doSomething()"}}},"poses":`},
-		{"bad guard type", `"poses":`, `"scenarios":{"bad":{"when":{"idleMs":"forever"}}},"poses":`},
-		{"non-ASCII match", `"poses":`, `"autoMatch":{"models":["café"]},"poses":`},
-		{"empty match", `"poses":`, `"autoMatch":{"models":[""]},"poses":`},
+		{"missing model", `"model":"avatar.vrm"`, `"thumbnail":"thumb.png"`},
+		{"wrong case key", `"model":`, `"MODEL":`},
+		{"unsafe shadow", `"model":"avatar.vrm"`, `"model":"../escape.vrm","MODEL":"avatar.vrm"`},
+		{"svg model", "avatar.vrm", "avatar.svg"},
+		{"png model", "avatar.vrm", "avatar.png"},
+		{"traversal", "avatar.vrm", "../avatar.vrm"},
+		{"backslash", "avatar.vrm", `parts\\avatar.vrm`},
+		{"null byte", "avatar.vrm", `avatar\u0000.vrm`},
+		{"non-ASCII match", `"model":`, `"autoMatch":{"models":["café"]},"model":`},
+		{"empty match", `"model":`, `"autoMatch":{"models":[""]},"model":`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, _, err := validateCompanionManifest([]byte(strings.Replace(minimal, tc.old, tc.replacement, 1)), "my-buddy"); err == nil {
@@ -66,83 +58,8 @@ func TestCompanionPackSchema(t *testing.T) {
 	}
 }
 
-func TestCompanionTimingDiagnostics(t *testing.T) {
-	const minimal = `{"schema":"ws-companion/v1","id":"my-buddy","name":"Buddy","canvas":[64,128],"poses":{"stand":{"layers":[{"file":"stand.webp"}]}},%s}`
-	for _, extension := range []string{`"passive":"custom","easings":123`, `"physics":[],"stageEffects":null,"propMotions":false`, `"head":{"gazeTiltDeg":"old"},"easings":{"bad":[0,0,2,0]}`} {
-		raw := []byte(fmt.Sprintf(minimal, extension))
-		if _, _, err := validateCompanionManifest(raw, "my-buddy"); err != nil {
-			t.Fatalf("legacy extension rejected: %v", err)
-		}
-		first := lintCompanionTiming(raw)
-		if len(first) == 0 || !reflect.DeepEqual(first, lintCompanionTiming(raw)) {
-			t.Fatalf("diagnostics not deterministic: %v", first)
-		}
-	}
-	valid := `{"canvas":[64,128],"easings":{"custom":[0,-4,1,4]},"stageEffects":{"test":{"keyframes":[{"p":0,"lift":-2,"tx":2,"sx":0.1,"sy":3,"rotDeg":-180,"ease":"custom"},{"p":1}]}},"propMotions":{"test":{"edge":"away","keyframes":[{"p":0,"along":-2,"arcY":3,"offsetX":-3,"offsetY":3,"scale":4,"rotDeg":720,"alpha":1}],"recoil":{"start":0,"peak":0.5,"end":1,"lift":-1,"angle":1.5}}},"physics":{"drag":{"stiffness":5,"damping":40,"impulse":0.5,"maxDeg":45,"bodyFallbackScale":1}},"head":{"swingWeight":-2,"swingLag":0.5,"gazeTiltDeg":30,"propGazeTiltDeg":0},"hairs":{"a":{"back":{"swingWeight":2}}},"poses":{"stand":{"handAnchor":[64,128],"layers":[{"swingLag":-0.5,"motion":{"keyframes":[{"ease":[0,-4,1,4]}]}}]}},"gestures":{"a":{"handAnchor":[0,0]}},"motions":{"a":{"keyframes":[{"ease":"linear"}]}},"scenarios":{"a":{"prop":{"motion":"attach"},"steps":[{"prop":{"motion":"orbit"}}]}},"passive":{"idle":{"gaze":"prop:drone","pose":"stand"}}}`
-	if got := lintCompanionTiming([]byte(valid)); len(got) != 0 {
-		t.Fatalf("valid boundaries: %v", got)
-	}
-	for _, tc := range []struct{ fragment, path string }{
-		{`"easings":{"bad":[-0.1,0,1,0]}`, "easings.bad[0]"}, {`"easings":{"bad":[1e400,0,1,0]}`, "easings.bad[0]"}, {`"easings":{"bad":[0,4.1,1,0]}`, "easings.bad[1]"}, {`"easings":{"bad":[0,0,1.1,0]}`, "easings.bad[2]"}, {`"easings":{"bad":[0,0,1,-4.1]}`, "easings.bad[3]"},
-		{`"stageEffects":{"x":{"keyframes":[]}}`, "stageEffects.x.keyframes"}, {`"stageEffects":{"x":{"keyframes":[{"p":0.8},{"p":0.2}]}}`, "stageEffects.x.keyframes[1].p"},
-		{`"propMotions":{"x":{"keyframes":[{"p":2}],"edge":[],"recoil":{"start":0.5,"peak":0.4,"end":1}}}`, "propMotions.x.recoil"},
-		{`"motions":{"x":{"keyframes":[{"ease":"unknown"}]}},"poses":{"x":{"layers":[{"motion":{"keyframes":[{"ease":false}]}}]}}`, "poses.x.layers[0].motion.keyframes[0].ease"},
-		{`"scenarios":{"a":{"steps":[{"prop":{"motion":"bad/name"}}]}}`, "scenarios.a.steps[0].prop.motion"}, {`"passive":{"idle":{"pose":"bad/name"}}`, "passive.idle.pose"},
-		{`"canvas":[64,128],"gestures":{"a":{"handAnchor":[65,0]}}`, "gestures.a.handAnchor[0]"}, {`"hairs":{"a":{"back":{"swingWeight":3}}}`, "hairs.a.back.swingWeight"},
-	} {
-		t.Run(tc.path, func(t *testing.T) {
-			got := lintCompanionTiming([]byte("{" + tc.fragment + "}"))
-			if !strings.Contains(strings.Join(got, "\n"), tc.path) {
-				t.Fatalf("missing %s: %v", tc.path, got)
-			}
-		})
-	}
-	for _, tc := range []struct {
-		section, field string
-		low, high      float64
-	}{
-		{"stage", "p", 0, 1}, {"stage", "lift", -2, 2}, {"stage", "tx", -2, 2}, {"stage", "sx", .1, 3}, {"stage", "sy", .1, 3}, {"stage", "rotDeg", -180, 180},
-		{"prop", "along", -2, 3}, {"prop", "arcY", -3, 3}, {"prop", "offsetX", -3, 3}, {"prop", "offsetY", -3, 3}, {"prop", "scale", 0, 4}, {"prop", "rotDeg", -720, 720}, {"prop", "alpha", 0, 1},
-		{"recoil", "start", 0, 1}, {"recoil", "peak", 0, 1}, {"recoil", "end", 0, 1}, {"recoil", "lift", -1, 1}, {"recoil", "angle", -1.5, 1.5},
-		{"drag", "stiffness", 5, 300}, {"drag", "damping", .5, 40}, {"drag", "impulse", 0, .5}, {"drag", "maxDeg", 0, 45}, {"drag", "bodyFallbackScale", 0, 1},
-		{"head", "swingWeight", -2, 2}, {"head", "swingLag", -.5, .5}, {"head", "gazeTiltDeg", 0, 30}, {"head", "propGazeTiltDeg", 0, 30},
-	} {
-		t.Run(tc.section+"/"+tc.field, func(t *testing.T) {
-			for _, v := range []float64{tc.low - 0.01, tc.high + 0.01} {
-				var raw, path string
-				switch tc.section {
-				case "stage", "prop":
-					name := "stageEffects"
-					if tc.section == "prop" {
-						name = "propMotions"
-					}
-					frame := fmt.Sprintf(`"p":0,"%s":%g`, tc.field, v)
-					if tc.field == "p" {
-						frame = fmt.Sprintf(`"p":%g`, v)
-					}
-					raw = fmt.Sprintf(`{"%s":{"x":{"keyframes":[{%s}]}}}`, name, frame)
-					path = name + ".x.keyframes[0]." + tc.field
-				case "recoil":
-					raw = fmt.Sprintf(`{"propMotions":{"x":{"keyframes":[{"p":0}],"recoil":{"%s":%g}}}}`, tc.field, v)
-					path = "propMotions.x.recoil." + tc.field
-				case "drag":
-					raw = fmt.Sprintf(`{"physics":{"drag":{"%s":%g}}}`, tc.field, v)
-					path = "physics.drag." + tc.field
-				case "head":
-					raw = fmt.Sprintf(`{"head":{"%s":%g}}`, tc.field, v)
-					path = "head." + tc.field
-				}
-				if got := strings.Join(lintCompanionTiming([]byte(raw)), "\n"); !strings.Contains(got, path) {
-					t.Errorf("%s=%g missing %s: %s", tc.field, v, path, got)
-				}
-			}
-		})
-	}
-}
-
 func TestCompanionPersonaVoiceByLang(t *testing.T) {
-	const base = `{"schema":"ws-companion/v1","id":"my-buddy","name":"My Buddy",
-		"canvas":[512,512],"poses":{"stand":{"layers":[{"file":"stand.webp"}]}},"persona":{"name":"Kit","voice":"Dry."%s}}`
+	const base = `{"schema":"ws-companion-vrm/v1","id":"my-buddy","name":"My Buddy","model":"avatar.vrm","persona":{"name":"Kit","voice":"Dry."%s}}`
 	parse := func(t *testing.T, extra string) *CompanionPersona {
 		t.Helper()
 		m, _, err := validateCompanionManifest([]byte(fmt.Sprintf(base, extra)), "my-buddy")
@@ -184,8 +101,7 @@ func TestCompanionPersonaVoiceByLang(t *testing.T) {
 }
 
 func TestCompanionPersona(t *testing.T) {
-	const base = `{"schema":"ws-companion/v1","id":"my-buddy","name":"My Buddy",
-		"canvas":[512,512],"poses":{"stand":{"layers":[{"file":"stand.webp"}]}}%s}`
+	const base = `{"schema":"ws-companion-vrm/v1","id":"my-buddy","name":"My Buddy","model":"avatar.vrm"%s}`
 	parse := func(t *testing.T, extra string) *CompanionPersona {
 		t.Helper()
 		m, _, err := validateCompanionManifest([]byte(fmt.Sprintf(base, extra)), "my-buddy")

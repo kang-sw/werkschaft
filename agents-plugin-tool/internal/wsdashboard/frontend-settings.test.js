@@ -254,7 +254,7 @@ test("project rail target survives standalone scope traversal without becoming i
   assert.equal(shell.settingsScopeHref("project", unbound, () => "", remembered), "/settings?scope=project&target=project-a");
 });
 
-test("companion settings section supports ?section=companion, agent gating, disabled-but-editable packs, 2-step delete, sources, wardrobe, and shell bridge", async () => {
+test("companion settings section supports ?section=companion, agent gating, disabled-but-editable packs, 2-step delete, empty-state, sources, and shell bridge", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const settingsSource = read("dashboard-settings.js");
   const companionSource = read("dashboard-settings-companion.js");
@@ -333,24 +333,14 @@ test("companion settings section supports ?section=companion, agent gating, disa
   let packsCatalog = {
     resolvedAuto: { packId: "studio-vrm" },
     packs: [
-      { id: "default", name: "Default 2D", renderer: "2d", rev: "d1", builtin: true, source: "builtin" },
       { id: "studio-vrm", name: "Studio Avatar", renderer: "vrm", rev: "v1", version: "1.2.0", source: "local", origin: { kind: "local", source: "studio.vrm" } }
     ]
   };
-  const manifest2d = {
-    id: "default",
-    presets: { day: {} },
-    outfits: { street: {}, gown: {} },
-    hairs: { bob: {} },
-    eyesets: { round: {} },
-    attachments: { cap: { slot: "headdress" } },
-    palette: { skin: "#f4cdb4", trim: "#123456" }
-  };
 
-  const postedMessages = [], apiCalls = [], configWrites = [];
+  const postedMessages = [], apiCalls = [], configWrites = [], removedStorageKeys = [];
   win.window = win;
   win.wsT = key => key;
-  win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
+  win.localStorage = { removeItem(k) { removedStorageKeys.push(k); }, getItem: () => null, setItem() {} };
   win.parent = {
     location: { hash: "" },
     document: { querySelectorAll: () => [] },
@@ -378,11 +368,8 @@ test("companion settings section supports ?section=companion, agent gating, disa
       if (url === "/api/companion/packs") {
         return { ok: true, status: 200, json: async () => packsCatalog };
       }
-      if (url.includes("/default/pack.json")) {
-        return { ok: true, status: 200, json: async () => manifest2d };
-      }
       if (url === "/api/companion/packs/studio-vrm/uninstall") {
-        packsCatalog = { resolvedAuto: { packId: "default" }, packs: [packsCatalog.packs[0]] };
+        packsCatalog = { resolvedAuto: { packId: "" }, packs: [] };
         return { ok: true, status: 200, json: async () => packsCatalog };
       }
       if (url === "/api/companion/sources/fetch") {
@@ -429,21 +416,20 @@ test("companion settings section supports ?section=companion, agent gating, disa
   assert.equal(cooldownRow.querySelector("input").disabled, true, "cooldown disabled in rules mode");
   assert.equal(capRow.querySelector("input").disabled, true, "hourly cap disabled in rules mode");
 
-  // 3. Stage reset buttons emit companion-stage-action postMessages.
+  // 3. Stage reset buttons emit companion-stage-action postMessages and clear persisted VRM height.
   content.querySelector('[data-companion-action="reset-size"]').click();
   content.querySelector('[data-companion-action="return-home"]').click();
+  assert.ok(removedStorageKeys.includes("ws.companion.vrmHeight"), "reset-size removes ws.companion.vrmHeight from localStorage");
   assert.ok(postedMessages.some(m => m.wsShell === "companion-stage-action" && m.action === "reset-size"));
   assert.ok(postedMessages.some(m => m.wsShell === "companion-stage-action" && m.action === "return-home"));
 
-  // 4. Active VRM pack hides 2D wardrobe controls and shows VRM note + switch-to-2D button.
-  assert.ok(content.querySelector("[data-companion-wardrobe-vrm-note]"), "VRM active shows VRM wardrobe note");
+  // 4. VRM-only companion settings has no legacy 2D wardrobe controls.
   assert.equal(content.querySelector("[data-companion-wardrobe-grid]"), null);
+  assert.equal(content.querySelector("[data-companion-wardrobe-vrm-note]"), null);
 
-  // 5. Built-in default has no delete button; custom pack uses inline 2-step delete confirmation.
-  const defaultRow = content.querySelector('[data-companion-pack-row="default"]');
-  assert.equal(defaultRow.querySelector("[data-companion-pack-delete]"), null, "built-in pack cannot be deleted");
+  // 5. Custom VRM pack uses inline 2-step delete confirmation and degrades cleanly to empty-state.
   const delBtn = content.querySelector('[data-companion-pack-delete="studio-vrm"]');
-  assert.ok(delBtn, "non-builtin pack offers inline delete");
+  assert.ok(delBtn, "installed VRM pack offers inline delete");
   delBtn.click();
   assert.ok(content.querySelector('[data-companion-pack-confirm="studio-vrm"]'), "first click reveals inline 2-step confirmation");
   content.querySelector('[data-companion-pack-confirm-yes="studio-vrm"]').click();
@@ -451,13 +437,13 @@ test("companion settings section supports ?section=companion, agent gating, disa
   await flush();
   assert.ok(apiCalls.some(c => c.url === "/api/companion/packs/studio-vrm/uninstall" && c.method === "POST"));
   assert.ok(postedMessages.some(m => m.wsShell === "companion-packs-changed"), "uninstall notifies shell via companion-packs-changed");
-  assert.ok(configWrites.some(w => w.key === "dashboard.companion_pack" && w.value === "auto"), "deleting active pack resets to auto");
+  assert.ok(configWrites.some(w => w.key === "dashboard.companion_pack" && w.op === "reset"), "deleting last active pack resets companion_pack to default empty string");
+  assert.equal(values["dashboard.companion_pack"], "");
 
-  // 6. Now active pack fell back to default (2D), so 2D wardrobe grid renders with palette swatches.
+  // 6. With no VRM packs installed, clean empty-state hero and official VRM banner render.
   await flush();
-  assert.ok(content.querySelector("[data-companion-wardrobe-grid]"), "2D fallback shows wardrobe controls");
-  const colorInputs = content.querySelectorAll("input").filter(el => el.type === "color");
-  assert.ok(colorInputs.length >= 5, "palette swatches render color inputs");
+  assert.ok(content.querySelector("[data-companion-empty-state]"), "empty catalog renders clean empty-state hero");
+  assert.ok(content.querySelector("[data-companion-official-vrm-banner]"), "empty catalog renders official VRM guidance banner");
 
   // 7. Pack Sources: browse official source -> install pack -> updates catalog & notifies shell.
   content.querySelector('[data-companion-source-fetch="official"]').click();
@@ -1740,10 +1726,10 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
         return { ok: true, status: 200, json: async () => ({ scope: "global", target: "", context: { worktree: "", session: "" }, entries: Object.keys(values).map(makeEntry) }) };
       }
       if (url === "/api/companion/packs") {
-        return { ok: true, status: 200, json: async () => ({ resolvedAuto: { packId: "default" }, packs: [{ id: "default", name: "Default", renderer: "2d", builtin: true }] }) };
+        return { ok: true, status: 200, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [{ id: "studio-vrm", name: "Studio Avatar", renderer: "vrm", rev: "v1" }] }) };
       }
       if (url.includes("/pack.json")) {
-        return { ok: true, status: 200, json: async () => ({ id: "default" }) };
+        return { ok: true, status: 200, json: async () => ({ schema: "ws-companion-vrm/v1", id: "studio-vrm", model: "model.vrm" }) };
       }
       if (url === "/api/companion/soul" && (!opts.method || opts.method === "GET")) {
         return { ok: true, status: 200, json: async () => ({ ...soulState, pendingCount: pendingItems.length, episodeCount: episodes.length }) };

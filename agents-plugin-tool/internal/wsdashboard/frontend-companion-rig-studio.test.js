@@ -181,8 +181,6 @@ test("Settings companion Open Studio button enables only for authorable local VR
   assert.match(src, /function studioEligibility\(pack\)/);
   assert.match(src, /\/companion\/studio\?pack=/);
   assert.match(src, /dataset\.companionOpenStudio/);
-  assert.match(src, /open_studio_disabled_builtin/);
-  assert.match(src, /open_studio_disabled_2d/);
   assert.match(src, /open_studio_disabled_remote/);
 });
 

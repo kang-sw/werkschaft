@@ -614,9 +614,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	snapshot := s.active.Load()
 	pack := snapshot.byID[id]
 	switch {
-	case id == companionDefaultID:
-		return result, companionClipRefuse(http.StatusConflict, "the built-in pack cannot be authored")
-	case pack == nil:
+	case id == companionDefaultID || pack == nil:
 		return result, companionClipRefuse(http.StatusNotFound, "pack not found")
 	case pack.info.Source != "local" || pack.info.Schema != companionPackVRMSchema:
 		return result, companionClipRefuse(http.StatusConflict, "only local VRM packs carry clips")

@@ -712,69 +712,42 @@ func (d *Daemon) companionRing(sessionID string) []wslive.RingRecord {
 	return page.Records
 }
 
-// Built-in VRM director vocabulary: IDs the pure-VRM adapter renders directly
-// without 2D pack.json raster dictionaries.
+// Built-in VRM director vocabulary: IDs the pure-VRM adapter renders directly.
 var (
+	companionTimingID       = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	companionVrmExpressions = []string{"idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"}
 	companionVrmGestures    = []string{"wave", "point", "headrub", "cup_hands", "coffee", "perched", "dangle", "knock_startle", "annoyed_tap", "wakeup_jolt", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
 	companionVrmProps       = []string{"smartphone", "drone", "coffee", "mail"}
 )
 
-// companionPackData is what the prompt needs from the active pack.
+// companionPackData is what the prompt needs from the active VRM pack.
 type companionPackData struct {
-	renderer string // "2d" or "vrm"
+	renderer string // "vrm"
 	persona  *CompanionPersona
-	dicts    map[string][]string // expressions, gestures, props, fx, scenarios
+	dicts    map[string][]string // expressions, gestures, props
 }
 
-// companionPackFor reads the reported pack (else the default) and, for 2D
-// packs, the default pack's shared props and fx from the in-memory pack
-// snapshot. VRM packs use the built-in VRM vocabulary tables instead of 2D
-// raster dictionaries and skip the default-pack props/fx merge.
+// companionPackFor reads the reported VRM pack from the in-memory pack
+// snapshot and attaches the built-in VRM vocabulary tables. Returns an empty
+// summary when no installed VRM pack matches id (empty-state / legacy 2D T1).
 func (d *Daemon) companionPackFor(id string) companionPackData {
+	if id == "" {
+		return companionPackData{}
+	}
 	snap := d.companionPacks.snapshot(d.companionOptions())
-	out := companionPackData{renderer: companionPackRenderer2D, dicts: map[string][]string{}}
 	pack := snap.byID[id]
 	if pack == nil {
-		pack = snap.byID[companionDefaultID]
+		return companionPackData{}
 	}
-	add := func(p *companionPack, fields ...string) {
-		if p == nil {
-			return
-		}
-		var raw map[string]json.RawMessage
-		if json.Unmarshal(p.manifest, &raw) != nil {
-			return
-		}
-		for _, field := range fields {
-			var dict map[string]json.RawMessage
-			if json.Unmarshal(raw[field], &dict) != nil {
-				continue
-			}
-			for key := range dict {
-				out.dicts[field] = append(out.dicts[field], key)
-			}
-		}
+	return companionPackData{
+		renderer: companionPackRendererVRM,
+		persona:  pack.info.Persona,
+		dicts: map[string][]string{
+			"expressions": append([]string(nil), companionVrmExpressions...),
+			"gestures":    append([]string(nil), companionVrmGestures...),
+			"props":       append([]string(nil), companionVrmProps...),
+		},
 	}
-	if pack != nil {
-		if pack.info.Renderer != "" {
-			out.renderer = pack.info.Renderer
-		}
-		out.persona = pack.info.Persona
-	}
-	if out.renderer == companionPackRendererVRM {
-		out.dicts["expressions"] = append([]string(nil), companionVrmExpressions...)
-		out.dicts["gestures"] = append([]string(nil), companionVrmGestures...)
-		out.dicts["props"] = append([]string(nil), companionVrmProps...)
-		return out
-	}
-	if pack != nil {
-		add(pack, "expressions", "gestures", "props", "fx", "scenarios")
-	}
-	if pack == nil || pack.info.ID != companionDefaultID {
-		add(snap.byID[companionDefaultID], "props", "fx")
-	}
-	return out
 }
 
 // companionBuiltins is the built-in scenario and fx registry, read from the

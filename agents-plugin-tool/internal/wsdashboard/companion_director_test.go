@@ -609,7 +609,7 @@ func TestCompanionDirectorNoOneShotChargesNothing(t *testing.T) {
 
 func TestCompanionPackForRendererAndPersona(t *testing.T) {
 	home := t.TempDir()
-	companionTestPack(t, home, "local-2d", companionTestManifest("local-2d", "stand.webp",
+	companionTestLegacy2DPack(t, home, "local-2d", companionTestLegacy2DManifest("local-2d", "stand.webp",
 		`,"persona":{"name":"Buddy","voice":"Cheerful.","quipLanguage":"en"},"expressions":{"happy":{}},"gestures":{"wave":{"layers":[{"file":"stand.webp"}]}}`))
 	companionTestVRMPack(t, home, "local-vrm",
 		companionTestVRMManifest("local-vrm", "model.vrm",
@@ -619,21 +619,12 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 	d := authFixture(t)
 	d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: home}}
 
-	def := d.companionPackFor("default")
-	if def.renderer != companionPackRenderer2D {
-		t.Fatalf("default renderer = %q, want %q", def.renderer, companionPackRenderer2D)
-	}
-
-	p2d := d.companionPackFor("local-2d")
-	if p2d.renderer != companionPackRenderer2D {
-		t.Fatalf("2d renderer = %q, want %q", p2d.renderer, companionPackRenderer2D)
-	}
-	if p2d.persona == nil || p2d.persona.Name != "Buddy" || p2d.persona.QuipLanguage != "en" {
-		t.Fatalf("2d persona = %+v", p2d.persona)
-	}
-	allowed2D := companionAllowedIDs(p2d)
-	if !slices.Contains(allowed2D["expression"], "happy") || !slices.Contains(allowed2D["gesture"], "wave") {
-		t.Fatalf("2d allowed IDs changed: %+v", allowed2D)
+	// Empty, "default", legacy 2D, and unknown pack IDs degrade cleanly (no renderer, no crash).
+	for _, id := range []string{"", "default", "local-2d", "missing-pack"} {
+		got := d.companionPackFor(id)
+		if got.renderer != "" || got.persona != nil {
+			t.Fatalf("companionPackFor(%q) = %+v, want empty summary", id, got)
+		}
 	}
 
 	pvrm := d.companionPackFor("local-vrm")
@@ -654,16 +645,10 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 	}
 	wantVRMProps := []string{"coffee", "drone", "mail", "smartphone"}
 	if !slices.Equal(allowedVRM["prop"], wantVRMProps) {
-		t.Fatalf("vrm allowed props = %v, want %v (default-pack props must not merge into VRM)", allowedVRM["prop"], wantVRMProps)
+		t.Fatalf("vrm allowed props = %v, want %v", allowedVRM["prop"], wantVRMProps)
 	}
 	if !slices.Contains(allowedVRM["scenario"], "celebrate_done") || !slices.Contains(allowedVRM["fx"], "sparkle") {
 		t.Fatalf("vrm built-in scenarios/fx missing: %+v", allowedVRM)
-	}
-
-	// Unknown pack falls back to default 2D.
-	fallback := d.companionPackFor("missing-pack")
-	if fallback.renderer != companionPackRenderer2D {
-		t.Fatalf("fallback renderer = %q, want %q", fallback.renderer, companionPackRenderer2D)
 	}
 }
 

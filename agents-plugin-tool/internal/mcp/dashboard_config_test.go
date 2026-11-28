@@ -91,7 +91,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				{"dashboard.companion_enabled", "boolean", "", false, nil, "true", []string{"yes", "2"}},
 				{"dashboard.companion_mode", "enum", "", "off", []string{"off", "visual", "full"}, "full", []string{"on", "true", "other"}},
 				{"dashboard.companion_director", "enum", "", "rules", []string{"rules", "agent"}, "agent", []string{"sidecar", "lead-tool", "other"}},
-				{"dashboard.companion_pack", "string", "^[a-z0-9][a-z0-9_-]{0,63}$", "default", nil, "auto", []string{"Bad pack"}},
+				{"dashboard.companion_pack", "string", "^([a-z0-9][a-z0-9_-]{0,63})?$", "", nil, "auto", []string{"Bad pack"}},
 				{"dashboard.companion_preset", "string", "^[a-z0-9][a-z0-9_-]{0,63}$", "werkschaft-d1", nil, "preset_1", []string{"-bad"}},
 				{"dashboard.companion_agent_cooldown_seconds", "integer", "", int64(30), nil, "3600", []string{"9", "3601", "soon"}},
 				{"dashboard.companion_agent_hourly_cap", "integer", "", int64(20), nil, "120", []string{"0", "121", "many"}},
