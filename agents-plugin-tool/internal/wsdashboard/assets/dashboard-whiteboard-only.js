@@ -376,6 +376,24 @@
     box.querySelectorAll("[data-wb-clustered]").forEach(function (n) { n.removeAttribute("data-wb-clustered"); });
     box.querySelectorAll("[data-wb-cluster-open]").forEach(function (n) { n.removeAttribute("data-wb-cluster-open"); });
   }
+  var wbSeq = 0, wbInFlight = 0, wbLastServer = null, wbLastRev = 0, wbConfirmed = null, wbConfirmedSeq = 0;
+  function wbParseRev(v) {
+    if (typeof v === "number") return isFinite(v) && v > 0 ? v : 0;
+    if (typeof v === "string" && /^\d+$/.test(v)) {
+      var n = Number(v);
+      return isFinite(n) && n > 0 ? n : 0;
+    }
+    return 0;
+  }
+  function wbServerInfo() {
+    var host = typeof region === "function" ? region("convlive") : (typeof doc !== "undefined" && doc && doc.querySelector ? doc : null);
+    var clive = host && host.querySelector ? host.querySelector(".clive[data-wbonly]") : null;
+    if (!clive) return null;
+    return {
+      on: clive.getAttribute("data-wbonly") === "1",
+      rev: wbParseRev(clive.getAttribute("data-wbonly-rev"))
+    };
+  }
   function wbApply(on, live) {
     var b = wbButton();
     if (!b) return;
@@ -385,15 +403,82 @@
     wbFoldSync();
     if (s) { restoreScroll(s); queuePinConvo(); }
   }
+  function wbSyncFromServer() {
+    var info = wbServerInfo();
+    if (info === null) return;
+    var changed;
+    if (info.rev > 0) {
+      if (info.rev <= wbLastRev) return;
+      wbLastRev = info.rev;
+      changed = info.on !== wbLastServer || info.on !== wbOnlyOn();
+      wbLastServer = info.on;
+      wbConfirmed = info.on;
+    } else {
+      changed = info.on !== wbLastServer;
+      wbLastServer = info.on;
+      if (changed) wbConfirmed = info.on;
+    }
+    if (wbInFlight > 0 || !changed) return;
+    wbStore(info.on);
+    if (info.on !== wbOnlyOn()) wbApply(info.on, true);
+  }
   (function wbInit() {
     var b = wbButton();
     if (!b) return;
     b.addEventListener("click", function () {
-      var on = !wbOnlyOn();
+      var prev = wbOnlyOn();
+      var on = !prev;
+      var seq = ++wbSeq;
       wbStore(on);
       wbApply(on, true);
+      if (typeof post !== "function") return;
+      wbInFlight++;
+      post("whiteboard-only", { whiteboard_only: on }, function (ok, answer) {
+        wbInFlight = Math.max(0, wbInFlight - 1);
+        var hasAgreed = ok && answer && typeof answer.whiteboard_only === "boolean";
+        var rev = hasAgreed ? wbParseRev(answer.whiteboard_only_rev) : 0;
+        if (hasAgreed) {
+          if (rev > 0) {
+            if (rev > wbLastRev) {
+              wbLastRev = rev;
+              wbLastServer = answer.whiteboard_only;
+              wbConfirmed = answer.whiteboard_only;
+              wbConfirmedSeq = seq;
+            }
+          } else if (seq >= wbConfirmedSeq) {
+            wbConfirmed = answer.whiteboard_only;
+            wbConfirmedSeq = seq;
+          }
+        }
+        if (seq !== wbSeq) {
+          if (wbInFlight === 0 && wbLastRev > 0 && wbLastServer !== null && wbLastServer !== wbOnlyOn()) {
+            wbStore(wbLastServer);
+            wbApply(wbLastServer, true);
+          }
+          return;
+        }
+        if (!ok) {
+          var revert = wbConfirmed !== null ? wbConfirmed : prev;
+          wbStore(revert);
+          wbApply(revert, true);
+          if (typeof noteWarn === "function") noteWarn(answer || wsT("js.post.unreachable"));
+          return;
+        }
+        if (hasAgreed) {
+          var agreed = rev > 0 && wbLastRev > rev && wbLastServer !== null ? wbLastServer : answer.whiteboard_only;
+          wbStore(agreed);
+          if (agreed !== wbOnlyOn()) wbApply(agreed, true);
+        }
+      });
     });
-    wbApply(wbStored(), false);
+    var initialInfo = wbServerInfo();
+    wbLastServer = initialInfo ? initialInfo.on : null;
+    wbLastRev = initialInfo ? initialInfo.rev : 0;
+    wbConfirmed = wbLastServer;
+    var initial = wbLastServer;
+    if (initial === null) initial = wbStored();
+    else wbStore(initial);
+    wbApply(initial, false);
     var box = entriesBox();
     if (box && typeof MutationObserver === "function") {
       wbObserver = new MutationObserver(function (records) {

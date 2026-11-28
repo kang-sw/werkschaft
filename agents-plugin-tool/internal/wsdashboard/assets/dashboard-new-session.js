@@ -549,6 +549,7 @@
           level: level,
           ack: ack,
           convHistoryAccess: !!P.convHistory,
+          whiteboardFirst: !!P.wbOnly,
           dashboardControl: dashboardControlSupported(P.harness) === true && P.dashboardControl === true
         }
       };

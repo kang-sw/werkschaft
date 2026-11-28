@@ -79,6 +79,10 @@ type SessionView struct {
 	// the whiteboard-only <ws-ambient> directive, so only it offers the
 	// composer's whiteboard-only toggle.
 	WhiteboardCapable bool
+	// WhiteboardOnly is the hosted lead's current sticky whiteboard-only state.
+	WhiteboardOnly bool
+	// WhiteboardOnlyRev is the monotonic in-memory revision of WhiteboardOnly.
+	WhiteboardOnlyRev int64
 	// Model and Effort are the session's resolved display values for the
 	// composer footer strip.
 	Model, Effort string

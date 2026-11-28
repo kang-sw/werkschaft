@@ -238,7 +238,10 @@
     if (name === "tree" || name === "convlive") drawerWait();
     if (name === "tree") agSwapped();
     if (TL_REGIONS[name]) { delete tlHeld[name]; tlCount(); }
-    if (name === "convlive") syncBadge();
+    if (name === "convlive") {
+      syncBadge();
+      if (typeof wbSyncFromServer === "function") wbSyncFromServer();
+    }
     if ((name === "convlive" || name === "entries") && typeof convMotionSync === "function") convMotionSync(name);
     // A list that arrives while a / waits in the box opens the picker.
     if (name === "cmds" && slash) slash.sync();

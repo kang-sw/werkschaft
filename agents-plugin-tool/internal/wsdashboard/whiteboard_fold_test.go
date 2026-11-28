@@ -48,7 +48,7 @@ func TestWhiteboardFoldMetadataOnReplyAndPlainTurns(t *testing.T) {
 }
 
 func TestWhiteboardToggleRendersOnlyOnACapableSession(t *testing.T) {
-	render := func(capable bool) string {
+	render := func(capable, wbOnly bool) (string, string) {
 		now := testNow
 		lead := wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}
 		v := buildSessionView(pageInputs{
@@ -56,23 +56,29 @@ func TestWhiteboardToggleRendersOnlyOnACapableSession(t *testing.T) {
 			Snapshot:          liveSnap(now, lead),
 			Now:               now,
 			WhiteboardCapable: capable,
+			WhiteboardOnly:    wbOnly,
 		})
 		v.Hosted = true
-		page, err := renderSessionPage(v, mustRegions(t, v), false, "")
+		regions := mustRegions(t, v)
+		page, err := renderSessionPage(v, regions, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		return page
+		return page, string(regions[regionConvLive].HTML)
 	}
-	on := render(true)
-	if !strings.Contains(on, `id="wbonly"`) || !strings.Contains(on, `aria-pressed="false"`) {
-		t.Errorf("capable session must offer the toggle, default OFF")
+	off, convOff := render(true, false)
+	if !strings.Contains(off, `id="wbonly" aria-pressed="false"`) || !strings.Contains(convOff, `data-wbonly="0"`) {
+		t.Errorf("capable session default OFF must render aria-pressed=false and data-wbonly=0")
 	}
-	if strings.Contains(on, "wbonly-hint") {
+	if strings.Contains(off, "wbonly-hint") {
 		t.Errorf("capable session must not render #wbonly-hint")
 	}
-	if off := render(false); strings.Contains(off, `id="wbonly"`) {
-		t.Errorf("a session with no ambient must not render the toggle")
+	on, convOn := render(true, true)
+	if !strings.Contains(on, `id="wbonly" aria-pressed="true"`) || !strings.Contains(convOn, `data-wbonly="1"`) {
+		t.Errorf("capable session ON must render aria-pressed=true and data-wbonly=1")
+	}
+	if incap, convIncap := render(false, true); strings.Contains(incap, `id="wbonly"`) || strings.Contains(convIncap, `data-wbonly`) {
+		t.Errorf("a session with no ambient must not render the toggle or data-wbonly")
 	}
 }
 
