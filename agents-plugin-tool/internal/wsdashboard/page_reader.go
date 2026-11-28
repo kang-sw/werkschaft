@@ -238,6 +238,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 			// AgentSessionMeta.Hosted is the conversation's Lead flag, the
 			// predicate wsagent's resolveAmbient gates on.
 			in.WhiteboardCapable = meta.Hosted
+			in.WhiteboardOnly = meta.WhiteboardOnly
 			in.Model, in.Effort = meta.Model, meta.Effort
 		}
 	}
@@ -249,6 +250,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 					in.IsChild = true
 				}
 				in.WhiteboardCapable = snap.Lead
+				in.WhiteboardOnly = snap.Lead && snap.WhiteboardOnly
 				in.Model, in.Effort = snap.Model, snap.Effort
 			}
 		} else if r.agents == nil {
@@ -259,6 +261,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 					in.IsChild = true
 				}
 				in.WhiteboardCapable = record.Lead
+				in.WhiteboardOnly = record.Lead && record.WhiteboardOnly
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}

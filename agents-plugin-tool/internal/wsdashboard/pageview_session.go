@@ -193,6 +193,8 @@ type pageInputs struct {
 	// WhiteboardCapable reports a lead conversation, the only session with an
 	// <ws-ambient> path (wsagent resolveAmbient).
 	WhiteboardCapable bool
+	// WhiteboardOnly is the lead's sticky whiteboard-only state from agent metadata.
+	WhiteboardOnly bool
 	// Model and Effort are the session's configured spawn/selected values.
 	Model, Effort string
 	// Lookup resolves the other sessions this daemon serves that the view
@@ -274,6 +276,7 @@ func buildSessionView(in pageInputs) SessionView {
 		ChildClosed:       in.ChildClosed,
 		ChildActive:       in.ChildActive,
 		WhiteboardCapable: in.WhiteboardCapable && !in.IsChild && reg.ParentReplyID == "",
+		WhiteboardOnly:    in.WhiteboardOnly && in.WhiteboardCapable && !in.IsChild && reg.ParentReplyID == "",
 		Model:             in.Model,
 		Effort:            in.Effort,
 		Version:           in.Version,

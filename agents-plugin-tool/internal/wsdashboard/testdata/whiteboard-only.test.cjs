@@ -77,18 +77,23 @@ function summary(key, replies, plain) {
   return new El("details", a, [new El("span", { "data-conv-turn-folded": "", hidden: "" }), new El("div", { "data-conv-turn-drawer": "" })]);
 }
 
-function load({ capable = true, stored = null } = {}) {
+function load({ capable = true, stored = null, serverWbonly = null, postFn = null } = {}) {
   const box = new El("div", { class: "centries" });
-  const btn = capable ? new El("button", { id: "wbonly", "aria-pressed": "false" }) : null;
+  const btn = capable ? new El("button", { id: "wbonly", "aria-pressed": serverWbonly === true ? "true" : "false" }) : null;
+  const convlive = new El("div", { id: "r-convlive" },
+    serverWbonly === null ? [] : [new El("div", { class: "conv clive", "data-wbonly": serverWbonly ? "1" : "0" })]);
   const byId = { wbonly: btn };
   const store = new Map(stored ? [["ws.dashboard.whiteboardFirst.r1", stored]] : []);
   const calls = [];
+  const posts = [];
+  const warnings = [];
   const rafs = [];
   const observer = { cb: null, taken: 0 };
   const ctx = {
     rid: "r1",
     root: new El("html"),
     $: (id) => byId[id] || null,
+    region: (name) => (name === "convlive" ? convlive : null),
     entriesBox: () => box,
     doc: { createElement: (tag) => new El(tag) },
     wsT: (k) => k,
@@ -98,6 +103,9 @@ function load({ capable = true, stored = null } = {}) {
     queuePinConvo: () => calls.push("pin"),
     requestAnimationFrame: (fn) => { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame: () => {},
+    noteWarn: (msg) => warnings.push(msg),
+    post: postFn ? (route, body, done) => { posts.push({ route, body, done }); postFn(route, body, done); }
+      : (route, body, done) => { posts.push({ route, body, done }); done(true, { whiteboard_only: !!body.whiteboard_only }); },
     localStorage: {
       getItem: (k) => (store.has(k) ? store.get(k) : null),
       setItem: (k, v) => store.set(k, v),
@@ -110,8 +118,8 @@ function load({ capable = true, stored = null } = {}) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(src + "\nthis.api = { wbOnlyOn, wbFoldSync, wbNeedsFoldForMutations, wbRevealClustered };", ctx);
-  return { ctx, box, btn, store, calls, rafs, observer };
+  vm.runInContext(src + "\nthis.api = { wbOnlyOn, wbFoldSync, wbNeedsFoldForMutations, wbRevealClustered, wbSyncFromServer };", ctx);
+  return { ctx, box, btn, convlive, store, calls, posts, warnings, rafs, observer };
 }
 
 function populate(box) {
@@ -531,4 +539,84 @@ test("the entries merge contract: cluster code only marks members and adds a key
 test("the send path sets whiteboard_first only while ON", () => {
   const delivery = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-composer-delivery.js"), "utf8");
   assert.match(delivery, /if \(typeof wbOnlyOn === "function" && wbOnlyOn\(\)\) body\.whiteboard_first = true;/);
+});
+
+test("init prefers server data-wbonly over localStorage and aligns storage", () => {
+  const on = load({ serverWbonly: true, stored: null });
+  assert.equal(on.ctx.api.wbOnlyOn(), true);
+  assert.equal(on.btn.getAttribute("aria-pressed"), "true");
+  assert.equal(on.store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+
+  const off = load({ serverWbonly: false, stored: "on" });
+  assert.equal(off.ctx.api.wbOnlyOn(), false);
+  assert.equal(off.btn.getAttribute("aria-pressed"), "false");
+  assert.equal(off.store.has("ws.dashboard.whiteboardFirst.r1"), false);
+});
+
+test("clicking #wbonly posts whiteboard-only immediately and reverts with warning on error", () => {
+  const pending = [];
+  const { ctx, btn, store, posts, warnings } = load({
+    serverWbonly: false,
+    postFn: (route, body, done) => pending.push({ route, body, done }),
+  });
+
+  // Toggle ON optimistically and sync immediately.
+  btn.click();
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+  assert.deepEqual(JSON.parse(JSON.stringify(posts.map((p) => ({ route: p.route, body: p.body })))), [
+    { route: "whiteboard-only", body: { whiteboard_only: true } },
+  ]);
+  pending.shift().done(false, "conversation closed");
+  assert.equal(ctx.api.wbOnlyOn(), false, "error reverts UI");
+  assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false, "error reverts storage");
+  assert.deepEqual(warnings, ["conversation closed"]);
+
+  // Rapid double-click: first fails late after second succeeds; second wins.
+  btn.click();
+  btn.click();
+  assert.equal(posts.length, 3);
+  assert.deepEqual(JSON.parse(JSON.stringify(posts.slice(1).map((p) => p.body))), [{ whiteboard_only: true }, { whiteboard_only: false }]);
+  pending.shift().done(false, "stale failure");
+  assert.equal(ctx.api.wbOnlyOn(), false, "superseded click error must not revert or warn");
+  assert.equal(warnings.length, 1);
+  pending.shift().done(true, { whiteboard_only: false });
+  assert.equal(ctx.api.wbOnlyOn(), false);
+});
+
+test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores stale or unchanged ticks", () => {
+  const pending = [];
+  const { ctx, btn, convlive, store, warnings } = load({
+    serverWbonly: false,
+    postFn: (_r, _b, done) => pending.push(done),
+  });
+  const clive = convlive.querySelector(".clive");
+
+  // Unchanged server tick is write-free.
+  const before = writes.n;
+  ctx.api.wbSyncFromServer();
+  assert.equal(writes.n, before);
+
+  // Another tab toggles ON -> SSE updates data-wbonly to 1 -> syncs.
+  clive.attrs["data-wbonly"] = "1";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+
+  // While a local toggle OFF is in-flight, SSE carrying old 1 is skipped.
+  btn.click();
+  assert.equal(ctx.api.wbOnlyOn(), false);
+  clive.attrs["data-wbonly"] = "1";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), false, "in-flight toggle must not be clobbered by SSE");
+
+  // Request completes OFF; an immediate stale SSE tick with 1 (already seen) is ignored,
+  // then the real 0 tick arrives and updates wbLastServer without reverting.
+  pending.shift()(true, { whiteboard_only: false });
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), false, "unchanged stale server attribute must not flicker");
+  clive.attrs["data-wbonly"] = "0";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), false);
+  assert.equal(warnings.length, 0);
 });

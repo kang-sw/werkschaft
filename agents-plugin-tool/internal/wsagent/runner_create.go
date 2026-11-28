@@ -30,6 +30,9 @@ type requestError struct {
 
 func (e *requestError) Error() string { return e.msg }
 
+// HTTPStatus exposes the HTTP status code to sibling packages without importing wsagent.
+func (e *requestError) HTTPStatus() int { return e.status }
+
 func badRequest(format string, args ...any) error {
 	return &requestError{status: http.StatusBadRequest, msg: fmt.Sprintf(format, args...)}
 }
@@ -72,6 +75,9 @@ type LeadOptions struct {
 	AccountSlotID string
 	// ConvHistoryAccess opts the new lead into conv.* MCP tools. Additive T0.
 	ConvHistoryAccess bool
+	// WhiteboardFirst initializes the new lead's sticky WhiteboardOnly state at
+	// creation so pre-chat wake turns run in whiteboard-only mode. Additive T0.
+	WhiteboardFirst bool
 	// Common intent is transient; selection is stored separately from Record.
 	PermissionLevel        PermissionLevel
 	PermissionFullAck      bool
@@ -317,10 +323,12 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	if lead != nil {
 		rec.Lead = true
+		rec.WhiteboardOnly = lead.WhiteboardFirst
 		rec.ConvHistoryAccess = lead.ConvHistoryAccess
 		rec.DashboardControlAccess = lead.DashboardControlAccess
 		if lead.CompanionRole != "" {
 			rec.Listed = false
+			rec.WhiteboardOnly = false
 			rec.ConvHistoryAccess = false
 			rec.DashboardControlAccess = false
 			rec.CompanionRole = lead.CompanionRole

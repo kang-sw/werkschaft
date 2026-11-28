@@ -380,7 +380,11 @@ func (c *conv) beginTurn(quiet bool) {
 	})
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
 	c.reply, c.replayTurnError = "", ""
-	c.snapshotBoardRevision()
+	if !quiet && !c.replaying && !c.wrapHold {
+		c.snapshotBoardRevision()
+	} else {
+		c.wbRev, c.wbRevOK = 0, false
+	}
 	if !quiet {
 		// There is no newly drained input, so the turn keeps the last mark.
 		if !c.compactCommand && !c.compactInternalTurn {

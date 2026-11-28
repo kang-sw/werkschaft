@@ -8,6 +8,7 @@
 package wsagent
 
 import (
+	"net/http"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -87,6 +88,28 @@ func (c *conv) setWhiteboardOnly(next bool) bool {
 		c.passive.clearAdvisory()
 	}
 	return next
+}
+
+// setWhiteboardOnlyOp handles an explicit dashboard toggle of whiteboard-only
+// mode for a non-child, non-companion hosted lead session.
+func (c *conv) setWhiteboardOnlyOp(next bool) error {
+	rec := c.record()
+	if !rec.Lead || rec.CompanionRole != "" || c.r.isChildRecord(rec) {
+		return &requestError{status: http.StatusForbidden, msg: "whiteboard_only applies to hosted lead sessions only"}
+	}
+	changed := next != rec.WhiteboardOnly
+	if changed {
+		if err := c.update(func(rec *Record) { rec.WhiteboardOnly = next }); err != nil {
+			return err
+		}
+	}
+	if !next {
+		c.passive.clearAdvisory()
+	}
+	if changed {
+		c.changed(false)
+	}
+	return nil
 }
 
 // noteSteerWhiteboard persists the sticky state the steered records leave,

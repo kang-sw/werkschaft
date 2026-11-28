@@ -274,6 +274,12 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   f.start.listeners.click();
   assert.equal(f.requests[0].body.harness, 'claude');
   assert.equal(f.requests[0].body.plugin_isolation, 'default');
+  assert.equal('whiteboard_first' in f.requests[0].body, false);
+  const fWb = fixture(null, [...legacy, { ...custom, lead: false }]);
+  fWb.wbSw.listeners.click();
+  assert.equal(fWb.wbSw.attrs['aria-checked'], 'true');
+  fWb.start.listeners.click();
+  assert.equal(fWb.requests[0].body.whiteboard_first, true);
 }
 {
   const f = fixture(null, [{ ...legacy[0], available: false }, legacy[1]]);
