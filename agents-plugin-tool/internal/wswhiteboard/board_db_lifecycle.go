@@ -130,9 +130,20 @@ func (b *BoardDB) armCheckpointLocked() {
 
 func (b *BoardDB) backgroundCheckpoint() {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	// Stop cannot cancel a callback already waiting for mu. A later update
 	// moves this deadline so that callback cannot checkpoint an active board.
+	if b.closed || time.Now().Before(b.checkpointDue) {
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+	// Idle mockup retention: batches take mu one at a time, so an update that
+	// arrives meanwhile waits for one short transaction at most.
+	if _, err := b.PruneMockups(); err != nil {
+		b.logf("whiteboard board DB %s: mockup retention: %v", b.dir, err)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	if b.closed || time.Now().Before(b.checkpointDue) {
 		return
 	}

@@ -270,18 +270,21 @@ func (b *BoardDB) load() error {
 	}
 	b.mockups = map[string]string{}
 	b.mockupRoots = map[string]string{}
-	mrows, err := b.db.Query(`SELECT entry_id, root_file, sha256 FROM mockup_bundles`)
+	b.mockupSizes = map[string]int64{}
+	mrows, err := b.db.Query(`SELECT entry_id, root_file, sha256, length(bundle) FROM mockup_bundles`)
 	if err != nil {
 		return err
 	}
 	for mrows.Next() {
 		var id, rootFile, sha string
-		if err := mrows.Scan(&id, &rootFile, &sha); err != nil {
+		var size int64
+		if err := mrows.Scan(&id, &rootFile, &sha, &size); err != nil {
 			mrows.Close()
 			return err
 		}
 		b.mockups[id] = sha
 		b.mockupRoots[id] = rootFile
+		b.mockupSizes[id] = size
 	}
 	if err := errors.Join(mrows.Err(), mrows.Close()); err != nil {
 		return err

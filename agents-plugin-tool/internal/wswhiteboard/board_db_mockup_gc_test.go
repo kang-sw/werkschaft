@@ -1,0 +1,461 @@
+// Tests for board database mockup-bundle retention.
+package wswhiteboard
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+var gcNow = time.Date(2026, 11, 29, 0, 0, 0, 0, time.UTC)
+
+func gcClock() func() time.Time { return func() time.Time { return gcNow } }
+
+// gcZip is a real one-file mockup zip whose bytes are incompressible, so its
+// stored size is about size.
+func gcZip(t *testing.T, seed int64, size int) MockupBundle {
+	t.Helper()
+	data := make([]byte, size)
+	rand.New(rand.NewSource(seed)).Read(data)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	w, err := zw.CreateHeader(&zip.FileHeader{Name: "index.html", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	return MockupBundle{RootFile: "index.html", SHA256: hex.EncodeToString(sum[:]), Zip: buf.Bytes(), ByteSize: int64(size), FileCount: 1}
+}
+
+type gcPanelVersion struct {
+	panel int           // p<panel>
+	age   time.Duration // entry age at gcNow
+}
+
+type gcTopic struct {
+	name      string
+	versions  []gcPanelVersion // in append (oldest-first) order
+	closedAgo time.Duration    // > 0 closes the topic this long ago
+}
+
+// gcBoard builds a board with one mockup bundle per version and returns the
+// entry IDs per topic version, in build order.
+func gcBoard(t *testing.T, dir string, topics []gcTopic, size int, opts BoardDBOptions) (*BoardDB, map[string][]string) {
+	t.Helper()
+	state := &State{Seq: 1}
+	var bundles []MockupBundle
+	ids := map[string][]string{}
+	seq := 0
+	for _, topic := range topics {
+		doc := TopicDoc{Name: topic.name}
+		for _, v := range topic.versions {
+			seq++
+			id := fmt.Sprintf("e%d", seq)
+			bundle := gcZip(t, int64(seq), size)
+			bundle.EntryID = id
+			bundle.CreatedAt = gcNow.Add(-v.age).Format(time.RFC3339Nano)
+			bundles = append(bundles, bundle)
+			doc.Entries = append(doc.Entries, Entry{
+				ID: id, Kind: EntryPanel, PanelID: fmt.Sprintf("p%d", v.panel), PanelName: "mock",
+				Recap: "r", Text: "fallback text " + id, At: bundle.CreatedAt,
+				Mockup: &MockupMeta{Root: "index.html", SHA256: bundle.SHA256},
+			})
+			state.PanelCounter = max(state.PanelCounter, v.panel)
+			ids[topic.name] = append(ids[topic.name], id)
+		}
+		if topic.closedAgo > 0 {
+			seq++
+			doc.Entries = append(doc.Entries, Entry{
+				ID: fmt.Sprintf("e%d", seq), Kind: EntrySystem, Text: "Topic closed.",
+				At: gcNow.Add(-topic.closedAgo).Format(time.RFC3339Nano),
+			})
+			state.ClosedTopics = append(state.ClosedTopics, topic.name)
+		}
+		state.Topics = append(state.Topics, doc)
+	}
+	state.EntrySeq = seq
+	if opts.Now == nil {
+		opts.Now = gcClock()
+	}
+	b, err := CreateBoardDBWithBundles(dir, state, bundles, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = b.Close() })
+	return b, ids
+}
+
+func gcCount(t *testing.T, b *BoardDB, table string) int {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var n int
+	if err := b.db.QueryRow(`SELECT COUNT(*) FROM ` + table).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func gcKept(b *BoardDB) []string {
+	var out []string
+	for id := range b.MockupIndex() {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+const day = 24 * time.Hour
+
+func TestMockupGCOpenTopicKeepsLatestTwoAndPrunesOldSuperseded(t *testing.T) {
+	dir := t.TempDir()
+	var pruned atomic.Value
+	var observed atomic.Int32
+	b, ids := gcBoard(t, dir, []gcTopic{{name: "design", versions: []gcPanelVersion{
+		// p1: 5 versions; ranks (newest first) 0:1d 1:6d 2:10d 3:20d 4:30d.
+		{1, 30 * day}, {1, 20 * day}, {1, 10 * day}, {1, 6 * day}, {1, 1 * day},
+		// p2: all old; only ranks 0 and 1 survive.
+		{2, 40 * day}, {2, 35 * day}, {2, 31 * day},
+		// p3: rank 2 is younger than 7d, so nothing is pruned.
+		{3, 3 * day}, {3, 2 * day}, {3, 1 * day},
+	}}}, 4<<10, BoardDBOptions{
+		OnMockupPrune: func(dir string) { pruned.Store(dir) },
+		Observe: func(stage string) {
+			if stage == "mockup-prune" {
+				observed.Add(1)
+			}
+		},
+	})
+	e := ids["design"]
+	entriesBefore, panelsBefore := gcCount(t, b, "entries"), gcCount(t, b, "panels")
+	stateBefore := b.State()
+
+	n, err := b.PruneMockups()
+	if err != nil || n != 4 {
+		t.Fatalf("PruneMockups = %d, %v; want 4", n, err)
+	}
+	// p1 prunes e0-e2 (30d, 20d, 10d) and keeps e3 (6d) and e4 (1d); p2 prunes
+	// only its rank-2 version e5 (40d); p3 keeps all three.
+	want := []string{e[3], e[4], e[6], e[7], e[8], e[9], e[10]}
+	slices.Sort(want)
+	if got := gcKept(b); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+	if got := gcCount(t, b, "mockup_bundles"); got != len(want) {
+		t.Fatalf("mockup_bundles rows = %d, want %d", got, len(want))
+	}
+	if gcCount(t, b, "entries") != entriesBefore || gcCount(t, b, "panels") != panelsBefore {
+		t.Fatal("pruning touched entries or panels")
+	}
+	if got := b.State(); string(folderJSON(got)) != string(folderJSON(stateBefore)) {
+		t.Fatal("pruning changed the in-memory board state")
+	}
+	if dirNotified, _ := pruned.Load().(string); dirNotified != dir {
+		t.Fatalf("OnMockupPrune dir = %q, want %q", dirNotified, dir)
+	}
+	if observed.Load() == 0 {
+		t.Fatal("no prune batch observed")
+	}
+	// The in-memory index and the table agree, and a pruned bundle reads as absent.
+	if _, _, ok := b.LookupMockupMeta(e[0]); ok {
+		t.Fatal("pruned bundle still in the index")
+	}
+	if _, found, err := b.ReadMockupBundle(e[0]); found || err != nil {
+		t.Fatalf("ReadMockupBundle(pruned) = %v, %v", found, err)
+	}
+	if _, _, ok := b.LookupMockupMeta(e[4]); !ok {
+		t.Fatal("kept bundle left the index")
+	}
+	// Idempotent, and durable across a reopen.
+	if n, err := b.PruneMockups(); err != nil || n != 0 {
+		t.Fatalf("second prune = %d, %v", n, err)
+	}
+	if err := b.Close(); err != nil {
+		t.Fatal(err)
+	}
+	re := openTestBoardDB(t, dir, nil, BoardDBOptions{Now: gcClock()})
+	if got := gcKept(re); !slices.Equal(got, want) {
+		t.Fatalf("after reopen kept %v, want %v", got, want)
+	}
+}
+
+func TestMockupGCClosedTopicPrunesAfterFourteenDaysWithFallbackAndExport(t *testing.T) {
+	dir := t.TempDir()
+	b, ids := gcBoard(t, dir, []gcTopic{
+		{name: "old-closed", closedAgo: 15 * day, versions: []gcPanelVersion{{1, 16 * day}, {1, 15*day + time.Hour}}},
+		{name: "fresh-closed", closedAgo: 13 * day, versions: []gcPanelVersion{{2, 20 * day}}},
+		{name: "open", versions: []gcPanelVersion{{3, 1 * day}}},
+	}, 2<<10, BoardDBOptions{})
+	n, err := b.PruneMockups()
+	if err != nil || n != 2 {
+		t.Fatalf("PruneMockups = %d, %v; want the two bundles of the topic closed 15d ago", n, err)
+	}
+	want := []string{ids["fresh-closed"][0], ids["open"][0]}
+	slices.Sort(want)
+	if got := gcKept(b); !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+
+	// The page falls back to the panel text for a pruned bundle.
+	state, _ := b.Snapshot()
+	index := b.MockupIndex()
+	src := func(entryID, sha string) string {
+		if _, ok := index[entryID]; ok {
+			return "/s/rid/board/mockup?entry=" + entryID
+		}
+		return ""
+	}
+	closed, err := RenderClosedTopics(BuildView(state, ViewInput{
+		Layout: LayoutFull, Closed: &ClosedWindow{From: 0, N: len(state.ClosedTopics)}, MockupSrc: src,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fallback sits inside the frame's escaped srcdoc.
+	if !bytes.Contains([]byte(closed), []byte(`mockup-missing`)) || !bytes.Contains([]byte(closed), []byte("data-mockup-src=")) {
+		t.Fatalf("closed topics must show the fallback for the pruned bundle and the frame for the kept one: %s", closed)
+	}
+
+	// ExportArchive skips the pruned bundles and the archive round-trips.
+	archive, err := b.ExportArchive()
+	if err != nil {
+		t.Fatalf("ExportArchive after prune: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mockupMembers []string
+	for _, f := range zr.File {
+		if len(f.Name) > len(mockupArchivePrefix) && f.Name[:len(mockupArchivePrefix)] == mockupArchivePrefix {
+			mockupMembers = append(mockupMembers, f.Name)
+		}
+	}
+	slices.Sort(mockupMembers)
+	wantMembers := []string{mockupArchivePrefix + want[0] + ".zip", mockupArchivePrefix + want[1] + ".zip"}
+	slices.Sort(wantMembers)
+	if !slices.Equal(mockupMembers, wantMembers) {
+		t.Fatalf("archive mockups %v, want %v", mockupMembers, wantMembers)
+	}
+	zipPath := filepath.Join(t.TempDir(), "board.zip")
+	if err := os.WriteFile(zipPath, archive, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, _, err := LoadNewBoardDB(filepath.Join(t.TempDir(), "loaded"), zipPath, BoardDBOptions{})
+	if err != nil {
+		t.Fatalf("round-trip load: %v", err)
+	}
+	defer loaded.Close()
+	if got := gcKept(loaded); !slices.Equal(got, want) {
+		t.Fatalf("round-trip kept %v, want %v", got, want)
+	}
+	entries := 0
+	for _, topic := range loaded.State().Topics {
+		entries += len(topic.Entries)
+	}
+	if entries != 6 { // 2+close, 1+close, 1: pruned bundles keep their entries
+		t.Fatalf("round-trip entries = %d, want 6", entries)
+	}
+}
+
+func TestMockupGCExportFitsArchiveLimitOnlyAfterPrune(t *testing.T) {
+	b, _ := gcBoard(t, t.TempDir(), []gcTopic{
+		{name: "gone", closedAgo: 20 * day, versions: []gcPanelVersion{{1, 21 * day}, {1, 20*day + time.Hour}, {2, 22 * day}}},
+		{name: "open", versions: []gcPanelVersion{{3, day}}},
+	}, 32<<10, BoardDBOptions{})
+	prev := archiveMaxBytes
+	archiveMaxBytes = 64 << 10 // above one bundle plus the board, below four bundles
+	t.Cleanup(func() { archiveMaxBytes = prev })
+	if _, err := b.ExportArchive(); err == nil {
+		t.Fatal("export of four bundles fit the limit; the fixture does not exercise it")
+	}
+	if n, err := b.PruneMockups(); err != nil || n != 3 {
+		t.Fatalf("PruneMockups = %d, %v", n, err)
+	}
+	if _, err := b.ExportArchive(); err != nil {
+		t.Fatalf("export after prune: %v", err)
+	}
+}
+
+func TestMockupGCBudgetEvictionOrder(t *testing.T) {
+	const size = 64 << 10
+	topics := []gcTopic{
+		{name: "closed", closedAgo: 2 * day, versions: []gcPanelVersion{{1, 5 * day}, {1, 4 * day}}},
+		{name: "open", versions: []gcPanelVersion{{2, 3 * day}, {2, 2 * day}, {2, 1 * day}}},
+	}
+	live := func(b *BoardDB) int64 {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		n, err := b.liveBytesLocked()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	cases := []struct {
+		name string
+		over int   // budget = live - over*bundle size
+		keep []int // indexes into the five bundle ids [c0 c1 o0 o1 o2]
+	}{
+		{"under budget keeps all", 0, []int{0, 1, 2, 3, 4}},
+		{"one over evicts the oldest closed", 1, []int{1, 2, 3, 4}},
+		{"two over evicts the closed topic", 2, []int{2, 3, 4}},
+		{"three over reaches the oldest superseded open", 3, []int{3, 4}},
+		{"far over keeps only the newest open version", 100, []int{4}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, ids := gcBoard(t, t.TempDir(), topics, size, BoardDBOptions{})
+			all := []string{ids["closed"][0], ids["closed"][1], ids["open"][0], ids["open"][1], ids["open"][2]}
+			b.opts.MockupBudgetBytes = max(1, live(b)-int64(tc.over)*size)
+			entries, panels := gcCount(t, b, "entries"), gcCount(t, b, "panels")
+			if _, err := b.PruneMockups(); err != nil {
+				t.Fatal(err)
+			}
+			var want []string
+			for _, i := range tc.keep {
+				want = append(want, all[i])
+			}
+			slices.Sort(want)
+			if got := gcKept(b); !slices.Equal(got, want) {
+				t.Fatalf("kept %v, want %v", got, want)
+			}
+			if gcCount(t, b, "entries") != entries || gcCount(t, b, "panels") != panels {
+				t.Fatal("budget eviction touched entries or panels")
+			}
+		})
+	}
+}
+
+func TestMockupGCBudgetEnvOverride(t *testing.T) {
+	b, ids := gcBoard(t, t.TempDir(), []gcTopic{
+		{name: "closed", closedAgo: day, versions: []gcPanelVersion{{1, 2 * day}}},
+		{name: "open", versions: []gcPanelVersion{{2, day}}},
+	}, 32<<10, BoardDBOptions{})
+	if got := b.budgetBytes(); got != 256<<20 {
+		t.Fatalf("default budget = %d, want 256 MiB", got)
+	}
+	t.Setenv(BoardDBBudgetEnv, "1")
+	if got := b.budgetBytes(); got != 1 {
+		t.Fatalf("env budget = %d", got)
+	}
+	if _, err := b.PruneMockups(); err != nil {
+		t.Fatal(err)
+	}
+	if got := gcKept(b); !slices.Equal(got, ids["open"]) {
+		t.Fatalf("kept %v, want only the open topic's newest %v", got, ids["open"])
+	}
+}
+
+func TestMockupGCNeverRunsOnInteractiveCalls(t *testing.T) {
+	var batches atomic.Int32
+	b, ids := gcBoard(t, t.TempDir(), []gcTopic{
+		{name: "old", closedAgo: 30 * day, versions: []gcPanelVersion{{1, 31 * day}}},
+		{name: "live", versions: []gcPanelVersion{{2, 20 * day}, {2, 19 * day}, {2, 18 * day}}},
+	}, 2<<10, BoardDBOptions{Observe: func(stage string) {
+		if stage == "mockup-prune" {
+			batches.Add(1)
+		}
+	}})
+	before := gcKept(b)
+	for i := 0; i < 3; i++ {
+		if err := b.Update(func(s *State) error {
+			s.EntrySeq++
+			s.Seq++
+			s.Topics[1].Entries = append(s.Topics[1].Entries, Entry{ID: fmt.Sprintf("e%d", s.EntrySeq), Kind: EntryAgent, Text: "note", At: gcNow.Format(time.RFC3339Nano)})
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		b.Snapshot()
+		b.State()
+		b.MockupIndex()
+		if _, found, err := b.ReadMockupBundle(ids["live"][2]); !found || err != nil {
+			t.Fatalf("read: %v %v", found, err)
+		}
+	}
+	if batches.Load() != 0 || !slices.Equal(gcKept(b), before) {
+		t.Fatalf("interactive calls pruned: batches=%d kept=%v want=%v", batches.Load(), gcKept(b), before)
+	}
+	// A freshly armed idle deadline defers maintenance; an elapsed one runs it.
+	b.backgroundCheckpoint()
+	if batches.Load() != 0 {
+		t.Fatal("idle maintenance ran before the board was idle")
+	}
+	b.mu.Lock()
+	b.checkpointDue = time.Now().Add(-time.Second)
+	b.mu.Unlock()
+	b.backgroundCheckpoint()
+	if batches.Load() == 0 || len(gcKept(b)) != 2 {
+		t.Fatalf("idle maintenance did not prune: batches=%d kept=%v", batches.Load(), gcKept(b))
+	}
+}
+
+func TestMockupGCConcurrentWithUpdatesAndReads(t *testing.T) {
+	b, ids := gcBoard(t, t.TempDir(), []gcTopic{
+		{name: "closed", closedAgo: 30 * day, versions: []gcPanelVersion{{1, 31 * day}, {1, 32 * day}, {1, 33 * day}}},
+		{name: "live", versions: []gcPanelVersion{{2, 20 * day}, {2, 19 * day}, {2, 18 * day}, {2, 17 * day}, {2, 16 * day}}},
+	}, 2<<10, BoardDBOptions{})
+	var wg sync.WaitGroup
+	errs := make(chan error, 3)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 5; i++ {
+			if _, err := b.PruneMockups(); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			if err := b.Update(func(s *State) error {
+				s.EntrySeq++
+				s.Seq++
+				s.Topics[1].Entries = append(s.Topics[1].Entries, Entry{ID: fmt.Sprintf("e%d", s.EntrySeq), Kind: EntryAgent, Text: "n", At: gcNow.Format(time.RFC3339Nano)})
+				return nil
+			}); err != nil {
+				errs <- err
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 50; i++ {
+			b.MockupIndex()
+			for _, id := range ids["live"] {
+				if _, _, err := b.ReadMockupBundle(id); err != nil {
+					errs <- err
+					return
+				}
+			}
+		}
+	}()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if got, want := gcKept(b), []string{ids["live"][3], ids["live"][4]}; !slices.Equal(got, want) {
+		t.Fatalf("kept %v, want %v", got, want)
+	}
+}

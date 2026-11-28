@@ -7,8 +7,10 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // One sweep per project/cache pair in the daemon, shared by its connections
@@ -18,11 +20,15 @@ type whiteboardRetirement struct {
 	roots sync.Map
 	// sweep is an instance-local test seam for holding the background scan.
 	sweep func(string, func() (map[string]bool, bool))
+	// now is an instance-local clock for the artifact retention sweep.
+	now func() time.Time
+	// logf receives artifact retention failures; nil drops them.
+	logf func(format string, args ...any)
 }
 
 var retiredWhiteboardPages whiteboardRetirement
 
-func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (map[string]bool, bool)) {
+func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (map[string]bool, bool), held func(string) bool) {
 	if strings.TrimSpace(root) == "" {
 		return
 	}
@@ -32,9 +38,24 @@ func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (ma
 	}
 	sweep := r.sweep
 	if sweep == nil {
-		sweep = sweepRetiredWhiteboardPages
+		sweep = func(dir string, live func() (map[string]bool, bool)) {
+			sweepRetiredWhiteboardPages(dir, live)
+			// Artifact retention shares this one background pass: it never runs
+			// on Apply, Read or a page render.
+			sweepWhiteboardArtifacts(dir, live, held, r.now, r.logf)
+		}
 	}
 	go sweep(filepath.Join(root, filepath.FromSlash(whiteboardDirRel)), live)
+}
+
+// sweepWhiteboardArtifacts applies the age and count retention of migrated
+// legacy files, backup folders and retired session boards (wswhiteboard
+// SweepArtifacts). Unknown session liveness skips retired-board removal.
+func sweepWhiteboardArtifacts(dir string, live func() (map[string]bool, bool), held func(string) bool, now func() time.Time, logf func(string, ...any)) wswhiteboard.ArtifactGCResult {
+	liveIDs, known := live()
+	return wswhiteboard.SweepArtifacts(dir, wswhiteboard.ArtifactGCOptions{
+		Now: now, Live: liveIDs, LiveKnown: known, Held: held, Logf: logf,
+	})
 }
 
 var (
@@ -75,5 +96,5 @@ func (s *sessionStore) retireWhiteboardPages(root string) {
 	if r == nil {
 		r = &retiredWhiteboardPages
 	}
-	r.afterOpen(root, cacheHome, s.liveReplyIDs)
+	r.afterOpen(root, cacheHome, s.liveReplyIDs, func(dir string) bool { return s.boards != nil && s.boards.holdsDir(dir) })
 }

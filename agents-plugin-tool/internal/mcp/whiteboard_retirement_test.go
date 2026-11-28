@@ -132,6 +132,102 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 	}
 }
 
+func ageTreeForTest(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-age)
+	var paths []string
+	if err := filepath.WalkDir(path, func(p string, _ os.DirEntry, err error) error {
+		if err == nil {
+			paths = append(paths, p)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Children first so a directory keeps the age after its entries are touched.
+	for i := len(paths) - 1; i >= 0; i-- {
+		if err := os.Chtimes(paths[i], at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func retiredBoardForTest(t *testing.T, dir, name string, age time.Duration) string {
+	t.Helper()
+	board := filepath.Join(dir, name)
+	mustWrite(t, board, ".board.sqlite", "db")
+	mustWrite(t, board, "pending.json", `{"schema_version":3}`)
+	mustWrite(t, board, "t1/topic.json", "{}")
+	ageTreeForTest(t, board, age)
+	return board
+}
+
+func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
+	dir := f.dir()
+	const old = 60 * 24 * time.Hour
+	// Retired session board, aged backups and a non-board folder.
+	retired := retiredBoardForTest(t, dir, "retiredone", old)
+	retiredLate := filepath.Join(dir, "retiredtwo")
+	for _, name := range []string{"ghost.bak-1", "ghost.bak-2", "ghost.bak-3", "ghost.backup-4"} {
+		mustWrite(t, dir, name+"/meta.json", "{}")
+		ageTreeForTest(t, filepath.Join(dir, name), old)
+	}
+	mustWrite(t, dir, "shots/a.png", "png")
+	ageTreeForTest(t, filepath.Join(dir, "shots"), old)
+	// The live session's own board folder is never swept, however stale.
+	ageTreeForTest(t, f.pageDir(), old)
+
+	r := &whiteboardRetirement{logf: t.Logf}
+	f.s.sessions.boardRetirement = r
+	start := time.Now()
+	if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
+		t.Fatal(err)
+	}
+	// The sweep is asynchronous: wait for it rather than for the read.
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s (read returned after %v)", what, time.Since(start))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitUntil("retired board removal", func() bool { _, err := os.Stat(retired); return os.IsNotExist(err) })
+	waitUntil("backup removal", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "ghost.bak-1"))
+		return os.IsNotExist(err)
+	})
+	for name, want := range map[string]bool{
+		"ghost.bak-1": false, "ghost.bak-2": false, "ghost.bak-3": false, "ghost.backup-4": false,
+		"shots": true, filepath.Base(f.pageDir()): true,
+	} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", name, err == nil, want)
+		}
+	}
+	if got := string(readFileForTest(t, filepath.Join(dir, "shots", "a.png"))); got != "png" {
+		t.Fatal("changed a non-board folder")
+	}
+
+	// Later interactive calls schedule no further sweep: a newly aged board stays.
+	retiredBoardForTest(t, dir, "retiredtwo", old)
+	for i := 0; i < 3; i++ {
+		if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
+			t.Fatal(err)
+		}
+		f.call(t, "todo.add", map[string]any{"key": string(rune('a' + i)), "title": "fresh"})
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(retiredLate); err != nil {
+		t.Fatalf("interactive calls ran a second artifact sweep: %v", err)
+	}
+}
+
 func TestWhiteboardFullResultUsesConstructionOwnership(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
