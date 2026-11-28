@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -576,7 +576,9 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const C = companion();
   // The helper closes over its own window, so load it with a storage-backed window.
   const context = vm.createContext({window: {WsCompanion: C, localStorage: storage}});
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8"), context);
+  for (const name of ["stage-signals", "stage-layout", "stage"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, `assets/dashboard-companion-${name}.js`), "utf8"), context);
+  }
   const grip = {addEventListener: (name, fn) => { listeners[name] = fn; }, setAttribute: (name, value) => { attrs[name] = value; }, setPointerCapture: id => captures.push(id)};
   let size = 220, changes = 0;
   const control = C.resizeControl(grip, {}, () => size, () => { changes++; size = control.value(220, 1600, 900); });

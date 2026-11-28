@@ -1,0 +1,506 @@
+(function (C) {
+  "use strict";
+
+  // ============================================================================
+  // Companion Stage Signals, Director Commands, Phone/Mood/Speech, Beats & Gaze
+  // ============================================================================
+
+  const { clamp, mix } = C;
+  const landmarks = ["composer-top", "whiteboard-ask", "hud-roster"];
+  const RAIL_MIN_WIDTH = 1600;
+  const VRM_BREAKOUT_FPS = 60;
+  const VRM_ACTIVE_FPS = 30;
+  const VRM_IDLE_FPS = 6;
+  const VRM_IDLE_AFTER_MS = 5000;
+  const VRM_SPLITTER_TRIM_PX = 4;
+  const railRowSelector = ".rs[data-rid]";
+
+  function tOr(key, fallback) {
+    if (typeof window.wsT === "function") {
+      const val = window.wsT(key);
+      if (val && val !== key) return val;
+    }
+    return fallback;
+  }
+
+  // phoneSnapNewer reports whether companion phone snapshot next may replace
+  // prev: a different daemon epoch (a restarted daemon restarts seq) or a seq
+  // no older than prev's. Snapshots without seq are accepted.
+  function phoneSnapNewer(prev, next) {
+    if (!prev || !next) return !!next;
+    if ((prev.epoch || 0) !== (next.epoch || 0)) return true;
+    const a = Number(prev.seq), b = Number(next.seq);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return true;
+    return b >= a;
+  }
+
+  function railSignals() {
+    let rows = new Map();
+
+    function read(fragment, activeRid, baseline) {
+      const nodes = fragment.querySelectorAll(railRowSelector), next = new Map();
+      const childApprovals = new Set();
+      for (const row of nodes) {
+        if (!row.matches(".ended, .stopped") && row.hasAttribute("data-ap")) {
+          const parent = row.closest(".rkids")?.dataset.parent;
+          if (parent) childApprovals.add(parent);
+        }
+      }
+      let winner = null;
+      function offer(id, kind, priority, order, token) {
+        const active = id === activeRid;
+        const rank = priority * 4 + (active ? 2 : 0) + order;
+        if (!winner || rank > winner.rank) winner = { rid: id, kind, token, rank, source: "rail" };
+      }
+      for (const row of nodes) {
+        const id = row.dataset.rid;
+        if (!id || next.has(id) || row.matches(".ended, .stopped")) continue;
+        const previous = rows.get(id), busy = row.dataset.busy === "1", top = !row.hasAttribute("data-g");
+        const working = row.dataset.active === "1";
+        // Match rail notices: keep the session's own work marked until its busy span ends.
+        const active = busy && (working || !!(previous?.busy && previous.active));
+        const approval = row.hasAttribute("data-ap") || top && !childApprovals.has(id) && !!row.querySelector(".kap");
+        const failure = !!row.querySelector(".hb.err");
+        const asks = row.dataset.asks === undefined ? null : new Set(row.dataset.asks.trim().split(/\s+/).filter(Boolean));
+        next.set(id, { busy, active, working, top, approval, failure, asks });
+        if (baseline) continue;
+        if (failure && !previous?.failure) offer(id, "session.error", 70, 0);
+        if (approval && !previous?.approval) offer(id, "ask.open", 65, 1, "perm:" + id);
+        if (asks && previous?.asks) {
+          for (const ask of asks) {
+            if (!previous.asks.has(ask)) offer(id, "ask.open", 65, 0, "ask:" + id + ":" + ask);
+          }
+        }
+        if (id !== activeRid && top && previous?.top && previous.busy && previous.active && !busy && !approval && !failure) {
+          offer(id, "global.session_done", 52, 0);
+        }
+      }
+      rows = next;
+      return winner;
+    }
+
+    function posture(activeRid, activity) {
+      let permission = "", failure = "", working = 0;
+      for (const [id, row] of rows) {
+        if (row.approval && (!permission || id === activeRid)) permission = id;
+        if (row.failure && (!failure || id === activeRid)) failure = id;
+        if (id !== activeRid && row.working && !row.approval && !row.failure) working++;
+      }
+      if (activity === "permission") return { activity, rid: activeRid };
+      if (permission) return { activity: "permission", rid: permission };
+      if (activity === "error") return { activity, rid: activeRid };
+      if (failure) return { activity: "error", rid: failure };
+      if (activity === "idle" && working) return { activity: "tool", rid: "" };
+      return { activity, rid: "" };
+    }
+    return { read, posture };
+  }
+
+  function signalPairs() {
+    const pending = new Map();
+    return {
+      observe(signal, stamp) {
+        if (!/^(?:ask|perm):/.test(signal.token || "")) return false;
+        for (const [key, prior] of pending) if (stamp - prior.stamp > 1250) pending.delete(key);
+        const prior = pending.get(signal.token);
+        if (prior && prior.source !== signal.source) {
+          pending.delete(signal.token);
+          return true;
+        }
+        pending.set(signal.token, { source: signal.source, stamp });
+        return false;
+      },
+      clear() { pending.clear(); }
+    };
+  }
+
+  function create(S, deps) {
+    function setMood(mood) {
+      if (!C.record(mood)) return null;
+      S.latestMood = mood;
+      return S.rig?.setMood?.(mood) ?? null;
+    }
+
+    function replayPhoneToRig() {
+      if (!S.rig) return;
+      if (S.latestMood) S.rig.setMood?.(S.latestMood);
+      if (S.latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(S.latestPhoneSnap)) S.rig.setPhoneState?.(S.latestPhoneSnap);
+      if (S.pendingPhoneGesture) {
+        const g = S.pendingPhoneGesture;
+        S.pendingPhoneGesture = "";
+        S.rig.triggerGesture?.(g);
+      }
+    }
+
+    function spawnKnockFx(clientX, clientY, label) {
+      if (!S.knockFxLayer) return;
+      const rect = typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
+      const relX = rect && Number.isFinite(clientX) && (clientX !== 0 || clientY !== 0)
+        ? clamp(clientX - rect.left, 18, Math.max(18, (rect.width || S.size) - 18))
+        : Math.round((rect?.width || S.size) * 0.5);
+      const relY = rect && Number.isFinite(clientY) && (clientX !== 0 || clientY !== 0)
+        ? clamp(clientY - rect.top, 22, Math.max(22, (rect.height || S.vrmHeight) - 22))
+        : Math.round((rect?.height || S.vrmHeight) * 0.42);
+      const r1 = S.doc.createElement("span");
+      r1.className = "ws-knock-ring";
+      r1.style.left = relX + "px";
+      r1.style.top = relY + "px";
+      const r2 = S.doc.createElement("span");
+      r2.className = "ws-knock-ring ring-2";
+      r2.style.left = relX + "px";
+      r2.style.top = relY + "px";
+      const word = S.doc.createElement("span");
+      word.className = "ws-knock-word";
+      word.textContent = label || tOr("js.companion.knock.cue", "톡톡");
+      word.style.left = relX + "px";
+      word.style.top = Math.max(18, relY - 8) + "px";
+      S.knockFxLayer.append(r1, r2, word);
+      const tid = setTimeout(() => {
+        S.knockTimers.delete(tid);
+        r1.remove?.();
+        r2.remove?.();
+        word.remove?.();
+      }, 840);
+      S.knockTimers.add(tid);
+    }
+
+    function updateUnreadBadge(count) {
+      const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+      S.unreadBadge.hidden = n <= 0;
+      S.unreadBadge.textContent = n > 9 ? "9+" : (n > 0 ? String(n) : "");
+      S.chatBtn.dataset.unread = n > 0 ? "1" : "0";
+    }
+
+    function phoneState(snap) {
+      if (!C.record(snap)) return;
+      // Monotonic seq guard: a late HTTP /thread or /mark-read answer carrying
+      // an older phone_active snapshot never overwrites a newer putdown/idle.
+      if (!phoneSnapNewer(S.latestPhoneSnap, snap)) return;
+      S.latestPhoneSnap = snap;
+      if (C.record(snap.mood)) S.latestMood = snap.mood;
+      updateUnreadBadge(snap.unreadClient || 0);
+      if (S.rig?.setPhoneState && !C.reflex?.suppressPhoneSnapshot?.(snap)) {
+        S.rig.setPhoneState(snap);
+      } else if (!S.rig && S.pendingPhoneGesture) {
+        // A newer authoritative phone snapshot supersedes a phone gesture
+        // buffered while no rig was mounted.
+        S.pendingPhoneGesture = "";
+      }
+      if (deps.isVrm() && S.vrmRailVisible && (snap.state === "phone_active" || (snap.unreadAgent || 0) > 0 || snap.phoneFaceDown)) {
+        deps.markVrmActivity();
+        deps.schedule();
+      }
+    }
+
+    // command plays an agent-director command for the shown session over the
+    // rules engine until its TTL ends. Wildcard "*" targets the active shell
+    // companion regardless of focused session tab (used by phone/MCP tools).
+    function command(payload) {
+      if (!C.record(payload)) return false;
+      if (payload.sessionId !== "*" && (!S.activeRid || payload.sessionId !== S.activeRid)) return false;
+      if (C.reflex && C.reflex.onCommand(payload) === false) return false;
+      const hasMood = C.record(payload.mood);
+      if (hasMood) setMood(payload.mood);
+      if (!S.rig) {
+        // Buffer phone choreography until a rig mounts so pickup/putdown are
+        // never dropped while the pack loads.
+        if (typeof payload.gesture === "string" && payload.gesture.startsWith("phone_")) {
+          S.pendingPhoneGesture = payload.gesture;
+          return true;
+        }
+        return hasMood;
+      }
+      const directed = C.directedCommand(payload, S.model, S.runner);
+      if (typeof payload.gesture === "string" && payload.gesture) {
+        S.rig.triggerGesture?.(payload.gesture);
+      }
+      const breakoutMode = payload.breakout === "bleed" || payload.breakout === "roam" ? payload.breakout : "";
+      let breakoutStarted = false;
+      if (breakoutMode && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive()) {
+        S.rig.triggerBreakout?.(breakoutMode, {
+          target: payload.breakout_target || payload.breakoutTarget || "",
+          reason: "directed-" + breakoutMode,
+          duration: Number.isFinite(payload.ttl_ms) && payload.ttl_ms > 0 ? payload.ttl_ms / 1000 : undefined
+        });
+        breakoutStarted = true;
+      }
+      if (!directed) {
+        if ((typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
+          deps.markVrmActivity();
+          deps.schedule();
+          return true;
+        }
+        return false;
+      }
+      S.runner.direct(directed.beats, S.now, directed.ttl, directed.id);
+      S.viewBeat = null;
+      deps.markVrmActivity();
+      deps.schedule();
+      return true;
+    }
+
+    function updatePosture() {
+      const next = S.railEvents.posture(S.activeRid, S.state.activity);
+      if (next.activity !== S.posture.activity) { S.lastBusy = S.now; S.nextIdle = S.now + 45000; }
+      S.posture = next;
+    }
+
+    function fire(kind, signal) {
+      S.guards.routeKind = S.state.routeKind;
+      S.guards.pose = S.view?.pose || "stand";
+      S.guards.idleMs = S.posture.activity === "idle" ? S.now - S.lastBusy : 0;
+      S.runner.fire(kind, S.now, S.guards, signal);
+      if (deps.isVrm() && S.vrmRailVisible && !S.doc.hidden && !deps.isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
+        S.rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
+        deps.markVrmActivity();
+      }
+      if (kind.startsWith("user.")) {
+        S.lastBusy = S.now;
+        S.nextIdle = S.now + 45000;
+      }
+    }
+
+    function receiveSignal(signal) {
+      if (S.pairs.observe(signal, performance.now())) {
+        if (signal.source === "frame") S.runner.preferFrame(signal);
+      } else fire(signal.kind, signal);
+    }
+
+    function reset(id, switched) {
+      S.activeRid = id || "";
+      S.state = window.WsShell.companionContext(S.activeRid ? "session" : "home");
+      S.marks = Object.create(null);
+      S.runner.reset();
+      S.pairs.clear();
+      if (S.lastQuipText) {
+        S.lastQuipPlaying = null;
+        S.lastQuipText = "";
+        S.quipCtrl?.hide?.();
+        S.rig?.stopSpeech?.();
+      }
+      S.viewBeat = null;
+      S.nextIdle = S.now + 45000;
+      S.lastBusy = S.now;
+      S.switchedAt = switched ? S.now : -Infinity;
+      if (switched) {
+        deps.abortVrmBreakout("session-switch");
+        fire("route.switch");
+      }
+      updatePosture();
+      deps.requestPack();
+      deps.invalidated();
+      deps.reportFocus();
+    }
+
+    function context(payload, frameRect) {
+      const previous = S.state.activity;
+      const previousComposer = S.marks["composer-top"];
+      S.state = payload.activity === "streaming" ? { ...payload, activity: "replying" } : payload;
+      S.frameBox = frameRect;
+      S.marks = Object.create(null);
+      for (const id of landmarks) {
+        const m = payload.landmarks[id];
+        if (!m || ![m.x, m.y, m.width, m.height].every(Number.isFinite) || m.width <= 0 || m.height <= 0) continue;
+        const left = frameRect.left + m.x;
+        const top = frameRect.top + m.y;
+        S.marks[id] = { left, top, right: left + m.width, bottom: top + m.height, width: m.width, height: m.height, x: left + m.width / 2, y: top };
+      }
+      const composer = S.marks["composer-top"];
+      if (composer?.left !== previousComposer?.left || composer?.y !== previousComposer?.y) {
+        S.dirty = true;
+      }
+      deps.requestPack();
+      if (previous === "replying" && S.state.activity !== "replying") S.runner.endReply();
+      updatePosture();
+      for (const event of payload.events) {
+        if (!event || typeof event.kind !== "string") continue;
+        const token = typeof event.token === "string" ? event.token : "";
+        const rid = token.startsWith("perm:") ? token.slice(5) : payload.sessionId;
+        receiveSignal({ kind: event.kind, token, rid, source: "frame" });
+      }
+      if (payload.events.length || previous !== S.state.activity) deps.markVrmActivity();
+      deps.schedule();
+    }
+
+    function observeRail(fragment, id, baseline) {
+      S.activeRid = id || "";
+      const signal = S.railEvents.read(fragment, S.activeRid, baseline);
+      deps.reportFocus();
+      updatePosture();
+      if (signal) receiveSignal(signal);
+      deps.schedule();
+    }
+
+    function railLandmark(id) {
+      if (S.markedRid === id) return S.railMark;
+      S.markedRid = id;
+      S.railMark = null;
+      if (!id || !S.rail) return S.railMark;
+      const row = S.rail.querySelector('.rs[data-rid="' + CSS.escape(id) + '"]');
+      let rect = row?.getBoundingClientRect();
+      const parent = row?.closest(".rkids")?.previousElementSibling;
+      if ((!rect?.width || !rect.height) && parent?.matches(railRowSelector)) rect = parent.getBoundingClientRect();
+      if (rect?.width && rect.height && rect.right > 0 && rect.bottom > 0 && rect.left < S.vw && rect.top < S.vh) {
+        S.railMark = { x: rect.left + rect.width / 2, y: rect.top };
+      }
+      return S.railMark;
+    }
+
+    function gazeMark(key, playing) {
+      const signal = playing?.signal;
+      const rid = signal?.rid || (!playing ? S.posture.rid : "");
+      if (key === "rail-alert") return railLandmark(rid);
+      if (key === "whiteboard-ask" && rid) {
+        return (signal?.source === "frame" || rid === S.activeRid ? S.marks[key] : null) || railLandmark(rid);
+      }
+      return C.own(S.marks, key === "caret" ? "composer-top" : key);
+    }
+
+    function propAction(item) { return typeof item === "string" ? item : item?.id; }
+
+    function setBeat(next, playing) {
+      S.viewBeat = next;
+      S.viewPlaying = playing;
+      S.beat = next;
+      S.viewStart = S.now;
+      const renderPose = next.pose || "stand";
+      S.view = S.rig.view(renderPose, next.gesture, next.expression || "idle", []);
+      deps.markVrmActivity();
+      S.node.dataset.pose = S.view.pose;
+      S.node.dataset.scenario = playing?.entry.id || "";
+      const rawFx = S.rig.prop?.(propAction(next.fx), "fx");
+      S.fx = rawFx?.data ? rawFx : { ...(rawFx || { drawable: false, draw() {} }), data: C.own(C.fxDefaults, propAction(next.fx)) };
+      S.lastCount = null;
+      const nextQuip = typeof next.quip === "string" ? next.quip.trim() : "";
+      if (S.quipCtrl) { if (nextQuip) S.quipCtrl.set(nextQuip); else S.quipCtrl.hide(); }
+      if (nextQuip) {
+        const sameUtterance = !!(playing && playing === S.lastQuipPlaying && nextQuip === S.lastQuipText);
+        if (!sameUtterance) {
+          S.lastQuipPlaying = playing || null;
+          S.lastQuipText = nextQuip;
+          const beatMs = playing?.until !== undefined ? Math.max(0, playing.until - S.now) : (Number.isFinite(next.ms) ? next.ms : 0);
+          const estMs = C.vrmSpeech?.estimateDurationMs?.(nextQuip) || 0;
+          const durationMs = beatMs > 0 && estMs > 0 ? Math.min(estMs, beatMs) : (beatMs > 0 ? beatMs : undefined);
+          S.rig?.startSpeech?.(nextQuip, durationMs ? { durationMs } : undefined);
+        }
+      } else if (S.lastQuipText) {
+        S.lastQuipPlaying = null;
+        S.lastQuipText = "";
+        S.rig?.stopSpeech?.();
+      }
+    }
+
+    function effects(playing, progress, age) {
+      const def = S.fx?.data, count = playing?.count || 1;
+      if (!playing) progress = def?.kind === "float" ? age % 2.3 / 2.3 : 0;
+      if (!def && count < 2) {
+        if (S.decoration) S.decoration.hidden = true;
+      } else {
+        if (!S.decoration) {
+          S.decoration = S.doc.createElement("div");
+          S.decoration.className = "ws-companion-fx";
+          S.decoration.setAttribute("aria-hidden", "true");
+          S.node.insertBefore(S.decoration, S.menu);
+        }
+        if (S.lastCount !== count) {
+          S.lastCount = count;
+          S.decoration.replaceChildren();
+          const glyphs = def?.kind === "particles" && Array.isArray(def.glyphs) ? def.glyphs : [def?.text || ""];
+          for (const text of glyphs.slice(0, 8)) {
+            const icon = S.doc.createElement("span");
+            icon.textContent = typeof text === "string" ? text : "";
+            S.decoration.append(icon);
+          }
+          if (count > 1) S.decoration.append("×" + count);
+          S.decoration.style.color = typeof def?.color === "string" ? def.color : "";
+          S.decoration.dataset.kind = def?.kind || "badge";
+          S.decoration.hidden = false;
+          S.fxWidth = S.decoration.offsetWidth || 36;
+          S.fxHeight = S.decoration.offsetHeight || 24;
+        }
+        S.decoration.hidden = false;
+        const padX = def?.kind === "particles" ? 36 : 8;
+        const padTop = def?.kind === "particles" ? 18 : 8;
+        const fxW = S.fxWidth || 36;
+        const fxH = S.fxHeight || 24;
+        // Keep FX badges neatly perched near the upper-right of the bust,
+        // anchored in document.body so .rail { overflow: hidden } never clips them.
+        const minX = Math.max(padX, S.bodyBox.x + 12);
+        const maxX = Math.max(minX, Math.min(S.vw - fxW - padX, S.bodyBox.x + S.bodyBox.width + 24));
+        const fxX = clamp(S.position.x + S.size * 0.24, minX, maxX);
+        const rawY = S.bodyBox.y + Math.round(S.vrmHeight * 0.14) - Math.round(Math.min(24, S.vrmHeight * 0.09) * progress);
+        const minY = Math.max(padTop, S.bodyBox.y - 12);
+        const maxY = Math.max(minY, Math.min(S.vh - fxH - 8, S.bodyBox.y + S.bodyBox.height - fxH - 8));
+        const fxY = clamp(rawY, minY, maxY);
+        S.decoration.style.transform = "translate3d(" + Math.round(fxX) + "px," + Math.round(fxY) + "px,0)";
+        S.decoration.style.opacity = String(Math.min(1, (1 - progress) * 4, !playing && progress ? progress * 12 : 1));
+        if (def?.kind === "particles") {
+          const nodes = S.decoration.children;
+          for (let i = 0; i < nodes.length; i++) {
+            nodes[i].style.transform = "translate(" + (i - (nodes.length - 1) / 2) * progress * 52 +
+              "px," + (-Math.sin(progress * Math.PI) * (10 + i * 3)) + "px)";
+          }
+        }
+      }
+      if (S.quipCtrl?.isVisible()) {
+        S.quipCtrl.position({
+          vw: S.vw,
+          vh: S.vh,
+          isVrm: true,
+          projectedBounds: S.rig?.getCharacterBounds?.(),
+          bodyBox: S.bodyBox,
+          position: S.position,
+          vrmHeight: S.vrmHeight,
+          size: S.size
+        });
+      }
+    }
+
+    function look(age, dt, playing) {
+      const key = S.beat.gaze;
+      let x = S.home.rail && !S.cursorSeen ? 0.24 : (S.cursor.x - S.position.x) / 150;
+      let y = S.home.rail && !S.cursorSeen ? -0.06 : (S.cursor.y - S.position.y + S.vrmHeight * 0.6) / 120;
+      const mark = gazeMark(key, playing);
+      if (mark) {
+        x = (mark.x - S.position.x) / 160;
+        y = (mark.y - S.position.y + S.vrmHeight * 0.61) / 160;
+      } else if (key === "scan") { x = Math.sin(age * 3); y = 0.2; }
+      else if (key === "up" || key === "down") { x = 0; y = key === "up" ? -1 : 1; }
+      const easing = 1 - Math.exp(-dt / 75);
+      S.gaze.x = mix(S.gaze.x, clamp(x, -1, 1), easing);
+      S.gaze.y = mix(S.gaze.y, clamp(y, -1, 1), easing);
+    }
+
+    return {
+      setMood,
+      replayPhoneToRig,
+      spawnKnockFx,
+      updateUnreadBadge,
+      phoneState,
+      command,
+      reset,
+      context,
+      updatePosture,
+      receiveSignal,
+      observeRail,
+      fire,
+      setBeat,
+      effects,
+      look
+    };
+  }
+
+  C.stageInternals = {
+    landmarks,
+    RAIL_MIN_WIDTH,
+    VRM_BREAKOUT_FPS,
+    VRM_ACTIVE_FPS,
+    VRM_IDLE_FPS,
+    VRM_IDLE_AFTER_MS,
+    VRM_SPLITTER_TRIM_PX,
+    railRowSelector,
+    tOr
+  };
+  C.stageSignals = { create };
+  Object.assign(C, { phoneSnapNewer, railSignals, signalPairs });
+})(window.WsCompanion);

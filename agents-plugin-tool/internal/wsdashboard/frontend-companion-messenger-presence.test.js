@@ -95,7 +95,7 @@ test("messenger presence re-reports an open messenger restored from the bfcache"
 });
 
 test("phoneSnapNewer drops stale snapshots within one daemon epoch", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage-signals.js"), "utf8");
   const start = src.indexOf("function phoneSnapNewer");
   const end = src.indexOf("\n  }\n", start) + 4;
   const fn = new vm.Script("(" + src.slice(start, end) + ")").runInNewContext({ Number });
