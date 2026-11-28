@@ -15,7 +15,7 @@ import (
 )
 
 // The companion's gear, quick menu, Dashboard Settings /settings?section=companion
-// section (core, director gating, 2D wardrobe & palette, disabled-but-editable),
+// section (core, director gating, VRM avatar & memory/sources, disabled-but-editable),
 // and a directed command with its quip, on the real shell page in Chromium.
 // WS_COMPANION_SHOTS (absolute) keeps the captures.
 func TestCompanionSettingsBrowser(t *testing.T) {
@@ -31,7 +31,7 @@ func TestCompanionSourcesBrowser(t *testing.T) {
 }
 
 // Dashboard Settings Companion section visual/layout invariants in both Dark
-// and Light themes, VRM-active vs 2D-fallback wardrobe switching, disabled-but-
+// and Light themes, VRM-only avatar and Pack Sources controls, disabled-but-
 // editable banner, inline 2-step delete, Advanced .zip accordion, and gear-to-
 // settings handoff. When WS_COMPANION_QA_SHOTS (absolute) is set, captures all
 // 4 high-DPI QA screenshots.
@@ -305,24 +305,6 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		}
 		if v, ok := file.Overrides["dashboard.companion_pack"]; ok {
 			cfg.Pack = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_preset"]; ok {
-			cfg.Preset = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_outfit"]; ok {
-			cfg.Outfit = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_hair"]; ok {
-			cfg.Hair = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_eyes"]; ok {
-			cfg.Eyes = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_attachments"]; ok {
-			cfg.Attachments = v
-		}
-		if v, ok := file.Overrides["dashboard.companion_palette"]; ok {
-			cfg.Palette = v
 		}
 		if v, ok := file.Overrides["dashboard.companion_sources"]; ok {
 			cfg.Sources = v

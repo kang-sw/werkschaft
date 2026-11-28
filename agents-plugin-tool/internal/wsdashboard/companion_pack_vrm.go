@@ -47,7 +47,7 @@ func validCompanionVRMAsset(name string) bool {
 	return validCompanionRaster(name) || validCompanionVRMFile(name) || validCompanionVRMAFile(name)
 }
 
-func companionAssetCapFor(_, name string) int {
+func companionAssetCapFor(name string) int {
 	switch {
 	case validCompanionVRMFile(name):
 		return companionVrmAssetCap

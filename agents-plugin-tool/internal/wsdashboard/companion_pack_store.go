@@ -186,17 +186,19 @@ func (s *CompanionPackStore) scanLocal(snapshot *companionSnapshot, opts wsconfi
 		case visited >= companionMaxPacks:
 			snapshot.addError(id, id, "local pack directory limit exceeded")
 		default:
-			visited++
 			pack, name, err := loadCompanionLocal(open, root, id, companionCacheCap-cached)
 			if err != nil {
 				// Gracefully skip legacy 2D (ws-companion/v1) directories left on disk
-				// without deleting them or polluting the catalog error list (T1).
+				// without deleting them, polluting the catalog error list, or consuming
+				// the 32-pack VRM cap (T1).
 				if errors.Is(err, errCompanionLegacy2DPack) {
 					continue
 				}
+				visited++
 				snapshot.addError(id, name, err.Error())
 				continue
 			}
+			visited++
 			cached += pack.size
 			snapshot.add(pack)
 		}
@@ -299,7 +301,7 @@ func loadCompanionPackWithValidator(
 	}
 	pack := &companionPack{manifest: raw, assets: make(map[string][]byte, len(files)), size: len(raw), files: files}
 	for _, name := range files {
-		data, err := readWithinBudget(name, companionAssetCapFor(manifest.Schema, name), pack.size)
+		data, err := readWithinBudget(name, companionAssetCapFor(name), pack.size)
 		if err != nil {
 			return nil, name, err
 		}
@@ -326,7 +328,7 @@ func loadCompanionPackWithValidator(
 	}
 	pack.info = companionPackInfo{
 		ID: id, Name: manifest.Name, Schema: manifest.Schema, Renderer: companionPackRendererVRM, Source: source,
-		Rev: companionPackRevision(raw, files, pack.assets, nil), Presets: sortedCompanionKeys(manifest.Presets), AutoMatch: auto,
+		Rev: companionPackRevision(raw, files, pack.assets, nil), Presets: []string{}, AutoMatch: auto,
 		Persona: manifest.Persona,
 	}
 	// The validator accepted the manifest, so it is a JSON object.
@@ -353,41 +355,70 @@ func (s *companionSnapshot) addError(id, path, message string) {
 	s.errors = append(s.errors, companionPackError{ID: id, Path: path, Message: message})
 }
 
+// resolveAuto resolves dashboard.companion_pack = "auto" deterministically:
+//  1. matching installed VRM pack by (harness, model) autoMatch if any matches,
+//  2. otherwise the first installed VRM pack (s.packs[0], ascending ID order),
+//  3. otherwise empty (only when zero VRM packs are installed).
+func (s *companionSnapshot) resolveAuto(harness, model string) companionAutoResolution {
+	if s == nil || len(s.packs) == 0 {
+		return companionAutoResolution{}
+	}
+	if harness != "" || model != "" {
+		lowerModel := strings.ToLower(model)
+		best := 0
+		var matched companionAutoResolution
+		// Local entries were visited in ascending ID order. Equal scores leave
+		// the earlier entry in place.
+		for _, pack := range s.packs {
+			if pack.Source != "local" {
+				continue
+			}
+			var score int
+			for _, tag := range pack.AutoMatch.Harnesses {
+				if strings.EqualFold(tag, harness) {
+					score++
+					break
+				}
+			}
+			for _, tag := range pack.AutoMatch.Models {
+				if strings.Contains(lowerModel, strings.ToLower(tag)) {
+					score += 2
+					break
+				}
+			}
+			if score > best {
+				best = score
+				matchedBy := "harness"
+				if score >= 2 {
+					matchedBy = "model"
+				}
+				matched = companionAutoResolution{PackID: pack.ID, MatchedBy: matchedBy}
+			}
+		}
+		if matched.PackID != "" {
+			return matched
+		}
+	}
+	return companionAutoResolution{PackID: s.packs[0].ID, MatchedBy: "fallback"}
+}
+
+// resolvePackID resolves a configured or reported pack selector (including
+// literal "auto") to an installed pack ID, or "" when none resolves.
+func (s *companionSnapshot) resolvePackID(selector, harness, model string) string {
+	id := strings.TrimSpace(selector)
+	if id == "" {
+		return ""
+	}
+	if id == "auto" {
+		return s.resolveAuto(harness, model).PackID
+	}
+	return id
+}
+
 func (s *companionSnapshot) catalog(harness, model string) companionCatalog {
-	result := companionCatalog{Packs: s.packs, Errors: s.errors,
-		ResolvedAuto: companionAutoResolution{}}
-	if harness == "" && model == "" {
-		return result
+	return companionCatalog{
+		Packs:        s.packs,
+		Errors:       s.errors,
+		ResolvedAuto: s.resolveAuto(harness, model),
 	}
-	model = strings.ToLower(model)
-	best := 0
-	// Local entries were visited in ascending ID order. Equal scores leave
-	// the earlier entry in place.
-	for _, pack := range s.packs {
-		if pack.Source != "local" {
-			continue
-		}
-		var score int
-		for _, tag := range pack.AutoMatch.Harnesses {
-			if strings.EqualFold(tag, harness) {
-				score++
-				break
-			}
-		}
-		for _, tag := range pack.AutoMatch.Models {
-			if strings.Contains(model, strings.ToLower(tag)) {
-				score += 2
-				break
-			}
-		}
-		if score > best {
-			best = score
-			matchedBy := "harness"
-			if score >= 2 {
-				matchedBy = "model"
-			}
-			result.ResolvedAuto = companionAutoResolution{PackID: pack.ID, MatchedBy: matchedBy}
-		}
-	}
-	return result
 }

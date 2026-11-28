@@ -170,11 +170,21 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	if err := json.Unmarshal(raw, &ui); err != nil {
 		t.Fatal(err)
 	}
+	deprecatedKeys := []string{
+		wsconfig.ItemAgentTierAliases,
+		"dashboard.companion_mode",
+		"dashboard.companion_preset",
+		"dashboard.companion_outfit",
+		"dashboard.companion_hair",
+		"dashboard.companion_eyes",
+		"dashboard.companion_attachments",
+		"dashboard.companion_palette",
+	}
 	var panelCompanion []string
 	for _, row := range ui {
-		if row.Key == "dashboard.companion_mode" || row.Key == wsconfig.ItemAgentTierAliases {
+		if slices.Contains(deprecatedKeys, row.Key) {
 			if row.Surface != "deprecated" {
-				t.Errorf("%s is a deprecated alias and must be hidden from the panel, surface %q", row.Key, row.Surface)
+				t.Errorf("%s is deprecated and must be hidden from the panel, surface %q", row.Key, row.Surface)
 			}
 		} else if row.Surface == "deprecated" {
 			t.Errorf("%s: unexpected deprecated surface", row.Key)
@@ -190,11 +200,9 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	want := []string{
 		"dashboard.companion_agent_cooldown_seconds", "dashboard.companion_agent_hourly_cap",
-		"dashboard.companion_attachments", "dashboard.companion_body_tier", "dashboard.companion_director", "dashboard.companion_enabled",
-		"dashboard.companion_eyes", "dashboard.companion_hair", "dashboard.companion_outfit",
-		"dashboard.companion_pack", "dashboard.companion_palette", "dashboard.companion_preset",
-		"dashboard.companion_soul", "dashboard.companion_soul_dir", "dashboard.companion_sources",
-		"dashboard.companion_work_tier",
+		"dashboard.companion_body_tier", "dashboard.companion_director", "dashboard.companion_enabled",
+		"dashboard.companion_pack", "dashboard.companion_soul", "dashboard.companion_soul_dir",
+		"dashboard.companion_sources", "dashboard.companion_work_tier",
 	}
 	slices.Sort(panelCompanion)
 	if !slices.Equal(panelCompanion, want) {

@@ -1,6 +1,6 @@
 // Run by TestCompanionSettingsVrmAndThemeBrowser.
-// Verifies Dark & Light themes, borderless Material tonal hierarchy, VRM-active
-// vs 2D-fallback appearance switching, disabled-but-editable state, inline 2-step
+// Verifies Dark & Light themes, borderless Material tonal hierarchy, VRM-only
+// companion settings controls, disabled-but-editable state, inline 2-step
 // delete, Advanced .zip accordion, and gear-to-settings flow. When qaShots is
 // non-empty, writes all 4 high-DPI (2x) QA screenshots into qaShots.
 const assert = require('node:assert/strict');
@@ -13,7 +13,7 @@ async function checkLayoutAndBorders(frame, label) {
   const metrics = await frame.locator('[data-companion-settings-panel]').evaluate(panel => {
     const sc = document.querySelector('.scontent') || document.documentElement;
     const borderViolations = [];
-    const selectors = ['.cs-group', '.cs-vrm-dropzone', '.cs-pack-row', '.cs-avatar-hero', '.cs-btn', '.cs-pill', '.cs-trust-notice', '.cs-source-item', '.cs-wardrobe-field', '.cs-adv-card'];
+    const selectors = ['.cs-group', '.cs-vrm-dropzone', '.cs-pack-row', '.cs-avatar-hero', '.cs-btn', '.cs-pill', '.cs-trust-notice', '.cs-source-item', '.cs-adv-card'];
     for (const sel of selectors) {
       for (const el of panel.querySelectorAll(sel)) {
         const cs = getComputedStyle(el);

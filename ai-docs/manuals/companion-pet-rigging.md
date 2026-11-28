@@ -1,12 +1,22 @@
 ---
-summary: Living production spec for the Werkschaft lead companion — v3.1+ data-driven doll-maker schema, full timing/easing/stage/prop-motion assetization, articulated drag inertia, mesh-deform leg and breath articulation, hybrid global #rail + active-session relay, hover resize UX, and 1-by-1 art craft gates
+summary: VRM-only Werkschaft lead companion manual (ws-companion-vrm/v1 manifest & Control Rig Studio clip authoring), plus archived historical reference for the retired ws-companion/v1 2D doll-maker spec
 ---
 
-# Werkschaft Lead Companion: v3.1+ Doll-Maker Rigging & Architecture Manual
+# Werkschaft Lead Companion: VRM Rigging & Historical 2D Archive Manual
 
-Living specification and asset-production manual for the opt-in Werkschaft lead companion engine. Revise this manual directly as runtime capabilities and official art packs evolve. For historical prototyping data and rejected early experiments, see research ticket `261121-research-werkschaft-lead-companion-rig`.
+> **Retirement Notice (`(1777)=a`, VRM-Only Companion):**
+> Legacy 2D companion packs (`ws-companion/v1`), the built-in 2D `default` pack, 2D doll-maker layers (`head-egg`, `outfits`, `deform`), and Settings wardrobe pickers are **retired**. The shipped companion runtime is **3D VRM-only (`ws-companion-vrm/v1`)**; local disk scans silently skip any retained `ws-companion/v1` folders without deleting them, and zip imports reject `ws-companion/v1`.
+>
+> - **Active live reference:** Jump to `### VRM Rig Studio & Custom Clips` and `### VRM Pack Manifest Field Reference (ws-companion-vrm/v1)` at the end of this document.
+> - **Archived historical reference below:** The `ws-companion/v1` 2D doll-maker sections that follow (`## Production Workflow` through the 2D art craft gates) are retained solely as historical design/art provenance and do **not** describe live runtime behavior.
 
-## Production Workflow (Engine-First, Then 1-by-1 Asset Crafting)
+---
+
+## Historical Archive: Retired v3.1+ 2D Doll-Maker Spec (`ws-companion/v1`)
+
+For earlier prototyping data and rejected experiments, see research ticket `261121-research-werkschaft-lead-companion-rig`.
+
+### Production Workflow (Historical 2D Pipeline — Retired)
 
 Asset production and engine development stay strictly decoupled via the `pack.json` contract so official art packs can be refined or swapped drop-in without modifying engine code:
 

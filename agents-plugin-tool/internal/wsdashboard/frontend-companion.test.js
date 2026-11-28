@@ -242,6 +242,90 @@ test("packLoader degrades gracefully (T1) on legacy 2D or missing pack IDs and r
   loader.dispose();
 });
 
+test("packLoader resolves auto on home/settings routes and unannotated VRM packs to packs[0]", async () => {
+  const calls = [], activated = [], failed = [];
+  const { packLoader } = companion({
+    fetch: async url => {
+      calls.push(url);
+      if (url === "/api/companion/packs") {
+        // Simulates server fallback or unannotated uploaded VRM pack on home/settings (no query params).
+        return { ok: true, json: async () => ({
+          resolvedAuto: { packId: "uploaded-vrm", matchedBy: "fallback" },
+          packs: [vrmPackEntry("uploaded-vrm", "u1"), vrmPackEntry("second-vrm", "u2")]
+        }) };
+      }
+      if (url.startsWith("/api/companion/packs?harness=")) {
+        // Even if resolvedAuto.packId were empty in a stubbed response, client falls back to vrmPacks[0].
+        return { ok: true, json: async () => ({
+          resolvedAuto: { packId: "" },
+          packs: [vrmPackEntry("uploaded-vrm", "u1")]
+        }) };
+      }
+      if (url.includes("/uploaded-vrm/pack.json?rev=u1")) {
+        return { ok: true, json: async () => vrmManifest("uploaded-vrm") };
+      }
+      return { ok: false, status: 404 };
+    }
+  });
+  const loader = packLoader(v => activated.push(v), () => failed.push(true));
+
+  loader.load("auto", { routeKind: "home" });
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.equal(calls[0], "/api/companion/packs");
+  assert.equal(failed.length, 0);
+  assert.equal(activated.at(-1)?.id, "uploaded-vrm");
+
+  loader.load("auto", { routeKind: "session", harness: "claude" });
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.equal(failed.length, 0);
+  assert.equal(activated.at(-1)?.id, "uploaded-vrm");
+  loader.dispose();
+});
+
+test("packLoader reports unrecoverable fetch/manifest errors via failed() and resets wanted for retry", async () => {
+  let attempt = 0;
+  const activated = [], failed = [];
+  const { packLoader } = companion({
+    fetch: async url => {
+      if (url === "/api/companion/packs") {
+        attempt++;
+        if (attempt === 1) return { ok: false, status: 500 };
+        return { ok: true, json: async () => ({
+          resolvedAuto: { packId: "ok-vrm", matchedBy: "fallback" },
+          packs: [vrmPackEntry("ok-vrm", "r1")]
+        }) };
+      }
+      if (url.includes("/ok-vrm/pack.json?rev=r1")) {
+        if (attempt === 2) return { ok: true, json: async () => ({ schema: "bad-schema", id: "ok-vrm", model: "avatar.vrm" }) };
+        return { ok: true, json: async () => vrmManifest("ok-vrm") };
+      }
+      return { ok: false, status: 404 };
+    }
+  });
+  const loader = packLoader(v => activated.push(v), () => failed.push(true));
+
+  // First load hits 500 -> failed() called and wanted cleared.
+  loader.load("ok-vrm", { routeKind: "home" });
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.equal(failed.length, 1);
+  assert.equal(activated.length, 0);
+
+  // Same selector without force retries because wanted was reset on failure;
+  // invalid manifest also triggers failed() and resets wanted.
+  loader.load("ok-vrm", { routeKind: "home" });
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.equal(failed.length, 2);
+  assert.equal(activated.length, 0);
+
+  // Third load with same selector succeeds once server returns a valid VRM manifest.
+  loader.load("ok-vrm", { routeKind: "home" });
+  for (let i = 0; i < 4; i++) await new Promise(r => setImmediate(r));
+  assert.equal(failed.length, 2);
+  assert.equal(activated.length, 1);
+  assert.equal(activated[0].id, "ok-vrm");
+  loader.dispose();
+});
+
 test("superseded VRM pack loads ignore stale responses after switching packs", async () => {
   let releaseOld, signalOld;
   const stale = new Promise(done => { releaseOld = done; });

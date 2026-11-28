@@ -118,8 +118,8 @@ func TestCompanionPackStoreCatalogAndResolution(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ h, m, id, by string }{
-		{"", "", "", ""},
-		{"fixture-harness-variant", "unrelated", "", ""},
+		{"", "", "alpha", "fallback"},
+		{"fixture-harness-variant", "unrelated", "alpha", "fallback"},
 		{"FIXTURE-HARNESS", "", "alpha", "harness"},
 		{"", "family-Needle-1", "alpha", "model"},
 		{"fixture-harness", "family-boost-1", "beta", "model"},
@@ -129,7 +129,31 @@ func TestCompanionPackStoreCatalogAndResolution(t *testing.T) {
 		if got.PackID != tc.id || got.MatchedBy != tc.by {
 			t.Errorf("%+v: %+v", tc, got)
 		}
+		if resolved := s.resolvePackID("auto", tc.h, tc.m); resolved != tc.id {
+			t.Errorf("resolvePackID(auto, %q, %q) = %q, want %q", tc.h, tc.m, resolved, tc.id)
+		}
 	}
+
+	// Unannotated uploaded VRM pack (empty autoMatch) resolves as fallback for
+	// both empty and non-empty session hints.
+	t.Run("unannotated VRM fallback and empty store", func(t *testing.T) {
+		unannotatedHome := t.TempDir()
+		companionTestPack(t, unannotatedHome, "uploaded-vrm", companionTestManifest("uploaded-vrm", "model.vrm", ""))
+		us := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: unannotatedHome})
+		for _, tc := range [][2]string{{"", ""}, {"claude", "opus"}} {
+			got := us.catalog(tc[0], tc[1]).ResolvedAuto
+			if got.PackID != "uploaded-vrm" || got.MatchedBy != "fallback" {
+				t.Fatalf("unannotated catalog(%q, %q) = %+v, want uploaded-vrm/fallback", tc[0], tc[1], got)
+			}
+		}
+		empty := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: t.TempDir()})
+		if got := empty.catalog("claude", "opus").ResolvedAuto; got.PackID != "" || got.MatchedBy != "" {
+			t.Fatalf("empty catalog resolvedAuto = %+v, want empty", got)
+		}
+		if got := empty.resolvePackID("auto", "claude", "opus"); got != "" {
+			t.Fatalf("empty resolvePackID(auto) = %q, want empty", got)
+		}
+	})
 }
 
 func TestCompanionPackConfigHome(t *testing.T) {
@@ -242,6 +266,24 @@ func TestCompanionPackLimits(t *testing.T) {
 		}
 		if s.byID["p29"] == nil {
 			t.Fatal("earlier packs missing")
+		}
+	})
+	t.Run("skipped legacy 2D dirs do not consume 32-pack cap", func(t *testing.T) {
+		home := t.TempDir()
+		for i := 0; i < 6; i++ {
+			id := fmt.Sprintf("a-legacy-%02d", i)
+			companionTestLegacy2DPack(t, home, id, companionTestLegacy2DManifest(id, "stand.webp", ""))
+		}
+		for i := 0; i < companionMaxPacks; i++ {
+			id := fmt.Sprintf("vrm-%02d", i)
+			companionTestPack(t, home, id, companionTestManifest(id, "model.vrm", ""))
+		}
+		s := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: home})
+		if len(s.errors) != 0 {
+			t.Fatalf("unexpected errors when legacy 2D dirs precede 32 VRM packs: %+v", s.errors)
+		}
+		if len(s.packs) != companionMaxPacks {
+			t.Fatalf("loaded %d VRM packs, want %d", len(s.packs), companionMaxPacks)
 		}
 	})
 	t.Run("128 MiB catalog budget", func(t *testing.T) {

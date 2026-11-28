@@ -38,7 +38,6 @@ type companionManifest struct {
 	Name      string
 	Schema    string
 	AutoMatch companionAutoMatch
-	Presets   map[string]companionObject
 	Persona   *CompanionPersona
 }
 

@@ -627,6 +627,35 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 		}
 	}
 
+	// Literal "auto" resolves through the pack store fallback rather than
+	// looking up snap.byID["auto"].
+	pauto := d.companionPackFor("auto")
+	if pauto.renderer != companionPackRendererVRM || pauto.persona == nil || pauto.persona.Name != "Echo" {
+		t.Fatalf("companionPackFor(auto) = %+v, want local-vrm Echo", pauto)
+	}
+	d.companion.snapshot.Store(&companionConfigSnapshot{wake: make(chan struct{}), config: CompanionConfig{
+		Enabled: true, Director: "agent", Pack: "auto",
+	}})
+	if got := d.companionActivePackID(); got != "local-vrm" {
+		t.Fatalf("companionActivePackID() with config Pack=auto = %q, want local-vrm", got)
+	}
+	if persona, lang := d.CompanionActivePersona(); persona == nil || persona.Name != "Echo" || lang != "ko" {
+		t.Fatalf("CompanionActivePersona() with config Pack=auto = (%+v, %q), want (Echo, ko)", persona, lang)
+	}
+
+	// With zero VRM packs installed, "auto" resolves cleanly to empty.
+	emptyDaemon := authFixture(t)
+	emptyDaemon.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	emptyDaemon.companion.snapshot.Store(&companionConfigSnapshot{wake: make(chan struct{}), config: CompanionConfig{
+		Enabled: true, Director: "agent", Pack: "auto",
+	}})
+	if got := emptyDaemon.companionActivePackID(); got != "" {
+		t.Fatalf("empty companionActivePackID(auto) = %q, want empty", got)
+	}
+	if got := emptyDaemon.companionPackFor("auto"); got.renderer != "" || got.persona != nil {
+		t.Fatalf("empty companionPackFor(auto) = %+v, want empty", got)
+	}
+
 	pvrm := d.companionPackFor("local-vrm")
 	if pvrm.renderer != companionPackRendererVRM {
 		t.Fatalf("vrm renderer = %q, want %q", pvrm.renderer, companionPackRendererVRM)

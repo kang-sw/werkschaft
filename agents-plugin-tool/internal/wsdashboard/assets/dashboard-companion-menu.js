@@ -1,7 +1,7 @@
 (function (C) {
   "use strict";
 
-  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, applyPreset, presets, reloadPack, notice, openSettings, onOpen, extraTriggers }) {
+  function quickMenu(node, hit, menu, options, { returnHome, resetSize, mute, reloadPack, notice, openSettings, onOpen, extraTriggers }) {
     const doc = document, signal = options.signal;
     const triggers = [hit].concat(Array.isArray(extraTriggers) ? extraTriggers.filter(Boolean) : []);
     let width = 0, height = 0, activeTrigger = hit;
@@ -39,21 +39,6 @@
       }
     }
 
-    async function changePreset(id) {
-      applyPreset(id);
-      if (!canWrite()) return;
-      try {
-        const response = await fetch("/api/config/set", {
-          method: "POST", credentials: "same-origin", signal,
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ scope: "global", key: "dashboard.companion_preset", value: id })
-        });
-        if (!response.ok) throw new Error("Companion preset write failed");
-      } catch (error) {
-        if (!signal.aborted) notice("preset_failed");
-      }
-    }
-
     function rebuild() {
       menu.replaceChildren();
       function action(key, callback) {
@@ -68,15 +53,6 @@
       action("js.companion.hide", mute);
       if (openSettings) action("js.companion.settings", () => { close(); openSettings(hit); });
       if (canWrite()) action("js.companion.reload", reload);
-      const { available, preset } = presets();
-      if (available.length > 1) {
-        const select = doc.createElement("select"), label = doc.createElement("label");
-        label.textContent = wsT("js.companion.preset");
-        for (const id of available) select.add(new Option(id, id, false, id === preset));
-        select.addEventListener("change", () => changePreset(select.value));
-        label.append(select);
-        menu.append(label);
-      }
       if (!menu.hidden) measure();
     }
 

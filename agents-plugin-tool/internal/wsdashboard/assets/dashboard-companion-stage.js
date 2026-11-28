@@ -513,13 +513,12 @@
     }
 
     const controls = C.quickMenu(node, character, menu, options, {
-      returnHome, resetSize, mute, applyPreset: () => {}, notice, openSettings,
+      returnHome, resetSize, mute, notice, openSettings,
       extraTriggers: [laptopHit],
       onOpen() {
         placeMenu();
         if (isVrm() && vrmRailVisible) { markVrmActivity(); schedule(); }
       },
-      presets: () => ({ available: [], preset: "" }),
       async reloadPack() {
         await loader.reload(cancel.signal);
         if (!cancel.signal.aborted) requestPack(true);
