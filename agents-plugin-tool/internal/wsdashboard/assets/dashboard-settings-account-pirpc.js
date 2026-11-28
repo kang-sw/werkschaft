@@ -458,6 +458,7 @@
           }
         } catch (_) {}
         if (triesLeft > 1 && !cur.closed) pollExitOutcome(cur, triesLeft - 1);
+        else if (!cur.closed) cur.running = false;
       }, 250);
     }
 
@@ -631,7 +632,7 @@
           try { frame = JSON.parse(ev.data); } catch (_) { return; }
           if (!frame || typeof frame !== "object") return;
           if (frame.t === "hello") {
-            if (frame.state && frame.state !== "running") pollExitOutcome(cur, 6);
+            if (frame.state && frame.state !== "running") { cur.running = false; pollExitOutcome(cur, 6); }
             sendSize();
           } else if (frame.t === "out" && frame.data) {
             if (typeof term.write === "function") term.write(decodeBase64Bytes(frame.data));
@@ -640,6 +641,7 @@
           } else if (frame.t === "ping") {
             wsSend({t: "pong"});
           } else if (frame.t === "exit" || frame.t === "closed") {
+            cur.running = false;
             pollExitOutcome(cur, 8);
           }
         };
@@ -684,6 +686,7 @@
             slotError = h.errorText(started?.reason, "js.settings.account.request_failed");
           }
           await refreshStatus();
+          render();
           return;
         }
         await openPtyModal(started, opener);

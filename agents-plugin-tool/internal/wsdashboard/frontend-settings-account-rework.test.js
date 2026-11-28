@@ -922,6 +922,7 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
 
 test("Managed Pi (pi-rpc) handles immediate terminal login/start responses without ws_path and preserves Escape inside active xterm PTY", async () => {
   let startResponse = null;
+  let pendingStart = null;
   let statusPayload = {
     loopback_peer: true,
     openrouter: { configured: false },
@@ -948,6 +949,10 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload)) };
       }
       if (url === "/api/account/pi/login/start") {
+        if (pendingStart) {
+          const res = await pendingStart;
+          return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(res)) };
+        }
         statusPayload.pi_login = JSON.parse(JSON.stringify(startResponse));
         return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(startResponse)) };
       }
@@ -1026,6 +1031,33 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
   assert.equal(wsInstances.length, 0);
   assert.equal(invalidated, 1, "immediate succeeded start must invalidate choices");
 
+  // 2b. SSE refreshStatus updating pi_login BEFORE /login/start resolves (so trailing refreshStatus sees no diff)
+  //     must still render: closing the add-account drawer, re-enabling buttons, and showing slotError.
+  pirpcGrp.querySelector("[data-pi-add-account]").click();
+  const drawerEl = pirpcGrp.querySelector("[data-pi-add-drawer]");
+  assert.ok(drawerEl, "expected add-account drawer open");
+  let resolveStart = null;
+  pendingStart = new Promise(r => { resolveStart = r; });
+  drawerEl.dispatchEvent({ type: "submit" });
+  await new Promise(r => setImmediate(r));
+  assert.equal(pirpcGrp.querySelector("[data-pi-add-account]").disabled, true, "buttons disabled while slotBusy");
+
+  const sseOutcome = { state: "failed", attempt: "att-sse-first", slot_id: "new-2", reason: "auth_not_ready" };
+  statusPayload.pi_login = JSON.parse(JSON.stringify(sseOutcome));
+  await controller.refreshStatus(); // simulates SSE ws-account-changed arriving before POST /login/start resolves
+
+  resolveStart(sseOutcome);
+  pendingStart = null;
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(pirpcGrp.querySelector("[data-pi-add-drawer]"), null, "drawer must close even when SSE preceded /login/start response");
+  assert.equal(pirpcGrp.querySelector("[data-pi-add-account]").disabled, false, "add button must re-enable after slotBusy clears");
+  assert.equal(pirpcGrp.querySelector('[data-pi-slot-login="default"]').disabled, false, "slot login button must re-enable");
+  const sseNotice = pirpcGrp.querySelector('[data-account-row="slots-pi-rpc"] .acc-prov-notice');
+  assert.ok(sseNotice && !sseNotice.hidden && sseNotice.textContent.trim().length > 0, "slotError must render even when trailing refreshStatus sees no diff");
+  assert.equal(env.doc.body.querySelector("[data-pi-pty-modal]"), null);
+  assert.equal(wsInstances.length, 0);
+
   // 3. Active PTY modal: Escape inside termHost is NOT intercepted while running; Escape outside closes modal.
   startResponse = {
     state: "running", attempt: "att-esc", slot_id: "default", existing: true,
@@ -1084,6 +1116,34 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
   assert.equal(stopped, true);
   assert.equal(cancelCalls, 1);
   assert.equal(env.doc.body.querySelector("[data-pi-pty-modal]"), null, "Escape outside xterm closes modal");
+
+  // 4. After PTY WS exit frame, Escape closes modal even while focus stays inside termHost.
+  startResponse = {
+    state: "running", attempt: "att-exit-esc", slot_id: "default", existing: true,
+    ws_path: "/api/account/pi/login/ws?attempt=att-exit-esc"
+  };
+  pirpcGrp.querySelector('[data-pi-slot-login="default"]').click();
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  const modalAfterExit = env.doc.body.querySelector("[data-pi-pty-modal]");
+  assert.ok(modalAfterExit, "second PTY modal opened");
+  const ta2 = modalAfterExit.querySelector(".acc-pty-term textarea");
+  ta2.focus();
+  wsInstances.at(-1).onmessage({ data: JSON.stringify({ t: "exit", code: 1 }) });
+
+  let exitPrev = false;
+  let exitStop = false;
+  env.doc.dispatchEvent({
+    type: "keydown",
+    key: "Escape",
+    target: ta2,
+    preventDefault() { exitPrev = true; },
+    stopPropagation() { exitStop = true; }
+  });
+  await new Promise(r => setImmediate(r));
+  assert.equal(exitPrev, true, "Escape after PTY exit must intercept even when focus is inside termHost");
+  assert.equal(exitStop, true);
+  assert.equal(env.doc.body.querySelector("[data-pi-pty-modal]"), null, "Escape after PTY exit must close modal");
 
   controller.destroy();
 });

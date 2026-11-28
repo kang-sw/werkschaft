@@ -1145,7 +1145,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 		}
 	}
 
-	// Wrapped replay seeding: persisted pi-rpc/pi-s1/2/5 -> after ReplayGap or seq > 1,
+	// Wrapped replay seeding: persisted pi-rpc/pi-s1/2/5 -> after ReplayGap,
 	// new message_end gets a strictly newer Source and ReplayDone emits initEvents when get_state was lost.
 	mWrap := newPiRPCMapper("pi-s1", "", false)
 	mWrap.seedPersistedReplies([]wslive.RingRecord{
@@ -1154,7 +1154,7 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 	if gapEvs := mWrap.replayState(Event{ReplayGap: true}); len(gapEvs) != 0 {
 		t.Fatalf("ReplayGap emitted unexpected events: %+v", gapEvs)
 	}
-	wrapReplyEvs := mWrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after gap"}]}}`), replies, 50)
+	wrapReplyEvs := mWrap.mapLine([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after gap"}]}}`), replies)
 	var gotSource string
 	for _, ev := range wrapReplyEvs {
 		if ev.Live != nil && ev.Live.Kind == wslive.KindReply {
@@ -1169,31 +1169,60 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 		t.Fatalf("wrapped ReplayDone must emit Harness/BackgroundTasks/Commands init events, got %+v", doneEvs)
 	}
 
-	// Unwrapped replay seeding: replaying from seq=1 matches the persisted Source cleanly
-	// (quietly emitting for c.reply, suppressing duplicate live emission, and advancing subsequent turns).
+	// Unwrapped replay seeding where seq=1 is stderr/non-JSON so the first JSON line arrives at seq=2,
+	// and skipTo < message_end.seq (so message_end arrives as live delivery):
+	// must NOT treat seq=2 as a ring wrap, must deduplicate persisted pi-rpc/pi-s1/1/2,
+	// and must advance turn 2 cleanly to pi-rpc/pi-s1/2/4.
 	mUnwrap := newPiRPCMapper("pi-s1", "", false)
 	mUnwrap.seedPersistedReplies([]wslive.RingRecord{
 		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Source: "pi-rpc/pi-s1/1/2", Text: "turn 1"}},
 	})
-	mUnwrap.mapLineSeq([]byte(`{"type":"agent_start"}`), silentReplies{}, 1)
-	mUnwrap.mapLineSeq([]byte(`{"type":"turn_start"}`), silentReplies{}, 2)
-	mUnwrap.mapLineSeq([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), silentReplies{}, 3)
-	replayedEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), silentReplies{}, 4)
+	sp := newStreamProcess(mUnwrap, pirpcProtocol{})
+	sp.feed([]byte("stderr warning before first json line"), 1, true)
+	sp.feed([]byte(`{"type":"agent_start"}`), 2, true)
+	sp.feed([]byte(`{"type":"turn_start"}`), 3, true)
+	sp.feed([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), 4, true)
+	// Drain replayed events before feeding live message_end at seq=5 (skipTo=4 < 5).
+	for len(sp.events) > 0 {
+		<-sp.events
+	}
+	sp.feed([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), 5, false)
+	for len(sp.events) > 0 {
+		ev := <-sp.events
+		if ev.Live != nil && ev.Live.Kind == wslive.KindReply {
+			t.Fatalf("unwrapped replay with non-JSON seq=1 must deduplicate persisted reply instead of re-emitting under bumped Source: %+v", ev.Live)
+		}
+	}
+	// Quiet replay still emits deterministic Source for worker c.reply.
+	mQuiet := newPiRPCMapper("pi-s1", "", true)
+	mQuiet.seedPersistedReplies([]wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Source: "pi-rpc/pi-s1/1/2", Text: "turn 1"}},
+	})
+	mQuiet.mapLine([]byte(`{"type":"agent_start"}`), silentReplies{})
+	mQuiet.mapLine([]byte(`{"type":"turn_start"}`), silentReplies{})
+	mQuiet.mapLine([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), silentReplies{})
+	replayedEvs := mQuiet.mapLine([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), silentReplies{})
 	if len(replayedEvs) == 0 || replayedEvs[0].Live == nil || replayedEvs[0].Live.Source != "pi-rpc/pi-s1/1/2" {
 		t.Fatalf("unwrapped quiet replay must emit deterministic Source for c.reply: %+v", replayedEvs)
 	}
-	// Duplicate non-replay delivery of the same Source is suppressed.
-	if dupEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), replies, 4); len(dupEvs) != 0 {
-		t.Fatalf("duplicate persisted reply must be suppressed on live delivery, got %+v", dupEvs)
-	}
 	// Next live turn advances to 2/4.
-	mUnwrap.replayState(Event{ReplayDone: true})
-	mUnwrap.mapLineSeq([]byte(`{"type":"agent_start"}`), replies, 5)
-	mUnwrap.mapLineSeq([]byte(`{"type":"turn_start"}`), replies, 6)
-	mUnwrap.mapLineSeq([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), replies, 7)
-	nextEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 2"}]}}`), replies, 8)
-	if len(nextEvs) == 0 || nextEvs[0].Live == nil || nextEvs[0].Live.Source != "pi-rpc/pi-s1/2/4" {
-		t.Fatalf("post-replay live turn Source = %+v, want pi-rpc/pi-s1/2/4", nextEvs)
+	sp.deliver(Event{ReplayDone: true})
+	for len(sp.events) > 0 {
+		<-sp.events
+	}
+	sp.feed([]byte(`{"type":"agent_start"}`), 6, false)
+	sp.feed([]byte(`{"type":"turn_start"}`), 7, false)
+	sp.feed([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), 8, false)
+	sp.feed([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 2"}]}}`), 9, false)
+	var nextSource string
+	for len(sp.events) > 0 {
+		ev := <-sp.events
+		if ev.Live != nil && ev.Live.Kind == wslive.KindReply {
+			nextSource = ev.Live.Source
+		}
+	}
+	if nextSource != "pi-rpc/pi-s1/2/4" {
+		t.Fatalf("post-replay live turn Source = %q, want pi-rpc/pi-s1/2/4", nextSource)
 	}
 
 	// 2. End-to-end lead wrapped-ring reattach preserves Harness, BackgroundTasks=-1, and /compact,
@@ -1371,4 +1400,87 @@ func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
 			t.Fatalf("unexpected recovery failure: %+v", r)
 		}
 	}
+
+	// 4. Direct unit checks: TurnRunning() aligns with m.inTurn (ignores standalone isCompacting)
+	//    and recoveryReply preserves ErrorMessage when stopReason == "aborted".
+	var directMu sync.Mutex
+	var directState map[string]any
+	var directMsgs []map[string]any
+	directMapper := newPiRPCMapper("pi-direct", "", true)
+	directStream := newStreamProcess(directMapper, pirpcProtocol{})
+	directStream.child = &pirpcStubChild{
+		onWrite: func(raw []byte) {
+			var req struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+			}
+			if json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &req) != nil {
+				return
+			}
+			directMu.Lock()
+			st := directState
+			msgs := slices.Clone(directMsgs)
+			directMu.Unlock()
+			var resp map[string]any
+			switch req.Type {
+			case "get_state":
+				resp = map[string]any{"id": req.ID, "type": "response", "command": "get_state", "success": true, "data": st}
+			case "get_messages":
+				resp = map[string]any{"id": req.ID, "type": "response", "command": "get_messages", "success": true, "data": map[string]any{"messages": msgs}}
+			}
+			if resp != nil {
+				line := jsonLine(resp)
+				go directStream.feed([]byte(line), 0, false)
+			}
+		},
+	}
+	directProc := &pirpcProcess{streamProcess: directStream, m: directMapper, epoch: "e1", worker: true}
+
+	directMu.Lock()
+	directState = map[string]any{"sessionId": "pi-direct", "isStreaming": false, "isCompacting": true}
+	directMu.Unlock()
+	if running, err := directProc.TurnRunning(); err != nil || running {
+		t.Fatalf("TurnRunning during standalone compaction (isStreaming=false, isCompacting=true) = (%v, %v), want (false, nil)", running, err)
+	}
+
+	directMu.Lock()
+	directMsgs = []map[string]any{
+		{"role": "assistant", "timestamp": int64(1500), "stopReason": "aborted", "errorMessage": "interrupted by user", "content": []map[string]any{{"type": "text", "text": "partial"}}},
+	}
+	directMu.Unlock()
+	if msg, turnErr, _, err := directProc.recoveryReply(1000); err != nil || msg != "partial" || turnErr != "interrupted by user" {
+		t.Fatalf("recoveryReply(aborted with errorMessage) = (%q, %q, %v), want (%q, %q, nil)", msg, turnErr, err, "partial", "interrupted by user")
+	}
+
+	directMu.Lock()
+	directMsgs = []map[string]any{
+		{"role": "assistant", "timestamp": int64(1500), "stopReason": "aborted", "content": []map[string]any{{"type": "text", "text": "quiet abort"}}},
+	}
+	directMu.Unlock()
+	if msg, turnErr, _, err := directProc.recoveryReply(1000); err != nil || msg != "quiet abort" || turnErr != "" {
+		t.Fatalf("recoveryReply(aborted without errorMessage) = (%q, %q, %v), want (%q, %q, nil)", msg, turnErr, err, "quiet abort", "")
+	}
+
+	directMu.Lock()
+	directMsgs = []map[string]any{
+		{"role": "assistant", "timestamp": int64(1500), "stopReason": "error", "content": []map[string]any{{"type": "text", "text": ""}}},
+	}
+	directMu.Unlock()
+	if _, turnErr, _, err := directProc.recoveryReply(1000); err != nil || turnErr != "turn failed" {
+		t.Fatalf("recoveryReply(error without errorMessage) = (%q, %v), want (%q, nil)", turnErr, err, "turn failed")
+	}
 }
+
+type pirpcStubChild struct {
+	onWrite func([]byte)
+}
+
+func (c *pirpcStubChild) name() string { return "pi-stub" }
+func (c *pirpcStubChild) write(line []byte) error {
+	if c.onWrite != nil {
+		c.onWrite(line)
+	}
+	return nil
+}
+func (c *pirpcStubChild) kill()              {}
+func (c *pirpcStubChild) stop(<-chan struct{}) {}

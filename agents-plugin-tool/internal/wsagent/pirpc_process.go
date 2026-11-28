@@ -369,7 +369,9 @@ func (p *pirpcProcess) TurnRunning() (bool, error) {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return false, fmt.Errorf("parse get_state: %w", err)
 	}
-	return st.IsStreaming || st.IsCompacting, nil
+	// Align with pirpcMapper.inTurn: standalone compaction emits KindCompact, not
+	// TurnEnd, so reporting IsCompacting here would wedge wrapHold after replay.
+	return st.IsStreaming, nil
 }
 
 // recoveryReply reads Pi's saved RPC messages only after get_state says idle.
@@ -402,11 +404,14 @@ func (p *pirpcProcess) recoveryReply(startedAt int64) (string, string, []string,
 		}
 	}
 	turnErr := ""
-	if last.StopReason == "error" {
+	switch last.StopReason {
+	case "error":
 		turnErr = strings.TrimSpace(last.ErrorMessage)
 		if turnErr == "" {
 			turnErr = "turn failed"
 		}
+	case "aborted":
+		turnErr = strings.TrimSpace(last.ErrorMessage)
 	}
 	return extractPiRPCContentText(last.Content), turnErr, taken, nil
 }

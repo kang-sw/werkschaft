@@ -127,7 +127,6 @@ type pirpcMapper struct {
 	hasSeeded     bool
 	seededTurnSeq int
 	seededMsgSeq  int
-	sawFirstLine  bool
 	statsSeq      int
 	contextWindow int64
 	replyBuf      strings.Builder
@@ -139,7 +138,6 @@ type pirpcMapper struct {
 	now           func() int64
 }
 
-var _ seqLineMapper = (*pirpcMapper)(nil)
 var _ replayStateMapper = (*pirpcMapper)(nil)
 
 func newPiRPCMapper(sessionID, piHome string, worker bool) *pirpcMapper {
@@ -263,10 +261,6 @@ func (m *pirpcMapper) clock() int64 {
 }
 
 func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
-	return m.mapLineSeq(line, replies, 0)
-}
-
-func (m *pirpcMapper) mapLineSeq(line []byte, replies lineReplies, seq uint64) []Event {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 {
 		return nil
@@ -280,13 +274,6 @@ func (m *pirpcMapper) mapLineSeq(line []byte, replies lineReplies, seq uint64) [
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-
-	if !m.sawFirstLine {
-		m.sawFirstLine = true
-		if seq > 1 && m.hasSeeded {
-			m.advancePastSeededLocked(true)
-		}
-	}
 
 	switch ev.Type {
 	case "response":
