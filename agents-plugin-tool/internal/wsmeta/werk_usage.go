@@ -310,7 +310,8 @@ func (s *Store) UpsertOpenRouterBalanceBucket(ctx context.Context, bucket OpenRo
 			total_credits = excluded.total_credits,
 			total_usage = excluded.total_usage,
 			topup_usd = excluded.topup_usd,
-			updated_at = MAX(openrouter_balance_buckets.updated_at, excluded.updated_at)`,
+			updated_at = excluded.updated_at
+		WHERE excluded.updated_at >= openrouter_balance_buckets.updated_at`,
 			clean.BucketStart, clean.BalanceUSD, clean.TotalCredits, clean.TotalUsage, clean.TopupUSD, clean.UpdatedAt,
 		); err != nil {
 			return err

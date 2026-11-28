@@ -237,3 +237,56 @@ func TestWerkUsageBucketsAccumulatePruneAndKeepT0Compatibility(t *testing.T) {
 		t.Fatalf("unexpected balance bucket: %+v (ok=%v)", bal, ok)
 	}
 }
+
+func TestUpsertOpenRouterBalanceBucketMonotonicGuard(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "dashboard")
+	s, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	if _, err := s.Cutover(ctx, wsmeta.CutoverOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	bucket := wsmeta.FloorWerkBucketStart(time.Date(2026, 11, 29, 3, 0, 0, 0, time.UTC).UnixMilli())
+
+	// Newer probe commits first (includes +$50 top-up).
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: bucket, BalanceUSD: 88, TotalCredits: 150, TotalUsage: 62, TopupUSD: 50, UpdatedAt: bucket + 5000,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Late/stale probe with older UpdatedAt must NOT overwrite newer balance or top-up.
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: bucket, BalanceUSD: 40, TotalCredits: 100, TotalUsage: 60, TopupUSD: 0, UpdatedAt: bucket + 2000,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	snap, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.OpenRouterBalanceBuckets[bucket]
+	if math.Abs(got.BalanceUSD-88) > 1e-9 || math.Abs(got.TotalCredits-150) > 1e-9 || math.Abs(got.TotalUsage-62) > 1e-9 || math.Abs(got.TopupUSD-50) > 1e-9 || got.UpdatedAt != bucket+5000 {
+		t.Fatalf("stale upsert overwrote newer bucket: got %+v", got)
+	}
+
+	// Equal or newer UpdatedAt is allowed to advance the row.
+	if err := s.UpsertOpenRouterBalanceBucket(ctx, wsmeta.OpenRouterBalanceBucket{
+		BucketStart: bucket, BalanceUSD: 85, TotalCredits: 150, TotalUsage: 65, TopupUSD: 50, UpdatedAt: bucket + 8000,
+	}, 0); err != nil {
+		t.Fatal(err)
+	}
+	snap2, err := s.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2 := snap2.OpenRouterBalanceBuckets[bucket]
+	if math.Abs(got2.BalanceUSD-85) > 1e-9 || math.Abs(got2.TotalUsage-65) > 1e-9 || got2.UpdatedAt != bucket+8000 {
+		t.Fatalf("newer upsert did not apply: got %+v", got2)
+	}
+}

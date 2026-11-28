@@ -1,30 +1,26 @@
     /* ---- Group 2 Werk v3 renderer (56 x 3h buckets, Tab 1 bars+burn+donut, Tab 2 strata, Bundle A-2 GPU-safe) ---- */
-    var WERK_WARN_PATH = ["M12 8v5", "M12 16.5v.5"];
-    var WERK_BUCKET_MS = 3 * 3600000;
-    var werkTab = "tab1";      // "tab1" | "tab2"
-    var werkMetric = "cost";   // "cost" | "tok"
-    var werkAxis = "dyn";      // "dyn" | "zero"
-    var werkPinModel = null;   // model index 0..M-1 | null
-    var werkHoverModel = null;
-    var werkGroupTab = "g1";   // "g1" | "g2" (when data-layout="tabbed")
-    var werkLastLayout = "";
-    var werkChartRaf = null;
-    var werkPendingDraw = null;
+    var WERK_WARN_PATH = ["M12 8v5", "M12 16.5v.5"], WERK_BUCKET_MS = 3 * 3600000;
+    var werkTab = "tab1", werkMetric = "cost", werkMetricUserSet = false, werkAxis = "dyn";
+    var werkPinModel = null, werkHoverModel = null, werkGroupTab = "g1", werkLastLayout = "";
+    var werkChartRaf = null, werkPendingDraw = null;
 
     function cancelWerkRaf() {
       if (werkChartRaf !== null && typeof window.cancelAnimationFrame === "function") window.cancelAnimationFrame(werkChartRaf);
       werkChartRaf = null;
     }
     function werkSum(arr) { var s = 0; for (var i = 0; i < arr.length; i++) s += arr[i]; return s; }
-    function werkR2(x) { return Math.round(x * 100) / 100; }
-    function werkR3(x) { return Math.round(x * 1000) / 1000; }
     function werkUsd(n, d) {
       if (typeof n !== "number" || !Number.isFinite(n)) return "—";
       if (d === undefined) {
-        if (Math.abs(n) > 0 && Math.abs(n) < 0.01) return "$" + n.toFixed(4);
+        if (Math.abs(n) > 0 && Math.abs(n) < 0.01) return (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(4);
         d = 2;
       }
       return (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(d).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+    }
+    function werkAxisUsd(v, step) {
+      if (Math.abs(v) > 0 && Math.abs(v) < 0.01) return werkUsd(v);
+      var d = step < 0.01 ? 3 : (step < 0.1 ? 2 : (step < 1 || Math.abs(step - Math.round(step)) > 1e-9 ? 1 : 0));
+      return werkUsd(v, d);
     }
     function werkTok(n) {
       if (typeof n !== "number" || !Number.isFinite(n) || n <= 0) return "0";
@@ -66,32 +62,28 @@
     }
     function werkOpenAIEntry() {
       var list = data.entries || [];
-      for (var i = 0; i < list.length; i++) {
-        var e = list[i];
-        if (e && (e.harness === "werk_openai" || (e.harness === "codex_openai" && !!e.werk))) return e;
-      }
+      for (var i = 0; i < list.length; i++) if (list[i] && (list[i].harness === "werk_openai" || (list[i].harness === "codex_openai" && !!list[i].werk))) return list[i];
       return null;
     }
     function hasGroup2Data() { return !!(werkOpenRouterEntry() || werkOpenAIEntry()); }
     function hasGroup1Data() {
       if (activeGroupDefs().length > 0) return true;
       var entries = data.entries || [];
-      for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].harness === "agy") return true;
-      if (accountData && accountData.slots && Object.keys(accountData.slots).length > 0) return true;
+      for (var i = 0; i < entries.length; i++) if (entries[i] && entries[i].harness === "agy" && !entries[i].group) return true;
+      var piSlots = switcherOn ? slotsOf("pi-rpc") : [];
+      if (piSlots.length > 0 && ((accountData && accountData.pi_runtime && accountData.pi_runtime.installed) || piSlots.length > 1)) return true;
       return !!(accountData && Array.isArray(accountData.harness_auth) && accountData.harness_auth.some(function (x) {
-        return x && x.single_slot && (x.available || x.probed || x.auth_required);
+        return x && x.harness === "agy" && x.single_slot && (x.available || x.probed || x.auth_required);
       }));
     }
     function currentViewportW() {
       if (typeof window.innerWidth === "number" && window.innerWidth > 0) return window.innerWidth;
-      if (doc.documentElement && typeof doc.documentElement.clientWidth === "number" && doc.documentElement.clientWidth > 0) return doc.documentElement.clientWidth;
-      return 1280;
+      return (doc.documentElement && typeof doc.documentElement.clientWidth === "number" && doc.documentElement.clientWidth > 0) ? doc.documentElement.clientWidth : 1280;
     }
     function computePopoverLayout() {
       var g1 = hasGroup1Data(), g2 = hasGroup2Data();
       if (!g1 && !g2) return "empty";
-      if (g1 && g2) return currentViewportW() >= 1240 ? "wide" : "tabbed";
-      return g1 ? "single" : "werk-only";
+      return (g1 && g2) ? (currentViewportW() >= 1240 ? "wide" : "tabbed") : (g1 ? "single" : "werk-only");
     }
 
     function buildWerkViewModel(now) {
@@ -104,21 +96,25 @@
 
       var todayMid = new Date(now);
       todayMid.setHours(0, 0, 0, 0);
-      var wdFmt;
+      var todayStartMs = todayMid.getTime(), wdFmt;
       try { wdFmt = new Intl.DateTimeFormat(locale(), { weekday: "short" }); }
       catch (_) { wdFmt = { format: function (dt) { return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][dt.getDay()]; } }; }
-      var days = [], d, i, b, m;
-      for (d = 0; d < 7; d++) {
-        var dt = new Date(todayMid.getFullYear(), todayMid.getMonth(), todayMid.getDate() - (6 - d));
-        var nextDt = new Date(todayMid.getFullYear(), todayMid.getMonth(), todayMid.getDate() - (5 - d));
-        days.push({ m: dt.getMonth() + 1, d: dt.getDate(), wd: wdFmt.format(dt), startMs: dt.getTime(), endMs: nextDt.getTime() });
+      var days = [], curDay = new Date(windowStart), d, i, b, m;
+      curDay.setHours(0, 0, 0, 0);
+      while (curDay.getTime() < windowEnd) {
+        var nextDt = new Date(curDay.getFullYear(), curDay.getMonth(), curDay.getDate() + 1);
+        var sMs = curDay.getTime(), eMs = nextDt.getTime();
+        var vStart = Math.max(windowStart, sMs), vEnd = Math.min(windowEnd, eMs);
+        if (vEnd > vStart) days.push({ m: curDay.getMonth() + 1, d: curDay.getDate(), wd: wdFmt.format(curDay), startMs: sMs, endMs: eMs, visStart: vStart, visEnd: vEnd, isToday: sMs === todayStartMs });
+        curDay = nextDt;
       }
+      var D = days.length;
 
       var rawModels = Object.create(null), rawList = [];
       function ensureModel(id) {
         if (!rawModels[id]) {
           var pretty = werkPrettyModel(id);
-          rawModels[id] = { id: id, name: pretty, short: werkShortModel(pretty), cost: 0, tok: 0, bCost: new Array(56).fill(0), bTok: new Array(56).fill(0), dCost: [0, 0, 0, 0, 0, 0, 0], dTok: [0, 0, 0, 0, 0, 0, 0] };
+          rawModels[id] = { id: id, name: pretty, short: werkShortModel(pretty), cost: 0, tok: 0, bCost: new Array(56).fill(0), bTok: new Array(56).fill(0), dCost: new Array(D).fill(0), dTok: new Array(D).fill(0) };
           rawList.push(rawModels[id]);
         }
         return rawModels[id];
@@ -132,12 +128,19 @@
         var bs = Number(row.bucketStart) || 0, cost = Number(row.costUsd) || 0;
         var toks = (Number(row.inputTokens) || 0) + (Number(row.outputTokens) || 0);
         if (cost <= 0 && toks <= 0) continue;
-        var bIdx = Math.floor((bs - windowStart) / bMs), inRolling = bIdx >= 0 && bIdx < 56, dIdx = -1;
-        for (var di = 0; di < 7; di++) if (bs >= days[di].startMs && bs < days[di].endMs) { dIdx = di; break; }
-        if (!inRolling && dIdx < 0) continue;
+        var bIdx = Math.floor((bs - windowStart) / bMs);
+        if (bIdx < 0 || bIdx >= 56) continue;
+        var dIdx = -1;
+        for (var di = 0; di < D; di++) if (bs >= days[di].startMs && bs < days[di].endMs) { dIdx = di; break; }
         var rec = ensureModel(row.model || "unknown");
-        if (inRolling) { rec.bCost[bIdx] += cost; rec.bTok[bIdx] += toks; rec.cost += cost; rec.tok += toks; }
+        rec.bCost[bIdx] += cost; rec.bTok[bIdx] += toks; rec.cost += cost; rec.tok += toks;
         if (dIdx >= 0) { rec.dCost[dIdx] += cost; rec.dTok[dIdx] += toks; }
+      }
+
+      if (!werkMetricUserSet) {
+        var rawCost = 0, rawTok = 0;
+        for (i = 0; i < rawList.length; i++) { rawCost += rawList[i].cost; rawTok += rawList[i].tok; }
+        werkMetric = (rawCost === 0 && rawTok > 0) ? "tok" : "cost";
       }
 
       rawList.sort(function (a, c) {
@@ -162,34 +165,28 @@
         var bc = new Array(M).fill(0), bt = new Array(M).fill(0);
         for (m = 0; m < M; m++) {
           for (var si = 0; si < models[m].src.length; si++) { bc[m] += models[m].src[si].bCost[b]; bt[m] += models[m].src[si].bTok[b]; }
-          bc[m] = werkR3(bc[m]);
-          mcost[m] += bc[m];
-          mtok[m] += bt[m];
+          mcost[m] += bc[m]; mtok[m] += bt[m];
         }
         buckets.push(bc); btok.push(bt);
-        btot.push(werkR3(werkSum(bc))); btokTot.push(werkSum(bt));
+        btot.push(werkSum(bc)); btokTot.push(werkSum(bt));
       }
-      for (m = 0; m < M; m++) mcost[m] = werkR2(mcost[m]);
-      for (d = 0; d < 7; d++) {
+      for (d = 0; d < D; d++) {
         var dc = new Array(M).fill(0), dtArr = new Array(M).fill(0);
         for (m = 0; m < M; m++) {
           for (var dsi = 0; dsi < models[m].src.length; dsi++) { dc[m] += models[m].src[dsi].dCost[d]; dtArr[m] += models[m].src[dsi].dTok[d]; }
-          dc[m] = werkR2(dc[m]);
         }
         perDay.push(dc); dtok.push(dtArr);
-        dayCostTot.push(werkR2(werkSum(dc))); dayTokTot.push(werkSum(dtArr));
+        dayCostTot.push(werkSum(dc)); dayTokTot.push(werkSum(dtArr));
       }
 
       var cumCost = [new Array(M).fill(0)], cumTok = [new Array(M).fill(0)];
       for (b = 0; b < 56; b++) {
         var nextC = new Array(M), nextT = new Array(M);
-        for (m = 0; m < M; m++) { nextC[m] = werkR3(cumCost[b][m] + buckets[b][m]); nextT[m] = cumTok[b][m] + btok[b][m]; }
+        for (m = 0; m < M; m++) { nextC[m] = cumCost[b][m] + buckets[b][m]; nextT[m] = cumTok[b][m] + btok[b][m]; }
         cumCost.push(nextC); cumTok.push(nextT);
       }
 
-      var weeklyCost = werkR2(werkSum(btot)), weeklyTok = werkSum(btokTot);
-      var avgDaily = weeklyCost > 0 ? Math.floor(weeklyCost / 7 * 100) / 100 : 0;
-      if (weeklyCost > 0 && avgDaily === 0) avgDaily = weeklyCost / 7;
+      var weeklyCost = werkSum(btot), weeklyTok = werkSum(btokTot), avgDaily = weeklyCost > 0 ? weeklyCost / 7 : 0;
 
       var creditsRestricted = !!(or && or.creditsRestricted);
       var hasLiveBalance = !!(orEntry && or && typeof or.balance === "number" && Number.isFinite(or.balance) && !creditsRestricted);
@@ -217,40 +214,32 @@
       var bpts = null, topups = [], totalTopup7d = 0;
       if (hasLiveBalance) {
         bpts = new Array(57);
-        bpts[56] = werkR2(balance);
+        bpts[56] = balance;
         for (b = 55; b >= 0; b--) {
           var obs = obsByB[b], hasObs = b < 55 && obs && typeof obs.balance === "number" && Number.isFinite(obs.balance);
           var endBal = hasObs ? obs.balance : bpts[b + 1];
-          if (hasObs) bpts[b + 1] = werkR2(obs.balance);
+          if (hasObs) bpts[b + 1] = obs.balance;
           var balBeforeSpend = endBal + btot[b], tu = topupByB[b] || 0;
           if (tu > 1e-6) {
-            var before = werkR2(Math.max(0, balBeforeSpend - tu));
-            topups.push({ b: b, amt: werkR2(tu), before: before, after: werkR2(balBeforeSpend) });
+            var before = Math.max(0, balBeforeSpend - tu);
+            topups.push({ b: b, amt: tu, before: before, after: balBeforeSpend });
             totalTopup7d += tu;
             bpts[b] = before;
           } else {
-            bpts[b] = werkR2(Math.max(0, balBeforeSpend));
+            bpts[b] = Math.max(0, balBeforeSpend);
           }
         }
         topups.sort(function (a, c) { return a.b - c.b; });
-        totalTopup7d = werkR2(totalTopup7d);
       }
 
       var oai = wk ? {
-        paused: !!wk.planPaused,
-        tokens: (Number(wk.totalInputTokens) || 0) + (Number(wk.totalOutputTokens) || 0),
-        cost: Number(wk.totalCostUsd) || 0,
-        models: (wk.models || []).map(function (rowM) {
-          return [werkPrettyModel(rowM.model), (Number(rowM.inputTokens) || 0) + (Number(rowM.outputTokens) || 0), Number(rowM.costUsd) || 0];
-        })
+        paused: !!wk.planPaused, tokens: (Number(wk.totalInputTokens) || 0) + (Number(wk.totalOutputTokens) || 0), cost: Number(wk.totalCostUsd) || 0,
+        models: (wk.models || []).map(function (r) { return [werkPrettyModel(r.model), (Number(r.inputTokens) || 0) + (Number(r.outputTokens) || 0), Number(r.costUsd) || 0]; })
       } : null;
-
-      var order = [];
-      for (m = 0; m < M; m++) order.push(m);
+      var order = []; for (m = 0; m < M; m++) order.push(m);
       return {
-        orEntry: orEntry, woEntry: woEntry, or: or, oai: oai,
-        hasOpenRouter: !!orEntry, hasLiveBalance: hasLiveBalance, creditsRestricted: creditsRestricted,
-        keyRejected: !!(orEntry && orEntry.status === "key rejected"), keyPending: !!(orEntry && orEntry.pending),
+        orEntry: orEntry, woEntry: woEntry, or: or, oai: oai, hasOpenRouter: !!orEntry, hasLiveBalance: hasLiveBalance,
+        creditsRestricted: creditsRestricted, keyRejected: !!(orEntry && orEntry.status === "key rejected"), keyPending: !!(orEntry && orEntry.pending),
         balance: balance, totalCredits: totalCredits, limitRemaining: limitRemaining, runway: runway, tone: tone,
         windowStart: windowStart, windowEnd: windowEnd, bucketMs: bMs, days: days, models: models, order: order,
         buckets: buckets, btok: btok, btot: btot, btokTot: btokTot, perDay: perDay, dtok: dtok,
@@ -309,12 +298,21 @@
       svg.appendChild(defs);
       return cid;
     }
-    function drawWerkXAxis(svg, L, yb, dayW, days) {
-      for (var d = 0; d < 7; d++) {
-        var cx = L + dayW * (d + 0.5), dd = days[d], cls = d === 6 ? "up-w-xl-t" : "";
-        svg.appendChild(svgNode("line", { x1: L + dayW * d, x2: L + dayW * d, y1: yb, y2: yb + 3, stroke: "var(--wb-line)", "stroke-width": 0.7 }));
-        svg.appendChild(svgNode("text", { x: cx, y: yb + 12, "text-anchor": "middle", "class": cls }, dayW >= 42 ? (dd.m + "/" + dd.d) : String(dd.d)));
-        svg.appendChild(svgNode("text", { x: cx, y: yb + 23, "text-anchor": "middle", "class": cls }, dd.wd));
+    function drawWerkXAxis(svg, L, yb, plotW, sc, Xt) {
+      var lastRight = -Infinity;
+      for (var d = 0; d < sc.days.length; d++) {
+        var dd = sc.days[d], xL = Xt(dd.visStart), xR = Xt(dd.visEnd), spanW = xR - xL, cx = (xL + xR) / 2;
+        if (dd.startMs >= sc.windowStart && dd.startMs < sc.windowEnd) {
+          var mx = Xt(dd.startMs);
+          svg.appendChild(svgNode("line", { x1: mx.toFixed(1), x2: mx.toFixed(1), y1: yb, y2: yb + 3, stroke: "var(--wb-line)", "stroke-width": 0.7 }));
+        }
+        var dateTxt = spanW >= 42 ? (dd.m + "/" + dd.d) : String(dd.d), cls = dd.isToday ? "up-w-xl-t" : "";
+        var half = Math.max(measureText(dateTxt, "8.5px system-ui, sans-serif"), measureText(dd.wd, "8.5px system-ui, sans-serif")) / 2;
+        if (cx - half >= L - 2 && cx + half <= L + plotW + 2 && cx - half >= lastRight + 2) {
+          svg.appendChild(svgNode("text", { x: cx.toFixed(1), y: yb + 12, "text-anchor": "middle", "class": cls }, dateTxt));
+          svg.appendChild(svgNode("text", { x: cx.toFixed(1), y: yb + 23, "text-anchor": "middle", "class": cls }, dd.wd));
+          lastRight = cx + half;
+        }
       }
     }
     // Shared rAF-coalesced pointer hover handler with cached stage/panel rects (zero per-move layout reads).
@@ -337,36 +335,17 @@
         if (typeof window.requestAnimationFrame !== "function") { commitMove(); return; }
         if (werkChartRaf === null) werkChartRaf = window.requestAnimationFrame(commitMove);
       }
-      hit.addEventListener("pointerenter", function (ev) {
-        updateRects();
-        if (ev && typeof ev.clientX === "number") schedule(ev.clientX);
-      });
-      hit.addEventListener("pointermove", function (ev) {
-        if (!ev || typeof ev.clientX !== "number") return;
-        if (!stageRect || !stageRect.width) updateRects();
-        schedule(ev.clientX);
-      });
-      hit.addEventListener("pointerleave", function () {
-        cancelWerkRaf();
-        lastB = -1;
-        onLeave();
-      });
+      hit.addEventListener("pointerenter", function (ev) { updateRects(); if (ev && typeof ev.clientX === "number") schedule(ev.clientX); });
+      hit.addEventListener("pointermove", function (ev) { if (!ev || typeof ev.clientX !== "number") return; if (!stageRect || !stageRect.width) updateRects(); schedule(ev.clientX); });
+      hit.addEventListener("pointerleave", function () { cancelWerkRaf(); lastB = -1; onLeave(); });
     }
     function buildWerkSeg(cls, btnCls, ariaLabel, items, activeVal, attrName, onPick) {
       var seg = el("div", cls);
-      seg.setAttribute("role", "tablist");
-      seg.setAttribute("aria-label", ariaLabel);
+      seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", ariaLabel);
       items.forEach(function (cfg) {
-        var on = activeVal === cfg[0];
-        var b = el("button", btnCls + (on ? " is-on" : ""), t(cfg[1]));
-        b.type = "button";
-        b.setAttribute("role", "tab");
-        b.setAttribute(attrName, cfg[0]);
-        b.setAttribute("aria-selected", String(on));
-        b.addEventListener("click", function (ev) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          onPick(cfg[0]);
-        });
+        var on = activeVal === cfg[0], b = el("button", btnCls + (on ? " is-on" : ""), t(cfg[1]));
+        b.type = "button"; b.setAttribute("role", "tab"); b.setAttribute(attrName, cfg[0]); b.setAttribute("aria-selected", String(on));
+        b.addEventListener("click", function (ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); onPick(cfg[0]); });
         seg.appendChild(b);
       });
       return seg;
@@ -486,15 +465,17 @@
       }
       var W = Math.max(240, Math.round(bodyEl.clientWidth || 340)), H = W < 360 ? 222 : 210;
       var L = werkMetric === "cost" ? 36 : 40, R = hasCurve ? 50 : 12, T = 25, B = 30, yb = H - B;
-      var plotW = Math.max(100, W - L - R), Xb = function (idx) { return L + (idx / 56) * plotW; };
-      var dayW = plotW / 7, bw = Math.min(26, dayW * 0.56);
+      var plotW = Math.max(100, W - L - R), spanMs = Math.max(1, sc.windowEnd - sc.windowStart);
+      var Xt = function (ts) { return L + ((ts - sc.windowStart) / spanMs) * plotW; };
+      var Xb = function (idx) { return Xt(sc.windowStart + idx * sc.bucketMs); };
+      var maxBarW = Math.min(26, (plotW / 7) * 0.56);
 
       var dayTotals = werkMetric === "cost" ? sc.dayCostTot : sc.dayTokTot;
-      var maxDay = Math.max.apply(null, dayTotals.concat([0]));
-      var leftStep = werkNiceStep((Math.max(maxDay, 0.01) * 1.18) / 3);
-      var leftMax = Math.max(leftStep, Math.ceil((Math.max(maxDay, 0.01) * 1.12) / leftStep) * leftStep);
+      var maxDay = Math.max.apply(null, dayTotals.concat([0])), floorDay = Math.max(maxDay, werkMetric === "cost" ? 3e-4 : 1);
+      var leftStep = werkNiceStep((floorDay * 1.18) / 3);
+      var leftMax = Math.max(leftStep, Math.ceil((floorDay * 1.12) / leftStep) * leftStep);
       var YL = function (v) { return yb - (v / leftMax) * (yb - T); };
-      var fmtLeft = function (v, axis) { return v === 0 ? "0" : (werkMetric === "cost" ? werkUsd(v, axis && v >= 1 ? 0 : (axis ? 1 : 2)) : werkTok(v)); };
+      var fmtLeft = function (v, axis) { return v === 0 ? "0" : (werkMetric === "cost" ? (axis ? werkAxisUsd(v, leftStep) : werkUsd(v)) : werkTok(v)); };
 
       var col = werkCurveColor(sc), lay = hasCurve ? computeWerkRightAxis(sc, yb, T) : null, YR = lay ? lay.YR : null;
       var stage = el("div", "up-w-stage");
@@ -505,7 +486,7 @@
       svg.appendChild(svgNode("text", { "class": "up-w-xl-now", x: W - R - 3, y: 10, "text-anchor": "end" }, "\u25cf " + t("now")));
       if (hasCurve) svg.appendChild(svgNode("text", { "class": "up-w-ax-hdr", x: W - R + 8, y: 10, "text-anchor": "start", style: "fill:" + col }, t("werkT1AxisR")));
 
-      for (var lv = 0; lv <= leftMax + 1e-6; lv += leftStep) {
+      for (var lv = 0; lv <= leftMax + leftStep * 1e-6; lv += leftStep) {
         var ylv = YL(lv);
         svg.appendChild(svgNode("line", { "class": "up-w-gl", x1: L, x2: W - R, y1: ylv, y2: ylv }));
         svg.appendChild(svgNode("text", { x: L - 6, y: ylv + 3, "text-anchor": "end" }, fmtLeft(lv, true)));
@@ -516,7 +497,7 @@
         svg.appendChild(svgNode("line", { "class": "up-w-ax-line", x1: rx, x2: rx, y1: T - 2, y2: yb }));
         var zoomedSingle = lay.pieces.length === 1 && lay.pieces[0].lo > 0, breakY = yb - 9, placedY = [];
         lay.pieces.forEach(function (tp) {
-          for (var rv = Math.ceil(tp.lo / tp.st - 1e-9) * tp.st; rv <= tp.hi + 1e-6; rv += tp.st) {
+          for (var rv = Math.ceil(tp.lo / tp.st - 1e-9) * tp.st; rv <= tp.hi + tp.st * 1e-6; rv += tp.st) {
             var yr = YR(rv);
             if (yr < T - 2 || yr > yb + 2 || (zoomedSingle && Math.abs(yr - breakY) < 15)) continue;
             if (placedY.some(function (py) { return Math.abs(py - yr) < 14; })) continue;
@@ -545,14 +526,16 @@
       var plotG = svgNode("g", { "clip-path": "url(#" + cid + "c)" }), barSegs = [];
       svg.appendChild(plotG);
       if (hasBars) {
-        for (var d = 0; d < 7; d++) {
-          var x0 = L + dayW * (d + 0.5) - bw / 2, acc = 0;
+        for (var d = 0; d < sc.days.length; d++) {
+          var dd = sc.days[d], xL = Xt(dd.visStart), xR = Xt(dd.visEnd);
+          var bw = Math.max(2, Math.min(maxBarW, (xR - xL) * 0.72));
+          var x0 = Math.max(L, Math.min(L + plotW - bw, (xL + xR) / 2 - bw / 2)), acc = 0;
           sc.models.forEach(function (M, m) {
             var vv = werkMetric === "cost" ? sc.perDay[d][m] : sc.dtok[d][m];
             if (vv <= 0) return;
             var y1 = YL(acc), y2 = YL(acc + vv);
             acc += vv;
-            var seg = svgNode("rect", { "class": "up-w-bar", x: x0.toFixed(1), y: y2.toFixed(1), width: bw.toFixed(1), height: Math.max(0.8, y1 - y2).toFixed(1), rx: 1.5, fill: "var(--" + M.k + ")", opacity: 0.48, "data-m": m });
+            var seg = svgNode("rect", { "class": "up-w-bar", x: x0.toFixed(1), y: y2.toFixed(1), width: bw.toFixed(1), height: Math.max(0.8, y1 - y2).toFixed(1), rx: 1.5, fill: "var(--" + M.k + ")", opacity: 0.48, "data-m": m, "data-d": d });
             barSegs.push(seg);
             plotG.appendChild(seg);
           });
@@ -583,7 +566,7 @@
         svg.appendChild(svgNode("circle", { cx: liveX, cy: liveY, r: 6.5, fill: col, opacity: 0.22 }));
         svg.appendChild(svgNode("circle", { cx: liveX, cy: liveY, r: 4, fill: col, stroke: "var(--up-tone-a)", "stroke-width": 1.8 }));
       }
-      drawWerkXAxis(svg, L, yb, dayW, sc.days);
+      drawWerkXAxis(svg, L, yb, plotW, sc, Xt);
 
       var crs = el("div", "up-w-crs"), cdot = el("div", "up-w-cdot"), hit = el("div", "up-w-hit");
       crs.hidden = true; cdot.hidden = true; cdot.style.borderColor = col;
@@ -606,7 +589,7 @@
           anchorY = yCss;
           rows.push({ l: t("werkTipBal"), v: werkUsd(balVal) });
         }
-        rows.push({ l: t("werkTip3hSpend"), v: werkMetric === "cost" ? ("\u2212" + werkUsd(sc.btot[b])) : werkTok(sc.btokTot[b]), c: sc.btot[b] > 0 ? "neg" : "" });
+        rows.push({ l: t("werkTip3hSpend"), v: werkMetric === "cost" ? ("\u2212" + werkUsd(sc.btot[b])) : werkTok(sc.btokTot[b]), c: (werkMetric === "cost" ? sc.btot[b] : sc.btokTot[b]) > 0 ? "neg" : "" });
         sc.topups.forEach(function (tu) { if (tu.b === b) rows.push({ l: t("werkTipTopup"), v: "+" + werkUsd(tu.amt, 0), c: "pos" }); });
         var modelRows = [];
         sc.order.forEach(function (m) {
@@ -615,7 +598,7 @@
         });
         if (modelRows.length) { rows.push({ div: true }); rows = rows.concat(modelRows); }
         var bTs = sc.windowStart + b * sc.bucketMs, foot = "";
-        for (var di = 0; di < 7; di++) {
+        for (var di = 0; di < sc.days.length; di++) {
           if (bTs >= sc.days[di].startMs && bTs < sc.days[di].endMs) {
             foot = t("werkTipDayTotal", sc.days[di].m + "/" + sc.days[di].d + " " + sc.days[di].wd, werkMetric === "cost" ? werkUsd(sc.dayCostTot[di]) : werkTok(sc.dayTokTot[di]));
             break;
@@ -649,10 +632,13 @@
       }
       var W = Math.max(240, Math.round(bodyEl.clientWidth || 560)), H = W < 440 ? 222 : 212;
       var L = werkMetric === "cost" ? 42 : 46, R = 52, T = 25, B = 30, yb = H - B;
-      var plotW = Math.max(100, W - L - R), Xb = function (idx) { return L + (idx / 56) * plotW; }, dayW = plotW / 7;
-      var step = werkNiceStep((finalTotal * 1.08) / 4), ymax = Math.max(step, Math.ceil((finalTotal * 1.05) / step) * step);
+      var plotW = Math.max(100, W - L - R), spanMs = Math.max(1, sc.windowEnd - sc.windowStart);
+      var Xt = function (ts) { return L + ((ts - sc.windowStart) / spanMs) * plotW; };
+      var Xb = function (idx) { return Xt(sc.windowStart + idx * sc.bucketMs); };
+      var floorTotal = Math.max(finalTotal, werkMetric === "cost" ? 4e-4 : 1);
+      var step = werkNiceStep((floorTotal * 1.08) / 4), ymax = Math.max(step, Math.ceil((floorTotal * 1.05) / step) * step);
       var Y = function (v) { return yb - (v / ymax) * (yb - T); };
-      var fmtV = function (v, axis) { return v === 0 ? (werkMetric === "cost" ? "$0" : "0") : (werkMetric === "cost" ? werkUsd(v, axis && v >= 5 ? 0 : (axis ? 1 : 2)) : werkTok(v)); };
+      var fmtV = function (v, axis) { return v === 0 ? (werkMetric === "cost" ? "$0" : "0") : (werkMetric === "cost" ? (axis ? werkAxisUsd(v, step) : werkUsd(v)) : werkTok(v)); };
 
       var stage = el("div", "up-w-stage");
       var svg = svgNode("svg", { "class": "up-w-svg", viewBox: "0 0 " + W + " " + H, role: "img", "aria-label": t("werkT2Title") });
@@ -660,13 +646,16 @@
 
       svg.appendChild(svgNode("text", { "class": "up-w-ax-hdr", x: L - 6, y: 10, "text-anchor": "end" }, werkMetric === "cost" ? t("werkT2AxisCost") : t("werkT2AxisTok")));
       svg.appendChild(svgNode("text", { "class": "up-w-xl-now", x: L + plotW - 3, y: 10, "text-anchor": "end" }, "\u25cf " + t("now")));
-      for (var v = 0; v <= ymax + 1e-6; v += step) {
+      for (var v = 0; v <= ymax + step * 1e-6; v += step) {
         var yv = Y(v);
         svg.appendChild(svgNode("line", { "class": "up-w-gl", x1: L, x2: L + plotW, y1: yv, y2: yv }));
         svg.appendChild(svgNode("text", { x: L - 6, y: yv + 3, "text-anchor": "end" }, fmtV(v, true)));
       }
-      for (var d = 1; d < 7; d++) {
-        svg.appendChild(svgNode("line", { x1: L + dayW * d, x2: L + dayW * d, y1: T, y2: yb, stroke: "var(--wb-line)", "stroke-width": 0.6, opacity: 0.45, "stroke-dasharray": "2 3" }));
+      for (var d = 0; d < sc.days.length; d++) {
+        if (sc.days[d].startMs > sc.windowStart && sc.days[d].startMs < sc.windowEnd) {
+          var mx = Xt(sc.days[d].startMs).toFixed(1);
+          svg.appendChild(svgNode("line", { "class": "up-w-mgl", x1: mx, x2: mx, y1: T, y2: yb, stroke: "var(--wb-line)", "stroke-width": 0.6, opacity: 0.45, "stroke-dasharray": "2 3" }));
+        }
       }
 
       var plotG = svgNode("g", { "clip-path": "url(#" + cid + "c)" }), bands = [], lines = [], upperByOrder = [];
@@ -700,7 +689,7 @@
           prevLblY = ym;
         }
       }
-      drawWerkXAxis(svg, L, yb, dayW, sc.days);
+      drawWerkXAxis(svg, L, yb, plotW, sc, Xt);
 
       var crs = el("div", "up-w-crs"), hit = el("div", "up-w-hit");
       crs.hidden = true;
@@ -728,7 +717,7 @@
         ];
         sc.order.forEach(function (m) {
           var mv = cumSeries[idx][m], mb = werkMetric === "cost" ? sc.buckets[b][m] : sc.btok[b][m];
-          rows.push({ mk: sc.models[m].k, l: sc.models[m].short + " (" + (cumTotAt > 0 ? werkPct(mv / cumTotAt) : "0%") + ")", v: fmtV(mv, false) + (mb > 0.001 ? " (+" + fmtV(mb, false) + ")" : "") });
+          rows.push({ mk: sc.models[m].k, l: sc.models[m].short + " (" + (cumTotAt > 0 ? werkPct(mv / cumTotAt) : "0%") + ")", v: fmtV(mv, false) + (mb > 0 ? " (+" + fmtV(mb, false) + ")" : "") });
         });
         fillWerkTip(tipEl, werkBucketLabel(sc, b) + (b === 55 ? " · " + t("now") : ""), rows);
         var cw = (panelRect && panelRect.width) || sw, ch = (panelRect && panelRect.height) || (sh + 52);
@@ -843,6 +832,7 @@
         if (werkTab === v) return; werkTab = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
       }));
       subCtrls.appendChild(buildWerkSeg("up-w-axis-seg", "up-w-as-opt", t("werkUnitLabel"), [["cost", "werkUnitCost"], ["tok", "werkUnitTok"]], werkMetric, "data-wm", function (v) {
+        werkMetricUserSet = true;
         if (werkMetric === v) return; werkMetric = v; werkHoverModel = null; drawGroup2(Date.now(), false); place();
       }));
       if (werkTab === "tab1" && sc.hasLiveBalance) {

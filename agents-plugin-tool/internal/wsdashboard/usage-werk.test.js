@@ -56,6 +56,7 @@ function makeEnv({ now = Date.UTC(2026, 10, 29, 12, 0), locale = 'en', innerWidt
     addEventListener(key, fn) { this.events[key] = fn; }
   };
   let payload = { entries: [], warnPercent: 80, critPercent: 95 };
+  let accountPayload = null;
   const timers = [], winEvents = {};
   const window = {
     innerWidth,
@@ -64,7 +65,13 @@ function makeEnv({ now = Date.UTC(2026, 10, 29, 12, 0), locale = 'en', innerWidt
     setInterval() {},
     setTimeout(fn, ms) { const rec = { fn, ms, live: true }; timers.push(rec); return timers.length; },
     clearTimeout(id) { if (timers[id - 1]) timers[id - 1].live = false; },
-    fetch() { return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) }); }
+    fetch(url) {
+      if (url === '/api/account/status') {
+        if (!accountPayload) return Promise.resolve({ ok: false, json: () => Promise.resolve(null) });
+        return Promise.resolve({ ok: true, json: () => Promise.resolve(accountPayload) });
+      }
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(payload) });
+    }
   };
   window.wsI18n = { lang: locale, t: JSON.parse(fs.readFileSync(path.join(__dirname, '../wsi18n/tables', locale + '.json'), 'utf8')) };
   window.wsT = function (key, ...args) {
@@ -73,7 +80,12 @@ function makeEnv({ now = Date.UTC(2026, 10, 29, 12, 0), locale = 'en', innerWidt
   };
   class Clock extends Date { static now() { return now; } }
   vm.runInNewContext(USAGE_SOURCE, { window, Date: Clock });
-  return { window, doc, top, button, timers, set(v) { payload = v; }, setWidth(w) { window.innerWidth = w; doc.documentElement.clientWidth = w; } };
+  return {
+    window, doc, top, button, timers,
+    set(v) { payload = v; },
+    setAccount(v) { accountPayload = v; },
+    setWidth(w) { window.innerWidth = w; doc.documentElement.clientWidth = w; }
+  };
 }
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -418,4 +430,352 @@ test('railPopPlace clamps 1200px wide usage popover within viewport margins from
   assert.ok(hdr.left >= 8 && hdr.left + 1200 <= 1280 - 8, `header left=${hdr.left}`);
   assert.ok(hdr.top >= 8, `header top=${hdr.top}`);
   assert.ok(hdr.maxHeight <= 760 - 32 - 12, `header maxHeight=${hdr.maxHeight}`);
+});
+
+test('Finding #2: live-daemon empty slot maps and uninstalled pi-rpc keep werk-only and empty layouts accurate', async () => {
+  const now = Date.UTC(2026, 10, 29, 12, 0);
+  const env = makeEnv({ now, innerWidth: 1440 });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true });
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+
+  // 1. Live daemon always prepends implicit default slots for claude/codex and empty/uninstalled pi-rpc.
+  env.setAccount({
+    loopback_peer: true,
+    pi_runtime: { installed: false },
+    slots: {
+      claude: [{ id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true }],
+      codex: [{ id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true }],
+      agy: [],
+      'pi-rpc': [{ id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true }]
+    },
+    harness_auth: [{ harness: 'other', single_slot: true, available: true }],
+    conversations: []
+  });
+  env.set(richWerkPayload(now, { withGroup1: false }));
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'werk-only');
+  assert.equal(pop.el.querySelector('.up-col1').hidden, true);
+  assert.equal(pop.el.querySelector('.up-col2').hidden, false);
+  assert.equal(pop.el.querySelector('.up-gtabs').hidden, true);
+
+  // Without Group 2, same live-daemon implicit-only slot map activates empty layout.
+  env.set({ entries: [], warnPercent: 80, critPercent: 95 });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'empty');
+  assert.equal(pop.el.querySelector('.up-empty-state').hidden, false);
+  assert.equal(pop.el.querySelector('.up-scroll').hidden, true);
+
+  // 2. Empty slot arrays + non-bare unknown agy group entry also keep werk-only / empty accurate (parity with drawGroup1).
+  env.setAccount({
+    loopback_peer: true,
+    slots: { claude: [], codex: [], agy: [], 'pi-rpc': [] },
+    conversations: []
+  });
+  env.set({
+    entries: [{ harness: 'agy', group: 'unregistered_group', status: 'ok' }].concat(richWerkPayload(now, { withGroup1: false }).entries),
+    werkHistory: richWerkPayload(now, { withGroup1: false }).werkHistory,
+    warnPercent: 80, critPercent: 95
+  });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'werk-only');
+
+  env.set({ entries: [{ harness: 'agy', group: 'unregistered_group', status: 'ok' }], warnPercent: 80, critPercent: 95 });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'empty');
+
+  // 2b. Adding a non-implicit custom slot activates Group 1 -> wide with Group 2, single without Group 2.
+  env.setAccount({
+    loopback_peer: true,
+    pi_runtime: { installed: false },
+    slots: {
+      claude: [
+        { id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true },
+        { id: 'work', harness: 'claude', label: 'Work', active: false }
+      ],
+      codex: [{ id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true }],
+      'pi-rpc': [{ id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true }]
+    },
+    conversations: []
+  });
+  env.set(richWerkPayload(now, { withGroup1: false }));
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'wide');
+
+  env.set({ entries: [], warnPercent: 80, critPercent: 95 });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'single');
+
+  // 3. Installed pi-rpc (or multi-slot pi-rpc) activates Group 1 -> wide with Group 2, single without Group 2.
+  env.setAccount({
+    loopback_peer: true,
+    pi_runtime: { installed: true },
+    slots: {
+      claude: [],
+      codex: [],
+      'pi-rpc': [{ id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true }]
+    },
+    conversations: []
+  });
+  env.set(richWerkPayload(now, { withGroup1: false }));
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'wide');
+
+  env.set({ entries: [], warnPercent: 80, critPercent: 95 });
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'single');
+
+  // 4. Multi-slot pi-rpc activates Group 1 even when pi_runtime.installed is false (mirrors drawGroup1).
+  env.setAccount({
+    loopback_peer: true,
+    pi_runtime: { installed: false },
+    slots: {
+      claude: [],
+      codex: [],
+      'pi-rpc': [
+        { id: 'default', harness: 'pi-rpc', label: 'Default', implicit: true, active: true },
+        { id: 'work', harness: 'pi-rpc', label: 'Work', active: false }
+      ]
+    },
+    conversations: []
+  });
+  env.set(richWerkPayload(now, { withGroup1: false }));
+  pop.open(); await flush();
+  assert.equal(pop.el.attributes['data-layout'], 'wide');
+  pop.close();
+});
+
+test('Finding #3: non-midnight rolling window keeps all 56 buckets, aligns bars/curve/strata on X(ts), and hovers Today accurately', async () => {
+  // 04:30 local time ensures rolling [windowStart, windowEnd] splits day 0 and Today asymmetrically in every timezone.
+  const now = new Date(2026, 10, 29, 4, 30, 0, 0).getTime();
+  const bMs = 3 * 3600000;
+  const windowEnd = (Math.floor(now / bMs) + 1) * bMs;
+  const windowStart = windowEnd - 56 * bMs;
+  const b0Ts = windowStart;
+  const b55Ts = windowEnd - bMs;
+
+  const env = makeEnv({ now, innerWidth: 1440 });
+  env.set({
+    entries: [{
+      harness: 'openrouter', label: 'OpenRouter', asOf: now,
+      openrouter: { balance: 40, totalCredits: 100, totalUsage: 60, limitRemaining: 50 }
+    }],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        // Out-of-window bucket before windowStart: must NOT leak into perDay or model list.
+        { bucketStart: windowStart - bMs, provider: 'openrouter', model: 'ghost/out-of-window', requests: 1, inputTokens: 9000, outputTokens: 1000, costUsd: 9.99 },
+        // Earliest rolling bucket b=0 (before local today-6d midnight): must NOT be dropped from daily bars.
+        { bucketStart: b0Ts, provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', requests: 2, inputTokens: 8000, outputTokens: 2000, costUsd: 1.25 },
+        // Latest rolling bucket b=55 (Today): must align with rightmost Today bar and burn curve.
+        { bucketStart: b55Ts, provider: 'openrouter', model: 'openai/gpt-5', requests: 3, inputTokens: 10000, outputTokens: 3000, costUsd: 2.50 }
+      ],
+      balanceBuckets: []
+    }
+  });
+  const mounted = env.window.WsUsage.mount(env.doc, env.top); await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+  pop.open(); await flush();
+
+  // Ghost out-of-window model excluded; 7d total equals exact sum of rolling buckets ($1.25 + $2.50 = $3.75).
+  assert.equal(nodes(pop.el, '.up-w-lr').length, 2);
+  assert.ok(!pop.el.textContent.includes('Out Of Window'));
+  assert.ok(pop.el.textContent.includes('$3.75'));
+
+  // Both day 0 (b=0) and Today (b=55) rendered as bars on shared time axis X(ts).
+  const bars = nodes(pop.el, '.up-w-bar');
+  assert.equal(bars.length, 2, 'rolling b=0 must not be dropped from daily bars');
+  const svg1 = pop.el.querySelector('.up-w-svg');
+  const clipRect = nodes(svg1, 'clipPath')[0].children[0];
+  const L = Number(clipRect.getAttribute('x'));
+  const plotW = Number(clipRect.getAttribute('width')) - 2;
+  const Xt = ts => L + ((ts - windowStart) / (windowEnd - windowStart)) * plotW;
+
+  const day0Date = new Date(b0Ts); day0Date.setHours(0, 0, 0, 0);
+  const day0Next = new Date(day0Date.getFullYear(), day0Date.getMonth(), day0Date.getDate() + 1).getTime();
+  const todayDate = new Date(b55Ts); todayDate.setHours(0, 0, 0, 0);
+  const todayNext = new Date(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate() + 1).getTime();
+
+  const bar0Center = Number(bars[0].getAttribute('x')) + Number(bars[0].getAttribute('width')) / 2;
+  const barLastCenter = Number(bars[1].getAttribute('x')) + Number(bars[1].getAttribute('width')) / 2;
+  const wantDay0Center = (Xt(Math.max(windowStart, day0Date.getTime())) + Xt(Math.min(windowEnd, day0Next))) / 2;
+  const wantTodayCenter = (Xt(Math.max(windowStart, todayDate.getTime())) + Xt(Math.min(windowEnd, todayNext))) / 2;
+  assert.ok(Math.abs(bar0Center - wantDay0Center) < 1.5, `bar0 center ${bar0Center} != ${wantDay0Center}`);
+  assert.ok(Math.abs(barLastCenter - wantTodayCenter) < 1.5, `today bar center ${barLastCenter} != ${wantTodayCenter}`);
+
+  // Hovering inside the rightmost Today bar shows Today's date & $2.50 day total (not yesterday's).
+  const hit = pop.el.querySelector('.up-w-hit');
+  const stage = pop.el.querySelector('.up-w-stage');
+  const vb = svg1.getAttribute('viewBox').split(' ').map(Number);
+  stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: vb[2], height: vb[3] });
+  const tip = nodes(pop.el, '.up-w-tip')[0];
+  hit.emit('pointerenter', { clientX: barLastCenter });
+  assert.equal(tip.hidden, false);
+  const todayTag = (todayDate.getMonth() + 1) + '/' + todayDate.getDate();
+  assert.ok(tip.textContent.includes(todayTag), `Today hover must show ${todayTag}: ${tip.textContent}`);
+  assert.ok(tip.textContent.includes('$2.50'), `Today hover must include $2.50 day total: ${tip.textContent}`);
+
+  // Hovering earliest bucket b=0 includes day 0's $1.25 day total footer (previously omitted).
+  hit.emit('pointermove', { clientX: L + 1 });
+  const day0Tag = (day0Date.getMonth() + 1) + '/' + day0Date.getDate();
+  assert.ok(tip.textContent.includes(day0Tag), `b=0 hover must show ${day0Tag}: ${tip.textContent}`);
+  assert.ok(tip.textContent.includes('$1.25'), `b=0 hover must include $1.25 day total: ${tip.textContent}`);
+  hit.emit('pointerleave');
+
+  // Tab 2 midnight vertical gridlines align to true local midnights on X(ts).
+  const tab2Btn = nodes(pop.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2');
+  tab2Btn.emit('click', { stopPropagation() {} });
+  const svg2 = pop.el.querySelector('.up-w-svg');
+  const clip2 = nodes(svg2, 'clipPath')[0].children[0];
+  const L2 = Number(clip2.getAttribute('x'));
+  const plotW2 = Number(clip2.getAttribute('width')) - 2;
+  const Xt2 = ts => L2 + ((ts - windowStart) / (windowEnd - windowStart)) * plotW2;
+  const expectedMids = [];
+  let cur = new Date(windowStart); cur.setHours(0, 0, 0, 0);
+  while (cur.getTime() < windowEnd) {
+    if (cur.getTime() > windowStart) expectedMids.push(Xt2(cur.getTime()));
+    cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 1);
+  }
+  const mgls = nodes(svg2, '.up-w-mgl').map(n => Number(n.getAttribute('x1')));
+  assert.equal(mgls.length, expectedMids.length);
+  expectedMids.forEach((want, idx) => {
+    assert.ok(Math.abs(mgls[idx] - want) < 0.25, `Tab 2 gridline ${idx}: got ${mgls[idx]}, want ${want}`);
+  });
+  pop.close();
+});
+
+test('Finding #4: sub-cent spend stays visible without rounding to $0, and $0-cost tokens default to tok while respecting explicit choice', async () => {
+  const now = Date.UTC(2026, 10, 29, 12, 0);
+  const bMs = 3 * 3600000;
+  const windowEnd = (Math.floor(now / bMs) + 1) * bMs;
+  const windowStart = windowEnd - 56 * bMs;
+
+  // 1. Sub-cent spend ($0.0001 bucket + $0.0019 bucket = $0.0020 total, both below old werkR3/werkR2 thresholds).
+  const envSub = makeEnv({ now, innerWidth: 1440 });
+  envSub.set({
+    entries: [{
+      harness: 'openrouter', label: 'OpenRouter', asOf: now,
+      openrouter: { creditsRestricted: true }
+    }],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        { bucketStart: windowStart + 10 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 1, inputTokens: 800, outputTokens: 200, costUsd: 0.0001 },
+        { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 4, inputTokens: 8000, outputTokens: 2000, costUsd: 0.0019 }
+      ],
+      balanceBuckets: []
+    }
+  });
+  const mSub = envSub.window.WsUsage.mount(envSub.doc, envSub.top); await flush();
+  const pSub = mSub.makePopover(() => {}, () => {}); pSub.open(); await flush();
+  assert.equal(pSub.el.querySelector('.up-w-empty'), null, 'sub-cent spend must not collapse to empty state');
+  assert.ok(nodes(pSub.el, '.up-w-bar').length >= 2, 'both sub-cent buckets must render bars');
+  assert.ok(pSub.el.textContent.includes('$0.0020'), `expected $0.0020 total: ${pSub.el.textContent}`);
+
+  // Hovering the $0.0001 bucket displays $0.0001 in tooltip.
+  const svgSub = pSub.el.querySelector('.up-w-svg');
+  const vbSub = svgSub.getAttribute('viewBox').split(' ').map(Number);
+  const clipSub = nodes(svgSub, 'clipPath')[0].children[0];
+  const LSub = Number(clipSub.getAttribute('x')), plotWSub = Number(clipSub.getAttribute('width')) - 2;
+  pSub.el.querySelector('.up-w-stage').getBoundingClientRect = () => ({ left: 0, top: 0, width: vbSub[2], height: vbSub[3] });
+  pSub.el.querySelector('.up-w-hit').emit('pointerenter', { clientX: LSub + (10.5 / 56) * plotWSub });
+  const subTip = nodes(pSub.el, '.up-w-tip')[0];
+  assert.ok(subTip.textContent.includes('$0.0001'), `expected $0.0001 in bucket tooltip: ${subTip.textContent}`);
+  pSub.el.querySelector('.up-w-hit').emit('pointerleave');
+
+  // Tab 2 also renders sub-cent strata and $0.0020 final total.
+  nodes(pSub.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2').emit('click', { stopPropagation() {} });
+  assert.equal(pSub.el.querySelector('.up-w-empty'), null);
+  assert.equal(nodes(pSub.el, '.up-w-strata-band').length, 1);
+  assert.ok(pSub.el.querySelector('.up-w-svg').textContent.includes('$0.0020'));
+  pSub.close();
+
+  // 2. $0 cost + non-zero tokens (e.g. Werk-OpenAI / :free models) defaults metric to "tok".
+  const envFree = makeEnv({ now, innerWidth: 1440 });
+  envFree.set({
+    entries: [{
+      harness: 'werk_openai', label: 'Werk (OpenAI)', asOf: now,
+      werk: { planPaused: false, totalInputTokens: 18000, totalOutputTokens: 6000, totalCostUsd: 0, models: [] }
+    }],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        { bucketStart: windowStart + 52 * bMs, provider: 'openai', model: 'gpt-5-codex', requests: 3, inputTokens: 18000, outputTokens: 6000, costUsd: 0 }
+      ],
+      balanceBuckets: []
+    }
+  });
+  const mFree = envFree.window.WsUsage.mount(envFree.doc, envFree.top); await flush();
+  const pFree = mFree.makePopover(() => {}, () => {}); pFree.open(); await flush();
+  const tokOpt = nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'tok');
+  const costOpt = nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'cost');
+  assert.equal(tokOpt.getAttribute('aria-selected'), 'true', 'zero-cost non-zero tokens must default to tok');
+  assert.equal(costOpt.getAttribute('aria-selected'), 'false');
+  assert.equal(pFree.el.querySelector('.up-w-empty'), null, 'Tab 1 must render token bars instead of empty state');
+  assert.ok(nodes(pFree.el, '.up-w-bar').length >= 1);
+  assert.ok(pFree.el.textContent.includes('24K'));
+
+  // Tab 2 renders cumulative token strata in auto-defaulted tok mode.
+  nodes(pFree.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2').emit('click', { stopPropagation() {} });
+  assert.equal(pFree.el.querySelector('.up-w-empty'), null);
+  assert.equal(nodes(pFree.el, '.up-w-strata-band').length, 1);
+
+  // Explicit user click on "Cost" is preserved across redraws even when weeklyCost === 0.
+  nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'cost').emit('click', { stopPropagation() {} });
+  assert.equal(nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'cost').getAttribute('aria-selected'), 'true');
+  assert.ok(pFree.el.querySelector('.up-w-empty'), 'explicit Cost selection shows empty cost state');
+  pFree.open(); await flush();
+  assert.equal(nodes(pFree.el, '.up-w-as-opt').find(b => b.getAttribute('data-wm') === 'cost').getAttribute('aria-selected'), 'true', 'explicit user metric choice must survive redraw');
+  pFree.close();
+
+  // 3. Single $0.0001 spend produces distinct Tab 1 and Tab 2 Y-axis tick labels (no duplicate "$0.0001").
+  const envTiny1 = makeEnv({ now, innerWidth: 1440 });
+  envTiny1.set({
+    entries: [{ harness: 'openrouter', label: 'OpenRouter', asOf: now, openrouter: { creditsRestricted: true } }],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 1, inputTokens: 800, outputTokens: 200, costUsd: 0.0001 }
+      ],
+      balanceBuckets: []
+    }
+  });
+  const mTiny1 = envTiny1.window.WsUsage.mount(envTiny1.doc, envTiny1.top); await flush();
+  const pTiny1 = mTiny1.makePopover(() => {}, () => {}); pTiny1.open(); await flush();
+  const svgT1 = pTiny1.el.querySelector('.up-w-svg');
+  const glsT1 = nodes(svgT1, '.up-w-gl');
+  const ticksT1 = nodes(svgT1, 'text').filter(n => n.getAttribute('text-anchor') === 'end' && !n.getAttribute('class')).map(n => n.textContent);
+  assert.equal(ticksT1.length, glsT1.length);
+  assert.equal(new Set(ticksT1).size, ticksT1.length, `Tab 1 $0.0001 Y-axis ticks must be distinct: ${JSON.stringify(ticksT1)}`);
+
+  // 4. Micro-costs (1e-9 and 1e-12) in Tab 1 & Tab 2 stay bounded with all gridlines within [T, yb].
+  for (const microCost of [1e-9, 1e-12]) {
+    const envMicro = makeEnv({ now, innerWidth: 1440 });
+    envMicro.set({
+      entries: [{ harness: 'openrouter', label: 'OpenRouter', asOf: now, openrouter: { creditsRestricted: true } }],
+      werkHistory: {
+        schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+        modelBuckets: [
+          { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'google/gemini-2.5-flash', requests: 1, inputTokens: 100, outputTokens: 20, costUsd: microCost }
+        ],
+        balanceBuckets: []
+      }
+    });
+    const mMicro = envMicro.window.WsUsage.mount(envMicro.doc, envMicro.top); await flush();
+    const pMicro = mMicro.makePopover(() => {}, () => {}); pMicro.open(); await flush();
+    for (const tab of ['tab1', 'tab2']) {
+      if (tab === 'tab2') nodes(pMicro.el, '.up-w-tab').find(b => b.getAttribute('data-wt') === 'tab2').emit('click', { stopPropagation() {} });
+      const svgM = pMicro.el.querySelector('.up-w-svg');
+      const clipM = nodes(svgM, 'clipPath')[0].children[0];
+      const topY = Number(clipM.getAttribute('y')), botY = topY + Number(clipM.getAttribute('height'));
+      const glsM = nodes(svgM, '.up-w-gl');
+      assert.ok(glsM.length >= 2 && glsM.length <= 8, `${tab} microCost=${microCost} gridline count=${glsM.length}`);
+      glsM.forEach(gl => {
+        const y = Number(gl.getAttribute('y1'));
+        assert.ok(y >= topY - 1 && y <= botY + 1, `${tab} microCost=${microCost} gridline y=${y} outside [${topY}, ${botY}]`);
+      });
+    }
+    pMicro.close();
+  }
+  pTiny1.close();
 });
