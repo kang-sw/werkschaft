@@ -20,7 +20,7 @@ function loadVrmStack(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-ik", "vrm-clip",
-    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage"
+    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
