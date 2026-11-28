@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestWhiteboardRetirementClosedSet(t *testing.T) {
@@ -129,6 +130,114 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dir(), ".gc-marker")); !os.IsNotExist(err) {
 		t.Fatal("first open wrote a marker")
+	}
+}
+
+// A missing or empty session registry is no evidence that a board's session is
+// gone: liveness reads unknown, and reading it creates nothing.
+func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	store := f.s.sessions
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: store.cacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := filepath.Join(cacheRoot, sessionsDirName)
+	if err := os.RemoveAll(cacheRoot); err != nil {
+		t.Fatal(err)
+	}
+	store.sessionsMade.Store("")
+	if ids, known := store.liveReplyIDs(); known || ids != nil {
+		t.Fatalf("missing registry reads as known: %v %v", ids, known)
+	}
+	if _, err := os.Stat(sessions); !os.IsNotExist(err) {
+		t.Fatalf("liveReplyIDs created the registry: %v", err)
+	}
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ids, known := store.liveReplyIDs(); known || ids != nil {
+		t.Fatalf("empty registry reads as known: %v %v", ids, known)
+	}
+	if err := os.MkdirAll(filepath.Join(sessions, f.key), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ids, known := store.liveReplyIDs(); !known || len(ids) != 1 {
+		t.Fatalf("registry with a key reads %v %v", ids, known)
+	}
+}
+
+// A board folder is retired only on proof: with the registry gone the sweep
+// removes nothing, however old the board.
+func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
+	old := retiredBoardForTest(t, f.dir(), "orphanboard", 90*24*time.Hour)
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: f.s.sessions.cacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(cacheRoot, sessionsDirName)); err != nil {
+		t.Fatal(err)
+	}
+	f.s.sessions.sessionsMade.Store("")
+	res := sweepWhiteboardArtifacts(f.dir(), f.s.sessions.liveReplyIDs, whiteboardSweepGuard{}, nil, t.Logf)
+	if res.RetiredBoards != 0 {
+		t.Fatalf("removed %d boards without a session registry", res.RetiredBoards)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("board removed without proof its session is gone: %v", err)
+	}
+}
+
+// Removal is serialized with board admission: a held folder is skipped, and a
+// board opened while a removal runs waits for it instead of racing it.
+func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
+	root := t.TempDir()
+	stores := NewWhiteboardStores(nil)
+	defer stores.Close()
+	dir := whiteboardBoardDir(root, "somekey")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		ran, err := stores.trySweepDir(dir, func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+		if !ran && err == nil {
+			err = os.ErrInvalid
+		}
+		done <- err
+	}()
+	<-entered
+	if !stores.holdsDir(dir) {
+		t.Fatal("a removal in progress is not reported as held")
+	}
+	if ran, _ := stores.trySweepDir(dir, func() error { t.Error("second removal ran"); return nil }); ran {
+		t.Fatal("a concurrent removal on the same folder was admitted")
+	}
+	admitted := make(chan struct{})
+	go func() {
+		_ = stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+			close(admitted)
+			return nil
+		})
+	}()
+	select {
+	case <-admitted:
+		t.Fatal("a board was admitted while its folder was being removed")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-admitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("admission never resumed after the removal")
 	}
 }
 

@@ -215,16 +215,28 @@ func (b *BoardDB) mockupVictimsLocked(now time.Time) ([]string, error) {
 }
 
 // PruneMockups applies the mockup_bundles retention policy and returns how
-// many bundles it removed. It is for idle maintenance and tests; interactive
+// many bundles it removed. It is for tests and explicit callers; interactive
 // calls never reach it. entries and panels rows are never touched.
-func (b *BoardDB) PruneMockups() (int, error) {
+func (b *BoardDB) PruneMockups() (int, error) { return b.pruneMockups(false) }
+
+// pruneMockups is PruneMockups. With checkIdle (idle maintenance), a pending
+// idle deadline - an interactive update armed it after the pass began - stops
+// the pass at the next batch boundary instead of contending on b.mu. The update
+// that moved the deadline also armed the idle timer, so the remaining victims
+// are taken by the next idle pass.
+func (b *BoardDB) pruneMockups(checkIdle bool) (int, error) {
 	total := 0
 	var runErr error
+	yielded := false
 	for {
-		n, err := b.pruneMockupBatch()
+		n, interrupted, err := b.pruneMockupBatch(checkIdle)
 		total += n
 		if err != nil {
 			runErr = err
+			break
+		}
+		if interrupted {
+			yielded = true
 			break
 		}
 		if n == 0 {
@@ -235,7 +247,7 @@ func (b *BoardDB) PruneMockups() (int, error) {
 		return 0, runErr
 	}
 	b.mu.Lock()
-	if !b.closed {
+	if !b.closed && !yielded && !(checkIdle && time.Now().Before(b.checkpointDue)) {
 		// Free pages are reused by later bundles; the checkpoint only folds the
 		// WAL, so it never rewrites the database file.
 		if _, err := b.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil && runErr == nil {
@@ -251,31 +263,37 @@ func (b *BoardDB) PruneMockups() (int, error) {
 	return total, runErr
 }
 
-func (b *BoardDB) pruneMockupBatch() (int, error) {
+// pruneMockupBatch removes at most mockupPruneBatch victims in one short
+// transaction. interrupted is true when checkIdle found the board active again
+// before it began.
+func (b *BoardDB) pruneMockupBatch(checkIdle bool) (n int, interrupted bool, err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed {
-		return 0, nil
+		return 0, false, nil
+	}
+	if checkIdle && time.Now().Before(b.checkpointDue) {
+		return 0, true, nil
 	}
 	victims, err := b.mockupVictimsLocked(b.nowLocked())
 	if err != nil || len(victims) == 0 {
-		return 0, err
+		return 0, false, err
 	}
 	if len(victims) > mockupPruneBatch {
 		victims = victims[:mockupPruneBatch]
 	}
 	tx, err := b.db.Begin()
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
 	for _, id := range victims {
 		if _, err := tx.Exec(`DELETE FROM mockup_bundles WHERE entry_id=?`, id); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	for _, id := range victims {
 		delete(b.mockups, id)
@@ -285,5 +303,5 @@ func (b *BoardDB) pruneMockupBatch() (int, error) {
 	if b.opts.Observe != nil {
 		b.opts.Observe("mockup-prune")
 	}
-	return len(victims), nil
+	return len(victims), false, nil
 }

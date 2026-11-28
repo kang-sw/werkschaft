@@ -49,9 +49,10 @@ func migratedBoard(t *testing.T, dir string) {
 
 func ageBoardDB(t *testing.T, dir string, age time.Duration) {
 	t.Helper()
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if exists(filepath.Join(dir, boardDBName+suffix)) {
-			agedAt(t, filepath.Join(dir, boardDBName+suffix), age)
+	// Migration age is the schema-3 sentinel's; the DB files age with it.
+	for _, name := range []string{boardDBName, boardDBName + "-wal", boardDBName + "-shm", "pending.json"} {
+		if exists(filepath.Join(dir, name)) {
+			agedAt(t, filepath.Join(dir, name), age)
 		}
 	}
 }
@@ -205,5 +206,201 @@ func TestArtifactGCRetiredBoardsAfterThirtyDays(t *testing.T) {
 	opts.LiveKnown = false
 	if res := SweepArtifacts(root, opts); res.RetiredBoards != 0 || !exists(filepath.Join(root, "retired2")) {
 		t.Fatalf("removed a board with unknown liveness: %+v", res)
+	}
+}
+
+// An empty or unknown live-session set is no proof that a session is gone, so
+// it never authorizes removing a retired board.
+func TestArtifactGCRetiredBoardNeedsNonEmptyKnownLiveSet(t *testing.T) {
+	root := t.TempDir()
+	board := func(name string) string {
+		dir := filepath.Join(root, name)
+		writeAged(t, dir, boardDBName, "db", 90*day)
+		writeAged(t, dir, "pending.json", `{"schema_version":3}`, 90*day)
+		agedAt(t, dir, 90*day)
+		return dir
+	}
+	orphan := board("orphan")
+	for name, opts := range map[string]ArtifactGCOptions{
+		"known but empty": {Now: gcClock(), Live: map[string]bool{}, LiveKnown: true},
+		"nil set":         {Now: gcClock(), LiveKnown: true},
+		"unknown":         {Now: gcClock(), Live: map[string]bool{"other": true}},
+	} {
+		if res := SweepArtifacts(root, opts); res.RetiredBoards != 0 || !exists(orphan) {
+			t.Fatalf("%s: removed a board without proof its session is gone: %+v", name, res)
+		}
+	}
+	if res := SweepArtifacts(root, ArtifactGCOptions{Now: gcClock(), Live: map[string]bool{"other": true}, LiveKnown: true}); res.RetiredBoards != 1 || exists(orphan) {
+		t.Fatalf("a known non-empty live set did not retire the orphan: %+v", res)
+	}
+}
+
+func TestArtifactGCLegacyFilesUseSentinelAgeAndSweepOpenBoards(t *testing.T) {
+	root := t.TempDir()
+	active, young := filepath.Join(root, "active"), filepath.Join(root, "young")
+	migratedBoard(t, active)
+	migratedBoard(t, young)
+	// A board in daily use: DB and WAL are fresh, the migration is old.
+	ageBoardDB(t, active, 15*day)
+	agedAt(t, filepath.Join(active, boardDBName), 0)
+	// An old DB does not make a recent migration old.
+	ageBoardDB(t, young, 40*day)
+	agedAt(t, filepath.Join(young, "pending.json"), day)
+
+	res := SweepArtifacts(root, ArtifactGCOptions{
+		Now: gcClock(), Live: map[string]bool{"active": true, "young": true}, LiveKnown: true,
+		Held: func(dir string) bool { return filepath.Base(dir) == "active" }, // open in this process
+	})
+	if res.LegacyBoards != 1 {
+		t.Fatalf("legacy boards swept = %d, want 1", res.LegacyBoards)
+	}
+	for _, name := range []string{"meta.json", "committed.json", "t1", "_mockups"} {
+		if exists(filepath.Join(active, name)) {
+			t.Errorf("open migrated board kept legacy %s", name)
+		}
+		if !exists(filepath.Join(young, name)) {
+			t.Errorf("recently migrated board lost %s", name)
+		}
+	}
+	for _, name := range []string{boardDBName, "pending.json"} {
+		if !exists(filepath.Join(active, name)) {
+			t.Errorf("sweep removed %s of an open board", name)
+		}
+	}
+}
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+}
+
+// The sweep never follows or deletes through a symlink (or, on Windows, a
+// junction, which Go reports as irregular).
+func TestArtifactGCSkipsSymlinksAndIrregularEntries(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeAged(t, outside, "keep.txt", "outside", 90*day)
+
+	// A backup entry that is a symlink to a folder elsewhere.
+	symlinkOrSkip(t, outside, filepath.Join(root, "abc.bak-1"))
+	// A backup folder holding a symlink anywhere inside.
+	writeAged(t, root, "abc.bak-2/meta.json", "{}", 90*day)
+	symlinkOrSkip(t, outside, filepath.Join(root, "abc.bak-2", "link"))
+	agedAt(t, filepath.Join(root, "abc.bak-2"), 90*day)
+	// A retired board with a symlink child.
+	retired := filepath.Join(root, "retired")
+	writeAged(t, retired, boardDBName, "db", 90*day)
+	writeAged(t, retired, "pending.json", `{"schema_version":3}`, 90*day)
+	symlinkOrSkip(t, outside, filepath.Join(retired, "t1"))
+	agedAt(t, retired, 90*day)
+	// A board whose legacy children are symlinks, or hold one.
+	legacy := filepath.Join(root, "legacy")
+	migratedBoard(t, legacy)
+	if err := os.RemoveAll(filepath.Join(legacy, "_mockups")); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, outside, filepath.Join(legacy, "_mockups"))
+	symlinkOrSkip(t, outside, filepath.Join(legacy, "t1", "nested-link"))
+	ageBoardDB(t, legacy, 40*day)
+	// A board directory that is itself a symlink to a real retired board.
+	real := filepath.Join(outside, "realboard")
+	writeAged(t, real, boardDBName, "db", 90*day)
+	writeAged(t, real, "pending.json", `{"schema_version":3}`, 90*day)
+	agedAt(t, real, 90*day)
+	symlinkOrSkip(t, real, filepath.Join(root, "linkedboard"))
+
+	res := SweepArtifacts(root, ArtifactGCOptions{Now: gcClock(), Live: map[string]bool{"other": true}, LiveKnown: true})
+	if res.Backups != 0 || res.RetiredBoards != 0 {
+		t.Fatalf("swept through a link: %+v", res)
+	}
+	for _, path := range []string{
+		filepath.Join(root, "abc.bak-1"), filepath.Join(root, "abc.bak-2", "meta.json"), filepath.Join(retired, "pending.json"),
+		filepath.Join(retired, boardDBName), filepath.Join(legacy, "_mockups"), filepath.Join(legacy, "t1", "nested-link"),
+		filepath.Join(outside, "keep.txt"), filepath.Join(real, boardDBName), filepath.Join(root, "linkedboard"),
+	} {
+		if _, err := os.Lstat(path); err != nil {
+			t.Errorf("%s was removed: %v", path, err)
+		}
+	}
+	if exists(filepath.Join(legacy, "meta.json")) {
+		t.Error("the plain legacy file beside the links was left behind")
+	}
+	if !exists(filepath.Join(legacy, "t1")) {
+		t.Error("a legacy folder holding a link must be left whole, not half-removed")
+	}
+}
+
+// The retired-board removal runs under the store's exclusive guard, only after
+// a re-check, and a guard that refuses (the board was admitted) removes nothing.
+func TestArtifactGCRetiredBoardRemovalIsGuarded(t *testing.T) {
+	root := t.TempDir()
+	mk := func(name string) string {
+		dir := filepath.Join(root, name)
+		writeAged(t, dir, boardDBName, "db", 90*day)
+		writeAged(t, dir, "pending.json", `{"schema_version":3}`, 90*day)
+		agedAt(t, dir, 90*day)
+		return dir
+	}
+	refused, allowed := mk("refused"), mk("allowed")
+	var guarded []string
+	res := SweepArtifacts(root, ArtifactGCOptions{
+		Now: gcClock(), Live: map[string]bool{"other": true}, LiveKnown: true,
+		Exclusive: func(dir string, fn func() error) (bool, error) {
+			guarded = append(guarded, filepath.Base(dir))
+			if filepath.Base(dir) == "refused" {
+				return false, nil // admitted by a caller meanwhile
+			}
+			return true, fn()
+		},
+	})
+	if res.RetiredBoards != 1 || !exists(refused) || exists(allowed) {
+		t.Fatalf("guarded sweep = %+v refused-exists=%v allowed-exists=%v", res, exists(refused), exists(allowed))
+	}
+	if len(guarded) != 2 {
+		t.Fatalf("guard consulted for %v, want both retired boards", guarded)
+	}
+}
+
+// A database that cannot be removed (open or sharing-locked on Windows) aborts
+// the removal before anything else goes, so pending.json - the schema-3
+// sentinel - never outlives its database stripped from a half-deleted board.
+func TestArtifactGCRetiredBoardRemovalAbortsBeforeSentinelWhenDBStays(t *testing.T) {
+	board := filepath.Join(t.TempDir(), "retired")
+	writeAged(t, board, "pending.json", `{"schema_version":3}`, 90*day)
+	writeAged(t, board, "meta.json", "{}", 90*day)
+	writeAged(t, board, "t1/topic.json", "{}", 90*day)
+	// A non-empty directory under the database name cannot be os.Remove'd.
+	writeAged(t, board, boardDBName+"/pin", "x", 90*day)
+
+	removed, err := removeRetiredBoard(board)
+	if err == nil || removed {
+		t.Fatalf("removal of a board whose database stays = %v, %v", removed, err)
+	}
+	for _, name := range []string{"pending.json", "meta.json", "t1/topic.json", boardDBName + "/pin"} {
+		if !exists(filepath.Join(board, name)) {
+			t.Errorf("%s was removed although the database stayed", name)
+		}
+	}
+	// With the database gone the rest follows, pending.json last.
+	if err := os.RemoveAll(filepath.Join(board, boardDBName)); err != nil {
+		t.Fatal(err)
+	}
+	writeAged(t, board, boardDBName, "db", 90*day)
+	if removed, err := removeRetiredBoard(board); err != nil || !removed || exists(board) {
+		t.Fatalf("removal = %v, %v, exists=%v", removed, err, exists(board))
+	}
+}
+
+func TestArtifactGCBackupBoardIDShape(t *testing.T) {
+	for name, want := range map[string]string{
+		"abc.bak-261101_1000": "abc", "abc.backup-1": "abc", "abc.bak-": "", "abc.backup-": "",
+		"Not-An-ID.bak-1": "", ".bak-1": "", "abc.bak": "", "abc.bakery": "",
+	} {
+		id, ok := backupBoardID(name)
+		if id != want || ok != (want != "") {
+			t.Errorf("backupBoardID(%q) = %q, %v; want %q", name, id, ok, want)
+		}
 	}
 }

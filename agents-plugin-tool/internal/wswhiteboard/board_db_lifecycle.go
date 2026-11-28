@@ -139,7 +139,7 @@ func (b *BoardDB) backgroundCheckpoint() {
 	b.mu.Unlock()
 	// Idle mockup retention: batches take mu one at a time, so an update that
 	// arrives meanwhile waits for one short transaction at most.
-	if _, err := b.PruneMockups(); err != nil {
+	if _, err := b.pruneMockups(true); err != nil {
 		b.logf("whiteboard board DB %s: mockup retention: %v", b.dir, err)
 	}
 	b.mu.Lock()

@@ -407,6 +407,48 @@ func TestMockupGCNeverRunsOnInteractiveCalls(t *testing.T) {
 	}
 }
 
+// An interactive update arriving mid-pass moves the idle deadline: background
+// pruning stops at the next batch boundary, skips the trailing checkpoint and
+// leaves the remaining victims for the next idle pass.
+func TestMockupGCBackgroundPassYieldsToInteractiveUpdate(t *testing.T) {
+	var versions []gcPanelVersion
+	for i := 0; i < 20; i++ {
+		versions = append(versions, gcPanelVersion{1, time.Duration(40+i) * day})
+	}
+	var b *BoardDB
+	var batches atomic.Int32
+	b, _ = gcBoard(t, t.TempDir(), []gcTopic{{name: "old", closedAgo: 30 * day, versions: versions}}, 1<<10, BoardDBOptions{
+		Observe: func(stage string) {
+			if stage == "mockup-prune" && batches.Add(1) == 1 {
+				// Observe runs under b.mu inside the batch: model the update that
+				// lands right after it, which pushes the idle deadline out.
+				b.checkpointDue = time.Now().Add(time.Hour)
+			}
+		},
+	})
+	b.mu.Lock()
+	b.checkpointDue = time.Now().Add(-time.Second)
+	b.mu.Unlock()
+
+	n, err := b.pruneMockups(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != mockupPruneBatch || batches.Load() != 1 {
+		t.Fatalf("yielding pass removed %d bundles in %d batches, want %d in 1", n, batches.Load(), mockupPruneBatch)
+	}
+	if got := len(gcKept(b)); got != 20-mockupPruneBatch {
+		t.Fatalf("kept %d bundles, want %d left for the next idle pass", got, 20-mockupPruneBatch)
+	}
+	// The next idle pass (deadline elapsed again) finishes the rest.
+	b.mu.Lock()
+	b.checkpointDue = time.Now().Add(-time.Second)
+	b.mu.Unlock()
+	if n, err := b.pruneMockups(true); err != nil || n != 20-mockupPruneBatch || len(gcKept(b)) != 0 {
+		t.Fatalf("second idle pass removed %d (err %v), kept %d", n, err, len(gcKept(b)))
+	}
+}
+
 func TestMockupGCConcurrentWithUpdatesAndReads(t *testing.T) {
 	b, ids := gcBoard(t, t.TempDir(), []gcTopic{
 		{name: "closed", closedAgo: 30 * day, versions: []gcPanelVersion{{1, 31 * day}, {1, 32 * day}, {1, 33 * day}}},

@@ -72,6 +72,28 @@ func (s *WhiteboardStores) holdsDir(dir string) bool {
 	return s.slots[dir] != nil
 }
 
+// trySweepDir runs fn - a deletion under dir - while no board can be admitted
+// on dir: a reserved slot holds the admission lock, so useDirectory waits for fn
+// to finish and then opens whatever is left (a vanished folder is a missing
+// board, not an error). It reports false without running fn when dir is already
+// held or the stores are closing.
+func (s *WhiteboardStores) trySweepDir(dir string, fn func() error) (bool, error) {
+	s.mu.Lock()
+	if s.closed || s.slots[dir] != nil {
+		s.mu.Unlock()
+		return false, nil
+	}
+	slot := &whiteboardSlot{users: 1}
+	slot.mu.Lock() // uncontended: nobody has seen the slot yet
+	s.slots[dir] = slot
+	s.mu.Unlock()
+	defer func() {
+		s.release(dir, slot, false)
+		slot.mu.Unlock()
+	}()
+	return true, fn()
+}
+
 // SetChanged installs the daemon's in-process notification before it starts
 // serving. The callback runs outside the board lock.
 func (s *WhiteboardStores) SetChanged(fn func(root, key string)) { s.changed = fn }

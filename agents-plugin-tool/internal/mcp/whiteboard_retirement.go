@@ -28,7 +28,15 @@ type whiteboardRetirement struct {
 
 var retiredWhiteboardPages whiteboardRetirement
 
-func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (map[string]bool, bool), held func(string) bool) {
+// whiteboardSweepGuard is what the artifact sweep needs from the board stores:
+// whether a folder is open, and an admission-serialized removal.
+type whiteboardSweepGuard struct {
+	held      func(dir string) bool
+	exclusive func(dir string, fn func() error) (bool, error)
+	logf      func(format string, args ...any)
+}
+
+func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (map[string]bool, bool), guard whiteboardSweepGuard) {
 	if strings.TrimSpace(root) == "" {
 		return
 	}
@@ -42,7 +50,11 @@ func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (ma
 			sweepRetiredWhiteboardPages(dir, live)
 			// Artifact retention shares this one background pass: it never runs
 			// on Apply, Read or a page render.
-			sweepWhiteboardArtifacts(dir, live, held, r.now, r.logf)
+			logf := r.logf
+			if logf == nil {
+				logf = guard.logf
+			}
+			sweepWhiteboardArtifacts(dir, live, guard, r.now, logf)
 		}
 	}
 	go sweep(filepath.Join(root, filepath.FromSlash(whiteboardDirRel)), live)
@@ -51,10 +63,10 @@ func (r *whiteboardRetirement) afterOpen(root, cacheHome string, live func() (ma
 // sweepWhiteboardArtifacts applies the age and count retention of migrated
 // legacy files, backup folders and retired session boards (wswhiteboard
 // SweepArtifacts). Unknown session liveness skips retired-board removal.
-func sweepWhiteboardArtifacts(dir string, live func() (map[string]bool, bool), held func(string) bool, now func() time.Time, logf func(string, ...any)) wswhiteboard.ArtifactGCResult {
+func sweepWhiteboardArtifacts(dir string, live func() (map[string]bool, bool), guard whiteboardSweepGuard, now func() time.Time, logf func(string, ...any)) wswhiteboard.ArtifactGCResult {
 	liveIDs, known := live()
 	return wswhiteboard.SweepArtifacts(dir, wswhiteboard.ArtifactGCOptions{
-		Now: now, Live: liveIDs, LiveKnown: known, Held: held, Logf: logf,
+		Now: now, Live: liveIDs, LiveKnown: known, Held: guard.held, Exclusive: guard.exclusive, Logf: logf,
 	})
 }
 
@@ -96,5 +108,11 @@ func (s *sessionStore) retireWhiteboardPages(root string) {
 	if r == nil {
 		r = &retiredWhiteboardPages
 	}
-	r.afterOpen(root, cacheHome, s.liveReplyIDs, func(dir string) bool { return s.boards != nil && s.boards.holdsDir(dir) })
+	guard := whiteboardSweepGuard{}
+	if boards := s.boards; boards != nil {
+		guard.held = boards.holdsDir
+		guard.exclusive = boards.trySweepDir
+		guard.logf = boards.options.Logf
+	}
+	r.afterOpen(root, cacheHome, s.liveReplyIDs, guard)
 }
