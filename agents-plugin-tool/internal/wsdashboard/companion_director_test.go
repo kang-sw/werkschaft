@@ -537,13 +537,13 @@ func TestCompanionDirectorPublishes(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The default pack holds no expressions or gestures: those drop.
-			if cmd.Seq <= 0 {
-				t.Fatalf("published command missing monotonic seq: %+v", cmd)
+			if cmd.Seq <= 0 || cmd.Epoch == "" {
+				t.Fatalf("published command missing monotonic seq or daemon epoch: %+v", cmd)
 			}
 			if cmd.Mood == nil || cmd.Mood.Label == "" {
 				t.Fatalf("published command missing additive Soul mood payload: %+v", cmd)
 			}
-			want := CompanionCommand{Seq: cmd.Seq, Priority: companionPriorityNormal, Source: "puppeteer", SessionID: "livesession", Scenario: "celebrate_done", FX: "sparkle", Quip: "Done!", Mood: cmd.Mood, TTLms: 3000}
+			want := CompanionCommand{Epoch: cmd.Epoch, Seq: cmd.Seq, Priority: companionPriorityNormal, Source: "puppeteer", SessionID: "livesession", Scenario: "celebrate_done", FX: "sparkle", Quip: "Done!", Mood: cmd.Mood, TTLms: 3000}
 			if cmd != want {
 				t.Fatalf("published %+v, want %+v", cmd, want)
 			}

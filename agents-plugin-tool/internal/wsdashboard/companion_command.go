@@ -1,10 +1,14 @@
 package wsdashboard
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // CompanionCommand is one agent-director or Puppeteer instruction for the
@@ -13,6 +17,7 @@ import (
 // wildcard commands) and validates every ID against its active pack, dropping
 // an unknown field. Quip text is rendered as text only.
 type CompanionCommand struct {
+	Epoch          string                `json:"epoch,omitempty"`
 	Seq            int64                 `json:"seq,omitempty"`
 	Priority       string                `json:"priority,omitempty"`
 	Source         string                `json:"source,omitempty"`
@@ -71,9 +76,27 @@ func (h *companionCommandHub) publish(payload []byte) {
 	h.wake = make(chan struct{})
 }
 
-// PublishCompanionCommand clamps the TTL, bounds the quip, stamps a monotonic
-// sequence number, and broadcasts the command to every open shell rail stream.
-// A command without a session is dropped.
+// companionEpoch returns a process-instance identifier minted once per Daemon
+// so open browser tabs can detect a same-binary daemon restart when monotonic
+// companion seq counters reset to 1.
+func (d *Daemon) companionEpoch() string {
+	if d == nil {
+		return ""
+	}
+	d.companionEpochOnce.Do(func() {
+		var b [8]byte
+		if _, err := rand.Read(b[:]); err == nil {
+			d.companionEpochID = hex.EncodeToString(b[:])
+			return
+		}
+		d.companionEpochID = strconv.FormatInt(time.Now().UnixNano(), 16)
+	})
+	return d.companionEpochID
+}
+
+// PublishCompanionCommand clamps the TTL, bounds the quip, stamps the daemon
+// epoch and a monotonic sequence number, and broadcasts the command to every
+// open shell rail stream. A command without a session is dropped.
 func (d *Daemon) PublishCompanionCommand(cmd CompanionCommand) bool {
 	if cmd.Mood == nil {
 		cmd.Mood = d.companionMoodPayload()
@@ -81,6 +104,9 @@ func (d *Daemon) PublishCompanionCommand(cmd CompanionCommand) bool {
 	cmd, ok := normalizeCompanionCommand(cmd)
 	if !ok {
 		return false
+	}
+	if cmd.Epoch == "" {
+		cmd.Epoch = d.companionEpoch()
 	}
 	if cmd.Seq <= 0 {
 		cmd.Seq = d.companionCommands.seqCounter.Add(1)

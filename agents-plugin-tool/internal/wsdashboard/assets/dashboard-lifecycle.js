@@ -1866,7 +1866,10 @@
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(window.wsCompanionPhoneState);
       if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.applySnapshot === "function") window.WsCompanionMessenger.applySnapshot(window.wsCompanionPhoneState);
     }
-    doc.addEventListener("ws-companion-focus", function (event) { window.WsCompanion?.focus?.token(event.detail); });
+    doc.addEventListener("ws-companion-focus", function (event) {
+      window.WsCompanion?.focus?.token(event.detail);
+      window.WsCompanion?.reflex?.resetSeq?.();
+    });
     doc.addEventListener("ws-companion-config", function (event) { window.WsCompanion?.focus?.config(event.detail); });
     window.WsCompanion?.focus?.config(window.wsCompanionConfig);
     window.WsCompanion?.focus?.token(window.wsCompanionFocusToken);

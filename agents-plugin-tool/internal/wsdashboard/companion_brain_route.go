@@ -18,6 +18,7 @@ const (
 
 // CompanionBrainInfo is the JSON payload returned by GET /api/companion/brain.
 type CompanionBrainInfo struct {
+	Epoch            string `json:"epoch,omitempty"`
 	ReplyID          string `json:"replyId"`
 	WSKey            string `json:"wsKey,omitempty"`
 	Harness          string `json:"harness,omitempty"`
@@ -34,6 +35,7 @@ type CompanionBrainInfo struct {
 // to a new replyId (e.g. user_message, brain_work_start, subagent_event,
 // brain_reply, brain_idle, handoff).
 type CompanionBrainStateEvent struct {
+	Epoch   string                `json:"epoch,omitempty"`
 	Kind    string                `json:"kind"`
 	ReplyID string                `json:"replyId"`
 	Seq     int64                 `json:"seq"`
@@ -79,11 +81,12 @@ func (h *companionBrainStateHub) since(after int64) (int64, [][]byte, <-chan str
 	return h.seq, out, h.wake
 }
 
-func (h *companionBrainStateHub) publish(kind, replyID string, mood *CompanionMoodPayload) int64 {
+func (h *companionBrainStateHub) publish(epoch, kind, replyID string, mood *CompanionMoodPayload) int64 {
 	h.mu.Lock()
 	h.seq++
 	seq := h.seq
 	ev := CompanionBrainStateEvent{
+		Epoch:   epoch,
 		Kind:    kind,
 		ReplyID: replyID,
 		Seq:     seq,
@@ -168,7 +171,7 @@ func (d *Daemon) PublishCompanionBrainState(kind, replyID string) int64 {
 	if kind == "" || replyID == "" {
 		return 0
 	}
-	return d.companionBrainStates.publish(kind, replyID, d.companionMoodPayload())
+	return d.companionBrainStates.publish(d.companionEpoch(), kind, replyID, d.companionMoodPayload())
 }
 
 func (d *Daemon) registerCompanionBrainRoute(mux *http.ServeMux) {
@@ -190,6 +193,9 @@ func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	info, err := (*fn)()
+	if info.Epoch == "" {
+		info.Epoch = d.companionEpoch()
+	}
 	if err != nil {
 		info.Ready = false
 		if info.Error == "" {

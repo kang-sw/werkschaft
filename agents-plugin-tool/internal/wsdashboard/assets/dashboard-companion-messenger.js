@@ -349,12 +349,17 @@
       return mdApi().renderConfirmCard(doc, card, localCardStatus, t, render);
     }
 
+    function isBrainActive() {
+      return brainMode && !!(brainInfo && brainInfo.replyId);
+    }
+
     function render() {
       if (!popup || !mounted) return;
       const doc = docRef();
       const st = statusForSnapshot(snapshot);
+      const activeBrain = isBrainActive();
       if (statusDot) statusDot.dataset.state = st.dot;
-      if (subtitleEl) subtitleEl.textContent = st.subtitle;
+      if (subtitleEl && !activeBrain) subtitleEl.textContent = st.subtitle;
 
       const summaries = Array.isArray(snapshot.tier1Summary) ? snapshot.tier1Summary : [];
       if (tier1Dot) tier1Dot.hidden = summaries.length === 0;
@@ -381,8 +386,8 @@
       }
 
       if (typingEl && typingLabel) {
-        typingEl.hidden = !st.typing;
-        typingLabel.textContent = st.typing;
+        typingEl.hidden = activeBrain || !st.typing;
+        if (!activeBrain) typingLabel.textContent = st.typing;
       }
 
       if (threadEl) {
@@ -677,14 +682,22 @@
 
     function applyBrainView() {
       if (!popup || !mounted) return;
-      const activeBrain = brainMode && !!(brainInfo && brainInfo.replyId);
+      const activeBrain = isBrainActive();
+      const legacyStatus = activeBrain ? null : statusForSnapshot(snapshot);
       popup.dataset.mode = activeBrain ? "brain" : "legacy";
       if (brainWrap) brainWrap.hidden = !activeBrain;
       if (popoutBtn) popoutBtn.hidden = !activeBrain;
       if (tier1Btn) tier1Btn.hidden = activeBrain;
       if (tier1Strip && activeBrain) tier1Strip.hidden = true;
       if (threadEl) threadEl.hidden = activeBrain;
-      if (typingEl && activeBrain) typingEl.hidden = true;
+      if (typingEl) {
+        if (activeBrain) {
+          typingEl.hidden = true;
+        } else if (typingLabel && legacyStatus) {
+          typingEl.hidden = !legacyStatus.typing;
+          typingLabel.textContent = legacyStatus.typing;
+        }
+      }
       if (composerEl) composerEl.hidden = activeBrain;
       if (brainFallbackEl) {
         brainFallbackEl.hidden = activeBrain || !brainError;
@@ -694,11 +707,15 @@
         const persona = activeBrain && brainInfo.personaName ? String(brainInfo.personaName).trim() : "";
         nameEl.textContent = persona || t("js.companion.messenger.title", "Companion");
       }
-      if (activeBrain && subtitleEl) {
-        const parts = [];
-        if (brainInfo.harness) parts.push(brainInfo.harness);
-        if (brainInfo.model) parts.push(brainInfo.model);
-        subtitleEl.textContent = parts.length ? parts.join(" · ") : t("js.companion.messenger.brain_ready", "Full Lead connected");
+      if (subtitleEl) {
+        if (activeBrain) {
+          const parts = [];
+          if (brainInfo.harness) parts.push(brainInfo.harness);
+          if (brainInfo.model) parts.push(brainInfo.model);
+          subtitleEl.textContent = parts.length ? parts.join(" · ") : t("js.companion.messenger.brain_ready", "Full Lead connected");
+        } else if (legacyStatus) {
+          subtitleEl.textContent = legacyStatus.subtitle;
+        }
       }
     }
 
