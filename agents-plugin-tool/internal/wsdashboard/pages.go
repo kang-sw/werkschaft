@@ -174,6 +174,8 @@ var trackerScriptFiles = []string{
 	"tracker-item-rows.js",
 	"tracker-panel.js",
 	"tracker-wiki.js",
+	"tracker-drawer-views.js",
+	"tracker-window-side.js",
 	"tracker-window.js",
 	"tracker-forms.js",
 	"tracker-menu.js",
