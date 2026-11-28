@@ -233,6 +233,26 @@ func boardMemoBase(key string, record sessionRecord, lang string, reasked map[in
 	// here (not in boardMemoSharedBase) so the board memo and NonLiveFingerprint
 	// invalidate while untouched topics reuse their per-topic memo units.
 	fmt.Fprintf(h, "held\x00%v\x00", record.boardHeld)
+	// Idle retention prunes mockup bundles without a board write, so the
+	// revision above does not move: fold which bundles remain so a refresh
+	// shows the "snapshot unavailable" fallback, not a frame that now 404s.
+	// Per-topic units already key on each panel's MockupSrc.
+	fmt.Fprintf(h, "mockups\x00%s\x00", boardMockupFingerprint(record.boardMockups))
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// boardMockupFingerprint is an order-independent digest of the held board's
+// mockup bundles (entry ID and SHA-256).
+func boardMockupFingerprint(index map[string]string) string {
+	ids := make([]string, 0, len(index))
+	for id := range index {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	h := sha256.New()
+	for _, id := range ids {
+		fmt.Fprintf(h, "%s=%s\x00", id, index[id])
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

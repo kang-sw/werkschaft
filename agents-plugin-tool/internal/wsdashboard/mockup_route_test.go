@@ -21,10 +21,12 @@ type mockupFakeSource struct {
 	bundle   wswhiteboard.MockupBundle
 	reads    atomic.Int32
 	evictor  func(string)
+	// pruned models idle retention removing the bundle from the board.
+	pruned atomic.Bool
 }
 
 func (m *mockupFakeSource) LookupMockup(reg Registration, entryID string) (MockupLookup, bool, error) {
-	if reg.ReplyID != "boardsession" || entryID != m.bundle.EntryID {
+	if m.pruned.Load() || reg.ReplyID != "boardsession" || entryID != m.bundle.EntryID {
 		return MockupLookup{}, false, nil
 	}
 	return MockupLookup{
@@ -37,7 +39,7 @@ func (m *mockupFakeSource) LookupMockup(reg Registration, entryID string) (Mocku
 }
 
 func (m *mockupFakeSource) ReadMockupBundle(reg Registration, entryID string) (wswhiteboard.MockupBundle, bool, error) {
-	if reg.ReplyID != "boardsession" || entryID != m.bundle.EntryID {
+	if m.pruned.Load() || reg.ReplyID != "boardsession" || entryID != m.bundle.EntryID {
 		return wswhiteboard.MockupBundle{}, false, nil
 	}
 	m.reads.Add(1)
@@ -224,6 +226,50 @@ func TestBoardMockupRedirectAndFSMockServing(t *testing.T) {
 	res, _ = fetch(loc, nil)
 	if res.StatusCode != http.StatusNotFound {
 		t.Fatalf("expired cap = %d, want 404", res.StatusCode)
+	}
+}
+
+// A bundle pruned by idle retention answers 404 on both routes, even for a
+// capability minted before the prune and a decoded copy still in the LRU.
+func TestMockupRoutesAnswer404AfterBundlePruned(t *testing.T) {
+	d, base, src, _ := startMockupFixture(t, false)
+	noFollow := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       5 * time.Second,
+	}
+	get := func(path string) (*http.Response, string) {
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(localhostTestCookie(t, d))
+		res, err := noFollow.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		return res, string(b)
+	}
+	res, _ := get("/s/boardsession/board/mockup?entry=e5")
+	if res.StatusCode != http.StatusFound {
+		t.Fatalf("before prune /board/mockup = %d, want 302", res.StatusCode)
+	}
+	loc := res.Header.Get("Location")
+	if res, body := get(loc); res.StatusCode != http.StatusOK || !strings.Contains(body, "<h1>Mock</h1>") {
+		t.Fatalf("before prune /fs/mock = %d", res.StatusCode)
+	}
+	src.pruned.Store(true)
+	// The board's pruned callback drops the cached decode; the route must not
+	// depend on it for a 404.
+	for _, evict := range []bool{false, true} {
+		if evict {
+			src.evictor(src.boardDir)
+		}
+		if res, _ := get("/s/boardsession/board/mockup?entry=e5"); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("pruned /board/mockup (evicted=%v) = %d, want 404", evict, res.StatusCode)
+		}
+		if res, _ := get(loc); res.StatusCode != http.StatusNotFound {
+			t.Fatalf("pruned /fs/mock with an earlier capability (evicted=%v) = %d, want 404", evict, res.StatusCode)
+		}
 	}
 }
 

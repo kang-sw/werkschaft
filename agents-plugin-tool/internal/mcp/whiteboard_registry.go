@@ -58,7 +58,40 @@ func NewWhiteboardStores(log io.Writer) *WhiteboardStores {
 			fn(dir)
 		}
 	}
+	// Idle mockup retention drops the decoded-bundle cache the same way an
+	// archive load does: the evictor is keyed by board directory.
+	s.options.OnMockupPrune = s.options.OnLoadArchive
 	return s
+}
+
+// holdsDir reports whether a board folder is open or in use in this process.
+// It reads only the slot table, so the background sweep takes no board lock.
+func (s *WhiteboardStores) holdsDir(dir string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.slots[dir] != nil
+}
+
+// trySweepDir runs fn - a deletion under dir - while no board can be admitted
+// on dir: a reserved slot holds the admission lock, so useDirectory waits for fn
+// to finish and then opens whatever is left (a vanished folder is a missing
+// board, not an error). It reports false without running fn when dir is already
+// held or the stores are closing.
+func (s *WhiteboardStores) trySweepDir(dir string, fn func() error) (bool, error) {
+	s.mu.Lock()
+	if s.closed || s.slots[dir] != nil {
+		s.mu.Unlock()
+		return false, nil
+	}
+	slot := &whiteboardSlot{users: 1}
+	slot.mu.Lock() // uncontended: nobody has seen the slot yet
+	s.slots[dir] = slot
+	s.mu.Unlock()
+	defer func() {
+		s.release(dir, slot, false)
+		slot.mu.Unlock()
+	}()
+	return true, fn()
 }
 
 // SetChanged installs the daemon's in-process notification before it starts

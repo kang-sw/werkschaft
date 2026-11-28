@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 func TestWhiteboardRetirementClosedSet(t *testing.T) {
@@ -129,6 +130,210 @@ func TestWhiteboardRetirementFirstOpenIsAsyncAndShared(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.dir(), ".gc-marker")); !os.IsNotExist(err) {
 		t.Fatal("first open wrote a marker")
+	}
+}
+
+// A missing or empty session registry is no evidence that a board's session is
+// gone: liveness reads unknown, and reading it creates nothing.
+func TestWhiteboardLiveReplyIDsNeverCreatesOrTrustsEmptyRegistry(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	store := f.s.sessions
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: store.cacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := filepath.Join(cacheRoot, sessionsDirName)
+	if err := os.RemoveAll(cacheRoot); err != nil {
+		t.Fatal(err)
+	}
+	store.sessionsMade.Store("")
+	if ids, known := store.liveReplyIDs(); known || ids != nil {
+		t.Fatalf("missing registry reads as known: %v %v", ids, known)
+	}
+	if _, err := os.Stat(sessions); !os.IsNotExist(err) {
+		t.Fatalf("liveReplyIDs created the registry: %v", err)
+	}
+	if err := os.MkdirAll(sessions, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ids, known := store.liveReplyIDs(); known || ids != nil {
+		t.Fatalf("empty registry reads as known: %v %v", ids, known)
+	}
+	if err := os.MkdirAll(filepath.Join(sessions, f.key), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ids, known := store.liveReplyIDs(); !known || len(ids) != 1 {
+		t.Fatalf("registry with a key reads %v %v", ids, known)
+	}
+}
+
+// A board folder is retired only on proof: with the registry gone the sweep
+// removes nothing, however old the board.
+func TestWhiteboardArtifactSweepSkipsRetiredBoardsWithoutRegistry(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
+	old := retiredBoardForTest(t, f.dir(), "orphanboard", 90*24*time.Hour)
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: f.s.sessions.cacheHome})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(cacheRoot, sessionsDirName)); err != nil {
+		t.Fatal(err)
+	}
+	f.s.sessions.sessionsMade.Store("")
+	res := sweepWhiteboardArtifacts(f.dir(), f.s.sessions.liveReplyIDs, whiteboardSweepGuard{}, nil, t.Logf)
+	if res.RetiredBoards != 0 {
+		t.Fatalf("removed %d boards without a session registry", res.RetiredBoards)
+	}
+	if _, err := os.Stat(old); err != nil {
+		t.Fatalf("board removed without proof its session is gone: %v", err)
+	}
+}
+
+// Removal is serialized with board admission: a held folder is skipped, and a
+// board opened while a removal runs waits for it instead of racing it.
+func TestWhiteboardStoresTrySweepDirSerializesAdmission(t *testing.T) {
+	root := t.TempDir()
+	stores := NewWhiteboardStores(nil)
+	defer stores.Close()
+	dir := whiteboardBoardDir(root, "somekey")
+
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		ran, err := stores.trySweepDir(dir, func() error {
+			close(entered)
+			<-release
+			return nil
+		})
+		if !ran && err == nil {
+			err = os.ErrInvalid
+		}
+		done <- err
+	}()
+	<-entered
+	if !stores.holdsDir(dir) {
+		t.Fatal("a removal in progress is not reported as held")
+	}
+	if ran, _ := stores.trySweepDir(dir, func() error { t.Error("second removal ran"); return nil }); ran {
+		t.Fatal("a concurrent removal on the same folder was admitted")
+	}
+	admitted := make(chan struct{})
+	go func() {
+		_ = stores.useDirectory(dir, root, "somekey", nil, false, func(*whiteboardSlot) error {
+			close(admitted)
+			return nil
+		})
+	}()
+	select {
+	case <-admitted:
+		t.Fatal("a board was admitted while its folder was being removed")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-admitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("admission never resumed after the removal")
+	}
+}
+
+func ageTreeForTest(t *testing.T, path string, age time.Duration) {
+	t.Helper()
+	at := time.Now().Add(-age)
+	var paths []string
+	if err := filepath.WalkDir(path, func(p string, _ os.DirEntry, err error) error {
+		if err == nil {
+			paths = append(paths, p)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Children first so a directory keeps the age after its entries are touched.
+	for i := len(paths) - 1; i >= 0; i-- {
+		if err := os.Chtimes(paths[i], at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func retiredBoardForTest(t *testing.T, dir, name string, age time.Duration) string {
+	t.Helper()
+	board := filepath.Join(dir, name)
+	mustWrite(t, board, ".board.sqlite", "db")
+	mustWrite(t, board, "pending.json", `{"schema_version":3}`)
+	mustWrite(t, board, "t1/topic.json", "{}")
+	ageTreeForTest(t, board, age)
+	return board
+}
+
+func TestWhiteboardArtifactSweepRunsOnceInBackground(t *testing.T) {
+	f := newWhiteboardFixture(t)
+	f.update(t, `<wb:topic name="board"><wb:log>retained</wb:log></wb:topic>`)
+	dir := f.dir()
+	const old = 60 * 24 * time.Hour
+	// Retired session board, aged backups and a non-board folder.
+	retired := retiredBoardForTest(t, dir, "retiredone", old)
+	retiredLate := filepath.Join(dir, "retiredtwo")
+	for _, name := range []string{"ghost.bak-1", "ghost.bak-2", "ghost.bak-3", "ghost.backup-4"} {
+		mustWrite(t, dir, name+"/meta.json", "{}")
+		ageTreeForTest(t, filepath.Join(dir, name), old)
+	}
+	mustWrite(t, dir, "shots/a.png", "png")
+	ageTreeForTest(t, filepath.Join(dir, "shots"), old)
+	// The live session's own board folder is never swept, however stale.
+	ageTreeForTest(t, f.pageDir(), old)
+
+	r := &whiteboardRetirement{logf: t.Logf}
+	f.s.sessions.boardRetirement = r
+	start := time.Now()
+	if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
+		t.Fatal(err)
+	}
+	// The sweep is asynchronous: wait for it rather than for the read.
+	waitUntil := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s (read returned after %v)", what, time.Since(start))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitUntil("retired board removal", func() bool { _, err := os.Stat(retired); return os.IsNotExist(err) })
+	waitUntil("backup removal", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "ghost.bak-1"))
+		return os.IsNotExist(err)
+	})
+	for name, want := range map[string]bool{
+		"ghost.bak-1": false, "ghost.bak-2": false, "ghost.bak-3": false, "ghost.backup-4": false,
+		"shots": true, filepath.Base(f.pageDir()): true,
+	} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if (err == nil) != want {
+			t.Errorf("%s exists = %v, want %v", name, err == nil, want)
+		}
+	}
+	if got := string(readFileForTest(t, filepath.Join(dir, "shots", "a.png"))); got != "png" {
+		t.Fatal("changed a non-board folder")
+	}
+
+	// Later interactive calls schedule no further sweep: a newly aged board stays.
+	retiredBoardForTest(t, dir, "retiredtwo", old)
+	for i := 0; i < 3; i++ {
+		if _, err := f.s.sessions.readWhiteboard(f.key); err != nil {
+			t.Fatal(err)
+		}
+		f.call(t, "todo.add", map[string]any{"key": string(rune('a' + i)), "title": "fresh"})
+	}
+	time.Sleep(300 * time.Millisecond)
+	if _, err := os.Stat(retiredLate); err != nil {
+		t.Fatalf("interactive calls ran a second artifact sweep: %v", err)
 	}
 }
 
