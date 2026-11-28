@@ -247,7 +247,7 @@
 
   function normalizeMood(raw) {
     if (!raw || typeof raw !== "object") return { ...DEFAULT_MOOD };
-    const unit = (v, fb) => (Number.isFinite(Number(v)) ? clamp(Number(v), 0, 1) : fb);
+    const unit = (v, fb) => (v !== null && v !== "" && typeof v !== "boolean" && Number.isFinite(Number(v)) ? clamp(Number(v), 0, 1) : fb);
     const m = {
       energy: unit(raw.energy, DEFAULT_MOOD.energy),
       focus: unit(raw.focus, DEFAULT_MOOD.focus),

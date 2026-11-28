@@ -374,6 +374,7 @@
         onRenderModeChange: mode => {
           if (rig === next) {
             node.dataset.renderMode = mode || "docked";
+            measureCharacter();
             syncLaptopHit();
           }
         },
@@ -1201,10 +1202,12 @@
 
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     function placeCharacter(seconds, extra) {
-      const { x, y, width, height } = bodyBox, b = view.bounds;
       if (isVrm()) {
         rig.setGaze?.(gaze);
         view.render(seconds, gaze, beat.stage === "pendulum-drag" ? physics : null, extra);
+        // Re-read bodyBox after view.render so a natural roam->docked or modalDim
+        // transition inside coLead.step() updates hit geometry on the exact same frame.
+        const { x, y, width, height } = bodyBox;
         const wStr = width + "px";
         const hStr = height + "px";
         const tStr = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
@@ -1214,6 +1217,7 @@
         controls.place(position.x + width / 2 + 6, y + height, vw, vh);
         return;
       }
+      const { x, y, width, height } = bodyBox, b = view.bounds;
       const widthPixels = Math.ceil(size * dpr);
       if (canvas.width !== widthPixels || canvas.height !== widthPixels) canvas.width = canvas.height = widthPixels;
       const art = view.render(seconds, gaze, beat.stage === "pendulum-drag" && view.articulatedDrag ? physics : null);

@@ -362,6 +362,39 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         await page.waitForTimeout(120);
         m = await page.evaluate(() => window.WsCompanion.getVrmRenderMetrics());
         checkEq(m.mode, 'docked', 'guard document.hidden must abort roam to docked');
+        // Resume visibility so rAF resumes for the natural roam->docked expiry check.
+        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
+        // Natural roam -> docked expiry (no manual abort) must restore docked hit & .ws-companion-laptop-hit geometry.
+        await waitFrames(4);
+        const beforeNatural = await page.evaluate(() => {
+          const slot = document.getElementById('rail-companion-slot')?.getBoundingClientRect();
+          const lh = document.querySelector('.ws-companion-laptop-hit')?.getBoundingClientRect();
+          return { slot, lh };
+        });
+        await page.evaluate(() => window.WsCompanion.triggerVrmBreakout('roam', { target: 'prop-fetch', duration: 1.8 }));
+        await page.waitForFunction(() => window.WsCompanion.getVrmRenderMetrics()?.mode === 'roam', null, { timeout: 4000 });
+        await page.waitForFunction(() => window.WsCompanion.getVrmRenderMetrics()?.mode === 'docked', null, { timeout: 6000 });
+        await waitFrames(2);
+        const afterNatural = await page.evaluate(() => {
+          const slot = document.getElementById('rail-companion-slot')?.getBoundingClientRect();
+          const hit = document.querySelector('.ws-companion-hit')?.getBoundingClientRect();
+          const lhEl = document.querySelector('.ws-companion-laptop-hit');
+          const lh = lhEl?.getBoundingClientRect();
+          return {
+            slot,
+            hit,
+            lhHidden: !lhEl || lhEl.hidden,
+            lhSource: lhEl?.dataset.source || '',
+            lh
+          };
+        });
+        checkEq(afterNatural.lhHidden, false, 'natural roam->docked must unhide .ws-companion-laptop-hit');
+        checkEq(afterNatural.lhSource, 'projected', 'natural roam->docked must keep projected .ws-companion-laptop-hit');
+        check(afterNatural.hit && afterNatural.slot && Math.abs(afterNatural.hit.left - afterNatural.slot.left) <= 3,
+          `natural roam->docked hit left must align with docked slot (got ${JSON.stringify(afterNatural.hit)} vs ${JSON.stringify(afterNatural.slot)})`);
+        check(beforeNatural.lh && afterNatural.lh && Math.abs(afterNatural.lh.left - beforeNatural.lh.left) <= 3 && Math.abs(afterNatural.lh.width - beforeNatural.lh.width) <= 3,
+          `natural roam->docked laptop-hit must restore docked rect (before=${JSON.stringify(beforeNatural.lh)}, after=${JSON.stringify(afterNatural.lh)})`);
       }
     }
 

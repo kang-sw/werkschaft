@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -266,11 +268,75 @@ func TestCompanionMoodWirePayloadBreakoutAndZeroDiskIO(t *testing.T) {
 		t.Fatalf("brain state mood missing or unshifted: %+v", decodedBrain.Mood)
 	}
 
-	// 4. Phone snapshot includes additive mood when moodProvider is wired.
+	// 4. Phone snapshot & cached SSE Current() payload track live mood transitions.
 	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
 	snap := d.companionPhone.Snapshot()
 	if snap.Mood == nil || snap.Mood.Label == "" {
 		t.Fatalf("phone snapshot missing mood: %+v", snap)
+	}
+	// Prime cached s.payload via Current(), then shift mood and verify Current() reflects the new mood.
+	_, rawPhoneBefore, _ := d.companionPhone.Current()
+	var phoneBefore CompanionPhoneSnapshot
+	if err := json.Unmarshal(rawPhoneBefore, &phoneBefore); err != nil {
+		t.Fatalf("unmarshal phone Current() before mood shift: %v", err)
+	}
+	if phoneBefore.Mood == nil {
+		t.Fatalf("phone Current() missing mood before shift: %+v", phoneBefore)
+	}
+	d.ObserveCompanionMood(CompanionMoodEventCommit)
+	d.ObserveCompanionMood(CompanionMoodEventCommit)
+	_, rawPhoneAfter, _ := d.companionPhone.Current()
+	var phoneAfter CompanionPhoneSnapshot
+	if err := json.Unmarshal(rawPhoneAfter, &phoneAfter); err != nil {
+		t.Fatalf("unmarshal phone Current() after mood shift: %v", err)
+	}
+	if phoneAfter.Mood == nil || phoneAfter.Mood.Energy <= phoneBefore.Mood.Energy {
+		t.Fatalf("phone Current() served stale cached mood: before=%+v after=%+v", phoneBefore.Mood, phoneAfter.Mood)
+	}
+
+	// 4b. handleCompanionPhoneSend rejects empty text without mutating mood, and on valid text
+	// publishes post-event mood to BOTH the HTTP response and cached SSE Current() payload.
+	moodBeforeSend := d.CompanionMoodSnapshot()
+	emptyReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/companion/phone/send", strings.NewReader(`{"text":"   "}`))
+	emptyReq.RemoteAddr = "127.0.0.1:12345"
+	emptyReq.Host = "127.0.0.1"
+	emptyReq.Header.Set("Origin", "http://127.0.0.1")
+	emptyRec := httptest.NewRecorder()
+	d.handleCompanionPhoneSend(emptyRec, emptyReq)
+	if emptyRec.Code != http.StatusBadRequest {
+		t.Fatalf("empty phone send status = %d, want 400", emptyRec.Code)
+	}
+	if got := d.CompanionMoodSnapshot(); got.Rapport != moodBeforeSend.Rapport || got.Energy != moodBeforeSend.Energy {
+		t.Fatalf("empty phone send mutated mood: before=%+v after=%+v", moodBeforeSend, got)
+	}
+	sendReq := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/companion/phone/send", strings.NewReader(`{"text":"hello companion"}`))
+	sendReq.RemoteAddr = "127.0.0.1:12345"
+	sendReq.Host = "127.0.0.1"
+	sendReq.Header.Set("Origin", "http://127.0.0.1")
+	sendRec := httptest.NewRecorder()
+	d.handleCompanionPhoneSend(sendRec, sendReq)
+	if sendRec.Code != http.StatusOK {
+		t.Fatalf("phone send status = %d, body = %s", sendRec.Code, sendRec.Body.String())
+	}
+	var sendResp struct {
+		Thread CompanionPhoneSnapshot `json:"thread"`
+	}
+	if err := json.Unmarshal(sendRec.Body.Bytes(), &sendResp); err != nil {
+		t.Fatalf("unmarshal phone send response: %v", err)
+	}
+	_, rawPhoneSent, _ := d.companionPhone.Current()
+	var phoneSent CompanionPhoneSnapshot
+	if err := json.Unmarshal(rawPhoneSent, &phoneSent); err != nil {
+		t.Fatalf("unmarshal phone Current() after send: %v", err)
+	}
+	if sendResp.Thread.Mood == nil || phoneSent.Mood == nil {
+		t.Fatalf("missing mood after phone send: http=%+v sse=%+v", sendResp.Thread.Mood, phoneSent.Mood)
+	}
+	if phoneSent.Mood.Rapport <= moodBeforeSend.Rapport {
+		t.Fatalf("SSE Current() mood did not include user_message boost: before=%.3f sse=%.3f", moodBeforeSend.Rapport, phoneSent.Mood.Rapport)
+	}
+	if math.Abs(phoneSent.Mood.Rapport-sendResp.Thread.Mood.Rapport) > 1e-6 || math.Abs(phoneSent.Mood.Energy-sendResp.Thread.Mood.Energy) > 1e-6 {
+		t.Fatalf("SSE Current() mood (%+v) diverges from HTTP send response (%+v)", phoneSent.Mood, sendResp.Thread.Mood)
 	}
 
 	// 5. parseCompanionReply parses valid breakout/breakout_target and drops invalid ones.

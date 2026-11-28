@@ -344,6 +344,17 @@ func (s *CompanionPhoneStore) Current() (uint64, []byte, <-chan struct{}) {
 	return s.seq, s.payload, s.wake
 }
 
+// InvalidatePayload clears the cached marshaled SSE snapshot so the next
+// Current() call re-reads live additive fields (such as mood) with zero disk I/O.
+func (s *CompanionPhoneStore) InvalidatePayload() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.payload = nil
+	s.mu.Unlock()
+}
+
 // EmbodimentLeaseActive reports whether the companion embodiment is currently
 // leased (phone_active, laptop_work, wake-acquired, or delegation in flight),
 // pausing Tier-1 ambient director ticks.
@@ -1596,14 +1607,17 @@ func (d *Daemon) handleCompanionPhoneSend(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid companion phone payload", http.StatusBadRequest)
 		return
 	}
+	if boundCompanionPhoneText(body.Text) == "" {
+		http.Error(w, "message text is required", http.StatusBadRequest)
+		return
+	}
 	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
+	d.ObserveCompanionMood(CompanionMoodEventUserMessage)
 	msg, snap, err := d.companionPhone.EnqueueUserMessage(body.Text)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	mood := d.ObserveCompanionMood(CompanionMoodEventUserMessage)
-	snap.Mood = mood.Payload()
 	d.PublishCompanionCommand(CompanionCommand{
 		SessionID: companionPhoneBroadcastSession,
 		Gesture:   "phone_buzz",

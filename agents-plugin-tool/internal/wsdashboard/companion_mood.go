@@ -350,9 +350,12 @@ func (d *Daemon) companionMoodPayload() *CompanionMoodPayload {
 }
 
 // ObserveCompanionMood applies an in-memory mood transition event on the
-// daemon's Tier-1 mood tracker. Zero disk writes.
+// daemon's Tier-1 mood tracker and invalidates any cached phone SSE payload
+// so subsequent Current() reads reflect the updated mood. Zero disk writes.
 func (d *Daemon) ObserveCompanionMood(event CompanionMoodEvent) CompanionMoodState {
-	return d.companionMood.Observe(event)
+	next := d.companionMood.Observe(event)
+	d.companionPhone.InvalidatePayload()
+	return next
 }
 
 // SetCompanionMoodClock installs an injectable clock on the daemon's mood

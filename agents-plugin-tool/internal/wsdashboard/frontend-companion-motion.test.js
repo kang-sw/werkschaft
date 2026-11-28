@@ -151,6 +151,14 @@ test("Phase 3: Soul 5-axis mood bridge maps energy, focus, rapport, stress, empa
   }
   assert.ok(warmOut.exprOverlay.happy > 0.08 && warmOut.exprOverlay.happy <= 0.25 || warmOut.glanceUp,
     `warm rapport ambient happy bias must stay <= 0.25 when not glancing (got ${warmOut.exprOverlay.happy})`);
+
+  // Partial mood payloads with null/""/false must fall back to DEFAULT_MOOD rather than zero-coercing.
+  const partialNorm = C.vrmMotion.normalizeMood({ energy: null, focus: "", rapport: false, stress: undefined });
+  assert.equal(partialNorm.energy, C.vrmMotion.DEFAULT_MOOD.energy);
+  assert.equal(partialNorm.focus, C.vrmMotion.DEFAULT_MOOD.focus);
+  assert.equal(partialNorm.rapport, C.vrmMotion.DEFAULT_MOOD.rapport);
+  assert.equal(partialNorm.stress, C.vrmMotion.DEFAULT_MOOD.stress);
+  assert.notEqual(partialNorm.label, "sleepy");
   co.dispose();
 });
 
