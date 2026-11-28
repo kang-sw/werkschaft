@@ -41,7 +41,7 @@ func TestIdeShellPhase1Assets(t *testing.T) {
 		t.Errorf("dashboard.css must set --toph: 36px")
 	}
 
-	railCSS := mustAsset(t, "dashboard-rail.css")
+	railCSS := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
 		".rail .rs.cur {",
 		"background: color-mix(in srgb, var(--wb-primary) 13%, transparent);",
@@ -50,7 +50,7 @@ func TestIdeShellPhase1Assets(t *testing.T) {
 		"background: var(--wb-primary);",
 	} {
 		if !strings.Contains(railCSS, want) {
-			t.Errorf("dashboard-rail.css lacks active row rule %q", want)
+			t.Errorf("dashboard.css lacks active row rule %q", want)
 		}
 	}
 	if at := strings.Index(railCSS, ".rail .rs.cur {"); at >= 0 {

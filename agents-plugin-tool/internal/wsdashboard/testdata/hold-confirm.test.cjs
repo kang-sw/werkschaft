@@ -528,7 +528,7 @@ test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no 
   assert.equal(confirmCalled, 0);
 
   // CSS stacks .gs-idle/.gs-ready in the same 1/1 grid cell so height never shrinks on armed state.
-  const railCss = readAssetSource('wsdashboard', 'dashboard-rail.css');
+  const railCss = readAssetSource('wsdashboard', 'dashboard.css');
   assert.match(railCss, /\.rpop\s+\.spact\s+\.gs\s*\{[^}]*display:\s*grid/);
   assert.match(railCss, /\.rpop\s+\.spact\s+\.gs\s*>\s*\.gs-idle,\s*\.rpop\s+\.spact\s+\.gs\s*>\s*\.gs-ready\s*\{[^}]*grid-area:\s*1\s*\/\s*1/);
 });
@@ -560,7 +560,7 @@ test('radial hold ::before fills inherit button border-radius without scale(>1) 
   assert.match(ucmdReady, /transform:\s*scale\(1\)\s*;/);
   assertNoOvershoot(ucmdReady, '.ucmd-ibtn.is-hold.d-hold-ready::before');
 
-  const railCss = readAssetSource('wsdashboard', 'dashboard-rail.css');
+  const railCss = readAssetSource('wsdashboard', 'dashboard.css');
   const railBefore = cssRuleBody(railCss, '.rail .drstop.d-stop-unsafe::before');
   assert.match(railBefore, /inset:\s*0\s*;/);
   assert.match(railBefore, /border-radius:\s*inherit\s*;/);

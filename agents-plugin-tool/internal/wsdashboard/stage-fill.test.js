@@ -59,6 +59,7 @@ function extractFunction(src, name) {
 test("stageFill: CSS enforces Band 3 visibility, no :has(), and preserves --stagew", () => {
   const boardCSS = readAsset("dashboard-board.css");
   const railCSS = readAsset("dashboard-rail.css");
+  const fullDashCSS = readAssetSource("wsdashboard", "dashboard.css");
 
   assert.match(boardCSS, /\.board-acts \.board-stage-fill\s*\{\s*display:\s*none;\s*\}/);
   assert.match(boardCSS, /\.board-acts \.board-action\[aria-pressed="true"\]\s*\{/);
@@ -80,7 +81,7 @@ test("stageFill: CSS enforces Band 3 visibility, no :has(), and preserves --stag
     /:root:not\(\[data-pincol\]\):not\(\[data-gal="empty"\]\):not\(\[data-gal="drag"\]\):not\(\[data-overview-preview\]\) \.board-acts \.board-stage-fill\s*\{\s*display:\s*inline-flex;\s*\}/
   );
 
-  for (const line of `${boardCSS}\n${railCSS}`.split("\n")) {
+  for (const line of `${boardCSS}\n${fullDashCSS}`.split("\n")) {
     if (line.includes("stage-fill") || line.includes("stageFill")) {
       assert.equal(line.includes(":has("), false, `unexpected :has() in ${line}`);
     }

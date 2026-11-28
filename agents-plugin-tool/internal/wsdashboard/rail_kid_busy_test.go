@@ -143,7 +143,7 @@ func TestRailMarkupAvatarBadges(t *testing.T) {
 }
 
 func TestRailSubagentIconCSSContract(t *testing.T) {
-	cssBytes, err := dashboardTestAsset("dashboard-rail.css")
+	cssBytes, err := dashboardTestAsset("dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestRailSubagentIconCSSContract(t *testing.T) {
 		`.rail .hb.sm ~ .sbn {`,
 	} {
 		if !strings.Contains(css, want) {
-			t.Errorf("dashboard-rail.css lacks %q", want)
+			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
 }

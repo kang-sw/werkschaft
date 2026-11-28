@@ -152,6 +152,9 @@ function buildFixtureHtml(topicCount = 14) {
     readAsset(WSD, 'dashboard-layout.css'),
     readAsset(WSD, 'dashboard-board.css'),
     readAsset(WSD, 'dashboard-rail.css'),
+    readAsset(WSD, 'dashboard-rail-popovers.css'),
+    readAsset(WSD, 'dashboard-rail-leads.css'),
+    readAsset(WSD, 'dashboard-gallery.css'),
   ].join('\n');
   const sprite = readAsset(WSW, 'sprite.svg');
   const topics = [];

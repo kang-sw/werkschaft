@@ -20,14 +20,7 @@ const wbCss = [
   readAssetSource('wswhiteboard', 'page-stream.css'),
   readAssetSource('wswhiteboard', 'page-sticky.css'),
 ].join('\n');
-const dashCss = [
-  readAssetSource('wsdashboard', 'dashboard.css'),
-  readAssetSource('wsdashboard', 'dashboard-layout.css'),
-  readAssetSource('wsdashboard', 'dashboard-board.css'),
-  readAssetSource('wsdashboard', 'dashboard-rail.css'),
-  readAssetSource('wsdashboard', 'dashboard-shell.css'),
-  readAssetSource('wsdashboard', 'dashboard-menus.css'),
-].join('\n');
+const dashCss = readAssetSource('wsdashboard', 'dashboard.css');
 
 const railJs = readAssetSource('wswhiteboard', 'rail.js');
 const galleryJs = readAssetSource('wsdashboard', 'gallery.js');

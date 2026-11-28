@@ -8,6 +8,11 @@ const { readAssetSource } = require('./testdata/asset-source.cjs');
 const dashboard = path.join(__dirname, 'assets');
 const whiteboard = path.join(__dirname, '../wswhiteboard/assets');
 function read(dir, file) { return fs.readFileSync(path.join(dir, file), 'utf8'); }
+function readRailCss() {
+  return ['dashboard-rail.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css']
+    .map(file => read(dashboard, file))
+    .join('');
+}
 function readConversationCss() {
   return ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => read(dashboard, f)).join('');
 }
@@ -72,7 +77,7 @@ test('dashboard tick interval stops and restarts across visibility changes', () 
 
 test('idle CSS bounds animation rates and contains without paint or size containment', () => {
   const base = read(dashboard, 'dashboard.css');
-  const rail = read(dashboard, 'dashboard-rail.css');
+  const rail = readRailCss();
   const conversation = readConversationCss();
   const layout = read(dashboard, 'dashboard-layout.css');
   const clocks = read(whiteboard, 'page-items.css');
@@ -99,7 +104,7 @@ test('conic spinners rotate a pseudo-element by transform and every pseudo anima
   const base = read(dashboard, 'dashboard.css');
   const conversation = readConversationCss();
   const exec = read(dashboard, 'dashboard-exec-hud.css');
-  const rail = read(dashboard, 'dashboard-rail.css');
+  const rail = readRailCss();
   const all = base + conversation + exec + rail;
   // No angle custom property animates inside a gradient (main-thread repaint every frame).
   assert.doesNotMatch(all, /@property --(hba|hud-spin-[ab])/);
@@ -128,9 +133,9 @@ test('conic spinners rotate a pseudo-element by transform and every pseudo anima
 });
 
 test('continuous motion stays off the main thread: hidden subtrees pause and no bar animates width', () => {
-  const rail = read(dashboard, 'dashboard-rail.css');
+  const rail = readRailCss();
   const drawer = read(dashboard, 'dashboard-drawer.css');
-  const tracker = read(dashboard, 'tracker.css');
+  const tracker = readAssetSource('wsdashboard', 'tracker.css');
   const conversation = readConversationCss();
   const diff = read(whiteboard, 'page-panel-diff.css');
   // An animation under a visibility: hidden target cannot be composited and ticks every frame.

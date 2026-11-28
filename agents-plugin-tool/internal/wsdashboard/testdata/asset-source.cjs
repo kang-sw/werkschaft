@@ -7,6 +7,7 @@ function readAssetSource(pkg, name) {
   const declarations = {
     'wsdashboard/dashboard.js': ['pages.go', 'dashboardScriptFiles'],
     'wsdashboard/dashboard.css': ['pages.go', 'dashboardStyleFiles'],
+    'wsdashboard/tracker.css': ['pages.go', 'trackerStyleFiles'],
     'wsdashboard/tracker.js': ['pages.go', 'trackerScriptFiles'],
     'wsdashboard/usage.js': ['pages.go', 'usageScriptFiles'],
     'wsdashboard/cards.js': ['pages.go', 'cardsScriptFiles'],

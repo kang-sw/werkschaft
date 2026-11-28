@@ -1,0 +1,286 @@
+/* ===== item rows: quiet by default; details and actions on hover, keyboard focus, or tap-selection ===== */
+.tk .irow { position: relative; border-top: 1px solid var(--wb-muted); }
+.tk .irow:first-child, .tk .sub + .irow, .tk .tg-head + .irow, .tk .toolbar + .irow { border-top: 0; }
+.tk .irow:focus { outline: none; }
+.tk .ir-main { display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 2px 4px 2px calc(4px + var(--ind, 0) * 16px); border-radius: 6px; }
+.tk .ir-main .title { font-weight: 600; color: var(--wb-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.tk .ir-main .ind { color: var(--wb-muted-fg); margin-right: -3px; }
+.tk .ir-acts { display: none; gap: 1px; flex: none; }
+/* the quick preview: fixed, placed by the renderer placeMore so a short scrolling card does not clip it */
+.tk .ir-more { position: fixed; z-index: 6; top: 0; left: 0; width: 320px; visibility: hidden; pointer-events: none;
+  background: var(--wb-card); border-radius: 8px; box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); padding: 6px 10px; font-size: 12px; line-height: 1.45; display: grid; gap: 2px; }
+.tk .ir-more .chip { height: 17px; font-size: 11px; }
+/* the one state for hovered, focused, and selected */
+.tk .irow:is(:hover, :focus-within, .sel) > .ir-main { background: color-mix(in srgb, var(--wb-muted) 60%, transparent); }
+.tk .irow:is(:hover, :focus-within, .sel) .ir-acts { display: inline-flex; }
+/* the preview follows the pointer and keyboard focus only: a mouse click focuses and selects the
+   row, and the preview kept by that focus would stay after the pointer left */
+.tk .irow:is(:hover, :focus-visible, :has(:focus-visible)) > .ir-more { visibility: visible; }
+/* the row the shown insert would land under (insPar): a quiet outline, no layout shift; the focus
+   and selection outline below wins on the same row */
+.tk .irow.hpar > .ir-main { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 45%, transparent); }
+.tk .irow:focus-visible > .ir-main, .tk .irow:has(.ia:focus-visible) > .ir-main, .tk .irow.sel > .ir-main { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+/* the selection checkbox (renderer mselClick): its column is kept, the box shows on hover, focus, or
+   tap-selection, and on every row while anything is selected (selection mode) */
+.tk .mcb { flex: none; position: relative; width: 13px; height: 13px; margin-right: -3px; padding: 0; border: 1.5px solid var(--wb-muted-fg); border-radius: 3px; background: transparent; cursor: pointer; visibility: hidden; }
+.tk .irow:is(:hover, :focus-within, .sel) .mcb, .tk #card-items[data-msel] .mcb { visibility: visible; }
+.tk .mcb:hover { border-color: var(--wb-primary); }
+.tk .mcb[aria-checked="true"] { border-color: var(--wb-primary); background: var(--wb-primary); }
+.tk .mcb[aria-checked="true"]::after { content: ""; position: absolute; left: 3px; top: 0; width: 3px; height: 7px; border: solid var(--wb-primary-fg); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.tk .irow.msel > .ir-main { background: color-mix(in srgb, var(--wb-primary) 10%, transparent); }
+.tk #card-items[data-msel] .irow { user-select: none; }
+.tk #card-items[data-msel] .ir-main { cursor: pointer; }
+/* the selection badge: centred atop the Items list, sticky in its scrolling body over a strip of
+   its own (so at rest it covers no row), riding over the rows only while they scroll under it */
+.tk .mselbar { position: sticky; top: 0; z-index: 6; display: flex; justify-content: center; height: 22px; margin: -4px 0 2px; pointer-events: none; }
+.tk .chip.mselc { height: 20px; padding-right: 2px; background: color-mix(in srgb, var(--wb-primary) 12%, var(--wb-card)); color: var(--wb-primary); pointer-events: auto;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--wb-primary) 28%, transparent), 0 2px 6px color-mix(in srgb, var(--wb-fg) 14%, transparent); }
+.tk .chip.mselc .psx { width: 16px; height: 16px; color: inherit; }
+.tk .sti { display: inline-flex; flex: none; width: 16px; height: 16px; }
+.tk .sti-svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.tk .ia { width: 26px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.tk .ia:hover, .tk .ia:focus-visible { background: var(--wb-card); color: var(--wb-primary); outline: none; box-shadow: inset 0 0 0 1px var(--wb-line); }
+.tk .ia.go { color: var(--wb-primary); }
+.tk .ia .i { width: 15px; height: 15px; }
+.tk .who { display: inline-flex; justify-content: flex-end; flex: none; width: 64px; padding-left: 3px; }
+.tk .av { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; flex: none; margin-left: -3px; font-style: normal; font-size: 9px; font-weight: 800; letter-spacing: -.02em;
+  --av: var(--wb-primary); --av-mix: 15%;
+  background: color-mix(in srgb, var(--av) var(--av-mix), var(--wb-card)); color: var(--av); box-shadow: 0 0 0 1.5px var(--wb-card); }
+/* relation to the viewer (avRel in tracker.js): warm up the lead chain, deeper tint by rank;
+   green down the reach, softer tint by depth; gray for everyone else */
+.tk .av.r-u1 { --av: var(--tk-av-u1); --av-mix: 18%; }
+.tk .av.r-u2 { --av: var(--tk-av-u2); --av-mix: 21%; }
+.tk .av.r-u3 { --av: var(--tk-av-u3); --av-mix: 24%; }
+.tk .av.r-d1 { --av: var(--tk-av-d1); --av-mix: 22%; }
+.tk .av.r-d2 { --av: var(--tk-av-d2); --av-mix: 15%; }
+.tk .av.r-d3 { --av: var(--tk-av-d3); --av-mix: 10%; }
+.tk .av.r-n { --av: var(--wb-muted-fg); background: var(--wb-muted); }
+.tk .av.me { --av: var(--wb-primary); background: var(--wb-primary); color: var(--wb-primary-fg); }
+/* pending: the outline and initials in the relation color */
+.tk .av.pend { background: var(--wb-card); color: var(--av); box-shadow: 0 0 0 1.5px var(--wb-card), inset 0 0 0 1px var(--av); }
+.tk .av.more { background: var(--wb-muted); color: var(--wb-muted-fg); }
+.tk .pri { flex: none; width: 34px; text-align: center; font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; }
+.tk .pri.hi { color: var(--tk-fail); font-weight: 700; }
+.tk .pri.lo { opacity: .7; }
+.tk .due2 { flex: none; width: 46px; text-align: right; font-family: var(--wb-mono); font-size: 11.5px; color: var(--wb-muted-fg); white-space: nowrap; }
+.tk .due2.soon { color: var(--wb-fg); }
+.tk .due2.now { color: var(--tk-warn); font-weight: 700; }
+.tk .due2.over { color: var(--tk-fail); font-weight: 700; }
+.tk .due2.ended { opacity: .6; }
+/* a start date alone ("from MM-DD") takes the room it needs; with a due as well, a small left half-circle marks the range */
+.tk .due2.from { width: auto; min-width: 46px; }
+.tk .due2.rng::before { content: ""; display: inline-block; width: 4px; height: 9px; margin-right: 2px; border-radius: 4px 0 0 4px; background: currentColor; opacity: .6; vertical-align: -1px; }
+/* a row part the viewer may change (tracker.js partHtml): a button opening its own picker, laid out
+   as the read-only part it stands for (the reset stays below the part's own rules); an empty one is
+   a dim icon (.rpe) that shows on the row's hover, focus, or tap-selection and while its picker is
+   open; the label icon (.rlab) takes no room until then */
+.tk :where(button.rp) { font: inherit; color: inherit; border: 0; background: none; margin: 0; padding: 0; }
+.tk button.rp { height: 22px; align-items: center; border-radius: 5px; cursor: pointer; }
+.tk button.rp:hover, .tk button.rp[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 10%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--wb-primary) 10%, transparent); }
+.tk button.rp:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+.tk .rpe { visibility: hidden; color: var(--wb-muted-fg); }
+.tk .rpe .i { width: 13px; height: 13px; vertical-align: -2px; }
+.tk .rpe:hover, .tk .rpe[aria-expanded="true"] { color: var(--wb-primary); }
+.tk .irow:is(:hover, :focus-within, .sel) .rpe, .tk .rpe[aria-expanded="true"] { visibility: visible; }
+.tk .rlab, .tk .rtit { display: none; flex: none; width: 18px; justify-content: center; }
+.tk .irow:is(:hover, :focus-within, .sel) :is(.rlab, .rtit), .tk .rlab[aria-expanded="true"] { display: inline-flex; }
+.tk .wicon { display: inline-flex; flex: none; color: var(--tk-conc); }
+.tk .wicon.flag { color: var(--tk-fail); }
+.tk .udot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-primary); }
+.tk .subn { font-weight: 600; letter-spacing: 0; }
+.tk.tk-tip { position: fixed; z-index: 95; max-width: 340px; white-space: pre-line; padding: 4px 8px; border-radius: 6px; background: var(--wb-fg); color: var(--wb-card); font-size: 12px; line-height: 1.4; pointer-events: none; box-shadow: var(--wb-shadow-hi); }
+.tk.tk-tip[hidden] { display: none; }
+
+/* Items panel header: scope presets and the scope's view modes */
+.tk .scopes { display: inline-flex; gap: 2px; padding: 2px; border-radius: 999px; background: var(--wb-card); flex-wrap: wrap; }
+.tk .scp { font: inherit; font-size: 12px; font-weight: 600; border: 0; background: transparent; color: var(--wb-muted-fg); border-radius: 999px; padding: 1px 10px; cursor: pointer; white-space: nowrap; }
+.tk .scp:hover { color: var(--wb-fg); }
+.tk .scp.on { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.tk .card.panel > header { flex-wrap: wrap; row-gap: 4px; padding-top: 5px; padding-bottom: 5px; }
+/* row 2 of the panel header: the view icons, then the search box taking the rest of the row */
+.tk .prow2 { flex: 1 0 100%; display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tk .vmodes { display: inline-flex; gap: 1px; padding: 2px; border-radius: 999px; background: var(--wb-card); flex: none; }
+.tk .vbtn { width: 28px; height: 24px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.tk .vbtn .i { width: 15px; height: 15px; }
+.tk .vbtn:hover { color: var(--wb-fg); }
+.tk .vbtn.on { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.tk .vbtn:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .psearch { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 9px; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); }
+.tk .psearch:focus-within { box-shadow: inset 0 0 0 1.5px var(--wb-primary); color: var(--wb-primary); }
+.tk .psearch input { flex: 1 1 auto; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--wb-fg); font: inherit; font-size: 12.5px; font-weight: 400; padding: 0; }
+.tk .psearch input::placeholder { color: var(--wb-muted-fg); }
+.tk .psx { width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: var(--wb-muted-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; flex: none; }
+.tk .psx:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.tk .psx .i { width: 12px; height: 12px; }
+.tk .ptools .psearch { background: var(--wb-muted); box-shadow: none; }
+/* a malformed search query: the host's message under the box; the list stays unfiltered */
+.tk .psearch-err { flex: 1 0 100%; min-width: 0; color: var(--tk-fail); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.tk .ptools .vmodes { background: var(--wb-muted); }
+.tk .ptools .psearch:focus-within { box-shadow: inset 0 0 0 1.5px var(--wb-primary); }
+.tk .phid { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 9px; border: 0; border-radius: 999px; background: var(--wb-card); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); font: inherit; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.tk .phid .i { width: 14px; height: 14px; }
+.tk .phid:hover { color: var(--wb-fg); box-shadow: inset 0 0 0 1px var(--wb-muted-fg); }
+.tk .phid.on { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 50%, transparent); }
+.tk .phid:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .ptools .phid { background: var(--wb-muted); box-shadow: none; }
+.tk .ptools .phid.on { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); color: var(--wb-primary); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 50%, transparent); }
+
+/* the Items panel body: the list on top, the "recently closed" section pinned to the bottom of the panel's height */
+.tk .card.panel > .cbody { display: flex; flex-direction: column; }
+.tk .card.panel > .cbody > * { flex: none; }
+.tk .pclosed { margin-top: auto; padding-top: 10px; }
+.tk .pc-head { width: 100%; display: flex; align-items: center; gap: 6px; padding: 5px 4px; border: 0; border-top: 1px solid var(--wb-line); background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; text-align: left; cursor: pointer; }
+.tk .pc-head .muted { font-weight: 400; text-transform: none; letter-spacing: 0; }
+.tk .pc-head:hover { color: var(--wb-fg); }
+.tk .pc-head:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .pc-head .i { transition: transform .15s; }
+.tk .pclosed:not(.open) .pc-head .i, .tk .csum:not(.open) .i { transform: rotate(-90deg); }
+.tk .pc-rows > p { margin: 4px; font-size: 12.5px; }
+/* closed rows: greyed, but the actions and the detail preview stay as they are */
+.tk .irow.closed > .ir-main > :not(.ir-acts) { opacity: .55; }
+.tk .irow.closed > .ir-main .title { text-decoration: none; }
+/* hidden items and comments when "show hidden" is on: dimmed in place, actions stay crisp */
+.tk .irow.tk-hidden > .ir-main > :not(.ir-acts) { opacity: .5; }
+.tk .irow.tk-hidden > .ir-main .title { font-style: italic; color: var(--wb-muted-fg); }
+.tk .kcard.tk-hidden { opacity: .55; }
+.tk .grow-row.tk-hidden .glabel, .tk .grow-row.tk-hidden .gbar { opacity: .5; }
+.tk .citem.tk-hidden { opacity: .5; }
+.tk .srow.tk-hidden > :not(.mbtn) { opacity: .5; }
+.tk .srow.tk-hidden .title { font-style: italic; color: var(--wb-muted-fg); }
+.tk .srow:is(:hover, :focus-within) .mbtn { opacity: 1; }
+/* the tree's "closed N" row under a parent */
+.tk .csum { display: flex; align-items: center; gap: 5px; width: 100%; min-height: 24px; padding: 1px 4px 1px calc(4px + var(--ind, 0) * 16px); border: 0; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 12px; cursor: pointer; text-align: left; border-radius: 6px; }
+.tk .csum:hover { background: color-mix(in srgb, var(--wb-muted) 60%, transparent); color: var(--wb-fg); }
+.tk .csum:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .csum .i { width: 12px; height: 12px; transition: transform .15s; }
+.tk .csum .subn { font-weight: 700; }
+/* context trees: the fold control (a spacer on a node without children), the folded "N subtasks"
+   chip, the greyed context rows (ancestors of a match), and the "… N more" row */
+.tk .tw { flex: none; width: 16px; height: 18px; margin-right: -3px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--wb-muted-fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.tk span.tw { cursor: default; }
+.tk button.tw:hover { color: var(--wb-fg); background: var(--wb-muted); }
+.tk button.tw:focus-visible, .tk .tsub:focus-visible, .tk .tmore:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .tw .i { width: 12px; height: 12px; transition: transform .15s; }
+.tk .tw[aria-expanded="false"] .i { transform: rotate(-90deg); }
+.tk .tsub { flex: none; height: 18px; padding: 0 7px; border: 0; border-radius: 999px; background: transparent; box-shadow: inset 0 0 0 1px var(--wb-line); color: var(--wb-muted-fg); font: inherit; font-size: 11px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.tk .tsub:hover { color: var(--wb-fg); box-shadow: inset 0 0 0 1px var(--wb-muted-fg); }
+.tk .irow.ctx > .ir-main .title { font-weight: 400; color: var(--wb-muted-fg); }
+.tk .irow.ctx > .ir-main > .sti, .tk .irow.ctx > .ir-main > .who, .tk .irow.ctx > .ir-main > .pri, .tk .irow.ctx > .ir-main > .due2 { opacity: .55; }
+.tk .tmore { display: flex; align-items: center; width: 100%; min-height: 24px; padding: 1px 4px 1px calc(24px + var(--ind, 0) * 16px); border: 0; background: transparent; color: var(--wb-muted-fg); font: inherit; font-size: 12px; cursor: pointer; text-align: left; border-radius: 6px; }
+.tk .tmore:hover { background: color-mix(in srgb, var(--wb-muted) 60%, transparent); color: var(--wb-fg); }
+.tk .tmore + .irow, .tk .csum + .irow { border-top: 0; }
+
+/* Today chips: one pill under the Items header (in the narrow layout, under the tab bar) */
+.tk .todaybar { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin: 6px 10px 0; padding: 2px 4px 2px 10px; width: fit-content; max-width: calc(100% - 20px);
+  border-radius: 999px; background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); color: var(--wb-primary); font-size: 12.5px; }
+.tk .todaybar .tl { font-weight: 700; margin-right: 4px; }
+.tk .todaybar .tsep { opacity: .6; }
+.tk .tch { font: inherit; font-size: 12.5px; border: 0; background: transparent; color: var(--wb-primary); border-radius: 999px; padding: 1px 8px; cursor: pointer; white-space: nowrap; }
+.tk .tch b { font-variant-numeric: tabular-nums; }
+.tk .tch:hover { background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card)); }
+.tk .tch.on { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.tk .tch.zero { color: var(--wb-muted-fg); }
+.tk .tch.tclr { padding: 1px 5px; display: inline-flex; align-items: center; }
+.tk .tch:focus-visible { outline: 1.5px solid var(--wb-primary); }
+
+/* the tab pane: the dashboard tab bar's look (pill group, active tab raised), a dot on a hidden tab with something new */
+.tk .card.pane > header { padding: 4px 6px; min-height: 36px; }
+.tk .ptabs { display: flex; flex-wrap: wrap; gap: 2px; background: var(--wb-card); border-radius: 999px; padding: 2px; }
+.tk .ptab { position: relative; font: inherit; font-size: 12px; font-weight: 700; border: 0; background: transparent; color: var(--wb-muted-fg); border-radius: 999px; height: 26px; width: 32px; padding: 0; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap; }
+.tk .ptab .i { width: 16px; height: 16px; }
+.tk .ptab:hover { color: var(--wb-fg); }
+.tk .ptab[aria-selected="true"] { background: var(--wb-muted); color: var(--wb-fg); box-shadow: inset 0 0 0 1px var(--wb-line); }
+.tk .ptab:focus-visible { outline: 1.5px solid var(--wb-primary); }
+/* the dot sits on the tab's corner, so it never changes the tab's width */
+.tk .tdot { display: none; position: absolute; top: 3px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--wb-primary); box-shadow: 0 0 0 1.5px var(--wb-card); }
+.tk .tdot.on { display: inline-block; }
+.tk .ptools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 12px 0; font-size: 12.5px; }
+.tk .ptools:empty { display: none; }
+.tk .ptools .chip { background: var(--wb-muted); }
+.tk .card.pane > .cbody { padding-top: 6px; }
+
+/* my team scope: a group per person, its header carrying the person's roll-up counts */
+.tk .tg { margin-left: calc(var(--d) * 16px); }
+.tk .tg + .tg { margin-top: 4px; }
+.tk .tg-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; padding: 6px 4px 3px; font-size: 12.5px; border-top: 1px solid var(--wb-line); }
+.tk .tg:first-child > .tg-head { border-top: 0; }
+.tk .tg-head .av { margin-left: 0; }
+.tk .tg-head .nid { font-family: var(--wb-mono); font-size: 11px; color: var(--wb-muted-fg); }
+.tk .tg-head .cnt { font-size: 12px; color: var(--wb-muted-fg); }
+.tk .tg-head .tcn { font: inherit; border: 0; background: transparent; color: inherit; padding: 0 2px; border-radius: 5px; cursor: pointer; white-space: nowrap; }
+.tk .tg-head .tcn.err { color: var(--tk-fail); }
+.tk .tg-head .tcn:hover { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-card)); color: var(--wb-primary); }
+.tk .tg-head .tcn.on { background: var(--wb-primary); color: var(--wb-primary-fg); }
+.tk .tg-head .tcn:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .tg > .muted { margin: 2px 4px 6px; font-size: 12px; }
+
+/* team org chart: indented tree with elbow connectors, two-line rows, and unplaced group */
+.tk .chip.sm { height: 17px; font-size: 10.5px; padding: 0 6px; }
+.tk .btn.tk-org-edit { background: var(--tk-blu-bg); color: var(--tk-blu-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tk-blu) 55%, transparent); padding: 1px 9px; }
+.tk .btn.tk-org-edit:hover { background: color-mix(in srgb, var(--tk-blu-bg) 70%, var(--tk-blu) 30%); }
+.tk .btn.tk-org-edit .i { width: 13px; height: 13px; }
+.tk .tk-org, .tk .tk-org ul { list-style: none; margin: 0; padding: 0; }
+.tk .tk-org ul { margin-left: 9px; }
+.tk .tk-org li { position: relative; }
+.tk .tk-org ul > li { padding-left: 14px; }
+.tk .tk-org ul > li::before { content: ""; position: absolute; left: 0; top: 0; width: 11px; height: 13px; border-left: 1.5px solid var(--wb-line); border-bottom: 1.5px solid var(--wb-line); border-bottom-left-radius: 5px; }
+.tk .tk-org ul > li:not(:last-child)::after { content: ""; position: absolute; left: 0; top: 13px; bottom: 0; border-left: 1.5px solid var(--wb-line); }
+.tk .tk-org-nd { display: grid; grid-template-columns: 16px 20px 1fr auto; column-gap: 5px; align-items: center; padding: 2px 2px 2px 0; border-radius: 6px; }
+.tk .tk-org-nd:hover { background: color-mix(in srgb, var(--wb-primary) 5%, var(--wb-card)); }
+.tk .tk-org-nd.me { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
+.tk .tk-org-nd .av { margin-left: 0; }
+.tk .tk-org-tg { width: 16px; height: 16px; border: 0; background: none; color: var(--wb-muted-fg); cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 4px; }
+.tk .tk-org-tg:hover { color: var(--wb-fg); }
+.tk .tk-org-tg:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.tk .tk-org-tg svg { width: 11px; height: 11px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; transition: transform .12s; }
+.tk .tk-org li.shut > .tk-org-nd .tk-org-tg svg { transform: rotate(-90deg); }
+.tk .tk-org li.shut > ul { display: none; }
+.tk .tk-org-l1 { display: flex; align-items: center; gap: 5px; min-width: 0; flex-wrap: wrap; }
+.tk .tk-org-l1 .nm { font-weight: 600; }
+.tk .tk-org-l2 { grid-column: 3 / 5; font-size: 11px; color: var(--wb-muted-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -1px; }
+.tk .tk-org-l2 code { font-family: var(--wb-mono); font-size: 10.5px; }
+.tk .tk-org-l2 .unit { color: color-mix(in srgb, var(--wb-fg) 84%, var(--wb-muted-fg)); font-weight: 600; }
+.tk .tk-org-rt { display: flex; align-items: center; gap: 2px; }
+.tk .tk-org-rt .ia { width: 24px; height: 20px; }
+.tk .tk-org-cnt { font-size: 10.5px; font-weight: 700; color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); border-radius: 999px; padding: 1px 6px; white-space: nowrap; }
+.tk .tk-org li.shut > .tk-org-nd .tk-org-cnt { color: var(--tk-blu); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tk-blu) 60%, transparent); }
+/* the org is a muted prefix where a person is named; it is not part of the display name */
+.tk .org { color: var(--wb-muted-fg); font-weight: 400; font-size: .92em; }
+.tk .tk-org .mdetails, .tk .tk-unas .mdetails { margin: 2px 0 4px 41px; padding: 4px 8px; border-left: 2px solid var(--wb-line); display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.tk .tk-unas .mdetails { margin-left: 25px; }
+.tk .tk-org .kline, .tk .tk-unas .kline { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.tk .tk-org .kline code, .tk .tk-unas .kline code { font-family: var(--wb-mono); font-size: 11px; color: var(--wb-muted-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk .tk-org .kline .idcopy, .tk .tk-unas .kline .idcopy { flex: none; white-space: nowrap; }
+.tk .tk-org .kline.rev code, .tk .tk-unas .kline.rev code { text-decoration: line-through; }
+.tk .tk-unas { margin-top: 10px; border: 1px dashed color-mix(in srgb, var(--tk-amb) 55%, transparent); border-radius: 8px; padding: 4px 6px 6px; background: color-mix(in srgb, var(--tk-amb-bg) 35%, var(--wb-card)); }
+.tk .tk-unas h4 { margin: 0 0 3px; font-size: 11.5px; font-weight: 800; color: var(--tk-amb); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.tk .tk-unas h4 span { font-weight: 500; color: var(--wb-muted-fg); }
+.tk .tk-unas .tk-org-nd { grid-template-columns: 0 20px 1fr auto; }
+.tk .tk-org-gone { margin: 8px 0 0; }
+.tk .card .toolbar.tk-org-tb { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid var(--wb-muted); }
+
+/* store settings (Team tab) */
+.tk .tkset { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--wb-line); }
+.tk .tkset h3 { margin: 0 0 2px; font-size: 12px; font-weight: 800; color: var(--wb-muted-fg); text-transform: uppercase; letter-spacing: .04em; }
+.tk .tkset > p { margin: 0 0 6px; font-size: 12px; }
+.tk .tkset .srow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 0; font-size: 12.5px; }
+.tk .tkset .slabel { color: var(--wb-muted-fg); min-width: 110px; }
+.tk .tkset .sval { flex: 1 1 0; min-width: 0; }
+.tk .fld.plevel input[type=radio] { flex: 0 0 auto; margin: 0; accent-color: var(--wb-primary); }
+.tk .tkset .slabels { list-style: none; margin: 2px 0 0; padding: 0 0 0 118px; display: flex; flex-direction: column; gap: 3px; }
+.tk .tkset .slabels li { display: flex; align-items: center; gap: 6px; }
+.tk .tkset .slabels .grow { flex: 1 1 0; }
+.tk .fld input[type=color] { width: 44px; height: 26px; padding: 0 2px; border: 1px solid var(--wb-line); border-radius: 6px; background: var(--wb-card); }
+@media (max-width: 520px) { .tk .tkset .slabels { padding-left: 0; } }
+
+/* activity */
+.tk .ev { padding: 4px 0; border-top: 1px solid var(--wb-muted); font-size: 12.5px; }
+.tk .ev:first-child { border-top: 0; }
+.tk .ev .when { font-family: var(--wb-mono); font-size: 11px; color: var(--wb-muted-fg); margin-right: 4px; }
+.tk .ev.flagged { background: color-mix(in srgb, var(--tk-fail) 7%, var(--wb-card)); }
+.tk .ev.waiting { background: color-mix(in srgb, var(--wb-muted) 60%, var(--wb-card)); }
+.tk .ev .reason { display: block; color: var(--tk-fail); font-size: 12px; margin-left: 2px; }
+.tk .lastact { margin-bottom: 8px; padding: 6px 8px; border-radius: 8px; background: var(--wb-muted); font-size: 12px; }
+
+

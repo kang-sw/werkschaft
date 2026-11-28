@@ -122,10 +122,7 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSW, 'page-panels.css'),
     readAsset(WSW, 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
-    readAsset(WSD, 'dashboard.css'),
-    readAsset(WSD, 'dashboard-layout.css'),
-    readAsset(WSD, 'dashboard-board.css'),
-    readAsset(WSD, 'dashboard-rail.css'),
+    readAssetSource('wsdashboard', 'dashboard.css'),
   ].join('\n');
   const sprite = readAsset(WSW, 'sprite.svg');
   const topics = [];
