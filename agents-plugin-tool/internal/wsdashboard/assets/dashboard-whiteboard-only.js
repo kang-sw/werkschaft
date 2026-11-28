@@ -376,7 +376,7 @@
     box.querySelectorAll("[data-wb-clustered]").forEach(function (n) { n.removeAttribute("data-wb-clustered"); });
     box.querySelectorAll("[data-wb-cluster-open]").forEach(function (n) { n.removeAttribute("data-wb-cluster-open"); });
   }
-  var wbSeq = 0, wbInFlight = 0, wbLastServer = null;
+  var wbSeq = 0, wbInFlight = 0, wbLastServer = null, wbConfirmed = null, wbConfirmedSeq = 0;
   function wbServerState() {
     var host = typeof region === "function" ? region("convlive") : (typeof doc !== "undefined" && doc && doc.querySelector ? doc : null);
     var clive = host && host.querySelector ? host.querySelector(".clive[data-wbonly]") : null;
@@ -397,6 +397,7 @@
     if (server === null) return;
     var changed = server !== wbLastServer;
     wbLastServer = server;
+    if (changed) wbConfirmed = server;
     if (wbInFlight > 0 || !changed) return;
     wbStore(server);
     if (server !== wbOnlyOn()) wbApply(server, true);
@@ -414,10 +415,15 @@
       wbInFlight++;
       post("whiteboard-only", { whiteboard_only: on }, function (ok, answer) {
         wbInFlight = Math.max(0, wbInFlight - 1);
+        if (ok && answer && typeof answer.whiteboard_only === "boolean" && seq >= wbConfirmedSeq) {
+          wbConfirmed = answer.whiteboard_only;
+          wbConfirmedSeq = seq;
+        }
         if (seq !== wbSeq) return;
         if (!ok) {
-          wbStore(prev);
-          wbApply(prev, true);
+          var revert = wbConfirmed !== null ? wbConfirmed : prev;
+          wbStore(revert);
+          wbApply(revert, true);
           if (typeof noteWarn === "function") noteWarn(answer || wsT("js.post.unreachable"));
           return;
         }
@@ -429,6 +435,7 @@
       });
     });
     wbLastServer = wbServerState();
+    wbConfirmed = wbLastServer;
     var initial = wbLastServer;
     if (initial === null) initial = wbStored();
     else wbStore(initial);

@@ -582,6 +582,25 @@ test("clicking #wbonly posts whiteboard-only immediately and reverts with warnin
   assert.equal(warnings.length, 1);
   pending.shift().done(true, { whiteboard_only: false });
   assert.equal(ctx.api.wbOnlyOn(), false);
+
+  // Rapid double-click when BOTH requests fail (e.g. closed/offline): reverts
+  // to last server-confirmed state (false), not the first click's optimistic true.
+  btn.click();
+  btn.click();
+  pending.shift().done(false, "conversation closed");
+  pending.shift().done(false, "conversation closed");
+  assert.equal(ctx.api.wbOnlyOn(), false, "double failure must revert to server-confirmed false");
+  assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
+  assert.equal(warnings.length, 2);
+
+  // Rapid double-click when first succeeds (true) and second fails: reverts to true.
+  btn.click();
+  btn.click();
+  pending.shift().done(true, { whiteboard_only: true });
+  pending.shift().done(false, "conversation closed");
+  assert.equal(ctx.api.wbOnlyOn(), true, "second failure after first success reverts to confirmed true");
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+  assert.equal(warnings.length, 3);
 });
 
 test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores stale or unchanged ticks", () => {
