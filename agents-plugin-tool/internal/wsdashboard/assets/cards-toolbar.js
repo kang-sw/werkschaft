@@ -432,3 +432,274 @@
     else fitToolbar(false);
     if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
   }
+  function topicName(n) {
+    return n && n.nodeType === 1 && n.tagName === "SECTION" && n.classList.contains("topic") && n.hasAttribute("data-topic") ? n.getAttribute("data-topic") : null;
+  }
+
+  // topicAt is an open topic's last update (epoch ms), the time in its bar
+  // (a recap line carries a time of its own), or null for any other node: a
+  // closed topic, the closed-topic control, the reply bar.
+  function topicAt(n) {
+    if (n.nodeType !== 1 || !n.hasAttribute("data-topic") || n.classList.contains("closed")) return null;
+    var t = n.querySelector(".tbar time.tago[data-at]");
+    return t ? +t.getAttribute("data-at") || 0 : 0;
+  }
+  // order weaves the cards in list into base, the board's own nodes in
+  // order, by the placement rule; at reads a node's topicAt.
+  function order(base, list, at) {
+    var pins = list.filter(function (c) { return c.pinned; }).sort(function (a, b) { return a.pinned - b.pinned; });
+    var flow = list.filter(function (c) { return !c.pinned; }).sort(function (a, b) { return b.at - a.at || rank(a) - rank(b); });
+    var out = pins.map(function (c) { return c.el; }), i = 0, counts = {};
+    base.forEach(function (n) {
+      var t = at(n), time = t === null ? -1 : t, r = counts[time] || 0;
+      counts[time] = r + 1;
+      // rank is an independent snapshot within a tied timestamp (or the
+      // closed tail), not an attachment to a topic. Ordinary opens retain
+      // the original rule: before all equal/older topics and controls.
+      while (i < flow.length && (flow[i].at > time || (flow[i].at === time && rank(flow[i]) <= r))) out.push(flow[i++].el);
+      out.push(n);
+    });
+    while (i < flow.length) out.push(flow[i++].el);
+    return out;
+  }
+  function rank(u) { return typeof u.rank === "number" ? u.rank : -1; }
+  // settle makes el's children the nodes in want, in order. Stale nodes go
+  // first, so the kept ones that stay in order are never moved (moving a
+  // frame reloads it). A fixed node already in el is never moved either:
+  // the nodes standing before it that are wanted after it move past it.
+  // A node already in el moves with Element.moveBefore where the browser
+  // has it, which keeps its frames loaded; so does a node moving in from
+  // another container on the page (the pin list and the board). A new
+  // node, or a browser without it, takes insertBefore. Either way the same
+  // nodes move. A child in skip is not stale: another container wants it
+  // and takes it from here.
+  function settle(el, want, fixed, skip) {
+    var keep = new Set(want);
+    function put(n, ref) {
+      if (el.moveBefore && (n.parentNode === el || (n.isConnected && el.isConnected))) {
+        try { el.moveBefore(n, ref); return; } catch (e) { /* insertBefore below */ }
+      }
+      el.insertBefore(n, ref);
+    }
+    Array.prototype.slice.call(el.childNodes).forEach(function (n) { if (!keep.has(n) && !(skip && skip.has(n))) el.removeChild(n); });
+    var cur = el.firstChild;
+    want.forEach(function (n) {
+      if (n === cur) { cur = cur.nextSibling; return; }
+      if (fixed(n) && n.parentNode === el) {
+        var after = n.nextSibling;
+        while (cur !== n) { var next = cur.nextSibling; put(cur, after); cur = next; }
+        cur = n.nextSibling;
+        return;
+      }
+      put(n, cur);
+    });
+  }
+  // headTime is an open time that puts a card at the head of the unpinned
+  // flow: now, or just past the newest topic and card where the server's
+  // clock (a topic's time) runs ahead of this browser's.
+  function headTime() {
+    var t = Date.now();
+    if (board) Array.prototype.forEach.call(board.children, function (n) { var a = isCard(n) ? null : topicAt(n); if (a !== null && a >= t) t = a + 1; });
+    units().forEach(function (c) { if (!c.pinned && c.at >= t) t = c.at + 1; });
+    return t;
+  }
+
+  // --- topics among the units ---------------------------------------------------
+  // A topic's record: name, pinned (its pin order, 0 when unpinned), at (a
+  // hand-moved topic's place in the flow, 0 for none), bar (its bar time
+  // when it was moved, so its own update ends the move), el (its node: the
+  // last one the board served, kept while pinned).
+  function topicRec(name) { return topics[name] || (topics[name] = { name: name, pinned: 0, at: 0, bar: 0, el: null }); }
+  function tidy(r) { if (!r.pinned && !r.at && !r.folded && topics[r.name] === r) delete topics[r.name]; }
+  // units are the cards and the topics that place themselves: pinned, or
+  // moved by hand into the flow.
+  function units() {
+    var list = cards.slice();
+    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (r.el && (r.pinned || r.at)) list.push(r); });
+    return list;
+  }
+  function pinned() { return units().filter(function (u) { return u.pinned; }).sort(function (a, b) { return a.pinned - b.pinned; }); }
+  // A unit's gallery reference ("c:<id>", "t:<name>"), and a node's.
+  function refOf(u) { return isCard(u.el) || u instanceof Card ? "c:" + u.id : "t:" + u.name; }
+  function nodeRef(n) { return isCard(n) ? "c:" + n.getAttribute("data-card") : "t:" + topicName(n); }
+  // sync writes the gallery's flat pin orders to the units (0: not docked),
+  // so every reader of pinned keeps working, and drops a topic record that
+  // no longer holds anything.
+  function sync() {
+    var o = G.ordinals(gal);
+    cards.forEach(function (c) { c.pinned = o["c:" + c.id] || 0; });
+    Object.keys(topics).forEach(function (k) { var r = topics[k]; r.pinned = o["t:" + k] || 0; tidy(r); });
+  }
+  function claimed(n) {
+    var name = topicName(n), r = name !== null ? topics[name] : null;
+    return !!r && r.el === n && !!(r.pinned || r.at);
+  }
+  function unitOf(n) {
+    if (isCard(n)) return cards.filter(function (c) { return c.el === n; })[0] || null;
+    var name = topicName(n);
+    return name === null ? null : topics[name] && topics[name].el === n ? topics[name] : { name: name, pinned: 0, at: 0, bar: 0, el: n, loose: true };
+  }
+
+  // claim reads the board's own nodes (a board update's): each pinned or
+  // hand-moved topic takes its node from them, a hand move whose topic
+  // updated or closed (or left the board) lapses, and the rest stay in the
+  // board's order. A pinned topic the board no longer serves keeps the node
+  // it had.
+  function claim(base) {
+    var seen = {};
+    var rest = base.filter(function (n) {
+      var name = topicName(n), r = name !== null ? topics[name] : null;
+      if (!r) return true;
+      seen[name] = true;
+      r.el = n;
+      if (r.pinned) return false;
+      if (r.at && topicAt(n) === r.bar) return false;
+      r.at = 0;
+      tidy(r);
+      return true;
+    });
+    Object.keys(topics).forEach(function (k) { var r = topics[k]; if (!seen[k] && !r.pinned) { r.at = 0; tidy(r); } });
+    return rest;
+  }
+  // split is the placement of base, the board's own nodes less the claimed
+  // topics: the docked nodes, in pin order, and the board column's.
+  function split(base) {
+    var flow = units().filter(function (u) { return !u.pinned; });
+    var out = order(base, flow, topicAt);
+    // A page may give transient cards a leading seat (the worktree's narrow
+    // preview). This changes placement only, never the persisted open time.
+    var leading = flow.filter(function (u) { return opt.leading && opt.leading(u); }).map(function (u) { return u.el; });
+    out = out.filter(function (n) { return leading.indexOf(n) < 0; });
+    return { pins: pinned().map(function (u) { return u.el; }), board: [toolbar].concat(leading, out) };
+  }
+  function weave(base) {
+    var rest = claim(base);
+    relayout();
+    return split(rest);
+  }
+  // seat puts a topic that leaves the gallery without a place of its own
+  // back among the board's nodes: an open one above the first open topic
+  // older than it, a closed one at the head of the closed section (the next
+  // board update puts it where the board keeps it).
+  function seat(base, n) {
+    var i = base.indexOf(n);
+    if (i >= 0) base.splice(i, 1);
+    var t = topicAt(n);
+    for (i = 0; i < base.length; i++) {
+      if (base[i].nodeType !== 1) continue;
+      var a = topicAt(base[i]);
+      if (a === null || (t !== null && a < t)) break;
+    }
+    base.splice(i, 0, n);
+  }
+  // put moves n before ref in el: with Element.moveBefore where the browser
+  // has it and both stand on the page (a frame keeps its document), else
+  // with insertBefore.
+  function put(el, n, ref) {
+    if (el.moveBefore && (n.parentNode === el || (n.isConnected && el.isConnected))) {
+      try { el.moveBefore(n, ref); return; } catch (e) { /* insertBefore below */ }
+    }
+    el.insertBefore(n, ref);
+  }
+  // arrange puts the cards and topics in their places. moved is the one
+  // unit whose place changed: it alone moves, with its state kept where the
+  // browser can keep it.
+  function releaseFreeNode(n) {
+    if (!n || n.nodeType !== 1) return;
+    if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) {
+      window.WsBoardAnchor.releaseNode(n);
+    } else {
+      if (n.style && n.style.top) n.style.top = "";
+      if (n.removeAttribute) n.removeAttribute("data-wb-offwindow");
+    }
+  }
+  // suspendFreeNode lifts inline free-canvas top and ResizeObserver tracking
+  // while a node is drawn fixed ([data-max]), keeping its free-canvas Y and
+  // laid height so restore lands at the pre-maximize scroll position.
+  function suspendFreeNode(n) {
+    if (!n || n.nodeType !== 1) return;
+    if (window.WsBoardAnchor && window.WsBoardAnchor.releaseNode) {
+      window.WsBoardAnchor.releaseNode(n, { keepCoords: true });
+    } else {
+      if (n.style && n.style.top) n.style.top = "";
+      if (n.removeAttribute) n.removeAttribute("data-wb-offwindow");
+    }
+  }
+  function captureFreeOffset(n) {
+    var anchor = window.WsBoardAnchor;
+    if (!n || !board || !board.contains(n) || !anchor || !anchor.free || !anchor.free()) return undefined;
+    var col = doc.getElementById("bcol");
+    var info = anchor.windowInfo && anchor.windowInfo();
+    var y = info && info.posOf ? info.posOf(n) : undefined;
+    return col && typeof y === "number" ? y - col.scrollTop : undefined;
+  }
+  function restoreFreeNode(el, freeOffset) {
+    var anchor = window.WsBoardAnchor;
+    if (!anchor || !anchor.settle) return false;
+    if (!el || !el.isConnected || !board || !board.contains(el) || !anchor.free || !anchor.free()) {
+      anchor.settle();
+      return false;
+    }
+    var hasOffset = typeof freeOffset === "number" && isFinite(freeOffset);
+    var info = anchor.windowInfo && anchor.windowInfo();
+    var idx = info && info.indexOf ? info.indexOf(el) : -1;
+    var inWindow = !!(info && idx >= info.start && idx <= info.end);
+    if (!inWindow && anchor.select) {
+      var jumpOpt = { keep: true, fullVirtual: true };
+      if (hasOffset) jumpOpt.jumpOffset = freeOffset;
+      if (anchor.select(el, jumpOpt)) return true;
+    }
+    anchor.settle();
+    var col = doc.getElementById("bcol");
+    info = anchor.windowInfo && anchor.windowInfo();
+    var y = info && info.posOf ? info.posOf(el) : undefined;
+    if (typeof y === "number" && col) {
+      if (hasOffset) {
+        var curH = info && info.heightOf ? info.heightOf(el) : 0;
+        var effOffset = freeOffset;
+        if (curH > 0 && effOffset < 0 && -effOffset >= curH - 1) {
+          effOffset = -Math.max(0, curH - 120);
+        }
+        var maxScroll = Math.max(0, col.scrollHeight - col.clientHeight);
+        var target = Math.max(0, Math.min(maxScroll, Math.round(y - effOffset)));
+        if (Math.abs(col.scrollTop - target) > 0.5) col.scrollTop = target;
+        return true;
+      }
+      if (!anchor.visibleCards || anchor.visibleCards().indexOf(el) >= 0) return true;
+    }
+    if (anchor.select) {
+      var selOpt = { keep: true, fullVirtual: true };
+      if (hasOffset) selOpt.jumpOffset = freeOffset;
+      return !!anchor.select(el, selOpt);
+    }
+    return false;
+  }
+  function arrange(moved) {
+    if (!board) return;
+    relayout();
+    if (moved && moved.el && !isCard(moved.el)) leaveSlot(moved.el);
+    var base = Array.prototype.filter.call(board.childNodes, function (n) { return !fixedNode(n) && !claimed(n); });
+    if (moved && moved.el && !isCard(moved.el) && !claimed(moved.el) && moved.el.parentNode !== board) seat(base, moved.el);
+    var p = split(base), at = moved && moved.el && moved.el.parentNode === board ? p.board.indexOf(moved.el) : -1;
+    if (at >= 0) {
+      var ref = p.board[at + 1] || null;
+      if (moved.el.nextSibling !== ref) put(board, moved.el, ref);
+    }
+    place(p, function (n) { return n === toolbar; });
+    if (window.WsBoardAnchor && window.WsBoardAnchor.settle) window.WsBoardAnchor.settle();
+  }
+  // place puts the docked nodes into their panes, then settles the board
+  // (fixed: what the board's settle never moves): a node docked from the
+  // board moves into its pane before the board lets it go, and one undocked
+  // moves out of its pane into the board. What the gallery no longer holds
+  // goes last, so nothing the board takes is detached on its way.
+  function place(p, fixed) {
+    p.pins.forEach(releaseFreeNode);
+    var built = buildGallery(p.pins);
+    settle(board, p.board, fixed, new Set(p.pins));
+    sweepGallery(built);
+    p.pins.concat(p.board).forEach(function (n) { var name = topicName(n); if (name !== null && topics[name]) topics[name].el = n; });
+    paintGallery();
+    decorate();
+  }
+
