@@ -2,6 +2,7 @@
 title: 화이트보드 아티팩트 보관·정리(GC) 정책 도입
 sage-review-design: required
 sage-review-completeness: required
+completed: 2026-11-29
 ---
 
 # 화이트보드 아티팩트 보관·정리(GC) 정책 도입
@@ -85,3 +86,28 @@ open-topic retention, closed-topic pruning with `mockup-missing` fallback,
 404 routes, `ExportArchive` round-trip, budget eviction order, legacy cleanup
 preserving `pending.json`, backup cap, retired-board cleanup preserving live
 sessions and `shots/`, and zero GC I/O on interactive calls.
+
+### Result (b5f286bbf) - 2026-11-29
+
+Implemented as planned, no deviations from the decisions above.
+
+- `wswhiteboard/board_db_mockup_gc.go`: `PruneMockups` plans victims from memory
+  (closed-expired, superseded-expired, then budget order) and deletes
+  `mockup_bundles` rows only, <= 8 per transaction, releasing `b.mu` between
+  batches; keeps `b.mockups`/`b.mockupRoots`/new `b.mockupSizes` in sync and
+  fires `OnMockupPrune(dir)` outside the lock, which the daemon wires to the
+  mockup LRU evictor. Runs from `backgroundCheckpoint` (idle timer) with a
+  PASSIVE checkpoint afterwards.
+- `wswhiteboard/artifact_gc.go`: `SweepArtifacts` for legacy files, backups and
+  retired boards, called from `mcp/whiteboard_retirement.go` in the existing
+  one-shot background sweep with registry liveness and held-board checks.
+- Tests: `TestMockupGC*`, `TestArtifactGC*` (wswhiteboard),
+  `TestWhiteboardArtifactSweepRunsOnceInBackground` (mcp),
+  `TestMockupRoutesAnswer404AfterBundlePruned` (wsdashboard). Verified:
+  `go build ./...`, `go vet ./...`, `GOOS=windows go vet ./...`, and `-race`
+  runs of `./internal/wswhiteboard/...` (incl. `board_db_compat_test.go`),
+  `./internal/mcp -run TestWhiteboard`, `./internal/wsdashboard -run 'TestMockup|TestBoard'`
+  all pass.
+- Known limits (as in Constraints): stale frame/404 until refresh, no file
+  shrink, rollback note. `ExportArchive` of a pruned board round-trips, and an
+  oversized board exports only after pruning.
