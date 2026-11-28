@@ -69,16 +69,26 @@ func (c *companionDirector) resetBrainFor(sessionID string) {
 	c.resetBrainWatchLocked(sessionID)
 }
 
-func (c *companionDirector) resetBrainWatchLocked(sessionID string) {
-	if c.brainWatch.idle != nil {
-		c.brainWatch.idle.Stop()
-	}
+func (c *companionDirector) clearBrainPending() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.clearBrainPendingLocked()
+}
+
+func (c *companionDirector) clearBrainPendingLocked() {
 	if c.brainCoalesce != nil {
 		c.brainCoalesce.Stop()
 		c.brainCoalesce = nil
 	}
 	c.brainPending = nil
 	c.brainPendingSeq++
+}
+
+func (c *companionDirector) resetBrainWatchLocked(sessionID string) {
+	if c.brainWatch.idle != nil {
+		c.brainWatch.idle.Stop()
+	}
+	c.clearBrainPendingLocked()
 	c.brainWatch = companionWatch{sessionID: sessionID}
 }
 
@@ -328,6 +338,7 @@ func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
 	}
 	d.PublishCompanionBrainState(kind, replyID)
 	if !d.directorActive() {
+		d.director.clearBrainPending()
 		return
 	}
 	c := &d.director
@@ -384,9 +395,6 @@ func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
 }
 
 func (d *Daemon) directorFlushBrain(seq uint64) {
-	if !d.directorActive() {
-		return
-	}
 	c := &d.director
 	c.mu.Lock()
 	pending := c.brainPending
@@ -394,10 +402,16 @@ func (d *Daemon) directorFlushBrain(seq uint64) {
 		c.mu.Unlock()
 		return
 	}
+	if c.brainCoalesce != nil {
+		c.brainCoalesce.Stop()
+		c.brainCoalesce = nil
+	}
 	c.brainPending = nil
-	c.brainCoalesce = nil
 	sessionID, kind := pending.sessionID, pending.kind
 	c.mu.Unlock()
+	if !d.directorActive() {
+		return
+	}
 	d.directorFireBrain(sessionID, kind)
 }
 

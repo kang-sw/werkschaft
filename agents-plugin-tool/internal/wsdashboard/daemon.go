@@ -327,6 +327,10 @@ type Daemon struct {
 	boardExportMaxBytes int64
 	// companionCommands broadcasts agent-director commands to rail streams.
 	companionCommands companionCommandHub
+	// companionEpochOnce mints companionEpochID once per daemon process so open
+	// browser tabs detect same-binary restarts when monotonic seq resets to 1.
+	companionEpochOnce sync.Once
+	companionEpochID   string
 	// convReveals broadcasts conv.reveal highlight/jump events to rail streams.
 	convReveals convRevealHub
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index

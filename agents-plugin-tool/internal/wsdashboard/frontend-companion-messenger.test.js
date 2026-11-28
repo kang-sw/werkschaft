@@ -1238,3 +1238,71 @@ test("Phase 2: Messenger mounts compact Brain iframe, pauses on close, syncs the
 
   M.dispose();
 });
+
+test("Messenger preserves Brain-mode header subtitle and keeps legacy typing indicator hidden on companion-phone SSE updates", async () => {
+  let brainReady = true;
+  const { M, popup } = makeMessengerHarness({
+    fetchImpl: async url => {
+      if (url === "/api/companion/brain") {
+        if (brainReady) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              ready: true,
+              replyId: "brain-rid-9",
+              harness: "codex",
+              model: "gpt-5.4",
+              personaName: "Mika"
+            })
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({ ready: false }) };
+      }
+      return { ok: true, status: 200, json: async () => snapshotWith([], { seq: 1 }) };
+    }
+  });
+
+  const subtitleEl = popup.all().find(el => el.className === "ws-cm-subtitle");
+  const typingEl = popup.all().find(el => el.className === "ws-cm-typing");
+  const threadEl = popup.all().find(el => el.className === "ws-cm-thread");
+  const composerEl = popup.all().find(el => el.className === "ws-cm-composer");
+
+  M.open();
+  await new Promise(r => setImmediate(r));
+  assert.equal(popup.dataset.mode, "brain");
+  assert.equal(subtitleEl.textContent, "codex · gpt-5.4");
+  assert.equal(typingEl.hidden, true);
+  assert.equal(threadEl.hidden, true);
+  assert.equal(composerEl.hidden, true);
+
+  // Incoming companion-phone SSE updates with phone_active, unavailable,
+  // pendingApproval, or laptop_work must NEVER clobber Brain's header subtitle
+  // or unhide typingEl.
+  for (const snap of [
+    snapshotWith([], { seq: 2, state: "phone_active", posture: "phone", unreadAgent: 1 }),
+    snapshotWith([], { seq: 3, state: "laptop_ambient", posture: "laptop", unavailable: true, unreadAgent: 1 }),
+    snapshotWith([], {
+      seq: 4, state: "laptop_work", posture: "laptop",
+      pendingApproval: { requestId: "req-9", tool: "config.tune", summary: "s", createdAt: 1 }
+    }),
+    snapshotWith([], { seq: 5, state: "laptop_work", posture: "laptop" })
+  ]) {
+    M.applySnapshot(snap);
+    assert.equal(popup.dataset.mode, "brain");
+    assert.equal(subtitleEl.textContent, "codex · gpt-5.4", "Brain header subtitle must not be clobbered by companion-phone SSE");
+    assert.equal(typingEl.hidden, true, "legacy typing indicator must stay hidden in Brain mode");
+    assert.equal(threadEl.hidden, true);
+    assert.equal(composerEl.hidden, true);
+  }
+
+  // Falling back from Brain to legacy mode restores legacy subtitle and typing state.
+  brainReady = false;
+  M.open();
+  await new Promise(r => setImmediate(r));
+  assert.equal(popup.dataset.mode, "legacy");
+  assert.notEqual(subtitleEl.textContent, "codex · gpt-5.4");
+  assert.equal(typingEl.hidden, false);
+
+  M.dispose();
+});

@@ -232,6 +232,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.accountSlots.SetOnChange(d.accountChanged)
 	}
 	d.director.pool = opts.CompanionPool
+	_ = d.companionEpoch()
 	if err := d.refreshCompanion(); err != nil {
 		fmt.Fprintf(logw, "dashboard: load companion settings: %v\n", err)
 	}

@@ -2,6 +2,8 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -57,17 +59,78 @@ func TestCompanionCommandReachesOnlyRailStreams(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("rail commands = %+v, want 1 command", got)
 	}
-	if got[0].Seq <= 0 {
-		t.Fatalf("rail command missing monotonic seq: %+v", got[0])
+	if got[0].Seq <= 0 || got[0].Epoch == "" {
+		t.Fatalf("rail command missing monotonic seq or daemon epoch: %+v", got[0])
 	}
 	if got[0].Mood == nil || got[0].Mood.Label == "" {
 		t.Fatalf("rail command missing additive Soul mood payload: %+v", got[0])
 	}
-	want := CompanionCommand{Seq: got[0].Seq, SessionID: "livesession", Expression: "happy", Quip: "<b>ok</b>", Mood: got[0].Mood, TTLms: 4000}
+	want := CompanionCommand{Epoch: got[0].Epoch, Seq: got[0].Seq, SessionID: "livesession", Expression: "happy", Quip: "<b>ok</b>", Mood: got[0].Mood, TTLms: 4000}
 	if got[0] != want {
 		t.Fatalf("rail commands = %+v, want [%+v]", got, want)
 	}
 	if got := commands(page); len(got) != 0 {
 		t.Fatalf("a session page stream received director commands: %+v", got)
+	}
+}
+
+func TestCompanionSameBinaryRestartMintsDistinctEpoch(t *testing.T) {
+	publish := func() (CompanionCommand, CompanionBrainStateEvent, CompanionBrainInfo) {
+		d := &Daemon{}
+		d.SetCompanionBrain(func() (CompanionBrainInfo, error) {
+			return CompanionBrainInfo{ReplyID: "brain-1", Ready: true}, nil
+		})
+		if !d.PublishCompanionCommand(CompanionCommand{SessionID: "*", Gesture: "phone_pickup", TTLms: 3000}) {
+			t.Fatal("PublishCompanionCommand returned false")
+		}
+		_, rawCmd, _ := d.companionCommands.current()
+		var cmd CompanionCommand
+		if err := json.Unmarshal(rawCmd, &cmd); err != nil {
+			t.Fatalf("unmarshal command: %v", err)
+		}
+		if seq := d.PublishCompanionBrainState(companionTriggerBrainWorkStart, "brain-1"); seq != 1 {
+			t.Fatalf("first brain state seq = %d, want 1", seq)
+		}
+		_, rawStates, _ := d.companionBrainStates.since(0)
+		if len(rawStates) != 1 {
+			t.Fatalf("brain state count = %d, want 1", len(rawStates))
+		}
+		var state CompanionBrainStateEvent
+		if err := json.Unmarshal(rawStates[0], &state); err != nil {
+			t.Fatalf("unmarshal brain state: %v", err)
+		}
+		mux := http.NewServeMux()
+		d.registerCompanionBrainRoute(mux)
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:4321"+companionBrainRoute, nil)
+		req.RemoteAddr = "127.0.0.1:4321"
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("brain route status = %d", rec.Code)
+		}
+		var info CompanionBrainInfo
+		if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+			t.Fatalf("unmarshal brain info: %v", err)
+		}
+		return cmd, state, info
+	}
+
+	cmd1, st1, info1 := publish()
+	cmd2, st2, info2 := publish()
+
+	if cmd1.Epoch == "" || cmd2.Epoch == "" {
+		t.Fatalf("missing daemon epoch: d1=%q d2=%q", cmd1.Epoch, cmd2.Epoch)
+	}
+	if cmd1.Epoch != st1.Epoch || cmd1.Epoch != info1.Epoch {
+		t.Fatalf("d1 epoch mismatch across surfaces: cmd=%q state=%q info=%q", cmd1.Epoch, st1.Epoch, info1.Epoch)
+	}
+	if cmd2.Epoch != st2.Epoch || cmd2.Epoch != info2.Epoch {
+		t.Fatalf("d2 epoch mismatch across surfaces: cmd=%q state=%q info=%q", cmd2.Epoch, st2.Epoch, info2.Epoch)
+	}
+	if cmd1.Epoch == cmd2.Epoch {
+		t.Fatalf("restarted daemon reused epoch %q", cmd1.Epoch)
+	}
+	if cmd1.Seq != 1 || cmd2.Seq != 1 || st1.Seq != 1 || st2.Seq != 1 {
+		t.Fatalf("expected seq=1 on fresh daemon instances: cmd=(%d,%d) state=(%d,%d)", cmd1.Seq, cmd2.Seq, st1.Seq, st2.Seq)
 	}
 }

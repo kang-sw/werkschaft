@@ -166,6 +166,9 @@ func (d *Daemon) refreshCompanion() error {
 				mem.Soul().Invalidate()
 			}
 		}
+		if !d.directorActive() {
+			d.director.clearBrainPending()
+		}
 	}
 	return nil
 }

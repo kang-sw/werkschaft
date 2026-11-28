@@ -152,6 +152,66 @@ test("onBrainState releases active phone hold on brain_work_start, subagent_even
   assert.equal(h.triggered.length, before);
 });
 
+test("same-binary daemon restart with new epoch accepts seq=1 for companion-command and companion-brain-state while deduping same-epoch duplicates", () => {
+  const h = loadReflex();
+
+  // Daemon epoch e1 advances both seq high-water marks.
+  h.reflex.onUserSend();
+  assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 5, gesture: "phone_typing", ttl_ms: 4000 }), true);
+  assert.equal(h.reflex.debugState().lastCommandEpoch, "e1");
+  assert.equal(h.reflex.debugState().lastCommandSeq, 5);
+  // Stale & duplicate seq inside epoch e1 are dropped.
+  assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 4, gesture: "phone_putdown" }), false);
+  assert.equal(h.reflex.onCommand({ epoch: "e1", seq: 5, gesture: "phone_putdown" }), false);
+  assert.equal(h.reflex.isPhoneHoldActive(), true);
+
+  // Same-binary daemon restart -> new epoch e2, seq resets to 1 -> accepted!
+  assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 1, gesture: "phone_putdown" }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+  assert.equal(h.reflex.debugState().lastCommandEpoch, "e2");
+  assert.equal(h.reflex.debugState().lastCommandSeq, 1);
+  // Duplicate seq=1 inside e2 is dropped; seq=2 is accepted.
+  assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 1, gesture: "phone_pickup" }), false);
+  assert.equal(h.reflex.onCommand({ epoch: "e2", seq: 2, gesture: "phone_pickup", ttl_ms: 3000 }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), true);
+
+  // companion-brain-state across same-binary restart: epoch e1 seq=4 -> e2 seq=1.
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_work_start", replyId: "b1", seq: 4 }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+  h.reflex.onUserSend();
+  // Stale seq inside epoch e1 is dropped.
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", replyId: "b1", seq: 3 }), false);
+  assert.equal(h.reflex.onBrainState({ epoch: "e1", kind: "brain_idle", replyId: "b1", seq: 4 }), false);
+  assert.equal(h.reflex.isPhoneHoldActive(), true);
+  // Restart into epoch e2 with seq=1 is accepted immediately and releases the hold.
+  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", replyId: "b1", seq: 1 }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+  assert.equal(h.reflex.debugState().lastBrainEpoch, "e2");
+  assert.equal(h.reflex.debugState().lastBrainSeq, 1);
+  // Duplicate seq=1 in e2 is dropped.
+  h.reflex.onUserSend();
+  assert.equal(h.reflex.onBrainState({ epoch: "e2", kind: "brain_idle", replyId: "b1", seq: 1 }), false);
+  assert.equal(h.reflex.isPhoneHoldActive(), true);
+
+  // T0 compatibility: legacy no-epoch payloads still dedupe monotonically, and
+  // upgrading/restarting into an epoch-bearing daemon accepts seq=1.
+  h.reflex.reset();
+  assert.equal(h.reflex.onCommand({ seq: 9, gesture: "phone_pickup", ttl_ms: 4000 }), true);
+  assert.equal(h.reflex.onCommand({ seq: 8, gesture: "phone_putdown" }), false);
+  assert.equal(h.reflex.onCommand({ epoch: "e3", seq: 1, gesture: "phone_putdown" }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+
+  // resetSeq resets cursors on rail SSE reconnect without clearing an active hold.
+  h.reflex.onUserSend();
+  assert.equal(h.reflex.onCommand({ epoch: "e3", seq: 7, gesture: "phone_typing", ttl_ms: 4000 }), true);
+  h.reflex.resetSeq();
+  assert.equal(h.reflex.isPhoneHoldActive(), true, "resetSeq must preserve active hold timer");
+  assert.equal(h.reflex.debugState().lastCommandSeq, 0);
+  assert.equal(h.reflex.debugState().lastBrainSeq, 0);
+  assert.equal(h.reflex.onCommand({ seq: 1, gesture: "phone_putdown" }), true);
+  assert.equal(h.reflex.isPhoneHoldActive(), false);
+});
+
 test("colead PHONE_UNCONFIRMED_GRACE 4s revert is suppressed while C.reflex.isPhoneHoldActive() is true", () => {
   const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-vrm-colead.js"), "utf8");
   assert.match(src, /phoneSnapHeld === false && \(phoneMode === "pickup" \|\| phoneMode === "typing"\) && !C\.reflex\?\.isPhoneHoldActive\?\.\(\)/);
@@ -239,6 +299,7 @@ test("stream and lifecycle wire companion-brain-state SSE to reflex and Messenge
   assert.match(stream, /new CustomEvent\("ws-companion-brain-state"/);
   assert.match(lifecycle, /addEventListener\("ws-companion-brain-state"/);
   assert.match(lifecycle, /WsCompanion\?\.reflex\?\.onBrainState\?\.\(detail\)/);
+  assert.match(lifecycle, /WsCompanion\?\.reflex\?\.resetSeq\?\.\(\)/);
   assert.match(lifecycle, /WsCompanionMessenger\?\.onBrainChanged\?\.\(detail\)/);
 });
 

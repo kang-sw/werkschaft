@@ -232,6 +232,103 @@ func TestCompanionDirectorBrainCoalescingPreemptionAndCap(t *testing.T) {
 	d.SetCompanionBrainReplyID("")
 }
 
+func TestCompanionDirectorBrainCoalescerClearsWhenDirectorInactive(t *testing.T) {
+	fired := make(chan string, 8)
+	d := authFixture(t)
+	d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	d.director.pool = fakeCompanionPool{
+		exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
+			fired <- req.Prompt
+			return `{"quip":"ok","ttl_ms":2000}`, nil
+		},
+	}
+	d.director.coalesceWindow = 30 * time.Millisecond
+	setCompanionConfig(d, CompanionConfig{
+		Enabled:              true,
+		Director:             "agent",
+		Pack:                 "default",
+		AgentCooldownSeconds: 30,
+		AgentHourlyCap:       20,
+	})
+	d.SetCompanionPuppeteerTier(func() (CompanionPuppeteerTier, error) {
+		return CompanionPuppeteerTier{Harness: "agy", Model: "agy-small"}, nil
+	})
+	d.SetCompanionBrainReplyID("brainsess")
+	defer d.SetCompanionBrainReplyID("")
+
+	// 1. Arm a High-priority pending trigger, then disable the director before
+	//    the coalesce timer flushes.
+	d.directorEnqueueBrain("brainsess", companionTriggerUserMessage)
+	setCompanionConfig(d, CompanionConfig{
+		Enabled:              true,
+		Director:             "rules",
+		Pack:                 "default",
+		AgentCooldownSeconds: 30,
+		AgentHourlyCap:       20,
+	})
+
+	// Wait for directorFlushBrain to clear pending state without firing.
+	waitFor(t, "brainPending cleared after inactive flush", func() bool {
+		d.director.mu.Lock()
+		defer d.director.mu.Unlock()
+		return d.director.brainPending == nil && d.director.brainCoalesce == nil
+	})
+	select {
+	case p := <-fired:
+		t.Fatalf("inactive director unexpectedly fired call: %s", p)
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	// 2. Re-enable director: a lower/normal priority trigger must dispatch
+	//    cleanly rather than being permanently dropped as "coalesced".
+	setCompanionConfig(d, CompanionConfig{
+		Enabled:              true,
+		Director:             "agent",
+		Pack:                 "default",
+		AgentCooldownSeconds: 30,
+		AgentHourlyCap:       20,
+	})
+	d.directorEnqueueBrain("brainsess", companionTriggerBrainWorkStart)
+	select {
+	case p := <-fired:
+		if !strings.Contains(p, companionTriggerText[companionTriggerBrainWorkStart]) {
+			t.Fatalf("expected brain_work_start trigger after re-enable, got:\n%s", p)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("brain trigger deadlocked / dropped after director re-enabled")
+	}
+	waitFor(t, "re-enabled call done", func() bool {
+		d.director.mu.Lock()
+		defer d.director.mu.Unlock()
+		return !d.director.running
+	})
+	d.director.mu.Lock()
+	coalescedDrops := d.director.dropped["coalesced"]
+	d.director.mu.Unlock()
+	if coalescedDrops != 0 {
+		t.Fatalf("unexpected coalesced drops = %d, want 0", coalescedDrops)
+	}
+
+	// 3. Disabling director while a pending trigger is waiting followed by an
+	//    enqueue while inactive clears pending immediately before timer flush.
+	d.director.coalesceWindow = 5 * time.Second
+	d.directorEnqueueBrain("brainsess", companionTriggerUserMessage)
+	setCompanionConfig(d, CompanionConfig{
+		Enabled:              false,
+		Director:             "agent",
+		Pack:                 "default",
+		AgentCooldownSeconds: 30,
+		AgentHourlyCap:       20,
+	})
+	d.directorEnqueueBrain("brainsess", companionTriggerBrainReply)
+	d.director.mu.Lock()
+	stillPending := d.director.brainPending != nil || d.director.brainCoalesce != nil
+	d.director.mu.Unlock()
+	if stillPending {
+		t.Fatal("inactive directorEnqueueBrain left stranded brainPending/brainCoalesce")
+	}
+}
+
 func TestCompanionDirectorBrainLoopPreventionAndSubagent(t *testing.T) {
 	var w companionWatch
 	// Seed

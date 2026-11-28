@@ -27,8 +27,20 @@
   let puppeteerHoldActive = false;
   let puppeteerTimer = 0;
   let lastCommandSeq = 0;
+  let lastCommandEpoch = "";
   let lastBrainSeq = 0;
+  let lastBrainEpoch = "";
   let customTrigger = null;
+
+  function normalizeEpoch(raw) {
+    if (typeof raw === "number") {
+      return Number.isFinite(raw) && raw !== 0 ? String(raw) : "";
+    }
+    if (typeof raw === "string") {
+      return raw.trim();
+    }
+    return "";
+  }
 
   function clampMs(raw, min, max, fallback) {
     const n = Number(raw);
@@ -99,11 +111,17 @@
     return true;
   }
 
-  // onCommand validates monotonic seq (when present) and coordinates handoff
-  // from the 0ms client reflex lease to authoritative Puppeteer phone_* commands.
-  // Returns false when a stale out-of-order command should be dropped.
+  // onCommand validates monotonic seq (per daemon epoch, when present) and
+  // coordinates handoff from the 0ms client reflex lease to authoritative
+  // Puppeteer phone_* commands. Returns false when a stale out-of-order
+  // command within the same epoch should be dropped.
   function onCommand(payload) {
     if (!payload || typeof payload !== "object") return true;
+    const epoch = normalizeEpoch(payload.epoch);
+    if (epoch && epoch !== lastCommandEpoch) {
+      lastCommandEpoch = epoch;
+      lastCommandSeq = 0;
+    }
     const seq = Number(payload.seq);
     if (Number.isFinite(seq) && seq > 0) {
       if (seq <= lastCommandSeq) return false;
@@ -123,10 +141,16 @@
   }
 
   // onBrainState processes additive shell rail SSE "companion-brain-state"
-  // notifications ({ kind, replyId, seq }). Even when Messenger is closed,
-  // work/subagent/idle transitions safely release any phone hold back to desk.
+  // notifications ({ epoch, kind, replyId, seq }). Even when Messenger is
+  // closed, work/subagent/idle transitions safely release any phone hold back
+  // to desk.
   function onBrainState(payload) {
     if (!payload || typeof payload !== "object") return false;
+    const epoch = normalizeEpoch(payload.epoch);
+    if (epoch && epoch !== lastBrainEpoch) {
+      lastBrainEpoch = epoch;
+      lastBrainSeq = 0;
+    }
     const seq = Number(payload.seq);
     if (Number.isFinite(seq) && seq > 0) {
       if (seq <= lastBrainSeq) return false;
@@ -156,11 +180,17 @@
     return true;
   }
 
+  function resetSeq() {
+    lastCommandSeq = 0;
+    lastCommandEpoch = "";
+    lastBrainSeq = 0;
+    lastBrainEpoch = "";
+  }
+
   function reset() {
     clearReflexLease();
     clearPuppeteerHold();
-    lastCommandSeq = 0;
-    lastBrainSeq = 0;
+    resetSeq();
   }
 
   function setTriggerHandler(fn) {
@@ -173,7 +203,9 @@
       puppeteerHoldActive,
       phoneHoldActive: isPhoneHoldActive(),
       lastCommandSeq,
-      lastBrainSeq
+      lastCommandEpoch,
+      lastBrainSeq,
+      lastBrainEpoch
     };
   }
 
@@ -185,6 +217,7 @@
     onBrainState,
     isPhoneHoldActive,
     suppressPhoneSnapshot,
+    resetSeq,
     reset,
     setTriggerHandler,
     debugState
