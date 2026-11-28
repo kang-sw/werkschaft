@@ -851,7 +851,7 @@ func TestCreateLeadWhiteboardFirst(t *testing.T) {
 		t.Fatal("State.WhiteboardOnly = true, want false when omitted")
 	}
 
-	// Companion leads ignore WhiteboardFirst.
+	// Companion leads ignore WhiteboardFirst and report IsCompanion/CompanionRole.
 	stComp, err := h.runner.CreateLead(BackendClaude, h.root, LeadOptions{
 		WhiteboardFirst: true,
 		CompanionRole:   "director",
@@ -861,6 +861,12 @@ func TestCreateLeadWhiteboardFirst(t *testing.T) {
 	}
 	if stComp.WhiteboardOnly {
 		t.Fatal("companion lead must never set WhiteboardOnly=true")
+	}
+	if meta, ok := h.runner.SessionMeta(stComp.ID); !ok || !meta.IsCompanion || meta.WhiteboardOnly || meta.WhiteboardOnlyRev != 0 {
+		t.Fatalf("companion SessionMeta = %+v (ok=%v), want IsCompanion=true WhiteboardOnly=false Rev=0", meta, ok)
+	}
+	if snap, ok := h.runner.AgentRecord(stComp.ID); !ok || snap.CompanionRole != "director" || snap.WhiteboardOnly {
+		t.Fatalf("companion AgentRecord = %+v (ok=%v), want CompanionRole=director WhiteboardOnly=false", snap, ok)
 	}
 
 	// HTTP /agents/leads and /agents/leads/permission accept whiteboard_first.
@@ -910,6 +916,10 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLead: %v", err)
 	}
+	initMeta, ok := r.SessionMeta(lead.ID)
+	if !ok || initMeta.WhiteboardOnly || initMeta.IsCompanion || initMeta.WhiteboardOnlyRev <= 0 {
+		t.Fatalf("initial SessionMeta = %+v, ok=%v", initMeta, ok)
+	}
 	beforeNotify := h.notes.Load()
 
 	// Toggle ON via SetWhiteboardOnly.
@@ -920,23 +930,28 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if h.notes.Load() <= beforeNotify {
 		t.Fatal("expected notify callback on WhiteboardOnly change")
 	}
-	if meta, ok := r.SessionMeta(lead.ID); !ok || !meta.WhiteboardOnly {
-		t.Fatalf("SessionMeta = %+v, ok=%v", meta, ok)
+	onMeta, ok := r.SessionMeta(lead.ID)
+	if !ok || !onMeta.WhiteboardOnly || onMeta.WhiteboardOnlyRev <= initMeta.WhiteboardOnlyRev {
+		t.Fatalf("SessionMeta = %+v, ok=%v (init rev=%d)", onMeta, ok, initMeta.WhiteboardOnlyRev)
 	}
 	if snap, ok := r.AgentRecord(lead.ID); !ok || !snap.WhiteboardOnly {
 		t.Fatalf("AgentRecord = %+v, ok=%v", snap, ok)
 	}
 
-	// Idempotent toggle does not fire extra notify.
+	// Idempotent toggle returns the current revision without firing extra notify.
 	afterOnNotify := h.notes.Load()
-	if err := r.SetWhiteboardOnlyState(lead.ID, true); err != nil {
+	sameRev, err := r.SetWhiteboardOnlyState(lead.ID, true)
+	if err != nil {
 		t.Fatalf("idempotent SetWhiteboardOnlyState(true): %v", err)
+	}
+	if sameRev != onMeta.WhiteboardOnlyRev {
+		t.Fatalf("idempotent rev = %d, want %d", sameRev, onMeta.WhiteboardOnlyRev)
 	}
 	if h.notes.Load() != afterOnNotify {
 		t.Fatalf("idempotent SetWhiteboardOnlyState fired notify (%d -> %d)", afterOnNotify, h.notes.Load())
 	}
 
-	// Stage an advisory and verify toggling OFF clears it.
+	// Stage an advisory and verify toggling OFF clears it and bumps rev.
 	c, err := r.open(lead.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -944,11 +959,15 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if !c.do(func() { c.passive.putAdvisory(0, whiteboardOnlyAdvisory, 1, true) }) {
 		t.Fatal("putAdvisory failed")
 	}
-	if err := r.SetWhiteboardOnlyState(lead.ID, false); err != nil {
+	offRev, err := r.SetWhiteboardOnlyState(lead.ID, false)
+	if err != nil {
 		t.Fatalf("SetWhiteboardOnlyState(false): %v", err)
 	}
-	if meta, ok := r.SessionMeta(lead.ID); !ok || meta.WhiteboardOnly {
-		t.Fatalf("after OFF SessionMeta = %+v, ok=%v", meta, ok)
+	if offRev <= onMeta.WhiteboardOnlyRev {
+		t.Fatalf("OFF rev = %d, want > %d", offRev, onMeta.WhiteboardOnlyRev)
+	}
+	if meta, ok := r.SessionMeta(lead.ID); !ok || meta.WhiteboardOnly || meta.WhiteboardOnlyRev != offRev {
+		t.Fatalf("after OFF SessionMeta = %+v, ok=%v (want rev %d)", meta, ok, offRev)
 	}
 	var stillPending bool
 	c.do(func() { stillPending = c.passive.advisoryPending() })
@@ -961,7 +980,7 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateLead(companion): %v", err)
 	}
-	if err := r.SetWhiteboardOnlyState(comp.ID, true); errStatus(err) != http.StatusForbidden {
+	if _, err := r.SetWhiteboardOnlyState(comp.ID, true); errStatus(err) != http.StatusForbidden {
 		t.Fatalf("companion status = %d (err=%v), want 403", errStatus(err), err)
 	}
 
@@ -978,12 +997,12 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	if err := r.SetWhiteboardOnlyState(child.ID, true); errStatus(err) != http.StatusForbidden {
+	if _, err := r.SetWhiteboardOnlyState(child.ID, true); errStatus(err) != http.StatusForbidden {
 		t.Fatalf("child status = %d (err=%v), want 403", errStatus(err), err)
 	}
 
 	// Unknown -> 404.
-	if err := r.SetWhiteboardOnlyState("missing-id", true); errStatus(err) != http.StatusNotFound {
+	if _, err := r.SetWhiteboardOnlyState("missing-id", true); errStatus(err) != http.StatusNotFound {
 		t.Fatalf("unknown status = %d (err=%v), want 404", errStatus(err), err)
 	}
 
@@ -991,8 +1010,86 @@ func TestSetWhiteboardOnlyStateAndGuards(t *testing.T) {
 	if _, err := r.CloseConversation(lead.ID); err != nil {
 		t.Fatalf("CloseConversation: %v", err)
 	}
-	if err := r.SetWhiteboardOnlyState(lead.ID, true); errStatus(err) != http.StatusConflict {
+	if _, err := r.SetWhiteboardOnlyState(lead.ID, true); errStatus(err) != http.StatusConflict {
 		t.Fatalf("closed status = %d (err=%v), want 409", errStatus(err), err)
+	}
+}
+
+func TestSetWhiteboardOnlyPersistFailureKeepsMemoryConsistentAndRetrySucceeds(t *testing.T) {
+	h := permissionHarness(t)
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
+	r := h.runner
+
+	lead, err := r.CreateLead(BackendClaude, h.root, LeadOptions{})
+	if err != nil {
+		t.Fatalf("CreateLead: %v", err)
+	}
+	beforeMeta, ok := r.SessionMeta(lead.ID)
+	if !ok || beforeMeta.WhiteboardOnly || beforeMeta.WhiteboardOnlyRev <= 0 {
+		t.Fatalf("initial SessionMeta = %+v, ok=%v", beforeMeta, ok)
+	}
+	c, err := r.open(lead.ID)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	var failPersist atomic.Bool
+	failPersist.Store(true)
+	if !c.do(func() {
+		c.onPersistRecord = func(Record) error {
+			if failPersist.Load() {
+				return errors.New("injected persist error")
+			}
+			return nil
+		}
+	}) {
+		t.Fatal("failed to install onPersistRecord hook")
+	}
+
+	beforeNotify := h.notes.Load()
+	if _, err := r.SetWhiteboardOnly(lead.ID, true); err == nil {
+		t.Fatal("expected SetWhiteboardOnly(true) to fail when persistence errors")
+	}
+	if h.notes.Load() != beforeNotify {
+		t.Fatalf("failed toggle must not fire notify (%d -> %d)", beforeNotify, h.notes.Load())
+	}
+	if meta, ok := r.SessionMeta(lead.ID); !ok || meta.WhiteboardOnly || meta.WhiteboardOnlyRev != beforeMeta.WhiteboardOnlyRev {
+		t.Fatalf("after failed toggle SessionMeta = %+v (ok=%v), want WhiteboardOnly=false Rev=%d", meta, ok, beforeMeta.WhiteboardOnlyRev)
+	}
+	if snap, ok := r.AgentRecord(lead.ID); !ok || snap.WhiteboardOnly {
+		t.Fatalf("after failed toggle AgentRecord = %+v (ok=%v), want WhiteboardOnly=false", snap, ok)
+	}
+	if rec, err := h.readRecord(lead.ID); err != nil || rec.WhiteboardOnly {
+		t.Fatalf("after failed toggle disk Record.WhiteboardOnly = %v (err=%v), want false", rec.WhiteboardOnly, err)
+	}
+	var wakeInput string
+	if !c.do(func() { wakeInput = c.turnInput("wake", false) }) {
+		t.Fatal("c.do failed")
+	}
+	if strings.Contains(wakeInput, whiteboardFirstDirective) {
+		t.Fatalf("failed toggle leaked directive into turnInput: %q", wakeInput)
+	}
+
+	// Once persistence recovers, retrying the same toggle re-attempts persistence and succeeds.
+	failPersist.Store(false)
+	rev, err := r.SetWhiteboardOnlyState(lead.ID, true)
+	if err != nil {
+		t.Fatalf("retry SetWhiteboardOnlyState(true): %v", err)
+	}
+	if rev <= beforeMeta.WhiteboardOnlyRev {
+		t.Fatalf("retry rev = %d, want > %d", rev, beforeMeta.WhiteboardOnlyRev)
+	}
+	if meta, ok := r.SessionMeta(lead.ID); !ok || !meta.WhiteboardOnly || meta.WhiteboardOnlyRev != rev {
+		t.Fatalf("after retry SessionMeta = %+v (ok=%v), want WhiteboardOnly=true Rev=%d", meta, ok, rev)
+	}
+	if rec, err := h.readRecord(lead.ID); err != nil || !rec.WhiteboardOnly {
+		t.Fatalf("after retry disk Record.WhiteboardOnly = %v (err=%v), want true", rec.WhiteboardOnly, err)
+	}
+	if !c.do(func() { wakeInput = c.turnInput("wake", false) }) {
+		t.Fatal("c.do failed")
+	}
+	if !strings.Contains(wakeInput, whiteboardFirstDirective) {
+		t.Fatalf("retry did not activate whiteboard directive in turnInput: %q", wakeInput)
 	}
 }
 

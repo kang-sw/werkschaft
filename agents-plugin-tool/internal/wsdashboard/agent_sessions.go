@@ -148,17 +148,19 @@ type AgentHistoryPurger interface {
 // AgentSessionMeta holds a runner conversation's in-memory metadata for
 // dashboard rendering without touching disk.
 type AgentSessionMeta struct {
-	Hosted         bool
-	IsChild        bool
-	Closed         bool
-	Active         bool
-	HasProcess     bool
-	SafeStop       bool
-	WhiteboardOnly bool
-	Backend        string
-	Model          string
-	Effort         string
-	LastActiveAt   string
+	Hosted            bool
+	IsChild           bool
+	IsCompanion       bool
+	Closed            bool
+	Active            bool
+	HasProcess        bool
+	SafeStop          bool
+	WhiteboardOnly    bool
+	WhiteboardOnlyRev int64
+	Backend           string
+	Model             string
+	Effort            string
+	LastActiveAt      string
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
@@ -168,9 +170,10 @@ type AgentSessionMetaHost interface {
 }
 
 // AgentWhiteboardHost is an optional AgentHost that updates a hosted lead
-// conversation's sticky whiteboard-only mode directly without sending a message.
+// conversation's sticky whiteboard-only mode directly without sending a message,
+// returning the session's monotonic whiteboard-only revision.
 type AgentWhiteboardHost interface {
-	SetWhiteboardOnlyState(replyID string, enabled bool) error
+	SetWhiteboardOnlyState(replyID string, enabled bool) (int64, error)
 }
 
 // AgentRecordParent mirrors wsagent.ParentRef without importing wsagent.
@@ -193,6 +196,7 @@ type AgentRecordSnapshot struct {
 	Model              string             `json:"model,omitempty"`
 	Effort             string             `json:"effort,omitempty"`
 	Lead              bool               `json:"lead,omitempty"`
+	CompanionRole     string             `json:"companion_role,omitempty"`
 	WhiteboardOnly    bool               `json:"whiteboard_only,omitempty"`
 	ConvHistoryAccess bool               `json:"conv_history_access,omitempty"`
 	ClosedAt          string             `json:"closed_at,omitempty"`

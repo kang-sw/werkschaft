@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
@@ -74,15 +75,68 @@ func whiteboardOnlyAfterRecs(on bool, recs []wsinbox.Record) bool {
 	return on
 }
 
+// bumpWhiteboardOnlyRevLocked advances c.wbOnlyRev monotonically. It seeds
+// from UnixMicro rather than UnixNano so revisions advance across daemon
+// restarts while remaining exact JS safe integers (<= Number.MAX_SAFE_INTEGER).
+// Caller holds c.mu (or owns c before its loop starts).
+func (c *conv) bumpWhiteboardOnlyRevLocked() int64 {
+	var now int64
+	if c.r != nil && c.r.opts.Now != nil {
+		now = c.r.opts.Now().UnixMicro()
+	} else {
+		now = time.Now().UnixMicro()
+	}
+	next := c.wbOnlyRev + 1
+	if now > next {
+		next = now
+	}
+	if next <= 0 {
+		next = 1
+	}
+	c.wbOnlyRev = next
+	return next
+}
+
+// commitWhiteboardOnly persists next before mutating c.rec.WhiteboardOnly and
+// bumping c.wbOnlyRev so a persistence failure leaves memory, revision, and
+// disk consistent and a retry re-attempts persistence.
+func (c *conv) commitWhiteboardOnly(next bool) (int64, error) {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	c.mu.Lock()
+	candidate := c.rec
+	candidate.WhiteboardOnly = next
+	c.mu.Unlock()
+	if !c.deferRecordPersist {
+		if err := c.writeRecord(candidate); err != nil {
+			return 0, err
+		}
+	}
+	c.mu.Lock()
+	c.rec.WhiteboardOnly = next
+	rev := c.bumpWhiteboardOnlyRevLocked()
+	c.syncStateLocked()
+	c.mu.Unlock()
+	if c.deferRecordPersist {
+		c.recordDirty = true
+	} else {
+		c.recordDirty = false
+	}
+	return rev, nil
+}
+
 // setWhiteboardOnly makes next the lead's sticky state, persisting a change.
 // Leaving the mode drops a pending advisory, which no longer applies. It runs
 // on the conversation's loop.
 func (c *conv) setWhiteboardOnly(next bool) bool {
-	if !c.rec.Lead {
+	if !c.rec.Lead || c.rec.CompanionRole != "" {
 		return false
 	}
 	if next != c.rec.WhiteboardOnly {
-		c.update(func(rec *Record) { rec.WhiteboardOnly = next })
+		c.update(func(rec *Record) {
+			rec.WhiteboardOnly = next
+			c.bumpWhiteboardOnlyRevLocked()
+		})
 	}
 	if !next {
 		c.passive.clearAdvisory()
@@ -91,17 +145,24 @@ func (c *conv) setWhiteboardOnly(next bool) bool {
 }
 
 // setWhiteboardOnlyOp handles an explicit dashboard toggle of whiteboard-only
-// mode for a non-child, non-companion hosted lead session.
-func (c *conv) setWhiteboardOnlyOp(next bool) error {
+// mode for a non-child, non-companion hosted lead session, returning the
+// session's current monotonic whiteboard-only revision.
+func (c *conv) setWhiteboardOnlyOp(next bool) (int64, error) {
 	rec := c.record()
 	if !rec.Lead || rec.CompanionRole != "" || c.r.isChildRecord(rec) {
-		return &requestError{status: http.StatusForbidden, msg: "whiteboard_only applies to hosted lead sessions only"}
+		return 0, &requestError{status: http.StatusForbidden, msg: "whiteboard_only applies to hosted lead sessions only"}
 	}
 	changed := next != rec.WhiteboardOnly
+	var rev int64
 	if changed {
-		if err := c.update(func(rec *Record) { rec.WhiteboardOnly = next }); err != nil {
-			return err
+		var err error
+		if rev, err = c.commitWhiteboardOnly(next); err != nil {
+			return 0, err
 		}
+	} else {
+		c.mu.Lock()
+		rev = c.wbOnlyRev
+		c.mu.Unlock()
 	}
 	if !next {
 		c.passive.clearAdvisory()
@@ -109,7 +170,7 @@ func (c *conv) setWhiteboardOnlyOp(next bool) error {
 	if changed {
 		c.changed(false)
 	}
-	return nil
+	return rev, nil
 }
 
 // noteSteerWhiteboard persists the sticky state the steered records leave,

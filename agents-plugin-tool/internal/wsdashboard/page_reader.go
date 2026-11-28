@@ -235,10 +235,11 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				in.IsChild = true
 			}
 			in.ChildCloseKnown, in.ChildClosed, in.ChildActive = meta.IsChild, meta.Closed, meta.Active
-			// AgentSessionMeta.Hosted is the conversation's Lead flag, the
-			// predicate wsagent's resolveAmbient gates on.
-			in.WhiteboardCapable = meta.Hosted
-			in.WhiteboardOnly = meta.WhiteboardOnly
+			// AgentSessionMeta.Hosted is the conversation's Lead flag; companion
+			// sessions are excluded to match wsagent's whiteboard-only guards.
+			in.WhiteboardCapable = meta.Hosted && !meta.IsCompanion
+			in.WhiteboardOnly = meta.Hosted && !meta.IsCompanion && meta.WhiteboardOnly
+			in.WhiteboardOnlyRev = meta.WhiteboardOnlyRev
 			in.Model, in.Effort = meta.Model, meta.Effort
 		}
 	}
@@ -249,8 +250,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				if snap.Parent != nil {
 					in.IsChild = true
 				}
-				in.WhiteboardCapable = snap.Lead
-				in.WhiteboardOnly = snap.Lead && snap.WhiteboardOnly
+				in.WhiteboardCapable = snap.Lead && snap.CompanionRole == ""
+				in.WhiteboardOnly = snap.Lead && snap.CompanionRole == "" && snap.WhiteboardOnly
 				in.Model, in.Effort = snap.Model, snap.Effort
 			}
 		} else if r.agents == nil {
@@ -260,8 +261,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 				if record.Parent != nil {
 					in.IsChild = true
 				}
-				in.WhiteboardCapable = record.Lead
-				in.WhiteboardOnly = record.Lead && record.WhiteboardOnly
+				in.WhiteboardCapable = record.Lead && record.CompanionRole == ""
+				in.WhiteboardOnly = record.Lead && record.CompanionRole == "" && record.WhiteboardOnly
 				in.Model, in.Effort = record.Model, record.Effort
 			}
 		}

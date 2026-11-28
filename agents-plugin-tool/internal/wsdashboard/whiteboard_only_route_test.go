@@ -41,19 +41,23 @@ func (h *stubWhiteboardAgentHost) SessionMeta(replyID string) (AgentSessionMeta,
 	return m, ok
 }
 
-func (h *stubWhiteboardAgentHost) SetWhiteboardOnlyState(replyID string, enabled bool) error {
+func (h *stubWhiteboardAgentHost) SetWhiteboardOnlyState(replyID string, enabled bool) (int64, error) {
 	h.mu.Lock()
 	if err, ok := h.errs[replyID]; ok {
 		h.mu.Unlock()
-		return err
+		return 0, err
 	}
 	m, ok := h.meta[replyID]
 	if !ok {
 		h.mu.Unlock()
-		return wbHTTPStatusErr{status: http.StatusNotFound, msg: "unknown conversation"}
+		return 0, wbHTTPStatusErr{status: http.StatusNotFound, msg: "unknown conversation"}
 	}
 	changed := m.WhiteboardOnly != enabled
 	m.WhiteboardOnly = enabled
+	if changed {
+		m.WhiteboardOnlyRev++
+	}
+	rev := m.WhiteboardOnlyRev
 	h.meta[replyID] = m
 	notify := h.notify
 	project := h.project
@@ -61,7 +65,7 @@ func (h *stubWhiteboardAgentHost) SetWhiteboardOnlyState(replyID string, enabled
 	if changed && notify != nil {
 		notify(replyID, project)
 	}
-	return nil
+	return rev, nil
 }
 
 func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
@@ -84,7 +88,7 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 	host := &stubWhiteboardAgentHost{
 		project: project,
 		meta: map[string]AgentSessionMeta{
-			"leadwb": {Hosted: true, Active: true, WhiteboardOnly: false},
+			"leadwb": {Hosted: true, Active: true, WhiteboardOnly: false, WhiteboardOnlyRev: 100},
 		},
 		errs: map[string]error{
 			"childwb":  wbHTTPStatusErr{status: http.StatusForbidden, msg: "whiteboard_only applies to hosted lead sessions only"},
@@ -156,28 +160,148 @@ func TestWhiteboardOnlyRouteAndSSEPropagation(t *testing.T) {
 			}
 		}
 	}
-	waitConvlive(`data-wbonly="0"`)
+	waitConvlive(`data-wbonly="0" data-wbonly-rev="100"`)
 
-	// Toggle ON -> 200 + Cache-Control: no-store + frame HTML + SSE wake.
+	// Toggle ON -> 200 + Cache-Control: no-store + monotonic rev + frame HTML + SSE wake.
 	code, hdr, raw := postJSON(t, route("leadwb"), base, `{"whiteboard_only":true}`)
-	if code != http.StatusOK || strings.TrimSpace(raw) != `{"whiteboard_only":true}` {
-		t.Fatalf("toggle ON = %d %q", code, raw)
+	var respOn whiteboardOnlyResponse
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &respOn) != nil || !respOn.WhiteboardOnly || respOn.WhiteboardOnlyRev != 101 {
+		t.Fatalf("toggle ON = %d %q (decoded=%+v)", code, raw, respOn)
 	}
 	if got := hdr.Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q, want no-store", got)
 	}
-	waitConvlive(`data-wbonly="1"`)
+	waitConvlive(`data-wbonly="1" data-wbonly-rev="101"`)
 	if _, frame := get(t, base+"/s/leadwb?frame=1"); !strings.Contains(frame, `id="wbonly" aria-pressed="true"`) {
 		t.Fatalf("frame after ON lacks aria-pressed=true")
 	}
 
-	// Toggle OFF -> 200 + SSE wake + frame HTML.
+	// Toggle OFF -> 200 + monotonic rev + SSE wake + frame HTML.
 	code, _, raw = postJSON(t, route("leadwb"), base, `{"whiteboard_only":false}`)
-	if code != http.StatusOK || strings.TrimSpace(raw) != `{"whiteboard_only":false}` {
-		t.Fatalf("toggle OFF = %d %q", code, raw)
+	var respOff whiteboardOnlyResponse
+	if code != http.StatusOK || json.Unmarshal([]byte(raw), &respOff) != nil || respOff.WhiteboardOnly || respOff.WhiteboardOnlyRev != 102 {
+		t.Fatalf("toggle OFF = %d %q (decoded=%+v)", code, raw, respOff)
 	}
-	waitConvlive(`data-wbonly="0"`)
+	waitConvlive(`data-wbonly="0" data-wbonly-rev="102"`)
 	if _, frame := get(t, base+"/s/leadwb?frame=1"); !strings.Contains(frame, `id="wbonly" aria-pressed="false"`) {
 		t.Fatalf("frame after OFF lacks aria-pressed=false")
 	}
+}
+
+type stubRecordOnlyAgentHost struct {
+	records map[string]AgentRecordSnapshot
+}
+
+func (h *stubRecordOnlyAgentHost) Handler() http.Handler                   { return http.NotFoundHandler() }
+func (h *stubRecordOnlyAgentHost) Start(func(replyID, proj string))        {}
+func (h *stubRecordOnlyAgentHost) InboxChanged(string)                     {}
+func (h *stubRecordOnlyAgentHost) Close()                                  {}
+func (h *stubRecordOnlyAgentHost) AgentRecord(id string) (AgentRecordSnapshot, bool) {
+	snap, ok := h.records[id]
+	return snap, ok
+}
+
+func TestWhiteboardCapableExcludesCompanionSessions(t *testing.T) {
+	now := testNow
+	leadSnap := liveSnap(now, wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}})
+
+	setup := func(t *testing.T, agentFlag bool, agents AgentHost, writeDisk map[string]string) pageReader {
+		t.Helper()
+		dir := t.TempDir()
+		project := filepath.Join(t.TempDir(), "proj")
+		if err := os.MkdirAll(project, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pages := newPageFake()
+		for _, rid := range []string{"leadnorm", "leadcomp"} {
+			writeTestReg(t, dir, Registration{
+				ReplyID:      rid,
+				Project:      project,
+				Harness:      "claude",
+				Hosted:       true,
+				Agent:        agentFlag,
+				RegisteredAt: now.UTC().Format(time.RFC3339),
+			})
+			pages.setPage(rid, PageContent{})
+			writeSnapshot(t, dir, rid, leadSnap)
+			if raw, ok := writeDisk[rid]; ok {
+				if err := os.WriteFile(filepath.Join(SessionDir(dir, rid), AgentRecordFileName), []byte(raw), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		idx := NewIndex(IndexOptions{Dir: dir, Source: pages, Now: func() time.Time { return now }})
+		idx.Refresh()
+		return pageReader{
+			dir:       dir,
+			index:     idx,
+			now:       func() time.Time { return now },
+			snapshots: &SnapshotCache{},
+			agents:    agents,
+		}
+	}
+
+	assertViews := func(t *testing.T, label string, r pageReader, wantRev int64) {
+		t.Helper()
+		norm, ok := r.session("leadnorm")
+		if !ok {
+			t.Fatalf("%s: normal lead missing", label)
+		}
+		if !norm.WhiteboardCapable || !norm.WhiteboardOnly || norm.WhiteboardOnlyRev != wantRev {
+			t.Fatalf("%s: normal lead = capable:%v only:%v rev:%d, want true/true/%d",
+				label, norm.WhiteboardCapable, norm.WhiteboardOnly, norm.WhiteboardOnlyRev, wantRev)
+		}
+		normRegions := mustRegions(t, norm)
+		normPage, err := renderSessionPage(norm, normRegions, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(normPage, `id="wbonly"`) || !strings.Contains(string(normRegions[regionConvLive].HTML), `data-wbonly="1"`) {
+			t.Fatalf("%s: normal lead must render #wbonly and data-wbonly=1", label)
+		}
+
+		comp, ok := r.session("leadcomp")
+		if !ok {
+			t.Fatalf("%s: companion lead missing", label)
+		}
+		if comp.WhiteboardCapable || comp.WhiteboardOnly || comp.WhiteboardOnlyRev != 0 {
+			t.Fatalf("%s: companion lead = capable:%v only:%v rev:%d, want false/false/0",
+				label, comp.WhiteboardCapable, comp.WhiteboardOnly, comp.WhiteboardOnlyRev)
+		}
+		compRegions := mustRegions(t, comp)
+		compPage, err := renderSessionPage(comp, compRegions, false, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(compPage, `id="wbonly"`) || strings.Contains(string(compRegions[regionConvLive].HTML), `data-wbonly`) {
+			t.Fatalf("%s: companion lead must not render #wbonly or data-wbonly", label)
+		}
+	}
+
+	t.Run("live SessionMeta path", func(t *testing.T) {
+		host := &stubWhiteboardAgentHost{
+			meta: map[string]AgentSessionMeta{
+				"leadnorm": {Hosted: true, WhiteboardOnly: true, WhiteboardOnlyRev: 201},
+				"leadcomp": {Hosted: true, IsCompanion: true, WhiteboardOnly: true, WhiteboardOnlyRev: 202},
+			},
+		}
+		assertViews(t, "SessionMeta", setup(t, false, host, nil), 201)
+	})
+
+	t.Run("AgentRecordSnapshot path", func(t *testing.T) {
+		host := &stubRecordOnlyAgentHost{
+			records: map[string]AgentRecordSnapshot{
+				"leadnorm": {Lead: true, WhiteboardOnly: true},
+				"leadcomp": {Lead: true, CompanionRole: "director", WhiteboardOnly: true},
+			},
+		}
+		assertViews(t, "AgentRecord", setup(t, true, host, nil), 0)
+	})
+
+	t.Run("disk readAgentRecordEnd fallback path", func(t *testing.T) {
+		assertViews(t, "disk fallback", setup(t, true, nil, map[string]string{
+			"leadnorm": `{"lead":true,"whiteboard_only":true}`,
+			"leadcomp": `{"lead":true,"companion_role":"director","whiteboard_only":true}`,
+		}), 0)
+	})
 }

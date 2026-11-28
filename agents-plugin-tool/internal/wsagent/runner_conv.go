@@ -46,6 +46,11 @@ type conv struct {
 	// under it before it drops the held messages.
 	mu            sync.Mutex
 	rec           Record
+	// wbOnlyRev is the monotonic in-memory revision of rec.WhiteboardOnly
+	// (whiteboard_only.go), seeded at conversation load and bumped on every
+	// WhiteboardOnly transition so dashboard tabs ignore stale SSE frames
+	// while coalesced multi-tab flips still sync. Guarded by mu.
+	wbOnlyRev     int64
 	proc          Process
 	turn          bool
 	lastErr       string
@@ -1295,6 +1300,24 @@ func (c *conv) update(fn func(rec *Record)) error {
 	return c.persistRecord()
 }
 
+// writeRecord persists rec via the test hook (when set) and runner store.
+// Caller holds wmu.
+func (c *conv) writeRecord(rec Record) error {
+	if c.onPersistRecord != nil {
+		if err := c.onPersistRecord(rec); err != nil {
+			if c.r != nil && c.r.opts.Log != nil {
+				fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
+			}
+			return err
+		}
+	}
+	err := c.r.persistAgentRecord(c.dir, rec)
+	if err != nil && c.r != nil && c.r.opts.Log != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
+	}
+	return err
+}
+
 // persistRecord requires wmu, so an immediate write also flushes deferred sends
 // without letting an older copy overwrite a newer change.
 func (c *conv) persistRecord() error {
@@ -1302,19 +1325,8 @@ func (c *conv) persistRecord() error {
 		c.recordDirty = true
 		return nil
 	}
-	rec := c.record()
-	if c.onPersistRecord != nil {
-		if err := c.onPersistRecord(rec); err != nil {
-			c.recordDirty = true
-			fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
-			return err
-		}
-	}
-	err := c.r.persistAgentRecord(c.dir, rec)
+	err := c.writeRecord(c.record())
 	c.recordDirty = err != nil
-	if err != nil {
-		fmt.Fprintf(c.r.opts.Log, "agent %s: record write: %v\n", rec.ReplyID, err)
-	}
 	return err
 }
 

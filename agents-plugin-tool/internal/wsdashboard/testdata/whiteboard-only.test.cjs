@@ -77,11 +77,12 @@ function summary(key, replies, plain) {
   return new El("details", a, [new El("span", { "data-conv-turn-folded": "", hidden: "" }), new El("div", { "data-conv-turn-drawer": "" })]);
 }
 
-function load({ capable = true, stored = null, serverWbonly = null, postFn = null } = {}) {
+function load({ capable = true, stored = null, serverWbonly = null, serverRev = null, postFn = null } = {}) {
   const box = new El("div", { class: "centries" });
   const btn = capable ? new El("button", { id: "wbonly", "aria-pressed": serverWbonly === true ? "true" : "false" }) : null;
-  const convlive = new El("div", { id: "r-convlive" },
-    serverWbonly === null ? [] : [new El("div", { class: "conv clive", "data-wbonly": serverWbonly ? "1" : "0" })]);
+  const cliveAttrs = serverWbonly === null ? null : { class: "conv clive", "data-wbonly": serverWbonly ? "1" : "0" };
+  if (cliveAttrs && serverRev !== null) cliveAttrs["data-wbonly-rev"] = String(serverRev);
+  const convlive = new El("div", { id: "r-convlive" }, cliveAttrs ? [new El("div", cliveAttrs)] : []);
   const byId = { wbonly: btn };
   const store = new Map(stored ? [["ws.dashboard.whiteboardFirst.r1", stored]] : []);
   const calls = [];
@@ -638,4 +639,90 @@ test("wbSyncFromServer syncs idle changes, skips in-flight toggles, and ignores 
   ctx.api.wbSyncFromServer();
   assert.equal(ctx.api.wbOnlyOn(), false);
   assert.equal(warnings.length, 0);
+});
+
+test("monotonic data-wbonly-rev syncs coalesced multi-tab flips and ignores stale pre-POST SSE frames", () => {
+  const pending = [];
+  const { ctx, btn, convlive, store, warnings } = load({
+    serverWbonly: false,
+    serverRev: 100,
+    postFn: (_r, _b, done) => pending.push(done),
+  });
+  const clive = convlive.querySelector(".clive");
+
+  // (a) Tab A toggles ON -> POST succeeds (rev 101) -> Tab B flips OFF (rev 102)
+  // before Tab A ever sees data-wbonly="1" -> Tab A receives data-wbonly="0"
+  // with newer rev 102 and syncs cleanly to OFF.
+  btn.click();
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  pending.shift()(true, { whiteboard_only: true, whiteboard_only_rev: 101 });
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+
+  // (b) Stale pre-POST SSE frame (rev 100, value 0) arriving after POST must be
+  // ignored with zero DOM writes and must NOT revert Tab A.
+  const beforeStale = writes.n;
+  clive.attrs["data-wbonly"] = "0";
+  clive.attrs["data-wbonly-rev"] = "100";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), true, "stale pre-POST SSE rev must not revert Tab A");
+  assert.equal(writes.n, beforeStale, "stale SSE tick must be write-free");
+
+  // Same-rev SSE echo (rev 101, value 1) is also write-free.
+  clive.attrs["data-wbonly"] = "1";
+  clive.attrs["data-wbonly-rev"] = "101";
+  ctx.api.wbSyncFromServer();
+  assert.equal(writes.n, beforeStale, "same-rev SSE echo must be write-free");
+
+  // Coalesced Tab B flip OFF (rev 102, value 0) has rev > 101 -> syncs Tab A OFF.
+  clive.attrs["data-wbonly"] = "0";
+  clive.attrs["data-wbonly-rev"] = "102";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), false, "newer rev from Tab B must sync Tab A OFF");
+  assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
+  assert.equal(warnings.length, 0);
+});
+
+test("monotonic rev handles in-flight SSE racing ahead of POST and rapid double-click rollback", () => {
+  const pending = [];
+  const { ctx, btn, convlive, store, warnings } = load({
+    serverWbonly: false,
+    serverRev: 200,
+    postFn: (_r, _b, done) => pending.push(done),
+  });
+  const clive = convlive.querySelector(".clive");
+
+  // Tab A clicks ON (POST 1 in flight -> server rev 201), Tab B flips OFF (rev 202),
+  // and SSE rev 202 arrives BEFORE POST 1's response (rev 201).
+  btn.click();
+  assert.equal(ctx.api.wbOnlyOn(), true);
+  clive.attrs["data-wbonly"] = "0";
+  clive.attrs["data-wbonly-rev"] = "202";
+  ctx.api.wbSyncFromServer();
+  assert.equal(ctx.api.wbOnlyOn(), true, "in-flight toggle waits for POST settlement");
+  pending.shift()(true, { whiteboard_only: true, whiteboard_only_rev: 201 });
+  assert.equal(ctx.api.wbOnlyOn(), false, "POST settles to newer SSE rev 202 (OFF)");
+  assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
+
+  // Rapid double-click with revs: first succeeds (rev 203, true), second fails -> reverts to true.
+  btn.click();
+  btn.click();
+  pending.shift()(true, { whiteboard_only: true, whiteboard_only_rev: 203 });
+  pending.shift()(false, "persist error");
+  assert.equal(ctx.api.wbOnlyOn(), true, "second failure reverts to rev-203 confirmed true");
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+  assert.equal(warnings.length, 1);
+
+  // Rapid double-click executed out of order on server (click 2 gets rev 204 OFF,
+  // click 1 gets rev 205 ON and returns second): once drained, UI reconciles to rev 205 (ON).
+  btn.click(); // seq+1 -> OFF
+  btn.click(); // seq+2 -> ON
+  const firstDone = pending.shift();
+  const secondDone = pending.shift();
+  secondDone(true, { whiteboard_only: false, whiteboard_only_rev: 204 });
+  assert.equal(ctx.api.wbOnlyOn(), false);
+  firstDone(true, { whiteboard_only: true, whiteboard_only_rev: 205 });
+  assert.equal(ctx.api.wbOnlyOn(), true, "drained out-of-order responses settle to highest server rev");
+  assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
+  assert.equal(warnings.length, 1);
 });

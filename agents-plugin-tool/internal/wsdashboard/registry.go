@@ -521,6 +521,7 @@ func retainsPiHistory(harness string) bool {
 // session's, and whether the runner still serves it.
 type agentRecordEnd struct {
 	Lead           bool   `json:"lead"`
+	CompanionRole  string `json:"companion_role"`
 	WhiteboardOnly bool   `json:"whiteboard_only"`
 	ClosedAt       string `json:"closed_at"`
 	HandedOffAt string `json:"handed_off_at"`

@@ -16,7 +16,8 @@ type whiteboardOnlyRequest struct {
 }
 
 type whiteboardOnlyResponse struct {
-	WhiteboardOnly bool `json:"whiteboard_only"`
+	WhiteboardOnly    bool  `json:"whiteboard_only"`
+	WhiteboardOnlyRev int64 `json:"whiteboard_only_rev,omitempty"`
 }
 
 func parseWhiteboardOnlyRequest(raw []byte) (bool, error) {
@@ -71,7 +72,8 @@ func (d *Daemon) handleWhiteboardOnly(w http.ResponseWriter, r *http.Request, re
 		http.Error(w, "malformed request body", http.StatusBadRequest)
 		return
 	}
-	if err := host.SetWhiteboardOnlyState(replyID, enabled); err != nil {
+	rev, err := host.SetWhiteboardOnlyState(replyID, enabled)
+	if err != nil {
 		var statusErr interface{ HTTPStatus() int }
 		if errors.As(err, &statusErr) {
 			http.Error(w, err.Error(), statusErr.HTTPStatus())
@@ -81,5 +83,8 @@ func (d *Daemon) handleWhiteboardOnly(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, whiteboardOnlyResponse{WhiteboardOnly: enabled})
+	writeJSON(w, http.StatusOK, whiteboardOnlyResponse{
+		WhiteboardOnly:    enabled,
+		WhiteboardOnlyRev: rev,
+	})
 }
