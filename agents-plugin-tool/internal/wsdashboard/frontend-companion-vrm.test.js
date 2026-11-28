@@ -2412,3 +2412,125 @@ test("vrm-props projectLaptopBounds projects 3D Box3 corners and returns null wh
   assert.equal(props.projectLaptopBounds(camera, { left: 0, top: 700, width: 280, height: 240 }, { left: 0, top: 700, width: 280, height: 240 }, true), null, "hidden laptop must return null bounds");
   props.dispose();
 });
+
+test("VRM rig buffers early triggerBreakout before coLead init as timed breakout and clears on abortBreakout/setRenderMode", async () => {
+  const makeHarness = () => {
+    const fakeThree = makeFakeVrmRuntime("1");
+    const doc = {
+      documentElement: { dataset: { rid: "s1" }, getAttribute: () => "s1" },
+      createElement: tag => makeFakeElement(tag, doc),
+      addEventListener() {}
+    };
+    const { C } = loadCompanion({
+      document: doc,
+      window: { innerWidth: 1680, innerHeight: 960, devicePixelRatio: 2, addEventListener() {} },
+      fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
+    });
+    let resolveRuntime;
+    C.vrmRuntimeLoader = () => new Promise(resolve => { resolveRuntime = () => resolve(fakeThree.runtime); });
+    const container = makeFakeElement("div", doc);
+    const modeChanges = [];
+    const rig = C.makeVrmRig(
+      { id: "vrm-early-breakout", rev: "r1", renderer: "vrm", modelFile: "a.vrm", manifest: {}, expressionMap: {}, animations: {} },
+      { onRenderModeChange: m => modeChanges.push(m) }
+    );
+    return { rig, container, modeChanges, resolveRuntime: () => resolveRuntime() };
+  };
+
+  // 1. Early timed triggerBreakout("roam", { duration: 2 }) while coLead === null
+  //    stays docked until init, replays as timed (manualOverride === false), and auto-returns to docked.
+  {
+    const { rig, container, modeChanges, resolveRuntime } = makeHarness();
+    const mountPromise = rig.mount(container, {
+      width: 280, height: 240, dpr: 2,
+      viewport: { width: 1680, height: 960, dpr: 2 },
+      anchorRect: { left: 0, top: 694, width: 280, height: 240 }
+    });
+    assert.equal(rig.getCoLeadState(), null);
+    assert.equal(rig.triggerBreakout("roam", { duration: 2, reason: "early-test" }), "docked");
+    assert.equal(rig.getRenderMode(), "docked", "early triggerBreakout must not pollute renderMode before coLead init");
+    assert.equal(container.dataset.renderMode, "docked");
+    assert.deepEqual(modeChanges, []);
+
+    resolveRuntime();
+    await mountPromise;
+
+    assert.equal(rig.getRenderMode(), "roam", "buffered breakout must replay once coLead initializes");
+    assert.equal(container.dataset.renderMode, "roam");
+    const initState = rig.getCoLeadState();
+    assert.equal(initState.breakoutActive, true);
+    assert.equal(initState.breakoutMode, "roam");
+    assert.equal(initState.breakout.manualOverride, false, "replayed breakout must be timed, never manualOverride=true");
+    assert.deepEqual(modeChanges, ["roam"]);
+
+    const view = rig.view("stand", null, "idle", []);
+    for (let i = 1; i <= 48; i++) {
+      view.render(i * 0.05, { x: 0, y: 0 }, null, {});
+    }
+    assert.equal(rig.getRenderMode(), "docked", "timed roam breakout must automatically return to docked");
+    assert.equal(container.dataset.renderMode, "docked");
+    assert.equal(rig.getCoLeadState().breakoutActive, false);
+    assert.equal(rig.getCoLeadState().breakout.manualOverride, false);
+    assert.deepEqual(modeChanges, ["roam", "docked"]);
+    rig.dispose();
+  }
+
+  // 2. abortBreakout() before coLead init cancels the buffered breakout and keeps renderMode docked.
+  {
+    const { rig, container, modeChanges, resolveRuntime } = makeHarness();
+    const mountPromise = rig.mount(container, {
+      width: 280, height: 240, dpr: 2,
+      viewport: { width: 1680, height: 960, dpr: 2 },
+      anchorRect: { left: 0, top: 694, width: 280, height: 240 }
+    });
+    rig.triggerBreakout("roam", { duration: 2 });
+    assert.equal(rig.abortBreakout("test-cancel"), true, "abortBreakout must report cancelling buffered breakout");
+    assert.equal(rig.getRenderMode(), "docked");
+    assert.equal(container.dataset.renderMode, "docked");
+
+    resolveRuntime();
+    await mountPromise;
+
+    assert.equal(rig.getRenderMode(), "docked");
+    assert.equal(container.dataset.renderMode, "docked");
+    assert.equal(rig.getCoLeadState().breakoutActive, false);
+    assert.equal(rig.getCoLeadState().breakout.manualOverride, false);
+    assert.deepEqual(modeChanges, []);
+    rig.dispose();
+  }
+
+  // 3. setRenderMode("docked") drops buffered breakout; explicit setRenderMode("bleed") remains manual.
+  {
+    const { rig, container, resolveRuntime } = makeHarness();
+    const mountPromise = rig.mount(container, {
+      width: 280, height: 240, dpr: 2,
+      viewport: { width: 1680, height: 960, dpr: 2 },
+      anchorRect: { left: 0, top: 694, width: 280, height: 240 }
+    });
+    rig.triggerBreakout("roam", { duration: 2 });
+    assert.equal(rig.setRenderMode("docked"), "docked");
+    resolveRuntime();
+    await mountPromise;
+    assert.equal(rig.getRenderMode(), "docked");
+    assert.equal(rig.getCoLeadState().breakoutActive, false);
+    rig.dispose();
+
+    const m2 = makeHarness();
+    const mp2 = m2.rig.mount(m2.container, {
+      width: 280, height: 240, dpr: 2,
+      viewport: { width: 1680, height: 960, dpr: 2 },
+      anchorRect: { left: 0, top: 694, width: 280, height: 240 }
+    });
+    m2.rig.triggerBreakout("roam", { duration: 2 });
+    assert.equal(m2.rig.setRenderMode("bleed"), "bleed");
+    m2.resolveRuntime();
+    await mp2;
+    assert.equal(m2.rig.getRenderMode(), "bleed");
+    assert.equal(m2.rig.getCoLeadState().breakout.manualOverride, true, "explicit setRenderMode must keep manualOverride=true");
+    const view = m2.rig.view("stand", null, "idle", []);
+    for (let i = 1; i <= 60; i++) view.render(i * 0.05, { x: 0, y: 0 }, null, {});
+    assert.equal(m2.rig.getRenderMode(), "bleed");
+    assert.equal(m2.rig.setRenderMode("docked"), "docked");
+    m2.rig.dispose();
+  }
+});

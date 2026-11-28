@@ -597,6 +597,7 @@
     let viewport = { width: LOGICAL_W, height: LOGICAL_H, dpr: 1 };
     let anchorRect = { left: 0, top: 0, width: LOGICAL_W, height: LOGICAL_H, right: LOGICAL_W, bottom: LOGICAL_H };
     let renderMode = "docked"; // "docked" | "bleed" | "roam"
+    let manualRenderMode = "docked"; // explicit setRenderMode() target ("docked" | "bleed" | "roam")
     let bleedPadding = { ...DEFAULT_BLEED_PADDING };
     let activeScissorRect = { left: 0, top: 0, width: LOGICAL_W, height: LOGICAL_H };
     let prevScissorRect = null;
@@ -611,7 +612,7 @@
     let activePose = "stand", activeGesture = null, activeExpression = "idle";
     let rawPose = "stand", rawGesture = null;
     let activeBeatMeta = null;
-    let pendingAccent = null, pendingCoLeadBeat = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
+    let pendingAccent = null, pendingCoLeadBeat = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "", pendingBreakout = null;
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
     // Arrival order of the buffered gesture and phone state (0 = none).
     let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
@@ -702,6 +703,22 @@
 
     function disposeRendererOnly(forceLoss) {
       disposeVrmOnly();
+      if (forceLoss) {
+        pendingBreakout = null;
+        manualRenderMode = "docked";
+        renderMode = "docked";
+        bleedPadding = { ...DEFAULT_BLEED_PADDING };
+      } else if (renderMode !== manualRenderMode) {
+        renderMode = manualRenderMode;
+        if (renderMode === "docked") bleedPadding = { ...DEFAULT_BLEED_PADDING };
+        syncSlotStyleVars();
+        refreshChromeBounds();
+        if (overlayMode && renderMode === "docked") {
+          activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
+        }
+        invalidateBounds();
+        if (!disposed) options.onRenderModeChange?.(renderMode);
+      }
       if (coLead) {
         try { coLead.dispose(); } catch (_) { /* ignore */ }
         coLead = null;
@@ -876,7 +893,7 @@
         coLead = C.createVrmCoLead({ THREE, scene, camera });
         if (pack?.calibration) coLead.setCalibration?.(pack.calibration);
         if (clipRt) coLead.setSentinelDurations?.(clipRt.getDurations());
-        coLead.setBreakoutState?.(renderMode);
+        coLead.setBreakoutState?.(manualRenderMode);
         if (pendingInitialRid) coLead.syncInitialSession(pendingInitialRid);
         if (pendingSessionSwitch) {
           coLead.onSessionSwitch(pendingSessionSwitch.rid, pendingSessionSwitch.meta);
@@ -894,6 +911,18 @@
         if (gesture && pendingGestureOrder < pendingPhoneOrder) coLead.triggerGesture(gesture);
         if (pendingPhoneState !== null) coLead.setPhoneState(pendingPhoneState);
         if (gesture && pendingGestureOrder >= pendingPhoneOrder) coLead.triggerGesture(gesture);
+        if (pendingBreakout) {
+          const br = pendingBreakout;
+          pendingBreakout = null;
+          const next = coLead.triggerBreakout?.(br.mode, br.spec);
+          if (next && next !== renderMode) {
+            renderMode = next;
+            syncSlotStyleVars();
+            refreshChromeBounds();
+            invalidateBounds();
+            options.onRenderModeChange?.(renderMode);
+          }
+        }
       }
 
       applyViewportResize(true);
@@ -1938,7 +1967,7 @@
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
         if (!rid) return coLead ? coLead.getCoLeadState() : null;
-        if (renderMode !== "docked") rigApi.abortBreakout("session-switch");
+        if (renderMode !== "docked" || pendingBreakout) rigApi.abortBreakout("session-switch");
         if (!coLead) {
           pendingSessionSwitch = { rid, meta };
           return {
@@ -1988,7 +2017,24 @@
         return coLead ? coLead.setMood?.(mood) : (C.vrmMotion?.normalizeMood?.(mood) || null);
       },
       triggerBreakout(mode, spec) {
-        const next = coLead ? coLead.triggerBreakout?.(mode, spec) : (mode === "bleed" || mode === "roam" ? mode : "docked");
+        const norm = mode === "bleed" || mode === "roam" ? mode : "docked";
+        if (!coLead) {
+          if (norm === "docked") {
+            pendingBreakout = null;
+            if (renderMode !== "docked") rigApi.abortBreakout(spec?.reason || "docked");
+            return "docked";
+          }
+          // Buffer timed breakouts until coLead mounts instead of polluting
+          // renderMode (which initSceneAndRenderer passes to setManualMode).
+          pendingBreakout = {
+            mode: norm,
+            spec: spec && typeof spec === "object" ? { ...spec } : undefined
+          };
+          return renderMode;
+        }
+        pendingBreakout = null;
+        manualRenderMode = "docked";
+        const next = coLead.triggerBreakout?.(mode, spec) ?? "docked";
         if (next && next !== renderMode) {
           renderMode = next;
           syncSlotStyleVars();
@@ -1999,6 +2045,9 @@
         return next || "docked";
       },
       abortBreakout(reason) {
+        const hadPending = !!pendingBreakout;
+        pendingBreakout = null;
+        manualRenderMode = "docked";
         const was = coLead ? !!coLead.abortBreakout?.(reason) : false;
         const changed = renderMode !== "docked";
         renderMode = "docked";
@@ -2023,7 +2072,7 @@
         }
         invalidateBounds();
         if (changed || was) options.onRenderModeChange?.("docked");
-        return was || changed;
+        return was || changed || hadPending;
       },
       setViewport(vw, vh, nextDpr) {
         const nextW = Number.isFinite(vw) && vw > 0 ? Math.max(64, Math.round(vw)) : viewport.width;
@@ -2069,6 +2118,8 @@
       },
       setRenderMode(mode) {
         const next = mode === "bleed" || mode === "roam" ? mode : "docked";
+        pendingBreakout = null;
+        manualRenderMode = next;
         if (renderMode === next) return renderMode;
         renderMode = next;
         syncSlotStyleVars();
