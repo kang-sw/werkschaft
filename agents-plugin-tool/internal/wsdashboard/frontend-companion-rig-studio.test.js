@@ -177,7 +177,7 @@ test("rigStudio validates keys, descriptions, and pack authorability rules", () 
 });
 
 test("Settings companion Open Studio button enables only for authorable local VRM packs", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion.js"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion-packs.js"), "utf8");
   assert.match(src, /function studioEligibility\(pack\)/);
   assert.match(src, /\/companion\/studio\?pack=/);
   assert.match(src, /dataset\.companionOpenStudio/);

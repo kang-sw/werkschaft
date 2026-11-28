@@ -102,7 +102,15 @@ function setup({
     window: win, document: doc, URL, URLSearchParams, AbortController, fetch,
     Option: class { constructor(text, value, _ds, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = !!selected; } }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion.js"), "utf8"), context);
+  for (const file of [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), context);
+  }
   const mod = win.WsSettingsCompanion;
 
   const tr = (k, ...a) => a.length ? k + ":" + a.join("|") : k;
