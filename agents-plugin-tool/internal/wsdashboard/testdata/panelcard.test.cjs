@@ -10,7 +10,10 @@ const gallerySrc = fs.readFileSync(path.join(__dirname, '../assets/gallery.js'),
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const panelSrc = fs.readFileSync(path.join(__dirname, '../assets/panelcard.js'), 'utf8');
 const framesSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-frames.js'), 'utf8');
-const boardSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-board.js'), 'utf8');
+const boardSrc = [
+  'dashboard-board.js',
+  'dashboard-board-mount.js',
+].map(f => fs.readFileSync(path.join(__dirname, '../assets', f), 'utf8')).join('');
 const boardCssSrc = fs.readFileSync(path.join(__dirname, '../assets/dashboard-board.css'), 'utf8');
 
 function makeClassList(el) {

@@ -6,7 +6,12 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const streamViewSrc = readAssetSource('wswhiteboard', 'stream-view.js');

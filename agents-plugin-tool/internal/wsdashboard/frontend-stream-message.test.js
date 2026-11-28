@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 
 const viewSource = fs.readFileSync(path.join(__dirname, '../wswhiteboard/assets/stream-view.js'), 'utf8');
-const boardSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board.js'), 'utf8');
+const boardSource = fs.readFileSync(path.join(__dirname, 'assets/dashboard-board-staging.js'), 'utf8');
 const keepStart = boardSource.indexOf('  function boardKeep(nodes) {');
 const keepEnd = boardSource.indexOf('\n  }', keepStart) + '\n  }'.length;
 assert.ok(keepStart >= 0 && keepEnd > keepStart, 'boardKeep source located');

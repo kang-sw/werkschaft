@@ -33,7 +33,12 @@ const railJs = readAssetSource('wswhiteboard', 'rail.js');
 const galleryJs = readAssetSource('wsdashboard', 'gallery.js');
 const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
-const anchorJs = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorJs = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const dialJs = readAssetSource('wsdashboard', 'dashboard-board-dial.js');
 const framesJs = readAssetSource('wsdashboard', 'dashboard-frames.js');
 
