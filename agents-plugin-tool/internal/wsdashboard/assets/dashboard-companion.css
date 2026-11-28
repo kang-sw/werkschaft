@@ -302,6 +302,10 @@
   width: 100vw;
   height: 100vh;
 }
+.ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="bleed"],
+.ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="roam"] {
+  clip-path: inset(var(--vrm-chrome-top, 0px) 0px var(--vrm-chrome-bottom, 26px) 0px);
+}
 .ws-companion-vrm-wrap[data-render-mode="bleed"] .ws-companion-vrm-canvas-wrap,
 .ws-companion-vrm-wrap[data-render-mode="roam"] .ws-companion-vrm-canvas-wrap {
   -webkit-mask-image: none;

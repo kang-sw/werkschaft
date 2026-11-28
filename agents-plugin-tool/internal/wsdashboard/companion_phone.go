@@ -126,6 +126,7 @@ type CompanionPhoneSnapshot struct {
 	UnreadAgent        int                        `json:"unreadAgent"`
 	Tier1Summary       []string                   `json:"tier1Summary"`
 	RotationMeta       CompanionPhoneRotationMeta `json:"rotationMeta"`
+	Mood               *CompanionMoodPayload      `json:"mood,omitempty"`
 }
 
 // CompanionPhoneReadResult is returned to MCP callers of phone_pickup / phone_read.
@@ -146,6 +147,7 @@ type CompanionPhoneStore struct {
 	now                func() time.Time
 	holderAlive        func(holder string) bool
 	onUserMessage      func(CompanionPhoneMessage)
+	moodProvider       func() *CompanionMoodPayload
 	seq                uint64
 	msgSeq             uint64
 	state              string
@@ -209,6 +211,10 @@ func (s *CompanionPhoneStore) snapshotLocked() CompanionPhoneSnapshot {
 		p := s.pendingApprovals[0]
 		pending = &p
 	}
+	var mood *CompanionMoodPayload
+	if s.moodProvider != nil {
+		mood = s.moodProvider()
+	}
 	return CompanionPhoneSnapshot{
 		Seq:                s.seq,
 		Epoch:              s.epoch,
@@ -230,6 +236,7 @@ func (s *CompanionPhoneStore) snapshotLocked() CompanionPhoneSnapshot {
 			MaxTurns:   companionPoolMaxTurns,
 			SummaryCap: companionPhoneMaxSummaries,
 		},
+		Mood: mood,
 	}
 }
 
@@ -270,6 +277,25 @@ func (s *CompanionPhoneStore) SetHolderAlive(fn func(holder string) bool) {
 func (s *CompanionPhoneStore) SetOnUserMessage(fn func(CompanionPhoneMessage)) {
 	s.mu.Lock()
 	s.onUserMessage = fn
+	s.mu.Unlock()
+}
+
+// SetMoodProvider installs an optional zero-I/O mood snapshot callback stamped
+// onto every CompanionPhoneSnapshot (additive T0 field).
+func (s *CompanionPhoneStore) SetMoodProvider(fn func() *CompanionMoodPayload) {
+	s.mu.Lock()
+	s.moodProvider = fn
+	s.payload = nil
+	s.mu.Unlock()
+}
+
+// SetMoodProviderIfNil installs fn only when no mood provider is set yet.
+func (s *CompanionPhoneStore) SetMoodProviderIfNil(fn func() *CompanionMoodPayload) {
+	s.mu.Lock()
+	if s.moodProvider == nil && fn != nil {
+		s.moodProvider = fn
+		s.payload = nil
+	}
 	s.mu.Unlock()
 }
 
@@ -1542,6 +1568,7 @@ func (d *Daemon) handleCompanionPhoneThread(w http.ResponseWriter, r *http.Reque
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
 	writeJSON(w, http.StatusOK, d.companionPhone.Snapshot())
 }
 
@@ -1569,12 +1596,14 @@ func (d *Daemon) handleCompanionPhoneSend(w http.ResponseWriter, r *http.Request
 		http.Error(w, "invalid companion phone payload", http.StatusBadRequest)
 		return
 	}
+	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
 	msg, snap, err := d.companionPhone.EnqueueUserMessage(body.Text)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	d.ObserveCompanionMood(CompanionMoodEventUserMessage)
+	mood := d.ObserveCompanionMood(CompanionMoodEventUserMessage)
+	snap.Mood = mood.Payload()
 	d.PublishCompanionCommand(CompanionCommand{
 		SessionID: companionPhoneBroadcastSession,
 		Gesture:   "phone_buzz",

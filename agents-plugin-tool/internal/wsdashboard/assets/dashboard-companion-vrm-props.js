@@ -161,8 +161,10 @@
     let baseVisH = 0.85;
     let baseVisHalfW = 0.45;
     let phoneBasePos = { x: 0.25, y: 0, z: 0 };
-    const liveLaptopOffset = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
-    let livePhonePose = { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG };
+    const laptopSpring = C.vrmMotion?.createSpringSet?.(["dx", "dy", "dz", "rx", "ry", "rz"]) || null;
+    const phoneSpring = C.vrmMotion?.createSpringSet?.(["x", "y", "z", "rx", "ry", "rz"], { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG }) || null;
+    const liveLaptopOffset = laptopSpring ? laptopSpring.values : { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
+    let livePhonePose = phoneSpring ? phoneSpring.values : { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG };
     let phonePoseInitialized = false;
     let lidTopWorldY = 0;
     let lidTopWorldZ = 0;
@@ -754,14 +756,9 @@
         const ps = lidScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         if (!phonePoseInitialized) {
-          livePhonePose = {
-            x: phoneBasePos.x,
-            y: phoneBasePos.y,
-            z: phoneBasePos.z,
-            rx: -46 * DEG,
-            ry: state.phoneFaceDown ? 168 * DEG : -12 * DEG,
-            rz: -6 * DEG
-          };
+          const initPose = { x: phoneBasePos.x, y: phoneBasePos.y, z: phoneBasePos.z, rx: -46 * DEG, ry: state.phoneFaceDown ? 168 * DEG : -12 * DEG, rz: -6 * DEG };
+          if (phoneSpring) phoneSpring.snap(initPose);
+          else Object.assign(livePhonePose, initPose);
           phonePoseInitialized = true;
         }
         applyPhoneTransform();
@@ -798,31 +795,23 @@
     function updateVisuals(params) {
       const { dt, accentHex, targetOffset, immediateOffset, phoneTarget, targetPhoneGlow, targetBuzzRingAlpha, targetGlow, emblemTarget } = params;
 
-      if (immediateOffset) {
-        liveLaptopOffset.dx = targetOffset.dx;
-        liveLaptopOffset.dy = targetOffset.dy;
-        liveLaptopOffset.dz = targetOffset.dz;
-        liveLaptopOffset.rx = targetOffset.rx;
-        liveLaptopOffset.ry = targetOffset.ry;
-        liveLaptopOffset.rz = targetOffset.rz;
+      if (laptopSpring) {
+        if (immediateOffset) laptopSpring.snap(targetOffset);
+        else laptopSpring.step(targetOffset, 15.0, dt);
+      } else if (immediateOffset) {
+        Object.assign(liveLaptopOffset, targetOffset);
       } else {
         const la = dampAlpha(9.5, dt);
-        liveLaptopOffset.dx += (targetOffset.dx - liveLaptopOffset.dx) * la;
-        liveLaptopOffset.dy += (targetOffset.dy - liveLaptopOffset.dy) * la;
-        liveLaptopOffset.dz += (targetOffset.dz - liveLaptopOffset.dz) * la;
-        liveLaptopOffset.rx += (targetOffset.rx - liveLaptopOffset.rx) * la;
-        liveLaptopOffset.ry += (targetOffset.ry - liveLaptopOffset.ry) * la;
-        liveLaptopOffset.rz += (targetOffset.rz - liveLaptopOffset.rz) * la;
+        for (const k of ["dx", "dy", "dz", "rx", "ry", "rz"]) liveLaptopOffset[k] += (targetOffset[k] - liveLaptopOffset[k]) * la;
       }
       applyLaptopTransform();
 
-      const phoneA = dampAlpha(11.0, dt);
-      livePhonePose.x += (phoneTarget.x - livePhonePose.x) * phoneA;
-      livePhonePose.y += (phoneTarget.y - livePhonePose.y) * phoneA;
-      livePhonePose.z += (phoneTarget.z - livePhonePose.z) * phoneA;
-      livePhonePose.rx += (phoneTarget.rx - livePhonePose.rx) * phoneA;
-      livePhonePose.ry += (phoneTarget.ry - livePhonePose.ry) * phoneA;
-      livePhonePose.rz += (phoneTarget.rz - livePhonePose.rz) * phoneA;
+      if (phoneSpring) {
+        phoneSpring.step(phoneTarget, 16.5, dt);
+      } else {
+        const phoneA = dampAlpha(11.0, dt);
+        for (const k of ["x", "y", "z", "rx", "ry", "rz"]) livePhonePose[k] += (phoneTarget[k] - livePhonePose[k]) * phoneA;
+      }
       applyPhoneTransform();
       if (phoneShadowMesh?.material) {
         const baseOpacity = phoneShadowMesh.material.userData?.studioOpacity ?? 0.3;

@@ -257,38 +257,51 @@
     const headPitch = Number.isFinite(params.headPitch) ? params.headPitch : 0;
     const headPitchCue = Number.isFinite(params.headPitchCue) ? params.headPitchCue : 0;
 
-    // Gentle alive breathing (slower and deeper when sleepy).
-    const breathFreq = 1.42 - sleepyW * 0.42 + workingW * 0.14;
-    const breath = Math.sin(t * breathFreq);
-    const sway = Math.sin(t * 0.68) * (1 - workingW * 0.45 - sleepyW * 0.3 - dizzyW * 0.8 - phoneHoldW * 0.65);
+    const phases = params.phases || null;
+    const moodProfile = params.moodProfile || null;
+    const postureTension = clamp(moodProfile?.postureTension || 0, 0, 1);
+    const postureSoftening = clamp(moodProfile?.postureSoftening || 0, 0, 1);
 
-    // Organic multi-harmonic alternating left/right keystroke cadence.
+    // Gentle alive breathing via monotonic phase accumulator (zero phase jump on cadence change).
+    const breathFreq = 1.42 - sleepyW * 0.42 + workingW * 0.14;
+    const breath = Math.sin(Number.isFinite(phases?.breath) ? phases.breath : t * breathFreq);
+    const swayPhase = Number.isFinite(phases?.sway) ? phases.sway : t * 0.68;
+    const sway = Math.sin(swayPhase) * (1 - workingW * 0.45 - sleepyW * 0.3 - dizzyW * 0.8 - phoneHoldW * 0.65);
+
+    // Organic multi-harmonic alternating left/right keystroke cadence (phase-accumulated).
     const keyMask = clamp(1 - phoneHoldW * 0.95 - knockJoltW * 0.9 - annoyedTapW * 0.9, 0, 1);
     const rate = 6.2 + workingW * 3.4;
-    const tapL = (Math.sin(t * rate) * 0.62 + Math.sin(t * rate * 1.73 + 0.9) * 0.38) * typingW * keyMask;
-    const tapR = (Math.sin(t * rate + Math.PI * 0.92) * 0.62 + Math.sin(t * rate * 1.61 + 2.4) * 0.38) * typingW * keyMask;
-    const wristL = Math.sin(t * rate * 1.15 + 0.4) * typingW * keyMask;
-    const wristR = Math.sin(t * rate * 1.15 + 3.4) * typingW * keyMask;
+    const typingPhase = Number.isFinite(phases?.typing) ? phases.typing : t * rate;
+    const tapL = (Math.sin(typingPhase) * 0.62 + Math.sin(typingPhase * 1.73 + 0.9) * 0.38) * typingW * keyMask;
+    const tapR = (Math.sin(typingPhase + Math.PI * 0.92) * 0.62 + Math.sin(typingPhase * 1.61 + 2.4) * 0.38) * typingW * keyMask;
+    const wristL = Math.sin(typingPhase * 1.15 + 0.4) * typingW * keyMask;
+    const wristR = Math.sin(typingPhase * 1.15 + 3.4) * typingW * keyMask;
 
-    // Cozy forward seated lean while typing; straightens crisply on knock startle or phone lift.
+    // Cozy forward seated lean while typing; straightens crisply on knock startle, stress tension, or phone lift.
     const leanScale = clamp(1 - glanceW * 0.65 - reactionW * 0.45 - dizzyW * 0.50 - phoneHoldW * 0.55 - knockJoltW * 0.9, 0.10, 1);
-    const dizzySpineYaw = Math.sin(dizzyPhaseT * 3.6) * 2.6 * DEG * dizzyW;
-    const dizzySpineRoll = Math.cos(dizzyPhaseT * 3.6) * 2.4 * DEG * dizzyW;
+    const dizzyAng = Number.isFinite(phases?.dizzy) && dizzyW > 0.01 ? phases.dizzy : dizzyPhaseT * 3.6;
+    const dizzySpineYaw = Math.sin(dizzyAng) * 2.6 * DEG * dizzyW;
+    const dizzySpineRoll = Math.cos(dizzyAng) * 2.4 * DEG * dizzyW;
     const swapTorsoYaw = swapSweep * 3.4 * DEG;
     const phoneTorsoYaw = 3.2 * DEG * phoneHoldW - 2.2 * DEG * annoyedTapW;
     const phoneTorsoRoll = -2.4 * DEG * phoneHoldW + 3.5 * DEG * phoneMerongW;
-    const spinePitch = (0.036 + workingW * 0.014) * leanScale + sleepyW * 0.030 - knockJoltW * 0.055 + breath * 0.010;
-    const chestPitch = (0.028 + workingW * 0.012) * leanScale + sleepyW * 0.022 - knockJoltW * 0.045 + breath * 0.015;
+    const tensionStraighten = postureTension * 0.016 * (1 - sleepyW);
+    const softenLean = postureSoftening * 0.012 * (1 - knockJoltW);
+    const spinePitch = (0.036 + workingW * 0.014) * leanScale + sleepyW * 0.030 - knockJoltW * 0.055 - tensionStraighten + softenLean + breath * 0.010;
+    const chestPitch = (0.028 + workingW * 0.012) * leanScale + sleepyW * 0.022 - knockJoltW * 0.045 - tensionStraighten * 0.7 + softenLean * 0.7 + breath * 0.015;
     const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008;
 
     // Anime head-tilt on glance-up (+/-7.6 deg), figure-eight sway when dizzy,
-    // plus gentle follow-through roll during laptop swaps.
+    // plus gentle follow-through roll during laptop swaps and empathetic softening.
     const glanceRoll = tiltDir * 0.132 * glanceW;
-    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(t * 0.48) * 0.014 * workingW * (1 - glanceW);
-    const sleepyNod = sleepyW * (0.125 + Math.sin(t * 0.82) * 0.035);
+    const idleRollPhase = Number.isFinite(phases?.idleRoll) ? phases.idleRoll : t * 0.48;
+    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.014 * workingW * (1 - glanceW);
+    const sleepyNodPhase = Number.isFinite(phases?.sleepyNod) ? phases.sleepyNod : t * 0.82;
+    const sleepyNod = sleepyW * (0.125 + Math.sin(sleepyNodPhase) * 0.035);
+    const empathyHeadRoll = postureSoftening * 0.028 * tiltDir * (1 - glanceW - dizzyW - phoneMerongW);
 
     const totalPitch = headPitch + headPitchCue + sleepyNod;
-    const totalRoll = glanceRoll + extraHeadRoll;
+    const totalRoll = glanceRoll + extraHeadRoll + empathyHeadRoll;
     const neckPitch = totalPitch * 0.40;
     const craniumPitch = totalPitch * 0.60;
     const neckYaw = headYaw * 0.36;
@@ -297,10 +310,10 @@
     const craniumRoll = totalRoll * 0.65 + idleRoll * (1 - dizzyW - phoneMerongW * 0.8);
 
     // Relaxed lowered shoulders rolled subtly forward toward desk, lifting gently
-    // on knock jolt or when raising hand with the smartphone.
-    const shForward = 0.048 * (1 - sleepyW * 0.45 - dizzyW * 0.28);
-    const shDrop = 0.046 + sleepyW * 0.018;
-    const dizzyShWave = Math.sin(dizzyPhaseT * 3.6 + 0.6) * 0.034 * dizzyW;
+    // on knock jolt, stress tension, or when raising hand with the smartphone.
+    const shForward = 0.048 * (1 - sleepyW * 0.45 - dizzyW * 0.28) + postureTension * 0.014;
+    const shDrop = 0.046 + sleepyW * 0.018 + postureSoftening * 0.014 - postureTension * 0.028;
+    const dizzyShWave = Math.sin(dizzyAng + 0.6) * 0.034 * dizzyW;
     const swapShLiftL = swapSweep * 0.032;
     const swapShLiftR = -swapSweep * 0.032;
     const joltShLift = knockJoltW * 0.095;
@@ -323,8 +336,10 @@
     const uYaw = 0.12 * activePoseBlend;
     const uDrop = 1.22 + sleepyW * 0.06 + dizzyW * 0.03;
 
-    const thumbBob = Math.sin(t * 10.5) * 0.022 * phoneTypingW;
-    const tapGlassPulse = Math.sin(t * 11.0) * 0.09 * annoyedTapW;
+    const thumbPhase = Number.isFinite(phases?.thumb) ? phases.thumb : t * 10.5;
+    const tapGlassPhase = Number.isFinite(phases?.tapGlass) ? phases.tapGlass : t * 11.0;
+    const thumbBob = Math.sin(thumbPhase) * 0.022 * phoneTypingW;
+    const tapGlassPulse = Math.sin(tapGlassPhase) * 0.09 * annoyedTapW;
 
     const lUpperBase = [
       uPitch + tapL * 0.015 - Math.max(0, swapSweep) * 0.05 - knockJoltW * 0.12,
@@ -609,22 +624,24 @@
   }
 
   function evalPhonePropTarget(p) {
-    const { activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow, elapsed, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY } = p;
+    const { activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow, elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY } = p;
     if (activePhoneStage === "buzz") {
-      const vib = Math.sin(elapsed * 52);
-      const vib2 = Math.cos(elapsed * 46);
+      const vib = Math.sin(Number.isFinite(phases?.phoneVibA) ? phases.phoneVibA : elapsed * 52);
+      const vib2 = Math.cos(Number.isFinite(phases?.phoneVibB) ? phases.phoneVibB : elapsed * 46);
+      const glow = 0.5 + 0.5 * Math.sin(Number.isFinite(phases?.phoneGlow) ? phases.phoneGlow : elapsed * 14);
       return {
         phoneTarget: { x: phoneBasePos.x + vib * baseScale * 0.016, y: phoneBasePos.y + Math.abs(vib2) * baseScale * 0.008, z: phoneBasePos.z + 0.005, rx: -32 * DEG, ry: -14 * DEG, rz: -6 * DEG + vib * 6.5 * DEG },
-        targetPhoneGlow: 0.95 + 0.30 * (0.5 + 0.5 * Math.sin(elapsed * 14)),
-        targetBuzzRingAlpha: 0.42 + 0.28 * (0.5 + 0.5 * Math.sin(elapsed * 14))
+        targetPhoneGlow: 0.95 + 0.30 * glow,
+        targetBuzzRingAlpha: 0.42 + 0.28 * glow
       };
     }
     if (wantPhoneHold) {
-      const thumbJiggle = wantPhoneTyping ? Math.sin(elapsed * 11) * baseScale * 0.006 : 0;
+      const thumbAng = Number.isFinite(phases?.thumb) ? phases.thumb : elapsed * 11;
+      const thumbJiggle = wantPhoneTyping ? Math.sin(thumbAng) * baseScale * 0.006 : 0;
       const heldX = basePos.x + Math.min(baseScale * 0.46, Math.max(baseScale * 0.34, baseVisHalfW - baseScale * 0.28));
       const heldY = lidTopWorldY + baseVisH * 0.195 + thumbJiggle;
       return {
-        phoneTarget: { x: heldX, y: heldY, z: basePos.z - baseScale * 0.03, rx: -8 * DEG, ry: 144 * DEG, rz: 12 * DEG + (wantPhoneTyping ? Math.sin(elapsed * 9) * 2.5 * DEG : 0) },
+        phoneTarget: { x: heldX, y: heldY, z: basePos.z - baseScale * 0.03, rx: -8 * DEG, ry: 144 * DEG, rz: 12 * DEG + (wantPhoneTyping ? Math.sin(thumbAng * 0.85) * 2.5 * DEG : 0) },
         targetPhoneGlow: 0.72,
         targetBuzzRingAlpha: 0.0
       };

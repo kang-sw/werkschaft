@@ -1,6 +1,8 @@
 package wsdashboard
 
 import (
+	"context"
+	"encoding/json"
 	"math"
 	"os"
 	"strings"
@@ -187,5 +189,136 @@ func TestCompanionMoodConcurrentRaceSafety(t *testing.T) {
 	wg.Wait()
 	if tracker.TickCount() != 400 {
 		t.Fatalf("TickCount = %d, want 400", tracker.TickCount())
+	}
+}
+
+func TestCompanionMoodWirePayloadBreakoutAndZeroDiskIO(t *testing.T) {
+	stateDir := t.TempDir()
+	now := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
+	d := &Daemon{dir: stateDir, home: t.TempDir()}
+	d.SetCompanionMoodClock(func() time.Time { return now })
+
+	// 1. CompanionMoodState.Payload() clamps and mirrors Label() across labels.
+	d.ObserveCompanionMood(CompanionMoodEventIdle)
+	d.ObserveCompanionMood(CompanionMoodEventIdle)
+	d.ObserveCompanionMood(CompanionMoodEventIdle)
+	d.ObserveCompanionMood(CompanionMoodEventIdle)
+	sleepyPayload := d.CompanionMoodSnapshot().Payload()
+	if sleepyPayload.Label != "sleepy" || sleepyPayload.Energy > 0.35 {
+		t.Fatalf("sleepy payload = %+v, want label=sleepy energy<=0.35", sleepyPayload)
+	}
+
+	// 2. PublishCompanionCommand auto-stamps Mood when omitted and preserves T0 breakout fields.
+	if ok := d.PublishCompanionCommand(CompanionCommand{
+		SessionID:      "alpha01",
+		Expression:     "happy",
+		Breakout:       "ROAM",
+		BreakoutTarget: "prop-fetch",
+		TTLms:          4000,
+	}); !ok {
+		t.Fatal("PublishCompanionCommand returned false")
+	}
+	_, rawCmd, _ := d.companionCommands.current()
+	var decodedCmd CompanionCommand
+	if err := json.Unmarshal(rawCmd, &decodedCmd); err != nil {
+		t.Fatalf("unmarshal published command: %v", err)
+	}
+	if decodedCmd.Breakout != "roam" || decodedCmd.BreakoutTarget != "prop-fetch" {
+		t.Fatalf("breakout fields = (%q, %q), want (roam, prop-fetch)", decodedCmd.Breakout, decodedCmd.BreakoutTarget)
+	}
+	if decodedCmd.Mood == nil || decodedCmd.Mood.Label != "sleepy" {
+		t.Fatalf("auto-stamped mood = %+v, want sleepy", decodedCmd.Mood)
+	}
+
+	// Unknown breakout values drop both Breakout and BreakoutTarget safely (T0 additive).
+	if ok := d.PublishCompanionCommand(CompanionCommand{
+		SessionID:      "alpha01",
+		Breakout:       "teleport",
+		BreakoutTarget: "mars",
+		TTLms:          2000,
+	}); !ok {
+		t.Fatal("PublishCompanionCommand(unknown breakout) returned false")
+	}
+	_, rawUnknown, _ := d.companionCommands.current()
+	var decodedUnknown CompanionCommand
+	if err := json.Unmarshal(rawUnknown, &decodedUnknown); err != nil {
+		t.Fatalf("unmarshal unknown breakout command: %v", err)
+	}
+	if decodedUnknown.Breakout != "" || decodedUnknown.BreakoutTarget != "" {
+		t.Fatalf("invalid breakout was not dropped: (%q, %q)", decodedUnknown.Breakout, decodedUnknown.BreakoutTarget)
+	}
+
+	// 3. PublishCompanionBrainState includes additive mood payload.
+	d.ObserveCompanionMood(CompanionMoodEventToolError)
+	d.ObserveCompanionMood(CompanionMoodEventToolError)
+	if seq := d.PublishCompanionBrainState("brain_work_start", "alpha01"); seq <= 0 {
+		t.Fatalf("PublishCompanionBrainState seq = %d, want > 0", seq)
+	}
+	_, rawBrains, _ := d.companionBrainStates.since(0)
+	if len(rawBrains) == 0 {
+		t.Fatal("companionBrainStates.since(0) returned empty")
+	}
+	var decodedBrain CompanionBrainStateEvent
+	if err := json.Unmarshal(rawBrains[len(rawBrains)-1], &decodedBrain); err != nil {
+		t.Fatalf("unmarshal brain state: %v", err)
+	}
+	if decodedBrain.Mood == nil || decodedBrain.Mood.Stress <= 0.25 {
+		t.Fatalf("brain state mood missing or unshifted: %+v", decodedBrain.Mood)
+	}
+
+	// 4. Phone snapshot includes additive mood when moodProvider is wired.
+	d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
+	snap := d.companionPhone.Snapshot()
+	if snap.Mood == nil || snap.Mood.Label == "" {
+		t.Fatalf("phone snapshot missing mood: %+v", snap)
+	}
+
+	// 5. parseCompanionReply parses valid breakout/breakout_target and drops invalid ones.
+	catalog := map[string][]string{"expression": {"happy", "idle"}}
+	parsed, ok := parseCompanionReply(`{"expression":"happy","breakout":"bleed","breakout_target":"rail-alert","ttl_ms":3000}`, catalog)
+	if !ok {
+		t.Fatal("parseCompanionReply valid breakout returned false")
+	}
+	if parsed.Breakout != "bleed" || parsed.BreakoutTarget != "rail-alert" {
+		t.Fatalf("parsed breakout = (%q, %q), want (bleed, rail-alert)", parsed.Breakout, parsed.BreakoutTarget)
+	}
+	parsedBad, ok := parseCompanionReply(`{"expression":"idle","breakout":"fly","breakout_target":"moon","ttl_ms":3000}`, catalog)
+	if !ok {
+		t.Fatal("parseCompanionReply invalid breakout returned false")
+	}
+	if parsedBad.Breakout != "" || parsedBad.BreakoutTarget != "" {
+		t.Fatalf("invalid breakout not sanitized: (%q, %q)", parsedBad.Breakout, parsedBad.BreakoutTarget)
+	}
+
+	// 6. CompanionAct passes additive breakout + auto-stamped mood through cosmetic broadcast.
+	res, err := d.CompanionAct(context.Background(), "owner-phase3", CompanionActRequest{
+		SessionID:      "alpha01",
+		Expression:     "happy",
+		Breakout:       "bleed",
+		BreakoutTarget: "rail-alert",
+		CosmeticOnly:   true,
+	})
+	if err != nil {
+		t.Fatalf("CompanionAct cosmetic bleed: %v", err)
+	}
+	if res.WakeReason != CompanionActWakeCosmetic {
+		t.Fatalf("CompanionAct wake_reason = %q, want %q", res.WakeReason, CompanionActWakeCosmetic)
+	}
+	_, rawAct, _ := d.companionCommands.current()
+	var decodedAct CompanionCommand
+	if err := json.Unmarshal(rawAct, &decodedAct); err != nil {
+		t.Fatalf("unmarshal act command: %v", err)
+	}
+	if decodedAct.Breakout != "bleed" || decodedAct.BreakoutTarget != "rail-alert" || decodedAct.Mood == nil {
+		t.Fatalf("CompanionAct command = %+v, want bleed + rail-alert + mood", decodedAct)
+	}
+
+	// Zero files created on disk across all mood/breakout wire operations.
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		t.Fatalf("ReadDir(stateDir): %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("mood/breakout wire paths created files in stateDir: %v", entries)
 	}
 }

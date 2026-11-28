@@ -34,9 +34,10 @@ type CompanionBrainInfo struct {
 // to a new replyId (e.g. user_message, brain_work_start, subagent_event,
 // brain_reply, brain_idle, handoff).
 type CompanionBrainStateEvent struct {
-	Kind    string `json:"kind"`
-	ReplyID string `json:"replyId"`
-	Seq     int64  `json:"seq"`
+	Kind    string                `json:"kind"`
+	ReplyID string                `json:"replyId"`
+	Seq     int64                 `json:"seq"`
+	Mood    *CompanionMoodPayload `json:"mood,omitempty"`
 }
 
 type companionBrainStateRecord struct {
@@ -78,7 +79,7 @@ func (h *companionBrainStateHub) since(after int64) (int64, [][]byte, <-chan str
 	return h.seq, out, h.wake
 }
 
-func (h *companionBrainStateHub) publish(kind, replyID string) int64 {
+func (h *companionBrainStateHub) publish(kind, replyID string, mood *CompanionMoodPayload) int64 {
 	h.mu.Lock()
 	h.seq++
 	seq := h.seq
@@ -86,6 +87,7 @@ func (h *companionBrainStateHub) publish(kind, replyID string) int64 {
 		Kind:    kind,
 		ReplyID: replyID,
 		Seq:     seq,
+		Mood:    mood,
 	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
@@ -166,7 +168,7 @@ func (d *Daemon) PublishCompanionBrainState(kind, replyID string) int64 {
 	if kind == "" || replyID == "" {
 		return 0
 	}
-	return d.companionBrainStates.publish(kind, replyID)
+	return d.companionBrainStates.publish(kind, replyID, d.companionMoodPayload())
 }
 
 func (d *Daemon) registerCompanionBrainRoute(mux *http.ServeMux) {

@@ -696,6 +696,7 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		var phoneWake <-chan struct{}
 		var phoneSeq uint64
 		sendPhone := func() bool {
+			d.companionPhone.SetMoodProviderIfNil(d.companionMoodPayload)
 			seq, payload, wake := d.companionPhone.Current()
 			phoneWake = wake
 			if payload == nil {

@@ -19,7 +19,7 @@ function loadVrmStack(globals = {}) {
   context.window = context.window || {};
   for (const name of [
     "builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu",
-    "vrm-fx", "vrm-studio", "vrm-props", "vrm-pose", "vrm-ik", "vrm-clip",
+    "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-ik", "vrm-clip",
     "vrm-colead", "vrm", "stage"
   ]) {
     vm.runInContext(
