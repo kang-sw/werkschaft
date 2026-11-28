@@ -21,7 +21,7 @@ function func(name) {
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     await page.route('**/*', route => route.abort());
     let css = readAssetSource('wswhiteboard', 'page.css') + readAssetSource('wsdashboard', 'dashboard.css');
-    if (baseline) css = css.replace(fs.readFileSync(path.join(assets, 'dashboard-rail.css'), 'utf8'), fs.readFileSync(path.join(baseline, 'dashboard-rail.css'), 'utf8'));
+    if (baseline) css = css.replace(['dashboard-rail.css', 'dashboard-rail-popovers.css', 'dashboard-rail-leads.css', 'dashboard-gallery.css'].map(f => fs.readFileSync(path.join(assets, f), 'utf8')).join(''), fs.readFileSync(path.join(baseline, 'dashboard-rail.css'), 'utf8'));
     // Fixed fixture geometry only; selectors/containment remain production-owned.
     css += ' .tnote + .wsc-editor{min-height:32px;padding:4px} #bcol{display:block!important;height:900px;overflow:auto} #grid{height:1000px!important}';
     const history = '<div class="msg user"><div class="bub">History <span>text</span></div></div>'.repeat(1500);

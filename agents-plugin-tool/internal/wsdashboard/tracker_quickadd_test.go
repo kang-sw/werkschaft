@@ -641,7 +641,7 @@ check('levels above the row below are blocked', insMarks(o([1, 2]), 2, 2),
 check('the top of the list: only the badge slot, no markers', insMarks(o([0]), 0, 0), '');
 done();
 `)
-	css, err := dashboardFS.ReadFile("assets/tracker.css")
+	css, err := dashboardTestAsset("assets/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -700,7 +700,7 @@ insHide();
 check('hiding the insert clears the outline', [outlined(), HP, HV], [[], null, null]);
 done();
 `)
-	css, err := dashboardFS.ReadFile("assets/tracker.css")
+	css, err := dashboardTestAsset("assets/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1030,7 +1030,7 @@ MN = { backEl: null, rect: null };
 check('no opener closes it', openerMoved(), true);
 done();
 `)
-	css, err := dashboardFS.ReadFile("assets/tracker.css")
+	css, err := dashboardTestAsset("assets/tracker.css")
 	if err != nil {
 		t.Fatal(err)
 	}

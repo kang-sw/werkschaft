@@ -159,7 +159,7 @@ func TestTicketMapPageIntegration(t *testing.T) {
 	if !regexp.MustCompile(`t\.closest\("[^"]*\.d-tm-back[^"]*"\)\) return "palette"`).MatchString(classify) {
 		t.Errorf("overview.js classify() palette selector does not list .d-tm-back:\n%s", classify)
 	}
-	cards, err := dashboardFS.ReadFile("assets/cards.js")
+	cards, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestTicketMapPageIntegration(t *testing.T) {
 			t.Errorf("dashboard.js still names the retired %s", gone)
 		}
 	}
-	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ide-shell.css", "assets/dashboard-rail.css"} {
+	for _, name := range []string{"assets/dashboard-drawer.css", "assets/dashboard-ticketmap.css", "assets/dashboard-ide-shell.css", "assets/dashboard-rail.css", "assets/dashboard-rail-popovers.css", "assets/dashboard-rail-leads.css", "assets/dashboard-gallery.css"} {
 		raw, err := dashboardFS.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

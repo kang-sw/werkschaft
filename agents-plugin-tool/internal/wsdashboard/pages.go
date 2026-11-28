@@ -27,7 +27,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/preview.js assets/panelcard.js assets/files.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 var dashboardFS embed.FS
 
 // These are ordered source fragments, not independently loaded scripts or
@@ -38,6 +38,12 @@ var dashboardScriptFiles = []string{
 	"dashboard-jank.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
+	"dashboard-board-mount.js",
+	"dashboard-board-export.js",
+	"dashboard-board-staging.js",
+	"dashboard-board-virtual.js",
+	"dashboard-board-free-canvas.js",
+	"dashboard-board-scroll.js",
 	"dashboard-board-anchor.js",
 	"dashboard-board-reveal.js",
 	"dashboard-board-dial.js",
@@ -167,6 +173,9 @@ var dashboardStyleFiles = []string{
 	"dashboard-gitpage.css",
 	"dashboard-menus.css",
 	"dashboard-rail.css",
+	"dashboard-rail-popovers.css",
+	"dashboard-rail-leads.css",
+	"dashboard-gallery.css",
 	"dashboard-new-session.css",
 	"dashboard-shell.css",
 	"dashboard-account-consent.css",
@@ -183,6 +192,15 @@ var dashboardStyleFiles = []string{
 	"dashboard-voice.css",
 	"dashboard-jank.css",
 	"dashboard-compact.css",
+}
+
+var trackerStyleFiles = []string{
+	"tracker.css",
+	"tracker-items.css",
+	"tracker-window.css",
+	"tracker-views.css",
+	"tracker-menus.css",
+	"tracker-org.css",
 }
 
 var trackerScriptFiles = []string{
@@ -211,6 +229,25 @@ var usageScriptFiles = []string{
 	"usage-popover.js",
 }
 
+var cardsScriptFiles = []string{
+	"cards.js",
+	"cards-toolbar.js",
+	"cards-gallery.js",
+	"cards-gallery-nav.js",
+	"cards-zoom.js",
+	"cards-unit.js",
+	"cards-sheet.js",
+	"cards-drag.js",
+	"cards-mount.js",
+}
+
+var filesScriptFiles = []string{
+	"files.js",
+	"files-views.js",
+	"files-search.js",
+	"files-dom.js",
+}
+
 func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte, error) {
 	var files []string
 	switch name {
@@ -218,10 +255,16 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = dashboardScriptFiles
 	case "dashboard.css":
 		files = dashboardStyleFiles
+	case "tracker.css":
+		files = trackerStyleFiles
 	case "tracker.js":
 		files = trackerScriptFiles
 	case "usage.js":
 		files = usageScriptFiles
+	case "cards.js":
+		files = cardsScriptFiles
+	case "files.js":
+		files = filesScriptFiles
 	case "dashboard-companion.js":
 		files = companionScriptFiles
 	case "dashboard-companion.css":
@@ -394,6 +437,7 @@ type dashboardAssets struct {
 	mentionParts  []scriptPart
 	usageParts    []scriptPart
 	cardsParts    []scriptPart
+	filesParts    []scriptPart
 }
 
 type dashboardFile struct {
@@ -603,9 +647,22 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsParts, cardsJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "cards.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
+	}
+	cardsFragParts, cardsFragJoined, cfErr := readNamedScriptParts(read, cardsScriptFiles, "")
+	if cfErr != nil {
+		return nil, cfErr
+	}
+	cardsParts := make([]scriptPart, 0, len(cardsLeadParts)+1+len(cardsFragParts))
+	cardsParts = append(cardsParts, cardsLeadParts...)
+	cardsParts = append(cardsParts, scriptPart{content: "\n;\n"})
+	cardsParts = append(cardsParts, cardsFragParts...)
+	cardsJoined := cardsLeadJoined + "\n;\n" + cardsFragJoined
+	filesParts, filesJoined, fErr := readNamedScriptParts(read, filesScriptFiles, "")
+	if fErr != nil {
+		return nil, fErr
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
@@ -622,6 +679,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		mentionParts:  mentionParts,
 		usageParts:    usageParts,
 		cardsParts:    cardsParts,
+		filesParts:    filesParts,
 		data: pageAssetsData{
 			CSS:               template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:            template.JS(scriptBytes),
@@ -647,7 +705,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CardsScript:       template.JS(cardsJoined),
 			PreviewScript:     template.JS(get("preview.js")),
 			PanelScript:       template.JS(get("panelcard.js")),
-			FilesScript:       template.JS(get("files.js")),
+			FilesScript:       template.JS(filesJoined),
 			TerminalScript:    template.JS(get("terminal.js")),
 			WebScript:         template.JS(get("webcard.js")),
 			XtermCSS:          xtermStyle(),

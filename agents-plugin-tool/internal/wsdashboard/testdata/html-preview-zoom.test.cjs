@@ -10,7 +10,7 @@ const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const panelcardSrc = readAssetSource('wsdashboard', 'panelcard.js');
 const previewSrc = readAssetSource('wsdashboard', 'preview.js');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
-const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');
+const boardSrc = readAssetSource('wsdashboard', 'dashboard-board-staging.js');
 const boardCss = readAssetSource('wsdashboard', 'dashboard-board.css');
 
 function makeDomEnv() {

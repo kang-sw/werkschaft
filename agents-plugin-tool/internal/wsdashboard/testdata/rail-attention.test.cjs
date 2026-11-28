@@ -310,7 +310,8 @@ assert.equal(flagged(heldRow), false, 'successful show clears a held flag');
 }
 
 // --- CSS phase variables and unchanged steady-state visibility ---
-const railCss = fs.readFileSync(path.join(__dirname, '../assets/dashboard-rail.css'), 'utf8');
+const { readAssetSource } = require('./asset-source.cjs');
+const railCss = readAssetSource('wsdashboard', 'dashboard.css');
 assert.match(railCss, /\.rail \.rs\.attn::before\s*\{[^}]*linear-gradient\(90deg,[^}]*opacity:\s*\.04;[^}]*animation:\s*attn-breathe 1s ease-in-out var\(--attn-breathe-delay, 0s\) infinite;/s, 'settled unread row pulses at 1Hz with amber gradient and inherits --attn-breathe-delay');
 assert.match(railCss, /\.rail \.rs\.attn \.hb::after\s*\{[^}]*opacity:\s*\.25;[^}]*animation:\s*attn-breathe-ring 1s ease-in-out var\(--attn-breathe-delay, 0s\) infinite;/s, 'settled unread badge ring pulses at 1Hz and inherits --attn-breathe-delay');
 assert.match(railCss, /\.rail \.rs\.attn\.attn-flash::before\s*\{\s*animation:\s*attn-flash \.38s ease-in-out calc\(-1 \* var\(--attn-t, 0s\)\) 3,\s*attn-breathe 1s ease-in-out calc\(1\.14s - var\(--attn-t, 0s\)\) infinite;\s*\}/, 'fresh arrival flashes 3x then chains into 1Hz pulse shifted by --attn-t');

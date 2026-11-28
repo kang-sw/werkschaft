@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const root = path.join(__dirname, '../assets');
 const dash = readAssetSource('wsdashboard', 'dashboard.js');
-const cards = fs.readFileSync(path.join(root, 'cards.js'), 'utf8');
+const cards = readAssetSource('wsdashboard', 'cards.js');
 function fn(src, name) {
   const m = src.match(new RegExp('\\n  function ' + name + '\\([^]*?\\n  \\}\\n'));
   assert.ok(m, name); return m[0];

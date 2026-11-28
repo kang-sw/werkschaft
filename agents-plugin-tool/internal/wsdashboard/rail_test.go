@@ -1746,9 +1746,9 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		t.Fatalf("unexpected unclosed section between registered workspace and details.rws-unreg: %s", between)
 	}
 
-	railCSS, err := os.ReadFile(filepath.Join("assets", "dashboard-rail.css"))
+	railCSS, err := dashboardTestAsset("dashboard.css")
 	if err != nil {
-		t.Fatalf("read dashboard-rail.css: %v", err)
+		t.Fatalf("read dashboard.css: %v", err)
 	}
 	railText := string(railCSS)
 	for _, want := range []string{
@@ -1760,7 +1760,7 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`background: transparent;`,
 	} {
 		if !strings.Contains(railText, want) {
-			t.Errorf("dashboard-rail.css missing %q", want)
+			t.Errorf("dashboard.css missing %q", want)
 		}
 	}
 

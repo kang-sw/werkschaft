@@ -20,20 +20,18 @@ const wbCss = [
   readAssetSource('wswhiteboard', 'page-stream.css'),
   readAssetSource('wswhiteboard', 'page-sticky.css'),
 ].join('\n');
-const dashCss = [
-  readAssetSource('wsdashboard', 'dashboard.css'),
-  readAssetSource('wsdashboard', 'dashboard-layout.css'),
-  readAssetSource('wsdashboard', 'dashboard-board.css'),
-  readAssetSource('wsdashboard', 'dashboard-rail.css'),
-  readAssetSource('wsdashboard', 'dashboard-shell.css'),
-  readAssetSource('wsdashboard', 'dashboard-menus.css'),
-].join('\n');
+const dashCss = readAssetSource('wsdashboard', 'dashboard.css');
 
 const railJs = readAssetSource('wswhiteboard', 'rail.js');
 const galleryJs = readAssetSource('wsdashboard', 'gallery.js');
 const cardsJs = readAssetSource('wsdashboard', 'cards.js');
 const overviewJs = readAssetSource('wsdashboard', 'overview.js');
-const anchorJs = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorJs = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const dialJs = readAssetSource('wsdashboard', 'dashboard-board-dial.js');
 const framesJs = readAssetSource('wsdashboard', 'dashboard-frames.js');
 

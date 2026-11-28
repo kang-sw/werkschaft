@@ -4,10 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const anchorSrc = fs.readFileSync(
-  path.join(__dirname, '..', 'assets', 'dashboard-board-anchor.js'),
-  'utf8',
-);
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8')).join('');
 
 function makeEl(tag, attrs = {}, children = []) {
   const map = new Map(Object.entries(attrs));

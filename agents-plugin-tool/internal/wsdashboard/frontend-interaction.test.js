@@ -54,7 +54,7 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
     scroller() { walks++; return scroller; }, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
   };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
+  vm.runInContext(section(readAssetSource('wsdashboard', 'cards.js'), '  function floatToolbar()', '  function filterMark(') + '\nfloatToolbar();', context);
   assert.equal(frames.length, 1); frames.shift()();
   assert.ok(order.lastIndexOf('read') < order.indexOf('write'));
   order.length = 0;

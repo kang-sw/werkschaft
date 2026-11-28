@@ -89,7 +89,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 		{{file: "overview.js", content: string(d.OverviewScript)}},
 		{{file: "preview.js", content: string(d.PreviewScript)}},
 		{{file: "panelcard.js", content: string(d.PanelScript)}},
-		{{file: "files.js", content: string(d.FilesScript)}},
+		a.filesParts,
 	}
 	frameParts := make([]scriptPart, 0, 64)
 	for i, grp := range groups {

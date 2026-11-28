@@ -10,7 +10,7 @@ const { readAssetSource } = require('./asset-source.cjs');
 const renderer = readAssetSource('wsdashboard', 'tracker.js');
 const adapterFile = fs.readFileSync(path.join(dir, 'assets/dashboard-tracker.js'), 'utf8');
 const adapter = adapterFile.slice(0, adapterFile.indexOf('  // The drawer hangs from the header'));
-const css = fs.readFileSync(path.join(dir, 'assets/tracker.css'), 'utf8');
+const css = readAssetSource('wsdashboard', 'tracker.css');
 function fixture(n = 3, eventCount = n) {
   const v = { store: { name: 's', label: '', remote: null }, viewer: { member: 'me', stream: 'me.pc', isMember: true, admin: true },
     now: '2026-11-18T12:00:00Z', sync: { online: true, unpushed: [], wikiWarnings: [] },

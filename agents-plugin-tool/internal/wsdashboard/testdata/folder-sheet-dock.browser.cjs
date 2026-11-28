@@ -11,7 +11,7 @@ const evidence = process.env.WS_FOLDER_DOCK_EVIDENCE;
 assert(evidence, 'an explicit evidence directory is required');
 fs.mkdirSync(evidence, { recursive: true });
 const read = name => readAssetSource('wsdashboard', name);
-const dashboard = read('dashboard-board.js');
+const dashboard = read('dashboard-board-mount.js');
 const start = dashboard.indexOf('  var filePreview = null, filePreviewBack = null;');
 const end = dashboard.indexOf('    if (worktree) {', start);
 assert(start >= 0 && end > start, 'production files/sheet/preview initialization and board mount required');

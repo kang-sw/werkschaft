@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -121,10 +122,7 @@ function buildFixtureHtml(opts = {}) {
     readAsset(WSW, 'page-panels.css'),
     readAsset(WSW, 'page-stream.css'),
     readAsset(WSW, 'page-sticky.css'),
-    readAsset(WSD, 'dashboard.css'),
-    readAsset(WSD, 'dashboard-layout.css'),
-    readAsset(WSD, 'dashboard-board.css'),
-    readAsset(WSD, 'dashboard-rail.css'),
+    readAssetSource('wsdashboard', 'dashboard.css'),
   ].join('\n');
   const sprite = readAsset(WSW, 'sprite.svg');
   const topics = [];
@@ -213,11 +211,21 @@ window.wbToast = function () {};
 function buildBootstrapScript(opts = {}) {
   const galleryJs = readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
-  const cardsJs = readAsset(WSD, 'cards.js');
+  const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
-  const anchorJs = readAsset(WSD, 'dashboard-board-anchor.js');
+  const anchorJs = [
+    'dashboard-board-virtual.js',
+    'dashboard-board-free-canvas.js',
+    'dashboard-board-scroll.js',
+    'dashboard-board-anchor.js',
+  ].map(f => readAsset(WSD, f)).join('');
   const framesJs = readAsset(WSD, 'dashboard-frames.js');
-  const boardJs = readAsset(WSD, 'dashboard-board.js');
+  const boardJs = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => readAsset(WSD, f)).join('');
 
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 
