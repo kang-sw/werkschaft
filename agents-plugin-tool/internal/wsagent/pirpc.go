@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -150,7 +151,7 @@ func PiRPCCatalog() *HarnessProfile {
 				Source: "RPC compact command with compaction_start/compaction_end lifecycle events"},
 			{Item: ItemRewind, Role: RoleLead, Grade: GradeUnsupported, Source: "no ws wiring"},
 			{Item: ItemToolRemoval, Role: RoleLead, Grade: GradeNative, Values: []string{"bash"},
-				Source: "--exclude-tools bash (workspace-write/full) or -nbt (read-only) under exec cutover"},
+				Source: "-nbt (ephemeral/read-only) or --exclude-tools bash (workspace-write/full under exec cutover)"},
 			{Item: ItemSubagentRemoval, Role: RoleLead, Grade: GradeNative,
 				Source: "Pi launches with -ne and has no native subagent tool; delegation uses ws agent.spawn"},
 			{Item: ItemModelEffort, Role: RoleLead, Grade: GradeNative,
@@ -321,9 +322,17 @@ func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice
 	probeCtx, cancel := context.WithTimeout(ctx, pirpcProbeTimeout)
 	defer cancel()
 
-	args := []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc"}
+	args := []string{"--mode", "rpc", "--no-session", "-ne", "-ns", "-np", "--no-themes", "-na", "-nc", "-nbt"}
 	cmd := exec.CommandContext(probeCtx, binPath, args...)
 	cmd.Env = pirpcEnv(StartSpec{Env: environ(), AccountConfigDir: home})
+	configureOneShotCmd(cmd)
+	cmd.Cancel = func() error {
+		if cmd.Process != nil {
+			return execjob.KillTree(cmd.Process.Pid)
+		}
+		return nil
+	}
+	cmd.WaitDelay = oneShotWaitDelay
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -339,7 +348,7 @@ func probePiRPCChoices(ctx context.Context, binPath, home string) ([]ModelChoice
 	defer func() {
 		_ = stdin.Close()
 		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
+			_ = execjob.KillTree(cmd.Process.Pid)
 		}
 		_ = cmd.Wait()
 	}()

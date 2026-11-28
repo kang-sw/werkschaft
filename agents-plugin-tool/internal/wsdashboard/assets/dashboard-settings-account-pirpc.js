@@ -534,11 +534,15 @@
       cancelBtn.addEventListener("click", () => cancelModalLogin(cur));
       closeBtn.addEventListener("click", () => cancelModalLogin(cur));
       cur.onKeyDown = ev => {
-        if (ev.key === "Escape") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          cancelModalLogin(cur);
-        }
+        if (ev.key !== "Escape") return;
+        const inTerm = !!(cur.termHost && (
+          (ev.target && ev.target.nodeType && cur.termHost.contains(ev.target)) ||
+          (document.activeElement && document.activeElement.nodeType && cur.termHost.contains(document.activeElement))
+        ));
+        if (cur.running && inTerm) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        cancelModalLogin(cur);
       };
       document.addEventListener("keydown", cur.onKeyDown, true);
 
@@ -613,7 +617,7 @@
         }
 
         const WS = window.WebSocket;
-        if (typeof WS !== "function") throw new Error("ws_unavailable");
+        if (typeof WS !== "function" || !started?.ws_path) throw new Error("ws_unavailable");
         const ws = new WS(buildWsUrl(started.ws_path));
         cur.ws = ws;
         ws.onopen = () => {
@@ -673,6 +677,15 @@
         addDrawerOpen = false;
         addDraft = {label: "", provider: ""};
         slotBusy = false;
+        if (!started || started.state !== "running" || !started.ws_path) {
+          if (started && started.state === "succeeded") {
+            invalidateChoices();
+          } else {
+            slotError = h.errorText(started?.reason, "js.settings.account.request_failed");
+          }
+          await refreshStatus();
+          return;
+        }
         await openPtyModal(started, opener);
       } catch (error) {
         slotError = h.errorText(error.code);

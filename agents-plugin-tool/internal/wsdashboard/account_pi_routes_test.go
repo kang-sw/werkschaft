@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -744,5 +745,167 @@ func TestSettingsPageEmitsXtermAssetAndAccountFlagForPiRuntime(t *testing.T) {
 	}
 	if !strings.Contains(html2, `/s/`+assets.data.FrameXtermFile) {
 		t.Fatalf("expected FrameXtermFile stylesheet (/s/%s) in settings HTML", assets.data.FrameXtermFile)
+	}
+}
+
+type blockingPiLoginHost struct {
+	TerminalHost
+	onLaunch func()
+}
+
+func (b *blockingPiLoginHost) Launch(session json.RawMessage) (string, error) {
+	if b.onLaunch != nil {
+		b.onLaunch()
+	}
+	return b.TerminalHost.Launch(session)
+}
+
+func TestPiLoginImmediateExitAndStartingRace(t *testing.T) {
+	holdersDir, python := termHoldersDir(t)
+
+	cacheRoot := t.TempDir()
+	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: cacheRoot})
+	seedInstalledPiRuntime(t, mgr)
+	slotsReg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(slotsReg.Close)
+
+	holderMgr := wsholder.New(wsholder.Options{Dir: holdersDir, Python: python})
+	var launchGateMu sync.Mutex
+	var launchEntered chan struct{}
+	var releaseLaunch chan struct{}
+	host := &blockingPiLoginHost{
+		TerminalHost: holderMgr,
+		onLaunch: func() {
+			launchGateMu.Lock()
+			entered, release := launchEntered, releaseLaunch
+			launchGateMu.Unlock()
+			if entered != nil {
+				close(entered)
+			}
+			if release != nil {
+				<-release
+			}
+		},
+	}
+
+	f := startPageFixture(t,
+		withHolders(host),
+		func(o *DaemonOptions) {
+			o.PiRuntime = mgr
+			o.AccountSlots = slotsReg
+			o.piLoginCommand = func(provider string) (string, []string, error) {
+				// Exits immediately without writing auth.json.
+				return python, []string{"-c", "import sys; sys.exit(0)"}, nil
+			}
+		},
+	)
+
+	// 1. Immediate child exit on new slot returns terminal failed state (no ws_path)
+	//    and cleans up the staging directory cleanly, even under concurrent status/cancel/complete calls.
+	for i := 0; i < 4; i++ {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/complete", `{}`)
+		}()
+		go func() {
+			defer wg.Done()
+			_, _ = piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/cancel", `{}`)
+		}()
+		code, body := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/start", `{"label":"Fast Exit"}`)
+		wg.Wait()
+		if code != http.StatusOK {
+			t.Fatalf("iter %d start = %d (%s), want 200", i, code, body)
+		}
+		var st piLoginStatus
+		if err := json.Unmarshal([]byte(body), &st); err != nil {
+			t.Fatalf("iter %d decode: %v", i, err)
+		}
+		// Either finalized immediately (empty ws_path, terminal failed/cancelled) or running with valid ws_path that settles to failed/cancelled.
+		if st.State == "running" {
+			if st.WSPath == "" {
+				t.Fatalf("iter %d running status missing ws_path: %+v", i, st)
+			}
+		} else if st.WSPath != "" {
+			t.Fatalf("iter %d terminal status %q must not carry ws_path: %+v", i, st.State, st)
+		}
+		termWait(t, "fast-exit login settles", func() bool {
+			return !f.d.piLogin.isRunning()
+		})
+		stagingDir := filepath.Join(f.d.dir, "slots", "pi-rpc", st.SlotID)
+		if _, err := os.Stat(stagingDir); !os.IsNotExist(err) {
+			t.Fatalf("iter %d fast exit left staging dir %q behind: %v", i, stagingDir, err)
+		}
+	}
+
+	// 2. Existing slot with immediate child exit preserves the slot directory and settles cleanly.
+	existingDir := filepath.Join(t.TempDir(), "existing-pi-slot")
+	if err := os.MkdirAll(existingDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := slotsReg.AddSlot(wscred.AccountSlot{
+		ID:        "exist-fast",
+		Harness:   piRPCHarnessName,
+		Label:     "Exist Fast",
+		ConfigDir: existingDir,
+		Managed:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, body := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/start", `{"slot_id":"exist-fast","existing":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("existing fast-exit start = %d (%s), want 200", code, body)
+	}
+	termWait(t, "existing fast-exit settles succeeded", func() bool {
+		st := f.d.piLogin.status()
+		return !f.d.piLogin.isRunning() && st.State == "succeeded"
+	})
+	if _, err := os.Stat(existingDir); err != nil {
+		t.Fatalf("existing fast-exit removed slot dir: %v", err)
+	}
+
+	// 3. While c.starting is true (blocked in Launch), concurrent /complete and /cancel
+	//    return 409 login_in_progress, and concurrent piLogin.stop() synchronizes cleanly under c.finalMu.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	launchGateMu.Lock()
+	launchEntered, releaseLaunch = entered, release
+	launchGateMu.Unlock()
+
+	startResCh := make(chan struct {
+		code int
+		body string
+	}, 1)
+	go func() {
+		c, b := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/start", `{"label":"Blocked Start"}`)
+		startResCh <- struct {
+			code int
+			body string
+		}{c, b}
+	}()
+
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for handleAccountPiLoginStart to reach Launch")
+	}
+
+	if cc, cb := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/complete", `{}`); cc != http.StatusConflict || !strings.Contains(cb, "login_in_progress") {
+		t.Fatalf("complete while starting = %d (%s), want 409 login_in_progress", cc, cb)
+	}
+	if cc, cb := piLoginHTTPDo(t, f, http.MethodPost, accountPrefix+"pi/login/cancel", `{}`); cc != http.StatusConflict || !strings.Contains(cb, "login_in_progress") {
+		t.Fatalf("cancel while starting = %d (%s), want 409 login_in_progress", cc, cb)
+	}
+
+	// Close controller while start is in flight, then unblock Launch -> must return 503 and leave no leaks.
+	f.d.piLogin.stop()
+	close(release)
+	res := <-startResCh
+	if res.code != http.StatusServiceUnavailable || !strings.Contains(res.body, "pty_unavailable") {
+		t.Fatalf("start after stop() = %d (%s), want 503 pty_unavailable", res.code, res.body)
+	}
+	if f.d.piLogin.isRunning() {
+		t.Fatal("controller remained running after stopped start cleanup")
 	}
 }

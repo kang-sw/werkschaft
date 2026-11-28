@@ -27,6 +27,7 @@ const (
 	pirpcStandinLogEnv       = "WSAGENT_PIRPC_STANDIN_LOG"
 	pirpcStandinHoldEnv      = "WSAGENT_PIRPC_HOLD_TURN"
 	pirpcStandinModelsErrEnv = "WSAGENT_PIRPC_MODELS_ERR"
+	pirpcStandinHangProbeEnv = "WSAGENT_PIRPC_HANG_PROBE"
 )
 
 // pirpcStandin is the test binary's Pi `--mode rpc` stand-in, supporting strict
@@ -103,6 +104,10 @@ func pirpcStandin(logPath string) {
 				},
 			})
 		case "get_available_models":
+			if os.Getenv(pirpcStandinHangProbeEnv) == "1" {
+				time.Sleep(30 * time.Second)
+				continue
+			}
 			if failMode := os.Getenv(pirpcStandinModelsErrEnv); failMode != "" {
 				errMsg := failMode
 				if failMode == "EMPTY" {
@@ -284,9 +289,41 @@ func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
 		t.Errorf("read-only cutover args must not pass --exclude-tools or -nt: %v", roArgs)
 	}
 
-	ephArgs := pirpcArgs(StartSpec{Ephemeral: true, ExecCutover: true, PermissionLevel: PermissionReadOnly}, bridgePath)
-	if !slices.Contains(ephArgs, "--no-session") || slices.Contains(ephArgs, bridgePath) || slices.Contains(ephArgs, "builtin:mcp") {
-		t.Errorf("ephemeral args = %v", ephArgs)
+	// Non-cutover read-only sessions must still pass -nbt so Pi builtin write/bash tools stay disabled.
+	roNoCutoverArgs := pirpcArgs(StartSpec{
+		Dir:             "/tmp/sess",
+		ExecCutover:     false,
+		PermissionLevel: PermissionReadOnly,
+	}, bridgePath)
+	if !slices.Contains(roNoCutoverArgs, "-nbt") || slices.Contains(roNoCutoverArgs, "--exclude-tools") || slices.Contains(roNoCutoverArgs, "-nt") {
+		t.Errorf("read-only non-cutover args must pass -nbt without --exclude-tools/-nt: %v", roNoCutoverArgs)
+	}
+
+	// Non-cutover workdir-write sessions do not disable builtins.
+	wwNoCutoverArgs := pirpcArgs(StartSpec{
+		Dir:             "/tmp/sess",
+		ExecCutover:     false,
+		PermissionLevel: PermissionWorkdirWrite,
+	}, bridgePath)
+	if slices.Contains(wwNoCutoverArgs, "-nbt") || slices.Contains(wwNoCutoverArgs, "--exclude-tools") || slices.Contains(wwNoCutoverArgs, "-nt") {
+		t.Errorf("workdir-write non-cutover args must not pass -nbt/--exclude-tools/-nt: %v", wwNoCutoverArgs)
+	}
+
+	// Ephemeral sessions always pass -nbt regardless of ExecCutover or PermissionLevel.
+	for _, tc := range []struct {
+		name string
+		spec StartSpec
+	}{
+		{"ro-cutover", StartSpec{Ephemeral: true, ExecCutover: true, PermissionLevel: PermissionReadOnly}},
+		{"ro-non-cutover", StartSpec{Ephemeral: true, ExecCutover: false, PermissionLevel: PermissionReadOnly}},
+		{"ww-non-cutover", StartSpec{Ephemeral: true, ExecCutover: false, PermissionLevel: PermissionWorkdirWrite}},
+	} {
+		ephArgs := pirpcArgs(tc.spec, bridgePath)
+		if !slices.Contains(ephArgs, "--no-session") || !slices.Contains(ephArgs, "-nbt") ||
+			slices.Contains(ephArgs, bridgePath) || slices.Contains(ephArgs, "builtin:mcp") ||
+			slices.Contains(ephArgs, "--exclude-tools") || slices.Contains(ephArgs, "-nt") {
+			t.Errorf("ephemeral (%s) args = %v, want --no-session and -nbt without extensions/--exclude-tools/-nt", tc.name, ephArgs)
+		}
 	}
 
 	// 3. Env verification: required vars present, tokens in env only, parent harness vars scrubbed, PI_OFFLINE unset.
@@ -1026,5 +1063,312 @@ func TestPiRPCChoicesErrorPropagationFailTTLAndInvalidation(t *testing.T) {
 	}
 	if _, statErr := os.Stat(logPath); statErr != nil {
 		t.Fatalf("InvalidateChoices('') did not trigger re-probe: %v", statErr)
+	}
+}
+
+func TestPiRPCChoicesProbeUsesNoBuiltinToolsAndCancelsCleanly(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "probe-cancel.jsonl")
+	t.Setenv(pirpcStandinLogEnv, logPath)
+	home := filepath.Join(t.TempDir(), "pi-probe-home")
+
+	// Normal probe passes -nbt so builtin tools are never enabled during probing.
+	if _, _, err := probePiRPCChoices(context.Background(), exe, home); err != nil {
+		t.Fatalf("probePiRPCChoices: %v", err)
+	}
+	rawLog, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("read probe log: %v", err)
+	}
+	var sawBootNBT bool
+	for _, line := range strings.Split(strings.TrimSpace(string(rawLog)), "\n") {
+		var rec struct {
+			Kind string   `json:"kind"`
+			Argv []string `json:"argv"`
+		}
+		if json.Unmarshal([]byte(line), &rec) == nil && rec.Kind == "boot" && slices.Contains(rec.Argv, "-nbt") {
+			sawBootNBT = true
+		}
+	}
+	if !sawBootNBT {
+		t.Fatalf("probePiRPCChoices did not pass -nbt; log:\n%s", string(rawLog))
+	}
+
+	// Context cancellation terminates the probe process tree promptly.
+	t.Setenv(pirpcStandinHangProbeEnv, "1")
+	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err = probePiRPCChoices(ctx, exe, home)
+	if err == nil {
+		t.Fatal("expected error from cancelled hanging probe")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("cancelled probe took too long to terminate: %v", elapsed)
+	}
+}
+
+func TestPiRPCReattachLeadStateReplayDedupAndWorkerRecovery(t *testing.T) {
+	// 1. Mapper unit checks: get_state syncs m.inTurn + emits initEvents once;
+	//    unwrapped vs wrapped replay preserves reply deduplication and avoids Source collisions.
+	m := newPiRPCMapper("pi-s1", "", false)
+	replies := &captureLineReplies{}
+	evs := m.mapLine([]byte(`{"id":"wspi/getState/1","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-s1","isStreaming":true}}`), replies)
+	if !m.running() {
+		t.Fatal("get_state with isStreaming=true must set m.inTurn=true")
+	}
+	var sawHarness, sawBg, sawCompact bool
+	for _, ev := range evs {
+		if ev.Harness != nil && ev.Harness.Version == wspiruntime.PinnedVersion {
+			sawHarness = true
+		}
+		if ev.BackgroundTasks != nil && *ev.BackgroundTasks == -1 {
+			sawBg = true
+		}
+		if ev.Live != nil && ev.Live.Kind == wslive.KindCommands && len(ev.Live.Commands) == 1 && ev.Live.Commands[0].Name == "compact" {
+			sawCompact = true
+		}
+	}
+	if !sawHarness || !sawBg || !sawCompact {
+		t.Fatalf("get_state initEvents missing fields: harness=%v bg=%v compact=%v", sawHarness, sawBg, sawCompact)
+	}
+	evs2 := m.mapLine([]byte(`{"id":"wspi/getState/2","type":"response","command":"get_state","success":true,"data":{"sessionId":"pi-s1","isStreaming":false}}`), replies)
+	if m.running() {
+		t.Fatal("get_state with isStreaming=false must set m.inTurn=false")
+	}
+	for _, ev := range evs2 {
+		if ev.Harness != nil || ev.BackgroundTasks != nil {
+			t.Fatalf("second get_state must not re-emit initEvents: %+v", evs2)
+		}
+	}
+
+	// Wrapped replay seeding: persisted pi-rpc/pi-s1/2/5 -> after ReplayGap or seq > 1,
+	// new message_end gets a strictly newer Source and ReplayDone emits initEvents when get_state was lost.
+	mWrap := newPiRPCMapper("pi-s1", "", false)
+	mWrap.seedPersistedReplies([]wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Source: "pi-rpc/pi-s1/2/5", Text: "old"}},
+	})
+	if gapEvs := mWrap.replayState(Event{ReplayGap: true}); len(gapEvs) != 0 {
+		t.Fatalf("ReplayGap emitted unexpected events: %+v", gapEvs)
+	}
+	wrapReplyEvs := mWrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"after gap"}]}}`), replies, 50)
+	var gotSource string
+	for _, ev := range wrapReplyEvs {
+		if ev.Live != nil && ev.Live.Kind == wslive.KindReply {
+			gotSource = ev.Live.Source
+		}
+	}
+	if gotSource == "" || gotSource == "pi-rpc/pi-s1/2/5" {
+		t.Fatalf("wrapped replay reply Source = %q, must be fresh and not collide with persisted pi-rpc/pi-s1/2/5", gotSource)
+	}
+	doneEvs := mWrap.replayState(Event{ReplayDone: true, ReplayLost: true})
+	if len(doneEvs) != 3 {
+		t.Fatalf("wrapped ReplayDone must emit Harness/BackgroundTasks/Commands init events, got %+v", doneEvs)
+	}
+
+	// Unwrapped replay seeding: replaying from seq=1 matches the persisted Source cleanly
+	// (quietly emitting for c.reply, suppressing duplicate live emission, and advancing subsequent turns).
+	mUnwrap := newPiRPCMapper("pi-s1", "", false)
+	mUnwrap.seedPersistedReplies([]wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingReply, Source: "pi-rpc/pi-s1/1/2", Text: "turn 1"}},
+	})
+	mUnwrap.mapLineSeq([]byte(`{"type":"agent_start"}`), silentReplies{}, 1)
+	mUnwrap.mapLineSeq([]byte(`{"type":"turn_start"}`), silentReplies{}, 2)
+	mUnwrap.mapLineSeq([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), silentReplies{}, 3)
+	replayedEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), silentReplies{}, 4)
+	if len(replayedEvs) == 0 || replayedEvs[0].Live == nil || replayedEvs[0].Live.Source != "pi-rpc/pi-s1/1/2" {
+		t.Fatalf("unwrapped quiet replay must emit deterministic Source for c.reply: %+v", replayedEvs)
+	}
+	// Duplicate non-replay delivery of the same Source is suppressed.
+	if dupEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 1"}]}}`), replies, 4); len(dupEvs) != 0 {
+		t.Fatalf("duplicate persisted reply must be suppressed on live delivery, got %+v", dupEvs)
+	}
+	// Next live turn advances to 2/4.
+	mUnwrap.replayState(Event{ReplayDone: true})
+	mUnwrap.mapLineSeq([]byte(`{"type":"agent_start"}`), replies, 5)
+	mUnwrap.mapLineSeq([]byte(`{"type":"turn_start"}`), replies, 6)
+	mUnwrap.mapLineSeq([]byte(`{"type":"message_start","message":{"role":"assistant"}}`), replies, 7)
+	nextEvs := mUnwrap.mapLineSeq([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"turn 2"}]}}`), replies, 8)
+	if len(nextEvs) == 0 || nextEvs[0].Live == nil || nextEvs[0].Live.Source != "pi-rpc/pi-s1/2/4" {
+		t.Fatalf("post-replay live turn Source = %+v, want pi-rpc/pi-s1/2/4", nextEvs)
+	}
+
+	// 2. End-to-end lead wrapped-ring reattach preserves Harness, BackgroundTasks=-1, and /compact,
+	//    and avoids Source collision on the next turn.
+	sharedMgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
+	h := newLeadHarness(t)
+	h.opts.PiRuntime = sharedMgr
+	got := &reports{}
+	h.opts.Report = got.add
+	piReg := BuiltinBackendRegistrations()[BackendPiRPC]
+	piReg.Backend = PiRPCBackend{Runtime: sharedMgr, Command: fakeHarness("pi")}
+	piReg.WorkerCapable = true
+	piReg.WorkerProfile = AgentWorkerProfile(BackendPiRPC)
+	piReg.WorkerHTTPMCP = true
+	h.opts.Backends[BackendPiRPC] = piReg
+	h.opts.WSMCP = func(root string) (MCPCommand, error) {
+		return MCPCommand{Command: "ws-mcp", Env: map[string]string{"WS_MCP_PROJECT_ROOT": root}}, nil
+	}
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(h.opts.Config, "small", "", "openai/gpt-5", BackendPiRPC, "low"); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu              sync.Mutex
+		workerStreaming = false
+		workerMessages  []map[string]any
+		leadReplyText   = "lead turn 1"
+	)
+	h.holders.onInput = func(id string, data []byte, eof bool) {
+		for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+			if line == "" {
+				continue
+			}
+			var req struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+			}
+			if json.Unmarshal([]byte(line), &req) != nil {
+				continue
+			}
+			h.holders.mu.Lock()
+			var sessRaw []byte
+			if fh := h.holders.holders[id]; fh != nil {
+				sessRaw = fh.session
+			}
+			h.holders.mu.Unlock()
+			mu.Lock()
+			isWorkerHolder := strings.Contains(string(sessRaw), `"kind":"agent-worker"`)
+			wStreaming := workerStreaming
+			wMsgs := slices.Clone(workerMessages)
+			lText := leadReplyText
+			mu.Unlock()
+
+			switch req.Type {
+			case "get_state":
+				streaming := false
+				sid := "pi-lead-reattach"
+				if isWorkerHolder {
+					streaming = wStreaming
+					sid = "pi-worker-reattach"
+				}
+				h.holders.out(id, jsonLine(map[string]any{
+					"id": req.ID, "type": "response", "command": "get_state", "success": true,
+					"data": map[string]any{"sessionId": sid, "isStreaming": streaming, "isCompacting": false},
+				}))
+			case "get_available_models":
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_models","success":true,"data":{"models":[]}}`)
+			case "get_available_thinking_levels":
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_available_thinking_levels","success":true,"data":{"levels":["low"]}}`)
+			case "set_model", "set_thinking_level":
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"`+req.Type+`","success":true}`)
+			case "get_messages":
+				h.holders.out(id, jsonLine(map[string]any{
+					"id": req.ID, "type": "response", "command": "get_messages", "success": true,
+					"data": map[string]any{"messages": wMsgs},
+				}))
+			case "prompt", "follow_up":
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"`+req.Type+`","success":true}`)
+				if isWorkerHolder {
+					mu.Lock()
+					workerStreaming = true
+					mu.Unlock()
+					h.holders.out(id, `{"type":"agent_start"}`, `{"type":"turn_start"}`)
+				} else {
+					h.holders.out(id,
+						`{"type":"agent_start"}`,
+						`{"type":"turn_start"}`,
+						`{"type":"message_start","message":{"role":"assistant"}}`,
+						jsonLine(map[string]any{"type": "message_end", "message": map[string]any{"role": "assistant", "content": []map[string]any{{"type": "text", "text": lText}}}}),
+						`{"type":"agent_settled","aborted":false}`,
+					)
+				}
+			case "get_session_stats":
+				h.holders.out(id, `{"id":"`+req.ID+`","type":"response","command":"get_session_stats","success":true,"data":{"tokens":{"total":10},"cost":0.001}}`)
+			}
+		}
+	}
+
+	h.endpoint = "http://127.0.0.1:1"
+	h.start()
+	leadSt := h.lead(BackendPiRPC, LeadOptions{})
+	h.send(leadSt.ID, "hello lead")
+	h.idle(leadSt.ID)
+	leadHolder := h.holder(leadSt.ID)
+
+	// Wrap lead's holder ring so initial get_state and turn 1 records are dropped before restart,
+	// retaining only the final record so replay reports a gap and completes.
+	recsBefore := h.holders.records(leadHolder)
+	h.holders.trim(leadHolder, recsBefore-1)
+	h.restart()
+
+	eventually(t, "reattached lead restores bgTasks=-1 and /compact command", func() bool {
+		st := h.state(leadSt.ID)
+		if !st.Process || st.BackgroundTasks != -1 {
+			return false
+		}
+		snap := h.snapshot(leadSt.ID)
+		return slices.ContainsFunc(snap.Commands, func(c wslive.SlashCommand) bool { return c.Name == "compact" })
+	})
+
+	// Send another turn after wrapped reattach and verify ring gets a distinct non-colliding Source.
+	mu.Lock()
+	leadReplyText = "lead turn 2"
+	mu.Unlock()
+	h.send(leadSt.ID, "second lead turn")
+	h.idle(leadSt.ID)
+	var replySources []string
+	for _, r := range h.ring(leadSt.ID) {
+		if r.Kind == wslive.RingReply {
+			replySources = append(replySources, r.Source)
+		}
+	}
+	if len(replySources) < 2 || replySources[0] == replySources[1] {
+		t.Fatalf("expected 2 distinct reply Sources across wrapped reattach, got %v", replySources)
+	}
+
+	// 3. End-to-end worker wrapped-ring reattach with TurnOpen recovers saved reply via get_messages.
+	caller := LeadCaller(leadParent.ReplyID, h.root, BackendClaude, h.opts.Config)
+	spawnRes, err := h.runner.AgentSpawn(caller, AgentSpawnRequest{Prompt: "worker task", Tier: BackendPiRPC + ".small", Authority: "workdir-write"})
+	if err != nil {
+		t.Fatalf("AgentSpawn pi-rpc worker: %v", err)
+	}
+	workerID := agentID(spawnRes.Address)
+	workerHolder := h.holder(workerID)
+	eventually(t, "pi-rpc worker has open turn", func() bool {
+		rec := h.record(workerID)
+		return rec.TurnOpen && rec.HolderSeq > 0
+	})
+	startedAt := h.record(workerID).TurnStartedAt
+	if startedAt == 0 {
+		startedAt = time.Now().UnixMilli()
+	}
+
+	// Simulate worker finishing while daemon is down and holder ring wrapping past earlier turn records.
+	mu.Lock()
+	workerStreaming = false
+	workerMessages = []map[string]any{
+		{"role": "user", "timestamp": startedAt + 10, "content": "steered note"},
+		{"role": "assistant", "timestamp": startedAt + 20, "stopReason": "stop", "content": []map[string]any{{"type": "text", "text": "recovered pi-rpc answer"}}},
+	}
+	mu.Unlock()
+	h.holders.trim(workerHolder, h.holders.records(workerHolder)-1)
+	h.restart()
+
+	eventually(t, "pi-rpc worker recovers final answer after wrapped-ring reattach", func() bool {
+		for _, r := range got.list() {
+			if r.Child.ID == workerID {
+				return r.Result.Status == TurnDone && r.Result.Message == "recovered pi-rpc answer"
+			}
+		}
+		return false
+	})
+	for _, r := range got.list() {
+		if r.Child.ID == workerID && strings.Contains(r.Result.Error, "cannot reconcile RPC messages") {
+			t.Fatalf("unexpected recovery failure: %+v", r)
+		}
 	}
 }

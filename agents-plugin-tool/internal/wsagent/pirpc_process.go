@@ -16,7 +16,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
-	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 // pirpcRequestTimeout bounds Pi RPC control responses.
@@ -69,12 +68,10 @@ func pirpcArgs(spec StartSpec, bridgePath string) []string {
 		args = append(args, "-e", "builtin:mcp", "-e", bridgePath)
 	}
 	args = append(args, "-ns", "-np", "--no-themes", "-na", "-nc")
-	if spec.ExecCutover {
-		if spec.PermissionLevel == PermissionReadOnly {
-			args = append(args, "-nbt")
-		} else {
-			args = append(args, "--exclude-tools", "bash")
-		}
+	if spec.Ephemeral || spec.PermissionLevel == PermissionReadOnly {
+		args = append(args, "-nbt")
+	} else if spec.ExecCutover {
+		args = append(args, "--exclude-tools", "bash")
 	}
 	if model := strings.TrimSpace(spec.Model); model != "" {
 		args = append(args, "--model", model)
@@ -171,6 +168,16 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	cmd.Env = env
 
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
+	if attach && spec.Dir != "" {
+		// The holder may have dropped replies the earlier daemon already wrote.
+		// Seed persisted reply identities and sequence watermarks once at
+		// reattach; steady-state mapping stays strictly in memory.
+		page, err := wslive.ReadRingPage(wslive.RingDir(spec.Dir), "", wslive.RingHistoryCap)
+		if err != nil {
+			return nil, fmt.Errorf("pi-rpc backend: read persisted reply identities: %w", err)
+		}
+		mapper.seedPersistedReplies(page.Records)
+	}
 	stream, err := startChild(spec, cmd, mapper, pirpcProtocol{})
 	if err != nil {
 		return nil, err
@@ -227,6 +234,8 @@ type pirpcProcess struct {
 	piHome string
 }
 
+var _ workerRecoverer = (*pirpcProcess)(nil)
+
 func (p *pirpcProcess) processControls() processControls {
 	controls := processControls{
 		Process:  p,
@@ -238,6 +247,7 @@ func (p *pirpcProcess) processControls() processControls {
 	}
 	if p.worker {
 		controls.reports = p
+		controls.recovery = p
 	}
 	return controls
 }
@@ -260,16 +270,6 @@ func (p *pirpcProcess) callContext(ctx context.Context, kind string, req map[str
 }
 
 func (p *pirpcProcess) open(ctx context.Context, spec StartSpec) error {
-	unknown := -1
-	p.deliver(Event{Harness: &HarnessReport{Version: wspiruntime.PinnedVersion}})
-	p.deliver(Event{BackgroundTasks: &unknown})
-	p.deliver(Event{Live: &wslive.Event{
-		Kind: wslive.KindCommands,
-		Commands: []wslive.SlashCommand{
-			{Name: "compact", Description: "Compact the conversation"},
-		},
-	}})
-
 	if _, err := p.callContext(ctx, "getState", map[string]any{"type": "get_state"}); err != nil {
 		return fmt.Errorf("get_state: %w", err)
 	}
@@ -370,6 +370,45 @@ func (p *pirpcProcess) TurnRunning() (bool, error) {
 		return false, fmt.Errorf("parse get_state: %w", err)
 	}
 	return st.IsStreaming || st.IsCompacting, nil
+}
+
+// recoveryReply reads Pi's saved RPC messages only after get_state says idle.
+// The final message must be an assistant result, not an unfinished tool call.
+func (p *pirpcProcess) recoveryReply(startedAt int64) (string, string, []string, error) {
+	body, err := p.call("getMessages", map[string]any{"type": "get_messages"})
+	if err != nil {
+		return "", "", nil, err
+	}
+	var data struct {
+		Messages []pirpcMessage `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &data); err != nil {
+		return "", "", nil, err
+	}
+	if len(data.Messages) == 0 {
+		return "", "", nil, fmt.Errorf("no saved final assistant message after a replay gap")
+	}
+	last := data.Messages[len(data.Messages)-1]
+	if startedAt == 0 || last.Timestamp < startedAt || last.Role != "assistant" ||
+		(last.StopReason != "stop" && last.StopReason != "error" && last.StopReason != "aborted") {
+		return "", "", nil, fmt.Errorf("saved messages do not identify a final assistant result after a replay gap")
+	}
+	var taken []string
+	for _, message := range data.Messages {
+		if message.Role == "user" && message.Timestamp >= startedAt {
+			if text := extractPiRPCContentText(message.Content); text != "" {
+				taken = append(taken, text)
+			}
+		}
+	}
+	turnErr := ""
+	if last.StopReason == "error" {
+		turnErr = strings.TrimSpace(last.ErrorMessage)
+		if turnErr == "" {
+			turnErr = "turn failed"
+		}
+	}
+	return extractPiRPCContentText(last.Content), turnErr, taken, nil
 }
 
 // SessionStats queries Pi's `get_session_stats` RPC directly.
