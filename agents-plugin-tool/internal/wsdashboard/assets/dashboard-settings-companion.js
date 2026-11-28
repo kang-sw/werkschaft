@@ -78,7 +78,7 @@
 
   function studioEligibility(pack) {
     if (!pack || pack.renderer !== "vrm") {
-      return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_2d" };
+      return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_non_vrm" };
     }
     if (pack.origin && pack.origin.kind && pack.origin.kind !== "local") {
       return { ok: false, reasonKey: "js.settings.companion.open_studio_disabled_remote" };
@@ -184,10 +184,9 @@
     var ra = state.catalog && state.catalog.resolvedAuto;
     var autoId = typeof ra === "string" ? ra : (ra && ra.packId) || "";
     var isAuto = rawPack === "auto";
-    var targetId = isAuto
-      ? (autoId || (packs[0] && packs[0].id) || "")
-      : rawPack;
-    var active = targetId ? (packs.find(function (p) { return p.id === targetId; }) || null) : null;
+    var active = isAuto
+      ? ((autoId && packs.find(function (p) { return p.id === autoId; })) || packs[0] || null)
+      : (rawPack ? (packs.find(function (p) { return p.id === rawPack; }) || null) : null);
     return { configured: rawPack, isAuto: isAuto, active: active, packs: packs };
   }
 

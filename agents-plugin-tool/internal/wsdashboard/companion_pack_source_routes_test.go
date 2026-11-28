@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -291,5 +292,41 @@ func TestCompanionPackSourceRoutesOfficial(t *testing.T) {
 	}
 	if p := companionListed(installed, "extra"); p == nil || p.Status != companionStatusInstalled {
 		t.Fatalf("installed official pack status = %+v, want installed", p)
+	}
+}
+
+func TestCompanionPackSourceRoutesRejectLegacy2DZip(t *testing.T) {
+	srv := newCompanionSourceServer(t)
+	source := srv.srv.URL + "/legacy.zip"
+	legacyManifest := []byte(`{"schema":"ws-companion/v1","id":"legacy2d","name":"Legacy 2D","version":"1.0.0","assets":{"stand":"stand.png"}}`)
+	srv.serve("/legacy.zip", companionTestZip(t,
+		companionZipEntry{name: "marketplace.json", data: companionTestMarket(companionTestEntry("legacy2d", "packs/legacy2d"))},
+		companionZipEntry{name: "packs/legacy2d/pack.json", data: legacyManifest},
+		companionZipEntry{name: "packs/legacy2d/stand.png", data: companionTestPNG(t, 16, 16)},
+	))
+	f := companionSourceFixture(t, srv, true, source)
+
+	w := f.post(companionSourcesRoute+"/fetch", companionSourceBody(source))
+	if w.Code != http.StatusOK {
+		t.Fatalf("fetch legacy 2D source = %d %s", w.Code, w.Body)
+	}
+	fetched := companionRouteDecode[companionInstallResult](t, w)
+	if p := companionListed(fetched, "legacy2d"); p == nil || p.Error == nil || !strings.Contains(p.Error.Message, "legacy 2D") {
+		t.Fatalf("fetch legacy 2D pack = %+v, want legacy 2D error", p)
+	}
+
+	w = f.post(companionSourcesRoute+"/install", companionSourceBody(source, "legacy2d"))
+	if w.Code != http.StatusOK {
+		t.Fatalf("install legacy 2D source = %d %s", w.Code, w.Body)
+	}
+	installed := companionRouteDecode[companionInstallResult](t, w)
+	if p := companionListed(installed, "legacy2d"); p == nil || p.Installed || p.Error == nil || !strings.Contains(p.Error.Message, "legacy 2D") {
+		t.Fatalf("install legacy 2D pack = %+v, want rejected with legacy 2D error", p)
+	}
+	if companionRouteCatalogPack(installed.Catalog, "legacy2d") != nil {
+		t.Fatalf("legacy 2D pack unexpectedly installed in catalog: %+v", installed.Catalog)
+	}
+	if _, err := os.Stat(f.packDir("legacy2d")); !os.IsNotExist(err) {
+		t.Fatalf("rejected legacy 2D source wrote pack directory: %v", err)
 	}
 }

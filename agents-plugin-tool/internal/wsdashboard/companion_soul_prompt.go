@@ -1083,7 +1083,11 @@ func (d *Daemon) BuildCompanionWakeEnvelope(ctx context.Context, in CompanionWak
 // animations map never appear.
 func (d *Daemon) companionActionCatalog() *CompanionActionCatalog {
 	catalog := &CompanionActionCatalog{}
-	pack := d.companionPacks.snapshot(d.companionOptions()).byID[d.companionActivePackID()]
+	packID := d.companionActivePackID()
+	if packID == "" {
+		return catalog
+	}
+	pack := d.companionPacks.snapshot(d.companionOptions()).byID[packID]
 	if pack == nil || pack.catalog == nil || pack.info.Source != "local" ||
 		(pack.info.Origin != nil && pack.info.Origin.Kind != "local") {
 		return catalog

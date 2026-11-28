@@ -1478,23 +1478,49 @@ func (d *Daemon) CompanionDirectorEnabled() bool {
 	return cfg.Enabled && cfg.Director == "agent"
 }
 
-// companionActivePackID returns the pack of the most recently focused
-// director stream, or the configured pack ID (empty if none is active).
+// companionResolvePackID resolves a pack selector (including literal "auto")
+// through the pack store's deterministic auto-resolution rules so daemon
+// helpers never pass literal "auto" into snap.byID.
+func (d *Daemon) companionResolvePackID(selector, harness, model string) string {
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		return ""
+	}
+	if selector != "auto" {
+		return selector
+	}
+	return d.companionPacks.snapshot(d.companionOptions()).resolveAuto(harness, model).PackID
+}
+
+// companionActivePackID returns the resolved pack ID of the most recently
+// focused director stream, or the configured pack ID (resolving "auto" via
+// the pack store; empty if no VRM pack is active).
 func (d *Daemon) companionActivePackID() string {
 	packID := ""
+	focusSessionID := ""
 	d.director.mu.Lock()
 	var bestSeq uint64
 	for _, f := range d.director.streams {
 		if f.seq >= bestSeq && f.pack != "" {
 			bestSeq = f.seq
 			packID = f.pack
+			focusSessionID = f.sessionID
 		}
+	}
+	if focusSessionID == "" {
+		focusSessionID = d.director.focusLocked().sessionID
 	}
 	d.director.mu.Unlock()
 	if packID == "" {
 		packID = d.companion.current().config.Pack
 	}
-	return packID
+	harness := ""
+	if strings.TrimSpace(packID) == "auto" && focusSessionID != "" && d.index != nil {
+		if s, ok := d.index.Session(focusSessionID); ok {
+			harness = s.Registration.Harness
+		}
+	}
+	return d.companionResolvePackID(packID, harness, "")
 }
 
 // CompanionActivePersona returns the currently focused pack's persona and

@@ -252,6 +252,45 @@ func TestCompanionPackImportRouteRejects(t *testing.T) {
 	}
 }
 
+func TestCompanionPackLegacy2DZipRejected(t *testing.T) {
+	f := newCompanionRouteFixture(t)
+	base := companionPacksRoute
+	legacyManifest := []byte(`{"schema":"ws-companion/v1","id":"legacy2d","name":"Legacy 2D","version":"1.0.0","assets":{"stand":"stand.png"}}`)
+	legacyZip := companionTestZip(t,
+		companionZipEntry{name: "marketplace.json", data: companionTestMarket(companionTestEntry("legacy2d", "packs/legacy2d"))},
+		companionZipEntry{name: "packs/legacy2d/pack.json", data: legacyManifest},
+		companionZipEntry{name: "packs/legacy2d/stand.png", data: companionTestPNG(t, 16, 16)},
+	)
+
+	// Validate must list the legacy 2D pack with an explicit error and write nothing.
+	w := f.post(base+"/validate?name=legacy2d.zip", legacyZip)
+	if w.Code != http.StatusOK {
+		t.Fatalf("validate legacy 2D zip: %d %s", w.Code, w.Body)
+	}
+	valRes := companionRouteDecode[companionInstallResult](t, w)
+	p := companionListed(valRes, "legacy2d")
+	if p == nil || p.Error == nil || !strings.Contains(p.Error.Message, "legacy 2D") {
+		t.Fatalf("validate legacy 2D entry = %+v, want legacy 2D error", p)
+	}
+
+	// Import must reject the legacy 2D pack and leave the local packs directory untouched.
+	w = f.post(base+"/import?name=legacy2d.zip&id=legacy2d", legacyZip)
+	if w.Code != http.StatusOK {
+		t.Fatalf("import legacy 2D zip: %d %s", w.Code, w.Body)
+	}
+	impRes := companionRouteDecode[companionInstallResult](t, w)
+	p = companionListed(impRes, "legacy2d")
+	if p == nil || p.Installed || p.Error == nil || !strings.Contains(p.Error.Message, "legacy 2D") {
+		t.Fatalf("import legacy 2D entry = %+v, want rejected with legacy 2D error", p)
+	}
+	if companionRouteCatalogPack(impRes.Catalog, "legacy2d") != nil {
+		t.Fatalf("legacy 2D pack unexpectedly present in catalog: %+v", impRes.Catalog)
+	}
+	if _, err := os.Stat(f.packDir("legacy2d")); !os.IsNotExist(err) {
+		t.Fatalf("rejected legacy 2D zip wrote pack directory: %v", err)
+	}
+}
+
 func TestCompanionPackUninstallRoute(t *testing.T) {
 	f := newCompanionRouteFixture(t)
 	base := companionPacksRoute

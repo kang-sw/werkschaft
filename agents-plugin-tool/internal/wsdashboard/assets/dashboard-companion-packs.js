@@ -221,8 +221,12 @@
           try {
             const catalog = await (await request(base + search, signal)).json();
             const packs = Array.isArray(catalog?.packs) ? catalog.packs : [];
-            const id = normalized === "auto" ? (catalog?.resolvedAuto?.packId || "") : normalized;
-            const info = id ? packs.find(pack => pack.id === id && pack.renderer === "vrm") : null;
+            const vrmPacks = packs.filter(pack => pack && pack.renderer === "vrm");
+            const autoId = catalog?.resolvedAuto?.packId || "";
+            const info = normalized === "auto"
+              ? ((autoId && vrmPacks.find(pack => pack.id === autoId)) || vrmPacks[0] || null)
+              : (vrmPacks.find(pack => pack.id === normalized) || null);
+            const id = info?.id || "";
             // T1 graceful degradation: empty selection, auto with no installed
             // VRM pack, or a legacy 2D / missing pack ID leaves the stage
             // cleanly empty with zero console errors or error toasts.

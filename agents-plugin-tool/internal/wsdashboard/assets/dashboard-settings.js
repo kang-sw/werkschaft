@@ -1819,7 +1819,7 @@ var wsSettingsChoiceLabels = {
         if (!drawerNode) drawerNode = buildLayerDrawer(entry, spec, drawerId);
         drawerNode.hidden = false;
         if (!drawerNode.isConnected) {
-          var host = prov.node.closest("[data-config-key], .cs-wardrobe-field, .cs-group");
+          var host = prov.node.closest("[data-config-key], .cs-group");
           if (host) {
             var groupHead = host.classList.contains("cs-group") ? host.querySelector(":scope > .cs-group-head") : null;
             if (groupHead) groupHead.after(drawerNode);

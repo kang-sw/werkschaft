@@ -82,14 +82,14 @@ async function captureSettingsFull(page, frame, outPath) {
         debug: window.WsCompanion?.debugStage?.() || null
       };
     });
+    assert.equal(stageState.hasSlot, true, 'empty-state page mounts #rail-companion-slot');
     assert.equal(stageState.slotHidden, true, 'empty-state rail companion slot stays hidden');
     assert.equal(stageState.hitHidden, true, 'empty-state companion hit area stays hidden');
     assert.equal(stageState.canvases, 0, 'empty-state mounts no VRM canvas');
     assert.equal(stageState.imgs, 0, 'empty-state mounts no legacy 2D img');
-    if (stageState.debug) {
-      assert.equal(stageState.debug.renderer, 'none', 'empty-state stage renderer is none');
-      assert.equal(stageState.debug.pack, '', 'empty-state active pack id is empty');
-    }
+    assert.ok(stageState.debug, 'empty-state companion stage initialized and exposed debugStage()');
+    assert.equal(stageState.debug.renderer, 'none', 'empty-state stage renderer is none');
+    assert.equal(stageState.debug.pack, '', 'empty-state active pack id is empty');
     if (qaShots) {
       fs.mkdirSync(qaShots, { recursive: true });
       await page.screenshot({ path: path.join(qaShots, 'empty-state-shell-dark.png') });

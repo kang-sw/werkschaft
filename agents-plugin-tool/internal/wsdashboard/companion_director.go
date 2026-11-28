@@ -731,11 +731,16 @@ type companionPackData struct {
 // snapshot and attaches the built-in VRM vocabulary tables. Returns an empty
 // summary when no installed VRM pack matches id (empty-state / legacy 2D T1).
 func (d *Daemon) companionPackFor(id string) companionPackData {
+	id = strings.TrimSpace(id)
 	if id == "" {
 		return companionPackData{}
 	}
 	snap := d.companionPacks.snapshot(d.companionOptions())
-	pack := snap.byID[id]
+	resolvedID := snap.resolvePackID(id, "", "")
+	if resolvedID == "" {
+		return companionPackData{}
+	}
+	pack := snap.byID[resolvedID]
 	if pack == nil {
 		return companionPackData{}
 	}

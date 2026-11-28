@@ -446,11 +446,15 @@ func (d *Daemon) directorFireBrain(sessionID, kind string) {
 			tier = got
 		}
 	}
-	harness := strings.TrimSpace(tier.Harness)
-	if harness == "" && !tierErr && d.index != nil {
+	sessionHarness := ""
+	if d.index != nil {
 		if s, ok := d.index.Session(sessionID); ok {
-			harness = s.Registration.Harness
+			sessionHarness = s.Registration.Harness
 		}
+	}
+	harness := strings.TrimSpace(tier.Harness)
+	if harness == "" && !tierErr {
+		harness = sessionHarness
 	}
 	cfg := d.companion.current().config
 	cooldown := time.Duration(min(max(cfg.AgentCooldownSeconds, 10), 3600)) * time.Second
@@ -493,5 +497,8 @@ func (d *Daemon) directorFireBrain(sessionID, kind string) {
 		puppeteerTier: tier,
 	}
 	c.mu.Unlock()
+	if strings.TrimSpace(call.pack) == "auto" {
+		call.pack = d.companionResolvePackID("auto", sessionHarness, "")
+	}
 	go d.directorCall(call)
 }

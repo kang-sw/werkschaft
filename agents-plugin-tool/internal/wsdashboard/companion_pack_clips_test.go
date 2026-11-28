@@ -530,6 +530,21 @@ func TestCompanionActionCatalogFromPack(t *testing.T) {
 	if got := f.d.companionActionCatalog(); got == nil || len(got.Actions) != 0 {
 		t.Fatalf("default pack: %+v", got)
 	}
+	// Literal "auto" (configured without any reported stream focus) resolves to
+	// the first installed VRM pack ("hand", ascending ID order) and exposes its
+	// actions rather than looking up snap.byID["auto"].
+	f.d.director.mu.Lock()
+	f.d.director.streams = map[string]companionFocus{}
+	f.d.director.mu.Unlock()
+	f.d.companion.snapshot.Store(&companionConfigSnapshot{wake: make(chan struct{}), config: CompanionConfig{
+		Enabled: true, Director: "agent", Pack: "auto",
+	}})
+	if got := f.d.companionActivePackID(); got != "hand" {
+		t.Fatalf("auto active pack = %q, want hand", got)
+	}
+	if got := f.d.companionActionCatalog(); !reflect.DeepEqual(got.Actions, want) {
+		t.Fatalf("auto catalog = %+v, want %+v", got.Actions, want)
+	}
 	focus("hand")
 	env := BuildCompanionWakeEnvelopeText(CompanionWakeEnvelopeData{SoulID: "default", Actions: f.d.companionActionCatalog()})
 	block := between(t, env, "<<<ACTIONS>>>\n", "\n<<</ACTIONS>>>")

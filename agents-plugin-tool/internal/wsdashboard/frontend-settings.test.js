@@ -148,18 +148,22 @@ test("settings panel includes all active companion keys and skips deprecated row
   const shown = sectionEntries("companion").map(entry => entry.key).sort();
   assert.deepEqual(shown, [
     "dashboard.companion_agent_cooldown_seconds", "dashboard.companion_agent_hourly_cap",
-    "dashboard.companion_attachments", "dashboard.companion_body_tier", "dashboard.companion_director",
-    "dashboard.companion_enabled", "dashboard.companion_eyes", "dashboard.companion_hair",
-    "dashboard.companion_outfit", "dashboard.companion_pack", "dashboard.companion_palette",
-    "dashboard.companion_preset", "dashboard.companion_soul", "dashboard.companion_soul_dir",
+    "dashboard.companion_body_tier", "dashboard.companion_director",
+    "dashboard.companion_enabled", "dashboard.companion_pack",
+    "dashboard.companion_soul", "dashboard.companion_soul_dir",
     "dashboard.companion_sources", "dashboard.companion_work_tier"
   ]);
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
-  // The 0.51.0 companion_mode alias and the agent.tier_aliases key that
-  // agent.tier_routing replaces stay declared, but no panel row renders them.
+  // Retired keys (0.51.0 companion_mode alias, agent.tier_aliases, and the six
+  // retired 2D wardrobe keys) stay declared for backward compatibility, but no
+  // panel row renders them and their legacy overrides do not increment tab counts.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
-  assert.deepEqual(deprecated, ["agent.tier_aliases", "dashboard.companion_mode"]);
+  assert.deepEqual(deprecated, [
+    "agent.tier_aliases", "dashboard.companion_mode",
+    "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
+    "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"
+  ]);
   const companionDeprecated = deprecated.filter(key => key.startsWith("dashboard.companion_"));
   assert.equal(keys.length, shown.length + companionDeprecated.length);
 });
@@ -466,6 +470,140 @@ test("companion settings section supports ?section=companion, agent gating, disa
     "/api/companion/authoring/pack.schema.json",
     "/api/companion/authoring/marketplace.schema.json"
   ]);
+});
+
+test("companion settings uninstalling active pack with remaining VRM pack switches to auto and resolves remaining[0]", async () => {
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const settingsSource = read("dashboard-settings.js");
+  const companionSource = read("dashboard-settings-companion.js");
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const { doc, win, FakeEvent } = createFakeDOM();
+  doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreate(tag);
+    if (tag === "select") el.add = opt => el.appendChild(opt);
+    return el;
+  };
+  class Option {
+    constructor(text, value, _defaultSelected, selected) {
+      const opt = origCreate("option");
+      opt.textContent = text;
+      opt.value = value;
+      opt.selected = !!selected;
+      return opt;
+    }
+  }
+  const view = doc.createElement("main");
+  view.setAttribute("data-settings-view", "1");
+  const search = doc.createElement("input");
+  search.setAttribute("data-settings-search", "1");
+  const count = doc.createElement("span");
+  count.setAttribute("data-settings-count", "1");
+  const targetDisplay = doc.createElement("div");
+  targetDisplay.setAttribute("data-settings-target-display", "1");
+  targetDisplay.append(doc.createElement("span"), doc.createElement("code"));
+  const precedence = doc.createElement("div");
+  precedence.setAttribute("data-settings-precedence", "1");
+  const sectionsNav = doc.createElement("nav");
+  sectionsNav.setAttribute("data-settings-sections", "1");
+  const filtersBar = doc.createElement("div");
+  filtersBar.setAttribute("data-settings-filters", "1");
+  const content = doc.createElement("div");
+  content.setAttribute("data-settings-content", "1");
+  view.append(search, count, targetDisplay, precedence, sectionsNav, filtersBar, content);
+  doc.body.appendChild(view);
+
+  const configWrites = [];
+  const postedMessages = [];
+  win.window = win;
+  win.wsT = key => key;
+  win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
+  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage: msg => postedMessages.push(msg) };
+  win.WsShell = shell;
+
+  const values = {
+    "dashboard.companion_enabled": true,
+    "dashboard.companion_director": "rules",
+    "dashboard.companion_pack": "alpha-vrm",
+    "dashboard.companion_agent_cooldown_seconds": 30,
+    "dashboard.companion_agent_hourly_cap": 20,
+    "dashboard.companion_sources": "",
+    "dashboard.companion_soul": "",
+    "dashboard.companion_soul_dir": ""
+  };
+  let packsCatalog = {
+    resolvedAuto: { packId: "alpha-vrm", matchedBy: "fallback" },
+    packs: [
+      { id: "alpha-vrm", name: "Alpha VRM", renderer: "vrm", rev: "a1", origin: { kind: "local", source: "alpha.vrm" } },
+      { id: "beta-vrm", name: "Beta VRM", renderer: "vrm", rev: "b1", origin: { kind: "local", source: "beta.vrm" } }
+    ]
+  };
+  const makeEntry = key => {
+    const spec = catalog.find(s => s.key === key);
+    const val = values[key];
+    return {
+      key,
+      value: val,
+      default: key === "dashboard.companion_enabled" ? false : (key === "dashboard.companion_director" ? "rules" : ""),
+      type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      editable: true,
+      selectors: {},
+      layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
+    };
+  };
+  const makeEntries = () => Object.keys(values).map(makeEntry);
+  win.WsSettingsCatalog = catalog;
+  win.WsSettingsExtension = {};
+
+  const ctx = vm.createContext({
+    window: win, document: doc, location: new URL("http://localhost:19544/settings?scope=global&section=companion&frame=1"),
+    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    fetch: async (reqUrl, opts = {}) => {
+      const url = String(reqUrl);
+      if (url.startsWith("/api/config/snapshot")) {
+        return { ok: true, status: 200, json: async () => ({ scope: "global", target: "", context: { worktree: "", session: "" }, entries: makeEntries() }) };
+      }
+      if (url === "/api/config/set" || url === "/api/config/reset") {
+        const body = JSON.parse(opts.body);
+        configWrites.push({ op: url.endsWith("/reset") ? "reset" : "set", ...body });
+        values[body.key] = url.endsWith("/reset") ? "" : body.value;
+        return { ok: true, status: 200, json: async () => ({ entry: makeEntry(body.key) }) };
+      }
+      if (url === "/api/companion/packs") {
+        return { ok: true, status: 200, json: async () => packsCatalog };
+      }
+      if (url === "/api/companion/packs/alpha-vrm/uninstall") {
+        packsCatalog = {
+          resolvedAuto: { packId: "beta-vrm", matchedBy: "fallback" },
+          packs: [
+            { id: "beta-vrm", name: "Beta VRM", renderer: "vrm", rev: "b1", origin: { kind: "local", source: "beta.vrm" } }
+          ]
+        };
+        return { ok: true, status: 200, json: async () => packsCatalog };
+      }
+      throw new Error("unexpected fetch " + url);
+    }
+  });
+  vm.runInContext(companionSource, ctx);
+  vm.runInContext(settingsSource, ctx);
+  await flush();
+  await flush();
+
+  content.querySelector('[data-companion-pack-delete="alpha-vrm"]').click();
+  content.querySelector('[data-companion-pack-confirm-yes="alpha-vrm"]').click();
+  await flush();
+  await flush();
+
+  assert.ok(configWrites.some(w => w.key === "dashboard.companion_pack" && w.op === "set" && w.value === "auto"),
+    "deleting active pack with remaining VRM pack sets companion_pack to auto");
+  assert.equal(values["dashboard.companion_pack"], "auto");
+  assert.ok(postedMessages.some(m => m.wsShell === "companion-packs-changed"), "notifies shell to reload pack");
+  const hero = content.querySelector("[data-companion-avatar-hero]");
+  assert.equal(hero.dataset.activeRenderer, "vrm", "hero stays VRM-active via remaining[0] auto fallback");
+  assert.equal(content.querySelector("[data-companion-empty-state]"), null, "must not show empty state while beta-vrm remains");
+  assert.ok(content.querySelector('[data-companion-pack-row="beta-vrm"].is-active'), "remaining pack beta-vrm is marked active");
 });
 
 function createFakeDOM() {
