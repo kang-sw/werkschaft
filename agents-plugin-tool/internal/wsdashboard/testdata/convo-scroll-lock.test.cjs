@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 const layoutCss = fs.readFileSync(path.join(assetsDir, "dashboard-layout.css"), "utf8");
-const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.css"), "utf8");
+const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
 function extractScrollSection(src) {

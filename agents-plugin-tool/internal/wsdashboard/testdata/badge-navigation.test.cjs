@@ -23,7 +23,7 @@ if (process.argv[2]) {
   assert(!card.includes('<script>'));
   assert(card.includes('{{x}}'));
 }
-const src = readAssetSource('wsdashboard', 'dashboard-conversation.js');
+const src = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
 const code = src.slice(src.indexOf('  function conversationBoardActivate('), src.indexOf('  // --- chat block actions'));
 assert(code.includes('effectJump(topic, target,'));
 const calls = [], notices = [], handlers = {};

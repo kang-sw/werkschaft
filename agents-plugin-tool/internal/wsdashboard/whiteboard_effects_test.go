@@ -392,7 +392,7 @@ func TestWhiteboardPanelPreviewI18nAndCacheIsolation(t *testing.T) {
 }
 
 func TestWhiteboardPanelPreviewCSSAndJSContract(t *testing.T) {
-	css, err := dashboardTestAsset("assets/dashboard-conversation.css")
+	css, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -408,14 +408,14 @@ func TestWhiteboardPanelPreviewCSSAndJSContract(t *testing.T) {
 		}
 	}
 
-	js, err := dashboardTestAsset("assets/dashboard-conversation.js")
+	js, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
 	}
 	jsText := string(js)
 	for _, forbidden := range []string{"wbupdate-panel-body", "wbupdate-panel-has-preview", "wbupdate-preview-"} {
 		if strings.Contains(jsText, forbidden) {
-			t.Errorf("zero-JS contract violated; found %q in dashboard-conversation.js", forbidden)
+			t.Errorf("zero-JS contract violated; found %q in dashboard.js", forbidden)
 		}
 	}
 }

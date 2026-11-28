@@ -12,7 +12,7 @@ const assets = path.join(__dirname, '../assets');
     await page.route('**/*', route => route.abort());
     // Equal font metrics make fragment-top equality a line-placement assertion,
     // rather than a comparison of the production text and badge font sizes.
-    await page.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-conversation.css'), 'utf8') + '.composer textarea + .wsc-editor{font-size:12px;line-height:1.5}</style><div class="composer" style="width:150px"><textarea id="text"></textarea></div>');
+    await page.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-composer.css'), 'utf8') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '.composer textarea + .wsc-editor{font-size:12px;line-height:1.5}</style><div class="composer" style="width:150px"><textarea id="text"></textarea></div>');
     await page.evaluate(() => { window.wsT = key => key; });
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'mention.js'), 'utf8') });
     await page.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
@@ -99,7 +99,7 @@ const assets = path.join(__dirname, '../assets');
     // into view without typing another character; Enter on an earlier visible line keeps scrollTop.
     const sc = await browser.newPage();
     await sc.route('**/*', route => route.abort());
-    await sc.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-conversation.css'), 'utf8') + '</style><div class="composer" style="width:420px"><textarea id="ctext"></textarea></div>');
+    await sc.setContent('<style>' + fs.readFileSync(path.join(assets, 'dashboard-composer.css'), 'utf8') + fs.readFileSync(path.join(assets, 'dashboard-composer-input.css'), 'utf8') + '</style><div class="composer" style="width:420px"><textarea id="ctext"></textarea></div>');
     await sc.evaluate(() => { window.wsT = key => key; });
     await sc.addScriptTag({ content: fs.readFileSync(path.join(assets, 'capsules.js'), 'utf8') });
     await sc.evaluate(() => {

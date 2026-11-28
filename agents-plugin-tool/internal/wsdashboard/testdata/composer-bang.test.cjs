@@ -22,7 +22,7 @@ function slice(src, from, to) {
   return src.slice(a, b);
 }
 const pickers = read('dashboard-composer-pickers.js');
-const css = [WB, read('dashboard.css'), read('dashboard-conversation.css'), read('dashboard-exec-hud.css'), read('dashboard-composer-ucmd.css'), read('dashboard-composer-ucmd-editor.css'), read('dashboard-rail.css')].join('\n');
+const css = [WB, read('dashboard.css'), read('dashboard-conversation.css'), read('dashboard-composer.css'), read('dashboard-composer-input.css'), read('dashboard-conv-trace.css'), read('dashboard-conv-turns.css'), read('dashboard-exec-hud.css'), read('dashboard-composer-ucmd.css'), read('dashboard-composer-ucmd-editor.css'), read('dashboard-rail.css')].join('\n');
 const html = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body style="margin:0;padding:340px 24px 24px;width:760px">
 <div id="composer" class="composer" data-cexec="1"><div class="cbadges"><button type="button" class="ibadge" id="ibadge" hidden><span class="istop"></span><span class="ilabel">Stop</span></button><span class="sbwrap"><button type="button" class="sbadge" id="sbadge" hidden><span class="spin"></span><span class="slabel"></span><span class="sword">running</span></button><span class="bgbadge" id="bgbadge" hidden><span class="blabel"></span></span><span class="bgbadge" id="monbadge" hidden><span class="blabel"></span></span></span></div><div class="cimgs" id="cimgs"></div><div class="cchips" id="cchips"></div><div class="crow"><div class="cfield"><div class="chl" id="chl"></div><textarea id="ctext" rows="1" placeholder="x"></textarea></div><button type="button" class="csend" id="csend">s</button></div><div class="cfoot"></div></div>
 <button id="after" type="button">after</button></body></html>`;
