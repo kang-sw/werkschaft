@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const assetsDir = path.join(__dirname, '..', 'assets');
 const enTable = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'wsi18n', 'tables', 'en.json'), 'utf8'));
@@ -370,7 +371,12 @@ function createHarness(opts = {}) {
   win.document = doc;
   vm.createContext(sandbox);
 
-  const boardSrc = fs.readFileSync(path.join(assetsDir, 'dashboard-board.js'), 'utf8');
+  const boardSrc = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
   const wrapped = '(function(){\n' + boardSrc + '\n})();';
   vm.runInContext(wrapped, sandbox, { filename: 'dashboard-board.js' });
 
@@ -404,7 +410,7 @@ function createHarness(opts = {}) {
 }
 
 test('cards.js wires download trigger with menu ARIA attrs while keeping .board-acts child layout intact', () => {
-  const cardsSrc = fs.readFileSync(path.join(assetsDir, 'cards.js'), 'utf8');
+  const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
   assert.match(cardsSrc, /b\.addEventListener\("click", function \(e\) \{ if \(run\) run\(e, b\); \}\);/);
   assert.match(cardsSrc, /download\.setAttribute\("aria-haspopup", "menu"\);/);
   assert.match(cardsSrc, /download\.setAttribute\("aria-expanded", "false"\);/);

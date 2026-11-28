@@ -316,10 +316,9 @@ test('delegate routes safe .drstop to immediate click and unsafe .drstop to radi
 
 test('rpSessMake uses hold-confirm for unsafe stop, archive hide, and close (no wsConfirm modal)', () => {
   const h = makeHarness();
-  const leadsSrc = readAssetSource('wsdashboard', 'dashboard-leads.js');
+  const leadsSrc = readAssetSource('wsdashboard', 'dashboard-lead-menu.js');
   const start = leadsSrc.indexOf('  var leadActions = new Set();\n  function rpSessMake(inRow) {');
-  const end = leadsSrc.indexOf('\n  // ', start + 100);
-  assert(start >= 0 && end > start, 'rpSessMake block exists');
+  assert(start >= 0, 'rpSessMake block exists');
   // Find the closing "  }\n" of rpSessMake cleanly by slicing to P.close + return P.
   const retIdx = leadsSrc.indexOf('    return P;\n  }\n', start);
   assert(retIdx > start, 'rpSessMake end exists');

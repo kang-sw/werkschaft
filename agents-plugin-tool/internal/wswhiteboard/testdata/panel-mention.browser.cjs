@@ -18,7 +18,7 @@ const shots = process.argv[3];
       const page = await browser.newPage({ viewport: { width: 1180, height: 850 }, colorScheme: theme });
       await page.goto(pathToFileURL(process.argv[2]).href);
       await page.addStyleTag({ content: fs.readFileSync(path.join(dash, 'assets/dashboard-board.css'), 'utf8') });
-      await page.addStyleTag({ content: fs.readFileSync(path.join(dash, 'assets/dashboard-conversation.css'), 'utf8') });
+      await page.addStyleTag({ content: fs.readFileSync(path.join(dash, 'assets/dashboard-composer.css'), 'utf8') + fs.readFileSync(path.join(dash, 'assets/dashboard-composer-input.css'), 'utf8') });
       await page.addStyleTag({ content: '.composer { width: min(860px, 90vw); margin: 24px auto; padding: 18px; border: 1px solid var(--wb-line); border-radius: 12px; background: var(--wb-card); } .composer .wsc-editor { min-height: 70px; }' });
       const button = page.locator('.topic[data-topic="auth-profile"] .wb-entry.panel:not(.historical) .pfmention').first();
       await button.scrollIntoViewIfNeeded();

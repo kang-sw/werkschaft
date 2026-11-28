@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 // Minimal DOM for testing WsSettingsCompanion's pack/VRM/source/zip surfaces
 // while recording every tag created to prove pack metadata never becomes markup.
@@ -101,7 +102,15 @@ function setup({
     window: win, document: doc, URL, URLSearchParams, AbortController, fetch,
     Option: class { constructor(text, value, _ds, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = !!selected; } }
   });
-  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion.js"), "utf8"), context);
+  for (const file of [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", file), "utf8"), context);
+  }
   const mod = win.WsSettingsCompanion;
 
   const tr = (k, ...a) => a.length ? k + ":" + a.join("|") : k;
@@ -536,7 +545,7 @@ test("companion disabled runs zero WebGL contexts and zero extra fetches", async
     },
     wsT: k => k
   });
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   const origMount = context.window.WsCompanion.mount;
@@ -547,7 +556,7 @@ test("companion disabled runs zero WebGL contexts and zero extra fetches", async
     handle.dispose = function () { disposeCalls++; return origDispose.apply(this, arguments); };
     return handle;
   };
-  const lifecycleSrc = fs.readFileSync(path.join(__dirname, "assets", "dashboard-lifecycle.js"), "utf8");
+  const lifecycleSrc = readAssetSource("wsdashboard", "dashboard.js");
   const start = lifecycleSrc.indexOf("  var shCompanion = null");
   const end = lifecycleSrc.indexOf("  function shHistoryIndex()");
   assert.ok(start > 0 && end > start, "dashboard-lifecycle.js companion gate block found");

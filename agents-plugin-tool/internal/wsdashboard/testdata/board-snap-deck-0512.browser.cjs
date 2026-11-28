@@ -22,6 +22,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const { readAssetSource } = require('./asset-source.cjs');
 
 const DEFAULT_PW = 'C:\\Users\\user\\AppData\\Local\\npm-cache\\_npx\\e41f203b7505f1fb\\node_modules\\playwright';
 const pwPath = process.env.WS_PLAYWRIGHT_MODULE || (fs.existsSync(DEFAULT_PW) ? DEFAULT_PW : 'playwright');
@@ -215,13 +216,23 @@ window.wbToast = function () {};
 function buildBootstrapScript(savedCards) {
   const galleryJs = readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
-  const cardsJs = readAsset(WSD, 'cards.js');
+  const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
-  const anchorJs = readAsset(WSD, 'dashboard-board-anchor.js');
+  const anchorJs = [
+    'dashboard-board-virtual.js',
+    'dashboard-board-free-canvas.js',
+    'dashboard-board-scroll.js',
+    'dashboard-board-anchor.js',
+  ].map(f => readAsset(WSD, f)).join('');
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
   const framesJs = readAsset(WSD, 'dashboard-frames.js');
-  const boardJs = readAsset(WSD, 'dashboard-board.js');
-  const convoJs = readAsset(WSD, 'dashboard-conversation.js');
+  const boardJs = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => readAsset(WSD, f)).join('');
+  const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker.js');
   const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');

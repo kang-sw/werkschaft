@@ -9,7 +9,12 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const G = require('../assets/gallery.js');
 const previewSrc = readAssetSource('wsdashboard', 'gal-rail-preview.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const dialSrc = readAssetSource('wsdashboard', 'dashboard-board-dial.js');
 
 function makeFakeDom() {

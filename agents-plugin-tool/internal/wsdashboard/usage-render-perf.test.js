@@ -140,13 +140,14 @@ function usageEnv({ now = Date.UTC(2026, 10, 15, 12, 0), withResizeObserver = fa
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 test('Bundle A Item 1: live dashboard overlays remove backdrop-filter and use tonal surfaces', () => {
-  const conv = readAsset('dashboard-conversation.css');
+  const convFiles = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'];
+  const conv = convFiles.map(readAsset).join('');
   const ticketmap = readAsset('dashboard-ticketmap.css');
   const rail = readAssetSource('wsdashboard', 'dashboard.css');
   const newSession = readAsset('dashboard-new-session.css');
 
   for (const [name, css] of [
-    ['dashboard-conversation.css', conv],
+    ...convFiles.map(f => [f, readAsset(f)]),
     ['dashboard-ticketmap.css', ticketmap],
     ['dashboard.css', rail],
     ['dashboard-new-session.css', newSession]
@@ -162,7 +163,7 @@ test('Bundle A Item 1: live dashboard overlays remove backdrop-filter and use to
 
 test('Bundle A Item 2: html.rpop-open toggles cleanly on popover open/close and pauses decorative CSS animations', () => {
   const baseCss = readAsset('dashboard.css');
-  const convCss = readAsset('dashboard-conversation.css');
+  const convCss = readAsset('dashboard-composer.css');
   const railCss = readAssetSource('wsdashboard', 'dashboard.css');
 
   assert.match(baseCss, /html\.rpop-open :is\([^)]*\.spin[^)]*\.pulse[^)]*\.ibadge\.busy \.istop[^)]*\.hb \.hbr[^)]*\)\s*\{\s*animation-play-state:\s*paused;\s*\}/);

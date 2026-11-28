@@ -27,7 +27,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/preview.js assets/panelcard.js assets/files.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 var dashboardFS embed.FS
 
 // These are ordered source fragments, not independently loaded scripts or
@@ -38,10 +38,20 @@ var dashboardScriptFiles = []string{
 	"dashboard-jank.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
+	"dashboard-board-mount.js",
+	"dashboard-board-export.js",
+	"dashboard-board-staging.js",
+	"dashboard-board-virtual.js",
+	"dashboard-board-free-canvas.js",
+	"dashboard-board-scroll.js",
 	"dashboard-board-anchor.js",
 	"dashboard-board-reveal.js",
 	"dashboard-board-dial.js",
 	"dashboard-conversation.js",
+	"dashboard-conv-navigation.js",
+	"dashboard-icapsule-pop.js",
+	"dashboard-wbupdate-state.js",
+	"dashboard-wbupdate-cards.js",
 	"dashboard-conv-motion.js",
 	"dashboard-bundles.js",
 	"dashboard-hud.js",
@@ -86,6 +96,8 @@ var dashboardScriptFiles = []string{
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
 	"dashboard-holders.js",
+	"dashboard-lead-permissions.js",
+	"dashboard-lead-menu.js",
 	"dashboard-leads.js",
 	"dashboard-harness-switch.js",
 	"dashboard-new-session.js",
@@ -96,6 +108,10 @@ var dashboardScriptFiles = []string{
 	"dashboard-audit.js",
 	"dashboard-audit-rows.js",
 	"dashboard-ide-shell.js",
+	"dashboard-notifications.js",
+	"dashboard-drafts.js",
+	"dashboard-shell-host.js",
+	"dashboard-shell-bridge.js",
 	"dashboard-lifecycle.js",
 	"dashboard-voice-ptt.js",
 	"dashboard-voice.js",
@@ -121,6 +137,9 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",
+	"dashboard-companion-vrm-expr.js",
+	"dashboard-companion-vrm-viewport.js",
+	"dashboard-companion-vrm-avatar.js",
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
 	"dashboard-companion-messenger.js",
@@ -137,6 +156,10 @@ var companionStyleFiles = []string{
 var dashboardStyleFiles = []string{
 	"dashboard.css",
 	"dashboard-conversation.css",
+	"dashboard-composer.css",
+	"dashboard-composer-input.css",
+	"dashboard-conv-trace.css",
+	"dashboard-conv-turns.css",
 	"dashboard-conv-motion.css",
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
@@ -186,6 +209,8 @@ var trackerScriptFiles = []string{
 	"tracker-item-rows.js",
 	"tracker-panel.js",
 	"tracker-wiki.js",
+	"tracker-drawer-views.js",
+	"tracker-window-side.js",
 	"tracker-window.js",
 	"tracker-forms.js",
 	"tracker-menu.js",
@@ -202,6 +227,25 @@ var usageScriptFiles = []string{
 	"usage-popover.js",
 }
 
+var cardsScriptFiles = []string{
+	"cards.js",
+	"cards-toolbar.js",
+	"cards-gallery.js",
+	"cards-gallery-nav.js",
+	"cards-zoom.js",
+	"cards-unit.js",
+	"cards-sheet.js",
+	"cards-drag.js",
+	"cards-mount.js",
+}
+
+var filesScriptFiles = []string{
+	"files.js",
+	"files-views.js",
+	"files-search.js",
+	"files-dom.js",
+}
+
 func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte, error) {
 	var files []string
 	switch name {
@@ -215,6 +259,10 @@ func readDashboardSource(read func(string) ([]byte, error), name string) ([]byte
 		files = trackerScriptFiles
 	case "usage.js":
 		files = usageScriptFiles
+	case "cards.js":
+		files = cardsScriptFiles
+	case "files.js":
+		files = filesScriptFiles
 	case "dashboard-companion.js":
 		files = companionScriptFiles
 	case "dashboard-companion.css":
@@ -387,6 +435,7 @@ type dashboardAssets struct {
 	mentionParts  []scriptPart
 	usageParts    []scriptPart
 	cardsParts    []scriptPart
+	filesParts    []scriptPart
 }
 
 type dashboardFile struct {
@@ -596,9 +645,22 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if uErr != nil {
 		return nil, uErr
 	}
-	cardsParts, cardsJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js", "cards.js"}, "\n;\n")
+	cardsLeadParts, cardsLeadJoined, cErr := readNamedScriptParts(read, []string{"gallery.js", "gal-rail-preview.js"}, "\n;\n")
 	if cErr != nil {
 		return nil, cErr
+	}
+	cardsFragParts, cardsFragJoined, cfErr := readNamedScriptParts(read, cardsScriptFiles, "")
+	if cfErr != nil {
+		return nil, cfErr
+	}
+	cardsParts := make([]scriptPart, 0, len(cardsLeadParts)+1+len(cardsFragParts))
+	cardsParts = append(cardsParts, cardsLeadParts...)
+	cardsParts = append(cardsParts, scriptPart{content: "\n;\n"})
+	cardsParts = append(cardsParts, cardsFragParts...)
+	cardsJoined := cardsLeadJoined + "\n;\n" + cardsFragJoined
+	filesParts, filesJoined, fErr := readNamedScriptParts(read, filesScriptFiles, "")
+	if fErr != nil {
+		return nil, fErr
 	}
 	wbFormParts := make([]scriptPart, len(wbFormFrags))
 	for i, frag := range wbFormFrags {
@@ -615,6 +677,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 		mentionParts:  mentionParts,
 		usageParts:    usageParts,
 		cardsParts:    cardsParts,
+		filesParts:    filesParts,
 		data: pageAssetsData{
 			CSS:               template.CSS(get("dashboard.css") + "\n" + get("memo.css") + "\n" + get("usage.css")),
 			Script:            template.JS(scriptBytes),
@@ -634,13 +697,13 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:      template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:  companionVrmName,
 			SettingsCSS:       template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
-			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:   template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:    template.JS(get("overview.js")),
 			CardsScript:       template.JS(cardsJoined),
 			PreviewScript:     template.JS(get("preview.js")),
 			PanelScript:       template.JS(get("panelcard.js")),
-			FilesScript:       template.JS(get("files.js")),
+			FilesScript:       template.JS(filesJoined),
 			TerminalScript:    template.JS(get("terminal.js")),
 			WebScript:         template.JS(get("webcard.js")),
 			XtermCSS:          xtermStyle(),

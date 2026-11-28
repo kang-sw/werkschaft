@@ -187,9 +187,9 @@ test('railReveal with focus:true navigates only when tab is visible and focused'
   assert.deepEqual(unfocused.navs, [], 'unfocused tab does not navigate');
 });
 
-const convSrc = readAssetSource('wsdashboard', 'dashboard-conversation.js');
+const convSrc = readAssetSource('wsdashboard', 'dashboard-conv-navigation.js');
 const histAndJumpBlock = convSrc.match(/  var histBefore = null,[\s\S]*?\n  \/\/ --- chat jump arrow/);
-assert.ok(histAndJumpBlock, 'fetchHistoryPage and entryJump helpers exist in dashboard-conversation.js');
+assert.ok(histAndJumpBlock, 'fetchHistoryPage and entryJump helpers exist in dashboard-conv-navigation.js');
 
 function makeConvEnv(pagesByBefore = {}) {
   const convo = new El('div', 'convo');

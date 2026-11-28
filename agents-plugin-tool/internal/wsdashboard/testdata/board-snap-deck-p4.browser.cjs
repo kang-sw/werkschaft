@@ -234,12 +234,22 @@ window.wbToast = function () {};
 function buildBootstrapScript(opts = {}) {
   const galleryJs = readAsset(WSD, 'gallery.js');
   const previewJs = readAsset(WSD, 'gal-rail-preview.js');
-  const cardsJs = readAsset(WSD, 'cards.js');
+  const cardsJs = readAssetSource('wsdashboard', 'cards.js');
   const overviewJs = readAsset(WSD, 'overview.js');
-  const anchorJs = readAsset(WSD, 'dashboard-board-anchor.js');
+  const anchorJs = [
+    'dashboard-board-virtual.js',
+    'dashboard-board-free-canvas.js',
+    'dashboard-board-scroll.js',
+    'dashboard-board-anchor.js',
+  ].map(f => readAsset(WSD, f)).join('');
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
   const framesJs = readAsset(WSD, 'dashboard-frames.js');
-  const boardJs = readAsset(WSD, 'dashboard-board.js');
+  const boardJs = [
+    'dashboard-board.js',
+    'dashboard-board-mount.js',
+    'dashboard-board-export.js',
+    'dashboard-board-staging.js',
+  ].map(f => readAsset(WSD, f)).join('');
 
   const savedCards = opts.savedCards || { topics: [], cards: [] };
 

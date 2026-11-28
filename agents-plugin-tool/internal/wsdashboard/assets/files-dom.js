@@ -1,0 +1,471 @@
+  // --- building the pane ---------------------------------------------------------
+  function build() {
+    el.textContent = "";
+    el.setAttribute("data-fm", mode);
+    el.classList.toggle("fpicker", directoriesOnly);
+    var bar = ui.bar = mk("div", "fbar");
+    ui.tabs = mk("div", "ftabs"); ui.tabs.setAttribute("role", "tablist");
+    ui.tabs.setAttribute("aria-label", wsT("js.files.tabs")); bar.appendChild(ui.tabs);
+    var ctl = mk("div", "fbar-ctl"); bar.appendChild(ctl);
+    ctl.appendChild(mk("span", "fbar-sep"));
+    ui.back = iconBtn("chevron-right", wsT("js.files.back")); ui.back.classList.add("fback");
+    ui.forward = iconBtn("chevron-right", wsT("js.files.forward")); ui.forward.classList.add("fforward");
+    ui.back.addEventListener("click", function () { traverseHistory(-1); });
+    ui.forward.addEventListener("click", function () { traverseHistory(1); });
+    ctl.appendChild(ui.back); ctl.appendChild(ui.forward);
+    ui.up = iconBtn("chevron-up", wsT("js.files.up")); ui.up.addEventListener("click", up);
+    ctl.appendChild(ui.up);
+    ui.home = iconBtn("house", wsT("js.files.home")); ui.home.classList.add("fhome");
+    ui.home.addEventListener("click", home);
+    ctl.appendChild(ui.home);
+    ui.location = mk("div", "flocation");
+    ui.rootBtn = mk("button", "fcrumb fcrumb-root fchange-root"); ui.rootBtn.type = "button";
+    ui.rootBtn.setAttribute("aria-label", wsT("js.files.root.change"));
+    ui.crumbRoot = mk("span", "froot"); ui.rootBtn.appendChild(ui.crumbRoot);
+    var down = mk("span", "fi"); down.innerHTML = licon("chevron-down"); ui.rootBtn.appendChild(down);
+    ui.root = ui.crumbRoot;
+    if (h.rootSlot) { ui.root = mk("span", "froot"); h.rootSlot.appendChild(ui.root); }
+    ui.location.appendChild(ui.rootBtn);
+    ui.crumbs = mk("span", "fcrumb-trail"); ui.crumbs.tabIndex = 0;
+    ui.crumbs.title = wsT("js.files.path"); ui.crumbs.setAttribute("aria-label", wsT("js.files.path"));
+    ui.crumbs.addEventListener("click", function (e) { if (!e.target.closest(".fcrumb")) editPath(); });
+    ui.crumbs.addEventListener("keydown", function (e) { if (e.target === ui.crumbs && e.key === "Enter") { e.preventDefault(); editPath(); } });
+    ui.location.appendChild(ui.crumbs);
+    ui.path = mk("input", "fpin fpath"); ui.path.type = "text"; ui.path.hidden = true; ui.path.spellcheck = false;
+    ui.path.setAttribute("aria-label", wsT("js.files.path")); ui.path.setAttribute("autocomplete", "off");
+    ui.path.addEventListener("keydown", function (e) {
+      if (e.key !== "Enter" && e.key !== "Escape") return;
+      e.preventDefault(); e.stopPropagation();
+      var path = ui.path.value;
+      closePath(true);
+      if (e.key === "Enter") navigate(path, null, null, { typed: true });
+    });
+    ui.path.addEventListener("blur", function () { closePath(false); });
+    ui.location.appendChild(ui.path); ctl.appendChild(ui.location);
+    var head = mk("div", "fhd");
+    ui.collapse = iconBtn("chevrons-down-up", wsT("js.files.collapse"));
+    ui.refresh = iconBtn("refresh-cw", wsT("js.files.refresh"));
+    ui.viewBtn = iconBtn("sliders-horizontal", wsT("js.files.view"));
+    [ui.rootBtn, ui.viewBtn].forEach(function (b) { b.setAttribute("aria-haspopup", "dialog"); b.setAttribute("aria-expanded", "false"); });
+    [ui.collapse, ui.refresh, ui.viewBtn].forEach(function (b) { head.appendChild(b); });
+    ui.openCard = iconBtn("external-link", wsT("js.files.open.card"));
+    ui.openCard.classList.add("fopen-card");
+    ui.openCard.hidden = directoriesOnly;
+    ui.viewBtn.hidden = directoriesOnly;
+    ui.openCard.addEventListener("click", function () { if (h.openCard) h.openCard(location()); else openCard(location()); });
+    head.appendChild(ui.openCard);
+    if (directoriesOnly && h.roots) {
+      ui.roots = mk("select", "froot-choices");
+      ui.roots.setAttribute("aria-label", wsT("js.files.root.label"));
+      ui.roots.addEventListener("change", function () { applyRoot(ui.roots.value); });
+      ctl.appendChild(ui.roots);
+    }
+    ctl.appendChild(head); el.appendChild(bar);
+
+    var searchRow = mk("div", "fsrow"), row = mk("div", "fsr");
+    var seg = mk("div", "fseg");
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", wsT("js.files.mode"));
+    ui.mName = mk("button", "", wsT("js.files.mode.name"));
+    ui.mText = mk("button", "", wsT("js.files.mode.content"));
+    [ui.mName, ui.mText].forEach(function (b) { b.type = "button"; seg.appendChild(b); });
+    row.appendChild(seg);
+
+    row.hidden = directoriesOnly;
+    var si = mk("span", "fi");
+    si.innerHTML = licon("search");
+    row.appendChild(si);
+    ui.q = mk("input", "fq");
+    ui.q.type = "text";
+    ui.q.spellcheck = false;
+    ui.q.setAttribute("autocomplete", "off");
+    row.appendChild(ui.q);
+    var opts = ui.opts = mk("span", "fopts");
+    ui.caseBtn = iconBtn("case-sensitive", wsT("js.files.case"));
+    ui.regexBtn = iconBtn("regex", wsT("js.files.regex"));
+    [ui.caseBtn, ui.regexBtn].forEach(function (b) { b.setAttribute("aria-pressed", "false"); opts.appendChild(b); });
+    row.appendChild(opts);
+    searchRow.appendChild(row);
+
+    ui.tree = mk("div", "flist ftree");
+    ui.treeHead = mk("div", "ftree-head", wsT("js.files.folders"));
+    ui.treeHead.setAttribute("role", "presentation");
+    ui.tree.appendChild(ui.treeHead);
+    ui.tree.setAttribute("role", "tree");
+    ui.tree.setAttribute("aria-label", wsT("js.files.tree"));
+    ui.hits = mk("div", "flist fhits");
+    ui.hits.setAttribute("role", "listbox");
+    ui.hits.setAttribute("aria-label", wsT("js.files.results"));
+    ui.hits.hidden = true;
+    var modes = mk("div", "fview-modes"); ui.modes = [];
+    modes.setAttribute("role", "group"); modes.setAttribute("aria-label", wsT("js.files.view"));
+    var modeIcons = ["rows-3", "list", "layout-grid", "images", "columns-3"];
+    viewModes.forEach(function (value) {
+      var labels = [wsT("js.files.view.details"), wsT("js.files.view.list"), wsT("js.files.view.icon"), wsT("js.files.view.gallery"), wsT("js.files.view.column")];
+      var label = labels[viewModes.indexOf(value)], b = iconBtn(modeIcons[viewModes.indexOf(value)], label);
+      b.addEventListener("click", function () { viewMode = value; if (value === "column") resetSelection(sel); renderDirectory(); persistTabs(); notify("selection"); });
+      modes.appendChild(b); ui.modes.push(b);
+    }); searchRow.appendChild(modes); el.appendChild(searchRow);
+    ui.workspace = mk("div", "fworkspace");
+    ui.directory = mk("div", "fdirectory"); ui.directory.setAttribute("role", "listbox"); ui.directory.tabIndex = 0;
+    ui.directory.setAttribute("aria-label", wsT("js.files.directory"));
+    ui.workspace.appendChild(ui.tree); ui.workspace.appendChild(ui.directory);
+    el.appendChild(ui.workspace); el.appendChild(ui.hits);
+    var footer = mk("div", "ffooter");
+    ui.selected = mk("span", "fselection"); footer.appendChild(ui.selected);
+    ui.attachment = mk("div", "fattachment"); footer.appendChild(ui.attachment); el.appendChild(footer);
+
+    ui.viewPop = mk("div", "fpop");
+    ui.viewPop.setAttribute("role", "dialog");
+    ui.viewPop.setAttribute("aria-label", wsT("js.files.view"));
+    ui.viewPop.hidden = true;
+    ui.viewPop.appendChild(mk("div", "lb", wsT("js.files.view")));
+    function opt(text) {
+      var l = mk("label", "opt"), c = mk("input");
+      c.type = "checkbox";
+      l.appendChild(c);
+      l.appendChild(doc.createTextNode(text));
+      ui.viewPop.appendChild(l);
+      return c;
+    }
+    ui.vIgn = opt(wsT("js.files.view.ign"));
+    ui.vDot = opt(wsT("js.files.view.dot"));
+    ui.vIgn.checked = view.ign;
+    ui.vDot.checked = view.dot;
+    el.appendChild(ui.viewPop);
+
+    ui.rootPop = mk("div", "fpop froot-pop");
+    ui.rootPop.setAttribute("role", "dialog");
+    ui.rootPop.setAttribute("aria-label", wsT("js.files.root.label"));
+    ui.rootPop.hidden = true;
+    var rootLabel = mk("div", "lb"); rootLabel.innerHTML = licon("folder-input");
+    rootLabel.appendChild(mk("span", "", wsT("js.files.root.label"))); ui.rootPop.appendChild(rootLabel);
+    ui.rCurrent = mk("div", "froot-current");
+    ui.rCurrent.hidden = true;
+    ui.rootPop.appendChild(ui.rCurrent);
+    ui.rFilter = mk("input", "froot-filter");
+    ui.rFilter.type = "text"; ui.rFilter.spellcheck = false;
+    ui.rFilter.setAttribute("autocomplete", "off");
+    ui.rFilter.placeholder = wsT("js.files.root.filter");
+    ui.rFilter.setAttribute("aria-label", ui.rFilter.placeholder);
+    ui.rootPop.appendChild(ui.rFilter);
+    ui.rChoices = mk("div", "froot-list");
+    ui.rChoices.hidden = true;
+    ui.rChoices.setAttribute("role", "group");
+    ui.rChoices.setAttribute("aria-label", wsT("js.files.root.label"));
+    ui.rootPop.appendChild(ui.rChoices);
+    ui.rIn = mk("input", "fpin");
+    ui.rIn.type = "text";
+    ui.rIn.spellcheck = false;
+    ui.rIn.setAttribute("autocomplete", "off");
+    ui.rIn.placeholder = wsT("js.files.root.placeholder");
+    ui.rIn.setAttribute("aria-label", wsT("js.files.root.placeholder"));
+    ui.rootPop.appendChild(ui.rIn);
+    ui.rErr = mk("div", "ferr");
+    ui.rErr.setAttribute("role", "alert");
+    ui.rootPop.appendChild(ui.rErr);
+    var go = mk("div", "fgo");
+    ui.rHome = mk("button", "btn", wsT("js.files.root.session"));
+    ui.rApply = mk("button", "btn pr", wsT("js.files.root.apply"));
+    [ui.rHome, ui.rApply].forEach(function (b) { b.type = "button"; go.appendChild(b); });
+    ui.rootPop.appendChild(go);
+    el.appendChild(ui.rootPop);
+  }
+
+  function wire() {
+    ui.rootBtn.addEventListener("click", function () { togglePop(ui.rootPop, ui.rootBtn); });
+    ui.viewBtn.addEventListener("click", function () { togglePop(ui.viewPop, ui.viewBtn); });
+    ui.collapse.addEventListener("click", collapseAll);
+    ui.refresh.addEventListener("click", refresh);
+    ui.vIgn.addEventListener("change", function () { view.ign = ui.vIgn.checked; saveView(); render(); notify("selection"); });
+    ui.vDot.addEventListener("change", function () { view.dot = ui.vDot.checked; saveView(); render(); notify("selection"); });
+    ui.rApply.addEventListener("click", function () { if (ui.rIn.value.trim()) applyRoot(ui.rIn.value.trim()); });
+    ui.rHome.addEventListener("click", function () { applyRoot(""); });
+    ui.rIn.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); ui.rApply.click(); }
+    });
+    ui.rFilter.addEventListener("input", paintRootChoices);
+    ui.rootPop.addEventListener("keydown", function (e) {
+      if (e.target !== ui.rFilter && rootRows.indexOf(e.target) < 0) return;
+      var index = rootRows.indexOf(e.target);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!rootRows.length) return;
+        index = index < 0 ? (e.key === "ArrowDown" ? 0 : rootRows.length - 1) : (index + (e.key === "ArrowDown" ? 1 : -1) + rootRows.length) % rootRows.length;
+        rootRows[index].focus(); rootRows[index].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        var pick = index >= 0 ? rootRows[index] : ui.rFilter.value.trim() ? ui.rChoices.querySelector("button") : rootRows[0];
+        if (pick) pick.click();
+      }
+    });
+    [ui.viewPop, ui.rootPop].forEach(function (p) {
+      p.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closePop(true); }
+      });
+    });
+    ui.mName.addEventListener("click", function () { setMode("name"); });
+    ui.mText.addEventListener("click", function () { setMode("content"); });
+    [[ui.caseBtn, function (v) { caseOn = v; }], [ui.regexBtn, function (v) { regexOn = v; }]].forEach(function (p) {
+      p[0].addEventListener("click", function () {
+        var v = p[0].getAttribute("aria-pressed") !== "true";
+        p[0].setAttribute("aria-pressed", String(v));
+        p[1](v);
+        if (ui.q.value) search(true);
+      });
+    });
+    ui.q.addEventListener("input", function () { search(false); });
+    ui.q.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") {
+        if (!ui.q.value) return;
+        e.preventDefault();
+        e.stopPropagation();
+        clearSearch();
+      } else if (e.key === "ArrowDown") {
+        var first = ui.hits.hidden ? null : ui.hits.querySelector(".hit");
+        if (first) { e.preventDefault(); first.focus(); }
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (mode === "name" && !ctrl && !ui.hits.hidden && ui.hits.querySelector(".hit")) openHit(ui.hits.querySelector(".hit"), true);
+        else search(true);
+      }
+    });
+
+    // the tree: a click, the right click, and the keys
+    ui.tree.addEventListener("click", function (e) {
+      var d = e.target.closest && e.target.closest(".fr[data-path]");
+      if (!d) return;
+      var r = rowOf(d.getAttribute("data-path"));
+      moveTo(r.path);
+      activate(r);
+    });
+    ui.tree.addEventListener("contextmenu", function (e) {
+      var d = e.target.closest && e.target.closest(".fr[data-path]");
+      if (!d) return;
+      e.preventDefault();
+      var r = rowOf(d.getAttribute("data-path"));
+      moveTo(r.path);
+      openMenu(r, e.clientX, e.clientY);
+    });
+    ui.tree.addEventListener("keydown", function (e) {
+      var nav = navRows(), r = rowOf(cur), i = r ? nav.indexOf(r) : -1;
+      if (!nav.length || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+        if (r) { e.preventDefault(); menuAtRow(r); }
+        return;
+      }
+      if (e.shiftKey) return;
+      var to = null;
+      if (e.key === "ArrowDown") to = nav[Math.min(nav.length - 1, i + 1)];
+      else if (e.key === "ArrowUp") to = nav[Math.max(0, i - 1)];
+      else if (e.key === "Home") to = nav[0];
+      else if (e.key === "End") to = nav[nav.length - 1];
+      else if (e.key === "ArrowRight" && r) {
+        if (opens(r.e) && !r.open) { e.preventDefault(); toggle(r.path); return; }
+        if (r.open && nav[i + 1] && nav[i + 1].dir === r.path) to = nav[i + 1];
+        else { e.preventDefault(); return; }
+      } else if (e.key === "ArrowLeft" && r) {
+        if (r.open) { e.preventDefault(); toggle(r.path); return; }
+        to = rowOf(r.dir);
+        if (!to) { e.preventDefault(); return; }
+      } else if (e.key === "Enter" && r) {
+        e.preventDefault();
+        activate(r, true);
+        return;
+      } else return;
+      e.preventDefault();
+      if (to) moveTo(to.path);
+    });
+    ui.tree.addEventListener("scroll", function () { if (info && shows(ui.tree)) { treeTop = ui.tree.scrollTop; persistTabs(); } });
+    ui.directory.addEventListener("pointerdown", startMarquee);
+    listen(doc, "pointermove", moveMarquee);
+    ["pointerup", "pointercancel"].forEach(function (type) {
+      listen(doc, type, function (e) { if (marquee && e.pointerId === marquee.pointer) endMarquee(); });
+    });
+    ui.directory.addEventListener("click", function (e) {
+      if (e.target.closest(".fentry, .fdetail-head") || viewMode === "column" || directoriesOnly) return;
+      if (skipEmptyClick) { skipEmptyClick = false; return; }
+      if (!e.ctrlKey && !e.metaKey) clearSelection();
+      ui.directory.focus({ preventScroll: true });
+    });
+    ui.directory.addEventListener("scroll", function () {
+      if (!info || !lists[dir] || !shows(ui.directory)) return;
+      if (viewMode === "column") columnLeft = ui.directory.scrollLeft;
+      else contentTop = ui.directory.scrollTop;
+      persistTabs();
+    });
+    ui.tree.addEventListener("auxclick", function (e) {
+      var d = e.target.closest && e.target.closest(".fr[data-path]"), r = d && rowOf(d.getAttribute("data-path"));
+      if (e.button === 1 && r && opens(r.e)) { e.preventDefault(); newTab({ root: rootAbs, dir: r.path, view: viewMode }, true); }
+    });
+
+    // the results: a click, and the keys
+    ui.hits.addEventListener("click", function (e) {
+      var d = e.target.closest && e.target.closest(".hit");
+      if (d) openHit(d);
+    });
+    ui.hits.addEventListener("dblclick", function (e) {
+      var d = e.target.closest && e.target.closest(".hit");
+      if (d) openHit(d, true);
+    });
+    ui.hits.addEventListener("keydown", function (e) {
+      var all = Array.prototype.slice.call(ui.hits.querySelectorAll(".hit")), i = all.indexOf(doc.activeElement);
+      if (i < 0) return;
+      if (e.key === "Enter") { e.preventDefault(); openHit(all[i], true); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); ui.q.focus(); return; }
+      var j = e.key === "ArrowDown" ? Math.min(all.length - 1, i + 1) : e.key === "ArrowUp" ? i - 1 :
+        e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : -2;
+      if (j === -2) return;
+      e.preventDefault();
+      if (j < 0) ui.q.focus();
+      else all[j].focus();
+    });
+    ui.hits.addEventListener("scroll", function () { if (shows(ui.hits)) hitsTop = ui.hits.scrollTop; });
+
+    // "/" focuses the search box while the pane shows; a click elsewhere,
+    // a scroll, a resize, or leaving the window closes a menu or popover.
+    listen(doc, "keydown", function (e) {
+      if (!e.defaultPrevented && shows(el) && el.contains(e.target) && el.contains(doc.activeElement) && !editable(e.target) && !menu && !pop && ui.path.hidden && !directoriesOnly) {
+        if (viewMode !== "column" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
+          e.preventDefault(); selectPaths(visiblePaths(), sel); return;
+        }
+        if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+          e.preventDefault(); endMarquee(); clearSelection(); return;
+        }
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l" && !e.defaultPrevented && shows(el) && el.contains(e.target)) {
+        e.preventDefault(); editPath(); return;
+      }
+      var pane = e.target.closest && e.target.closest(".fpane"), sheet = doc.querySelector(".bcard[data-max] .fpane, .fpane[data-max]");
+      if ((pane && pane !== el) || (sheet && sheet !== el) || (!pane && !sheet)) return;
+      if (directoriesOnly || e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || editable(e.target) || !shows(el)) return;
+      e.preventDefault();
+      closeMenu(false);
+      ui.q.focus();
+      ui.q.select();
+    });
+    listen(doc, "mousedown", function (e) {
+      var t = e.target;
+      if (menu && !menu.contains(t)) closeMenu(false);
+      if (pop && !pop.contains(t) && !(popFrom && popFrom.contains(t))) closePop(false);
+    }, true);
+    listen(doc, "wheel", function (e) { if (menu && !menu.contains(e.target)) closeMenu(false); }, { capture: true, passive: true });
+    listen(window, "resize", function () { closeMenu(false); });
+    listen(window, "blur", function () { closeMenu(false); endMarquee(); });
+  }
+
+  build();
+  wire();
+  listen(doc, "ws-file-cards", paintFileStates);
+  setMode("name");
+  paintHead();
+  api = {
+    location: location,
+    selection: selection,
+    navigate: navigate,
+    newTab: newTab,
+    setAttachment: setAttachment,
+    on: function (type, fn) {
+      if (!subscribers[type]) return function () {};
+      subscribers[type].push(fn);
+      return function () { subscribers[type] = subscribers[type].filter(function (f) { return f !== fn; }); };
+    },
+    // shown is called each time the pane comes into view: the first time
+    // it loads the root (a changed root kept for the session, if this
+    // browser may use one), later it restores the scroll and refreshes.
+    shown: function () {
+      if (destroyed) return;
+      searchPaused = false;
+      paintHead();
+      if (!started) {
+        started = true;
+        var stored = null;
+        try { stored = JSON.parse(load(TABS_KEY + rid) || "null"); } catch (e) { /* legacy root/View records still load */ }
+        if (stored && Array.isArray(stored.tabs) && stored.tabs.length) {
+          stored.tabs.forEach(function (s) { newTab(s || {}, true); });
+          switchTab(Math.max(0, Math.min(tabs.length - 1, Math.floor(+stored.active) || 0)));
+        } else newTab(h.location || { root: local() ? load(ROOT_KEY + rid) || "" : "", dir: "" });
+        return;
+      }
+      if (!ui.tree.hidden) ui.tree.scrollTop = treeTop;
+      else ui.hits.scrollTop = hitsTop;
+      if (query().trim() && !searchResult) search(true);
+      refresh();
+    },
+    // A dismissed preview surface also retires this owner's pending preflight.
+    cancelPreview: function () { previewAttempt++; },
+    // Leaving a window pauses only its own search; returning restarts any
+    // unfinished query. Other visible explorers keep their requests.
+    hidden: function () {
+      if (destroyed) return;
+      searchPaused = true;
+      closePath(false);
+      endMarquee();
+      clearTimeout(timer);
+      abort();
+      closeMenu(false);
+      closePop(false);
+      persistTabs();
+    },
+    // The owner calls destroy before discarding its pane. Late list/root
+    // responses are invalidated; search and global handlers are retired.
+    destroy: function () {
+      if (destroyed) return;
+      persistTabs();
+      destroyed = true;
+      endMarquee();
+      if (detachAttachment) detachAttachment();
+      subscribers = { selection: [], navigation: [] };
+      gen++;
+      rootAttempt++;
+      clearTimeout(timer);
+      abort();
+      closeMenu(false);
+      closePop(false);
+      listeners.forEach(function (off) { off(); });
+      listeners = [];
+      if (ui.root.parentNode) ui.root.parentNode.removeChild(ui.root);
+      el.textContent = "";
+    }
+  };
+  setAttachment(h.attachment);
+  return api;
+  }
+
+  function openCard(location) {
+    var c = cards.open("explorer", location || {});
+    if (c) c.show();
+    return c;
+  }
+  if (cards.register) cards.register("explorer", {
+    base: 480,
+    open: function (c) {
+      var hooks = cardHooks, key = "ws.dashboard.explorer." + (hooks.rid || "") + "." + c.id, record = {};
+      try { record = JSON.parse(hooks.load && hooks.load(key) || "{}"); } catch (e) { /* a bad browser record starts clean */ }
+      if (!record || typeof record !== "object") record = {};
+      var pane = doc.createElement("section"); pane.className = "fpane fcard"; c.body.appendChild(pane);
+      c.title({ icon: "folder-open", name: wsT("js.board.toolbar.files") });
+      c.explorerKey = key;
+      c.clearExplorerState = function () { if (hooks.save) hooks.save(key, null); };
+      c.explorer = create(pane, Object.assign({}, hooks, { location: c.data,
+        load: function (k) { return record[k]; },
+        save: function (k, v) { if (v == null) delete record[k]; else record[k] = v; if (hooks.save) hooks.save(key, JSON.stringify(record)); },
+        onNavigate: function (s) { if (s) c.title({ icon: "folder-open", name: wsT("js.board.toolbar.files"), sub: c.explorer.location().dir || s.root }); }
+      }));
+      c.actions([{ icon: "external-link", cls: "bc-float", title: wsT("js.files.float"), run: function () { cards.float(c); } }]);
+      c.explorer.shown();
+    },
+    close: function (c) { c.explorer.destroy(); c.clearExplorerState(); }
+  });
+
+  // Each owner's load/save adapter isolates root, View and tabs records.
+  // Options also include location {root,dir}, send(path), openCard(location),
+  // onSelection/onNavigate(payload, api), and attachment(slot, api) -> disposer.
+  // A directoriesOnly consumer supplies roots {host,home,volumes}, an initial
+  // location and an absolute routeBase (e.g. /s/host0/) when outside a session.
+  // It has no file search/preview/actions and may notify null while loading.
+  // on(type, listener) returns an unsubscribe; selection/navigation carry
+  // {root,session,path,absolute}. setAttachment replaces/disposes the slot.
+  // Existing root and bounded View records remain readable.
+  window.WsFiles = { create: create, setup: function (hooks) { cardHooks = hooks || {}; }, open: openCard };
+})();

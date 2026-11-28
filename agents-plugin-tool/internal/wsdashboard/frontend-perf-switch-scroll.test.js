@@ -6,7 +6,12 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const framesSrc = readAssetSource('wsdashboard', 'dashboard-frames.js');
 const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
 const streamViewSrc = readAssetSource('wswhiteboard', 'stream-view.js');
@@ -17,7 +22,7 @@ const wsAdmSrc = readAssetSource('wsdashboard', 'dashboard-workspace-admission.j
 const railSrc = readAssetSource('wsdashboard', 'rail.js');
 const dashRailSrc = readAssetSource('wsdashboard', 'dashboard-rail.js');
 const shellSrc = readAssetSource('wsdashboard', 'shell.js');
-const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard-lifecycle.js');
+const lifecycleSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const revealSrc = readAssetSource('wsdashboard', 'dashboard-board-reveal.js');
 
 function extractFunc(source, name) {

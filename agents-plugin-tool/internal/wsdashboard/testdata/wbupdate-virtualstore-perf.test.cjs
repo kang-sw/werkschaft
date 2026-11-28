@@ -4,12 +4,22 @@ const vm = require('node:vm');
 const { performance } = require('node:perf_hooks');
 const { readAssetSource } = require('./asset-source.cjs');
 
-const convSrc = readAssetSource('wsdashboard', 'dashboard-conversation.js');
-const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');
+const convSrc = readAssetSource('wsdashboard', 'dashboard-wbupdate-state.js') + readAssetSource('wsdashboard', 'dashboard-wbupdate-cards.js');
+const boardSrc = [
+  'dashboard-board.js',
+  'dashboard-board-mount.js',
+  'dashboard-board-export.js',
+  'dashboard-board-staging.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const streamSrc = readAssetSource('wswhiteboard', 'stream-view.js');
 
 function extractFn(source, name) {

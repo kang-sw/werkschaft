@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { readAssetSource } = require('./testdata/asset-source.cjs');
 
 const DASH_ASSETS = path.join(__dirname, 'assets');
 const WB_ASSETS = path.join(__dirname, '..', 'wswhiteboard', 'assets');
@@ -181,7 +182,7 @@ test('#2 overview filter avoids duplicate relayout and cards countTopics guards 
   assert.match(overviewSrc, /if \(next && canPreview\(\)\) showPreview\(next\);\s*else if \(hadPreview && window\.WsCards && window\.WsCards\.relayout\) window\.WsCards\.relayout\(\);/);
   assert.match(overviewSrc, /if \(!\(opts && opts\.skipRelayout\) && window\.WsCards && window\.WsCards\.relayout\) window\.WsCards\.relayout\(\);/);
 
-  const cardsSrc = readAsset(DASH_ASSETS, 'cards.js');
+  const cardsSrc = readAssetSource('wsdashboard', 'cards.js');
   const filterFns = [
     extractFunction(cardsSrc, 'toolbarContentSig'),
     extractFunction(cardsSrc, 'applyToolbarFit'),
@@ -350,7 +351,7 @@ test('#3 rendered() fast-rejects filtered/offwindow nodes without checkVisibilit
     'overview exit() must call keepFrames() before removing data-overview'
   );
 
-  const boardSrc = readAsset(DASH_ASSETS, 'dashboard-board.js');
+  const boardSrc = readAsset(DASH_ASSETS, 'dashboard-board-staging.js');
   const boardKeepSrc = extractFunction(boardSrc, 'boardKeep');
   assert.match(boardKeepSrc, /root\.hasAttribute\("data-overview"\)/, 'boardKeep skips #r-board in Overview');
 });
@@ -653,7 +654,7 @@ test('#8 railScrollTo defers into rAF + cancels on user input, and restorePrevie
   assert.match(restoreSrc, /preScrollTops/);
 
   // virtualCaptureForCollapse uses preScrollTop without reading sec.scrollTop.
-  const anchorSrc = readAsset(DASH_ASSETS, 'dashboard-board-anchor.js');
+  const anchorSrc = readAsset(DASH_ASSETS, 'dashboard-board-virtual.js');
   const captureSrc = extractFunction(anchorSrc, 'virtualCaptureForCollapse');
   let secScrollReads = 0;
   const sec = {};
@@ -672,7 +673,7 @@ test('#9a shShow sequences WS handoff via wsHideFrame + hidden-ack, cancels stal
   assert.ok(shellWin.WsShell.message({ wsShell: 'hidden-ack', token: 7 }), 'hidden-ack with numeric token is valid');
   assert.equal(shellWin.WsShell.message({ wsShell: 'hidden-ack' }), null, 'hidden-ack without token is rejected');
 
-  const lcSrc = readAsset(DASH_ASSETS, 'dashboard-lifecycle.js');
+  const lcSrc = readAssetSource('wsdashboard', 'dashboard.js');
   assert.doesNotMatch(lcSrc, /srcdocCache|cacheSrcdoc/i, '#9b about:srcdoc caching must not be implemented');
 
   const funcs = [

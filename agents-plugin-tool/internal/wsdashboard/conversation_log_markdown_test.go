@@ -1,8 +1,6 @@
 package wsdashboard
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -158,7 +156,7 @@ func TestConversationLogWellGroupingAndMixedCards(t *testing.T) {
 }
 
 func TestConversationLogOptionCStyles(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("assets", "dashboard-conversation.css"))
+	raw, err := dashboardTestAsset("assets/dashboard.css")
 	if err != nil {
 		t.Fatal(err)
 	}

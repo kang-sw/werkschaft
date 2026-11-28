@@ -1,0 +1,497 @@
+  function overviewButton(d) {
+    var b = d && d.querySelector(".board-overview");
+    return b && b.getClientRects().length ? b : null;
+  }
+  // The Git page is available while its gallery host (#bgal's #gitdock)
+  // exists: a session whose root is no repository still shows its empty page.
+  function gitPageEl(d) {
+    return d ? (d.getElementById ? d.getElementById("gitdock") : d.querySelector && d.querySelector("#gitdock")) || null : null;
+  }
+  // The ticket map is available while it is expanded or its docked page
+  // (#bgal's #tmdock) exists.
+  function ticketMapAvailable(d) {
+    if (!d) return false;
+    var back = d.getElementById ? d.getElementById("tmback") : d.querySelector && d.querySelector("#tmback");
+    if (back && !back.hidden) return true;
+    return !!(d.getElementById ? d.getElementById("tmdock") : d.querySelector && d.querySelector("#tmdock"));
+  }
+  function filesSheetOpenEl(d) {
+    var s = d && (d.getElementById ? d.getElementById("toolbar-files") : d.querySelector && d.querySelector("#toolbar-files"));
+    return !!(s && !s.hidden);
+  }
+  function filesButton(d) {
+    var b = d && d.querySelector && d.querySelector(".board-files");
+    if (!b || b.disabled) return null;
+    if (filesSheetOpenEl(d)) return b;
+    return b.getClientRects && b.getClientRects().length ? b : null;
+  }
+  function globalShortcutAvailable(d, kind) {
+    if (kind === "overview") return !!overviewButton(d);
+    if (kind === "git") return !!gitPageEl(d);
+    if (kind === "ticketmap") return ticketMapAvailable(d);
+    if (kind === "files") return !!filesButton(d);
+    return false;
+  }
+  function runGlobalShortcut(kind) {
+    if (kind === "overview") {
+      var b = overviewButton(doc);
+      if (!b) return false;
+      if (typeof ticketMap !== "undefined" && ticketMap && ticketMap.isOpen && ticketMap.isOpen()) ticketMap.close(true);
+      if (typeof drawer !== "undefined" && drawer && typeof drOpen !== "undefined" && drOpen && typeof drSetOpen === "function") drSetOpen(false);
+      if (typeof window !== "undefined" && window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
+      b.click();
+      return true;
+    }
+    // Ctrl+G shows and focuses the Git page; a repeat only refocuses it (no
+    // toggle). The expanded ticket map, the drawer, and the files sheet
+    // close first.
+    if (kind === "git") {
+      if (!gitPageEl(doc) || typeof gitPage === "undefined" || !gitPage || typeof gitPage.open !== "function") return false;
+      if (typeof ticketMap !== "undefined" && ticketMap && ticketMap.isOpen && ticketMap.isOpen()) ticketMap.close(true);
+      if (typeof drawer !== "undefined" && drawer && typeof drOpen !== "undefined" && drOpen && typeof drSetOpen === "function") drSetOpen(false);
+      if (typeof window !== "undefined" && window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
+      if (typeof window !== "undefined" && window.WsOverview && window.WsOverview.holding && window.WsOverview.holding()) {
+        window.WsOverview.after(function () { gitPage.open(); });
+        return true;
+      }
+      gitPage.open();
+      return true;
+    }
+    // Ctrl+B shows and focuses the docked map (a repeat only refocuses it);
+    // while the map is expanded it returns it to the dock.
+    if (kind === "ticketmap") {
+      if (!ticketMapAvailable(doc) || typeof ticketMap === "undefined" || !ticketMap || typeof ticketMap.open !== "function") return false;
+      if (ticketMap.isOpen && ticketMap.isOpen()) {
+        ticketMap.close(false);
+        return true;
+      }
+      if (typeof drawer !== "undefined" && drawer && typeof drOpen !== "undefined" && drOpen && typeof drSetOpen === "function") drSetOpen(false);
+      if (typeof window !== "undefined" && window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
+      if (typeof window !== "undefined" && window.WsOverview && window.WsOverview.holding && window.WsOverview.holding()) {
+        window.WsOverview.after(function () { ticketMap.open(); });
+        return true;
+      }
+      ticketMap.open();
+      return true;
+    }
+    if (kind === "files") {
+      var fb = filesButton(doc);
+      if (!fb) return false;
+      if (filesSheetOpenEl(doc)) {
+        if (typeof window !== "undefined" && window.WsCards && window.WsCards.dismissFiles) window.WsCards.dismissFiles();
+        else fb.click();
+        return true;
+      }
+      if (typeof ticketMap !== "undefined" && ticketMap && ticketMap.isOpen && ticketMap.isOpen()) ticketMap.close(true);
+      if (typeof drawer !== "undefined" && drawer && typeof drOpen !== "undefined" && drOpen && typeof drSetOpen === "function") drSetOpen(false);
+      fb.click();
+      return true;
+    }
+    return false;
+  }
+  // Keyboard events do not cross the session iframe. The rail forwards to
+  // the shown frame; both paths activate the same visible control or toggle.
+  doc.addEventListener("keydown", function (e) {
+    if (shSettingsEntry || e.defaultPrevented || e.isComposing || e.keyCode === 229 || !e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    var k = (e.key || "").toLowerCase();
+    var kind = k === "q" ? "overview" : k === "g" ? "git" : k === "b" ? "ticketmap" : k === "e" ? "files" : "";
+    if (!kind) return;
+    var t = e.target;
+    var editable = !!(t && (t.isContentEditable || (t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"]), .xterm, .tm-host"))));
+    if (editable) {
+      if (!(kind === "files" && !shell && !shHidden && filesSheetOpenEl(doc) && t.closest && t.closest("#toolbar-files") && !t.closest(".xterm, .tm-host"))) return;
+    }
+    if (shell) {
+      var fd;
+      try { fd = shOn && shOn.el.contentDocument; } catch (x) { return; }
+      if (!globalShortcutAvailable(fd, kind)) return;
+      shSend(shOn, kind);
+    } else {
+      if (shHidden) return;
+      if (!runGlobalShortcut(kind)) return;
+    }
+    e.preventDefault();
+  });
+  if (shell && window.WsShell) {
+    if (shSettingsDialog) {
+      shSettingsDialog.addEventListener("cancel", function (e) {
+        e.preventDefault();
+        shCloseSettings();
+      });
+      shSettingsDialog.addEventListener("click", function (e) {
+        if (e.target === shSettingsDialog) shCloseSettings();
+      });
+    }
+    window.addEventListener("message", function (e) {
+      if (e.origin !== location.origin) return;
+      var m = window.WsShell.message(e.data);
+      if (!m) return;
+      if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
+        if (m.wsShell === "settings-close") shCloseSettings();
+        else if (m.wsShell === "settings-navigate") {
+          var dest;
+          try { dest = new URL(m.href, location.origin); } catch (x) { return; }
+          shOpenSettings(dest);
+        } else if (m.wsShell === "companion-packs-changed") {
+          if (shCompanion && shCompanion.packsChanged) shCompanion.packsChanged();
+        } else if (m.wsShell === "companion-stage-action") {
+          if (m.action === "reset-size") { if (shCompanion && shCompanion.resetSize) shCompanion.resetSize(); }
+          else if (m.action === "return-home") { if (shCompanion && shCompanion.returnHome) shCompanion.returnHome(); }
+        } else if (m.wsShell === "jank-stall" && typeof WsJank !== "undefined" && WsJank) {
+          WsJank.ingest(m.stall);
+        } else if (m.wsShell === "jank-minor" && typeof WsJank !== "undefined" && WsJank) {
+          WsJank.ingestMinor(m);
+        } else if (m.wsShell === "daemon-bridge-res" && typeof handleDaemonBridgeRes === "function") {
+          handleDaemonBridgeRes(e.source, m);
+        }
+        return;
+      }
+      var ent = shEnt(e.source), on = !!ent && ent === shOn;
+      if (!ent) return;
+      switch (m.wsShell) {
+        case "ready":
+          ent.ready = true;
+          ent.settingsSent = false;
+          ent.shownSent = false;
+          if (m.hideAck) ent.hideAck = true;
+          if (ent.lateHash !== undefined) {
+            try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
+            delete ent.lateHash;
+          }
+          if (!ent.settingsSent) { ent.settingsSent = true; shSettings(ent); if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent); }
+          if (on && !ent.shownSent && !(shHandoff && shHandoff.ent === ent)) {
+            ent.shownSent = true;
+            shSend(ent, "shown", { shown: true });
+            if (!shWant) shCompanionTarget(ent, true);
+          } else if (ent === shWant) shShow(ent);
+          break;
+        case "hidden-ack":
+          if (shHandoff && shHandoff.from === ent && m.token === shHandoff.token) shFinishHandoff(m.token);
+          break;
+        case "head":
+          ent.head = m;
+          if (on) shHead(ent);
+          else if (ent === shWant) shShow(ent);
+          break;
+        case "title": ent.title = m.title; if (on) doc.title = m.title; break;
+        case "nav": if (on) shOpen(m.href, true); break;
+        case "key":
+          if (!on) break;
+          if (m.key === "rail") railKey();
+          else if (m.key === "esc" && railShown()) railOpen(false);
+          break;
+        case "press":
+          if (on) {
+            railPopClose(false);
+            shCompanion?.closeMenu();
+            doc.dispatchEvent(new CustomEvent("ws-shell-focus"));
+          }
+          break;
+        case "companion-context":
+          if (on && ent === shCompanionFrame && e.source === shOn.el.contentWindow) {
+            if (m.sessionId !== ent.f.rid || (m.routeKind === "session") !== !!ent.f.rid) break;
+            shCompanion.context(m, shOn.el.getBoundingClientRect());
+          }
+          break;
+        case "layout": ent.pincol = m.pincol; ent.dim = m.dim; ent.popover = m.popover === true; if (on) shLayout(ent); break;
+        case "scroll": ent.y = m.y; if (on) shScroll(ent); break;
+        case "hash": if (on && location.pathname !== "/settings" && !shLeaving && shRestoring === null && location.hash !== m.hash) history.replaceState(history.state, "", ent.f.path + m.hash); ent.f.hash = m.hash; break;
+        case "theme":
+          setTheme(m.theme, true);
+          shBroadcastTheme(root.getAttribute("data-theme") || "", ent);
+          break;
+        case "settings":
+          var broadcastSettings = false;
+          if (typeof m.stageFill === "boolean" && typeof setStageFill === "function" && m.stageFill !== (typeof stageFill !== "undefined" && !!stageFill)) {
+            setStageFill(m.stageFill);
+            broadcastSettings = true;
+          }
+          if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function" && m.extraMotion !== (typeof extraMotion === "undefined" ? true : !!extraMotion)) {
+            setExtraMotion(m.extraMotion);
+            broadcastSettings = true;
+          }
+          if (broadcastSettings) shFrames.forEach(function (f) { if (f !== ent) shSettings(f); });
+          break;
+        case "jank-stall":
+          if (typeof WsJank !== "undefined" && WsJank) WsJank.ingest(m.stall);
+          break;
+        case "jank-minor":
+          if (typeof WsJank !== "undefined" && WsJank) WsJank.ingestMinor(m);
+          break;
+        case "daemon-bridge-res":
+          if (typeof handleDaemonBridgeRes === "function") handleDaemonBridgeRes(e.source, m);
+          break;
+        case "term-list":
+          if (on) hdFrameTerms(ent, m);
+          break;
+      }
+    });
+    window.addEventListener("popstate", function () {
+      if (shRestoring !== null) {
+        var delta = shRestoring - shHistoryIndex();
+        if (delta) history.go(delta);
+        else shRestoreDone();
+        return;
+      }
+      if (shOpenSettings(new URL(location.href))) return;
+      shCloseSettings();
+      shOpen(location.pathname + location.hash, false);
+    });
+    // The shell's hotkeys besides the rail's: the search palette's keys
+    // (tracker.js qShortcut) open the shown frame's palette; Ctrl+K,
+    // Ctrl+Space and Cmd+K stay with a terminal by qShortcut's target rule.
+    doc.addEventListener("keydown", function (e) {
+      if (e.isComposing || e.keyCode === 229 || e.altKey || e.defaultPrevented) return;
+      var t = e.target, typing = !!(t && t.closest && t.closest("input, textarea, select, [contenteditable]:not([contenteditable=\"false\"])"));
+      var term = !!(t && t.closest && t.closest(".xterm")), k = (e.key || "").toLowerCase() === "k";
+      if (e.ctrlKey || e.metaKey ? !term && !e.shiftKey && (e.metaKey ? !e.ctrlKey && k : k || e.code === "Space" || e.key === " ") : e.key === "/" && !typing) {
+        e.preventDefault();
+        shSearch();
+      }
+    });
+    if (shTop) shTop.addEventListener("click", function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (t.closest("#tkqs")) { e.preventDefault(); shSearch(); return; }
+      // The mirrored permission chip opens the same session menu.
+      if (t.closest(".host.hbtn, .pmhead[role=button]") && shOn) { e.preventDefault(); try { shOn.el.focus(); } catch (x) {} shSend(shOn, "menu"); }
+    });
+    if (shTop) shTop.addEventListener("keydown", function (e) {
+      var t = e.target;
+      if ((e.key !== "Enter" && e.key !== " ") || !t || !t.classList || !(t.classList.contains("hbtn") || (t.classList.contains("pmhead") && t.getAttribute("role") === "button")) || !shOn) return;
+      e.preventDefault();
+      try { shOn.el.focus(); } catch (x) {}
+      shSend(shOn, "menu");
+    });
+  }
+  // shFrameInit wires a framed page to its shell: the header, the layout,
+  // the scroll, and hash routes go up as they change, and the shell's
+  // messages come down.
+  function shFrameInit() {
+    var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "";
+    function send(kind, m) {
+      if (typeof compact !== "undefined" && compact) return;
+      var k = JSON.stringify(m);
+      if (sent[kind] === k) return;
+      sent[kind] = k;
+      shPost(kind, m);
+    }
+    // inline gives the search slot's icons their own paths: the shell
+    // holds none of the tracker's symbols.
+    function inline(el) {
+      var c = el.cloneNode(true);
+      q("svg use", c).forEach(function (u) {
+        var id = (u.getAttribute("href") || "").replace(/^#/, ""), sym = id ? doc.getElementById(id) : null, svg = u.parentNode;
+        if (!sym || !svg) return;
+        if (sym.getAttribute("viewBox")) svg.setAttribute("viewBox", sym.getAttribute("viewBox"));
+        svg.innerHTML = sym.innerHTML;
+      });
+      return c.innerHTML;
+    }
+    // dim is the alpha of the backdrop the page shows over the whole
+    // window: a modal dialog's, or an overlay's (the item and git windows,
+    // the image viewer, a maximized card's scrim, the ticket map).
+    function dim() {
+      var a = window.WsOverview && window.WsOverview.active() ? 0.72 : 0;
+      q("dialog[open]").forEach(function (d) {
+        var modal = false;
+        try { modal = d.matches(":modal"); } catch (x) { modal = false; }
+        if (modal) a = Math.max(a, window.WsShell.alpha(getComputedStyle(d, "::backdrop").backgroundColor));
+      });
+      q(".tk-iwin-back:not([hidden]), .gwin-back:not([hidden]), .wbv:not([hidden]), .bc-scrim:not([hidden]), .d-tm-back:not([hidden]), .au-scrim:not([hidden])").forEach(function (el) {
+        if (el.getClientRects().length) a = Math.max(a, window.WsShell.alpha(getComputedStyle(el).backgroundColor));
+      });
+      return Math.round(a * 100) / 100;
+    }
+    function post() {
+      queued = null;
+      if (shHidden) return;
+      // Board/root mutations only need the open-overlay state. Re-measure
+      // the mirrored header when it changes, resizes, or right-end handle
+      // widths (--drhw/--tkhw) change.
+      var handlesKey = (root.style && typeof root.style.getPropertyValue === "function")
+        ? ((root.style.getPropertyValue("--drhw") || "") + "|" + (root.style.getPropertyValue("--tkhw") || ""))
+        : "";
+      if (handlesKey !== lastHandlesKey) {
+        lastHandlesKey = handlesKey;
+        headDirty = true;
+      }
+      if (headDirty) {
+        headDirty = false;
+        var top = doc.querySelector(".dwrap > .top"), h = region("head"), qs = $("qsslot");
+        var topCS = top ? getComputedStyle(top) : null;
+        var hasGP = !!(topCS && typeof topCS.getPropertyValue === "function");
+        var drhw = hasGP ? (parseFloat(topCS.getPropertyValue("--drhw")) || 0) : 0;
+        var tkhw = hasGP ? (parseFloat(topCS.getPropertyValue("--tkhw")) || 0) : 0;
+        var dpad = hasGP ? (parseFloat(topCS.getPropertyValue("--dpad")) || 16) : 16;
+        var handlesW = (drhw > 0 || tkhw > 0) ? Math.ceil(drhw + tkhw + dpad) : 0;
+        head = top ? {
+          html: h ? h.innerHTML : null, qs: qs ? inline(qs) : "",
+          pad: Math.max((parseFloat(topCS.paddingRight) || 0), handlesW) + Math.max(0, window.innerWidth - root.clientWidth),
+          side: Math.round((parseFloat(topCS.marginRight) || 0) * 100) / 100,
+          top: top.offsetHeight
+        } : null;
+      }
+      // A link menu or open tracker drawer's local z-index cannot outrank the
+      // shell header or rail either; lift its frame through the same layer as
+      // the other popovers. The read-only hover card (rail.js, .shp) is a
+      // tooltip and never lifts.
+      // While lifted for a popover the page drops its own background
+      // (data-lifted, dashboard-shell.css), so the shell's header and rail
+      // stay visible under the raised frame instead of going blank.
+      var popover = q(".rpop:not([hidden]), .lmenu, #tkdrawer[open]").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
+      var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover };
+      if (root.hasAttribute("data-lifted") !== popover) {
+        if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
+      }
+      if (head) send("head", head);
+      send("layout", layout);
+    }
+    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = requestAnimationFrame(post); }
+    function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
+    if ((typeof compact === "undefined" || !compact) && typeof ideFrameQueueHead !== "undefined") ideFrameQueueHead = queueHead;
+    if (typeof compact === "undefined" || !compact) {
+      doc.addEventListener("ws-overview", queue);
+      doc.addEventListener("ws-audit", queue);
+      doc.addEventListener("ws-stage-fill", queueHead);
+      var top = doc.querySelector(".dwrap > .top");
+      if (window.ResizeObserver && top) new ResizeObserver(queueHead).observe(top);
+      window.addEventListener("resize", queueHead);
+      if (window.MutationObserver) {
+        var mo = new MutationObserver(queue);
+        if (top) new MutationObserver(queueHead).observe(top, { subtree: true, childList: true, attributes: true, characterData: true });
+        mo.observe(root, { attributes: true, attributeFilter: ["style", "data-pincol"] });
+        mo.observe(doc.body, { subtree: true, attributes: true, attributeFilter: ["open", "hidden"] });
+        // A second observe() of the same node on one observer replaces its
+        // options, so the body's direct children (a popover appended already
+        // shown) need their own observer.
+        new MutationObserver(queue).observe(doc.body, { childList: true });
+      }
+      window.addEventListener("resize", queueHead);
+      window.addEventListener("scroll", function () { send("scroll", { y: Math.round(window.scrollY) }); });
+      // A hash route moves by hashchange or by the page's own history calls
+      // (tracker.js's store pages), which fire none: either way the shell's
+      // address takes the hash.
+      function hash() { send("hash", { hash: location.hash }); }
+      window.addEventListener("hashchange", hash);
+      window.addEventListener("popstate", hash);
+      ["pushState", "replaceState"].forEach(function (k) {
+        var orig = history[k];
+        if (typeof orig !== "function") return;
+        history[k] = function () {
+          var r = orig.apply(history, arguments);
+          hash();
+          return r;
+        };
+      });
+      // Escape and the rail hotkey reach the shell from inside the page (the
+      // rail's own handler is the shell's).
+      doc.addEventListener("keydown", function (e) {
+        if (e.code === "Backquote" && e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && !e.isComposing) { e.preventDefault(); railKey(); }
+        else if (e.key === "Escape" && !e.defaultPrevented) shPost("key", { key: "esc" });
+      });
+      // A press in the page reaches the shell, whose rail popovers and row
+      // menu close on one (capture: the page's own handlers may stop it).
+      doc.addEventListener("pointerdown", function () { shPost("press"); }, true);
+    }
+    // Same-origin synchronous hide hook invoked by the shell before sending
+    // shown:true to an incoming frame so outgoing WS closes first.
+    function hideFrameNow() {
+      shHidden = true;
+      if (queued) { cancelAnimationFrame(queued); queued = null; }
+      syncPageVisibility();
+      // Opaque author scripts have no safe general pause API. Retain
+      // their placeholder heights, not their running child documents.
+      suspendDocFrames();
+      return true;
+    }
+    window.wsHideFrame = hideFrameNow;
+    window.addEventListener("message", function (e) {
+      if (e.source !== window.parent || e.origin !== location.origin) return;
+      var m = window.WsShell.message(e.data);
+      if (!m) return;
+      if (m.wsShell === "shown") {
+        if (!m.shown) {
+          hideFrameNow();
+          if (typeof m.token === "number") shPost("hidden-ack", { token: m.token });
+          return;
+        }
+        shHidden = false;
+        syncPageVisibility();
+        shUnstage();
+        showRegions();
+        mountFramesPaced(doc);
+        // The shown frame, a cached one returning with stale scroll/positions, and
+        // the board swap showRegions just applied all lay out only after this turn.
+        if (typeof boardRevealSchedule === "function") boardRevealSchedule();
+        tickTimes();
+        if (typeof entryJumpRunPending === "function") entryJumpRunPending();
+        if (shTrackerRev !== null) { var rev = shTrackerRev; shTrackerRev = null; trackerNudge(rev); }
+        queue();
+      } else if (m.wsShell === "companion-gate") {
+        if (typeof compact !== "undefined" && compact) return;
+        if (m.active && !companionRelay) companionRelay = startCompanionRelay();
+        else if (!m.active && companionRelay) { companionRelay.dispose(); companionRelay = null; }
+      } else if (m.wsShell === "search") {
+        // Open, do not toggle a hidden header button via a synthetic click.
+        tkSearch();
+      } else if (m.wsShell === "overview" || m.wsShell === "git" || m.wsShell === "ticketmap" || m.wsShell === "files") {
+        if (!shHidden) runGlobalShortcut(m.wsShell);
+      } else if (m.wsShell === "menu") {
+        var h = region("head"), chip = h && h.querySelector(".host.hbtn");
+        if (chip && WsRail) railPopOpen("sess", chip);
+      } else if (m.wsShell === "settings") { setLayout(m.layout); setInput(m.input); if (typeof m.stageFill === "boolean" && typeof setStageFill === "function") setStageFill(m.stageFill); if (typeof m.extraMotion === "boolean" && typeof setExtraMotion === "function") setExtraMotion(m.extraMotion); }
+      else if (m.wsShell === "rail-layout") { if (typeof ideRailApplyFromShell === "function") ideRailApplyFromShell(m.width, m.collapsed); }
+      else if (m.wsShell === "theme") setTheme(m.theme, true);
+      else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
+      else if (m.wsShell === "sync") { sent = {}; queueHead(); shPost("title", { title: doc.title }); }
+      else if (m.wsShell === "daemon-bridge-req") { if (typeof handleDaemonFrameBridgeReq === "function") handleDaemonFrameBridgeReq(m); }
+      else if (m.wsShell === "term-list-req" || m.wsShell === "term-attach") hdFrameTermReq(m);
+    });
+    if (typeof compact === "undefined" || !compact) {
+      queue();
+      if (typeof WsJank !== "undefined" && WsJank) {
+        WsJank.setRelay(function (stall) { shPost("jank-stall", { stall: stall }); });
+        WsJank.setMinorRelay(function (minor) { shPost("jank-minor", minor); });
+      }
+      shPost("ready", { hideAck: true });
+      shPost("title", { title: doc.title });
+      if (window.scrollY) send("scroll", { y: Math.round(window.scrollY) });
+    }
+  }
+  // shShellInit takes the frame the shell page loaded with: the page its
+  // address names (its path and hash, which never reached the daemon; a
+  // query, such as a LAN token, is not the page's) and asks it for its
+  // header, in case it posted before this script listened. A frame already
+  // loaded fires no load for shAdd to see.
+  function shShellInit() {
+    var address = new URL(location.href);
+    var settings = address.pathname === "/settings";
+    var el = doc.querySelector("#frames > iframe");
+    var f = window.WsShell.framed(new URL(settings ? "/" : address.pathname + address.hash, location.origin), location.origin);
+    if (!el || !f) return;
+    shIndex = shHistoryIndex();
+    history.replaceState(Object.assign({}, history.state, { wsShellIndex: shIndex }), "", location.href);
+    var ent = shAdd(el, f);
+    shOn = ent;
+    // A hash lands as a fragment-only src change, which loads nothing again
+    // when the document already finished: the readiness below still stands.
+    if (f.hash) el.src = window.WsShell.src(f);
+    try {
+      var cd = el.contentDocument;
+      var blank = (cd && cd.URL === "about:blank") || (el.contentWindow && el.contentWindow.location && el.contentWindow.location.href === "about:blank");
+      ent.loaded = !!(cd && cd.readyState === "complete" && !blank);
+    } catch (x) { /* not yet */ }
+    if (ent.loaded) ent.ready = true;
+    shSend(ent, "sync");
+    if (ent.loaded) {
+      ent.settingsSent = true;
+      ent.shownSent = true;
+      shSettings(ent);
+      if (typeof ideRailNotifyFrames === "function") ideRailNotifyFrames(ent);
+      // No load event will tell this frame it is the shown one.
+      shSend(ent, "shown", { shown: true });
+    }
+    if (settings) shOpenSettings(address);
+  }
+
