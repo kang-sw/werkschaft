@@ -247,26 +247,19 @@
   }
 
   // directedCommand validates a companion-command payload against the active
-  // pack (and the shared default pack for props and fx), the built-in fx
-  // badges, and the runner's scenarios. An unknown ID drops only its field;
-  // a command left with nothing to show is null. The quip is plain text of at
-  // most 140 code points.
-  function directedCommand(command, pack, shared, runner) {
+  // VRM pack vocabulary, the built-in fx badges, and the runner's scenarios.
+  // An unknown ID drops only its field; a command left with nothing to show is
+  // null. The quip is plain text of at most 140 code points.
+  function directedCommand(command, pack, sharedOrRunner, maybeRunner) {
     if (!C.record(command)) return null;
-    const isVrm = pack?.renderer === "vrm";
-    const manifest = pack?.manifest || {}, sharedManifest = shared?.manifest || {};
-    const vrmVocab = isVrm ? (C.vrmVocabulary?.(pack) || {}) : null;
+    const runner = maybeRunner || sharedOrRunner;
+    const vrmVocab = pack?.renderer === "vrm" ? (C.vrmVocabulary?.(pack) || {}) : {};
     const patch = {};
-    const fields = isVrm ? [
+    const fields = [
       ["expression", [vrmVocab.expressions]],
       ["gesture", [vrmVocab.gestures]],
       ["prop", [vrmVocab.props]],
       ["fx", [], fxDefaults]
-    ] : [
-      ["expression", [manifest.expressions]],
-      ["gesture", [manifest.gestures]],
-      ["prop", [manifest.props, sharedManifest.props]],
-      ["fx", [manifest.fx, sharedManifest.fx], fxDefaults]
     ];
     for (const [field, registries, builtins] of fields) {
       const id = commandId(command[field], registries, builtins);
@@ -283,7 +276,7 @@
       patch.breakout = breakout;
       if (breakoutTarget) patch.breakoutTarget = breakoutTarget;
     }
-    const scenario = C.timingId(command.scenario) ? runner.scenario(command.scenario) : null;
+    const scenario = C.timingId(command.scenario) && runner?.scenario ? runner.scenario(command.scenario) : null;
     if (!scenario && !Object.keys(patch).length) return null;
     const ttl = C.clamp(Number.isFinite(command.ttl_ms) ? command.ttl_ms : 0, directedTTL.min, directedTTL.max);
     const steps = scenario ? scenario.beats : [{ ...passive.idle, ms: ttl }];

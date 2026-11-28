@@ -324,7 +324,7 @@ func companionGuideExamples(t testing.TB) map[string][]byte {
 		}
 		out[m[1]] = []byte(m[2])
 	}
-	for _, name := range []string{"pack-minimal", "pack-full", "pack-kit", "marketplace", "marketplace-external-entry"} {
+	for _, name := range []string{"pack-minimal", "pack-full", "marketplace", "marketplace-external-entry"} {
 		if out[name] == nil {
 			t.Fatalf("the guide has no example:%s block", name)
 		}
@@ -365,22 +365,9 @@ func TestCompanionAuthoringExamplesPassPipeline(t *testing.T) {
 	path := listed[0].(map[string]any)["path"].(string)
 	id := listed[0].(map[string]any)["id"].(string)
 
-	for _, packExample := range []string{"pack-minimal", "pack-full", "pack-kit"} {
+	for _, packExample := range []string{"pack-minimal", "pack-full"} {
 		t.Run(packExample, func(t *testing.T) {
 			raw := examples[packExample]
-			if packExample == "pack-kit" {
-				// The kit example takes its own pack ID, so it is installed
-				// under that ID rather than the marketplace example's.
-				if _, _, err := validateCompanionManifest(raw, "fixture-fox"); err != nil {
-					t.Fatalf("the kit example under its own ID: %v", err)
-				}
-				doc := companionDecode(t, raw)
-				doc["id"] = id
-				raw = companionEncode(t, doc)
-				if issues := lintCompanionKit(raw); len(issues) != 0 {
-					t.Fatalf("the kit example has advisory findings: %q", issues)
-				}
-			}
 			if got := companionDecode(t, raw)["id"]; got != id {
 				t.Fatalf("pack id %v differs from the marketplace example id %s", got, id)
 			}
@@ -393,9 +380,16 @@ func TestCompanionAuthoringExamplesPassPipeline(t *testing.T) {
 				{name: path + "/pack.json", data: raw},
 			}
 			for _, name := range files {
-				data := companionTestPNG(t, 8, 8)
-				if strings.HasSuffix(name, ".webp") {
+				var data []byte
+				switch {
+				case strings.HasSuffix(name, ".vrm"):
+					data = syntheticVRM1GLB()
+				case strings.HasSuffix(name, ".vrma"):
+					data = syntheticVRMAGLB()
+				case strings.HasSuffix(name, ".webp"):
 					data = companionTestWebP(8, 8)
+				default:
+					data = companionTestPNG(t, 8, 8)
 				}
 				entries = append(entries, companionZipEntry{name: path + "/" + name, data: data})
 			}
@@ -436,7 +430,7 @@ func TestCompanionAuthoringExamplesMatchSchemas(t *testing.T) {
 	examples := companionGuideExamples(t)
 	pack := companionSchemaEval{t, companionAuthoringSchema(t, "pack.schema.json")}
 	market := companionSchemaEval{t, companionAuthoringSchema(t, "marketplace.schema.json")}
-	for _, name := range []string{"pack-minimal", "pack-full", "pack-kit"} {
+	for _, name := range []string{"pack-minimal", "pack-full"} {
 		if !pack.valid(pack.root, companionDecode(t, examples[name])) {
 			t.Errorf("%s does not match pack.schema.json", name)
 		}
@@ -512,90 +506,36 @@ func TestCompanionAuthoringPackSchemaMatchesValidator(t *testing.T) {
 		t.Errorf("the minimal example holds %d keys, the schema requires %d", len(minimal), len(required))
 	}
 
-	stand := `{"layers":[{"file":"a.png"}]}`
 	for _, tc := range []struct {
 		name  string
 		patch string
 	}{
 		{"unknown top-level field", `{"future":{"x":1}}`},
-		{"wrong schema value", `{"schema":"ws-companion/v2"}`},
+		{"legacy 2d schema value", `{"schema":"ws-companion/v1"}`},
+		{"wrong schema value", `{"schema":"ws-companion-vrm/v2"}`},
 		{"blank name", `{"name":"  "}`},
-		{"canvas of one", `{"canvas":[512]}`},
-		{"canvas of three", `{"canvas":[512,512,512]}`},
-		{"canvas below 64", `{"canvas":[63,512]}`},
-		{"canvas at 64", `{"canvas":[64,64]}`},
-		{"canvas above 2048", `{"canvas":[512,2049]}`},
-		{"canvas at 2048", `{"canvas":[2048,2048]}`},
-		{"fractional canvas", `{"canvas":[512,512.5]}`},
 		{"uppercase id", `{"id":"Sample"}`},
 		{"long id", `{"id":"` + strings.Repeat("a", 65) + `"}`},
-		{"no stand pose", `{"poses":{"typing":` + stand + `}}`},
-		{"empty poses", `{"poses":{}}`},
-		{"stand without layers", `{"poses":{"stand":{}}}`},
-		{"stand with empty layers", `{"poses":{"stand":{"layers":[]}}}`},
-		{"extra pose", `{"poses":{"stand":` + stand + `,"typing":{"fallback":"stand","layers":[{"file":"b.webp"}]}}}`},
-		{"non-array replaces", `{"gestures":{"g":{"replaces":"x"}}}`},
-		{"non-string fallback", `{"poses":{"stand":{"fallback":5,"layers":[{"file":"a.png"}]}}}`},
-		{"layer without a raster", `{"poses":{"stand":{"layers":[{}]}}}`},
-		{"layer with only z", `{"poses":{"stand":{"layers":[{"z":3}]}}}`},
-		{"unknown layer mode", `{"poses":{"stand":{"layers":[{"file":"a.png","mode":"bogus"}]}}}`},
-		{"known layer mode", `{"poses":{"stand":{"layers":[{"file":"a.png","mode":"static"}]}}}`},
-		{"svg raster", `{"poses":{"stand":{"layers":[{"file":"a.svg"}]}}}`},
-		{"raster in a folder", `{"poses":{"stand":{"layers":[{"file":"dir/a.png"}]}}}`},
-		{"raster with ..", `{"poses":{"stand":{"layers":[{"file":"a..b.png"}]}}}`},
-		{"hidden raster", `{"poses":{"stand":{"layers":[{"file":".a.png"}]}}}`},
-		{"tinted channels", `{"poses":{"stand":{"layers":[{"line":"l.png","jacketFill":"j.png"}]}}}`},
-		{"frames with fps", `{"poses":{"stand":{"layers":[{"frames":["a.png","b.png"],"fps":4}]}}}`},
-		{"frames without fps", `{"poses":{"stand":{"layers":[{"frames":["a.png"]}]}}}`},
-		{"empty frames", `{"poses":{"stand":{"layers":[{"frames":[],"fps":4}]}}}`},
-		{"fps too high", `{"poses":{"stand":{"layers":[{"frames":["a.png"],"fps":31}]}}}`},
-		{"fps too low", `{"poses":{"stand":{"layers":[{"frames":["a.png"],"fps":0.05}]}}}`},
-		{"frame objects", `{"poses":{"stand":{"layers":[{"frames":[{"line":"a.png"},{"file":"b.png"}],"fps":2}]}}}`},
-		{"empty frame object", `{"poses":{"stand":{"layers":[{"frames":[{}],"fps":2}]}}}`},
-		{"expression decal", `{"expressions":{"happy":{"decal":"f.png"}}}`},
-		{"svg decal", `{"expressions":{"happy":{"decal":"f.svg"}}}`},
-		{"head mouths", `{"head":{"mouths":{"o":"m.png"},"eyes":{"sclera":"s.webp"}}}`},
-		{"bad eye raster", `{"head":{"eyes":{"sclera":"s.exe"}}}`},
-		{"hairs", `{"hairs":{"h":{"back":{"line":"a.png"},"front":{"hairFill":"b.png"}}}}`},
-		{"prop without layers", `{"props":{"p":{}}}`},
-		{"prop with an empty layer", `{"props":{"p":{"layers":[{}]}}}`},
-		{"prop file", `{"props":{"p":{"file":"p.png","z":60}}}`},
-		{"motion map of numbers", `{"motions":{"m":5}}`},
+		{"png model", `{"model":"avatar.png"}`},
+		{"model in a folder", `{"model":"dir/avatar.vrm"}`},
+		{"model with ..", `{"model":"a..b.vrm"}`},
+		{"hidden model", `{"model":".avatar.vrm"}`},
+		{"valid thumbnail", `{"thumbnail":"thumb.webp"}`},
+		{"svg thumbnail", `{"thumbnail":"thumb.svg"}`},
+		{"vroidSourceUrl https", `{"vroidSourceUrl":"https://example.invalid/model"}`},
+		{"vroidSourceUrl http", `{"vroidSourceUrl":"http://example.invalid/model"}`},
 		{"autoMatch tags", `{"autoMatch":{"harnesses":["a"],"models":["b"]}}`},
 		{"33 autoMatch tags", `{"autoMatch":{"models":[` + strings.TrimSuffix(strings.Repeat(`"a",`, 33), ",") + `]}}`},
 		{"32 autoMatch tags", `{"autoMatch":{"models":[` + strings.TrimSuffix(strings.Repeat(`"a",`, 32), ",") + `]}}`},
 		{"non-ASCII autoMatch tag", `{"autoMatch":{"models":["é"]}}`},
 		{"blank autoMatch tag", `{"autoMatch":{"models":[" "]}}`},
 		{"long autoMatch tag", `{"autoMatch":{"models":["` + strings.Repeat("a", 129) + `"]}}`},
-		{"scenario", `{"scenarios":{"s":{"on":"a.b","steps":[{"ms":10,"pose":"stand"}],"cooldownMs":5}}}`},
-		{"scenario with events", `{"scenarios":{"s":{"on":["a.b","c.d"],"when":{"streak":3,"hourRange":[22,24]}}}}`},
-		{"scenario empty on", `{"scenarios":{"s":{"on":[]}}}`},
-		{"scenario unknown guard", `{"scenarios":{"s":{"when":{"bogus":1}}}}`},
-		{"scenario empty steps", `{"scenarios":{"s":{"steps":[]}}}`},
-		{"scenario step without ms", `{"scenarios":{"s":{"steps":[{}]}}}`},
-		{"scenario negative cooldown", `{"scenarios":{"s":{"cooldownMs":-1}}}`},
-		{"hour range past 24", `{"scenarios":{"s":{"when":{"hourRange":[0,25]}}}}`},
-		{"hour range start 24", `{"scenarios":{"s":{"when":{"hourRange":[24,24]}}}}`},
-		{"non-object preset", `{"presets":{"p":3}}`},
-		// The paper-doll sections and fills.
-		{"fills on a pose layer", `{"poses":{"stand":{"layers":[{"line":"a.png","fills":{"trim":"t.png"}}]}}}`},
-		{"fills-only pose layer", `{"poses":{"stand":{"layers":[{"fills":{"skin":"s.png"}}]}}}`},
-		{"fills-only pose frame", `{"poses":{"stand":{"layers":[{"frames":[{"fills":{"skin":"s.png"}}],"fps":2}]}}}`},
-		{"svg fill", `{"poses":{"stand":{"layers":[{"line":"a.png","fills":{"trim":"t.svg"}}]}}}`},
-		{"fills on a hair part", `{"hairs":{"h":{"front":{"hairFill":"b.png","fills":{"tip":"c.png"}}}}}`},
-		{"fills-only outfit layer", `{"outfits":{"o":{"poses":{"stand":{"layers":[{"fills":{"skin":"s.png"}}]}}}}}`},
-		{"fills-only outfit frame", `{"outfits":{"o":{"gestures":{"wave":{"layers":[{"frames":[{"fills":{"skin":"s.png"}}],"fps":2}]}}}}}`},
-		{"empty outfit layer", `{"outfits":{"o":{"poses":{"stand":{"layers":[{}]}}}}}`},
-		{"outfit column layers not a list", `{"outfits":{"o":{"poses":{"stand":{"layers":3}}}}}`},
-		{"non-object outfit", `{"outfits":{"o":5}}`},
-		{"non-object outfits", `{"outfits":5}`},
-		{"attachment", `{"attachments":{"cap":{"slot":"headdress","bind":"head","layers":[{"fills":{"c":"c.png"}}],"columns":{"typing":{"layers":[{"file":"t.png"}]}}}}}`},
-		{"attachment with an empty layer", `{"attachments":{"cap":{"layers":[{}]}}}`},
-		{"attachment column with an empty layer", `{"attachments":{"tail":{"columns":{"typing":{"layers":[{}]}}}}}`},
-		{"null attachment", `{"attachments":{"cap":null}}`},
-		{"eye set", `{"eyesets":{"round":{"sclera":"r.png","irisFill":"i.webp"}}}`},
-		{"bad eye-set raster", `{"eyesets":{"round":{"sclera":"r.exe"}}}`},
-		{"null eye set", `{"eyesets":{"round":null}}`},
+		{"expressionMap preset", `{"expressionMap":{"happy":{"preset":"happy","weight":0.8}}}`},
+		{"expressionMap custom", `{"expressionMap":{"smirk":{"custom":"Smirk"}}}`},
+		{"expressionMap both", `{"expressionMap":{"bad":{"preset":"happy","custom":"Smirk"}}}`},
+		{"expressionMap weight > 1", `{"expressionMap":{"happy":{"preset":"happy","weight":1.5}}}`},
+		{"animations valid", `{"animations":{"wave":"wave.vrma"}}`},
+		{"animations wrong ext", `{"animations":{"wave":"wave.vrm"}}`},
 		{"persona voice_by_lang", `{"persona":{"name":"Kit","voice":"Dry.","voice_by_lang":{"ko":"해요체로 짧게.","pt-BR":"Leve e direto."}}}`},
 	} {
 		doc := companionOverlay(minimal, companionParse(t, tc.patch))
@@ -622,10 +562,6 @@ func TestCompanionAuthoringPackSchemaMatchesValidator(t *testing.T) {
 		if _, _, err := validateCompanionManifest(companionEncode(t, doc), id); err != nil {
 			t.Errorf("%s: the validator rejects the pack instead of dropping the entry: %v", name, err)
 		}
-	}
-	// The paper-doll fixture, every section at once, matches the schema.
-	if !schema.valid(schema.root, companionDecode(t, []byte(companionKitFixture))) {
-		t.Error("the paper-doll fixture does not match pack.schema.json")
 	}
 }
 
@@ -806,7 +742,6 @@ func TestCompanionAuthoringSchemaConstantsMatchValidators(t *testing.T) {
 	}
 	packProps := pack["properties"].(map[string]any)
 	persona := packProps["persona"].(map[string]any)["properties"].(map[string]any)
-	canvasItems := packProps["canvas"].(map[string]any)["items"].(map[string]any)
 	entryProps := marketDefs["entry"].(map[string]any)["properties"].(map[string]any)
 	voiceByLang := persona["voice_by_lang"].(map[string]any)
 	for name, pair := range map[string][2]any{
@@ -817,8 +752,6 @@ func TestCompanionAuthoringSchemaConstantsMatchValidators(t *testing.T) {
 		"url length":            {marketDefs["httpsUrl"].(map[string]any)["maxLength"], float64(companionURLMax)},
 		"path length":           {entryProps["path"].(map[string]any)["maxLength"], float64(companionArchivePathMax)},
 		"packs per market":      {market["properties"].(map[string]any)["packs"].(map[string]any)["maxItems"], float64(companionMaxPacks)},
-		"canvas minimum":        {canvasItems["minimum"], float64(64)},
-		"canvas maximum":        {canvasItems["maximum"], float64(2048)},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("%s: schema %v, validator %v", name, pair[0], pair[1])
@@ -887,10 +820,12 @@ func TestCompanionAuthoringGuideCaps(t *testing.T) {
 		"Compression ratio of one entry":   fmt.Sprintf("%d:1", companionZipRatioMax),
 		"Unpacked bytes in one install":    companionGuideSize(companionOperationCap),
 		"`pack.json` size":                 companionGuideSize(companionManifestCap),
-		"One raster file":                  companionGuideSize(companionAssetCap),
-		"One pack directory, total":        companionGuideSize(companionPackCap),
+		"One VRM model file":               companionGuideSize(companionVrmAssetCap),
+		"One VRMA animation file":          companionGuideSize(companionVrmaAssetCap),
+		"One thumbnail raster file":        companionGuideSize(companionAssetCap),
+		"One pack directory, total":        companionGuideSize(companionVrmPackCap),
 		"All installed local packs, total": companionGuideSize(companionCacheCap),
-		"Raster width or height":           fmt.Sprintf("%d px", companionImageSideMax),
+		"Thumbnail width or height":        fmt.Sprintf("%d px", companionImageSideMax),
 		"URL length":                       fmt.Sprintf("%d characters", companionURLMax),
 		"Archive path length":              fmt.Sprintf("%d characters", companionArchivePathMax),
 		"Persona name":                     fmt.Sprintf("%d characters", companionPersonaNameMax),
@@ -902,12 +837,12 @@ func TestCompanionAuthoringGuideCaps(t *testing.T) {
 		"Download time":                    fmt.Sprintf("%d s", int(companionFetchTimeout.Seconds())),
 		"Redirects followed (https only)":  fmt.Sprint(companionRedirectMax),
 
-		"Canvas width or height":     "64 to 2048 px",
 		"Tags per `autoMatch` field": "32",
 		"`autoMatch` tag length":     "128 characters",
-		"Frame loop speed":           "0.1 to 30 fps",
+		"`expressionMap` entries":    fmt.Sprint(companionVrmMapMax),
+		"`animations` entries":       fmt.Sprint(companionVrmMapMax),
 		"Pack ID length":             "64 characters",
-		"Raster file name length":    "128 characters before the extension",
+		"Asset file name length":     "128 characters before the extension",
 		"Marketplace and pack name":  "64 characters",
 		"Pack version":               "32 characters",
 		"Author and license":         "64 characters",
@@ -995,7 +930,7 @@ func TestCompanionAuthoringSchemaMatchesManual(t *testing.T) {
 	manual := string(raw)
 	names := map[string]bool{}
 	companionSchemaProperties(companionAuthoringSchema(t, "pack.schema.json"), names)
-	if len(names) < 40 {
+	if len(names) < 12 {
 		t.Fatalf("only %d property names found in the pack schema", len(names))
 	}
 	for name := range names {

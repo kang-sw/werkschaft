@@ -1479,9 +1479,9 @@ func (d *Daemon) CompanionDirectorEnabled() bool {
 }
 
 // companionActivePackID returns the pack of the most recently focused
-// director stream, or the built-in pack.
+// director stream, or the configured pack ID (empty if none is active).
 func (d *Daemon) companionActivePackID() string {
-	packID := companionDefaultID
+	packID := ""
 	d.director.mu.Lock()
 	var bestSeq uint64
 	for _, f := range d.director.streams {
@@ -1491,6 +1491,9 @@ func (d *Daemon) companionActivePackID() string {
 		}
 	}
 	d.director.mu.Unlock()
+	if packID == "" {
+		packID = d.companion.current().config.Pack
+	}
 	return packID
 }
 

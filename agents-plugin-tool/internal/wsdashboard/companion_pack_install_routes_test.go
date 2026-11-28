@@ -201,13 +201,13 @@ func TestCompanionPackImportRoute(t *testing.T) {
 	}
 }
 
-// companionTestZip2 is the alpha bundle with a different raster, so its
+// companionTestZip2 is the alpha bundle with a different VRM model, so its
 // revision differs from companionTestBundle's.
 func companionTestZip2(t *testing.T) []companionZipEntry {
 	entries := companionTestBundle(t, "", "alpha", "beta")
 	for i := range entries {
-		if entries[i].name == "packs/alpha/stand.png" {
-			entries[i].data = companionTestPNG(t, 9, 9)
+		if entries[i].name == "packs/alpha/model.vrm" {
+			entries[i].data = syntheticVRM0GLB()
 		}
 	}
 	return entries
@@ -255,7 +255,7 @@ func TestCompanionPackImportRouteRejects(t *testing.T) {
 func TestCompanionPackUninstallRoute(t *testing.T) {
 	f := newCompanionRouteFixture(t)
 	base := companionPacksRoute
-	hand := companionTestPack(t, f.home, "hand", companionTestManifest("hand", "stand.webp", ""))
+	hand := companionTestPack(t, f.home, "hand", companionTestManifest("hand", "model.vrm", ""))
 	body := companionTestZip(t, companionTestBundle(t, "", "alpha")...)
 	if w := f.post(base+"/import?name=a.zip&id=alpha", body); w.Code != 200 {
 		t.Fatalf("import: %d %s", w.Code, w.Body)
@@ -274,7 +274,7 @@ func TestCompanionPackUninstallRoute(t *testing.T) {
 	for _, tc := range []struct {
 		id   string
 		code int
-	}{{"hand", 409}, {"missing", 404}, {"alpha", 404}, {"default", 409}} {
+	}{{"hand", 409}, {"missing", 404}, {"alpha", 404}, {"default", 404}} {
 		w = f.post(base+"/"+url.PathEscape(tc.id)+"/uninstall", nil)
 		if w.Code != tc.code || companionRouteDecode[map[string]string](t, w)["error"] == "" {
 			t.Errorf("uninstall %s: %d %s", tc.id, w.Code, w.Body)

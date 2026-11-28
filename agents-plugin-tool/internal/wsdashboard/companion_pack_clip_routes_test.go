@@ -171,7 +171,7 @@ func TestCompanionClipPutRoundTrip(t *testing.T) {
 
 func TestCompanionClipWriteGate(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
-	companionTestPack(t, f.home, "flat", companionTestManifest("flat", "stand.webp", ""))
+	companionTestLegacy2DPack(t, f.home, "flat", companionTestLegacy2DManifest("flat", "stand.webp", ""))
 	remote := companionTestVRMPack(t, f.home, "remote", companionTestVRMManifest("remote", "model.vrm", ""), syntheticVRM1GLB(), nil)
 	companionTestWriteFile(t, remote, companionSidecarName, []byte(`{"source":"https://example.test/packs.git","kind":"git","commit":"`+strings.Repeat("a", 40)+`","version":"1","installedAt":"2026-11-28T00:00:00Z"}`))
 	path := companionClipPath(companionClipTestPack, "wave2")
@@ -228,13 +228,10 @@ func TestCompanionClipWriteGate(t *testing.T) {
 	if w.Code != http.StatusPreconditionFailed || w.Header().Get("X-Companion-Current-Rev") != rev {
 		t.Fatalf("stale If-Match: %d %v", w.Code, w.Header())
 	}
-	defaultRev := f.pack(t, companionDefaultID).info.Rev
-	for id, want := range map[string]int{companionDefaultID: 409, "flat": 409, "remote": 409, "nope": 404, "Bad": 404} {
+	for id, want := range map[string]int{"flat": 404, "remote": 409, "nope": 404, "Bad": 404} {
 		packRev := rev
 		if p := f.d.companionPacks.snapshot(f.opts()).byID[id]; p != nil {
 			packRev = p.info.Rev
-		} else if id == companionDefaultID {
-			packRev = defaultRev
 		}
 		w := f.author("PUT", companionClipPath(id, "wave2"), packRev, body)
 		if w.Code != want {
@@ -533,7 +530,7 @@ func TestCompanionClipFileOpBudget(t *testing.T) {
 	f := newCompanionClipFixture(t, "")
 	companionTestVRMPack(t, f.home, "other", companionTestVRMManifest("other", "model.vrm", ""), syntheticVRM1GLB(), nil)
 	before := f.d.companionPacks.snapshot(f.opts())
-	otherPtr, defaultPtr := before.byID["other"], before.byID[companionDefaultID]
+	otherPtr := before.byID["other"]
 	var mu sync.Mutex
 	ops := map[string]int{}
 	f.d.companionPacks.trace = func(op string) { mu.Lock(); ops[op]++; mu.Unlock() }
@@ -555,7 +552,7 @@ func TestCompanionClipFileOpBudget(t *testing.T) {
 	}
 	f.d.companionPacks.trace = nil
 	after := f.d.companionPacks.snapshot(f.opts())
-	if after == before || after.byID["other"] != otherPtr || after.byID[companionDefaultID] != defaultPtr {
+	if after == before || after.byID["other"] != otherPtr {
 		t.Fatal("the swap replaced other packs' pointers")
 	}
 	if len(after.packs) != len(before.packs) {
@@ -662,7 +659,7 @@ func TestCompanionClipInstallRefusesAuthoredPack(t *testing.T) {
 	}
 	// alpha becomes a Studio-authored VRM pack that keeps its local sidecar.
 	alpha := filepath.Join(home, "companions", "alpha")
-	for _, name := range []string{"pack.json", "stand.png"} {
+	for _, name := range []string{"pack.json", "model.vrm"} {
 		if err := os.Remove(filepath.Join(alpha, name)); err != nil {
 			t.Fatal(err)
 		}

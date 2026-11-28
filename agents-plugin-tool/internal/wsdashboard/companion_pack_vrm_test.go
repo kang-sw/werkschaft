@@ -231,9 +231,9 @@ func TestCompanionVRMManifestValidation(t *testing.T) {
 }
 
 func TestCompanionVRMPackStoreIsolationCapsAndSymlinks(t *testing.T) {
-	t.Run("bad expressionMap or GLB rejects only that pack", func(t *testing.T) {
+	t.Run("bad expressionMap or GLB rejects only that pack and legacy 2D is silently skipped", func(t *testing.T) {
 		home := t.TempDir()
-		companionTestPack(t, home, "good-2d", companionTestManifest("good-2d", "stand.webp", ""))
+		legacyDir := companionTestLegacy2DPack(t, home, "legacy-2d", companionTestLegacy2DManifest("legacy-2d", "stand.webp", ""))
 		companionTestVRMPack(t, home, "good-vrm",
 			companionTestVRMManifest("good-vrm", "model.vrm", `,"animations":{"wave":"wave.vrma"},"framing":{"cameraY":1.4}`),
 			syntheticVRM1GLB(),
@@ -249,11 +249,21 @@ func TestCompanionVRMPackStoreIsolationCapsAndSymlinks(t *testing.T) {
 		)
 
 		s := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: home})
-		if s.byID["default"] == nil || s.byID["good-2d"] == nil || s.byID["good-vrm"] == nil {
-			t.Fatalf("valid sibling packs missing: packs=%+v errors=%+v", s.packs, s.errors)
+		if s.byID["default"] != nil {
+			t.Fatalf("retired embedded default pack must not exist: %+v", s.packs)
 		}
-		if s.byID["good-2d"].info.Renderer != companionPackRenderer2D || s.byID["good-vrm"].info.Renderer != companionPackRendererVRM {
-			t.Fatalf("renderers: 2d=%q vrm=%q", s.byID["good-2d"].info.Renderer, s.byID["good-vrm"].info.Renderer)
+		if s.byID["good-vrm"] == nil || s.byID["good-vrm"].info.Renderer != companionPackRendererVRM {
+			t.Fatalf("valid VRM pack missing: packs=%+v errors=%+v", s.packs, s.errors)
+		}
+		// Legacy 2D pack on disk is silently skipped (neither loaded nor errored) and never deleted.
+		if s.byID["legacy-2d"] != nil || companionTestError(s, "legacy-2d") {
+			t.Fatalf("legacy 2D pack must be silently skipped: byID=%v errors=%+v", s.byID["legacy-2d"] != nil, s.errors)
+		}
+		if _, err := os.Stat(filepath.Join(legacyDir, "pack.json")); err != nil {
+			t.Fatalf("legacy 2D pack.json was touched or removed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(legacyDir, "stand.webp")); err != nil {
+			t.Fatalf("legacy 2D stand.webp was touched or removed: %v", err)
 		}
 		if !strings.Contains(string(s.byID["good-vrm"].manifest), `"framing":{"cameraY":1.4}`) {
 			t.Fatalf("unknown framing extension not preserved: %s", s.byID["good-vrm"].manifest)
@@ -338,39 +348,6 @@ func TestCompanionVRMPackStoreIsolationCapsAndSymlinks(t *testing.T) {
 		}); err == nil || !strings.Contains(err.Error(), "pack byte limit") {
 			t.Fatalf("VRM pack > 40 MiB: %v", err)
 		}
-
-		// Regression: 2D pack > 16 MiB and 2D asset > 2 MiB are still rejected after raising cache cap.
-		raw2DAsset := companionTestManifest("over-2d-asset", "stand.webp", "")
-		if _, _, err := loadCompanionPack("over-2d-asset", "local", companionCacheCap, func(name string, limit int) ([]byte, error) {
-			if name == companionManifestName {
-				return raw2DAsset, nil
-			}
-			if companionAssetCap+1 > limit {
-				return nil, errCompanionFileLimit
-			}
-			return nil, nil
-		}); err == nil || !strings.Contains(err.Error(), "file byte limit") {
-			t.Fatalf("2D asset > 2 MiB: %v", err)
-		}
-
-		layers := make([]string, 9)
-		for i := range layers {
-			layers[i] = fmt.Sprintf(`{"file":"%d.webp"}`, i)
-		}
-		raw2DPack := []byte(fmt.Sprintf(`{"schema":"ws-companion/v1","id":"over-2d-pack","name":"over-2d-pack","canvas":[512,512],"poses":{"stand":{"layers":[%s]}}}`, strings.Join(layers, ",")))
-		twoMiB := make([]byte, companionAssetCap)
-		if _, _, err := loadCompanionPack("over-2d-pack", "local", companionCacheCap, func(name string, limit int) ([]byte, error) {
-			b := twoMiB
-			if name == companionManifestName {
-				b = raw2DPack
-			}
-			if len(b) > limit {
-				return nil, errCompanionFileLimit
-			}
-			return b, nil
-		}); err == nil || !strings.Contains(err.Error(), "pack byte limit") {
-			t.Fatalf("2D pack > 16 MiB: %v", err)
-		}
 	})
 }
 
@@ -405,8 +382,8 @@ func TestCompanionVRMHTTPRoutes(t *testing.T) {
 			vrmInfo = &cat.Packs[i]
 		}
 	}
-	if defInfo == nil || defInfo.Renderer != companionPackRenderer2D || defInfo.Schema != companionPackSchema {
-		t.Fatalf("default pack info: %+v", defInfo)
+	if defInfo != nil {
+		t.Fatalf("retired default pack unexpectedly present: %+v", defInfo)
 	}
 	if vrmInfo == nil || vrmInfo.Renderer != companionPackRendererVRM || vrmInfo.Schema != companionPackVRMSchema {
 		t.Fatalf("vrm pack info: %+v", vrmInfo)
@@ -445,48 +422,33 @@ func TestCompanionVRMHTTPRoutes(t *testing.T) {
 	}
 }
 
-func TestCompanionT1OldValidatorSkipsVRMPack(t *testing.T) {
+func TestCompanionT1Legacy2DPackOnDiskSilentlySkippedAndPreserved(t *testing.T) {
 	home := t.TempDir()
-	manifest2D := companionTestManifest("sibling-2d", "stand.webp", "")
-	companionTestPack(t, home, "sibling-2d", manifest2D)
+	manifest2D := companionTestLegacy2DManifest("legacy-2d", "stand.webp", "")
+	legacyDir := companionTestLegacy2DPack(t, home, "legacy-2d", manifest2D)
 	manifestVRM := companionTestVRMManifest("new-vrm", "model.vrm", "")
 	vrmModel := syntheticVRM1GLB()
 	vrmDir := companionTestVRMPack(t, home, "new-vrm", manifestVRM, vrmModel, nil)
 
-	// Simulate an older daemon whose validator accepts only ws-companion/v1.
-	root, err := openCompanionPackEntry(nil, filepath.Join(home, "companions"), true)
-	if err != nil {
-		t.Fatal(err)
+	snap := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: home})
+	if snap.byID["legacy-2d"] != nil {
+		t.Fatalf("legacy 2D pack must not be loaded into VRM catalog: %+v", snap.packs)
 	}
-	defer root.Close()
-	entries, err := root.ReadDir(-1)
-	if err != nil {
-		t.Fatal(err)
+	if companionTestError(snap, "legacy-2d") {
+		t.Fatalf("legacy 2D pack must degrade silently without surfacing a catalog error: %+v", snap.errors)
 	}
-	oldSnap := &companionSnapshot{byID: make(map[string]*companionPack)}
-	for _, entry := range entries {
-		id := entry.Name()
-		dir, err := openCompanionPackEntry(root, id, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pack, name, err := loadCompanionPackWithValidator(id, "local", companionCacheCap, func(name string, limit int) ([]byte, error) {
-			return readCompanionLocalFile(openCompanionPackEntry, dir, name, limit)
-		}, validateCompanionManifestV1)
-		_ = dir.Close()
-		if err != nil {
-			oldSnap.addError(id, id+"/"+name, err.Error())
-			continue
-		}
-		oldSnap.add(pack)
+	if snap.byID["new-vrm"] == nil || snap.byID["new-vrm"].info.Renderer != companionPackRendererVRM {
+		t.Fatalf("sibling VRM pack missing: packs=%+v errors=%+v", snap.packs, snap.errors)
 	}
-	if oldSnap.byID["sibling-2d"] == nil {
-		t.Fatalf("old validator dropped sibling 2D pack: %+v", oldSnap.errors)
+	// Disk contents of BOTH the legacy 2D pack and the VRM pack remain untouched (never auto-deleted).
+	gotLegacy, err := os.ReadFile(filepath.Join(legacyDir, companionManifestName))
+	if err != nil || string(gotLegacy) != string(manifest2D) {
+		t.Fatalf("legacy 2D manifest modified or deleted on disk: err=%v", err)
 	}
-	if oldSnap.byID["new-vrm"] != nil || !companionTestError(oldSnap, "new-vrm") {
-		t.Fatalf("old validator did not isolate VRM pack: %+v", oldSnap.errors)
+	gotRaster, err := os.ReadFile(filepath.Join(legacyDir, "stand.webp"))
+	if err != nil || string(gotRaster) != "raster" {
+		t.Fatalf("legacy 2D raster modified or deleted on disk: err=%v", err)
 	}
-	// Disk contents of the VRM pack remain untouched; reopening with the new store loads both.
 	gotManifest, err := os.ReadFile(filepath.Join(vrmDir, companionManifestName))
 	if err != nil || string(gotManifest) != string(manifestVRM) {
 		t.Fatalf("VRM manifest modified on disk: err=%v", err)
@@ -494,10 +456,6 @@ func TestCompanionT1OldValidatorSkipsVRMPack(t *testing.T) {
 	gotModel, err := os.ReadFile(filepath.Join(vrmDir, "model.vrm"))
 	if err != nil || string(gotModel) != string(vrmModel) {
 		t.Fatalf("VRM model modified on disk: err=%v", err)
-	}
-	newSnap := new(CompanionPackStore).snapshot(wsconfig.Options{ConfigHome: home})
-	if newSnap.byID["sibling-2d"] == nil || newSnap.byID["new-vrm"] == nil {
-		t.Fatalf("new store did not restore both packs: %+v", newSnap.errors)
 	}
 }
 

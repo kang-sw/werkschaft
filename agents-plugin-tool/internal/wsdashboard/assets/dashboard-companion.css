@@ -170,7 +170,6 @@
   25% { transform: translate(-50%, -115%) scale(1.04); opacity: 1; }
   100% { transform: translate(-50%, -175%) scale(.98); opacity: 0; }
 }
-.ws-companion-hit canvas { position: absolute; pointer-events: none; }
 .ws-companion-menu {
   position: absolute;
   top: 0;
@@ -201,11 +200,10 @@
 .ws-companion-menu button { cursor: pointer; }
 .ws-companion-menu button:is(:hover, :focus-visible) { background: var(--wb-wash); }
 .ws-companion-menu label { display: grid; gap: 3px; padding: 5px 8px; }
-.ws-companion-prop, .ws-companion-fx { position: absolute; top: 0; left: 0; }
+.ws-companion-fx { position: absolute; top: 0; left: 0; }
 .ws-companion-fx { font: 800 17px/1 system-ui, sans-serif; text-shadow: 0 1px 2px var(--wb-card); }
 .ws-companion-fx > span { display: inline-block; }
 .ws-companion-fx[data-kind="particles"] > span:not(:first-child) { position: absolute; left: 0; }
-.rail[data-companion-dock="footer"] .rfoot { margin-top: var(--companion-slot); }
 
 /* Interactive laptop click target (projected from 3D Box3 or lower-center desk
    fallback when laptop prop is absent/hidden): opens Companion Messenger while
@@ -249,13 +247,6 @@
 }
 .ws-companion[data-dock="rail-slot"] .ws-dissolve-grid {
   display: none;
-}
-.ws-companion[data-dock="rail-2d"] .ws-companion-hit,
-.ws-companion[data-dock="rail-2d"] .ws-companion-character {
-  pointer-events: none;
-}
-.ws-companion[data-dock="rail-2d"] :is(.ws-companion-gear, .ws-companion-resize, .ws-companion-chat-btn, .ws-companion-laptop-hit) {
-  pointer-events: auto;
 }
 .ws-companion-vrm-wrap {
   position: relative;

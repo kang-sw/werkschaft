@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const { png, zip } = require('./companion-zip-fixture.cjs');
+const { vrm1, zip } = require('./companion-zip-fixture.cjs');
 const [base, shots, userSource] = process.argv.slice(2);
 
 function bundle() {
@@ -18,8 +18,8 @@ function bundle() {
   const files = [['marketplace.json', Buffer.from(JSON.stringify(market))]];
   for (const id of packs) {
     files.push(['packs/' + id + '/pack.json', Buffer.from(JSON.stringify({
-      schema: 'ws-companion/v1', id, name: id, canvas: [512, 512], poses: { stand: { layers: [{ file: 'stand.png' }] } } }))]);
-    files.push(['packs/' + id + '/stand.png', png(8 + packs.indexOf(id))]);
+      schema: 'ws-companion-vrm/v1', id, name: id, model: 'model.vrm' }))]);
+    files.push(['packs/' + id + '/model.vrm', vrm1(8 + packs.indexOf(id))]);
   }
   return zip(files);
 }
@@ -31,9 +31,12 @@ async function shot(page, name) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+  });
   try {
-    const context = await browser.newContext({ viewport: { width: 1360, height: 900 }, colorScheme: 'dark' });
+    const context = await browser.newContext({ viewport: { width: 1680, height: 900 }, colorScheme: 'dark' });
     await context.addInitScript(() => {
       if (self !== top) return;
       const workers = navigator.serviceWorker;
@@ -79,12 +82,11 @@ async function shot(page, name) {
     assert.equal(await items.nth(1).locator('.cs-source-url').textContent(), userSource);
     assert.equal(await sourcesGroup.locator('[data-companion-source-input]').isEnabled(), true);
 
-    // Browse Official source: fetches only official, displays built-in default card with no install button.
+    // Browse Official source: fetches only official and renders its catalog box cleanly (no retired 2D default card).
     await items.nth(0).locator('[data-companion-source-fetch="official"]').click();
-    const catalogCard = items.nth(0).locator('[data-companion-catalog-pack="default"]');
-    await catalogCard.waitFor();
+    await items.nth(0).locator('.cs-source-catalog').waitFor();
     assert.deepEqual(sourceCalls, [{ source: 'official' }], 'only official source fetched');
-    assert.equal(await catalogCard.locator('button').count(), 0, 'built-in pack has no install action');
+    assert.equal(await items.nth(0).locator('[data-companion-catalog-pack="default"]').count(), 0, 'retired 2D default pack is absent');
     await shot(page, 'companion-sources-official');
 
     // Open Advanced accordion -> local .zip bundle validate + preview.
@@ -124,7 +126,7 @@ async function shot(page, name) {
     assert.equal(importCalls[1].path, '/api/companion/packs/import?name=fan-pack.zip&id=alpha');
     assert.ok(importCalls[1].bytes.equals(zipBytes), 'import re-sent exact zip bytes');
     await panel.locator('[data-companion-pack-row="alpha"]').waitFor();
-    assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['alpha', 'default']);
+    assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['alpha', 'studio-vrm']);
 
     // Inline 2-step delete confirmation (no window.confirm): Delete -> Cancel -> Delete -> Confirm.
     const alphaRow = panel.locator('[data-companion-pack-row="alpha"]');
@@ -136,7 +138,7 @@ async function shot(page, name) {
     await alphaRow.locator('[data-companion-pack-confirm-yes="alpha"]').click();
     await alphaRow.waitFor({ state: 'detached' });
     assert.equal(importCalls.at(-1).path, '/api/companion/packs/alpha/uninstall');
-    assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['default']);
+    assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['studio-vrm']);
 
     // Partial-error 200 import shows alert with written count and failing pack error (not ok banner).
     await context.route('**/api/companion/packs/import*', route => route.fulfill({

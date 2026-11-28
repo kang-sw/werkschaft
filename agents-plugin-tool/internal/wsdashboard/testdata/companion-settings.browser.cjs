@@ -14,9 +14,12 @@ async function shot(page, name) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']
+  });
   try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: 'dark' });
+    const context = await browser.newContext({ viewport: { width: 1680, height: 900 }, colorScheme: 'dark' });
     await context.addInitScript(() => {
       if (self !== top) return;
       const workers = navigator.serviceWorker;
@@ -33,7 +36,7 @@ async function shot(page, name) {
       if (url.pathname === '/api/companion/packs' && request.method() === 'GET') {
         const response = await route.fetch();
         const catalog = await response.json();
-        for (const pack of catalog.packs) if (pack.id === 'default') pack.persona = persona;
+        for (const pack of catalog.packs) if (pack.id === 'studio-vrm') pack.persona = persona;
         return route.fulfill({ response, json: catalog });
       }
       return route.continue();
@@ -47,7 +50,7 @@ async function shot(page, name) {
     await page.waitForTimeout(400);
     assert.ok(await page.evaluate(() => document.documentElement.hasAttribute('data-sysopen')), 'the local shell may write settings');
 
-    // The gear sits directly under the resize grip and appears on hover.
+    // The gear and resize grip sit along the bottom corners of the VRM stage and appear on hover.
     const gear = page.locator('.ws-companion-gear');
     const hoverCharacter = async () => {
       const box = await page.locator('.ws-companion-hit').boundingBox();
@@ -60,11 +63,11 @@ async function shot(page, name) {
       const grip = document.querySelector('.ws-companion-resize').getBoundingClientRect();
       const gearEl = document.querySelector('.ws-companion-gear').getBoundingClientRect();
       return { opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity), gripBottom: grip.bottom,
-        gearTop: gearEl.top, sameColumn: Math.abs(grip.right - gearEl.right) < 1 };
+        gearBottom: gearEl.bottom, sameRow: Math.abs(grip.bottom - gearEl.bottom) < 1, gearRightOfGrip: gearEl.left > grip.right };
     });
     assert.ok(placement.opacity > 0.3, 'gear revealed on hover: ' + placement.opacity);
-    assert.ok(placement.sameColumn && placement.gearTop >= placement.gripBottom - 0.5 && placement.gearTop - placement.gripBottom < 6,
-      'gear directly under the grip: ' + JSON.stringify(placement));
+    assert.ok(placement.sameRow && placement.gearRightOfGrip,
+      'gear and grip aligned along VRM stage bottom corners: ' + JSON.stringify(placement));
     await shot(page, 'companion-gear-hover');
 
     // Clicking the gear opens Dashboard Settings on ?section=companion (no legacy floating modal).
@@ -75,29 +78,26 @@ async function shot(page, name) {
     const sframe = page.frameLocator('#workflow-settings[open] > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
-    await sframe.locator('[data-companion-wardrobe-grid] [data-config-key="dashboard.companion_preset"] select').waitFor();
+    await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
 
-    // Verify all 5 groups, persona card, 2D wardrobe controls, and zero horizontal overflow.
+    // Verify all 5 VRM-only groups, persona card, and zero horizontal overflow.
     const state = await panel.evaluate(el => {
       const sc = document.querySelector('.scontent') || document.documentElement;
       const groups = [...el.querySelectorAll('[data-companion-group]')].map(g => g.dataset.companionGroup);
       const personaText = el.querySelector('.cs-avatar-persona')?.textContent || '';
-      const wardrobeSelects = [...el.querySelectorAll('[data-companion-wardrobe-grid] select')];
-      const colors = [...el.querySelectorAll('[data-companion-wardrobe-grid] input[type="color"]')].map(i => i.getAttribute('aria-label'));
       const cooldownInput = el.querySelector('[data-config-key="dashboard.companion_agent_cooldown_seconds"] input');
       const capInput = el.querySelector('[data-config-key="dashboard.companion_agent_hourly_cap"] input');
       return {
         groups,
         personaText,
-        selectCount: wardrobeSelects.length,
-        presetVal: wardrobeSelects[0]?.value,
-        colors,
+        wardrobeCount: el.querySelectorAll('[data-companion-wardrobe-grid]').length,
         cooldownDisabled: cooldownInput?.disabled,
         capDisabled: capInput?.disabled,
         overflow: sc.scrollWidth > sc.clientWidth + 1
       };
     });
-    assert.deepEqual(state.groups, ['core', 'avatar', 'memory', 'sources', 'wardrobe', 'advanced']);
+    assert.deepEqual(state.groups, ['core', 'avatar', 'memory', 'sources', 'advanced']);
+    assert.equal(state.wardrobeCount, 0, 'legacy 2D wardrobe grid is retired');
     // Verify Memory / Soul drawer renders editors, scrubber approval flow, episodes, and sync tabs cleanly in Chromium.
     await panel.locator('[data-companion-soul-editor="profile.md"]').waitFor();
     await panel.locator('[data-companion-soul-editor="profile.md"]').fill('Contact dev@corp.example for weekly recap');
@@ -115,11 +115,6 @@ async function shot(page, name) {
     await panel.locator('[data-companion-memory-tab="soul"]').click();
     assert.match(state.personaText, /Fixture Fox/);
     assert.match(state.personaText, /short, upbeat lines/);
-    assert.equal(state.selectCount, 1, 'default fixture exposes preset select (no unused empty outfit/hair/eyes selects)');
-    assert.equal(state.presetVal, 'werkschaft-d1');
-    for (const channel of ['eye', 'hair', 'outfitAccent', 'outfitPrimary', 'skin']) {
-      assert.ok(state.colors.includes(channel), 'color swatch for ' + channel + ': ' + state.colors);
-    }
     assert.equal(state.cooldownDisabled, true, 'cooldown gated when director=rules');
     assert.equal(state.capDisabled, true, 'hourly cap gated when director=rules');
     assert.equal(state.overflow, false, 'zero horizontal overflow in companion settings');
@@ -138,16 +133,6 @@ async function shot(page, name) {
     await page.waitForTimeout(250);
     assert.ok(writes.some(w => w.scope === 'global' && w.key === 'dashboard.companion_agent_cooldown_seconds' && w.value === 45),
       'cooldown integer write recorded: ' + JSON.stringify(writes));
-
-    // Palette color pick writes composed channel pair to global layer.
-    const skinPicker = panel.locator('[data-companion-wardrobe-grid] input[type="color"][aria-label="skin"]');
-    await skinPicker.evaluate(el => {
-      el.value = '#aabbcc';
-      el.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    await page.waitForTimeout(250);
-    assert.ok(writes.some(w => w.scope === 'global' && w.key === 'dashboard.companion_palette' && w.value === 'skin=#aabbcc'),
-      'palette write recorded: ' + JSON.stringify(writes));
 
     // Toggle companion_enabled OFF -> disabled-but-editable banner appears, while VRM dropzone & sources remain editable.
     const enabledRow = panel.locator('[data-config-key="dashboard.companion_enabled"]');
@@ -171,7 +156,7 @@ async function shot(page, name) {
     // Re-ensure companion stage is visible, then open quick menu and verify "Companion settings" opens Dashboard Settings.
     await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent('ws-companion-config', {
-        detail: { enabled: true, director: 'rules', pack: 'default', preset: 'werkschaft-d1' }
+        detail: { enabled: true, director: 'rules', pack: 'studio-vrm', preset: '' }
       }));
     });
     await page.locator('.ws-companion-hit:not([hidden])').waitFor();

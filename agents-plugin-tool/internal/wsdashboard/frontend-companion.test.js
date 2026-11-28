@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -75,45 +75,14 @@ test("companion cross-source ask and permission dedup prefers the frame in eithe
   assert.equal(runner.tick(300).signal.source, "frame");
 });
 
-test("companion keyframes run in seconds, preserve step jumps and hold non-looping endpoints", () => {
-  const { motion } = companion();
-  const keys = [{t: 0, tx: 0}, {t: 0.5, tx: 10}, {t: 0.5, tx: 40}, {t: 1, tx: 60, sx: 2}];
-  const loop = motion({keyframes: keys});
-  assert.equal(loop(0.25).tx, 5);
-  assert.equal(loop(0.499).tx, 9.98);
-  assert.equal(loop(0.5).tx, 40);
-  assert.equal(loop(0.75).tx, 50);
-  assert.equal(loop(0.75).sx, 1.5);
-  assert.equal(loop(1).tx, 0);
-  assert.equal(loop(1.5).tx, 40);
-  assert.equal(motion({keyframes: keys, loop: false})(3).tx, 60);
-  assert.equal(motion({keyframes: [{t: 0, ty: 2}, {t: 0, ty: 9}]})(5).ty, 9);
-  assert.equal(motion({keyframes: [{t: 3, ty: 7}]})(0).ty, 7);
-});
-
-test("companion knee tracks rotate continuously with independently phased pivots", () => {
-  const { motion } = companion();
-  const tracks = {knee: {oscillate: {rotDeg: [-7, 7], hz: 0.6}}};
-  const a = motion("knee", tracks), b = motion({use: "knee", phase: Math.PI}, tracks);
-  assert.equal(a(0).rotDeg, -7);
-  assert.equal(b(0).rotDeg, 7);
-  const first = a(0.15).rotDeg, second = a(0.16).rotDeg;
-  assert.ok(-7 < first && first < second && second < 7);
-  assert.ok(Math.abs(a(0.16).rotDeg + b(0.16).rotDeg) < 1e-9);
-  assert.equal(motion("wave-pivot")(0).rotDeg, -22);
-});
-
-test("companion easing supports anticipation, overshoot, declared and inline curves", () => {
-  const { motion, solveBezier } = companion();
-  const track = ease => ({loop: false, keyframes: [{t: 0, tx: 0, ease}, {t: 1, tx: 100}]});
-  assert.ok(motion(track("anticipate"))(0.2).tx < 0);
-  assert.ok(motion(track("overshoot"))(0.7).tx > 100);
-  const custom = [0.1, 0.8, 0.2, 0.9];
-  assert.ok(motion(track(custom))(0.5).tx > 80);
-  assert.equal(motion(track("custom"), {}, {custom})(0.5).tx, motion(track(custom))(0.5).tx);
-  assert.equal(motion(track([0, 0, 1.1, 3]))(0.5).tx, 50);
-  assert.equal(motion(track(123))(0.5).tx, 50);
-  assert.equal(solveBezier(1, custom), 1);
+test("companion bezier solver handles linear, anticipate, overshoot and endpoints", () => {
+  const { solveBezier } = companion();
+  assert.equal(solveBezier(0, [0.1, 0.8, 0.2, 0.9]), 0);
+  assert.equal(solveBezier(1, [0.1, 0.8, 0.2, 0.9]), 1);
+  assert.equal(solveBezier(0.5, [0, 0, 1, 1]), 0.5);
+  assert.ok(solveBezier(0.2, [0.36, -0.45, 0.65, 1]) < 0);
+  assert.ok(solveBezier(0.7, [0.34, 1.45, 0.64, 1]) > 1);
+  assert.ok(solveBezier(0.5, [0.1, 0.8, 0.2, 0.9]) > 0.8);
 });
 
 test("companion timing overrides safe curves and falls back from opaque v1 extensions", () => {
@@ -171,110 +140,6 @@ test("companion starters select motion per beat while preserving legacy scenario
   assert.equal(override.tick(500), null);
 });
 
-function technicalRig() {
-  const manifest = {
-    canvas: [512, 512],
-    head: {egg: {file: "egg.png"}, pivot: [256, 130], eyes: {sclera: "eyes.png", irisLine: "iris.png", maxPan: [13, 8]},
-      gazeTiltDeg: 2, propGazeTiltDeg: 17},
-    poses: {
-      stand: {handAnchor: [250, 275], layers: [{file: "body.png"}]},
-      dangle: {layers: [{file: "body.png"},
-        {file: "arm.png", pivot: [180, 240], swingWeight: 0.8, swingLag: 0.1},
-        {file: "leg.png", pivot: [285, 325], swingWeight: -0.5, swingLag: 0.03}]}
-    },
-    gestures: {
-      cup_hands: {handAnchor: [210, 270], layers: [{file: "hands.png"}]},
-      invalid: {handAnchor: [-1, 999]}
-    }
-  };
-  const bitmaps = new Map(["egg", "eyes", "iris", "body", "arm", "leg", "hands"].map(id => [id + ".png", {id}]));
-  return {manifest, bitmaps};
-}
-
-test("technical rig uses gesture and pose anchors, independent limb inertia, and head plus pupil prop tracking", () => {
-  const paints = [], rotations = [], pivots = [];
-  class Canvas {
-    getContext() {
-      return {
-        canvas: this, save() {}, restore() {}, clearRect() {}, scale() {},
-        translate(x, y) { pivots.push([x, y]); },
-        rotate(theta) { rotations.push(theta); },
-        drawImage(image, x, y) { paints.push([image.id, x, y]); },
-        getImageData: () => ({data: []})
-      };
-    }
-  }
-  const { makeRig, RAD } = companion({OffscreenCanvas: Canvas});
-  const rig = makeRig(technicalRig(), null, "");
-  assert.deepEqual([...rig.view("stand", "cup_hands", "idle", []).handAnchor], [210, 270]);
-  assert.deepEqual([...rig.view("stand", "invalid", "idle", []).handAnchor], [250, 275]);
-  const stand = rig.view("stand", null, "idle", []), dangle = rig.view("dangle", null, "idle", []);
-  assert.deepEqual([...dangle.handAnchor], [256, 512 * 0.48]);
-  assert.equal(stand.articulatedDrag, false);
-  assert.equal(dangle.articulatedDrag, true);
-  function render(view, gaze, physics) {
-    rotations.length = pivots.length = paints.length = 0;
-    view.render(0, gaze, physics);
-  }
-  render(dangle, {x: 0, y: 0}, {swing: 0.25, swingVel: 0.5});
-  assert.ok(pivots.some(([x, y]) => x === 180 && y === 240));
-  assert.ok(pivots.some(([x, y]) => x === 285 && y === 325));
-  assert.ok(Math.abs(rotations[0] - 0.15) < 1e-12);
-  assert.ok(Math.abs(rotations[1] + 0.14) < 1e-12);
-  render(stand, {x: 1, y: -1, prop: true});
-  assert.ok(rotations.includes(17 * RAD));
-  assert.ok(paints.some(([id, x, y]) => id === "iris" && x === 13 && y === -8));
-  render(stand, {x: -1, y: 0});
-  assert.ok(rotations.includes(-2 * RAD));
-  assert.ok(paints.some(([id, x]) => id === "iris" && x === -13));
-});
-
-test("companion gestures can select a pose or remove slots without adding layers", () => {
-  class Canvas {
-    constructor(width, height) {
-      this.width = width;
-      this.height = height;
-      this.drawn = [];
-    }
-    getContext() {
-      return {
-        canvas: this,
-        save() {},
-        restore() {},
-        clearRect: () => { this.drawn.length = 0; },
-        drawImage: image => { this.drawn.push(image); },
-        getImageData: () => ({data: []})
-      };
-    }
-  }
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const pack = {
-    manifest: {
-      canvas: [512, 512],
-      poses: {
-        stand: {layers: [{id: "body", file: "body.png"}, {id: "arm", file: "arm.png"}]},
-        perched: {layers: [{file: "perched.png"}]}
-      },
-      gestures: {
-        perch: {pose: "perched"},
-        tuck: {replaces: ["arm"]},
-        hide: {fallback: "tuck"}
-      }
-    },
-    bitmaps: new Map(["body.png", "arm.png", "perched.png"].map(file => [file, {file}]))
-  };
-  const rig = makeRig(pack, null, "");
-  const gaze = {x: 0, y: 0};
-  const draw = gesture => {
-    const view = rig.view("stand", gesture, "idle", []);
-    return [view.pose, Array.from(view.render(0, gaze).drawn, image => image.file)];
-  };
-  assert.deepEqual(draw(null), ["stand", ["body.png", "arm.png"]]);
-  assert.deepEqual(draw("perch"), ["perched", ["perched.png"]]);
-  assert.deepEqual(draw("tuck"), ["stand", ["body.png"]]);
-  assert.deepEqual(draw("hide"), ["stand", ["body.png"]]);
-});
-
 test("companion scenarios evaluate guarded pack overrides and advance multi-beat steps", () => {
   const { scenarioRunner } = companion();
   const runner = scenarioRunner({
@@ -301,100 +166,111 @@ test("companion scenarios evaluate guarded pack overrides and advance multi-beat
   assert.equal(runner.tick(1900).entry.id, "reading");
 });
 
-function pack(id, rev) { return {id, rev}; }
-function manifest(id) {
-  return {
-    id, schema: "ws-companion/v1", canvas: [512, 512],
-    poses: {stand: {layers: [{file: "a.png"}, {file: "b.png"}]}},
-    props: {drone: {}, mail: {}, grab: {}, "prop-typing-desk": {}}
-  };
+function vrmPackEntry(id, rev) { return {id, rev, renderer: "vrm", schema: "ws-companion-vrm/v1"}; }
+function vrmManifest(id) {
+  return { id, schema: "ws-companion-vrm/v1", name: id, model: "avatar.vrm" };
 }
 
-test("companion retries all layers against one catalog revision and closes partial bitmaps", async () => {
-  const calls = [], closed = [], activated = [];
+test("packLoader resolves clean empty-state (null) when companion_pack is empty or catalog has no VRM packs", async () => {
+  const calls = [], activated = [], failed = [];
+  const { packLoader } = companion({
+    fetch: async url => {
+      calls.push(url);
+      return { ok: true, json: async () => ({ resolvedAuto: { packId: "" }, packs: [] }) };
+    }
+  });
+  const loader = packLoader(v => activated.push(v), () => failed.push(true));
+
+  // Empty selector "" activates null immediately with zero network fetches.
+  loader.load("", { routeKind: "home" });
+  assert.deepEqual(activated, [null]);
+  assert.equal(calls.length, 0);
+  assert.equal(failed.length, 0);
+
+  // "auto" with empty catalog resolves cleanly to null without calling failed().
+  loader.load("auto", { routeKind: "session", harness: "claude" });
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls.length, 1);
+  assert.equal(failed.length, 0);
+  assert.equal(activated.at(-1), null);
+  loader.dispose();
+});
+
+test("packLoader degrades gracefully (T1) on legacy 2D or missing pack IDs and retries stale VRM revisions", async () => {
+  const calls = [], activated = [], failed = [];
   let catalogReads = 0;
   const { packLoader } = companion({
     fetch: async url => {
       calls.push(url);
-      if (url === "/api/companion/packs?harness=example&model=work") {
+      if (url.startsWith("/api/companion/packs?")) {
         const rev = ++catalogReads === 1 ? "r1" : "r2";
-        return {ok: true, json: async () => ({resolvedAuto: {packId: "rig"}, packs: [pack("rig", rev)]})};
+        return { ok: true, json: async () => ({
+          resolvedAuto: { packId: "rig-vrm" },
+          packs: [
+            { id: "old-2d", rev: "d1", renderer: "2d", schema: "ws-companion/v1" },
+            vrmPackEntry("rig-vrm", rev)
+          ]
+        }) };
       }
-      if (url.includes("/pack.json?")) return {ok: true, json: async () => manifest("rig")};
-      if (url.endsWith("b.png?rev=r1")) return {ok: false, status: 409};
-      return {ok: true, blob: async () => url};
-    },
-    createImageBitmap: async url => ({url, width: 512, height: 512, close() { closed.push(url); }})
+      if (url === "/api/companion/packs") {
+        return { ok: true, json: async () => ({
+          resolvedAuto: { packId: "" },
+          packs: [{ id: "old-2d", rev: "d1", renderer: "2d", schema: "ws-companion/v1" }]
+        }) };
+      }
+      if (url.endsWith("pack.json?rev=r1")) return { ok: false, status: 409 };
+      if (url.endsWith("pack.json?rev=r2")) return { ok: true, json: async () => vrmManifest("rig-vrm") };
+      return { ok: false, status: 404 };
+    }
   });
-  await new Promise((done, fail) => {
-    const loader = packLoader(value => {
-      activated.push(value);
-      done();
-    }, () => fail(new Error("unexpected pack failure")));
-    loader.load("auto", {routeKind: "session", harness: "example", model: "work"});
-    loader.load("auto", {routeKind: "session", harness: "example", model: "work"});
-  });
+  const loader = packLoader(v => activated.push(v), () => failed.push(true));
+
+  // Legacy 2D pack ID degrades cleanly to empty-state (null), zero failures.
+  loader.load("old-2d", { routeKind: "home" });
+  await new Promise(r => setImmediate(r));
+  assert.equal(activated.at(-1), null);
+  assert.equal(failed.length, 0);
+
+  // Stale 409 on pack.json retries against fresh catalog revision r2.
+  loader.load("auto", { routeKind: "session", harness: "example", model: "work" });
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
   assert.equal(catalogReads, 2);
-  assert.equal(activated.length, 1);
-  assert.equal(activated[0].rev, "r2");
-  assert.deepEqual([...activated[0].bitmaps.values()].map(layer => layer.url.slice(-2)), ["r2", "r2"]);
-  assert.deepEqual(closed, ["/api/companion/packs/rig/assets/a.png?rev=r1"]);
-  assert.ok(calls.includes("/api/companion/packs/rig/pack.json?rev=r2"));
+  assert.equal(failed.length, 0);
+  assert.equal(activated.at(-1).id, "rig-vrm");
+  assert.equal(activated.at(-1).rev, "r2");
+  assert.equal(activated.at(-1).renderer, "vrm");
+  loader.dispose();
 });
 
-test("companion retries removed packs twice, then resolves default without stale session hints", async () => {
-  const catalogs = [];
-  const { packLoader } = companion({
-    fetch: async url => {
-      if (url.startsWith("/api/companion/packs?") || url === "/api/companion/packs") {
-        catalogs.push(url);
-        return {ok: true, json: async () => ({resolvedAuto: {packId: "removed"}, packs: [pack("removed", "old"), pack("default", "new")]})};
-      }
-      if (url.includes("/removed/")) return {ok: false, status: 404};
-      if (url.includes("/pack.json?")) return {ok: true, json: async () => manifest("default")};
-      return {ok: true, blob: async () => url};
-    },
-    createImageBitmap: async () => ({width: 512, height: 512, close() {}})
-  });
-  const value = await new Promise((done, fail) => {
-    packLoader(done, () => fail(new Error("unexpected fallback failure"))).load("auto", {routeKind: "session", harness: "example"});
-  });
-  assert.equal(value.id, "default");
-  assert.deepEqual(catalogs, [...Array(3).fill("/api/companion/packs?harness=example"), "/api/companion/packs"]);
-});
-
-test("superseded companion loads discard decoded bitmaps after leaving a session", async () => {
+test("superseded VRM pack loads ignore stale responses after switching packs", async () => {
   let releaseOld, signalOld;
   const stale = new Promise(done => { releaseOld = done; });
-  const seen = [], closed = [];
+  const seen = [];
   const { packLoader } = companion({
     fetch: async url => {
-      if (url.startsWith("/api/companion/packs?")) return {ok: true, json: async () => ({resolvedAuto: {packId: "old"}, packs: [pack("old", "r1")]})};
-      if (url === "/api/companion/packs") return {ok: true, json: async () => ({resolvedAuto: {packId: "default"}, packs: [pack("default", "r2")]})};
-      if (url.includes("/pack.json?")) return {ok: true, json: async () => manifest(url.includes("/old/") ? "old" : "default")};
-      return {ok: true, blob: async () => url};
-    },
-    createImageBitmap: async url => {
-      if (url.includes("/old/")) {
+      if (url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => ({ resolvedAuto: { packId: "old-vrm" }, packs: [vrmPackEntry("old-vrm", "r1")] }) };
+      if (url === "/api/companion/packs") return { ok: true, json: async () => ({ resolvedAuto: { packId: "next-vrm" }, packs: [vrmPackEntry("next-vrm", "r2")] }) };
+      if (url.includes("/old-vrm/pack.json")) {
         signalOld();
         await stale;
+        return { ok: true, json: async () => vrmManifest("old-vrm") };
       }
-      return {width: 512, height: 512, close() { closed.push(url); }};
+      if (url.includes("/next-vrm/pack.json")) return { ok: true, json: async () => vrmManifest("next-vrm") };
+      return { ok: false, status: 404 };
     }
   });
   const ready = new Promise(done => { signalOld = done; });
   let loader;
   const mounted = new Promise((done, fail) => {
-    loader = packLoader(value => { seen.push(value.id); done(); }, () => fail(new Error("unexpected pack failure")));
+    loader = packLoader(value => { seen.push(value?.id ?? null); if (value?.id === "next-vrm") done(); }, () => fail(new Error("unexpected pack failure")));
   });
-  loader.load("auto", {routeKind: "session", model: "old"});
+  loader.load("auto", { routeKind: "session", model: "old" });
   await ready;
-  loader.load("auto", {routeKind: "settings", model: "old"});
+  loader.load("auto", { routeKind: "settings", model: "old" });
   await mounted;
   releaseOld();
   await new Promise(done => setImmediate(done));
-  assert.deepEqual(seen, ["default"]);
-  assert.equal(closed.filter(url => url.includes("/old/")).length, 2);
+  assert.deepEqual(seen, ["next-vrm"]);
   loader.dispose();
 });
 
@@ -618,195 +494,191 @@ test("companion resize persists completed pointer and keyboard actions, clamps a
   const context = vm.createContext({window: {WsCompanion: C, localStorage: storage}});
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage.js"), "utf8"), context);
   const grip = {addEventListener: (name, fn) => { listeners[name] = fn; }, setAttribute: (name, value) => { attrs[name] = value; }, setPointerCapture: id => captures.push(id)};
-  let size = 116, changes = 0;
-  const control = C.resizeControl(grip, {}, () => size, () => { changes++; size = control.value(116, 1600, 900); });
-  assert.equal(control.value(116, 1600, 900), 116);
+  let size = 220, changes = 0;
+  const control = C.resizeControl(grip, {}, () => size, () => { changes++; size = control.value(220, 1600, 900); });
+  assert.equal(control.value(220, 1600, 900), 220);
   const event = (id, x, y) => ({pointerId: id, clientX: x, clientY: y, button: 0, preventDefault() {}});
   listeners.pointerdown(event(7, 100, 100));
   listeners.pointermove(event(7, 300, 100));
-  assert.equal(size, 240);
+  assert.equal(size, 360);
   assert.equal(data.size, 0);
   assert.deepEqual(captures, [7]);
   listeners.pointerup(event(7, 300, 100));
-  assert.equal(data.get("ws.companion.size"), "240");
+  assert.equal(data.get("ws.companion.vrmHeight"), "360");
   listeners.keydown({key: "ArrowDown", preventDefault() {}});
-  assert.equal(data.get("ws.companion.size"), "236");
+  assert.equal(data.get("ws.companion.vrmHeight"), "356");
   const restoredGrip = {addEventListener() {}, setAttribute() {}};
   const restored = C.resizeControl(restoredGrip, {}, () => size, () => {});
-  assert.equal(restored.value(116, 1600, 900), 236);
-  assert.equal(control.value(116, 150, 800), 126);
+  assert.equal(restored.value(220, 1600, 900), 356);
+  assert.equal(control.value(220, 150, 800), 126);
   assert.equal(attrs["aria-valuemax"], "126");
-  assert.equal(control.value(116, 1600, 900), 236);
+  assert.equal(control.value(220, 1600, 900), 356);
   listeners.pointerdown(event(8, 100, 100));
   listeners.pointermove(event(8, -1000, 100));
   listeners.pointerup(event(8, -1000, 100));
-  assert.equal(data.get("ws.companion.size"), "64");
+  assert.equal(data.get("ws.companion.vrmHeight"), "152");
   control.reset();
   assert.equal(data.size, 0);
-  assert.equal(size, 116);
+  assert.equal(size, 220);
   assert.ok(changes >= 4);
 });
 
-test("companion stage creates an FX canvas for semantic-split FX and falls back to spans for non-drawable FX", async () => {
-  let raf = null, rafId = 0, now = 0;
-  function makeElement(tag) {
-    const el = {
-      tagName: tag.toUpperCase(), className: "", children: [], childNodes: [], dataset: {},
-      style: { setProperty() {}, removeProperty() {} }, hidden: false, textContent: "",
-      setAttribute() {}, removeAttribute() {}, addEventListener() {}, setPointerCapture() {}, remove() {},
-      append(...items) {
-        for (const item of items) {
-          this.childNodes.push(item);
-          if (item && typeof item === "object") this.children.push(item);
-        }
-      },
-      insertBefore(item) { this.append(item); },
-      replaceChildren(...items) { this.children.length = 0; this.childNodes.length = 0; this.append(...items); }
-    };
-    if (tag === "canvas") {
-      el.width = 0;
-      el.height = 0;
-      el.drawn = [];
-      const ctx = {
-        canvas: el, save() {}, restore() {}, clearRect() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
-        fillRect() {}, getImageData: () => ({ data: [] }),
-        drawImage(image) { el.drawn.push(image); }
-      };
-      el.getContext = () => ctx;
-    }
-    return el;
-  }
-  class Canvas {
-    constructor(width, height) { this.width = width; this.height = height; this.drawn = []; }
-    getContext() {
-      return {
-        canvas: this, save() {}, restore() {}, clearRect() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
-        fillRect() {}, getImageData: () => ({ data: [] }),
-        drawImage: image => { this.drawn.push(image); }
-      };
-    }
-  }
-  const body = makeElement("body");
-  const manifestData = {
-    id: "default", schema: "ws-companion/v1", canvas: [128, 128],
-    poses: { stand: { layers: [{ file: "body.png" }] } },
-    fx: {
-      semantic: { kind: "float", line: "fx-line.png", accentFill: "fx-fill.png" },
-      badge: { kind: "badge", text: "!", color: "#e2582c" },
-      sparkles: { kind: "particles", glyphs: ["✦", "✧"] },
-      empty_layers: { kind: "badge", text: "?", layers: [] }
+function makeStageElement(tag) {
+  const el = {
+    tagName: tag.toUpperCase(), className: "", id: "", title: "", children: [], childNodes: [], dataset: {}, attrs: {}, listeners: {}, value: "", disabled: false,
+    style: { setProperty(k, v) { this[k] = String(v); }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] || ""; } }, hidden: false, textContent: "", offsetWidth: 240, offsetHeight: 200,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; }, removeAttribute(k) { delete this.attrs[k]; },
+    addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, removeEventListener() {}, setPointerCapture() {}, remove() {}, focus() {},
+    getBoundingClientRect: () => ({ left: 0, right: 240, top: 0, bottom: 260, width: 240, height: 260 }),
+    append(...items) {
+      for (const item of items) {
+        this.childNodes.push(item);
+        if (item && typeof item === "object") this.children.push(item);
+      }
     },
-    scenarios: {
-      semantic_fx: { on: "mail.recv", priority: 95, steps: [{ ms: 40, fx: "semantic" }] },
-      badge_fx: { on: "mail.send", priority: 95, steps: [{ ms: 40, fx: "badge" }] },
-      particles_fx: { on: "session.compacted", priority: 95, steps: [{ ms: 40, fx: "sparkles" }] },
-      empty_fx: { on: "session.error", priority: 95, steps: [{ ms: 40, fx: "empty_layers" }] }
-    }
+    prepend(...items) { this.children.unshift(...items.filter(item => item && typeof item === "object")); },
+    insertBefore(item) { this.append(item); },
+    replaceChildren(...items) { this.children.length = 0; this.childNodes.length = 0; this.append(...items); },
+    all() { return this.children.flatMap(child => [child, ...(child.all ? child.all() : [])]); },
+    contains(other) { return other === this || this.all().includes(other); },
+    querySelector(sel) {
+      if (sel === "button") return this.all().find(c => c.tagName === "BUTTON") || null;
+      return null;
+    },
+    querySelectorAll() { return []; }
   };
+  return el;
+}
+
+function makeFakeRailDom() {
+  const body = makeStageElement("body");
+  const slotEl = makeStageElement("div");
+  slotEl.id = "rail-companion-slot";
+  slotEl.getBoundingClientRect = () => ({ left: 0, top: 620, right: 240, bottom: 880, width: 240, height: 260 });
+  const railEl = makeStageElement("aside");
+  railEl.id = "rail";
+  railEl.offsetParent = body;
+  railEl.getBoundingClientRect = () => ({ left: 0, top: 0, right: 240, bottom: 900, width: 240, height: 900 });
+  railEl.querySelector = sel => sel === "#rail-companion-slot" ? slotEl : null;
   const doc = {
-    documentElement: { dataset: { rid: "" }, classList: { contains: () => false } },
-    body, hidden: false,
-    getElementById: () => null,
-    createElement: makeElement,
-    createElementNS: (ns, tag) => makeElement(tag),
-    addEventListener() {}
+    documentElement: { dataset: { rid: "" }, classList: { contains: () => false }, hasAttribute: name => name === "data-sysopen" },
+    body, hidden: false, activeElement: null,
+    getElementById: id => id === "rail" ? railEl : (id === "rail-companion-slot" ? slotEl : null),
+    createElement: makeStageElement,
+    createElementNS: (_ns, tag) => makeStageElement(tag),
+    addEventListener() {}, removeEventListener() {}
+  };
+  return { body, slotEl, railEl, doc };
+}
+
+function makeFakeVrmAdapter(opts) {
+  return {
+    renderer: "vrm",
+    mount() { opts?.onReady?.(); },
+    view(pose, _gesture, expression) {
+      return { pose: pose || "stand", expression: expression || "idle", render() {} };
+    },
+    prop() { return { drawable: false, draw() {} }; },
+    setGaze() {},
+    setFx() {},
+    setSoul() {},
+    setSpeech() {},
+    stopSpeech() {},
+    resize() {},
+    pause() {},
+    resume() {},
+    render() {},
+    dispose() {},
+    debugState: () => ({ ready: true, contextLost: false })
+  };
+}
+
+function makeFakeMatchMedia(q) {
+  return { matches: String(q || "").includes("min-width"), addEventListener() {}, removeEventListener() {} };
+}
+
+test("companion stage renders clean empty-state with zero errors when companion_pack is empty", async () => {
+  const errors = [];
+  const { body, slotEl, doc } = makeFakeRailDom();
+  const win = {
+    WsCompanion: {},
+    WsShell: { companionContext: routeKind => ({ routeKind: routeKind || "session", activity: "idle", landmarks: {}, events: [] }) },
+    addEventListener() {}, removeEventListener() {},
+    matchMedia: makeFakeMatchMedia,
+    innerWidth: 1680, innerHeight: 900, devicePixelRatio: 1
+  };
+  const fetches = [];
+  const C = companion({
+    window: win, document: doc,
+    console: { ...console, error: (...a) => errors.push(a.join(" ")) },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    performance: { now: () => 0 }, wsT: key => key,
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    fetch: async url => { fetches.push(url); return { ok: true, json: async () => ({ resolvedAuto: { packId: "" }, packs: [] }) }; }
+  });
+
+  const stage = C.mount({ pack: "", preset: "" }, () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stage.debugState().renderer, "none");
+  assert.equal(slotEl.hidden, true, "rail slot stays hidden when no VRM pack is active");
+  assert.equal(body.children[0].all().filter(el => el.tagName === "CANVAS").length, 0, "empty-state mounts zero WebGL/2D canvases");
+  assert.equal(fetches.length, 0, "empty companion_pack triggers zero fetches");
+  assert.deepEqual(errors, [], "empty-state logs zero console errors");
+  stage.dispose();
+});
+
+test("companion stage renders FX spans and directed command quip safely with TTL expiry", async () => {
+  let raf = null, rafId = 0, now = 0;
+  const { body, doc } = makeFakeRailDom();
+  const manifestData = {
+    id: "studio-vrm", schema: "ws-companion-vrm/v1", name: "Studio VRM", model: "avatar.vrm"
   };
   const win = {
     WsCompanion: {},
     WsShell: { companionContext: routeKind => ({ routeKind: routeKind || "session", activity: "idle", landmarks: {}, events: [] }) },
-    addEventListener() {}, innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1
+    addEventListener() {}, removeEventListener() {},
+    matchMedia: makeFakeMatchMedia,
+    innerWidth: 1680, innerHeight: 900, devicePixelRatio: 1
   };
-  const context = vm.createContext({
-    window: win, document: doc, URLSearchParams, AbortController, OffscreenCanvas: Canvas,
+  const C = companion({
+    window: win, document: doc,
     ResizeObserver: class { observe() {} disconnect() {} },
     MutationObserver: class { observe() {} disconnect() {} },
-    performance: { now: () => now },
-    wsT: key => key,
+    performance: { now: () => now }, wsT: key => key,
     requestAnimationFrame: fn => { raf = fn; return ++rafId; },
     cancelAnimationFrame: () => { raf = null; },
     fetch: async url => {
-      if (url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => ({ resolvedAuto: { packId: "default" }, packs: [{ id: "default", rev: "r1" }] }) };
-      if (url === "/api/companion/packs") return { ok: true, json: async () => ({ resolvedAuto: { packId: "default" }, packs: [{ id: "default", rev: "r1" }] }) };
+      if (url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] }) };
+      if (url === "/api/companion/packs") return { ok: true, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] }) };
       if (url.includes("/pack.json?")) return { ok: true, json: async () => manifestData };
-      return { ok: true, blob: async () => url };
-    },
-    createImageBitmap: async url => ({ id: path.basename(url.split("?")[0]), width: 128, height: 128, close() {} })
+      return { ok: false, status: 404 };
+    }
   });
-  for (const name of ["builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
-  }
-  const C = context.window.WsCompanion;
   C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
+  C.makeVrmRig = (_pack, opts) => makeFakeVrmAdapter(opts);
 
-  // Compositor unit checks: resolved semantic layers are drawable; missing bitmaps are not.
-  const rig = C.makeRig({
-    manifest: {
-      canvas: [128, 128],
-      fx: {
-        semantic: { line: "fx-line.png", accentFill: "fx-fill.png" },
-        missingFile: { file: "missing.png" },
-        missingFrame: { frames: ["missing.png"] },
-        textOnly: { kind: "badge", text: "!" }
-      }
-    },
-    bitmaps: new Map([["fx-line.png", { id: "fx-line.png" }], ["fx-fill.png", { id: "fx-fill.png" }]])
-  }, null, "");
-  assert.equal(rig.prop("semantic", "fx").drawable, true);
-  assert.equal(rig.prop("missingFile", "fx").drawable, false);
-  assert.equal(rig.prop("missingFrame", "fx").drawable, false);
-  assert.equal(rig.prop("textOnly", "fx").drawable, false);
-
-  const stage = C.mount({ pack: "default", preset: "" }, () => {});
-  await new Promise(resolve => setImmediate(resolve));
+  const stage = C.mount({ pack: "studio-vrm", preset: "" }, () => {});
+  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   const root = body.children[0];
-  const step = (dt = 16) => {
+  const step = (dt = 40) => {
     const fn = raf;
     raf = null;
     assert.ok(fn, "expected scheduled animation frame");
     now += dt;
     fn(now);
   };
-  const fxNode = () => root.children.find(child => child.className === "ws-companion-fx");
-  const trigger = (activity, eventKind) => {
-    stage.context({
-      routeKind: "session", activity, landmarks: {}, sessionId: "s1",
-      events: eventKind ? [{ kind: eventKind, token: eventKind + ":" + now }] : []
-    }, { left: 0, top: 0, width: 800, height: 600 });
-    step();
-  };
+  const fxNode = () => root.all().find(child => child.className === "ws-companion-fx");
+  const quipNode = () => root.all().find(child => child.className === "ws-companion-quip");
 
-  trigger("idle", "mail.recv");
-  const semanticFx = fxNode();
-  assert.ok(semanticFx && !semanticFx.hidden);
-  assert.equal(semanticFx.children.length, 1);
-  assert.equal(semanticFx.children[0].tagName, "CANVAS");
-  assert.equal(semanticFx.children[0].drawn.length, 2);
-  assert.equal(semanticFx.children[0].drawn[1].id, "fx-line.png");
-
-  step(50);
-  trigger("thinking", null);
-  assert.equal(fxNode().children.map(el => el.tagName + ":" + el.textContent).join(","), "SPAN:…");
-
-  trigger("idle", "mail.send");
-  assert.equal(fxNode().children.map(el => el.tagName + ":" + el.textContent).join(","), "SPAN:!");
-
-  step(50);
-  trigger("idle", "session.compacted");
-  assert.equal(fxNode().children.map(el => el.tagName + ":" + el.textContent).join(","), "SPAN:✦,SPAN:✧");
-
-  step(50);
-  trigger("idle", "session.error");
-  assert.equal(fxNode().children.map(el => el.tagName + ":" + el.textContent).join(","), "SPAN:?");
-
-  // Directed commands: only the shown session's, quips as text, TTL expiry.
-  step(50);
-  const quipNode = () => root.children.find(child => child.className === "ws-companion-quip");
+  // Directed commands: only the shown session's, quips as literal text, TTL expiry.
   assert.equal(stage.command({ sessionId: "s1", quip: "too early", ttl_ms: 1000 }), false, "no shown session yet");
   stage.reset("s1");
   step();
   assert.equal(stage.command({ sessionId: "other", quip: "not mine", ttl_ms: 1000 }), false);
   assert.equal(stage.command({ sessionId: "s1", fx: "unknown", quip: "   " }), false, "nothing valid to show");
-  assert.equal(stage.command({ sessionId: "s1", fx: "badge", gesture: "unknown", quip: "<img src=x onerror=alert(1)>", ttl_ms: 1000 }), true);
+  assert.equal(stage.command({ sessionId: "s1", fx: "alert", gesture: "unknown", quip: "<img src=x onerror=alert(1)>", ttl_ms: 1000 }), true);
   step();
   assert.equal(root.dataset.scenario, "directed");
   assert.equal(quipNode().textContent, "<img src=x onerror=alert(1)>", "the quip is set as text");
@@ -820,38 +692,34 @@ test("companion stage creates an FX canvas for semantic-split FX and falls back 
   stage.dispose();
 });
 
-test("companion commands validate IDs against the pack, its fallback chains, shared props and built-in fx", () => {
+test("companion commands validate IDs against the VRM vocabulary and built-in fx", () => {
   const { directedCommand, scenarioRunner } = companion();
   const runner = scenarioRunner();
-  const pack = { manifest: {
-    expressions: { happy: { decal: "happy.png" }, grin: { fallback: "happy" }, ghost: { fallback: "missing" } },
-    gestures: { wave: { pose: "stand" } }, props: {}, fx: {}
-  } };
-  const shared = { manifest: { props: { drone: { file: "drone.png" } }, fx: {} } };
+  const pack = { id: "studio-vrm", renderer: "vrm", manifest: { schema: "ws-companion-vrm/v1", id: "studio-vrm", model: "avatar.vrm" } };
   const long = "<b>hi</b>\nthere " + "x".repeat(200);
-  const full = directedCommand({ sessionId: "s1", scenario: "celebrate_done", expression: "grin", gesture: "nope",
-    prop: "drone", fx: "sparkle", quip: long, ttl_ms: 60000 }, pack, shared, runner);
+  const full = directedCommand({ sessionId: "s1", scenario: "celebrate_done", expression: "happy", gesture: "nope",
+    prop: "smartphone", fx: "sparkle", quip: long, ttl_ms: 60000 }, pack, runner);
   assert.equal(full.id, "celebrate_done");
   assert.equal(full.ttl, 15000, "TTL clamps to 15 s");
   assert.equal(full.beats.length, 1);
   const beat = full.beats[0];
-  assert.equal(beat.expression, "happy", "a fallback chain resolves to its usable entry");
+  assert.equal(beat.expression, "happy", "known VRM expression is kept");
   assert.equal(beat.gesture, "wave", "an unknown gesture drops; the scenario's own stays");
-  assert.equal(beat.prop, "drone", "props may come from the shared default pack");
+  assert.equal(beat.prop, "smartphone", "known VRM prop is kept");
   assert.equal(beat.fx, "sparkle", "built-in fx badges are known");
   assert.equal(Array.from(beat.quip).length, 140, "quips cut to 140 code points");
   assert.ok(beat.quip.startsWith("<b>hi</b> there"), "control characters fold to spaces; markup stays literal text");
 
-  const plain = directedCommand({ sessionId: "s1", expression: "ghost", gesture: "wave", ttl_ms: 10 }, pack, shared, runner);
+  const plain = directedCommand({ sessionId: "s1", expression: "ghost", gesture: "phone_buzz", ttl_ms: 10 }, pack, runner);
   assert.equal(plain.id, "directed");
   assert.equal(plain.ttl, 1000, "TTL clamps to 1 s");
   assert.deepEqual(JSON.parse(JSON.stringify(plain.beats)),
-    [{ pose: "stand", expression: "idle", gaze: "cursor", ms: 1000, gesture: "wave" }],
-    "a fallback chain ending nowhere drops the field");
+    [{ pose: "stand", expression: "idle", gaze: "cursor", ms: 1000, gesture: "phone_buzz" }],
+    "unknown expression drops while valid VRM gesture stays");
   assert.equal(directedCommand({ sessionId: "s1", scenario: "no_such", expression: "Bad ID!", fx: "nope", quip: " \n " },
-    pack, shared, runner), null, "a command with nothing valid is dropped");
-  assert.equal(directedCommand({ sessionId: "s1", prop: "drone" }, pack, null, runner), null, "no shared pack, no shared props");
-  assert.equal(directedCommand("not a command", pack, shared, runner), null);
+    pack, runner), null, "a command with nothing valid is dropped");
+  assert.equal(directedCommand({ sessionId: "s1", prop: "smartphone" }, null, runner), null, "no active VRM pack drops VRM props");
+  assert.equal(directedCommand("not a command", pack, runner), null);
 });
 
 test("companion directed beats override the rules engine until the TTL, then the rules resume", () => {
@@ -885,67 +753,32 @@ test("companion directed beats override the rules engine until the TTL, then the
 test("companion gear and quick menu delegate to openSettings without creating a floating modal", async () => {
   let raf = null, now = 0;
   const openedBy = [];
-  const makeElement = tag => {
-    const el = {
-      tagName: tag.toUpperCase(), className: "", id: "", title: "", children: [], dataset: {}, attrs: {}, listeners: {}, value: "", disabled: false,
-      style: { setProperty() {}, removeProperty() {} }, hidden: false, textContent: "", offsetWidth: 240, offsetHeight: 200,
-      setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; }, removeAttribute() {},
-      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, setPointerCapture() {}, remove() {}, focus() {},
-      getBoundingClientRect: () => ({ left: 0, right: 60, top: 0, bottom: 80, width: 60, height: 80 }),
-      append(...items) { this.children.push(...items.filter(item => item && typeof item === "object")); },
-      insertBefore(item) { this.append(item); },
-      replaceChildren(...items) { this.children = []; this.append(...items); },
-      all() { return this.children.flatMap(child => [child, ...(child.all ? child.all() : [])]); },
-      contains(other) { return other === this || this.all().includes(other); },
-      querySelector(sel) {
-        if (sel === "button") return this.all().find(c => c.tagName === "BUTTON") || null;
-        return null;
-      }
-    };
-    if (tag === "canvas") {
-      el.width = 0; el.height = 0; el.drawn = [];
-      const ctx = { canvas: el, save() {}, restore() {}, clearRect() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
-        fillRect() {}, getImageData: () => ({ data: [] }), drawImage(image) { el.drawn.push(image); } };
-      el.getContext = () => ctx;
-    }
-    return el;
-  };
-  class Canvas {
-    constructor(width, height) { this.width = width; this.height = height; this.drawn = []; }
-    getContext() {
-      return { canvas: this, save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, fillRect() {}, getImageData: () => ({ data: [] }),
-        clearRect: () => { this.drawn.length = 0; }, drawImage: image => { this.drawn.push(image); } };
-    }
-  }
-  const body = makeElement("body");
-  const doc = {
-    documentElement: { dataset: { rid: "" }, classList: { contains: () => false }, hasAttribute: name => name === "data-sysopen" },
-    body, hidden: false, activeElement: null, getElementById: () => null,
-    createElement: makeElement, createElementNS: (ns, tag) => makeElement(tag), addEventListener() {}
-  };
+  const { body, doc } = makeFakeRailDom();
   const win = {
     WsCompanion: {},
     WsShell: { companionContext: routeKind => ({ routeKind: routeKind || "session", activity: "idle", landmarks: {}, events: [] }) },
-    addEventListener() {}, innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1
+    addEventListener() {}, removeEventListener() {},
+    matchMedia: makeFakeMatchMedia,
+    innerWidth: 1680, innerHeight: 900, devicePixelRatio: 1
   };
-  const manifestData = { id: "default", schema: "ws-companion/v1", canvas: [128, 128], poses: { stand: { layers: [{ file: "stand.png" }] } } };
-  const packs = { resolvedAuto: { packId: "default" }, packs: [{ id: "default", rev: "r1" }] };
+  const manifestData = { id: "studio-vrm", schema: "ws-companion-vrm/v1", name: "Studio VRM", model: "avatar.vrm" };
+  const packs = { resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] };
   const C = companion({
-    window: win, document: doc, OffscreenCanvas: Canvas,
+    window: win, document: doc,
     ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
     performance: { now: () => now }, wsT: key => key,
     requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; },
     fetch: async url => {
       if (url.includes("/pack.json?")) return { ok: true, json: async () => manifestData };
       if (url === "/api/companion/packs" || url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => packs };
-      return { ok: true, blob: async () => url };
-    },
-    createImageBitmap: async url => ({ id: path.basename(url.split("?")[0]), width: 128, height: 128, close() {} })
+      return { ok: false, status: 404 };
+    }
   });
+  C.makeVrmRig = (_pack, opts) => makeFakeVrmAdapter(opts);
   assert.equal(C.settingsModal, undefined, "retired floating settings modal is no longer registered");
 
-  const stage = C.mount({ pack: "default", preset: "" }, () => {}, opener => openedBy.push(opener));
-  await new Promise(resolve => setImmediate(resolve));
+  const stage = C.mount({ pack: "studio-vrm", preset: "" }, () => {}, opener => openedBy.push(opener));
+  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   const node = body.children[0];
   const hit = node.children.find(c => c.className === "ws-companion-hit");
   const menu = node.children.find(c => c.className === "ws-companion-menu");
@@ -973,578 +806,10 @@ test("companion gear and quick menu delegate to openSettings without creating a 
 
   // Without an openSettings callback, the gear button stays hidden.
   body.children = [];
-  const stageNoSettings = C.mount({ pack: "default", preset: "" }, () => {});
+  const stageNoSettings = C.mount({ pack: "studio-vrm", preset: "" }, () => {});
   const hiddenGear = body.children[0].all().find(c => c.className === "ws-companion-gear");
   assert.equal(hiddenGear.hidden, true);
   stageNoSettings.dispose();
-});
-
-test("companion live config broadcast re-dresses the mounted stage without a reload", async () => {
-  let raf = null, now = 0;
-  const packFetches = [], openedBy = [];
-  const makeElement = tag => {
-    const el = {
-      tagName: tag.toUpperCase(), className: "", id: "", children: [], dataset: {}, attrs: {}, listeners: {}, value: "", disabled: false,
-      style: { setProperty() {}, removeProperty() {} }, hidden: false, textContent: "", open: false, offsetWidth: 240, offsetHeight: 200,
-      setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return this.attrs[k] ?? null; }, removeAttribute() {},
-      addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }, setPointerCapture() {}, remove() {}, focus() {},
-      getBoundingClientRect: () => ({ left: 0, right: 60, top: 0, bottom: 80, width: 60, height: 80 }),
-      append(...items) { this.children.push(...items.filter(item => item && typeof item === "object")); },
-      insertBefore(item) { this.append(item); },
-      replaceChildren(...items) { this.children = []; this.append(...items); },
-      all() { return this.children.flatMap(child => [child, ...(child.all ? child.all() : [])]); },
-      contains(other) { return other === this || this.all().includes(other); },
-      querySelector() { return this.all().find(c => ["SELECT", "INPUT", "BUTTON"].includes(c.tagName) && !c.disabled) || null; }
-    };
-    if (tag === "canvas") {
-      el.width = 0; el.height = 0; el.drawn = [];
-      const ctx = { canvas: el, save() {}, restore() {}, clearRect() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
-        fillRect() {}, getImageData: () => ({ data: [] }), drawImage(image) { el.drawn.push(image); } };
-      el.getContext = () => ctx;
-    }
-    return el;
-  };
-  class Canvas {
-    constructor(width, height) { this.width = width; this.height = height; this.drawn = []; }
-    getContext() {
-      return { canvas: this, save() {}, restore() {}, translate() {}, rotate() {}, scale() {}, fillRect() {}, getImageData: () => ({ data: [] }),
-        clearRect: () => { this.drawn.length = 0; }, drawImage: image => { this.drawn.push(image); } };
-    }
-  }
-  class Option { constructor(text, value, _default, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = selected; } }
-  const body = makeElement("body"), activeRid = "";
-  const doc = {
-    documentElement: { dataset: { rid: activeRid }, classList: { contains: () => false }, hasAttribute: name => name === "data-sysopen" },
-    body, hidden: false, activeElement: null, getElementById: () => null,
-    createElement: makeElement, createElementNS: (ns, tag) => makeElement(tag), addEventListener() {}
-  };
-  const win = {
-    WsCompanion: {},
-    WsShell: { companionContext: routeKind => ({ routeKind: routeKind || "session", activity: "idle", landmarks: {}, events: [] }) },
-    addEventListener() {}, innerWidth: 1200, innerHeight: 800, devicePixelRatio: 1
-  };
-  const manifestData = {
-    id: "default", schema: "ws-companion/v1", canvas: [128, 128],
-    poses: { stand: { layers: [{ file: "legacy.png" }] } },
-    defaultOutfit: "street",
-    outfits: {
-      street: { poses: { stand: { layers: [{ file: "street-stand.png" }] } } },
-      gown: { poses: { stand: { layers: [{ file: "gown-stand.png" }] } } }
-    }
-  };
-  const packs = { resolvedAuto: { packId: "default" }, packs: [{ id: "default", rev: "r1" }] };
-  const context = vm.createContext({
-    window: win, document: doc, URLSearchParams, AbortController, OffscreenCanvas: Canvas, Option,
-    ResizeObserver: class { observe() {} disconnect() {} }, MutationObserver: class { observe() {} disconnect() {} },
-    performance: { now: () => now }, wsT: key => key,
-    requestAnimationFrame: fn => { raf = fn; return 1; }, cancelAnimationFrame: () => { raf = null; },
-    fetch: async url => {
-      if (url.includes("/pack.json?")) { packFetches.push(url); return { ok: true, json: async () => manifestData }; }
-      if (url === "/api/companion/packs" || url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => packs };
-      return { ok: true, blob: async () => url };
-    },
-    createImageBitmap: async url => ({ id: path.basename(url.split("?")[0]), width: 128, height: 128, close() {} })
-  });
-  for (const name of ["builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
-  }
-  const C = win.WsCompanion;
-  C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
-  const config = { pack: "default", preset: "", outfit: "", hair: "", eyes: "", attachments: "", palette: "" };
-
-  const stage = C.mount(config, () => {}, opener => openedBy.push(opener));
-  await new Promise(resolve => setImmediate(resolve));
-  const node = body.children[0], hit = node.children.find(c => c.className === "ws-companion-hit");
-  const step = () => { const fn = raf; raf = null; assert.ok(fn, "expected scheduled animation frame"); now += 16; fn(now); };
-  // files lists the layer files the character canvas received on its latest draw.
-  const files = item => item.id ? [item.id] : (item.drawn || []).flatMap(files);
-  const characterCanvas = () => node.all().find(c => c.tagName === "CANVAS");
-  const drawn = () => { const canvas = characterCanvas(); canvas.drawn.length = 0; step(); return canvas.drawn.flatMap(files); };
-
-  assert.equal(packFetches.length, 1);
-  assert.deepEqual(drawn().filter(f => /-stand\.png$/.test(f)), ["street-stand.png"], "the pack default outfit renders first");
-
-  const gear = hit.children.find(c => c.className === "ws-companion-gear");
-  for (const fn of gear.listeners.click) fn({});
-  assert.deepEqual(openedBy, [gear], "gear routes to Dashboard Settings");
-
-  stage.apply({ ...config, outfit: "gown" });
-  assert.deepEqual(drawn().filter(f => /-stand\.png$/.test(f)), ["gown-stand.png"], "the next frame draws the new outfit with no stale stack");
-  assert.equal(packFetches.length, 1, "no pack is fetched again");
-
-  stage.apply({ ...config, outfit: "gown", palette: "skin=#112233" });
-  assert.equal(packFetches.length, 1, "a palette broadcast does not reload the pack either");
-  assert.deepEqual(drawn().filter(f => /-stand\.png$/.test(f)), ["gown-stand.png"]);
-  stage.apply(config);
-  assert.deepEqual(drawn().filter(f => /-stand\.png$/.test(f)), ["street-stand.png"], "clearing the pick returns to the pack default");
-  assert.equal(packFetches.length, 1);
-  stage.dispose();
-});
-
-// pixelCanvas is a small software 2D canvas: nearest-neighbour drawImage under
-// an affine transform, source-over and destination-in drawing, and the
-// multiply fillRect the compositor's tint cache uses.
-function pixelCanvas() {
-  function parse(color) {
-    const hex = color.slice(1);
-    const full = hex.length === 3 ? [...hex].map(c => c + c).join("") : hex;
-    return [0, 2, 4].map(i => parseInt(full.slice(i, i + 2), 16));
-  }
-  class Canvas {
-    constructor(width, height) { this.width = width; this.height = height; this.pixels = new Float64Array(width * height * 4); }
-    getContext() {
-      const canvas = this;
-      let m = [1, 0, 0, 1, 0, 0];
-      const stack = [];
-      const ctx = {
-        canvas, fillStyle: "#000", globalCompositeOperation: "source-over",
-        save() { stack.push([m, ctx.globalCompositeOperation]); },
-        restore() { const top = stack.pop(); if (top) [m, ctx.globalCompositeOperation] = top; },
-        translate(x, y) { m = [m[0], m[1], m[2], m[3], m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]; },
-        scale(x, y) { m = [m[0] * x, m[1] * x, m[2] * y, m[3] * y, m[4], m[5]]; },
-        rotate(theta) {
-          const c = Math.cos(theta), s = Math.sin(theta);
-          m = [m[0] * c + m[2] * s, m[1] * c + m[3] * s, m[2] * c - m[0] * s, m[3] * c - m[1] * s, m[4], m[5]];
-        },
-        clearRect() { canvas.pixels.fill(0); },
-        // each visits every target pixel whose centre maps into the user rect.
-        each(x, y, w, h, fn) {
-          const det = m[0] * m[3] - m[1] * m[2];
-          for (let py = 0; py < canvas.height; py++) {
-            for (let px = 0; px < canvas.width; px++) {
-              const dx = px + 0.5 - m[4], dy = py + 0.5 - m[5];
-              const u = (m[3] * dx - m[2] * dy) / det, v = (m[0] * dy - m[1] * dx) / det;
-              fn((py * canvas.width + px) * 4, u >= x && u < x + w && v >= y && v < y + h, (u - x) / w, (v - y) / h);
-            }
-          }
-        },
-        drawImage(image, x = 0, y = 0, w = image.width, h = image.height) {
-          const out = canvas.pixels, src = image.pixels;
-          ctx.each(x, y, w, h, (i, inside, fu, fv) => {
-            let r = 0, g = 0, b = 0, a = 0;
-            if (inside) {
-              const j = (Math.floor(fv * image.height) * image.width + Math.floor(fu * image.width)) * 4;
-              [r, g, b, a] = [src[j], src[j + 1], src[j + 2], src[j + 3]];
-            }
-            if (ctx.globalCompositeOperation === "destination-in") { out[i + 3] *= a; return; }
-            if (!inside || !a) return;
-            const outA = a + out[i + 3] * (1 - a);
-            for (const [k, value] of [[0, r], [1, g], [2, b]]) out[i + k] = (value * a + out[i + k] * out[i + 3] * (1 - a)) / outA;
-            out[i + 3] = outA;
-          });
-        },
-        fillRect(x, y, w, h) {
-          const [r, g, b] = parse(ctx.fillStyle).map(v => v / 255), out = canvas.pixels;
-          assert.equal(ctx.globalCompositeOperation, "multiply", "the compositor fills only to tint");
-          ctx.each(x, y, w, h, (i, inside) => {
-            if (!inside) return;
-            const back = out[i + 3];
-            for (const [k, value] of [[0, r], [1, g], [2, b]]) out[i + k] = (1 - back) * value + back * out[i + k] * value;
-            out[i + 3] = 1;
-          });
-        },
-        getImageData(x, y, w, h) {
-          const data = new Uint8ClampedArray(w * h * 4);
-          for (let row = 0; row < h; row++) for (let col = 0; col < w; col++) {
-            const i = ((y + row) * canvas.width + x + col) * 4, o = (row * w + col) * 4;
-            for (let k = 0; k < 3; k++) data[o + k] = Math.round(canvas.pixels[i + k] * 255);
-            data[o + 3] = Math.round(canvas.pixels[i + 3] * 255);
-          }
-          return { data };
-        }
-      };
-      return ctx;
-    }
-  }
-  // bitmap paints a white (or given) RGB at alpha 1 wherever cell(x, y) holds.
-  function bitmap(size, cell, rgb = [1, 1, 1]) {
-    const image = new Canvas(size, size);
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      if (!cell(x, y)) continue;
-      image.pixels.set([...rgb, 1], (y * size + x) * 4);
-    }
-    return image;
-  }
-  function pixel(canvas, x, y) {
-    const i = (y * canvas.width + x) * 4;
-    return [0, 1, 2, 3].map(k => Math.round(canvas.pixels[i + k] * 255));
-  }
-  return { Canvas, bitmap, pixel, parse };
-}
-
-// paperDollPack is the IP-clean procedural outfit fixture on a 16 x 16 canvas:
-// one head set (egg skinFill + line), two outfits whose exposed skin (arms and
-// legs) is the same pure-white skinFill region, and differently cut fills.
-function paperDollPack(px) {
-  const size = 16;
-  const skin = (x, y) => (y >= 6 && y <= 9 && (x === 3 || x === 4 || x === 11 || x === 12)) ||
-    (y >= 12 && (x === 6 || x === 7 || x === 9 || x === 10));
-  const torso = (x, y) => y >= 5 && y <= 10 && x >= 5 && x <= 10;
-  const files = {
-    "egg-skin.png": (x, y) => y >= 1 && y <= 3 && x >= 6 && x <= 9,
-    "street-skin.png": skin, "street-jacket.png": torso,
-    "street-line.png": [(x, y) => y === 11 && x >= 5 && x <= 10, [30, 36, 51].map(v => v / 255)],
-    "street-typing-skin.png": skin,
-    "gown-skin.png": skin, "gown-fill.png": (x, y) => torso(x, y) || (y === 11 && x >= 4 && x <= 11),
-    "gown-trim.png": (x, y) => y === 5 && x >= 5 && x <= 10,
-    "gown-glow.png": (x, y) => y === 0 && x === 0,
-    "legacy-stand.png": (x, y) => y >= 5 && x >= 2 && x <= 13
-  };
-  const bitmaps = new Map(Object.entries(files).map(([name, spec]) =>
-    [name, Array.isArray(spec) ? px.bitmap(size, spec[0], spec[1]) : px.bitmap(size, spec)]));
-  const manifest = {
-    canvas: [size, size],
-    head: {pivot: [8, 4], egg: {skinFill: "egg-skin.png"}},
-    poses: {
-      stand: {headAnchor: [8, 4], layers: [{file: "legacy-stand.png"}]},
-      typing: {fallback: "stand", headAnchor: [8, 7]}
-    },
-    gestures: {},
-    defaultOutfit: "street",
-    outfits: {
-      street: {poses: {
-        stand: {layers: [{skinFill: "street-skin.png", jacketFill: "street-jacket.png", line: "street-line.png"}]},
-        typing: {layers: [{skinFill: "street-typing-skin.png", jacketFill: "street-jacket.png"}]}
-      }},
-      gown: {palette: {outfitPrimary: "#aa3355", trim: "#123456"}, poses: {
-        stand: {layers: [{fills: {skin: "gown-skin.png", outfitPrimary: "gown-fill.png", trim: "gown-trim.png", glow: "gown-glow.png"}}]}
-      }}
-    }
-  };
-  return {pack: {manifest, bitmaps}, skin, torso};
-}
-
-test("paper doll outfits share exposed-skin pixels tinted by skin at four tints with no outfit fill on skin", () => {
-  const px = pixelCanvas();
-  const { makeRig } = companion({OffscreenCanvas: px.Canvas});
-  const { pack, skin } = paperDollPack(px);
-  const rig = makeRig(pack, null, "");
-  const gaze = {x: 0, y: 0};
-  const torsoByOutfit = {};
-  for (const tint of ["#f4cdb4", "#8d5524", "#ffe0bd", "#3b2219"]) {
-    const rgb = px.parse(tint);
-    for (const outfit of ["street", "gown"]) {
-      rig.setWardrobe({outfit, palette: "skin=" + tint});
-      assert.equal(rig.wardrobe().outfit, outfit);
-      const art = rig.view("stand", null, "idle", []).render(0, gaze);
-      for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
-        if (skin(x, y)) assert.deepEqual(px.pixel(art, x, y), [...rgb, 255], `${outfit} ${tint} skin at ${x},${y}`);
-      }
-      // The head egg shares the skin channel, so exposed skin and head match.
-      assert.deepEqual(px.pixel(art, 7, 2), [...rgb, 255], `${outfit} ${tint} head-egg skin`);
-      (torsoByOutfit[outfit] ||= new Set()).add(px.pixel(art, 7, 7).join());
-    }
-  }
-  // Each outfit's body stack is its own: the torso keeps its outfit color
-  // across skin tints and differs between outfits.
-  assert.equal(torsoByOutfit.street.size, 1);
-  assert.equal(torsoByOutfit.gown.size, 1);
-  assert.deepEqual([...torsoByOutfit.street], [[242, 229, 212, 255].join()], "street jacketFill takes the built-in outfitPrimary");
-  assert.deepEqual([...torsoByOutfit.gown], [[170, 51, 85, 255].join()], "gown fills.outfitPrimary takes the outfit palette");
-});
-
-test("paper doll fills channels take their palette color, uncolored channels draw untinted, and seated columns lower the head", () => {
-  const px = pixelCanvas();
-  const { makeRig } = companion({OffscreenCanvas: px.Canvas});
-  const { pack } = paperDollPack(px);
-  const gaze = {x: 0, y: 0};
-  const rig = makeRig(pack, null, "", {outfit: "gown"});
-  let art = rig.view("stand", null, "idle", []).render(0, gaze);
-  assert.deepEqual(px.pixel(art, 7, 5), [0x12, 0x34, 0x56, 255], "custom trim channel tinted by the outfit palette");
-  assert.deepEqual(px.pixel(art, 0, 0), [255, 255, 255, 255], "a channel with no color draws its raster untinted");
-  // Precedence: built-in < pack < outfit < preset < config.
-  pack.manifest.palette = {trim: "#000001", outfitPrimary: "#000004"};
-  art = makeRig(pack, null, "", {outfit: "street"}).view("stand", null, "idle", []).render(0, gaze);
-  assert.deepEqual(px.pixel(art, 7, 7), [0, 0, 4, 255], "the pack palette beats the built-in outfitPrimary");
-  art = makeRig(pack, null, "", {outfit: "gown"}).view("stand", null, "idle", []).render(0, gaze);
-  assert.deepEqual(px.pixel(art, 7, 5), [0x12, 0x34, 0x56, 255], "the outfit palette beats the pack palette");
-  assert.deepEqual(px.pixel(art, 7, 7), [170, 51, 85, 255], "the outfit outfitPrimary beats the pack's");
-  pack.manifest.presets = {p: {palette: {trim: "#000002"}}};
-  const layered = makeRig(pack, null, "p", {outfit: "gown"});
-  art = layered.view("stand", null, "idle", []).render(0, gaze);
-  assert.deepEqual(px.pixel(art, 7, 5), [0, 0, 2, 255], "the preset palette beats the outfit palette");
-  layered.setWardrobe({outfit: "gown", palette: "trim=#000003 skin=bogus glow=#0a0b0c"});
-  art = layered.view("stand", null, "idle", []).render(0, gaze);
-  assert.deepEqual(px.pixel(art, 7, 5), [0, 0, 3, 255], "the config palette beats the preset");
-  assert.deepEqual(px.pixel(art, 0, 0), [10, 11, 12, 255], "a config color adds a channel color");
-  assert.equal(layered.wardrobe().palette.skin, "#f4cdb4", "a malformed config pair is skipped");
-
-  // A seated column anchors the head lower at headScale 1.0: same egg size.
-  const street = makeRig(paperDollPack(px).pack, null, "");
-  const eggRows = view => {
-    const canvas = view.render(0, gaze), rows = [];
-    for (let y = 0; y < 16; y++) if (px.pixel(canvas, 7, y)[0] === 244 && px.pixel(canvas, 7, y)[2] === 180 && px.pixel(canvas, 8, y)[0] === 244) rows.push(y);
-    return rows;
-  };
-  const standView = street.view("stand", null, "idle", []), typingView = street.view("typing", null, "idle", []);
-  assert.equal(typingView.pose, "typing");
-  assert.deepEqual(eggRows(standView).filter(y => y < 5), [1, 2, 3]);
-  assert.deepEqual(eggRows(typingView).filter(y => y >= 4 && y < 8), [4, 5, 6], "the typing column's head sits three rows lower, unscaled");
-});
-
-test("paper doll gesture head anchors move the head only in outfit mode", () => {
-  const px = pixelCanvas();
-  const { makeRig } = companion({OffscreenCanvas: px.Canvas});
-  const gaze = {x: 0, y: 0};
-  const { pack } = paperDollPack(px);
-  pack.manifest.gestures.nod = {pose: "stand", headAnchor: [8, 6]};
-  pack.manifest.outfits.street.gestures = {nod: {headAnchor: [8, 5], layers: [{skinFill: "street-skin.png"}]}};
-  // Egg rows: both centre columns carry the default skin tint.
-  const eggRows = view => {
-    const canvas = view.render(0, gaze), rows = [];
-    for (let y = 0; y < 8; y++) if ([7, 8].every(x => px.pixel(canvas, x, y).join() === "244,205,180,255")) rows.push(y);
-    return rows;
-  };
-  const rig = makeRig(pack, null, "");
-  assert.deepEqual(eggRows(rig.view("stand", null, "idle", [])), [1, 2, 3]);
-  assert.deepEqual(eggRows(rig.view("stand", "nod", "idle", [])), [2, 3, 4], "a bound gesture column's own head anchor wins");
-  rig.setWardrobe({outfit: "gown"});
-  assert.deepEqual(eggRows(rig.view("stand", "nod", "idle", [])), [3, 4, 5], "an unbound gesture keeps the registry head anchor");
-  const { outfits, defaultOutfit, ...legacy } = pack.manifest;
-  const plain = makeRig({manifest: legacy, bitmaps: pack.bitmaps}, null, "");
-  assert.deepEqual(eggRows(plain.view("stand", "nod", "idle", [])), [1, 2, 3], "a legacy pack ignores a gesture head anchor");
-});
-
-// stackCanvas records what each canvas draws; stack() reads a view's drawn
-// layers back as file names (tinted rasters read "<file>@<color>").
-function stackCanvas() {
-  class Canvas {
-    constructor(width, height) { this.width = width; this.height = height; this.drawn = []; }
-    getContext() {
-      const canvas = this;
-      return {
-        canvas, fillStyle: "", globalCompositeOperation: "source-over",
-        save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
-        clearRect() { canvas.drawn.length = 0; },
-        fillRect() { canvas.tint = this.fillStyle; },
-        drawImage(image) { canvas.drawn.push(image); },
-        getImageData: () => ({data: []})
-      };
-    }
-  }
-  // A tint buffer reads "<file>@<color>", another buffer (the iris) lists
-  // what it composited.
-  const label = image => image.file || (image.tint ? image.drawn[0]?.file + "@" + image.tint :
-    "[" + image.drawn.map(item => item.file).join("+") + "]");
-  return { Canvas, stack: (view, t = 0) => Array.from(view.render(t, {x: 0, y: 0}).drawn, label) };
-}
-
-function wardrobePack() {
-  const names = ["legacy-stand", "legacy-typing", "legacy-wave", "street-stand", "street-arm", "street-typing", "street-wave",
-    "gown-stand", "gown-perched", "bare-perched", "egg", "eyes-default", "eyes-round", "iris-round", "hair-bob", "hair-bun",
-    "cap", "ears", "tail", "tail-seated", "tail-cheer"];
-  const bitmaps = new Map(names.map(name => [name + ".png", {file: name + ".png"}]));
-  const manifest = {
-    canvas: [512, 512],
-    head: {egg: {file: "egg.png"}, eyes: {frameLower: "eyes-default.png"}},
-    hairs: {bob: {front: {file: "hair-bob.png"}}, bun: {front: {file: "hair-bun.png"}}},
-    eyesets: {round: {sclera: "eyes-round.png", irisLine: "iris-round.png"}},
-    attachments: {
-      cap: {slot: "headdress", bind: "head", layers: [{file: "cap.png"}]},
-      ears: {slot: "ears", bind: "head", layers: [{file: "ears.png"}]},
-      tail: {slot: "tail", bind: "body", layers: [{file: "tail.png"}],
-        columns: {typing: {layers: [{file: "tail-seated.png"}]}, cheer: {layers: [{file: "tail-cheer.png"}]}}},
-      mislabeled: {slot: "ears", bind: "head", layers: [{file: "cap.png"}]}
-    },
-    poses: {
-      stand: {layers: [{file: "legacy-stand.png"}]},
-      typing: {fallback: "stand", layers: [{file: "legacy-typing.png"}]},
-      slouch: {fallback: "typing"},
-      perched: {}
-    },
-    gestures: {
-      wave: {pose: "stand", replaces: ["arm"], layers: [{file: "legacy-wave.png"}]},
-      tuck: {replaces: ["arm"]},
-      cheer: {pose: "stand", handAnchor: [100, 200]}
-    },
-    presets: {
-      evening: {outfit: "gown", hair: "bun", eyes: "round", attachments: {headdress: "cap", tail: "tail"}},
-      ghost: {outfit: "missing", hair: "missing", eyes: "missing"}
-    },
-    defaultOutfit: "street",
-    outfits: {
-      street: {
-        poses: {
-          stand: {layers: [{id: "body", file: "street-stand.png"}, {slot: "arm", file: "street-arm.png"}]},
-          typing: {layers: [{file: "street-typing.png"}]}
-        },
-        gestures: {wave: {layers: [{file: "street-wave.png"}]}}
-      },
-      gown: {poses: {stand: {layers: [{file: "gown-stand.png"}]}, perched: {headAnchor: [256, 300], layers: [{file: "gown-perched.png"}]}}},
-      bare: {poses: {perched: {layers: [{file: "bare-perched.png"}]}}}
-    }
-  };
-  return {manifest, bitmaps};
-}
-
-test("paper doll columns resolve inside the active outfit, never borrow, and end at the legacy projection", () => {
-  const { Canvas, stack } = stackCanvas();
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const rig = makeRig(wardrobePack(), null, "");
-  const body = (pose, gesture = null) => {
-    const view = rig.view(pose, gesture, "idle", []);
-    return [view.pose, stack(view).filter(file => !["egg.png", "eyes-default.png", "hair-bob.png"].includes(file))];
-  };
-  assert.equal(rig.wardrobe().outfit, "street", "pack defaultOutfit");
-  assert.deepEqual(body("stand"), ["stand", ["street-stand.png", "street-arm.png"]]);
-  assert.deepEqual(body("slouch"), ["typing", ["street-typing.png"]], "a custom fallback chain runs inside the outfit");
-  assert.deepEqual(body("perched"), ["stand", ["street-stand.png", "street-arm.png"]], "the implicit stand step runs inside the outfit");
-  rig.setWardrobe({outfit: "gown"});
-  assert.deepEqual(body("typing"), ["stand", ["gown-stand.png"]], "an unbound column never borrows another outfit's column");
-  assert.deepEqual(body("perched"), ["perched", ["gown-perched.png"]]);
-  rig.setWardrobe({outfit: "bare"});
-  assert.deepEqual(body("stand"), ["stand", ["legacy-stand.png"]], "a chain ending unbound draws the legacy projection");
-  assert.deepEqual(body("typing"), ["typing", ["legacy-typing.png"]]);
-  assert.deepEqual(body("perched"), ["perched", ["bare-perched.png"]]);
-});
-
-test("paper doll gesture columns replace by id or slot in their own outfit and never draw another outfit's gesture", () => {
-  const { Canvas, stack } = stackCanvas();
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const rig = makeRig(wardrobePack(), null, "");
-  const body = gesture => stack(rig.view("stand", gesture, "idle", [])).filter(file => !["egg.png", "eyes-default.png", "hair-bob.png"].includes(file));
-  assert.deepEqual(body("wave"), ["street-stand.png", "street-wave.png"], "the outfit's wave replaces the slot-matched arm");
-  assert.deepEqual(body("tuck"), ["street-stand.png"], "a pure-removal gesture still removes inside an outfit");
-  rig.setWardrobe({outfit: "gown"});
-  assert.deepEqual(body("wave"), ["gown-stand.png"], "an unbound gesture keeps the outfit's stack and draws no legacy art");
-  const cheer = rig.view("stand", "cheer", "idle", []);
-  assert.deepEqual([...cheer.handAnchor], [100, 200], "an unbound gesture keeps its anchors");
-});
-
-test("paper doll attachments honor an explicit z and fills-only outfit frames draw their channels", () => {
-  const { Canvas, stack } = stackCanvas();
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const pack = wardrobePack();
-  pack.manifest.attachments.cap.z = 5;
-  pack.manifest.attachments.tail.z = 25;
-  for (const file of ["frame-a.png", "frame-b.png"]) pack.bitmaps.set(file, {file});
-  pack.manifest.outfits.street.poses.stand.layers = [{fps: 1, frames: [{fills: {skin: "frame-a.png"}}, {fills: {glow: "frame-b.png"}}]}];
-  const rig = makeRig(pack, null, "", {attachments: "headdress=cap tail=tail"});
-  const view = rig.view("stand", null, "idle", []);
-  assert.deepEqual(stack(view), ["cap.png", "frame-a.png@#f4cdb4", "tail.png", "egg.png", "eyes-default.png", "hair-bob.png"],
-    "an explicit z moves the headdress below the body and the tail above it; frame 0 draws its skin channel tinted");
-  assert.deepEqual(stack(view, 1).slice(1, 2), ["frame-b.png"], "frame 1 draws an uncolored channel untinted");
-});
-
-test("paper doll leaves legacy pack stacks unchanged", () => {
-  const { Canvas, stack } = stackCanvas();
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const manifest = {
-    canvas: [512, 512],
-    poses: {stand: {headAnchor: [200, 100], layers: [{id: "body", file: "body.png"}, {id: "arm", file: "arm.png"}, {slot: "arm", file: "sleeve.png"}]}},
-    gestures: {wave: {replaces: ["arm"], headAnchor: [10, 10], layers: [{file: "wave.png"}]}}
-  };
-  const bitmaps = new Map(["body.png", "arm.png", "sleeve.png", "wave.png"].map(file => [file, {file}]));
-  for (const wardrobe of [undefined, {outfit: "street", hair: "bob", eyes: "round", attachments: "tail=tail"}]) {
-    const rig = makeRig({manifest, bitmaps}, null, "", wardrobe);
-    assert.deepEqual(stack(rig.view("stand", null, "idle", [])), ["body.png", "arm.png", "sleeve.png"]);
-    assert.deepEqual(stack(rig.view("stand", "wave", "idle", [])), ["body.png", "sleeve.png", "wave.png"], "legacy replaces match ids only");
-    assert.equal(rig.wardrobe().outfit, null);
-  }
-});
-
-test("paper doll head set swaps change only their own layers and selection runs config, preset, pack default", () => {
-  const { Canvas, stack } = stackCanvas();
-  const { makeRig } = companion({OffscreenCanvas: Canvas});
-  const rig = makeRig(wardrobePack(), null, "");
-  const draw = (pose = "stand", gesture = null) => stack(rig.view(pose, gesture, "idle", []));
-  const base = draw();
-  assert.deepEqual(base, ["street-stand.png", "street-arm.png", "egg.png", "eyes-default.png", "hair-bob.png"]);
-  const without = (list, ...files) => list.filter(file => !files.includes(file));
-
-  rig.setWardrobe({hair: "bun"});
-  assert.deepEqual(without(draw(), "hair-bun.png"), without(base, "hair-bob.png"), "a hair swap changes only the hair");
-  rig.setWardrobe({attachments: "headdress=cap tail=tail"});
-  const dressed = draw();
-  assert.deepEqual(without(dressed, "cap.png", "tail.png"), base, "attachments add only their own layers");
-  assert.ok(dressed.indexOf("tail.png") < dressed.indexOf("street-stand.png"), "tail defaults behind the body (z11)");
-  assert.ok(dressed.indexOf("cap.png") > dressed.indexOf("hair-bob.png"), "headdress defaults above the front hair (z56)");
-  assert.deepEqual(without(draw("typing"), "egg.png", "eyes-default.png", "hair-bob.png", "cap.png"), ["tail-seated.png", "street-typing.png"],
-    "a body attachment follows the column's layers");
-  assert.ok(draw("stand", "cheer").includes("tail-cheer.png"), "a gesture column entry wins over the pose column");
-  rig.setWardrobe({eyes: "round"});
-  assert.deepEqual(without(draw(), "eyes-round.png", "[iris-round.png+eyes-round.png]"), without(base, "eyes-default.png"),
-    "an eye-set swap changes only the eyes");
-  assert.ok(draw().includes("[iris-round.png+eyes-round.png]"), "the swapped eye set has a sclera, so the iris buffer is recomputed and drawn");
-  rig.setWardrobe({});
-  assert.deepEqual(draw(), base, "clearing the picks re-renders the pack defaults with no stale cache");
-
-  // Selection: config key > preset > pack default; an ID the pack lacks
-  // falls back to the next source; attachments merge per slot.
-  rig.setPreset("evening");
-  assert.deepEqual(JSON.parse(JSON.stringify(rig.wardrobe())), {outfit: "gown", hair: "bun", eyes: "round",
-    attachments: {headdress: "cap", tail: "tail"},
-    palette: {hair: "#ec8468", eye: "#dfa040", skin: "#f4cdb4", outfitPrimary: "#f2e5d4", outfitAccent: "#e6aa34"}},
-    "with no palette in the pack, outfit or preset, the built-in colors apply");
-  rig.setWardrobe({outfit: "street", hair: "bob", eyes: "missing", attachments: "headdress=none ears=ears tail=mislabeled Bad=x ears2"});
-  const picks = rig.wardrobe();
-  assert.equal(picks.outfit, "street");
-  assert.equal(picks.hair, "bob");
-  assert.equal(picks.eyes, "round", "an absent eye set falls back to the preset");
-  assert.deepEqual({...picks.attachments}, {ears: "ears", tail: "tail"}, "none clears, a wrong-slot ID and malformed pairs are skipped");
-  rig.setWardrobe({outfit: "missing", hair: "missing"});
-  assert.equal(rig.wardrobe().outfit, "gown", "an absent outfit falls back to the preset");
-  assert.equal(rig.wardrobe().hair, "bun");
-  rig.setPreset("ghost");
-  rig.setWardrobe({});
-  assert.equal(rig.wardrobe().outfit, "street", "an absent preset outfit falls back to the pack default");
-  assert.equal(rig.wardrobe().eyes, null, "the pack-default eyes are head.eyes");
-});
-
-test("paper doll wardrobe pairs parse flat config strings and skip malformed pairs", () => {
-  const { attachmentPairs, palettePairs } = companion();
-  assert.deepEqual({...attachmentPairs("headdress=cap  tail=none")}, {headdress: "cap", tail: "none"});
-  assert.deepEqual({...attachmentPairs(" Head=cap ears=Ears tail= =x ears ok=a=b tail=tail tail=other ")}, {tail: "tail"});
-  assert.deepEqual({...palettePairs("skin=#AABBCC outfit_2=#010203 eye=#abc hair=red 9x=#000000")}, {skin: "#AABBCC", outfit_2: "#010203"});
-  assert.deepEqual({...attachmentPairs(undefined)}, {});
-  const many = Array.from({length: 20}, (_, i) => "s" + i + "=a").join(" ");
-  assert.equal(Object.keys(attachmentPairs(many)).length, 16, "at most 16 pairs");
-});
-
-test("paper doll wardrobe options list selectable outfits, hairs, eye sets, slots and channels", () => {
-  const { wardrobeOptions } = companion();
-  const manifest = wardrobePack().manifest;
-  manifest.outfits.Fancy = {poses: {}};
-  manifest.attachments.none = {slot: "tail"};
-  manifest.attachments.odd = {slot: "Head"};
-  manifest.palette = {trim: "#000000", "bad id": "#000000"};
-  manifest.outfits.street.poses.stand.layers.push({fills: {glow: "x.png"}, frames: [{fills: {spark: "y.png"}}]});
-  const options = JSON.parse(JSON.stringify(wardrobeOptions(manifest)));
-  assert.deepEqual(options.outfits, ["bare", "gown", "street"]);
-  assert.deepEqual(options.hairs, ["bob", "bun"]);
-  assert.deepEqual(options.eyesets, ["round"]);
-  assert.deepEqual(options.slots, {headdress: ["cap"], ears: ["ears", "mislabeled"], tail: ["tail"]});
-  assert.deepEqual(options.channels, ["eye", "glow", "hair", "outfitAccent", "outfitPrimary", "skin", "spark", "trim"]);
-  assert.deepEqual(JSON.parse(JSON.stringify(wardrobeOptions(null))).outfits, []);
-});
-
-test("companion loader fetches every paper-doll raster the server enumerates", async () => {
-  const requested = [];
-  const manifestData = {
-    id: "kit", schema: "ws-companion/v1", canvas: [512, 512],
-    head: {egg: {skinFill: "egg.png", fills: {blush: "blush.png"}}, eyes: {sclera: "h-sclera.png", closedL: "h-closed-l.png", closedR: "h-closed-r.png"}},
-    hairs: {bob: {front: {line: "hair.png", fills: {tip: "tip.png"}}}},
-    poses: {stand: {layers: [{line: "stand.png", fills: {trim: "trim.png"}}]}},
-    outfits: {o: {poses: {stand: {layers: [{fills: {skin: "o-skin.png"}}, {fps: 2, frames: [{fills: {skin: "o-frame.png"}}, "o-frame2.png"]}]}},
-      gestures: {wave: {layers: [{line: "o-wave.png"}]}}}},
-    attachments: {t: {layers: [{file: "t.png"}], columns: {stand: {layers: [{fills: {hair: "t-col.png"}}]}}}},
-    eyesets: {round: {sclera: "r-sclera.png", irisFill: "r-iris.png", closedL: "r-closed-l.png", closedR: "r-closed-r.png", note: "ignored.png"}},
-    future: {file: "never.png"}
-  };
-  const { packLoader } = companion({
-    fetch: async url => {
-      if (url.startsWith("/api/companion/packs?") || url === "/api/companion/packs") {
-        return {ok: true, json: async () => ({resolvedAuto: {packId: "kit"}, packs: [{id: "kit", rev: "r"}, {id: "default", rev: "d"}]})};
-      }
-      if (url.includes("/pack.json?")) return {ok: true, json: async () => ({...manifestData, props: {drone: {}, mail: {}, "prop-typing-desk": {}}})};
-      requested.push(decodeURIComponent(url.split("/assets/")[1].split("?")[0]));
-      return {ok: true, blob: async () => url};
-    },
-    createImageBitmap: async () => ({width: 512, height: 512, close() {}})
-  });
-  await new Promise((done, fail) => packLoader(done, () => fail(new Error("unexpected failure"))).load("kit", {}));
-  assert.deepEqual(requested.sort(), ["blush.png", "egg.png", "h-closed-l.png", "h-closed-r.png", "h-sclera.png", "hair.png", "o-frame.png", "o-frame2.png", "o-skin.png", "o-wave.png",
-    "r-closed-l.png", "r-closed-r.png", "r-iris.png", "r-sclera.png", "stand.png", "t-col.png", "t.png", "tip.png", "trim.png"]);
 });
 
 function focusHarness(visibility = "visible") {

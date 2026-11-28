@@ -51,13 +51,14 @@ async function captureSettingsFull(page, frame, outPath) {
     const header = stage ? Math.max(64, stage.getBoundingClientRect().height - el.clientHeight) : 64;
     return Math.ceil(el.scrollHeight + header + 24);
   });
+  const prevViewport = page.viewportSize() || { width: 1680, height: 920 };
   const targetH = Math.max(920, Math.min(2400, contentHeight));
   await page.setViewportSize({ width: 1440, height: targetH + 64 });
   await modal.evaluate((el, h) => { el.style.height = h + 'px'; el.style.maxHeight = 'none'; }, targetH);
   await page.waitForTimeout(160);
   await iframeEl.screenshot({ path: outPath });
   await modal.evaluate((el, h) => { el.style.height = h; el.style.maxHeight = ''; }, prevHeight);
-  await page.setViewportSize({ width: 1440, height: 920 });
+  await page.setViewportSize(prevViewport);
   await page.waitForTimeout(100);
 }
 
@@ -68,7 +69,7 @@ async function captureSettingsFull(page, frame, outPath) {
   });
   try {
     const context = await browser.newContext({
-      viewport: { width: 1440, height: 920 },
+      viewport: { width: 1680, height: 920 },
       deviceScaleFactor: qaShots ? 2 : 1,
       colorScheme: 'dark'
     });
@@ -98,7 +99,7 @@ async function captureSettingsFull(page, frame, outPath) {
 
     // Navigate directly to /settings?section=companion inside shell modal to test Shot 1 (Dark + VRM + inline 2-step delete + Pack Sources).
     await page.evaluate(() => {
-      document.querySelector('#rail [data-scope-entry="global"]')?.click();
+      document.querySelector('[data-scope-entry="global"]')?.click();
     });
     await page.locator('#workflow-settings[open]').waitFor();
     const sframe = page.frameLocator('#workflow-settings[open] > iframe');
@@ -106,8 +107,7 @@ async function captureSettingsFull(page, frame, outPath) {
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
     await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
-    await panel.locator('[data-companion-wardrobe-vrm-note]').waitFor();
-    assert.equal(await panel.locator('[data-companion-wardrobe-grid]').count(), 0, 'VRM active hides 2D wardrobe grid');
+    assert.equal(await panel.locator('[data-companion-wardrobe-grid]').count(), 0, 'legacy 2D wardrobe grid is retired');
     assert.equal(await panel.locator('[data-companion-source-item]').count(), 2, 'Official + custom source rendered');
     assert.equal(await panel.locator('[data-companion-source-item="' + userSource + '"]').count(), 1);
 
@@ -115,7 +115,7 @@ async function captureSettingsFull(page, frame, outPath) {
     await panel.locator('[data-companion-pack-delete="alt-vrm"]').click();
     await panel.locator('[data-companion-pack-confirm="alt-vrm"]').waitFor();
     await panel.locator('[data-companion-source-fetch="official"]').click();
-    await panel.locator('[data-companion-catalog-pack="default"]').waitFor();
+    await panel.locator('[data-companion-source-item="official"] .cs-source-catalog').waitFor();
     await page.waitForTimeout(150);
 
     await checkLayoutAndBorders(sframe, 'dark-vrm');
@@ -137,18 +137,14 @@ async function captureSettingsFull(page, frame, outPath) {
       await captureSettingsFull(page, sframe, path.join(qaShots, '02-companion-settings-light.png'));
     }
 
-    // Shot 3: Switch back to dark, disable companion (companion_enabled=false), switch to 2D default pack,
-    // verify disabled-but-editable banner + 2D wardrobe swatches + open Advanced .zip accordion.
+    // Shot 3: Switch back to dark, disable companion (companion_enabled=false),
+    // verify disabled-but-editable banner + open Advanced .zip accordion.
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'dark');
       const frame = document.querySelector('#workflow-settings[open] > iframe');
       frame?.contentWindow?.postMessage({ wsShell: 'theme', theme: 'dark' }, location.origin);
     });
     await sframe.locator('html[data-theme="dark"]').waitFor();
-    await panel.locator('[data-companion-switch-2d]').click();
-    await panel.locator('[data-companion-wardrobe-grid] [data-config-key="dashboard.companion_preset"] select').waitFor();
-    assert.equal(await panel.locator('[data-companion-wardrobe-vrm-note]').count(), 0, '2D active shows wardrobe grid');
-    assert.equal(await panel.locator('[data-companion-wardrobe-grid] input[type="color"]').count(), 5, '5 palette swatches');
 
     const enabledRow = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow.locator('button[role="switch"]').click();
@@ -160,12 +156,12 @@ async function captureSettingsFull(page, frame, outPath) {
     await panel.locator('[data-companion-advanced-toggle]').click();
     await panel.locator('[data-companion-zip-choose]').waitFor();
     await page.waitForTimeout(150);
-    await checkLayoutAndBorders(sframe, 'disabled-2d-advanced');
+    await checkLayoutAndBorders(sframe, 'disabled-vrm-advanced');
     if (qaShots) {
-      await captureSettingsFull(page, sframe, path.join(qaShots, '03-companion-settings-disabled-2d.png'));
+      await captureSettingsFull(page, sframe, path.join(qaShots, '03-companion-settings-disabled.png'));
     }
 
-    // Shot 4: Re-enable companion on 2D default pack, close modal, open via companion gear button on shell -> verify /settings?section=companion handoff.
+    // Shot 4: Re-enable companion on VRM pack, close modal, open via companion gear button on shell -> verify /settings?section=companion handoff.
     const enabledRow2 = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow2.locator('button[role="switch"]').click();
     await enabledRow2.locator('button[type="submit"]').click();
@@ -175,7 +171,7 @@ async function captureSettingsFull(page, frame, outPath) {
 
     await page.evaluate(() => {
       document.dispatchEvent(new CustomEvent('ws-companion-config', {
-        detail: { enabled: true, director: 'rules', pack: 'default', preset: 'werkschaft-d1' }
+        detail: { enabled: true, director: 'rules', pack: 'studio-vrm', preset: '' }
       }));
     });
     await page.locator('.ws-companion-hit:not([hidden])').waitFor();

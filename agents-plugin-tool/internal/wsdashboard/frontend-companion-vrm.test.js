@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -455,11 +455,6 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     const fakeAdapterCalls = [];
     const fakeAdapterDisposes = [];
 
-    const manifest2d = {
-      id: "default", schema: "ws-companion/v1", canvas: [128, 128],
-      poses: { stand: { layers: [{ file: "stand.png" }] } }
-    };
-
     const { C } = loadCompanion({
       document: doc,
       getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
@@ -492,15 +487,13 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       cancelAnimationFrame: () => { raf = null; },
       fetch: async url => {
         if (url.startsWith("/api/companion/packs?")) {
-          return { ok: true, json: async () => ({ resolvedAuto: { packId: activePackMode === "vrm" ? "vrm1" : "default" }, packs: [
-            { id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" },
-            { id: "default", rev: "d1", renderer: "2d", schema: "ws-companion/v1" }
+          return { ok: true, json: async () => ({ resolvedAuto: { packId: activePackMode === "vrm" ? "vrm1" : "" }, packs: [
+            { id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" }
           ] }) };
         }
         if (url === "/api/companion/packs") {
           return { ok: true, json: async () => ({ packs: [
-            { id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" },
-            { id: "default", rev: "d1", renderer: "2d", schema: "ws-companion/v1" }
+            { id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" }
           ] }) };
         }
         if (url.includes("/vrm1/pack.json")) {
@@ -510,7 +503,6 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
           vrmAssetFetches++;
           return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([7, 8, 9]).buffer };
         }
-        if (url.includes("/default/pack.json")) return { ok: true, json: async () => manifest2d };
         return { ok: true, blob: async () => url };
       },
       createImageBitmap: async () => ({ width: 128, height: 128, close() {} })
@@ -653,13 +645,14 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       assert.ok(fakeThree.stats.renders > rendersBefore, "context restore must resume rendering");
     }
 
-    // Switching VRM -> 2D disposes WebGL resources and leaves ws.companion.size untouched.
-    activePackMode = "2d";
-    stage.apply({ pack: "default", preset: "" });
+    // Switching VRM -> empty-state (no active VRM pack) disposes WebGL resources and preserves ws.companion.vrmHeight.
+    storage.set("ws.companion.vrmHeight", "260");
+    activePackMode = "none";
+    stage.apply({ pack: "", preset: "" });
     for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
-    assert.equal(stage.debugState().renderer, "2d");
+    assert.equal(stage.debugState().renderer, "none");
     assert.equal(slotEl.hidden, true);
-    assert.equal(storage.has("ws.companion.size"), false);
+    assert.equal(storage.get("ws.companion.vrmHeight"), "260", "switching VRM -> empty-state preserves user's VRM height preference");
 
     if (useFakeAdapter) {
       for (const expected of ["mount", "view:stand:idle", "prop", "setGaze", "resize", "pause", "resume", "dispose"]) {
@@ -667,9 +660,9 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
       }
       assert.equal(fakeAdapterDisposes.length, 1);
     } else {
-      assert.ok(fakeThree.stats.renderersDisposed >= 1, "switching VRM -> 2D must call renderer.dispose()");
-      assert.ok(fakeThree.stats.contextLossForced >= 1, "switching VRM -> 2D must call forceContextLoss()");
-      assert.ok(fakeThree.stats.deepDisposed >= 1, "switching VRM -> 2D must deepDispose VRM scene");
+      assert.ok(fakeThree.stats.renderersDisposed >= 1, "switching VRM -> empty-state must call renderer.dispose()");
+      assert.ok(fakeThree.stats.contextLossForced >= 1, "switching VRM -> empty-state must call forceContextLoss()");
+      assert.ok(fakeThree.stats.deepDisposed >= 1, "switching VRM -> empty-state must deepDispose VRM scene");
     }
 
     stage.dispose();
@@ -679,7 +672,7 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
   await runStageScenario(false);
 });
 
-test("companion settings section hides 2D paper-doll wardrobe controls when active pack is VRM", async () => {
+test("companion settings section renders clean empty-state when companion_pack is empty and never renders 2D wardrobe controls", async () => {
   const doc = {
     documentElement: { hasAttribute: () => true },
     createElement: tag => makeFakeElement(tag, doc),
@@ -688,28 +681,12 @@ test("companion settings section hides 2D paper-doll wardrobe controls when acti
     addEventListener() {}
   };
   const win = { innerWidth: 1200, innerHeight: 800, addEventListener() {} };
-  const catalogPacks = {
-    resolvedAuto: { packId: "vrm1" },
-    packs: [
-      { id: "vrm1", name: "Studio VRM", rev: "rv1", renderer: "vrm", source: "local" },
-      { id: "default", name: "Default 2D", rev: "d1", renderer: "2d", source: "builtin", builtin: true }
-    ]
-  };
-  const manifest2d = {
-    id: "default",
-    presets: { day: {} },
-    outfits: { street: {} },
-    hairs: { bob: {} },
-    eyesets: { round: {} },
-    attachments: { tail1: { slot: "tail" } },
-    palette: { hair: "#112233" }
-  };
+  let catalogPacks = { resolvedAuto: { packId: "" }, packs: [] };
   const ctx = vm.createContext({
     window: win, document: doc, URL, URLSearchParams,
     Option: class { constructor(text, value, _ds, sel) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = sel; } },
     fetch: async url => {
       if (url === "/api/companion/packs") return { ok: true, status: 200, json: async () => catalogPacks };
-      if (String(url).includes("/default/pack.json")) return { ok: true, status: 200, json: async () => manifest2d };
       return { ok: true, status: 200, json: async () => ({}) };
     }
   });
@@ -717,7 +694,7 @@ test("companion settings section hides 2D paper-doll wardrobe controls when acti
 
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-catalog.json"), "utf8"));
   const specs = new Map(catalog.map(s => [s.key, s]));
-  let activePack = "vrm1";
+  let activePack = "";
   const makeEntries = () => catalog
     .filter(s => s.section === "companion" && (!s.surface || s.surface === "settings"))
     .map(s => ({
@@ -760,29 +737,18 @@ test("companion settings section hides 2D paper-doll wardrobe controls when acti
     notifyStageAction() {}
   });
 
-  // Initial render fetches /api/companion/packs, second render reads cached catalog.
+  // Empty catalog (companion_pack == ""): shows clean empty-state card and VRM upload dropzone, zero 2D wardrobe controls.
   win.WsSettingsCompanion.render(renderOpts());
   await new Promise(r => setImmediate(r));
-  const vrmPanel = win.WsSettingsCompanion.render(renderOpts());
-  assert.ok(vrmPanel.all().some(n => n.dataset && n.dataset.companionWardrobeVrmNote === "1"),
-    "VRM mode must show the VRM appearance note instead of 2D wardrobe controls");
-  assert.equal(vrmPanel.all().some(n => n.dataset && n.dataset.companionWardrobeGrid === "1"), false,
-    "VRM mode must hide 2D paper-doll wardrobe grid");
-  assert.ok(vrmPanel.all().some(n => (n.dataset && n.dataset.companionSwitch2d === "1") || n.getAttribute("data-companion-switch-2d") === "1"),
-    "VRM note provides a quick switch-to-2D button");
-
-  // Switching to 2D fetches pack.json and renders 2D wardrobe controls.
-  activePack = "default";
-  win.WsSettingsCompanion.render(renderOpts());
-  await new Promise(r => setImmediate(r));
-  const panel2d = win.WsSettingsCompanion.render(renderOpts());
-  assert.equal(panel2d.all().some(n => n.dataset && n.dataset.companionWardrobeVrmNote === "1"), false);
-  const grid = panel2d.all().find(n => n.dataset && n.dataset.companionWardrobeGrid === "1");
-  assert.ok(grid, "2D mode renders the 2D wardrobe grid");
-  const keys = grid.all().map(n => n.dataset && n.dataset.configKey).filter(Boolean);
-  for (const want of ["dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair", "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"]) {
-    assert.ok(keys.includes(want), `2D mode should include wardrobe field ${want}`);
-  }
+  const emptyPanel = win.WsSettingsCompanion.render(renderOpts());
+  assert.ok(emptyPanel.all().some(n => n.dataset && n.dataset.companionEmptyState === "1"),
+    "empty catalog must render clean data-companion-empty-state guidance");
+  assert.ok(emptyPanel.all().some(n => n.dataset && n.dataset.companionVrmDropzone === "1"),
+    "empty catalog must keep VRM upload dropzone accessible");
+  assert.equal(emptyPanel.all().some(n => n.dataset && n.dataset.companionWardrobeGrid === "1"), false,
+    "2D wardrobe grid must never render");
+  assert.equal(emptyPanel.all().some(n => n.dataset && n.dataset.companionWardrobeVrmNote === "1"), false,
+    "2D wardrobe note must never render");
 });
 
 test("VRM adapter recovers from webglcontextlost during initial .vrm fetch and gates Phase 2 .vrma playback", async () => {

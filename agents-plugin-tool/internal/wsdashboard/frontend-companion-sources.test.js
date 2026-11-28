@@ -256,10 +256,9 @@ test("marketplace and pack metadata renders as plain text, never markup", async 
 test("each pack status maps cleanly to its badge or action button and install/uninstall notify shell", async () => {
   const origin = { source: "https://example.invalid/packs.git", kind: "git", version: "1.0.0", official: false };
   const freshCatalog = {
-    resolvedAuto: { packId: "default" },
+    resolvedAuto: { packId: "avail" },
     packs: [
-      { id: "default", name: "Default", renderer: "2d", builtin: true, source: "builtin" },
-      { id: "avail", name: "Pack avail", renderer: "2d", origin }
+      { id: "avail", name: "Pack avail", renderer: "vrm", origin }
     ]
   };
   const t = setup({
@@ -275,8 +274,7 @@ test("each pack status maps cleanly to its badge or action button and install/un
                 pack("inst", "installed"),
                 pack("upd", "update"),
                 pack("other", "other"),
-                pack("manual", "manual"),
-                pack("builtin", "builtin")
+                pack("manual", "manual")
               ]
             })
           }
@@ -287,7 +285,7 @@ test("each pack status maps cleanly to its badge or action button and install/un
         return { status: 200, body: { catalog: freshCatalog, listing: listing({ packs: [pack("avail", "installed", { installed: true })] }) } };
       }
       if (url.endsWith("/uninstall")) {
-        t.state.catalog = { resolvedAuto: { packId: "default" }, packs: [freshCatalog.packs[0]] };
+        t.state.catalog = { resolvedAuto: { packId: "" }, packs: [] };
         return { status: 200, body: t.state.catalog };
       }
       return { status: 500, body: {} };
@@ -304,10 +302,8 @@ test("each pack status maps cleanly to its badge or action button and install/un
   assert.equal(byData(t.root, "companionSourceInstall", "other").length, 1);
   assert.equal(byData(t.root, "companionSourceInstall", "inst").length, 0);
   assert.equal(byData(t.root, "companionSourceInstall", "manual").length, 0);
-  assert.equal(byData(t.root, "companionSourceInstall", "builtin").length, 0);
   assert.match(cardText("inst"), /js\.settings\.companion\.sources\.installed/);
   assert.match(cardText("manual"), /js\.settings\.companion\.badge\.local/);
-  assert.match(cardText("builtin"), /js\.settings\.companion\.badge\.builtin/);
 
   // Install avail -> catalog updates & shell notified.
   byData(t.root, "companionSourceInstall", "avail")[0].click();
@@ -540,7 +536,7 @@ test("companion disabled runs zero WebGL contexts and zero extra fetches", async
     },
     wsT: k => k
   });
-  for (const name of ["builtins", "packs", "focus", "deform", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   const origMount = context.window.WsCompanion.mount;

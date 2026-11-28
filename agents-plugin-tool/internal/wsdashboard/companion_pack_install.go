@@ -118,7 +118,6 @@ const (
 	companionStatusUpdate    = "update"    // installed from this source, content changed
 	companionStatusOther     = "other"     // installed from another source; an install replaces it
 	companionStatusManual    = "manual"    // a hand-made directory holds the ID; install refused
-	companionStatusBuiltin   = "builtin"   // the embedded default pack in the official listing
 )
 
 type companionListing struct {
@@ -737,10 +736,7 @@ func (s *CompanionPackStore) swapIn(paths companionInstallPaths, run, id string)
 // uninstall removes an installed pack. Only a directory carrying an install
 // sidecar is removed; a hand-made pack belongs to the user.
 func (s *CompanionPackStore) uninstall(opts wsconfig.Options, id string) (*companionSnapshot, error) {
-	if id == companionDefaultID {
-		return nil, companionRefuse(http.StatusConflict, "the built-in pack cannot be uninstalled")
-	}
-	if !companionPackID.MatchString(id) || id == "auto" {
+	if !companionPackID.MatchString(id) || id == companionDefaultID || id == "auto" {
 		return nil, companionRefuse(http.StatusNotFound, "pack not found")
 	}
 	s.installMu.Lock()

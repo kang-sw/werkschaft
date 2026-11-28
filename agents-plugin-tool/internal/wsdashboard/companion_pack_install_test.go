@@ -115,16 +115,16 @@ func companionTestEntry(id, dir string) string {
 	return fmt.Sprintf(`{"id":%q,"name":"Pack %s","version":"1.0.0","author":"Fixture Author","license":"CC0-1.0","path":%q}`, id, id, dir)
 }
 
-// companionTestBundle is a self-contained marketplace with one valid pack per
-// ID under packs/<id>/, each referencing stand.png.
+// companionTestBundle is a self-contained marketplace with one valid VRM pack per
+// ID under packs/<id>/, each referencing model.vrm.
 func companionTestBundle(t testing.TB, prefix string, ids ...string) []companionZipEntry {
 	var listed []string
 	var entries []companionZipEntry
 	for _, id := range ids {
 		listed = append(listed, companionTestEntry(id, "packs/"+id))
 		entries = append(entries,
-			companionZipEntry{name: prefix + "packs/" + id + "/pack.json", data: companionTestManifest(id, "stand.png", "")},
-			companionZipEntry{name: prefix + "packs/" + id + "/stand.png", data: companionTestPNG(t, 8, 8)})
+			companionZipEntry{name: prefix + "packs/" + id + "/pack.json", data: companionTestManifest(id, "model.vrm", "")},
+			companionZipEntry{name: prefix + "packs/" + id + "/model.vrm", data: syntheticVRM1GLB()})
 	}
 	return append([]companionZipEntry{{name: prefix + "marketplace.json", data: companionTestMarket(listed...)}}, entries...)
 }
@@ -176,90 +176,97 @@ func companionDirFiles(t testing.TB, dir string) []string {
 
 func TestCompanionPackInstallRejectsHostileArchives(t *testing.T) {
 	png8 := companionTestPNG(t, 8, 8)
+	vrm1 := syntheticVRM1GLB()
 	pack := func(files ...companionZipEntry) []companionZipEntry {
 		base := []companionZipEntry{
 			{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.png", "")},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", "")},
 		}
 		return append(base, files...)
 	}
-	stand := companionZipEntry{name: "packs/alpha/stand.png", data: png8}
-	manyLayers := func(n int, file func(int) string) []byte {
-		layers := make([]string, n)
-		for i := range layers {
-			layers[i] = fmt.Sprintf(`{"file":%q}`, file(i))
+	packWithThumb := func(thumbName string, thumbData []byte) []companionZipEntry {
+		return []companionZipEntry{
+			{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", fmt.Sprintf(`,"thumbnail":%q`, thumbName))},
+			{name: "packs/alpha/model.vrm", data: vrm1},
+			{name: "packs/alpha/" + thumbName, data: thumbData},
 		}
-		return []byte(fmt.Sprintf(`{"schema":"ws-companion/v1","id":"alpha","name":"alpha","canvas":[512,512],"poses":{"stand":{"layers":[%s]}}}`, strings.Join(layers, ",")))
 	}
+	model := companionZipEntry{name: "packs/alpha/model.vrm", data: vrm1}
 	var tooMany []companionZipEntry
-	tooMany = append(tooMany, pack(stand)...)
+	tooMany = append(tooMany, pack(model)...)
 	for i := 0; len(tooMany) <= companionZipEntryMax; i++ {
 		tooMany = append(tooMany, companionZipEntry{name: fmt.Sprintf("extra/%d.txt", i), store: true})
 	}
-	packTooMany := pack(stand)
+	packTooMany := pack(model)
 	for i := 0; i < companionPackEntryMax; i++ {
 		packTooMany = append(packTooMany, companionZipEntry{name: fmt.Sprintf("packs/alpha/sub%d/", i)})
 	}
-	bigAsset := make([]byte, companionAssetCap+1)
-	var packCap []companionZipEntry
-	packCap = append(packCap, companionZipEntry{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-		companionZipEntry{name: "packs/alpha/pack.json", data: manyLayers(9, func(i int) string { return fmt.Sprintf("l%d.png", i) })})
-	for i := 0; i < 9; i++ {
-		packCap = append(packCap, companionZipEntry{name: fmt.Sprintf("packs/alpha/l%d.png", i), data: make([]byte, companionAssetCap-16), store: true})
+	bigThumb := make([]byte, companionAssetCap+1)
+	bigVrmBin := make([]byte, companionVrmAssetCap-1024)
+	bigVrm := buildSyntheticGLB(`{"asset":{"version":"2.0"},"extensions":{"VRMC_vrm":{"specVersion":"1.0"}}}`, bigVrmBin)
+	bigClip := buildSyntheticGLB(`{"asset":{"version":"2.0"},"extensions":{"VRMC_vrm_animation":{"specVersion":"1.0"}}}`, make([]byte, 3<<20))
+	packCap := []companionZipEntry{
+		{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
+		{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", `,"animations":{"a":"a.vrma","b":"b.vrma","c":"c.vrma"}`)},
+		{name: "packs/alpha/model.vrm", data: bigVrm, store: true},
+		{name: "packs/alpha/a.vrma", data: bigClip, store: true},
+		{name: "packs/alpha/b.vrma", data: bigClip, store: true},
+		{name: "packs/alpha/c.vrma", data: bigClip, store: true},
 	}
 	twoIDs := func(market []byte) []companionZipEntry {
 		return []companionZipEntry{{name: "marketplace.json", data: market},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.png", "")}, stand}
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", "")}, model}
 	}
 
 	cases := []struct {
 		name    string
 		entries []companionZipEntry
 	}{
-		{"traversal", pack(stand, companionZipEntry{name: "packs/alpha/../../evil.png", data: png8})},
-		{"absolute path", pack(stand, companionZipEntry{name: "/etc/evil.png", data: png8})},
-		{"backslash", pack(stand, companionZipEntry{name: `packs\alpha\evil.png`, data: png8})},
-		{"drive letter", pack(stand, companionZipEntry{name: "C:/evil.png", data: png8})},
-		{"non-clean name", pack(stand, companionZipEntry{name: "packs/alpha/./evil.png", data: png8})},
-		{"duplicate names", pack(stand, stand)},
-		{"case collision", pack(stand, companionZipEntry{name: "packs/alpha/Stand.png", data: png8})},
-		{"symlink entry", pack(companionZipEntry{name: "packs/alpha/stand.png", data: []byte("/etc/passwd"), mode: fs.ModeSymlink | 0o777})},
-		{"nested directory file", pack(stand, companionZipEntry{name: "packs/alpha/sub/evil.png", data: png8})},
-		{"unknown file", pack(stand, companionZipEntry{name: "packs/alpha/readme.txt", data: []byte("hi")})},
-		{"unreferenced raster", pack(stand, companionZipEntry{name: "packs/alpha/extra.png", data: png8})},
-		{"svg file", pack(stand, companionZipEntry{name: "packs/alpha/evil.svg", data: []byte("<svg/>")})},
+		{"traversal", pack(model, companionZipEntry{name: "packs/alpha/../../evil.png", data: png8})},
+		{"absolute path", pack(model, companionZipEntry{name: "/etc/evil.png", data: png8})},
+		{"backslash", pack(model, companionZipEntry{name: `packs\alpha\evil.png`, data: png8})},
+		{"drive letter", pack(model, companionZipEntry{name: "C:/evil.png", data: png8})},
+		{"non-clean name", pack(model, companionZipEntry{name: "packs/alpha/./evil.png", data: png8})},
+		{"duplicate names", pack(model, model)},
+		{"case collision", pack(model, companionZipEntry{name: "packs/alpha/Model.vrm", data: vrm1})},
+		{"symlink entry", pack(companionZipEntry{name: "packs/alpha/model.vrm", data: []byte("/etc/passwd"), mode: fs.ModeSymlink | 0o777})},
+		{"nested directory file", pack(model, companionZipEntry{name: "packs/alpha/sub/evil.png", data: png8})},
+		{"unknown file", pack(model, companionZipEntry{name: "packs/alpha/readme.txt", data: []byte("hi")})},
+		{"unreferenced raster", pack(model, companionZipEntry{name: "packs/alpha/extra.png", data: png8})},
+		{"svg file", pack(model, companionZipEntry{name: "packs/alpha/evil.svg", data: []byte("<svg/>")})},
 		{"svg reference", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "evil.svg", "")}}},
-		{"extension format mismatch", pack(companionZipEntry{name: "packs/alpha/stand.png", data: companionTestWebP(8, 8)})},
-		{"webp with png bytes", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.webp", "")}, {name: "packs/alpha/stand.webp", data: png8}}},
-		{"oversized png dimensions", pack(companionZipEntry{name: "packs/alpha/stand.png", data: companionTestPNG(t, companionImageSideMax+1, 1)})},
-		{"oversized webp dimensions", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.webp", "")},
-			{name: "packs/alpha/stand.webp", data: companionTestWebP(16, companionImageSideMax+1)}}},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", `,"thumbnail":"evil.svg"`)}, model}},
+		{"extension format mismatch", packWithThumb("thumb.png", companionTestWebP(8, 8))},
+		{"webp with png bytes", packWithThumb("thumb.webp", png8)},
+		{"oversized png dimensions", packWithThumb("thumb.png", companionTestPNG(t, companionImageSideMax+1, 1))},
+		{"oversized webp dimensions", packWithThumb("thumb.webp", companionTestWebP(16, companionImageSideMax+1))},
 		{"archive entry count", tooMany},
 		{"pack entry count", packTooMany},
-		{"asset byte cap", pack(companionZipEntry{name: "packs/alpha/stand.png", data: bigAsset, store: true})},
+		{"asset byte cap", []companionZipEntry{
+			{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", `,"thumbnail":"thumb.png"`)},
+			model, {name: "packs/alpha/thumb.png", data: bigThumb, store: true}}},
 		{"manifest byte cap", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: append(companionTestManifest("alpha", "stand.png", ""), bytes.Repeat([]byte(" "), companionManifestCap)...), store: true}, stand}},
+			{name: "packs/alpha/pack.json", data: append(companionTestManifest("alpha", "model.vrm", ""), bytes.Repeat([]byte(" "), companionManifestCap)...), store: true}, model}},
 		{"pack byte cap", packCap},
-		{"ratio bomb", pack(companionZipEntry{name: "packs/alpha/stand.png", data: make([]byte, 1<<20)})},
-		{"encrypted entry", pack(stand, companionZipEntry{name: "packs/alpha/other.png", data: png8, flags: 0x1})},
-		{"unsupported method", pack(stand, companionZipEntry{name: "packs/alpha/other.png", data: png8, method: 12})},
+		{"ratio bomb", pack(companionZipEntry{name: "packs/alpha/model.vrm", data: make([]byte, 1<<20)})},
+		{"encrypted entry", pack(model, companionZipEntry{name: "packs/alpha/other.png", data: png8, flags: 0x1})},
+		{"unsupported method", pack(model, companionZipEntry{name: "packs/alpha/other.png", data: png8, method: 12})},
 		{"bad marketplace schema", []companionZipEntry{{name: "marketplace.json", data: bytes.Replace(companionTestMarket(companionTestEntry("alpha", "packs/alpha")), []byte("/v1"), []byte("/v2"), 1)},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.png", "")}, stand}},
-		{"marketplace missing", []companionZipEntry{{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "stand.png", "")}, stand}},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", "")}, model}},
+		{"marketplace missing", []companionZipEntry{{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "model.vrm", "")}, model}},
 		{"id mismatch", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("beta", "stand.png", "")}, stand}},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("beta", "model.vrm", "")}, model}},
 		{"reserved id default", twoIDs(companionTestMarket(companionTestEntry("default", "packs/alpha")))},
 		{"reserved id auto", twoIDs(companionTestMarket(companionTestEntry("auto", "packs/alpha")))},
 		{"duplicate id", twoIDs(companionTestMarket(companionTestEntry("alpha", "packs/alpha"), companionTestEntry("alpha", "packs/alpha")))},
 		{"device name id", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("com1", "packs/com1"))},
-			{name: "packs/com1/pack.json", data: companionTestManifest("com1", "stand.png", "")}, {name: "packs/com1/stand.png", data: png8}}},
+			{name: "packs/com1/pack.json", data: companionTestManifest("com1", "model.vrm", "")}, {name: "packs/com1/model.vrm", data: vrm1}}},
 		{"device name file", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "AUX.png", "")}, {name: "packs/alpha/AUX.png", data: png8}}},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "AUX.vrm", "")}, {name: "packs/alpha/AUX.vrm", data: vrm1}}},
 		{"device name file with extension chain", []companionZipEntry{{name: "marketplace.json", data: companionTestMarket(companionTestEntry("alpha", "packs/alpha"))},
-			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "nul.x.webp", "")}, {name: "packs/alpha/nul.x.webp", data: companionTestWebP(8, 8)}}},
+			{name: "packs/alpha/pack.json", data: companionTestManifest("alpha", "nul.x.vrm", "")}, {name: "packs/alpha/nul.x.vrm", data: vrm1}}},
 		{"path escaping archive", twoIDs(companionTestMarket(companionTestEntry("alpha", "../packs/alpha")))},
 		{"url without sha256", twoIDs(companionTestMarket(`{"id":"alpha","name":"A","version":"1","url":"https://example.invalid/a.zip"}`))},
 		{"http url", twoIDs(companionTestMarket(`{"id":"alpha","name":"A","version":"1","url":"http://example.invalid/a.zip","sha256":"` + strings.Repeat("0", 64) + `"}`))},
@@ -332,7 +339,7 @@ func TestCompanionPackInstallOperationAndCacheBudgets(t *testing.T) {
 			t.Fatalf("probe: %v", err)
 		}
 		used := companionOperationCap - archive.inflate.left
-		perPack := len(companionTestManifest("alpha", "stand.png", "")) + len(companionTestPNG(t, 8, 8))
+		perPack := len(companionTestManifest("alpha", "model.vrm", "")) + len(syntheticVRM1GLB())
 		result, err := companionTestRunInflate(new(CompanionPackStore), home, data, nil, false,
 			&companionInflate{left: used + perPack + perPack/2})
 		if err != nil {
@@ -397,11 +404,11 @@ func TestCompanionPackInstallAcceptance(t *testing.T) {
 			origin.PackSHA256 != companionListed(result, "beta").Rev || origin.InstalledAt == "" || origin.Official {
 			t.Fatalf("origin: %+v", origin)
 		}
-		if got := companionDirFiles(t, filepath.Join(home, "companions", "beta")); strings.Join(got, ",") != ".ws-install.json,pack.json,stand.png" {
+		if got := companionDirFiles(t, filepath.Join(home, "companions", "beta")); strings.Join(got, ",") != ".ws-install.json,model.vrm,pack.json" {
 			t.Fatalf("installed files: %v", got)
 		}
 		raw, _ := os.ReadFile(filepath.Join(home, "companions", "beta", "pack.json"))
-		if !bytes.Equal(raw, companionTestManifest("beta", "stand.png", "")) {
+		if !bytes.Equal(raw, companionTestManifest("beta", "model.vrm", "")) {
 			t.Fatal("pack.json bytes changed")
 		}
 		if got := companionDirFiles(t, filepath.Join(home, companionStagingName)); len(got) != 0 {
@@ -444,7 +451,7 @@ func TestCompanionPackInstallAcceptance(t *testing.T) {
 		}
 		before := store.snapshot(wsconfig.Options{ConfigHome: home}).byID["alpha"].info.Rev
 		entries := companionTestBundle(t, "", "alpha")
-		entries[2].data = companionTestPNG(t, 9, 9)
+		entries[2].data = syntheticVRM0GLB()
 		changed := companionTestZip(t, entries...)
 		preview, err := companionTestRun(store, home, changed, nil, true)
 		if err != nil || companionListed(preview, "alpha").Status != companionStatusUpdate {
@@ -465,7 +472,7 @@ func TestCompanionPackInstallAcceptance(t *testing.T) {
 	})
 	t.Run("hand-made directory refused", func(t *testing.T) {
 		home := t.TempDir()
-		dir := companionTestPack(t, home, "alpha", companionTestManifest("alpha", "stand.webp", ""))
+		dir := companionTestPack(t, home, "alpha", companionTestManifest("alpha", "model.vrm", ""))
 		store := new(CompanionPackStore)
 		result, err := companionTestRun(store, home, companionTestZip(t, companionTestBundle(t, "", "alpha")...), nil, false)
 		if err != nil {
@@ -474,7 +481,7 @@ func TestCompanionPackInstallAcceptance(t *testing.T) {
 		if p := companionListed(result, "alpha"); p.Error == nil || p.Installed || p.Status != companionStatusManual {
 			t.Fatalf("hand-made overwrite: %+v", p)
 		}
-		if got := companionDirFiles(t, dir); strings.Join(got, ",") != "pack.json,stand.webp" {
+		if got := companionDirFiles(t, dir); strings.Join(got, ",") != "model.vrm,pack.json" {
 			t.Fatalf("hand-made directory changed: %v", got)
 		}
 		if _, err := store.uninstall(wsconfig.Options{ConfigHome: home}, "alpha"); err == nil {
@@ -487,7 +494,7 @@ func TestCompanionPackInstallAcceptance(t *testing.T) {
 	t.Run("local pack cap", func(t *testing.T) {
 		home := t.TempDir()
 		for i := 0; i < companionMaxPacks-1; i++ {
-			companionTestPack(t, home, fmt.Sprintf("p%02d", i), companionTestManifest(fmt.Sprintf("p%02d", i), "stand.webp", ""))
+			companionTestPack(t, home, fmt.Sprintf("p%02d", i), companionTestManifest(fmt.Sprintf("p%02d", i), "model.vrm", ""))
 		}
 		// An invalid directory with a valid ID still counts, as the scan's
 		// visited count does.
@@ -582,8 +589,8 @@ func TestCompanionPackUninstall(t *testing.T) {
 
 func TestCompanionPackSidecarOrigin(t *testing.T) {
 	home := t.TempDir()
-	good := companionTestPack(t, home, "good", companionTestManifest("good", "stand.webp", ""))
-	bad := companionTestPack(t, home, "bad", companionTestManifest("bad", "stand.webp", ""))
+	good := companionTestPack(t, home, "good", companionTestManifest("good", "model.vrm", ""))
+	bad := companionTestPack(t, home, "bad", companionTestManifest("bad", "model.vrm", ""))
 	sidecar := companionSidecar{Source: "https://example.invalid/packs.git", Kind: "git", Ref: "main",
 		Commit: strings.Repeat("a", 40), PackSHA256: strings.Repeat("b", 32), Version: "1.2.3", InstalledAt: "2026-01-01T00:00:00Z"}
 	raw, _ := json.Marshal(sidecar)
@@ -697,16 +704,16 @@ func TestCompanionPackInstallExternalEntry(t *testing.T) {
 	opts := wsconfig.Options{ConfigHome: home}
 	packZip := companionTestZip(t,
 		companionZipEntry{name: "far-0123/"},
-		companionZipEntry{name: "far-0123/pack.json", data: companionTestManifest("far", "stand.png", "")},
-		companionZipEntry{name: "far-0123/stand.png", data: companionTestPNG(t, 8, 8)})
+		companionZipEntry{name: "far-0123/pack.json", data: companionTestManifest("far", "model.vrm", "")},
+		companionZipEntry{name: "far-0123/model.vrm", data: syntheticVRM1GLB()})
 	sum := strings.Repeat("c1", 32)
 	market := func(sha string) []byte {
 		return companionTestZip(t,
 			companionZipEntry{name: "marketplace.json", data: companionTestMarket(
 				companionTestEntry("near", "packs/near"),
 				fmt.Sprintf(`{"id":"far","name":"Far","version":"2.0.0","url":"https://example.invalid/far.zip","sha256":%q}`, sha))},
-			companionZipEntry{name: "packs/near/pack.json", data: companionTestManifest("near", "stand.png", "")},
-			companionZipEntry{name: "packs/near/stand.png", data: companionTestPNG(t, 8, 8)})
+			companionZipEntry{name: "packs/near/pack.json", data: companionTestManifest("near", "model.vrm", "")},
+			companionZipEntry{name: "packs/near/model.vrm", data: syntheticVRM1GLB()})
 	}
 	var fetched []string
 	run := func(data []byte, ids []string, dryRun bool, external func(companionMarketplaceEntry, *companionInflate) (*companionArchive, error)) companionInstallResult {
@@ -768,18 +775,20 @@ func TestCompanionPackInstallExternalEntry(t *testing.T) {
 	}
 }
 
-// TestCompanionPackInstallPaperDollFiles pins the install allow-list to the
-// validator: every raster the paper-doll sections reference (outfit columns
-// and frames, fills, attachments and their columns, eye sets) installs, and
-// an unreferenced raster beside them still fails the pack.
-func TestCompanionPackInstallPaperDollFiles(t *testing.T) {
+// TestCompanionPackInstallVRMFiles pins the install allow-list to the
+// validator: model.vrm, optional thumbnail, and .vrma animations install, and
+// an unreferenced file beside them fails the pack.
+func TestCompanionPackInstallVRMFiles(t *testing.T) {
 	png8 := companionTestPNG(t, 8, 8)
 	bundle := func(extra ...string) []byte {
 		entries := []companionZipEntry{
 			{name: "marketplace.json", data: companionTestMarket(companionTestEntry("kit", "packs/kit"))},
-			{name: "packs/kit/pack.json", data: []byte(companionKitFixture)},
+			{name: "packs/kit/pack.json", data: companionTestManifest("kit", "model.vrm", `,"thumbnail":"thumb.png","animations":{"wave":"wave.vrma"}`)},
+			{name: "packs/kit/model.vrm", data: syntheticVRM1GLB()},
+			{name: "packs/kit/thumb.png", data: png8},
+			{name: "packs/kit/wave.vrma", data: syntheticVRMAGLB()},
 		}
-		for _, name := range append(append([]string{}, companionKitFiles...), extra...) {
+		for _, name := range extra {
 			entries = append(entries, companionZipEntry{name: "packs/kit/" + name, data: png8})
 		}
 		return companionTestZip(t, entries...)
@@ -791,10 +800,9 @@ func TestCompanionPackInstallPaperDollFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kit := companionListed(result, "kit"); kit == nil || !kit.Installed || kit.Error != nil {
-		t.Fatalf("paper-doll pack: %+v", kit)
+		t.Fatalf("vrm pack: %+v", kit)
 	}
-	want := append([]string{".ws-install.json", "pack.json"}, companionKitFiles...)
-	sort.Strings(want)
+	want := []string{".ws-install.json", "model.vrm", "pack.json", "thumb.png", "wave.vrma"}
 	if got := companionDirFiles(t, filepath.Join(home, "companions", "kit")); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("installed files = %v, want %v", got, want)
 	}
@@ -806,7 +814,7 @@ func TestCompanionPackInstallPaperDollFiles(t *testing.T) {
 	}
 	if kit := companionListed(result, "kit"); kit == nil || kit.Installed || kit.Error == nil ||
 		!strings.HasSuffix(kit.Error.Path, "unused.png") || !strings.Contains(kit.Error.Message, "not referenced") {
-		t.Fatalf("unreferenced raster beside paper-doll files = %+v, want the pack refused", kit)
+		t.Fatalf("unreferenced file beside VRM pack = %+v, want the pack refused", kit)
 	}
 	if _, err := os.Stat(filepath.Join(other, "companions", "kit")); !os.IsNotExist(err) {
 		t.Fatal("a refused pack left a directory")
@@ -849,7 +857,7 @@ func TestCompanionPackInstallStrandedPreviousPack(t *testing.T) {
 	}
 	before := store.snapshot(opts).byID["alpha"].info.Rev
 	entries := companionTestBundle(t, "", "alpha")
-	entries[2].data = companionTestPNG(t, 9, 9)
+	entries[2].data = syntheticVRM0GLB()
 	changed := companionTestZip(t, entries...)
 
 	// The staged pack cannot move in and the previous pack cannot move back.
@@ -1021,7 +1029,7 @@ func companionTestBackupRemovalFails(store *CompanionPackStore, backups bool) {
 
 func companionTestUpdatedAlpha(t *testing.T) []byte {
 	entries := companionTestBundle(t, "", "alpha")
-	entries[2].data = companionTestPNG(t, 9, 9)
+	entries[2].data = syntheticVRM0GLB()
 	return companionTestZip(t, entries...)
 }
 
@@ -1225,57 +1233,5 @@ func TestCompanionArchiveZeroBudgetRefusesWithoutReading(t *testing.T) {
 	}
 	if inflate.left != 0 {
 		t.Fatalf("budget changed: %d", inflate.left)
-	}
-}
-
-// TestCompanionPackInstallClosedEyePlates pins the closed-eye plate install
-// path, and documents the older binary's view: a plate named only by the new
-// keys is not referenced, so the pack is refused; registering it under
-// head.mouths as an eyeclosed-* key restores it.
-func TestCompanionPackInstallClosedEyePlates(t *testing.T) {
-	png8 := companionTestPNG(t, 8, 8)
-	bundle := func(manifest string, files ...string) []byte {
-		entries := []companionZipEntry{
-			{name: "marketplace.json", data: companionTestMarket(companionTestEntry("kit", "packs/kit"))},
-			{name: "packs/kit/pack.json", data: []byte(manifest)},
-		}
-		for _, name := range files {
-			entries = append(entries, companionZipEntry{name: "packs/kit/" + name, data: png8})
-		}
-		return companionTestZip(t, entries...)
-	}
-	files := append(append([]string{}, companionKitFiles...), "closed-l.png", "closed-r.png", "round-closed-l.png", "round-closed-r.png")
-	full := companionClosedFixture(t, nil)
-	result, err := companionTestRun(new(CompanionPackStore), t.TempDir(), bundle(full, files...), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kit := companionListed(result, "kit"); kit == nil || !kit.Installed || kit.Error != nil {
-		t.Fatalf("pack with closed plates: %+v", kit)
-	}
-
-	// What an older validator sees: the new keys are unknown, and the mouth
-	// registration is gone, so the plate files are unreferenced.
-	oldView := strings.NewReplacer(`"closedL":"closed-l.png",`, ``, `"closedR":"closed-r.png"`, `"x":1`,
-		`"closedL":"round-closed-l.png","closedR":"round-closed-r.png",`, ``,
-		`"mouths":{"eyeclosed-kit-L":"closed-l.png","eyeclosed-kit-R":"closed-r.png","eyeclosed-round-L":"round-closed-l.png","eyeclosed-round-R":"round-closed-r.png"}`, `"mouths":{}`).Replace(full)
-	result, err = companionTestRun(new(CompanionPackStore), t.TempDir(), bundle(oldView, files...), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kit := companionListed(result, "kit"); kit == nil || kit.Installed || kit.Error == nil || !strings.Contains(kit.Error.Message, "not referenced") {
-		t.Fatalf("plates named only by unknown keys = %+v, want the pack refused", kit)
-	}
-
-	// The shim form: an older validator ignores the closed keys but still
-	// collects the plates through head.mouths, so the pack installs.
-	shimView := strings.NewReplacer(`"closedL":"closed-l.png",`, ``, `"closedR":"closed-r.png"`, `"x":1`,
-		`"closedL":"round-closed-l.png","closedR":"round-closed-r.png",`, ``).Replace(full)
-	result, err = companionTestRun(new(CompanionPackStore), t.TempDir(), bundle(shimView, files...), nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if kit := companionListed(result, "kit"); kit == nil || !kit.Installed || kit.Error != nil {
-		t.Fatalf("head.mouths registered form: %+v", kit)
 	}
 }

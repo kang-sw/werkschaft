@@ -59,12 +59,10 @@
   color: var(--wb-muted-fg);
   word-break: keep-all;
 }
-.cs-group-head > .kprov,
-.cs-wardrobe-head .kprov {
+.cs-group-head > .kprov {
   flex: 0 0 auto;
 }
-.cs-group-head .origin-pill,
-.cs-wardrobe-head .origin-pill {
+.cs-group-head .origin-pill {
   flex: 0 1 auto;
   padding: 0 10px;
 }
@@ -279,6 +277,9 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--wb-muted) 42%, var(--wb-card));
 }
+.cs-avatar-hero.is-empty {
+  background: color-mix(in srgb, var(--wb-muted) 32%, var(--wb-card));
+}
 .cs-avatar-emblem {
   width: 64px;
   height: 64px;
@@ -289,7 +290,7 @@
   place-items: center;
   flex: none;
 }
-.cs-avatar-emblem.is-2d {
+.cs-avatar-emblem.is-empty {
   background: var(--wb-muted);
   color: var(--wb-muted-fg);
 }
@@ -692,111 +693,7 @@
   margin-top: 3px;
 }
 
-/* Group 4: Contextual 2D Wardrobe */
-.cs-vrm-note {
-  padding: 11px 14px;
-  border: 0;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--wb-muted) 40%, var(--wb-card));
-  color: var(--wb-muted-fg);
-  font-size: 12px;
-  line-height: 1.45;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 14px;
-  flex-wrap: wrap;
-  word-break: keep-all;
-}
-.cs-vrm-note-copy {
-  flex: 1 1 280px;
-  min-width: 0;
-}
-.cs-vrm-note-copy strong {
-  display: block;
-  color: var(--wb-fg);
-  margin-bottom: 2px;
-}
-.cs-wardrobe-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 12px;
-}
-.cs-wardrobe-field {
-  padding: 10px 13px;
-  border: 0;
-  border-radius: 9px;
-  background: var(--cs-surface-2);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.cs-wardrobe-field.full { grid-column: 1 / -1; }
-.cs-wardrobe-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.cs-wardrobe-head label,
-.cs-wardrobe-head .cs-wlbl {
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--wb-fg);
-}
-.cs-slot-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(165px, 1fr));
-  gap: 8px 10px;
-}
-.cs-slot-item {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.cs-slot-item span {
-  font-family: var(--wb-mono);
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--wb-muted-fg);
-}
-.cs-palette-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.cs-swatch-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 9px 4px 5px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--wb-card);
-  cursor: pointer;
-}
-.cs-swatch-chip input[type="color"] {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  cursor: pointer;
-}
-.cs-swatch-chip input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
-.cs-swatch-chip input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 6px; }
-.cs-swatch-meta {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.2;
-}
-.cs-swatch-name { font-size: 11px; font-weight: 700; }
-.cs-swatch-hex { font-family: var(--wb-mono); font-size: 10px; color: var(--wb-muted-fg); }
-
-/* Group 5: Advanced / Authoring (Borderless Tonal Disclosure) */
+/* Group 4: Advanced / Authoring (Borderless Tonal Disclosure) */
 .cs-disclosure-trigger {
   width: 100%;
   border: 0;
@@ -1155,7 +1052,7 @@
   .cs-avatar-emblem { width: 52px; height: 52px; }
   .cs-avatar-emblem svg { width: 28px; height: 28px; }
   .cs-avatar-hero-right { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: flex-start; }
-  .cs-wardrobe-grid, .cs-adv-grid, .cs-mem-doc-grid { grid-template-columns: minmax(0, 1fr); }
+  .cs-adv-grid, .cs-mem-doc-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Companion Agents card (dashboard-settings-companion-agents.js) */

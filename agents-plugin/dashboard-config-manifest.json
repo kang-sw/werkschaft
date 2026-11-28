@@ -96,10 +96,10 @@
     {
       "key": "dashboard.companion_pack",
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-      "default": "default",
+      "pattern": "^([a-z0-9][a-z0-9_-]{0,63})?$",
+      "default": "",
       "default_scope": "global",
-      "description": "Selects the companion pack: default, auto, or a pack ID. Auto selects a pack for the visible session. Only the global value applies."
+      "description": "Selects the active 3D VRM companion pack: empty (none), auto, or a VRM pack ID. Auto selects a matching VRM pack for the visible session. Only the global value applies."
     },
     {
       "key": "dashboard.companion_preset",
