@@ -8,6 +8,8 @@ const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 
 const catalog = JSON.parse(readAssetSource('wsdashboard', 'dashboard-settings-catalog.json'));
+const rowsSource = readAssetSource('wsdashboard', 'dashboard-settings-rows.js');
+const tierMatrixSource = readAssetSource('wsdashboard', 'dashboard-settings-tier-matrix.js');
 const jsSource = readAssetSource('wsdashboard', 'dashboard-settings.js');
 const cssSource = readAssetSource('wsdashboard', 'dashboard-settings.css');
 
@@ -214,7 +216,10 @@ function mountSettings(entries) {
     }
   };
 
-  vm.runInNewContext(jsSource, sandbox, { filename: 'dashboard-settings.js' });
+  vm.createContext(sandbox);
+  vm.runInContext(rowsSource, sandbox, { filename: 'dashboard-settings-rows.js' });
+  vm.runInContext(tierMatrixSource, sandbox, { filename: 'dashboard-settings-tier-matrix.js' });
+  vm.runInContext(jsSource, sandbox, { filename: 'dashboard-settings.js' });
   return { content, requests };
 }
 

@@ -1,0 +1,571 @@
+(function () {
+  "use strict";
+
+  var tierHarnessOrder = ["claude", "codex", "agy", "werk", "pi-rpc"];
+  var tierLabels = {
+    name: "js.settings.tier.name",
+    backend: "js.settings.tier.backend",
+    model: "js.settings.tier.model",
+    effort: "js.settings.tier.effort",
+    source: "js.settings.tier.source"
+  };
+
+  // agent.tier_aliases is deprecated in favor of agent.tier_routing: its
+  // catalog row has the deprecated surface, so no tab renders a control or
+  // counts it. A stored (non-builtin) value surfaces only here, as a banner
+  // on the tier routing page that clears it.
+  var tierAliasesKey = "agent.tier_aliases";
+
+  function create(ctx) {
+    var el = ctx.el;
+    var button = ctx.button;
+    var append = ctx.append;
+    var buckets = ctx.buckets;
+
+    function tr() {
+      return ctx.tr ? ctx.tr.apply(null, arguments) : window.wsT.apply(window, arguments);
+    }
+
+    function getScope() { return ctx.getScope ? ctx.getScope() : ctx.scope; }
+    function getSelection() { return ctx.getSelection ? ctx.getSelection() : ctx.selection; }
+    function getSnapshot() { return ctx.getSnapshot ? ctx.getSnapshot() : ctx.snapshot; }
+    function getAccount() { return ctx.getAccount ? ctx.getAccount() : ctx.account; }
+    function getFocusedTierProvider() { return ctx.getFocusedTierProvider ? ctx.getFocusedTierProvider() : ""; }
+    function setFocusedTierProvider(v) { if (ctx.setFocusedTierProvider) ctx.setFocusedTierProvider(v); }
+
+    function currentSessionHarness() {
+      var snapshot = getSnapshot();
+      var h = snapshot && typeof snapshot.session_harness === "string"
+        ? snapshot.session_harness.trim().toLowerCase() : "";
+      if (!h) {
+        try {
+          var badge = window.parent.document.querySelector(".rail .rs.cur .hb[data-h]") ||
+            window.parent.document.querySelector(".tph-hs .hb[data-h]");
+          if (badge) h = (badge.getAttribute("data-h") || "").trim().toLowerCase();
+        } catch (error) { /* Ignore cross-origin or standalone frame reads. */ }
+      }
+      return tierHarnessOrder.includes(h) ? h : "";
+    }
+
+    function tierHarnessChoices(entries) {
+      var seen = new Set(entries.map(function (entry) { return entry.selectors.harness; }).filter(function (h) {
+        return h && h !== "default";
+      }));
+      return tierHarnessOrder.filter(function (h) { return seen.has(h); }).concat(
+        [...seen].filter(function (h) { return !tierHarnessOrder.includes(h); }).sort()
+      );
+    }
+
+    function activeTierBucket(entries) {
+      var choices = tierHarnessChoices(entries);
+      var active = buckets.get("agents.tier");
+      if (choices.includes(active)) return active;
+      var sessionH = currentSessionHarness();
+      if (sessionH && choices.includes(sessionH)) return sessionH;
+      return choices[0] || "";
+    }
+
+    function isTierUnconfigured(entry) {
+      if (!entry || entry.key !== "agents.tier") return false;
+      var scope = getScope();
+      var val = scope === "builtin" ? entry.default : (ctx.rows.selected(entry) ?? entry.value);
+      return !val || (!val.backend && !val.model);
+    }
+
+    function tierHarnessSummary(harness, entries) {
+      var scope = getScope();
+      var matching = entries.filter(function (entry) { return entry.selectors.harness === harness; });
+      var ownCount = 0;
+      var otherScopes = [];
+      var otherCount = 0;
+      var allUnset = matching.length > 0;
+      var models = [];
+      var cb = window.WsSettingsCombobox;
+      for (var entry of matching) {
+        if (!isTierUnconfigured(entry)) allUnset = false;
+        var val = scope === "builtin" ? entry.default : (ctx.rows.selected(entry) ?? entry.value);
+        if (val && val.model) {
+          var modelText = cb ? cb.modelKey(val.model, val.provider) : val.model;
+          if (modelText && !models.includes(modelText)) models.push(modelText);
+        }
+        if (scope !== "builtin" && ctx.rows.selected(entry) !== undefined) {
+          ownCount++;
+        } else {
+          var hasOther = false;
+          for (var layer of entry.layers) {
+            if (layer.scope !== "builtin" && layer.scope !== scope && layer.selected !== undefined) {
+              hasOther = true;
+              if (!otherScopes.includes(layer.scope)) otherScopes.push(layer.scope);
+            }
+          }
+          if (hasOther) otherCount++;
+        }
+      }
+      var badgeKind = "builtin";
+      var badgeText = tr("js.settings.builtin_title");
+      var overrideCount = ownCount > 0 ? ownCount : otherCount;
+      var overrideScopes = ownCount > 0 ? [scope] : otherScopes;
+      if (overrideCount > 0) {
+        badgeKind = "ov";
+        badgeText = overrideScopes.length === 1
+          ? tr("js.settings.tier.badge_overrides", ctx.scopeName(overrideScopes[0]), overrideCount)
+          : tr("js.settings.tier.badge_overrides_multi", overrideCount);
+      } else if (allUnset) {
+        badgeKind = "unset";
+        badgeText = tr("js.settings.tier.unconfigured");
+      }
+      return {
+        badgeKind: badgeKind,
+        badgeText: badgeText,
+        overrideCount: overrideCount,
+        overrideScopes: overrideScopes,
+        allUnset: allUnset,
+        modelsText: models.length ? models.join(" · ") : tr("js.settings.tier.model_required")
+      };
+    }
+
+    function legacyDefaultOverrides(entries) {
+      var items = [];
+      for (var entry of entries) {
+        if (entry.selectors.harness !== "default") continue;
+        for (var layer of entry.layers) {
+          if (layer.scope === "builtin" || layer.selected === undefined) continue;
+          items.push({
+            entry: entry,
+            tier: entry.selectors.tier,
+            scope: layer.scope,
+            value: layer.selected
+          });
+        }
+      }
+      return items;
+    }
+
+    function formatLegacyOverride(item) {
+      var val = item.value || {};
+      var target = [val.backend, val.model].filter(Boolean).join(" / ") || ctx.shownValue(val, item.entry.key);
+      return item.tier + " → " + target + " (" + ctx.scopeName(item.scope) + ")";
+    }
+
+    function tierRow(entry, spec, onMutated) {
+      var scope = getScope();
+      var account = getAccount();
+      var rows = ctx.rows;
+      var canEdit = ctx.editable(entry, spec), group = el("tbody", "tier-entry" + rows.rowClass(entry, canEdit));
+      group.dataset.configKey = entry.key;
+      group.dataset.settingsTier = entry.selectors.tier;
+      var unset = isTierUnconfigured(entry);
+      if (unset) group.dataset.tierUnconfigured = "1";
+      var row = el("tr", "tier-main-row"), secondary = el("tr", "tier-secondary");
+      var cell = el("td", "tname", entry.selectors.tier);
+      var fields = ["backend", "model", "effort"];
+      var value = (scope === "builtin" ? entry.default : rows.selected(entry) ?? entry.value) || {};
+      var combos = {};
+      var cb = window.WsSettingsCombobox;
+      var inputs = fields.map(function (field) {
+        var input = rows.textInput(field === "model" ? cb.modelKey(value.model, value.provider) : value[field], entry.selectors.tier + " · " + tr(tierLabels[field]), !canEdit);
+        if (unset) {
+          if (field === "backend") input.placeholder = entry.selectors.harness;
+          else if (field === "model") {
+            input.placeholder = tr("js.settings.tier.unset_model_placeholder");
+            input.classList.add("is-unset");
+          } else if (field === "effort") input.placeholder = "—";
+        }
+        var combo = cb.attach(input, {
+          getOptions: function () {
+            if (field === "backend") return cb.backendOptions();
+            var backendVal = (inputs[0] ? inputs[0].value : value.backend) || entry.selectors.harness;
+            return field === "model"
+              ? cb.modelOptions(backendVal)
+              : cb.effortOptions(backendVal);
+          }
+        });
+        combos[field] = combo;
+        row.append(el("td"));
+        row.lastChild.append(combo.node);
+        return input;
+      });
+      inputs[0].addEventListener("input", function () {
+        combos.model.refresh();
+        combos.effort.refresh();
+      });
+      row.prepend(cell);
+      if (account && entry.selectors.harness === "werk") {
+        var remedy = el("div", "account-tier-remedy");
+        var modelCell = row.children[2];
+        modelCell.append(remedy);
+        function syncProvider() {
+          var focusedTierProvider = getFocusedTierProvider();
+          var backend = inputs[0].value.trim().toLowerCase() || "werk";
+          var model = cb.modelSelection(inputs[1].value, value.provider);
+          var provider = backend === "werk" && model.model ? model.provider || "openrouter" : "";
+          remedy.dataset.accountTierProvider = provider;
+          ctx.syncAccountRemedy(remedy);
+          var highlighted = !!focusedTierProvider && (provider === focusedTierProvider ||
+            focusedTierProvider === "local" && provider.startsWith("local/"));
+          row.classList.toggle("account-focus", highlighted);
+          if (highlighted) row.tabIndex = -1;
+          else row.removeAttribute("tabindex");
+        }
+        inputs[0].addEventListener("input", syncProvider);
+        inputs[1].addEventListener("input", syncProvider);
+        syncProvider();
+      }
+      var status = el("span", "hint");
+      status.setAttribute("role", "status");
+      var submit = rows.makeSubmit(entry, group, status, function (fresh) {
+        group.replaceWith(tierRow(fresh, spec, onMutated));
+        if (onMutated) onMutated();
+      });
+      var layerTr = null;
+      function syncTierDrawer(expanded, drawerId) {
+        prov.pill.querySelector(".chev").textContent = expanded ? "▴" : "▾";
+        if (expanded) {
+          if (!layerTr) {
+            layerTr = el("tr", "layer-tr");
+            var td = el("td");
+            td.colSpan = 5;
+            td.append(rows.buildLayerDrawer(entry, spec, drawerId));
+            layerTr.append(td);
+          }
+          layerTr.hidden = false;
+          if (!layerTr.isConnected) row.after(layerTr);
+        } else if (layerTr) {
+          layerTr.hidden = true;
+        }
+      }
+      var prov = rows.provenance(entry, spec, canEdit, function () { submit("reset"); }, syncTierDrawer);
+      var provCell = el("div", "tier-prov-cell");
+      var save = null;
+      function syncSecondary() {
+        secondary.hidden = !status.textContent && !secondary.querySelector(".inline-warn");
+      }
+      if (canEdit) {
+        save = button("save-btn", tr("js.settings.save"), function () {
+          var next = Object.fromEntries(fields.map(function (field, i) { return [field, inputs[i].value]; }));
+          var backend = next.backend.trim().toLowerCase() || entry.selectors.harness;
+          var selection = cb.modelSelection(next.model, value.provider);
+          if (entry.selectors.harness !== "werk" || backend !== "werk") selection.provider = "";
+          Object.assign(next, selection);
+          submit("set", next).then(syncSecondary, syncSecondary);
+        });
+        save.disabled = true;
+        group.addEventListener("input", function () {
+          save.disabled = false;
+        });
+        provCell.append(save);
+      }
+      provCell.append(prov.node);
+      row.append(append(el("td"), provCell));
+
+      var actions = append(el("td"), status, ...rows.renderWarnings(entry));
+      actions.colSpan = 5;
+      secondary.append(actions);
+      syncSecondary();
+      group.append(row);
+      if (prov.isOpen) syncTierDrawer(true, prov.drawerId);
+      group.append(secondary);
+      return group;
+    }
+
+    function renderTier(entries, spec) {
+      var scope = getScope();
+      var selection = getSelection();
+      var rows = ctx.rows;
+      var wrapper = el("div", "tier-section");
+      var currentEntries = function () { return rows.group(spec.key); };
+      var choices = tierHarnessChoices(entries);
+      var active = activeTierBucket(entries);
+      var sessionH = currentSessionHarness();
+      var card = el("div", "sgroup tier-group" + (!entries.some(function (e) { return ctx.editable(e, spec); }) ? " disabled" : ""));
+      var headingLine = append(el("div", "klabel-line"), el("b", "klabel", tr(spec.label)),
+        el("code", "skey", spec.key), el("span", "tag bucket", tr("js.settings.bucket.tag")));
+      var firstVisible = entries.find(function (entry) { return entry.selectors.harness === active && ctx.matches(entry, spec); });
+      if (firstVisible && !ctx.editable(firstVisible, spec)) {
+        headingLine.append(el("span", "tag lock", rows.reasonLabel(firstVisible, spec)));
+      }
+      var heading = append(el("div", "kmeta"), headingLine, el("p", "kdesc", tr(spec.description)));
+
+      var tabBar = el("div", "tier-htabs");
+      tabBar.setAttribute("role", "tablist");
+      tabBar.setAttribute("aria-label", tr("js.settings.tier.harness_select"));
+      var tabNodes = new Map();
+
+      choices.forEach(function (choice) {
+        var badgeEl = el("span", "tier-htab-badge");
+        var subEl = el("div", "tier-htab-sub");
+        var hBadge = el("span", "hb");
+        hBadge.dataset.h = choice;
+        hBadge.setAttribute("aria-hidden", "true");
+        var tab = button("tier-htab", "", function () {
+          if (choice === active) return;
+          active = choice;
+          setFocusedTierProvider("");
+          buckets.set(spec.key, choice);
+          syncTabSelection();
+          syncActiveBar();
+          syncTable();
+        });
+        tab.setAttribute("role", "tab");
+        tab.dataset.bucketKey = spec.key;
+        tab.dataset.settingsBucket = choice;
+        tab.append(
+          append(el("div", "tier-htab-top"), append(el("span", "tier-htab-id"), hBadge, rows.bucketName(choice)), badgeEl),
+          subEl
+        );
+        tabNodes.set(choice, { tab: tab, badge: badgeEl, sub: subEl });
+        tabBar.append(tab);
+      });
+
+      var top = append(el("div", "tier-group-head"), append(el("div", "tier-head-top"), heading), tabBar);
+      var activeBar = el("div", "tier-active-bar");
+      var activeBarBadge = el("span", "hb");
+      activeBarBadge.setAttribute("aria-hidden", "true");
+      var activeBarTitle = el("strong", "");
+      var activeBarNote = el("span", "tier-active-note");
+      activeBar.append(append(el("span", "tier-active-title"), activeBarBadge, activeBarTitle), activeBarNote);
+
+      var table = el("table", "tier-tbl");
+      var colgroup = el("colgroup");
+      ["78px", "120px", "", "108px", "232px"].forEach(function (w) {
+        var col = el("col");
+        if (w) col.style.width = w;
+        colgroup.append(col);
+      });
+      var headers = ["name", "backend", "model", "effort", "source"].map(function (key) {
+        var th = el("th", "", tr(tierLabels[key]));
+        th.scope = "col";
+        return th;
+      });
+      table.append(colgroup, append(el("thead"), append(el("tr"), ...headers)));
+
+      function syncTabCard(choice) {
+        var refs = tabNodes.get(choice);
+        if (!refs) return;
+        var sum = tierHarnessSummary(choice, currentEntries());
+        refs.badge.className = "tier-htab-badge " + sum.badgeKind;
+        refs.badge.textContent = sum.badgeText;
+        refs.sub.textContent = sum.modelsText;
+        refs.sub.title = sum.modelsText;
+      }
+
+      function syncTabSelection() {
+        tabNodes.forEach(function (refs, choice) {
+          refs.tab.setAttribute("aria-selected", String(choice === active));
+        });
+      }
+
+      function syncActiveBar() {
+        if (!active) {
+          activeBar.hidden = true;
+          return;
+        }
+        activeBar.hidden = false;
+        activeBarBadge.dataset.h = active;
+        activeBarTitle.textContent = tr("js.settings.tier.matrix_title", rows.bucketName(active));
+        var sum = tierHarnessSummary(active, currentEntries());
+        var parts = [];
+        if (sessionH && sessionH === active) parts.push(tr("js.settings.tier.current_session"));
+        if (sum.allUnset) {
+          parts.push(tr("js.settings.tier.unconfigured_hint"));
+        } else if (sum.overrideCount > 0) {
+          parts.push(tr("js.settings.tier.overrides_active", sum.overrideScopes.map(ctx.scopeName).join(", "), sum.overrideCount));
+        } else {
+          parts.push(tr("js.settings.tier.builtin_active"));
+        }
+        activeBarNote.textContent = parts.join(" · ");
+      }
+
+      function onTierMutated() {
+        syncTabCard(active);
+        syncActiveBar();
+        syncLegacyBanner();
+      }
+
+      function syncTable() {
+        var account = getAccount();
+        if (account && active === "werk") account.ensureEndpoints();
+        Array.from(table.querySelectorAll("tbody")).forEach(function (tb) { tb.remove(); });
+        var visible = currentEntries().filter(function (entry) {
+          return entry.selectors.harness === active && ctx.matches(entry, spec);
+        });
+        visible.forEach(function (entry) {
+          table.append(tierRow(entry, spec, onTierMutated));
+        });
+      }
+
+      function legacyClearTarget(itemScope) {
+        var target = rows.preferenceTarget(itemScope);
+        if (target) return target;
+        if (itemScope === "project") {
+          return { scope: "project", target: "", context: selection.context };
+        }
+        return null;
+      }
+
+      var legacyBanner = null;
+      function syncLegacyBanner() {
+        var items = legacyDefaultOverrides(currentEntries());
+        if (!items.length) {
+          if (legacyBanner) {
+            legacyBanner.remove();
+            legacyBanner = null;
+          }
+          return;
+        }
+        var banner = el("div", "tier-legacy");
+        banner.setAttribute("role", "status");
+        banner.dataset.settingsTierLegacy = "1";
+        var summary = items.map(formatLegacyOverride).join(", ");
+        var text = el("span", "tier-legacy-text", tr("js.settings.tier.legacy_default_banner", items.length, summary));
+        var clearable = items.filter(function (item) { return Boolean(legacyClearTarget(item.scope)); });
+        var errHint = el("span", "hint err");
+        var clearBtn = button("tier-legacy-btn", tr("js.settings.tier.legacy_default_clear"), async function () {
+          if (clearBtn.disabled) return;
+          clearBtn.disabled = true;
+          clearBtn.textContent = tr("js.settings.tier.legacy_default_clearing");
+          errHint.textContent = "";
+          var mutated = false;
+          var snapshot = getSnapshot();
+          try {
+            for (var item of clearable) {
+              var target = legacyClearTarget(item.scope);
+              if (!target) continue;
+              var result = await ctx.request("/api/config/reset", Object.assign({}, target, {
+                key: spec.key,
+                selectors: { tier: item.tier, harness: "default" }
+              }));
+              if (result && result.entry) {
+                mutated = true;
+                var affected = new Map((result.affected_entries || [result.entry]).map(function (it) { return [rows.entryID(it), it]; }));
+                snapshot.entries = snapshot.entries.map(function (it) {
+                  var fresh = affected.get(rows.entryID(it));
+                  return fresh ? Object.assign({}, fresh, { editable: it.editable, disabled_reason: it.disabled_reason }) : it;
+                });
+              }
+            }
+            ctx.renderCounts();
+            choices.forEach(syncTabCard);
+            syncActiveBar();
+            syncTable();
+            syncLegacyBanner();
+          } catch (error) {
+            if (mutated) {
+              ctx.renderCounts();
+              choices.forEach(syncTabCard);
+              syncActiveBar();
+              syncTable();
+            }
+            clearBtn.disabled = false;
+            clearBtn.textContent = tr("js.settings.tier.legacy_default_clear");
+            errHint.textContent = rows.statusText(error.code);
+          }
+        });
+        clearBtn.dataset.settingsTierLegacyClear = "1";
+        clearBtn.disabled = scope === "builtin" || !clearable.length;
+        banner.append(text, clearBtn);
+        if (errHint) banner.append(errHint);
+        if (legacyBanner) legacyBanner.replaceWith(banner);
+        else wrapper.append(banner);
+        legacyBanner = banner;
+      }
+
+      choices.forEach(syncTabCard);
+      syncTabSelection();
+      syncActiveBar();
+      syncTable();
+      card.append(top, activeBar, append(el("div", "tier-scroll"), table));
+      wrapper.append(card);
+      syncLegacyBanner();
+      return wrapper;
+    }
+
+    // tierRoutingRow is the agent.tier_routing graph editor
+    // (dashboard-settings-tiers.js); a save refreshes this row's entry.
+    function tierRoutingRow(entry, spec) {
+      var rows = ctx.rows;
+      return window.WsSettingsTierRouting.render({
+        entry: entry, editable: ctx.editable(entry, spec), label: tr(spec.label), description: tr(spec.description),
+        lockText: rows.reasonLabel(entry, spec),
+        onSaved: function (result) {
+          if (!result || !result.entry) return;
+          var snapshot = getSnapshot();
+          var affected = new Map((result.affected_entries || [result.entry]).map(item => [rows.entryID(item), item]));
+          snapshot.entries = snapshot.entries.map(item => affected.get(rows.entryID(item)) || item);
+          ctx.renderCounts();
+        }
+      });
+    }
+
+    function tierAliasOverrides() {
+      var snapshot = getSnapshot();
+      var items = [];
+      for (var entry of snapshot ? snapshot.entries : []) {
+        if (entry.key !== tierAliasesKey) continue;
+        for (var layer of entry.layers) {
+          if (layer.scope === "builtin" || layer.selected === undefined) continue;
+          items.push({entry: entry, scope: layer.scope, value: layer.selected});
+        }
+      }
+      return items;
+    }
+
+    function tierAliasesBanner() {
+      var scope = getScope();
+      var rows = ctx.rows;
+      var items = tierAliasOverrides();
+      if (!items.length) return null;
+      var banner = el("div", "tier-legacy tier-aliases-legacy");
+      banner.setAttribute("role", "status");
+      banner.dataset.settingsTierAliases = "1";
+      var summary = items.map(function (item) {
+        return ctx.shownValue(item.value, item.entry.key) + " (" + ctx.scopeName(item.scope) + ")";
+      }).join(", ");
+      var text = el("span", "tier-legacy-text", tr("js.settings.tier_routing.aliases_banner", summary));
+      var clearable = items.filter(function (item) { return Boolean(rows.preferenceTarget(item.scope)); });
+      var errHint = el("span", "hint err");
+      var clearBtn = button("tier-legacy-btn", tr("js.settings.tier_routing.aliases_clear"), async function () {
+        if (clearBtn.disabled) return;
+        clearBtn.disabled = true;
+        clearBtn.textContent = tr("js.settings.tier.legacy_default_clearing");
+        errHint.textContent = "";
+        var snapshot = getSnapshot();
+        try {
+          for (var item of clearable) {
+            var result = await ctx.request("/api/config/reset", Object.assign({}, rows.preferenceTarget(item.scope), {
+              key: tierAliasesKey, selectors: item.entry.selectors
+            }));
+            if (!result || !result.entry) continue;
+            var affected = new Map((result.affected_entries || [result.entry]).map(function (it) { return [rows.entryID(it), it]; }));
+            snapshot.entries = snapshot.entries.map(function (it) {
+              var fresh = affected.get(rows.entryID(it));
+              return fresh ? Object.assign({}, fresh, {editable: it.editable, disabled_reason: it.disabled_reason}) : it;
+            });
+          }
+          ctx.renderCounts();
+          var next = tierAliasesBanner();
+          if (next) banner.replaceWith(next);
+          else banner.remove();
+        } catch (error) {
+          ctx.renderCounts();
+          clearBtn.disabled = false;
+          clearBtn.textContent = tr("js.settings.tier_routing.aliases_clear");
+          errHint.textContent = rows.statusText(error.code);
+        }
+      });
+      clearBtn.dataset.settingsTierAliasesClear = "1";
+      clearBtn.disabled = scope === "builtin" || !clearable.length;
+      banner.append(text, clearBtn, errHint);
+      return banner;
+    }
+
+    return {
+      isTierUnconfigured: isTierUnconfigured,
+      renderTier: renderTier,
+      tierRoutingRow: tierRoutingRow,
+      tierAliasesBanner: tierAliasesBanner
+    };
+  }
+
+  window.WsSettingsTierMatrix = { create: create };
+})();

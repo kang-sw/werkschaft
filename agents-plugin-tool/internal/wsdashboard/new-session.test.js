@@ -54,9 +54,9 @@ function makeEnv(opts = {}) {
     railPost: opts.railPost || (() => {})
   };
   vm.createContext(c);
-  const source = fs.readFileSync(__dirname + '/assets/dashboard-leads.js', 'utf8');
+  const source = fs.readFileSync(__dirname + '/assets/dashboard-lead-permissions.js', 'utf8');
   const modal = fs.readFileSync(__dirname + '/assets/dashboard-new-session.js', 'utf8');
-  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source.slice(0, source.indexOf('  // The session menu of the viewed hosted session')) + modal, c);
+  vm.runInContext(fs.readFileSync(__dirname + '/assets/dashboard-tier-picker.js', 'utf8') + source + modal, c);
   const p = c.rpLeadMake(), btn = new Element('button');
   const all = (el, pred) => [ ...(pred(el) ? [el] : []), ...el.children.flatMap(x => all(x, pred)) ];
   const find = (el, pred) => all(el, pred)[0];
