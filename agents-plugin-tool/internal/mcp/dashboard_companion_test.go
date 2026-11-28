@@ -36,7 +36,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			t.Errorf("%s is not a companion key registered global-only", key)
 		}
 	}
-	defaults := wsdashboard.CompanionConfig{Director: "rules", Pack: "default", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	defaults := wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	for _, tc := range []struct {
 		name, overrides string
 		want            wsdashboard.CompanionConfig
@@ -45,10 +45,10 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 		{"valid", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_director":"agent",` +
 			`"dashboard.companion_agent_cooldown_seconds":"45","dashboard.companion_agent_hourly_cap":"120",` +
 			`"dashboard.companion_sources":"https://example.invalid/a.git https://example.invalid/b.zip"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "agent", Pack: "default", Preset: "werkschaft-d1", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
+			wsdashboard.CompanionConfig{Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 45, AgentHourlyCap: 120,
 				Sources: "https://example.invalid/a.git https://example.invalid/b.zip"}},
 		{"bounds", `{"overrides":{"dashboard.companion_agent_cooldown_seconds":"10","dashboard.companion_agent_hourly_cap":"1"}}`,
-			wsdashboard.CompanionConfig{Director: "rules", Pack: "default", Preset: "werkschaft-d1", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
+			wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 10, AgentHourlyCap: 1}},
 		{"invalid stored values fall back to defaults", `{"overrides":{"dashboard.companion_enabled":"maybe",` +
 			`"dashboard.companion_director":"sidecar","dashboard.companion_agent_cooldown_seconds":"9",` +
 			`"dashboard.companion_agent_hourly_cap":"121"}}`, defaults},
@@ -56,7 +56,7 @@ func TestCompanionConfigTypedValues(t *testing.T) {
 			`"dashboard.companion_director":"lead-tool","dashboard.companion_agent_cooldown_seconds":"soon",` +
 			`"dashboard.companion_agent_hourly_cap":""}}`, defaults},
 		{"one invalid value leaves its neighbors", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_agent_hourly_cap":"0"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "rules", Pack: "default", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := wsconfig.Options{CacheHome: t.TempDir(), ConfigHome: t.TempDir()}
@@ -210,7 +210,7 @@ func TestCompanionGlobalOnly(t *testing.T) {
 	if err := tune.Set(wsdashboard.CompanionPackKey, "../invalid", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := dashboardCompanionConfig(catalog, opts); err != nil || got.Pack != "default" {
+	if got, err := dashboardCompanionConfig(catalog, opts); err != nil || got.Pack != "" {
 		t.Fatalf("invalid persisted pack resolved to %q, %v", got.Pack, err)
 	}
 	path, err := wsconfig.GlobalPath(opts)
@@ -272,7 +272,7 @@ func TestCompanionStdioHandoff(t *testing.T) {
 		t.Cleanup(func() { _ = conn.Close() })
 		return conn
 	}
-	want := wsdashboard.CompanionConfig{Director: "rules", Pack: "default", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
+	want := wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}
 	stream, disconnected := open(), open()
 	expectCompanion(t, stream, want)
 	expectCompanion(t, disconnected, want)
