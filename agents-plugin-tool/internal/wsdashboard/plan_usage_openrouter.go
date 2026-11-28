@@ -112,6 +112,11 @@ func (s *planUsageStore) refreshOpenRouter() {
 
 	go func() {
 		defer s.probes.Done()
+		defer func() {
+			s.mu.Lock()
+			s.openRouterProbing = false
+			s.mu.Unlock()
+		}()
 		ctx, cancel := context.WithTimeout(parentCtx, 15*time.Second)
 		defer cancel()
 		snap, err := store.ProbeOpenRouterUsage(ctx)
@@ -125,7 +130,6 @@ func (s *planUsageStore) refreshOpenRouter() {
 		)
 
 		s.mu.Lock()
-		s.openRouterProbing = false
 		if s.closed || latestGen != gen || s.openRouterGen != gen {
 			s.mu.Unlock()
 			return
@@ -149,48 +153,47 @@ func (s *planUsageStore) refreshOpenRouter() {
 						asOf = now.UnixMilli()
 					}
 					bucketStart := wsmeta.FloorWerkBucketStart(asOf)
-					var topupDelta float64
-					if s.openRouterHasPrevCred && tc > s.openRouterPrevCredits+1e-6 {
-						topupDelta = tc - s.openRouterPrevCredits
-					}
-					s.openRouterPrevCredits = tc
-					s.openRouterHasPrevCred = true
-
 					if bucketStart > 0 {
 						if s.openRouterBuckets == nil {
 							s.openRouterBuckets = map[int64]wsmeta.OpenRouterBalanceBucket{}
 						}
 						prev, existed := s.openRouterBuckets[bucketStart]
-						next := wsmeta.OpenRouterBalanceBucket{
-							BucketStart:  bucketStart,
-							BalanceUSD:   bal,
-							TotalCredits: tc,
-							TotalUsage:   tu,
-							TopupUSD:     prev.TopupUSD + topupDelta,
-							UpdatedAt:    asOf,
-						}
-						if next.UpdatedAt < prev.UpdatedAt {
-							next.UpdatedAt = prev.UpdatedAt
-						}
-						changed := !existed ||
-							math.Abs(next.BalanceUSD-prev.BalanceUSD) > 1e-9 ||
-							math.Abs(next.TotalCredits-prev.TotalCredits) > 1e-9 ||
-							math.Abs(next.TotalUsage-prev.TotalUsage) > 1e-9 ||
-							math.Abs(next.TopupUSD-prev.TopupUSD) > 1e-9
-						s.openRouterBuckets[bucketStart] = next
-						pruneBefore := werkRetentionCutoffMs(now.UnixMilli())
-						if pruneBefore > 0 {
-							for bs := range s.openRouterBuckets {
-								if bs < pruneBefore {
-									delete(s.openRouterBuckets, bs)
+						if !existed || asOf >= prev.UpdatedAt {
+							var topupDelta float64
+							if s.openRouterHasPrevCred && tc > s.openRouterPrevCredits+1e-6 {
+								topupDelta = tc - s.openRouterPrevCredits
+							}
+							s.openRouterPrevCredits = tc
+							s.openRouterHasPrevCred = true
+
+							next := wsmeta.OpenRouterBalanceBucket{
+								BucketStart:  bucketStart,
+								BalanceUSD:   bal,
+								TotalCredits: tc,
+								TotalUsage:   tu,
+								TopupUSD:     prev.TopupUSD + topupDelta,
+								UpdatedAt:    asOf,
+							}
+							changed := !existed ||
+								math.Abs(next.BalanceUSD-prev.BalanceUSD) > 1e-9 ||
+								math.Abs(next.TotalCredits-prev.TotalCredits) > 1e-9 ||
+								math.Abs(next.TotalUsage-prev.TotalUsage) > 1e-9 ||
+								math.Abs(next.TopupUSD-prev.TopupUSD) > 1e-9
+							s.openRouterBuckets[bucketStart] = next
+							pruneBefore := werkRetentionCutoffMs(now.UnixMilli())
+							if pruneBefore > 0 {
+								for bs := range s.openRouterBuckets {
+									if bs < pruneBefore {
+										delete(s.openRouterBuckets, bs)
+									}
 								}
 							}
-						}
-						if changed && s.meta != nil {
-							persistMeta = s.meta
-							persistBucket = next
-							persistPrune = pruneBefore
-							shouldPersist = true
+							if changed && s.meta != nil {
+								persistMeta = s.meta
+								persistBucket = next
+								persistPrune = pruneBefore
+								shouldPersist = true
+							}
 						}
 					}
 				}

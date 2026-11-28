@@ -326,3 +326,149 @@ func TestPlanUsageOpenRouterBalanceBucketsTopUpDetectionAndKeyRotation(t *testin
 		t.Fatalf("first probe after restart must not fabricate top-up: %+v", whAfter)
 	}
 }
+
+func TestPlanUsageOpenRouterProbeSerializationAndStaleTimestampGuard(t *testing.T) {
+	ctx := context.Background()
+	dir := filepath.Join(t.TempDir(), "dashboard")
+	commitEntered := make(chan struct{})
+	releaseCommit := make(chan struct{})
+	var blockOnce sync.Once
+	var blocking atomic.Bool
+
+	meta, err := wsmeta.Open(dir, wsmeta.Options{
+		CheckpointIdle: -1,
+		Observe: func(stage string) {
+			if stage == "before-commit" && blocking.Load() {
+				blockOnce.Do(func() {
+					close(commitEntered)
+					<-releaseCommit
+				})
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := meta.Cutover(ctx, wsmeta.CutoverOptions{}); err != nil {
+		_ = meta.Close()
+		t.Fatal(err)
+	}
+	snap, err := meta.Load(ctx)
+	if err != nil {
+		_ = meta.Close()
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 11, 29, 4, 0, 0, 0, time.UTC)
+	var nowMu sync.Mutex
+	s := newPlanUsageStoreFromMeta(dir, t.TempDir(), func(string) string { return "" }, meta, snap)
+	s.now = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
+	s.openRouterDebounce = time.Minute
+
+	fake := &fakeOpenRouterStore{
+		configured: true,
+		masked:     "sk-or-***5555",
+		gen:        1,
+		snap: wscred.OpenRouterUsageSnapshot{
+			Credits: &wscred.OpenRouterCredits{TotalCredits: 150, TotalUsage: 60},
+			AsOf:    now.UnixMilli(),
+		},
+	}
+	s.credentials = fake
+
+	// Pause Probe 1 inside SQLite persistence (after s.mu.Unlock()).
+	blocking.Store(true)
+	s.refreshOpenRouter()
+	<-commitEntered
+
+	// While Probe 1 is still persisting, invalidateSlots() + concurrent refreshOpenRouter()
+	// must NOT launch overlapping probes because openRouterProbing stays true until persistence completes.
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			s.invalidateSlots()
+			s.refreshOpenRouter()
+		}()
+	}
+	wg.Wait()
+
+	fake.mu.Lock()
+	callsDuringPersist := fake.calls
+	fake.mu.Unlock()
+	if callsDuringPersist != 1 {
+		close(releaseCommit)
+		s.close(ctx)
+		_ = meta.Close()
+		t.Fatalf("expected openRouterProbing to serialize persistence (1 call), got %d", callsDuringPersist)
+	}
+
+	// Interactive RAM reads must still succeed without blocking on SQLite persistence.
+	if entries := s.entries(); len(entries) != 1 || entries[0].OpenRouter == nil || entries[0].OpenRouter.Balance == nil || *entries[0].OpenRouter.Balance != 90 {
+		close(releaseCommit)
+		s.close(ctx)
+		_ = meta.Close()
+		t.Fatalf("expected non-blocking RAM read with balance 90 during SQLite persist, got %+v", entries)
+	}
+
+	// Unblock Probe 1 and wait for completion.
+	close(releaseCommit)
+	s.probes.Wait()
+
+	// Probe 2 returns an out-of-order stale AsOf timestamp for the same 3h bucket:
+	// neither RAM nor SQLite may regress to stale balance/credits.
+	s.invalidateSlots()
+	fake.mu.Lock()
+	fake.snap = wscred.OpenRouterUsageSnapshot{
+		Credits: &wscred.OpenRouterCredits{TotalCredits: 100, TotalUsage: 70},
+		AsOf:    now.Add(-30 * time.Second).UnixMilli(),
+	}
+	fake.mu.Unlock()
+	s.refreshOpenRouter()
+	s.probes.Wait()
+
+	wh := s.werkHistoryView(now.UnixMilli())
+	if wh == nil || len(wh.BalanceBuckets) != 1 || math.Abs(wh.BalanceBuckets[0].Balance-90) > 1e-9 || math.Abs(wh.BalanceBuckets[0].TotalCredits-150) > 1e-9 {
+		s.close(ctx)
+		_ = meta.Close()
+		t.Fatalf("stale probe regressed RAM balance bucket: %+v", wh)
+	}
+
+	// Probe 3 with newer AsOf advances both RAM and SQLite cleanly.
+	nowMu.Lock()
+	now = now.Add(2 * time.Minute)
+	now3 := now
+	nowMu.Unlock()
+	fake.mu.Lock()
+	fake.snap = wscred.OpenRouterUsageSnapshot{
+		Credits: &wscred.OpenRouterCredits{TotalCredits: 150, TotalUsage: 65},
+		AsOf:    now3.UnixMilli(),
+	}
+	fake.mu.Unlock()
+	s.refreshOpenRouter()
+	s.probes.Wait()
+
+	s.close(ctx)
+	if err := meta.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := wsmeta.Open(dir, wsmeta.Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	reloaded, err := reopened.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucketStart := wsmeta.FloorWerkBucketStart(now3.UnixMilli())
+	got := reloaded.OpenRouterBalanceBuckets[bucketStart]
+	if math.Abs(got.BalanceUSD-85) > 1e-9 || math.Abs(got.TotalUsage-65) > 1e-9 || got.UpdatedAt != now3.UnixMilli() {
+		t.Fatalf("reloaded balance bucket mismatch after newer probe: %+v", got)
+	}
+}
