@@ -571,3 +571,99 @@ test('Bundle A-2 charts & popover: stacked compositor layers, conditional setPre
   assert.equal(env.rafs[2].cancelled, true);
 });
 
+test('Bundle A-2 Werk v3 perf: zero hover transitions, .up-w-cpanel containment, deferred hidden SVG render, .up-cstage count=2, and rAF-coalesced translate3d pointermove', async () => {
+  const usageCss = readAsset('usage.css');
+  assert.doesNotMatch(usageCss, /\.(12|15)s\b/, 'usage.css must not declare .12s/.15s hover transitions');
+  for (const sel of ['.up-w-tab', '.up-w-as-opt', '.up-w-lr', '.up-w-dslice', '.up-w-fchip', '.up-w-bar', '.up-w-strata-band', '.up-w-strata-line', '.up-gtab']) {
+    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const rule = usageCss.match(new RegExp(escaped + '\\s*\\{[^}]*\\}'));
+    if (rule) assert.doesNotMatch(rule[0], /transition\s*:/, `${sel} must not declare transition`);
+  }
+  assert.match(usageCss, /\.up-w-cpanel\s*\{[^}]*contain:\s*layout style;[^}]*transform:\s*translateZ\(0\);/);
+  assert.match(usageCss, /\.up-w-crs\s*\{[^}]*will-change:\s*transform;/);
+  assert.match(usageCss, /\.up-w-tip\s*\{[^}]*will-change:\s*transform;/);
+
+  const now = Date.UTC(2026, 10, 29, 12, 0);
+  const bMs = 3 * 3600000;
+  const windowEnd = (Math.floor(now / bMs) + 1) * bMs;
+  const windowStart = windowEnd - 56 * bMs;
+  const start = now - 2 * 3600000, dur = 5 * 3600000;
+  const env = usageEnv({ now, withResizeObserver: true, withRaf: true, initialClientWidth: 1200 });
+  env.window.innerWidth = 1440;
+  env.set({
+    entries: [
+      { harness: 'claude', asOf: now, windows: [{ kind: 'five_hour', percent: 40, asOf: now, resetsAt: start + dur }, { kind: 'seven_day', percent: 55, asOf: now, resetsAt: now + 3 * 86400000 }] },
+      { harness: 'openrouter', asOf: now, openrouter: { balance: 42.5, totalCredits: 100, usageDaily: 3.2 } }
+    ],
+    werkHistory: {
+      schemaVersion: 1, bucketMs: bMs, windowEnd, retentionDays: 14,
+      modelBuckets: [
+        { bucketStart: windowStart + 50 * bMs, provider: 'openrouter', model: 'anthropic/claude-sonnet-4.5', requests: 5, inputTokens: 20000, outputTokens: 8000, costUsd: 2.4 },
+        { bucketStart: windowStart + 54 * bMs, provider: 'openrouter', model: 'openai/gpt-5', requests: 3, inputTokens: 15000, outputTokens: 5000, costUsd: 1.6 }
+      ],
+      balanceBuckets: [
+        { bucketStart: windowStart + 50 * bMs, balance: 45.0, totalCredits: 100, totalUsage: 55.0, topupUsd: 0 },
+        { bucketStart: windowStart + 55 * bMs, balance: 42.5, totalCredits: 100, totalUsage: 57.5, topupUsd: 0 }
+      ]
+    }
+  });
+
+  const mounted = env.window.WsUsage.mount(env.doc, env.top);
+  await flush();
+  const pop = mounted.makePopover(() => {}, () => {});
+
+  // Hidden open defers both Group 1 and Group 2 SVG rendering until ResizeObserver first paint.
+  pop.el.hidden = true;
+  pop.open();
+  assert.equal(collectNodes(pop.el, n => hasClass(n, 'up-w-svg')).length, 0, 'Group 2 SVG deferred while popover is hidden');
+  pop.el.hidden = false;
+  env.observers[0].cb();
+  await flush();
+
+  // .up-cstage count stays strictly 2 (Group 1 only); Group 2 uses .up-w-stage.
+  assert.equal(collectNodes(pop.el, n => hasClass(n, 'up-cstage')).length, 2, '.up-cstage count must remain 2');
+  assert.equal(collectNodes(pop.el, n => hasClass(n, 'up-w-stage')).length, 1);
+
+  // Pointermove across Tab 1 hit area coalesces via rAF, skips unchanged bucket, moves overlays with translate3d, zero SVG rebuilds.
+  const hit1 = pop.el.querySelector('.up-w-hit');
+  const stage1 = pop.el.querySelector('.up-w-stage');
+  const panel1 = pop.el.querySelector('.up-w-cpanel');
+  const svgBefore = pop.el.querySelector('.up-w-svg');
+  const body1 = pop.el.querySelector('.up-w-cp-body');
+  const clearsBefore = body1.textClearCount;
+  stage1.getBoundingClientRect = () => ({ left: 100, top: 20, width: 340, height: 210 });
+  panel1.getBoundingClientRect = () => ({ left: 90, top: 0, width: 360, height: 250 });
+
+  hit1.emit('pointerenter', { clientX: 250 });
+  assert.equal(env.rafs.length, 1);
+  hit1.emit('pointermove', { clientX: 251 });
+  assert.equal(env.rafs.length, 1, 'rapid pointermove coalesces into pending rAF');
+  env.rafs[0].fn();
+  assert.equal(pop.el.querySelector('.up-w-svg'), svgBefore, 'pointermove must not rebuild SVG');
+  assert.equal(body1.textClearCount, clearsBefore, 'pointermove must not clear chart body');
+  const crs1 = pop.el.querySelector('.up-w-crs');
+  const tip1 = pop.el.querySelector('.up-w-tip');
+  assert.equal(crs1.hidden, false);
+  assert.match(crs1.style.transform, /^translate3d\(/);
+  assert.equal(tip1.hidden, false);
+  assert.match(tip1.style.transform, /^translate3d\(/);
+
+  // Moving within the same bucket index skips DOM tip rewrite.
+  const tipClears = tip1.textClearCount;
+  hit1.emit('pointermove', { clientX: 250.5 });
+  env.rafs[1].fn();
+  assert.equal(tip1.textClearCount, tipClears, 'same bucket index skips redundant tooltip DOM updates');
+
+  hit1.emit('pointerleave', {});
+  assert.equal(crs1.hidden, true);
+  assert.equal(tip1.hidden, true);
+
+  // Legend hover/click pin toggles classes only without rebuilding SVGs.
+  const legRow = pop.el.querySelector('.up-w-lr');
+  legRow.emit('click', { stopPropagation() {} });
+  assert.equal(pop.el.querySelector('.up-w-svg'), svgBefore);
+  assert.ok(hasClass(legRow, 'is-pin'));
+
+  pop.close();
+});
+

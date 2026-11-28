@@ -459,22 +459,6 @@
       g.appendChild(rows);
       drawSessions();
     }
-    function drawGroup2() {
-      if (!popover) return;
-      var g = popover.querySelector(".up-grp2");
-      if (!g) return;
-      g.textContent = "";
-      var hd = el("div", "up-grp-h");
-      hd.appendChild(el("span", "up-grp-n", "\u2461"));
-      hd.appendChild(el("span", "up-grp-t", t("group2Title")));
-      g.appendChild(hd);
-      var ph = el("div", "up-ph");
-      ph.appendChild(el("b", "", t("group2Title")));
-      ph.appendChild(el("span", "", t("group2Body")));
-      ph.appendChild(el("span", "up-rsp"));
-      ph.appendChild(el("span", "up-pill sm", t("placeholder")));
-      g.appendChild(ph);
-    }
     function cancelHoverRaf() {
       if (hoverRaf !== null && typeof window.cancelAnimationFrame === "function") {
         window.cancelAnimationFrame(hoverRaf);
@@ -482,22 +466,43 @@
       hoverRaf = null;
       pendingHoverTarget = null;
     }
+    function syncGroupTabBar(isTabbed) {
+      if (!popover) return;
+      var gtabs = popover.querySelector(".up-gtabs");
+      if (!gtabs) return;
+      gtabs.hidden = !isTabbed;
+      queryAll(gtabs, "up-gtab").forEach(function (btn) {
+        var on = getAttr(btn, "data-gt") === werkGroupTab;
+        toggleCls(btn, "is-on", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+    }
     function drawPopover() {
       if (!popover || !shown) return;
       cancelHoverRaf();
+      cancelWerkRaf();
       lastHoverTarget = null;
       var now = Date.now();
       var scroll = popover.querySelector(".up-scroll");
       var emptyBox = popover.querySelector(".up-empty-state");
+      var col1 = popover.querySelector(".up-col1");
+      var col2 = popover.querySelector(".up-col2");
+      var seg = popover.querySelector(".up-axis-seg");
+      var legendBtn = popover.querySelector(".up-legend-btn");
+      var legendBox = popover.querySelector(".up-legend");
       drawSync(now);
-      var hasEntries = (data.entries || []).length > 0;
-      var hasSlots = !!(accountData && accountData.slots && Object.keys(accountData.slots).length > 0);
-      var hasSingle = !!(accountData && Array.isArray(accountData.harness_auth) && accountData.harness_auth.some(function (x) { return x && x.single_slot && (x.available || x.probed || x.auth_required); }));
-      if (!hasEntries && !hasSlots && !hasSingle) {
+      var layout = computePopoverLayout();
+      werkLastLayout = layout;
+      if (layout === "empty") {
         chartCache = null;
         rowCache = null;
         lastAppliedVisSig = null;
         popover.setAttribute("data-cols", "0");
+        popover.setAttribute("data-layout", "empty");
+        syncGroupTabBar(false);
+        if (seg) seg.hidden = true;
+        if (legendBtn) legendBtn.hidden = true;
+        if (legendBox) legendBox.hidden = true;
         if (scroll) scroll.hidden = true;
         if (emptyBox) {
           emptyBox.hidden = false;
@@ -507,15 +512,32 @@
         return;
       }
       popover.setAttribute("data-cols", String(Math.max(1, activeGroupDefs().length)));
+      popover.setAttribute("data-layout", layout);
       if (emptyBox) emptyBox.hidden = true;
       if (scroll) scroll.hidden = false;
+      var isTabbed = layout === "tabbed";
+      syncGroupTabBar(isTabbed);
+      var g1Visible = layout === "wide" || layout === "single" || (isTabbed && werkGroupTab === "g1");
+      var g2Visible = layout === "wide" || layout === "single" || layout === "werk-only" || (isTabbed && werkGroupTab === "g2");
+      if (col1) col1.hidden = !g1Visible;
+      if (col2) col2.hidden = !g2Visible;
+      if (seg) seg.hidden = !g1Visible;
+      if (legendBtn) legendBtn.hidden = !g1Visible;
+      if (legendBox) legendBox.hidden = !g1Visible || !legendOpen;
       // Pill DOM nodes are rebuilt in drawGroup1, so mouseleave/blur on a replaced
       // pill will never fire and the previewed slot may have become active or gone.
       previewState = null;
       var deferCharts = hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
-      if (!deferCharts) drawCharts(now);
-      drawGroup1(now);
-      drawGroup2();
+      if (g1Visible) {
+        if (!deferCharts) drawCharts(now);
+        drawGroup1(now);
+      } else {
+        chartCache = null;
+        rowCache = null;
+      }
+      if (g2Visible) {
+        drawGroup2(now, deferCharts);
+      }
       applyVisualState();
       place();
       armReset();
@@ -773,6 +795,29 @@
       hd.appendChild(close);
       box.appendChild(hd);
 
+      var gtabs = el("div", "up-gtabs");
+      gtabs.setAttribute("role", "tablist");
+      gtabs.setAttribute("aria-label", t("werkGtabsLabel"));
+      gtabs.hidden = true;
+      [["g1", "\u2460", "group1Title"], ["g2", "\u2461", "group2Title"]].forEach(function (cfg) {
+        var on = werkGroupTab === cfg[0];
+        var tb = el("button", "up-gtab" + (on ? " is-on" : ""));
+        tb.type = "button";
+        tb.setAttribute("role", "tab");
+        tb.setAttribute("data-gt", cfg[0]);
+        tb.setAttribute("aria-selected", String(on));
+        tb.appendChild(el("span", "up-grp-n", cfg[1]));
+        tb.appendChild(el("span", "", t(cfg[2])));
+        tb.addEventListener("click", function (ev) {
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          if (werkGroupTab === cfg[0]) return;
+          werkGroupTab = cfg[0];
+          drawPopover();
+        });
+        gtabs.appendChild(tb);
+      });
+      box.appendChild(gtabs);
+
       var topBanner = el("div", "up-banner");
       topBanner.setAttribute("role", "status");
       topBanner.hidden = true;
@@ -788,9 +833,15 @@
       box.appendChild(emptyBox);
 
       var scroll = el("div", "up-scroll");
-      scroll.appendChild(el("div", "up-charts"));
-      scroll.appendChild(el("div", "up-grp1"));
-      scroll.appendChild(el("div", "up-grp2"));
+      var bodyGrid = el("div", "up-body-grid");
+      var col1 = el("div", "up-col1");
+      col1.appendChild(el("div", "up-charts"));
+      col1.appendChild(el("div", "up-grp1"));
+      var col2 = el("div", "up-col2");
+      col2.appendChild(el("div", "up-grp2"));
+      bodyGrid.appendChild(col1);
+      bodyGrid.appendChild(col2);
+      scroll.appendChild(bodyGrid);
       box.appendChild(scroll);
 
       // Hover, focus, lock, and Esc delegation (zero SVG re-render, rAF-coalesced mouseover)
@@ -858,6 +909,24 @@
       });
 
       var rzTimer = null;
+      var winRzTimer = null;
+      function onWinResize() {
+        if (!shown) return;
+        if (winRzTimer !== null) { window.clearTimeout(winRzTimer); winRzTimer = null; }
+        winRzTimer = window.setTimeout(function () {
+          winRzTimer = null;
+          if (!shown) return;
+          var nextLayout = computePopoverLayout();
+          if (nextLayout !== werkLastLayout) {
+            drawPopover();
+          } else {
+            place();
+          }
+        }, 60);
+      }
+      if (typeof window.addEventListener === "function") {
+        window.addEventListener("resize", onWinResize);
+      }
       if (hasResizeObserver) {
         new window.ResizeObserver(function () {
           var curW = box.clientWidth || 0;
@@ -867,12 +936,17 @@
           lastChartW = curW;
           if (rzTimer !== null) { window.clearTimeout(rzTimer); rzTimer = null; }
           if (firstPaint) {
-            drawCharts(Date.now()); applyVisualState(); place();
+            if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
+            if (!col2.hidden) flushWerkCharts();
+            place();
             return;
           }
           rzTimer = window.setTimeout(function () {
             rzTimer = null;
-            if (shown) { drawCharts(Date.now()); applyVisualState(); place(); }
+            if (!shown) return;
+            if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
+            if (!col2.hidden) drawGroup2(Date.now(), false);
+            place();
           }, 60);
         }).observe(box);
       }
@@ -883,6 +957,7 @@
         open: function () {
           shown = true;
           cancelHoverRaf();
+          cancelWerkRaf();
           lastHoverTarget = null;
           lastAppliedVisSig = null;
           lastPlacedW = 0;
@@ -891,6 +966,7 @@
           focusKey = null;
           focusLocked = false;
           previewState = null;
+          werkHoverModel = null;
           drawPopover();
           refresh(true);
           if (switcherOn) fetchAccountStatus();
@@ -898,6 +974,9 @@
         close: function () {
           shown = false;
           cancelHoverRaf();
+          cancelWerkRaf();
+          werkPendingDraw = null;
+          werkHoverModel = null;
           lastHoverTarget = null;
           chartCache = null;
           rowCache = null;
@@ -906,6 +985,7 @@
           lastPlacedH = 0;
           lastChartW = 0;
           if (rzTimer !== null) { window.clearTimeout(rzTimer); rzTimer = null; }
+          if (winRzTimer !== null) { window.clearTimeout(winRzTimer); winRzTimer = null; }
           confirmConv = null;
           focusKey = null;
           focusLocked = false;

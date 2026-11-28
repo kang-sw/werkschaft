@@ -216,7 +216,7 @@ test('all eleven locales localize popup chrome, charts, rows, and preview string
     assert.ok(pop.el.textContent.includes(t('mode_timeline')), locale);
     assert.ok(pop.el.textContent.includes(t('group1_title')), locale);
     assert.ok(pop.el.textContent.includes(t('group2_title')), locale);
-    assert.ok(pop.el.textContent.includes(t('placeholder')), locale);
+    assert.ok(pop.el.textContent.includes(t('werk_setup_cta')), locale);
     pop.el.querySelector('.up-legend-btn').emit('click');
     assert.ok(pop.el.querySelector('.up-legend').textContent.includes(t('ideal')), locale);
     assert.doesNotMatch(pop.el.textContent, /js\.usage\.|<safe-source>/, locale);
@@ -445,7 +445,7 @@ test('agy renders compact footer groups and nested Group 1 rows with disabled di
   pop.close();
 });
 
-test('inline slot pills, collapsible sessions drawer, Group 2 placeholder, and Manage accounts link work end to end', async () => {
+test('inline slot pills, collapsible sessions drawer, Group 2 Werk view + CLI-only setup row, and Manage accounts link work end to end', async () => {
   const at = Date.UTC(2026, 10, 28, 9, 0), reset5h = at + 3 * 3600000, reset7d = at + 4 * 86400000;
   const env = environment(at, 'en');
   let accountStatus = {
@@ -469,13 +469,11 @@ test('inline slot pills, collapsible sessions drawer, Group 2 placeholder, and M
     ]
   };
   const posts = [];
-  env.set({
-    entries: [
-      { harness: 'claude', asOf: at, windows: [{ kind: 'five_hour', percent: 38, asOf: at, resetsAt: reset5h }, { kind: 'seven_day', percent: 54, asOf: at, resetsAt: reset7d }] },
-      { harness: 'codex', asOf: at, windows: [{ kind: 'five_hour', percent: 27, asOf: at, resetsAt: reset5h }, { kind: 'seven_day', percent: 61, asOf: at, resetsAt: reset7d }] },
-      { harness: 'openrouter', label: 'OpenRouter', asOf: at, openrouter: { balance: 18.75, usageDaily: 1.25 } }
-    ]
-  });
+  const cliOnlyEntries = [
+    { harness: 'claude', asOf: at, windows: [{ kind: 'five_hour', percent: 38, asOf: at, resetsAt: reset5h }, { kind: 'seven_day', percent: 54, asOf: at, resetsAt: reset7d }] },
+    { harness: 'codex', asOf: at, windows: [{ kind: 'five_hour', percent: 27, asOf: at, resetsAt: reset5h }, { kind: 'seven_day', percent: 61, asOf: at, resetsAt: reset7d }] }
+  ];
+  env.set({ entries: cliOnlyEntries });
   const baseFetch = env.window.fetch;
   env.window.fetch = (url, options = {}) => {
     if (url === '/api/account/status') {
@@ -517,14 +515,29 @@ test('inline slot pills, collapsible sessions drawer, Group 2 placeholder, and M
     openSettings: href => { openedSettingsHref = href; }
   });
   await flush();
-  // OpenRouter still renders in footer bar, while popover replaces Werk/OpenRouter cards with Group 2 placeholder.
-  assert.equal(groups(env.button).length, 3);
+  assert.equal(groups(env.button).length, 2);
 
   const pop = mounted.makePopover(() => { placeCount++; }, () => {});
   pop.open();
   await flush();
+  // CLI-only fixture uses data-layout="single" and shows the recessed Group 2 setup/placeholder row.
+  assert.equal(pop.el.attributes['data-layout'], 'single');
   assert.equal(nodes(pop.el, '.usage-metric-card').length, 0);
   assert.ok(pop.el.querySelector('.up-ph'));
+
+  // Adding OpenRouter keeps footer bar at 3 groups and switches Group 2 to the full Werk v3 visualization.
+  env.set({
+    entries: [
+      ...cliOnlyEntries,
+      { harness: 'openrouter', label: 'OpenRouter', asOf: at, openrouter: { balance: 18.75, usageDaily: 1.25 } }
+    ]
+  });
+  env.ticks[0].fn();
+  await flush();
+  assert.equal(groups(env.button).length, 3);
+  assert.equal(pop.el.attributes['data-layout'], 'wide');
+  assert.equal(pop.el.querySelector('.up-ph'), null);
+  assert.ok(pop.el.querySelector('.up-w-root'));
 
   // Manage accounts link works.
   const manage = pop.el.querySelector('.usage-manage-link');

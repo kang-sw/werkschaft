@@ -20,9 +20,11 @@ type Snapshot struct {
 	RailLayout   *RailLayout // nil when no layout was imported
 	LatestUsage  map[string]LatestUsage
 	UsageHistory map[string]UsageHistory
-	Memos          map[string]MemoDoc
-	TrackerHooks   map[TrackerHookKey]TrackerHookState
-	WerkModelUsage map[WerkModelUsageKey]WerkModelUsage
+	Memos                    map[string]MemoDoc
+	TrackerHooks             map[TrackerHookKey]TrackerHookState
+	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
+	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
+	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
 	// ImportIssues lists legacy paths whose import status was invalid or future
 	// (keyed by dashboard-relative slash path, e.g. "plan-usage-history.json"),
 	// so owners keep schema/error protection without re-reading legacy files.
@@ -152,8 +154,10 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		AckChecks: map[string]json.RawMessage{}, Hiring: map[string]Hiring{}, Support: Support{Stores: map[string]string{}},
 		PiProbes: map[PiProbeKey]PiProbe{}, LatestUsage: map[string]LatestUsage{}, UsageHistory: map[string]UsageHistory{},
 		Memos: map[string]MemoDoc{}, TrackerHooks: map[TrackerHookKey]TrackerHookState{},
-		WerkModelUsage: map[WerkModelUsageKey]WerkModelUsage{},
-		ImportIssues:   map[string]CaptureIssue{},
+		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
+		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
+		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
+		ImportIssues:             map[string]CaptureIssue{},
 	}
 	err := s.read(ctx, func(q querier) error {
 		if err := s.requireImported(ctx, q); err != nil {
@@ -433,6 +437,29 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.WerkModelUsage[u.Key()] = u
+			return nil
+		}},
+		{`SELECT bucket_start, provider, account_key, model, requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at FROM werk_model_usage_buckets`, func(r scanner) error {
+			var b WerkModelUsageBucket
+			if err := r.Scan(
+				&b.BucketStart, &b.Provider, &b.AccountKey, &b.Model,
+				&b.Requests, &b.InputTokens, &b.OutputTokens,
+				&b.CachedTokens, &b.CacheWriteTokens, &b.ReasoningTokens,
+				&b.CostUSD, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			snap.WerkModelUsageBuckets[b.Key()] = b
+			return nil
+		}},
+		{`SELECT bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_balance_buckets`, func(r scanner) error {
+			var b OpenRouterBalanceBucket
+			if err := r.Scan(
+				&b.BucketStart, &b.BalanceUSD, &b.TotalCredits, &b.TotalUsage, &b.TopupUSD, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			snap.OpenRouterBalanceBuckets[b.BucketStart] = b
 			return nil
 		}},
 	}

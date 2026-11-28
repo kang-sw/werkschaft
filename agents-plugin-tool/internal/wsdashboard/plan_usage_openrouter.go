@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
 const (
@@ -58,6 +59,8 @@ func (s *planUsageStore) resetOpenRouterLocked() {
 	s.openRouterSnap = nil
 	s.openRouterStatus = ""
 	s.openRouterLastProbe = time.Time{}
+	s.openRouterPrevCredits = 0
+	s.openRouterHasPrevCred = false
 }
 
 // refreshOpenRouter triggers a single debounced background /api/v1/key +
@@ -114,18 +117,84 @@ func (s *planUsageStore) refreshOpenRouter() {
 		snap, err := store.ProbeOpenRouterUsage(ctx)
 		_, _, _, latestGen := store.OpenRouterUsageMeta()
 
+		var (
+			persistMeta   *wsmeta.Store
+			persistBucket wsmeta.OpenRouterBalanceBucket
+			persistPrune  int64
+			shouldPersist bool
+		)
+
 		s.mu.Lock()
-		defer s.mu.Unlock()
 		s.openRouterProbing = false
 		if s.closed || latestGen != gen || s.openRouterGen != gen {
+			s.mu.Unlock()
 			return
 		}
-		s.openRouterLastProbe = s.nowTime()
+		now := s.nowTime()
+		s.openRouterLastProbe = now
 		switch {
 		case err == nil:
 			cp := snap
 			s.openRouterSnap = &cp
 			s.openRouterStatus = ""
+			if c := cp.Credits; c != nil {
+				tc := c.TotalCredits
+				tu := c.TotalUsage
+				bal := tc - tu
+				if !math.IsNaN(tc) && !math.IsInf(tc, 0) &&
+					!math.IsNaN(tu) && !math.IsInf(tu, 0) &&
+					!math.IsNaN(bal) && !math.IsInf(bal, 0) {
+					asOf := cp.AsOf
+					if asOf <= 0 {
+						asOf = now.UnixMilli()
+					}
+					bucketStart := wsmeta.FloorWerkBucketStart(asOf)
+					var topupDelta float64
+					if s.openRouterHasPrevCred && tc > s.openRouterPrevCredits+1e-6 {
+						topupDelta = tc - s.openRouterPrevCredits
+					}
+					s.openRouterPrevCredits = tc
+					s.openRouterHasPrevCred = true
+
+					if bucketStart > 0 {
+						if s.openRouterBuckets == nil {
+							s.openRouterBuckets = map[int64]wsmeta.OpenRouterBalanceBucket{}
+						}
+						prev, existed := s.openRouterBuckets[bucketStart]
+						next := wsmeta.OpenRouterBalanceBucket{
+							BucketStart:  bucketStart,
+							BalanceUSD:   bal,
+							TotalCredits: tc,
+							TotalUsage:   tu,
+							TopupUSD:     prev.TopupUSD + topupDelta,
+							UpdatedAt:    asOf,
+						}
+						if next.UpdatedAt < prev.UpdatedAt {
+							next.UpdatedAt = prev.UpdatedAt
+						}
+						changed := !existed ||
+							math.Abs(next.BalanceUSD-prev.BalanceUSD) > 1e-9 ||
+							math.Abs(next.TotalCredits-prev.TotalCredits) > 1e-9 ||
+							math.Abs(next.TotalUsage-prev.TotalUsage) > 1e-9 ||
+							math.Abs(next.TopupUSD-prev.TopupUSD) > 1e-9
+						s.openRouterBuckets[bucketStart] = next
+						pruneBefore := werkRetentionCutoffMs(now.UnixMilli())
+						if pruneBefore > 0 {
+							for bs := range s.openRouterBuckets {
+								if bs < pruneBefore {
+									delete(s.openRouterBuckets, bs)
+								}
+							}
+						}
+						if changed && s.meta != nil {
+							persistMeta = s.meta
+							persistBucket = next
+							persistPrune = pruneBefore
+							shouldPersist = true
+						}
+					}
+				}
+			}
 		case errors.Is(err, wscred.ErrOpenRouterKeyRejected):
 			s.openRouterSnap = nil
 			s.openRouterStatus = "key rejected"
@@ -135,6 +204,11 @@ func (s *planUsageStore) refreshOpenRouter() {
 			if s.openRouterSnap == nil {
 				s.openRouterStatus = "usage unavailable"
 			}
+		}
+		s.mu.Unlock()
+
+		if shouldPersist {
+			_ = persistMeta.UpsertOpenRouterBalanceBucket(ctx, persistBucket, persistPrune)
 		}
 	}()
 }

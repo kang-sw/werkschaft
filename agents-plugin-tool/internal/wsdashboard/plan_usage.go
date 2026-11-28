@@ -130,18 +130,23 @@ type planUsageStore struct {
 	// Guarded by mu.
 	werkUsage         map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage
 	werkPending       map[wsmeta.WerkModelUsageKey]wsmeta.WerkModelUsage
+	werkBuckets       map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket
+	werkBucketPending map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket
 	werkFlushTimer    *time.Timer
 	werkFlushDebounce time.Duration
 	// Optional credential store (*wscred.Store in production; fake in tests) for
 	// OpenRouter and OpenAI SIWC usage probes. Set before use, read-only.
 	credentials any
-	// OpenRouter /key + /credits probe cache and 10m debounce. Guarded by mu.
-	openRouterSnap      *wscred.OpenRouterUsageSnapshot
-	openRouterStatus    string
-	openRouterLastProbe time.Time
-	openRouterProbing   bool
-	openRouterGen       uint64
-	openRouterDebounce  time.Duration
+	// OpenRouter /key + /credits probe cache, 3h balance buckets, and 10m debounce. Guarded by mu.
+	openRouterSnap        *wscred.OpenRouterUsageSnapshot
+	openRouterStatus      string
+	openRouterLastProbe   time.Time
+	openRouterProbing     bool
+	openRouterGen         uint64
+	openRouterDebounce    time.Duration
+	openRouterBuckets     map[int64]wsmeta.OpenRouterBalanceBucket
+	openRouterPrevCredits float64
+	openRouterHasPrevCred bool
 	// Werk OpenAI SIWC conservative wham/usage probe cache and 10m debounce.
 	// Guarded by mu.
 	werkOpenAIClientID  string
@@ -979,6 +984,9 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 		d.planUsage.addAgyHistory(body, entries, now)
 		if previews := d.planUsage.slotPreviews(now); len(previews) > 0 {
 			body["slotPreviews"] = previews
+		}
+		if wh := d.planUsage.werkHistoryView(now); wh != nil {
+			body["werkHistory"] = wh
 		}
 	}
 	_ = json.NewEncoder(w).Encode(body)

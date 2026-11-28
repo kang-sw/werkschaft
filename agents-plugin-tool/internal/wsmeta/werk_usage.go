@@ -7,6 +7,18 @@ import (
 	"strings"
 )
 
+// WerkUsageBucketMs is the fixed 3-hour UTC bucket width in milliseconds.
+const WerkUsageBucketMs int64 = 3 * 60 * 60 * 1000
+
+// FloorWerkBucketStart aligns a positive epoch-millisecond timestamp down to
+// its 3-hour UTC boundary. Non-positive or sub-bucket timestamps return 0.
+func FloorWerkBucketStart(ms int64) int64 {
+	if ms < WerkUsageBucketMs {
+		return 0
+	}
+	return (ms / WerkUsageBucketMs) * WerkUsageBucketMs
+}
+
 // WerkModelUsageKey identifies one persisted werk per-model usage aggregate.
 // AccountKey is optional: empty for single-key providers (e.g. OpenRouter) and
 // the non-secret ClientID for OpenAI SIWC accounts (1809).
@@ -39,6 +51,52 @@ func (u WerkModelUsage) Key() WerkModelUsageKey {
 		AccountKey: u.AccountKey,
 		Model:      u.Model,
 	}
+}
+
+// WerkModelUsageBucketKey identifies one persisted 3-hour UTC per-model bucket.
+type WerkModelUsageBucketKey struct {
+	BucketStart int64
+	Provider    string
+	AccountKey  string
+	Model       string
+}
+
+// WerkModelUsageBucket holds token and cost aggregates (or a batch delta to
+// add) for one (BucketStart, Provider, AccountKey, Model) 3-hour UTC bucket.
+type WerkModelUsageBucket struct {
+	BucketStart      int64
+	Provider         string
+	AccountKey       string
+	Model            string
+	Requests         int64
+	InputTokens      int64
+	OutputTokens     int64
+	CachedTokens     int64
+	CacheWriteTokens int64
+	ReasoningTokens  int64
+	CostUSD          float64
+	UpdatedAt        int64
+}
+
+// Key returns the bucket's map key.
+func (b WerkModelUsageBucket) Key() WerkModelUsageBucketKey {
+	return WerkModelUsageBucketKey{
+		BucketStart: b.BucketStart,
+		Provider:    b.Provider,
+		AccountKey:  b.AccountKey,
+		Model:       b.Model,
+	}
+}
+
+// OpenRouterBalanceBucket holds the latest observed OpenRouter balance/credit
+// snapshot and accumulated detected top-up delta within one 3-hour UTC bucket.
+type OpenRouterBalanceBucket struct {
+	BucketStart  int64
+	BalanceUSD   float64
+	TotalCredits float64
+	TotalUsage   float64
+	TopupUSD     float64
+	UpdatedAt    int64
 }
 
 func sanitizeWerkUsageDelta(d WerkModelUsage) (WerkModelUsage, bool) {
@@ -75,50 +133,190 @@ func sanitizeWerkUsageDelta(d WerkModelUsage) (WerkModelUsage, bool) {
 	return d, true
 }
 
+func sanitizeWerkUsageBucketDelta(b WerkModelUsageBucket) (WerkModelUsageBucket, bool) {
+	b.BucketStart = FloorWerkBucketStart(b.BucketStart)
+	if b.BucketStart <= 0 {
+		return WerkModelUsageBucket{}, false
+	}
+	u, ok := sanitizeWerkUsageDelta(WerkModelUsage{
+		Provider:         b.Provider,
+		AccountKey:       b.AccountKey,
+		Model:            b.Model,
+		Requests:         b.Requests,
+		InputTokens:      b.InputTokens,
+		OutputTokens:     b.OutputTokens,
+		CachedTokens:     b.CachedTokens,
+		CacheWriteTokens: b.CacheWriteTokens,
+		ReasoningTokens:  b.ReasoningTokens,
+		CostUSD:          b.CostUSD,
+		UpdatedAt:        b.UpdatedAt,
+	})
+	if !ok {
+		return WerkModelUsageBucket{}, false
+	}
+	return WerkModelUsageBucket{
+		BucketStart:      b.BucketStart,
+		Provider:         u.Provider,
+		AccountKey:       u.AccountKey,
+		Model:            u.Model,
+		Requests:         u.Requests,
+		InputTokens:      u.InputTokens,
+		OutputTokens:     u.OutputTokens,
+		CachedTokens:     u.CachedTokens,
+		CacheWriteTokens: u.CacheWriteTokens,
+		ReasoningTokens:  u.ReasoningTokens,
+		CostUSD:          u.CostUSD,
+		UpdatedAt:        u.UpdatedAt,
+	}, true
+}
+
+func sanitizeOpenRouterBalanceBucket(b OpenRouterBalanceBucket) (OpenRouterBalanceBucket, bool) {
+	b.BucketStart = FloorWerkBucketStart(b.BucketStart)
+	if b.BucketStart <= 0 {
+		return OpenRouterBalanceBucket{}, false
+	}
+	if math.IsNaN(b.BalanceUSD) || math.IsInf(b.BalanceUSD, 0) ||
+		math.IsNaN(b.TotalCredits) || math.IsInf(b.TotalCredits, 0) ||
+		math.IsNaN(b.TotalUsage) || math.IsInf(b.TotalUsage, 0) {
+		return OpenRouterBalanceBucket{}, false
+	}
+	if math.IsNaN(b.TopupUSD) || math.IsInf(b.TopupUSD, 0) || b.TopupUSD < 0 {
+		b.TopupUSD = 0
+	}
+	if b.UpdatedAt < 0 {
+		b.UpdatedAt = 0
+	}
+	return b, true
+}
+
 // AddWerkModelUsageDeltas folds a batch of per-model usage deltas into
 // werk_model_usage in a single relaxed-durability WAL transaction. Empty or
 // malformed entries are skipped; a batch with no valid entries commits nothing.
 func (s *Store) AddWerkModelUsageDeltas(ctx context.Context, deltas []WerkModelUsage) error {
-	if len(deltas) == 0 {
-		return nil
-	}
-	clean := make([]WerkModelUsage, 0, len(deltas))
+	return s.AddWerkModelUsageAndBucketDeltas(ctx, deltas, nil, 0)
+}
+
+// AddWerkModelUsageAndBucketDeltas folds lifetime per-model usage deltas into
+// werk_model_usage, folds 3-hour UTC bucket deltas into
+// werk_model_usage_buckets, and prunes buckets older than pruneBeforeMs inside
+// one relaxed-durability WAL transaction.
+func (s *Store) AddWerkModelUsageAndBucketDeltas(ctx context.Context, deltas []WerkModelUsage, buckets []WerkModelUsageBucket, pruneBeforeMs int64) error {
+	cleanDeltas := make([]WerkModelUsage, 0, len(deltas))
 	for _, raw := range deltas {
 		if d, ok := sanitizeWerkUsageDelta(raw); ok {
-			clean = append(clean, d)
+			cleanDeltas = append(cleanDeltas, d)
 		}
 	}
-	if len(clean) == 0 {
+	cleanBuckets := make([]WerkModelUsageBucket, 0, len(buckets))
+	for _, raw := range buckets {
+		if b, ok := sanitizeWerkUsageBucketDelta(raw); ok {
+			if pruneBeforeMs > 0 && b.BucketStart < pruneBeforeMs {
+				continue
+			}
+			cleanBuckets = append(cleanBuckets, b)
+		}
+	}
+	if len(cleanDeltas) == 0 && len(cleanBuckets) == 0 {
 		return nil
 	}
 	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
 		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO werk_model_usage(
-			provider, account_key, model,
-			requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at
-		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(provider, account_key, model) DO UPDATE SET
-			requests = werk_model_usage.requests + excluded.requests,
-			input_tokens = werk_model_usage.input_tokens + excluded.input_tokens,
-			output_tokens = werk_model_usage.output_tokens + excluded.output_tokens,
-			cached_tokens = werk_model_usage.cached_tokens + excluded.cached_tokens,
-			cache_write_tokens = werk_model_usage.cache_write_tokens + excluded.cache_write_tokens,
-			reasoning_tokens = werk_model_usage.reasoning_tokens + excluded.reasoning_tokens,
-			cost_usd = werk_model_usage.cost_usd + excluded.cost_usd,
-			updated_at = MAX(werk_model_usage.updated_at, excluded.updated_at)`)
-		if err != nil {
+		if len(cleanDeltas) > 0 {
+			stmt, err := tx.PrepareContext(ctx, `INSERT INTO werk_model_usage(
+				provider, account_key, model,
+				requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(provider, account_key, model) DO UPDATE SET
+				requests = werk_model_usage.requests + excluded.requests,
+				input_tokens = werk_model_usage.input_tokens + excluded.input_tokens,
+				output_tokens = werk_model_usage.output_tokens + excluded.output_tokens,
+				cached_tokens = werk_model_usage.cached_tokens + excluded.cached_tokens,
+				cache_write_tokens = werk_model_usage.cache_write_tokens + excluded.cache_write_tokens,
+				reasoning_tokens = werk_model_usage.reasoning_tokens + excluded.reasoning_tokens,
+				cost_usd = werk_model_usage.cost_usd + excluded.cost_usd,
+				updated_at = MAX(werk_model_usage.updated_at, excluded.updated_at)`)
+			if err != nil {
+				return err
+			}
+			defer stmt.Close()
+			for _, d := range cleanDeltas {
+				if _, err := stmt.ExecContext(ctx,
+					d.Provider, d.AccountKey, d.Model,
+					d.Requests, d.InputTokens, d.OutputTokens,
+					d.CachedTokens, d.CacheWriteTokens, d.ReasoningTokens,
+					d.CostUSD, d.UpdatedAt,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		if len(cleanBuckets) > 0 {
+			bstmt, err := tx.PrepareContext(ctx, `INSERT INTO werk_model_usage_buckets(
+				bucket_start, provider, account_key, model,
+				requests, input_tokens, output_tokens, cached_tokens, cache_write_tokens, reasoning_tokens, cost_usd, updated_at
+			) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(bucket_start, provider, account_key, model) DO UPDATE SET
+				requests = werk_model_usage_buckets.requests + excluded.requests,
+				input_tokens = werk_model_usage_buckets.input_tokens + excluded.input_tokens,
+				output_tokens = werk_model_usage_buckets.output_tokens + excluded.output_tokens,
+				cached_tokens = werk_model_usage_buckets.cached_tokens + excluded.cached_tokens,
+				cache_write_tokens = werk_model_usage_buckets.cache_write_tokens + excluded.cache_write_tokens,
+				reasoning_tokens = werk_model_usage_buckets.reasoning_tokens + excluded.reasoning_tokens,
+				cost_usd = werk_model_usage_buckets.cost_usd + excluded.cost_usd,
+				updated_at = MAX(werk_model_usage_buckets.updated_at, excluded.updated_at)`)
+			if err != nil {
+				return err
+			}
+			defer bstmt.Close()
+			for _, b := range cleanBuckets {
+				if _, err := bstmt.ExecContext(ctx,
+					b.BucketStart, b.Provider, b.AccountKey, b.Model,
+					b.Requests, b.InputTokens, b.OutputTokens,
+					b.CachedTokens, b.CacheWriteTokens, b.ReasoningTokens,
+					b.CostUSD, b.UpdatedAt,
+				); err != nil {
+					return err
+				}
+			}
+		}
+		if pruneBeforeMs > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM werk_model_usage_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// UpsertOpenRouterBalanceBucket writes one 3-hour UTC OpenRouter balance
+// snapshot and prunes rows older than pruneBeforeMs in one relaxed-durability
+// WAL transaction. Malformed or non-finite entries commit nothing.
+func (s *Store) UpsertOpenRouterBalanceBucket(ctx context.Context, bucket OpenRouterBalanceBucket, pruneBeforeMs int64) error {
+	clean, ok := sanitizeOpenRouterBalanceBucket(bucket)
+	if !ok {
+		return nil
+	}
+	return s.write(ctx, relaxed, func(tx *sql.Tx) error {
+		if err := s.requireImported(ctx, tx); err != nil {
 			return err
 		}
-		defer stmt.Close()
-		for _, d := range clean {
-			if _, err := stmt.ExecContext(ctx,
-				d.Provider, d.AccountKey, d.Model,
-				d.Requests, d.InputTokens, d.OutputTokens,
-				d.CachedTokens, d.CacheWriteTokens, d.ReasoningTokens,
-				d.CostUSD, d.UpdatedAt,
-			); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO openrouter_balance_buckets(
+			bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at
+		) VALUES(?, ?, ?, ?, ?, ?)
+		ON CONFLICT(bucket_start) DO UPDATE SET
+			balance_usd = excluded.balance_usd,
+			total_credits = excluded.total_credits,
+			total_usage = excluded.total_usage,
+			topup_usd = excluded.topup_usd,
+			updated_at = MAX(openrouter_balance_buckets.updated_at, excluded.updated_at)`,
+			clean.BucketStart, clean.BalanceUSD, clean.TotalCredits, clean.TotalUsage, clean.TopupUSD, clean.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if pruneBeforeMs > 0 {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM openrouter_balance_buckets WHERE bucket_start < ?`, pruneBeforeMs); err != nil {
 				return err
 			}
 		}
