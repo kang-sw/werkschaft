@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
+const { readAssetSource } = require("./testdata/asset-source.cjs");
 
 const ASSETS = path.join(__dirname, "assets");
 const readAsset = (name) => fs.readFileSync(path.join(ASSETS, name), "utf8");
@@ -97,7 +98,7 @@ test("stageFill: WsShell.message keeps T0 compatibility for settings with or wit
 
 test("stageFill: hydration, toggle persistence, storage sync, and frame/shell head.side updates", () => {
   const dashJS = readAsset("dashboard.js");
-  const lifeJS = readAsset("dashboard-lifecycle.js");
+  const lifeJS = readAssetSource("wsdashboard", "dashboard.js");
 
   const parseFn = extractFunction(dashJS, "parseStageFill");
   const setFn = extractFunction(dashJS, "setStageFill");

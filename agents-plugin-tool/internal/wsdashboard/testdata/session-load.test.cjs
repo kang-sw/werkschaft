@@ -227,7 +227,7 @@ test('framed main script uses one shared content-addressed static request', () =
   assert(assets.includes('d.ScriptFile = add(string(d.Script), "js")'));
   assert(pageRoutes.includes('file, ok := a.files[rest]'));
   new vm.Script(read('wsdashboard', 'dashboard.js'));
-  const lifecycle = read('wsdashboard', 'dashboard-lifecycle.js');
+  const lifecycle = read('wsdashboard', 'dashboard.js');
   const drop = lifecycle.match(/function shDrop\(ent, leaving\) \{[^]*?ent\.el\.remove\(\);/)[0];
   assert(drop.indexOf('wsSaveSessionView();') < drop.indexOf('ent.el.remove();'));
   assert(!lifecycle.includes('location.replace("about:blank")'));
