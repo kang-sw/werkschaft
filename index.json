@@ -439,7 +439,14 @@
       "registered_at": "2026-11-25T12:38:04Z"
     },
     "261126-refactor-oversized-multi-responsibility-files": {
-      "registered_at": "2026-11-26T05:40:46Z"
+      "registered_at": "2026-11-26T05:40:46Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "closed",
+        "touched_at": "2026-11-28T22:09:41Z"
+      }
     },
     "261126-research-housekeeping-sparse-dirty-and-einval": {
       "registered_at": "2026-11-26T01:35:04Z"
@@ -473,19 +480,6 @@
     },
     "261128-refactor-ws-live-observed-batch-writes": {
       "registered_at": "2026-11-28T11:39:25Z"
-    },
-    "261129-feat-ws-werk-v3-responsive-usage-popover-and-3h-buckets": {
-      "registered_at": "2026-11-28T16:23:45Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-28T17:31:50Z",
-        "impl": {
-          "branch": "impl/develop/werk-v3-responsive-usage-popover"
-        }
-      }
     }
   }
 }
