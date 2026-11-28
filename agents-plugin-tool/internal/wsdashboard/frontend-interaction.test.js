@@ -348,7 +348,7 @@ function chatActions(answer, extra) {
     setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}
   }, extra);
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard-conversation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
+  vm.runInContext(section(read(__dirname + '/assets/dashboard-conv-navigation.js'), '  var ACT_CONFIRM_MS', '  // --- older history:'), context);
   const click = target => { const e = { target, prevented: false, preventDefault() { this.prevented = true; } }; handler(e); return e; };
   const settle = () => new Promise(r => setImmediate(r));
   return { blocks, fetched, copied, toasts, timers, click, settle };

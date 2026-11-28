@@ -416,11 +416,9 @@ function buildComposerFixture() {
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'capsules.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(assetsDir, 'rail.js'), 'utf8'), ctx);
 
-  // Extract popover section of dashboard-conversation.js
-  const convSrc = readAssetSource('wsdashboard', 'dashboard-conversation.js');
-  const popStart = convSrc.indexOf('  // --- inline capsule detail popover');
-  assert.notEqual(popStart, -1);
-  vm.runInContext(convSrc.slice(popStart), ctx);
+  // Load inline capsule detail popover
+  const popSrc = readAssetSource('wsdashboard', 'dashboard-icapsule-pop.js');
+  vm.runInContext(popSrc, ctx);
 
   // Load images + textrefs + delivery + restore + actions click block
   vm.runInContext(readAssetSource('wsdashboard', 'dashboard-composer-images.js'), ctx);
@@ -787,9 +785,9 @@ test('draft save/restore round-trips textRefs and preserves txtSeq gaps', () => 
 });
 
 test('new textref/popover CSS rules use zero :has() selectors', () => {
-  const css = fs.readFileSync(path.join(assetsDir, 'dashboard-conversation.css'), 'utf8');
+  const css = ['dashboard-composer-input.css', 'dashboard-conv-trace.css'].map(f => fs.readFileSync(path.join(assetsDir, f), 'utf8')).join('');
   const lines = css.split('\n').filter(l => /\.(txtchip|textref|txttag|untxt|ichip|icapsule-pop-textref|icapsule-pop-img)/.test(l));
-  assert.ok(lines.length >= 5, 'expected textref/popover CSS rules in dashboard-conversation.css');
+  assert.ok(lines.length >= 5, 'expected textref/popover CSS rules in dashboard-composer-input.css / dashboard-conv-trace.css');
   for (const line of lines) {
     assert.equal(/:has\s*\(/.test(line), false, 'forbidden :has() in rule: ' + line);
   }

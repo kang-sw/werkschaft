@@ -218,7 +218,7 @@ function buildBootstrapScript(savedCards) {
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
   const framesJs = readAsset(WSD, 'dashboard-frames.js');
   const boardJs = readAsset(WSD, 'dashboard-board.js');
-  const convoJs = readAsset(WSD, 'dashboard-conversation.js');
+  const convoJs = readAsset(WSD, 'dashboard-conv-navigation.js');
   const trackerJs = readAsset(WSD, 'dashboard-tracker.js');
   const composerStatusJs = readAsset(WSD, 'dashboard-composer-status.js');
   const composerJs = readAsset(WSD, 'dashboard-composer.js');

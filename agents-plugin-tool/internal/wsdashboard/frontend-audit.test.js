@@ -647,7 +647,7 @@ test('hydration keeps walking backward when tool_result precedes tool_call acros
 
 test('activity row polish CSS contracts: duration clipping, empty tok hiding, and trace palette tokens', () => {
   const dashCSS = fs.readFileSync(__dirname + '/assets/dashboard.css', 'utf8');
-  const convCSS = fs.readFileSync(__dirname + '/assets/dashboard-conversation.css', 'utf8');
+  const convCSS = fs.readFileSync(__dirname + '/assets/dashboard-conv-trace.css', 'utf8');
   const auditCSS = fs.readFileSync(__dirname + '/assets/dashboard-audit.css', 'utf8');
 
   assert.ok(convCSS.includes('grid-template-columns: 14px 20px minmax(0, 1fr) minmax(44px, auto);'),

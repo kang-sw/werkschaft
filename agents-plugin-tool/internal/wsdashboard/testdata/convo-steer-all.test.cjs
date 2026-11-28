@@ -10,7 +10,7 @@ const assetsDir = path.join(__dirname, "..", "assets");
 const statusSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-status.js"), "utf8");
 const inputSrc = fs.readFileSync(path.join(assetsDir, "dashboard-composer-input.js"), "utf8");
 const actionsSrc = fs.readFileSync(path.join(assetsDir, "dashboard-actions.js"), "utf8");
-const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.css"), "utf8");
+const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
 function extractSteerAllSection(src) {

@@ -33,9 +33,10 @@ test('conversation pagination supersedes an older queued WS scroll restoration',
   };
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf('  var scrollRestore ='), source.indexOf('  // The conversation stays')) + '\nrestoreScroll([[convo, 80]]);', context);
-  const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
+  const convCore = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
+  const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
-  const firstEntry = conversation.slice(conversation.indexOf('  function firstEntryEl('), conversation.indexOf('  function lastEntryEl('));
+  const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
   vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);
   assert.equal(convo.scrollTop, 1580);
   frames.shift()();
