@@ -1,0 +1,466 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdoc"
+	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsrationale"
+)
+
+func (s *Server) handleGitStatus(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	result, err := s.gitClient().Status(context.Background(), root)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	implTicket, err := activeImplTicket(root, result.Branch.Head, s.environ())
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	status := gitStatusResult{StatusResult: result, ImplTicket: implTicket}
+	// The ticket index is read from the local cache only: git.status never
+	// pays a network round trip for ownership.
+	if view := s.loadOwnershipView(root, true); view != nil && view.overlay != nil {
+		if implTicket != nil && implTicket.State == "active" {
+			implTicket.Owner = view.ownership(implTicket.Stem, implTicket.Status)
+		}
+		status.Leases = view.callerLeases()
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, status, nil)
+	}
+	return toolTextResponse(id, formatGitStatusWithImplTicket(result, implTicket)+formatIndexStatus(implTicket, status.Leases), nil)
+}
+
+func (s *Server) handleGitDiff(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	rangeValue, _ := args["range"].(string)
+	mode, _ := args["mode"].(string)
+	result, err := s.gitClient().Diff(context.Background(), root, wsgit.DiffOptions{Range: rangeValue, Mode: mode, Paths: stringList(args["paths"])})
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, result.Output, err)
+}
+
+func (s *Server) handleGitLog(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	rangeValue, _ := args["range"].(string)
+	includeBody, _ := args["include_body"].(bool)
+	result, err := s.gitClient().Log(context.Background(), root, wsgit.LogOptions{Range: rangeValue, Limit: intFromArgument(args["limit"], 20), IncludeBody: includeBody})
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, formatGitLog(result), err)
+}
+
+func (s *Server) handleGitFollowups(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	result, err := wsrationale.OpenFollowups(context.Background(), s.gitRunner(), root, wsrationale.FollowupOptions{
+		Range:    optString(args["range"]),
+		Category: optString(args["category"]),
+		MinLevel: optString(args["min_level"]),
+	})
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, wsrationale.FormatFollowups(result), err)
+}
+
+func (s *Server) handleRationaleQuery(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	opts := wsrationale.Options{
+		Query:       optString(args["query"]),
+		Paths:       stringList(args["paths"]),
+		Site:        optString(args["site"]),
+		Occurrence:  intFromArgument(args["occurrence"], 0),
+		Pickaxe:     optString(args["pickaxe"]),
+		Since:       optString(args["since"]),
+		Until:       optString(args["until"]),
+		Stems:       stringList(args["stems"]),
+		ExcludeStem: optString(args["exclude_stem"]),
+		Kinds:       stringList(args["kinds"]),
+		Order:       optString(args["order"]),
+		Limit:       intFromArgument(args["limit"], 0),
+	}
+	result, err := wsrationale.Query(context.Background(), s.gitRunner(), root, opts)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, wsrationale.JSON(result), nil)
+	}
+	return toolTextResponse(id, wsrationale.FormatText(result), nil)
+}
+
+func (s *Server) handleGitMergeBase(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	base, _ := args["base"].(string)
+	head, _ := args["head"].(string)
+	result, err := s.gitClient().MergeBase(context.Background(), root, base, head)
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, formatMergeBase(result), err)
+}
+
+func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	branch, _ := args["branch"].(string)
+	target, _ := args["target"].(string)
+	releaseOverride, _ := args["release_target_override"].(bool)
+	expectedSource, _ := args["expected_source_oid"].(string)
+	expectedTarget, _ := args["expected_target_oid"].(string)
+	title, _ := args["title"].(string)
+	description, _ := args["description"].(string)
+	mergeAIContextRaw, mergeAIContextPresent := args["ai_context"]
+	if err := typedArrayRejection("ai_context", mergeAIContextRaw, mergeAIContextPresent); err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	// Resolve the worktree pool root the same way worktree.acquire does, so a
+	// held-target refusal can name a parallel lead's housekeeping checkout as
+	// such. A worktree-listing failure passes no pool roots (unknown pool)
+	// rather than failing the merge; a config load error (a malformed
+	// committed repo file) fails loud like every other repo-anchored reader.
+	var mergePoolRoots []string
+	mergeSizeGuard := defaultMergeSizeGuard()
+	if mergeKey, ok := args["session_key"].(string); ok && strings.TrimSpace(mergeKey) != "" {
+		resolver := s.sessionResolver(mergeKey, builtinConfigDefaults())
+		poolRV, poolErr := resolver.Get(mergeKey, wsconfig.ItemWorktreePool)
+		if poolErr != nil {
+			return toolTextResponse(id, "", fmt.Errorf("git.merge: %w", poolErr))
+		}
+		mergeSizeGuard = resolveMergeSizeGuard(&resolver, mergeKey)
+		if entries, lerr := listWorktrees(context.Background(), s.gitRunner(), root); lerr == nil && len(entries) > 0 {
+			mergePoolRoots = ownedPoolRoots(poolRV.Value, entries[0].Path)
+		}
+	}
+	result, err := mergeImplBranch(context.Background(), root, s.gitRunner(), branch, target, wsgit.CommitOptions{
+		Title: title, Description: description, AIContext: stringList(mergeAIContextRaw), UpdatedTickets: stringList(args["updated_tickets"]),
+	}, implMergeAcknowledgement{ReleaseTargetOverride: releaseOverride, ExpectedSourceOID: expectedSource, ExpectedTargetOID: expectedTarget}, mergePoolRoots, mergeSizeGuard)
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, result.text(), err)
+}
+
+func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, args map[string]any) response {
+	key, err := s.requireLeadSessionKey("worktree.acquire", args)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	entry, _ := s.lookupSession(key) // requireLeadSessionKey verified it exists and is lead
+	base, _ := args["base"].(string)
+	targetBranch, _ := args["target_branch"].(string)
+	if strings.TrimSpace(base) == "" {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: base is required"))
+	}
+	if _, legacy := args["sparse_paths"]; legacy {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: sparse_paths was removed; pass profile instead (profile %q is the ai-docs checkout sparse_paths: [\"ai-docs\"] gave)", worktreeProfileHousekeeping))
+	}
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	profiles, err := resolveWorktreeProfiles(&resolver)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: %w; fix or reset that profile (config.list shows the family's value_schema) before acquiring", err))
+	}
+	profileName, _ := args["profile"].(string)
+	profileName = strings.TrimSpace(profileName)
+	if profileName == "" {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: profile is required; resolved profiles: %s", worktreeProfileNames(profiles)))
+	}
+	profile, found := findWorktreeProfile(profiles, profileName)
+	if !found {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: unknown profile %q; resolved profiles: %s", profileName, worktreeProfileNames(profiles)))
+	}
+	poolRV, err := resolver.Get(key, wsconfig.ItemWorktreePool)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: %w", err))
+	}
+	worktreeTrash.maybeSweep(s.gitRunner(), entry.root, poolRV.Value)
+	result, err := acquireWorktreeWith(ctx, s.gitRunner(), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
+		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: roleLead, parent: key})
+		return resolved.key, err
+	}, s.worktreeBusy, s.worktreeAcquireExecFence)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	staleAfter, preservedLimit := worktreeNudgeThresholds(&resolver, key)
+	if nudge, err := poolNudge(context.Background(), s.gitRunner(), entry.root, result.Pool, staleAfter, preservedLimit, time.Now()); err != nil {
+		result.Warnings = append(result.Warnings, "stale-pool check failed: "+err.Error())
+	} else {
+		result.Nudge = nudge
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, nil)
+	}
+	return toolTextResponse(id, result.text(), nil)
+}
+
+func (s *Server) handleWorktreeRelease(id json.RawMessage, args map[string]any) response {
+	key, err := s.requireLeadSessionKey("worktree.release", args)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	path, _ := args["path"].(string)
+	workerKey, _ := args["key"].(string)
+	path = strings.TrimSpace(path)
+	workerKey = strings.TrimSpace(workerKey)
+	if path == "" && workerKey == "" {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.release: path or key is required"))
+	}
+	if path == "" {
+		wentry, ok := s.lookupSession(workerKey)
+		if !ok {
+			return toolTextResponse(id, "", fmt.Errorf("worktree.release: key %q is not a known session key", workerKey))
+		}
+		path = wentry.root
+	}
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	poolRV, err := resolver.Get(key, wsconfig.ItemWorktreePool)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.release: %w", err))
+	}
+	lookup := func(name string) (resolvedWorktreeProfile, bool, error) {
+		profiles, err := resolveWorktreeProfiles(&resolver)
+		return staticProfileLookup(profiles, err)(name)
+	}
+	force, _ := args["force"].(bool)
+	if force {
+		// force cleans another holder's worktree and cancels the turns of
+		// agents bound before it, so only a root lead session may use it.
+		if lead, ok := s.lookupSession(key); !ok || !lead.isTopLevelLead() {
+			return toolTextResponse(id, "", fmt.Errorf("worktree.release refuses force: only a root lead session (a lead key with no parent) may force a release; this key is a worker's or a child's. Nothing was changed. Release by identity, or ask the root lead"))
+		}
+	}
+	if lead, ok := s.lookupSession(key); ok {
+		worktreeTrash.maybeSweep(s.gitRunner(), lead.root, poolRV.Value)
+	}
+	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	result, err := releaseWorktreeAs(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, nil)
+	}
+	return toolTextResponse(id, result.text(), nil)
+}
+
+func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) response {
+	key, err := s.requireLeadSessionKey("worktree.remove", args)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	path, _ := args["path"].(string)
+	workerKey, _ := args["key"].(string)
+	path = strings.TrimSpace(path)
+	workerKey = strings.TrimSpace(workerKey)
+	if path == "" && workerKey == "" {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.remove: path or key is required"))
+	}
+	if path == "" {
+		wentry, ok := s.lookupSession(workerKey)
+		if !ok {
+			return toolTextResponse(id, "", fmt.Errorf("worktree.remove: key %q is not a known session key", workerKey))
+		}
+		path = wentry.root
+	}
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	poolRV, err := resolver.Get(key, wsconfig.ItemWorktreePool)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.remove: %w", err))
+	}
+	lookup := func(name string) (resolvedWorktreeProfile, bool, error) {
+		profiles, err := resolveWorktreeProfiles(&resolver)
+		return staticProfileLookup(profiles, err)(name)
+	}
+	staleAfter, _ := worktreeNudgeThresholds(&resolver, key)
+	// The caller's repository resolves an unregistered pool directory,
+	// which git cannot resolve from the directory itself.
+	callerRoot := ""
+	if lead, ok := s.lookupSession(key); ok {
+		callerRoot = lead.root
+		worktreeTrash.maybeSweep(s.gitRunner(), callerRoot, poolRV.Value)
+	}
+	result, err := removeWorktreeFenced(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, staleAfter, time.Now(), lookup, s.worktreeExecFence, s.worktreeOccupancy, callerRoot)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, nil)
+	}
+	return toolTextResponse(id, result.text(), nil)
+}
+
+func (s *Server) handleWorktreeList(id json.RawMessage, args map[string]any) response {
+	key, err := s.requireLeadSessionKey("worktree.list", args)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	entry, _ := s.lookupSession(key) // requireLeadSessionKey verified it exists and is lead
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	poolRV, err := resolver.Get(key, wsconfig.ItemWorktreePool)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("worktree.list: %w", err))
+	}
+	worktreeTrash.maybeSweep(s.gitRunner(), entry.root, poolRV.Value)
+	result, err := listPoolWorktrees(context.Background(), s.gitRunner(), entry.root, poolRV.Value, s.sessions.recordMtime)
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	return toolTextResponse(id, result.text(), err)
+}
+
+func (s *Server) handleGitCommit(id json.RawMessage, args, meta map[string]any) response {
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	title, _ := args["title"].(string)
+	description, _ := args["description"].(string)
+	aiContextRawValue, aiContextPresent := args["ai_context"]
+	aiContextItems, aiContextIsArray := aiContextRawValue.([]any)
+	aiContextRawEntryCount := -1
+	aiContextRawBytes := 0
+	if aiContextIsArray {
+		aiContextRawEntryCount = len(aiContextItems)
+		for _, item := range aiContextItems {
+			if text, ok := item.(string); ok {
+				aiContextRawBytes += len(text)
+			}
+		}
+	}
+	if err := typedArrayRejection("ai_context", aiContextRawValue, aiContextPresent); err != nil {
+		// Emit the debug event on the reject path too — the ring buffer
+		// exists specifically to diagnose ai_context arrival shape, and a
+		// wrong-type call is exactly the case it needs to catch.
+		// type_mismatch distinguishes it from the absent/empty/all-blank
+		// events normalizeCommitOptions classifies below.
+		s.debugEvent("git.commit.ai_context_received", map[string]any{
+			"present":               aiContextPresent,
+			"raw_entry_count":       aiContextRawEntryCount,
+			"raw_bytes":             aiContextRawBytes,
+			"post_trim_entry_count": 0,
+			"type_mismatch":         true,
+		})
+		return toolTextResponse(id, "", err)
+	}
+	// Use stringListKeepBlank, not stringList: stringList silently drops
+	// exact-empty-string entries, which would make an ["" ] payload
+	// indistinguishable from an empty array by the time wsgit sees it.
+	// wsgit.normalizeCommitOptions is the single source of truth for
+	// TrimSpace-based blank classification (shared with the CLI commit
+	// path); it needs the untouched, type-checked entries to classify
+	// "present but all blank" the same way regardless of whether an
+	// entry is "" or whitespace-only.
+	aiContext := stringListKeepBlank(aiContextRawValue)
+	aiContextPostTrimCount := 0
+	for _, entry := range aiContext {
+		if strings.TrimSpace(entry) != "" {
+			aiContextPostTrimCount++
+		}
+	}
+	s.debugEvent("git.commit.ai_context_received", map[string]any{
+		"present":               aiContextPresent,
+		"raw_entry_count":       aiContextRawEntryCount,
+		"raw_bytes":             aiContextRawBytes,
+		"post_trim_entry_count": aiContextPostTrimCount,
+	})
+	// SparseScopeActive is computed here, not inside wsgit: the
+	// {#260720-wsdoc-commit-boundary} rule forbids wsdoc importing wsgit,
+	// not the reverse, and internal/mcp already imports both — the
+	// established bridge for this shape (mirrors the Verifier injection
+	// above). wsdoc.SparseCheckoutActive is the cheap gate (no index
+	// enumeration), matching #260810's guardrail that the unscoped path
+	// (the common case) pays no extra cost.
+	expectedBranch, _ := args["expected_branch"].(string)
+	// followups is an argument-level gate (the tool is shared with workers
+	// and delegates): checked before Commit stages anything, so a refused
+	// call mutates nothing. resolves is open to every caller because the
+	// fixing commit is usually not the root lead's.
+	followups, followupsPresent, err := followupsArgument(args)
+	if err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	if followupsPresent {
+		if err := s.requireRootLeadForFollowups(args); err != nil {
+			return toolTextResponse(id, "", err)
+		}
+	}
+	resolvesRaw, resolvesPresent := args["resolves"]
+	if err := typedArrayRejection("resolves", resolvesRaw, resolvesPresent); err != nil {
+		return toolTextResponse(id, "", err)
+	}
+	resolves := stringList(resolvesRaw)
+	// Resolve warnings read the history before this commit lands; they
+	// never block it.
+	var resolveWarnings []string
+	if len(resolves) > 0 {
+		warnings, werr := wsrationale.ResolveWarnings(context.Background(), s.gitRunner(), root, resolves)
+		if werr != nil {
+			warnings = []string{fmt.Sprintf("resolves: could not check ids against history: %v", werr)}
+		}
+		resolveWarnings = warnings
+	}
+	updatedTickets := stringList(args["updated_tickets"])
+	result, err := wsgit.Client{Runner: s.gitRunner(), Verifier: s.verifyAdapter}.Commit(context.Background(), root, wsgit.CommitOptions{
+		Paths:                         stringList(args["paths"]),
+		Title:                         title,
+		Description:                   description,
+		AIContext:                     aiContext,
+		UpdatedTickets:                updatedTickets,
+		SuppressInferredTicketUpdates: updatedTickets != nil && len(updatedTickets) == 0,
+		Followups:                     followups,
+		Resolves:                      resolves,
+		ExpectedBranch:                expectedBranch,
+		SparseScopeActive:             wsdoc.SparseCheckoutActiveEnv(root, s.environ()),
+	})
+	if err == nil {
+		result.Warnings = append(result.Warnings, resolveWarnings...)
+	}
+	if wantsJSON(args) {
+		return toolJSONResponse(id, result, err)
+	}
+	// Re-inject the current session's todo summary after the commit output
+	// (text mode only). resolveToolRoot already required session_key, so it is
+	// available in args.
+	commitText := formatGitCommit(result)
+	commitKey, _ := args["session_key"].(string)
+	commitKey = strings.TrimSpace(commitKey)
+	if commitKey != "" {
+		// An all-done or all-deferred list has nothing to update, and its
+		// summary renders as a bare "..." block, so it adds no reminder.
+		if rec, ok := s.sessions.readState(commitKey, partTodos); ok && hasActiveTodo(rec.Todos) {
+			commitText += fmt.Sprintf("\n## TODO(%s reminder: update this if stale)\n%s\n", s.runtimeNamespace(), renderTodos(rec.Todos, false))
+		}
+	}
+	commitText = appendSessionKeyTip(commitText, commitKey)
+	return toolTextResponse(id, commitText, err)
+}
