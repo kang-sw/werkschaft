@@ -97,7 +97,7 @@ test("companion director labels use key-specific translations and retain transla
       agent: "js.settings.key.dashboard.companion_director.agent"
     }
   }));
-  assert.match(source, /shownValue\(choice, entry\.key\)/);
+  assert.match(read("dashboard-settings-rows.js"), /shownValue\(choice, entry\.key\)/);
   assert.match(source, /value === false \|\| value === "off"\) return tr\("js\.settings\.off"\)/);
 });
 
@@ -260,6 +260,8 @@ test("project rail target survives standalone scope traversal without becoming i
 
 test("companion settings section supports ?section=companion, agent gating, disabled-but-editable packs, 2-step delete, empty-state, sources, and shell bridge", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = read("dashboard-settings-companion.js");
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -403,6 +405,8 @@ test("companion settings section supports ?section=companion, agent gating, disa
       throw new Error("unexpected fetch " + url);
     }
   });
+  vm.runInContext(rowsSource, ctx);
+  vm.runInContext(tierMatrixSource, ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -474,6 +478,8 @@ test("companion settings section supports ?section=companion, agent gating, disa
 
 test("companion settings uninstalling active pack with remaining VRM pack switches to auto and resolves remaining[0]", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = read("dashboard-settings-companion.js");
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -586,6 +592,8 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
       throw new Error("unexpected fetch " + url);
     }
   });
+  vm.runInContext(rowsSource, ctx);
+  vm.runInContext(tierMatrixSource, ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -1026,14 +1034,13 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
   }
 
   const source = read("dashboard-settings.js");
+  const rowsSource = read("dashboard-settings-rows.js");
   const extract = fn => source.match(new RegExp(`\\n  function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))[0];
   const snippet = [
     extract("enabledWhenMet"),
     extract("baseEditable"),
     extract("editable"),
-    extract("refreshDependentRows"),
-    extract("rowReason"),
-    "({enabledWhenMet, baseEditable, editable, refreshDependentRows, rowReason})"
+    "({enabledWhenMet, baseEditable, editable})"
   ].join("\n");
 
   const makeEntry = (key, value, overrides = {}) => Object.assign({
@@ -1041,17 +1048,36 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
   }, overrides);
 
   const evalCase = (opts) => {
-    const ctx = {
-      scope: opts.scope,
-      selection: opts.selection || {scope: opts.scope, target: "t"},
-      extension: opts.extension || {},
-      snapshot: {entries: opts.entries},
+    const scope = opts.scope;
+    const selection = opts.selection || {scope, target: "t"};
+    const extension = opts.extension || {};
+    const snapshot = {entries: opts.entries};
+    const content = opts.content || {querySelectorAll: () => []};
+    const renderRow = opts.renderRow || (() => ({}));
+    const matches = opts.matches || (() => true);
+    const core = vm.runInNewContext(snippet, { scope, selection, extension, snapshot });
+    const rowsWin = { wsT: k => k };
+    vm.runInNewContext(rowsSource, { window: rowsWin, document: {}, Map, Set });
+    const rowsMod = rowsWin.WsSettingsRows.create({
+      getScope: () => scope,
+      getSelection: () => selection,
+      getSnapshot: () => snapshot,
+      extension,
       catalog,
-      content: opts.content || {querySelectorAll: () => []},
-      renderRow: opts.renderRow || (() => ({})),
-      matches: opts.matches || (() => true)
+      content,
+      renderRow,
+      matches,
+      baseEditable: core.baseEditable,
+      enabledWhenMet: core.enabledWhenMet,
+      editable: core.editable
+    });
+    return {
+      enabledWhenMet: core.enabledWhenMet,
+      baseEditable: core.baseEditable,
+      editable: core.editable,
+      refreshDependentRows: rowsMod.refreshDependentRows,
+      rowReason: rowsMod.rowReason
     };
-    return vm.runInNewContext(snippet, ctx);
   };
 
   // Builtin beats enabled_when.
@@ -1102,6 +1128,8 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
 
 test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit toggle off/on, editable filter, and repo draft deferral", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const source = read("dashboard-settings.js");
   const flush = () => new Promise(r => setImmediate(r));
 
@@ -1190,7 +1218,10 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
         throw new Error("unexpected fetch " + reqUrl);
       }
     };
-    vm.runInNewContext(source, ctx);
+    vm.createContext(ctx);
+    vm.runInContext(rowsSource, ctx);
+    vm.runInContext(tierMatrixSource, ctx);
+    vm.runInContext(source, ctx);
     await flush();
 
     // Navigate to adapters -> agy.
@@ -1536,6 +1567,8 @@ test("tier routing is its own settings page with the expose toggle and guidance 
 
 test("tier routing page hides agent.tier_aliases and offers a clear banner only while a value is stored", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const source = read("dashboard-settings.js");
   const flush = () => new Promise(r => setImmediate(r));
 
@@ -1603,7 +1636,10 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
         throw new Error("unexpected fetch " + reqUrl);
       }
     };
-    vm.runInNewContext(source, ctx);
+    vm.createContext(ctx);
+    vm.runInContext(rowsSource, ctx);
+    vm.runInContext(tierMatrixSource, ctx);
+    vm.runInContext(source, ctx);
     await flush();
     const nav = name => sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.dataset.settingsSection === name);
     const open = name => nav(name).click();
@@ -1736,6 +1772,8 @@ test("tier routing frame avoids vertical scroll and drawEdges resets svg height 
 
 test("companion settings Memory / Soul drawer supports persona/profile edits, scrubber approval queue, episodes FTS5 search & prune, and ZIP sync", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
   const companionSource = read("dashboard-settings-companion.js");
   const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -1936,6 +1974,8 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
       throw new Error("unexpected fetch " + url);
     }
   });
+  vm.runInContext(rowsSource, ctx);
+  vm.runInContext(tierMatrixSource, ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
