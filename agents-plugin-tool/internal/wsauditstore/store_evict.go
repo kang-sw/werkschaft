@@ -13,14 +13,15 @@ import (
 )
 
 // makeRoom makes need more bytes fit the store total, in this order: whole
-// least-recently-used rings other than the active one lose their data
-// (keeping their recovery state as a tombstone); then the active ring drops
-// its own oldest segments, keeping its newest; only then do tombstones go,
-// least recently used first, recovery state and all. A tombstone is never
-// evicted into another tombstone. A ring whose eviction fails is passed
-// over by later calls until the next sweep (sessionInfo.evictFailed).
+// least-recently-used rings other than the active one (and protect, when
+// non-nil, for a ring just loaded by Store.info before evictIdleRings) lose
+// their data (keeping their recovery state as a tombstone); then the active ring
+// drops its own oldest segments, keeping its newest; only then do tombstones
+// go, least recently used first, recovery state and all. A tombstone is never
+// evicted into another tombstone. A ring whose eviction fails is passed over by
+// later calls until the next sweep (sessionInfo.evictFailed).
 // active.mu is held.
-func (s *Store) makeRoom(active *sessionInfo, need int64) {
+func (s *Store) makeRoom(active *sessionInfo, need int64, protect *sessionInfo) {
 	trimmed := false
 	for {
 		s.mu.Lock()
@@ -31,7 +32,7 @@ func (s *Store) makeRoom(active *sessionInfo, need int64) {
 		pick := func(tombstones bool) *sessionInfo {
 			var victim *sessionInfo
 			for _, info := range s.sessions {
-				if info == active || info.bytes == 0 || info.evictFailed || info.newer || info.tombstone != tombstones {
+				if info == active || info == protect || info.bytes == 0 || info.evictFailed || info.newer || info.tombstone != tombstones {
 					continue
 				}
 				if victim == nil || info.lastSeen.Before(victim.lastSeen) ||
@@ -193,7 +194,7 @@ func (s *Store) enforceCaps() {
 	}
 	if newest != nil {
 		newest.mu.Lock()
-		s.makeRoom(newest, 0)
+		s.makeRoom(newest, 0, nil)
 		newest.mu.Unlock()
 	}
 }
@@ -481,7 +482,7 @@ func (s *Store) evictIdleRings(includeTTL bool, protect *sessionInfo) {
 		s.mu.Unlock()
 		sortCandidates(ttlDue)
 		for _, c := range ttlDue {
-			s.unloadRing(c.info, true, now)
+			s.unloadRing(c.info, true, now, protect)
 		}
 	}
 	if s.opts.MaxLoadedRings <= 0 {
@@ -505,7 +506,7 @@ func (s *Store) evictIdleRings(includeTTL bool, protect *sessionInfo) {
 		if s.loadedCount() <= s.opts.MaxLoadedRings {
 			break
 		}
-		s.unloadRing(c.info, false, now)
+		s.unloadRing(c.info, false, now, protect)
 	}
 }
 
@@ -513,9 +514,11 @@ func (s *Store) evictIdleRings(includeTTL bool, protect *sessionInfo) {
 // with concurrent cold View readers via info.changing(), drops info's
 // in-memory ring/view/ledger references, and closes its newest-segment handle.
 // It deletes no data and leaves info.lastSeen untouched. If flushing
-// pendingLines fails, it aborts the unload and keeps the ring dirty.
+// pendingLines fails, it aborts the unload and keeps the ring dirty. protect,
+// when non-nil, is passed to writeLocked -> makeRoom so flushing never evicts
+// or forgets the caller's newly loaded ring.
 // Writer goroutine only.
-func (s *Store) unloadRing(info *sessionInfo, checkTTL bool, now time.Time) bool {
+func (s *Store) unloadRing(info *sessionInfo, checkTTL bool, now time.Time, protect *sessionInfo) bool {
 	info.mu.Lock()
 	r := info.ring
 	if r == nil {
@@ -531,7 +534,7 @@ func (s *Store) unloadRing(info *sessionInfo, checkTTL bool, now time.Time) bool
 	}
 	if r.readOnly == nil {
 		if payload := r.pendingLines(); len(payload) > 0 {
-			if err := s.writeLocked(info, payload); err != nil {
+			if err := s.writeLocked(info, payload, protect); err != nil {
 				s.dirty[info] = struct{}{}
 				s.logf("session %s: flush pending control lines before idle unload: %v; keeping ring loaded", info.dir, err)
 				info.mu.Unlock()

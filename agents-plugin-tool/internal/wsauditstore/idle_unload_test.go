@@ -709,3 +709,434 @@ func TestConcurrentViewDuringIdleUnloadViaChanging(t *testing.T) {
 	close(stop)
 	wg.Wait()
 }
+
+func makeSizedRecord(session string, seq uint64, bodyBytes int) item {
+	it := sourced(session, seq, wsaudit.KindToolResult)
+	half := bodyBytes / 2
+	if half > 0 {
+		it.In = strings.Repeat("x", half)
+		it.Out = strings.Repeat("y", bodyBytes-half)
+	}
+	return it
+}
+
+func writeForeignRing(t *testing.T, root, session string, size int64, modTime time.Time) {
+	t.Helper()
+	dir := filepath.Join(root, sessionDirName(wsaudit.NormalizeID(session)))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	segPath := filepath.Join(dir, segmentName(1))
+	f, err := os.OpenFile(segPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdr := fmt.Sprintf(`{"t":%q,"v":%d,"session":%q}`+"\n", lineHeader, RingSchemaVersion+1, session)
+	if _, err := f.WriteString(hdr); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Truncate(size); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(segPath, modTime, modTime); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInfoColdReloadProtectsTombstoneFromForgetDuringUnloadFlush(t *testing.T) {
+	for _, caller := range []string{"Append", "AppendSourced", "RecordLoss", "Finalize", "Events"} {
+		t.Run(caller, func(t *testing.T) {
+			root := t.TempDir()
+			t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+			clock := &fakeClock{now: t0}
+			lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
+
+			// Foreign ring holds 3.5 MiB with newer mtime so makeRoom skips it
+			// and reaches pick(true) after trimming active.
+			writeForeignRing(t, root, "foreign", 3*mib+512*kib, t0.Add(time.Hour))
+
+			s, logBuf := openTest(t, root, func(o *Options) {
+				o.Limits = lim
+				o.Now = clock.Now
+				o.MaxLoadedRings = 1
+				o.IdleCheckInterval = -1
+			})
+			ctx := context.Background()
+
+			// Create "tomb" with ~300 KiB and boundary 1.
+			mustAppend(t, s, makeSizedRecord("tomb", 1, 300*int(kib)))
+			if err := s.Finalize(ctx, "tomb", "holder:1", 1); err != nil {
+				t.Fatal(err)
+			}
+			flush(t, s)
+
+			// Write ~450 KiB to "active": unloads "tomb" via MaxLoadedRings=1,
+			// then total > TotalBytes turns cold "tomb" into a tombstone (~150 B),
+			// leaving total ~3.95 MiB <= 4 MiB.
+			clock.Advance(time.Minute)
+			mustAppend(t, s, makeSizedRecord("active", 1, 450*int(kib)))
+			flush(t, s)
+
+			if isRingLoaded(t, s, "tomb") {
+				t.Fatalf("expected tomb to be unloaded after active loaded\n%s", logBuf.String())
+			}
+
+			// Queue ~80 KiB of pendingLoss on "active" and the reload of "tomb"
+			// in the same writer batch so active still holds pendingLines() when
+			// s.info("tomb", ...) triggers evictIdleRings(false, tomb) -> unloadRing(active).
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			barrierDone := make(chan error, 1)
+			go func() {
+				_, err := s.call(ctx, job{kind: jobBarrier, fn: func() {
+					close(entered)
+					<-release
+				}})
+				barrierDone <- err
+			}()
+			<-entered
+
+			reason := strings.Repeat("r", 200)
+			for seq := uint64(1); seq <= 350; seq++ {
+				if err := s.RecordLoss(ctx, "active", wsaudit.SourceID{Source: "holder:1", Seq: seq}, reason); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Reloading cold tombstone "tomb" exceeds MaxLoadedRings=1 and
+			// triggers evictIdleRings(false, tomb) -> unloadRing(active) ->
+			// writeLocked -> makeRoom(active, ~80 KiB). makeRoom must skip
+			// protected "tomb" rather than calling forgetRing(tomb).
+			var eventsDone chan error
+			switch caller {
+			case "Append":
+				ev, err := wsaudit.NewEnvelope("tomb", "claude", clock.Now(), wsaudit.KindToolCall)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ev.ID = "ev-2"
+				ev.Seq = 2
+				if err := s.Append(ctx, ev); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "AppendSourced":
+				mustAppend(t, s, sourced("tomb", 2, wsaudit.KindToolCall))
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "RecordLoss":
+				if err := s.RecordLoss(ctx, "tomb", wsaudit.SourceID{Source: "holder:1", Seq: 2}, "lost"); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "Finalize":
+				if err := s.Finalize(ctx, "tomb", "holder:1", 2); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "Events":
+				eventsDone = make(chan error, 1)
+				s.qmu.Lock()
+				beforeLen := len(s.queue)
+				s.qmu.Unlock()
+				go func() {
+					_, err := s.Events(ctx, "tomb")
+					eventsDone <- err
+				}()
+				for {
+					s.qmu.Lock()
+					qlen := len(s.queue)
+					s.qmu.Unlock()
+					if qlen > beforeLen {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				if err := <-eventsDone; err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if !isRingLoaded(t, s, "tomb") {
+				t.Fatalf("%s: tomb was evicted/forgotten during its own cold reload\n%s", caller, logBuf.String())
+			}
+			rec := s.Recover("tomb", "holder:1")
+			if rec.Boundary < 1 {
+				t.Fatalf("%s: tomb lost its recovery boundary: %+v\n%s", caller, rec, logBuf.String())
+			}
+		})
+	}
+}
+
+func TestInfoColdReloadProtectsRetainedEventsFromEvictDuringUnloadFlush(t *testing.T) {
+	for _, caller := range []string{"Append", "AppendSourced", "RecordLoss", "Finalize", "Events"} {
+		t.Run(caller, func(t *testing.T) {
+			root := t.TempDir()
+			t0 := time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC)
+			clock := &fakeClock{now: t0}
+			lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
+
+			s, logBuf := openTest(t, root, func(o *Options) {
+				o.Limits = lim
+				o.Now = clock.Now
+				o.MaxLoadedRings = 1
+				o.IdleCheckInterval = -1
+			})
+			ctx := context.Background()
+
+			// Create "cold" with one ~450 KiB retained event.
+			mustAppend(t, s, makeSizedRecord("cold", 1, 450*int(kib)))
+			flush(t, s)
+
+			// Populate "active" with 4 segments totaling ~3.5 MiB (~890 KiB each),
+			// leaving total ~3.95 MiB <= 4 MiB so "cold" stays intact and unloaded.
+			clock.Advance(time.Minute)
+			for seq := uint64(1); seq <= 8; seq++ {
+				mustAppend(t, s, makeSizedRecord("active", seq, 440*int(kib)))
+			}
+			flush(t, s)
+
+			if isRingLoaded(t, s, "cold") {
+				t.Fatalf("expected cold to be unloaded\n%s", logBuf.String())
+			}
+			if v, err := s.View(ctx, "cold"); err != nil || len(v.Events) != 1 {
+				t.Fatalf("setup: cold View = %+v, err = %v", v.Events, err)
+			}
+
+			// Queue ~150 KiB of pendingLoss on "active" and the reload of "cold"
+			// in the same writer batch so active still holds pendingLines() when
+			// s.info("cold", ...) triggers evictIdleRings(false, cold) -> unloadRing(active).
+			entered := make(chan struct{})
+			release := make(chan struct{})
+			barrierDone := make(chan error, 1)
+			go func() {
+				_, err := s.call(ctx, job{kind: jobBarrier, fn: func() {
+					close(entered)
+					<-release
+				}})
+				barrierDone <- err
+			}()
+			<-entered
+
+			reason := strings.Repeat("r", 200)
+			for seq := uint64(100); seq < 700; seq++ {
+				if err := s.RecordLoss(ctx, "active", wsaudit.SourceID{Source: "holder:1", Seq: seq}, reason); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// Reloading "cold" triggers evictIdleRings(false, cold) ->
+			// unloadRing(active) -> writeLocked -> makeRoom(active, ~100 KiB).
+			// Total + 100 KiB > 4 MiB while active + 100 KiB <= 4 MiB, so
+			// unpatched makeRoom picks "cold" and wipes its retained event.
+			switch caller {
+			case "Append":
+				ev, err := wsaudit.NewEnvelope("cold", "claude", clock.Now(), wsaudit.KindToolCall)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ev.ID = "ev-2"
+				ev.Seq = 2
+				if err := s.Append(ctx, ev); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "AppendSourced":
+				mustAppend(t, s, sourced("cold", 2, wsaudit.KindToolCall))
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "RecordLoss":
+				if err := s.RecordLoss(ctx, "cold", wsaudit.SourceID{Source: "holder:1", Seq: 2}, "lost"); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "Finalize":
+				if err := s.Finalize(ctx, "cold", "holder:1", 2); err != nil {
+					t.Fatal(err)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				flush(t, s)
+			case "Events":
+				type evRes struct {
+					evs []wsaudit.Envelope
+					err error
+				}
+				eventsDone := make(chan evRes, 1)
+				s.qmu.Lock()
+				beforeLen := len(s.queue)
+				s.qmu.Unlock()
+				go func() {
+					evs, err := s.Events(ctx, "cold")
+					eventsDone <- evRes{evs, err}
+				}()
+				for {
+					s.qmu.Lock()
+					qlen := len(s.queue)
+					s.qmu.Unlock()
+					if qlen > beforeLen {
+						break
+					}
+					time.Sleep(time.Millisecond)
+				}
+				close(release)
+				if err := <-barrierDone; err != nil {
+					t.Fatal(err)
+				}
+				res := <-eventsDone
+				if res.err != nil {
+					t.Fatal(res.err)
+				}
+				if len(res.evs) != 1 || res.evs[0].ID != "ev-1" {
+					t.Fatalf("Events lost retained event: got %+v\n%s", res.evs, logBuf.String())
+				}
+			}
+
+			evs, err := s.Events(ctx, "cold")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(evs) == 0 || evs[0].ID != "ev-1" {
+				t.Fatalf("%s: cold retained event ev-1 was wiped: got %+v\n%s", caller, ids(evs), logBuf.String())
+			}
+		})
+	}
+}
+
+func TestConcurrentColdReloadUnloadUnderTotalPressure(t *testing.T) {
+	root := t.TempDir()
+	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 256 * kib, Retention: 30 * 24 * time.Hour}
+	s, _ := openTest(t, root, func(o *Options) {
+		o.Limits = lim
+		o.QueueDepth = 64
+		o.MaxLoadedRings = 2
+		o.IdleTTL = 2 * time.Millisecond
+		o.IdleCheckInterval = 2 * time.Millisecond
+	})
+	ctx := context.Background()
+
+	// Pre-fill ~3.5 MiB across 5 sessions once so the concurrent loop hits
+	// TotalBytes eviction pressure without spending minutes redacting under -race.
+	sessions := []string{"s0", "s1", "s2", "s3", "s4"}
+	for i, sess := range sessions {
+		mustAppend(t, s, makeSizedRecord(sess, 1, 500*int(kib)))
+		if i < 2 {
+			mustAppend(t, s, makeSizedRecord(sess, 2, 500*int(kib)))
+		}
+	}
+	flush(t, s)
+
+	var wg sync.WaitGroup
+	for i, sess := range sessions {
+		wg.Add(1)
+		go func(id int, sess string) {
+			defer wg.Done()
+			for step := uint64(3); step <= 42; step++ {
+				if err := s.AppendSourced(ctx, wsaudit.SourceID{Source: "holder:1", Seq: step}, wsaudit.SourceID{Source: "holder:1", Seq: step}, makeSizedRecord(sess, step, int(kib)).Envelope); err != nil && !errors.Is(err, wsaudit.ErrDuplicateSource) && !errors.Is(err, ErrQueueFull) {
+					t.Errorf("AppendSourced(%s): %v", sess, err)
+					return
+				}
+				if step%3 == 0 {
+					_ = s.Finalize(ctx, sess, "holder:1", step-1)
+				}
+				if step%4 == 0 {
+					_ = s.RecordLoss(ctx, sess, wsaudit.SourceID{Source: "holder:1", Seq: step + 1000}, "stress")
+				}
+				_ = s.Recover(sess, "holder:1")
+				if _, err := s.View(ctx, sess); err != nil {
+					t.Errorf("View(%s): %v", sess, err)
+					return
+				}
+				if _, err := s.Events(ctx, sess); err != nil {
+					t.Errorf("Events(%s): %v", sess, err)
+					return
+				}
+			}
+		}(i, sess)
+	}
+
+	wg.Wait()
+	flush(t, s)
+}
+
+func TestMakeRoomTerminatesWithActiveAndProtectOnly(t *testing.T) {
+	root := t.TempDir()
+	lim := Limits{SessionBytes: 4 * mib, TotalBytes: 4 * mib, BodyBytes: 64 * kib, Retention: 30 * 24 * time.Hour}
+	s, _ := openTest(t, root, func(o *Options) {
+		o.Limits = lim
+		o.IdleCheckInterval = -1
+	})
+	ctx := context.Background()
+
+	mustAppend(t, s, sourced("active", 1, wsaudit.KindToolCall))
+	mustAppend(t, s, sourced("protect", 1, wsaudit.KindToolCall))
+	flush(t, s)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.call(ctx, job{kind: jobBarrier, fn: func() {
+			s.mu.Lock()
+			active := s.sessions[sessionDirName("active")]
+			protect := s.sessions[sessionDirName("protect")]
+			s.mu.Unlock()
+			active.mu.Lock()
+			s.makeRoom(active, lim.TotalBytes, protect)
+			active.mu.Unlock()
+		}})
+		done <- err
+	}()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("makeRoom did not terminate when only active and protect remained")
+	}
+
+	if !isRingLoaded(t, s, "protect") {
+		t.Fatal("protect ring was evicted or unloaded")
+	}
+	evs := events(t, s, "protect")
+	if len(evs) != 1 || evs[0].ID != "ev-1" {
+		t.Fatalf("protect events = %+v, want ev-1", evs)
+	}
+}
