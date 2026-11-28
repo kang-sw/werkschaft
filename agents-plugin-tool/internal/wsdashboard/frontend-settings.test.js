@@ -263,7 +263,13 @@ test("companion settings section supports ?section=companion, agent gating, disa
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
-  const companionSource = read("dashboard-settings-companion.js");
+  const companionSource = [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ].map(read).join("\n;\n");
   const flush = () => new Promise(resolve => setImmediate(resolve));
 
   const { doc, win, FakeEvent } = createFakeDOM();
@@ -481,7 +487,13 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
-  const companionSource = read("dashboard-settings-companion.js");
+  const companionSource = [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ].map(read).join("\n;\n");
   const flush = () => new Promise(resolve => setImmediate(resolve));
   const { doc, win, FakeEvent } = createFakeDOM();
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
@@ -1775,7 +1787,13 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
-  const companionSource = read("dashboard-settings-companion.js");
+  const companionSource = [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ].map(read).join("\n;\n");
   const flush = () => new Promise(resolve => setImmediate(resolve));
 
   const { doc, win, FakeEvent } = createFakeDOM();
