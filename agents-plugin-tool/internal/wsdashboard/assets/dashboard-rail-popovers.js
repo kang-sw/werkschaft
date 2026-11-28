@@ -453,11 +453,17 @@
       var rr = b.closest(".rs").getBoundingClientRect(), o = rp.at;
       a = o ? { top: rr.top + o.dy, bottom: rr.top + o.dy, left: rr.left + o.dx, right: rr.left + o.dx + el.offsetWidth } : rr;
     } else if (rp.kind === "usage") {
-      // plan usage hangs centered under the header's center handle
+      // plan usage hangs centered under the header's center handle and clamps height to viewport space
+      var uGap = 4, uMargin = 8;
+      var availBelow = vh - a.bottom - uGap - uMargin;
+      var availAbove = a.top - uGap - uMargin;
+      var maxUH = Math.max(120, Math.min(vh - 2 * uMargin, Math.floor(Math.max(availBelow, availAbove))));
+      el.style.maxHeight = maxUH + "px";
       var c = (a.left + a.right) / 2;
       a = { top: a.top, bottom: a.bottom, left: c - el.offsetWidth / 2, right: c + el.offsetWidth / 2 };
     }
-    var at = WsRail.popPlace(a, el.offsetWidth, el.offsetHeight, vw, vh);
+    var popH = rp.kind === "usage" ? Math.min(el.offsetHeight, parseInt(el.style.maxHeight, 10) || el.offsetHeight) : el.offsetHeight;
+    var at = WsRail.popPlace(a, el.offsetWidth, popH, vw, vh);
     el.style.top = at.top + "px";
     el.style.left = at.left + "px";
   }

@@ -201,6 +201,7 @@ var harnessNameAllowlist = func() []nameSite {
 		site("internal/wsdashboard/conversation_presentation.go", `^\[(?:ws|wsflow) note: from a peer lead session \((?:(?:claude|codex|pi), )?not a worker\), with the same authority as yours\]$`, 1, classPersisted,
 			"stored peer-lead mail text written by earlier versions, which labeled only claude, codex, and pi", "TestConversationPresentationPeerNoteIsDisplayOnly"),
 		site("internal/wsdashboard/pageview.go", "AgentKindPi", 2, classPersisted, "a finished Pi child row is told apart by its persisted agent kind", "TestRetiredPiRowOpensAsEndedHistory"),
+		site("internal/wsdashboard/pages.go", "usage-werk.js", 1, classDeclarative, "embedded frontend asset filename in the usage.js bundle manifest", "TestAssembleDashboardScriptsUTF16SourceMap"),
 		site("internal/wsdashboard/registry.go", "pi", 1, classPersisted, "the Pi record backend and session file location protected from retirement deletion", "TestPruneRegistrationsAgesRetiredLeadsByTheirRow"),
 		site("internal/wsdashboard/plan_usage.go", `json:"claude"`, 2, classPersisted, "the plan-usage file's claude member", history),
 		site("internal/wsdashboard/plan_usage.go", `json:"werk,omitempty"`, 1, classPersisted, "the plan-usage response member for Werk usage projections", "TestPlanUsageCodexOpenAIExactWorkspaceMatchUnifiesAndDeduplicatesProbe"),
