@@ -556,7 +556,7 @@ test("dashboard-conv-motion suppresses catch-up bursts during return settle wind
 
 test("dashboard-frames and dashboard-board snap unmounted/returning frames and gate boardFlash", () => {
   const framesSrc = readAsset("dashboard-frames.js");
-  const boardSrc = readAsset("dashboard-board.js");
+  const boardSrc = readAsset("dashboard-board-staging.js");
 
   class Element {
     constructor(tag, attrs = {}) {

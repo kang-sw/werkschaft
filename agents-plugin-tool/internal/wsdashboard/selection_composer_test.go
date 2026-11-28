@@ -105,7 +105,7 @@ func selectionProductionRuntime(t *testing.T) string {
 		t.Fatal("missing production storage initialization")
 	}
 	source += storageInit
-	source += selectionActualSource(t, read("dashboard-board.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
+	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
 	var composer strings.Builder
 	collectComposer := false
