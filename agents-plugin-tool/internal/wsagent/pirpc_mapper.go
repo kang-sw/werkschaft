@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 )
 
 type pirpcEnvelope struct {
@@ -90,6 +91,7 @@ type pirpcSessionStatsData struct {
 type pirpcMessage struct {
 	Role         string          `json:"role"`
 	Content      json.RawMessage `json:"content"`
+	Timestamp    int64           `json:"timestamp"`
 	StopReason   string          `json:"stopReason"`
 	ErrorMessage string          `json:"errorMessage"`
 	Usage        *struct {
@@ -118,9 +120,13 @@ type pirpcMapper struct {
 	sessionID     string
 	piHome        string
 	worker        bool
+	announced     bool
 	inTurn        bool
 	turnSeq       int
 	msgSeq        int
+	hasSeeded     bool
+	seededTurnSeq int
+	seededMsgSeq  int
 	statsSeq      int
 	contextWindow int64
 	replyBuf      strings.Builder
@@ -128,8 +134,11 @@ type pirpcMapper struct {
 	batches       batchTracker
 	pendingTools  map[string]string
 	finalStatsIDs map[string]struct{}
+	persisted     map[string]bool
 	now           func() int64
 }
+
+var _ replayStateMapper = (*pirpcMapper)(nil)
 
 func newPiRPCMapper(sessionID, piHome string, worker bool) *pirpcMapper {
 	return &pirpcMapper{
@@ -139,7 +148,103 @@ func newPiRPCMapper(sessionID, piHome string, worker bool) *pirpcMapper {
 		batches:       newBatchTracker("pirpc-"),
 		pendingTools:  map[string]string{},
 		finalStatsIDs: map[string]struct{}{},
+		persisted:     map[string]bool{},
 	}
+}
+
+// seedPersistedReplies seeds durable reply identities and sequence watermarks
+// once at holder reattach so wrapped-ring restarts never reuse an earlier
+// synthetic pi-rpc/<session>/<turn>/<msg> Source or duplicate a stored reply.
+func (m *pirpcMapper) seedPersistedReplies(records []wslive.RingRecord) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.persisted == nil {
+		m.persisted = map[string]bool{}
+	}
+	for _, entry := range records {
+		if entry.Kind != wslive.RingReply || entry.Source == "" {
+			continue
+		}
+		m.persisted[entry.Source] = true
+		rest, ok := strings.CutPrefix(entry.Source, "pi-rpc/")
+		if !ok {
+			continue
+		}
+		i := strings.LastIndexByte(rest, '/')
+		if i <= 0 {
+			continue
+		}
+		msgSeq, err := strconv.Atoi(rest[i+1:])
+		if err != nil {
+			continue
+		}
+		head := rest[:i]
+		j := strings.LastIndexByte(head, '/')
+		if j < 0 {
+			continue
+		}
+		turnSeq, err := strconv.Atoi(head[j+1:])
+		if err != nil {
+			continue
+		}
+		if turnSeq > m.seededTurnSeq {
+			m.seededTurnSeq = turnSeq
+		}
+		if msgSeq > m.seededMsgSeq {
+			m.seededMsgSeq = msgSeq
+		}
+		m.hasSeeded = true
+	}
+}
+
+func (m *pirpcMapper) advancePastSeededLocked(bump bool) {
+	if !m.hasSeeded {
+		return
+	}
+	wantTurn := m.seededTurnSeq
+	wantMsg := m.seededMsgSeq
+	if bump {
+		wantTurn++
+		wantMsg++
+	}
+	if m.turnSeq < wantTurn {
+		m.turnSeq = wantTurn
+	}
+	if m.msgSeq < wantMsg {
+		m.msgSeq = wantMsg
+	}
+}
+
+func (m *pirpcMapper) initEvents() []Event {
+	if m.announced {
+		return nil
+	}
+	m.announced = true
+	unknown := -1
+	return []Event{
+		{Harness: &HarnessReport{Version: wspiruntime.PinnedVersion}},
+		{BackgroundTasks: &unknown},
+		{Live: &wslive.Event{
+			Kind: wslive.KindCommands,
+			Commands: []wslive.SlashCommand{
+				{Name: "compact", Description: "Compact the conversation"},
+			},
+		}},
+	}
+}
+
+func (m *pirpcMapper) replayState(ev Event) []Event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if ev.ReplayGap {
+		m.advancePastSeededLocked(true)
+		return nil
+	}
+	if !ev.ReplayDone {
+		return nil
+	}
+	m.advancePastSeededLocked(ev.ReplayLost)
+	return m.initEvents()
 }
 
 func (m *pirpcMapper) running() bool {
@@ -165,6 +270,7 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 		return nil
 	}
 	now := m.clock()
+	_, replaying := replies.(silentReplies)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -187,7 +293,7 @@ func (m *pirpcMapper) mapLine(line []byte, replies lineReplies) []Event {
 	case "message_update":
 		return m.handleMessageUpdate(ev.AssistantMessageEvent)
 	case "message_end":
-		return m.handleMessageEnd(ev.Message)
+		return m.handleMessageEnd(ev.Message, replaying)
 	case "tool_execution_start":
 		return m.handleToolStart(ev, now)
 	case "tool_execution_end":
@@ -237,6 +343,7 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 		case "get_state":
 			var st pirpcStateData
 			if json.Unmarshal(ev.Data, &st) == nil {
+				m.inTurn = st.IsStreaming
 				if st.Model != nil && st.Model.ContextWindow > 0 {
 					m.contextWindow = st.Model.ContextWindow
 				}
@@ -248,6 +355,7 @@ func (m *pirpcMapper) handleResponse(ev pirpcEnvelope, replies lineReplies) []Ev
 					m.sessionID = sid
 					out = append(out, Event{SessionID: sid})
 				}
+				out = append(out, m.initEvents()...)
 			}
 		case "get_session_stats":
 			if statusEv := m.parseSessionStats(ev.Data, isFinalStats); statusEv != nil {
@@ -351,7 +459,7 @@ func (m *pirpcMapper) handleMessageUpdate(raw json.RawMessage) []Event {
 	return nil
 }
 
-func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage) []Event {
+func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage, replaying bool) []Event {
 	var msg pirpcMessage
 	if json.Unmarshal(raw, &msg) != nil || msg.Role != "assistant" {
 		return nil
@@ -364,10 +472,18 @@ func (m *pirpcMapper) handleMessageEnd(raw json.RawMessage) []Event {
 	m.replyBuf.Reset()
 	if strings.TrimSpace(text) != "" {
 		source := fmt.Sprintf("pi-rpc/%s/%d/%d", m.sessionID, m.turnSeq, m.msgSeq)
-		out = append(out,
-			Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text, Final: true, Source: source}},
-			Event{RetryEnd: true},
-		)
+		if replaying || !m.persisted[source] {
+			if !replaying {
+				if m.persisted == nil {
+					m.persisted = map[string]bool{}
+				}
+				m.persisted[source] = true
+			}
+			out = append(out,
+				Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text, Final: true, Source: source}},
+				Event{RetryEnd: true},
+			)
+		}
 	}
 	if msg.ErrorMessage != "" {
 		m.turnErr = msg.ErrorMessage

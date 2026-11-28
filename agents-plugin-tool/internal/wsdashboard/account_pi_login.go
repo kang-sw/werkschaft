@@ -141,7 +141,7 @@ func (c *piLoginController) activeByAttempt(attempt string) *piLoginAttempt {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.active != nil && c.active.attempt == attempt {
+	if !c.starting && c.active != nil && c.active.attempt == attempt {
 		return c.active
 	}
 	return nil
@@ -420,14 +420,27 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	var releaseTempDeny func()
 	var createdStagingDir string
 	var launchedHolderID string
+	var publishedAtt *piLoginAttempt
 	defer func() {
 		if !releaseStarting {
 			return
 		}
+		c.finalMu.Lock()
+		defer c.finalMu.Unlock()
 		c.mu.Lock()
 		c.starting = false
-		c.active = nil
+		owned := publishedAtt == nil || c.active == publishedAtt
+		if publishedAtt != nil && c.active == publishedAtt {
+			c.active = nil
+		}
 		c.mu.Unlock()
+		if !owned {
+			// Already finalized by stop(); avoid double-stopping or removing again.
+			return
+		}
+		if publishedAtt != nil {
+			publishedAtt.stopTimersAndEnd()
+		}
 		if launchedHolderID != "" {
 			_ = host.Stop(launchedHolderID)
 		}
@@ -500,6 +513,7 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	c.active = att
+	publishedAtt = att
 	c.mu.Unlock()
 
 	if _, err := conn.Spawn(wsholder.SpawnSpec{
@@ -514,17 +528,6 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	att.mu.Lock()
-	if !att.finalized {
-		att.maxTimer = time.AfterFunc(maxDur, func() {
-			d.onPiLoginTimeout(att, "timed_out")
-		})
-		att.idleTimer = time.AfterFunc(idleDur, func() {
-			d.onPiLoginTimeout(att, "idle_timeout")
-		})
-	}
-	att.mu.Unlock()
-
 	st := piLoginStatus{
 		State:    "running",
 		Attempt:  attemptID,
@@ -534,15 +537,45 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 		Provider: provider,
 		WSPath:   "/api/account/pi/login/ws?attempt=" + attemptID,
 	}
+
+	c.finalMu.Lock()
 	c.mu.Lock()
 	c.starting = false
-	if c.active == att {
-		c.state = st
+	closed := c.closed
+	stillActive := c.active == att
+	var exited bool
+	if stillActive {
+		att.mu.Lock()
+		exited = att.exited
+		if !exited && !att.finalized {
+			att.maxTimer = time.AfterFunc(maxDur, func() {
+				d.onPiLoginTimeout(att, "timed_out")
+			})
+			att.idleTimer = time.AfterFunc(idleDur, func() {
+				d.onPiLoginTimeout(att, "idle_timeout")
+			})
+		}
+		att.mu.Unlock()
+		if !exited {
+			c.state = st
+		}
 	}
 	resp := clonePiLoginStatus(c.state)
 	c.mu.Unlock()
 
 	releaseStarting = false
+	if stillActive && exited {
+		resp = d.finalizePiLoginChildExitLocked(att)
+		c.finalMu.Unlock()
+		writeJSON(w, http.StatusOK, resp)
+		return
+	}
+	c.finalMu.Unlock()
+
+	if !stillActive && closed {
+		accountError(w, http.StatusServiceUnavailable, "pty_unavailable")
+		return
+	}
 	d.accountChanged()
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -578,10 +611,15 @@ func (d *Daemon) handleAccountPiLoginComplete(w http.ResponseWriter, r *http.Req
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
+	starting := c.starting
 	att := c.active
 	st := clonePiLoginStatus(c.state)
 	c.mu.Unlock()
 
+	if starting {
+		accountError(w, http.StatusConflict, "login_in_progress")
+		return
+	}
 	if att == nil {
 		if attempt != "" && st.Attempt == attempt && st.State == "succeeded" {
 			writeJSON(w, http.StatusOK, st)
@@ -638,10 +676,15 @@ func (d *Daemon) handleAccountPiLoginCancel(w http.ResponseWriter, r *http.Reque
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
+	starting := c.starting
 	att := c.active
 	st := clonePiLoginStatus(c.state)
 	c.mu.Unlock()
 
+	if starting {
+		accountError(w, http.StatusConflict, "login_in_progress")
+		return
+	}
 	if att == nil {
 		if attempt != "" && st.Attempt != "" && st.Attempt != attempt {
 			accountError(w, http.StatusConflict, "login_changed")
@@ -668,21 +711,23 @@ func (d *Daemon) handlePiLoginChildExit(att *piLoginAttempt) {
 	defer c.finalMu.Unlock()
 
 	c.mu.Lock()
-	if c.active != att {
+	if c.active != att || c.starting {
 		c.mu.Unlock()
 		return
 	}
 	c.mu.Unlock()
 
+	d.finalizePiLoginChildExitLocked(att)
+}
+
+func (d *Daemon) finalizePiLoginChildExitLocked(att *piLoginAttempt) piLoginStatus {
 	ready := d.checkPiSlotAuthReady(att.dir)
 	if att.existing {
 		d.notifyPiRuntimeChanged()
-		d.finalizePiLoginLocked(att, "succeeded", "", &ready, true, true)
-		return
+		return d.finalizePiLoginLocked(att, "succeeded", "", &ready, true, true)
 	}
 	if !ready {
-		d.finalizePiLoginLocked(att, "failed", "auth_not_ready", &ready, false, true)
-		return
+		return d.finalizePiLoginLocked(att, "failed", "auth_not_ready", &ready, false, true)
 	}
 	if _, err := d.accountSlots.AddSlot(wscred.AccountSlot{
 		ID:        att.slotID,
@@ -691,11 +736,10 @@ func (d *Daemon) handlePiLoginChildExit(att *piLoginAttempt) {
 		ConfigDir: filepath.Clean(att.dir),
 		Managed:   true,
 	}); err != nil {
-		d.finalizePiLoginLocked(att, "failed", "slot_register_failed", &ready, false, true)
-		return
+		return d.finalizePiLoginLocked(att, "failed", "slot_register_failed", &ready, false, true)
 	}
 	d.notifyPiRuntimeChanged()
-	d.finalizePiLoginLocked(att, "succeeded", "", &ready, true, true)
+	return d.finalizePiLoginLocked(att, "succeeded", "", &ready, true, true)
 }
 
 func (d *Daemon) onPiLoginTimeout(att *piLoginAttempt, reason string) {
