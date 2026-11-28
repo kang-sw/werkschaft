@@ -111,3 +111,65 @@ Implemented as planned, no deviations from the decisions above.
 - Known limits (as in Constraints): stale frame/404 until refresh, no file
   shrink, rollback note. `ExportArchive` of a pruned board round-trips, and an
   oversized board exports only after pruning.
+
+#### Edition (bf50eb0d5) - 2026-11-29
+
+Fixes for the `agy.large` review of `171ae4c8d`. The `### Result` above and the
+phase plan stay as written; where this section differs, this section governs.
+
+- **Registry safety (Critical).** `liveReplyIDs` no longer calls `s.dirs()`, so
+  a sweep never creates `sessions/`. It stats `sessions/` and `keys/` and returns
+  `(nil, false)` when both are absent or hold zero live keys. `SweepArtifacts`
+  also requires `LiveKnown && len(Live) > 0 && !Live[name]` before it removes a
+  retired board, so an empty registry can never authorize removal. Tests cover
+  a missing and an empty `sessions/`, and `LiveKnown:true` with an empty `Live`.
+- **Admission, DB-first, links (Critical).** `WhiteboardStores.trySweepDir`
+  reserves a slot (`users:1`, `slot.mu` held), so `useDirectory` waits during the
+  removal and then opens whatever is left. A folder already in `s.slots` is
+  skipped. `removeRetiredBoard` deletes `.board.sqlite`, `-wal` and `-shm` first
+  and aborts on failure, so `pending.json` is never stripped from a board whose
+  DB remains. Backup entries, board entries and legacy children are `Lstat`
+  checked (`ModeSymlink|ModeIrregular`) and trees are pre-scanned with
+  `plainTree`: symlinks and junctions are skipped, never followed.
+- **Render memo (Important).** `boardMemoBase` folds a fingerprint of the sorted
+  mockup ids and hashes (`boardMockupFingerprint`), following the `boardHeld`
+  pattern. A background prune therefore re-renders `data-mockup-src` as
+  `mockup-missing` on the next refresh without a board write. The per-topic memo
+  already folded each panel's `MockupSrc`. Test:
+  `TestWhiteboardMockupPrunedBundleRerendersFallbackOnRefresh`; removing the
+  fold makes it fail.
+- **Budget semantics (Important).** This supersedes the sentence "newest 2 per
+  open panel are never budget-evicted" in `## Decisions`. "Newest 2" applies to
+  age-based pruning only. For the 256 MiB budget, a bundle of rank >= 1 within an
+  open panel is eligible for eviction, and only rank 0 (the newest) of an open
+  panel is never budget-evicted. The code already behaved this way.
+- **Idle yield (Important).** `pruneMockups(checkIdle)`: `backgroundCheckpoint`
+  passes `true`, the public `PruneMockups()` passes `false`. At each batch
+  boundary, and before the trailing PASSIVE checkpoint, a check-idle pass stops
+  when `time.Now()` is before `b.checkpointDue` (read under `b.mu`). It still
+  fires `OnMockupPrune`. There is no explicit timer re-arm: the interactive
+  update that moved `checkpointDue` already armed the idle timer through
+  `armCheckpointLocked`, so the remaining victims go in the next idle pass.
+  Test: `TestMockupGCBackgroundPassYieldsToInteractiveUpdate` (20 expired
+  bundles: 8 removed, yield, then the next idle pass removes the other 12).
+- **Legacy files (Minor).** Age comes from the `pending.json` mtime, and a
+  regular `.board.sqlite` is still required. Legacy files of an open migrated
+  board may now be swept, since `BoardDB` never reads them after the sentinel.
+  `.board.sqlite*` and `pending.json` are never touched by that sweep.
+- **Logging and backups (Minor).** `SweepArtifacts` logs through
+  `boards.options.Logf`. `backupBoardID` requires the `retiredBoardID` shape and
+  a non-empty stamp. `boardNewestTouch` receives the injected `now`.
+- **Compatibility test correction.** The Result's "(incl. `board_db_compat_test.go`)"
+  was overstated: `TestBoardDBHistoricalCompatibility` skips unless
+  `WS_COMPAT_OLD_8CD` or `WS_COMPAT_ZIP_SOURCE` is set, and neither was set in
+  the earlier run or this one. Historical-writer compatibility is therefore not
+  re-verified by these runs.
+- **Verified in this fix** (`-race` unless noted): `go build ./...`,
+  `go vet ./...`, `GOOS=windows go vet ./...`; `go test ./internal/wswhiteboard/...`
+  (full package, ok); `go test ./internal/mcp -run 'TestWhiteboard|TestDashboard|TestSession|TestBoard'
+  -skip 'TestDashboardCatalogTierRoutingMutation|TestDashboardSettingsCatalog|TestDashboardSettingsUICatalog|TestDashboardTierRoutingView|TestSessionKeyResolvesRoot'`
+  (ok); `go test ./internal/wsdashboard -run 'TestMockup|TestBoard'` (ok). The
+  skipped names fail for reasons outside this change: ten catalog and tier-routing
+  tests need `generated/inventory.json` (embedded workflow packages not
+  generated here), and `TestSessionKeyResolvesRoot` races on `Server.intake` in
+  `ServeStdio` (`server.go`, not touched by this diff).
