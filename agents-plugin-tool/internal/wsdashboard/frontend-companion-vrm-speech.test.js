@@ -18,7 +18,7 @@ function loadCompanion(globals = {}) {
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
     "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props", "vrm-pose",
-    "vrm-colead", "vrm-speech", "vrm", "stage"
+    "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage"
   ]) {
     vm.runInContext(
       fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"),
