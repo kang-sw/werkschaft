@@ -584,6 +584,8 @@
     const cachedCharBounds = { x: 0, y: 0, width: 0, height: 0, viewportX: 0, viewportY: 0 };
     let hasCachedCharBounds = false, charBoundsDirty = true, lastCharBoundsAt = -Infinity;
     let cachedLaptopBounds = null, laptopBoundsDirty = true, lastLaptopVisible = null;
+    let lastLaptopPosX = NaN, lastLaptopPosY = NaN, lastLaptopPosZ = NaN;
+    let lastLaptopRotX = NaN, lastLaptopRotY = NaN, lastLaptopRotZ = NaN;
     const invalidateBounds = () => { charBoundsDirty = true; lastCharBoundsAt = -Infinity; laptopBoundsDirty = true; };
     let vrmaClips = new Map(), vrmaLoading = new Set(), vrmaFailed = new Set();
     const loadCancel = new AbortController();
@@ -691,6 +693,9 @@
       vrm = null;
       hasCachedCharBounds = false;
       cachedLaptopBounds = null;
+      lastLaptopVisible = null;
+      lastLaptopPosX = lastLaptopPosY = lastLaptopPosZ = NaN;
+      lastLaptopRotX = lastLaptopRotY = lastLaptopRotZ = NaN;
       invalidateBounds();
       boneRotations.clear();
     }
@@ -1411,6 +1416,9 @@
               renderMode = br.mode;
               syncSlotStyleVars();
               refreshChromeBounds();
+              if (overlayMode && renderMode === "docked") {
+                activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
+              }
               invalidateBounds();
               options.onRenderModeChange?.(renderMode);
             }
@@ -1680,6 +1688,16 @@
       const lapObj = coLead?.getLaptopObject?.();
       const lapVis = !!(lapObj && lapObj.visible !== false);
       if (lapVis !== lastLaptopVisible) { lastLaptopVisible = lapVis; laptopBoundsDirty = true; }
+      if (lapVis && lapObj?.position) {
+        const px = lapObj.position.x || 0, py = lapObj.position.y || 0, pz = lapObj.position.z || 0;
+        const rx = lapObj.rotation?.x || 0, ry = lapObj.rotation?.y || 0, rz = lapObj.rotation?.z || 0;
+        if (!(Math.abs(px - lastLaptopPosX) <= 1e-3 && Math.abs(py - lastLaptopPosY) <= 1e-3 && Math.abs(pz - lastLaptopPosZ) <= 1e-3 &&
+            Math.abs(rx - lastLaptopRotX) <= 1e-3 && Math.abs(ry - lastLaptopRotY) <= 1e-3 && Math.abs(rz - lastLaptopRotZ) <= 1e-3)) {
+          lastLaptopPosX = px; lastLaptopPosY = py; lastLaptopPosZ = pz;
+          lastLaptopRotX = rx; lastLaptopRotY = ry; lastLaptopRotZ = rz;
+          laptopBoundsDirty = true;
+        }
+      }
       if (laptopBoundsDirty) updateLaptopBounds();
     }
 
@@ -1988,10 +2006,11 @@
         applyBreakoutWorldOffset(null);
         syncSlotStyleVars();
         refreshChromeBounds();
-        if (overlayMode && renderer && !disposed && !contextLost && prevScissorRect) {
+        if (overlayMode) {
           const b = readChromeBounds();
           const dockRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, b);
-          if (!C.vrmOverlayMath.rectContains(dockRect, prevScissorRect)) {
+          activeScissorRect = dockRect;
+          if (renderer && !disposed && !contextLost && prevScissorRect && !C.vrmOverlayMath.rectContains(dockRect, prevScissorRect)) {
             const pvy = Math.max(0, b.vh - (prevScissorRect.top + prevScissorRect.height));
             renderer.setScissorTest?.(true);
             renderer.setScissor?.(prevScissorRect.left, pvy, prevScissorRect.width, prevScissorRect.height);
@@ -2054,6 +2073,9 @@
         renderMode = next;
         syncSlotStyleVars();
         refreshChromeBounds();
+        if (overlayMode && renderMode === "docked") {
+          activeScissorRect = C.vrmOverlayMath.clampRectToChrome(anchorRect, readChromeBounds());
+        }
         coLead?.setBreakoutState?.(renderMode);
         invalidateBounds();
         return renderMode;

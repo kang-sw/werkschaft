@@ -366,7 +366,12 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
         // Natural roam -> docked expiry (no manual abort) must restore docked hit & .ws-companion-laptop-hit geometry.
-        await waitFrames(4);
+        // Wait for Guard D's session-switch laptop swap animation to finish settling before capturing baseline docked rect.
+        await page.waitForFunction(() => {
+          const st = window.WsCompanion.debugStage?.()?.vrm?.coLead;
+          return st && !st.swapActive && Math.abs(st.liveLaptopOffsetY || 0) < 0.002 && Math.abs(st.liveLaptopOffsetX || 0) < 0.002;
+        }, null, { timeout: 5000 });
+        await waitFrames(3);
         const beforeNatural = await page.evaluate(() => {
           const slot = document.getElementById('rail-companion-slot')?.getBoundingClientRect();
           const lh = document.querySelector('.ws-companion-laptop-hit')?.getBoundingClientRect();
