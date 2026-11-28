@@ -1,11 +1,13 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"github.com/gofrs/flock"
 	"github.com/kang-sw/devenv/internal/wsconvidx"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
 	"io"
 	"net"
 	"net/http"
@@ -178,6 +180,12 @@ type DaemonOptions struct {
 	// SlotAuthPreflight optionally validates a newly logged-in harness slot
 	// directory before registering it (D14). Nil falls back to wscred.SlotAuthReady.
 	SlotAuthPreflight func(harness, configDir string) error
+	// PiRuntime is the shared managed Pi runtime manager. Nil leaves managed
+	// Pi runtime and PTY login routes unavailable.
+	PiRuntime *wspiruntime.Manager
+	// OnPiRuntimeChanged runs after managed Pi runtime install/uninstall or
+	// Pi account slot mutations so cached model choices invalidate immediately.
+	OnPiRuntimeChanged func()
 	// AgentRecordValidator validates legacy agent.json captures during the
 	// one-time SQLite metadata cutover (wsmeta.StoreAgentRecord). Production
 	// supplies wsagent.ValidateLegacyRecord; leaving it nil rejects a state
@@ -250,6 +258,19 @@ type DaemonOptions struct {
 	harnessAuthCmd func(harness string) (string, []string, error)
 	// harnessAuthTimeout overrides the single-account harness auth timeout in tests.
 	harnessAuthTimeout time.Duration
+	// piLoginTimeout overrides the max ephemeral Pi PTY login timeout in tests.
+	piLoginTimeout time.Duration
+	// piLoginIdleTimeout overrides the idle I/O timeout for Pi PTY login in tests.
+	piLoginIdleTimeout time.Duration
+	// piLoginDisconnectGrace overrides the WebSocket disconnect grace period in tests.
+	piLoginDisconnectGrace time.Duration
+	// piLoginCommand replaces the managed Pi binary/args for PTY login in tests.
+	piLoginCommand func(provider string) (string, []string, error)
+	// CacheGC overrides the cache GC bounds; nil reads the WS_CACHE_GC*
+	// environment once at start (CacheGCConfigFromEnv).
+	CacheGC *CacheGCConfig
+	// sessionPruneEvery overrides the hourly registration prune tick in tests.
+	sessionPruneEvery time.Duration
 }
 
 // MailWaker receives the daemon's mailbox wake signals (DaemonOptions.MailWake).
@@ -358,6 +379,17 @@ type Daemon struct {
 	// companionAgents, when bound by cmd/ws-mcp, computes the companion tier
 	// readback (companion_agents_route.go).
 	companionAgents atomic.Pointer[func() any]
+	// companionBrain, when bound by cmd/ws-mcp, lazily ensures/attaches the
+	// Mobile Full Lead Brain session (companion_brain_route.go).
+	companionBrain atomic.Pointer[func() (CompanionBrainInfo, error)]
+	// companionBrainReplyID holds the active Brain replyID atomically for
+	// lock-free Puppeteer direct observation (companion_director.go).
+	companionBrainReplyID atomic.Pointer[string]
+	// companionPuppeteerTier, when bound by cmd/ws-mcp, resolves Puppeteer's
+	// harness/model/effort/provider from dashboard.companion_body_tier.
+	companionPuppeteerTier atomic.Pointer[func() (CompanionPuppeteerTier, error)]
+	// companionBrainStates broadcasts companion-brain-state transitions to rail streams.
+	companionBrainStates companionBrainStateHub
 	// director is the companion agent director (companion_director.go).
 	director      companionDirector
 	agents        AgentHost
@@ -371,14 +403,23 @@ type Daemon struct {
 	credentials       credentialStore
 	accountSlots      *wscred.AccountSlotRegistry
 	accountSignIn     accountSignIn
-	slotSignIn         accountSlotSignIn
+	slotSignIn        accountSlotSignIn
 	slotAuthPreflight  func(harness, configDir string) error
 	slotLoginCmd       func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
 	slotSignInTimeout  time.Duration
-	harnessAuth        harnessAuthManager
-	harnessAuthCmd     func(harness string) (string, []string, error)
-	harnessAuthTimeout time.Duration
-	accountRev         atomic.Int64
+	harnessAuth            harnessAuthManager
+	harnessAuthCmd         func(harness string) (string, []string, error)
+	harnessAuthTimeout     time.Duration
+	piRuntime              *wspiruntime.Manager
+	onPiRuntimeChanged     func()
+	piRuntimeState         piRuntimeController
+	piRuntimeInstall       func(context.Context, wspiruntime.ProgressFunc) error
+	piLogin                piLoginController
+	piLoginTimeout         time.Duration
+	piLoginIdleTimeout     time.Duration
+	piLoginDisconnectGrace time.Duration
+	piLoginCommand         func(provider string) (string, []string, error)
+	accountRev             atomic.Int64
 	// voice test hooks (nil in production).
 	voiceBaseURLs   map[wscred.ProviderID]string
 	voiceHTTPClient *http.Client
@@ -468,6 +509,12 @@ type Daemon struct {
 	// contentHash is the executable hash it reports; empty is unknown.
 	buildTime   int64
 	contentHash string
+	// executable is DaemonOptions.Executable, the build the cache GC pins.
+	// gcDone is closed when cacheGCLoop returns; nil when the loop is off.
+	// sessionPruneEvery overrides the hourly registration prune tick in tests.
+	executable        string
+	gcDone            chan struct{}
+	sessionPruneEvery time.Duration
 	// openSystem opens a system-open route's target (systemOpen).
 	openSystem func(target string) error
 	// hostFiles is the host the file browser's host route acts on

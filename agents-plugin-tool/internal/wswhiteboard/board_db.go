@@ -39,6 +39,14 @@ type BoardDBOptions struct {
 	Observe       func(stage string)
 	Fault         func(stage string) error
 	OnLoadArchive func(dir string)
+	// OnMockupPrune runs after idle maintenance removed mockup bundles, outside
+	// every board lock, so a cache of decoded bundles can drop the board.
+	OnMockupPrune func(dir string)
+	// Now is the retention clock; nil is time.Now.
+	Now func() time.Time
+	// MockupBudgetBytes overrides the per-board budget (BoardDBBudgetBytes and
+	// its env override); zero keeps both.
+	MockupBudgetBytes int64
 }
 
 // boardDBInstances numbers every opened board (BoardDB.Instance).
@@ -64,6 +72,7 @@ type BoardDB struct {
 	holds              map[int]boardItemHold
 	mockups            map[string]string
 	mockupRoots        map[string]string
+	mockupSizes        map[string]int64
 	checkpointTimer    *time.Timer
 	checkpointDue      time.Time
 	closed             bool
@@ -503,6 +512,7 @@ func (b *BoardDB) ReadMockupBundle(entryID string) (MockupBundle, bool, error) {
 func (b *BoardDB) setMockupIndexLocked(rows boardDBRows, bundles map[string]MockupBundle) {
 	b.mockups = map[string]string{}
 	b.mockupRoots = map[string]string{}
+	b.mockupSizes = map[string]int64{}
 	if len(bundles) == 0 {
 		return
 	}
@@ -511,6 +521,7 @@ func (b *BoardDB) setMockupIndexLocked(rows boardDBRows, bundles map[string]Mock
 			if bundle, ok := bundles[entry.ID]; ok {
 				b.mockups[entry.ID] = bundle.SHA256
 				b.mockupRoots[entry.ID] = bundle.RootFile
+				b.mockupSizes[entry.ID] = int64(len(bundle.Zip))
 			}
 		}
 	}
@@ -536,6 +547,7 @@ func openBoardDBHandle(dir string, opts BoardDBOptions) (*BoardDB, error) {
 		holds:       map[int]boardItemHold{},
 		mockups:     map[string]string{},
 		mockupRoots: map[string]string{},
+		mockupSizes: map[string]int64{},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), BoardDBOpenRetryBound)
 	defer cancel()

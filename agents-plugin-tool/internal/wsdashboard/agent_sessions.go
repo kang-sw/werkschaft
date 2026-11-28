@@ -148,22 +148,32 @@ type AgentHistoryPurger interface {
 // AgentSessionMeta holds a runner conversation's in-memory metadata for
 // dashboard rendering without touching disk.
 type AgentSessionMeta struct {
-	Hosted       bool
-	IsChild      bool
-	Closed       bool
-	Active       bool
-	HasProcess   bool
-	SafeStop     bool
-	Backend      string
-	Model        string
-	Effort       string
-	LastActiveAt string
+	Hosted            bool
+	IsChild           bool
+	IsCompanion       bool
+	Closed            bool
+	Active            bool
+	HasProcess        bool
+	SafeStop          bool
+	WhiteboardOnly    bool
+	WhiteboardOnlyRev int64
+	Backend           string
+	Model             string
+	Effort            string
+	LastActiveAt      string
 }
 
 // AgentSessionMetaHost is an optional AgentHost that exposes in-memory
 // metadata for the session view and rail.
 type AgentSessionMetaHost interface {
 	SessionMeta(replyID string) (AgentSessionMeta, bool)
+}
+
+// AgentWhiteboardHost is an optional AgentHost that updates a hosted lead
+// conversation's sticky whiteboard-only mode directly without sending a message,
+// returning the session's monotonic whiteboard-only revision.
+type AgentWhiteboardHost interface {
+	SetWhiteboardOnlyState(replyID string, enabled bool) (int64, error)
 }
 
 // AgentRecordParent mirrors wsagent.ParentRef without importing wsagent.
@@ -186,6 +196,8 @@ type AgentRecordSnapshot struct {
 	Model              string             `json:"model,omitempty"`
 	Effort             string             `json:"effort,omitempty"`
 	Lead              bool               `json:"lead,omitempty"`
+	CompanionRole     string             `json:"companion_role,omitempty"`
+	WhiteboardOnly    bool               `json:"whiteboard_only,omitempty"`
 	ConvHistoryAccess bool               `json:"conv_history_access,omitempty"`
 	ClosedAt          string             `json:"closed_at,omitempty"`
 	HandedOffAt        string             `json:"handed_off_at,omitempty"`
@@ -596,8 +608,20 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 			return names, err
 		}},
 		{"ring", LiveRing, func() ([]string, error) { return wslive.RingFingerprint(wslive.RingDir(sessionDir)) }},
-		{"inbox", LiveInbox, func() ([]string, error) { return wsinbox.Names(wsinbox.Dir(sessionDir)) }},
-		{"inbox-drained", LiveInbox, func() ([]string, error) { return wsinbox.DrainedNames(wsinbox.Dir(sessionDir)) }},
+		{"inbox", LiveInbox, func() ([]string, error) {
+			dir := wsinbox.Dir(sessionDir)
+			if c == nil {
+				return wsinbox.Names(dir)
+			}
+			return wsinbox.NamesWithin(dir, fileCacheValidationInterval)
+		}},
+		{"inbox-drained", LiveInbox, func() ([]string, error) {
+			dir := wsinbox.Dir(sessionDir)
+			if c == nil {
+				return wsinbox.DrainedNames(dir)
+			}
+			return wsinbox.DrainedNamesWithin(dir, fileCacheValidationInterval)
+		}},
 	} {
 		if stores&store.kind != 0 || previous.known&store.kind == 0 {
 			namesFn := store.names

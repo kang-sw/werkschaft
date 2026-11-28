@@ -162,6 +162,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 		done:         make(chan struct{}),
 		settleC:      make(chan struct{}),
 	}
+	if rec.Lead && rec.CompanionRole == "" {
+		c.bumpWhiteboardOnlyRevLocked()
+	}
 	c.refreshAmbient()
 	c.parkedReports = restoredParkedReports(rec, r.opts.Now().UnixMilli())
 	// Its root and effective working directory never change after this:

@@ -424,6 +424,15 @@ check("dashboard control opt-in emitted only when explicitly true", [
   { root: "/w/r", harness: "claude", plugin_isolation: "default", dashboard_control_access: true },
   { root: "/w/r", harness: "claude", plugin_isolation: "default", permission_level: "read-only", dashboard_control_access: true }
 ]);
+check("whiteboard_first emitted only when explicitly true", [
+  R.leadBody("/w/r", { harness: "claude", whiteboardFirst: false }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardFirst: "yes" }),
+  R.leadBody("/w/r", { harness: "claude", whiteboardFirst: true })
+], [
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default" },
+  { root: "/w/r", harness: "claude", plugin_isolation: "default", whiteboard_first: true }
+]);
 
 // reviveRoute: a known move of a named session, its id escaped.
 check("takeover route", R.reviveRoute("takeover", "a b"), "/agents/a%20b/takeover");

@@ -99,6 +99,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-lifecycle.js",
 	"dashboard-voice-ptt.js",
 	"dashboard-voice.js",
+	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
 }
 
@@ -110,14 +111,19 @@ var companionScriptFiles = []string{
 	"dashboard-companion-compositor.js",
 	"dashboard-companion-scenarios.js",
 	"dashboard-companion-menu.js",
+	"dashboard-companion-reflex.js",
+	"dashboard-companion-quip.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
+	"dashboard-companion-vrm-motion.js",
 	"dashboard-companion-vrm-props.js",
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-vrm-colead.js",
+	"dashboard-companion-vrm-speech.js",
 	"dashboard-companion-vrm.js",
+	"dashboard-companion-messenger-md.js",
 	"dashboard-companion-messenger.js",
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-stage.js",
@@ -125,6 +131,7 @@ var companionScriptFiles = []string{
 
 var companionStyleFiles = []string{
 	"dashboard-companion.css",
+	"dashboard-companion-quip.css",
 	"dashboard-companion-messenger.css",
 }
 
@@ -157,6 +164,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-composer-ucmd-editor.css",
 	"dashboard-voice.css",
 	"dashboard-jank.css",
+	"dashboard-compact.css",
 }
 
 var trackerScriptFiles = []string{
@@ -613,7 +621,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:      template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:  companionVrmName,
 			SettingsCSS:       template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
-			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:   template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:    template.JS(get("overview.js")),
 			CardsScript:       template.JS(cardsJoined),
@@ -686,14 +694,15 @@ type settingsPageData struct {
 	Assets     pageAssetsData
 	Theme      string
 	HasAccount bool
+	XtermFile  string
 }
 
-func renderSettingsPage(lang, theme string, hasAccount bool) (string, error) {
+func renderSettingsPage(lang, theme string, hasAccount bool, xtermFile string) (string, error) {
 	assets, err := loadDashboardAssets()
 	if err != nil {
 		return "", err
 	}
 	var buf bytes.Buffer
-	err = assets.templateFor(lang).ExecuteTemplate(&buf, "config-settings", settingsPageData{Assets: assets.data, Theme: theme, HasAccount: hasAccount})
+	err = assets.templateFor(lang).ExecuteTemplate(&buf, "config-settings", settingsPageData{Assets: assets.data, Theme: theme, HasAccount: hasAccount, XtermFile: xtermFile})
 	return buf.String(), err
 }

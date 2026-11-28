@@ -380,7 +380,11 @@ func (c *conv) beginTurn(quiet bool) {
 	})
 	c.apply(wslive.Event{Kind: wslive.KindTurnStart}, quiet)
 	c.reply, c.replayTurnError = "", ""
-	c.snapshotBoardRevision()
+	if !quiet && !c.replaying && !c.wrapHold {
+		c.snapshotBoardRevision()
+	} else {
+		c.wbRev, c.wbRevOK = 0, false
+	}
 	if !quiet {
 		// There is no newly drained input, so the turn keeps the last mark.
 		if !c.compactCommand && !c.compactInternalTurn {
@@ -583,11 +587,16 @@ func (c *conv) addApproval(a ApprovalRequest, quiet bool) {
 		// daemon allows or refuses it now, and it is never parked (see
 		// companion_permission.go). A replay or a quiet event parks it for
 		// the rejoin's end (settleCompanionPending).
-		if !c.settleCompanionApproval(a) {
+		if err := c.settleCompanionApproval(a); err != nil {
 			// The process still waits on a request nobody can answer and
 			// nothing is parked for the watchdogs: stop it so the companion
-			// restarts instead of waiting forever.
-			c.approvalFailed(errNoApprovalAnswer)
+			// restarts instead of waiting forever, preserving any transport
+			// write error sendApproval already recorded in c.lastErr.
+			if errors.Is(err, errNoApprovalAnswer) || c.lastErr == "" {
+				c.approvalFailed(errNoApprovalAnswer)
+			} else if c.proc != nil {
+				c.stopProcess("")
+			}
 		}
 		return
 	}

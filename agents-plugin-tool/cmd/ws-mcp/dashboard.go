@@ -168,7 +168,8 @@ func dashboardCommand(args []string) {
 	} else {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callOnHired, callWerkUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots)
+	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callOnHired, callWerkUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -195,7 +196,6 @@ func dashboardCommand(args []string) {
 	host := &proxyHost{userCmdsReady: userCmdsReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
-	host.companion = companion
 	boards.SetChanged(func(root, key string) {
 		if d := host.live.Load(); d != nil {
 			d.Index().Reread(wsmailbox.ReplyID(key))
@@ -253,6 +253,11 @@ func dashboardCommand(args []string) {
 		Credentials:       credentials,
 		AccountSlots:      accountSlots,
 		SlotAuthPreflight: wsagent.SlotAuthPreflight,
+		PiRuntime:         piRuntime,
+		OnPiRuntimeChanged: func() {
+			wsagent.ClearPiRPCChoices("")
+			support.InvalidateChoices("")
+		},
 		LeadNudges:        nudges,
 		Tracker:        &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
 		Holders:        holders,
@@ -339,10 +344,10 @@ func dashboardCommand(args []string) {
 		}
 	})
 	wsdashboard.LogDevAssets(logw, devRoot)
-	// Settled copies remain available for surviving launchers and rollback.
-	if exe != "" {
-		wsdashboard.PruneStagedExecutables(dir, exe)
-	}
+	// Old staged builds, rollback entries and proj/ artifacts are collected
+	// by the daemon's background cache GC (wsdashboard.CacheGCConfig), never
+	// on this startup path; the running build and the one recorded for
+	// restart are pinned.
 	trackerChanged.set(daemon.TrackerChanged)
 	agyActivity.set(daemon.AgyActivity)
 	quotaFn := daemon.QuotaResetAt
@@ -355,6 +360,8 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionWake(companion.OnUserWake)
 	daemon.SetCompanionMessengerClosed(companion.OnMessengerClosed)
 	daemon.SetCompanionAgents(companion.AgentsReadback)
+	daemon.SetCompanionBrain(companion.BrainEndpoint)
+	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
 	companion.Start()
 	execJobsChanged := func() {
 		if d := host.live.Load(); d != nil {
@@ -653,17 +660,19 @@ type companionRunnerHooks struct {
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, onHired, onWerkUsage, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots)
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, onHired, onWerkUsage, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
 		modelWaitSeconds = 0
 	}
 	keys := mcp.NewAgentKeyStore(boards)
-	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
+	if piRuntime == nil {
+		piRuntime = wspiruntime.NewManager(wspiruntime.Options{})
+	}
 	backends := wsagent.WithPiRuntime(wsagent.BuiltinBackendRegistrations(), piRuntime)
 	var loadProviderConfig func(wsconfig.Options) error
 	if credentials != nil {

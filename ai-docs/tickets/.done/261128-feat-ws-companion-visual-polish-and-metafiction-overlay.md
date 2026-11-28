@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 1ab3e82bd5997a3b
 sage-review-completeness-reviewed: 1ab3e82bd5997a3b
+completed: 2026-11-29
 ---
 
 # Companion Visual/Art, Animation & 4-Side Metafiction-Breakout Overlay Render Room
@@ -184,3 +185,33 @@ With `261127-feat-ws-companion-layered-agents-and-naming`, `261128-feat-ws-compa
 4. **Verification & Real-VRM 0.x/1.0 Visual QA:**
    - Node unit tests verifying phase-accumulator continuity across frequency shifts, spring convergence, Soul mood/energy mapping, and immediate `roam -> docked` interruption invariants.
    - Playwright automated checks + contact-sheet captures across Dark and Light themes at `220px`/`280px`/`360px` and during `bleed`/`roam` beats, run locally against real VRM 0.x (`WS_VRM0_SAMPLE`) and VRM 1.0 (`WS_VRM1_SAMPLE`) models with pass criteria: zero blank frames (`lit > 1200`), zero ghost pixels outside active scissor, zero `.shell-bottom` overlap, zero console/page errors, and owner/lead visual inspection of contact sheets.
+
+### Result (365cdebe3) - 2026-11-29
+
+- **Commits on `impl/develop/zen-last-exact`:**
+  - `ec7c0913b` — Phase 3 implementation:
+    - extracted organic motion math, critically damped spring followers, monotonic phase accumulators, eye micro-saccades, natural single/double blink scheduler, Soul 5-axis mood derivation, and `bleed`/`roam` breakout choreography into `dashboard-companion-vrm-motion.js` (629L) registered in strict bundle load order (`pages.go`, `asset_source_test.go`, and all `frontend-companion*.test.js` loaders);
+    - wired additive T0 `mood` (5-axis `[0, 1]` vector `energy`/`focus`/`rapport`/`stress`/`empathy` + `label`) and `breakout` (`"bleed"`/`"roam"`/`"docked"` + optional `breakout_target`) into the live companion SSE/command & phone snapshot pipeline (`companion_mood.go`, `companion_act.go`, `companion_command.go`, `companion_director.go`, `companion_phone.go`, `companion_puppeteer.go`, `companion_brain_route.go`, `sse.go`) with zero extra disk I/O (in-memory `MoodSnapshot` lookup);
+    - added reactive `bleed` (`+48px` top/right clamped to `[0..vw, topbarH..vh - botbarH]`), explicit/idle prop-fetch `roam` choreography, and 5 immediate interruption guards (`< 1600px`, `document.hidden`, rail collapse, `[data-fdim]` modal, session switch) with shrink-clear and docked hit-box restoration;
+    - preserved all `(1798)=a` seamless Z-overlay rail contracts (`--wb-card`, `.ws-companion-laptop-hit`, transparent `.rlist` pointer/wheel pass-through, `.ws-companion-quip { pointer-events: none; }`) and kept smartphone prop spring-damped and compatible with future off-screen entry;
+    - fixed deferred Phase 1 minor note: frustum near-plane clipping (`clipEdgeToNear`) in `projectRootsToViewportRect` for close-up `roam` bounding boxes, plus vertical chrome clipping on `.ws-companion-vrm-wrap` so drop-shadows never bleed over `.shell-bottom` or topbar;
+    - added unit (`frontend-companion-motion.test.js`, `companion_mood_test.go`) and Playwright E2E (`companion_vrm_phase3_browser_test.go`, `testdata/companion-vrm-phase3-motion.browser.cjs`) coverage.
+  - `990214c6b` — `code-review-lite` (`agy.medium`) follow-up fixes (0 Critical / 2 Important / 1 Minor, all resolved):
+    - Important #1: refreshed `measureCharacter()` inside `onRenderModeChange` and re-read `bodyBox` after `view.render()` in `placeCharacter()` so natural `roam -> docked` completion restores `.ws-companion-hit` and `.ws-companion-laptop-hit` on the same frame, plus natural roam expiry test coverage;
+    - Important #2: added `CompanionPhoneStore.InvalidatePayload()` invoked from `ObserveCompanionMood` and ordered `handleCompanionPhoneSend` to validate, observe `user_message` mood, then enqueue so HTTP/SSE `Current()` publish the post-event mood consistently (`companion_mood_test.go` assertions added);
+    - Minor #3: guarded `normalizeMood` against `null`/empty-string/boolean zero-coercion (`frontend-companion-motion.test.js`).
+  - `9b1b30fcf` — Synced `develop` (`8ad9cdccc`, including `(1797)=a` Tier-0 5-vowel lip-sync/speech-blink `fa1087d39`, `shFrameInit` hotfix `70905d0ea`, and `pi-rpc-account-ui` `8ad9cdccc`) into `impl/develop/zen-last-exact`, resolving mechanical asset-list conflicts (`dashboard-companion-vrm-speech.js` + `dashboard-companion-vrm-motion.js` in exact `pages.go` order) and harmonizing speech-time blink modulation with Phase 3 organic blink compositing.
+  - `365cdebe3` — Post-sync fixes: restored `dashboard-voice-field.js` in `asset_source_test.go`; fixed `NaN`-comparison bug in `syncLaptopBoundsIfDirty()` (`Math.abs(px - NaN) > 1e-3` was always `false`, freezing `cachedLaptopBounds` at a mid-swap offset after session switches — now tracks laptop position + rotation with `NaN`-safe checks and resets in `disposeVrmOnly()`); updated docked `activeScissorRect` before firing `onRenderModeChange('docked')`; waited for Guard D swap settle in `companion-vrm-phase3-motion.browser.cjs` before snapshotting baseline docked rect.
+- **Line counts & deviations:**
+  - All Phase 3 and modularized Co-Lead JS/CSS files stay cleanly `<1000L`: `dashboard-companion-vrm-motion.js` 629L (new), `dashboard-companion-vrm-colead.js` 942L, `dashboard-companion-vrm-speech.js` 469L, `dashboard-companion.css` 413L. Pre-existing `dashboard-companion-vrm.js` (2,275L) and `dashboard-companion-stage.js` (1,955L) remain above 1,000L as in Phases 1–2; Phase 3 motion/mood/breakout logic was extracted into `dashboard-companion-vrm-motion.js` to avoid inflating `colead.js` or `vrm.js`.
+  - Phase 3 wired into the live `261128-feat-ws-companion-puppeteer-and-full-lead-messenger` runtime (`companion_mood.go`, `companion_act.go`, `companion_command.go`, `companion_director.go`, `companion_phone.go`, `companion_puppeteer.go`) rather than removed legacy paths.
+- **Verification (post-sync, clean run at `365cdebe3`):**
+  - `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: PASS.
+  - `cd agents-plugin-tool && go build ./... && go vet ./... && GOOS=windows go vet ./...`: PASS.
+  - `node --test internal/wsdashboard/testdata/*.test.cjs`: PASS (0 fail).
+  - `node --test internal/wsdashboard/frontend-*.test.js`: 411/411 PASS (0 fail).
+  - `go test -race -count=1 ./internal/wsdashboard -run 'TestCompanionMood|TestAssets|TestDevAssets|TestDashboardAssetSourceAssembly'`: PASS (131.1s).
+  - Real-VRM 0.x (`6493143135142452442.vrm`) & VRM 1.0 (`AvatarSample_M2.vrm`) Playwright E2E (`go test -count=1 -v ./internal/wsdashboard -run 'TestCompanionVrmPhase3MotionBrowser|TestCompanionVrmSpeechBrowser|TestCompanionRailSeamlessOverlayBrowser'`): ALL 3/3 PASS (148.3s):
+    - `TestCompanionRailSeamlessOverlayBrowser`: PASS (49.6s; `behindCount: 6`, `clickedRow: "gamma02"`, `laptopSource: "projected"` across VRM 1.0/0.x × Dark/Light, resize lockstep verified).
+    - `TestCompanionVrmPhase3MotionBrowser`: PASS (70.1s; `failures: []`, `ghost: 0`, `botOverlap: 0`, `lit: 12594..42248 > 1200` across VRM 1.0/0.x × Dark/Light × `220/280/360px` + `bleed` `scissorW: 328` + `roam` `scissorW: 492..544`; 4 contact sheets + summary saved under `/tmp/companion-1769-p3-qa/` and visually inspected by lead).
+    - `TestCompanionVrmSpeechBrowser`: PASS (27.8s; VRM 1.0/0.x `ko`/`en` peak `0.456..0.521`, speech-blink compositing verified).

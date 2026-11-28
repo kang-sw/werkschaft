@@ -520,8 +520,10 @@ func retainsPiHistory(harness string) bool {
 // (AgentRecordFileName, written by internal/wsagent): whether it is a lead
 // session's, and whether the runner still serves it.
 type agentRecordEnd struct {
-	Lead        bool   `json:"lead"`
-	ClosedAt    string `json:"closed_at"`
+	Lead           bool   `json:"lead"`
+	CompanionRole  string `json:"companion_role"`
+	WhiteboardOnly bool   `json:"whiteboard_only"`
+	ClosedAt       string `json:"closed_at"`
 	HandedOffAt string `json:"handed_off_at"`
 	HolderID    string `json:"holder_id"`
 	Backend     string `json:"backend"`

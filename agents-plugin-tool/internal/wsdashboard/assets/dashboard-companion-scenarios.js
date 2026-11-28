@@ -274,11 +274,20 @@
     }
     const quip = commandQuip(command.quip);
     if (quip) patch.quip = quip;
+    const rawBreakout = typeof command.breakout === "string" ? command.breakout.trim().toLowerCase() : "";
+    const breakout = rawBreakout === "bleed" || rawBreakout === "roam" ? rawBreakout : "";
+    const rawTarget = typeof command.breakout_target === "string" ? command.breakout_target
+      : (typeof command.breakoutTarget === "string" ? command.breakoutTarget : "");
+    const breakoutTarget = rawTarget.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim().slice(0, 64);
+    if (breakout) {
+      patch.breakout = breakout;
+      if (breakoutTarget) patch.breakoutTarget = breakoutTarget;
+    }
     const scenario = C.timingId(command.scenario) ? runner.scenario(command.scenario) : null;
     if (!scenario && !Object.keys(patch).length) return null;
     const ttl = C.clamp(Number.isFinite(command.ttl_ms) ? command.ttl_ms : 0, directedTTL.min, directedTTL.max);
     const steps = scenario ? scenario.beats : [{ ...passive.idle, ms: ttl }];
-    return { id: scenario?.id || "directed", ttl, beats: steps.map(step => ({ ...step, ...patch })) };
+    return { id: scenario?.id || "directed", ttl, breakout, breakoutTarget, beats: steps.map(step => ({ ...step, ...patch })) };
   }
 
   Object.assign(C, { scenarioRunner, timing, directedCommand, fxDefaults });

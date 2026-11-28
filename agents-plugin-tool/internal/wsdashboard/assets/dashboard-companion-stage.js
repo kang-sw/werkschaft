@@ -111,6 +111,7 @@
     const maxSize = limits.max ?? 240;
     const isActive = limits.active || (() => true);
     const invertX = !!limits.invertX;
+    const verticalOnly = !!limits.verticalOnly;
     let preferred = null, active = null, cap = maxSize;
     try {
       const saved = window.localStorage.getItem(key);
@@ -134,7 +135,7 @@
       if (active?.id !== event.pointerId) return;
       const dx = invertX ? active.x - event.clientX : event.clientX - active.x;
       const dy = active.y - event.clientY;
-      update(active.size + (Math.abs(dx) >= Math.abs(dy) ? dx : dy));
+      update(active.size + (verticalOnly ? dy : (Math.abs(dx) >= Math.abs(dy) ? dx : dy)));
     }, options);
     function finish(event) {
       if (active?.id !== event.pointerId) return;
@@ -152,6 +153,7 @@
     }, options);
     return {
       isActive() { return !!active; },
+      hasPreferred() { return preferred !== null; },
       value(fallback, width, height) {
         cap = Math.max(1, Math.min(maxSize, width - 24, height - 24));
         const value = Math.min(preferred ?? fallback, cap);
@@ -281,10 +283,26 @@
       controls.close();
       window.WsCompanionMessenger?.toggle?.(chatBtn);
     }, options);
+    const laptopHit = doc.createElement("button");
+    laptopHit.type = "button";
+    laptopHit.className = "ws-companion-laptop-hit";
+    laptopHit.title = tOr("js.companion.messenger.open", "Open companion messenger");
+    laptopHit.setAttribute("aria-label", laptopHit.title);
+    laptopHit.setAttribute("aria-expanded", "false");
+    laptopHit.setAttribute("aria-pressed", "false");
+    laptopHit.setAttribute("aria-controls", "companion-messenger");
+    laptopHit.hidden = true;
+    laptopHit.addEventListener("click", event => {
+      event.stopPropagation();
+      controls.close();
+      markVrmActivity();
+      window.WsCompanionMessenger?.toggle?.(laptopHit);
+      schedule();
+    }, options);
     const knockFxLayer = doc.createElement("div");
     knockFxLayer.className = "ws-companion-knock-fx";
     knockFxLayer.setAttribute("aria-hidden", "true");
-    hit.append(character, knockFxLayer, grip, chatBtn, gear);
+    hit.append(character, laptopHit, knockFxLayer, grip, chatBtn, gear);
     hit.hidden = true;
     const ctx = canvas.getContext("2d");
     const menu = doc.createElement("div");
@@ -304,13 +322,18 @@
     let lastVrmRenderAt = -Infinity, lastVrmActivityAt = 0, vrmIdleMode = false, vrmBreakoutActive = false, vrmTargetFps = VRM_ACTIVE_FPS, lastVrmGazeX = 0, lastVrmGazeY = 0;
     let vrmRailVisible = false, cursorSeen = false, lastVrmW = 0, lastVrmH = 0, lastVrmDpr = 0;
     let lastVrmVw = 0, lastVrmVh = 0, lastVrmAnchorLeft = NaN, lastVrmAnchorTop = NaN;
-    let beat = null, viewBeat, viewPlaying, prop, fx, propCanvas, propCtx, decoration, quip, quipWidth = 0, quipHeight = 28, fxWidth = 36, fxHeight = 24, lastCount;
+    let beat = null, viewBeat, viewPlaying, prop, fx, propCanvas, propCtx, decoration, fxWidth = 36, fxHeight = 24, lastCount;
+    const quipCtrl = C.quip?.create?.(node, doc) || null;
+    let lastQuipPlaying = null, lastQuipText = "", wasVrmSpeaking = false;
     let size = 96, vrmHeight = 240, dpr = 1, vw = 0, vh = 0, dirty = true;
     let frameElement = null, frameInput = null, frameBox = null;
     let home = { x: 60, y: 96 }, arrived = false, custom = null, drag = null, suppressClick = false;
     let vrmPointer = null, lastVrmPointer = null, hitArea = "";
     let companionHover = false;
+    let lastLaptopHitBox = null;
+    const lastLaptopHitStyle = { hidden: true, left: "", top: "", width: "", height: "", source: "" };
     let latestPhoneSnap = null;
+    let latestMood = null;
     // Phone gesture received while no rig was mounted; replayed after the
     // latest phone snapshot once a rig mounts unless a newer snapshot came.
     let pendingPhoneGesture = "";
@@ -342,8 +365,19 @@
       const next = nextIsVrm ? makeAdapter(pack, {
         onReady: () => {
           if (!vrmRailVisible) { next.pause?.(); return; }
+          syncLaptopHit(next.getLaptopBounds?.());
           markVrmActivity();
           invalidated();
+        },
+        onLaptopBoundsChange: bounds => {
+          if (rig === next) syncLaptopHit(bounds);
+        },
+        onRenderModeChange: mode => {
+          if (rig === next) {
+            node.dataset.renderMode = mode || "docked";
+            measureCharacter();
+            syncLaptopHit();
+          }
         },
         onContextLost: () => {
           cancelAnimationFrame(frame);
@@ -356,6 +390,17 @@
           if (!vrmRailVisible) { next.pause?.(); return; }
           markVrmActivity();
           invalidated();
+        },
+        onSpeechStart: () => {
+          if (rig === next && vrmRailVisible && !doc.hidden) {
+            markVrmActivity();
+            schedule();
+          }
+        },
+        onSpeechStop: () => {
+          if (rig === next && vrmRailVisible && !doc.hidden) {
+            schedule();
+          }
         }
       }) : C.makeRig(pack, shared, preset, currentConfig);
       // Prepare the neutral body and its tint cache before replacing the active rig.
@@ -438,6 +483,7 @@
 
     const controls = C.quickMenu(node, character, menu, options, {
       returnHome, resetSize, mute, applyPreset, notice, openSettings,
+      extraTriggers: [laptopHit],
       onOpen() {
         placeMenu();
         if (isVrm() && vrmRailVisible) { markVrmActivity(); schedule(); }
@@ -466,9 +512,40 @@
 
     const knockTimers = new Set();
 
+    function isModalDimActive() {
+      return !!(root?.hasAttribute?.("data-fdim"));
+    }
+
+    function abortVrmBreakout(reason) {
+      if (!isVrm()) return false;
+      const was = !!rig?.abortBreakout?.(reason);
+      vrmBreakoutActive = false;
+      node.dataset.renderMode = "docked";
+      if (vrmRailVisible && size > 0 && vrmHeight > 0) {
+        bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
+        bodyBox.height = vrmHeight;
+        bodyBox.x = home.x - size / 2;
+        bodyBox.y = home.y - vrmHeight;
+        const wStr = bodyBox.width + "px", hStr = bodyBox.height + "px";
+        const tStr = "translate3d(" + bodyBox.x + "px," + bodyBox.y + "px,0) rotate(0rad) scale(1,1)";
+        if (wStr !== lastHitW) { hit.style.width = wStr; lastHitW = wStr; }
+        if (hStr !== lastHitH) { hit.style.height = hStr; lastHitH = hStr; }
+        if (tStr !== lastHitTransform) { hit.style.transform = tStr; lastHitTransform = tStr; }
+      }
+      syncLaptopHit();
+      return was;
+    }
+
+    function setMood(mood) {
+      if (!C.record(mood)) return null;
+      latestMood = mood;
+      return rig?.setMood?.(mood) ?? null;
+    }
+
     function replayPhoneToRig() {
       if (!rig) return;
-      if (latestPhoneSnap) rig.setPhoneState?.(latestPhoneSnap);
+      if (latestMood) rig.setMood?.(latestMood);
+      if (latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(latestPhoneSnap)) rig.setPhoneState?.(latestPhoneSnap);
       if (pendingPhoneGesture) {
         const g = pendingPhoneGesture;
         pendingPhoneGesture = "";
@@ -521,10 +598,11 @@
       // an older phone_active snapshot never overwrites a newer putdown/idle.
       if (!phoneSnapNewer(latestPhoneSnap, snap)) return;
       latestPhoneSnap = snap;
+      if (C.record(snap.mood)) latestMood = snap.mood;
       updateUnreadBadge(snap.unreadClient || 0);
-      if (rig?.setPhoneState) {
+      if (rig?.setPhoneState && !C.reflex?.suppressPhoneSnapshot?.(snap)) {
         rig.setPhoneState(snap);
-      } else if (pendingPhoneGesture) {
+      } else if (!rig && pendingPhoneGesture) {
         // A newer authoritative phone snapshot supersedes a phone gesture
         // buffered while no rig was mounted.
         pendingPhoneGesture = "";
@@ -541,6 +619,9 @@
     function command(payload) {
       if (!C.record(payload)) return false;
       if (payload.sessionId !== "*" && (!activeRid || payload.sessionId !== activeRid)) return false;
+      if (C.reflex && C.reflex.onCommand(payload) === false) return false;
+      const hasMood = C.record(payload.mood);
+      if (hasMood) setMood(payload.mood);
       if (!rig) {
         // Buffer phone choreography until a rig mounts so pickup/putdown are
         // never dropped while the pack loads.
@@ -548,14 +629,24 @@
           pendingPhoneGesture = payload.gesture;
           return true;
         }
-        return false;
+        return hasMood;
       }
       const directed = C.directedCommand(payload, model, sharedPack, runner);
       if (isVrm() && typeof payload.gesture === "string" && payload.gesture) {
         rig.triggerGesture?.(payload.gesture);
       }
+      const breakoutMode = payload.breakout === "bleed" || payload.breakout === "roam" ? payload.breakout : "";
+      let breakoutStarted = false;
+      if (isVrm() && breakoutMode && vrmRailVisible && !doc.hidden && !isModalDimActive()) {
+        rig.triggerBreakout?.(breakoutMode, {
+          target: payload.breakout_target || payload.breakoutTarget || "",
+          reason: "directed-" + breakoutMode,
+          duration: Number.isFinite(payload.ttl_ms) && payload.ttl_ms > 0 ? payload.ttl_ms / 1000 : undefined
+        });
+        breakoutStarted = true;
+      }
       if (!directed) {
-        if (isVrm() && typeof payload.gesture === "string" && payload.gesture) {
+        if ((isVrm() && typeof payload.gesture === "string" && payload.gesture) || breakoutStarted || hasMood) {
           markVrmActivity();
           schedule();
           return true;
@@ -589,11 +680,20 @@
       marks = Object.create(null);
       runner.reset();
       pairs.clear();
+      if (lastQuipText) {
+        lastQuipPlaying = null;
+        lastQuipText = "";
+        quipCtrl?.hide?.();
+        rig?.stopSpeech?.();
+      }
       viewBeat = null;
       nextIdle = now + 45000;
       lastBusy = now;
       switchedAt = switched ? now : -Infinity;
-      if (switched) fire("route.switch");
+      if (switched) {
+        abortVrmBreakout("session-switch");
+        fire("route.switch");
+      }
       updatePosture();
       requestPack();
       invalidated();
@@ -656,6 +756,10 @@
       guards.pose = view?.pose || "stand";
       guards.idleMs = posture.activity === "idle" ? now - lastBusy : 0;
       runner.fire(kind, now, guards, signal);
+      if (isVrm() && vrmRailVisible && !doc.hidden && !isModalDimActive() && (kind === "ask.open" || kind === "session.error")) {
+        rig?.triggerBreakout?.("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
+        markVrmActivity();
+      }
       if (kind.startsWith("user.")) {
         lastBusy = now;
         nextIdle = now + 45000;
@@ -663,10 +767,72 @@
     }
 
     const sizing = resizeControl(grip, options, () => size, invalidated, { active: () => !isVrm() });
+    const vrmSizing = resizeControl(grip, options, () => vrmHeight, invalidated, {
+      key: "ws.companion.vrmHeight",
+      min: 152,
+      max: 360,
+      verticalOnly: true,
+      active: () => isVrm()
+    });
 
     function resetSize() {
-      if (!isVrm()) sizing.reset();
+      if (isVrm()) vrmSizing.reset();
+      else sizing.reset();
       controls.close();
+    }
+
+    function applyLaptopHitStyle(hidden, x, y, w, h, source) {
+      if (hidden) {
+        lastLaptopHitBox = null;
+        if (!lastLaptopHitStyle.hidden) {
+          laptopHit.hidden = true;
+          lastLaptopHitStyle.hidden = true;
+        }
+        return;
+      }
+      const lStr = x + "px", tStr = y + "px", wStr = w + "px", hStr = h + "px";
+      if (lastLaptopHitStyle.hidden) { laptopHit.hidden = false; lastLaptopHitStyle.hidden = false; }
+      if (lastLaptopHitStyle.left !== lStr) { laptopHit.style.left = lStr; lastLaptopHitStyle.left = lStr; }
+      if (lastLaptopHitStyle.top !== tStr) { laptopHit.style.top = tStr; lastLaptopHitStyle.top = tStr; }
+      if (lastLaptopHitStyle.width !== wStr) { laptopHit.style.width = wStr; lastLaptopHitStyle.width = wStr; }
+      if (lastLaptopHitStyle.height !== hStr) { laptopHit.style.height = hStr; lastLaptopHitStyle.height = hStr; }
+      if (lastLaptopHitStyle.source !== source) { laptopHit.dataset.source = source; lastLaptopHitStyle.source = source; }
+      lastLaptopHitBox = { x, y, width: w, height: h, source };
+    }
+
+    function syncLaptopHit(boundsOverride) {
+      const dock = node.dataset.dock || "";
+      if (hit.hidden || (isVrm() && (!vrmRailVisible || activeVrmRenderMode() === "roam")) || (!isVrm() && dock !== "rail-2d")) {
+        applyLaptopHitStyle(true, 0, 0, 0, 0, "");
+        return;
+      }
+      const hitW = Math.max(0, Math.round(bodyBox.width > 0 ? bodyBox.width : (isVrm() ? Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX) : size)));
+      const hitH = Math.max(0, Math.round(bodyBox.height > 0 ? bodyBox.height : (isVrm() ? vrmHeight : size)));
+      if (hitW < 24 || hitH < 24) {
+        applyLaptopHitStyle(true, 0, 0, 0, 0, "");
+        return;
+      }
+      if (isVrm()) {
+        const b = boundsOverride !== undefined ? boundsOverride : rig?.getLaptopBounds?.();
+        if (b && Number.isFinite(b.width) && Number.isFinite(b.height) && b.width > 0 && b.height > 0) {
+          const pad = 4;
+          const rawX = Number.isFinite(b.viewportX) && Number.isFinite(bodyBox.x) ? Math.round(b.viewportX - bodyBox.x) : Math.round(b.x || 0);
+          const rawY = Number.isFinite(b.viewportY) && Number.isFinite(bodyBox.y) ? Math.round(b.viewportY - bodyBox.y) : Math.round(b.y || 0);
+          const x1 = clamp(rawX - pad, 0, Math.max(0, hitW - 24));
+          const y1 = clamp(rawY - pad, 0, Math.max(0, hitH - 20));
+          const x2 = clamp(rawX + Math.round(b.width) + pad, x1 + 24, hitW);
+          const y2 = clamp(rawY + Math.round(b.height) + pad, y1 + 20, hitH);
+          applyLaptopHitStyle(false, x1, y1, x2 - x1, y2 - y1, "projected");
+          return;
+        }
+        const fw = Math.min(hitW, Math.max(48, Math.round(hitW * 0.64)));
+        const fh = Math.min(hitH, Math.max(32, Math.round(hitH * 0.24)));
+        applyLaptopHitStyle(false, Math.round((hitW - fw) * 0.5), Math.max(0, hitH - fh - 2), fw, fh, "fallback");
+        return;
+      }
+      const fw = Math.min(hitW, Math.max(40, Math.round(hitW * 0.64)));
+      const fh = Math.min(hitH, Math.max(24, Math.round(hitH * 0.30)));
+      applyLaptopHitStyle(false, Math.round((hitW - fw) * 0.5), Math.max(0, hitH - fh - 2), fw, fh, "fallback");
     }
 
     function packsChanged() { requestPack(true); }
@@ -741,6 +907,13 @@
       return !!(el && el !== node && node.contains(el));
     }
 
+    function isPointInCompanionSlot(clientX, clientY) {
+      if (!Number.isFinite(clientX) || !Number.isFinite(clientY) || hit.hidden) return false;
+      if (!Number.isFinite(bodyBox.x) || !Number.isFinite(bodyBox.y) || !(bodyBox.width > 0) || !(bodyBox.height > 0)) return false;
+      return clientX >= bodyBox.x && clientX <= bodyBox.x + bodyBox.width &&
+        clientY >= bodyBox.y && clientY <= bodyBox.y + bodyBox.height;
+    }
+
     function setCompanionHover(next) {
       const flag = !!next;
       if (companionHover === flag) return;
@@ -769,6 +942,7 @@
     }
 
     function hideVrmForNarrow() {
+      abortVrmBreakout(root?.getAttribute?.("data-rail-collapsed") === "true" ? "rail-collapsed" : "narrow-viewport");
       clearRailDock();
       vrmRailVisible = false;
       vrmPointer = null;
@@ -778,9 +952,13 @@
       node.dataset.avoiding = "0";
       stageOverlay.hidden = true;
       hit.hidden = true;
+      syncLaptopHit();
       controls.close();
       if (decoration) decoration.hidden = true;
-      if (quip) quip.hidden = true;
+      quipCtrl?.hide?.();
+      lastQuipPlaying = null;
+      lastQuipText = "";
+      rig?.stopSpeech?.();
       if (frame) { cancelAnimationFrame(frame); frame = 0; }
       if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
       last = 0;
@@ -821,7 +999,9 @@
         vrmRailVisible = true;
         custom = null;
         drag = null;
-        const targetH = computeRailVrmHeight(railRect);
+        const defaultH = computeRailVrmHeight(railRect);
+        const maxRailH = Math.max(152, Math.min(360, Math.round((railRect?.height || vh) * 0.48)));
+        const targetH = Math.round(vrmSizing.value(defaultH, Math.max(vw, 400), maxRailH + 24));
         const slotCss = targetH + "px";
         if (rail.style.getPropertyValue("--companion-slot") !== slotCss) rail.style.setProperty("--companion-slot", slotCss);
         if (rail.dataset.companionDock !== "rail-slot") rail.dataset.companionDock = "rail-slot";
@@ -829,7 +1009,7 @@
         if (slotEl.hidden) slotEl.hidden = false;
         const slotRect = slotEl.getBoundingClientRect();
         const nextW = Math.max(160, Math.round(slotRect.width || railRect.width));
-        const nextH = Math.max(140, Math.round(slotRect.height || targetH));
+        const nextH = Math.max(140, Math.round(vrmSizing.hasPreferred() ? targetH : (slotRect.height || targetH)));
         const nextVw = Math.max(64, Math.round(vw));
         const nextVh = Math.max(64, Math.round(vh));
         const nextDpr = Math.min(dpr, 2);
@@ -887,7 +1067,14 @@
             markVrmActivity();
           }
         }
-        if (latestPhoneSnap) rig?.setPhoneState?.(latestPhoneSnap);
+        if (latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(latestPhoneSnap)) rig?.setPhoneState?.(latestPhoneSnap);
+        if (slotChanged || !wasVisible) {
+          bodyBox.width = Math.max(0, Math.round(size) - VRM_SPLITTER_TRIM_PX);
+          bodyBox.height = vrmHeight;
+          bodyBox.x = anchorLeft;
+          bodyBox.y = anchorBottom - vrmHeight;
+          syncLaptopHit();
+        }
         window.WsCompanionMessenger?.reposition?.();
         return;
       }
@@ -909,26 +1096,25 @@
           x: clamp(composer.left + size / 2, 12 + size / 2, vw - size / 2),
           y: clamp(composer.y - 2, size, vh - 12)
         } : { x: 12 + size / 2, y: vh - 12, corner: true };
+        syncLaptopHit();
         return;
       }
 
       node.dataset.dock = "rail-2d";
       size = sizing.value(clamp(Math.min(rect.width * 0.44, rect.height * 0.36), 88, 152), vw, vh);
-      const unreg = rail.querySelector(".rws-unreg");
       const footer = rail.querySelector(".rfoot, .r-config-global");
       const reserve = !custom && !drag;
-      const box = unreg?.getBoundingClientRect();
       const slot = Math.ceil(size) + 4;
-      const hasUnreg = !!(unreg && box && box.height > 0);
       rail.style.setProperty("--companion-slot", slot + "px");
       setBeforeUnreg(null);
       if (reserve) {
-        rail.dataset.companionDock = hasUnreg ? "unregistered" : "footer";
+        rail.dataset.companionDock = "footer";
       } else {
         rail.removeAttribute("data-companion-dock");
       }
-      const divider = (hasUnreg ? unreg : footer)?.getBoundingClientRect().top ?? rect.bottom;
+      const divider = footer?.getBoundingClientRect().top ?? rect.bottom;
       home = { x: rect.left + rect.width / 2, y: divider - 2, rail: true };
+      syncLaptopHit();
     }
 
     function invalidated() {
@@ -962,14 +1148,18 @@
       nodes.forEach(el => railResize.observe(el));
       observed = nodes;
     }
-    const railChanges = new MutationObserver(() => { observeRailLayout(); invalidated(); });
+    const railChanges = new MutationObserver(() => {
+      if (isModalDimActive()) abortVrmBreakout("modal-dim");
+      observeRailLayout();
+      invalidated();
+    });
     if (rail) {
       railChanges.observe(rail, { childList: true, subtree: true, attributes: true, attributeFilter: ["open", "class"] });
       rail.addEventListener("scroll", invalidated, { ...options, capture: true });
       rail.addEventListener("transitionend", invalidated, options);
       observeRailLayout();
     }
-    railChanges.observe(root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed"] });
+    railChanges.observe(root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim"] });
     window.addEventListener("resize", invalidated, options);
     wideMq?.addEventListener?.("change", invalidated, options);
 
@@ -1033,10 +1223,12 @@
 
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     function placeCharacter(seconds, extra) {
-      const { x, y, width, height } = bodyBox, b = view.bounds;
       if (isVrm()) {
         rig.setGaze?.(gaze);
         view.render(seconds, gaze, beat.stage === "pendulum-drag" ? physics : null, extra);
+        // Re-read bodyBox after view.render so a natural roam->docked or modalDim
+        // transition inside coLead.step() updates hit geometry on the exact same frame.
+        const { x, y, width, height } = bodyBox;
         const wStr = width + "px";
         const hStr = height + "px";
         const tStr = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
@@ -1046,6 +1238,7 @@
         controls.place(position.x + width / 2 + 6, y + height, vw, vh);
         return;
       }
+      const { x, y, width, height } = bodyBox, b = view.bounds;
       const widthPixels = Math.ceil(size * dpr);
       if (canvas.width !== widthPixels || canvas.height !== widthPixels) canvas.width = canvas.height = widthPixels;
       const art = view.render(seconds, gaze, beat.stage === "pendulum-drag" && view.articulatedDrag ? physics : null);
@@ -1054,6 +1247,10 @@
       hit.style.width = width + "px";
       hit.style.height = height + "px";
       hit.style.transform = "translate3d(" + x + "px," + y + "px,0) rotate(" + physical.angle + "rad) scale(" + physical.sx + "," + physical.sy + ")";
+      if (node.dataset.dock === "rail-2d") {
+        const w2 = Math.round(width) + "px", h2 = Math.round(height) + "px";
+        if (w2 !== lastHitW || h2 !== lastHitH) { lastHitW = w2; lastHitH = h2; syncLaptopHit(); }
+      }
       canvas.style.width = canvas.style.height = size + "px";
       canvas.style.left = -b[0] * size + "px";
       canvas.style.top = -b[1] * size + "px";
@@ -1087,17 +1284,22 @@
       const rawFx = rig.prop(propAction(next.fx), "fx");
       fx = rawFx?.data ? rawFx : { ...(rawFx || { drawable: false, draw() {} }), data: C.own(C.fxDefaults, propAction(next.fx)) };
       lastCount = null;
-      if (quip) quip.hidden = !next.quip;
-      if (next.quip) {
-        if (!quip) {
-          quip = doc.createElement("div");
-          quip.className = "ws-companion-quip";
-          node.append(quip);
+      const nextQuip = typeof next.quip === "string" ? next.quip.trim() : "";
+      if (quipCtrl) { if (nextQuip) quipCtrl.set(nextQuip); else quipCtrl.hide(); }
+      if (nextQuip) {
+        const sameUtterance = !!(playing && playing === lastQuipPlaying && nextQuip === lastQuipText);
+        if (!sameUtterance) {
+          lastQuipPlaying = playing || null;
+          lastQuipText = nextQuip;
+          const beatMs = playing?.until !== undefined ? Math.max(0, playing.until - now) : (Number.isFinite(next.ms) ? next.ms : 0);
+          const estMs = C.vrmSpeech?.estimateDurationMs?.(nextQuip) || 0;
+          const durationMs = beatMs > 0 && estMs > 0 ? Math.min(estMs, beatMs) : (beatMs > 0 ? beatMs : undefined);
+          rig?.startSpeech?.(nextQuip, durationMs ? { durationMs } : undefined);
         }
-        // Text only: a quip may come from a model and must never become markup.
-        quip.textContent = next.quip;
-        quipWidth = quip.offsetWidth || 0;
-        quipHeight = quip.offsetHeight || 28;
+      } else if (lastQuipText) {
+        lastQuipPlaying = null;
+        lastQuipText = "";
+        rig?.stopSpeech?.();
       }
     }
 
@@ -1239,13 +1441,8 @@
           }
         }
       }
-      if (quip && !quip.hidden) {
-        const charH = isVrm() ? vrmHeight : size;
-        const left = clamp(position.x - quipWidth / 2, 6, Math.max(6, vw - quipWidth - 6));
-        const top = isVrm()
-          ? clamp(bodyBox.y - (quipHeight || 28) - 4, 6, Math.max(6, vh - (quipHeight || 28) - 6))
-          : clamp(position.y - charH * 0.95, 6, Math.max(6, vh - (quipHeight || 28) - 6));
-        quip.style.transform = "translate3d(" + Math.round(left) + "px," + Math.round(top) + "px,0)";
+      if (quipCtrl?.isVisible()) {
+        quipCtrl.position({ vw, vh, isVrm: isVrm(), projectedBounds: isVrm() ? rig?.getCharacterBounds?.() : null, bodyBox, position, vrmHeight, size });
       }
     }
 
@@ -1281,9 +1478,12 @@
         const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
         const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
         const clipOneShot = !!rig?.isClipOneShotActive?.();
-        const activeNow = !!viewPlaying || !!drag?.moving || posture.activity !== "idle" || coActive || clipOneShot ||
+        const speaking = !!rig?.isSpeaking?.();
+        const activeNow = !!viewPlaying || !!drag?.moving || posture.activity !== "idle" || coActive || clipOneShot || speaking ||
           Math.abs(position.x - target().x) > 0.5 || Math.abs(position.y - target().y) > 0.5;
         if (activeNow) markVrmActivity();
+        else if (wasVrmSpeaking && !speaking) lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
+        wasVrmSpeaking = speaking;
         const idleElapsed = performance.now() - lastVrmActivityAt;
         vrmIdleMode = !activeNow && idleElapsed >= VRM_IDLE_AFTER_MS;
         vrmBreakoutActive = breakoutActive;
@@ -1363,7 +1563,8 @@
         playing,
         position: { x: position.x, y: position.y },
         marks,
-        viewport: { width: vw, height: vh }
+        viewport: { width: vw, height: vh },
+        modalDim: isModalDimActive()
       } : null;
       placeCharacter(age, vrmExtra);
       effects(playing, progress, age);
@@ -1414,11 +1615,16 @@
     doc.addEventListener("visibilitychange", () => {
       captureCursor();
       if (doc.hidden) {
+        abortVrmBreakout("hidden");
         cancelAnimationFrame(frame);
         if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
         frame = 0;
         last = 0;
         lastVrmRenderAt = -Infinity;
+        quipCtrl?.hide?.();
+        lastQuipPlaying = null;
+        lastQuipText = "";
+        rig?.stopSpeech?.();
         rig?.pause?.();
       } else {
         if (!isVrm() || vrmRailVisible) {
@@ -1432,7 +1638,7 @@
       if (isCompanionTarget(event.target)) setCompanionHover(true);
     }, { ...options, passive: true });
     node.addEventListener("pointerout", event => {
-      if (!isCompanionTarget(event.relatedTarget)) {
+      if (!isCompanionTarget(event.relatedTarget) && !isPointInCompanionSlot(event.clientX, event.clientY)) {
         setCompanionHover(false);
         setHitArea("");
       }
@@ -1442,7 +1648,7 @@
       cursor.x = event.clientX;
       cursor.y = event.clientY;
       trackVrmPointerMove(event);
-      setCompanionHover(isCompanionTarget(event.target));
+      setCompanionHover(isCompanionTarget(event.target) || isPointInCompanionSlot(event.clientX, event.clientY));
       if (isVrm() && vrmRailVisible) {
         if (isCharacterSurfaceTarget(event.target)) {
           setHitArea(hitTestVrmPoint(event.clientX, event.clientY));
@@ -1602,6 +1808,7 @@
         },
         getChatButton() { return chatBtn; },
         isToggleTarget(target, event) {
+          if (target && (target === laptopHit || laptopHit.contains(target))) return true;
           if (!isVrm() || !vrmRailVisible || hit.hidden) return false;
           if (!isCharacterSurfaceTarget(target)) return false;
           const x = event?.clientX, y = event?.clientY;
@@ -1611,8 +1818,11 @@
         openSettings: openSettings || null,
         onOpenChange(isOpen) {
           C.messengerPresence?.set?.(isOpen);
-          chatBtn.setAttribute("aria-expanded", isOpen ? "true" : "false");
-          chatBtn.setAttribute("aria-pressed", isOpen ? "true" : "false");
+          const flag = isOpen ? "true" : "false";
+          chatBtn.setAttribute("aria-expanded", flag);
+          chatBtn.setAttribute("aria-pressed", flag);
+          laptopHit.setAttribute("aria-expanded", flag);
+          laptopHit.setAttribute("aria-pressed", flag);
           if (isVrm() && vrmRailVisible) {
             markVrmActivity();
             schedule();
@@ -1637,16 +1847,35 @@
     }
     requestPack();
     const api = {
-      apply, reset, context, trackFrame, command, phoneState, closeMenu: controls.close,
+      apply, reset, context, trackFrame, command, phoneState, setMood, closeMenu: controls.close,
       packsChanged, resetSize, returnHome,
+      triggerBreakout(mode, spec) {
+        if (!isVrm() || !vrmRailVisible || doc.hidden || isModalDimActive()) return "docked";
+        const res = rig?.triggerBreakout?.(mode, spec) ?? "docked";
+        node.dataset.renderMode = res;
+        syncLaptopHit();
+        markVrmActivity();
+        lastVrmRenderAt = -Infinity;
+        schedule();
+        return res;
+      },
+      abortBreakout(reason) { return abortVrmBreakout(reason); },
       setVrmRenderMode(mode) {
         const res = rig?.setRenderMode?.(mode) ?? "docked";
+        node.dataset.renderMode = res;
+        syncLaptopHit();
         if (isVrm() && vrmRailVisible && !doc.hidden) {
           markVrmActivity();
           lastVrmRenderAt = -Infinity;
           schedule();
         }
         return res;
+      },
+      wake() {
+        if (isVrm() && vrmRailVisible && !doc.hidden) {
+          markVrmActivity();
+          schedule();
+        }
       },
       debugState() {
         const slotEl = rail?.querySelector("#rail-companion-slot");
@@ -1668,6 +1897,7 @@
           vrmBreakoutActive,
           vrmTargetFps,
           hitBox: { x: bodyBox.x, y: bodyBox.y, width: bodyBox.width, height: bodyBox.height },
+          laptopHitBox: lastLaptopHitBox ? { ...lastLaptopHitBox } : null,
           unreadClient: latestPhoneSnap?.unreadClient || 0,
           messengerOpen: !!window.WsCompanionMessenger?.isOpen?.(),
           vrm: rig?.debugState?.() || null,
@@ -1687,12 +1917,16 @@
         frameInput?.abort();
         cancelAnimationFrame(frame);
         if (idleTimer) { clearTimeout(idleTimer); idleTimer = 0; }
+        lastQuipPlaying = null;
+        lastQuipText = "";
+        rig?.stopSpeech?.();
         if (typeof rig?.dispose === "function") rig.dispose();
         rig = null;
         railChanges.disconnect();
         railResize.disconnect();
         clearRailDock();
         loader.dispose();
+        quipCtrl?.dispose?.();
         node.remove();
         C.focus?.show("", "");
       }
@@ -1702,9 +1936,16 @@
   }
 
   const vrmSetRenderMode = C.setVrmRenderMode;
+  const vrmSetMood = C.setCompanionMood;
+  const vrmTriggerBreakout = C.triggerVrmBreakout;
+  const vrmAbortBreakout = C.abortVrmBreakout;
   Object.assign(C, { mount, railSignals, signalPairs, resizeControl, phoneSnapNewer,
     debugStage() { return mountedStage?.debugState?.() || null; },
     setVrmRenderMode(mode) { return mountedStage ? mountedStage.setVrmRenderMode(mode) : (vrmSetRenderMode?.(mode) ?? "docked"); },
+    setCompanionMood(mood) { return mountedStage ? mountedStage.setMood(mood) : (vrmSetMood?.(mood) ?? null); },
+    triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
+    abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
+    wakeStage() { mountedStage?.wake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },
     openMessenger() { return window.WsCompanionMessenger?.open?.() ?? false; },

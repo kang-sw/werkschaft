@@ -527,16 +527,30 @@ func registerWhiteboardExclude(runner wsgit.Runner, root, dir string) error {
 var whiteboardCommonDirs sync.Map // root -> common dir
 
 // liveReplyIDs returns the reply id of every session key on disk, in either
-// layout. ok is false when the key store cannot be read.
+// layout. ok is false when the key store cannot be read, does not exist, or
+// lists no key: none of those shows that a session is gone. It never creates
+// the registry.
 func (s *sessionStore) liveReplyIDs() (map[string]bool, bool) {
-	d, err := s.dirs()
+	// Resolve the roots without dirs(), which creates sessions/: a registry that
+	// does not exist, or lists no session at all, is no evidence that a board's
+	// session is gone, so it reports unknown and creates nothing.
+	cacheRoot, err := wsstate.CacheRoot(wsstate.Options{CacheHome: s.cacheHome})
 	if err != nil {
+		return nil, false
+	}
+	d := sessionDirs{
+		sessions: filepath.Join(cacheRoot, sessionsDirName),
+		legacy:   filepath.Join(cacheRoot, legacyKeysDirName),
+	}
+	_, sessionsErr := wsstate.Stat(d.sessions)
+	_, legacyErr := wsstate.Stat(d.legacy)
+	if sessionsErr != nil && legacyErr != nil {
 		return nil, false
 	}
 	// listKeys reads directory names only, including in-progress claims.
 	// The background sweep must not hold up a session response on s.mu.
 	keys, err := s.listKeys(d)
-	if err != nil {
+	if err != nil || len(keys) == 0 {
 		return nil, false
 	}
 	live := map[string]bool{}

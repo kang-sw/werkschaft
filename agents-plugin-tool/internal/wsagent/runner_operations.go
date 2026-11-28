@@ -552,6 +552,7 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 	active := false
 	hasProcess := false
 	selfSafe := false
+	wbOnlyRev := int64(0)
 	if open {
 		c.mu.Lock()
 		rec = c.rec
@@ -559,22 +560,31 @@ func (r *Runner) SessionMeta(replyID string) (wsdashboard.AgentSessionMeta, bool
 		active = !closed && (c.turn || c.holding || len(c.approvals) != 0)
 		hasProcess = !closed && c.proc != nil
 		selfSafe = c.safeStopSelfLocked()
+		wbOnlyRev = c.wbOnlyRev
 		c.mu.Unlock()
 	} else if !closed {
 		return wsdashboard.AgentSessionMeta{}, false
 	}
 	safeStop := selfSafe && r.descendantsAllowSafeStop(replyID, rec.Lead)
+	isCompanion := rec.CompanionRole != ""
+	wbCapable := rec.Lead && !isCompanion
+	if !wbCapable {
+		wbOnlyRev = 0
+	}
 	return wsdashboard.AgentSessionMeta{
-		Hosted:       rec.Lead,
-		IsChild:      r.isChildRecord(rec),
-		Closed:       closed,
-		Active:       active,
-		HasProcess:   hasProcess,
-		SafeStop:     safeStop,
-		Backend:      rec.Backend,
-		Model:        rec.Model,
-		Effort:       rec.Effort,
-		LastActiveAt: rec.LastActiveAt,
+		Hosted:            rec.Lead,
+		IsChild:           r.isChildRecord(rec),
+		IsCompanion:       isCompanion,
+		Closed:            closed,
+		Active:            active,
+		HasProcess:        hasProcess,
+		SafeStop:          safeStop,
+		WhiteboardOnly:    wbCapable && rec.WhiteboardOnly,
+		WhiteboardOnlyRev: wbOnlyRev,
+		Backend:           rec.Backend,
+		Model:             rec.Model,
+		Effort:            rec.Effort,
+		LastActiveAt:      rec.LastActiveAt,
 	}, true
 }
 
@@ -974,6 +984,26 @@ func (r *Runner) SetConvHistoryAccess(id string, enabled bool) (State, error) {
 	return r.act(id, func(c *conv) error {
 		return c.setConvHistoryAccess(enabled)
 	})
+}
+
+// SetWhiteboardOnly updates a hosted lead session's sticky whiteboard_only flag
+// immediately without stopping or restarting a running process.
+func (r *Runner) SetWhiteboardOnly(id string, enabled bool) (State, error) {
+	return r.act(id, func(c *conv) error {
+		_, err := c.setWhiteboardOnlyOp(enabled)
+		return err
+	})
+}
+
+// SetWhiteboardOnlyState implements wsdashboard.AgentWhiteboardHost.
+func (r *Runner) SetWhiteboardOnlyState(id string, enabled bool) (int64, error) {
+	var rev int64
+	_, err := r.act(id, func(c *conv) error {
+		var opErr error
+		rev, opErr = c.setWhiteboardOnlyOp(enabled)
+		return opErr
+	})
+	return rev, err
 }
 
 // ConvHistoryAccess reports the live persisted conv_history_access flag for

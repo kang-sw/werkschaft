@@ -16,6 +16,7 @@ var (
 	_ wsdashboard.AgentMetadataHost        = (*Runner)(nil)
 	_ wsdashboard.AgentMetaHost            = (*Runner)(nil)
 	_ wsdashboard.AgentRecordValidatorHost = (*Runner)(nil)
+	_ wsdashboard.AgentWhiteboardHost      = (*Runner)(nil)
 	_ wsdashboard.SupportMetaHost          = (*Support)(nil)
 )
 
@@ -207,6 +208,8 @@ func (r *Runner) AgentRecord(replyID string) (wsdashboard.AgentRecordSnapshot, b
 		Model:       rec.Model,
 		Effort:      rec.Effort,
 		Lead:              rec.Lead,
+		CompanionRole:     rec.CompanionRole,
+		WhiteboardOnly:    rec.Lead && rec.CompanionRole == "" && rec.WhiteboardOnly,
 		ConvHistoryAccess: rec.ConvHistoryAccess,
 		ClosedAt:          rec.ClosedAt,
 		HandedOffAt: rec.HandedOffAt,

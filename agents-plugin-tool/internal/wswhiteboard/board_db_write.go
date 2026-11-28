@@ -125,6 +125,7 @@ func (b *BoardDB) updateLockedWithBundles(fn func(*State) ([]MockupBundle, error
 	for _, bundle := range insertedBundles {
 		b.mockups[bundle.EntryID] = bundle.SHA256
 		b.mockupRoots[bundle.EntryID] = bundle.RootFile
+		b.mockupSizes[bundle.EntryID] = int64(len(bundle.Zip))
 	}
 	b.armCheckpointLocked()
 	return nil
