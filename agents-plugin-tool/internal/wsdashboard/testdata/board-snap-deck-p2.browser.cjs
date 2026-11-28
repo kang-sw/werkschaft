@@ -153,7 +153,12 @@ function buildBootstrapScript(opts = {}) {
   const cardsJs = readAsset(WSD, 'cards.js');
   const pillJs = readAsset(WSW, 'pill.js');
   const railJs = readAsset(WSW, 'rail.js');
-  const anchorJs = readAsset(WSD, 'dashboard-board-anchor.js');
+  const anchorJs = [
+    'dashboard-board-virtual.js',
+    'dashboard-board-free-canvas.js',
+    'dashboard-board-scroll.js',
+    'dashboard-board-anchor.js',
+  ].map(f => readAsset(WSD, f)).join('');
   const dialJs = readAsset(WSD, 'dashboard-board-dial.js');
 
   const savedCards = opts.savedCards || { topics: [], cards: [] };

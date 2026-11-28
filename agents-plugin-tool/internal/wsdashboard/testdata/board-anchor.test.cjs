@@ -8,7 +8,12 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const { readAssetSource } = require('./asset-source.cjs');
 const G = require('../assets/gallery.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const cssSrc = readAssetSource('wsdashboard', 'dashboard-board.css');
 const railSrc = readAssetSource('wswhiteboard', 'rail.js');
 const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');

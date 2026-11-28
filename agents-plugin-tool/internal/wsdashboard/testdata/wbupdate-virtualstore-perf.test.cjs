@@ -9,7 +9,12 @@ const boardSrc = readAssetSource('wsdashboard', 'dashboard-board.js');
 const dashSrc = readAssetSource('wsdashboard', 'dashboard.js');
 const deliverySrc = readAssetSource('wsdashboard', 'dashboard-composer-delivery.js');
 const auditSrc = readAssetSource('wsdashboard', 'dashboard-audit.js');
-const anchorSrc = readAssetSource('wsdashboard', 'dashboard-board-anchor.js');
+const anchorSrc = [
+  'dashboard-board-virtual.js',
+  'dashboard-board-free-canvas.js',
+  'dashboard-board-scroll.js',
+  'dashboard-board-anchor.js',
+].map(f => readAssetSource('wsdashboard', f)).join('');
 const streamSrc = readAssetSource('wswhiteboard', 'stream-view.js');
 
 function extractFn(source, name) {

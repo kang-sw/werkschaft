@@ -653,7 +653,7 @@ test('#8 railScrollTo defers into rAF + cancels on user input, and restorePrevie
   assert.match(restoreSrc, /preScrollTops/);
 
   // virtualCaptureForCollapse uses preScrollTop without reading sec.scrollTop.
-  const anchorSrc = readAsset(DASH_ASSETS, 'dashboard-board-anchor.js');
+  const anchorSrc = readAsset(DASH_ASSETS, 'dashboard-board-virtual.js');
   const captureSrc = extractFunction(anchorSrc, 'virtualCaptureForCollapse');
   let secScrollReads = 0;
   const sec = {};
