@@ -3921,7 +3921,7 @@
   "js.usage.werk_axis_dyn": "Y dinamico",
   "js.usage.werk_axis_label": "Scala asse Y destro",
   "js.usage.werk_axis_zero": "Base $0",
-  "js.usage.werk_bal_of": "di {0} ({1} rimasti)",
+  "js.usage.werk_bal_of": "{1} di {0} rimasti",
   "js.usage.werk_chip_hint": "Clic per fissare {0}",
   "js.usage.werk_credits_restricted": "Crediti limitati",
   "js.usage.werk_days": "{0}g",

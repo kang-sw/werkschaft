@@ -3921,7 +3921,7 @@
   "js.usage.werk_axis_dyn": "Y dynamique",
   "js.usage.werk_axis_label": "Échelle axe Y droit",
   "js.usage.werk_axis_zero": "Base 0 $",
-  "js.usage.werk_bal_of": "sur {0} ({1} restant)",
+  "js.usage.werk_bal_of": "{1} restant sur {0}",
   "js.usage.werk_chip_hint": "Cliquer pour épingler {0}",
   "js.usage.werk_credits_restricted": "Crédits restreints",
   "js.usage.werk_days": "{0}j",

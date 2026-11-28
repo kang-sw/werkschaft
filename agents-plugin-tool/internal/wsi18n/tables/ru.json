@@ -3921,7 +3921,7 @@
   "js.usage.werk_axis_dyn": "Динам. Y",
   "js.usage.werk_axis_label": "Шкала правой оси Y",
   "js.usage.werk_axis_zero": "База $0",
-  "js.usage.werk_bal_of": "из {0} (ост. {1})",
+  "js.usage.werk_bal_of": "Ост. {1} из {0}",
   "js.usage.werk_chip_hint": "Нажмите, чтобы закрепить {0}",
   "js.usage.werk_credits_restricted": "Кредиты ограничены",
   "js.usage.werk_days": "{0}д",
