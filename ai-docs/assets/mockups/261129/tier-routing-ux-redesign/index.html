@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>티어 라우팅 · UX 재설계 목업</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<main class="page">
+  <section class="card" id="card" aria-label="티어 라우팅">
+    <header class="head">
+      <div class="title-line">
+        <b class="title">티어 라우팅</b>
+        <code class="skey">agent.tier_routing</code>
+        <span class="status" id="status" role="status"></span>
+        <div class="mock-tools" id="mockTools"></div>
+      </div>
+      <div class="bar" id="scopeBar"></div>
+      <div class="bar" id="toolBar"></div>
+    </header>
+    <div class="body" id="body"><p class="note" role="status">라우팅 그래프를 불러오는 중…</p></div>
+    <footer class="dock" id="dock"></footer>
+  </section>
+</main>
+<div class="rubber" id="rubber" aria-hidden="true"><svg><path id="rubberPath"/><circle id="rubberDot" r="4"/></svg><div class="dragtip" id="dragTip"></div></div>
+<div class="toast" id="toast" role="status"></div>
+<script src="./mock-api.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
