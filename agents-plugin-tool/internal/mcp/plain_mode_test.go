@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // plainFolderServer logs a lead in at a fresh plain (non-Git) folder and
@@ -112,8 +114,21 @@ func TestPlainFolderMailboxWorktreeScopeDelivers(t *testing.T) {
 
 func TestPlainFolderGitOnlyToolsAnswerUnsupported(t *testing.T) {
 	root, server, key := plainFolderServer(t, 903103)
-	for i, tool := range []string{"git.status", "git.log", "worktree.list"} {
-		resp := callToolWithKey(t, server, 30+i, key, tool, map[string]any{})
+	// Each call carries schema-valid arguments, so the plain refusal (not the
+	// argument check) answers it.
+	calls := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"git.status", map[string]any{}},
+		{"git.log", map[string]any{}},
+		{"git.merge", map[string]any{"title": "merge", "ai_context": []any{"plain"}}},
+		{"worktree.list", map[string]any{}},
+		{"worktree.acquire", map[string]any{"base": "develop", "profile": "full", "target_branch": "impl/develop/plain"}},
+	}
+	for i, c := range calls {
+		tool := c.tool
+		resp := callToolWithKey(t, server, 30+i, key, tool, c.args)
 		if !strings.Contains(resp, tool+" is unsupported here") || !strings.Contains(resp, "project_mode: plain") {
 			t.Fatalf("%s in a plain folder = %s", tool, resp)
 		}
@@ -205,5 +220,49 @@ func TestPlainFolderTicketsAcquireAndReleaseExplainNoIndex(t *testing.T) {
 		if !strings.Contains(resp, "status: ok") || !strings.Contains(resp, "not a Git repository") || !strings.Contains(resp, "no ticket ownership index") {
 			t.Fatalf("%s in a plain folder = %s", tool, resp)
 		}
+	}
+}
+
+// TestPlainFolderPlaybookRenderRootOverrideBindsPlainFolder pins that a
+// delegate render from a plain-folder lead binds its child key to a plain
+// root_override at its canonical path, while a broken repository (a .git
+// file naming a missing directory) still refuses instead of reading as plain.
+func TestPlainFolderPlaybookRenderRootOverrideBindsPlainFolder(t *testing.T) {
+	useLeadProfile(t)
+	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
+	t.Setenv("WS_CONFIG_HOME", filepath.Join(t.TempDir(), "config"))
+	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
+		"impl-pb/impl-pb.md": implementerPlaybookContent,
+	}))
+
+	lead := wstestutil.CanonicalTempDir(t)
+	other := wstestutil.CanonicalTempDir(t)
+	s := NewServer(lead, "test")
+	s.observeHarness("test", "claude")
+	leadKey, err := s.sessions.mint(lead, roleLead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	resp := callToolOnce(t, s, 1, "playbook.render", map[string]any{"name": "impl-pb", "session_key": leadKey, "root_override": other})
+	if toolIsError(t, resp) {
+		t.Fatalf("playbook.render with a plain root_override: %s", resp)
+	}
+	body, err := os.ReadFile(strings.Split(strings.TrimSpace(toolText(t, resp)), "\n")[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := extractSplicedKey(t, string(body))
+	if entry, ok := s.sessions.lookup(child); !ok || entry.root != other || entry.scope != roleDelegate {
+		t.Fatalf("plain root_override child = %+v, found=%v; want a delegate bound to %q", entry, ok, other)
+	}
+
+	broken := wstestutil.CanonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(broken, "missing")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp = callToolOnce(t, s, 2, "playbook.render", map[string]any{"name": "impl-pb", "session_key": leadKey, "root_override": broken})
+	if !toolIsError(t, resp) {
+		t.Fatalf("playbook.render with a broken-repository root_override = %s, want a refusal", resp)
 	}
 }
