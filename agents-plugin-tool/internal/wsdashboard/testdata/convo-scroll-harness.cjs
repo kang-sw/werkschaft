@@ -169,6 +169,7 @@ function createHarness(opts) {
     // A key with focus wherever it is: the controller listens on the window.
     key(key, target) { if (winListeners.keydown) winListeners.keydown({ key, target: target || convo }); },
     pointerup() { if (winListeners.pointerup) winListeners.pointerup({}); },
+    pointermove(buttons) { if (winListeners.pointermove) winListeners.pointermove({ buttons }); },
     click(el) { convo.dispatch("click", { target: el }); },
     btnClick() { if (btnListeners.click) btnListeners.click({}); },
     addRow, setH(r, h) { (typeof r === "string" ? rows[r] : r).h = h; clamp(); },

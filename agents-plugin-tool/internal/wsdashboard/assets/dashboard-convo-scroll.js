@@ -13,7 +13,7 @@
   function createConvoScroll() {
     var convo = $("convo"), btn = $("convo-bottom-btn"), hasOwn = Object.prototype.hasOwnProperty;
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
-    var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700;
+    var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700, REST_MS = 280, intentAt = 0, restTimer = 0;
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo ? convo.scrollTop : 0, canScroll = true;
     var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
@@ -75,12 +75,29 @@
       pin(); queueBtn();
     }
     function toReading() {
-      if (mode === READING) return;
+      intentAt = now();
+      if (mode === READING) { queueRest(); return; }
       if (mode === JUMPING) endJump();
       if (mode === READING) return;
       if (pinFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrame);
       pinFrame = 0;
-      setMode(READING); queueCapture(); queueBtn();
+      setMode(READING); queueCapture(); queueBtn(); queueRest();
+    }
+    // READING never rests on the bottom. Nothing can re-arm FOLLOW there: the
+    // browser emits no scroll event at the edge, and the capsule is hidden
+    // within NEAR of it. So an intent that did not move the view (a 1px wheel
+    // jitter, a key with body focus), or a shrink that clamped the reader onto
+    // the bottom, is settled by a timer once input has been quiet for REST_MS:
+    // still within NEAR of the bottom and not held by a pointer, it is FOLLOW.
+    function queueRest() {
+      if (restTimer || mode !== READING || typeof setTimeout !== "function") return;
+      restTimer = setTimeout(rest, Math.max(0, intentAt + REST_MS - now()) + 60);
+    }
+    function rest() {
+      restTimer = 0;
+      if (mode !== READING || !shown() || pressed || onBar) return;
+      if (now() - intentAt < REST_MS) { queueRest(); return; }
+      if (gap() <= NEAR) toFollow();
     }
     function settle() {
       if (!shown()) return;
@@ -284,7 +301,7 @@
       } else if (g <= NEAR && t < prev - 0.5) {
         // Upward onto the bottom is a shrink's clamp, not the reader: keep the
         // position they left and let the anchor put it back.
-        lastTop = prev; queueComp();
+        lastTop = prev; queueComp(); queueRest();
       } else if (g <= NEAR || (g <= REARM && t > prev)) toFollow();
       else queueCapture();
       mark();
@@ -295,7 +312,7 @@
         canScroll = convo.scrollHeight > convo.clientHeight;
         mark();
         if (mode === FOLLOW) pin();
-        else if (mode === READING) { if (canScroll) compensate(); else toFollow(); }
+        else if (mode === READING) { if (canScroll) { compensate(); if (gap() <= NEAR) queueRest(); } else toFollow(); }
       }
       queueBtn();
     }
@@ -394,6 +411,10 @@
     if (window.addEventListener) {
       window.addEventListener("pointerup", release, P);
       window.addEventListener("pointercancel", release, P);
+      // A press on a scrollbar may never report its release: a move with no
+      // button down, or the window losing focus, is the release.
+      window.addEventListener("pointermove", function (e) { if (pressed && e && e.buttons === 0) release(); }, P);
+      window.addEventListener("blur", release, P);
     }
     watch(onResize, onRemoved);
     if (btn) btn.addEventListener("click", follow);
