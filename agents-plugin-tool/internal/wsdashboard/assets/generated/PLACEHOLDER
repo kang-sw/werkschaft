@@ -1,0 +1,2 @@
+Compiled frontend modules (git-ignored) land here; see agents-plugin-tool/frontend/build.mjs.
+This tracked file keeps the directory embeddable on a clean checkout.

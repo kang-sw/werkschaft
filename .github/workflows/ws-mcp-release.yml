@@ -60,6 +60,11 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
       - name: Select the Tauri build version
         id: route
         env:
@@ -178,6 +183,11 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
       - name: Build Windows executable
         shell: pwsh
         env:
@@ -197,6 +207,8 @@ jobs:
           $sourceCommit = (git rev-parse --short=12 HEAD 2>$null)
           if (-not $sourceCommit) { $sourceCommit = "unknown" }
           New-Item -ItemType Directory -Force dist | Out-Null
+          node frontend/build.mjs --install
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build -trimpath -ldflags "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit" -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp

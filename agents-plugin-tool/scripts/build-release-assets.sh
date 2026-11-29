@@ -15,6 +15,11 @@ fi
 version=${version#v}
 source_commit=$(git -C "$tool_dir" rev-parse --short=12 HEAD 2>/dev/null || printf 'unknown')
 
+# The TypeScript frontend compiles into the git-ignored assets/generated/,
+# which every go build below embeds; Node is a build-time dependency only.
+node "$tool_dir/frontend/build.mjs" --install
+npm run --prefix "$tool_dir/frontend" verify
+
 python3 "$script_dir/generate-package-assets.py"
 python3 "$script_dir/generate-package-assets.py" --check
 
