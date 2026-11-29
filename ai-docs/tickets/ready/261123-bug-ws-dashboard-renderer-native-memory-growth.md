@@ -249,6 +249,17 @@ heap about 11 to 11.8 MB were flat in every run.
   found one Important item (untested cold wait) and a stale-resume race,
   both fixed with a `mountGen` guard and two tests.
 
+#### Edition (1d2c76053) - 2026-11-29
+
+Independent review follow-up. `pauseDocFrames(false)` now posts
+`{wbDoc: "size"}` to every live srcdoc frame, so a frame still loading at
+the hide (it missed the pause and its first height report was dropped while
+hidden) reports its height on show instead of staying at 0px. The
+stale-resume test now fails if the `mountGen` guard is removed, and a test
+pins verbatim inlining of asset text containing `$$`, `$&` and `` $` ``.
+Mockup frames (`src`, no `data-srcdoc`) are not paused and stay mounted
+while the session is cached.
+
 ### Phase 4: Fix attributed ws-mcp daemon CPU hotspots (Codex)
 
 Proceed when the Phase 2 Result provides repeatable attribution for an
