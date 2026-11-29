@@ -350,6 +350,7 @@ type Daemon struct {
 	convBackfillInFlight    map[string]struct{}
 	convNonHostedReconciled map[string]bool
 	convBackfillWG          sync.WaitGroup
+	convBackfillClosed      bool // guarded by convBackfillMu; set before convBackfillWG.Wait
 	// companionPhone holds the in-memory 4-state embodiment & phone messenger store.
 	companionPhone CompanionPhoneStore
 	// companionAct fans out user messages and glass-knock events into blocked
