@@ -126,7 +126,7 @@ func TestExecForWaitBounds(t *testing.T) {
 		want := &execjob.Hosted{}
 		h.exec.Store(want)
 		within("bound lookup", time.Second, func() {
-			if h.execFor(true)() != want {
+			if h.execFor(true, "c")() != want {
 				t.Error("did not return the bound exec")
 			}
 		})
@@ -136,7 +136,7 @@ func TestExecForWaitBounds(t *testing.T) {
 		close(ready)
 		h := &proxyHost{execReady: ready}
 		within("failed-store lookup", time.Second, func() {
-			if h.execFor(true)() != nil {
+			if h.execFor(true, "c")() != nil {
 				t.Error("returned an exec for a failed store")
 			}
 		})
@@ -145,8 +145,9 @@ func TestExecForWaitBounds(t *testing.T) {
 		old := execReadyWait
 		execReadyWait = 5 * time.Millisecond
 		t.Cleanup(func() { execReadyWait = old })
-		h := &proxyHost{execReady: make(chan struct{})}
-		lookup := h.execFor(true)
+		var logged bytes.Buffer
+		h := &proxyHost{execReady: make(chan struct{}), logw: &logged}
+		lookup := h.execFor(true, "conv-7")
 		var calls atomic.Int32
 		within("timed-out lookups", 2*time.Second, func() {
 			for range 3 {
@@ -159,11 +160,14 @@ func TestExecForWaitBounds(t *testing.T) {
 		if calls.Load() != 3 {
 			t.Fatalf("lookups = %d", calls.Load())
 		}
+		if got := logged.String(); strings.Count(got, "conv-7") != 1 || !strings.Contains(got, "hosted exec not ready") {
+			t.Fatalf("timeout log = %q, want one line naming the conversation", got)
+		}
 	})
 	t.Run("no gate or no cutover never waits", func(t *testing.T) {
 		within("ungated lookups", time.Second, func() {
-			_ = (&proxyHost{}).execFor(true)()
-			_ = (&proxyHost{execReady: make(chan struct{})}).execFor(false)()
+			_ = (&proxyHost{}).execFor(true, "c")()
+			_ = (&proxyHost{execReady: make(chan struct{})}).execFor(false, "c")()
 		})
 	})
 }

@@ -163,8 +163,21 @@ var execReadyWait = 10 * time.Second
 // session and only inside its own lookup, never in Accept: the HTTP route builds
 // a session under a daemon-wide lock. Any other connection never waits, nor does
 // one whose hosted exec is already bound (a single atomic load).
-func (h *proxyHost) execFor(cutover bool) func() *execjob.Hosted {
+//
+// A wait that ran out is logged once per connection, naming its conversation: the
+// connection then lists no exec tools, which a slow start must not leave silent.
+func (h *proxyHost) execFor(cutover bool, conversation string) func() *execjob.Hosted {
 	deadline := time.Now().Add(execReadyWait)
+	var timedOut sync.Once
+	expired := func() *execjob.Hosted {
+		p := h.exec.Load()
+		if p == nil && h.logw != nil {
+			timedOut.Do(func() {
+				fmt.Fprintf(h.logw, "dashboard: cutover conversation %s: hosted exec not ready after %s; its exec tools are not listed\n", conversation, execReadyWait)
+			})
+		}
+		return p
+	}
 	return func() *execjob.Hosted {
 		if p := h.exec.Load(); p != nil || !cutover || h.execReady == nil {
 			return p
@@ -176,15 +189,16 @@ func (h *proxyHost) execFor(cutover bool) func() *execjob.Hosted {
 		}
 		left := time.Until(deadline)
 		if left <= 0 {
-			return h.exec.Load()
+			return expired()
 		}
 		wait := time.NewTimer(left)
 		defer wait.Stop()
 		select {
 		case <-h.execReady:
+			return h.exec.Load()
 		case <-wait.C:
 		}
-		return h.exec.Load()
+		return expired()
 	}
 }
 
@@ -256,7 +270,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		}
 		// Only a token-resolved hello names its conversation: the binding
 		// that owns hosted exec jobs.
-		opts.Exec = h.execFor(hello.ExecCutover != "" && hello.Conversation != "")
+		opts.Exec = h.execFor(hello.ExecCutover != "" && hello.Conversation != "", hello.Conversation)
 		opts.EphemeralPool = h.ephemeralPool
 		opts.Cron = h.cron.Load
 		opts.UserCommands = h.userCommandsNow

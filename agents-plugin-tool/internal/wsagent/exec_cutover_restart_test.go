@@ -2,6 +2,7 @@ package wsagent
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -93,6 +94,94 @@ func TestRestartBeforeBindExecJobsIsDeferredWithTheCutoverIntact(t *testing.T) {
 	}
 }
 
+// sleptCutoverLead is a cutover lead with no process (asleep) when the next
+// daemon starts: its record keeps the cutover, and nothing runs for it.
+func sleptCutoverLead(t *testing.T) (*leadHarness, string, string) {
+	h, id, holder := startedCutoverLead(t)
+	if slept, _ := h.runner.SleepIdle([]string{id}); len(slept) != 1 {
+		t.Fatalf("the lead did not sleep: %v", slept)
+	}
+	swapDaemon(h, false)
+	// The first holder scan's kick runs on the loop; input sent meanwhile
+	// would race it, which says nothing about the bind.
+	eventually(t, "the holder scan", h.runner.scanDone)
+	h.quiesce(id)
+	return h, id, holder
+}
+
+// Input a processless cutover session holds before BindExecJobs neither kicks
+// (its start is refused as not bound) nor fails the turn: it stays held, and
+// the turn runs under the cutover once the jobs bind.
+func TestHeldInputOfProcesslessCutoverSessionWaitsForBindExecJobs(t *testing.T) {
+	h, id, old := sleptCutoverLead(t)
+	c := h.runner.conv(id)
+	h.send(id, "after the swap")
+	var lastErr string
+	var held bool
+	c.do(func() {
+		lastErr, held = c.lastErr, c.proc == nil && c.hasPendingKick()
+		c.kick() // the kick after serving
+		c.kickInput()
+	})
+	if lastErr != "" || !held {
+		t.Fatalf("before the bind: lastErr=%q, held input=%v", lastErr, held)
+	}
+	c.do(func() { lastErr = c.lastErr })
+	if lastErr != "" || h.record(id).HolderID == old {
+		// h.record, not h.holder: no process is expected to exist yet.
+		t.Fatalf("a kick before the bind failed the turn: lastErr=%q, record=%+v", lastErr, h.record(id))
+	}
+	if rec := h.record(id); rec.ExecCutoverHolder == "" {
+		t.Fatalf("the cutover record was cleared before the bind: %+v", rec)
+	}
+
+	h.runner.BindExecJobs(h.execJobs)
+	eventually(t, "the held input's turn after the bind", func() bool {
+		hid := h.record(id).HolderID
+		return hid != "" && hid != old
+	})
+	h.quiesce(id)
+	now := h.record(id)
+	if now.ExecCutoverHolder == "" || now.ExecCutoverHolder != now.HolderID {
+		t.Fatalf("the started turn lost the cutover: %+v", now)
+	}
+	if got := h.userInputs(now.HolderID); len(got) == 0 || !strings.Contains(got[len(got)-1], "after the swap") {
+		t.Fatalf("the held input was not delivered after the bind: %q", got)
+	}
+}
+
+// A post-compaction resume of a processless cutover session is held, not
+// dropped, while the jobs are unbound, and starts the process once they bind.
+func TestCompactionResumeOfProcesslessCutoverSessionWaitsForBindExecJobs(t *testing.T) {
+	h, id, old := sleptCutoverLead(t)
+	c := h.runner.conv(id)
+	var resume bool
+	var pending *PendingCompaction
+	c.do(func() {
+		c.update(func(rec *Record) {
+			rec.PendingCompaction = &PendingCompaction{Note: "note", Resume: true, Stage: compactStageCompleted}
+		})
+		c.compactResume, c.compactNote = true, "note"
+		c.compactIdle()
+		resume, pending = c.compactResume, c.rec.PendingCompaction
+	})
+	if !resume || pending == nil || !pending.Resume {
+		t.Fatalf("the resume was dropped before the bind: resume=%v pending=%+v", resume, pending)
+	}
+	if h.record(id).ExecCutoverHolder == "" {
+		t.Fatalf("the cutover record was cleared before the bind: %+v", h.record(id))
+	}
+	h.runner.BindExecJobs(h.execJobs)
+	eventually(t, "the resume after the bind", func() bool {
+		hid := h.record(id).HolderID
+		return hid != "" && hid != old
+	})
+	h.quiesce(id)
+	if now := h.record(id); now.ExecCutoverHolder == "" || now.ExecCutoverHolder != now.HolderID {
+		t.Fatalf("the resumed process lost the cutover: %+v", now)
+	}
+}
+
 // The cutover survives successive swaps: each rejoin restores it from the
 // record, including after a restart that ran in the first swap's start window.
 func TestCutoverSurvivesTwoSwapsWithARestartBetween(t *testing.T) {
@@ -111,7 +200,17 @@ func TestCutoverSurvivesTwoSwapsWithARestartBetween(t *testing.T) {
 	swapDaemon(h, false)
 	h.quiesce(id)
 	c := h.runner.conv(id)
-	c.do(func() { c.mcpStale = true; c.restartIfDue() })
+	var refused error
+	c.do(func() {
+		c.mcpStale = true
+		c.restartIfDue()
+		// The paths that reach the cutover decision before the bind: the
+		// Restart API and a fresh start both refuse, keeping the record.
+		refused = errors.Join(c.restartProcess(), c.startProcess())
+	})
+	if !errors.Is(refused, errExecNotBound) || h.record(id).ExecCutoverHolder != holder {
+		t.Fatalf("the start window restart was not refused with the cutover kept: %v, %+v", refused, h.record(id))
+	}
 	h.runner.BindExecJobs(h.execJobs)
 	eventually(t, "the first swap's restart", func() bool { return h.holder(id) != holder })
 	h.quiesce(id)
