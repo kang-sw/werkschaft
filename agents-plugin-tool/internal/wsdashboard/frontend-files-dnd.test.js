@@ -13,9 +13,9 @@ const vm = require('node:vm');
 const ASSETS = path.join(__dirname, 'assets');
 const MIME = 'application/x-ws-explorer-paths';
 
-function loadDnd() {
-  const window = {};
-  vm.runInNewContext(fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8'), { window, URL });
+function loadDnd(props) {
+  const window = Object.assign({}, props);
+  vm.runInNewContext(fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8'), { window, URL, setTimeout, clearTimeout });
   return window.WsFilesDnd;
 }
 
@@ -77,6 +77,11 @@ test('files-dnd helpers: names, DownloadURL header, mime, copy key, copy guards'
   assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC', ctrlKey: true }), true);
   assert.equal(D.isCopyKey({ key: 'Process', code: 'KeyC', metaKey: true }), true);
   assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyV', ctrlKey: true }), false);
+  // Dvorak puts "j" on the physical C key: that is Ctrl/Cmd+J, never copy.
+  assert.equal(D.isCopyKey({ key: 'j', code: 'KeyC', ctrlKey: true }), false);
+  assert.equal(D.isCopyKey({ key: 'J', code: 'KeyC', metaKey: true }), false);
+  // ...and its "c" sits on another physical key, which still copies.
+  assert.equal(D.isCopyKey({ key: 'c', code: 'KeyJ', ctrlKey: true }), true);
   assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC' }), false, 'no modifier');
   assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC', ctrlKey: true, shiftKey: true }), false);
   // A keydown inside an IME composition is never the copy command.
@@ -257,12 +262,13 @@ function composerDrop() {
   };
   const state = { focused: 0 };
   const ctext = { focus() { state.focused++; } };
-  new Function('attachExplorerPath', 'ctext', 'composer', src.slice(a, b))(p => attached.push(p), ctext, composer);
+  const native = { paths: null };
+  new Function('attachExplorerPath', 'ctext', 'composer', 'nativeExplorer', src.slice(a, b))(p => attached.push(p), ctext, composer, () => native.paths);
   const event = (types, payload) => ({
     prevented: false, preventDefault() { this.prevented = true; },
     dataTransfer: { types, dropEffect: '', getData: t => (t === MIME ? payload : '') },
   });
-  return { classes, listeners, attached, state, event };
+  return { classes, listeners, attached, state, event, native };
 }
 
 test('the composer takes the explorer paths as @ references and never submits', () => {
@@ -310,4 +316,98 @@ test('the composer drop keeps only well-formed paths, at most 200', () => {
     assert.equal(ev.prevented, true);
     assert.deepEqual(c.attached, want, payload.slice(0, 40));
   }
+});
+
+test('the composer takes a native drag as explorer paths, not as files to attach', () => {
+  const c = composerDrop();
+  c.native.paths = ['a b.txt', 'dir'];
+  const over = c.event(['Files']);
+  c.listeners.dragover(over);
+  assert.equal(over.prevented, true);
+  assert.equal(over.dataTransfer.dropEffect, 'copy');
+  assert.equal(c.classes.has('drop'), true);
+  const drop = c.event(['Files']);
+  c.listeners.drop(drop);
+  assert.equal(drop.prevented, true);
+  assert.deepEqual(c.attached, ['a b.txt', 'dir']);
+  // Files with no native drag under way stay the image handler's.
+  c.native.paths = null;
+  const other = c.event(['Files']);
+  c.listeners.drop(other);
+  assert.equal(other.prevented, false);
+  assert.equal(c.attached.length, 2);
+});
+
+test('composer file handler stands aside during a native explorer drag', () => {
+  const src = fs.readFileSync(path.join(ASSETS, 'dashboard-composer-images.js'), 'utf8');
+  assert.match(src, /var hasFiles = function \(e\) \{ return !nativeExplorer\(\) && /);
+});
+
+test('nativeStart hands the shell a daemon ticket, never a path, and tracks the drag', async () => {
+  assert.equal(loadDnd().nativeStart({ preventDefault() {} }, [{ path: 'a' }], () => {}), false, 'no bridge: the DOM drag goes on');
+  const started = [];
+  let finish;
+  const D = loadDnd({ wsDaemonNativeDrag: { start: ticket => { started.push(ticket); return new Promise(r => { finish = r; }); } } });
+  const ev = { prevented: false, preventDefault() { this.prevented = true; } };
+  assert.equal(D.nativeStart(ev, [], () => {}), false);
+  assert.equal(D.nativeStart(ev, [{ path: 'a' }], null), false);
+  assert.equal(ev.prevented, false);
+  let ready;
+  assert.equal(D.nativeStart(ev, [{ path: 'a b' }, { path: 'dir/c' }], cb => { ready = cb; }), true);
+  assert.equal(ev.prevented, true, 'the DOM drag is cancelled');
+  assert.deepEqual(D.nativePaths(), ['a b', 'dir/c']);
+  D.nativePaths().push('x');
+  assert.deepEqual(D.nativePaths(), ['a b', 'dir/c'], 'a copy');
+  ready('0123456789abcdef0123456789abcdef');
+  assert.deepEqual(started, ['0123456789abcdef0123456789abcdef']);
+  assert.notEqual(D.nativePaths(), null, 'held until the shell reports the session over');
+  finish({ ok: true });
+  await new Promise(r => setImmediate(r));
+  assert.equal(D.nativePaths(), null);
+
+  // A daemon refusal ends the drag without calling the shell.
+  D.nativeStart(ev, [{ path: 'a' }], cb => cb(''));
+  assert.equal(D.nativePaths(), null);
+  D.nativeStart(ev, [{ path: 'a' }], cb => cb(42));
+  assert.equal(started.length, 1);
+  assert.equal(D.nativePaths(), null);
+  // A shell that throws or has no promise releases the paths too.
+  const bad = loadDnd({ wsDaemonNativeDrag: { start() { throw new Error('x'); } } });
+  bad.nativeStart(ev, [{ path: 'a' }], cb => cb('t'.repeat(32)));
+  assert.equal(bad.nativePaths(), null);
+});
+
+test('with the desktop shell a row drag is a native drag through a daemon ticket', async () => {
+  const ticket = 'f'.repeat(32);
+  const h = await explorer({ onPost: (route, body, cb) => cb(true, { ticket, count: 1 }) });
+  const started = [];
+  h.win.wsDaemonNativeDrag = { start: t => { started.push(t); return Promise.resolve({ ok: true }); } };
+  h.doc.documentElement.setAttribute('data-sysopen', '');
+  h.row('a.txt').fire('click', {});
+  h.row('b.png').fire('click', { ctrlKey: true });
+  const { dt, ev } = drag(h, 'b.png');
+  assert.equal(ev.defaultPrevented, true, 'the DOM drag is cancelled');
+  assert.deepEqual(dt.data, {}, 'nothing rides the DOM drag');
+  assert.deepEqual(h.posts.at(-1), { route: 'fs/drag-prepare', body: { paths: ['a.txt', 'b.png'], root: '' } });
+  assert.deepEqual(started, [ticket]);
+  await new Promise(r => setImmediate(r));
+  assert.equal(h.win.WsFilesDnd.nativePaths(), null);
+
+  // A refused prepare starts nothing and says why.
+  h.posts.length = 0;
+  const refused = await explorer({ onPost: (route, body, cb) => cb(false, 'every path must name an entry inside the root') });
+  refused.win.wsDaemonNativeDrag = { start: t => { started.push(t); return Promise.resolve(); } };
+  refused.doc.documentElement.setAttribute('data-sysopen', '');
+  drag(refused, 'a.txt');
+  assert.equal(started.length, 1);
+  assert.equal(refused.toasts.at(-1), 'js.files.drag.failed:every path must name an entry inside the root');
+
+  // A remote viewer keeps the DOM drag even when a bridge is present.
+  const remote = await explorer({ localViewer: false });
+  remote.win.wsDaemonNativeDrag = { start: t => { started.push(t); return Promise.resolve(); } };
+  const dom = drag(remote, 'a.txt');
+  assert.notEqual(dom.ev.defaultPrevented, true);
+  assert.deepEqual(JSON.parse(dom.dt.data[MIME]), ['a.txt']);
+  assert.equal(started.length, 1);
+  h.instance.destroy(); refused.instance.destroy(); remote.instance.destroy();
 });

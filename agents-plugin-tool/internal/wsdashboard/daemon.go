@@ -532,6 +532,8 @@ type Daemon struct {
 	browseRoots func() browseRoots
 	// fsCapOnce draws fsCapSecret, the key of the HTML preview's
 	// capabilities (fs_capability.go); fsNow replaces their clock in a test.
+	// dragTickets holds the explorer's prepared native drags (fs_drag_route.go).
+	dragTickets dragTickets
 	fsCapOnce   sync.Once
 	fsCapSecret []byte
 	fsNow       func() time.Time

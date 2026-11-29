@@ -8,7 +8,9 @@
      text/plain                       the same paths, one per line;
      DownloadURL                      a single file only: "mime:name:url", which
                                       Chromium turns into a file in the OS file
-                                      manager the row is dropped on. */
+                                      manager the row is dropped on.
+   In the desktop shell a drag out of a row is a native OS drag instead
+   (nativeStart, below), and the three formats above do not travel with it. */
 (function () {
   "use strict";
   var PATHS_MIME = "application/x-ws-explorer-paths";
@@ -53,13 +55,61 @@
     return true;
   }
 
-  // isCopyKey is Ctrl/Cmd+C. The physical key (e.code "KeyC") counts as well
-  // as the character, which a Korean or other non-Latin layout reports as
-  // another letter ("ㅊ"); a keydown inside an IME composition never counts.
+  // isCopyKey is Ctrl/Cmd+C. A Latin character decides: "c" is copy, and a
+  // Dvorak layout's "j" on the physical C key is not (that is Ctrl/Cmd+J). A
+  // key that is no Latin letter (a Korean layout's "ㅊ", "Process", "Dead")
+  // falls back to the physical key, e.code "KeyC". A keydown inside an IME
+  // composition never counts.
   function isCopyKey(e) {
     if (!e || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
-    return e.code === "KeyC" || String(e.key || "").toLowerCase() === "c";
+    var k = String(e.key || "");
+    return /^[a-z]$/i.test(k) ? k.toLowerCase() === "c" : e.code === "KeyC";
   }
+
+  // Native drag-out (the desktop shell only). Inside Werkschaft the shell
+  // offers window.wsDaemonNativeDrag.start(ticket), which begins an OS drag
+  // session over real files: a drop on Finder, Explorer, Slack and the like
+  // delivers them as a copy. The DOM drag is then cancelled, so the page's
+  // own drop targets no longer see this drag's dataTransfer; the composer asks
+  // nativePaths() instead, which holds the dragged paths until the shell
+  // reports the session over. The shell is handed a ticket the daemon issued
+  // for paths it validated (fs/drag-prepare), never a path.
+  var NATIVE_LIVE_MS = 10 * 60 * 1000;
+  var nativeDrag = null;
+
+  function nativeBridge() {
+    var n = window.wsDaemonNativeDrag;
+    return n && typeof n.start === "function" ? n : null;
+  }
+
+  // nativeStart takes over the drag of ev for items, each {path}, when the
+  // shell offers the bridge, and reports whether it did (false leaves ev alone
+  // for the DOM drag). prepare(cb) asks the daemon for the ticket and calls
+  // cb with it, or "" when the daemon refused.
+  function nativeStart(ev, items, prepare) {
+    var bridge = nativeBridge();
+    if (!bridge || !ev || !items || !items.length || typeof prepare !== "function") return false;
+    ev.preventDefault();
+    var drag = { paths: items.map(function (it) { return it.path; }) }, timer = null;
+    var done = function () {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (nativeDrag === drag) nativeDrag = null;
+    };
+    nativeDrag = drag;
+    timer = setTimeout(done, NATIVE_LIVE_MS);
+    prepare(function (ticket) {
+      if (typeof ticket !== "string" || !ticket) { done(); return; }
+      var started;
+      try { started = bridge.start(ticket); } catch (err) { done(); return; }
+      if (started && typeof started.then === "function") started.then(done, done); else done();
+    });
+    return true;
+  }
+
+  // nativePaths is the dragged paths of a native drag that is under way, or
+  // null: what a drop target reads in place of the dataTransfer.
+  function nativePaths() { return nativeDrag ? nativeDrag.paths.slice() : null; }
 
   // canCopy decides whether a keydown e is the explorer's copy-files command.
   // state: {focused, editable, textSelected, local, count, busy}. Every guard
@@ -78,6 +128,7 @@
 
   window.WsFilesDnd = {
     PATHS_MIME: PATHS_MIME, mimeOf: mimeOf, safeName: safeName, downloadHeader: downloadHeader,
-    start: start, isCopyKey: isCopyKey, canCopy: canCopy, downloadURL: downloadURL
+    start: start, isCopyKey: isCopyKey, canCopy: canCopy, downloadURL: downloadURL,
+    nativeStart: nativeStart, nativePaths: nativePaths
   };
 })();

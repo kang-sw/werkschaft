@@ -775,6 +775,7 @@
   "js.files.count.one": "{0} Eintrag",
   "js.files.count.other": "{0} Einträge",
   "js.files.directory": "Aktueller Ordner",
+  "js.files.drag.failed": "Der Datei-Drag konnte nicht gestartet werden: {0}",
   "js.files.empty": "Dieser Ordner ist leer",
   "js.files.failed": "Der Ordner konnte nicht gelesen werden",
   "js.files.file": "Datei",

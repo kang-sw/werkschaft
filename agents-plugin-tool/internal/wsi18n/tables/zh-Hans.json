@@ -775,6 +775,7 @@
   "js.files.count.one": "{0} 个项目",
   "js.files.count.other": "{0} 个项目",
   "js.files.directory": "当前文件夹",
+  "js.files.drag.failed": "无法开始拖动文件:{0}",
   "js.files.empty": "此文件夹为空",
   "js.files.failed": "无法列出该文件夹",
   "js.files.file": "文件",

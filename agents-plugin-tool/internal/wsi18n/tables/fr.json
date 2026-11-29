@@ -775,6 +775,7 @@
   "js.files.count.one": "{0} élément",
   "js.files.count.other": "{0} éléments",
   "js.files.directory": "Dossier actuel",
+  "js.files.drag.failed": "Impossible de lancer le glisser-déposer des fichiers : {0}",
   "js.files.empty": "Ce dossier est vide",
   "js.files.failed": "Le dossier n'a pas pu être listé",
   "js.files.file": "Fichier",

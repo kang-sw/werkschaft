@@ -353,7 +353,11 @@
       var el = e.target;
       if (el && el.tagName === "TEXTAREA" && el.classList.contains("note") && inBoard(el)) pasteImages(e, el);
     });
-    var hasFiles = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; };
+    // A drag out of an explorer row in the desktop shell is an OS drag, and
+    // dropped back on the page it carries real files: while the shell's drag
+    // is under way those are the explorer's paths, not images to attach.
+    var nativeExplorer = function () { var D = window.WsFilesDnd; return D && D.nativePaths ? D.nativePaths() : null; };
+    var hasFiles = function (e) { return !nativeExplorer() && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; };
     composer.addEventListener("dragover", function (e) {
       if (!hasFiles(e)) return;
       e.preventDefault();
@@ -373,10 +377,11 @@
     // A drag out of an explorer row carries its paths (files-dnd.js): each
     // drops as an @ reference at the cursor. Nothing is sent; the user does.
     var EXPLORER_MIME = "application/x-ws-explorer-paths", EXPLORER_DROP_MAX = 200;
-    var hasExplorer = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], EXPLORER_MIME) >= 0; };
+    var hasTypes = function (e, type) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], type) >= 0; };
+    var hasExplorer = function (e) { return hasTypes(e, EXPLORER_MIME) || (!!nativeExplorer() && hasTypes(e, "Files")); };
     var explorerDropPaths = function (dt) {
-      var list;
-      try { list = JSON.parse(dt.getData(EXPLORER_MIME)); } catch (err) { return []; }
+      var list = nativeExplorer();
+      if (!list) try { list = JSON.parse(dt.getData(EXPLORER_MIME)); } catch (err) { return []; }
       if (!Array.isArray(list)) return [];
       return list.filter(function (p) { return typeof p === "string" && p !== "" && p.length <= 4096 && p.indexOf("\u0000") < 0; }).slice(0, EXPLORER_DROP_MAX);
     };

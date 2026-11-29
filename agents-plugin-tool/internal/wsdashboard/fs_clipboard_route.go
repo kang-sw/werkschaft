@@ -78,60 +78,81 @@ func clipboardTargets(deny *denySet, root string, paths []string) ([]string, boo
 	return out, true
 }
 
-// handleFSClipboardCopy serves the clipboard route of one session.
-func (d *Daemon) handleFSClipboardCopy(w http.ResponseWriter, r *http.Request, replyID string) {
+// fileTargets is a validated request: the browsing root it was checked under,
+// the paths as the page named them, and what they resolved to.
+type fileTargets struct {
+	root string
+	req  []string
+	real []string
+}
+
+// hostFileTargets runs the gate this file lists on a request for the session
+// replyID, for every route that hands host paths to the host (the clipboard
+// route and the native drag routes, fs_drag_route.go). On a refusal it has
+// answered the request and ok is false.
+func (d *Daemon) hostFileTargets(w http.ResponseWriter, r *http.Request, replyID string) (t fileTargets, ok bool) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+		return t, false
 	}
 	if !localViewer(r) {
 		http.NotFound(w, r)
-		return
+		return t, false
 	}
 	if !sameOrigin(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
-		return
+		return t, false
 	}
 	var root string
 	if replyID == LocalBrowseAnchor {
 		if crossSiteFetch(r) {
 			http.Error(w, "cross-origin request refused", http.StatusForbidden)
-			return
+			return t, false
 		}
 	} else {
 		if d.index == nil || !ValidReplyID(replyID) {
 			http.Error(w, "unknown session", http.StatusNotFound)
-			return
+			return t, false
 		}
-		s, ok := d.index.Session(replyID)
-		if !ok || s.Project == "" {
+		s, found := d.index.Session(replyID)
+		if !found || s.Project == "" {
 			http.Error(w, "unknown session", http.StatusNotFound)
-			return
+			return t, false
 		}
 		root = s.Project
 	}
 	var req fsClipboardRequest
 	if err := json.NewDecoder(io.LimitReader(r.Body, fsClipboardBodyLimit)).Decode(&req); err != nil {
 		http.Error(w, "malformed request", http.StatusBadRequest)
-		return
+		return t, false
 	}
 	if len(req.Paths) == 0 || len(req.Paths) > fsClipboardMax {
 		http.Error(w, fmt.Sprintf("paths must hold 1 to %d entries", fsClipboardMax), http.StatusBadRequest)
-		return
+		return t, false
 	}
 	deny := newDenySet()
 	if req.Root != "" || replyID == LocalBrowseAnchor {
-		var ok bool
-		if root, ok = browseRootParam(deny, req.Root); !ok {
+		var found bool
+		if root, found = browseRootParam(deny, req.Root); !found {
 			http.Error(w, "root must be an absolute folder", http.StatusBadRequest)
-			return
+			return t, false
 		}
 	}
-	targets, ok := clipboardTargets(deny, root, req.Paths)
-	if !ok {
+	targets, valid := clipboardTargets(deny, root, req.Paths)
+	if !valid {
 		http.Error(w, "every path must name an entry inside the root", http.StatusBadRequest)
+		return t, false
+	}
+	return fileTargets{root: root, req: req.Paths, real: targets}, true
+}
+
+// handleFSClipboardCopy serves the clipboard route of one session.
+func (d *Daemon) handleFSClipboardCopy(w http.ResponseWriter, r *http.Request, replyID string) {
+	t, ok := d.hostFileTargets(w, r, replyID)
+	if !ok {
 		return
 	}
+	targets := t.real
 	host := d.hostFiles
 	if host == nil || host.clipboard == nil {
 		http.Error(w, "this host has no file clipboard", http.StatusNotImplemented)

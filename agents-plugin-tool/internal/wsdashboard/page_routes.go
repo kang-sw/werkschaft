@@ -82,6 +82,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/clipboard-copy" {
 		d.handleFSClipboardCopy(w, r, replyID)
 		return
+	} else if sub == "fs/drag-prepare" {
+		d.handleFSDragPrepare(w, r, replyID)
+		return
+	} else if sub == "fs/drag-redeem" {
+		d.handleFSDragRedeem(w, r)
+		return
 	} else if sub == "fs/outside" {
 		d.handleFSOutside(w, r, replyID)
 		return

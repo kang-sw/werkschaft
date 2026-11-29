@@ -1,3 +1,4 @@
+pub(crate) mod drag;
 mod escape_guard;
 pub(crate) mod speech;
 mod tray_hide;
@@ -129,6 +130,11 @@ pub fn install(
                     Bridge::Capture,
                     ns_string!("werkschaftCapture"),
                     target.try_state::<Arc<capture::Capturer>>().is_some(),
+                ),
+                (
+                    Bridge::Drag,
+                    ns_string!("werkschaftDrag"),
+                    target.try_state::<Arc<crate::drag::Dragger>>().is_some(),
                 ),
                 (
                     Bridge::Browser,

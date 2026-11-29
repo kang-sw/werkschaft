@@ -335,6 +335,37 @@ impl Daemon {
         Ok(listing.holders.len())
     }
 
+    /// The absolute paths a drag ticket names, redeemed once
+    /// (`POST /s/host0/fs/drag-redeem`, drag.rs). The daemon issued the ticket
+    /// for paths it had validated and checks them again here; the request
+    /// carries the browser credential and the daemon's own Origin, the same
+    /// proof the page's own `fs/` requests give. An error means no drag.
+    pub fn drag_paths(&self, ticket: &str) -> Result<Vec<String>> {
+        let refused = "The daemon refused the drag ticket";
+        let cookie = self.browser_cookie()?.ok_or(refused)?;
+        let origin = self.url.origin().ascii_serialization();
+        let mut response = agent(5)
+            .post(self.url.join("/s/host0/fs/drag-redeem").unwrap().as_str())
+            .header("Cookie", &format!("{}={}", cookie.name, cookie.value))
+            .header("Origin", &origin)
+            .send_json(json!({ "ticket": ticket }))
+            .map_err(|_| refused)?;
+        if response.status() != 200 {
+            return Err(refused);
+        }
+        #[derive(Deserialize)]
+        struct Redeemed {
+            paths: Vec<String>,
+        }
+        let redeemed: Redeemed = response
+            .body_mut()
+            .with_config()
+            .limit(MAX_JSON * 16)
+            .read_json()
+            .map_err(|_| refused)?;
+        Ok(redeemed.paths)
+    }
+
     /// Asks the daemon to stop every session holder and then itself
     /// (`POST /shutdown/all`, with the endpoint bearer). An error means the
     /// request was not sent, so nothing was stopped.

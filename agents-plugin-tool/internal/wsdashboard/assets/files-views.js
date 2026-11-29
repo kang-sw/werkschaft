@@ -175,6 +175,14 @@
     if (!alone && sels.indexOf(p) < 0) { anchor = p; selectPaths([p], p); }
     var values = alone ? [entrySelection(p)] : selections();
     var items = values.map(function (s) { return { path: s.session ? s.path : s.absolute, name: e.name, dir: e.dir || e.link }; });
+    // In the desktop shell the drag is an OS drag session over the real
+    // files; the daemon vets the paths and hands the shell a ticket.
+    if (D.nativeStart && h.post && local() && D.nativeStart(ev, items, function (done) {
+      h.post("fs/drag-prepare", { paths: values.map(function (s) { return s.path; }), root: rootAbs }, function (ok, v) {
+        if (!ok && h.toast) h.toast(wsT("js.files.drag.failed", v));
+        done(ok && v && typeof v.ticket === "string" ? v.ticket : "");
+      });
+    })) return;
     var one = values.length === 1 && !e.dir && !e.link;
     D.start(ev, items, one ? D.downloadURL(window.location.href, routeBase, p, rootAbs) : "");
   }

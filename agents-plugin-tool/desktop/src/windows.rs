@@ -17,7 +17,7 @@ use windows::{
 };
 
 use crate::{
-    accelerator, browser, capture, close, menu_action, navigation, notify, permissions,
+    accelerator, browser, capture, close, drag, menu_action, navigation, notify, permissions,
     shell::Connection, speech, strip, strip_msg, updates, webview_setup_failed,
 };
 
@@ -188,6 +188,7 @@ unsafe fn install_hooks(
     let epoch = failed.window_epoch();
     let notify_bridge = window.try_state::<Arc<notify::Notifier>>().is_some();
     let capture_bridge = window.try_state::<Arc<capture::Capturer>>().is_some();
+    let drag_bridge = window.try_state::<Arc<drag::Dragger>>().is_some();
     let speech_bridge = window.try_state::<Arc<speech::Controller>>().is_some();
     let browser_bridge = window.try_state::<Arc<browser::Browser>>().is_some();
     // The theme message needs the strip, which exists only on the main window.
@@ -224,13 +225,16 @@ unsafe fn install_hooks(
                     let cap = capture_bridge
                         && message.starts_with(capture::PREFIX)
                         && message.len() <= capture::MAX_MESSAGE;
+                    let drag = drag_bridge
+                        && message.starts_with(drag::PREFIX)
+                        && message.len() <= drag::MAX_MESSAGE;
                     let speech_msg = speech_bridge
                         && message.starts_with(speech::PREFIX)
                         && message.len() <= speech::MAX_MESSAGE;
                     let web = browser_bridge
                         && message.starts_with(browser::PREFIX)
                         && message.len() <= browser::MAX_MESSAGE;
-                    if !update && !notice && !theme && !cap && !speech_msg && !web {
+                    if !update && !notice && !theme && !cap && !drag && !speech_msg && !web {
                         return Ok(());
                     }
                     let mut raw = PWSTR::null();
@@ -242,6 +246,8 @@ unsafe fn install_hooks(
                             updates::receive(target.clone(), epoch, true, source, &message);
                         } else if cap {
                             capture::receive(target.clone(), epoch, source, &message);
+                        } else if drag {
+                            drag::receive(target.clone(), epoch, source, &message);
                         } else if web {
                             browser::receive(target.clone(), epoch, source, &message);
                         } else if speech_msg {
