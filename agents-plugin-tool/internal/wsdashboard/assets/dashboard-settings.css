@@ -291,20 +291,24 @@
 }
 .snav-btn .cnt:empty { display: none; }
 .snav-group-lbl {
-  margin: 10px 8px 3px;
+  margin: 0 8px 3px;
+  padding: 0 2px;
   font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: .04em;
+  letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--wb-muted-fg);
   white-space: nowrap;
   user-select: none;
 }
-.snav-sep {
-  height: 1px;
-  margin: 6px 8px;
-  background: color-mix(in srgb, var(--wb-fg) 9%, transparent);
+/* Divider between adjacent groups lives on the label itself: the first label gets none (the nav
+ * top stays flush) and a hidden group takes its divider with it, so none can dangle or double. */
+.snav-group-lbl:not(:first-child) {
+  margin-top: 8px;
+  padding-top: 11px;
+  border-top: 1px solid color-mix(in srgb, var(--wb-fg) 9%, transparent);
 }
+.snav-group-lbl ~ .snav-btn { padding-left: 14px; }
 
 .scontent {
   flex: 1 1 0;
@@ -1159,7 +1163,8 @@
   .shd-top > [data-settings-close] { order: 2; }
   .scope-target-pill { order: 3; flex: 1 0 100%; max-width: 100%; box-sizing: border-box; }
   .snav { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--wb-muted); }
-  .snav-group-lbl, .snav-sep { display: none; }
+  .snav-group-lbl, .snav-group-lbl:not(:first-child) { display: none; }
+  .snav-group-lbl ~ .snav-btn { padding-left: 8px; }
   .snav-btn { width: auto; flex: none; white-space: nowrap; }
   .scontent { padding: 10px 12px 20px; }
   [data-settings-view] .srow { grid-template-columns: minmax(0, 1fr); gap: 8px; }

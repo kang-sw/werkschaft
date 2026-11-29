@@ -220,6 +220,7 @@ function mountSettings(entries) {
   vm.createContext(sandbox);
   vm.runInContext(rowsSource, sandbox, { filename: 'dashboard-settings-rows.js' });
   vm.runInContext(tierMatrixSource, sandbox, { filename: 'dashboard-settings-tier-matrix.js' });
+  vm.runInContext(readAssetSource('wsdashboard', 'dashboard-settings-nav.js'), sandbox, { filename: 'dashboard-settings-nav.js' });
   vm.runInContext(jsSource, sandbox, { filename: 'dashboard-settings.js' });
   return { content, requests };
 }

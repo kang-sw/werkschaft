@@ -410,8 +410,8 @@ test("dashboard-settings.js registers voice section, groups account+voice under 
   assert.match(src, /var sections = \[[^\]]*"account",\s*"voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section\.voice"/);
   assert.match(src, /voice:\s*"js\.settings\.section_note\.voice"/);
-  assert.match(src, /if \(name === "voice"\) return !!voice;/);
-  assert.match(src, /tr\("js\.settings\.nav\.account_auth"\)/);
+  assert.match(src, /name === "voice" \? !!voice/);
+  assert.match(readAsset("dashboard-settings-nav.js"), /id: "account-auth", label: "js\.settings\.nav\.account_auth", items: \[\["account"\], \["voice"\]\]/);
 
   // Extract startup query parsing normalization logic contract
   assert.match(src, /if \(requestedSection === "account" && requestedProvider === "voice"\)\s*\{\s*requestedSection = "voice";\s*requestedProvider = "";\s*\}/);

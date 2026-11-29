@@ -115,7 +115,7 @@ func daemonCoreTools() []map[string]any {
 					"reply_id":    stringProperty("For focus_session: session reply ID to focus."),
 					"entry_id":    stringProperty("For focus_session: optional conversation entry ID to reveal (#entry=<entry_id>)."),
 					"scope":       enumStringProperty("For open_settings: optional config scope.", []string{"global", "project", "repo", "session"}),
-					"section":     enumStringProperty("For open_settings: optional settings section.", []string{"workflow", "agents", "tier_routing", "account", "compaction", "adapters", "companion", "profiles", "prompts"}),
+					"section":     enumStringProperty("For open_settings: optional settings section.", []string{"workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters"}),
 					"target":      stringProperty("For open_settings: optional scope target."),
 					"worktree":    stringProperty("For open_settings: optional worktree context."),
 					"session":     stringProperty("For open_settings: optional session reply ID context."),

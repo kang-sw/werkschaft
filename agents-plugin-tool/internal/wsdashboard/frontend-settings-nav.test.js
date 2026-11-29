@@ -1,0 +1,102 @@
+// The Settings sidebar is a uniform two-depth tree: five semantic groups, every section under a header.
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const read = name => fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
+const win = {};
+vm.runInNewContext(read("dashboard-settings-nav.js"), {window: win});
+const nav = win.WsSettingsNav;
+
+function node(tag, cls, text) {
+  const attrs = {};
+  return {tag, cls, text: text || "", dataset: {}, children: [], attrs,
+    setAttribute(k, v) { attrs[k] = v; }};
+}
+
+function render(hidden = [], active = "workflow") {
+  const clicks = [];
+  const ctx = {
+    el: node, tr: k => k, sectionName: n => "section:" + n, active,
+    button(cls, text, fn) { const b = node("button", cls, text); b.click = fn; return b; },
+    append(parent, ...kids) { parent.children.push(...kids); return parent; },
+    visible: n => !hidden.includes(n), select: n => clicks.push(n)
+  };
+  return {nodes: nav.render(ctx), clicks};
+}
+
+const groupsOf = nodes => {
+  const out = [];
+  for (const n of nodes) {
+    if (n.cls === "snav-group-lbl") out.push({id: n.dataset.settingsNavGroup, label: n.text, items: []});
+    else out[out.length - 1].items.push(n);
+  }
+  return out;
+};
+
+test("the sidebar renders exactly five semantic groups in the approved order", () => {
+  const groups = groupsOf(render().nodes);
+  assert.deepEqual(groups.map(g => [g.id, g.label, g.items.map(b => b.dataset.settingsSection)]), [
+    ["workflow", "js.settings.nav.workflow", ["workflow", "prompts"]],
+    ["agents-models", "js.settings.nav.agents_models", ["agents", "tier_routing", "profiles"]],
+    ["account-auth", "js.settings.nav.account_auth", ["account", "voice"]],
+    ["companion", "js.settings.nav.companion", ["companion", "companion_avatars", "companion_soul"]],
+    ["system-adapters", "js.settings.nav.system_adapters", ["compaction", "adapters"]]
+  ]);
+});
+
+test("no section is ungrouped: the first node is a header and all 12 sections are covered once", () => {
+  const {nodes} = render();
+  assert.equal(nodes[0].cls, "snav-group-lbl");
+  assert.ok(nodes.every(n => n.cls === "snav-group-lbl" || n.cls === "snav-btn"), "no separator or loose node kinds");
+  const sections = nodes.filter(n => n.cls === "snav-btn").map(b => b.dataset.settingsSection);
+  assert.equal(sections.length, 12);
+  assert.deepEqual([...sections].sort(), [...nav.order].sort());
+  assert.equal(new Set(sections).size, 12);
+  const src = read("dashboard-settings.js");
+  const list = src.match(/var sections = \[([^\]]*)\]/)[1].match(/"[a-z_]+"/g).map(s => s.slice(1, -1));
+  assert.deepEqual(list, [...nav.order], "the page's section list matches the sidebar order");
+});
+
+test("the companion child uses the General nav label and keeps its section and group hooks", () => {
+  const {nodes} = render();
+  const btn = nodes.find(n => n.dataset.settingsSection === "companion");
+  assert.equal(btn.children[1].text, "js.settings.nav.companion_general");
+  assert.equal(btn.dataset.settingsSection, "companion");
+  const hdr = nodes.find(n => n.dataset.settingsNavGroup === "companion");
+  assert.equal(hdr.text, "js.settings.nav.companion");
+  // Other children keep their section title; the right-pane title is untouched.
+  assert.equal(nodes.find(n => n.dataset.settingsSection === "companion_avatars").children[1].text, "section:companion_avatars");
+  assert.match(read("dashboard-settings.js"), /el\("h2", "", sectionName\(activeSection\)\)/);
+});
+
+test("hiding account and voice drops the whole group with no dangling header or separator", () => {
+  const {nodes} = render(["account", "voice"]);
+  assert.ok(!nodes.some(n => n.dataset.settingsNavGroup === "account-auth"));
+  assert.ok(!nodes.some(n => ["account", "voice"].includes(n.dataset.settingsSection)));
+  const groups = groupsOf(nodes);
+  assert.deepEqual(groups.map(g => g.id), ["workflow", "agents-models", "companion", "system-adapters"]);
+  assert.ok(groups.every(g => g.items.length > 0), "no header without children");
+  // Dividers are CSS-only: first label gets none, so nothing can double up or trail.
+  const css = read("dashboard-settings.css");
+  assert.match(css, /\.snav-group-lbl:not\(:first-child\)\s*\{[^}]*border-top/);
+  assert.ok(!css.includes(".snav-sep {"), "no separator element rule remains");
+});
+
+test("hiding only voice keeps the account group with its single child; active and click wire through", () => {
+  const {nodes, clicks} = render(["voice"], "prompts");
+  const groups = groupsOf(nodes);
+  assert.deepEqual(groups.find(g => g.id === "account-auth").items.map(b => b.dataset.settingsSection), ["account"]);
+  assert.equal(nodes.find(n => n.dataset.settingsSection === "prompts").attrs["aria-current"], "true");
+  assert.equal(nodes.find(n => n.dataset.settingsSection === "workflow").attrs["aria-current"], "false");
+  nodes.find(n => n.dataset.settingsSection === "adapters").click();
+  assert.deepEqual(clicks, ["adapters"]);
+});
+
+test("the nav module loads before dashboard-settings.js in the bundle", () => {
+  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+  const nav = pages.indexOf('get("dashboard-settings-nav.js")');
+  assert.ok(nav > 0 && nav < pages.indexOf('get("dashboard-settings.js")'));
+});
