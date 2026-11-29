@@ -277,6 +277,28 @@ test('while the card shows, a change in r-entries or r-convlive asks the daemon 
   assert.ok(g.calls.fetch[0].url.endsWith('?fresh=1'));
 });
 
+test('a fresh check asked for during an in-flight plain one runs afresh once after it', async () => {
+  const h = setup({ answers: [SHOW_MSG] });
+  h.ctx.bpCheck(false);
+  h.ctx.bpCheck(true); // busy: remembered, not dropped
+  assert.equal(h.calls.fetch.length, 1);
+  await h.tick();
+  await h.tick();
+  assert.equal(h.calls.fetch.length, 2, 'exactly one follow-up');
+  assert.ok(!h.calls.fetch[0].url.endsWith('?fresh=1'));
+  assert.ok(h.calls.fetch[1].url.endsWith('?fresh=1'), 'the follow-up keeps fresh=1: ' + h.calls.fetch[1].url);
+  // a plain request during a busy one stays plain, and the memory resets
+  const p = setup({ answers: [SHOW_MSG] });
+  p.ctx.bpCheck(false);
+  p.ctx.bpCheck(false);
+  await p.tick();
+  await p.tick();
+  assert.equal(p.calls.fetch.length, 2);
+  assert.ok(!p.calls.fetch[1].url.endsWith('?fresh=1'));
+  assert.equal(p.ctx.bpState.againFresh, false);
+  assert.equal(h.ctx.bpState.againFresh, false);
+});
+
 test('the composer exposes both start paths and the card CSS avoids :has(', () => {
   const pickers = fs.readFileSync(__dirname + '/assets/dashboard-composer-pickers.js', 'utf8');
   assert.match(pickers, /window\.wsComposerRunCommand = function \(name\) \{ submitCommand\(name, "", false\); \}/);
