@@ -151,7 +151,11 @@ func TicketsClose(root string, runner GitRunner, opts TicketCloseOptions) (Ticke
 	}
 	if resolution := strings.TrimSpace(opts.Resolution); resolution != "" {
 		if err := appendResolution(absOld, opts.Today, resolution); err != nil {
-			rollbackTicketWrites(root, runner, opts.Plain, oldPath, original)
+			// The close-date write above landed; report it exactly as a failed
+			// move does when it cannot be undone.
+			if ticketBytesChanged(absOld, before) || !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
+				return TicketMutateResult{PartialMutationNotice: "the close date was already written to " + oldPath + " before appending the `## Resolution` section failed; the ticket was not moved."}, err
+			}
 			return TicketMutateResult{}, err
 		}
 	}

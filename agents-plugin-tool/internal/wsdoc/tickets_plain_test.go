@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -95,5 +96,43 @@ func TestPlainTicketsMutationRefusesOccupiedDestinationBeforeWriting(t *testing.
 	}
 	if got := readFileString(t, filepath.Join(root, rel)); got != sampleTicket {
 		t.Fatalf("refused mutations left a partial edit:\n%s", got)
+	}
+}
+
+// TestPlainTicketsCloseRollsBackWhenRenameFails pins the plain path's
+// post-write branch: the close date and Resolution land, os.Rename then fails
+// (a read-only destination directory passes the pre-flight), and the ticket is
+// restored byte for byte with no partial-mutation notice and no git call.
+func TestPlainTicketsCloseRollsBackWhenRenameFails(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions do not block a rename here")
+	}
+	root := t.TempDir()
+	stem := "260101-feat-plain-rollback"
+	rel := filepath.Join("ai-docs", "tickets", "todo", stem+".md")
+	mustWrite(t, root, rel, sampleTicket)
+	done := filepath.Join(root, "ai-docs", "tickets", ".done")
+	if err := os.MkdirAll(done, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(done, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(done, 0o755) })
+
+	result, err := TicketsClose(root, noGitRunner{t}, TicketCloseOptions{
+		TicketStem: stem, Status: "done", Resolution: "Never lands.", Today: "2026-04-04", Plain: true,
+	})
+	if err == nil {
+		t.Fatalf("TicketsClose into a read-only .done succeeded: %+v", result)
+	}
+	if result.PartialMutationNotice != "" {
+		t.Fatalf("PartialMutationNotice = %q, want empty after a successful restore", result.PartialMutationNotice)
+	}
+	if got := readFileString(t, filepath.Join(root, rel)); got != sampleTicket {
+		t.Fatalf("failed plain close left a partial edit:\n%s", got)
+	}
+	if _, err := os.Stat(filepath.Join(done, stem+".md")); !os.IsNotExist(err) {
+		t.Fatalf("failed plain close left a destination file: %v", err)
 	}
 }

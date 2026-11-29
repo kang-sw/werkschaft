@@ -138,12 +138,24 @@ func TestGitInitCarriesPlainBootstrapDismissal(t *testing.T) {
 		}
 	}
 	f.d.bootstrap.load(map[string]int64{plainKey: at})
+	// A session registered while the folder was plain keeps no git common dir
+	// for its lifetime; asking for its repository now memoizes "none", as the
+	// rail and the git-init authorization do before init runs.
+	plainEra := Registration{Project: folder}
+	if root := railRepoRoot(plainEra); root != "" {
+		t.Fatalf("plain folder repository root = %q, want none", root)
+	}
 	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
 		t.Fatalf("git init = %d %s", code, raw)
 	}
 	gitKey := canonRepoKey(filepath.Join(folder, ".git"))
 	if got, ok := f.d.bootstrap.dismissedAt(gitKey); !ok || got != at {
 		t.Fatalf("git key %q dismissed = %d,%v; want carried at %d", gitKey, got, ok, at)
+	}
+	// That plain-era session now finds the new repository and its key is the
+	// carried one, so its owner's dismissal holds.
+	if key := bootstrapRepoKey(plainEra, folder); key != gitKey || !f.d.bootstrap.isDismissed(key) {
+		t.Fatalf("plain-era session key = %q (dismissed %v), want the carried %q", key, f.d.bootstrap.isDismissed(key), gitKey)
 	}
 	if _, ok := f.d.bootstrap.dismissedAt(plainKey); !ok {
 		t.Fatal("the plain row was dropped")

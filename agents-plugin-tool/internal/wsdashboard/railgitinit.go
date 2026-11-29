@@ -151,6 +151,11 @@ func (d *Daemon) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request) 
 	// nothing moves; only the remembered "plain" answer must go, so the next
 	// resolution reports Git at once instead of after its TTL.
 	wsstate.ForgetPlainRoot(canonical)
+	// A session registered while the folder was plain has no git common dir
+	// and resolves its repository through the memoized fallback, which still
+	// says "none": drop it so that session finds <folder>/.git, the key the
+	// dismissal is carried to.
+	forgetRailFallbacks(canonical)
 	d.carryPlainBootstrapDismissal(ctx, canonical)
 	d.workspaces.sweep()
 	d.rail.reread(path)
