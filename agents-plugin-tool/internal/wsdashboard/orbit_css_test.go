@@ -13,7 +13,8 @@ func TestRailHarnessIcon(t *testing.T) {
 	css := mustAsset(t, "dashboard.css")
 	for _, want := range []string{
 		`.hb[data-h="claude"]::before { content: "Cl"; }`,
-		`.hb[data-h="pi"]::before { content: "Pi"; }`,
+		`.hb[data-h="pi-rpc"]::before { content: "Pi"; }`,
+		`.hb[data-h="pi"]::before { content: "π"; }`,
 		`.hb[data-h="codex"]::before { content: "Co"; }`,
 		`.hb[data-h="agy"]::before { content: "Ag"; }`,
 		`.hb::before { content: "??"; }`,

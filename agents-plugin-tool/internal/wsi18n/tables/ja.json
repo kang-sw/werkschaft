@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "同梱の既定値に戻す",
   "js.settings.tier_routing.reset_confirm": "もう一度クリックすると、すべての上書きをリセットします",
   "js.settings.tier_routing.reset_node": "既定に戻す",
+  "js.settings.tier_routing.retired_pi": "廃止 → werk",
   "js.settings.tier_routing.save": "保存",
   "js.settings.tier_routing.scope": "グローバル · すべての Worktree で共通の 1 つのグラフ",
   "js.settings.tier_routing.size.pass": "*（要求されたサイズ）",

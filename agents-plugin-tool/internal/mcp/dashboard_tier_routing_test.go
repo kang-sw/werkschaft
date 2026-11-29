@@ -421,3 +421,40 @@ func TestDashboardTierRoutingViewWerkTargetsAndBundleProvider(t *testing.T) {
 		t.Fatalf("review:large = %+v", rev)
 	}
 }
+
+// The editor never offers the retired legacy pi harness (caller switcher,
+// target and bundle selects), while a stored pi.* route or bundle still loads,
+// validates, and resolves on werk, and a stale ?harness=pi caller falls back.
+func TestDashboardTierRoutingViewHidesRetiredPiButKeepsStoredPi(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingView(rsrc, opts, nil, "pi", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(view.Harnesses, wsagent.BackendPi) || !slices.Contains(view.Harnesses, wsagent.BackendPiRPC) {
+		t.Fatalf("view harnesses = %v, want no pi and pi-rpc", view.Harnesses)
+	}
+	if view.Harness != view.Harnesses[0] || view.Harness == wsagent.BackendPi {
+		t.Fatalf("?harness=pi caller = %q, want first shown harness %q", view.Harness, view.Harnesses[0])
+	}
+	if !slices.Contains(wsagent.TierHarnesses(), wsagent.BackendPi) {
+		t.Fatal("graph validation must still know the stored pi harness")
+	}
+	draft := json.RawMessage(`{"nodes":{"review":{"*":"pi.*"}},"bundles":{"legacy":{"harness":"pi","model":"x/y"}}}`)
+	view, err = dashboardTierRoutingView(rsrc, opts, draft, "pi", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Error != "" {
+		t.Fatalf("stored pi.* draft refused: %s", view.Error)
+	}
+	if slices.Contains(view.Harnesses, wsagent.BackendPi) {
+		t.Fatalf("view harnesses = %v, still lists pi", view.Harnesses)
+	}
+	if r := tierViewRoute(t, tierViewNode(t, view, "review"), "large"); r.Harness != "werk" {
+		t.Fatalf("stored pi.* route resolved to %+v, want werk", r)
+	}
+	if len(view.Bundles) != 1 || view.Bundles[0].Harness != wsagent.BackendPi {
+		t.Fatalf("stored pi bundle = %+v, want preserved harness pi", view.Bundles)
+	}
+}

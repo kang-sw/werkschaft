@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "Auf mitgelieferte Standardwerte zurücksetzen",
   "js.settings.tier_routing.reset_confirm": "Erneut klicken, um alle Überschreibungen zurückzusetzen",
   "js.settings.tier_routing.reset_node": "Auf Standard zurücksetzen",
+  "js.settings.tier_routing.retired_pi": "eingestellt → werk",
   "js.settings.tier_routing.save": "Speichern",
   "js.settings.tier_routing.scope": "Global · ein Graph für alle Worktrees",
   "js.settings.tier_routing.size.pass": "* (angeforderte Größe)",

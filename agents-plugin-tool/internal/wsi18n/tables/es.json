@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "Restablecer a los valores predeterminados incluidos",
   "js.settings.tier_routing.reset_confirm": "Vuelve a hacer clic para restablecer todos los cambios",
   "js.settings.tier_routing.reset_node": "Restablecer al valor predeterminado",
+  "js.settings.tier_routing.retired_pi": "retirado → werk",
   "js.settings.tier_routing.save": "Guardar",
   "js.settings.tier_routing.scope": "Global · un grafo para todos los worktrees",
   "js.settings.tier_routing.size.pass": "* (tamaño solicitado)",

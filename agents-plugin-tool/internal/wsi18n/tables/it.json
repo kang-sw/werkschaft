@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "Ripristina i valori predefiniti inclusi",
   "js.settings.tier_routing.reset_confirm": "Fai clic di nuovo per reimpostare ogni override",
   "js.settings.tier_routing.reset_node": "Ripristina predefinito",
+  "js.settings.tier_routing.retired_pi": "ritirato → werk",
   "js.settings.tier_routing.save": "Salva",
   "js.settings.tier_routing.scope": "Globale · un solo grafo per tutti i worktree",
   "js.settings.tier_routing.size.pass": "* (dimensione richiesta)",

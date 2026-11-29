@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "Сбросить к встроенным значениям",
   "js.settings.tier_routing.reset_confirm": "Нажмите ещё раз, чтобы сбросить все переопределения",
   "js.settings.tier_routing.reset_node": "Сбросить к значению по умолчанию",
+  "js.settings.tier_routing.retired_pi": "выведен → werk",
   "js.settings.tier_routing.save": "Сохранить",
   "js.settings.tier_routing.scope": "Глобально · один граф на все worktree",
   "js.settings.tier_routing.size.pass": "* (запрошенный размер)",

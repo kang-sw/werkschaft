@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "기본 제공값으로 되돌리기",
   "js.settings.tier_routing.reset_confirm": "다시 클릭하면 모든 오버라이드를 초기화합니다",
   "js.settings.tier_routing.reset_node": "기본값으로 되돌리기",
+  "js.settings.tier_routing.retired_pi": "은퇴함 → werk",
   "js.settings.tier_routing.save": "저장",
   "js.settings.tier_routing.scope": "전역 · 모든 워크트리에 그래프 하나",
   "js.settings.tier_routing.size.pass": "* (요청한 크기)",
