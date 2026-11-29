@@ -96,7 +96,7 @@
     for (var c = el.firstElementChild; c; c = c.nextElementSibling) if (c.classList && c.classList.contains(cls)) return c;
     return null;
   }
-  function liveCallStore() { var h = typeof doc !== "undefined" && doc ? doc : globalThis; return h._wsLiveCallStore || (h._wsLiveCallStore = { map: Object.create(null), order: [], turnOpen: false }); }
+  function liveCallStore() { var h = typeof doc !== "undefined" && doc ? doc : globalThis; return h._wsLiveCallStore || (h._wsLiveCallStore = { map: Object.create(null), order: [], wbSeen: Object.create(null) }); }
   function liveCallStashPut(k, d) {
     if (!k || !d) return;
     var s = liveCallStore(); if (!s.map[k]) s.order.push(k); s.map[k] = d;
@@ -107,9 +107,13 @@
     if (d) { delete s.map[k]; var i = s.order.indexOf(k); if (i >= 0) s.order.splice(i, 1); }
     return d;
   }
+  // preserveTurnOpen carries an open turn onto its replacement. A running
+  // turn's fold is transient and never stored; a completed turn's is the
+  // reader's choice and stays in openState.
   function preserveTurnOpen(n, wasOpen) {
     if (!wasOpen || !n || n.tagName !== "DETAILS") return;
     n.open = true; if (typeof syncTurnAria === "function") syncTurnAria(n);
+    if (n.classList && n.classList.contains("d-turn-live")) return;
     if (typeof openState !== "undefined" && typeof openKey === "function") { var ok = openKey(n); if (ok) openState[ok] = true; }
   }
   function flushCallDetailsUpdated(updated) { for (var i = 0; updated && i < updated.length; i++) emitAuditEvent("ws-call-details-updated", updated[i]); }
@@ -117,12 +121,34 @@
     var list = root && root.querySelectorAll ? root.querySelectorAll("details.au-call-details[data-key]") : [];
     for (var i = 0; i < list.length; i++) { var k = list[i].getAttribute("data-key"); if (!byKey[k]) byKey[k] = list[i]; }
   }
-  function applyHandoffOpen(n, liveTurn, store, anyOpen) {
-    var freshLive = !!(liveTurn && !liveTurn.hasAttribute("data-ws-handed-off"));
-    var wantOpen = freshLive ? !!liveTurn.open : !!(store.turnOpen || anyOpen);
-    if (freshLive && liveTurn.setAttribute) liveTurn.setAttribute("data-ws-handed-off", "1");
-    if (wantOpen) preserveTurnOpen(n, true);
-    store.turnOpen = false;
+  // applyHandoffOpen runs when a finished turn replaces the live one. The
+  // completed turn starts folded whatever the live turn's fold was and
+  // never writes openState; only the calls inside are carried over.
+  function applyHandoffOpen(n, liveTurn, store) {
+    if (liveTurn && liveTurn.setAttribute && !liveTurn.hasAttribute("data-ws-handed-off")) liveTurn.setAttribute("data-ws-handed-off", "1");
+    store.wbSeen = Object.create(null);
+  }
+  // A finished whiteboard_update closes the running turn once, when no call
+  // in it is still running. A call counts as running when its summary
+  // carries neither duration nor tokens. wbSeen holds the calls already
+  // answered, so a reader's reopen afterwards stays open.
+  function callRunning(d) {
+    var s = callSummary(d), dur = s && s.querySelector(".au-dur"), tok = s && s.querySelector(".au-tok");
+    return !!s && !(dur && dur.textContent.trim()) && !(tok && tok.textContent.trim());
+  }
+  function wbUpdateCall(d) {
+    var t = callSummary(d) && callSummary(d).querySelector(".au-tool");
+    return !!t && /whiteboard[_.]update$/.test(t.getAttribute("title") || t.textContent || "");
+  }
+  function wbUpdateCollapse(turn, store) {
+    var list = turn.querySelectorAll("details.au-call-details[data-key]"), fresh = [];
+    for (var i = 0; i < list.length; i++) {
+      if (callRunning(list[i])) return false;
+      var k = list[i].getAttribute("data-key");
+      if (wbUpdateCall(list[i]) && !store.wbSeen[k]) fresh.push(k);
+    }
+    for (var j = 0; j < fresh.length; j++) store.wbSeen[fresh[j]] = true;
+    return fresh.length > 0;
   }
   // syncCallSummary patches the live summary to the fresh one field by
   // field: status class, icon, name, and the duration and token cells. The
@@ -188,9 +214,12 @@
     var src = typeof frag === "function" ? frag(html) : null;
     if (!src) { el.innerHTML = html; restoreOpen(el); fmtTimes(el); if (typeof sweepOutImgs === "function") sweepOutImgs(el); return; }
     var newTurn = src.querySelector ? src.querySelector("details.d-turn-live") : null;
-    if (newTurn) { graftLiveCalls(el, newTurn, updated); if (oldTurn && oldTurn.open) preserveTurnOpen(newTurn, true); }
+    if (newTurn) {
+      graftLiveCalls(el, newTurn, updated);
+      var collapse = wbUpdateCollapse(newTurn, store);
+      if (oldTurn && oldTurn.open && !collapse) preserveTurnOpen(newTurn, true);
+    } else store.wbSeen = Object.create(null);
     if (oldTurn) {
-      if (!newTurn && oldTurn.open && !oldTurn.hasAttribute("data-ws-handed-off")) store.turnOpen = true;
       var leftovers = el.querySelectorAll ? el.querySelectorAll("details.au-call-details[data-key]") : [];
       for (var i = 0; i < leftovers.length; i++) {
         var d = leftovers[i], items = childByClass(d, "conv-audit-items");
@@ -227,7 +256,7 @@
               old.getAttribute("data-turn-rev") === n.getAttribute("data-turn-rev")) return;
           var g = graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
           if (isTurn && old.open) preserveTurnOpen(n, true);
-          else if (isLiveHandoff && (g.grafted > 0 || (old.hasAttribute && old.hasAttribute("data-turn-live-absorbed")))) applyHandoffOpen(n, liveTurn, store, g.anyOpen);
+          else if (isLiveHandoff && (g.grafted > 0 || (old.hasAttribute && old.hasAttribute("data-turn-live-absorbed")))) applyHandoffOpen(n, liveTurn, store);
           box.replaceChild(n, old);
         } else {
           // New entries are usually the newest (live) or the oldest (history),
@@ -241,7 +270,7 @@
           }
           var nextSib = c ? c.nextSibling : box.firstChild;
           var gNew = isLiveHandoff ? graftLiveCalls(null, n, updated, liveTurn) : { grafted: 0, anyOpen: false };
-          if (isLiveHandoff && (gNew.grafted > 0 || (typeof convoSwapping === "number" && convoSwapping > 0 && !nextSib))) applyHandoffOpen(n, liveTurn, store, gNew.anyOpen);
+          if (isLiveHandoff && (gNew.grafted > 0 || (typeof convoSwapping === "number" && convoSwapping > 0 && !nextSib))) applyHandoffOpen(n, liveTurn, store);
           box.insertBefore(n, nextSib);
         }
         have[k] = n; added.push(n); restoreOpen(n); fmtTimes(n);

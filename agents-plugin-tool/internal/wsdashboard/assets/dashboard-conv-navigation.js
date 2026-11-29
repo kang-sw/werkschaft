@@ -223,7 +223,7 @@
   // holds.
   var histBefore = null, histEnd = false, histBusy = false, histEpoch = 0, histPromise = null;
   function histReset() {
-    var s = liveCallStore(); s.map = Object.create(null); s.order = []; s.turnOpen = false;
+    var s = liveCallStore(); s.map = Object.create(null); s.order = []; s.wbSeen = Object.create(null);
     histBefore = null; histEnd = false; histBusy = false; histPromise = null; histEpoch++; emitAuditEvent("ws-history-reset", {});
   }
   function fetchHistoryPage(opts) {

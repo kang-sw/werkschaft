@@ -13,6 +13,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const assets = path.join(__dirname, "..", "assets");
 let conv = fs.readFileSync(path.join(assets, "dashboard-conversation.js"), "utf8");
 const audit = fs.readFileSync(path.join(assets, "dashboard-audit-rows.js"), "utf8");
+const shell = fs.readFileSync(path.join(assets, "dashboard.js"), "utf8");
 function between(src, a, b) {
   const s = src.indexOf(a), e = src.indexOf(b, s);
   assert.ok(s >= 0 && e > s, "markers: " + a);
@@ -39,7 +40,7 @@ const source =
       .r-entries,.r-convlive{display:contents}
       .filler{height:60px} pre{margin:0;white-space:pre-wrap} details{display:block}
     </style><div id="convo"><div id="r-entries" class="r-entries"><div class="centries"></div></div><div id="r-convlive" class="r-convlive"></div></div>`);
-    const result = await page.evaluate(async ({ source }) => {
+    const result = await page.evaluate(async ({ source, openKeySrc }) => {
       const convo = document.getElementById("convo"), box = convo.querySelector(".centries"), convlive = document.getElementById("r-convlive");
       const fetches = [];
       window.fetch = (url) => {
@@ -50,21 +51,23 @@ const source =
         return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(data) });
       };
       const openState = {};
-      document.addEventListener("toggle", (e) => { if (e.target.dataset.key) openState[e.target.dataset.key] = e.target.open; }, true);
+      // The production openKey: a running turn's fold is never stored.
+      const openKey = new Function(openKeySrc + ";return openKey;")();
+      document.addEventListener("toggle", (e) => { const k = e.target.tagName === "DETAILS" && openKey(e.target); if (k) openState[k] = e.target.open; }, true);
       const restoreOpen = (el) => {
         const all = [el].concat(Array.from(el.querySelectorAll("details")));
-        all.forEach((d) => { if (d.tagName === "DETAILS" && d.dataset.key in openState) d.open = openState[d.dataset.key]; });
+        all.forEach((d) => { const k = d.tagName === "DETAILS" && openKey(d); if (k && k in openState) d.open = openState[k]; });
       };
       const api = new Function("doc", "auRowsRid", "stick", "pinConvo", "wsT", "auIsResultSummary", "restoreOpen", "fmtTimes", "region", "frag", "openState", "openKey", "syncTurnAria", source)(
         document, "sess", false, () => {}, (k) => k, (ev, id) => ev.call_id === id && ev.kind === "tool_result", restoreOpen, () => {},
         (n) => n === "convlive" ? document.getElementById("r-convlive") : n === "entries" ? document.getElementById("r-entries") : null,
         (h) => { const t = document.createElement("template"); t.innerHTML = h; return t.content; },
-        openState, (d) => d.hasAttribute("data-key") ? "k:" + d.getAttribute("data-key") : null,
+        openState, openKey,
         (d) => { const s = d.firstElementChild; if (s && s.hasAttribute("data-conv-turn-summary")) s.setAttribute("aria-expanded", d.open ? "true" : "false"); });
 
       const filler = (i) => `<div class="filler" data-entry="${String(i).padStart(3, "0")}">row ${i}</div>`;
-      const li = (id, dur) => `<li><details class="au-call-details" data-key="call-${id}"><summary class="conv-row au-row au-done" data-call="${id}"><span class="row-icon au-mk">ok</span><span class="row-content trace-content"><span class="au-tool">Bash</span></span><span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${dur}</span><span class="au-tok">+1k</span></span></summary><pre class="au-call-input">ls</pre><div class="conv-audit-items"></div></details></li>`;
-      const turn = (rev, calls) => `<details class="toolsline d-turn" data-conv-turn="1" data-entry="010" data-key="turn-live" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details>`;
+      const li = (id, dur, tool = "Bash") => `<li><details class="au-call-details" data-key="call-${id}"><summary class="conv-row au-row au-done" data-call="${id}"><span class="row-icon au-mk">ok</span><span class="row-content trace-content"><span class="au-tool" title="${tool}">${tool}</span></span><span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${dur}</span><span class="au-tok">+1k</span></span></summary><pre class="au-call-input">ls</pre><div class="conv-audit-items"></div></details></li>`;
+      const turn = (rev, calls) => `<details class="toolsline d-turn" data-conv-turn="1" data-entry="010" data-key="turn-010" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details>`;
       const src = (html) => { const d = document.createElement("div"); d.innerHTML = html; return d; };
       const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -130,6 +133,18 @@ const source =
         liveSamples.push(liveGeo());
         liveIdentity.push(liveCallEl() === liveOrig && liveOrig.open && liveTurnEl().open);
       }
+      // A finished whiteboard_update folds the running turn; the reader reopens it.
+      await frames();
+      const keyAfterOpen = "k:turn-live" in openState;
+      api.swapConvLive(convlive, liveHtml("lr7", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")]));
+      await frames();
+      const wbFolded = !liveTurnEl().open;
+      liveTurnEl().open = true;
+      await frames();
+      api.swapConvLive(convlive, liveHtml("lr8", [li("clive1", "8s"), li("wb1", "1s", "mcp__ws__whiteboard_update")]));
+      await frames();
+      const reopenKept = liveTurnEl().open && liveCallEl() === liveOrig;
+      const liveKeyStored = "k:turn-live" in openState;
       // Live -> completed handoff into #r-entries.
       const doneTurnHtml = `<details class="toolsline d-turn" data-conv-turn="1" data-entry="061" data-key="turn-061" data-turn-rev="done"><summary class="conv-row d-turn-sum" data-conv-turn-summary>done</summary><div class="d-turn-drawer"><ol class="au-calls">${li("clive1", "7s")}</ol></div><div class="conv-audit-items"></div></details>`;
       api.mergeEntries(box, src(doneTurnHtml));
@@ -137,6 +152,14 @@ const source =
       await frames();
       const handedTurn = box.querySelector('details[data-entry="061"]');
       const handedCall = handedTurn && handedTurn.querySelector('details[data-key="call-clive1"]');
+      const handoffTurnOpen = !!(handedTurn && handedTurn.open), handoffKeyStored = "k:turn-061" in openState;
+      // The reader opens the completed turn: its fold is stored and survives a revision.
+      handedTurn.open = true;
+      await frames();
+      const handoffHeight = handedCall ? Math.round(handedCall.getBoundingClientRect().height) : -1;
+      const clickStored = openState["k:turn-061"] === true;
+      api.mergeEntries(box, src(doneTurnHtml.replace('data-turn-rev="done"', 'data-turn-rev="done2"')));
+      const clickKept = !!box.querySelector('details[data-entry="061"]').open;
       return {
         base, samples, identity, beforeSibling, afterSibling,
         detailsHeight: [beforeSibling[3], afterSibling[3]],
@@ -147,11 +170,11 @@ const source =
         liveCallFetches: fetches.filter((u) => u.includes("/events?call=clive1")).length,
         liveFetchDelta: fetches.length - liveFetchesBefore,
         handoffSameNode: handedCall === liveOrig,
-        handoffTurnOpen: !!(handedTurn && handedTurn.open),
+        handoffTurnOpen, handoffKeyStored, keyAfterOpen, wbFolded, reopenKept, liveKeyStored, clickStored, clickKept,
         handoffCallOpen: !!(handedCall && handedCall.open),
-        handoffHeight: handedCall ? Math.round(handedCall.getBoundingClientRect().height) : -1,
+        handoffHeight,
       };
-    }, { source });
+    }, { source, openKeySrc: between(shell, "  function openKey(d) {", "  function syncTurnAria(d) {") });
 
     assert.deepEqual(errors, [], "page errors");
     for (const s of result.samples) assert.deepEqual(s, result.base, "scrollHeight/scrollTop/probe/details height constant across updates");
@@ -167,7 +190,14 @@ const source =
     assert.equal(result.liveFetchDelta, 0, "convlive streaming performs no refetch");
     assert.equal(result.liveCallFetches, 1, "convlive call fetched once");
     assert.equal(result.handoffSameNode, true, "open call node grafted from r-convlive to r-entries");
-    assert.equal(result.handoffTurnOpen, true, "outer turn drawer stays open across handoff");
+    assert.equal(result.keyAfterOpen, false, "opening the live turn does not store k:turn-live");
+    assert.equal(result.wbFolded, true, "a finished whiteboard_update folds the live turn");
+    assert.equal(result.reopenKept, true, "a reopened live turn stays open across refreshes");
+    assert.equal(result.liveKeyStored, false, "k:turn-live is never stored");
+    assert.equal(result.handoffTurnOpen, false, "the completed turn lands folded at handoff");
+    assert.equal(result.handoffKeyStored, false, "handoff stores no fold for the completed turn");
+    assert.equal(result.clickStored, true, "the reader's open of a completed turn is stored");
+    assert.equal(result.clickKept, true, "and survives a turn revision");
     assert.equal(result.handoffCallOpen, true, "open call details stays open across handoff");
     assert.equal(result.handoffHeight, result.liveBase[2], "call preview height unchanged across handoff");
     console.log("ok " + JSON.stringify({ base: result.base, samples: result.samples.length, fetchDelta: result.fetchDelta, callFetches: result.callFetches, liveSamples: result.liveSamples.length }));

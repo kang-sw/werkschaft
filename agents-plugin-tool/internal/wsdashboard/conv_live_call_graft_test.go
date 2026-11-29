@@ -18,7 +18,7 @@ func TestConversationLiveCallGraft(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, node, "--test", "testdata/conv-live-call-graft.test.cjs").CombinedOutput()
+	out, err := exec.CommandContext(ctx, node, "--test", "testdata/conv-live-call-graft.test.cjs", "testdata/conv-turn-auto-collapse.test.cjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("live call graft cases: %v\n%s", err, out)
 	}
