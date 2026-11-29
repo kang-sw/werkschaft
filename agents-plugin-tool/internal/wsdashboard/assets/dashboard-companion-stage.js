@@ -131,15 +131,20 @@
     const knockFxLayer = doc.createElement("div");
     knockFxLayer.className = "ws-companion-knock-fx";
     knockFxLayer.setAttribute("aria-hidden", "true");
-    hit.append(character, laptopHit, knockFxLayer, grip, chatBtn, gear);
+    hit.append(character, laptopHit, knockFxLayer);
     hit.hidden = true;
+    const dock = doc.createElement("div");
+    dock.className = "ws-companion-dock";
+    dock.hidden = true;
+    dock.append(chatBtn, gear);
+    grip.hidden = true;
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", character.title);
     menu.hidden = true;
-    node.append(stageOverlay, hit, menu);
+    node.append(stageOverlay, hit, dock, grip, menu);
     doc.body.append(node);
-    return { node, hit, character, stageOverlay, vrmContainer, grip, gear, chatBtn, unreadBadge, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, chatBtn, unreadBadge, laptopHit, knockFxLayer, menu };
   }
 
   function mount(config, mute, openSettings) {
@@ -320,6 +325,8 @@
       S.stageOverlay.hidden = true;
       S.vrmContainer.hidden = true;
       S.hit.hidden = true;
+      S.dock.hidden = true;
+      S.grip.hidden = true;
       layoutCtrl.syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
@@ -426,12 +433,10 @@
       });
       if (S.vrmRailVisible) {
         markVrmActivity();
-        S.stageOverlay.hidden = false;
-        S.hit.hidden = false;
+        layoutCtrl.setOverlayVisible(true);
       } else {
         next.pause?.();
-        S.stageOverlay.hidden = true;
-        S.hit.hidden = true;
+        layoutCtrl.setOverlayVisible(false);
       }
       reportFocus();
       if (!S.menu.hidden) controls.rebuild();

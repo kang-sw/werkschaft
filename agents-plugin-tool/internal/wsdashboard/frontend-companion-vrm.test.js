@@ -2078,8 +2078,19 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
 
   const rootNode = doc.body.children[0];
   const hitEl = rootNode.all().find(el => el.className === "ws-companion-hit");
+  const dockEl = rootNode.children.find(el => el.className === "ws-companion-dock");
+  const gripEl = rootNode.children.find(el => el.className === "ws-companion-resize");
+  const laptopHitEl = hitEl?.children.find(el => el.className === "ws-companion-laptop-hit");
+  const chatBtnEl = dockEl?.children.find(el => el.id === "companion-chat-btn");
+  const gearEl = dockEl?.children.find(el => el.className === "ws-companion-gear");
   const charBtn = rootNode.all().find(el => el.className === "ws-companion-character");
-  assert.ok(hitEl && charBtn);
+  assert.ok(hitEl && charBtn && dockEl && gripEl && laptopHitEl && chatBtnEl && gearEl);
+  assert.equal(hitEl.children.some(c => c.id === "companion-chat-btn" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
+    false, "docked controls and resize grip must not be children of .ws-companion-hit");
+  assert.equal(dockEl.hidden, false);
+  assert.equal(gripEl.hidden, false);
+  assert.equal(rootNode.style.getPropertyValue("--companion-slot-left"), "0px");
+  assert.equal(rootNode.style.getPropertyValue("--companion-slot-width"), "276px");
 
   // (a) 4px splitter trim on docked hit box + zero setViewport across rail width drags.
   assert.equal(hitEl.style.width, "276px", "docked .ws-companion-hit must trim 4px for .rail-splitter (280 - 4)");
@@ -2105,7 +2116,8 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   for (let i = 0; i < 5; i++) step(16.7);
   assert.equal(renders - rendersAtBleedStart, 5, "bleed mode must render at 60fps (every 16.7ms frame)");
 
-  // Switch to roam: still 60fps, and (c) hit-box tracks roam viewport character bounds.
+  // Switch to roam: still 60fps, and (c) hit-box tracks roam viewport character bounds
+  // while static dock (#companion-chat-btn, .ws-companion-gear) and .ws-companion-resize stay pinned to the rail slot.
   stage.setVrmRenderMode("roam");
   step(16.7);
   assert.equal(stage.debugState().vrmTargetFps, 60);
@@ -2113,6 +2125,10 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   assert.equal(hitEl.style.height, "228px", "roam hit height must track character bounds height");
   assert.ok(hitEl.style.transform.includes("translate3d(420px,300px,0)"),
     `roam hit transform must track viewportX/viewportY, got ${hitEl.style.transform}`);
+  assert.equal(dockEl.style.transform || "", "", "static .ws-companion-dock must never receive hit breakout transform");
+  assert.equal(gripEl.style.transform || "", "", "static .ws-companion-resize must never receive hit breakout transform");
+  assert.equal(rootNode.style.getPropertyValue("--companion-slot-left"), "0px");
+  assert.equal(rootNode.style.getPropertyValue("--companion-slot-width"), "276px");
 
   // (d) Roam click path invokes rig.raycastAt: hit triggers knock (not messenger), miss does nothing.
   raycastNextHit = true;

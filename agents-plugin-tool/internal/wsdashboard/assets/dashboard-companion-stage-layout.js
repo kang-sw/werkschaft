@@ -80,6 +80,23 @@
     let railChanges = null;
     let observed = [];
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
+    let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
+
+    function setOverlayVisible(visible) {
+      const hidden = !visible;
+      S.stageOverlay.hidden = hidden;
+      S.hit.hidden = hidden;
+      S.dock.hidden = hidden;
+      S.grip.hidden = hidden;
+    }
+
+    function syncSlotVars(left, top, width, height) {
+      const lStr = left + "px", tStr = top + "px", wStr = width + "px", hStr = height + "px";
+      if (lStr !== lastSlotLeft) { S.node.style.setProperty("--companion-slot-left", lStr); lastSlotLeft = lStr; }
+      if (tStr !== lastSlotTop) { S.node.style.setProperty("--companion-slot-top", tStr); lastSlotTop = tStr; }
+      if (wStr !== lastSlotW) { S.node.style.setProperty("--companion-slot-width", wStr); lastSlotW = wStr; }
+      if (hStr !== lastSlotH) { S.node.style.setProperty("--companion-slot-height", hStr); lastSlotH = hStr; }
+    }
 
     function placeMenu() {
       if (S.menu.hidden) return;
@@ -265,8 +282,7 @@
       setHitArea("");
       S.node.dataset.dock = "hidden";
       S.node.dataset.avoiding = "0";
-      S.stageOverlay.hidden = true;
-      S.hit.hidden = true;
+      setOverlayVisible(false);
       syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
@@ -301,8 +317,7 @@
       if (!deps.isVrm()) {
         clearRailDock();
         S.vrmRailVisible = false;
-        S.stageOverlay.hidden = true;
-        S.hit.hidden = true;
+        setOverlayVisible(false);
         S.node.dataset.dock = "hidden";
         S.node.dataset.avoiding = "0";
         S.home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
@@ -381,19 +396,21 @@
         S.lastVrmRenderAt = -Infinity;
       }
       if (!wasVisible) {
-        S.stageOverlay.hidden = false;
-        S.hit.hidden = false;
+        setOverlayVisible(true);
         if (!S.doc.hidden) {
           S.rig?.resume?.();
           deps.markVrmActivity();
         }
       }
+      const slotTrimW = Math.max(0, Math.round(S.size) - VRM_SPLITTER_TRIM_PX);
+      const slotTop = anchorBottom - S.vrmHeight;
+      syncSlotVars(anchorLeft, slotTop, slotTrimW, S.vrmHeight);
       if (S.latestPhoneSnap && !C.reflex?.suppressPhoneSnapshot?.(S.latestPhoneSnap)) S.rig?.setPhoneState?.(S.latestPhoneSnap);
       if (slotChanged || !wasVisible) {
-        S.bodyBox.width = Math.max(0, Math.round(S.size) - VRM_SPLITTER_TRIM_PX);
+        S.bodyBox.width = slotTrimW;
         S.bodyBox.height = S.vrmHeight;
         S.bodyBox.x = anchorLeft;
-        S.bodyBox.y = anchorBottom - S.vrmHeight;
+        S.bodyBox.y = slotTop;
         syncLaptopHit();
       }
       window.WsCompanionMessenger?.reposition?.();
@@ -695,6 +712,7 @@
 
     return {
       placeMenu,
+      setOverlayVisible,
       activeVrmRenderMode,
       syncLaptopHit,
       abortVrmBreakout,
