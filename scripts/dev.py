@@ -105,7 +105,7 @@ def build_local(launcher, scratch: Path) -> Path:
     os_name = launcher.host_os()
     build_env = launcher.local_devenv_build_env(os_name)
     proc = subprocess.run(
-        [go, "build", "-o", str(out), "./cmd/ws-mcp"],
+        [go, "build", "-trimpath", "-o", str(out), "./cmd/ws-mcp"],
         cwd=str(TOOL_DIR),
         env=build_env,
         check=False,
@@ -199,7 +199,50 @@ def build_frontend() -> None:
         raise RuntimeError(f"frontend build exited {proc.returncode}")
 
 
+PRUNE_COOLDOWN_HOURS = 6
+
+
+def default_go_cache(env: dict) -> Path | None:
+    """GOCACHE without spawning `go env`: env override, else the platform default."""
+    if env.get("GOCACHE"):
+        return Path(env["GOCACHE"])
+    if os.name == "nt":
+        base = env.get("LOCALAPPDATA")
+        return Path(base) / "go-build" if base else None
+    if sys.platform == "darwin":
+        home = env.get("HOME")
+        return Path(home) / "Library" / "Caches" / "go-build" if home else None
+    base = env.get("XDG_CACHE_HOME") or (str(Path(env["HOME"]) / ".cache") if env.get("HOME") else None)
+    return Path(base) / "go-build" if base else None
+
+
+def prune_go_cache(launcher=None) -> None:
+    """Best-effort, non-fatal Go build cache prune (6h cooldown, 15 GB cap).
+
+    Uses the build's own environment so both target the same GOCACHE. Inside
+    the cooldown this is a single stat and spawns nothing.
+    """
+    script = Path(__file__).with_name("go-build-cache-prune.py")
+    try:
+        env = launcher.local_devenv_build_env(launcher.host_os()) if launcher else dict(os.environ)
+        cache = default_go_cache(env)
+        if cache is not None:
+            try:
+                if time.time() - (cache / "ws-prune-stamp.txt").stat().st_mtime < PRUNE_COOLDOWN_HOURS * 3600:
+                    return
+            except OSError:
+                pass
+        subprocess.run(
+            [sys.executable, str(script), "--cooldown-hours", str(PRUNE_COOLDOWN_HOURS), "--max-gb", "15",
+             "--protect-hours", "3", "--quiet"],
+            env=env, check=False, timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"notice: go cache prune skipped: {exc}")
+
+
 def build(launcher, scratch: Path, local: bool) -> Path:
+    prune_go_cache(launcher)
     build_frontend()
     if not local:
         reason = remote_available()

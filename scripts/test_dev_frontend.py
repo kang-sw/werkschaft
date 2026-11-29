@@ -14,6 +14,7 @@ class FrontendBuildTest(unittest.TestCase):
         for local, target in ((True, "build_local"), (False, "build_remote")):
             events = []
             with self.subTest(local=local), \
+                 mock.patch.object(dev, "prune_go_cache"), \
                  mock.patch.object(dev, "build_frontend", side_effect=lambda: events.append("frontend")), \
                  mock.patch.object(dev, "remote_available", return_value=None), \
                  mock.patch.object(dev, target, side_effect=lambda *a: events.append(target)):
