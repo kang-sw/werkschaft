@@ -16,7 +16,7 @@ temporary file per record:
 - `wslive/observed.go:312:stat`: 46 per 60 s (0.77/s).
 - `wslive/observed.go:319:create_temp`: 46 per 60 s (0.77/s).
 - The two counts are equal, a 100% miss rate: every record misses the stat and
-  creates a new file. Callers are `record.go:941`, `mcp/live_snapshot.go:627`
+  creates a new file. Callers are `wsagent/record.go:950`, `mcp/live_snapshot.go:627`
   and `mcp/worker_live.go:117`.
 
 Each record runs `stat -> CreateTemp -> chmod -> write -> fsync -> close ->
@@ -67,27 +67,34 @@ recovery role.
   redesign snapshot or live-record semantics and does not touch the polling
   invalidation work (`stat` revalidation of caches).
 
-## Open Decision Queue
+## Decisions
 
-- (1664) design: storage shape for observed evidence. (a) An append-only
-  segment ring (Storage Type 1 per `performance.md`): one appended line per
-  record to the newest segment, an in-memory index, whole-segment deletion for
-  retention. (b) A coalesced batch flush: keep the current per-record file form
-  but buffer records in memory and write them together on a short interval or
-  count. Also open: whether per-record `fsync` can be relaxed (for example
-  dropped, or done per batch or per rotation) where a ring already provides
-  durability through torn-tail recovery. Recommended: decide after reading the
-  three callers' read path and its restore requirements; (a) fits Rule 3 best
-  and (b) is the smaller change.
-- (1665) policy: compatibility tier. Aim for T0 or T2 with old-version read
-  compatibility or an explicit migration; T3 (old binaries refuse or break on
-  the new layout) needs a minor bump and explicit owner approval, and T4 never
-  ships. To settle after the storage shape is chosen: whether old readers can
-  read the new layout, whether old writers can overwrite new data and the new
-  reopen restores it (T2), and the migration path for existing per-record
-  files.
+- (1664) design (auto-settled technical): keep the per-record immutable
+  `model-evidence/<sha>.json` files but replace the 8-step temp/chmod/fsync/
+  link/remove sequence with one lean direct write: `O_WRONLY|O_CREATE|O_EXCL`
+  (0600) -> `Write` -> `Close`, with no `Stat`, `CreateTemp`, `Link`, `Remove`
+  or per-record `fsync` on the happy path. A failed write removes its partial
+  file. An existing invalid file (0 bytes or torn JSON, as after an OS crash)
+  is removed and re-created once; an existing valid file wins unchanged
+  (first-write-wins). The directory is created only when the create finds it
+  missing. A segment ring or batch flush is not adopted.
+- (1665) policy (auto-settled): compatibility tier T0, format-compatible only:
+  old readers can see a brief mid-write window on a newly created file before
+  the write completes, and an old writer's `Stat` skips a torn file until a new
+  writer repairs it. The on-disk layout is
+  unchanged (`observed.go` `readObservedRecord`/`ReadObservedFold`, and the
+  `ObservedCache` directory-mtime invariants in `observed_cache.go:32-49`), so
+  old binaries read and write it unchanged. No `release-compatibility.md`
+  scenario row is added: no cross-version surface changed.
+- (1715)=a policy (owner-approved, `performance.md` Rule 8): drop per-record
+  `fsync`. Evidence is recoverable metadata, and a crash-torn file is skipped
+  by every reader and replaced by the next append of that record. Known
+  bounded window: a concurrent reader can observe a created-but-not-yet-written
+  file as invalid; `ObservedCache` re-checks an invalid record whose mtime is
+  under 5 s old at every validation and keeps the directory untrusted until it
+  settles.
 
-Last ID: (1665)
+Last ID: (1715)
 
 ## Phases
 
@@ -111,3 +118,35 @@ Verification boundary:
 - Tests for restart restore, torn-tail recovery and reading data written by the
   previous layout.
 - A Windows after capture on the heavy-security-software baseline.
+
+### Result (45a615cb9) - 2026-11-29
+
+Implemented in `wslive/observed.go` (`createObserved`), decisions (1664),
+(1665) and (1715)=a. Layout unchanged (T0).
+
+Per appended record, happy path (counted by `wsstate` and pinned by
+`TestAppendObservedHappyPathFileTouches`):
+
+| | before | after |
+|---|---|---|
+| counted `stat` | 1 | 0 |
+| counted `create_temp` | 1 | 0 |
+| counted `open_file` | 0 | 1 |
+| syscalls (stat, create, chmod, write, fsync, close, link, unlink) | ~8 | 3 (open, write, close) |
+| `fsync` / `link` / `unlink` | 1 / 1 / 1 | 0 / 0 / 0 |
+
+The first record of a session also pays one failed create plus `MkdirAll`.
+Directory prune behavior is unchanged.
+
+`BenchmarkAppendObserved` (macOS, 3000 records, distinct agents):
+before 5,490,430 ns/op, after 102,378 ns/op (1342 B/op, 18 allocs/op).
+
+Tests (`observed_lean_write_test.go`): lean write and fold restore, first-write-
+wins on a valid file, recovery from 0-byte and truncated-JSON files, legacy
+files read beside new ones, `ObservedCache` sees a new write via the
+directory mtime, file-touch counters. `go build`, `go vet`, `GOOS=windows go
+vet`, `go test ./internal/wslive/...`, `wsagent -run "Observed|Live"` and
+`mcp -run "Observed|Live"` all pass.
+
+Not done: the Windows after capture and the 60 s live `file_io_site:*`
+recapture.
