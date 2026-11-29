@@ -185,11 +185,14 @@
       auReconcileRows();
     }
 
+    function auHidden() {
+      return (typeof docHidden === "function" ? docHidden() : !!(doc && doc.hidden)) || (typeof shHidden !== "undefined" && !!shHidden);
+    }
+
     function auScheduleReconcile() {
       if (auReconcileQueued) return;
       auReconcileQueued = true;
-      var hidden = !!(doc && doc.hidden) || (typeof shHidden !== "undefined" && !!shHidden);
-      if (!hidden && typeof requestAnimationFrame === "function") {
+      if (!auHidden() && typeof requestAnimationFrame === "function") {
         auReconcileRaf = requestAnimationFrame(auFlushScheduledReconcile);
       } else if (typeof setTimeout === "function") {
         auReconcileTimer = setTimeout(auFlushScheduledReconcile, 0);
@@ -207,9 +210,8 @@
       return new Promise(function (resolve) {
         var done = false, timer = 0;
         function go() { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(); }
-        var hidden = !!(doc && doc.hidden) || (typeof shHidden !== "undefined" && !!shHidden);
         if (typeof setTimeout !== "function") go();
-        else if (!hidden && typeof requestAnimationFrame === "function") { requestAnimationFrame(go); timer = setTimeout(go, 64); }
+        else if (!auHidden() && typeof requestAnimationFrame === "function") { requestAnimationFrame(go); timer = setTimeout(go, 64); }
         else setTimeout(go, 0);
       });
     }
@@ -219,7 +221,7 @@
       var box = auEntriesContainer();
       if (!box) return;
       var convo = auConvo(), tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null, changed = false;
-      var budget = (doc && doc.hidden) || (typeof shHidden !== "undefined" && shHidden) ? Infinity : AU_ROW_BUDGET, built = 0, deferred = false;
+      var budget = auHidden() ? Infinity : AU_ROW_BUDGET, built = 0, deferred = false;
       var entries = auRenderedEntries(box);
       var callMap = auRenderedCallMap(convo);
       var owners = auRenderedOwners(convo);

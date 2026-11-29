@@ -260,6 +260,7 @@ async function runOnce(browser, sc) {
         keys: [...box.children].map(e => e.getAttribute('data-entry')).filter(Boolean),
         pinnedGap: Math.round((() => { const c = document.getElementById('convo'); return c.scrollHeight - c.clientHeight - c.scrollTop; })()),
         auRowsInDom: document.querySelectorAll('#convo [data-au-row-key]').length,
+        auRowDupes: (() => { const ks = [...document.querySelectorAll('#convo [data-au-row-key]')].map(e => e.getAttribute('data-au-row-key')); return ks.length - new Set(ks).size; })(),
       };
     }, { t0 });
     assert.deepEqual(errors, [], 'no page errors');
@@ -271,7 +272,8 @@ async function runOnce(browser, sc) {
     assert.ok(out.keys.includes(keyOf(sc.from)), 'the backlog window is shown');
     if (sc.name === 'gapped') assert.equal(out.keys.length, WINDOW, 'a window past a gap starts the box over');
     assert.ok(out.pinnedGap <= 24, 'a bottom-pinned conversation stays pinned (' + out.pinnedGap + 'px)');
-    assert.ok(out.auRowsInDom > 0, 'the audit backlog reached the page');
+    assert.equal(out.auRowsInDom, expectedAuditRows(sc), 'every audit row the workload owes is in the page, however it was paced');
+    assert.equal(out.auRowDupes, 0, 'no audit row is built twice');
     const { keys, ...metrics } = out;
     return Object.assign(metrics, {
       layoutCount: m1.LayoutCount - m0.LayoutCount, recalcStyleCount: m1.RecalcStyleCount - m0.RecalcStyleCount,
@@ -279,6 +281,25 @@ async function runOnce(browser, sc) {
       scriptMs: Math.round((m1.ScriptDuration - m0.ScriptDuration) * 1000), taskMs: Math.round((m1.TaskDuration - m0.TaskDuration) * 1000),
     });
   } finally { await context.close(); }
+}
+
+// The audit rows the synthetic workload owes once the page settles, from the
+// plan's rules alone: the events up to the last finished turn sit in turn
+// footers, an event of a call row sits under it wherever it falls, later
+// events wait for a turn; each row before the last turn gets a reference row
+// (3 per tools entry, 1 per message, none for the turn footer itself).
+function expectedAuditRows(sc) {
+  const last = sc.from + WINDOW - 1;
+  const first = sc.from >= HELD ? sc.from : Math.max(0, last + 1 - 150); // a gap starts over; else the 150 cap trims the oldest
+  let lastTurn = last;
+  while (lastTurn % 6 !== 5) lastTurn--;
+  let rows = (lastTurn - first) * AUDIT_PER_ENTRY;
+  for (let i = first; i <= lastTurn; i++) rows += i % 6 === 5 ? 0 : i % 6 === 2 ? 3 : 1;
+  for (let i = lastTurn + 1; i <= last; i++) {
+    if (i % 6 !== 2) continue;
+    for (let j = 0; j < AUDIT_PER_ENTRY; j++) if ((i * AUDIT_PER_ENTRY + j) % 8 === 0) rows++;
+  }
+  return rows;
 }
 
 let rowCache = null;

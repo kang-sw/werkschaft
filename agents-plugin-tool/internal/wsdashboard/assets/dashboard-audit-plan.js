@@ -29,21 +29,25 @@
   }
 
   // A sort or plan pass parses the same stamps again and again: parsed values
-  // are kept by raw string (bounded) and handed out as copies.
+  // are kept by raw string (bounded, oldest dropped first) and handed out as copies.
+  var AU_PARSE_CACHE_MAX = 8192, AU_PARSE_CACHE_TRIM = 2048;
   var auParseCache = new Map();
   function auParseRFC3339Ns(raw) {
     if (typeof raw !== "string" || !raw) return null;
     var hit = auParseCache.get(raw);
     if (hit === undefined) {
       hit = auParseRFC3339NsRaw(raw);
-      if (auParseCache.size >= 8192) auParseCache.clear();
+      if (auParseCache.size >= AU_PARSE_CACHE_MAX) {
+        var drop = AU_PARSE_CACHE_TRIM;
+        for (var k of auParseCache.keys()) { if (drop-- <= 0) break; auParseCache.delete(k); }
+      }
       auParseCache.set(raw, hit);
     }
     return hit ? { ms: hit.ms, ns: hit.ns } : null;
   }
 
   function auParseRFC3339NsRaw(raw) {
-    var m =/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw.trim());
+    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw.trim());
     if (!m) return null;
     var frac = (m[7] || "") + "000000000";
     var msPart = Number(frac.slice(0, 3));
