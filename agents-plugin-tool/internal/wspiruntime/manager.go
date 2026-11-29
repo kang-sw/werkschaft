@@ -113,7 +113,9 @@ type Manager struct {
 	cached     bool
 	status     RuntimeStatus
 	bridgePath string
-	inflight   *inflightInstall
+	// loginBridgePath memoizes the extracted pi_login_bridge.mjs path.
+	loginBridgePath string
+	inflight        *inflightInstall
 
 	execSem       chan struct{}
 	bridgeWriteMu sync.Mutex
@@ -233,6 +235,7 @@ func (m *Manager) Invalidate() {
 	m.cached = false
 	m.status = RuntimeStatus{}
 	m.bridgePath = ""
+	m.loginBridgePath = ""
 	m.mu.Unlock()
 }
 
