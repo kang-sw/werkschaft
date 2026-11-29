@@ -7,7 +7,9 @@
     let width = 0, height = 0, activeTrigger = hit;
     function canWrite() { return doc.documentElement.hasAttribute("data-sysopen"); }
     function measure() { width = menu.offsetWidth; height = menu.offsetHeight; }
-    function close() { menu.hidden = true; hit.setAttribute("aria-expanded", "false"); }
+    // The trigger's aria-expanded belongs to the messenger dialog the body
+    // toggles; this context menu never writes it.
+    function close() { menu.hidden = true; }
     function openMenu(event) {
       event.preventDefault();
       activeTrigger = event.currentTarget || hit;
@@ -15,7 +17,6 @@
       menu.hidden = false;
       measure();
       onOpen?.();
-      hit.setAttribute("aria-expanded", "true");
       menu.querySelector("button")?.focus({ preventScroll: true });
     }
     for (const trig of triggers) {

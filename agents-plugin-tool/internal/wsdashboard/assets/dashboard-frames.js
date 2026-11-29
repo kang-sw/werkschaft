@@ -179,13 +179,14 @@
     var nodes = cvPending;
     cvPending = [];
     for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i] && nodes[i].isConnected) nodes[i].setAttribute("data-wbcv", "");
+      if (nodes[i] && nodes[i].isConnected && !nodes[i].classList.contains("wb-asks")) nodes[i].setAttribute("data-wbcv", "");
     }
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
       if (!e.contentRect.height) return;
       cvRO.unobserve(e.target);
+      if (e.target.classList.contains("wb-asks")) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
       cvPending.push(e.target);
     });
@@ -196,6 +197,7 @@
   function cvWatch(t) {
     if (!cvRO) return;
     Array.prototype.forEach.call(t.children, function (c) {
+      if (c.classList.contains("wb-asks")) { c.removeAttribute("data-wbcv"); return; }
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
   }
@@ -248,13 +250,12 @@
       unmountFrame(f);
     });
   }
-  // pauseDocFrames(true) runs as the session page hides behind the shell's
-  // session cache (wsHideFrame), pauseDocFrames(false) as it shows again. The
-  // frames stay mounted: a cached page that returns finds its documents as it
-  // left them, and no frame is parsed again on a session switch (a reload
-  // costs native renderer memory and the return's main-thread time, ticket
-  // 261123 Phase 3). Only the shell dropping the cached page (shDrop) takes
-  // the frames down, with the page's document. A hidden frame is told to
+  // pauseDocFrames(true) runs as the session page hides (wsHideFrame) while
+  // the shell hands off to the next session (CACHE_LIMIT is 1, so the hidden
+  // page is destroyed by shDrop right after), pauseDocFrames(false) as a page
+  // shows. Frames stay mounted while hidden only for that brief handoff; a
+  // returning session cold-loads. shDrop takes the frames down, with the
+  // page's document. A hidden frame is told to
   // pause (doc-frame.js: data-animation-paused, which stops its clock) and to
   // report its height again when it resumes; an author script's own timers
   // cannot be paused, but the browser draws no frame of a hidden page and
@@ -420,6 +421,9 @@
       [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
     if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id); }); return true; }
     if (!target) target = $(id) || (alternate !== id && $(alternate));
+    // A target in a stub's body jumps once the stubs fill.
+    var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
+    if (stubs) { stubs.then(function (n) { if (n) boardJump(id); }); return true; }
     if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
     if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
     function reveal() {

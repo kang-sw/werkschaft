@@ -149,7 +149,8 @@ test('a file row drags its path and a DownloadURL; a folder row drags its path o
   const h = await explorer({});
   const { dt } = drag(h, 'a.txt');
   assert.equal(h.row('a.txt').draggable, true);
-  assert.equal(dt.effectAllowed, 'copy');
+  // A local viewer may also move the row onto another folder (files-write.js).
+  assert.equal(dt.effectAllowed, 'copyMove');
   assert.deepEqual(JSON.parse(dt.data[MIME]), ['a.txt']);
   assert.equal(dt.data['text/plain'], 'a.txt');
   assert.match(dt.data.DownloadURL, /^text\/plain:a\.txt:http:\/\/fixture\.invalid\/.*fs\/download\?path=a\.txt$/);
@@ -179,7 +180,9 @@ test('dragging a selected row drags the whole selection; an unselected row drags
 
 test('a remote viewer drags and downloads but has no Copy file(s)', async () => {
   const h = await explorer({ localViewer: false });
-  assert.match(drag(h, 'a.txt').dt.data.DownloadURL, /fs\/download\?path=a\.txt$/);
+  const remoteDrag = drag(h, 'a.txt').dt;
+  assert.match(remoteDrag.data.DownloadURL, /fs\/download\?path=a\.txt$/);
+  assert.equal(remoteDrag.effectAllowed, 'copy', 'a remote viewer never moves');
   h.row('a.txt').fire('contextmenu', { clientX: 5, clientY: 5 });
   const labels = h.doc.querySelector('.fmenu').querySelectorAll('button').map(b => b.textContent);
   assert.ok(labels.includes('js.files.menu.download'), labels.join());

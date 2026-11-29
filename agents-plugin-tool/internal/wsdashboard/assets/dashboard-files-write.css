@@ -1,0 +1,6 @@
+/* The explorer's writes (files-write.js): a cut entry is dimmed until its
+   paste, and the folder a drop goes into is outlined while a drag is over
+   it: a folder row, a column, the side tree, or the folder shown. */
+.fpane .fentry.fcut, .fpane .fr.fcut { opacity: .5; }
+.fpane .fentry.fdrop, .fpane .fr.fdrop { background: color-mix(in srgb, var(--wb-primary) 22%, var(--wb-card)); outline: 1px solid var(--wb-primary); outline-offset: -1px; }
+.fpane .fdirectory.fdrop, .fpane .fcolumn.fdrop, .fpane .ftree.fdrop { outline: 2px dashed var(--wb-primary); outline-offset: -3px; }

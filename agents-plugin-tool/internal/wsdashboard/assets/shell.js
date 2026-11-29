@@ -7,8 +7,8 @@
   // dashboard page it frames (the index and the session pages) in a
   // same-origin frame of its own: the page's path with ?frame=1, which the
   // daemon lets only its own origin frame.
-  // Safe session pages share a bounded cache; hidden pages suspend streams,
-  // clocks and nested documents. Unsafe/tool pages still navigate fresh.
+  // Only the shown session page is kept (CACHE_LIMIT); the outgoing one is
+  // destroyed once its successor shows. Unsafe/tool pages navigate fresh.
   // The address bar keeps the page's
   // own path (history.pushState). The frame streams its own regions from the
   // daemon; the shell streams the rail alone.
@@ -85,7 +85,9 @@
   //                                   what it may have changed (Home's card)
   // Frontend-only bound, not a persisted setting or manifest key. Zero keeps
   // the fresh-load path for diagnostics; one destination may be loading.
-  var CACHE_LIMIT = 5;
+  // One: only the shown session page stays alive. The outgoing page stays
+  // painted and inert while the next cold-loads; shPrune destroys it on show.
+  var CACHE_LIMIT = 1;
   var KINDS = {
     ready: {},
     head: { html: "?string", qs: "string", pad: "number", top: "number" },

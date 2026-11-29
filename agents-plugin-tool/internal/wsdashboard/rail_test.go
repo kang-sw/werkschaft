@@ -1778,6 +1778,10 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`.ws-companion[data-dock="rail-slot"] .ws-companion-character {`,
 		`.ws-companion[data-dock="rail-slot"] .ws-companion-vrm-canvas-wrap`,
 		`filter: var(--companion-drop);`,
+		// The body and laptop hit-zone set pointer-events: auto themselves, so
+		// the modal scrim must name them to keep them off the pointer.
+		`:root[data-shell][data-fdim] .ws-companion-character,`,
+		`:root[data-shell][data-fdim] .ws-companion-laptop-hit,`,
 	} {
 		if !strings.Contains(compText, want) {
 			t.Errorf("dashboard-companion.css missing %q", want)

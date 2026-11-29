@@ -66,6 +66,30 @@ test("phone_hold off-hand floats outward/forward of the torso; phone-typing keep
   assert.ok(hold.rightUpperArm[2] < typ.rightUpperArm[2], "hoodie clearance applies only to the resting off-hand");
 });
 
+test("phone typing tucks the right thumb while preserving the left grip and pointing fingers", () => {
+  const P = loadModules(["vrm-pose"]).vrmCoLeadPose;
+  const at = (phoneTypingWeight, fingerPreset) =>
+    P.computeCoLeadTargets({ elapsed: 1.7, phoneHoldWeight: 1, phoneTypingWeight, fingerPreset });
+  const [hold, halfway, tap, forcedPoint] = [at(0), at(0.5), at(1), at(1, "point")];
+  const tucked = {
+    rightThumbMetacarpal: [0.16, -0.15, 0.17],
+    rightThumbProximal: [0.41, -0.66, 0.44],
+    rightThumbDistal: [0.38, -0.53, 0.42]
+  };
+  const point = P.computeFingerTargets({ right: { point: 1 } });
+  for (const [bone, target] of Object.entries(tucked)) {
+    for (const [axis, angle] of target.entries()) {
+      assert.ok(Math.abs(tap[bone][axis] - angle) < 1e-9, `${bone} axis ${axis} reaches its tuck angle`);
+      assert.ok(Math.abs(halfway[bone][axis] - (hold[bone][axis] + angle) / 2) < 1e-9, `${bone} blends with the tap weight`);
+    }
+    assert.deepEqual(num(forcedPoint[bone]), num(point[bone]), `${bone} still honors the forced point preset`);
+  }
+  for (const bone of P.FINGER_BONES) {
+    if (bone.startsWith("left")) assert.deepEqual(num(tap[bone]), num(hold[bone]), `${bone} keeps its phone grip`);
+    else if (!Object.hasOwn(tucked, bone)) assert.deepEqual(num(tap[bone]), num(point[bone]), `${bone} keeps its point pose`);
+  }
+});
+
 test("typing/working shoulders, chest and head are livelier but bounded and smooth", () => {
   const P = loadModules(["vrm-variants", "vrm-pose"]).vrmCoLeadPose;
   const run = over => {

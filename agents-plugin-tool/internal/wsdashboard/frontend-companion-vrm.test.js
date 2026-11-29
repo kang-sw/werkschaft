@@ -2136,11 +2136,12 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   const dockEl = rootNode.children.find(el => el.className === "ws-companion-dock");
   const gripEl = rootNode.children.find(el => el.className === "ws-companion-resize");
   const laptopHitEl = hitEl?.children.find(el => el.className === "ws-companion-laptop-hit");
-  const chatBtnEl = dockEl?.children.find(el => el.id === "companion-chat-btn");
+  const unreadEl = dockEl?.children.find(el => el.className === "ws-companion-unread");
   const gearEl = dockEl?.children.find(el => el.className === "ws-companion-gear");
   const charBtn = rootNode.all().find(el => el.className === "ws-companion-character");
-  assert.ok(hitEl && charBtn && dockEl && gripEl && laptopHitEl && chatBtnEl && gearEl);
-  assert.equal(hitEl.children.some(c => c.id === "companion-chat-btn" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
+  assert.ok(hitEl && charBtn && dockEl && gripEl && laptopHitEl && unreadEl && gearEl);
+  assert.equal(rootNode.all().some(c => c.id === "companion-chat-btn"), false, "no dock chat button");
+  assert.equal(hitEl.children.some(c => c.className === "ws-companion-unread" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
     false, "docked controls and resize grip must not be children of .ws-companion-hit");
   assert.equal(dockEl.hidden, false);
   assert.equal(gripEl.hidden, false);
@@ -2172,7 +2173,7 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   assert.equal(renders - rendersAtBleedStart, 5, "bleed mode must render at 60fps (every 16.7ms frame)");
 
   // Switch to roam: still 60fps, and (c) hit-box tracks roam viewport character bounds
-  // while static dock (#companion-chat-btn, .ws-companion-gear) and .ws-companion-resize stay pinned to the rail slot.
+  // while the static dock (unread badge, .ws-companion-gear) and .ws-companion-resize stay pinned to the rail slot.
   stage.setVrmRenderMode("roam");
   step(16.7);
   assert.equal(stage.debugState().vrmTargetFps, 60);
@@ -2185,19 +2186,19 @@ test("Phase 1 stage: 4px splitter trim, 60fps breakout tier -> 30/6fps docked dr
   assert.equal(rootNode.style.getPropertyValue("--companion-slot-left"), "0px");
   assert.equal(rootNode.style.getPropertyValue("--companion-slot-width"), "276px");
 
-  // (d) Roam click path invokes rig.raycastAt: hit triggers knock (not messenger), miss does nothing.
+  // (d) Roam click path invokes rig.raycastAt: a body hit knocks and toggles the messenger, a miss does nothing.
   raycastNextHit = true;
   charBtn.dispatchEvent({ type: "click", button: 0, clientX: 480, clientY: 390 });
   assert.equal(raycastCalls.length, 1);
   assert.deepEqual(raycastCalls[0], { x: 480, y: 390 });
   assert.equal(knockCalls, 1, "roam raycast hit must trigger knock");
-  assert.equal(messengerToggles, 0, "roam raycast hit must never open messenger");
+  assert.equal(messengerToggles, 1, "roam raycast hit is a body click: it toggles the messenger once");
 
   raycastNextHit = false;
   charBtn.dispatchEvent({ type: "click", button: 0, clientX: 425, clientY: 305 });
   assert.equal(raycastCalls.length, 2);
   assert.equal(knockCalls, 1, "roam raycast miss must not trigger knock");
-  assert.equal(messengerToggles, 0, "roam raycast miss must not open messenger");
+  assert.equal(messengerToggles, 1, "roam raycast miss must not toggle the messenger");
 
   // Return to docked -> drops immediately to 30fps active, then 6fps idle after 5s.
   stage.setVrmRenderMode("docked");

@@ -56,6 +56,8 @@
   });
   const FINGER_SPREAD_SIGN = Object.freeze({ index: -1, middle: 0, ring: 0.5, little: 1 });
   const LEFT_PHONE_THUMB = [[1.03, -0.71, -0.34], [-0.04, -0.02, -0.08], [-0.05, 0, -0.10]];
+  // VRM 1.0 right-hand XYZ: -Y brings the thumb across the palm and +Z flexes it.
+  const RIGHT_PHONE_TAP_THUMB = [[0.16, -0.15, 0.17], [0.41, -0.66, 0.44], [0.38, -0.53, 0.42]];
   // Proximal yaw followed by the three flex angles that bring each pad to the rail.
   const LEFT_PHONE_FINGERS = {
     index: [0.11, 1.15, 0.16, 0.18], middle: [0.065, 1.10, 0.20, 0.34],
@@ -79,6 +81,10 @@
     const forced = blend?.preset ? resolveFingerPreset(blend.preset) : null;
     const mirror = side === "right" ? -1 : 1;
     const hold = side === "left" && !forced ? wG * (1 - wP) : 0;
+    const phoneTap = side === "right" && blend?.phoneTap && !forced;
+    const thumbWeight = phoneTap ? wP : hold;
+    const thumbTarget = phoneTap ? RIGHT_PHONE_TAP_THUMB : LEFT_PHONE_THUMB;
+    const thumbBase = phoneTap ? pt : grip;
     const mix = (key, i) => {
       if (forced) return i < 0 ? forced[key] : forced[key][i];
       const a = i < 0 ? rel[key] : rel[key][i];
@@ -95,12 +101,12 @@
     const spread = mix("spread", -1);
     const opp = mix("thumbOpp", -1);
     for (let i = 0; i < 3; i++) {
-      const c = mix("thumb", i);
-      const held = LEFT_PHONE_THUMB[i], old = 0.7 * grip.thumb[i];
+      const c = 0.7 * mix("thumb", i), baseCurl = 0.7 * thumbBase.thumb[i];
+      const [x, y, z] = thumbTarget[i];
       put(side + "Thumb" + FINGER_SEGMENTS.Thumb[i],
-        0.7 * c + hold * (held[0] - old),
-        mirror * (i === 0 ? opp : 0) + hold * (held[1] - (i === 0 ? grip.thumbOpp : 0)),
-        -mirror * 0.7 * c + hold * (held[2] + old));
+        c + thumbWeight * (x - baseCurl),
+        mirror * (i === 0 ? opp : 0) + thumbWeight * (y - (i === 0 ? mirror * thumbBase.thumbOpp : 0)),
+        -mirror * c + thumbWeight * (z + mirror * baseCurl));
     }
     for (const key of ["index", "middle", "ring", "little"]) {
       const digit = key[0].toUpperCase() + key.slice(1);
@@ -116,7 +122,7 @@
   }
 
   // Compute all 30 finger Euler targets. weights = { left: blend, right: blend }
-  // where blend = { typing, grip, point, tap, preset }.
+  // where blend = { typing, grip, point, tap, preset, phoneTap }.
   function computeFingerTargets(weights, out) {
     const target = out && typeof out === "object" ? out : {};
     writeHandFingerTargets("left", weights?.left || null, target);
@@ -389,7 +395,7 @@
     ];
 
     // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
-    const fFlex = 1.12 * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
+    const fFlex = (1.12 + 0.36 * (1 - phoneHoldW)) * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
     const fInward = 0.28 * activePoseBlend + sleepyW * 0.06;
     const fTwist = 0.16 * activePoseBlend;
 
@@ -461,7 +467,7 @@
     const forcedPreset = typeof params.fingerPreset === "string" && resolveFingerPreset(params.fingerPreset) ? params.fingerPreset : "";
     const fingerTargets = computeFingerTargets({
       left: { typing: typingW * keyMask, grip: phoneHoldW * (1 - annoyedTapW), point: annoyedTapW, tap: tapL, preset: forcedPreset },
-      right: { typing: typingW * keyMask, grip: 0, point: phoneTypingW, tap: tapR, preset: forcedPreset }
+      right: { typing: typingW * keyMask, grip: 0, point: phoneTypingW, tap: tapR, preset: forcedPreset, phoneTap: true }
     }, params.fingerOut && typeof params.fingerOut === "object" ? params.fingerOut : null);
     for (let i = 0; i < FINGER_BONES.length; i++) {
       targets[FINGER_BONES[i]] = fingerTargets[FINGER_BONES[i]];
@@ -549,7 +555,7 @@
   // Without vrm-variants.js the dive falls back to a plain vertical sink.
   const FLAT_SWAP = Object.freeze({ dx: 0, dz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, wiggle: 0, roll: 0, eye: 0, sweep: 0, nod: 0, tuck: 0, settleYaw: 0, settleRoll: 0 });
   function evalSwapBeat(p) {
-    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH } = p;
+    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH, lidDrop = 0 } = p;
     const totalDur = outDur + inDur + settleDur;
     const tSwap = forcedSwapOut ? outDur * 0.72 : (forcedSwapIn ? outDur + inDur * 0.34 : clamp(swapElapsed, 0, totalDur));
     const swapProgress = clamp(tSwap / totalDur, 0, 1);
@@ -557,7 +563,7 @@
     // the laptop sinks and heaves back on one side, so its path never jumps;
     // head/eye/sweep curves run on from the dive into the heave.
     const P = C.vrmVariants?.swapProfile?.(swapDir) || FLAT_SWAP;
-    const tr = { dx: P.dx * baseScale, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
+    const tr = { dx: P.dx * baseScale, dy: -Math.max(baseVisH * SWAP_TROUGH_DEPTH, lidDrop), dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
     if (tSwap < outDur) {
       const u = clamp(tSwap / Math.max(0.05, outDur), 0, 1);
       const ant = u < SWAP_ANTICIPATION_END ? Math.sin((u / SWAP_ANTICIPATION_END) * Math.PI) : 0;
@@ -656,6 +662,7 @@
     if (activePhoneStage === "pickup" || activePhoneStage === "typing") {
       return {
         targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
+        // Pickup cues blend into the live screen aim with the grip weight.
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
         exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }

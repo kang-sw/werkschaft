@@ -199,14 +199,17 @@
 
     function updateUnreadBadge(count) {
       const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+      const text = n > 9 ? "9+" : (n > 0 ? String(n) : "");
+      const flag = n > 0 ? "1" : "0";
+      // The docked stage-corner pill and the fallback narrow entry share one count.
       S.unreadBadge.hidden = n <= 0;
-      S.unreadBadge.textContent = n > 9 ? "9+" : (n > 0 ? String(n) : "");
-      S.chatBtn.dataset.unread = n > 0 ? "1" : "0";
+      S.unreadBadge.textContent = text;
+      S.character.dataset.unread = flag;
       if (S.narrowBadge) {
         S.narrowBadge.hidden = n <= 0;
-        S.narrowBadge.textContent = S.unreadBadge.textContent;
+        S.narrowBadge.textContent = text;
       }
-      if (S.narrowBtn) S.narrowBtn.dataset.unread = S.chatBtn.dataset.unread;
+      if (S.narrowBtn) S.narrowBtn.dataset.unread = flag;
     }
 
     function phoneState(snap) {
@@ -316,17 +319,32 @@
       deps.schedule();
     }
 
+    // headAnchor reads the rig's per-frame head crown projection (current
+    // pose, O(1)); null falls back to the projected-bounds placement.
+    function headAnchor() {
+      return S.rig && typeof S.rig.getHeadAnchor === "function" ? S.rig.getHeadAnchor() : null;
+    }
+
+    // charBounds is the coarse projected AABB (TTL-cached mesh scan); with a
+    // valid head anchor the pill skips it and the quip reads it lazily.
+    function charBounds() {
+      return S.rig?.getCharacterBounds?.();
+    }
+
     // alertPill keeps the source pill up through its linger window and, for
     // an approval, for as long as that row still waits; then it hides.
-    function alertPill(quipTop) {
+    function alertPill(quipTop, anchor) {
       const src = S.alertCtrl?.isVisible() ? S.alertCtrl.current() : null;
       if (!src) return;
       const waiting = src.reason === "approval" && !!S.railEvents.pending?.(src.rid);
       if (!waiting && !(S.now < S.alertUntil)) { S.alertCtrl.hide(); return; }
+      const ha = anchor === undefined ? headAnchor() : anchor;
+      const haOk = !!(ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY));
       S.alertCtrl.position({
         vw: S.vw,
         vh: S.vh,
-        projectedBounds: S.rig?.getCharacterBounds?.(),
+        headAnchor: ha,
+        projectedBounds: haOk ? null : charBounds(),
         bodyBox: S.bodyBox,
         position: S.position,
         vrmHeight: S.vrmHeight,
@@ -513,19 +531,22 @@
         }
       }
       let quipBox = null;
+      // One crown projection per rendered frame, shared by quip and pill.
+      const anchor = S.quipCtrl?.isVisible() || S.alertCtrl?.isVisible() ? headAnchor() : null;
       if (S.quipCtrl?.isVisible()) {
         quipBox = S.quipCtrl.position({
           vw: S.vw,
           vh: S.vh,
           isVrm: true,
-          projectedBounds: S.rig?.getCharacterBounds?.(),
+          headAnchor: anchor,
+          projectedBounds: charBounds,
           bodyBox: S.bodyBox,
           position: S.position,
           vrmHeight: S.vrmHeight,
           size: S.size
         });
       }
-      alertPill(quipBox?.placement === "above" ? quipBox.top : undefined);
+      alertPill(quipBox?.placement === "above" ? quipBox.top : undefined, anchor);
     }
 
     function look(age, dt, playing) {

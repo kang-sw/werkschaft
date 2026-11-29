@@ -7,6 +7,7 @@ import (
 	"html/template"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,10 +206,12 @@ func TestHistoryRoutePagesByCursor(t *testing.T) {
 	if !strings.Contains(newest.HTML, `data-entry="`+names[len(names)-1]+`"`) || strings.Contains(newest.HTML, `data-entry="`+names[10]+`"`) {
 		t.Errorf("newest page does not hold the newest %d entries", wslive.RingCap)
 	}
-	// The live page draws the same newest entries.
+	// The framed page draws the newest frameEntryWindow of them (its
+	// viewport-first window, frame_window.go); the rest come from this route.
 	_, page := get(t, f.base+"/s/livesession?frame=1")
-	if !strings.Contains(page, `data-entry="`+names[11]+`"`) || strings.Contains(page, `data-entry="`+names[10]+`"`) {
-		t.Errorf("the live page does not draw exactly the newest %d entries", wslive.RingCap)
+	first := len(names) - frameEntryWindow
+	if !strings.Contains(page, `data-entry="`+names[first]+`"`) || strings.Contains(page, `data-entry="`+names[first-1]+`"`) || !strings.Contains(page, `data-trimmed="`+strconv.Itoa(wslive.RingCap-frameEntryWindow)+`"`) {
+		t.Errorf("the framed page does not draw exactly the newest %d entries", frameEntryWindow)
 	}
 
 	older := getHistory(t, f.base+"/s/livesession/history?n=6&before="+newest.Before)

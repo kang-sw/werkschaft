@@ -495,7 +495,8 @@
         const outDur = forcedSwapOut || forcedSwapIn ? SWAP_OUT_DURATION : swapOutDuration;
         const res = evalSwapBeat({
           forcedSwapOut, forcedSwapIn, outDur, inDur: SWAP_IN_DURATION, settleDur: SWAP_SETTLE_DURATION,
-          swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH
+          swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH,
+          lidDrop: Number.isFinite(pm.frameBottomY) ? lidTopWorldY - pm.frameBottomY + baseVisH * 0.10 : 0
         });
         swapStage = res.swapStage;
         swapProgress = res.swapProgress;
@@ -680,7 +681,7 @@
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneFaceDown: phoneIsFacedownNow, hover: hovered
+        phoneHoldW: phoneHoldWeight * (1 - phoneMerongWeight), phoneFaceDown: phoneIsFacedownNow, hover: hovered
       };
     }
 
@@ -1021,6 +1022,8 @@
         mood: { ...moodProfile.mood },
         eyeBehavior: { blinkCount: eyeBehavior.state.blinkCount, doubleBlinkCount: eyeBehavior.state.doubleBlinkCount },
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
+        elbowViewportPct: pm.elbowViewportPct === null ? null : Number(pm.elbowViewportPct.toFixed(2)),
+        keyboardBaseViewportPct: pm.keyboardBaseViewportPct === null ? null : Number(pm.keyboardBaseViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
         palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },
@@ -1032,7 +1035,7 @@
       layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
-      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
+      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld, getPhoneScreenWorld: props.getPhoneScreenWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };
