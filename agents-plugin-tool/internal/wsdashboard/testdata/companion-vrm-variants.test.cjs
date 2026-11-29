@@ -247,34 +247,32 @@ test("hero starts centered and keeps center through its first working spell; lat
   co.dispose();
 });
 
-test("working slide: dirDxMax keeps lid and desk phone in view, the phone slides along, the lid yaws toward the avatar", async () => {
+test("variants are swap-only: working/idle/transitions carry zero direction weight and identical motion across sides; swap troughs differ", async () => {
   const { C, co, run } = await makeRig();
   const V = C.vrmVariants;
   assert.ok(co.getCoLeadState().dirDxMax > 0, "room to slide");
-  // Settle a forced working pose per side.
-  // Pull-out (idle -> working) and stow (working -> idle) per side; steady poses stay centered.
+  // idle -> working -> idle per side: zero variant weight/offset in every frame, identical laptop motion across sides.
   const cycle = side => {
     co.setWorkingDirOverride(side);
     const pull = run(3.5, WORKING);
-    const steady = pull[pull.length - 1];
-    const idleFrames = run(4);
-    const idle = idleFrames[idleFrames.length - 1];
-    const peak = fr => fr.reduce((m, f) => Math.abs(f.s.laptopDirDx) > Math.abs(m) ? f.s.laptopDirDx : m, 0);
-    return { steady, idle, pullPeak: peak(pull), stowPeak: peak(idleFrames), pull };
+    const stow = run(4);
+    return [...pull, ...stow];
   };
   const center = cycle("center"), right = cycle("right"), left = cycle("left");
-  for (const c of [center, right, left]) {
-    for (const fr of [c.steady, c.idle]) {
-      assert.equal(fr.s.dirWeight, 0, "steady working/idle: zero variant weight");
-      assert.equal(fr.s.laptopDirDx, 0, "steady: zero variant dx");
-      near(fr.s.liveLaptopOffsetX, 0, 5e-4, "steady laptop centered");
-    }
+  for (const fr of [...center, ...right, ...left]) {
+    assert.equal(fr.s.dirWeight, 0, "zero variant weight outside swap");
+    assert.equal(fr.s.laptopDirDx, 0, "zero variant dx outside swap");
   }
-  assert.equal(center.pullPeak, 0, "center has no lateral component");
-  assert.ok(right.pullPeak > 0 && left.pullPeak < 0, "pull-out: right +X, left -X");
-  assert.ok(right.stowPeak > 0 && left.stowPeak < 0, "stow: right +X, left -X");
-  near(right.pullPeak, -left.pullPeak, 1e-9, "mirrored pull-out");
-  assert.ok(Math.abs(right.pullPeak) <= co.getCoLeadState().dirDxMax + 1e-9, "clamped to dirDxMax");
+  const n = Math.min(center.length, right.length, left.length);
+  for (let i = Math.floor(n / 3); i < n; i++) {
+    if (center[i].beat.startsWith("swap") || right[i].beat.startsWith("swap") || left[i].beat.startsWith("swap")) continue;
+    near(right[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
+    near(left[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
+  }
+  const last = [center, right, left].map(f => f[f.length - 1].s);
+  for (const s of last) near(s.liveLaptopOffsetX, 0, 5e-4, "steady idle laptop centered");
+  assert.ok(V.swapProfile(-1).dx < 0 && V.swapProfile(1).dx > 0 && V.swapProfile(0).dx === 0, "swap profiles differ per side");
+  assert.equal(V.swapProfile(1).dx, -V.swapProfile(-1).dx, "mirrored swap troughs");
   // Layout clamp math: lid half + slide and phone edge + slide both stay inside the visible half-width.
   near(V.laptopDirDxMax(1, 0.6, 0.9), Math.min(1 - 0.6, 1 - 0.9), 1e-12, "min of lid and phone room");
   assert.equal(V.laptopDirDxMax(0.5, 0.6, 0.4), 0, "never negative");
