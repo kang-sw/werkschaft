@@ -16,7 +16,13 @@ import (
 const (
 	// observedResweep bounds how long a load may trust the evidence
 	// directory's own stat: past it, a rare recovery sweep checks records.
-	observedResweep = 5 * time.Minute
+	// Records are write-once, so every legitimate add, prune or replacement
+	// moves the directory mtime and is caught by the one-second validation
+	// without this sweep; it only bounds an illegitimate in-place child edit.
+	// A 5-minute bound cost every retained session slot a directory stat and
+	// listing per 5 minutes (the file-access resweep wave) for no
+	// legitimate gain.
+	observedResweep = time.Hour
 	// observedValidationInterval shares directory checks across concurrent loads.
 	observedValidationInterval = time.Second
 	// observedRacyWindow is how recent a directory mtime may be, relative to
