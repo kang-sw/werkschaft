@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "설정, 값, 스코프 또는 선택 항목을 확인하세요.",
   "js.settings.error.scope_unsupported": "선택한 스코프에서 이 설정을 변경할 수 없습니다.",
   "js.settings.error.target_not_found": "선택한 설정 대상을 찾을 수 없습니다.",
-  "js.settings.error.upgrade_required": "워크플로 설정을 사용하려면 대시보드 데몬을 업데이트하세요.",
+  "js.settings.error.upgrade_required": "Werkschaft 설정을 사용하려면 대시보드 데몬을 업데이트하세요.",
   "js.settings.filter.all": "전체",
   "js.settings.filter.editable": "편집 가능",
   "js.settings.filter.overridden": "이 스코프의 오버라이드",

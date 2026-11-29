@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Check the setting, value, scope or selector.",
   "js.settings.error.scope_unsupported": "This setting is unavailable for editing in the selected scope.",
   "js.settings.error.target_not_found": "The selected settings target is unavailable.",
-  "js.settings.error.upgrade_required": "Update the dashboard daemon to use workflow settings.",
+  "js.settings.error.upgrade_required": "Update the dashboard daemon to use Werkschaft settings.",
   "js.settings.filter.all": "All",
   "js.settings.filter.editable": "Editable",
   "js.settings.filter.overridden": "Overrides here",

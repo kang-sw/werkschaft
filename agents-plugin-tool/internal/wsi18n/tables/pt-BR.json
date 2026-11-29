@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Verifique a configuração, valor, escopo ou seletor.",
   "js.settings.error.scope_unsupported": "Esta configuração não pode ser editada no escopo selecionado.",
   "js.settings.error.target_not_found": "O destino selecionado está indisponível.",
-  "js.settings.error.upgrade_required": "Atualize o daemon do painel para usar as configurações do fluxo de trabalho.",
+  "js.settings.error.upgrade_required": "Atualize o daemon do painel para usar as configurações do Werkschaft.",
   "js.settings.filter.all": "Todas",
   "js.settings.filter.editable": "Editáveis",
   "js.settings.filter.overridden": "Substituídas aqui",

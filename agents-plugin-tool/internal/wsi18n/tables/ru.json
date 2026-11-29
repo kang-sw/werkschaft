@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Проверьте настройку, значение, область или выбор.",
   "js.settings.error.scope_unsupported": "Эту настройку нельзя изменить в выбранной области.",
   "js.settings.error.target_not_found": "Выбранная цель настроек недоступна.",
-  "js.settings.error.upgrade_required": "Обновите службу панели для доступа к настройкам процесса.",
+  "js.settings.error.upgrade_required": "Обновите службу панели для доступа к настройкам Werkschaft.",
   "js.settings.filter.all": "Все",
   "js.settings.filter.editable": "Можно изменить",
   "js.settings.filter.overridden": "Переопределены здесь",

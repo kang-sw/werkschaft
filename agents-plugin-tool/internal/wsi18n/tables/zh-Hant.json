@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "請檢查設定、值、範圍或選項。",
   "js.settings.error.scope_unsupported": "無法在所選範圍修改此設定。",
   "js.settings.error.target_not_found": "所選設定目標無法使用。",
-  "js.settings.error.upgrade_required": "請更新儀表板常駐程式以使用工作流程設定。",
+  "js.settings.error.upgrade_required": "請更新儀表板常駐程式以使用 Werkschaft 設定。",
   "js.settings.filter.all": "全部",
   "js.settings.filter.editable": "可編輯",
   "js.settings.filter.overridden": "此處覆寫",

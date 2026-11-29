@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Comprueba el ajuste, valor, ámbito o selector.",
   "js.settings.error.scope_unsupported": "No se puede editar este ajuste en el ámbito seleccionado.",
   "js.settings.error.target_not_found": "El destino seleccionado no está disponible.",
-  "js.settings.error.upgrade_required": "Actualiza el daemon del panel para usar los ajustes del flujo de trabajo.",
+  "js.settings.error.upgrade_required": "Actualiza el daemon del panel para usar los ajustes de Werkschaft.",
   "js.settings.filter.all": "Todos",
   "js.settings.filter.editable": "Editables",
   "js.settings.filter.overridden": "Cambios de este ámbito",

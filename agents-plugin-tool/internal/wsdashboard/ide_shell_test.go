@@ -83,9 +83,9 @@ func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
 	for _, want := range []string{
 		// Side cells size to content while #talert is hidden so the usage pill can
 		// use the free middle space; a visible #talert restores symmetric 1fr columns.
-		"grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);",
+		"grid-template-columns: minmax(max-content, auto) minmax(0, 1fr) minmax(0, auto);",
 		".shell-bottom:has(.talert:not([hidden])) {",
-		"grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);",
+		"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);",
 		"z-index: 46;",
 		":root[data-shell][data-fdim] .shell-bottom,",
 		":root[data-shell][data-fdim] .shell-bottom::after {",

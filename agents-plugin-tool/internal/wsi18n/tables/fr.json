@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Vérifiez le paramètre, la valeur, la portée ou le sélecteur.",
   "js.settings.error.scope_unsupported": "Ce paramètre ne se modifie pas à cette portée.",
   "js.settings.error.target_not_found": "La cible sélectionnée est indisponible.",
-  "js.settings.error.upgrade_required": "Mettez à jour le démon pour accéder aux paramètres du flux de travail.",
+  "js.settings.error.upgrade_required": "Mettez à jour le démon pour accéder aux paramètres de Werkschaft.",
   "js.settings.filter.all": "Tout",
   "js.settings.filter.editable": "Modifiables",
   "js.settings.filter.overridden": "Modifiés à ce niveau",

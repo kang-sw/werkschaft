@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "設定、値、スコープ、選択項目を確認してください。",
   "js.settings.error.scope_unsupported": "選択したスコープではこの設定を変更できません。",
   "js.settings.error.target_not_found": "選択した設定対象は利用できません。",
-  "js.settings.error.upgrade_required": "ワークフロー設定を使うにはダッシュボードデーモンを更新してください。",
+  "js.settings.error.upgrade_required": "Werkschaft 設定を使うにはダッシュボードデーモンを更新してください。",
   "js.settings.filter.all": "すべて",
   "js.settings.filter.editable": "編集可能",
   "js.settings.filter.overridden": "このスコープの上書き",

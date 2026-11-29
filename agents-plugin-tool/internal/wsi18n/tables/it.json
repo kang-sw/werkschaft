@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Controlla impostazione, valore, ambito o selettore.",
   "js.settings.error.scope_unsupported": "Questa impostazione non è modificabile nell’ambito selezionato.",
   "js.settings.error.target_not_found": "La destinazione selezionata non è disponibile.",
-  "js.settings.error.upgrade_required": "Aggiorna il demone del pannello per usare le impostazioni del flusso di lavoro.",
+  "js.settings.error.upgrade_required": "Aggiorna il demone del pannello per usare le impostazioni di Werkschaft.",
   "js.settings.filter.all": "Tutti",
   "js.settings.filter.editable": "Modificabili",
   "js.settings.filter.overridden": "Override qui",

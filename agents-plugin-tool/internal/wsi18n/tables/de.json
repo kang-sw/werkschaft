@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "Prüfen Sie Einstellung, Wert, Bereich oder Auswahl.",
   "js.settings.error.scope_unsupported": "Diese Einstellung ist im gewählten Bereich nicht änderbar.",
   "js.settings.error.target_not_found": "Das gewählte Einstellungsziel ist nicht verfügbar.",
-  "js.settings.error.upgrade_required": "Aktualisieren Sie den Dashboard-Daemon für die Workflow-Einstellungen.",
+  "js.settings.error.upgrade_required": "Aktualisieren Sie den Dashboard-Daemon für die Werkschaft-Einstellungen.",
   "js.settings.filter.all": "Alle",
   "js.settings.filter.editable": "Bearbeitbar",
   "js.settings.filter.overridden": "Hier überschrieben",

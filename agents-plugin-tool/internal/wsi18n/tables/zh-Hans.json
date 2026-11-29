@@ -1818,7 +1818,7 @@
   "js.settings.error.invalid_request": "请检查设置、值、范围或选项。",
   "js.settings.error.scope_unsupported": "无法在所选范围修改此设置。",
   "js.settings.error.target_not_found": "所选设置目标不可用。",
-  "js.settings.error.upgrade_required": "请更新仪表板守护进程以使用工作流设置。",
+  "js.settings.error.upgrade_required": "请更新仪表板守护进程以使用 Werkschaft 设置。",
   "js.settings.filter.all": "全部",
   "js.settings.filter.editable": "可编辑",
   "js.settings.filter.overridden": "此处覆盖",

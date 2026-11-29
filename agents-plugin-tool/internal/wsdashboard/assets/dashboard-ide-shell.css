@@ -81,7 +81,10 @@
    may use all the free middle space instead of being capped at half the bar
    (rail.js botWatch still collapses it to .bu when it genuinely does not fit).
    A visible #talert restores the symmetric 1fr auto 1fr grid that keeps it
-   centred on the viewport. */
+   centred on the viewport. The left cell never shrinks below its content, so
+   the Home / Werkschaft settings / UI settings labels are never clipped: the
+   usage pill (rail.js botWatch -> .bu) and the middle cell give way first, and
+   at <= 600px the labels collapse to icons (title/aria-label keep the name). */
 .shell-bottom {
   position: fixed;
   left: 0;
@@ -90,7 +93,7 @@
   height: var(--botbar-h, 26px);
   z-index: 46;
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  grid-template-columns: minmax(max-content, auto) minmax(0, 1fr) minmax(0, auto);
   align-items: center;
   column-gap: 8px;
   padding: 0 8px;
@@ -116,7 +119,7 @@
   z-index: 1;
 }
 .shell-bottom:has(.talert:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);
 }
 .shell-bottom .bot-left {
   grid-column: 1;
@@ -190,7 +193,7 @@
 :root:not([data-can-control]) .shell-bottom .r-config-global {
   display: none;
 }
-@media (max-width: 520px) {
+@media (max-width: 600px) {
   .shell-bottom .bot-btn {
     width: 22px;
     padding: 0;
