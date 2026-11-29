@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "활성 컨텍스트 구성 추정치",
   "band.ctx.bd.note": "~ 마지막 압축 이후 활성 구간의 바이트 수를 턴별 토큰 증가량으로 보정한 추정치입니다.",
   "band.ctx.bd.unavailable": "구성 정보 없음 (총량만 표시)",
-  "band.ctx.bd.ws": "ws 도구 출력",
+  "band.ctx.bd.ws": "ws 도구 I/O",
   "band.ctx.bd.file": "파일 입력",
   "band.ctx.bd.exec": "Exec/셸 출력",
   "band.ctx.bd.agent": "에이전트 메시지",

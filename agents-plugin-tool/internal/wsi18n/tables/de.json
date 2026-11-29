@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "Geschätzte Aufschlüsselung des aktiven Kontexts",
   "band.ctx.bd.note": "~ Schätzwerte aus den Byte-Zählungen des aktiven Fensters seit der letzten Verdichtung, kalibriert an den Token-Deltas pro Turn.",
   "band.ctx.bd.unavailable": "Aufschlüsselung nicht verfügbar (nur Gesamtwert)",
-  "band.ctx.bd.ws": "ws-Tool-Ausgaben",
+  "band.ctx.bd.ws": "ws-Tool-E/A",
   "band.ctx.bd.file": "Dateieingaben",
   "band.ctx.bd.exec": "Exec-/Shell-Ausgaben",
   "band.ctx.bd.agent": "Agentennachrichten",

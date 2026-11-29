@@ -116,19 +116,124 @@ func TestCtxBreakdownCalibratesToTurnAddedTokens(t *testing.T) {
 	if b.Agent != 400 || b.WS != 200 {
 		t.Fatalf("calibrated = %+v, want agent 100*2+100+100 = 400, ws 200", b)
 	}
-	// Out-of-range scale is clamped; the rest stays unattributed.
+	// A turn far above the believable density keeps the raw estimate; the
+	// rest stays unattributed.
 	c := &ctxAcc{}
 	c.apply([]RingRecord{
 		ctxRec(1, RingEntry{Kind: RingUser, Text: string(make([]byte, 400))}),
 		ctxRec(2, RingEntry{Kind: RingTurn, AddedTokens: 100_000}),
 	}, nil)
-	if b := c.breakdown(200_000); b.Agent != 800 || b.Base != 199_200 {
-		t.Fatalf("clamped = %+v, want agent 800", b)
+	if b := c.breakdown(200_000); b.Agent != 100 || b.Base != 199_900 {
+		t.Fatalf("out-of-range = %+v, want agent 100", b)
 	}
 	// Idempotent by name.
 	c.apply([]RingRecord{ctxRec(1, RingEntry{Kind: RingUser, Text: string(make([]byte, 400))})}, nil)
-	if b := c.breakdown(200_000); b.Agent != 800 {
+	if b := c.breakdown(200_000); b.Agent != 100 {
 		t.Fatalf("duplicate fold changed the sum: %+v", b)
+	}
+	// The trust window's edge: 3x calibrates, just above it does not.
+	for added, want := range map[int64]int64{300: 300, 301: 100} {
+		d := &ctxAcc{}
+		d.apply([]RingRecord{
+			ctxRec(1, RingEntry{Kind: RingUser, Text: string(make([]byte, 400))}),
+			ctxRec(2, RingEntry{Kind: RingTurn, AddedTokens: added}),
+		}, nil)
+		if b := d.breakdown(0); b.Agent != want {
+			t.Fatalf("added %d: agent = %d, want %d", added, b.Agent, want)
+		}
+	}
+}
+
+// The first turn after a compaction is prompted with <ws-restore>, which the
+// ring never records: its tokens land in the turn's added_tokens against the
+// few entries before it. They must stay in Base, not inflate those entries.
+func TestCtxBreakdownRestoreTurnExcessStaysInBase(t *testing.T) {
+	a := &ctxAcc{}
+	a.apply([]RingRecord{
+		ctxRec(1, RingEntry{Kind: RingCompact}),
+		ctxRec(2, toolsEntry(ToolCallArgs{Name: "mcp__ws__whiteboard_update", InBytes: 8000, OutBytes: 400})), // 2.1K est
+		ctxRec(3, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "p", BodyBytes: 12_000}),               // 3K est
+		ctxRec(4, RingEntry{Kind: RingTurn, AddedTokens: 71_608}),
+	}, nil)
+	b := a.breakdown(120_000)
+	if b.WS != 2100 || b.Mailbox != 3000 {
+		t.Fatalf("restore turn inflated the entries: %+v, want ws 2100 mailbox 3000", b)
+	}
+	if b.Base != 120_000-2100-3000 {
+		t.Fatalf("excess left Base: %+v", b)
+	}
+}
+
+// A received mail's line and its delivery wake carry one body: counted once,
+// by the wake (the text the model read). Other wakes and outbound or standalone
+// mail still count; an unmatched wake counts as is.
+func TestCtxBreakdownMailAndMailWakeCountOnce(t *testing.T) {
+	envelope := func(peer, body string) string {
+		return "[ws mailbox] 1 message(s) arrived for session_key k. They were already received through mailbox.recv; do not call it again for these.\n\n" +
+			"mail from " + peer + " (2026-11-29T05:00:00Z):\n" + body
+	}
+	wake := func(cause, text string) RingEntry {
+		return RingEntry{Kind: RingWake, Cause: cause, Text: text, BodyBytes: len(text)}
+	}
+	body := string(make([]byte, 400))
+	text := envelope("id:child", body)
+	a := &ctxAcc{}
+	a.apply([]RingRecord{
+		ctxRec(1, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "id:child", BodyBytes: 400}),
+		ctxRec(2, wake("mail", text)),
+		ctxRec(3, RingEntry{Kind: RingMail, Direction: MailSent, Peer: "id:child", BodyBytes: 80}), // outbound: counted
+		ctxRec(4, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "other", BodyBytes: 40}),    // standalone recv: counted
+		ctxRec(5, wake("subagent_report", "report body "+string(make([]byte, 100)))),
+		ctxRec(6, wake("background_exit", "exit "+string(make([]byte, 60)))),
+		ctxRec(7, wake("monitor", string(make([]byte, 20)))),
+	}, nil)
+	want := int64((len(text)+2)/4 + (80+2)/4 + (40+2)/4 + (112+2)/4 + (65+2)/4 + (20+2)/4)
+	if b := a.breakdown(0); b.Mailbox != want {
+		t.Fatalf("mailbox = %d, want %d", b.Mailbox, want)
+	}
+	// A wake with no line to pair (a different sender) counts as is.
+	c := &ctxAcc{}
+	c.apply([]RingRecord{
+		ctxRec(1, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "a", BodyBytes: 400}),
+		ctxRec(2, wake("mail", envelope("b", body))),
+	}, nil)
+	if b := c.breakdown(0); b.Mailbox != int64((400+2)/4+(len(envelope("b", body))+2)/4) {
+		t.Fatalf("unmatched wake: mailbox = %d", b.Mailbox)
+	}
+	// A batch of two from one sender pairs each wake with its own line; the
+	// pair of one delivery stays one after the line was calibrated.
+	d := &ctxAcc{}
+	m := envelope("s", body)
+	d.apply([]RingRecord{
+		ctxRec(1, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "s", BodyBytes: 400}),
+		ctxRec(2, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "s", BodyBytes: 400}),
+		ctxRec(3, wake("mail", m)),
+		ctxRec(4, wake("mail", m)),
+		ctxRec(5, RingEntry{Kind: RingTurn, AddedTokens: 2 * int64(len(m)) / 4}),
+	}, nil)
+	if b := d.breakdown(0); b.Mailbox != 2*int64(len(m))/4 {
+		t.Fatalf("batch of two: mailbox = %d, want %d", b.Mailbox, 2*int64(len(m))/4)
+	}
+	// Evicting the zeroed line leaves the wake's count alone.
+	d.apply(nil, []string{"0001", "0002"})
+	if b := d.breakdown(0); b.Mailbox != 2*int64(len(m))/4 {
+		t.Fatalf("after evicting paired lines: mailbox = %d", b.Mailbox)
+	}
+}
+
+func TestCtxWakeMailPeer(t *testing.T) {
+	for text, want := range map[string]string{
+		"mail from a (2026-11-29T05:00:00Z):\nbody":                                       "a",
+		"[ws mailbox] 1 message(s) arrived.\n\nmail from id:x (2026-11-29T05:00:00Z):\nb": "id:x",
+		"[senders: a]\n\nmail from system:\nbody":                                         "system",
+		"[ws mailbox] 1 message(s) arrived.\n[senders: a]\n\nmail from unknown:\nb":       "unknown",
+	} {
+		if got, ok := ctxWakeMailPeer(text); !ok || got != want {
+			t.Errorf("ctxWakeMailPeer(%q) = %q, %v; want %q", text, got, ok, want)
+		}
+	}
+	if _, ok := ctxWakeMailPeer("Whiteboard lead nudge (overdue)."); ok {
+		t.Error("non-envelope wake parsed a peer")
 	}
 }
 

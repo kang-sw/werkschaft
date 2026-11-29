@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "活动上下文构成估算",
   "band.ctx.bd.note": "~ 根据上次压缩以来活动窗口的字节数估算,并按每轮 token 增量校准。",
   "band.ctx.bd.unavailable": "无法提供构成明细(仅总量)",
-  "band.ctx.bd.ws": "ws 工具输出",
+  "band.ctx.bd.ws": "ws 工具 I/O",
   "band.ctx.bd.file": "文件输入",
   "band.ctx.bd.exec": "Exec / Shell 输出",
   "band.ctx.bd.agent": "智能体消息",
