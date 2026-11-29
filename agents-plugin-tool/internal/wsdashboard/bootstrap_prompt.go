@@ -312,7 +312,11 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !sameOrigin(r) {
+	if !localViewer(r) {
+		http.NotFound(w, r) // a LAN token viewer cannot persist the choice
+		return
+	}
+	if !sameOrigin(r) || crossSiteFetch(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}

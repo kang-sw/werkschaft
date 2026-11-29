@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -394,6 +395,35 @@ func TestBootstrapPromptDismissalPersistsPerRepo(t *testing.T) {
 	fresh.load(snap.BootstrapDismissals)
 	if !fresh.isDismissed(key) {
 		t.Fatal("a restarted daemon must load the dismissal")
+	}
+}
+
+// TestBootstrapDismissRefusesCrossSiteAndLANViewers: the persisted dismissal
+// is a write route, so it carries the same gates as the other write routes.
+func TestBootstrapDismissRefusesCrossSiteAndLANViewers(t *testing.T) {
+	b := startBootstrapFixture(t)
+	send := func(remote, host, site string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "http://"+host+"/s/leadsession/bootstrap-prompt/dismiss", strings.NewReader(`{}`))
+		req.RemoteAddr = remote
+		req.Header.Set("Origin", "http://"+host)
+		if site != "" {
+			req.Header.Set("Sec-Fetch-Site", site)
+		}
+		rec := httptest.NewRecorder()
+		b.d.handleBootstrapDismiss(rec, req, "leadsession")
+		return rec
+	}
+	if rec := send("127.0.0.1:5000", "127.0.0.1:8080", "cross-site"); rec.Code != http.StatusForbidden {
+		t.Fatalf("cross-site dismiss = %d, want 403", rec.Code)
+	}
+	if rec := send("192.168.1.5:5000", "192.168.1.2:8080", "same-origin"); rec.Code != http.StatusNotFound {
+		t.Fatalf("LAN viewer dismiss = %d, want 404 (as the other local-only write routes)", rec.Code)
+	}
+	if len(b.d.bootstrap.dismissed) != 0 {
+		t.Fatalf("a refused dismissal was stored: %v", b.d.bootstrap.dismissed)
+	}
+	if rec := send("127.0.0.1:5000", "127.0.0.1:8080", "same-origin"); rec.Code != http.StatusOK {
+		t.Fatalf("local same-origin dismiss = %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
