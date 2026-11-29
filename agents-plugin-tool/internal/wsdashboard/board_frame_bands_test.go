@@ -9,7 +9,7 @@ import (
 // TestBoardFrameBands pins the viewport bands (dashboard.js frameNear,
 // bandBoard, bandTopic, topicBand, unmountFrames, unmountFrame): where the
 // view kit has scroll margins, each board topic is watched in a NEAR band
-// (100%) and a FAR band (800%) through wbHistory.watch, once each. A
+// (100%) and a FAR band (300%) through wbHistory.watch, once each. A
 // topic's shown frames mount, paced, when it reports NEAR, and not before
 // its first report (unless a topic of its name was last near, as a changed
 // topic's new section is). Leaving FAR turns its frames back into
@@ -30,7 +30,7 @@ SEL["[data-overview-live], [data-max], [data-has-panel-max]"] = function (n) {
   return ["data-overview-live", "data-max", "data-has-panel-max"].some(function (attr) { return n.hasAttribute(attr); });
 };
 var root = { away: false, hasAttribute: function (k) { return k === "data-gal-away" && root.away; } };
-var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "800% 0px", topicNear = {}, topicRO = null, frameSizes = new Map(), mpend = null, cvRO = null;
+var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "300% 0px", topicNear = {}, topicRO = null, frameSizes = new Map(), mpend = null, cvRO = null;
 var clock = 0, timers = [];
 var performance = { now: function () { return clock; } };
 setTimeout = function (fn) { timers.push(fn); };

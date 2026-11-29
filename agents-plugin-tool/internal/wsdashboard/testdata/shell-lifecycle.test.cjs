@@ -27,7 +27,7 @@ function fixture(cacheLimit = 0, deepHash = '', opts = {}) {
   context.timerCount = () => timers.size;
   vm.runInContext(harness + historyHarness + readAssetSource('wsdashboard', 'shell.js') + `
     window.productionCacheLimit = window.WsShell.cacheLimit;
-    window.WsShell.cacheLimit = ${cacheLimit};
+    ${cacheLimit === null ? '' : `window.WsShell.cacheLimit = ${cacheLimit};`}
     root.getAttribute = function (key) { return attrs[key] || null; };
     function cacheSafety(frame) {
       frame.contentWindow.location.reload = function () { frame.reloads = (frame.reloads || 0) + 1; };
@@ -256,7 +256,7 @@ function cachedSwitch(c, path) {
 }
 function testCacheReuse() {
   const c = fixture(5), s = c.window.testShell, a = c.first;
-  assert.equal(c.window.productionCacheLimit, 5, 'production bound is a code constant');
+  assert.equal(c.window.productionCacheLimit, 1, 'production bound is a code constant');
   a.contentWindow.localReadingState = { value: 'not rebuilt' };
   c.click('/s/b');
   assert.equal(a.inert, true, 'no new edit can race cache admission during a cold destination load');
@@ -276,6 +276,27 @@ function testCacheReuse() {
   c.history.go(1); assert.equal(s.current(), a, 'Forward reuses the same Window');
   assert.equal(c.pushed.length, pushes);
   assert.equal(b.contentWindow.typed, 'persisted draft');
+}
+// Production CACHE_LIMIT = 1: the unmodified shipped bound.
+function testProductionLimitOne() {
+  const c = fixture(null), s = c.window.testShell, a = c.first;
+  assert.equal(c.window.WsShell.cacheLimit, 1);
+  c.click('/s/b');
+  assert.equal(a.inert, true, 'outgoing page stays painted but inert during the cold load');
+  assert.equal(a.removed, false); assert.equal(s.count(), 2);
+  const b = s.pending(); assert.ok(b); assert.notEqual(b, a);
+  b.load();
+  assert.equal(s.current(), b);
+  assert.equal(a.removed, true, 'show evicts the outgoing session');
+  assert.equal(s.count(), 1);
+  assert.equal(s.pending(), null);
+  // Returning cold-loads a fresh frame and evicts B, leaking nothing.
+  c.click('/s/a');
+  assert.equal(b.inert, true); assert.equal(s.count(), 2);
+  const a2 = s.pending(); assert.ok(a2); assert.notEqual(a2, a);
+  a2.load();
+  assert.equal(s.current(), a2);
+  assert.equal(b.removed, true); assert.equal(s.count(), 1); assert.equal(s.pending(), null);
 }
 function testCacheEvictionAndRaces() {
   const c = fixture(2), s = c.window.testShell, a = c.first;
@@ -511,6 +532,7 @@ const cases = {
   'rapid picks wait for the save and confirm only their current destination': testRapidPickAndDelayedSave,
   'missing restoration popstate times out and flushes navigation': testRestoreTimeout,
   'bounded cache reuses documents, hashes and history': testCacheReuse,
+  'production limit 1 evicts on show and cold-loads returns': testProductionLimitOne,
   'cache LRU eviction, stale authority and superseded loads': testCacheEvictionAndRaces,
   'late draft state during a cold load keeps the source until consent': testCacheAdmissionExpiry
 };

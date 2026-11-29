@@ -248,13 +248,12 @@
       unmountFrame(f);
     });
   }
-  // pauseDocFrames(true) runs as the session page hides behind the shell's
-  // session cache (wsHideFrame), pauseDocFrames(false) as it shows again. The
-  // frames stay mounted: a cached page that returns finds its documents as it
-  // left them, and no frame is parsed again on a session switch (a reload
-  // costs native renderer memory and the return's main-thread time, ticket
-  // 261123 Phase 3). Only the shell dropping the cached page (shDrop) takes
-  // the frames down, with the page's document. A hidden frame is told to
+  // pauseDocFrames(true) runs as the session page hides (wsHideFrame) while
+  // the shell hands off to the next session (CACHE_LIMIT is 1, so the hidden
+  // page is destroyed by shDrop right after), pauseDocFrames(false) as a page
+  // shows. Frames stay mounted while hidden only for that brief handoff; a
+  // returning session cold-loads. shDrop takes the frames down, with the
+  // page's document. A hidden frame is told to
   // pause (doc-frame.js: data-animation-paused, which stops its clock) and to
   // report its height again when it resumes; an author script's own timers
   // cannot be paused, but the browser draws no frame of a hidden page and
