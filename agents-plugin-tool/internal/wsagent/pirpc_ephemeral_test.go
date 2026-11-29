@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -169,6 +170,88 @@ func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
 	pool.mu.Unlock()
 	if created != "" {
 		t.Errorf("pool created scratch cwd %q", created)
+	}
+}
+
+// The pool's pi-rpc process binds the active account slot's home, not the
+// host's, and InvalidatePiRPCEphemeral makes the next call bind the new slot.
+func TestPiRPCEphemeralBindsActiveSlotHomeAndInvalidateRebinds(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "standin.jsonl")
+	t.Setenv(pirpcStandinLogEnv, logPath)
+	t.Setenv(pirpcStandinNewSessionEnv, "")
+	t.Setenv("PI_CODING_AGENT_DIR", t.TempDir()) // the host's home, which must lose
+
+	slotA, slotB := t.TempDir(), t.TempDir()
+	var mu sync.Mutex
+	active := slotA
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends: map[string]Backend{BackendPiRPC: PiRPCBackend{
+			Runtime: wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()}),
+			Command: exe,
+			ResolveHome: func() string {
+				mu.Lock()
+				defer mu.Unlock()
+				return active
+			},
+		}},
+		ScratchRoot:   t.TempDir(),
+		SweepInterval: -1,
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+
+	run := func(prompt string) {
+		t.Helper()
+		if _, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt)); err != nil {
+			t.Fatalf("%s: %v", prompt, err)
+		}
+	}
+	bootHomes := func() []string {
+		var homes []string
+		for _, rec := range readPirpcLog(t, logPath) {
+			if rec.Kind != "boot" {
+				continue
+			}
+			home := ""
+			for _, kv := range rec.Env {
+				if v, ok := strings.CutPrefix(kv, "PI_CODING_AGENT_DIR="); ok {
+					home = v
+				}
+			}
+			homes = append(homes, home)
+		}
+		return homes
+	}
+
+	run("one")
+	run("two")
+	if got, want := bootHomes(), []string{filepath.Clean(slotA)}; !slices.Equal(got, want) {
+		t.Fatalf("boot homes after two calls = %q, want one process on slot A %q", got, want)
+	}
+
+	mu.Lock()
+	active = slotB
+	mu.Unlock()
+	// Without invalidation the warm process keeps the home it started with.
+	run("three")
+	if got := len(bootHomes()); got != 1 {
+		t.Fatalf("processes after a slot switch without invalidation = %d, want the warm 1", got)
+	}
+	if got := InvalidatePiRPCEphemeral(pool); got != 1 {
+		t.Fatalf("InvalidatePiRPCEphemeral evicted %d, want the one idle pi-rpc slot", got)
+	}
+	if pool.SlotCount() != 0 {
+		t.Errorf("slots after invalidate = %d, want 0", pool.SlotCount())
+	}
+	run("four")
+	if got, want := bootHomes(), []string{filepath.Clean(slotA), filepath.Clean(slotB)}; !slices.Equal(got, want) {
+		t.Fatalf("boot homes = %q, want %q", got, want)
+	}
+	if got := InvalidatePiRPCEphemeral(nil); got != 0 {
+		t.Errorf("nil pool evicted %d", got)
 	}
 }
 
@@ -350,6 +433,28 @@ func TestEphemeralPoolInvalidateHarnessEvictsIdle(t *testing.T) {
 	}
 }
 
+// waitForGateWaiters blocks until some slot's gate has n queued callers, so a
+// test can release a held call knowing the next one is already waiting.
+func waitForGateWaiters(t *testing.T, pool *EphemeralPool, n int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		pool.mu.Lock()
+		got := 0
+		for _, slot := range pool.slots {
+			slot.gate.mu.Lock()
+			got += len(slot.gate.waiters)
+			slot.gate.mu.Unlock()
+		}
+		pool.mu.Unlock()
+		if got >= n {
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatalf("no slot gate reached %d queued callers", n)
+}
+
 func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -402,7 +507,7 @@ func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
 		defer wg.Done()
 		replies[1], errs[1] = pool.Execute(context.Background(), req("second"))
 	}()
-	time.Sleep(30 * time.Millisecond) // let "second" queue on the slot gate
+	waitForGateWaiters(t, pool, 1) // "second" is queued on the slot gate
 	close(release)
 	wg.Wait()
 
@@ -435,9 +540,10 @@ func TestEphemeralPoolInvalidateHarnessDuringStartLeavesProcessStale(t *testing.
 	fake := &fakeEphemeralBackend{}
 	fake.newProc = func(_ StartSpec, idx int) *fakeEphemeralProcess {
 		if idx == 1 {
-			// Lands while the process is still binding what it starts with.
-			go pool.InvalidateHarness(BackendClaude)
-			time.Sleep(50 * time.Millisecond)
+			// Lands while the process is still binding what it starts with; the
+			// pool holds no lock across Start, so it runs inline and the epoch is
+			// bumped before Start returns.
+			pool.InvalidateHarness(BackendClaude)
 		}
 		return newFakeEphemeralProcess(idx, true)
 	}

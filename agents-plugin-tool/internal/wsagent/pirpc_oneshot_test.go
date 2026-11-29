@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
@@ -205,6 +206,129 @@ func TestPiRPCOneShotEnvKeepsHostHomeAndDropsWSVariables(t *testing.T) {
 		if strings.HasPrefix(kv, "WS_") || strings.HasPrefix(kv, "PI_OTHER") {
 			t.Errorf("env carries %s", kv)
 		}
+	}
+}
+
+func oneShotChildHome(t *testing.T, out string) string {
+	t.Helper()
+	home, found := "", false
+	for _, kv := range strings.Split(readPiRPCOneShotRecord(t, out, "env"), "\n") {
+		if v, ok := strings.CutPrefix(kv, "PI_CODING_AGENT_DIR="); ok {
+			home, found = v, true
+		}
+	}
+	if !found {
+		t.Fatal("child env carries no PI_CODING_AGENT_DIR")
+	}
+	return home
+}
+
+// A backend bound to an account slot points the one-shot child at the slot's
+// home, over the host's.
+func TestOneShotPiRPCBoundBackendUsesActiveSlotHome(t *testing.T) {
+	reg, out := pirpcOneShotRegistration(t, "")
+	hostHome, slotHome := t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", hostHome)
+	reg.Backend = PiRPCBackend{Command: os.Args[0], ResolveHome: func() string { return slotHome }}
+
+	if _, err := runOneShot(context.Background(), reg, BackendPiRPC, "", "", "hi"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := oneShotChildHome(t, out), filepath.Clean(slotHome); got != want {
+		t.Errorf("child PI_CODING_AGENT_DIR = %q, want the slot's %q", got, want)
+	}
+	env := strings.Split(readPiRPCOneShotRecord(t, out, "env"), "\n")
+	count := 0
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PI_CODING_AGENT_DIR=") {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Errorf("child env carries %d PI_CODING_AGENT_DIR entries, want 1", count)
+	}
+}
+
+// Without a slot resolver, or with a slot that resolves to no home, the host's
+// home stays.
+func TestOneShotPiRPCUnboundBackendKeepsHostHome(t *testing.T) {
+	for name, resolve := range map[string]func() string{
+		"nil resolver":   nil,
+		"empty resolver": func() string { return "  " },
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, out := pirpcOneShotRegistration(t, "")
+			hostHome := t.TempDir()
+			t.Setenv("PI_CODING_AGENT_DIR", hostHome)
+			reg.Backend = PiRPCBackend{Command: os.Args[0], ResolveHome: resolve}
+			if _, err := runOneShot(context.Background(), reg, BackendPiRPC, "", "", "hi"); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := oneShotChildHome(t, out), filepath.Clean(hostHome); got != want {
+				t.Errorf("child PI_CODING_AGENT_DIR = %q, want the host's %q", got, want)
+			}
+		})
+	}
+}
+
+func TestPiRPCBindOneShotEnvReplacesOnlyTheHomeEntry(t *testing.T) {
+	b := PiRPCBackend{ResolveHome: func() string { return "/slot/pi" }}
+	got := b.bindOneShotEnv([]string{"A=1", "PI_CODING_AGENT_DIR=/host/pi", "PI_CODING_AGENT_DIR_X=keep", "B=2"})
+	want := []string{"A=1", "PI_CODING_AGENT_DIR_X=keep", "B=2", "PI_CODING_AGENT_DIR=" + filepath.Clean("/slot/pi")}
+	if !slices.Equal(got, want) {
+		t.Errorf("bound env = %q, want %q", got, want)
+	}
+}
+
+// Runner.RunOneShot dispatches through the runner's slot-bound backend, which
+// the package-level RunOneShot (the unbound builtin) never sees.
+func TestRunnerRunOneShotBindsTheSlotsHome(t *testing.T) {
+	reg, out := pirpcOneShotRegistration(t, "")
+	hostHome, slotHome := t.TempDir(), t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", hostHome)
+	bound := reg
+	bound.Backend = PiRPCBackend{Command: os.Args[0], ResolveHome: func() string { return slotHome }}
+	runner := &Runner{opts: Options{Backends: map[string]BackendRegistration{BackendPiRPC: bound}}}
+
+	if !runner.HasOneShot(BackendPiRPC) {
+		t.Fatal("runner reports no pi-rpc one-shot")
+	}
+	if runner.HasOneShot("no-such-harness") {
+		t.Error("runner reports a one-shot for an unknown harness")
+	}
+	got, err := runner.RunOneShot(context.Background(), BackendPiRPC, "", "", "say hi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "reply to: say hi" {
+		t.Errorf("reply = %q", got)
+	}
+	if home, want := oneShotChildHome(t, out), filepath.Clean(slotHome); home != want {
+		t.Errorf("child PI_CODING_AGENT_DIR = %q, want the slot's %q", home, want)
+	}
+
+	// A nil runner and a harness the runner does not run fall back to builtin.
+	var nilRunner *Runner
+	if !nilRunner.HasOneShot(BackendPiRPC) {
+		t.Error("nil runner lost the builtin one-shot")
+	}
+}
+
+func TestOneShotErrorDetailScrubsAndTruncatesOnARuneBoundary(t *testing.T) {
+	secret := "sk-ant-api03-" + strings.Repeat("A1b2C3d4", 6)
+	if got := oneShotErrorDetail([]byte("401 invalid key " + secret + "\n")); strings.Contains(got, secret) {
+		t.Errorf("detail leaks the credential: %q", got)
+	}
+	// 3-byte runes straddle the 200-byte cut (200 is not a multiple of 3).
+	long := oneShotErrorDetail([]byte(strings.Repeat("한", 100)))
+	if !utf8.ValidString(long) {
+		t.Errorf("detail is not valid UTF-8: %q", long)
+	}
+	if len(long) > 200 || len(long) < 198 {
+		t.Errorf("detail length = %d, want 198..200", len(long))
+	}
+	if got := oneShotErrorDetail([]byte("  short  \n")); got != "short" {
+		t.Errorf("short detail = %q", got)
 	}
 }
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -55,8 +54,9 @@ import (
 //
 // Free text a provider or a tool can echo (an error body naming a key, a
 // bearer credential, a tool output reading the environment) is masked before
-// it becomes an event body, along with the session token the daemon gave the
-// process; the audit store redacts again at persistence.
+// it becomes an event body, along with the session's own MCP token (the one
+// the child was launched with, from the mapper, not the daemon's environment);
+// the audit store redacts again at persistence.
 type pirpcAudit struct {
 	session string
 	chain   wsaudit.RequestChain
@@ -65,18 +65,22 @@ type pirpcAudit struct {
 	secrets []string
 }
 
-func newPiRPCAudit(session string) *pirpcAudit {
+// newPiRPCAudit builds the adapter for one session. sessionToken is the MCP
+// token the child itself was launched with (empty when it has none); it is
+// masked exactly wherever it appears, which the shape-based scrubbing cannot
+// promise for a bare token.
+func newPiRPCAudit(session, sessionToken string) *pirpcAudit {
 	a := &pirpcAudit{session: session}
-	if tok := os.Getenv("WS_MCP_SESSION_TOKEN"); tok != "" {
-		a.secrets = append(a.secrets, tok)
+	if sessionToken != "" {
+		a.secrets = append(a.secrets, sessionToken)
 	}
 	return a
 }
 
 var _ auditSource = (*pirpcMapper)(nil)
 
-func (*pirpcMapper) newAudit(sessionID string) (string, auditAdapter) {
-	return BackendPiRPC, newPiRPCAudit(sessionID)
+func (m *pirpcMapper) newAudit(sessionID string) (string, auditAdapter) {
+	return BackendPiRPC, newPiRPCAudit(sessionID, m.sessionToken)
 }
 
 func (a *pirpcAudit) env(kind wsaudit.Kind, at time.Time) wsaudit.Envelope {

@@ -30,10 +30,11 @@ func (c *piAuditChild) stop(<-chan struct{}) {}
 // piAuditCapture feeds lines through a real pirpcMapper and streamProcess
 // with the audit tap attached, as a hosted worker's process runs, and returns
 // what the sink received once capture has drained.
-func piAuditCapture(t *testing.T, class wsaudit.SessionClass, lines []string) []wsaudit.Envelope {
+func piAuditCapture(t *testing.T, class wsaudit.SessionClass, sessionToken string, lines []string) []wsaudit.Envelope {
 	t.Helper()
 	sink := &memSink{}
 	mapper := newPiRPCMapper("pi-sess", "", true)
+	mapper.sessionToken = sessionToken
 	p := newStreamProcess(mapper, pirpcProtocol{})
 	p.child = &piAuditChild{}
 	p.prepareAudit(StartSpec{audit: &auditTap{Session: wsaudit.Session{ID: "s1", Class: class}, Sink: sink}}, mapper)
@@ -80,7 +81,7 @@ var piAuditSession = []string{
 // TestPiRPCAuditCapturesASessionEndToEnd runs a whole worker session through
 // the real mapper and the capture tap and checks the stored record.
 func TestPiRPCAuditCapturesASessionEndToEnd(t *testing.T) {
-	evs := piAuditCapture(t, wsaudit.SessionHostedChild, piAuditSession)
+	evs := piAuditCapture(t, wsaudit.SessionHostedChild, "", piAuditSession)
 	if len(evs) == 0 {
 		t.Fatal("nothing captured")
 	}
@@ -184,7 +185,10 @@ func TestPiRPCAuditCapturesNothingForACLISession(t *testing.T) {
 }
 
 const (
-	piAuditToken    = "wsmcp-7f3a9c2e1b5d4068aa11"
+	// piAuditToken is shaped like a per-session MCP token: 64 bare hex digits
+	// that no credential pattern matches, so only the exact-value masking of
+	// the session's own token can hide it.
+	piAuditToken    = "7f3a9c2e1b5d40688a11c0de5f2b9a374d6e8c1f0a2b3c4d5e6f708192a3b4c5"
 	piAuditOpenAI   = "sk-proj-AbCdEfGhIjKlMnOpQrStUvWx"
 	piAuditAnthropc = "sk-ant-api03-ZZZZYYYYXXXXWWWW"
 	piAuditBearer   = "tkn4f9a8b7c6d5e4f3a2b1c"
@@ -237,10 +241,12 @@ func piAuditAssertClean(t *testing.T, evs []wsaudit.Envelope) {
 
 // TestPiRPCAuditMasksCredentialsInEveryBody pins that no mapped event body
 // (including the visible kinds, which capture drops later) carries a
-// credential, the session token the daemon gave the process among them.
+// credential, the child's own session token (the one its mapper was given at
+// launch, not the daemon's environment) among them.
 func TestPiRPCAuditMasksCredentialsInEveryBody(t *testing.T) {
-	t.Setenv("WS_MCP_SESSION_TOKEN", piAuditToken)
-	_, a := newPiRPCMapper("p", "", false).newAudit("s1")
+	mapper := newPiRPCMapper("p", "", false)
+	mapper.sessionToken = piAuditToken
+	_, a := mapper.newAudit("s1")
 	var all []wsaudit.Envelope
 	for _, line := range piAuditSecretLines() {
 		all = append(all, piAuditMany(t, a, line)...)
@@ -262,10 +268,25 @@ func TestPiRPCAuditMasksCredentialsInEveryBody(t *testing.T) {
 // TestPiRPCAuditEndToEndRecordIsFreeOfCredentials is the same check on what
 // reaches the sink through the real mapper and capture.
 func TestPiRPCAuditEndToEndRecordIsFreeOfCredentials(t *testing.T) {
-	t.Setenv("WS_MCP_SESSION_TOKEN", piAuditToken)
-	evs := piAuditCapture(t, wsaudit.SessionHostedLead, append([]string{`{"type":"agent_start"}`}, piAuditSecretLines()...))
+	// The daemon's own environment carries no token: the child's is the one
+	// its mapper was given at launch.
+	evs := piAuditCapture(t, wsaudit.SessionHostedLead, piAuditToken, append([]string{`{"type":"agent_start"}`}, piAuditSecretLines()...))
 	if len(find(evs, ofKind(wsaudit.KindToolResult))) == 0 || len(find(evs, ofKind(wsaudit.KindToolCall))) == 0 {
 		t.Fatalf("tool events missing: %d events", len(evs))
 	}
 	piAuditAssertClean(t, evs)
+}
+
+// Without the launch token a bare token matches no credential shape, so the
+// masking really is the mapper's exact-value masking and not a pattern.
+func TestPiRPCAuditBareSessionTokenIsMaskedOnlyByTheMappersToken(t *testing.T) {
+	bare := `{"type":"extension_ui_request","method":"notify","message":"login with token ` + piAuditToken + `"}`
+	with := piAuditCapture(t, wsaudit.SessionHostedLead, piAuditToken, []string{bare})
+	if len(with) != 1 || strings.Contains(with[0].Out, piAuditToken) {
+		t.Fatalf("token kept despite the mapper's token: %+v", with)
+	}
+	without := piAuditCapture(t, wsaudit.SessionHostedLead, "", []string{bare})
+	if len(without) != 1 || !strings.Contains(without[0].Out, piAuditToken) {
+		t.Fatalf("control: the bare token should survive with no launch token: %+v", without)
+	}
 }

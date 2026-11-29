@@ -168,6 +168,9 @@ func (b PiRPCBackend) Start(ctx context.Context, spec StartSpec) (Process, error
 	cmd.Env = env
 
 	mapper := newPiRPCMapper(spec.SessionID, piHome, spec.Lead == nil)
+	if spec.MCPSession != nil {
+		mapper.sessionToken = spec.MCPSession.Token
+	}
 	if attach && spec.Dir != "" {
 		// The holder may have dropped replies the earlier daemon already wrote.
 		// Seed persisted reply identities and sequence watermarks once at

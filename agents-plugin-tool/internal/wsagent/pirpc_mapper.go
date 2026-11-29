@@ -139,6 +139,10 @@ type pirpcMapper struct {
 	finalStatsIDs map[string]struct{}
 	persisted     map[string]bool
 	now           func() int64
+	// sessionToken is the per-session MCP token the child was launched with
+	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
+	// an error body echoes it. Set once before the first line is mapped.
+	sessionToken string
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)

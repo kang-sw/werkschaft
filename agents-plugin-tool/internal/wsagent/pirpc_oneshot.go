@@ -1,6 +1,10 @@
 package wsagent
 
-import "strings"
+import (
+	"path/filepath"
+	"runtime"
+	"strings"
+)
 
 // pirpcOneShotEnvHome is the env var Pi reads its agent directory from.
 const pirpcOneShotEnvHome = "PI_CODING_AGENT_DIR"
@@ -53,8 +57,9 @@ func pirpcOneShotArgs(model, effort string) []string {
 // and the like never leak), or telemetry/version checks (pirpcEnv). The host's
 // PI_CODING_AGENT_DIR is kept, and when it is unset the resolved default home
 // is bound explicitly so the call never depends on a stray working-directory
-// lookup. One-shot dispatches through the builtin registration, which has no
-// account-slot resolver, so it always runs on the host's default home.
+// lookup. A backend bound to an account slot (PiRPCBackend.ResolveHome, reached
+// through Runner.RunOneShot) then overrides that home with the active slot's in
+// bindOneShotEnv; the package-level RunOneShot has no slot and keeps the host's.
 func pirpcOneShotEnv(env []string) []string {
 	out := pirpcEnv(StartSpec{Env: env})
 	for _, kv := range out {
@@ -66,4 +71,30 @@ func pirpcOneShotEnv(env []string) []string {
 		out = append(out, pirpcOneShotEnvHome+"="+home)
 	}
 	return out
+}
+
+var _ oneShotEnvBinder = PiRPCBackend{}
+
+// bindOneShotEnv points the one-shot child at the active account slot's Pi
+// home, where the slot's credentials (a managed login included) live. A backend
+// with no slot resolver, or a slot that resolves to no home, leaves env as the
+// host's. The replacement matches the variable's name the way the platform's
+// environment does (case-insensitively on Windows).
+func (b PiRPCBackend) bindOneShotEnv(env []string) []string {
+	if b.ResolveHome == nil {
+		return env
+	}
+	home := strings.TrimSpace(b.ResolveHome())
+	if home == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == pirpcOneShotEnvHome || runtime.GOOS == "windows" && strings.EqualFold(name, pirpcOneShotEnvHome) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, pirpcOneShotEnvHome+"="+filepath.Clean(home))
 }
