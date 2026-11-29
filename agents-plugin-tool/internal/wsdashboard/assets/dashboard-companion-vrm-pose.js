@@ -662,6 +662,7 @@
     if (activePhoneStage === "pickup" || activePhoneStage === "typing") {
       return {
         targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
+        // Pickup cues blend into the live screen aim with the grip weight.
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
         exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }
