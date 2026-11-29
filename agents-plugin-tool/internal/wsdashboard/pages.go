@@ -34,7 +34,10 @@ var dashboardFS embed.FS
 // These are ordered source fragments, not independently loaded scripts or
 // stylesheets. Joining without separators preserves the original single IIFE,
 // declaration hoisting, initialization order, CSS cascade and asset identity.
+// dashboard-desktop-caps.js is its own IIFE ahead of the page IIFE, so
+// window.WsDesktopCaps exists for every fragment after it.
 var dashboardScriptFiles = []string{
+	"dashboard-desktop-caps.js",
 	"dashboard.js",
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
@@ -132,6 +135,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-shell-bridge.js",
 	"dashboard-native-browser.js",
 	"dashboard-lifecycle.js",
+	"dashboard-runtime-update.js",
 	"dashboard-voice-ptt.js",
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
@@ -753,7 +757,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			CompanionCSS:      template.CSS(get("dashboard-companion.css")),
 			CompanionVrmFile:  companionVrmName,
 			SettingsCSS:       template.CSS(get("dashboard-settings.css") + "\n" + optional("dashboard-settings-extras.css") + "\n" + get("dashboard-settings-tiers.css") + "\n" + get("dashboard-settings-tiers-graph.css") + "\n" + get("dashboard-settings-preferences.css") + "\n" + get("dashboard-settings-account.css") + "\n" + get("dashboard-settings-account-native.css") + "\n" + get("dashboard-settings-voice.css") + "\n" + get("dashboard-settings-companion.css")),
-			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" + get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
+			SettingsScript:    template.JS(get("hold-confirm.js") + "\n;\n" + optional("dashboard-settings-extras.js") + "\n;\n" + get("dashboard-settings-combobox.js") + "\n;\n" + get("dashboard-settings-tiers-model.js") + "\n;\n" + get("dashboard-settings-tiers-graph.js") + "\n;\n" + get("dashboard-settings-tiers-drag.js") + "\n;\n" + get("dashboard-settings-tiers-inspector.js") + "\n;\n" + get("dashboard-settings-tiers.js") + "\n;\n" + get("dashboard-settings-preferences.js") + "\n;\n" + get("dashboard-desktop-caps.js") + "\n;\n" + get("dashboard-voice-native.js") + "\n;\n" +get("dashboard-settings-account-shared.js") + "\n;\n" + get("dashboard-settings-account-harness.js") + "\n;\n" + get("dashboard-settings-account-runtime.js") + "\n;\n" + get("dashboard-settings-account-pirpc-pty.js") + "\n;\n" + get("dashboard-settings-account-pirpc-picker.js") + "\n;\n" + get("dashboard-settings-account-pirpc-native.js") + "\n;\n" + get("dashboard-settings-account-pirpc.js") + "\n;\n" + get("dashboard-settings-account.js") + "\n;\n" + get("dashboard-settings-voice-model.js") + "\n;\n" + get("dashboard-settings-voice.js") + "\n;\n" + get("dashboard-settings-companion-agents.js") + "\n;\n" + get("dashboard-settings-companion.js") + "\n;\n" + get("dashboard-settings-companion-packs.js") + "\n;\n" + get("dashboard-settings-companion-sources.js") + "\n;\n" + get("dashboard-settings-companion-soul.js") + "\n;\n" + get("dashboard-settings-companion-memory-queue.js") + "\n;\n" + get("dashboard-settings-rows.js") + "\n;\n" + get("dashboard-settings-tier-matrix.js") + "\n;\n" + get("dashboard-settings-nav.js") + "\n;\n" + get("dashboard-settings.js")),
 			SettingsCatalog:   template.JS(get("dashboard-settings-catalog.json")),
 			OverviewScript:    template.JS(get("overview.js")),
 			CardsScript:       template.JS(cardsJoined),
