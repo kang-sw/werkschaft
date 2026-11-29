@@ -4,7 +4,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
-	"strings"
+	"regexp"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
 )
@@ -23,16 +23,23 @@ var generatedFS embed.FS
 // and under a dev source root alike.
 const generatedAssetDir = "generated"
 
+// generatedModuleName is the allow-list for module names: a bare *.mjs file
+// name. It rejects separators, drive and stream syntax (Windows "x.mjs:s"),
+// PLACEHOLDER and anything else the build does not emit.
+var generatedModuleName = regexp.MustCompile(`^[A-Za-z0-9._-]+\.mjs$`)
+
 // generatedAsset returns the compiled module name (a bare file name such as
-// "format-bytes.mjs"): from the dev source root when dev assets are on, so a
-// `node build.mjs --watch` rebuild shows on the next request, otherwise from
-// the embedded copy. A missing module reports fs.ErrNotExist.
+// "format-bytes.mjs"). With dev assets on it reads only the dev source root, so
+// a `node build.mjs --watch` rebuild shows on the next request and a module
+// missing there is an error, with no fallback to the embedded copy; otherwise
+// it reads the embedded copy. A missing module reports fs.ErrNotExist. Each
+// call returns a fresh copy of the bytes: consumers cache them.
 func generatedAsset(name string) ([]byte, error) {
 	return generatedAssetFrom(devAssets.Load(), name)
 }
 
 func generatedAssetFrom(root *wsdevassets.Root, name string) ([]byte, error) {
-	if name == "" || name == "PLACEHOLDER" || strings.ContainsAny(name, `/\`) || !fs.ValidPath(name) {
+	if !generatedModuleName.MatchString(name) {
 		return nil, fmt.Errorf("generated asset %q: %w", name, fs.ErrInvalid)
 	}
 	if root != nil {

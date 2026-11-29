@@ -6,13 +6,15 @@
 //   node build.mjs            build once
 //   node build.mjs --check    compile in memory only; write nothing
 //   node build.mjs --watch    rebuild on every source change
-//   node build.mjs --install  first run `npm ci` when node_modules is missing
-//                             or older than package-lock.json
+//   node build.mjs --install  first run `npm ci` unless node_modules matches
+//                             package.json, package-lock.json, OS and CPU
+//                             (never with --check)
 //
-// Type checking is `tsc --noEmit` (npm run typecheck); esbuild only strips
-// types, so a build never reports type errors by itself.
+// Type checking is `npm run typecheck` (tsc, browser and test configs);
+// esbuild only strips types, so a build never reports type errors by itself.
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,22 +30,36 @@ if (unknown.length > 0 || (args.has("--check") && args.has("--watch"))) {
   process.exit(2);
 }
 
+// The stamp binds node_modules to the inputs and platform it was installed for;
+// mtimes survive neither a git checkout nor a cache restore.
+function installStamp() {
+  const hash = createHash("sha256");
+  for (const name of ["package.json", "package-lock.json"]) {
+    hash.update(fs.readFileSync(path.join(frontendDir, name)));
+    hash.update("\0");
+  }
+  hash.update(`${process.platform}/${process.arch}`);
+  return hash.digest("hex");
+}
+
 function installIfStale() {
-  const stamp = path.join(frontendDir, "node_modules", ".package-lock.json");
-  const lock = path.join(frontendDir, "package-lock.json");
-  if (fs.existsSync(stamp) && fs.statSync(stamp).mtimeMs >= fs.statSync(lock).mtimeMs) {
+  const stampFile = path.join(frontendDir, "node_modules", ".ws-install-stamp");
+  const stamp = installStamp();
+  if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8").trim() === stamp) {
     return;
   }
   console.log("frontend: npm ci");
-  const proc = spawnSync("npm", ["ci", "--no-audit", "--no-fund"], {
-    cwd: frontendDir,
-    stdio: "inherit",
-    shell: process.platform === "win32", // npm is npm.cmd there
-  });
+  const flags = ["--no-audit", "--no-fund"];
+  // Under `npm run`, npm_execpath is npm's own script: run it with this node.
+  // Otherwise one shell string, since args plus shell:true is DEP0190.
+  const proc = process.env.npm_execpath
+    ? spawnSync(process.execPath, [process.env.npm_execpath, "ci", ...flags], { cwd: frontendDir, stdio: "inherit" })
+    : spawnSync(`npm ci ${flags.join(" ")}`, { cwd: frontendDir, stdio: "inherit", shell: true });
   if (proc.status !== 0) {
     console.error("frontend: npm ci failed");
     process.exit(proc.status ?? 1);
   }
+  fs.writeFileSync(stampFile, stamp + "\n");
 }
 
 function entryPoints() {
@@ -64,10 +80,19 @@ function pruneStale(entries) {
   }
 }
 
-if (args.has("--install")) {
+if (args.has("--install") && !args.has("--check")) {
   installIfStale();
 }
-const esbuild = await import("esbuild");
+let esbuild;
+try {
+  esbuild = await import("esbuild");
+} catch (err) {
+  if (err?.code !== "ERR_MODULE_NOT_FOUND") {
+    throw err;
+  }
+  console.error("frontend: esbuild is not installed; run `node build.mjs --install` (or `npm ci`) in " + frontendDir);
+  process.exit(1);
+}
 
 const entries = entryPoints();
 const options = {

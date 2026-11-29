@@ -57,6 +57,10 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	if _, err := generatedAssetFrom(root, "dev-probe.mjs"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing dev module: got %v, want fs.ErrNotExist", err)
 	}
+	// Dev assets never fall back to the embedded copy, which may hold the seed.
+	if _, err := generatedAssetFrom(root, seedGeneratedModule); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("dev root without %s: got %v, want fs.ErrNotExist", seedGeneratedModule, err)
+	}
 	// A rebuild between requests is visible: dev assets read the disk each time.
 	for _, body := range []string{"export const v = 1;\n", "export const v = 2;\n"} {
 		if err := os.WriteFile(filepath.Join(genDir, "dev-probe.mjs"), []byte(body), 0o644); err != nil {
@@ -67,7 +71,7 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 			t.Fatalf("dev module = %q, %v; want %q", got, err, body)
 		}
 	}
-	for _, name := range []string{"", "../dashboard.js", "sub/x.mjs", `sub\x.mjs`} {
+	for _, name := range []string{"", "../dashboard.js", "sub/x.mjs", `sub\x.mjs`, "x.mjs:s", "x.js", "PLACEHOLDER", "x.mjs "} {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("name %q: got %v, want fs.ErrInvalid", name, err)
 		}

@@ -1,5 +1,6 @@
 """Tests for scripts/dev.py's frontend build step."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -29,12 +30,20 @@ class FrontendBuildTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "frontend build exited 1"):
                 dev.build_frontend()
 
-    def test_build_frontend_without_node_skips_with_a_notice(self):
-        with mock.patch.object(dev.shutil, "which", return_value=None), \
-             mock.patch.object(dev.subprocess, "run") as run, mock.patch("builtins.print") as out:
-            dev.build_frontend()
-        run.assert_not_called()
-        self.assertIn("node is not on PATH", out.call_args.args[0])
+    def test_build_frontend_without_node_warns_accurately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for names, expect in (([], "no generated module is present"),
+                                  (["format-bytes.mjs"], "format-bytes.mjs")):
+                for name in names:
+                    (Path(tmp) / name).write_text("export {};\n")
+                with self.subTest(names=names), \
+                     mock.patch.object(dev, "GENERATED_DIR", Path(tmp)), \
+                     mock.patch.object(dev.shutil, "which", return_value=None), \
+                     mock.patch.object(dev.subprocess, "run") as run, mock.patch("builtins.print") as out:
+                    dev.build_frontend()
+                    run.assert_not_called()
+                    self.assertIn("node is not on PATH", out.call_args.args[0])
+                    self.assertIn(expect, out.call_args.args[0])
 
 
 if __name__ == "__main__":

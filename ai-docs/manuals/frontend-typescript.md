@@ -23,9 +23,9 @@ change.
 | `frontend/src/<name>.ts` | One entry per top-level non-test file; becomes `generated/<name>.mjs`. |
 | `frontend/src/**/*.test.ts` | `node:test` unit tests, run on the `.ts` directly (Node type stripping). |
 | `frontend/build.mjs` | esbuild bundle (ESM, es2022) of every entry. |
-| `frontend/tsconfig.json` | `tsc --noEmit` only; esbuild strips types and reports none. |
+| `frontend/tsconfig.json`, `tsconfig.test.json` | `tsc` only; browser modules get no Node globals, tests do. esbuild strips types and reports none. |
 | `internal/wsdashboard/assets/generated/` | Build output, git-ignored. Only `PLACEHOLDER` is tracked. |
-| `internal/wsdashboard/generated_assets.go` | `generatedAsset(name)`: dev root first, then the embedded copy. |
+| `internal/wsdashboard/generated_assets.go` | `generatedAsset(name)`: the dev root when dev assets are on, else the embedded copy. |
 
 Shared code lives in subdirectories of `src/` (for example `src/lib/`) so it is
 not mistaken for an entry. Spell relative imports with the `.ts` extension; the
@@ -38,10 +38,10 @@ Run from `agents-plugin-tool/frontend/`:
 | Command | Does |
 | --- | --- |
 | `npm ci` | Install the pinned toolchain (esbuild, typescript, @types/node). |
-| `npm run verify` | `tsc --noEmit` plus the unit tests. CI and release run it. |
-| `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first when stale. |
+| `npm run verify` | `tsc` on `tsconfig.json` (browser modules, no Node types) and `tsconfig.test.json` (tests, Node types), plus the unit tests. CI and release run it. |
+| `node build.mjs [--install]` | Build once; `--install` runs `npm ci` first unless a content stamp (package files, OS, CPU) matches. |
 | `node build.mjs --watch` | Rebuild on save; with dev assets on, the next request serves it. |
-| `node build.mjs --check` | Compile in memory, write nothing. |
+| `node build.mjs --check` | Compile in memory, write nothing, never installs. |
 
 A full build takes tens of milliseconds.
 
@@ -52,8 +52,9 @@ none. `go build` and `go test` never invoke Node, so the build must already
 have run when a binary embeds modules:
 
 - `scripts/dev.py` (`rerun daemon`) builds the frontend before either go build.
-  With no `node` on PATH it prints a notice and keeps the last output.
-- `build-release-assets.sh` and the Windows smoke jobs build it before go build.
+  With no `node` on PATH it warns, saying whether any generated module is present.
+- `build-release-assets.sh` and the Windows smoke jobs build it before go build
+  and assert the seed module exists and is non-empty.
 - `ws-mcp-CI` builds it, runs `verify`, and sets `WS_REQUIRE_FRONTEND_BUILD=1`
   so the Go smoke test fails, instead of skipping, if a module is missing.
 - A clean checkout that skips the build still compiles and passes `go test`:
@@ -64,9 +65,11 @@ have run when a binary embeds modules:
 
 ## Consuming a module
 
-Read it with `generatedAsset("<name>.mjs")` and serve it like the other
-lazy-loaded ES modules (content-hashed name, behind the access guard; see
-`companion_vrm_asset.go`). Add a tracked Go test that reads the module through
+Read it with `generatedAsset("<name>.mjs")`. With dev assets on it reads only
+the dev root, so a module missing there is an error, not a fallback to the
+embedded copy. Each call returns a fresh copy of the bytes; cache them. Serve
+it like the other lazy-loaded ES modules (content-hashed name, behind the
+access guard; see `companion_vrm_asset.go`). Add a tracked Go test that reads the module through
 `generatedAssetFrom` with a temp dev root, as `generated_assets_test.go` does,
 so the test does not depend on a build having run.
 

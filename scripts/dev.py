@@ -4,7 +4,7 @@
     python scripts/dev.py rerun daemon [--local | --staged PATH] [--no-seed] [--health-window SECONDS]
 
 `rerun daemon` first compiles the TypeScript frontend (agents-plugin-tool/frontend,
-into the git-ignored assets/generated/; skipped with a notice when node is
+into the git-ignored assets/generated/; skipped with a warning when node is
 absent), then builds agents-plugin-tool/cmd/ws-mcp from the working tree
 (cross-built on the sys_lock remote w5090 by default, `go build` here with
 --local, or reusing an already-staged binary with --staged PATH), stages it
@@ -43,6 +43,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 TOOL_DIR = REPO / "agents-plugin-tool"
 FRONTEND_DIR = TOOL_DIR / "frontend"
+GENERATED_DIR = TOOL_DIR / "internal" / "wsdashboard" / "assets" / "generated"
 LAUNCHER = REPO / "agents-plugin" / "bin" / "ws-mcp-launcher.py"
 RUNTIME_CONTRACT = REPO / "agents-plugin" / "runtime.json"
 
@@ -184,8 +185,13 @@ def build_frontend() -> None:
     """
     node = shutil.which("node")
     if not node:
-        print("notice: node is not on PATH; skipping the frontend build "
-              "(assets/generated/ keeps its last output)")
+        present = sorted(p.name for p in GENERATED_DIR.glob("*.mjs"))
+        if present:
+            print(f"warning: node is not on PATH; skipping the frontend build, so the "
+                  f"daemon embeds the last output ({', '.join(present)}) and may be stale")
+        else:
+            print("warning: node is not on PATH; skipping the frontend build, and no "
+                  "generated module is present: the daemon embeds none")
         return
     proc = subprocess.run([node, str(FRONTEND_DIR / "build.mjs"), "--install"],
                           cwd=str(FRONTEND_DIR), check=False)
