@@ -65,12 +65,11 @@ func guideMessage(d *Daemon, name, s string) (string, error) {
 	return d.redactDaemonSecrets(strings.TrimSpace(stripGuideControls(s, true))), nil
 }
 
-func guideLabel(name, s string) (string, error) {
-	s = strings.TrimSpace(stripGuideControls(s, false))
+func guideLabel(d *Daemon, name, s string) (string, error) {
 	if utf8.RuneCountInString(s) > daemonHighlightLabelMaxRunes {
 		return "", guideInvalid("%s exceeds %d characters", name, daemonHighlightLabelMaxRunes)
 	}
-	return s, nil
+	return d.redactDaemonSecrets(strings.TrimSpace(stripGuideControls(s, false))), nil
 }
 
 // put validates one optional step field and stores it in out when non-empty.
@@ -92,7 +91,7 @@ func (f guideStepFields) put(d *Daemon, out map[string]any) error {
 		}
 	}
 	for _, l := range []struct{ key, val string }{{"next_label", f.NextLabel}, {"finish_label", f.FinishLabel}} {
-		v, err := guideLabel(l.key, l.val)
+		v, err := guideLabel(d, l.key, l.val)
 		if err != nil {
 			return err
 		}

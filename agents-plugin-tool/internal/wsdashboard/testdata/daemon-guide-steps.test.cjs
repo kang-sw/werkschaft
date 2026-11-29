@@ -113,6 +113,8 @@ function rig() {
       const slot = slots.get(id);
       if (!slot) return 0;
       slots.delete(id);
+      slot.spot.remove();
+      slot.card.remove();
       hk("cleared", slot, reason);
       return 1;
     }
@@ -127,11 +129,11 @@ function rig() {
       }
       const action = String(params.action || "");
       const id = String(params.id || "default");
-      if (action === "clear_all") { const n = slots.size; slots.clear(); return { payload: { cleared: n } }; }
+      if (action === "clear_all") { const ids = [...slots.keys()]; ids.forEach((k) => I.clearSlot(k)); return { payload: { cleared: ids.length } }; }
       if (action === "clear") return { payload: { cleared: I.clearSlot(id) } };
       if (params.target && params.target.selector === "#missing") return { error: "target_not_found" };
       shows.push({ id, selector: params.target && params.target.selector, comment: params.comment });
-      const slot = slots.get(id) || { id };
+      const slot = slots.get(id) || { id, spot: layer.appendChild(Object.assign(new El("div"), { className: "dg-spot" })), card: layer.appendChild(Object.assign(new El("div"), { className: "dg-card" })) };
       slots.set(id, slot);
       return { payload: { visible: true } };
     }
@@ -353,48 +355,167 @@ test("dismiss, brain clear, and clear_all tear the script down without leaks", (
 test("the companion answers guide states at 0ms and releases everything", () => {
   const clk = clock();
   const roots = [new El("div")];
-  const gestures = [];
+  const played = []; // what the stubbed companion stage actually animated
+  const rejected = [];
   const docListeners = {};
   const removed = [];
+  // The stub enforces the live contract: ws-companion-command is answered only for
+  // sessionId "*" with VRM_EXPRESSIONS ids, a BUILTIN_VRM_GESTURES gesture, and a
+  // directed ttl in [1000, 15000]; an unknown field is dropped like directedCommand.
+  const EXPRESSIONS = new Set(["idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"]);
+  const BUILTIN = new Set(["knock_startle", "annoyed_tap", "wakeup_jolt", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"]);
+  const stage = (d) => {
+    if (d.sessionId !== "*") return rejected.push(["session", d.sessionId]);
+    if (d.expression != null && !EXPRESSIONS.has(d.expression)) return rejected.push(["expression", d.expression]);
+    if (d.gesture != null && !BUILTIN.has(d.gesture)) return rejected.push(["gesture", d.gesture]);
+    if (!(d.ttl_ms >= 1000 && d.ttl_ms <= 15000)) return rejected.push(["ttl", d.ttl_ms]);
+    played.push(d.expression || d.gesture);
+  };
   const document = {
     querySelectorAll: () => roots,
     addEventListener(t, f) { docListeners[t] = f; },
-    removeEventListener(t, f) { removed.push([t, f]); }
+    removeEventListener(t, f) { removed.push([t, f]); },
+    dispatchEvent(ev) { if (ev.type === "ws-companion-command") stage(ev.detail); return true; }
   };
-  const C = { triggerGesture(n) { gestures.push(n); return true; }, wakeStage() { gestures.push("wake"); } };
+  const woke = [];
+  const C = {
+    triggerGesture(n) { if (!BUILTIN.has(n)) return false; played.push(n); return true; },
+    wakeStage() { woke.push(1); }
+  };
+  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
   roots.forEach((n) => { n.removeAttribute = (k) => { delete n.attrs[k]; }; });
   clk.advance(1000);
-  const ctx = { document, Date: { now: clk.now }, setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, window: { WsCompanion: C } };
+  const ctx = { document, CustomEvent, Date: { now: clk.now }, setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, window: { WsCompanion: C } };
   vm.runInNewContext(read("dashboard-companion-guide.js"), ctx, { filename: "dashboard-companion-guide.js" });
   assert.equal(typeof docListeners["ws:guide-state"], "function");
   const fire = (state) => docListeners["ws:guide-state"]({ detail: { state } });
 
   fire("start");
   assert.equal(roots[0].attrs["data-guide"], "active");
-  assert.deepEqual(gestures, ["point", "wake"]);
+  assert.deepEqual(played, ["focused"], "a real VRM expression beat plays");
+  assert.equal(woke.length, 1, "the stage is woken");
   clk.advance(400);
   fire("prep");
   assert.equal(roots[0].attrs["data-guide"], "prep");
-  assert.deepEqual(gestures, ["point", "wake"], "preparing is an aura only, no gesture");
+  assert.deepEqual(played, ["focused"], "preparing is an aura only, no beat");
   fire("end");
   assert.equal(roots[0].attrs["data-guide"], undefined);
   assert.equal(clk.pending(), 0);
   clk.advance(400);
   fire("finish");
   assert.equal(roots[0].attrs["data-guide"], "finish");
-  assert.equal(gestures.includes("wave"), true);
+  assert.equal(played.at(-1), "happy");
   clk.advance(2000);
   assert.equal(roots[0].attrs["data-guide"], undefined, "the finish aura expires on its own");
   clk.advance(400);
   fire("off_target");
-  clk.advance(400);
+  assert.equal(played.at(-1), "oo");
+  clk.advance(100);
   fire("after_click");
-  assert.equal(gestures.filter((g) => g === "headrub").length, 1);
+  assert.equal(played.at(-1), "oo", "beats inside the gesture gap are rate limited");
+  assert.deepEqual(rejected, [], "the stage never rejected a guide beat");
+  assert.equal(C.triggerGesture("point"), false, "the stub rejects names the VRM rig does not handle");
   C.guideReflex.dispose();
   assert.equal(removed.length, 1);
   assert.equal(removed[0][0], "ws:guide-state");
   assert.equal(roots[0].attrs["data-guide"], undefined);
   assert.equal(clk.pending(), 0, "dispose leaves no timer behind");
+});
+
+test("a [next, click] two-step script keeps the click handoff on its last step", () => {
+  const r = rig();
+  r.G.highlight({
+    action: "show", id: "g",
+    steps: [
+      { target: sel("#a"), message: "Overview" },
+      { target: sel("#open"), message: "Click Open", interaction: "click", next_prep_message: "Opening…" }
+    ]
+  });
+  hud(r).find("dg-hud-next").click();
+  const h = hud(r);
+  assert.equal(r.G.script().step, 2);
+  assert.equal(h.find("dg-hud-finish").hidden, true, "an explicit click step is not auto-finalized");
+  assert.equal(h.find("dg-hud-next").hidden, true);
+  assert.equal(r.states.at(-1).final, false);
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 1, clientY: 1 });
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason, e.step, e.total]), [["guide_step", "click", 2, 2]]);
+  assert.equal(h.find("dg-hud-status-text").textContent, "Opening…");
+  assert.equal(r.states.at(-1).state, "prep");
+
+  const f = rig();
+  f.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b"), interaction: "click", is_final: true }] });
+  hud(f).find("dg-hud-next").click();
+  assert.equal(hud(f).find("dg-hud-finish").hidden, false, "is_final still finalizes a click step");
+});
+
+test("a failed same-id supersede leaves no stranded spotlight or card", () => {
+  const r = rig();
+  r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  assert.equal(r.layer.all("dg-spot").length, 1);
+  const res = r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#missing") }, { target: sel("#c") }] });
+  assert.equal(res.error, "target_not_found");
+  assert.equal(r.G.script(), null);
+  assert.equal(r.slots.size, 0);
+  assert.equal(r.layer.all("dg-spot").length, 0);
+  assert.equal(r.layer.all("dg-card").length, 0);
+  assert.equal(hud(r), null);
+
+  const s = rig();
+  s.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  const plain = s.G.highlight({ action: "show", id: "g", target: sel("#missing"), style: "spotlight" });
+  assert.equal(plain.error, "target_not_found");
+  assert.equal(s.slots.size, 0, "a plain same-id miss also clears the old slot");
+  assert.equal(s.layer.all("dg-spot").length + s.layer.all("dg-card").length, 0);
+  assert.equal(hud(s), null);
+  assert.equal(s.clk.pending(), 0);
+
+  const ok = rig();
+  ok.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  ok.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#c") }, { target: sel("#d") }] });
+  assert.equal(ok.layer.all("dg-spot").length, 1, "a successful same-id supersede reuses the slot");
+  assert.equal(ok.G.script().step, 1);
+});
+
+test("ESC during prep dismisses the HUD like the close button", () => {
+  const r = rig();
+  show(r, { next_prep_message: "Opening…" });
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 1, clientY: 1 });
+  assert.equal(r.slots.size, 0);
+  assert.equal(r.hooks.hold(), true, "the HUD holds the key hooks while preparing");
+  assert.equal(r.hooks.escape(), true);
+  assert.equal(hud(r), null);
+  assert.equal(r.G.script(), null);
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason]), [["guide_step", "click"], ["guide_finished", "dismissed"]]);
+  assert.equal(r.states.at(-1).state, "end");
+  assert.equal(r.clk.pending(), 0);
+  assert.equal(r.hooks.escape(), false, "nothing left to dismiss");
+
+  const s = rig();
+  s.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  assert.equal(s.hooks.escape(), false, "outside prep the spotlight owns ESC");
+});
+
+test("the companion reflex degrades safely with no companion event support", () => {
+  const roots = [new El("div")];
+  roots.forEach((n) => { n.removeAttribute = (k) => { delete n.attrs[k]; }; });
+  let listener;
+  const document = {
+    querySelectorAll: () => roots,
+    addEventListener(t, f) { listener = f; },
+    removeEventListener() {},
+    dispatchEvent() { throw new Error("unmounted"); }
+  };
+  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  const clk = clock();
+  const ctx = { document, CustomEvent, Date: { now: clk.now }, setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, window: { WsCompanion: {} } };
+  vm.runInNewContext(read("dashboard-companion-guide.js"), ctx, { filename: "dashboard-companion-guide.js" });
+  assert.doesNotThrow(() => listener({ detail: { state: "start" } }));
+  assert.equal(roots[0].attrs["data-guide"], "active", "the aura still shows");
+  const bare = { document: Object.assign({}, document, { dispatchEvent() { return true; } }), Date: { now: clk.now }, setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, window: { WsCompanion: {} } };
+  vm.runInNewContext(read("dashboard-companion-guide.js"), bare, { filename: "dashboard-companion-guide.js" });
+  assert.doesNotThrow(() => bare.window.WsCompanion.guideReflex.onState({ detail: { state: "finish" } }));
+  bare.window.WsCompanion.guideReflex.dispose();
+  ctx.window.WsCompanion.guideReflex.dispose();
 });
 
 test("every locale ships the guide HUD labels", () => {

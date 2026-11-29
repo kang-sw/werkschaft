@@ -147,6 +147,11 @@ type guideBatch struct {
 	perName map[string]int
 	last    guideEvent
 	count   int
+	// Script progress is sticky: a non-script UI event coalesced after a
+	// guide_step/guide_finished keeps its step, total and reason; a newer script
+	// event replaces them.
+	step, total int
+	reason      string
 }
 
 type guideMonitor struct {
@@ -476,6 +481,9 @@ func (r *guideMonitorRegistry) ingest(ev guideEvent) {
 		b.perName[ev.Name]++
 		b.count++
 		b.last = ev
+		if ev.Step != 0 || ev.Total != 0 || ev.Reason != "" {
+			b.step, b.total, b.reason = ev.Step, ev.Total, ev.Reason
+		}
 	}
 }
 
@@ -567,9 +575,9 @@ func (r *guideMonitorRegistry) flush(m *guideMonitor, b *guideBatch) {
 		Section:        b.last.Section,
 		Modal:          b.last.Modal,
 		HighlightID:    b.last.HighlightID,
-		Step:           b.last.Step,
-		Total:          b.last.Total,
-		Reason:         b.last.Reason,
+		Step:           b.step,
+		Total:          b.total,
+		Reason:         b.reason,
 		CoalescedCount: b.count,
 		RemainingSec:   m.remainingSec(now),
 	}

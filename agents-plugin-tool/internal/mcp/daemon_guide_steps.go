@@ -87,6 +87,9 @@ func parseHighlightGuideFields(args map[string]any, req *wsdashboard.DaemonHighl
 	if !ok {
 		return fmt.Errorf("%s: steps must be an array of objects", daemonHighlightTool)
 	}
+	if len(list) == 0 {
+		return fmt.Errorf("%s: steps must not be empty (omit it for a single step)", daemonHighlightTool)
+	}
 	for i, item := range list {
 		step, err := parseHighlightStep(item, i)
 		if err != nil {

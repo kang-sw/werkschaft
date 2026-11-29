@@ -93,6 +93,20 @@ func TestDaemonHighlightHybridArgsAreValidatedBeforeTheHost(t *testing.T) {
 	}
 }
 
+// An explicit empty steps array is rejected up front instead of silently
+// falling back to the single-step fields.
+func TestDaemonHighlightEmptyStepsRejected(t *testing.T) {
+	s, key, _, host := bodyGuideConnection(t, wsagent.BackendClaude)
+	before := host.highlightCalls
+	res := callToolOnce(t, s, 40, daemonHighlightTool, highlightArgs(key, map[string]any{"steps": []any{}}))
+	if !toolIsError(t, res) || !strings.Contains(res, "steps must not be empty") {
+		t.Fatalf("empty steps accepted or wrong error: %s", res)
+	}
+	if host.highlightCalls != before {
+		t.Fatal("empty steps reached the host")
+	}
+}
+
 func TestDaemonHighlightSchemaDeclaresHybridFields(t *testing.T) {
 	s, _, _, _ := bodyGuideConnection(t, wsagent.BackendClaude)
 	spec := callToolsList(t, s)

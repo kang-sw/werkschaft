@@ -146,7 +146,7 @@ func TestDaemonHighlightStepsRedactSecrets(t *testing.T) {
 	d.endpoint.Token = "tok-guide-secret-123"
 	seen := answerBridge(t, d, tab, okHighlightReply)
 	if _, err := d.DaemonHighlight(context.Background(), DaemonHighlightRequest{
-		Action: "show", Steps: []DaemonHighlightStep{{Selector: "#a", Message: "use tok-guide-secret-123", AfterClickMessage: "tok-guide-secret-123"}},
+		Action: "show", NextLabel: "tok-guide-secret-123", Steps: []DaemonHighlightStep{{Selector: "#a", Message: "use tok-guide-secret-123", AfterClickMessage: "tok-guide-secret-123", FinishLabel: "tok-guide-secret-123"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -156,13 +156,26 @@ func TestDaemonHighlightStepsRedactSecrets(t *testing.T) {
 	}
 }
 
+// Label length is judged on the raw input, before control characters are
+// stripped, exactly like guideMessage.
+func TestGuideLabelLengthChecksRawInput(t *testing.T) {
+	d, _ := guideStepsDaemon(t)
+	padded := strings.Repeat("\u0007", daemonHighlightLabelMaxRunes) + "ok"
+	if _, err := guideLabel(d, "finish_label", padded); guideErrCode(err) != "invalid_request" {
+		t.Fatalf("control-padded label accepted: %v", err)
+	}
+	if v, err := guideLabel(d, "finish_label", "  Done\u0007 "); err != nil || v != "Done" {
+		t.Fatalf("guideLabel = %q, %v", v, err)
+	}
+}
+
 func TestGuideMonitorScriptEventsAreOptInAndStructural(t *testing.T) {
 	d := &Daemon{dir: t.TempDir()}
 	tab := d.daemonBridge.newStream("tab-1", true, true)
 	h := newGuideHarness(t, d)
 	tab.handleFrame(`{"event":"tab-heartbeat","tab_id":"tab-1","visible":true,"focused":true,"active_route":"/s/a"}`)
 
-	// The default event set stays the original five; script events are opt-in.
+	// The default event set stays the original six; script events are opt-in.
 	st := mustStart(t, h, "owner1", DaemonMonitorRequest{})
 	for _, e := range st.Events {
 		if e == "guide_step" || e == "guide_finished" {
@@ -203,8 +216,71 @@ func TestGuideMonitorScriptEventsAreOptInAndStructural(t *testing.T) {
 	}
 
 	// The step fields never ride on the original event names.
+	mustStart(t, h, "owner1", DaemonMonitorRequest{Events: []string{"highlight_clicked"}})
+	before := len(h.deliveries())
 	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"highlight_clicked","step":2,"total":3,"reason":"click"}`)
+	h.clock.Advance(time.Second)
+	got = h.deliveries()
+	if len(got) != before+1 {
+		t.Fatalf("highlight_clicked deliveries = %v", got)
+	}
+	m = decodeGuideBody(t, got[len(got)-1].body)
+	if m["event"] != "highlight_clicked" || m["step"] != nil || m["total"] != nil || m["reason"] != nil {
+		t.Fatalf("highlight_clicked carried script fields: %v", m)
+	}
 	if _, err := h.reg.handle(DaemonMonitorRequest{Owner: "owner1", Action: "start", Events: []string{"nope"}}); err == nil {
 		t.Fatal("unknown event name accepted")
+	}
+}
+
+// A click that advances the script and also opens a modal lands both events in
+// one debounce window: the flushed frame keeps the script's step/total/reason.
+func TestGuideMonitorBatchKeepsScriptFieldsAcrossUIEvents(t *testing.T) {
+	d := &Daemon{dir: t.TempDir()}
+	tab := d.daemonBridge.newStream("tab-1", true, true)
+	h := newGuideHarness(t, d)
+	tab.handleFrame(`{"event":"tab-heartbeat","tab_id":"tab-1","visible":true,"focused":true,"active_route":"/s/a"}`)
+	mustStart(t, h, "owner1", DaemonMonitorRequest{Events: []string{"guide_step", "guide_finished", "modal_opened", "tab_switched"}})
+
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"guide_step","highlight_id":"tour","step":2,"total":3,"reason":"click"}`)
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"modal_opened","modal":"settings"}`)
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"tab_switched","section":"files"}`)
+	h.clock.Advance(time.Second)
+	got := h.deliveries()
+	if len(got) != 1 {
+		t.Fatalf("coalesced deliveries = %v", got)
+	}
+	m := decodeGuideBody(t, got[0].body)
+	if m["event"] != "tab_switched" || m["step"] != float64(2) || m["total"] != float64(3) || m["reason"] != "click" {
+		t.Fatalf("script fields lost across coalescing: %v", m)
+	}
+	if m["coalesced_count"] != float64(3) || m["section"] != "files" {
+		t.Fatalf("coalesced frame = %v", m)
+	}
+
+	// A newer script event in the same window replaces the sticky fields, and a
+	// batch with no script event carries none.
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"guide_step","highlight_id":"tour","step":1,"total":3,"reason":"next"}`)
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"modal_opened","modal":"x"}`)
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"guide_finished","step":3,"total":3,"reason":"finished"}`)
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"modal_opened","modal":"y"}`)
+	h.clock.Advance(time.Second)
+	got = h.deliveries()
+	if len(got) != 2 {
+		t.Fatalf("second batch deliveries = %v", got)
+	}
+	m = decodeGuideBody(t, got[1].body)
+	if m["step"] != float64(3) || m["total"] != float64(3) || m["reason"] != "finished" {
+		t.Fatalf("newer script event not kept: %v", m)
+	}
+	tab.handleFrame(`{"event":"guide-monitor-event","tab_id":"tab-1","monitor_event":"modal_opened","modal":"z"}`)
+	h.clock.Advance(time.Second)
+	got = h.deliveries()
+	if len(got) != 3 {
+		t.Fatalf("third batch deliveries = %v", got)
+	}
+	m = decodeGuideBody(t, got[2].body)
+	if m["step"] != nil || m["total"] != nil || m["reason"] != nil {
+		t.Fatalf("stale script fields leaked into a fresh batch: %v", m)
 	}
 }

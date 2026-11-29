@@ -43,7 +43,7 @@
     var pending = {}, pendingTimers = {};
     // Optional extension points for the hybrid tutorial script
     // (dashboard-daemon-guide-steps.js): script, hold, targetClick, offTarget,
-    // cleared. Without a registered hook every call below is a no-op.
+    // escape, cleared. Without a registered hook every call below is a no-op.
     var hooks = {};
     function hk(name, a, b) {
       var fn = hooks[name];
@@ -375,9 +375,14 @@
 
     // ---- window hooks (scroll, resize, ESC, target click, navigation) -------
     function onKey(e) {
-      if (e.key !== "Escape" || e.isComposing || !slots.size) return;
-      var ids = Array.from(slots.keys());
-      clearSlot(ids[ids.length - 1], "dismissed");
+      if (e.key !== "Escape" || e.isComposing) return;
+      if (!slots.size) {
+        // No spotlight is up; only a script HUD held in prep takes the key.
+        if (!hk("escape")) return;
+      } else {
+        var ids = Array.from(slots.keys());
+        clearSlot(ids[ids.length - 1], "dismissed");
+      }
       e.preventDefault();
       e.stopImmediatePropagation();
       syncHooks();
@@ -430,7 +435,7 @@
     // the settings frame, and every target window while any slot exists.
     function syncHooks() {
       var want = new Set();
-      if (slots.size) {
+      if (slots.size || hk("hold")) {
         scopes().forEach(function (sc) { if (sc.win) want.add(sc.win); });
         slots.forEach(function (slot) { if (slot.win) want.add(slot.win); });
       }

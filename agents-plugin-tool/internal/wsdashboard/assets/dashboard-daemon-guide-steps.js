@@ -38,7 +38,9 @@
     function hasExtras(p) { return EXTRA_KEYS.some(function (k) { return !!p[k]; }); }
     function cur() { return script ? script.steps[script.i] : null; }
     function multi() { return !!script && script.steps.length > 1; }
-    function isFinal(s) { return (multi() && script.i === script.steps.length - 1) || s.isFinal || !!s.finishLabel; }
+    // The last step of a multi-step script finishes the tutorial unless it is an
+    // explicit click step, which hands control to the brain like any other.
+    function isFinal(s) { return (multi() && script.i === script.steps.length - 1 && s.interaction !== "click") || s.isFinal || !!s.finishLabel; }
     function mode(s) { return s.interaction || (multi() ? "next" : "click"); }
 
     function announce(state, extra, s) {
@@ -258,7 +260,7 @@
       script = { id: id, steps: list, i: 0, hud: null, prep: false, busy: false, prepTimer: 0 };
       var res = showStep(0);
       if (res.error) {
-        teardown(true);
+        teardown(false);
         return res;
       }
       renderHud();
@@ -275,10 +277,19 @@
         return undefined;
       }
       var wants = (Array.isArray(p.steps) && p.steps.length > 0) || (hasExtras(p) && p.target && typeof p.target === "object");
-      if (script && (script.prep || script.id === id || wants)) endScript(script.id === id);
+      // A superseded same-id slot is kept only when a new script rebuilds it in
+      // place; otherwise (and when that rebuild fails) it is cleared so a missed
+      // target never strands the old spotlight or card.
+      if (script && (script.prep || script.id === id || wants)) endScript(script.id === id && wants);
       return wants ? startScript(p, id) : undefined;
     };
     H.hold = function () { return !!(script && script.hud && !script.hud.el.hidden) || Object.keys(bubbles).length > 0; };
+    // ESC with no spotlight up dismisses a HUD held in prep, like the × button.
+    H.escape = function () {
+      if (!script || !script.prep) return false;
+      finishScript("dismissed");
+      return true;
+    };
     H.cleared = function (slot, reason) {
       if (!script || slot.id !== script.id || script.busy) return;
       if (reason === "dismissed") finishScript("dismissed");
