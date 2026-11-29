@@ -28,9 +28,11 @@ import (
 // cached; one os.Stat of WORKFLOW.md runs first, and only when it is missing
 // is AGENTS.md read, boundedly. Nothing polls. The cache drops when the git
 // watcher reports a change for that root (a bootstrap writes files, so the
-// badge differs), when a caller asks for a fresh check (the click, a turn end
-// while the card shows), and after bootstrapCacheTTL as a backstop that only
-// matters to the next request. A dismissal is a memory map loaded from the
+// badge differs), is distrusted once the watcher has re-read the badge since
+// (GitBadge.At), when a caller asks for a fresh check (the click, or the page
+// seeing its conversation change while the card shows), and after
+// bootstrapCacheTTL as a backstop that only matters to the next request. A
+// check racing an invalidation is never cached. A dismissal is a memory map loaded from the
 // wsmeta store at start; nothing is ever written into the user's repository.
 
 const (
@@ -58,6 +60,7 @@ type bootstrapPrompt struct {
 	mu        sync.Mutex
 	dismissed map[string]int64          // canonical repo key -> dismissed at (ms)
 	checked   map[string]bootstrapCheck // gitKey(session root) -> last disk check
+	gen       map[string]uint64         // gitKey(session root) -> invalidations so far
 	// exists, readHead, and now are test seams (nil in production).
 	exists   func(path string) bool
 	readHead func(path string) ([]byte, error)
@@ -69,6 +72,7 @@ type bootstrapCheck struct {
 	top            string
 	unbootstrapped bool
 	at             time.Time
+	badgeAt        int64 // the git badge's At when the check ran
 }
 
 // bootstrapAnswer is the GET route's JSON.
@@ -103,8 +107,13 @@ func (b *bootstrapPrompt) invalidate(root string) {
 	if root == "" {
 		return
 	}
+	key := gitKey(root)
 	b.mu.Lock()
-	delete(b.checked, gitKey(root))
+	delete(b.checked, key)
+	if b.gen == nil {
+		b.gen = map[string]uint64{}
+	}
+	b.gen[key]++
 	b.mu.Unlock()
 }
 
@@ -150,20 +159,30 @@ func readBootstrapHead(path string) ([]byte, error) {
 
 // check is root's cached detection for the repository at top, reading the
 // disk when fresh is set or no trusted entry exists.
-func (b *bootstrapPrompt) check(root, top string, fresh bool) bool {
+//
+// badgeAt is the git badge's read time (GitBadge.At; 0 without a watcher). A
+// cached entry is stale once the badge was re-read since: the watcher reads on
+// its own interval, so a clean repo bootstrapped and committed between wakes
+// is noticed at the next read, which touches no file here until a request asks.
+// A check that raced an invalidate (the generation moved while it read the
+// disk) answers but is not cached, so a pre-bootstrap result never outlives it.
+func (b *bootstrapPrompt) check(root, top string, badgeAt int64, fresh bool) bool {
 	key, now := gitKey(root), b.clock()
 	b.mu.Lock()
 	c, ok := b.checked[key]
+	gen := b.gen[key]
 	b.mu.Unlock()
-	if ok && !fresh && c.top == top && now.Sub(c.at) < bootstrapCacheTTL {
+	if ok && !fresh && c.top == top && c.badgeAt == badgeAt && now.Sub(c.at) < bootstrapCacheTTL {
 		return c.unbootstrapped
 	}
-	c = bootstrapCheck{top: top, unbootstrapped: b.detect(top), at: now}
+	c = bootstrapCheck{top: top, unbootstrapped: b.detect(top), at: now, badgeAt: badgeAt}
 	b.mu.Lock()
-	if b.checked == nil {
-		b.checked = map[string]bootstrapCheck{}
+	if b.gen[key] == gen {
+		if b.checked == nil {
+			b.checked = map[string]bootstrapCheck{}
+		}
+		b.checked[key] = c
 	}
-	b.checked[key] = c
 	b.mu.Unlock()
 	return c.unbootstrapped
 }
@@ -186,11 +205,19 @@ func canonRepoKey(path string) string {
 }
 
 // bootstrapRepoKey is the key a session's repository dismisses under: its
-// git common dir (shared by every worktree of the repository) when the
-// registration holds one, else the git top level.
+// git common dir (shared by every worktree of the repository), else, for a
+// registration without one, <main repository>/.git as the memoized no-git
+// lookup railFallbackRoot finds it (so sibling worktrees still share the key),
+// else the git top level. A relative common dir resolves against top.
 func bootstrapRepoKey(reg Registration, top string) string {
-	if reg.GitCommonDir != "" {
-		return canonRepoKey(reg.GitCommonDir)
+	if c := reg.GitCommonDir; c != "" {
+		if !filepath.IsAbs(c) && top != "" {
+			c = filepath.Join(top, c)
+		}
+		return canonRepoKey(c)
+	}
+	if main := railFallbackRoot(reg.Project); main != "" {
+		return canonRepoKey(filepath.Join(main, ".git"))
 	}
 	return canonRepoKey(top)
 }
@@ -223,13 +250,14 @@ func bootstrapLeadSession(s Session, agents AgentHost, cardBound func(string) bo
 
 // bootstrapTopLevel is the git top level of root's last badge read, or "":
 // pending, not a repo, or an unreadable one all read as no repository. An
-// unborn HEAD still has a top level and is a repository.
-func (d *Daemon) bootstrapTopLevel(root string) string {
+// unborn HEAD still has a top level and is a repository. at is the badge's
+// read time, which a cached check is keyed to.
+func (d *Daemon) bootstrapTopLevel(root string) (top string, at int64) {
 	badge := d.git.badge(root)
 	if badge == nil || badge.State == gitNoRepo || badge.State == gitPending {
-		return ""
+		return "", 0
 	}
-	return badge.TopLevel
+	return badge.TopLevel, badge.At
 }
 
 // bootstrapAnswerFor is the prompt's state for one session: whether to show
@@ -243,11 +271,11 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 	if !ok || !bootstrapLeadSession(s, d.agents, d.cardBound, d.bootstrap.clock()) {
 		return bootstrapAnswer{}
 	}
-	top := d.bootstrapTopLevel(s.Project)
+	top, at := d.bootstrapTopLevel(s.Project)
 	if top == "" || d.bootstrap.isDismissed(bootstrapRepoKey(s.Registration, top)) {
 		return bootstrapAnswer{}
 	}
-	if !d.bootstrap.check(s.Project, top, fresh) {
+	if !d.bootstrap.check(s.Project, top, at, fresh) {
 		return bootstrapAnswer{}
 	}
 	snap := d.pages().readSnapshot(replyID)
@@ -290,8 +318,12 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
 	}
+	if !bootstrapLeadSession(s, d.agents, d.cardBound, d.bootstrap.clock()) {
+		http.Error(w, "only an active hosted lead session can dismiss this", http.StatusForbidden)
+		return
+	}
 	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, bootstrapDismissLimit))
-	top := d.bootstrapTopLevel(s.Project)
+	top, _ := d.bootstrapTopLevel(s.Project)
 	key := bootstrapRepoKey(s.Registration, top)
 	if key == "" {
 		http.Error(w, "this session is in no git repository", http.StatusConflict)

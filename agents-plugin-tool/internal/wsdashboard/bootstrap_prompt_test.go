@@ -81,7 +81,7 @@ func TestBootstrapCheckTouchesTheDiskOnlyWhenItMust(t *testing.T) {
 		now:      func() time.Time { return clock },
 	}
 	for i := 0; i < 5; i++ {
-		if !b.check("/p", "/p", false) {
+		if !b.check("/p", "/p", 0, false) {
 			t.Fatal("an empty repo must read as unbootstrapped")
 		}
 	}
@@ -89,24 +89,24 @@ func TestBootstrapCheckTouchesTheDiskOnlyWhenItMust(t *testing.T) {
 		t.Fatalf("5 cached checks touched the disk %d stats, %d reads; want 1 and 1", stats, reads)
 	}
 	workflow = true
-	if !b.check("/p", "/p", false) || stats != 1 {
+	if !b.check("/p", "/p", 0, false) || stats != 1 {
 		t.Fatalf("a cached answer must hold until invalidated (stats=%d)", stats)
 	}
 	b.invalidate("/p")
-	if b.check("/p", "/p", false) || stats != 2 || reads != 1 {
+	if b.check("/p", "/p", 0, false) || stats != 2 || reads != 1 {
 		t.Fatalf("after invalidate: stats=%d reads=%d; WORKFLOW.md present must not read AGENTS.md", stats, reads)
 	}
 	workflow = false
-	if !b.check("/p", "/p", true) || stats != 3 {
+	if !b.check("/p", "/p", 0, true) || stats != 3 {
 		t.Fatalf("a fresh ask must re-check (stats=%d)", stats)
 	}
-	b.check("/p", "/p", false)
+	b.check("/p", "/p", 0, false)
 	clock = clock.Add(bootstrapCacheTTL + time.Second)
-	b.check("/p", "/p", false)
+	b.check("/p", "/p", 0, false)
 	if stats != 4 {
 		t.Fatalf("the TTL backstop must re-check once (stats=%d)", stats)
 	}
-	b.check("/p", "/other", false)
+	b.check("/p", "/other", 0, false)
 	if stats != 5 {
 		t.Fatalf("a changed top level must re-check (stats=%d)", stats)
 	}
@@ -284,6 +284,18 @@ func TestBootstrapPromptDismissalPersistsPerRepo(t *testing.T) {
 	if code, _, raw := postJSON(t, b.base+"/s/nosuchsession/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusNotFound {
 		t.Fatalf("dismiss of an unknown session = %d: %s", code, raw)
 	}
+	// A session that is no active hosted lead (an external one) cannot persist
+	// a repository-wide dismissal.
+	writeTestReg(t, b.dir, Registration{ReplyID: "externalsess", Project: b.top, Harness: "codex",
+		RegisteredAt: time.Now().UTC().Format(time.RFC3339), HeartbeatAt: time.Now().UTC().Format(time.RFC3339)})
+	b.d.Index().Refresh()
+	waitFor(t, "the external session to be indexed", func() bool { _, ok := b.d.Index().Session("externalsess"); return ok })
+	if code, _, raw := postJSON(t, b.base+"/s/externalsess/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusForbidden {
+		t.Fatalf("dismiss from a non-lead session = %d: %s", code, raw)
+	}
+	if len(b.d.bootstrap.dismissed) != 0 {
+		t.Fatalf("a refused dismissal was stored: %v", b.d.bootstrap.dismissed)
+	}
 	before, _ := os.ReadDir(b.top)
 	if code, _, raw := postJSON(t, url, b.base, `{}`); code != http.StatusOK {
 		t.Fatalf("dismiss = %d: %s", code, raw)
@@ -325,5 +337,71 @@ func TestBootstrapRepoKeyPrefersGitCommonDir(t *testing.T) {
 	}
 	if bootstrapRepoKey(Registration{}, "") != "" {
 		t.Fatal("no path must give no key")
+	}
+	rel := bootstrapRepoKey(Registration{GitCommonDir: ".git"}, top)
+	if want := canonRepoKey(filepath.Join(top, ".git")); rel != want {
+		t.Fatalf("relative common dir key = %q, want %q (resolved against the top level)", rel, want)
+	}
+	if got := bootstrapRepoKey(Registration{GitCommonDir: common + string(filepath.Separator) + "." + string(filepath.Separator)}, top); got != canonRepoKey(common) {
+		t.Fatalf("unclean common dir key = %q, want the cleaned %q", got, canonRepoKey(common))
+	}
+	// Without a registered common dir a linked worktree still keys by its main
+	// repository's .git, so sibling worktrees share one dismissal.
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, ".git", "worktrees", "wt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := t.TempDir()
+	bpWriteFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "wt")+"\n")
+	bpWriteFile(t, filepath.Join(main, ".git", "worktrees", "wt", "commondir"), "../..\n")
+	if got, want := bootstrapRepoKey(Registration{Project: wt}, wt), canonRepoKey(filepath.Join(main, ".git")); got != want {
+		t.Fatalf("worktree key without a common dir = %q, want %q", got, want)
+	}
+	if got, want := bootstrapRepoKey(Registration{Project: main}, main), canonRepoKey(filepath.Join(main, ".git")); got != want {
+		t.Fatalf("main repo key without a common dir = %q, want %q", got, want)
+	}
+}
+
+// TestBootstrapCheckDistrustsAStaleBadgeAndAnInvalidatedInflightRead pins the
+// two cache holes: a badge re-read since the cached check (a bootstrap that
+// left the badge text unchanged) drops the entry without a fresh ask, and a
+// check whose disk read raced an invalidation is not cached.
+func TestBootstrapCheckDistrustsAStaleBadgeAndAnInvalidatedInflightRead(t *testing.T) {
+	var stats int
+	workflow := false
+	b := &bootstrapPrompt{
+		exists:   func(string) bool { stats++; return workflow },
+		readHead: func(string) ([]byte, error) { return []byte("# no marker"), nil },
+		now:      func() time.Time { return time.Unix(1000, 0) },
+	}
+	if !b.check("/p", "/p", 10, false) || !b.check("/p", "/p", 10, false) || stats != 1 {
+		t.Fatalf("an unchanged badge must hit the cache (stats=%d)", stats)
+	}
+	workflow = true // bootstrapped and committed: the badge text did not change
+	if !b.check("/p", "/p", 10, false) || stats != 1 {
+		t.Fatalf("same badge read, no touch (stats=%d)", stats)
+	}
+	if b.check("/p", "/p", 11, false) || stats != 2 {
+		t.Fatalf("an advanced badge read must re-check (stats=%d)", stats)
+	}
+
+	// An invalidation landing while the disk is being read.
+	workflow = false
+	b.invalidate("/q")
+	b.exists = func(string) bool {
+		stats++
+		b.invalidate("/q") // the watcher's change lands mid-check
+		return false
+	}
+	if !b.check("/q", "/q", 1, false) {
+		t.Fatal("the racing check still answers from what it read")
+	}
+	if _, cached := b.checked[gitKey("/q")]; cached {
+		t.Fatal("a check that raced an invalidation must not be cached")
+	}
+	before := stats
+	b.exists = func(string) bool { stats++; return true }
+	if b.check("/q", "/q", 1, false) || stats != before+1 {
+		t.Fatalf("the next request must re-read the disk and see the bootstrap (stats=%d, before=%d)", stats, before)
 	}
 }

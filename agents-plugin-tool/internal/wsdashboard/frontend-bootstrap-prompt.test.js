@@ -35,18 +35,24 @@ class Element {
 // GET answers; calls records every fetch and every composer dispatch.
 function setup({ answers = [], hosted = true, stored = {}, dismissStatus = 200 } = {}) {
   const convo = new Element('div'), qcbox = convo.appendChild(new Element('div'));
+  const entries = new Element('div'), live = new Element('div');
   const calls = { fetch: [], command: [], plain: [], warn: [] };
   const storage = { ...stored };
-  const timers = [];
+  const timers = [], observers = [];
+  class MutationObserver {
+    constructor(cb) { this.cb = cb; }
+    observe(el, opts) { observers.push({ el, cb: this.cb, opts }); }
+  }
   const ctx = {
     rid: 'leadsession', hostedPage: hosted,
     doc: { createElement: (t) => new Element(t), addEventListener() {}, hidden: false },
-    $: (id) => (id === 'convo' ? convo : id === 'qcbox' ? qcbox : null),
+    $: (id) => (id === 'convo' ? convo : id === 'qcbox' ? qcbox : id === 'r-entries' ? entries : id === 'r-convlive' ? live : null),
     region: () => null,
     wsT: (k, a) => (a ? k + ':' + a : k),
     noteWarn: (t) => calls.warn.push(t),
     setTimeout: (fn) => { timers.push(fn); return timers.length; }, clearTimeout() {},
     window: {
+      MutationObserver,
       sessionStorage: { getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); } },
       wsComposerRunCommand: (n) => calls.command.push(n),
       wsComposerSendPlain: (t) => calls.plain.push(t),
@@ -62,7 +68,7 @@ function setup({ answers = [], hosted = true, stored = {}, dismissStatus = 200 }
   vm.createContext(ctx);
   vm.runInContext(src, ctx);
   const tick = () => new Promise((r) => setImmediate(r));
-  return { ctx, convo, qcbox, calls, storage, timers, tick };
+  return { ctx, convo, qcbox, entries, live, observers, calls, storage, timers, tick };
 }
 
 const SHOW_CMD = { show: true, mode: 'command', command: 'lead-bootstrap' };
@@ -188,6 +194,87 @@ test('a failed read keeps the card and a start falls back to the last answer', a
   await h.tick();
   assert.deepEqual(h.calls.command, ['lead-bootstrap']);
   h.ctx.fetch = real;
+});
+
+test('a start that could not send keeps the card, re-enables the buttons, warns, and leaves the tab unmuted', async () => {
+  // no composer hook at all
+  const h = setup({ answers: [SHOW_CMD] });
+  h.ctx.bpCheck(false);
+  await h.tick();
+  delete h.ctx.window.wsComposerRunCommand;
+  h.ctx.bpState.card.find('bp-go').click();
+  await h.tick();
+  assert.ok(h.ctx.bpState.card, 'the card stays');
+  assert.ok(h.ctx.bpState.card.querySelectorAll('button').every((b) => !b.disabled), 'buttons come back');
+  assert.equal(h.calls.warn.length, 1);
+  assert.equal(h.storage['wsBootstrapPrompt:leadsession'], undefined, 'the tab is not muted');
+  assert.equal(h.ctx.bpState.sending, false, 'a retry is possible');
+
+  // the fresh read fails and no earlier answer exists
+  const none = setup({ answers: [SHOW_CMD] });
+  none.ctx.bpCheck(false);
+  await none.tick();
+  none.ctx.bpState.answer = null;
+  none.ctx.fetch = () => Promise.reject(new Error('offline'));
+  none.ctx.bpState.card.find('bp-go').click();
+  await none.tick();
+  assert.ok(none.ctx.bpState.card);
+  assert.equal(none.calls.command.length + none.calls.plain.length, 0);
+  assert.equal(none.calls.warn.length, 1);
+  assert.equal(none.storage['wsBootstrapPrompt:leadsession'], undefined);
+
+  // the composer hook throws
+  const boom = setup({ answers: [SHOW_CMD] });
+  boom.ctx.bpCheck(false);
+  await boom.tick();
+  boom.ctx.window.wsComposerRunCommand = () => { throw new Error('composer not ready'); };
+  boom.ctx.bpState.card.find('bp-go').click();
+  await boom.tick();
+  assert.ok(boom.ctx.bpState.card);
+  assert.equal(boom.calls.warn.length, 1);
+  assert.equal(boom.storage['wsBootstrapPrompt:leadsession'], undefined);
+
+  // a plain-message answer without the plain hook
+  const plain = setup({ answers: [SHOW_MSG] });
+  plain.ctx.bpCheck(false);
+  await plain.tick();
+  delete plain.ctx.window.wsComposerSendPlain;
+  plain.ctx.bpState.card.find('bp-go').click();
+  await plain.tick();
+  assert.ok(plain.ctx.bpState.card);
+  assert.equal(plain.calls.warn.length, 1);
+});
+
+test('while the card shows, a change in r-entries or r-convlive asks the daemon afresh and clears it once bootstrapped', async () => {
+  const h = setup({ answers: [SHOW_CMD, { show: false }] });
+  const watched = h.observers.filter((o) => o.el === h.entries || o.el === h.live);
+  assert.equal(watched.length, 2, 'both regions are observed');
+  const before = h.timers.length;
+  watched.forEach((o) => o.cb()); // no card yet: nothing is scheduled
+  assert.equal(h.timers.length, before, 'no card, no work');
+
+  h.ctx.bpCheck(false);
+  await h.tick();
+  assert.ok(h.ctx.bpState.card);
+  h.calls.fetch.length = 0;
+  watched.find((o) => o.el === h.live).cb();
+  assert.equal(h.timers.length, before + 1);
+  h.timers[h.timers.length - 1]();
+  await h.tick();
+  assert.equal(h.calls.fetch.length, 1);
+  assert.ok(h.calls.fetch[0].url.endsWith('?fresh=1'), 'the refresh is a fresh ask: ' + h.calls.fetch[0].url);
+  assert.equal(h.ctx.bpState.card, null, 'the card clears when the repo is bootstrapped');
+
+  // a plain schedule queued after a fresh one must not downgrade it
+  const g = setup({ answers: [SHOW_CMD] });
+  g.ctx.bpCheck(false);
+  await g.tick();
+  g.calls.fetch.length = 0;
+  g.ctx.bpSchedule(true);
+  g.ctx.bpSchedule();
+  g.timers[g.timers.length - 1]();
+  await g.tick();
+  assert.ok(g.calls.fetch[0].url.endsWith('?fresh=1'));
 });
 
 test('the composer exposes both start paths and the card CSS avoids :has(', () => {

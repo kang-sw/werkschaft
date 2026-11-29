@@ -4,12 +4,14 @@
   // (GET bootstrap-prompt: lead gate, repo, dismissal, cached file check) and
   // names how a start is sent: the playbook command where the host adapter
   // lists it, else a plain message (Codex lists no playbook commands). The page
-  // asks on load, after a git region swap (a bootstrap changes the badge), and
-  // when the tab becomes visible: it never polls, and the daemon answers from
-  // memory unless its file cache was dropped. "Later" and a start mute the
+  // asks on load, after a git region swap (a bootstrap changes the badge), when
+  // the tab becomes visible, and, while the card shows, afresh after a
+  // conversation change (r-entries / r-convlive, at most one per bpFreshGap):
+  // it never polls, and the daemon answers from memory unless its file cache
+  // was dropped. "Later" and a sent start mute the
   // card for this tab only (sessionStorage, keyed by the session); "Don't ask
   // for this repo" is the daemon's persisted dismissal.
-  var bpState = { card: null, busy: false, again: false, sending: false, muted: false, answer: null, timer: 0 };
+  var bpState = { card: null, busy: false, again: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 };
   function bpStoreKey() { return "wsBootstrapPrompt:" + rid; }
   function bpMuted() {
     if (bpState.muted) return true;
@@ -42,10 +44,26 @@
       if (bpState.again) { bpState.again = false; bpCheck(false); }
     });
   }
-  function bpSchedule() {
+  // bpSchedule debounces a check. A fresh one (the daemon re-reads the disk)
+  // is also spaced bpFreshGap apart, so a streaming turn cannot turn into a
+  // file touch per update; a plain one rides on the daemon's cache.
+  var bpFreshGap = 5000;
+  function bpSchedule(fresh) {
+    if (fresh === true) bpState.wantFresh = true;
     clearTimeout(bpState.timer);
-    bpState.timer = setTimeout(function () { bpCheck(false); }, 400);
+    var wait = 400;
+    if (bpState.wantFresh) wait = Math.max(wait, bpState.lastFresh + bpFreshGap - Date.now());
+    bpState.timer = setTimeout(function () {
+      var f = bpState.wantFresh;
+      bpState.wantFresh = false;
+      if (f) bpState.lastFresh = Date.now();
+      bpCheck(f);
+    }, wait);
   }
+  // bpWatch runs on a conversation change (a new entry, a turn's live region):
+  // while the card shows, a manual /lead-bootstrap or a finished turn may have
+  // bootstrapped the repo without touching the git badge, so ask afresh.
+  function bpWatch() { if (bpState.card && bpState.card.parentNode) bpSchedule(true); }
   function bpButtons(card) { return card.querySelectorAll("button"); }
   function bpBusy(card, on) { bpButtons(card).forEach(function (b) { b.disabled = on; }); }
   function bpButton(cls, key, onClick) {
@@ -78,21 +96,27 @@
     convo.insertBefore(card, $("qcbox") || null);
   }
   function bpLater() { bpMute(); bpRemove(); }
-  // bpStart mutes at once so a second click cannot send twice, asks the
-  // daemon afresh (the repo may have been bootstrapped, or the command list
-  // changed, since the card drew), and sends by the way it names.
+  // bpStart disables the buttons at once so a second click cannot send twice,
+  // asks the daemon afresh (the repo may have been bootstrapped, or the
+  // command list changed, since the card drew), and sends by the way it names.
+  // Only a send that really ran mutes the tab and removes the card; when none
+  // could run, the buttons come back, the user is told, and the card stays.
   function bpStart() {
     if (bpState.sending) return;
     bpState.sending = true;
     if (bpState.card) bpBusy(bpState.card, true);
-    bpMute();
     bpFetch(true, function (v) {
       bpState.sending = false;
-      bpRemove();
       v = v || bpState.answer;
-      if (!v || !v.show) return;
-      if (v.mode === "command" && window.wsComposerRunCommand) window.wsComposerRunCommand(v.command);
-      else if (v.message && window.wsComposerSendPlain) window.wsComposerSendPlain(v.message);
+      if (v && !v.show) { bpRemove(); return; }
+      var sent = false;
+      try {
+        if (v && v.mode === "command" && v.command && window.wsComposerRunCommand) { window.wsComposerRunCommand(v.command); sent = true; }
+        else if (v && v.mode !== "command" && v.message && window.wsComposerSendPlain) { window.wsComposerSendPlain(v.message); sent = true; }
+      } catch (e) { sent = false; }
+      if (sent) { bpMute(); bpRemove(); return; }
+      if (bpState.card) bpBusy(bpState.card, false);
+      noteWarn(wsT("js.send.fail", wsT("js.post.unreachable")));
     });
   }
   function bpDismiss() {
@@ -112,7 +136,11 @@
   }
   if (hostedPage && window.fetch) {
     var bpGit = region("git");
-    if (bpGit && window.MutationObserver) new MutationObserver(bpSchedule).observe(bpGit, { childList: true });
+    if (bpGit && window.MutationObserver) new window.MutationObserver(function () { bpSchedule(); }).observe(bpGit, { childList: true });
+    ["r-entries", "r-convlive"].forEach(function (id) {
+      var el = $(id);
+      if (el && window.MutationObserver) new window.MutationObserver(bpWatch).observe(el, { childList: true });
+    });
     doc.addEventListener("visibilitychange", function () { if (!doc.hidden) bpSchedule(); });
     bpSchedule();
   }
