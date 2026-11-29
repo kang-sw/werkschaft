@@ -105,13 +105,25 @@
       else if (mode === FOLLOW) pin();
     }
     // --- READING: identity anchor ---------------------------------------------
-    // First child whose bottom is below y; sized children are monotonic, and an
-    // unsized one (hidden) is skipped, so this is a binary search.
+    // An element that can hold the reader's place: in the content flow and with
+    // a height. A sticky or fixed child (the history header, the zero-height
+    // jump-arrow wrap that is always #convo's first child) sits at the pane's
+    // top whatever the scroll, and an absolute one (hover actions) hangs over
+    // its row, so anchoring on one never moves the view when an older page
+    // lands above it; a zero-height or hidden one has no place.
+    function placed(el) {
+      var r = el.getBoundingClientRect();
+      if (!r.height) return null;
+      var p = window.getComputedStyle ? window.getComputedStyle(el).position : "";
+      return p === "sticky" || p === "fixed" || p === "absolute" ? null : r;
+    }
+    // First child whose bottom is below y; flow children are monotonic, and an
+    // unplaced one (hidden, sticky) is skipped, so this is a binary search.
     function below(kids, y) {
       var lo = 0, hi = kids.length - 1, found = null;
       while (lo <= hi) {
         var mid = (lo + hi) >> 1, k = mid, r = null;
-        while (k <= hi && !(r = sized(kids[k]))) k++;
+        while (k <= hi && !(r = placed(kids[k]))) k++;
         if (k > hi) { hi = mid - 1; continue; }
         if (r.bottom > y) { found = kids[k]; hi = mid - 1; } else lo = k + 1;
       }

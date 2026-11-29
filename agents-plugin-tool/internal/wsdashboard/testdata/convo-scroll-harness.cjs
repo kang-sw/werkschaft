@@ -115,7 +115,7 @@ function createHarness(opts) {
   const sandbox = {
     $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => !L.hidden,
     ResizeObserver: RO, MutationObserver: MO,
-    window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO },
+    window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO, getComputedStyle: (el) => ({ position: el.position || "static" }) },
     requestAnimationFrame: (fn) => { L.raf.push(fn); return L.raf.length; },
     cancelAnimationFrame: () => {},
     setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
@@ -185,6 +185,16 @@ function createHarness(opts) {
       r.h = height == null ? old.h : height; r.parentNode = entries; entries.children[at] = r;
       old.parentNode = null; rows[key] = r; clamp();
       return r;
+    },
+    // A child that does not scroll with the content: its box stays at the
+    // pane's top (a sticky header, the jump-arrow wrap) or hangs over the
+    // content (absolute). It is first under #convo and takes no flow height.
+    overlay(position, height) {
+      const n = new Node("div", { class: "overlay-" + position });
+      n.position = position; n.parentNode = convo; n.height = () => 0;
+      n.getBoundingClientRect = () => { L.layoutReads++; return { top: TOP + 8, bottom: TOP + 8 + height, height, width: WIDTH }; }; // sticky top: 8px, as .d-jump-wrap
+      convo.children.unshift(n); L.dirty = true;
+      return n;
     },
     summaryOf(key) {
       const s = new Node("summary"); s.h = 0; s.parentNode = rows[key];
