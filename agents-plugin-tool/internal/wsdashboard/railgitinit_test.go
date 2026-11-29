@@ -120,6 +120,63 @@ func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
 	}
 }
 
+// A dismissed bootstrap prompt stays dismissed once `git init` makes the plain
+// folder a repository: the new <root>/.git key is added, the plain row stays.
+func TestGitInitCarriesPlainBootstrapDismissal(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	if !wsstate.IsPlainFolder(nil, folder) {
+		t.Skip("folder does not resolve as plain here")
+	}
+	plainKey := bootstrapPlainKey(folder)
+	if plainKey == "" {
+		t.Fatal("no plain key for a plain folder")
+	}
+	const at = int64(1234567)
+	if f.d.meta != nil {
+		if err := f.d.meta.PutBootstrapDismissal(context.Background(), plainKey, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.d.bootstrap.load(map[string]int64{plainKey: at})
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	gitKey := canonRepoKey(filepath.Join(folder, ".git"))
+	if got, ok := f.d.bootstrap.dismissedAt(gitKey); !ok || got != at {
+		t.Fatalf("git key %q dismissed = %d,%v; want carried at %d", gitKey, got, ok, at)
+	}
+	if _, ok := f.d.bootstrap.dismissedAt(plainKey); !ok {
+		t.Fatal("the plain row was dropped")
+	}
+	if f.d.meta == nil {
+		return
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.BootstrapDismissals[gitKey]; !ok {
+		t.Fatalf("store holds %v, want the carried key %q", snap.BootstrapDismissals, gitKey)
+	}
+	if _, ok := snap.BootstrapDismissals[plainKey]; !ok {
+		t.Fatalf("store lost the plain row: %v", snap.BootstrapDismissals)
+	}
+}
+
+// An undismissed plain folder gets no dismissal from `git init`.
+func TestGitInitWithoutPlainDismissalAddsNone(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	if !wsstate.IsPlainFolder(nil, folder) {
+		t.Skip("folder does not resolve as plain here")
+	}
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	if _, ok := f.d.bootstrap.dismissedAt(canonRepoKey(filepath.Join(folder, ".git"))); ok {
+		t.Fatal("a folder never dismissed gained a dismissal")
+	}
+}
+
 func TestGitInitSessionFolderAndRefusals(t *testing.T) {
 	f, folder := gitInitFixture(t)
 	// A listed session's plain folder is eligible without being stored.

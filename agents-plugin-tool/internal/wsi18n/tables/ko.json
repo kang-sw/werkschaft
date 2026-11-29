@@ -474,7 +474,7 @@
   "js.board.toolbar.stage_fill": "전체 너비",
   "js.board.toolbar.stage_fill.title": "전체 너비 보기 전환",
   "js.bootstrap.body": "이 프로젝트에서 ws 워크플로우가 감지되지 않았습니다. 프로젝트를 ws workflow로 부트스트랩할까요?",
-  "js.bootstrap.dismiss": "이 레포에서 숨기기",
+  "js.bootstrap.dismiss": "이 프로젝트에서 숨기기",
   "js.bootstrap.later": "나중에",
   "js.bootstrap.start": "부트스트랩 시작",
   "js.bootstrap.title": "ws 워크플로우 미설정",
