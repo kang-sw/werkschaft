@@ -187,13 +187,6 @@
   background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
   color: var(--wb-primary);
 }
-:root[data-can-control] .shell-bottom .settings-toggle {
-  width: 22px;
-  padding: 0;
-}
-:root[data-can-control] .shell-bottom .settings-toggle .bot-lbl {
-  display: none;
-}
 :root:not([data-can-control]) .shell-bottom .r-config-global {
   display: none;
 }

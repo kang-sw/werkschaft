@@ -15,7 +15,7 @@ func TestLoginGateSourcesUseShortBoldLabels(t *testing.T) {
 			t.Fatalf("%s: invalid source-label formatting: %s", lang.Code, html)
 		}
 	}
-	want := "링크 받는 곳: 위의 <b>클립보드에 복사</b> 버튼, 로그인된 대시보드의 <b>설정</b> ⚙, 또는 데스크톱 앱의 <b>연결</b> 메뉴"
+	want := "링크 받는 곳: 위의 <b>클립보드에 복사</b> 버튼, 로그인된 대시보드의 <b>UI 설정</b> ⚙, 또는 데스크톱 앱의 <b>연결</b> 메뉴"
 	if got := string(loginSources("ko")); got != want {
 		t.Fatalf("Korean footer = %s, want %s", got, want)
 	}

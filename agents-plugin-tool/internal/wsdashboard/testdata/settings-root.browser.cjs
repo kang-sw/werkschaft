@@ -50,9 +50,38 @@ const [base, emptyBase] = process.argv.slice(2);
       assert.deepEqual(await current().locator('#grid').evaluate(e => [...e.children].map(c => c.className)), ['dlanding']);
       assert.equal(await current().locator('[data-region="sessions"], #finding, #composer').count(), 0);
     }
+    // Bottom-left footer: Home / Werkschaft settings / UI settings all show a
+    // label (#gear included under data-can-control) without wrapping, clipping
+    // or horizontal overflow.
+    async function assertFooterLabels(labels) {
+      assert.equal(await page.locator('html').evaluate(e => e.hasAttribute('data-can-control')), true, 'fixture grants data-can-control');
+      const buttons = page.locator('#slot-bot-left > .bot-btn');
+      assert.equal(await buttons.count(), 3);
+      assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), labels);
+      assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), labels);
+      assert.equal(await page.locator('#gear .bot-lbl').isVisible(), true, '#gear label is visible under data-can-control');
+      const m = await page.locator('#slot-bot-left').evaluate(left => ({
+        overflow: left.scrollWidth > left.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        parts: [...left.querySelectorAll('.bot-btn')].map(b => {
+          const l = b.querySelector('.bot-lbl'), br = b.getBoundingClientRect(), lr = l.getBoundingClientRect(), pr = left.getBoundingClientRect();
+          const lh = parseFloat(getComputedStyle(l).lineHeight) || lr.height;
+          return { clipped: b.scrollWidth > b.clientWidth, wrapped: lr.height > lh * 1.5, inside: br.left >= pr.left - .5 && br.right <= pr.right + .5, w: br.width };
+        })
+      }));
+      assert.equal(m.overflow, false, 'bottom-left footer does not overflow horizontally');
+      assert.equal(m.pageOverflow, false, 'page has no horizontal overflow');
+      for (const [i, part] of m.parts.entries()) {
+        assert.equal(part.clipped, false, `footer button ${i} label is not clipped`);
+        assert.equal(part.wrapped, false, `footer button ${i} label does not wrap`);
+        assert.equal(part.inside, true, `footer button ${i} sits inside #slot-bot-left`);
+        assert.ok(part.w > 30, `footer button ${i} shows icon plus label`);
+      }
+    }
     await page.goto(base + '/');
     await rootIsEmpty();
     await page.locator('.usage-number').first().waitFor();
+    await assertFooterLabels(['Home', 'Werkschaft settings', 'UI settings']);
     assert.equal(await gear.count(), 1);
     assert.equal(await current().locator('#gear, #gmenu, #p-settings').count(), 0);
     await gear.focus(); await page.keyboard.press('Enter');
@@ -114,7 +143,12 @@ const [base, emptyBase] = process.argv.slice(2);
     await page.waitForFunction(() => document.querySelector('.sframe.on')?.contentDocument?.getElementById('ctext')?.value === 'Preserve this stored draft');
     await current().locator(editor).fill('');
     await openSettings();
-    assert.equal(await gear.getAttribute('aria-label'), '설정');
+    assert.equal(await gear.getAttribute('aria-label'), 'UI 설정');
+    assert.equal(await page.locator('#gmenu .sphd').evaluate(e => e.firstChild.textContent.trim()), 'UI 설정');
+    assert.equal(await page.locator('#gmenu .settings-page-link').count() ? await page.locator('#gmenu .settings-page-link').textContent() : 'Werkschaft 설정', 'Werkschaft 설정');
+    await page.keyboard.press('Escape');
+    await assertFooterLabels(['홈', 'Werkschaft 설정', 'UI 설정']);
+    await openSettings();
     assert.equal(await page.locator('#glang').inputValue(), 'ko');
     assert.equal(await page.locator('#gmenu [data-input="mod"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
@@ -148,6 +182,18 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await page.locator('.lanbox').count(), 0);
     assert.equal(await page.locator('.usage-column').count(), 0);
     await page.keyboard.press('Escape');
+    // /settings: the title is the unified label, never "... · Werkschaft".
+    const settingsPage = await context.newPage();
+    await settingsPage.goto(base + '/settings');
+    await settingsPage.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => /\/settings\?/.test(f.src) && f.contentDocument?.getElementById('settings-title')));
+    const settingsFrame = settingsPage.frames().find(f => f !== settingsPage.mainFrame() && /\/settings\?/.test(f.url()));
+    assert.ok(settingsFrame, '/settings loads its framed page');
+    assert.equal(await settingsFrame.locator('#settings-title').textContent(), 'Werkschaft 설정');
+    const frameTitle = await settingsFrame.title();
+    assert.equal(frameTitle, 'Werkschaft 설정');
+    assert.equal((frameTitle.match(/Werkschaft/g) || []).length, 1, '/settings <title> names Werkschaft once');
+    assert.doesNotMatch(await settingsPage.title(), /Werkschaft[^-]*Werkschaft(?! \(alpha\))/, 'host tab title does not duplicate Werkschaft');
+    await settingsPage.close();
     assert.deepEqual(context.serviceWorkers(), []);
     assert.deepEqual(errors, []);
     console.log('Settings/root: keyboard, focus, dismissal, frame preferences, cookies/reload, stored draft, empty selection, narrow geometry, usage interaction and no-session reachability passed.');

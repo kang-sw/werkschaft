@@ -388,9 +388,7 @@ dialog.rsleepdlg { line-height: 1.4; }
 
 /* Settings gears reserve their space so the rail does not shift on hover. */
 .rail [data-scope-entry] { display: none; }
-:root[data-can-control] .rail .rfoot > .r-config-global { display: inline-flex; flex: 2 1 0; }
-:root[data-can-control] .rail .rfoot > .settings-toggle { flex: 0 0 32px; }
-:root[data-can-control] .rail .rfoot > .settings-toggle::after { content: none; }
+:root[data-can-control] .rail .rfoot > .r-config-global { display: inline-flex; }
 :root[data-can-control] .rail .r-config-gear {
   display: inline-grid;
   place-items: center;
