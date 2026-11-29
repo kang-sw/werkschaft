@@ -249,7 +249,10 @@
       var zone = at.slice(-6), offset = (+zone.slice(1, 3) * 60 + +zone.slice(4)) * (zone[0] === "-" ? -1 : 1);
       var today = new Date(now + offset * 60000).toISOString().slice(0, 10);
       var label = minutes < 60 ? wsT("js.user.minutes", minutes) : (at.slice(0, 10) === today ? "" : at.slice(5, 7) + "/" + at.slice(8, 10) + " ") + at.slice(11, 16);
-      if (t.textContent !== label) t.textContent = label;
+      var key = at + label;
+      if (t.wsFmt === key) return;
+      t.wsFmt = key;
+      t.textContent = label;
       t.title = at;
       return;
     }
@@ -262,12 +265,12 @@
     }
     if (t.wsFmt === wsI18n.lang) return;
     t.wsFmt = wsI18n.lang;
-    if (f === "wd") t.textContent = new Date(ms).toLocaleDateString(wsI18n.lang, { weekday: "short" });
-    else if (f === "dt") t.textContent = new Date(ms).toLocaleString(wsI18n.lang, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    if (f === "wd") t.textContent = wsDtf("wd").format(ms);
+    else if (f === "dt") t.textContent = wsDtf("dt").format(ms);
     else if (!rel) { var d = new Date(ms); t.textContent = two(d.getHours()) + ":" + two(d.getMinutes()); }
     // data-tl names what the time is; the title leads with it.
     var tl = t.getAttribute("data-tl");
-    t.title = (tl ? tl + " \u00b7 " : "") + new Date(ms).toLocaleString(wsI18n.lang);
+    t.title = (tl ? tl + " \u00b7 " : "") + wsDtf("t").format(ms);
   }
   // fmtTimes formats every time under el, for content just put on the page.
   function fmtTimes(el) {
@@ -314,7 +317,7 @@
       times: q('time[data-ms][data-f="since"], time[data-ms][data-f="ago"], time[data-ms][data-f="rel"], time[data-ms][data-f="relago"], time[data-ms][data-f="del"], time[data-ms][data-f="user"]'),
       paces: q("em.u-pace[data-reset]")
     };
-    tickSets.times.forEach(function (t) { fmtTime(t, now); });
+    tickSets.times.forEach(function (t) { if (t.isConnected !== false) fmtTime(t, now); });
     tickSets.paces.forEach(function (e) { pace(e, now); });
   }
   var tickTimer = null;

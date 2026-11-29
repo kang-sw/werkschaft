@@ -256,10 +256,14 @@
     });
   }
 
-  function virtualIsNearNode(sec) {
-    if (!sec || !anchorSized.bounded) return true;
-    var scrubbing = typeof dialScrubbing !== "undefined" && !!dialScrubbing;
-    if (!scrubbing && virtualNearSet.has(sec)) return true;
+  // virtualIsNearNode(sec[, slots]): sec stands within the anchor's near
+  // window. An unbounded or never-measured #bcol (hidden at a session switch)
+  // reports no box, so it counts the anchor plus a small window only, never
+  // every topic. slots narrows the test to anchor +-slots (frameNear).
+  function virtualIsNearNode(sec, slots) {
+    if (!sec) return true;
+    var tight = typeof slots === "number", scrubbing = typeof dialScrubbing !== "undefined" && !!dialScrubbing;
+    if (!tight && !scrubbing && virtualNearSet.has(sec)) return true;
     var list = anchorCards();
     if (!list.length) return true;
     var idx = anchorCache && anchorCache.indexByNode.has(sec) ? anchorCache.indexByNode.get(sec) : list.indexOf(sec);
@@ -267,8 +271,9 @@
     var cur = anchorCurrent() || list[0];
     var curIdx = cur && anchorCache && anchorCache.indexByNode.has(cur) ? anchorCache.indexByNode.get(cur) : (cur ? list.indexOf(cur) : 0);
     if (curIdx < 0) curIdx = 0;
-    if (Math.abs(idx - curIdx) <= virtualNearSlots) return true;
-    return virtualIsItemExempt(virtualDescribeNode(sec));
+    var span = tight ? slots : (anchorSized.bounded ? virtualNearSlots : Math.min(virtualNearSlots, 2));
+    if (Math.abs(idx - curIdx) <= span) return true;
+    return !tight && anchorSized.bounded && virtualIsItemExempt(virtualDescribeNode(sec));
   }
 
   function virtualStashUpdate(liveSec, incomingSec) {
@@ -554,10 +559,13 @@
       virtualNearSet.clear();
       virtualExemptSet.clear();
       virtualExemptDirty.clear();
+      var hidden = typeof boardRevealHidden === "function" && boardRevealHidden();
       if (virtualStore.size) {
         Array.from(virtualStore.keys()).forEach(function (k) {
           var sec = virtualFindTopic(k);
-          if (sec && virtualHydrate(sec, { immediate: sec === cur })) changed = true;
+          // A column hidden at a session switch has no box to tell unbounded from
+          // unmeasured: hydrate the anchor's window now, the rest once it shows.
+          if (sec && (!hidden || virtualIsNearNode(sec)) && virtualHydrate(sec, { immediate: sec === cur })) changed = true;
         });
       }
       if (opts && opts.full) virtualPrune();

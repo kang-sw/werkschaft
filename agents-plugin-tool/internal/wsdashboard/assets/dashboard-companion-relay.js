@@ -292,7 +292,7 @@
       return r;
     }
 
-    function collect() {
+    function collect(baselineOnly) {
       var route = rid ? "session" : doc.body.classList.contains("tk-paged") ? "tracker" : "home";
       var payload = window.WsShell.companionContext(route);
       if (rid) {
@@ -319,13 +319,18 @@
         payload.activity = act;
         payload.openAskCount = open.ids.size + permissions.size;
         payload.runningSubagents = children.running;
-        var composer = rect($("composer"));
-        var ask = open.mounted.map(rect).find(Boolean);
-        var hud = rect($("agisland"));
-        if (composer) payload.landmarks["composer-top"] = composer;
-        if (ask) payload.landmarks["whiteboard-ask"] = ask;
-        if (hud) payload.landmarks["hud-roster"] = hud;
+        if (!baselineOnly) {
+          var composer = rect($("composer"));
+          var ask = open.mounted.map(rect).find(Boolean);
+          var hud = rect($("agisland"));
+          if (composer) payload.landmarks["composer-top"] = composer;
+          if (ask) payload.landmarks["whiteboard-ask"] = ask;
+          if (hud) payload.landmarks["hud-roster"] = hud;
+        }
       }
+      // The reveal's baseline pass drops its payload: it needs the ask,
+      // permission and activity state only, so it reads no layout.
+      if (baselineOnly) return payload;
       var drawerEl = $("drawer");
       var drawerRect = drawerEl?.classList?.contains?.("open") ? visibleRect(drawerEl) : null;
       var rightCol = visibleRect($("bgal")) || visibleRect($("bcol")) || drawerRect;
@@ -411,7 +416,7 @@
       lastRoot = lastActivity = "";
       lastStreaming = false;
       previousPermissions.clear();
-      collect();
+      collect(true);
       baseline = false;
       queue();
     }
