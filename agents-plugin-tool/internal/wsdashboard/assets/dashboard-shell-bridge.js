@@ -158,6 +158,7 @@
           ent.settingsSent = false;
           ent.shownSent = false;
           if (m.hideAck) ent.hideAck = true;
+          ent.swap = !!m.swap;
           if (ent.lateHash !== undefined) {
             try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
             delete ent.lateHash;
@@ -169,6 +170,7 @@
             if (!shWant) shCompanionTarget(ent, true);
           } else if (ent === shWant) shShow(ent);
           break;
+        case "swapped": shSwapped(ent, m); break;
         case "hidden-ack":
           if (shHandoff && shHandoff.from === ent && m.token === shHandoff.token) shFinishHandoff(m.token);
           break;
@@ -275,6 +277,9 @@
   // the scroll, and hash routes go up as they change, and the shell's
   // messages come down.
   function shFrameInit() {
+    // Once per page: a session swapped in (dashboard-session-swap.js) keeps it.
+    if (shFrameInit.done) return;
+    shFrameInit.done = true;
     var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "";
     function send(kind, m) {
       if (typeof compact !== "undefined" && compact) return;
@@ -465,6 +470,7 @@
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
       else if (m.wsShell === "sync") { sent = {}; queueHead(); shPost("title", { title: doc.title }); }
+      else if (m.wsShell === "swap") { if (typeof swapSession === "function") swapSession(m, function () { sent = {}; queueHead(); shPost("title", { title: doc.title }); }); }
       else if (m.wsShell === "daemon-bridge-req") { if (typeof handleDaemonFrameBridgeReq === "function") handleDaemonFrameBridgeReq(m); }
       else if (m.wsShell === "term-list-req" || m.wsShell === "term-attach") hdFrameTermReq(m);
     });
@@ -474,7 +480,7 @@
         WsJank.setRelay(function (stall) { shPost("jank-stall", { stall: stall }); });
         WsJank.setMinorRelay(function (minor) { shPost("jank-minor", minor); });
       }
-      shPost("ready", { hideAck: true });
+      shPost("ready", window.wsCanSwapSession ? { hideAck: true, swap: 1 } : { hideAck: true });
       shPost("title", { title: doc.title });
       if (window.scrollY) send("scroll", { y: Math.round(window.scrollY) });
     }

@@ -269,7 +269,7 @@ func TestBoardFramesMountAtEveryInsert(t *testing.T) {
 		t.Fatal(err)
 	}
 	board := string(raw)
-	mount, first := strings.Index(board, "window.WsCards.mount(cardBoard"), strings.Index(board, "\n  mountFramesPaced(doc);\n")
+	mount, first := strings.Index(board, "window.WsCards.mount(cardBoard"), strings.Index(board, "\n    mountFramesPaced(doc);\n")
 	if mount < 0 || first < 0 || first < mount {
 		t.Errorf("the first mount pass must follow WsCards.mount (cards %d, pass %d)", mount, first)
 	}

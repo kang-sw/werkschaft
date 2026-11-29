@@ -304,14 +304,17 @@
   function topicSeen(n) {
     return n.getAttribute("data-th") || n.outerHTML;
   }
-  (function () {
+  // boardSeed takes the board as served: at the page load, and again for
+  // the board a swap writes in (bindSession, dashboard-session-reset.js).
+  function boardSeed() {
     var b = region("board");
     if (b) {
       boardRendered = boardInputFull(b.innerHTML);
       boardLatest = { hash: b.getAttribute("data-h"), html: boardRendered };
       Array.prototype.forEach.call(b.children, function (n) { var k = topicKey(n); if (k !== null) boardSeen["t:" + k] = topicSeen(n); });
     }
-  })();
+  }
+  boardSeed();
   // A hold flip's echo re-renders its topic with only the hold markers changed
   // (pill.js holdOnly): when the live section shows the previous input, it
   // takes the new markers in place rather than being replaced, which would

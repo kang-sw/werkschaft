@@ -228,6 +228,13 @@
     window.WsToast.show(wsTn("js.toast.newnotes", n), { kind: "summary", onClick: function () { if (tkApi) tkApi.openNotify(store); } });
   }
 
+  function banner(text) {
+    var b = $("dash-banner");
+    if (!b) return;
+    b.textContent = text;
+    b.hidden = false;
+  }
+
   var sseOn = true;
   function connected(on) {
     sseOn = on;
@@ -847,44 +854,5 @@
         retry(recheckGone, 3000);
       }).catch(function () { if (current()) { mainProbe = null; retry(recheckGone, 3000); } });
     }
-  }
-  // showRegions applies, once each and in arrival order, the region updates
-  // a hidden tab held back.
-  function showRegions() {
-    if (pageHidden()) return;
-    var p = hiddenRegions;
-    hiddenRegions = {};
-    var keys = Object.keys(p);
-    var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "showRegions") : null;
-    try {
-      keys.forEach(function (name) { swap(name, p[name].hash, p[name].html); });
-      tlHeld = {};
-      tlCount();
-      tlShown();
-    } finally {
-      if (jTok) WsJank.end(jTok, { count: keys.length });
-    }
-  }
-  doc.addEventListener("visibilitychange", showRegions);
-  function banner(text) {
-    var b = $("dash-banner");
-    if (!b) return;
-    b.textContent = text;
-    b.hidden = false;
-  }
-  // holdsDraft reports unsent work a reload would drop: composer text,
-  // answers picked on the board, an attached image, or a topic close request.
-  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || topicNotes().length || closeRequests.length || outboxUnsent()); }
-  // The shell asks its frames before an assets reload, which reloads them
-  // too (shDrafts).
-  if (framed) window.wsHoldsDraft = holdsDraft;
-  function modeChanged(next) {
-    // The other mode has other regions, and a reload renders them; text typed
-    // in the composer or answers picked on the board are never dropped for it.
-    if (holdsDraft()) {
-      banner(wsT(next === "live" ? "js.banner.appeared" : "js.banner.wentaway"));
-      return;
-    }
-    location.reload();
   }
 

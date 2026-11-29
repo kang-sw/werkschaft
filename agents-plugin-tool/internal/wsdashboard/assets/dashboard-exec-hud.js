@@ -551,13 +551,15 @@
     xhRetryT = 0;
     xhFetching = true;
     xhDirty = false;
-    var q = ++xhSeq;
+    var q = ++xhSeq, live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
     xhGet("/s/" + rid + "/exec/jobs").then(function (x) {
+      if (live && !live()) return null;
       // A daemon without the route, a LAN viewer and a closed lead all answer
       // 404: no HUD, and no further reads this page load.
       if (x.status === 404 || x.status === 403) { xhAbsent = true; return null; }
       return x.body;
     }).then(function (res) {
+      if (live && !live()) return;
       xhFetching = false;
       if (res && Array.isArray(res.jobs)) {
         xhRetryMs = 0;
@@ -569,6 +571,7 @@
       } else if (xhAbsent) xhUnmount();
       if (xhDirty) xhFetch();
     }, function () {
+      if (live && !live()) return;
       xhFetching = false;
       if (xhDirty) xhFetch(); else xhRetryLater();
     });
@@ -592,3 +595,21 @@
       if (jTok) WsJank.end(jTok);
     }
   }
+  // A swap (dashboard-session-swap.js) ends the old session's HUD: its
+  // jobs, timers and in-flight read (xhSeq) go; the next session's stream
+  // wakes its own read, under its own dismissals.
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    xhUnmount();
+    clearInterval(xhTick); clearTimeout(xhFadeTimer);
+    xhTick = xhFadeTimer = xhRetryMs = 0; xhSeq++;
+    xhAbsent = xhFetching = xhDirty = false; xhRev = -1; xhSig = "";
+    xhStopping = Object.create(null); xhShown = []; xhFolded = [];
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    xhDismissKey = "ws.xhud.dismissed." + rid;
+    xhDismissed = Object.create(null);
+    try {
+      var saved = JSON.parse(window.sessionStorage.getItem(xhDismissKey) || "[]");
+      if (Array.isArray(saved)) saved.forEach(function (id) { if (typeof id === "string") xhDismissed[id] = true; });
+    } catch (e) {}
+  });

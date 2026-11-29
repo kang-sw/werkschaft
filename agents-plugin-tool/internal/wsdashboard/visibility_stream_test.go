@@ -106,6 +106,28 @@ func TestVisibilitySessionGitWatch(t *testing.T) {
 	c.conn.Close()
 }
 
+// TestFragmentAcquiresNoWatch: a swap's fragment read (fragment_route.go)
+// is a plain render, not a stream: it holds no rail viewer and no git watch,
+// before, during or after the answer; the swapped page's own stream does.
+func TestFragmentAcquiresNoWatch(t *testing.T) {
+	f := startPageFixture(t, withTracker(newFakeTracker()), func(o *DaemonOptions) { o.noGitBadge = false })
+	viewers := func() int { f.d.rail.mu.Lock(); defer f.d.rail.mu.Unlock(); return f.d.rail.viewers }
+	for i := 0; i < 3; i++ {
+		code, _, _ := fetchFragment(t, http.MethodGet, f.base+"/s/livesession/fragment?frame=1&regions=git")
+		if code != http.StatusOK {
+			t.Fatalf("fragment = %d", code)
+		}
+		if viewers() != 0 || watched(f.d.git) != 0 {
+			t.Fatalf("fragment read acquired viewers=%d git=%d", viewers(), watched(f.d.git))
+		}
+	}
+	c := openWS(t, f.base, "/s/livesession/events?frame=1&regions=git&display=1", f.base, true)
+	<-c.events
+	waitFor(t, "git roots", func() bool { return watched(f.d.git) == 1 })
+	c.conn.Close()
+	waitFor(t, "git roots", func() bool { return watched(f.d.git) == 0 })
+}
+
 func TestDisplayWatchClosedGuard(t *testing.T) {
 	active, acquisitions := 0, 0
 	w := &displayWatch{acquire: func(bool) func() { active++; acquisitions++; return func() { active-- } }}

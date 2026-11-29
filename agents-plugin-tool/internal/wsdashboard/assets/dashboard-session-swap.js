@@ -1,0 +1,148 @@
+  // --- session swap ----------------------------------------------------------
+  // showRegions applies, once each and in arrival order, the region updates
+  // a hidden tab held back.
+  function showRegions() {
+    if (pageHidden()) return;
+    var p = hiddenRegions;
+    hiddenRegions = {};
+    var keys = Object.keys(p);
+    var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("stream", "showRegions") : null;
+    try {
+      keys.forEach(function (name) { swap(name, p[name].hash, p[name].html); });
+      tlHeld = {};
+      tlCount();
+      tlShown();
+    } finally {
+      if (jTok) WsJank.end(jTok, { count: keys.length });
+    }
+  }
+  doc.addEventListener("visibilitychange", showRegions);
+  // holdsDraft reports unsent work a reload would drop: composer text,
+  // answers picked on the board, an attached image, or a topic close request.
+  function holdsDraft() { return !!((ctext && ctext.value) || cmdSel || boardAnswers() || imgs.length || topicNotes().length || closeRequests.length || outboxUnsent()); }
+  // The shell asks its frames before an assets reload, which reloads them
+  // too (shDrafts).
+  if (framed) window.wsHoldsDraft = holdsDraft;
+  function modeChanged(next) {
+    // The other mode has other regions, and a reload renders them; text typed
+    // in the composer or answers picked on the board are never dropped for it.
+    if (holdsDraft()) {
+      banner(wsT(next === "live" ? "js.banner.appeared" : "js.banner.wentaway"));
+      return;
+    }
+    location.reload();
+  }
+
+  // The shell shows every session in one frame: a framed session page asked
+  // to show another (shell message swap, dashboard-shell-bridge.js) swaps
+  // it in place rather than the shell loading a second frame. It saves the
+  // session it shows (draft, view), ends it (resetSession), and reads the
+  // next one's fragment (fragment_route.go), the page as ?frame=1 would
+  // draw it, as JSON. A fragment of this page's kind is written in: the
+  // regions, the per-session <html> attributes, the title and the slots,
+  // then the page boots it (bindSession, bootSession, the boot hooks) and
+  // opens its stream. Anything else (another kind: 409, a failed read, a
+  // late answer superseded by a newer swap) loads the next page in this
+  // same frame instead (location.replace), as the shell's fallback would.
+  var SWAP_ROOT = ["data-rid", "data-board-incarnation", "data-can-edit-settings", "data-handed"];
+  var swapGen = 0, swapping = false;
+  // swapCapable tells whether this page can swap: a framed live or history
+  // session page whose kind the server stamped.
+  function swapCapable() {
+    return !!(framed && !(typeof compact !== "undefined" && compact) && !worktree && (mode === "live" || mode === "history") && root.getAttribute("data-kind") && window.fetch && window.history && history.replaceState);
+  }
+  // The shell asks before it sends swap: a page holding a draft is left the
+  // usual way (the leave prompt), never swapped.
+  if (swapCapable()) window.wsCanSwapSession = function () { return !holdsDraft(); };
+  // swapSession runs the shell's swap message m; resync drops the frame's
+  // sent header and layout so the next post tells the shell afresh.
+  function swapSession(m, resync) {
+    var gen = ++swapGen;
+    if (!m.rid) {
+      // An empty rid cancels: a page already reset loads its own address.
+      if (swapping) { swapping = false; location.reload(); }
+      return;
+    }
+    var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
+    function fail() {
+      if (gen !== swapGen) return;
+      swapping = false;
+      shPost("swapped", { ok: false, rid: m.rid });
+      location.replace(src);
+    }
+    if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
+    swapping = true;
+    shStaged = true;
+    var saved = null, live = null;
+    try { if (typeof saveDraft === "function") saved = saveDraft(); } catch (e) { /* a failed save never keeps the old session */ }
+    try { if (window.wsSaveSessionView) window.wsSaveSessionView(); } catch (e) { /* storage denied */ }
+    // The draft's write reads rid when it runs: the old session ends once it
+    // has (or after a bound, so a stuck store never holds the swap).
+    var url = "/s/" + encodeURIComponent(m.rid) + "/fragment?frame=1" + (m.anchor ? "&anchor=" + encodeURIComponent(m.anchor) : "") + "&kind=" + encodeURIComponent(root.getAttribute("data-kind") || "");
+    Promise.race([Promise.resolve(saved).catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]).then(function () {
+      if (gen !== swapGen) return null;
+      resetSession();
+      live = sessionCurrent();
+      return fetch(url, { credentials: "same-origin", cache: "no-store" });
+    }).then(function (r) {
+      if (!r) return null;
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).then(function (a) {
+      if (gen !== swapGen || !live || !live()) return;
+      if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
+      history.replaceState(history.state, "", src);
+      applySwap(a);
+      swapping = false;
+      if (resync) resync();
+      shPost("swapped", { ok: true, rid: m.rid });
+      swapShown();
+    }).catch(fail);
+  }
+  // applySwap writes fragment a over the page and boots it.
+  function applySwap(a) {
+    var boot = a.boot, attrs = boot.root || {};
+    SWAP_ROOT.forEach(function (k) {
+      if (Object.prototype.hasOwnProperty.call(attrs, k)) root.setAttribute(k, attrs[k]);
+      else root.removeAttribute(k);
+    });
+    if (typeof boot.title === "string") doc.title = boot.title;
+    Object.keys(a.regions || {}).forEach(function (name) {
+      var el = region(name), r = a.regions[name];
+      if (!el || !r || typeof r.html !== "string") return;
+      el.innerHTML = r.html;
+      el.setAttribute("data-h", r.h);
+    });
+    Object.keys(a.slots || {}).forEach(function (id) { swapSlot($(id), a.slots[id]); });
+    // The counts a page load moves out of the entries region (syncChead).
+    if (typeof syncChead === "function") syncChead();
+    bindSession(boot);
+    bootSession();
+    sessionRun(sessionBootHooks);
+    if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
+    connect();
+  }
+  // swapSlot syncs a slot element in place to html, its markup as served:
+  // the element (which scripts hold) stays, its attributes and children
+  // become the served ones.
+  function swapSlot(el, html) {
+    if (!el || typeof html !== "string") return;
+    var t = doc.createElement("template");
+    t.innerHTML = html;
+    var n = t.content.firstElementChild;
+    if (!n || n.id !== el.id) return;
+    Array.prototype.slice.call(el.attributes).forEach(function (at) { if (!n.hasAttribute(at.name)) el.removeAttribute(at.name); });
+    Array.prototype.forEach.call(n.attributes, function (at) { if (el.getAttribute(at.name) !== at.value) el.setAttribute(at.name, at.value); });
+    el.innerHTML = n.innerHTML;
+  }
+  // swapShown does what a shown frame does on its shell's shown message
+  // (shFrameInit), for the session the swap brought in.
+  function swapShown() {
+    shUnstage();
+    if (pageHidden()) return;
+    showRegions();
+    pauseDocFrames(false);
+    mountFramesPaced(doc);
+    if (typeof boardRevealSchedule === "function") boardRevealSchedule();
+    tickTimes();
+  }

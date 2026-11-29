@@ -417,7 +417,8 @@
     col.addEventListener("touchmove", anchorCancelProg, { passive: true });
     col.addEventListener("keydown", anchorOnKey, { passive: true });
     col.addEventListener("scrollend", anchorScrollEnd, { passive: true });
-    col.addEventListener("load", function () { if (freePin) freePinLayout(); }, true);
+    var pinLoad = function () { if (freePin) freePinLayout(); };
+    col.addEventListener("load", pinLoad, true);
     if (doc.addEventListener) doc.addEventListener("scrollend", anchorScrollEnd, { passive: true });
     if (window.ResizeObserver) {
       anchorRO = new ResizeObserver(anchorSize);
@@ -453,6 +454,17 @@
       boardEl.addEventListener("focusout", onBoardExemptEvt, { passive: true });
       boardEl.addEventListener("click", onBoardExemptEvt, { passive: true });
     }
+    // What anchorInit hooks belongs to the session a swap ends
+    // (dashboard-session-scope.js): the swapped-in board hooks it afresh.
+    if (typeof sessionScoped === "function") sessionScoped(function () {
+      [["scroll", freeOnScroll], ["wheel", anchorOnWheel], ["pointerdown", anchorCancelProg], ["touchstart", anchorCancelProg], ["touchmove", anchorCancelProg], ["keydown", anchorOnKey], ["scrollend", anchorScrollEnd]].forEach(function (p) { col.removeEventListener(p[0], p[1], { passive: true }); });
+      col.removeEventListener("load", pinLoad, true);
+      doc.removeEventListener("scrollend", anchorScrollEnd, { passive: true });
+      if (boardEl) ["input", "change", "focusout", "click"].forEach(function (t) { boardEl.removeEventListener(t, onBoardExemptEvt, { passive: true }); });
+      [anchorRO, anchorMO, anchorBoardMO].forEach(function (o) { if (o) o.disconnect(); });
+      anchorRO = anchorMO = anchorBoardMO = null;
+      if (typeof boardGestureDispose === "function") boardGestureDispose();
+    });
     col.wbScrollOwner = true;
     if (doc && doc.addEventListener && typeof boardRevealInit === "function") boardRevealInit();
     anchorApplySizes(col);

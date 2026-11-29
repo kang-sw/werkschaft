@@ -54,6 +54,10 @@
   //     onboarding {op, params}       Home's setup and guide card asks the shell to
   //                                   start or stop its live tour, or to open
   //                                   the new-session popover
+  //     ready   {hideAck?, swap?}     the frame's script runs; swap 1: it can
+  //                                   take another session in place (swap)
+  //     swapped {ok, rid}             the frame's answer to swap: ok, it now
+  //                                   shows rid; else the shell reloads it
   //   shell to frame
   //     shown   {shown}               the frame was shown or hidden: a
   //                                   hidden one holds its region updates,
@@ -75,6 +79,11 @@
   //     rail-layout {width, collapsed} shell's live docked rail width and
   //                                   collapse state for stage/gallery math
   //     companion-gate {active}       enable or release companion observations
+  //     swap    {rid, path, hash, anchor} show session rid in this frame: the
+  //                                   frame fetches its fragment
+  //                                   (/s/<rid>/fragment) and swaps it in,
+  //                                   one frame for every session (an empty
+  //                                   rid cancels a swap in flight)
   //     term-list-req {seq}           list the frame's orphan terminals
   //                                   (answered by term-list)
   //     term-attach {term}            open this terminal (a term-list row) as
@@ -85,8 +94,10 @@
   //                                   what it may have changed (Home's card)
   // Frontend-only bound, not a persisted setting or manifest key. Zero keeps
   // the fresh-load path for diagnostics; one destination may be loading.
-  // One: only the shown session page stays alive. The outgoing page stays
-  // painted and inert while the next cold-loads; shPrune destroys it on show.
+  // One: only the shown session page stays alive. A session page that
+  // answers swap takes the next session in place (no second frame); any
+  // other outgoing page stays painted and inert while the next cold-loads,
+  // and shPrune destroys it on show.
   var CACHE_LIMIT = 1;
   var KINDS = {
     ready: {},
@@ -133,7 +144,9 @@
     "term-attach": { term: "record" },
     onboarding: { op: "string", params: "record" },
     "onboarding-state": { state: "string", id: "string" },
-    "settings-closed": {}
+    "settings-closed": {},
+    swap: { rid: "string", path: "string", hash: "string", anchor: "string" },
+    swapped: { ok: "boolean", rid: "string" }
   };
 
   // message returns m when it is a shell message of a known kind whose

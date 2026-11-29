@@ -133,6 +133,11 @@ async function measure(executable, origin, ids, limit, root, snapshots) {
     await c.send('Page.navigate', { url: server.url }, session); await until(ready(ids[0])); await delay(2500);
     const initial = await evaluate(`(() => {const w=${active}.contentWindow;w.__cacheIdentity='original';return {topics:w.document.querySelectorAll('section.topic[data-topic]').length,nested:w.document.querySelectorAll('iframe.doc-frame').length,safe:w.wsCanCacheSession()};})()`);
     assert.equal(initial.safe, true, 'representative session must satisfy real cache eligibility');
+    // Production shows every session in one frame: a swap-capable page swaps
+    // the next one in place (dashboard-session-swap.js), never mounting a
+    // second iframe.sframe, not even for a moment; a session of another kind
+    // loads in that same frame.
+    if (limit === 1) await evaluate(`(() => {window.__maxFrames=0;const n=()=>{window.__maxFrames=Math.max(window.__maxFrames,document.querySelectorAll('iframe.sframe').length);};n();new MutationObserver(n).observe(document.getElementById('frames'),{childList:true,subtree:true});})()`);
     async function navigate(id) {
       const start = await evaluate(`performance.now()`), before = server.requests.length;
       await evaluate(`(() => {const a=document.createElement('a');a.href='/s/${id}';document.body.append(a);a.click();a.remove();})()`);
@@ -142,7 +147,8 @@ async function measure(executable, origin, ids, limit, root, snapshots) {
       return { outerReadyMs, settledMs: +(await evaluate('performance.now()') - start).toFixed(1), documentRequests: server.requests.slice(before).filter(u => u === '/s/' + id + '?frame=1').length };
     }
     await navigate(ids[1]); await delay(2500);
-    const hidden = `Array.from(document.querySelectorAll('#frames > iframe')).find(f=>new URL(f.src).pathname==='/s/${ids[0]}')`;
+    const swaps = limit === 1 && await evaluate(`${active}.contentWindow.__cacheIdentity==='original'`);
+    const hidden = `Array.from(document.querySelectorAll('#frames > iframe')).find(f=>!f.classList.contains('on')&&new URL(f.src).pathname==='/s/${ids[0]}')`;
     const hiddenInfo = `(() => {const f=${hidden};if(!f)return null;const w=f.contentWindow,d=w.document;return {...w.__cacheProbe,nested:d.querySelectorAll('iframe').length,paused:d.documentElement.hasAttribute('data-animation-paused'),runningAnimations:d.getAnimations().filter(a=>a.playState==='running').length};})()`;
     const before = await evaluate(hiddenInfo);
     // Limits 0 and 1 (production) keep no hidden session frame; only a
@@ -166,7 +172,8 @@ async function measure(executable, origin, ids, limit, root, snapshots) {
     const busy = events.filter(e => main.has(e.pid + ':' + e.tid) && e.ph === 'X' && e.name === 'RunTask').reduce((n,e) => n + e.dur, 0) / 1000;
     const back = await navigate(ids[0]);
     const reused = await evaluate(`${active}.contentWindow.__cacheIdentity==='original'`);
-    assert.equal(reused, multi); assert.equal(back.documentRequests, multi ? 0 : 1);
+    assert.equal(reused, multi || swaps); assert.equal(back.documentRequests, multi || swaps ? 0 : 1);
+    if (limit === 1) assert.ok(await evaluate('window.__maxFrames') <= 1, 'production never mounts two session frames');
     assert.deepEqual(errors, [], 'production replay page errors');
     assert.equal(await evaluate(`document.querySelectorAll('#frames > iframe').length`), multi ? 2 : 1, 'no leaked frames after return');
     return { cacheLimit: limit, initial, hiddenDelta: multi ? hiddenDelta : null, retainedFrames: await evaluate(`document.querySelectorAll('#frames > iframe').length`),

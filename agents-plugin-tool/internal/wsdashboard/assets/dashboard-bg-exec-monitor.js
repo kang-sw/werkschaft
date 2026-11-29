@@ -941,3 +941,13 @@
       if (id) bgSetExecRowExpired(id, !bgSt.byId[id]);
     }, true);
   }
+  // A swap (dashboard-session-swap.js) closes the monitor on the old
+  // session's jobs; the next session's open reads its own.
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    bgExecClose(false);
+    bgRows.forEach(function (row) { if (row && row.remove) row.remove(); });
+    bgRows = new Map();
+    bgSt.jobs = []; bgSt.byId = Object.create(null); bgSt.stopping = Object.create(null);
+    bgSt.selId = ""; bgSt.rev = -1; bgSt.loading = bgSt.error = false; bgSt.follow = true;
+    bgSt.selfRunning = bgSt.descRunning = bgSt.totalRunning = bgSt.totalFinished = 0;
+  });

@@ -59,7 +59,7 @@ test('whiteboard clock skips hidden pages and catches up once shown', () => {
 });
 
 test('dashboard tick interval stops and restarts across visibility changes', () => {
-  const code = read(dashboard, 'dashboard.js');
+  const code = read(dashboard, 'dashboard-ticks.js');
   const block = code.match(/  var tickTimer = null;[\s\S]*?  syncTickTimer\(\);/)[0];
   const handlers = {}, active = new Map(); let id = 0, ticks = 0;
   const doc = { hidden: false, addEventListener(type, fn) { handlers[type] = fn; } };

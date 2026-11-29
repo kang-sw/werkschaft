@@ -417,10 +417,26 @@
       if (!shown()) return;
       if (mode === READING) queueComp(); else if (mode === FOLLOW) queuePin();
     }
+    // reset drops the reading anchor, every queued frame and timer, and a
+    // press in progress, and follows again: a session swap
+    // (dashboard-session-reset.js) starts the next session at its bottom,
+    // as a load does. The listeners stay: #convo itself is kept.
+    function reset() {
+      [pinFrame, compFrame, capFrame, btnFrame].forEach(function (f) { if (f && typeof cancelAnimationFrame === "function") cancelAnimationFrame(f); });
+      pinFrame = compFrame = capFrame = btnFrame = 0;
+      clearTimeout(restTimer); clearTimeout(jumpTimer);
+      restTimer = jumpTimer = 0;
+      anchor = null; anchorUntil = 0; expect = []; pendingReadTop = null;
+      pressed = onBar = false; touchY = null;
+      if (!convo) return;
+      setMode(FOLLOW);
+      lastTop = convo.scrollTop;
+    }
     Object.assign(api, {
       watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
       atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
-      captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn
+      captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn,
+      reset: reset
     });
     if (!convo) return api;
     mark();

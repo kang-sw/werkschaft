@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const tick = () => new Promise(setImmediate);
+// at is the address frame f shows or is loading: the shell loads a page in
+// the frame with contentWindow.location.replace (no joint history entry).
+const at = f => (f.pending || f.contentWindow.location.href).replace(/^https?:\/\/[^/]+/, '');
 const { readAssetSource } = require('./asset-source.cjs');
 
 function fixture(cacheLimit = 0, deepHash = '', opts = {}) {
@@ -277,26 +280,87 @@ function testCacheReuse() {
   assert.equal(c.pushed.length, pushes);
   assert.equal(b.contentWindow.typed, 'persisted draft');
 }
-// Production CACHE_LIMIT = 1: the unmodified shipped bound.
+// Production CACHE_LIMIT = 1: the unmodified shipped bound. Every session
+// shows in the one frame: a safe page that cannot swap loads the next page
+// itself in that same frame, never a second iframe.
 function testProductionLimitOne() {
   const c = fixture(null), s = c.window.testShell, a = c.first;
   assert.equal(c.window.WsShell.cacheLimit, 1);
+  c.from(a.contentWindow, { wsShell: 'ready', hideAck: true });
+  const saved = a.saved;
   c.click('/s/b');
-  assert.equal(a.inert, true, 'outgoing page stays painted but inert during the cold load');
-  assert.equal(a.removed, false); assert.equal(s.count(), 2);
-  const b = s.pending(); assert.ok(b); assert.notEqual(b, a);
-  b.load();
-  assert.equal(s.current(), b);
-  assert.equal(a.removed, true, 'show evicts the outgoing session');
-  assert.equal(s.count(), 1);
-  assert.equal(s.pending(), null);
-  // Returning cold-loads a fresh frame and evicts B, leaking nothing.
+  assert.equal(s.count(), 1, 'never a second session frame');
+  assert.equal(s.current(), a); assert.equal(s.pending(), null);
+  assert.equal(at(a), '/s/b?frame=1', 'the one frame loads the next page');
+  assert.ok(a.saved > saved, 'the outgoing draft and view are saved first');
+  assert.equal(c.location.pathname, '/s/b');
+  a.load();
+  assert.equal(s.current(), a); assert.equal(s.count(), 1);
+  assert.equal(a.got.at(-1), 'shown:true', 'the reloaded frame hears it is shown');
   c.click('/s/a');
-  assert.equal(b.inert, true); assert.equal(s.count(), 2);
-  const a2 = s.pending(); assert.ok(a2); assert.notEqual(a2, a);
-  a2.load();
-  assert.equal(s.current(), a2);
-  assert.equal(b.removed, true); assert.equal(s.count(), 1); assert.equal(s.pending(), null);
+  assert.equal(s.count(), 1); assert.equal(at(a), '/s/a?frame=1');
+  a.load();
+  assert.equal(s.current(), a); assert.equal(a.removed, false);
+}
+// A frame that says swap in ready is asked to swap the next session in
+// place (shell message swap): the frame's document stays, the shell's
+// address moves at once. swapped ok:false, or no answer in SH_SWAP_MS,
+// loads the next page in the same frame instead.
+function testSwapInPlace() {
+  const c = fixture(null), s = c.window.testShell, a = c.first;
+  a.contentWindow.wsCanSwapSession = function () { return !a.draft; };
+  c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
+  a.got.length = 0;
+  c.click('/s/b');
+  assert.deepEqual(plain(a.got), ['swap'], 'the shown frame is asked to swap');
+  assert.equal(at(a), '/s/a?frame=1', 'a swap loads nothing');
+  assert.equal(s.count(), 1); assert.equal(s.current(), a);
+  assert.equal(c.location.pathname, '/s/b');
+  c.from(a.contentWindow, { wsShell: 'swapped', ok: true, rid: 'b' });
+  c.advance(5000);
+  assert.equal(at(a), '/s/a?frame=1', 'a landed swap never times out into a load');
+  // A late or foreign swapped is ignored.
+  c.from(a.contentWindow, { wsShell: 'swapped', ok: false, rid: 'zzz' });
+  assert.equal(at(a), '/s/a?frame=1');
+  // The page of another kind answers 409: the frame loads it itself.
+  a.got.length = 0;
+  c.click('/s/c');
+  assert.deepEqual(plain(a.got), ['swap']);
+  c.from(a.contentWindow, { wsShell: 'swapped', ok: false, rid: 'c' });
+  a.contentWindow.location.replace(c.ORIGIN + '/s/c?frame=1');
+  a.load();
+  assert.equal(s.current(), a); assert.equal(s.count(), 1);
+  assert.equal(c.location.pathname, '/s/c');
+  // The reloaded page is an older one (no swap in ready): the next pick
+  // loads in the same frame at once.
+  c.from(a.contentWindow, { wsShell: 'ready', hideAck: true });
+  a.got.length = 0;
+  c.click('/s/d');
+  assert.equal(a.got.includes('swap'), false, 'a page that cannot swap is never asked to');
+  assert.equal(at(a), '/s/d?frame=1'); assert.equal(s.count(), 1);
+  a.load();
+  // A frame that never answers is loaded after SH_SWAP_MS.
+  c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
+  c.click('/s/e');
+  assert.equal(at(a), '/s/d?frame=1');
+  c.advance(3999); assert.equal(at(a), '/s/d?frame=1');
+  c.advance(1); assert.equal(at(a), '/s/e?frame=1', 'a silent swap falls back to a load');
+  assert.equal(s.count(), 1);
+  a.load();
+  // A frame holding a draft is not offered a swap: it is left the usual way.
+  c.from(a.contentWindow, { wsShell: 'ready', hideAck: true, swap: 1 });
+  a.draft = true; a.got.length = 0;
+  c.click('/s/f');
+  assert.equal(a.got.includes('swap'), false, 'a draft is never swapped away');
+  assert.equal(at(a), '/s/e?frame=1');
+}
+// The swap messages are known shell kinds with typed fields.
+function testSwapKinds() {
+  const c = fixture(null), msg = c.window.WsShell.message;
+  assert.ok(msg({ wsShell: 'swap', rid: 'b', path: '/s/b', hash: '', anchor: '' }));
+  assert.equal(msg({ wsShell: 'swap', rid: 1, path: '/s/b', hash: '', anchor: '' }), null);
+  assert.ok(msg({ wsShell: 'swapped', ok: false, rid: 'b' }));
+  assert.equal(msg({ wsShell: 'swapped', ok: 'yes', rid: 'b' }), null);
 }
 function testCacheEvictionAndRaces() {
   const c = fixture(2), s = c.window.testShell, a = c.first;
@@ -532,7 +596,9 @@ const cases = {
   'rapid picks wait for the save and confirm only their current destination': testRapidPickAndDelayedSave,
   'missing restoration popstate times out and flushes navigation': testRestoreTimeout,
   'bounded cache reuses documents, hashes and history': testCacheReuse,
-  'production limit 1 evicts on show and cold-loads returns': testProductionLimitOne,
+  'production limit 1 shows every session in the one frame': testProductionLimitOne,
+  'a swap-capable frame swaps in place; 409, legacy and silent frames load in it': testSwapInPlace,
+  'swap and swapped are typed shell kinds': testSwapKinds,
   'cache LRU eviction, stale authority and superseded loads': testCacheEvictionAndRaces,
   'late draft state during a cold load keeps the source until consent': testCacheAdmissionExpiry
 };
