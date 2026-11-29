@@ -15,7 +15,10 @@ const [base, updates] = process.argv.slice(2);
       try {
         const key = 'ws.dashboard.cards.livesession';
         if (!localStorage.getItem(key)) {
-          localStorage.setItem(key, JSON.stringify({ cards: [], topics: [{ n: 'PanelOnly', p: 1, a: 0, b: 0 }] }));
+          // Wide mode shows the Ticket Map unless a user page is the stored active
+          // one (gallery.js position/DEFAULT_SYS), so activate PanelOnly's page.
+          localStorage.setItem(key, JSON.stringify({ cards: [], topics: [{ n: 'PanelOnly', p: 1, a: 0, b: 0 }],
+            gallery: { v: 1, active: 'p1', pages: [{ id: 'p1', root: { topic: 'PanelOnly' } }], rev: 1 } }));
         }
       } catch (e) {}
     });
