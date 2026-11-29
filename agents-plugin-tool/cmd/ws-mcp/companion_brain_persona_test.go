@@ -90,9 +90,18 @@ func TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay(t *testing.T) {
 	}
 	// The per-turn <ws-ambient> block of the message the Brain received
 	// carries the tone reminder, resolved with the session's scoped language.
-	f.backend.mu.Lock()
-	sends := f.backend.procs[len(f.backend.procs)-1].receivedSends()
-	f.backend.mu.Unlock()
+	// The first turn is delivered asynchronously, so poll for it.
+	var sends []string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		f.backend.mu.Lock()
+		if n := len(f.backend.procs); n > 0 {
+			sends = f.backend.procs[n-1].receivedSends()
+		}
+		f.backend.mu.Unlock()
+		if len(sends) > 0 {
+			break
+		}
+	}
 	if len(sends) == 0 || !strings.Contains(sends[0], "<ws-ambient>") || !strings.Contains(sends[0], "Companion voice") || !hangul.MatchString(sends[0]) {
 		t.Fatalf("Brain turn lacks the per-turn Korean tone reminder: %q", sends)
 	}
