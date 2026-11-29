@@ -81,6 +81,29 @@ class PruneTest(unittest.TestCase):
         self.assertEqual(count, 1)
         self.assertTrue(os.path.exists(old))
 
+    def test_log_file_appended_and_capped(self):
+        self.mk("old", 30)
+        log = os.path.join(self._tmp.name + "-logs", "p.log")
+        self.addCleanup(lambda: __import__("shutil").rmtree(os.path.dirname(log), True))
+        gcp.main(["--cache-dir", self.root, "--protect-hours", "3", "--log-file", log])
+        self.assertIn("reclaimed", open(log).read())
+        with open(log, "w") as fh:
+            fh.write("y" * 600 * 1024)
+        gcp.append_log(log, "last")
+        self.assertLess(os.path.getsize(log), 512 * 1024)
+        self.assertTrue(open(log).read().endswith("last\n"))
+
+    def test_resolve_cache_dir_env(self):
+        old = os.environ.get("GOCACHE")
+        os.environ["GOCACHE"] = "/tmp/x-gocache"
+        try:
+            self.assertEqual(gcp.resolve_cache_dir(None), "/tmp/x-gocache")
+        finally:
+            if old is None:
+                del os.environ["GOCACHE"]
+            else:
+                os.environ["GOCACHE"] = old
+
 
 if __name__ == "__main__":
     unittest.main()

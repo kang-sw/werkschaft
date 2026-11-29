@@ -21,8 +21,66 @@ GB = 1024 ** 3
 def resolve_cache_dir(arg):
     if arg:
         return arg
-    out = subprocess.run(["go", "env", "GOCACHE"], capture_output=True, text=True, check=True)
-    return out.stdout.strip()
+    if os.environ.get("GOCACHE"):
+        return os.environ["GOCACHE"]
+    try:
+        out = subprocess.run(["go", "env", "GOCACHE"], capture_output=True, text=True,
+                             check=True, timeout=30).stdout.strip()
+        if out and out != "off":
+            return out
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return os.path.expanduser("~/Library/Caches/go-build")
+
+
+LABEL = "com.devenv.go-build-cache-prune"
+
+
+def install_launchd(max_gb, protect_hours, log_file):
+    """Write ~/Library/LaunchAgents plist (every 2h) and (re)load it."""
+    import plistlib
+    plist = os.path.expanduser(f"~/Library/LaunchAgents/{LABEL}.plist")
+    log = log_file or os.path.expanduser("~/Library/Logs/go-build-cache-prune.log")
+    data = {
+        "Label": LABEL,
+        "ProgramArguments": [sys.executable if sys.executable.startswith("/usr") else "/usr/bin/python3",
+                             os.path.abspath(__file__), "--max-gb", f"{max_gb:g}",
+                             "--protect-hours", f"{protect_hours:g}", "--log-file", log],
+        "EnvironmentVariables": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
+        "StartInterval": 7200,
+        "RunAtLoad": False,
+    }
+    # Copy to a stable path: the repo checkout / worktree may disappear.
+    dest = os.path.expanduser("~/.local/bin/go-build-cache-prune.py")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copyfile(os.path.abspath(__file__), dest)
+    data["ProgramArguments"][1] = dest
+    with open(plist, "wb") as fh:
+        plistlib.dump(data, fh)
+    domain = f"gui/{os.getuid()}"
+    subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True)
+    rc = subprocess.run(["launchctl", "bootstrap", domain, plist]).returncode
+    print(f"installed {plist} (rc={rc})")
+    return rc
+
+
+def append_log(path, line, cap=512 * 1024):
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        try:
+            if os.path.getsize(path) > cap:
+                with open(path, "rb") as fh:
+                    fh.seek(-cap // 2, os.SEEK_END)
+                    fh.readline()  # drop partial line
+                    tail = fh.read()
+                with open(path, "wb") as fh:
+                    fh.write(tail)
+        except OSError:
+            pass
+        with open(path, "a") as fh:
+            fh.write(line + "\n")
+    except OSError:
+        pass
 
 
 def scan(root):
@@ -103,12 +161,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--cache-dir")
     ap.add_argument("--max-gb", type=float, default=15)
-    ap.add_argument("--min-age-hours", type=float, default=3.0)
+    ap.add_argument("--protect-hours", "--min-age-hours", dest="min_age_hours", type=float, default=3.0)
     ap.add_argument("--max-age-hours", type=float, default=24.0)
     ap.add_argument("--cooldown-hours", type=float, default=0)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--quiet", action="store_true")
+    ap.add_argument("--log-file")
+    ap.add_argument("--install-launchd", action="store_true")
     args = ap.parse_args(argv)
+    if args.install_launchd:
+        return install_launchd(args.max_gb, args.min_age_hours, args.log_file)
     try:
         root = os.path.abspath(resolve_cache_dir(args.cache_dir))
     except (OSError, subprocess.SubprocessError) as exc:
@@ -125,9 +187,14 @@ def main(argv=None):
         touch(stamp)
     if not args.quiet or count:
         free = shutil.disk_usage(root).free / GB
-        print(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} go-build-cache-prune{' (dry-run)' if args.dry_run else ''}: "
-              f"{before / GB:.2f}GB -> {after / GB:.2f}GB, deleted {count} files "
-              f"({freed / GB:.2f}GB), {free:.1f}GB free on cache volume")
+        line = (f"{time.strftime('%Y-%m-%dT%H:%M:%S')} go-build-cache-prune{' (dry-run)' if args.dry_run else ''}: "
+                f"{before / GB:.2f}GiB -> {after / GB:.2f}GiB, reclaimed {freed / GB:.2f}GiB "
+                f"({count} files), {free:.1f}GiB free")
+        if free < 100:
+            line += " WARNING: free space < 100GiB"
+        print(line)
+        if args.log_file:
+            append_log(args.log_file, line)
     return 0
 
 

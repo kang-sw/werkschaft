@@ -205,7 +205,7 @@ def prune_go_cache() -> None:
     try:
         subprocess.run(
             [sys.executable, str(script), "--cooldown-hours", "6", "--max-gb", "15",
-             "--min-age-hours", "3", "--quiet"],
+             "--protect-hours", "3", "--quiet"],
             check=False, timeout=300,
         )
     except (OSError, subprocess.SubprocessError) as exc:
