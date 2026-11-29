@@ -64,6 +64,66 @@ func TestPlainFolderTicketsMoveAndCloseRenameWithoutGit(t *testing.T) {
 	}
 }
 
+// TestPlainFolderNoteLayersQueryAndSurviveGitInit pins the plain layer mapping:
+// the worktree and clone layers both resolve under the folder's own key, so a
+// multi-layer note.query answers instead of failing on the clone layer, and
+// the notes stay readable once `git init` promotes the folder (identical key).
+func TestPlainFolderNoteLayersQueryAndSurviveGitInit(t *testing.T) {
+	root, server, key := plainFolderServer(t, 903102)
+	for i, layer := range []string{"worktree", "clone"} {
+		resp := callToolWithKey(t, server, 10+i, key, "note.write", map[string]any{
+			"layer":  layer,
+			"reason": "the folder's other sessions need it",
+			"notes":  []any{map[string]any{"key": "plain." + layer, "value": layer + " note in a plain folder", "priority": 1}},
+		})
+		if !strings.Contains(resp, "wrote 1 note(s)") {
+			t.Fatalf("note.write layer %s in a plain folder = %s", layer, resp)
+		}
+	}
+	query := func(id int) string {
+		return callToolWithKey(t, server, id, key, "note.query", map[string]any{"layer": []any{"worktree", "clone"}, "glob": "plain.*"})
+	}
+	if resp := query(20); !strings.Contains(resp, "plain.worktree") || !strings.Contains(resp, "plain.clone") {
+		t.Fatalf("multi-layer note.query in a plain folder = %s", resp)
+	}
+
+	initGit(t, root)
+	if resp := query(21); !strings.Contains(resp, "plain.worktree") || !strings.Contains(resp, "plain.clone") {
+		t.Fatalf("multi-layer note.query after git init = %s", resp)
+	}
+}
+
+func TestPlainFolderMailboxWorktreeScopeDelivers(t *testing.T) {
+	setupMailboxTestEnv(t)
+	t.Setenv(envMailboxAuto, "")
+	root := t.TempDir()
+	t.Setenv(envMailbox, "alice@worktree")
+	serverA := NewServer(root, "test")
+	keyA := mailboxLogin(t, serverA, 1, root)
+	t.Setenv(envMailbox, "")
+	serverB := NewServer(root, "test")
+	keyB := mailboxLogin(t, serverB, 1, root)
+
+	mustSend(t, serverB, 2, keyB, "alice@worktree", "hello from a plain folder")
+	if got := callToolWithKey(t, serverA, 3, keyA, "mailbox.recv", map[string]any{}); !strings.Contains(got, "hello from a plain folder") {
+		t.Fatalf("mailbox.recv at alice@worktree in a plain folder = %s", got)
+	}
+}
+
+func TestPlainFolderGitOnlyToolsAnswerUnsupported(t *testing.T) {
+	root, server, key := plainFolderServer(t, 903103)
+	for i, tool := range []string{"git.status", "git.log", "worktree.list"} {
+		resp := callToolWithKey(t, server, 30+i, key, tool, map[string]any{})
+		if !strings.Contains(resp, tool+" is unsupported here") || !strings.Contains(resp, "project_mode: plain") {
+			t.Fatalf("%s in a plain folder = %s", tool, resp)
+		}
+	}
+	initGit(t, root)
+	if resp := callToolWithKey(t, server, 40, key, "git.status", map[string]any{}); strings.Contains(resp, "is unsupported here") {
+		t.Fatalf("git.status after git init still refused: %s", resp)
+	}
+}
+
 func TestPlainFolderTicketsAcquireAndReleaseExplainNoIndex(t *testing.T) {
 	_, server, key := plainFolderServer(t, 903101)
 	for i, tool := range []string{"tickets.acquire", "tickets.release"} {

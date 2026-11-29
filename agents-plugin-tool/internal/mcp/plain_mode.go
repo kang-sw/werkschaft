@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsstate"
 )
@@ -23,6 +24,21 @@ func (s *Server) rootIsPlain(root string) bool {
 		return false
 	}
 	return wsstate.IsPlainFolder(s.environ(), root)
+}
+
+// plainGitOnlyRefusal is the explicit unsupported notice for a git.* or
+// worktree.* call whose session root is a plain folder, so the caller reads
+// why instead of an opaque git failure. Any other tool, and a call whose root
+// does not resolve (its handler reports that), gets "".
+func (s *Server) plainGitOnlyRefusal(tool string, args, meta map[string]any) string {
+	if !strings.HasPrefix(tool, "git.") && !strings.HasPrefix(tool, "worktree.") {
+		return ""
+	}
+	root, err := s.resolveToolRoot(args, meta)
+	if err != nil || !s.rootIsPlain(root) {
+		return ""
+	}
+	return plainUnsupportedError(tool, root).Error()
 }
 
 // plainUnsupportedError is the explicit refusal a Git-only tool returns in a

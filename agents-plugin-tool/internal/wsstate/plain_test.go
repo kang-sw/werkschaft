@@ -232,7 +232,7 @@ func TestPlainFallbackRefusesEverythingButGitsExplicitNonRepository(t *testing.T
 
 func TestIsNotRepositoryOutput(t *testing.T) {
 	for out, want := range map[string]bool{
-		"fatal: not a git repository (or any of the parent directories): .git\n":            true,
+		"fatal: not a git repository (or any of the parent directories): .git\n":             true,
 		"fatal: not a git repository (or any parent up to mount point /mnt)\nStopping at...": true,
 		"fatal: not a git repository: /x/.git/worktrees/gone":                                false,
 		"fatal: detected dubious ownership in repository at '/x'":                            false,
