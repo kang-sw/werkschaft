@@ -513,6 +513,15 @@ var schema = []string{
 		topup_usd REAL NOT NULL DEFAULT 0,
 		updated_at INTEGER NOT NULL DEFAULT 0
 	)`,
+
+	// Repos whose owner chose "Don't ask for this repo" on the dashboard's
+	// unbootstrapped-repository prompt. UI state only; never written to the
+	// repository. T0 additive table: SchemaVersion stays 1 so older binaries
+	// ignore it cleanly.
+	`CREATE TABLE IF NOT EXISTS bootstrap_prompt_dismissals (
+		repo_key TEXT NOT NULL PRIMARY KEY,
+		dismissed_at INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

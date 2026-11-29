@@ -299,6 +299,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			read = readGitBadge
 		}
 		d.git = newGitWatcher(read, func(root string) {
+			d.bootstrap.invalidate(root) // a change may be the bootstrap itself
 			d.stats.WakeGit.Add(1)
 			d.broker.wake(gitDep(root))
 		}, d.stop)
@@ -315,6 +316,9 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.layout = openRailLayoutStoreFromMeta(opts.Dir, d.meta, d.metaSnap)
 		d.loadMemosFromMeta(d.metaSnap)
 		d.loadLabelsFromMeta(d.metaSnap)
+		if d.metaSnap != nil {
+			d.bootstrap.load(d.metaSnap.BootstrapDismissals)
+		}
 		d.loadAckChecksFromMeta(d.metaSnap)
 		d.loadHiringFromMeta(d.metaSnap)
 	} else {

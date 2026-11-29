@@ -353,8 +353,11 @@ under `<cache root>/dashboard/`:
   (`rail_layout`, `rail_layout_workspaces`), latest usage projections and
   history samples (`usage_latest_*`, `usage_history_*`), workspace memos
   (`memo_docs`, `memo_items`), session labels (`session_labels`), answer checks
-  (`ack_checks`), hiring metadata (`session_hiring`), and tracker hook progress
-  (`tracker_hooks_state`). Shared/external contracts stay in their existing
+  (`ack_checks`), hiring metadata (`session_hiring`), tracker hook progress
+  (`tracker_hooks_state`), and per-repo "Don't ask for this repo" dismissals of
+  the dashboard's unbootstrapped-repository prompt
+  (`bootstrap_prompt_dismissals`, a T0 additive table keyed by canonical git
+  common dir; never written into the repository). Shared/external contracts stay in their existing
   files outside SQLite: `workspaces.json`, tracker `ui-seen.json`,
   `workspace-admission.json`, `hire-proposals.json`, `visibility.json`,
   `registration.json`, holder files, `wslive` snapshots/rings, `wsinbox`,
