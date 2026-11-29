@@ -207,17 +207,21 @@ func (d *Daemon) companionBrainViewer(r *http.Request) (local, ok bool) {
 	if r.Header.Get("Origin") != "" && !sameOrigin(r) {
 		return false, false
 	}
+	return false, d.lanTokenProven(r)
+}
+
+// lanTokenProven reports whether r carries the LAN access token itself (the
+// query token or the cookie). It checks no peer, mode or origin: callers do.
+func (d *Daemon) lanTokenProven(r *http.Request) bool {
 	token, err := d.lanToken()
 	if err != nil {
-		return false, false
+		return false
 	}
 	if tokenMatches(r.URL.Query().Get(lanTokenParam), token) {
-		return false, true
+		return true
 	}
-	if c, err := r.Cookie(lanTokenCookie); err == nil && tokenMatches(c.Value, token) {
-		return false, true
-	}
-	return false, false
+	c, err := r.Cookie(lanTokenCookie)
+	return err == nil && tokenMatches(c.Value, token)
 }
 
 func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {

@@ -626,8 +626,8 @@ func normalizeCompanionKnockKind(kind string) string {
 
 func (d *Daemon) handleCompanionKnock(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	local, own := TrustedWrite(r)
-	if !local {
+	ok, own := d.companionSignalViewer(r)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
