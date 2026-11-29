@@ -115,6 +115,27 @@ const offOf = (key) => {
     assert.deepEqual(violations, [], 'unexpected fetches');
     assert.deepEqual(errors, [], 'page errors');
     console.log('PASS scenario=' + scenario + ' fetches=' + fetches);
+    await context.close();
+
+    // The framed page's viewport-first window (24 rows) still fills a
+    // 1440p pane, so opening it fetches no older page; a pane it does not
+    // fill loads the older page at once (nearTop), never leaving a gap.
+    const tall = await browser.newContext({ viewport: { width: 2560, height: 1440 }, serviceWorkers: 'block' });
+    const tallPage = await tall.newPage();
+    let loadFetches = 0;
+    await tallPage.route(/\/history\?/, route => { loadFetches++; route.continue(); });
+    await tallPage.goto(base + '/s/leadsess');
+    await tallPage.locator('iframe.sframe.on').waitFor({ timeout: 10000 });
+    const tallFrame = await (await tallPage.locator('iframe.sframe.on').elementHandle()).contentFrame();
+    await tallFrame.waitForSelector('#convo [data-entry]', { timeout: 10000 });
+    await sleep(800);
+    const fill = await tallFrame.evaluate(() => {
+      const c = document.getElementById('convo'), box = c.querySelector('.centries');
+      return { n: c.querySelectorAll('.centries > [data-entry]:not([hidden])').length, trimmed: box && box.getAttribute('data-trimmed'), sh: c.scrollHeight, ch: c.clientHeight };
+    });
+    console.log('FILL-1440 ' + JSON.stringify(Object.assign(fill, { loadFetches })));
+    assert(fill.sh > fill.ch || loadFetches > 0, '24 rows neither fill the pane nor load the older page: ' + JSON.stringify(fill));
+    await tall.close();
   } finally {
     await browser.close();
   }

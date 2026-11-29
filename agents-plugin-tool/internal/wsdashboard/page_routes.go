@@ -209,6 +209,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleClosedTopics(w, r, replyID)
 	case sub == "topic":
 		d.handleTopicHistory(w, r, replyID)
+	case sub == "board/topics":
+		d.handleBoardTopics(w, r, replyID)
 	case sub == "board.zip":
 		d.handleBoardArchive(w, r, replyID)
 	case sub == "board/mockup":
@@ -265,6 +267,9 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 		readErr, ok = pr.err, pr.ok && pr.view != nil
 		if readErr == nil && ok {
 			view, regions = *pr.view, pr.regions
+			if regions != nil {
+				regions = frameWindowRegions(regions, pr.entries, pr.board)
+			}
 			d.cache.holdFor(src.key, page, pageHandoffHold)
 		} else {
 			d.cache.release(src.key, page)
