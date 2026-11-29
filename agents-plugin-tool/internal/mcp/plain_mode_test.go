@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -220,6 +222,48 @@ func TestPlainFolderTicketsAcquireAndReleaseExplainNoIndex(t *testing.T) {
 		if !strings.Contains(resp, "status: ok") || !strings.Contains(resp, "not a Git repository") || !strings.Contains(resp, "no ticket ownership index") {
 			t.Fatalf("%s in a plain folder = %s", tool, resp)
 		}
+	}
+}
+
+// TestPlainFolderRunnerCreatesLeadSession pins the server half of a plain
+// folder's .rnew: the hosted runner, with the production AgentKeyStore as its
+// lead key store, starts a lead session rooted at the plain folder's
+// canonical path and mints a key bound there; a broken repository (a .git file
+// naming a missing directory) still refuses.
+func TestPlainFolderRunnerCreatesLeadSession(t *testing.T) {
+	setupMailboxTestEnv(t)
+	dir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := NewAgentKeyStore()
+	claude := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+	runner := wsagent.NewRunner(wsagent.Options{Dir: dir, Keys: keys, LeadKeys: keys, Holders: lifecycleHolders{}, Mail: NewLeadMailbox(dir), Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: {Permission: claude.Permission, Lifecycle: claude.Lifecycle, Backend: &lifecycleBackend{}, LeadProfile: wsagent.LeadProfileClaude, PermissionModes: wsagent.LeadPermissionModes}}})
+	// Close the runner before the cache temp dir is removed: its background
+	// work still writes there.
+	t.Cleanup(runner.Close)
+
+	plain := wstestutil.CanonicalTempDir(t)
+	st, err := runner.CreateLead(wsagent.BackendClaude, plain, wsagent.LeadOptions{})
+	if err != nil {
+		t.Fatalf("lead session in a plain folder: %v", err)
+	}
+	if st.Root != plain {
+		t.Fatalf("plain lead session root = %q, want %q", st.Root, plain)
+	}
+	if _, err := os.Stat(filepath.Join(plain, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("plain lead spawn created .git: %v", err)
+	}
+
+	broken := wstestutil.CanonicalTempDir(t)
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte("gitdir: "+filepath.Join(broken, "missing")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// The runner refuses it before the key store (its worktree reservation
+	// cannot stat the missing git directory); either way it never opens as a
+	// plain folder.
+	if st, err := runner.CreateLead(wsagent.BackendClaude, broken, wsagent.LeadOptions{}); err == nil {
+		t.Fatalf("lead session at a broken repository opened: %+v", st)
 	}
 }
 
