@@ -43,7 +43,7 @@
     // Rhythm state machine ('typing' | 'reading' | 'glance-up').
     let phase = "typing", phaseTimer = 2.1, phaseCycle = 0, timeSinceGlance = 0, nextGlanceInterval = 8.4, glanceTiltDir = 1, lastActivity = "idle";
     // Session-switch laptop swap choreography (~1.35s deep duck, smoothly interruptible).
-    let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 1, swapSwitchedColor = false;
+    let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 1, swapSwitchedColor = false, swapDeferred = false;
     // Per-session laptop look seed (chassis/colorway/stickers) and duck/reach blend weights.
     let laptopSeed = 0, duckWeight = 0, reachWeight = 0;
     let swapStartPose = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
@@ -266,8 +266,23 @@
             dizzyCooldownUntil = lastObservedSec + DIZZY_COOLDOWN_SEC;
             phase = "typing";
             phaseTimer = 1.8;
-            // The dizzy spell interrupted the fetch: dive for the new laptop now.
-            if (laptopSeed !== props.getLaptopSeed()) beginSwap();
+            // The dizzy spell interrupted the fetch: dive for the new laptop now
+            // (or once a knock / phone beat that took over has cleared).
+            if (laptopSeed !== props.getLaptopSeed()) {
+              if (swapBlocked()) swapDeferred = true;
+              else beginSwap();
+            }
+          }
+        } else if (swapBlocked()) {
+          // A knock or phone beat owns the body: never advance (or later resume
+          // mid-flight) under it; park the fetch for a fresh dive once clear.
+          if (swapActive) parkSwap();
+        } else if (swapDeferred && !swapActive) {
+          swapDeferred = false;
+          if (laptopSeed !== props.getLaptopSeed()) beginSwap();
+          else if (accentHex !== targetAccentHex) {
+            accentHex = targetAccentHex;
+            props.applyAccentVisuals(accentHex, false);
           }
         } else if (swapActive) {
           swapElapsed += clockDt;
@@ -486,8 +501,8 @@
       if (Math.abs(duckWeight) < 1e-4) duckWeight = 0;
       if (reachWeight < 1e-4) reachWeight = 0;
       // Apply a pending laptop look whenever the old one is out of sight; an
-      // active swap waits for its trough.
-      if (laptopSeed !== props.getLaptopSeed() && !(swapActive && !swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(laptopSeed);
+      // active or parked (deferred) swap waits for its own trough.
+      if (laptopSeed !== props.getLaptopSeed() && !swapDeferred && !(swapActive && !swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(laptopSeed);
 
       let targetActionFxKind = "";
       let targetActionFxAlpha = 0;
@@ -706,9 +721,8 @@
 
       if (switchTimestamps.length >= DIZZY_TRIGGER_COUNT && dizzyPhase === "none" && nowSec >= dizzyCooldownUntil) {
         switchTimestamps.length = 0;
-        swapActive = false;
-        swapElapsed = 0;
-        swapOutDuration = SWAP_OUT_DURATION;
+        parkSwap();
+        swapDeferred = false;
         dizzyPhase = "sway";
         dizzyElapsed = 0;
         accentHex = targetAccentHex;
@@ -722,13 +736,29 @@
         return { ...getCoLeadState(), swapped: false, dizzyTriggered: false };
       }
 
+      if (swapBlocked()) {
+        parkSwap();
+        return { ...getCoLeadState(), swapped: false, swapDeferred: true, dizzyTriggered: false };
+      }
       beginSwap();
       return { ...getCoLeadState(), swapped: true, dizzyTriggered: false };
+    }
+
+    // Knock and phone beats (like the dizzy spell) own the body, so the laptop
+    // fetch waits: no on-desk look pop and no mid-flight swap-in snap.
+    function swapBlocked() { return !!knockKind || phoneMode !== "desk"; }
+
+    function parkSwap() {
+      swapActive = false;
+      swapElapsed = 0;
+      swapOutDuration = SWAP_OUT_DURATION;
+      swapDeferred = true;
     }
 
     // Start (or restart mid-flight) the under-desk fetch from the live laptop pose;
     // a laptop already sunk part-way shortens the dive proportionally.
     function beginSwap() {
+      swapDeferred = false;
       const pm = props.getMetrics();
       swapStartPose = { ...pm.liveLaptopOffset };
       const depthRatio = clamp(Math.abs(pm.liveLaptopOffset.dy) / Math.max(0.05, pm.baseVisH * 0.4), 0, 0.85);
@@ -932,7 +962,7 @@
         sleepyWeight: Number(sleepyWeight.toFixed(3)), workingWeight: Number(workingWeight.toFixed(3)),
         hover: explicitHover === true,
         laptopAccent: accentHex, targetLaptopAccent: targetAccentHex, laptopAccentId: accentId,
-        swapActive: overrideBeat === "swap-out" || overrideBeat === "swap-in" || swapActive,
+        swapActive: overrideBeat === "swap-out" || overrideBeat === "swap-in" || swapActive, swapDeferred,
         swapProgress: Number(swapProg.toFixed(3)),
         laptopSeed, laptopVariant: pm.laptopLook?.variant || "", laptopColorway: pm.laptopLook?.colorway || "",
         laptopStickers: pm.laptopLook?.stickers?.length || 0, laptopHidden: props.isLaptopHidden(),

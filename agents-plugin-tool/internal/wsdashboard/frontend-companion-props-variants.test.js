@@ -458,6 +458,171 @@ test("co-lead swaps the laptop look invisibly at the trough and recalls sessions
   co.dispose();
 });
 
+// Co-lead rig for the swap-deferral regressions: run() steps at 60 fps and
+// records every frame's step beat + state so tests can assert the laptop look
+// never changes on-desk and the laptop never teleports.
+async function makeSwapRig() {
+  const THREE = await loadThree();
+  const { C } = loadModules();
+  const scene = new THREE.Scene();
+  const camera = makeCamera(THREE);
+  const co = C.createVrmCoLead({ THREE, scene, camera });
+  co.layoutProp(FRAMING, camera);
+  co.syncInitialSession("sess-hero");
+  let t = 0;
+  const run = seconds => {
+    const frames = [];
+    for (let i = 0; i < Math.round(seconds * 60); i++) {
+      t += 1 / 60;
+      const res = co.step({ dt: 1 / 60, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
+      frames.push({ beat: res.beat, s: co.getCoLeadState() });
+    }
+    return frames;
+  };
+  run(0.5);
+  return { co, run, hero: co.getCoLeadState() };
+}
+
+const lookOf = s => `${s.laptopVariant}/${s.laptopColorway}/${s.laptopStickers}`;
+const SWAP_BEATS = new Set(["swap-out", "swap-in", "swap-settle"]);
+
+// No frame may change the look while the laptop is on the desk, and the laptop
+// never jumps: the old swap-in resume snapped it the full trough depth in one
+// frame, while the steepest scripted dive/heave frame moves ~1/7 of it.
+const MAX_FRAME_JUMP = 0.065;
+function assertNoPopOrSnap(frames, prevState, tag) {
+  let prev = prevState;
+  for (const f of frames) {
+    if (lookOf(f.s) !== lookOf(prev)) assert.equal(f.s.laptopHidden, true, `${tag}: look changed only below the frame`);
+    const jump = Math.abs(f.s.liveLaptopOffsetY - prev.liveLaptopOffsetY);
+    assert.ok(jump < MAX_FRAME_JUMP, `${tag}: laptop moved ${jump.toFixed(4)} in one frame (beat ${f.beat})`);
+    prev = f.s;
+  }
+}
+
+// After the blocker clears, the deferred swap must run as one fresh under-desk
+// dive: starts at swap-out, switches the look at the trough, ends at rest.
+function assertCleanDive(frames, tag, before) {
+  const swapBeats = frames.filter(f => SWAP_BEATS.has(f.beat));
+  assert.ok(swapBeats.length > 0, `${tag}: deferred swap ran`);
+  assert.equal(swapBeats[0].beat, "swap-out", `${tag}: the deferred swap starts with a fresh dive (no swap-in resume)`);
+  const switched = frames.find(f => lookOf(f.s) !== lookOf(before));
+  assert.ok(switched, `${tag}: the new laptop arrived`);
+  assert.equal(switched.s.laptopHidden, true, `${tag}: switched below the frame`);
+  assert.ok(switched.s.duckWeight > 0.8, `${tag}: switched at the deep-duck trough`);
+  const depth = -Math.min(...frames.map(f => f.s.liveLaptopOffsetY));
+  assert.ok(depth > MAX_FRAME_JUMP * 3, `${tag}: a one-frame trough snap (${depth.toFixed(3)}) would trip the jump bound`);
+  const end = frames[frames.length - 1].s;
+  assert.equal(end.swapActive, false);
+  assert.equal(end.swapDeferred, false);
+  assert.equal(end.laptopHidden, false, `${tag}: new laptop back in frame`);
+}
+
+test("session switch during phone-buzz defers the laptop swap until the phone is back on the desk", async () => {
+  const { co, run, hero } = await makeSwapRig();
+  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 2 });
+  assert.equal(co.getCoLeadState().phoneMode, "buzz");
+  const res = co.onSessionSwitch("sess-b", { nowMs: 1000 });
+  assert.equal(res.swapped, false);
+  assert.equal(res.swapDeferred, true);
+  assert.notEqual(res.laptopSeed, 0, "the session's laptop seed is recorded at once");
+  // Well past swapOutDuration (0.62 s) and the whole swap: the buzz persists.
+  const held = run(2.4);
+  assertNoPopOrSnap(held, hero, "buzz");
+  for (const f of held) {
+    assert.equal(SWAP_BEATS.has(f.beat), false, `buzz: no swap beat while the phone buzzes (got ${f.beat})`);
+    assert.equal(lookOf(f.s), lookOf(hero), "buzz: the on-desk laptop keeps its look");
+    assert.equal(f.s.swapActive, false);
+  }
+  assert.equal(held[held.length - 1].s.swapDeferred, true);
+  // Read the message: putdown -> desk, then one clean under-desk swap.
+  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0 });
+  const after = run(3.2);
+  assertNoPopOrSnap(after, held[held.length - 1].s, "buzz->desk");
+  const firstSwap = after.findIndex(f => SWAP_BEATS.has(f.beat));
+  assert.ok(firstSwap > 0 && after.slice(0, firstSwap).every(f => f.s.phoneMode !== "desk"), "the swap waited for the putdown");
+  assert.equal(after[firstSwap].s.phoneMode, "desk", "the swap starts as the phone lands");
+  assertCleanDive(after, "buzz->desk", hero);
+  co.dispose();
+});
+
+test("session switch during a knock defers the swap; no on-desk pop or swap-in teleport when it ends", async () => {
+  const { co, run, hero } = await makeSwapRig();
+  co.triggerKnock({ nowMs: 1000 });
+  assert.equal(co.getCoLeadState().knockKind, "knock-startle");
+  const res = co.onSessionSwitch("sess-b", { nowMs: 1050 });
+  assert.equal(res.swapped, false);
+  assert.equal(res.swapDeferred, true);
+  const frames = run(3.4);
+  const knockFrames = frames.filter(f => f.s.knockActive);
+  assert.ok(knockFrames.length > 50, "the startle (1.05 s) outlasts swapOutDuration (0.62 s)");
+  for (const f of knockFrames) {
+    assert.equal(lookOf(f.s), lookOf(hero), "knock: the on-desk laptop keeps its look");
+    assert.equal(SWAP_BEATS.has(f.beat), false, `knock: no swap beat during the startle (got ${f.beat})`);
+  }
+  assertNoPopOrSnap(frames, hero, "knock");
+  assertCleanDive(frames.slice(knockFrames.length), "knock", hero);
+  co.dispose();
+});
+
+test("a knock or phone beat interrupting an active swap parks it without pop-in or snap", async () => {
+  // Pre-trough: the old laptop is still visible; park, then dive afresh.
+  {
+    const { co, run, hero } = await makeSwapRig();
+    assert.equal(co.onSessionSwitch("sess-b", { nowMs: 1000 }).swapped, true);
+    const dive = run(0.25);
+    assert.equal(dive[dive.length - 1].beat, "swap-out");
+    co.triggerKnock({ nowMs: 1300 });
+    const frames = run(3.4);
+    assert.equal(frames[0].s.swapActive, false, "the knock parks the swap in the same frame");
+    assert.equal(frames[0].s.swapDeferred, true);
+    const knockFrames = frames.filter(f => f.s.knockActive);
+    for (const f of knockFrames) {
+      assert.equal(lookOf(f.s), lookOf(hero), "pre-trough knock: old look kept on the desk");
+      assert.equal(SWAP_BEATS.has(f.beat), false, `pre-trough knock: swap frozen (got ${f.beat})`);
+    }
+    assertNoPopOrSnap(frames, dive[dive.length - 1].s, "pre-trough knock");
+    assertCleanDive(frames.slice(knockFrames.length), "pre-trough knock", hero);
+    co.dispose();
+  }
+  // Post-trough: the new look already swapped in below the desk; a phone buzz
+  // cancels the heave and the laptop springs back up with no second swap.
+  {
+    const { co, run, hero } = await makeSwapRig();
+    co.onSessionSwitch("sess-b", { nowMs: 1000 });
+    const rise = run(0.75);
+    const atCut = rise[rise.length - 1];
+    assert.equal(atCut.beat, "swap-in");
+    assert.notEqual(lookOf(atCut.s), lookOf(hero), "the new look arrived at the trough");
+    const newLook = lookOf(atCut.s);
+    co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 1 });
+    const buzz = run(1.6);
+    assert.equal(buzz[0].s.swapActive, false);
+    assertNoPopOrSnap(buzz, atCut.s, "post-trough buzz");
+    for (const f of buzz) assert.equal(SWAP_BEATS.has(f.beat), false, `post-trough buzz: no swap beat (got ${f.beat})`);
+    assert.equal(lookOf(buzz[buzz.length - 1].s), newLook);
+    assert.equal(buzz[buzz.length - 1].s.laptopHidden, false, "the laptop springs back into frame");
+    co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0 });
+    const done = run(2);
+    for (const f of done) assert.equal(SWAP_BEATS.has(f.beat), false, "no redundant swap once the phone is down");
+    assert.equal(done[done.length - 1].s.swapDeferred, false);
+    assert.equal(lookOf(done[done.length - 1].s), newLook);
+    co.dispose();
+  }
+  // Initial load never swaps on its own.
+  {
+    const { co, run, hero } = await makeSwapRig();
+    co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 1 });
+    run(0.5);
+    co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0 });
+    co.triggerKnock({ nowMs: 500 });
+    const idle = run(3);
+    for (const f of idle) assert.equal(SWAP_BEATS.has(f.beat), false, "no spurious swap without a session switch");
+    assert.equal(lookOf(idle[idle.length - 1].s), lookOf(hero));
+    co.dispose();
+  }
+});
+
 test("prop review fixes: accent sync, single bounce light, stable metrics, guarded painters", async () => {
   const THREE = await loadThree();
   const { C } = loadModules();
