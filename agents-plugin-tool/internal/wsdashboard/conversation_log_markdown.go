@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -37,7 +38,7 @@ func getConversationLogMarkdown() goldmark.Markdown {
 				util.Prioritized(parser.NewLinkParser(), 200),
 				util.Prioritized(parser.NewAutoLinkParser(), 300),
 				util.Prioritized(boardRefParser{}, 400),
-				util.Prioritized(parser.NewEmphasisParser(), 500),
+				util.Prioritized(wswhiteboard.NewCJKEmphasisParser(), 500),
 			),
 		)
 		conversationLogMD = goldmark.New(
