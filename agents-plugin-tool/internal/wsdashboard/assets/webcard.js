@@ -567,6 +567,8 @@
       button();
     },
     open: open,
+    // ready tells whether the page mounted the kind (quick-launch gating).
+    ready: function () { return !!ui.btn; },
     localLink: localLink,
     target: target
   };

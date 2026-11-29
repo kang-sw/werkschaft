@@ -389,6 +389,7 @@
     if (narrow) galEl.setAttribute("data-narrow", ""); else galEl.removeAttribute("data-narrow");
     gal.pages.forEach(function (pg, i) { slide(pageEls[pg.id], i - pos, dir); });
     slide(plusEl, n - pos, dir);
+    if (launchUI && pos === n) launchUI.refresh();
     G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + si - pos, dir); });
     var activeDot = dotEls[dotKey(pos)];
     if (rail && !galEl.hidden && activeDot && dotsEl.scrollHeight > dotsEl.clientHeight) {
@@ -521,6 +522,15 @@
     plusEl = mk("div", "gal-page gal-plus", wsT("js.pins.drop"));
     plusEl.setAttribute("data-page", G.PLUS);
     viewEl.appendChild(plusEl);
+    // The quick-launch cards run the toolbar's own creation flows and pin
+    // the card they make; the page keeps its drop hint without the module.
+    if (window.WsGalLaunch) {
+      launchUI = window.WsGalLaunch.attach({
+        host: plusEl, t: wsT, icon: licon,
+        pin: function (c) { if (c && c.pin && cards.indexOf(c) >= 0) c.pin(true); },
+        toast: function (s) { if (window.WsToast) window.WsToast.show(s); }
+      });
+    }
     buildSysPages();
     galEl.appendChild(railEl);
     galEl.appendChild(viewEl);

@@ -467,5 +467,10 @@
   // on(type, listener) returns an unsubscribe; selection/navigation carry
   // {root,session,path,absolute}. setAttachment replaces/disposes the slot.
   // Existing root and bounded View records remain readable.
-  window.WsFiles = { create: create, setup: function (hooks) { cardHooks = hooks || {}; }, open: openCard };
+  // ready and defaultLocation serve the quick-launch card: a page that ran
+  // setup can open an explorer card, at its own root (a worktree) or the
+  // session's.
+  window.WsFiles = { create: create, setup: function (hooks) { cardHooks = hooks || {}; }, open: openCard,
+    ready: function () { return !!(cardHooks && cardHooks.post); },
+    defaultLocation: function () { return cardHooks && cardHooks.location ? Object.assign({}, cardHooks.location) : {}; } };
 })();
