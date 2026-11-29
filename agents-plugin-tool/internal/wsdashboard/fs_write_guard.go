@@ -201,10 +201,18 @@ func openPlanned(deny *denySet, from string, planned fs.FileInfo) (*os.File, fs.
 // folders deepest first and top last, each with os.Remove and each only
 // while it is still the entry planned. An entry the source gained after the
 // plan (never copied) stays, and so does every folder holding one.
+//
+// os.SameFile alone is no proof: Linux hands a freed inode number to the
+// next file created, so a file deleted and recreated after the plan shares
+// its device and inode. The entry planned also keeps its size and mtime.
 func removePlanned(top string, info fs.FileInfo, plan *copyPlan) error {
 	same := func(p string, want fs.FileInfo) bool {
 		fi, err := os.Lstat(p)
-		return err == nil && want != nil && os.SameFile(fi, want)
+		return err == nil && want != nil && os.SameFile(fi, want) &&
+			fi.Size() == want.Size() && fi.ModTime().Equal(want.ModTime())
+	}
+	if info == nil {
+		return errWriteKept
 	}
 	if !info.IsDir() {
 		if !same(top, info) {

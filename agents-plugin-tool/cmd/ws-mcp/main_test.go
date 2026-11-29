@@ -796,7 +796,7 @@ func TestConfigCLICommandsReturnConfigView(t *testing.T) {
 		t.Fatalf("configured config show = path %q small %#v", after.Path, small)
 	}
 
-	show("config", "tune", "--tier", "core", "--harness", "claude", "--backend", "codex", "--model", "gpt-5.4", "--effort", "medium")
+	show("config", "tune", "--tier", "core", "--harness", "codex", "--backend", "codex", "--model", "gpt-5.4", "--effort", "medium")
 	var harnessAfter struct {
 		Config struct {
 			Agents struct {
@@ -809,16 +809,16 @@ func TestConfigCLICommandsReturnConfigView(t *testing.T) {
 		} `json:"config"`
 	}
 	mustUnmarshalCLIJSON(t, show("config", "list", "--format", "json"), &harnessAfter)
-	claudeMedium := harnessAfter.Config.Agents.ModelAliases["medium"]["claude"]
-	if claudeMedium.Backend != "codex" || claudeMedium.Model != "gpt-5.4" || claudeMedium.Effort != "medium" {
-		t.Fatalf("claude medium alias = %#v", claudeMedium)
+	codexMedium := harnessAfter.Config.Agents.ModelAliases["medium"]["codex"]
+	if codexMedium.Backend != "codex" || codexMedium.Model != "gpt-5.4" || codexMedium.Effort != "medium" {
+		t.Fatalf("codex medium alias = %#v", codexMedium)
 	}
 
-	show("config", "tune", "--tier", "core", "--harness", "claude", "--backend", "codex", "--model", "gpt-5.5")
+	show("config", "tune", "--tier", "core", "--harness", "codex", "--backend", "codex", "--model", "gpt-5.5")
 	mustUnmarshalCLIJSON(t, show("config", "list", "--format", "json"), &harnessAfter)
-	claudeMedium = harnessAfter.Config.Agents.ModelAliases["medium"]["claude"]
-	if claudeMedium.Backend != "codex" || claudeMedium.Model != "gpt-5.5" || claudeMedium.Effort != "" {
-		t.Fatalf("claude medium alias after omitted effort update = %#v", claudeMedium)
+	codexMedium = harnessAfter.Config.Agents.ModelAliases["medium"]["codex"]
+	if codexMedium.Backend != "codex" || codexMedium.Model != "gpt-5.5" || codexMedium.Effort != "" {
+		t.Fatalf("codex medium alias after omitted effort update = %#v", codexMedium)
 	}
 }
 
