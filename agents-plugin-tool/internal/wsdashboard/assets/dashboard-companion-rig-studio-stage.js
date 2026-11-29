@@ -1,12 +1,10 @@
 (function (C) {
   "use strict";
 
-  // Standalone 3D Control-Rig Studio viewport stage.
-  // Reuses C.vrmStudio (bust framing + Dark/Light studio lighting + prop PMREM),
-  // C.vrmCoLeadProps (smartphone & laptop props + calibration), C.vrmIk (2-bone
-  // IK + Target Attach), and C.vrmClip (clip sampler + pose application).
-  // Renders strictly on demand: 1 frame per edit/resize, continuous rAF only
-  // during playback, active gizmo drag, or active camera orbit/damping.
+  // Standalone 3D Control-Rig Studio viewport stage over C.vrmStudio (bust
+  // framing, studio lighting, prop PMREM), C.vrmCoLeadProps, C.vrmBadge (CI
+  // lapel pin), C.vrmIk and C.vrmClip. Renders on demand: 1 frame per edit;
+  // rAF only during playback, gizmo drag or camera orbit/damping.
 
   const DEG = Math.PI / 180;
   const BASE_FOV = 26;
@@ -70,7 +68,7 @@
     let transform = null;
     let tcRoot = null;
     let studioLighting = null;
-    let props = null;
+    let props = null, badge = null;
     let vrm = null;
     let isVrm0 = false;
     let mixer = null;
@@ -233,6 +231,7 @@
       studioLighting?.applyTheme(theme);
 
       props = C.vrmCoLeadProps?.createCoLeadProps?.({ THREE, scene, camera }) || null;
+      badge = C.vrmBadge?.createBadgeController?.({ THREE }) || null;
       lookTarget = new THREE.Object3D();
       scene.add(lookTarget);
 
@@ -288,7 +287,7 @@
         if (gizmoDragging || inLoop || !transform?.object) return;
         requestRender();
       });
-      // Three.js r169+ exposes TransformControls.getHelper() for scene attachment.
+      // r169+ TransformControls.getHelper().
       tcRoot = typeof transform.getHelper === "function" ? transform.getHelper() : transform;
       scene.add(tcRoot);
       pip?.init(THREE);
@@ -403,6 +402,7 @@
         try { mixer.stopAllAction(); mixer.uncacheRoot(vrm.scene); } catch (_) {}
       }
       mixer = null;
+      badge?.detach();
       if (vrm && scene) {
         try {
           scene.remove(vrm.scene);
@@ -508,8 +508,7 @@
       const h = vpHeight;
       const refGuide = computeSlotGuideRect(w, h, 280);
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
-      // Match camera distance to the 280px slot guide height so the avatar's bust
-      // aligns with the 12% headroom line and hand IK gizmos stay comfortably visible.
+      // Fit the 280px slot guide (12% headroom) with IK gizmos in view.
       const zoomOut = clamp(h / Math.max(180, refGuide.sh), 1.15, 1.85);
       camera.fov = BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
@@ -525,8 +524,7 @@
 
     function layoutProps() {
       if (!props || !camera) return;
-      // Solve prop layout using a canonical bust-aspect clone of camera so the
-      // laptop/phone sit where the dashboard bust slot places them.
+      // Bust-aspect camera clone = dashboard slot prop layout.
       const savedAspect = camera.aspect;
       camera.aspect = SLOT_ASPECT;
       camera.updateProjectionMatrix();
@@ -546,7 +544,7 @@
         else if (o.name === "ws-colead-phone") o.visible = activePropId === "smartphone";
       }
       if (activePropId === "smartphone") {
-        // Bring smartphone into a clear held/inspectable foreground position.
+        // Held, inspectable foreground phone.
         const heldX = framing.centerX - 0.14;
         const heldY = framing.chestY + framing.bustSpan * 0.18;
         const heldZ = framing.headZ + 0.34;
@@ -613,7 +611,7 @@
       collectExpressions(loaded, manifestExprMap);
       calibration = packCalibration && typeof packCalibration === "object" ? packCalibration : { props: {} };
 
-      // Apply relaxed standing pose first to measure arm chains & framing cleanly.
+      // Rest pose first for clean arm chains & framing.
       applyNeutralRestPose();
       if (C.vrmIk) {
         armChains = {
@@ -622,6 +620,8 @@
         };
       }
       computeBustFraming(loaded);
+      badge?.attach(loaded, calibration);
+      studioLighting?.attachPropEnvironment(badge?.getPropObjects());
       if (currentSample) applyClipSample(currentSample, currentKeyframe);
       markActive();
       return {
@@ -759,7 +759,7 @@
         if (!gizmoDragging) syncGizmoAttachment(false);
       }
       if (!vrm || !runtime || !sample || playingKind === "vrma") return;
-      // Seed relaxed base into reused poseTargets so untouched bones stay natural without GC churn.
+      // Seed the relaxed base into pooled poseTargets (no GC).
       const base = getNeutralBaseTargets();
       for (let i = 0; i < POSE_BONES.length; i++) {
         const bone = POSE_BONES[i];
@@ -798,7 +798,7 @@
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
 
-      // Compute active Target Attach tether endpoints for SVG overlay using pooled entries.
+      // Target Attach tether endpoints (pooled).
       lastTethers.length = 0;
       if (sample.target_attach && C.vrmIk) {
         const handL = boneWorldInto("leftHand", scratchHandL);
@@ -1176,6 +1176,8 @@
       setCalibration(cal) {
         calibration = cal && typeof cal === "object" ? cal : { props: {} };
         props?.setCalibration?.(calibration);
+        badge?.setCalibration(calibration);
+        studioLighting?.attachPropEnvironment(badge?.getPropObjects());
         syncGizmoPositions();
         markActive();
       },
@@ -1227,7 +1229,8 @@
           clipEditable,
           attachedGizmo: transform?.object?.userData?.gizmo || null,
           pip: pip?.getDebugState?.() || null,
-          tetherCount: lastTethers.length
+          tetherCount: lastTethers.length,
+          badge: badge?.getDiagnostics() || null
         };
       },
       dispose() {
@@ -1241,6 +1244,7 @@
         canvas?.removeEventListener("pointerleave", onCanvasPointerLeave);
         disposeVrmOnly();
         props?.dispose?.();
+        badge?.dispose();
         studioLighting?.dispose?.();
         orbit?.dispose?.();
         transform?.dispose?.();
