@@ -181,7 +181,27 @@
 
   // src is the frame's path for a framed page: its path, ?frame=1, and its
   // hash.
-  function src(f) { return f.path + (f.path.includes("?") ? "&" : "?") + "frame=1" + (f.hash || ""); }
+  // anchor (srcAnchor) rides as &anchor=, the daemon's board window hint
+  // (frame_window.go boardWindowStart).
+  function src(f, anchor) {
+    return f.path + (f.path.includes("?") ? "&" : "?") + "frame=1" + (anchor ? "&anchor=" + encodeURIComponent(anchor) : "") + (f.hash || "");
+  }
+  // srcAnchor is the topic f's session page last stood on: its board card
+  // key in sessionStorage (dashboard-board-virtual.js ANCHOR_STORE,
+  // "t:<topic>"), else the key kept beside its offset (memo ws.board-offset,
+  // "t:<topic>\n<offset>"); "" for none, a non-topic card, or a bad value.
+  function srcAnchor(f) {
+    var v = null, m = memos["ws.board-offset"];
+    if (!f || !f.rid) return "";
+    try { v = window.sessionStorage.getItem("ws.dashboard.board-card." + src({ path: f.path })); } catch (e) { v = null; }
+    if (typeof v !== "string" && m) {
+      v = m.get(f.path);
+      v = typeof v === "string" && v.lastIndexOf("\n") > 0 ? v.slice(0, v.lastIndexOf("\n")) : null;
+    }
+    if (typeof v !== "string" || v.indexOf("t:") !== 0) return "";
+    v = v.slice(2);
+    return v && v.length <= 256 && !/[\u0000-\u001f]/.test(v) ? v : "";
+  }
 
   // Preserve settings context while leaving unrelated page queries, such
   // as a LAN token on the index URL, out of frames.
@@ -367,5 +387,5 @@
     return m;
   }
 
-  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsSame: settingsSame, settingsSelect: settingsSelect, settingsView: settingsView, settingsContext: settingsContext, settingsMerge: settingsMerge, settingsScopeHref: settingsScopeHref, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
+  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, srcAnchor: srcAnchor, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsSame: settingsSame, settingsSelect: settingsSelect, settingsView: settingsView, settingsContext: settingsContext, settingsMerge: settingsMerge, settingsScopeHref: settingsScopeHref, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
 })();
