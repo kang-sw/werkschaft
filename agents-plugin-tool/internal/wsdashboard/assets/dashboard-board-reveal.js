@@ -31,6 +31,17 @@
     if (typeof freeHeightCache !== "undefined") freeHeightCache._skippedHidden = false;
     boardRevealRemeasure(col);
     window.WsBoardAnchor.settle();
+    boardRevealWake();
+  }
+  // boardRevealWake is the show's IO-independent backstop: pauseDocFrames(false)
+  // runs before this pass settles, and a band edge missed across a hide/show
+  // would leave a near topic's parked frames paused (a blank frame). Each topic
+  // the bands last reported near wakes its parked frames; a frame already
+  // awake is skipped inside wakeFrames, so the sweep is a no-op when nothing
+  // was missed.
+  function boardRevealWake() {
+    if (typeof wakeFrames !== "function" || typeof q !== "function") return;
+    q("section.topic[data-topic]").forEach(function (t) { if (t.wbNear === true) wakeFrames(t); });
   }
   // boardRevealSchedule queues one post-layout remeasure+settle, superseding a
   // pending one. freeOnly limits it to boards in free-canvas mode (filter, tab

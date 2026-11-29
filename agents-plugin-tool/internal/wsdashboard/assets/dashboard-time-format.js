@@ -6,7 +6,10 @@
   // formatters of the current language only, so a language change drops it.
   // dashboard.js formats times while it still initializes, before this file's
   // top level would run, so the state is created lazily inside wsDtf and no
-  // top-level initializer is needed.
+  // top-level initializer is needed. Intl.DateTimeFormat.format throws a
+  // RangeError on a non-finite or out-of-range time, where toLocaleString
+  // answered "Invalid Date"; a throw would abort the whole fmtTimes/tickTimes
+  // pass, so the cached formatter answers "" for such a time instead.
   var wsDtfCache;
   function wsDtf(kind) {
     var lang = typeof wsI18n === "object" && wsI18n && wsI18n.lang || undefined;
@@ -14,5 +17,9 @@
     if (wsDtfCache[kind]) return wsDtfCache[kind];
     var o = kind === "wd" ? { weekday: "short" } : kind === "dt" ? { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }
       : { year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric" };
-    return (wsDtfCache[kind] = new Intl.DateTimeFormat(lang, o));
+    var f = new Intl.DateTimeFormat(lang, o);
+    return (wsDtfCache[kind] = { format: function (ms) {
+      if (!isFinite(ms)) return "";
+      try { return f.format(ms); } catch (e) { return ""; }
+    } });
   }

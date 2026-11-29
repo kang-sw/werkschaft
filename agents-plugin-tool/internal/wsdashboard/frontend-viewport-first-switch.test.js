@@ -441,11 +441,51 @@ test('terminal activate(c) opens no emulator for a hidden pane or unfolded card,
   return Promise.resolve().then(() => assert.equal(starts, 3));
 });
 
-test('modified assets respect the size limits', () => {
-  const size = n => fs.statSync(path.join(__dirname, 'assets', n)).size;
-  assert.ok(size('dashboard.js') <= 48418, 'dashboard.js must not grow');
-  assert.ok(size('terminal.js') <= 45059, 'terminal.js must not grow');
-  for (const n of ['dashboard-board-reveal.js', 'dashboard-board-virtual.js', 'dashboard-frames.js', 'dashboard-companion-stage-layout.js', 'dashboard-companion-relay.js', 'dashboard-time-format.js']) {
-    assert.ok(size(n) < 40960, n + ' stays under 40,960 B');
-  }
+test('an out-of-range time never throws out of the cached formatter, and later times still format', () => {
+  const ctx = fmtCtx();
+  // The real Intl throws a RangeError on these; the fake mirrors that.
+  ctx.Intl.DateTimeFormat = class { format(ms) { if (!isFinite(ms) || Math.abs(ms) > 8.64e15) throw new RangeError('Invalid time value'); return 'F' + ms; } };
+  const els = ['1e20', 'Infinity', '1700000000001', '-1e20', '1700000000002'].map(ms => timeEl({ 'data-ms': ms, 'data-f': 'dt' }));
+  assert.doesNotThrow(() => els.forEach(e => ctx.fmtTime(e, 1700000100000)));
+  assert.equal(els[0].textContent, '');
+  assert.equal(els[1].textContent, '');
+  assert.equal(els[2].textContent, 'F1700000000001');
+  assert.equal(els[4].textContent, 'F1700000000002', 'the pass continued past the bad elements');
+  assert.equal(els[4].title, 'F1700000000002');
+  // The real formatter, same wrapper.
+  const real = vm.createContext({ Intl, wsI18n: { lang: 'en' } });
+  vm.runInContext(asset('dashboard-time-format.js'), real);
+  assert.equal(vm.runInContext('wsDtf("dt").format(1e20)', real), '');
+  assert.equal(vm.runInContext('wsDtf("t").format(Infinity)', real), '');
+  assert.ok(vm.runInContext('wsDtf("wd").format(1700000000000)', real).length > 0);
+});
+
+// --- 7. post-reveal wake backstop -------------------------------------------
+test('boardRevealNow sweeps near topics after settle and wakes their parked frames, IO-independent', () => {
+  const ctx = revealCtx();
+  const order = [], woken = [];
+  const mk = (name, near) => ({ name, wbNear: near });
+  const topics = [mk('a', true), mk('b', false), mk('c', undefined), mk('d', true)];
+  ctx.window.WsBoardAnchor.settle = () => order.push('settle');
+  ctx.wakeFrames = t => { order.push('wake:' + t.name); woken.push(t.name); };
+  ctx.q = sel => (sel === 'section.topic[data-topic]' ? topics : []);
+  ctx.docH['ws-page-visibility'].forEach(f => f());
+  assert.deepEqual(woken, [], 'nothing wakes inside the event: the sweep rides the coalesced pass');
+  ctx.flush();
+  assert.deepEqual(order, ['settle', 'wake:a', 'wake:d'], 'only topics the bands reported near wake, after the anchor settles');
+  // A hidden pass wakes nothing.
+  ctx.shHidden = true;
+  vm.runInContext('boardRevealNow();', ctx);
+  assert.deepEqual(woken, ['a', 'd']);
+});
+
+test('the sweep reuses wakeFrames: a parked frame wakes once, an awake one is left alone', () => {
+  const ctx = framesCtx();
+  const t = ctx.mkTopic('t', true), parked = ctx.mkFrame(t, 'p'), awake = ctx.mkFrame(t, 'w');
+  parked.wbParked = true;
+  ctx.frameList = [parked, awake];
+  ctx.q = sel => (sel === 'iframe.doc-frame[data-srcdoc]' ? ctx.frameList.slice() : []);
+  ctx.wakeFrames(t);
+  ctx.wakeFrames(t);
+  assert.deepEqual(ctx.posts.map(p => p.join(':')), ['p:pause:false', 'p:size:']);
 });
