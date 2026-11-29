@@ -32,7 +32,7 @@ function el(over = {}) {
 
 // ---- the top page's relay ----------------------------------------------------------------
 function relay({ send = true } = {}) {
-  const calls = [], attrs = new Set(), classes = new Set(), overlays = [], observers = [];
+  const calls = [], attrs = new Set(), classes = new Set(), overlays = [], floats = [], observers = [];
   let listener = null;
   const bridge = {
     open: (...a) => { calls.push(['open', ...plain(a)]); return send; },
@@ -46,19 +46,27 @@ function relay({ send = true } = {}) {
     observe() { this.live = true; } disconnect() { this.live = false; }
   }
   const root = { hasAttribute: n => attrs.has(n), classList: { contains: n => classes.has(n) } };
-  const document = { documentElement: root, querySelectorAll: () => overlays, addEventListener() {} };
-  const ctx = { document, Object, Array, Map, WeakMap, Math, MutationObserver: Observer, innerWidth: 1400, innerHeight: 900, wsDaemonNativeBrowser: bridge };
+  // The relay asks for the modal selector and the floating one apart.
+  const document = { documentElement: root, querySelectorAll: sel => (sel.includes('.wstoasts') ? floats : overlays), addEventListener() {} };
+  const ctx = {
+    document, Object, Array, Map, WeakMap, Math, MutationObserver: Observer, innerWidth: 1400, innerHeight: 900, wsDaemonNativeBrowser: bridge,
+    getComputedStyle: e => e.style || {},
+  };
   ctx.window = ctx;
   ctx.top = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('dashboard-native-browser.js'), ctx);
   // Inside a vm context `window` is the context's global, not the sandbox object.
   const global = vm.runInContext('window', ctx);
+  // A session frame: an iframe element of the top page, shown unless its style says otherwise.
   const shell = (left = 200, top = 100) => ({
     parent: global,
-    frameElement: { getBoundingClientRect: () => ({ left, top, width: 800, height: 600 }), clientLeft: 0, clientTop: 0, offsetWidth: 800, offsetHeight: 600 },
+    frameElement: {
+      hidden: false, style: {}, rects: [1], getClientRects() { return this.rects; },
+      getBoundingClientRect: () => ({ left, top, width: 800, height: 600 }), clientLeft: 0, clientTop: 0, offsetWidth: 800, offsetHeight: 600,
+    },
   });
-  return { host: ctx.WsNativeBrowser, calls, attrs, classes, overlays, observers, shell, emit: s => listener(s), ctx };
+  return { host: ctx.WsNativeBrowser, calls, attrs, classes, overlays, floats, observers, shell, emit: s => listener(s), ctx };
 }
 const BOX = { x: 10, y: 20, w: 300, h: 200 };
 
@@ -123,6 +131,83 @@ test('a popover, a dim, the rail, a modal and a dialog each hide the child and i
   assert.deepEqual(r.calls, [], 'an overlay that does not render covers nothing');
 });
 
+// The shell stages a new session's frame behind the shown one (class "sframe",
+// visibility:hidden, no ".on") until shShow reveals it. A card restored in it
+// must not put a native window over the session the user is looking at.
+test('a staged frame (visibility:hidden, not yet revealed) holds no visible child until the shell shows it', () => {
+  const r = relay(), win = r.shell();
+  win.frameElement.style.visibility = 'hidden';
+  assert.equal(r.host.open(win, 'c1', 'https://example.com/', BOX, () => {}), true);
+  const gid = r.calls[0][1];
+  assert.deepEqual(r.calls[0].slice(3), [{ x: 0, y: 0, w: 0, h: 0 }, false], 'made hidden, never at a place over the page');
+  r.calls.length = 0;
+  r.host.place(win, 'c1', BOX); // the card frame's own loop runs while staged
+  r.host.place(win, 'c1', { ...BOX, w: 250 });
+  assert.deepEqual(r.calls, [], 'a staged frame stays out of sight, however often it is placed');
+  // The shell's staging hook says so explicitly; that changes nothing.
+  r.host.frameShown(win, false);
+  assert.deepEqual(r.calls, []);
+  // shShow reveals the frame: the class changes, then the shell says so.
+  win.frameElement.style.visibility = 'visible';
+  r.host.frameShown(win, true);
+  assert.deepEqual(r.calls.map(c => c[0] + ':' + c[1]), ['bounds:' + gid, 'visible:' + gid]);
+  // Without that word the frame's own loop still finds it shown.
+  const q = relay(), staged = q.shell();
+  staged.frameElement.style.visibility = 'hidden';
+  q.host.open(staged, 'c1', 'https://example.com/', BOX, () => {});
+  q.calls.length = 0;
+  staged.frameElement.style.visibility = 'visible';
+  q.host.place(staged, 'c1', BOX);
+  assert.deepEqual(q.calls.map(c => c[0]), ['bounds', 'visible']);
+  // A frame that is not laid out at all (display:none) is as hidden.
+  const g = relay(), gone = g.shell();
+  gone.frameElement.rects = [];
+  g.host.open(gone, 'c1', 'https://example.com/', BOX, () => {});
+  assert.deepEqual(g.calls[0].slice(3), [{ x: 0, y: 0, w: 0, h: 0 }, false]);
+});
+
+test('a toast, a menu or a tooltip over the child hides it, one elsewhere does not, and its clearing shows it again', () => {
+  const r = relay(), win = r.shell();
+  r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
+  const gid = r.calls[0][1];
+  // The child stands at x 210..510, y 120..320 in the top window.
+  const toast = el({ box: { left: 400, top: 280, right: 700, bottom: 340 } });
+  r.calls.length = 0;
+  r.floats.push(toast);
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, [['visible', gid, false]], 'an active toast over it hides it');
+  r.host.place(win, 'c1', BOX);
+  assert.equal(r.calls.length, 1, 'hidden once');
+  r.floats.length = 0;
+  r.calls.length = 0;
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, [['bounds', gid, { x: 210, y: 120, w: 300, h: 200 }], ['visible', gid, true]], 'cleared: back at its place');
+  // Away from the box, or not rendered, a float covers nothing.
+  r.calls.length = 0;
+  r.floats.push(el({ box: { left: 900, top: 800, right: 1300, bottom: 880 } }));
+  r.floats.push(el({ box: { left: 400, top: 280, right: 700, bottom: 340 }, hidden: true }));
+  r.floats.push(el({ box: { left: 400, top: 280, right: 700, bottom: 340 }, style: { opacity: '0' } }));
+  r.floats.push(el({ box: { left: 400, top: 280, right: 700, bottom: 340 }, style: { visibility: 'hidden' } }));
+  r.floats.push(el({ box: { left: 400, top: 280, right: 400, bottom: 340 } }));
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, []);
+  // Touching the edge is not overlapping.
+  r.floats.length = 0;
+  r.floats.push(el({ box: { left: 510, top: 120, right: 600, bottom: 320 } }));
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, []);
+  // A float that holds the frame itself (a panel the session lives in) is not over it.
+  r.floats.length = 0;
+  r.floats.push(el({ box: { left: 0, top: 0, right: 1400, bottom: 900 }, contains: x => x === win.frameElement }));
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, []);
+  // A modal needs no overlap: it hides the child wherever it is.
+  r.floats.length = 0;
+  r.overlays.push(el({ box: { left: 1300, top: 800, right: 1390, bottom: 890 } }));
+  r.host.place(win, 'c1', BOX);
+  assert.deepEqual(r.calls, [['visible', gid, false]]);
+});
+
 test('the relay watches the page only while a child exists and hides at once on a change', () => {
   const r = relay(), win = r.shell();
   r.host.open(win, 'c1', 'https://example.com/', BOX, () => {});
@@ -184,7 +269,8 @@ test('the native side\'s words reach the card under its own id and a closed chil
 
 // ---- the card frame's side ---------------------------------------------------------------
 function frame({ bridge = true, wsCards = {} } = {}) {
-  const calls = [], rafs = [], attrs = new Set(), overlays = [], windowListeners = {}, docListeners = {};
+  const calls = [], rafs = [], attrs = new Set(), overlays = [], floats = [], windowListeners = {}, docListeners = {};
+  const drop = (map, t, fn) => { map[t] = (map[t] || []).filter(x => x !== fn); };
   const host = {
     on: bridge, readyFns: [], cb: null,
     ready() { return this.on; }, onReady(fn) { this.readyFns.push(fn); },
@@ -196,21 +282,23 @@ function frame({ bridge = true, wsCards = {} } = {}) {
   };
   const document = {
     documentElement: { hasAttribute: n => attrs.has(n), getAttribute: () => null }, body: el(), activeElement: null,
-    querySelectorAll: () => overlays, createElement: tag => el({ tagName: tag.toUpperCase() }), getElementById: () => null,
+    querySelectorAll: sel => (sel.includes('.wstoasts') ? floats : overlays), createElement: tag => el({ tagName: tag.toUpperCase() }), getElementById: () => null,
     querySelector: () => null, addEventListener: (t, fn) => { (docListeners[t] ||= []).push(fn); },
+    removeEventListener: (t, fn) => drop(docListeners, t, fn),
   };
   const ctx = {
     document, URL, JSON, Math, Array, String, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''),
     setTimeout: () => 0, clearTimeout() {},
     requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; }, innerWidth: 1000, innerHeight: 800,
     getComputedStyle: e => e.style, addEventListener: (t, fn) => { (windowListeners[t] ||= []).push(fn); },
+    removeEventListener: (t, fn) => drop(windowListeners, t, fn),
     top: { WsNativeBrowser: host }, WsCards: { icon: n => '<svg>' + n + '</svg>', ...wsCards },
   };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(read('webcard-native.js'), ctx);
   const frames = () => { const n = rafs.splice(0); n.forEach(f => f()); };
-  return { WN: ctx.WsWebNative, host, calls, attrs, overlays, windowListeners, docListeners, ctx, frames };
+  return { WN: ctx.WsWebNative, host, calls, attrs, overlays, floats, windowListeners, docListeners, ctx, frames };
 }
 
 test('external is an http(s) page off this machine', () => {
@@ -265,6 +353,57 @@ test('what stands over the card hides the child: gallery, popover, modal, drag',
   assert.equal(shows(), false, 'a folded card');
 });
 
+test('a toast, a menu, a tooltip or a floating dialog over the card hides the child only while it overlaps', () => {
+  const f = frame(), slot = el(); // the card's box is x 0..100, y 0..50
+  const toast = el({ box: { left: 80, top: 30, right: 300, bottom: 90 } });
+  assert.deepEqual(plain(f.WN.measure(slot)), { x: 0, y: 0, w: 100, h: 50 });
+  f.floats.push(toast);
+  assert.equal(f.WN.measure(slot), null, 'an active toast over the corner');
+  toast.box = { left: 400, top: 400, right: 600, bottom: 460 };
+  assert.notEqual(f.WN.measure(slot), null, 'a toast elsewhere');
+  toast.box = { left: 100, top: 0, right: 200, bottom: 50 };
+  assert.notEqual(f.WN.measure(slot), null, 'touching is not overlapping');
+  f.floats.length = 0;
+  assert.notEqual(f.WN.measure(slot), null, 'the toast cleared');
+  // Menus, listboxes, tooltips and dialogs answer to the same selector, unrendered ones to nothing.
+  const over = { left: 10, top: 10, right: 50, bottom: 40 };
+  for (const dead of [{ hidden: true }, { rects: [] }, { style: { opacity: '0' } }, { style: { visibility: 'hidden' } }, { style: { display: 'none' } }]) {
+    f.floats.push(el({ box: over, ...dead }));
+    assert.notEqual(f.WN.measure(slot), null, JSON.stringify(dead));
+    f.floats.pop();
+  }
+  // A float that holds the card itself is not over it.
+  f.floats.push(el({ box: over, contains: x => x === slot }));
+  assert.notEqual(f.WN.measure(slot), null);
+  f.floats.length = 0;
+  f.floats.push(el({ box: over }));
+  assert.equal(f.WN.measure(slot), null);
+  // A hidden window shows nothing.
+  f.floats.length = 0;
+  f.ctx.document.hidden = true;
+  assert.equal(f.WN.measure(slot), null);
+  f.ctx.document.hidden = false;
+  assert.notEqual(f.WN.measure(slot), null);
+  // The covered view of a modal ignores position.
+  f.overlays.push(el({ box: { left: 900, top: 700, right: 990, bottom: 790 } }));
+  assert.equal(f.WN.measure(slot), null);
+});
+
+test('a toast hides the child through the loop and its clearing opens the place again', () => {
+  const f = frame(), slot = el(), c = f.WN.attach(slot, () => {});
+  c.start('https://example.com/');
+  f.frames();
+  const id = f.calls[0][1];
+  f.calls.length = 0;
+  f.floats.push(el({ box: { left: 10, top: 10, right: 90, bottom: 40 } }));
+  f.frames();
+  assert.deepEqual(f.calls, [['place', id, null]]);
+  f.floats.length = 0;
+  f.calls.length = 0;
+  f.frames();
+  assert.deepEqual(f.calls, [['place', id, { x: 0, y: 0, w: 100, h: 50 }]]);
+});
+
 test('clipping parents cut the box and a card scrolled out hides the child', () => {
   const f = frame(), slot = el({ box: { left: 10, top: 100, right: 410, bottom: 400 } });
   const pane = el({ style: { overflowX: 'hidden', overflowY: 'auto' }, box: { left: 0, top: 0, right: 300, bottom: 250 } });
@@ -309,6 +448,56 @@ test('an evicted child is not made again until the card asks, and then under a n
   assert.equal(f.calls[0][0], 'open');
   assert.notEqual(f.calls[0][1], id);
   assert.deepEqual(events, ['state', 'closed']);
+});
+
+test('a child closed for idleness opens again, at the page it had reached, when the card shows', () => {
+  const f = frame(), slot = el(), events = [], c = f.WN.attach(slot, ev => events.push(ev.event));
+  c.start('https://example.com/');
+  f.frames();
+  const id = f.calls[0][1];
+  f.host.cb({ id, event: 'state', url: 'https://example.com/deep/page' });
+  f.host.cb({ id, event: 'closed', reason: 'idle' });
+  assert.equal(c.opened(), false);
+  f.calls.length = 0;
+  slot.rects = [];
+  f.frames();
+  assert.deepEqual(f.calls, [], 'not while the card is out of view');
+  slot.rects = [1];
+  f.frames();
+  assert.equal(f.calls[0][0], 'open');
+  assert.notEqual(f.calls[0][1], id, 'a new child, a new id');
+  assert.equal(f.calls[0][2], 'https://example.com/deep/page', 'where the page had got to');
+  assert.equal(c.opened(), true);
+  // A state that is not an external page never replaces the address.
+  f.host.cb({ event: 'state', url: 'about:blank' });
+  f.host.cb({ event: 'closed', reason: 'idle' });
+  f.calls.length = 0;
+  f.frames();
+  assert.equal(f.calls[0][2], 'https://example.com/deep/page');
+  assert.deepEqual(events.filter(e => e === 'closed').length, 2);
+});
+
+test('the frame listens to scroll, resize and unload only while a card holds a native view', () => {
+  const f = frame(), listeners = () => ['scroll', 'resize', 'pagehide'].map(t => (f.docListeners[t] || []).length + (f.windowListeners[t] || []).length);
+  const a = f.WN.attach(el(), () => {}), b = f.WN.attach(el(), () => {});
+  assert.deepEqual(listeners(), [0, 0, 0], 'attached, not started');
+  a.start('https://example.com/');
+  assert.deepEqual(listeners(), [1, 1, 1]);
+  b.start('https://example.org/');
+  assert.deepEqual(listeners(), [1, 1, 1], 'wired once');
+  a.close();
+  assert.deepEqual(listeners(), [1, 1, 1], 'one card still holds a view');
+  b.close();
+  assert.deepEqual(listeners(), [0, 0, 0], 'none left, none listened to');
+  f.frames();
+  const n = f.calls.length;
+  f.frames();
+  assert.equal(f.calls.length, n, 'and no loop');
+  // Starting again wires again; unloading unwires.
+  a.start('https://example.com/');
+  assert.deepEqual(listeners(), [1, 1, 1]);
+  f.windowListeners.pagehide.forEach(fn => fn());
+  assert.deepEqual(listeners(), [0, 0, 0]);
 });
 
 test('a child that never came up is not retried, one that did keeps its place', () => {
@@ -386,6 +575,15 @@ test('the view follows the child: history buttons, record, blocked notice, error
   assert.equal(f.calls.at(-1)[0], 'back');
   f.host.cb({ event: 'blocked', url: 'http://10.0.0.1/', code: 'private_address' });
   assert.equal(notes.at(-1), 'js.web.native.blocked');
+  for (const code of ['local_name', 'dashboard_port']) {
+    f.host.cb({ event: 'blocked', url: 'http://localhost/', code });
+    assert.equal(notes.at(-1), 'js.web.native.blocked', code + ' is a local or private place');
+  }
+  // A link of another kind (mail, a phone number, an app scheme, no URL at all) is not said to be local.
+  for (const code of ['scheme', 'invalid', 'credentials', 'no_host', 'too_long']) {
+    f.host.cb({ event: 'blocked', url: 'mailto:a@example.com', code });
+    assert.equal(notes.at(-1), 'js.web.native.blocked_link', code);
+  }
   f.host.cb({ event: 'error', code: 'needs_macos_14' });
   assert.equal(notes.at(-1), 'js.web.native.old');
   f.host.cb({ event: 'error', code: 'create_failed' });
@@ -394,6 +592,9 @@ test('the view follows the child: history buttons, record, blocked notice, error
   assert.equal(notes.at(-1), 'js.web.native.refused');
   f.host.cb({ event: 'closed', reason: 'evicted' });
   assert.equal(notes.at(-1), 'js.web.native.evicted');
+  const said = notes.length;
+  f.host.cb({ event: 'closed', reason: 'idle' });
+  assert.equal(notes.length, said, 'an idle close is housekeeping, not news');
   v.stop();
   assert.equal(v.on, false);
   assert.equal(chrome.hidden, true);
@@ -517,6 +718,19 @@ test('a frame the shell drops from its session cache closes its native children 
   ctx.shFrames.push(broken);
   ctx.drop(broken);
   assert.deepEqual(order.at(-1), ['removed broken']);
+});
+
+test('a frame the shell stages behind the shown one is hidden to the relay until shShow reveals it', () => {
+  const host = read('dashboard-shell-host.js');
+  const start = funcs(host, 'shStart');
+  const stage = start.indexOf('el.className = shOn ? "sframe" : "sframe on";');
+  const attach = start.indexOf('$("frames").appendChild(el);');
+  const hide = start.indexOf('if (shOn) { shNative(shWant, false); return; }');
+  assert.ok(stage > 0 && attach > stage && hide > attach, 'staged frames are marked hidden right after they are added');
+  // The first frame of the shell is shown at once and is never marked hidden.
+  assert.ok(!/shNative\(shWant, false\)/.test(start.slice(hide + 60)));
+  const show = /function shShow\(.*?\n  \}\n/s.exec(host)[0];
+  assert.ok(show.includes('ent.el.classList.add("on");') && show.indexOf('ent.el.classList.add("on");') < show.indexOf('shNative(ent, true)'));
 });
 
 test('the shell shows and hides frames to the relay, and a frame\'s own hide reaches its cards', () => {

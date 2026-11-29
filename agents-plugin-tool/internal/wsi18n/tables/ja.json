@@ -4131,6 +4131,7 @@
   "js.web.native.back": "戻る",
   "js.web.native.badge": "分離ブラウザ",
   "js.web.native.blocked": "ローカルまたはプライベートアドレスへのリンクをブロックしました",
+  "js.web.native.blocked_link": "この種類のリンクは分離ブラウザでは開けません",
   "js.web.native.evicted": "メモリ節約のため閉じました。再読み込みすると再表示されます。",
   "js.web.native.fail": "分離ブラウザでこのページを開けませんでした",
   "js.web.native.forward": "進む",

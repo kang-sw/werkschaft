@@ -4131,6 +4131,7 @@
   "js.web.native.back": "뒤로",
   "js.web.native.badge": "격리 브라우저",
   "js.web.native.blocked": "로컬 또는 사설 주소로 가는 링크를 차단했습니다",
+  "js.web.native.blocked_link": "이 종류의 링크는 격리 브라우저에서 열 수 없습니다",
   "js.web.native.evicted": "메모리를 아끼려고 닫았습니다. 새로고침하면 다시 표시됩니다.",
   "js.web.native.fail": "격리 브라우저에서 이 페이지를 열지 못했습니다",
   "js.web.native.forward": "앞으로",

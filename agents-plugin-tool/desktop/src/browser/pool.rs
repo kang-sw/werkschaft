@@ -1,8 +1,9 @@
 // The live children of the isolated browser, at most `MAX_LIVE` at once. Each
 // child is a whole web content process with its own memory, so the number is
-// bounded in native code, not left to the page: opening one more closes the
-// least recently used one, which the dashboard is told about (its card shows
-// the page again on its next open).
+// bounded in native code, not left to the page: once the new child is built,
+// inserting it closes the least recently used one, which the dashboard is told
+// about (its card shows the page again on its next open). A build that fails
+// inserts nothing, so it costs no live page.
 
 /// The most native browser children that exist at once.
 pub const MAX_LIVE: usize = 3;
@@ -46,15 +47,9 @@ impl<T> Pool<T> {
             .map(|(_, value)| value)
     }
 
-    /// Frees a place for a new child `id` before it is built: a full pool
-    /// without `id` gives up its least recently used child, which the caller
-    /// closes. Closing first keeps the number of live children at the cap
-    /// even during the build.
-    pub fn make_room(&mut self, id: &str) -> Option<(String, T)> {
-        if self.contains(id) || self.entries.len() < MAX_LIVE {
-            return None;
-        }
-        Some(self.entries.remove(0))
+    /// Every child with its id, without changing the order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut T)> {
+        self.entries.iter_mut().map(|(key, value)| (&*key, value))
     }
 
     /// Like `peek`, for changing the child.
@@ -138,18 +133,17 @@ mod tests {
     }
 
     #[test]
-    fn make_room_evicts_only_for_a_new_child_of_a_full_pool() {
+    fn a_full_pool_is_untouched_until_the_new_child_is_inserted() {
         let mut pool = Pool::default();
-        for (id, value) in [("a", 1), ("b", 2)] {
+        for (id, value) in [("a", 1), ("b", 2), ("c", 3)] {
             pool.insert(id, value);
         }
-        assert!(pool.make_room("c").is_none(), "a place is free");
-        pool.insert("c", 3);
-        assert!(pool.make_room("b").is_none(), "a known child needs no place");
-        assert_eq!(pool.len(), 3);
-        assert_eq!(pool.make_room("d"), Some(("a".to_owned(), 1)));
-        assert_eq!(pool.len(), 2);
-        assert!(pool.insert("d", 4).is_none());
+        // A build that fails never inserts: nothing was given up.
+        assert_eq!(pool.ids(), ["a", "b", "c"]);
+        for (_, value) in pool.iter_mut() {
+            *value += 10;
+        }
+        assert_eq!(pool.insert("d", 4), Some(("a".to_owned(), 11)));
         assert_eq!(pool.ids(), ["b", "c", "d"]);
     }
 

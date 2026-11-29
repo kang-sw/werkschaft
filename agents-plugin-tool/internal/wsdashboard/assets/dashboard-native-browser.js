@@ -13,18 +13,22 @@
   //     view); the relay adds the frame elements' offsets up to this top
   //     window, clips it to this window, and rounds it;
   //   - a popover of the shell (data-fpopover), a modal backdrop
-  //     (data-fdim), the rail overlay, an open dialog, and an aria-modal
-  //     element hide every child while they show;
-  //   - a frame that is not shown (the shell switched sessions) hides its
-  //     children, and a frame the shell drops (past the session cache) or
-  //     that unloads closes them (release), so none outlives its card.
+  //     (data-fdim), the rail overlay, an open dialog, an aria-modal or
+  //     alertdialog element hide every child while they show, wherever they
+  //     are; a floating element (a toast, a menu, a listbox, a tooltip, a
+  //     non-modal dialog) hides it only while it overlaps the child's box;
+  //   - a frame that is not shown (the shell switched sessions, or has it
+  //     staged: hidden, not yet revealed) hides its children, and a frame the
+  //     shell drops (past the session cache) or that unloads closes them
+  //     (release), so none outlives its card.
   // Ids are the frame's own, made global here by a per-frame prefix; the
   // native side holds at most three children and closes the least recently
   // used one (the card is told).
   if (window !== window.top) return;
   var doc = document, root = doc.documentElement;
   var entries = new Map(), frames = new WeakMap(), nframe = 0, listening = false;
-  var OVERLAY = "dialog[open], [aria-modal=\"true\"], .gal-overlay";
+  var MODAL = "dialog[open], [aria-modal=\"true\"], [role=\"alertdialog\"], .gal-overlay";
+  var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
   var rootWatch = null, subtreeWatch = null;
 
   function bridge() { return window.wsDaemonNativeBrowser || null; }
@@ -33,11 +37,26 @@
     if (!f) { f = { n: ++nframe, hidden: false }; frames.set(win, f); }
     return f;
   }
-  function rendered(el) { return !el.hidden && el.getClientRects().length > 0; }
-  // covered tells whether something of this page stands over the frames.
-  function covered() {
+  // rendered tells whether el takes part in the page: not hidden, laid out,
+  // visible and not transparent.
+  function rendered(el) {
+    if (el.hidden || !el.getClientRects().length) return false;
+    var s = window.getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0";
+  }
+  // modal tells whether something of this page stands over every frame.
+  function modal() {
     if (root.hasAttribute("data-fpopover") || root.hasAttribute("data-fdim") || root.classList.contains("rail-open")) return true;
-    return Array.prototype.some.call(doc.querySelectorAll(OVERLAY), rendered);
+    return Array.prototype.some.call(doc.querySelectorAll(MODAL), rendered);
+  }
+  // floated tells whether a floating element of this page overlaps r ({x, y,
+  // w, h} in this window), other than one that holds the frame itself.
+  function floated(r, within) {
+    return Array.prototype.some.call(doc.querySelectorAll(FLOATS), function (el) {
+      if (!rendered(el) || (within && el.contains(within))) return false;
+      var f = el.getBoundingClientRect();
+      return f.right > f.left && f.bottom > f.top && f.left < r.x + r.w && f.right > r.x && f.top < r.y + r.h && f.bottom > r.y;
+    });
   }
 
   // translate maps box ({x, y, w, h} in the innermost frame's viewport) up
@@ -58,22 +77,28 @@
     l = Math.round(l); t = Math.round(t); r = Math.round(r); b = Math.round(b);
     return r - l >= 1 && b - t >= 1 ? { x: l, y: t, w: r - l, h: b - t } : null;
   }
+  // chainOf measures the frame elements from win up to this window, or
+  // returns null when one of them is not on screen (an iframe the shell has
+  // staged is visibility:hidden until it reveals it). chain.outer is the
+  // outermost frame element.
   function chainOf(win) {
     var out = [];
     for (var cur = win; cur !== window; cur = cur.parent) {
       var fe = cur.frameElement;
-      if (!fe) return null;
+      if (!fe || !rendered(fe)) return null;
       var r = fe.getBoundingClientRect();
       out.push({ left: r.left, top: r.top, width: r.width, height: r.height, clientLeft: fe.clientLeft, clientTop: fe.clientTop, offsetWidth: fe.offsetWidth, offsetHeight: fe.offsetHeight });
+      out.outer = fe;
     }
     return out;
   }
   // place is where an entry's child stands now, or null to hide it.
   function place(e) {
-    if (!e.box || frame(e.win).hidden || covered()) return null;
-    var chain;
+    if (!e.box || frame(e.win).hidden || doc.hidden || modal()) return null;
+    var chain, r;
     try { chain = chainOf(e.win); } catch (x) { return null; }
-    return chain && translate(chain, e.box, { w: window.innerWidth, h: window.innerHeight });
+    r = chain && translate(chain, e.box, { w: window.innerWidth, h: window.innerHeight });
+    return r && !floated(r, chain.outer) ? r : null;
   }
   function key(r) { return r ? r.x + "," + r.y + "," + r.w + "," + r.h : ""; }
 

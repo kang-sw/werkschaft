@@ -8,25 +8,36 @@
 // A child is a separate webview of the main window with its own label
 // (`ws-browser-N`), its own cookie store (profile.rs), no shell permission
 // (`child_holds_no_permission`), no dashboard hooks, and a navigation guard
-// (guard.rs) on every frame, popup and redirect. At most `pool::MAX_LIVE` exist.
+// (guard.rs) on every frame, popup and redirect. At most `pool::MAX_LIVE` exist,
+// and a child that stays off screen for `IDLE_TTL` is closed (its card opens it
+// again when it is shown), so a page nobody sees does not keep running.
 //
 // One worker thread owns every child and runs the requests in order. Callbacks
 // of the main thread (bridge messages, navigation and page events) only queue a
 // job: Tauri runs a main-thread dispatch inline, and webview calls made inside a
-// native callback deadlock (see `chrome::queue`); on Windows `add_child` also
-// deadlocks off a worker (wry#583).
+// native callback deadlock (see `chrome::queue`). `add_child` must not run on
+// the main thread either: on Windows it deadlocks inside a synchronous command
+// or event handler (wry#583; the `Window::add_child` docs of tauri say to use
+// async commands and separate threads). So the worker thread, which is neither,
+// builds every child, and nothing on the main thread does.
+//
+// A new child is built before the least recently used one is closed, so a failed
+// build costs no live page; for the moment of the build four exist.
 
 mod guard;
 mod msg;
+mod platform;
 mod pool;
 mod profile;
+#[cfg(test)]
+mod tests;
 
 use std::{
     sync::{
-        mpsc::{self, Receiver, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use serde_json::{json, Value};
@@ -40,6 +51,7 @@ use url::Url;
 use crate::{capture, chrome, close, navigation::{destination, Destination}, shell::Connection, zoom::Zoom};
 use guard::MAX_URL;
 use msg::{Bounds, Request};
+use platform::{history_flags, navigate_history};
 use pool::Pool;
 use profile::{Profile, Unavailable};
 
@@ -52,11 +64,17 @@ pub const LABEL_PREFIX: &str = "ws-browser-";
 const MAX_TITLE: usize = 200;
 /// Back, forward and reload report their result once the page has settled.
 const SETTLE: Duration = Duration::from_millis(350);
+/// How long a child may stay off screen before it is closed. A popover or a
+/// toast hides a child for seconds; a card on another tab, a covered window or
+/// a hidden tray window does for longer, and a hidden page keeps running its
+/// scripts and media.
+const IDLE_TTL: Duration = Duration::from_secs(60);
+/// How often the worker looks for children past `IDLE_TTL`.
+const TICK: Duration = Duration::from_secs(5);
 
 pub struct Browser {
     connection: Arc<Connection>,
     jobs: Sender<Job<Wry>>,
-    available: bool,
 }
 
 /// Who a child answers to: the main window's page that opened it.
@@ -81,7 +99,6 @@ enum Job<R: Runtime> {
     Request(Owner<R>, Request),
     Seen { id: String, label: String, change: Change },
     Flags { id: String, label: String, url: Option<String>, back: bool, forward: bool },
-    Refresh { id: String, label: String },
     CloseAll,
 }
 
@@ -146,6 +163,15 @@ struct Child<R: Runtime> {
     forward: bool,
     rect: Placed,
     visible: bool,
+    /// Since when the child has been off screen; `None` while it is shown.
+    idle_since: Option<Instant>,
+}
+
+impl<R: Runtime> Child<R> {
+    /// Whether the dashboard wants the child on screen: shown, and sized.
+    fn asked(&self) -> bool {
+        self.visible && self.rect.usable()
+    }
 }
 
 struct Worker<R: Runtime> {
@@ -154,6 +180,8 @@ struct Worker<R: Runtime> {
     profile: Result<Profile, Unavailable>,
     pool: Pool<Child<R>>,
     next: usize,
+    /// History moves to look at again once the page has settled: when, id, label.
+    due: Vec<(Instant, String, String)>,
 }
 
 /// What a child's callbacks hold: a way to tell the worker, never the webview.
@@ -190,7 +218,6 @@ pub fn manage(app: &AppHandle, connection: Arc<Connection>) {
     if let Err(why) = &profile {
         crate::shell_log!("The isolated browser is unavailable: {}", why.code());
     }
-    let available = profile.is_ok();
     let worker = Worker::<Wry>::new(connection.clone(), jobs.clone(), profile);
     let spawned = std::thread::Builder::new()
         .name("browser".into())
@@ -199,11 +226,7 @@ pub fn manage(app: &AppHandle, connection: Arc<Connection>) {
         crate::shell_log!("Could not start the isolated browser");
         return;
     }
-    app.manage(Arc::new(Browser {
-        connection,
-        jobs,
-        available,
-    }));
+    app.manage(Arc::new(Browser { connection, jobs }));
 }
 
 /// Closes every child. Called when the dashboard page is replaced or its
@@ -226,14 +249,15 @@ pub fn authorized(
     capture::authorized(window_label, expected_epoch, epoch, source, pin)
 }
 
-/// Installs the browser bridge in the main window's pinned dashboard page.
+/// Installs the browser bridge in the main window's pinned dashboard page. The
+/// bridge is installed even where no child can open (an old macOS): the card
+/// then learns why from the error `open` answers with.
 pub fn inject(window: &WebviewWindow, source: &Url) {
     let Some(browser) = window.try_state::<Arc<Browser>>() else {
         return;
     };
     let pin = browser.connection.pinned_url();
-    if !browser.available
-        || !close::checks_draft(window.label())
+    if !close::checks_draft(window.label())
         || destination(source, pin.as_ref()) != Destination::Dashboard
     {
         return;
@@ -296,12 +320,27 @@ impl<R: Runtime> Worker<R> {
             profile,
             pool: Pool::default(),
             next: 1,
+            due: Vec::new(),
         }
     }
 
+    /// Runs the jobs in order, waking for a settled history move or the next
+    /// look at the idle children, whichever is first.
     fn run(mut self, inbox: Receiver<Job<R>>) {
-        while let Ok(job) = inbox.recv() {
-            self.handle(job);
+        let mut sweep_at = Instant::now() + TICK;
+        loop {
+            let wake = self.due.iter().map(|due| due.0).min().map_or(sweep_at, |at| at.min(sweep_at));
+            match inbox.recv_timeout(wake.saturating_duration_since(Instant::now())) {
+                Ok(job) => self.handle(job),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+            let now = Instant::now();
+            self.settle(now);
+            if now >= sweep_at {
+                self.sweep(now);
+                sweep_at = now + TICK;
+            }
         }
     }
 
@@ -324,10 +363,15 @@ impl<R: Runtime> Worker<R> {
                     self.announce(&id);
                 }
             }
-            Job::Refresh { id, label } => self.refresh(&id, &label),
             Job::CloseAll => {
+                let mut window = None;
                 for (_, child) in self.pool.drain() {
+                    window = Some(child.owner.window.clone());
                     self.retire(child, "closed");
+                }
+                // Input returns to the dashboard once, not once per child.
+                if let Some(window) = window {
+                    chrome::focus(&window);
                 }
             }
         }
@@ -351,6 +395,7 @@ impl<R: Runtime> Worker<R> {
                 if self.owned(owner, &id).is_some() {
                     if let Some(child) = self.pool.remove(&id) {
                         self.retire(child, "closed");
+                        chrome::focus(&owner.window);
                     }
                 }
             }
@@ -385,9 +430,6 @@ impl<R: Runtime> Worker<R> {
         if let Err(why) = &self.profile {
             return say(owner, json!({ "id": id, "event": "error", "code": why.code() }));
         }
-        if let Some((_, oldest)) = self.pool.make_room(&id) {
-            self.retire(oldest, "evicted");
-        }
         let label = format!("{LABEL_PREFIX}{}", self.next);
         self.next += 1;
         let rect = place(bounds, zoom_of(&owner.window), offset_of(&owner.window));
@@ -396,7 +438,10 @@ impl<R: Runtime> Worker<R> {
             id: id.clone(),
             label: label.clone(),
         };
+        // What the engine will load, as the guard normalized it.
+        let shown = url.as_str().to_owned();
         let builder = self.builder(&label, url, tell);
+        // Built first: a failure leaves the pool, and its pages, as they were.
         let Ok(webview) = owner.window.as_ref().window().add_child(
             builder,
             LogicalPosition::new(rect.x, rect.y),
@@ -405,25 +450,33 @@ impl<R: Runtime> Worker<R> {
             return say(owner, json!({ "id": id, "event": "error", "code": "create_failed" }));
         };
         #[cfg(windows)]
-        install_frame_guard(&webview, self.connection.clone());
-        self.pool.insert(
+        platform::install_frame_guard(&webview, self.connection.clone());
+        let evicted = self.pool.insert(
             &id,
             Child {
                 id: id.clone(),
                 label,
                 webview,
                 owner: owner.clone(),
-                url: raw.to_owned(),
+                url: shown,
                 title: String::new(),
                 loading: true,
                 back: false,
                 forward: false,
                 rect,
                 visible,
+                idle_since: None,
             },
         );
-        if let Some(child) = self.pool.peek(&id) {
-            apply_visibility(child);
+        if let Some((_, oldest)) = evicted {
+            let was_shown = oldest.asked();
+            self.retire(oldest, "evicted");
+            if was_shown {
+                chrome::focus(&owner.window);
+            }
+        }
+        if let Some(child) = self.pool.peek_mut(&id) {
+            apply_visibility(child, Instant::now());
         }
         self.announce(&id);
     }
@@ -484,14 +537,14 @@ impl<R: Runtime> Worker<R> {
                 child.rect = rect;
                 let _ = child.webview.set_bounds(rect.rect());
             }
-            apply_visibility(child);
+            apply_visibility(child, Instant::now());
         }
     }
 
     fn set_visible(&mut self, owner: &Owner<R>, id: &str, visible: bool) {
         if let Some(child) = self.owned(owner, id) {
             child.visible = visible;
-            apply_visibility(child);
+            apply_visibility(child, Instant::now());
             if !visible {
                 chrome::focus(&owner.window);
             }
@@ -499,18 +552,54 @@ impl<R: Runtime> Worker<R> {
     }
 
     fn step(&mut self, owner: &Owner<R>, id: &str, step: Step) {
-        let jobs = self.jobs.clone();
         let Some(child) = self.owned(owner, id) else {
             return;
         };
         let label = child.label.clone();
         navigate_history(&child.webview, step);
-        let id = id.to_owned();
-        // History moves inside a page raise no load event; look again later.
-        std::thread::spawn(move || {
-            std::thread::sleep(SETTLE);
-            let _ = jobs.send(Job::Refresh { id, label });
-        });
+        // History moves inside a page raise no load event; look again later,
+        // from the worker's own clock.
+        self.due.push((Instant::now() + SETTLE, id.to_owned(), label));
+    }
+
+    /// Looks again at every history move whose page has had time to settle.
+    fn settle(&mut self, now: Instant) {
+        if self.due.is_empty() {
+            return;
+        }
+        let (ready, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due)
+            .into_iter()
+            .partition(|due| due.0 <= now);
+        self.due = later;
+        for (_, id, label) in ready {
+            self.refresh(&id, &label);
+        }
+    }
+
+    /// Closes the children that have been off screen for `IDLE_TTL`: hidden by
+    /// the dashboard (another tab, a covered card), or in a window the user
+    /// cannot see (minimized, hidden to the tray, which hides the window
+    /// without telling the page). A child shown again before then keeps its
+    /// page; one closed here is opened again by its card on its next show.
+    fn sweep(&mut self, now: Instant) {
+        let mut idle = Vec::new();
+        for (id, child) in self.pool.iter_mut() {
+            if child.asked() && window_shown(&child.owner.window) {
+                child.idle_since = None;
+                continue;
+            }
+            let since = *child.idle_since.get_or_insert(now);
+            if now.saturating_duration_since(since) >= IDLE_TTL {
+                idle.push(id.clone());
+            }
+        }
+        for id in idle {
+            if let Some(child) = self.pool.remove(&id) {
+                // No focus: nothing the user sees changes, and a tray-hidden
+                // window must stay hidden.
+                self.retire(child, "idle");
+            }
+        }
     }
 
     fn seen(&mut self, id: &str, label: &str, change: Change) {
@@ -566,11 +655,11 @@ impl<R: Runtime> Worker<R> {
         );
     }
 
+    /// Closes the child and tells its card. Giving input back to the dashboard
+    /// is the caller's, once for however many it retires.
     fn retire(&self, child: Child<R>, reason: &str) {
         let _ = child.webview.close();
         say(&child.owner, json!({ "id": child.id, "event": "closed", "reason": reason }));
-        // Input returns to the dashboard, not to a webview that is gone.
-        chrome::focus(&child.owner.window);
     }
 }
 
@@ -578,12 +667,28 @@ fn say<R: Runtime>(owner: &Owner<R>, payload: Value) {
     let _ = owner.window.eval(state_script(&owner.origin, &payload));
 }
 
-fn apply_visibility<R: Runtime>(child: &Child<R>) {
-    let _ = if child.visible && child.rect.usable() {
-        child.webview.show()
+/// Shows or hides the child as the dashboard asked, and starts or ends its
+/// time off screen.
+fn apply_visibility<R: Runtime>(child: &mut Child<R>, now: Instant) {
+    if child.asked() {
+        child.idle_since = None;
+        let _ = child.webview.show();
     } else {
-        child.webview.hide()
-    };
+        child.idle_since.get_or_insert(now);
+        let _ = child.webview.hide();
+    }
+}
+
+/// Whether the user can see the window: not hidden (tray) and not minimized.
+fn window_shown<R: Runtime>(window: &WebviewWindow<R>) -> bool {
+    seen_in_window(
+        window.is_visible().unwrap_or(true),
+        window.is_minimized().unwrap_or(false),
+    )
+}
+
+fn seen_in_window(visible: bool, minimized: bool) -> bool {
+    visible && !minimized
 }
 
 fn zoom_of<R: Runtime>(window: &WebviewWindow<R>) -> f64 {
@@ -600,275 +705,4 @@ fn offset_of<R: Runtime>(window: &WebviewWindow<R>) -> (f64, f64) {
         .as_ref()
         .position()
         .map_or((0.0, 0.0), |at| (f64::from(at.x) / scale, f64::from(at.y) / scale))
-}
-
-#[cfg(target_os = "macos")]
-fn navigate_history<R: Runtime>(webview: &Webview<R>, step: Step) {
-    use objc2_web_kit::WKWebView;
-    let _ = webview.with_webview(move |platform| {
-        let view = unsafe { &*platform.inner().cast::<WKWebView>() };
-        unsafe {
-            match step {
-                Step::Back => drop(view.goBack()),
-                Step::Forward => drop(view.goForward()),
-                Step::Reload => drop(view.reload()),
-            }
-        }
-    });
-}
-
-#[cfg(windows)]
-fn navigate_history<R: Runtime>(webview: &Webview<R>, step: Step) {
-    let _ = webview.with_webview(move |platform| unsafe {
-        if let Ok(core) = platform.controller().CoreWebView2() {
-            let _ = match step {
-                Step::Back => core.GoBack(),
-                Step::Forward => core.GoForward(),
-                Step::Reload => core.Reload(),
-            };
-        }
-    });
-}
-
-#[cfg(target_os = "macos")]
-fn history_flags(platform: &tauri::webview::PlatformWebview) -> (bool, bool) {
-    use objc2_web_kit::WKWebView;
-    let view = unsafe { &*platform.inner().cast::<WKWebView>() };
-    unsafe { (view.canGoBack(), view.canGoForward()) }
-}
-
-#[cfg(windows)]
-fn history_flags(platform: &tauri::webview::PlatformWebview) -> (bool, bool) {
-    use windows::core::BOOL;
-    unsafe {
-        let Ok(core) = platform.controller().CoreWebView2() else {
-            return (false, false);
-        };
-        let (mut back, mut forward) = (BOOL::default(), BOOL::default());
-        let _ = core.CanGoBack(&mut back);
-        let _ = core.CanGoForward(&mut forward);
-        (back.as_bool(), forward.as_bool())
-    }
-}
-
-/// WebView2 reports a frame's navigation separately from the top document's;
-/// cancel any the guard refuses, failing closed on a URL that cannot be read.
-#[cfg(windows)]
-fn install_frame_guard<R: Runtime>(webview: &Webview<R>, connection: Arc<Connection>) {
-    use webview2_com::{take_pwstr, NavigationStartingEventHandler};
-    use windows::core::PWSTR;
-    let _ = webview.with_webview(move |platform| unsafe {
-        let Ok(core) = platform.controller().CoreWebView2() else {
-            return;
-        };
-        let mut token = 0;
-        let _ = core.add_FrameNavigationStarting(
-            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
-                if let Some(args) = args {
-                    args.SetCancel(true)?;
-                    let mut raw = PWSTR::null();
-                    args.Uri(&mut raw)?;
-                    let uri = take_pwstr(raw);
-                    if Url::parse(&uri).ok().is_some_and(|url| {
-                        guard::allows_navigation(&url, connection.pinned_url().as_ref()).is_ok()
-                    }) {
-                        args.SetCancel(false)?;
-                    }
-                }
-                Ok(())
-            })),
-            &mut token,
-        );
-    });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tauri::{test::{mock_app, MockRuntime}, webview::WebviewWindowBuilder};
-
-    fn url(raw: &str) -> Url {
-        Url::parse(raw).unwrap()
-    }
-
-    fn bounds() -> Bounds {
-        Bounds { x: 10.0, y: 20.0, w: 300.0, h: 200.0 }
-    }
-
-    #[test]
-    fn a_page_zoom_and_the_dashboards_offset_place_the_child_in_window_pixels() {
-        let at = place(bounds(), 1.0, (0.0, 0.0));
-        assert_eq!(at, Placed { x: 10.0, y: 20.0, w: 300.0, h: 200.0 });
-        let at = place(bounds(), 1.25, (0.0, 32.0));
-        assert_eq!(at, Placed { x: 12.5, y: 57.0, w: 375.0, h: 250.0 });
-        // A broken zoom never moves a child off its card.
-        for zoom in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-            assert_eq!(place(bounds(), zoom, (0.0, 0.0)).x, 10.0);
-        }
-        assert!(!place(Bounds { x: 0.0, y: 0.0, w: 0.0, h: 40.0 }, 1.0, (0.0, 0.0)).usable());
-        assert!(at.usable());
-    }
-
-    #[test]
-    fn only_the_main_windows_pinned_top_page_at_the_current_epoch_is_heard() {
-        let pin = url("http://127.0.0.1:49015/");
-        let page = url("http://127.0.0.1:49015/s/abc");
-        assert!(authorized(close::MAIN_WINDOW, 2, 2, &page, Some(&pin)));
-        assert!(!authorized(close::MAIN_WINDOW, 3, 2, &page, Some(&pin)), "stale epoch");
-        assert!(!authorized(close::MAIN_WINDOW, 2, 2, &page, None), "no pin");
-        // A child's page, whatever it claims, is neither the main window nor the origin.
-        let child = url("https://example.com/");
-        assert!(!authorized("ws-browser-1", 2, 2, &page, Some(&pin)));
-        assert!(!authorized(close::MAIN_WINDOW, 2, 2, &child, Some(&pin)));
-        assert!(!authorized("secondary-1", 2, 2, &page, Some(&pin)));
-        assert!(!authorized(close::MAIN_WINDOW, 2, 2, &url("http://127.0.0.1:49016/"), Some(&pin)));
-    }
-
-    #[test]
-    fn the_state_script_reaches_only_the_pinned_top_frame() {
-        let script = state_script("http://127.0.0.1:49015", &json!({ "id": "c1", "title": "</script>" }));
-        assert!(script.starts_with(
-            "if (window === window.top && location.origin === \"http://127.0.0.1:49015\") window.__werkschaftBrowserState?.("
-        ));
-        assert!(script.contains("\"id\":\"c1\""));
-        assert_eq!(clip(&"é".repeat(300), MAX_TITLE).chars().count(), MAX_TITLE);
-    }
-
-    // The ACL matches a command's capability by the webview label or the
-    // window label (tauri ipc/authority.rs). A child is a webview of the main
-    // window, so a capability naming the window matches it by window label: it
-    // must grant nothing. The strip capability names its own webview.
-    #[test]
-    fn child_holds_no_permission() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(config["app"]["withGlobalTauri"], false);
-        let label = format!("{LABEL_PREFIX}1");
-        let names = |capability: &Value, key: &str| -> Vec<String> {
-            capability[key]
-                .as_array()
-                .map(|list| list.iter().map(|item| item.as_str().unwrap().to_owned()).collect())
-                .unwrap_or_default()
-        };
-        let glob = |pattern: &str, text: &str| match pattern.strip_suffix('*') {
-            Some(prefix) => text.starts_with(prefix),
-            None => pattern == text,
-        };
-        for capability in config["app"]["security"]["capabilities"].as_array().unwrap() {
-            let by_webview = names(capability, "webviews").iter().any(|p| glob(p, &label));
-            let by_window = names(capability, "windows").iter().any(|p| glob(p, close::MAIN_WINDOW));
-            if by_webview || by_window {
-                assert!(
-                    capability["permissions"].as_array().unwrap().is_empty(),
-                    "{} would grant a browser child a permission",
-                    capability["identifier"]
-                );
-                // Nor may a remote page be given the window's capability.
-                assert!(capability.get("remote").is_none());
-            }
-            assert!(!by_webview, "a capability names the browser children");
-        }
-        // The only commands the app declares are the strip's, granted by label.
-        let build = include_str!("../build.rs");
-        assert!(!build.contains(LABEL_PREFIX));
-    }
-
-    fn worker(profile: Result<Profile, Unavailable>) -> (Worker<MockRuntime>, Receiver<Job<MockRuntime>>) {
-        let (jobs, inbox) = mpsc::channel();
-        (Worker::new(Arc::new(Connection::default()), jobs, profile), inbox)
-    }
-
-    fn pinned() -> Arc<Connection> {
-        let connection = Arc::new(Connection::default());
-        connection.pin_for_test(crate::endpoint::Daemon::fixture(7, "0.52.1"));
-        connection
-    }
-
-    fn owner(app: &tauri::App<MockRuntime>) -> Owner<MockRuntime> {
-        let window = WebviewWindowBuilder::new(app, close::MAIN_WINDOW, WebviewUrl::App("index.html".into()))
-            .build()
-            .unwrap();
-        Owner { window, epoch: 0, origin: "http://127.0.0.1:49015".into() }
-    }
-
-    fn open(worker: &mut Worker<MockRuntime>, owner: &Owner<MockRuntime>, id: &str, page: &str) {
-        worker.request(
-            owner,
-            Request::Open { id: id.into(), url: page.into(), bounds: bounds(), visible: true },
-        );
-    }
-
-    #[test]
-    fn at_most_three_children_live_and_the_fourth_closes_the_least_recently_used() {
-        let Ok(profile) = profile::resolve(Some(std::env::temp_dir().as_path())) else {
-            return; // This system gives children no isolated store, so none opens.
-        };
-        let app = mock_app();
-        let owner = owner(&app);
-        let (mut worker, _inbox) = worker(Ok(profile));
-        worker.connection = pinned();
-        for id in ["a", "b", "c"] {
-            open(&mut worker, &owner, id, "https://example.com/");
-        }
-        assert_eq!(worker.pool.ids(), ["a", "b", "c"]);
-        // Using `a` makes `b` the oldest.
-        worker.request(&owner, Request::SetVisible { id: "a".into(), visible: true });
-        open(&mut worker, &owner, "d", "https://example.org/");
-        assert_eq!(worker.pool.len(), 3);
-        assert!(!worker.pool.contains("b"));
-        assert!(worker.pool.contains("a") && worker.pool.contains("d"));
-        // The labels are the browser's own, and never the dashboard's.
-        for id in worker.pool.ids() {
-            let label = worker.pool.peek(&id).unwrap().label.clone();
-            assert!(label.starts_with(LABEL_PREFIX) && label != close::MAIN_WINDOW);
-        }
-        // Re-opening a live id reuses it; closing frees the place.
-        open(&mut worker, &owner, "a", "https://example.net/");
-        assert_eq!(worker.pool.len(), 3);
-        worker.request(&owner, Request::Close { id: "a".into() });
-        assert_eq!(worker.pool.len(), 2);
-        worker.handle(Job::CloseAll);
-        assert_eq!(worker.pool.len(), 0);
-    }
-
-    #[test]
-    fn a_refused_url_or_an_old_system_opens_no_child() {
-        let app = mock_app();
-        let owner = owner(&app);
-        let (mut worker, _inbox) = worker(Err(Unavailable::OldSystem));
-        worker.connection = pinned();
-        open(&mut worker, &owner, "a", "https://example.com/");
-        assert_eq!(worker.pool.len(), 0, "no isolated store, no child");
-        if let Ok(profile) = profile::resolve(Some(std::env::temp_dir().as_path())) {
-            worker.profile = Ok(profile);
-            for page in [
-                "http://127.0.0.1:3000/",
-                "http://localhost/",
-                "http://127.0.0.1:49015/",
-                "file:///etc/passwd",
-                "javascript:alert(1)",
-                "http://192.168.0.1/",
-            ] {
-                open(&mut worker, &owner, "a", page);
-                assert_eq!(worker.pool.len(), 0, "{page}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_request_of_an_earlier_page_is_dropped() {
-        let Ok(profile) = profile::resolve(Some(std::env::temp_dir().as_path())) else {
-            return;
-        };
-        let app = mock_app();
-        let mut stale = owner(&app);
-        let (mut worker, _inbox) = worker(Ok(profile));
-        worker.connection = pinned();
-        stale.epoch = worker.connection.window_epoch() + 1;
-        worker.handle(Job::Request(
-            stale,
-            Request::Open { id: "a".into(), url: "https://example.com/".into(), bounds: bounds(), visible: true },
-        ));
-        assert_eq!(worker.pool.len(), 0);
-    }
 }

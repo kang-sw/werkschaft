@@ -4131,6 +4131,7 @@
   "js.web.native.back": "Atrás",
   "js.web.native.badge": "Navegador aislado",
   "js.web.native.blocked": "Se bloqueó un enlace a una dirección local o privada",
+  "js.web.native.blocked_link": "Este tipo de enlace no se puede abrir en el navegador aislado",
   "js.web.native.evicted": "Cerrada para ahorrar memoria. Recarga para mostrarla de nuevo.",
   "js.web.native.fail": "El navegador aislado no pudo abrir esta página",
   "js.web.native.forward": "Adelante",

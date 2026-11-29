@@ -403,7 +403,10 @@
     shWant.from = from;
     el.src = window.WsShell.src(f);
     $("frames").appendChild(el);
-    if (shOn) return; // Keep the previous pixels until the target loads.
+    // A frame staged behind the shown one is hidden to the isolated browser
+    // until shShow reveals it, so a card restored in it opens no native child
+    // over the session the user is looking at.
+    if (shOn) { shNative(shWant, false); return; } // Keep the previous pixels until the target loads.
     shRid(f.rid);
     shHead({ head: null });
     shLayout({ pincol: false, dim: 0 });

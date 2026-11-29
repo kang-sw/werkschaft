@@ -4131,6 +4131,7 @@
   "js.web.native.back": "后退",
   "js.web.native.badge": "隔离浏览器",
   "js.web.native.blocked": "已阻止指向本地或私有地址的链接",
+  "js.web.native.blocked_link": "此类链接无法在隔离浏览器中打开",
   "js.web.native.evicted": "为节省内存已关闭。重新加载即可再次显示。",
   "js.web.native.fail": "隔离浏览器无法打开此页面",
   "js.web.native.forward": "前进",

@@ -9,6 +9,21 @@
 // see; the dashboard's own port is refused for every host as a backstop, and
 // the child holds no shell permission (browser.rs, `child_holds_no_permission`)
 // so a page that gets that far still has no native authority.
+//
+// The Phase 0 security boundary, exactly:
+//   - GUARDED: where a child navigates (top document, every frame, popups,
+//     redirects), by this module.
+//   - ISOLATED: what a child can read of the dashboard's session. Its cookie
+//     store is its own (profile.rs), so the dashboard's login cookie is never
+//     sent by a child, and no dashboard bridge or permission reaches it.
+//   - NOT GUARDED: the subresource requests of a public page (fetch, XHR,
+//     WebSocket, images, forms posted by script) to loopback or private
+//     addresses. Neither `on_navigation` nor `on_new_window` sees them, and
+//     blocking them needs engine hooks (a macOS WKContentRuleList, a Windows
+//     WebView2 WebResourceRequested filter) that Phase 0 does not install.
+//     Such a request carries no dashboard cookie, but it can reach a service
+//     that trusts the local network. Phase 1 tracks that work; until then the
+//     isolated browser must not be described as blocking local-network access.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -21,6 +36,8 @@ pub const MAX_URL: usize = 2048;
 /// dashboard shows and logs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
+    /// The text is not a URL at all.
+    Invalid,
     Scheme,
     Credentials,
     NoHost,
@@ -33,6 +50,7 @@ pub enum Refusal {
 impl Refusal {
     pub fn code(self) -> &'static str {
         match self {
+            Refusal::Invalid => "invalid",
             Refusal::Scheme => "scheme",
             Refusal::Credentials => "credentials",
             Refusal::NoHost => "no_host",
@@ -49,7 +67,7 @@ pub fn parse(raw: &str, dashboard: Option<&Url>) -> Result<Url, Refusal> {
     if raw.len() > MAX_URL {
         return Err(Refusal::TooLong);
     }
-    let url = Url::parse(raw.trim()).map_err(|_| Refusal::Scheme)?;
+    let url = Url::parse(raw.trim()).map_err(|_| Refusal::Invalid)?;
     check(&url, dashboard).map(|()| url)
 }
 
@@ -99,13 +117,16 @@ fn domain(name: &str) -> Result<(), Refusal> {
     if !name.contains('.') {
         return Err(Refusal::LocalName);
     }
-    const LOCAL_SUFFIXES: [&str; 7] = [
+    const LOCAL_SUFFIXES: [&str; 10] = [
         "localhost",
         "local",
         "localdomain",
         "internal",
         "intranet",
         "lan",
+        "corp",
+        "home",
+        "private",
         "home.arpa",
     ];
     if LOCAL_SUFFIXES.iter().any(|suffix| {
@@ -126,6 +147,7 @@ fn v4(a: Ipv4Addr) -> Result<(), Refusal> {
         || (o0 == 169 && o1 == 254) // link-local
         || (o0 == 172 && (16..=31).contains(&o1))
         || (o0 == 192 && o1 == 0 && (o2 == 0 || o2 == 2)) // IETF protocol, TEST-NET-1
+        || (o0 == 192 && o1 == 88 && o2 == 99) // 6to4 relay anycast (deprecated)
         || (o0 == 192 && o1 == 168)
         || (o0 == 198 && (o1 == 18 || o1 == 19)) // benchmarking
         || (o0 == 198 && o1 == 51 && o2 == 100) // TEST-NET-2
@@ -141,10 +163,13 @@ fn v4(a: Ipv4Addr) -> Result<(), Refusal> {
 fn v6(a: Ipv6Addr) -> Result<(), Refusal> {
     let s = a.segments();
     // Forms that carry an IPv4 address take that address's verdict: mapped
-    // (::ffff:a.b.c.d), compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and
-    // 6to4 (2002::/16).
+    // (::ffff:a.b.c.d), SIIT (::ffff:0:a.b.c.d), compatible (::a.b.c.d),
+    // NAT64 (64:ff9b::/96) and 6to4 (2002::/16).
     let embedded = |hi: u16, lo: u16| Ipv4Addr::new((hi >> 8) as u8, hi as u8, (lo >> 8) as u8, lo as u8);
     if s[..5] == [0; 5] && s[5] == 0xffff {
+        return v4(embedded(s[6], s[7]));
+    }
+    if s[..4] == [0; 4] && s[4] == 0xffff && s[5] == 0 {
         return v4(embedded(s[6], s[7]));
     }
     if s[..6] == [0; 6] {
@@ -163,6 +188,8 @@ fn v6(a: Ipv6Addr) -> Result<(), Refusal> {
         || (s[0] & 0xff00) == 0xff00 // multicast
         || (s[0] == 0x2001 && s[1] == 0) // Teredo
         || (s[0] == 0x2001 && s[1] == 0x0db8) // documentation
+        || (s[0] == 0x3fff && s[1] & 0xf000 == 0) // documentation 3fff::/20
+        || (s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 1) // local-use NAT64 64:ff9b:1::/48
         || (s[0] == 0x0100 && s[1..4] == [0; 3]); // discard-only
     if private {
         Err(Refusal::PrivateAddress)
@@ -202,6 +229,10 @@ mod tests {
             "https://localhost.example.com/",
             "https://notlocal.com/",
             "https://lan.example.com/",
+            "https://corp.example.com/",
+            "https://home.example.com/",
+            "https://private.example.com/",
+            "https://notcorp.com/",
             "https://[2001:4860:4860::8888]/",
         ] {
             assert_eq!(verdict(raw), Ok(()), "{raw}");
@@ -339,8 +370,41 @@ mod tests {
     }
 
     #[test]
+    fn reserved_and_embedded_forms_are_refused_and_their_neighbours_are_not() {
+        for raw in [
+            "http://192.88.99.1/",
+            "http://192.88.99.255/",
+            "http://[3fff::1]/",
+            "http://[3fff:fff:ffff::1]/",
+            "http://[64:ff9b:1::1]/",
+            "http://[64:ff9b:1:ffff::1]/",
+            // SIIT carries an IPv4 address after `::ffff:0:`.
+            "http://[::ffff:0:7f00:1]/",
+            "http://[::ffff:0:a00:1]/",
+            "http://[::ffff:0:192.168.1.1]/",
+        ] {
+            assert_eq!(verdict(raw), Err(Refusal::PrivateAddress), "{raw}");
+        }
+        for raw in [
+            "https://192.88.98.1/",
+            "https://192.88.100.1/",
+            "https://[3ffe::1]/",
+            "https://[3fff:1000::1]/",
+            "https://[64:ff9b:2::1]/",
+            "https://[::ffff:0:808:808]/",
+        ] {
+            assert_eq!(verdict(raw), Ok(()), "{raw}");
+        }
+    }
+
+    #[test]
     fn local_names_are_refused() {
         for raw in [
+            "http://wiki.corp/",
+            "http://nas.home/",
+            "http://db.private/",
+            "http://A.B.CORP./",
+            "http://corp/",
             "http://router/",
             "http://intranet/",
             "http://printer.local/",
@@ -378,8 +442,12 @@ mod tests {
     fn parse_judges_the_text_it_is_given() {
         let url = parse(" https://example.com/a ", Some(&pin())).unwrap();
         assert_eq!(url.as_str(), "https://example.com/a");
-        assert_eq!(parse("not a url", None), Err(Refusal::Scheme));
-        assert_eq!(parse("", None), Err(Refusal::Scheme));
+        // Text that is no URL is told apart from a URL of a refused kind.
+        assert_eq!(parse("not a url", None), Err(Refusal::Invalid));
+        assert_eq!(parse("", None), Err(Refusal::Invalid));
+        assert_eq!(parse("mailto:a@example.com", None), Err(Refusal::Scheme));
+        assert_eq!(parse("tel:+8212345678", None), Err(Refusal::Scheme));
+        assert_eq!(parse("myapp://open", None), Err(Refusal::Scheme));
         assert_eq!(parse("http://localhost/", None), Err(Refusal::LocalName));
         let long = format!("https://example.com/{}", "a".repeat(MAX_URL));
         assert_eq!(parse(&long, None), Err(Refusal::TooLong));
@@ -388,6 +456,7 @@ mod tests {
     #[test]
     fn refusal_codes_are_stable_words() {
         for (refusal, code) in [
+            (Refusal::Invalid, "invalid"),
             (Refusal::Scheme, "scheme"),
             (Refusal::Credentials, "credentials"),
             (Refusal::NoHost, "no_host"),

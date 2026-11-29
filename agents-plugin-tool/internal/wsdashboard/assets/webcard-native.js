@@ -15,13 +15,21 @@
   //   - the card's gallery page is out of view (inert, translated away), or
   //     the card is folded, scrolled or clipped out (clipping parents cut the
   //     box; nothing left hides the child);
-  //   - a modal, a popover, or a drag overlay of this page is up;
-  //   - the session frame is hidden (the shell's hide hook calls frameHidden).
+  //   - a modal, a popover, or a drag overlay of this page is up, or a
+  //     floating element (a toast, a menu, a tooltip, a non-modal dialog)
+  //     overlaps the box: a native child stands over any of them;
+  //   - the session frame is hidden (the shell's hide hook calls frameHidden),
+  //     or the window is (document.hidden).
   // A child is made only once its box shows, so cards that were restored out
-  // of view hold none of the native side's three children.
+  // of view hold none of the native side's three children. One the native
+  // side closed for staying out of view too long ("idle") opens again, at the
+  // address it had reached, when the box shows.
   var doc = document, root = doc.documentElement;
   var LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/i;
-  var OVERLAY = "dialog[open], [aria-modal=\"true\"], .gal-overlay";
+  var MODAL = "dialog[open], [aria-modal=\"true\"], [role=\"alertdialog\"], .gal-overlay";
+  var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
+  // The refusals about the link itself, not about a local or private place.
+  var LINK_CODES = { invalid: 1, scheme: 1, credentials: 1, no_host: 1, too_long: 1 };
   var seq = 0, live = [], hiddenFrame = false, raf = 0, wired = false;
 
   function top() {
@@ -64,18 +72,34 @@
     out.push({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
     return out;
   }
-  function rendered(el) { return !el.hidden && el.getClientRects().length > 0; }
+  // rendered tells whether el takes part in the page: not hidden, laid out,
+  // visible and not transparent.
+  function rendered(el) {
+    if (el.hidden || !el.getClientRects().length) return false;
+    var s = window.getComputedStyle(el);
+    return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0";
+  }
   // covered tells whether el, the card's body, is out of reach: off its
   // gallery page, or under a modal, a popover, or a drag.
   function covered(el) {
     if (el.closest("[inert]") || root.hasAttribute("data-gal-away") || root.hasAttribute("data-lifted")) return true;
     if (window.WsCards && typeof window.WsCards.dragging === "function" && window.WsCards.dragging()) return true;
-    return Array.prototype.some.call(doc.querySelectorAll(OVERLAY), rendered);
+    return Array.prototype.some.call(doc.querySelectorAll(MODAL), rendered);
+  }
+  // floated tells whether a floating element of this page overlaps box ({x,
+  // y, w, h}), other than one that holds el, the card's body.
+  function floated(box, el) {
+    return Array.prototype.some.call(doc.querySelectorAll(FLOATS), function (f) {
+      if (!rendered(f) || (el && f.contains(el))) return false;
+      var r = f.getBoundingClientRect();
+      return r.right > r.left && r.bottom > r.top && r.left < box.x + box.w && r.right > box.x && r.top < box.y + box.h && r.bottom > box.y;
+    });
   }
   // measure is the box of el to hand over, or null to keep the child away.
   function measure(el) {
-    if (hiddenFrame || !el.getClientRects().length || covered(el)) return null;
-    return clip(el.getBoundingClientRect(), clipsOf(el));
+    if (hiddenFrame || doc.hidden || !el.getClientRects().length || covered(el)) return null;
+    var box = clip(el.getBoundingClientRect(), clipsOf(el));
+    return box && !floated(box, el) ? box : null;
   }
 
   function loop() {
@@ -86,17 +110,29 @@
       loop();
     });
   }
+  function syncAll() { live.slice().forEach(function (c) { c.sync(); }); }
+  // A frame that unloads takes its children with it.
+  function leave() {
+    var t = top();
+    live = [];
+    unwire();
+    if (t) t.release(window);
+  }
+  // The listeners run only while a card holds a native view: wire on the
+  // first, unwire when the last goes.
   function wire() {
     if (wired) return;
     wired = true;
-    doc.addEventListener("scroll", function () { live.slice().forEach(function (c) { c.sync(); }); }, true);
-    window.addEventListener("resize", function () { live.slice().forEach(function (c) { c.sync(); }); });
-    // A frame that unloads takes its children with it.
-    window.addEventListener("pagehide", function () {
-      var t = top();
-      live = [];
-      if (t) t.release(window);
-    });
+    doc.addEventListener("scroll", syncAll, true);
+    window.addEventListener("resize", syncAll);
+    window.addEventListener("pagehide", leave);
+  }
+  function unwire() {
+    if (!wired) return;
+    wired = false;
+    doc.removeEventListener("scroll", syncAll, true);
+    window.removeEventListener("resize", syncAll);
+    window.removeEventListener("pagehide", leave);
   }
   // frameHidden is the shell's word that this frame is hidden or shown.
   function frameHidden(hidden) {
@@ -111,13 +147,22 @@
   function attach(slot, cb) {
     var t = top();
     if (!t || !t.ready()) return null;
-    wire();
     // c.id changes with every child: a late word of a closed one is not
     // taken for the new one's.
     var c = { id: "", alive: false, open: false, hold: false, url: "", confirmed: false }, ro = null;
-    function unlive() { var i = live.indexOf(c); if (i >= 0) live.splice(i, 1); }
+    function unlive() {
+      var i = live.indexOf(c);
+      if (i >= 0) live.splice(i, 1);
+      if (!live.length) unwire();
+    }
     function handler(ev) {
-      if (ev.event === "state") c.confirmed = true;
+      if (ev.event === "state") {
+        c.confirmed = true;
+        // A child closed for idleness opens again where the page had got to.
+        if (typeof ev.url === "string" && external(ev.url)) c.url = ev.url;
+      }
+      // Evicted for another card's sake: stay closed until asked. Idle: the
+      // box was out of view, so open again whenever it shows.
       if (ev.event === "closed") { c.open = false; if (ev.reason === "evicted") c.hold = true; }
       // An error before the first state is the child that never came up.
       if (ev.event === "error" && !c.confirmed) { c.open = false; c.hold = true; }
@@ -143,6 +188,7 @@
       if (!c.alive) {
         c.alive = true;
         live.push(c);
+        wire();
         if (typeof ResizeObserver === "function") { ro = new ResizeObserver(function () { c.sync(); }); ro.observe(slot); }
       }
       if (c.open) t.navigate(window, c.id, url);
@@ -208,8 +254,9 @@
         fwd.disabled = ev.canGoForward !== true;
         badge.title = typeof ev.title === "string" ? ev.title : "";
         o.paint();
-      } else if (ev.event === "blocked") say(wsT("js.web.native.blocked"), 6000);
+      } else if (ev.event === "blocked") say(wsT(LINK_CODES[ev.code] ? "js.web.native.blocked_link" : "js.web.native.blocked"), 6000);
       else if (ev.event === "error") say(failed(ev.code));
+      // An idle close is the native side's housekeeping: nothing to tell.
       else if (ev.event === "closed" && ev.reason === "evicted") say(wsT("js.web.native.evicted"));
     }
     // show puts the card on url in the isolated browser (the one child it
@@ -245,5 +292,5 @@
     return v;
   }
 
-  window.WsWebNative = { external: external, ready: ready, attach: attach, view: view, frameHidden: frameHidden, clip: clip, measure: measure, covered: covered };
+  window.WsWebNative = { external: external, ready: ready, attach: attach, view: view, frameHidden: frameHidden, clip: clip, measure: measure, covered: covered, floated: floated };
 })();
