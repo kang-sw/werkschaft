@@ -305,7 +305,7 @@ test("Step 4 Phase 1: 3D desk smartphone posture choreography (buzz -> pickup ->
   co.dispose();
 });
 
-test("Step 4 Phase 1: direct VRM click performs cosmetic glass knock and NEVER opens messenger; #companion-chat-btn toggles messenger", async () => {
+test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread rides the dock corner and narrow entry", async () => {
   let now = 0, raf = null, rafId = 0;
   const docListeners = {}, winListeners = {};
   const doc = {
@@ -331,6 +331,7 @@ test("Step 4 Phase 1: direct VRM click performs cosmetic glass knock and NEVER o
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
 
   const knockCalls = [];
+  const knockPosts = [];
   const phoneCalls = [];
   const { C, M } = loadCompanionWithMessenger({
     document: doc,
@@ -351,7 +352,11 @@ test("Step 4 Phase 1: direct VRM click performs cosmetic glass knock and NEVER o
     wsT: k => k,
     requestAnimationFrame: fn => { raf = fn; return ++rafId; },
     cancelAnimationFrame: () => { raf = null; },
-    fetch: async url => {
+    fetch: async (url, opts) => {
+      if (url === "/api/companion/knock") {
+        knockPosts.push(JSON.parse(opts.body));
+        return { ok: true, status: 200, json: async () => ({ ok: true }) };
+      }
       if (url.startsWith("/api/companion/packs?")) {
         return { ok: true, json: async () => ({ resolvedAuto: { packId: "vrm1" }, packs: [{ id: "vrm1", rev: "rv1", renderer: "vrm", schema: "ws-companion-vrm/v1" }] }) };
       }
@@ -399,35 +404,48 @@ test("Step 4 Phase 1: direct VRM click performs cosmetic glass knock and NEVER o
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
   assert.ok(popup, "messenger popup mounted directly under document.body");
   const characterBtn = companionRoot.all().find(el => el.className === "ws-companion-character");
-  const chatBtn = companionRoot.all().find(el => el.id === "companion-chat-btn");
-  const unreadBadge = companionRoot.all().find(el => el.className === "ws-companion-unread");
+  const dockEl = companionRoot.children.find(el => el.className === "ws-companion-dock");
+  const unreadBadge = dockEl?.children.find(el => el.className === "ws-companion-unread");
+  const narrowBtn = companionRoot.all().find(el => el.id === "companion-narrow-entry");
   const knockLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
-  assert.ok(characterBtn && chatBtn && unreadBadge && knockLayer);
+  assert.ok(characterBtn && dockEl && unreadBadge && narrowBtn && knockLayer);
+  assert.equal(companionRoot.all().some(el => el.id === "companion-chat-btn"), false, "the dock chat button is gone");
+  assert.equal(characterBtn.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(characterBtn.getAttribute("aria-controls"), "companion-messenger");
+  assert.equal(characterBtn.getAttribute("aria-expanded"), "false");
 
-  // Direct click on VRM character MUST knock the glass and MUST NEVER open messenger.
+  // A body click knocks the glass AND opens the messenger.
   assert.equal(M.isOpen(), false);
   characterBtn.dispatchEvent({ type: "click", clientX: 180, clientY: 820 });
-  assert.equal(knockCalls.length, 1, "direct VRM click must trigger cosmetic knock");
-  assert.equal(M.isOpen(), false, "direct VRM click must NEVER open messenger popup");
+  assert.equal(knockCalls.length, 1, "body click must trigger the cosmetic knock");
+  assert.equal(knockPosts.length, 1, "body click must POST /api/companion/knock");
+  assert.equal(M.isOpen(), true, "body click must open the messenger");
+  assert.equal(characterBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(narrowBtn.getAttribute("aria-expanded"), "true");
   assert.ok(knockLayer.all().some(el => el.className.includes("ws-knock-ring")), "knock must spawn glass ripple rings");
   assert.ok(knockLayer.all().some(el => el.className === "ws-knock-word"), "knock must spawn soundless cue label");
 
-  // Unread phone state updates #companion-chat-btn badge.
+  // The closing click knocks too.
+  characterBtn.dispatchEvent({ type: "click", clientX: 180, clientY: 820 });
+  assert.equal(knockCalls.length, 2, "closing body click must knock as well");
+  assert.equal(knockPosts.length, 2);
+  assert.equal(M.isOpen(), false, "second body click closes the messenger");
+  assert.equal(characterBtn.getAttribute("aria-expanded"), "false");
+
+  // Unread phone state lands on the dock corner badge and the narrow entry badge.
   stage.phoneState({ seq: 2, state: "laptop_ambient", posture: "laptop", unreadClient: 3, unreadAgent: 0 });
   assert.equal(unreadBadge.hidden, false);
   assert.equal(unreadBadge.textContent, "3");
-  assert.equal(chatBtn.dataset.unread, "1");
+  assert.equal(characterBtn.dataset.unread, "1");
+  const narrowBadge = narrowBtn.all().find(el => el.className === "ws-companion-unread");
+  assert.equal(narrowBadge.hidden, false);
+  assert.equal(narrowBadge.textContent, "3");
+  assert.equal(narrowBtn.dataset.unread, "1");
   assert.equal(phoneCalls.length, 1);
-
-  // Clicking #companion-chat-btn opens messenger popup and updates aria-expanded.
-  chatBtn.dispatchEvent({ type: "click", stopPropagation() {} });
-  assert.equal(M.isOpen(), true, "clicking #companion-chat-btn must open messenger popup");
-  assert.equal(chatBtn.getAttribute("aria-expanded"), "true");
-
-  // Clicking #companion-chat-btn again closes it cleanly.
-  chatBtn.dispatchEvent({ type: "click", stopPropagation() {} });
-  assert.equal(M.isOpen(), false);
-  assert.equal(chatBtn.getAttribute("aria-expanded"), "false");
+  stage.phoneState({ seq: 3, state: "laptop_ambient", posture: "laptop", unreadClient: 0, unreadAgent: 0 });
+  assert.equal(unreadBadge.hidden, true);
+  assert.equal(narrowBadge.hidden, true);
+  assert.equal(characterBtn.dataset.unread, "0");
 
   stage.dispose();
 });
@@ -943,12 +961,14 @@ test("Messenger composer with the real WsInput: Enter/Shift+Enter/IME, list cont
   M2.dispose();
 });
 
-test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, inside knocks only, drag >6px ignored, null bounds toggles, pointermove updates data-area without layout reads", async () => {
-  let now = 0, raf = null, rafId = 0;
+test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape use the body, stale-hover press routes, overlays/scrim/controls/touch never hold body-hit, drag >6px ignored, null bounds toggles, body-hit, focus pill and wheel forwarding without layout reads", async () => {
+  let now = 0, raf = null, rafId = 0, fdim = false;
   const docListeners = {};
+  const moCallbacks = [], rootListeners = {};
   const doc = {
     hidden: false,
-    documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: () => true },
+    documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: name => name === "data-fdim" ? fdim : true,
+      addEventListener(type, fn) { (rootListeners[type] ||= []).push(fn); } },
     body: null,
     getElementById: id => id === "rail" ? railEl : null,
     createElement: tag => makeFakeElement(tag, doc),
@@ -974,14 +994,18 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
   railEl.getBoundingClientRect = () => ({ left: 12, top: 12, right: 352, bottom: 960, width: 340, height: 948 });
   railEl.querySelector = sel => sel === "#rail-companion-slot" ? slotEl : null;
   railEl.querySelectorAll = sel => sel.includes("#rail-companion-slot") ? [slotEl] : [];
+  doc.body.append(railEl);
 
   let currentBounds = { x: 90, y: 30, width: 160, height: 200 };
   const knockCalls = [];
   const knockFetches = [];
+  // The ko table for the body's toggle label; every other key echoes.
+  const koT = k => ({ "js.companion.messenger.body_open": "메신저 열기", "js.companion.messenger.body_close": "메신저 닫기" })[k] || k;
   const { C, M } = loadCompanionWithMessenger({
     document: doc,
     getComputedStyle: () => ({ visibility: "visible", display: "flex" }),
     window: {
+      wsT: koT,
       innerWidth: 1680,
       innerHeight: 960,
       devicePixelRatio: 2,
@@ -992,9 +1016,9 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
       wsCompanionModalRows: []
     },
     ResizeObserver: class { observe() {} disconnect() {} },
-    MutationObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { constructor(cb) { moCallbacks.push(cb); } observe() {} disconnect() {} },
     performance: { now: () => now },
-    wsT: k => k,
+    wsT: koT,
     requestAnimationFrame: fn => { raf = fn; return ++rafId; },
     cancelAnimationFrame: () => { raf = null; },
     fetch: async (url, opts) => {
@@ -1044,7 +1068,10 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
   const companionRoot = doc.body.children.find(el => el.className === "ws-companion");
   const hitEl = companionRoot.all().find(el => el.className === "ws-companion-hit");
   const characterBtn = companionRoot.all().find(el => el.className === "ws-companion-character");
-  const chatBtn = companionRoot.all().find(el => el.id === "companion-chat-btn");
+  const narrowBtn = companionRoot.all().find(el => el.id === "companion-narrow-entry");
+  const rowEl = makeFakeElement("div", doc);
+  rowEl.className = "row";
+  railEl.append(rowEl);
 
   const dispatchDoc = event => {
     for (const fn of [...(docListeners[event.type] || [])]) fn(event);
@@ -1064,10 +1091,10 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
     target.dispatchEvent({ type: "click", button, target, clientX: x + dx, clientY: y + dy, stopPropagation() {} });
   };
 
-  // Track open/close transitions via chatBtn aria-expanded updates so double-toggles are caught.
+  // Track open/close transitions via the body's aria-expanded so double-toggles are caught.
   let openCalls = 0, closeCalls = 0;
-  const origSetAttr = chatBtn.setAttribute.bind(chatBtn);
-  chatBtn.setAttribute = (k, v) => {
+  const origSetAttr = characterBtn.setAttribute.bind(characterBtn);
+  characterBtn.setAttribute = (k, v) => {
     if (k === "aria-expanded") {
       if (v === "true") openCalls++;
       else if (v === "false") closeCalls++;
@@ -1075,62 +1102,333 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
     return origSetAttr(k, v);
   };
 
-  // (a) Click outside character bbox opens messenger and never knocks.
+  // The body's label names its toggle: the data-tip hover pill and aria-label
+  // read "메신저 열기" while closed and "메신저 닫기" while open; no native title
+  // doubles the pill.
+  const bodyLabel = () => [characterBtn.dataset.tip, characterBtn.getAttribute("aria-label"), characterBtn.getAttribute("aria-expanded")];
+  assert.equal(characterBtn.title, "", "the body carries no native title tooltip");
+  assert.deepEqual(bodyLabel(), ["메신저 열기", "메신저 열기", "false"], "closed: the body offers to open the messenger");
+
+  // (a) A click that reaches the body off the silhouette (pointer drift) toggles without knocking.
   assert.equal(M.isOpen(), false);
   clickAt(characterBtn, 40, 760); // local (28, 40) -> outside [90..250, 30..230]
-  assert.equal(M.isOpen(), true, "click outside character bbox must open messenger");
+  assert.equal(M.isOpen(), true, "off-silhouette body click must open messenger");
   assert.equal(openCalls, 1);
   assert.equal(closeCalls, 0);
-  assert.equal(knockCalls.length, 0, "click outside character bbox must NOT knock");
+  assert.equal(knockCalls.length, 0, "off-silhouette body click must NOT knock");
+  assert.deepEqual(bodyLabel(), ["메신저 닫기", "메신저 닫기", "true"], "open: the body offers to close the messenger");
 
-  // (b) Click outside character bbox again closes messenger once (never closes on pointerdown then reopens on click).
+  // (b) Again closes once (never closes on pointerdown then reopens on click).
   clickAt(characterBtn, 320, 780); // local (308, 60) -> outside bbox
-  assert.equal(M.isOpen(), false, "second click outside character bbox must close messenger");
+  assert.equal(M.isOpen(), false, "second off-silhouette click must close messenger");
   assert.equal(openCalls, 1);
   assert.equal(closeCalls, 1);
   assert.equal(knockCalls.length, 0);
+  assert.deepEqual(bodyLabel(), ["메신저 열기", "메신저 열기", "false"], "closed again: the label swaps back");
 
-  // (c) Click inside character bbox knocks, posts POST /api/companion/knock (D10), and NEVER opens messenger.
+  // (c) A silhouette click knocks, POSTs /api/companion/knock (D10), AND opens the messenger.
   clickAt(characterBtn, 180, 820); // local (168, 100) -> inside bbox
-  assert.equal(M.isOpen(), false, "click inside character bbox must NOT open messenger");
-  assert.equal(knockCalls.length, 1, "click inside character bbox must knock");
+  assert.equal(M.isOpen(), true, "silhouette click must open messenger");
+  assert.equal(openCalls, 2);
+  assert.equal(knockCalls.length, 1, "silhouette click must knock");
   assert.equal(knockFetches.length, 1, "glass knock must fire POST /api/companion/knock");
   assert.equal(knockFetches[0].opts.method, "POST");
   assert.equal(knockFetches[0].opts.credentials, "same-origin");
   assert.deepEqual(JSON.parse(knockFetches[0].opts.body), { kind: "knock_startle", count: 1 });
 
+  // (c2) The closing silhouette click knocks too and toggles exactly once:
+  // the body's own pointerdown must not close first and let the click reopen.
+  clickAt(characterBtn, 180, 820);
+  assert.equal(M.isOpen(), false, "second silhouette click must close messenger");
+  assert.equal(openCalls, 2);
+  assert.equal(closeCalls, 2);
+  assert.equal(knockCalls.length, 2, "closing silhouette click must knock");
+  assert.equal(knockFetches.length, 2);
+
   // (d) Pointer drag > 6px outside bbox does NOT toggle messenger.
   clickAt(characterBtn, 40, 760, 12, 0);
   assert.equal(M.isOpen(), false, "drag > 6px outside bbox must NOT toggle messenger");
-  assert.equal(openCalls, 1);
+  assert.equal(openCalls, 2);
 
   // Small jitter <= 6px still counts as a toggle click.
   clickAt(characterBtn, 40, 760, 3, 4); // hypot = 5 <= 6
   assert.equal(M.isOpen(), true, "click with <= 6px jitter must still toggle open");
-  assert.equal(openCalls, 2);
+  assert.equal(openCalls, 3);
 
   // Non-primary button does not toggle.
   clickAt(characterBtn, 40, 760, 0, 0, 2);
   assert.equal(M.isOpen(), true, "secondary button must not toggle messenger");
 
-  // (e) #companion-chat-btn toggles once (closes, then opens).
-  clickAt(chatBtn, 310, 745);
-  assert.equal(M.isOpen(), false, "#companion-chat-btn must close messenger once");
-  assert.equal(closeCalls, 2);
-  clickAt(chatBtn, 310, 745);
-  assert.equal(M.isOpen(), true, "#companion-chat-btn must open messenger once");
-  assert.equal(openCalls, 3);
-  clickAt(chatBtn, 310, 745);
+  // (e) Keyboard activation (Enter/Space: detail 0, no coordinates) toggles and knocks.
+  const knocksBeforeKeys = knockCalls.length;
+  characterBtn.dispatchEvent({ type: "click", detail: 0, clientX: 0, clientY: 0, stopPropagation() {} });
+  assert.equal(M.isOpen(), false, "keyboard activation must close the messenger");
+  assert.equal(closeCalls, 3);
+  assert.equal(knockCalls.length, knocksBeforeKeys + 1, "keyboard activation must knock");
+  characterBtn.dispatchEvent({ type: "click", detail: 0, stopPropagation() {} });
+  assert.equal(M.isOpen(), true, "keyboard activation must open the messenger");
+  assert.equal(openCalls, 4);
+  assert.equal(knockCalls.length, knocksBeforeKeys + 2);
+  // Escape closes and returns focus to the docked body (the trigger).
+  characterBtn.focused = false;
+  dispatchDoc({ type: "keydown", key: "Escape", defaultPrevented: false, preventDefault() {} });
+  assert.equal(M.isOpen(), false, "Escape closes the messenger");
+  assert.equal(characterBtn.focused, true, "Escape refocuses the docked body");
+  assert.equal(narrowBtn.focused, undefined, "the hidden narrow entry is not the docked trigger");
+
+  // (e2) A silhouette press that still targets a rail row (stale hover or a
+  // touch tap): pointerdown sets data-body-hit, the outside-close ignores it,
+  // and the release's click (body or the row) routes to the body once.
+  clickAt(characterBtn, 180, 820);
+  assert.equal(M.isOpen(), true);
+  const openBefore = openCalls, closeBefore = closeCalls, knocksBefore = knockCalls.length;
+  dispatchDoc({ type: "pointermove", pointerId: 2, target: rowEl, clientX: 40, clientY: 760 });
+  assert.equal(companionRoot.dataset.bodyHit, "0", "hovering beside the silhouette clears data-body-hit");
+  dispatchDoc({ type: "pointerdown", pointerId: 2, button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  assert.equal(companionRoot.dataset.bodyHit, "1", "a silhouette press refreshes data-body-hit");
+  assert.equal(M.isOpen(), true, "a silhouette press must not trigger the outside-close");
+  let stopped = 0, rowPrevented = 0;
+  const routedClick = (target, x, y, detail) => dispatchDoc({ type: "click", button: 0, detail, target, clientX: x, clientY: y,
+    stopPropagation() { stopped++; }, preventDefault() { rowPrevented++; } });
+  routedClick(doc.body, 182, 821);
+  assert.equal(M.isOpen(), false, "the body-targeted click toggles the messenger closed");
+  assert.equal(stopped, 1);
+  assert.equal(rowPrevented, 1);
+  assert.equal(openCalls, openBefore);
+  assert.equal(closeCalls, closeBefore + 1, "exactly one toggle");
+  assert.equal(knockCalls.length, knocksBefore + 1, "the routed click knocks");
+  // A touch tap's click stays on the row: it routes to the body once and the
+  // row's default action is suppressed.
+  dispatchDoc({ type: "pointerdown", pointerId: 4, button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  routedClick(rowEl, 182, 821);
+  assert.equal(M.isOpen(), true, "a row-targeted tap on the silhouette toggles the messenger open");
+  assert.equal(stopped, 2);
+  assert.equal(rowPrevented, 2, "the row's default action is suppressed");
+  assert.equal(openCalls, openBefore + 1, "exactly one toggle");
+  assert.equal(knockCalls.length, knocksBefore + 2, "the routed tap knocks");
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 2, "a click without a fresh silhouette press is never claimed");
+  dispatchDoc({ type: "pointerdown", pointerId: 5, button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  routedClick(rowEl, 182, 821);
   assert.equal(M.isOpen(), false);
+  assert.equal(stopped, 3);
+  // A press beside the silhouette on a row never routes: the row keeps its click.
+  dispatchDoc({ type: "pointerdown", pointerId: 3, button: 0, target: rowEl, clientX: 40, clientY: 760 });
+  assert.equal(companionRoot.dataset.bodyHit, "0");
+  routedClick(doc.body, 40, 760);
+  routedClick(rowEl, 40, 760);
+  assert.equal(stopped, 3, "a click beside the silhouette is never claimed");
+  assert.equal(rowPrevented, 3);
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksBefore + 3);
+
+  // (e3) Foreground layers keep their clicks: a popover or menu inside the
+  // rail and a settings dialog over it never let the silhouette claim a press,
+  // and that press stays a real outside-close.
+  const overlayAt = (parent, own) => {
+    const el = makeFakeElement("div", doc);
+    if (own.startsWith(".")) el.className = own.slice(1); else el.id = own.slice(1);
+    el.closest = list => list.split(/\s*,\s*/).includes(own) ? el : null;
+    parent.append(el);
+    return el;
+  };
+  const rpop = overlayAt(railEl, ".rpop");
+  const rpopBtn = makeFakeElement("button", doc);
+  rpopBtn.closest = list => rpop.closest(list);
+  rpop.append(rpopBtn);
+  for (const target of [rpop, rpopBtn, overlayAt(railEl, "#gmenu"), overlayAt(doc.body, "#workflow-settings")]) {
+    clickAt(characterBtn, 180, 820);
+    assert.equal(M.isOpen(), true);
+    assert.equal(companionRoot.dataset.bodyHit, "1");
+    const knocks = knockCalls.length;
+    dispatchDoc({ type: "pointermove", pointerId: 6, target, clientX: 182, clientY: 821 });
+    assert.equal(companionRoot.dataset.bodyHit, "0", "a foreground layer over the silhouette drops data-body-hit");
+    dispatchDoc({ type: "pointerdown", pointerId: 6, button: 0, target, clientX: 182, clientY: 821 });
+    assert.equal(companionRoot.dataset.bodyHit, "0");
+    assert.equal(M.isOpen(), false, "a press on a foreground layer is an outside-close");
+    routedClick(target, 182, 821);
+    assert.equal(stopped, 3, "a foreground layer's click is never claimed");
+    assert.equal(knockCalls.length, knocks, "nor knocks");
+  }
+  // The modal scrim (data-fdim) drops a raised body-hit and its armed press at
+  // once, and behind it the silhouette claims nothing.
+  dispatchDoc({ type: "pointerdown", pointerId: 7, button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  assert.equal(companionRoot.dataset.bodyHit, "1");
+  fdim = true;
+  moCallbacks.forEach(cb => cb([]));
+  assert.equal(companionRoot.dataset.bodyHit, "0", "data-fdim clears data-body-hit");
+  fdim = false;
+  moCallbacks.forEach(cb => cb([]));
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 3, "the scrim disarms a pending silhouette press");
+  fdim = true;
+  dispatchDoc({ type: "pointermove", pointerId: 7, target: rowEl, clientX: 182, clientY: 821 });
+  dispatchDoc({ type: "pointerdown", pointerId: 7, button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  assert.equal(companionRoot.dataset.bodyHit, "0", "no body-hit behind the scrim");
+  routedClick(rowEl, 182, 821);
+  routedClick(doc.body, 182, 821);
+  assert.equal(stopped, 3, "behind the scrim the silhouette claims nothing");
+  assert.equal(M.isOpen(), false);
+  fdim = false;
+  moCallbacks.forEach(cb => cb([]));
+
+  // (e4) Companion controls over the silhouette own their hover: the laptop
+  // hit-zone, gear, dock, grip and menu drop data-body-hit so the body's pill
+  // never doubles their tooltip.
+  for (const cls of ["ws-companion-laptop-hit", "ws-companion-gear", "ws-companion-dock", "ws-companion-resize", "ws-companion-menu"]) {
+    const el = companionRoot.all().find(node => node.classList.contains(cls));
+    assert.ok(el, cls);
+    dispatchDoc({ type: "pointermove", pointerId: 8, target: rowEl, clientX: 182, clientY: 821 });
+    assert.equal(companionRoot.dataset.bodyHit, "1");
+    dispatchDoc({ type: "pointermove", pointerId: 8, target: el, clientX: 182, clientY: 821 });
+    assert.equal(companionRoot.dataset.bodyHit, "0", cls + " over the silhouette clears data-body-hit");
+  }
+  dispatchDoc({ type: "pointermove", pointerId: 8, target: characterBtn, clientX: 182, clientY: 821 });
+  assert.equal(companionRoot.dataset.bodyHit, "1", "the body itself keeps data-body-hit");
+
+  // (e5) A touch has no hover to leave: lifting clears data-body-hit so a later
+  // swipe scrolls the rail, and the tap's click still routes exactly once.
+  const touch = (type, id, target = rowEl) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target, clientX: 182, clientY: 821 });
+  // A lift leaves every element (pointerout, then pointerleave up to <html>)
+  // before its click; neither may disarm the tap.
+  const leave = (pointerType, target) => {
+    if (target !== rowEl) companionRoot.dispatchEvent({ type: "pointerout", pointerType, target, relatedTarget: null, clientX: 182, clientY: 821 });
+    for (const fn of rootListeners.pointerleave || []) fn({ type: "pointerleave", pointerType, clientX: 182, clientY: 821 });
+  };
+  const knocksTouch = knockCalls.length;
+  touch("pointerdown", 9);
+  assert.equal(companionRoot.dataset.bodyHit, "1");
+  touch("pointerup", 9);
+  assert.equal(companionRoot.dataset.bodyHit, "0", "a touch lift clears data-body-hit");
+  leave("touch", rowEl);
+  routedClick(rowEl, 182, 821);
+  assert.equal(M.isOpen(), true, "the lifted tap's click still toggles the messenger");
+  assert.equal(stopped, 4);
+  assert.equal(knockCalls.length, knocksTouch + 1);
+  touch("pointerdown", 10);
+  assert.equal(M.isOpen(), true, "a silhouette touch is not an outside-close");
+  touch("pointercancel", 10);
+  assert.equal(companionRoot.dataset.bodyHit, "0", "a cancelled touch clears data-body-hit");
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 4, "a cancelled touch's stray click is never claimed");
+  const mouse = type => dispatchDoc({ type, pointerId: 11, pointerType: "mouse", button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  mouse("pointerdown");
+  mouse("pointerup");
+  assert.equal(companionRoot.dataset.bodyHit, "1", "a mouse release keeps the hover");
+  routedClick(doc.body, 182, 821);
+  assert.equal(M.isOpen(), false);
+  assert.equal(stopped, 5);
+  assert.equal(knockCalls.length, knocksTouch + 2);
+  // A tap that starts on the body itself (a hover was still up) is armed too:
+  // its lift drops the hover, so the click may land on the row beneath.
+  touch("pointerdown", 12, characterBtn);
+  touch("pointerup", 12, characterBtn);
+  leave("touch", characterBtn);
+  routedClick(rowEl, 182, 821);
+  assert.equal(M.isOpen(), true, "a body-started tap whose click lands on the row still toggles");
+  assert.equal(stopped, 6);
+  assert.equal(knockCalls.length, knocksTouch + 3);
+  // A mouse leaving the page disarms its press.
+  mouse("pointerdown");
+  leave("mouse", rowEl);
+  routedClick(doc.body, 182, 821);
+  assert.equal(stopped, 6, "a mouse press disarmed by leaving the page is never claimed");
+  mouse("pointerdown");
+  routedClick(doc.body, 182, 821);
+  assert.equal(M.isOpen(), false);
+  assert.equal(stopped, 7);
+  // Chrome's touch adjustment snaps a tap's click onto a nearby rail
+  // control's center (here .rgit, >6px off the press): judged at its press,
+  // the tap still routes once and the control's own click stays off.
+  const knocksAdjusted = knockCalls.length;
+  for (const [cx, cy, open] of [[176, 829, true], [188, 813, false]]) {
+    touch("pointerdown", 13);
+    touch("pointerup", 13);
+    leave("touch", rowEl);
+    const prevented = rowPrevented;
+    routedClick(rowEl, cx, cy);
+    assert.equal(M.isOpen(), open, `a touch-adjusted click at ${cx},${cy} still toggles the messenger`);
+    assert.equal(rowPrevented, prevented + 1, "the adjusted target's default action is suppressed");
+  }
+  assert.equal(stopped, 9, "each touch-adjusted tap routes exactly once");
+  assert.equal(knockCalls.length, knocksAdjusted + 2, "each touch-adjusted tap knocks");
+  // A mouse release that far from its press is a drag: the row keeps its click.
+  mouse("pointerdown");
+  routedClick(doc.body, 176, 829);
+  assert.equal(stopped, 9, "a mouse release >6px from its press is never claimed");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 2);
+  const tap = (type, id, x, y) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target: rowEl, clientX: x, clientY: y });
+  // A press just inside the silhouette's left edge whose click is snapped
+  // 12px out past that edge: the hit test and the knock FX use the press.
+  const [, edgeX] = /translate3d\(([-\d.]+)px/.exec(hitEl.style.transform).map(Number);
+  const pressX = edgeX + 90 + 4;
+  const hitRect = hitEl.getBoundingClientRect;
+  hitEl.getBoundingClientRect = () => ({ left: edgeX, top: 0, right: edgeX + 340, bottom: 960, width: 340, height: 960 });
+  tap("pointerdown", 14, pressX, 821);
+  tap("pointerup", 14, pressX, 821);
+  routedClick(rowEl, pressX - 12, 821);
+  hitEl.getBoundingClientRect = hitRect;
+  assert.equal(M.isOpen(), true, "a click snapped off the silhouette still toggles from its press");
+  assert.equal(stopped, 10);
+  assert.equal(knockCalls.length, knocksAdjusted + 3);
+  const fxLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
+  const ring = fxLayer.all().filter(el => el.className === "ws-knock-ring").pop();
+  assert.equal(ring.style.left, "94px", "the knock FX lands at the press, not the snapped click");
+  assert.equal(ring.style.top, "821px");
+  // The press's own pointer dragging >6px inside the silhouette is a drag,
+  // whether seen on pointermove or only on pointerup; another pointer's move
+  // never disarms it.
+  for (const moves of [[["pointermove", 15, 182, 821], ["pointermove", 15, 190, 815]], [["pointerup", 15, 190, 815]]]) {
+    tap("pointerdown", 15, 182, 821);
+    for (const [type, id, x, y] of moves) tap(type, id, x, y);
+    tap("pointerup", 15, 190, 815);
+    routedClick(rowEl, 190, 815);
+    assert.equal(stopped, 10, "a touch dragged >6px inside the silhouette is never claimed");
+  }
+  tap("pointerdown", 16, 182, 821);
+  tap("pointermove", 99, 190, 815);
+  tap("pointermove", 16, 182, 821);
+  tap("pointerup", 16, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "another pointer's move leaves the press armed");
+  assert.equal(M.isOpen(), false);
+  // A lifted press never claims a keyboard activation (detail 0) of the row,
+  // nor a click that comes late or farther than touch adjustment reaches.
+  tap("pointerdown", 17, 182, 821);
+  tap("pointerup", 17, 182, 821);
+  const keyPrevented = rowPrevented;
+  routedClick(rowEl, 0, 0, 0);
+  assert.equal(stopped, 11, "a keyboard click on the row is never hijacked");
+  assert.equal(rowPrevented, keyPrevented, "the row keeps its keyboard activation");
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "the keyboard click drops the stale press");
+  tap("pointerdown", 18, 182, 821);
+  tap("pointerup", 18, 182, 821);
+  now += 601;
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a click >600ms after the lift is never claimed");
+  tap("pointerdown", 19, 182, 821);
+  tap("pointerup", 19, 182, 821);
+  routedClick(rowEl, 182, 870);
+  assert.equal(stopped, 11, "a click >48px from the press is never claimed");
+  tap("pointerdown", 20, 182, 821);
+  dispatchDoc({ type: "contextmenu", target: rowEl });
+  tap("pointerup", 20, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a long-press context menu disarms the press");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 4);
 
   // (f) VRM loading / absent (null bounds): stage click outside HUD buttons toggles messenger gracefully.
   currentBounds = null;
   assert.equal(stage.debugState().projectedBounds, null);
+  const knocksBeforeNull = knockCalls.length;
   clickAt(characterBtn, 180, 820);
   assert.equal(M.isOpen(), true, "stage click when character bounds are null must toggle open");
   clickAt(characterBtn, 180, 820);
   assert.equal(M.isOpen(), false, "stage click when character bounds are null must toggle closed");
-  assert.equal(knockCalls.length, 1);
+  assert.equal(knockCalls.length, knocksBeforeNull, "null bounds never knock");
 
   // (g) pointermove updates hit.dataset.area without calling getBoundingClientRect().
   currentBounds = { x: 90, y: 30, width: 160, height: 200 };
@@ -1141,6 +1439,65 @@ test("Stage VRM slot expanded messenger toggle: outside bbox toggles once, insid
   characterBtn.dispatchEvent({ type: "pointermove", target: characterBtn, clientX: 180, clientY: 820 });
   assert.equal(hitEl.dataset.area, "character");
   assert.equal(rectReads, 0, "pointermove hit-test must use cached bodyBox without DOM getBoundingClientRect reads");
+
+  // (h) data-body-hit is written only when it flips, from cached geometry only.
+  let bodyHitWrites = 0, bodyHitValue = companionRoot.dataset.bodyHit;
+  Object.defineProperty(companionRoot.dataset, "bodyHit", {
+    configurable: true, enumerable: true,
+    get() { return bodyHitValue; },
+    set(v) { bodyHitWrites++; bodyHitValue = v; }
+  });
+  const move = (x, y) => dispatchDoc({ type: "pointermove", pointerId: 1, target: rowEl, clientX: x, clientY: y });
+  // Viewport terms anchor the hover pill above the head and win over the
+  // hit-local box (offset 10px here so the precedence shows).
+  currentBounds = { x: 90, y: 30, width: 160, height: 200, viewportX: 112, viewportY: 760 };
+  const tipWrites = [];
+  const setStyleProp = characterBtn.style.setProperty;
+  characterBtn.style.setProperty = function (k, v) {
+    if (k.startsWith("--companion-tip-")) tipWrites.push(k + "=" + v);
+    return setStyleProp.call(this, k, v);
+  };
+  move(40, 760);
+  const baseWrites = bodyHitWrites;
+  move(42, 762);
+  move(44, 764);
+  assert.equal(bodyHitWrites, baseWrites, "no write while the flag is unchanged off the silhouette");
+  assert.deepEqual(tipWrites, [], "no pill anchor off the silhouette");
+  move(180, 820);
+  assert.equal(companionRoot.dataset.bodyHit, "1");
+  move(182, 822);
+  move(184, 824);
+  assert.equal(bodyHitWrites, baseWrites + 1, "one write on entering the silhouette");
+  assert.equal(hitEl.dataset.area, "character", "a pointer over the silhouette marks the hit area even through a row");
+  const [, hitX, hitY] = /translate3d\(([-\d.]+)px,\s*([-\d.]+)px/.exec(hitEl.style.transform).map(Number);
+  assert.deepEqual(tipWrites, ["--companion-tip-x=" + Math.round(112 + 80 - hitX) + "px", "--companion-tip-y=" + Math.round(760 - hitY) + "px"],
+    "entering the silhouette anchors the pill at the head's top center, hit-local, once");
+  move(600, 400); // far outside the slot
+  assert.equal(companionRoot.dataset.bodyHit, "0");
+  assert.equal(bodyHitWrites, baseWrites + 2);
+  move(180, 820);
+  assert.equal(tipWrites.length, 2, "re-entering with an unchanged anchor writes nothing");
+  companionRoot.dispatchEvent({ type: "pointerout", target: characterBtn, relatedTarget: rowEl, clientX: 180, clientY: 820 });
+  assert.equal(companionRoot.dataset.bodyHit, "0", "pointerout to the rail clears data-body-hit");
+  // Keyboard focus (Tab, or Escape's return) seats the pill too; without
+  // viewport coordinates the hit-local box anchors it.
+  currentBounds = { x: 60, y: 44, width: 160, height: 200 };
+  characterBtn.dispatchEvent({ type: "focus", target: characterBtn });
+  assert.deepEqual(tipWrites.slice(2), ["--companion-tip-x=140px", "--companion-tip-y=44px"], "focus anchors the pill over the head");
+  assert.equal(rectReads, 0, "body-hit tracking never reads layout");
+
+  // (i) The captured silhouette forwards the wheel to the rail list instead of swallowing it.
+  const scrolls = [];
+  const listEl = makeFakeElement("div", doc);
+  listEl.id = "rlist";
+  listEl.clientHeight = 500;
+  listEl.scrollBy = (x, y) => scrolls.push([x, y]);
+  railEl.querySelector = sel => sel === "#rail-companion-slot" ? slotEl : (sel === "#rlist" ? listEl : null);
+  let prevented = 0;
+  characterBtn.dispatchEvent({ type: "wheel", deltaX: 0, deltaY: 120, deltaMode: 0, preventDefault() { prevented++; } });
+  characterBtn.dispatchEvent({ type: "wheel", deltaX: 0, deltaY: 3, deltaMode: 1, preventDefault() { prevented++; } });
+  assert.deepEqual(scrolls, [[0, 120], [0, 48]], "pixel and line deltas scroll #rlist");
+  assert.equal(prevented, 2);
 
   stage.dispose();
 });

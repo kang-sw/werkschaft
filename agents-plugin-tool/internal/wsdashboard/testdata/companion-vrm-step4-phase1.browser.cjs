@@ -1,11 +1,11 @@
 // Run by TestCompanionVrmStep4Phase1Browser against the live Werkschaft dashboard shell.
 // Verifies Step 4 Phase 1 end-to-end on BOTH VRM 1.0 and VRM 0.x:
 //   1. Cosmetic glass knock (awake startle, 3-knock annoyed_tap, sleepy wakeup_jolt)
-//      with glass ripple + cue; direct VRM click NEVER opens messenger.
+//      with glass ripple + cue; a body click knocks AND toggles the messenger.
 //   2. 3D desk smartphone prop & choreography: phone_buzz, phone_pickup,
 //      phone_typing, phone_putdown(normal), and phone_putdown(facedown_merong)
 //      with cheeky wink/merong + face-down flip ("탁!", camera bump up).
-//   3. Top-right #companion-chat-btn with unread badge + floating KakaoTalk-style
+//   3. Dock corner unread badge + body-click floating KakaoTalk-style
 //      messenger popup mounted directly under document.body in Dark & Light themes,
 //      including real HTTP /api/companion/phone/send round-trip, Tier-1 summary
 //      strip, Pin toggle, Escape dismiss, and zero clipping/overlap.
@@ -159,7 +159,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       assert.equal(baseSt.hasLaptopProp, true, `${entry.tag}: laptop prop must be mounted`);
       assert.equal(baseSt.hasPhoneProp, true, `${entry.tag}: 3D desk smartphone prop must be mounted`);
 
-      // 1. Live direct click on VRM character -> cosmetic glass knock ripple + startle, NEVER opens messenger!
+      // 1. A body click on the docked silhouette knocks (ripple + startle) AND toggles the messenger.
       const charBox = await page.locator('.ws-companion-character').boundingBox();
       assert.ok(charBox && charBox.width > 120 && charBox.height > 120, `${entry.tag}: character hit box visible`);
       const stageBbox = await page.evaluate(() => window.WsCompanion?.debugStage?.()?.projectedBounds || null);
@@ -170,10 +170,12 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       await page.mouse.move(knockX, knockY);
       const insideHover = await page.evaluate(() => ({
         area: document.querySelector('.ws-companion-hit')?.dataset.area || '',
+        bodyHit: document.querySelector('.ws-companion')?.dataset.bodyHit || '',
         cursor: getComputedStyle(document.querySelector('.ws-companion-character')).cursor
       }));
       assert.equal(insideHover.area, 'character', `${entry.tag}: hovering inside character bbox must set data-area=character`);
-      assert.equal(insideHover.cursor, 'default', `${entry.tag}: hovering inside character bbox must keep default cursor`);
+      assert.equal(insideHover.bodyHit, '1', `${entry.tag}: hovering the silhouette must set data-body-hit=1`);
+      assert.equal(insideHover.cursor, 'pointer', `${entry.tag}: hovering the silhouette must show the pointer cursor`);
 
       await page.mouse.click(knockX, knockY);
       await page.waitForTimeout(160);
@@ -183,48 +185,44 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         rings: document.querySelectorAll('.ws-knock-ring').length,
         words: document.querySelectorAll('.ws-knock-word').length
       }));
-      assert.equal(afterSingleKnock.messengerOpen, false, `${entry.tag}: direct VRM click must NEVER open messenger`);
-      assert.equal(afterSingleKnock.co.knockActive, true, `${entry.tag}: direct VRM click must activate knock choreography`);
+      assert.equal(afterSingleKnock.messengerOpen, true, `${entry.tag}: a body click must open the messenger`);
+      assert.equal(afterSingleKnock.co.knockActive, true, `${entry.tag}: a body click must activate knock choreography`);
       assert.ok(afterSingleKnock.rings >= 1 && afterSingleKnock.words >= 1, `${entry.tag}: knock ripple rings & word must render`);
+      await page.mouse.click(knockX, knockY);
+      await page.waitForTimeout(160);
+      assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), false,
+        `${entry.tag}: a second body click must close the messenger`);
 
-      // Expanded messenger toggle outside character bbox:
-      // hover cursor -> pointer, click opens once, click again closes once, drag >6px ignored.
+      // Beside the silhouette the slot passes through: the body never captures the pointer.
       const bgX = stageBbox.x >= 20 ? charBox.x + stageBbox.x * 0.5 : charBox.x + stageBbox.x + stageBbox.width + 14;
       const bgY = charBox.y + charBox.height * 0.5;
       await page.mouse.move(bgX, bgY);
-      const outsideHover = await page.evaluate(() => ({
-        area: document.querySelector('.ws-companion-hit')?.dataset.area || '',
-        cursor: getComputedStyle(document.querySelector('.ws-companion-character')).cursor
-      }));
-      assert.equal(outsideHover.area, 'messenger', `${entry.tag}: hovering outside character bbox must set data-area=messenger`);
-      assert.equal(outsideHover.cursor, 'pointer', `${entry.tag}: hovering outside character bbox must show pointer cursor`);
+      await page.mouse.move(bgX + 1, bgY);
+      const outsideHover = await page.evaluate(([x, y]) => ({
+        bodyHit: document.querySelector('.ws-companion')?.dataset.bodyHit || '',
+        inCompanion: !!document.elementFromPoint(x, y)?.closest('.ws-companion')
+      }), [bgX + 1, bgY]);
+      assert.equal(outsideHover.bodyHit, '0', `${entry.tag}: hovering beside the silhouette must clear data-body-hit`);
+      assert.equal(outsideHover.inCompanion, false, `${entry.tag}: the slot beside the silhouette must pass the pointer through`);
 
-      await page.mouse.click(bgX, bgY);
-      await page.waitForTimeout(160);
-      assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true,
-        `${entry.tag}: clicking stage outside character bbox must open messenger`);
-      await page.mouse.click(bgX, bgY);
-      await page.waitForTimeout(160);
-      assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), false,
-        `${entry.tag}: clicking stage outside character bbox again must close messenger cleanly`);
-
-      // Drag > 6px outside bbox must NOT toggle messenger.
-      await page.mouse.move(bgX, bgY);
+      // A drag > 6px that starts on the silhouette must NOT toggle the messenger.
+      await page.mouse.move(knockX, knockY);
       await page.mouse.down();
-      await page.mouse.move(bgX + 18, bgY + 10);
+      await page.mouse.move(knockX + 18, knockY + 10);
       await page.mouse.up();
       await page.waitForTimeout(160);
       assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), false,
-        `${entry.tag}: dragging >6px outside character bbox must NOT toggle messenger`);
+        `${entry.tag}: dragging >6px from the silhouette must NOT toggle messenger`);
 
       if (shots) {
         // Sheet 1 panel 1: Awake cosmetic knock startle + live glass ripple.
         await settleBeat('knock-startle', 520);
-        await page.mouse.click(charBox.x + charBox.width * 0.42, charBox.y + charBox.height * 0.48);
+        await page.mouse.click(knockX, knockY);
         await page.waitForTimeout(120);
-        assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), false);
+        assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true);
+        await page.evaluate(() => window.WsCompanion.closeMessenger());
         shots01.push({
-          label: `${entry.tag} · 1) Awake Glass Knock Startle (Zero Popup)`,
+          label: `${entry.tag} · 1) Awake Glass Knock Startle (Body Click)`,
           buf: await page.screenshot({ clip: await dockCloseupClip() }),
           maxW: 410
         });
@@ -246,11 +244,12 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         });
 
         await settleBeat('wakeup-jolt', 560);
-        await page.mouse.click(charBox.x + charBox.width * 0.52, charBox.y + charBox.height * 0.44);
+        await page.mouse.click(knockX, knockY);
         await page.waitForTimeout(120);
-        assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), false, `${entry.tag}: sleepy wake-up knock must NEVER open messenger`);
+        assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, `${entry.tag}: sleepy wake-up body click also opens the messenger`);
+        await page.evaluate(() => window.WsCompanion.closeMessenger());
         shots01.push({
-          label: `${entry.tag} · 4) Sleepy Wake-Up Jolt ("화들짝!", Zero Popup)`,
+          label: `${entry.tag} · 4) Sleepy Wake-Up Jolt ("화들짝!", Body Click)`,
           buf: await page.screenshot({ clip: await dockCloseupClip() }),
           maxW: 410
         });
@@ -326,7 +325,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await page.evaluate(() => window.WsCompanion.setCoLeadBeat('phone-typing'));
     await keepActiveWait(520);
 
-    // Verify #companion-chat-btn sits cleanly beside .ws-companion-gear and shows unread badge.
+    // Verify the dock corner unread badge sits beside .ws-companion-gear inside the slot.
     await page.evaluate(() => {
       window.WsCompanion.phoneState({
         seq: 10,
@@ -339,28 +338,35 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       });
     });
     const btnCheck = await page.evaluate(() => {
-      const btn = document.getElementById('companion-chat-btn');
       const gear = document.querySelector('.ws-companion-gear');
-      const badge = btn?.querySelector('.ws-companion-unread');
+      const badge = document.querySelector('.ws-companion-dock .ws-companion-unread');
+      const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
       const popup = document.getElementById('companion-messenger');
+      const br = badge?.getBoundingClientRect();
       return {
-        btnRect: btn?.getBoundingClientRect()?.toJSON() || null,
+        chatBtn: !!document.getElementById('companion-chat-btn'),
+        badgeRect: br?.toJSON() || null,
         gearRect: gear?.getBoundingClientRect()?.toJSON() || null,
         badgeText: badge?.textContent || '',
         badgeHidden: badge?.hidden,
+        inSlotCorner: !!br && br.left >= slot.left - 1 && br.left <= slot.left + 40 && br.bottom <= slot.bottom + 1 && br.bottom >= slot.bottom - 40,
         popupParentTag: popup?.parentElement?.tagName || ''
       };
     });
+    assert.equal(btnCheck.chatBtn, false, '#companion-chat-btn must be gone');
     assert.equal(btnCheck.popupParentTag, 'BODY', '#companion-messenger must be mounted directly under document.body');
     assert.equal(btnCheck.badgeHidden, false, 'unread badge must be visible when unreadClient > 0');
     assert.equal(btnCheck.badgeText, '2');
-    assert.ok(btnCheck.btnRect && btnCheck.gearRect && btnCheck.btnRect.right <= btnCheck.gearRect.left + 1,
-      '#companion-chat-btn must sit cleanly to the left of .ws-companion-gear without overlap');
+    assert.equal(btnCheck.inSlotCorner, true, `the unread badge must ride the slot's bottom-left corner: ${JSON.stringify(btnCheck)}`);
+    assert.ok(btnCheck.badgeRect && btnCheck.gearRect && btnCheck.badgeRect.left >= btnCheck.gearRect.right - 1,
+      'the unread badge must sit cleanly to the right of the corner .ws-companion-gear without overlap');
 
-    // Click #companion-chat-btn to open messenger popup.
-    await page.locator('#companion-chat-btn').click();
+    // A body click on the silhouette opens the messenger popup.
+    const msgCharBox = await page.locator('.ws-companion-character').boundingBox();
+    const msgBbox = await page.evaluate(() => window.WsCompanion.debugStage().projectedBounds);
+    await page.mouse.click(msgCharBox.x + msgBbox.x + msgBbox.width * 0.5, msgCharBox.y + msgBbox.y + msgBbox.height * 0.45);
     await page.waitForTimeout(260);
-    assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, 'clicking #companion-chat-btn must open messenger');
+    assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, 'a body click must open messenger');
 
     // Send a real message via composer -> POST /api/companion/phone/send round-trip!
     const input = page.locator('#companion-messenger .cc-input, #companion-messenger .ws-cm-input');
@@ -443,7 +449,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'dark'); });
       await page.waitForTimeout(240);
       shots04.push({
-        label: 'Dark Theme · #companion-chat-btn + Floating Messenger Popup (Borderless Material)',
+        label: 'Dark Theme · Body Click + Floating Messenger Popup (Borderless Material)',
         buf: await page.screenshot({ clip: await messengerContextClip() }),
         maxW: 780
       });
@@ -452,7 +458,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
       await page.evaluate(() => { document.documentElement.setAttribute('data-theme', 'light'); });
       await page.waitForTimeout(240);
       shots04.push({
-        label: 'Light Theme · #companion-chat-btn + Floating Messenger Popup (Borderless Material)',
+        label: 'Light Theme · Body Click + Floating Messenger Popup (Borderless Material)',
         buf: await page.screenshot({ clip: await messengerContextClip() }),
         maxW: 780
       });
@@ -472,7 +478,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
 
     if (shots) {
       await composeGrid(browser, path.join(shots, '01-vrm-knock-and-sleepy-wakeup.png'),
-        '01 · Cosmetic Glass Knock (Startle, 3+ Rapid Annoyed Tap, Sleepy Wake-Up Jolt; Zero Popup) — VRM 1.0 & VRM 0.x',
+        '01 · Cosmetic Glass Knock (Startle, 3+ Rapid Annoyed Tap, Sleepy Wake-Up Jolt; Body Click Also Toggles Messenger) — VRM 1.0 & VRM 0.x',
         shots01, { cols: 4 });
       await composeGrid(browser, path.join(shots, '02-vrm-phone-buzz-pickup-typing.png'),
         '02 · 3D Desk Smartphone Choreography (Buzz Glow → One-Hand Pickup → Thumb Typing) — VRM 1.0 & VRM 0.x',
@@ -481,7 +487,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
         '03 · Normal Putdown vs Cheeky Wink/Merong + Face-Down Flip ("탁!", Camera Module Up) — VRM 1.0 & VRM 0.x',
         shots03, { cols: 2 });
       await composeGrid(browser, path.join(shots, '04-messenger-popup-dark-and-light.png'),
-        '04 · #companion-chat-btn & Borderless Material Messenger Popup Beside #rail-companion-slot — Dark & Light Themes',
+        '04 · Body-Click Messenger & Borderless Material Popup Beside #rail-companion-slot — Dark & Light Themes',
         shots04, { cols: 2 });
     }
 

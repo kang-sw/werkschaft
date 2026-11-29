@@ -255,7 +255,7 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
 
         // 4. Live ROAM choreography (steps out of #rail-companion-slot into viewport).
         const preRoamDock = await page.evaluate(() => ({
-          chat: document.getElementById('companion-chat-btn').getBoundingClientRect().toJSON(),
+          dock: document.querySelector('.ws-companion-dock').getBoundingClientRect().toJSON(),
           gear: document.querySelector('.ws-companion-gear').getBoundingClientRect().toJSON(),
           resize: document.querySelector('.ws-companion-resize').getBoundingClientRect().toJSON()
         }));
@@ -268,27 +268,27 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         }, null, { timeout: 8000 });
         await waitFrames(3);
         const roamDock = await page.evaluate(() => {
-          const chatEl = document.getElementById('companion-chat-btn');
+          const dockEl = document.querySelector('.ws-companion-dock');
           const gearEl = document.querySelector('.ws-companion-gear');
           const resizeEl = document.querySelector('.ws-companion-resize');
           const hitEl = document.querySelector('.ws-companion-hit');
           return {
-            chat: chatEl.getBoundingClientRect().toJSON(),
+            dock: dockEl.getBoundingClientRect().toJSON(),
             gear: gearEl.getBoundingClientRect().toJSON(),
             resize: resizeEl.getBoundingClientRect().toJSON(),
             hit: hitEl.getBoundingClientRect().toJSON(),
             slot: document.getElementById('rail-companion-slot').getBoundingClientRect().toJSON(),
-            chatOutsideHit: !hitEl.contains(chatEl),
+            dockOutsideHit: !hitEl.contains(dockEl),
             gearOutsideHit: !hitEl.contains(gearEl),
             resizeOutsideHit: !hitEl.contains(resizeEl)
           };
         });
-        check(roamDock.chatOutsideHit && roamDock.gearOutsideHit && roamDock.resizeOutsideHit,
+        check(roamDock.dockOutsideHit && roamDock.gearOutsideHit && roamDock.resizeOutsideHit,
           `${entry.tag} ${theme}: dock controls and resize grip must live outside .ws-companion-hit`);
         check(roamDock.hit.left > roamDock.slot.left + 40,
           `${entry.tag} ${theme}: .ws-companion-hit must translate right during roam (hit.left=${roamDock.hit.left}, slot.left=${roamDock.slot.left})`);
-        check(Math.abs(roamDock.chat.left - preRoamDock.chat.left) < 1 && Math.abs(roamDock.chat.top - preRoamDock.chat.top) < 1,
-          `${entry.tag} ${theme}: #companion-chat-btn must not move during roam (${JSON.stringify(preRoamDock.chat)} vs ${JSON.stringify(roamDock.chat)})`);
+        check(Math.abs(roamDock.dock.left - preRoamDock.dock.left) < 1 && Math.abs(roamDock.dock.top - preRoamDock.dock.top) < 1,
+          `${entry.tag} ${theme}: .ws-companion-dock must not move during roam (${JSON.stringify(preRoamDock.dock)} vs ${JSON.stringify(roamDock.dock)})`);
         check(Math.abs(roamDock.gear.left - preRoamDock.gear.left) < 1 && Math.abs(roamDock.gear.top - preRoamDock.gear.top) < 1,
           `${entry.tag} ${theme}: .ws-companion-gear must not move during roam (${JSON.stringify(preRoamDock.gear)} vs ${JSON.stringify(roamDock.gear)})`);
         check(Math.abs(roamDock.resize.left - preRoamDock.resize.left) < 1 && Math.abs(roamDock.resize.top - preRoamDock.resize.top) < 1,

@@ -554,6 +554,25 @@
       return hasCachedCharBounds ? { ...cachedCharBounds } : null;
     }
 
+    // Per-frame O(1) crown anchor: the load-time head-local crown point
+    // (S.headCrown) through the head bone's current world matrix, projected
+    // into the active rect with updateCharacterBounds' math. No vector
+    // allocations; null without a rig/head/camera or behind the camera.
+    function getHeadAnchor() {
+      const crown = S.headCrown;
+      if (S.disposed || !S.vrm || !S.camera || !crown?.node || !crown.local || !crown.scratch) return null;
+      const R = activeScissorRect || anchorRect;
+      const w = Math.max(1, Math.round(R.width)), h = Math.max(1, Math.round(R.height));
+      if (overlayMode) applyAsymmetricProjection(R);
+      crown.node.updateWorldMatrix?.(true, false);
+      S.camera.updateMatrixWorld?.();
+      const v = crown.node.localToWorld(crown.scratch.copy(crown.local)).applyMatrix4(S.camera.matrixWorldInverse);
+      if (!(v.z < -(S.camera.near || 1e-3))) return null;
+      v.applyMatrix4(S.camera.projectionMatrix);
+      if (!Number.isFinite(v.x) || !Number.isFinite(v.y)) return null;
+      return { viewportX: R.left + (v.x * 0.5 + 0.5) * w, viewportY: R.top + (-v.y * 0.5 + 0.5) * h };
+    }
+
     function raycastAt(clientX, clientY) {
       if (S.disposed || !S.vrm?.scene || !S.camera || !Number.isFinite(clientX) || !Number.isFinite(clientY)) {
         return { hit: false, area: "none", clientX, clientY };
@@ -754,6 +773,7 @@
       syncLaptopBoundsIfDirty,
       getLaptopBounds,
       getCharacterBounds,
+      getHeadAnchor,
       raycastAt,
       abortBreakoutViewport,
       setViewport,

@@ -9,7 +9,7 @@ import (
 // TestBoardFrameBands pins the viewport bands (dashboard.js frameNear,
 // bandBoard, bandTopic, topicBand, unmountFrames, unmountFrame): where the
 // view kit has scroll margins, each board topic is watched in a NEAR band
-// (100%) and a FAR band (800%) through wbHistory.watch, once each. A
+// (100%) and a FAR band (300%) through wbHistory.watch, once each. A
 // topic's shown frames mount, paced, when it reports NEAR, and not before
 // its first report (unless a topic of its name was last near, as a changed
 // topic's new section is). Leaving FAR turns its frames back into
@@ -30,7 +30,7 @@ SEL["[data-overview-live], [data-max], [data-has-panel-max]"] = function (n) {
   return ["data-overview-live", "data-max", "data-has-panel-max"].some(function (attr) { return n.hasAttribute(attr); });
 };
 var root = { away: false, hasAttribute: function (k) { return k === "data-gal-away" && root.away; } };
-var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "800% 0px", topicNear = {}, topicRO = null, frameSizes = new Map(), mpend = null, cvRO = null;
+var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "300% 0px", topicNear = {}, topicRO = null, frameSizes = new Map(), mpend = null, cvRO = null;
 var clock = 0, timers = [];
 var performance = { now: function () { return clock; } };
 setTimeout = function (fn) { timers.push(fn); };
@@ -309,5 +309,33 @@ func TestBoardTopicSkipKeepsHeadsAndSheets(t *testing.T) {
 		if !strings.Contains(s, want) {
 			t.Errorf("dashboard.css lacks %q", want)
 		}
+	}
+}
+
+// Safari stopped painting .wb-asks inside the virtualized runway once it was
+// under content-visibility: auto / contain: paint; no rule may reach it.
+func TestBoardAsksNeverSkippedOrContained(t *testing.T) {
+	css, err := dashboardTestAsset("assets/dashboard.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(css)
+	for _, r := range regexp.MustCompile(`(?:^|\})([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(s, -1) {
+		sel, body := r[1], r[2]
+		if !strings.Contains(sel, "section.topic") || !strings.Contains(sel, "> :not(.tophead)") ||
+			strings.Contains(sel, "overview-preview-stage") || strings.Contains(sel, ":root[data-overview]") {
+			continue
+		}
+		skips := strings.Contains(body, "content-visibility: auto") || strings.Contains(body, "contain: layout style paint")
+		if skips && !strings.Contains(sel, ":not(.wb-asks)") {
+			t.Errorf("%q can reach .wb-asks", strings.TrimSpace(sel))
+		}
+	}
+	want := "section.topic[data-topic] > .wb-asks { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }"
+	if !strings.Contains(s, want) {
+		t.Errorf("dashboard.css lacks explicit .wb-asks override %q", want)
+	}
+	if strings.Contains(s, ":has(") && strings.Contains(s, "wb-asks:has(") {
+		t.Error("wb-asks must not rely on :has(")
 	}
 }

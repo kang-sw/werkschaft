@@ -58,8 +58,77 @@
     };
   }
 
-  // Measure posed world-space mesh bounds (including SkinnedMesh hair, ears,
-  // hats, and accessories) so bust framing always gives comfortable headroom.
+  // Head crown anchor, computed once per VRM load: head-weighted skinned
+  // vertices (raw head + descendants, weight >= 0.5, outline meshes skipped)
+  // in normalized `head` bone-local space. A skull-sized column around the
+  // head axis drops twin-tails and side ribbons, hanging hair never raises
+  // the top, and a 99.5th percentile drops stray ahoge tips. x stays 0 so
+  // the anchor is centered on the head; without samples a bust-scaled
+  // fallback is used. The scratch vector serves per-frame projection.
+  const CROWN_EXCLUDE = /outline/i;
+  const wcomp = (a, i, k) => (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i));
+  function pct(list, q) {
+    const s = Float64Array.from(list).sort();
+    return s.length ? s[Math.round((s.length - 1) * q)] : NaN;
+  }
+
+  function computeHeadCrown(THREE, vrm, bustSpan) {
+    const h = vrm?.humanoid;
+    const node = h?.getNormalizedBoneNode?.("head");
+    if (!node || !vrm.scene || typeof THREE?.Vector3 !== "function") return null;
+    try { h.update?.(); } catch (_) { /* ignore */ }
+    vrm.scene.updateMatrixWorld(true);
+    const raw = h.getRawBoneNode?.("head") || node;
+    const headSet = new Set();
+    const walk = n => { if (n && !headSet.has(n)) { headSet.add(n); for (const c of n.children || []) walk(c); } };
+    walk(raw);
+    const inv = node.matrixWorld.clone().invert();
+    const unit = 1 / Math.max(1e-6, node.matrixWorld.getMaxScaleOnAxis?.() || 1);
+    const xs = [], ys = [], zs = [], dx = [], dz = [];
+    const p = new THREE.Vector3();
+    vrm.scene.traverseVisible(obj => {
+      if (!obj.isSkinnedMesh || CROWN_EXCLUDE.test(obj.name || "") || typeof obj.getVertexPosition !== "function") return;
+      const g = obj.geometry, pa = g?.attributes?.position, si = g?.attributes?.skinIndex, sw = g?.attributes?.skinWeight;
+      const bones = obj.skeleton?.bones;
+      if (!pa || !si || !sw || !bones) return;
+      for (let i = 0; i < pa.count; i++) {
+        let w = 0, wd = 0;
+        for (let k = 0; k < 4; k++) {
+          const wk = wcomp(sw, i, k), b = wk > 0 ? bones[wcomp(si, i, k)] : null;
+          if (b && headSet.has(b)) { w += wk; if (b === raw) wd += wk; }
+        }
+        if (w < 0.5) continue;
+        obj.getVertexPosition(i, p).applyMatrix4(obj.matrixWorld).applyMatrix4(inv);
+        if (!Number.isFinite(p.x + p.y + p.z)) continue;
+        xs.push(p.x); ys.push(p.y); zs.push(p.z);
+        if (wd >= 0.5) { dx.push(Math.abs(p.x)); dz.push(p.z); }
+      }
+    });
+    const fallbackY = Math.max(0.12, (Number.isFinite(bustSpan) && bustSpan > 0 ? bustSpan : 0.27) * 0.8) * unit;
+    let y = fallbackY, z = 0, source = "fallback";
+    if (ys.length >= 12) {
+      // Skull column from the head bone's own (face/scalp) vertices.
+      const skullX = dx.length >= 12 ? dx : xs.map(Math.abs), skullZ = dz.length >= 12 ? dz : zs;
+      const zc = pct(skullZ, 0.5);
+      const rx = Math.max(0.04 * unit, pct(skullX, 0.98) * 1.15);
+      const rz = Math.max(0.04 * unit, pct(skullZ.map(v => Math.abs(v - zc)), 0.98) * 1.15);
+      const cy = [], cz = [];
+      for (let i = 0; i < ys.length; i++) {
+        if (Math.abs(xs[i]) <= rx && Math.abs(zs[i] - zc) <= rz) { cy.push(ys[i]); cz.push(zs[i]); }
+      }
+      const top = cy.length >= 8 ? pct(cy, 0.995) : NaN;
+      if (top > 0.02 * unit) {
+        let sum = 0, n = 0;
+        for (let i = 0; i < cy.length; i++) if (cy[i] >= top - 0.03 * unit) { sum += cz[i]; n++; }
+        y = top;
+        z = n ? sum / n : zc;
+        source = "mesh";
+      }
+    }
+    if (!Number.isFinite(y) || !Number.isFinite(z)) { y = fallbackY; z = 0; source = "fallback"; }
+    return { node, local: new THREE.Vector3(0, y, z), scratch: new THREE.Vector3(), source, samples: ys.length };
+  }
+
   function create(deps) {
     const S = deps.state;
     let isVrm0 = false, fingerBoneCount = 0, calibFrames = 0, calibPasses = 0;
@@ -100,6 +169,7 @@
       vrmaLoading.clear();
       vrmaFailed.clear();
       boneRotations.clear();
+      S.headCrown = null;
     }
 
     function applyImmediateStandPose(loadedVrm, vrm0Flag) {
@@ -228,6 +298,8 @@
       bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, S.renderer);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
+      // One-time head crown anchor for the above-head pill/quip (O(1) per frame).
+      try { S.headCrown = computeHeadCrown(THREE, loaded, cameraFraming.bustSpan); } catch (_) { S.headCrown = null; }
       // One-time CI lapel pin surface fit; bone-parented, zero per-frame cost.
       S.badge?.attach(loaded);
       S.studio?.attachPropEnvironment(S.badge?.getPropObjects());
@@ -532,7 +604,8 @@
         activeSentinel: activeSentinelKey,
         framing: { ...cameraFraming },
         fingerBoneCount,
-        headroomCalibPending: calibFrames > 0
+        headroomCalibPending: calibFrames > 0,
+        headCrown: S.headCrown ? { local: S.headCrown.local.toArray(), source: S.headCrown.source, samples: S.headCrown.samples } : null
       })
     };
   }
@@ -543,6 +616,7 @@
     POSE_BONES,
     EXTRA_VRMA_BONES,
     ZERO_EULER,
-    computeStandTargets
+    computeStandTargets,
+    computeHeadCrown
   };
 })(window.WsCompanion);

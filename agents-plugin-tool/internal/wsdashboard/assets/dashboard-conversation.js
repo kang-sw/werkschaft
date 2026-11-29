@@ -29,6 +29,23 @@
     }
   }
   function resetEntries(box) { box.textContent = ""; box.wsKeys = Object.create(null); }
+  // A framed page draws only its newest rows (data-trimmed, frame_window.go):
+  // a stream window's rows older than the box's oldest are left to the
+  // history route, which pages from that row, so they never land above it.
+  function entryFloor(box) {
+    var o = box && box.hasAttribute && box.hasAttribute("data-trimmed") ? firstEntryEl(box) : null;
+    return o ? o.getAttribute("data-entry") || "" : "";
+  }
+  // underFloor reports a row (its markup or node) the floor leaves out. A
+  // completed turn's summary stands at the turn's first row, under the floor
+  // when the page opened mid-turn: it comes in while the turn's closing row
+  // (data-turn-key) is at or above the floor, as the server's window keeps it
+  // (frame_window.go entryWindowStart), so the turn never loses its summary.
+  function underFloor(key, row, floor) {
+    if (!floor || key >= floor) return false;
+    var tk = typeof row === "string" ? (/^<[^>]*\sdata-turn-key="([^"]*)"/.exec(row) || [])[1] : row.getAttribute("data-turn-key");
+    return !(tk && tk >= floor);
+  }
   // One completed turn is one summary. The server anchors a completed turn's
   // summary (data-turn-key = the closing turn entry) at the first folded entry
   // it can still see, so a newest window or history page that truncates the
@@ -354,9 +371,9 @@
         if (!previous || (previous.rows[key] && previous.rows[key].html !== next.rows[key].html)) changed[key] = true;
       });
       if (box && next && previous && next.shell === previous.shell && keyedSame(next.order, previous.order)) {
-        var incoming = doc.createElement("div"), have = entryKeys(box);
+        var incoming = doc.createElement("div"), have = entryKeys(box), floor = entryFloor(box);
         next.order.forEach(function (key) {
-          if (!have[key] || changed[key]) incoming.appendChild(entryRowNode(next.rows[key].html, key));
+          if ((!have[key] || changed[key]) && !underFloor(key, next.rows[key].html, floor)) incoming.appendChild(entryRowNode(next.rows[key].html, key));
         });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted);
@@ -376,6 +393,8 @@
       }
       if (head && nhead) { head.parentNode.replaceChild(nhead, head); fmtTimes(nhead); }
       if (gapped(box, nbox)) { resetEntries(box); histReset(); }
+      var floor = entryFloor(box);
+      if (floor) Array.prototype.slice.call(nbox.children).forEach(function (n) { var k = n.getAttribute("data-entry"); if (k && underFloor(k, n, floor)) nbox.removeChild(n); });
       var added = mergeEntries(box, nbox, changed);
       added.forEach(sweepOutImgs);
       mermaid(added);

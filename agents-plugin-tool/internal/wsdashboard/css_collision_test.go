@@ -44,6 +44,7 @@ var allowedCSSOverlaps = map[string]string{
 	"tnote-toggle dashboard,whiteboard": "overview fades existing whiteboard head actions, scoped to data-overview",
 	"achip dashboard,tracker":           "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",
 	"ack tracker,whiteboard":            "pre-existing tracker and whiteboard overlap, grandfathered",
+	"wb-asks dashboard,whiteboard":      "dashboard only opts the whiteboard policy-question block out of content-visibility/contain (Safari paint loss)",
 	"agent dashboard,whiteboard":        "dashboard extends the whiteboard board vocabulary it is inlined after",
 	"amk dashboard,tracker":             "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",
 	"ap dashboard,tracker":              "pre-existing dashboard and tracker overlap (host styles the tracker mount), grandfathered",

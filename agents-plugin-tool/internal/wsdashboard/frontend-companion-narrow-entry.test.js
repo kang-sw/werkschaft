@@ -111,13 +111,16 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   await tick();
   const root = doc.body.children.find(el => el.className === "ws-companion");
   const entry = root.all().find(el => el.id === "companion-narrow-entry");
-  const dockChat = root.all().find(el => el.id === "companion-chat-btn");
-  assert.ok(entry && dockChat, "the narrow entry exists beside the dock chat button");
+  const character = root.all().find(el => el.className === "ws-companion-character");
+  const laptop = root.all().find(el => el.className === "ws-companion-laptop-hit");
+  assert.ok(entry && character && laptop, "the narrow entry mounts with the stage");
+  assert.equal(root.all().some(el => el.id === "companion-chat-btn"), false, "no dock chat button: the docked body is the rail trigger");
   assert.equal(entry.tagName, "BUTTON");
   assert.equal(entry.className, "ws-companion-narrow-entry");
   assert.equal(entry.getAttribute("aria-controls"), "companion-messenger");
   assert.ok(entry.getAttribute("aria-label"), "the entry is labelled");
-  assert.equal(entry.title, dockChat.title, "the entry reuses the existing localized open label");
+  assert.equal(entry.title, "Open companion messenger", "the entry reuses the open label (tOr fallback for an untranslated key)");
+  assert.equal(entry.title, laptop.title, "the entry and laptop hit share the localized open label");
 
   // CSS shows the entry below 1600px: emulate that layout box.
   entry.getBoundingClientRect = () => ({ left: 1152, top: 724, right: 1188, bottom: 760, width: 36, height: 36 });
@@ -126,7 +129,7 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   await tick();
   assert.equal(M.isOpen(), true, "clicking the narrow entry opens the messenger");
   assert.equal(entry.getAttribute("aria-expanded"), "true");
-  assert.equal(dockChat.getAttribute("aria-expanded"), "true");
+  assert.equal(character.getAttribute("aria-expanded"), "true", "the body mirrors the open state");
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
   assert.ok(parseInt(popup.style.left, 10) + parseInt(popup.style.width, 10) <= 1152,
     `the popup anchors beside the entry without covering it (left=${popup.style.left} width=${popup.style.width})`);
@@ -137,6 +140,15 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   entry.dispatchEvent({ type: "click", stopPropagation() {} });
   assert.equal(M.isOpen(), false, "a second click closes it again");
   assert.equal(entry.getAttribute("aria-expanded"), "false");
+
+  // Without a docked VRM body the narrow entry is the trigger Escape refocuses.
+  entry.dispatchEvent({ type: "click", stopPropagation() {} });
+  assert.equal(M.isOpen(), true);
+  entry.focused = false;
+  doc.dispatch({ type: "keydown", key: "Escape", defaultPrevented: false, preventDefault() {} });
+  assert.equal(M.isOpen(), false);
+  assert.equal(entry.focused, true, "Escape returns focus to the narrow entry");
+  assert.notEqual(character.focused, true);
 
   // Unread state mirrors onto the entry.
   stage.phoneState({ seq: 2, state: "laptop_ambient", posture: "laptop", unreadClient: 4, unreadAgent: 0 });
@@ -162,6 +174,9 @@ test("narrow entry CSS: hidden by default, shown only below 1600px (or a collaps
   assert.match(base[1], /height:\s*44px/);
   assert.match(css, /@media \(max-width: 1599\.98px\) \{\s*\.ws-companion-narrow-entry \{ display: grid; \}\s*\}/);
   assert.match(css, /:root\[data-rail-collapsed="true"\] \.ws-companion-narrow-entry \{ display: grid; \}/);
+  assert.match(css, /\.ws-companion:not\(\[data-dock="rail-slot"\]\) \.ws-companion-narrow-entry \{ display: grid; \}/,
+    "a wide rail without a docked VRM body still shows the entry");
+  assert.doesNotMatch(css, /ws-companion-chat-btn/, "the dock chat button styles are gone");
   const small = css.match(/@media \(max-width: 1099\.98px\) \{\s*\.ws-companion-narrow-entry \{([^}]*)\}/);
   assert.ok(small, "the one-column layout moves the chip off the bottom-right composer corner");
   assert.match(small[1], /top:\s*calc\(var\(--toph, 36px\)/);
@@ -171,6 +186,23 @@ test("narrow entry CSS: hidden by default, shown only below 1600px (or a collaps
   const rail = assets("dashboard-rail.css");
   assert.match(rail, /@media \(max-width: 1599\.98px\) \{\s*\.rail \.rail-companion-slot \{ display: none !important; \}/,
     "the rail slot stays hidden below 1600px, which is why the entry exists");
+});
+
+test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the dock keeps just the gear and a passive badge", () => {
+  const css = assets("dashboard-companion.css");
+  const passthrough = css.indexOf('.ws-companion[data-dock="rail-slot"] .ws-companion-hit,\n.ws-companion[data-dock="rail-slot"] .ws-companion-character {');
+  assert.ok(passthrough >= 0, "the docked hit shell and body stay pass-through by default");
+  const bodyHit = css.match(/\.ws-companion\[data-dock="rail-slot"\]\[data-body-hit="1"\] \.ws-companion-character,\s*\.ws-companion\[data-dock="rail-slot"\]\[data-body-hit="1"\] \.ws-companion-character:active \{([^}]*)\}/);
+  assert.ok(bodyHit, "body-hit rule exists");
+  assert.ok(css.indexOf(bodyHit[0]) > passthrough, "the body-hit rule follows (and out-specifies) the pass-through rule");
+  assert.match(bodyHit[1], /pointer-events:\s*auto/);
+  assert.match(bodyHit[1], /cursor:\s*pointer/);
+  const gear = css.match(/\n\.ws-companion-gear \{([^}]*)\}/);
+  assert.match(gear[1], /pointer-events:\s*auto/, "the gear stays clickable");
+  const badge = css.match(/\n\.ws-companion-dock \.ws-companion-unread \{([^}]*)\}/);
+  assert.ok(badge, "dock corner unread badge rule");
+  assert.match(badge[1], /position:\s*static/);
+  assert.match(css, /\n\.ws-companion-unread \{[^}]*pointer-events:\s*none/, "the badge is passive");
 });
 
 function mountMessenger(fetchImpl) {

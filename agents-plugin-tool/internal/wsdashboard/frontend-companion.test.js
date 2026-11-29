@@ -872,15 +872,22 @@ test("companion gear and quick menu delegate to openSettings without creating a 
   const menu = node.children.find(c => c.className === "ws-companion-menu");
   const character = hit.children.find(c => c.className === "ws-companion-character");
   const laptopHit = hit.children.find(c => c.className === "ws-companion-laptop-hit");
-  const chatBtn = dock?.children.find(c => c.id === "companion-chat-btn");
+  const unread = dock?.children.find(c => c.className === "ws-companion-unread");
   const gear = dock?.children.find(c => c.className === "ws-companion-gear");
   assert.ok(dock, "stage mounts static .ws-companion-dock directly under .ws-companion");
   assert.ok(grip, "stage mounts static .ws-companion-resize directly under .ws-companion");
   assert.ok(laptopHit, ".ws-companion-laptop-hit remains inside .ws-companion-hit");
-  assert.ok(chatBtn, "#companion-chat-btn lives inside .ws-companion-dock");
+  assert.equal(node.all().some(c => c.id === "companion-chat-btn"), false, "no #companion-chat-btn: the docked body is the messenger trigger");
+  assert.deepEqual(dock.children.map(c => c.className), ["ws-companion-gear", "ws-companion-unread"],
+    "the dock holds only the corner gear and the unread badge beside it (a count never shifts the gear)");
+  assert.equal(menu.getAttribute("aria-label"), "js.companion.character", "the quick menu keeps the companion name");
+  assert.equal(character.title || "", "", "the body has no native title: its hover pill renders data-tip");
+  assert.equal(character.dataset.tip, "Open messenger");
+  assert.equal(character.getAttribute("aria-label"), "Open messenger");
+  assert.ok(unread && unread.hidden, "the dock corner unread badge starts hidden");
   assert.ok(gear, ".ws-companion-gear lives inside .ws-companion-dock");
-  assert.equal(hit.children.some(c => c.id === "companion-chat-btn" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
-    false, "chatBtn, gear, and resize grip must live outside .ws-companion-hit");
+  assert.equal(hit.children.some(c => c.className === "ws-companion-unread" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
+    false, "badge, gear, and resize grip must live outside .ws-companion-hit");
   assert.equal(node.all().filter(c => c.tagName === "DIALOG").length, 0, "stage mounts no floating <dialog>");
   assert.equal(gear.hidden, false);
 
@@ -891,12 +898,17 @@ test("companion gear and quick menu delegate to openSettings without creating a 
   assert.deepEqual(openedBy, [gear]);
 
   // Opening the quick menu includes the Settings action, which closes the menu and routes to openSettings(character).
+  // The body's aria-expanded describes the messenger dialog: the context menu never writes it.
+  character.setAttribute("aria-expanded", "true");
   for (const fn of character.listeners.contextmenu || []) fn({ preventDefault() {} });
   assert.equal(menu.hidden, false);
+  assert.equal(character.getAttribute("aria-expanded"), "true", "opening the quick menu leaves the messenger's aria-expanded alone");
   const settingsBtn = menu.children.find(c => c.tagName === "BUTTON" && c.textContent === "js.companion.settings");
   assert.ok(settingsBtn, "quick menu includes a Settings button");
   for (const fn of settingsBtn.listeners.click) fn({});
   assert.equal(menu.hidden, true);
+  assert.equal(character.getAttribute("aria-expanded"), "true", "closing the quick menu leaves the messenger's aria-expanded alone");
+  character.setAttribute("aria-expanded", "false");
   assert.deepEqual(openedBy, [gear, character]);
 
   stage.dispose();

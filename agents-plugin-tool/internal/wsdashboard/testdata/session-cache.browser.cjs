@@ -49,7 +49,11 @@ const probe = `(() => {
 })();`;
 function overlay(html, limit) {
   return html.replace(/<script([^>]*)>([\s\S]*?)<\/script>/g, (all, attrs, body) => {
-    if (body.includes('// window.WsShell:')) body = readAssetSource('wsdashboard', 'shell.js').replace('var CACHE_LIMIT = 5;', 'var CACHE_LIMIT = ' + limit + ';');
+    if (body.includes('// window.WsShell:')) {
+      const src = readAssetSource('wsdashboard', 'shell.js'), re = /var CACHE_LIMIT = \d+;/;
+      assert.ok(re.test(src), 'shell.js CACHE_LIMIT literal not found');
+      body = src.replace(re, 'var CACHE_LIMIT = ' + limit + ';');
+    }
     else if (body.includes('var shFrames = []')) body = readAssetSource('wsdashboard', 'dashboard.js');
     else if (body.includes('// Updated-ago:')) body = readAssetSource('wswhiteboard', 'ago.js');
     else if (body.includes('window.WsTerm = {')) body = readAssetSource('wsdashboard', 'terminal.js');
@@ -141,8 +145,12 @@ async function measure(executable, origin, ids, limit, root, snapshots) {
     const hidden = `Array.from(document.querySelectorAll('#frames > iframe')).find(f=>new URL(f.src).pathname==='/s/${ids[0]}')`;
     const hiddenInfo = `(() => {const f=${hidden};if(!f)return null;const w=f.contentWindow,d=w.document;return {...w.__cacheProbe,nested:d.querySelectorAll('iframe').length,paused:d.documentElement.hasAttribute('data-animation-paused'),runningAnimations:d.getAnimations().filter(a=>a.playState==='running').length};})()`;
     const before = await evaluate(hiddenInfo);
-    if (limit) { assert.ok(before); assert.equal(before.paused, true); assert.equal(before.nested, 0); assert.equal(before.intervals, 0); assert.equal(before.sockets, 0); }
+    // Limits 0 and 1 (production) keep no hidden session frame; only a
+    // multi-slot diagnostic limit keeps one, and it must be idle.
+    const multi = limit > 1;
+    if (multi) { assert.ok(before); assert.equal(before.paused, true); assert.equal(before.nested, 0); assert.equal(before.intervals, 0); assert.equal(before.sockets, 0); }
     else assert.equal(before, null);
+    if (limit === 1) assert.equal(await evaluate(`document.querySelectorAll('#frames > iframe').length`), 1, 'production limit keeps one frame');
     const metric = result => Object.fromEntries(result.metrics.map(m => [m.name, m.value]));
     const metricsBefore = metric(await c.send('Performance.getMetrics', {}, session));
     await c.send('Tracing.start', { categories: 'devtools.timeline,blink,cc,gpu,disabled-by-default-devtools.timeline', transferMode: 'ReturnAsStream' });
@@ -153,14 +161,15 @@ async function measure(executable, origin, ids, limit, root, snapshots) {
     await c.send('IO.close', { handle: stream });
     const metricsAfter = metric(await c.send('Performance.getMetrics', {}, session));
     const after = await evaluate(hiddenInfo), hiddenDelta = {};
-    if (limit) for (const key of ['timer', 'raf', 'messages', 'requests']) { hiddenDelta[key] = after[key] - before[key]; assert.equal(hiddenDelta[key], 0, 'hidden cached ' + key + ' work'); }
+    if (multi) for (const key of ['timer', 'raf', 'messages', 'requests']) { hiddenDelta[key] = after[key] - before[key]; assert.equal(hiddenDelta[key], 0, 'hidden cached ' + key + ' work'); }
     const events = JSON.parse(trace).traceEvents, main = new Set(events.filter(e => e.name === 'thread_name' && e.args?.name === 'CrRendererMain').map(e => e.pid + ':' + e.tid));
     const busy = events.filter(e => main.has(e.pid + ':' + e.tid) && e.ph === 'X' && e.name === 'RunTask').reduce((n,e) => n + e.dur, 0) / 1000;
     const back = await navigate(ids[0]);
     const reused = await evaluate(`${active}.contentWindow.__cacheIdentity==='original'`);
-    assert.equal(reused, limit > 0); assert.equal(back.documentRequests, limit ? 0 : 1);
+    assert.equal(reused, multi); assert.equal(back.documentRequests, multi ? 0 : 1);
     assert.deepEqual(errors, [], 'production replay page errors');
-    return { cacheLimit: limit, initial, hiddenDelta: limit ? hiddenDelta : null, retainedFrames: await evaluate(`document.querySelectorAll('#frames > iframe').length`),
+    assert.equal(await evaluate(`document.querySelectorAll('#frames > iframe').length`), multi ? 2 : 1, 'no leaked frames after return');
+    return { cacheLimit: limit, initial, hiddenDelta: multi ? hiddenDelta : null, retainedFrames: await evaluate(`document.querySelectorAll('#frames > iframe').length`),
       idle10s: { taskMs: +((metricsAfter.TaskDuration-metricsBefore.TaskDuration)*1000).toFixed(2), layoutMs: +((metricsAfter.LayoutDuration-metricsBefore.LayoutDuration)*1000).toFixed(2), styleMs: +((metricsAfter.RecalcStyleDuration-metricsBefore.RecalcStyleDuration)*1000).toFixed(2), traceRendererRunTaskMs: +busy.toFixed(2) }, returnSwitch: back, reused };
   } finally {
     if (chrome) {
@@ -188,9 +197,10 @@ test('production replay: cached return avoids document reload and hidden descend
       assert.equal(response.status, 200);
       snapshots.set(route, { status: response.status, headers: response.headers, body: Buffer.from(await response.arrayBuffer()) });
     }
-    const off = await measure(executable, origin, ids, 0, root, snapshots), on = await measure(executable, origin, ids, 5, root, snapshots);
+    const off = await measure(executable, origin, ids, 0, root, snapshots), production = await measure(executable, origin, ids, 1, root, snapshots), on = await measure(executable, origin, ids, 2, root, snapshots);
     assert.equal(off.initial.topics, on.initial.topics, 'identical captured board revision');
-    console.log('SESSION_CACHE_MEASUREMENT ' + JSON.stringify({ method: 'frozen production HTML replay + 1Hz event ping; actual source runtime; 500ms quiet after last height/long task; 10s Chrome timeline/CDP idle, no screenshots/CPU profiler; GET-only source', off, on }));
+    assert.equal(off.initial.topics, production.initial.topics, 'identical captured board revision');
+    console.log('SESSION_CACHE_MEASUREMENT ' + JSON.stringify({ method: 'frozen production HTML replay + 1Hz event ping; actual source runtime; 500ms quiet after last height/long task; 10s Chrome timeline/CDP idle, no screenshots/CPU profiler; GET-only source', off, production, on }));
   } finally {
     await fs.promises.rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 });
     try { fs.rmdirSync(parent); } catch (e) { if (e.code !== 'ENOTEMPTY' && e.code !== 'ENOENT') throw e; }

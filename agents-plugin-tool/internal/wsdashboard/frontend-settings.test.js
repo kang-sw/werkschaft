@@ -436,6 +436,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   vm.runInContext(holdConfirmSource, ctx);
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
+  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -646,6 +647,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   });
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
+  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -1289,6 +1291,7 @@ test("agy subagent settings DOM lifecycle: renderRow lock badge, makeSubmit togg
     vm.createContext(ctx);
     vm.runInContext(rowsSource, ctx);
     vm.runInContext(tierMatrixSource, ctx);
+    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
     vm.runInContext(source, ctx);
     await flush();
 
@@ -1604,7 +1607,7 @@ test("tier routing is its own settings page with the expose toggle and guidance 
   ]);
   assert.equal(catalog.filter(spec => spec.section === "agents" && spec.key.startsWith("agent.tier_")).length, 0);
   const source = read("dashboard-settings.js");
-  assert.match(source, /var sections = \["workflow", "agents", "tier_routing", "account",/);
+  assert.match(source, /var sections = \["workflow", "prompts", "agents", "tier_routing", "profiles", "account",/);
   const keys = [
     "js.settings.section.tier_routing",
     "js.settings.section_note.tier_routing",
@@ -1707,6 +1710,7 @@ test("tier routing page hides agent.tier_aliases and offers a clear banner only 
     vm.createContext(ctx);
     vm.runInContext(rowsSource, ctx);
     vm.runInContext(tierMatrixSource, ctx);
+    vm.runInContext(read("dashboard-settings-nav.js"), ctx);
     vm.runInContext(source, ctx);
     await flush();
     const nav = name => sectionsNav.querySelectorAll("[data-settings-section]").find(b => b.dataset.settingsSection === name);
@@ -1985,6 +1989,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   vm.runInContext(holdConfirmSource, ctx);
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
+  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
@@ -2245,6 +2250,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   });
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
+  vm.runInContext(read("dashboard-settings-nav.js"), ctx);
   vm.runInContext(companionSource, ctx);
   vm.runInContext(settingsSource, ctx);
   await flush();
