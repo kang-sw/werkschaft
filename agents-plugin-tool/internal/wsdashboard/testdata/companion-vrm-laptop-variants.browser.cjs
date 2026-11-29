@@ -112,7 +112,7 @@ async function composeGrid(browser, outPath, title, panels, cols) {
       if (beat === 'working') {
         await page.waitForFunction(() => {
           const st = window.WsCompanion.getCoLeadState();
-          return st && Math.abs(st.liveLaptopOffsetX - st.laptopDirDx) < 3e-4 && Math.abs(st.dirWeight - ({ left: -1, center: 0, right: 1 })[st.workingDir]) < 1e-3;
+          return st && Math.abs(st.liveLaptopOffsetX) < 1e-4 && st.dirWeight === 0;
         }, null, { timeout: 15000, polling: 'raf' });
       }
       return page.evaluate(() => {
@@ -134,8 +134,9 @@ async function composeGrid(browser, outPath, title, panels, cols) {
           assert.equal(st.workingDir, side, `${tag} ${beat} ${side}: override pins the work side`);
           assert.equal(st.swapDir, dir, `${tag} ${beat} ${side}: pull-out direction follows the work side`);
           const x = st.liveLaptopOffsetX;
-          if (dir === 0) assert.ok(Math.abs(x) < 0.004, `${tag} ${beat} center: laptop on the midline (dx ${x})`);
-          else assert.equal(Math.sign(x), dir, `${tag} ${beat} ${side}: laptop on its side (dx ${x})`);
+          if (beat === 'working') assert.ok(Math.abs(x) < 1e-4 && st.dirWeight === 0, `${tag} working ${side}: steady working stays centered (dx ${x})`);
+          else if (dir === 0) assert.ok(Math.abs(x) < 0.004, `${tag} ${beat} center: laptop on the midline (dx ${x})`);
+          else assert.equal(Math.sign(x), dir, `${tag} ${beat} ${side}: laptop pulled out on its side (dx ${x})`);
           const entry = { dx: x, dy: st.liveLaptopOffsetY, duck: st.duckWeight, dirWeight: st.dirWeight, laptopDirDx: st.laptopDirDx, dirDxMax: st.dirDxMax, laptopHidden: st.laptopHidden };
           if (beat === 'working') {
             assert.ok(Math.abs(st.laptopDirDx) <= st.dirDxMax + 1e-4, `${tag} working ${side}: slide clamped to dirDxMax`);
@@ -154,8 +155,8 @@ async function composeGrid(browser, outPath, title, panels, cols) {
           }
         }
       }
-      const wl = rec['working-left'].dx, wr = rec['working-right'].dx;
-      assert.ok(Math.abs(wl + wr) < 1e-3, `${tag}: working slides mirror (${wl} vs ${wr})`);
+      const sl = rec['swap-out-left'].dx, sr = rec['swap-out-right'].dx;
+      assert.ok(Math.abs(sl + sr) < 2e-3, `${tag}: swap troughs mirror (${sl} vs ${sr})`);
       await page.evaluate(() => { window.WsCompanion.setWorkingDirOverride(null); window.WsCompanion.setCoLeadBeat('auto'); });
       if (shots && panels.length) await composeGrid(browser, path.join(shots, `contact-${tag}.png`), `${tag.toUpperCase()} laptop direction variants — rows: dive / heave / working · cols: left / center / right`, panels, 3);
     }
