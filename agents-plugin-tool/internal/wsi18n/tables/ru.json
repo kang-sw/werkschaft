@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "Не удалось загрузить память компаньона.",
   "js.settings.companion.memory.loading": "Загрузка памяти компаньона…",
   "js.settings.companion.memory.pending_badge": "Ожидает: {0}",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} байт · бюджет запуска Brain",
+  "js.settings.companion.memory.persona_bytes_over": "Больше 8 КиБ: в стартовый промпт Companion Brain попадут только первые {0} байт, остальное обрезается. Сохранить можно по-прежнему до 256 КиБ.",
   "js.settings.companion.memory.persona_hint": "Основная личность, стиль речи и лист персонажа. Пока вы не сохраните свой, используется выбранный официальный пресет, персона активного пакета или официальная по умолчанию; сохранённый persona.md никогда не перезаписывается автоматически.",
   "js.settings.companion.memory.persona_preset_done": "Выбран пресет «{0}».",
   "js.settings.companion.memory.persona_preset_replaces_custom": "Выбор пресета заменит ваш настроенный persona.md (удерживайте для подтверждения).",

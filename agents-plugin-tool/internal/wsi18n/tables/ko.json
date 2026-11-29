@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "컴패니언 메모리를 불러오지 못했습니다.",
   "js.settings.companion.memory.loading": "컴패니언 메모리를 불러오는 중…",
   "js.settings.companion.memory.pending_badge": "대기 {0}건",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1}바이트 · Brain 시작 예산",
+  "js.settings.companion.memory.persona_bytes_over": "8 KiB 초과: Companion Brain 시작 프롬프트에는 앞의 {0}바이트만 들어가고 나머지는 잘려요. 저장은 256 KiB까지 그대로 할 수 있어요.",
   "js.settings.companion.memory.persona_hint": "핵심 정체성, 말투, 캐릭터 시트예요. 직접 저장하기 전까지는 고른 공식 프리셋, 활성 팩의 페르소나, 또는 공식 기본값을 따르고, 저장한 persona.md는 자동으로 덮어쓰지 않아요.",
   "js.settings.companion.memory.persona_preset_done": "'{0}' 프리셋으로 바꿨어요.",
   "js.settings.companion.memory.persona_preset_replaces_custom": "프리셋을 고르면 직접 수정한 persona.md가 대체돼요(길게 눌러 확인).",

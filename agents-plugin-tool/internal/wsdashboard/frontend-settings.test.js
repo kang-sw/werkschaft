@@ -22,6 +22,41 @@ const preferenceWindow = {};
 vm.runInNewContext(read("dashboard-settings-preferences.js"), {window: preferenceWindow});
 const preferences = preferenceWindow.WsSettingsPreferences;
 
+test("persona.md byte meter counts UTF-8 bytes with and without TextEncoder", () => {
+  const samples = ["", "abc", "é", "가", "😀", "가나다😀ab", "a\u{1F468}‍\u{1F469}"];
+  for (const withEncoder of [true, false]) {
+    const win = { WsSettingsCompanionShared: { state: {} } };
+    const sandbox = { window: win };
+    if (withEncoder) sandbox.TextEncoder = TextEncoder;
+    vm.runInNewContext(read("dashboard-settings-companion-soul.js"), sandbox);
+    const soul = win.WsSettingsCompanionSoul;
+    assert.equal(soul.PERSONA_LAUNCH_BUDGET_BYTES, 8192);
+    for (const s of samples) {
+      assert.equal(soul.utf8ByteLength(s), Buffer.byteLength(s), `${withEncoder ? "encoder" : "fallback"}: ${JSON.stringify(s)}`);
+    }
+    assert.equal(soul.utf8ByteLength("가".repeat(3)), 9, "Korean syllables are 3 B");
+    assert.equal(soul.utf8ByteLength("😀😀"), 8, "emoji are 4 B");
+  }
+});
+
+test("persona.md byte meter matches TextEncoder on lone surrogates in both code paths", () => {
+  const samples = [
+    "abc", "é", "가", "😀",
+    "\uD800", "a\uD800", "\uD800a", "\uD800가", "\uD800\uD800", "\uD800é", "\uD800😀",
+    "\uDC00", "a\uDC00b", "\uDC00\uD800", "가􏿿가", "😀\uD83D"
+  ];
+  const enc = new TextEncoder();
+  for (const withEncoder of [true, false]) {
+    const win = { WsSettingsCompanionShared: { state: {} } };
+    const sandbox = { window: win, TextEncoder: withEncoder ? TextEncoder : undefined };
+    vm.runInNewContext(read("dashboard-settings-companion-soul.js"), sandbox);
+    const soul = win.WsSettingsCompanionSoul;
+    for (const s of samples) {
+      assert.equal(soul.utf8ByteLength(s), enc.encode(s).length, `${withEncoder ? "encoder" : "fallback"}: ${JSON.stringify(s)}`);
+    }
+  }
+});
+
 test("preference names follow the config key grammar and reject duplicates", () => {
   const keys = new Set(["preference.in-use"]);
   for (const name of ["default", "0", "1-a_2", "a_", "a--"]) {
@@ -1846,10 +1881,14 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
     personaInherited: false,
     presets: [
       { id: "official-default", name: "Companion", title: "Default", titleByLang: { en: "Default", ko: "기본" }, summary: "Warm colleague.", summaryByLang: { en: "Warm colleague." } },
+      { id: "crisp-partner", name: "Companion", title: "Crisp Partner", titleByLang: { en: "Crisp Partner", ko: "깔끔한 파트너" }, summary: "Dry, direct, and ultra-concise.", summaryByLang: { en: "Dry, direct, and ultra-concise." } },
+      { id: "chill-buddy", name: "Companion", title: "Chill Buddy", titleByLang: { en: "Chill Buddy", ko: "동네 친구" }, summary: "Best-friend vibe.", summaryByLang: { en: "Best-friend vibe." } },
       { id: "cheeky-imp", name: "Imp", title: "Cheeky Imp", titleByLang: { en: "Cheeky Imp" }, summary: "Playful.", summaryByLang: { en: "Playful." } },
-      { id: "crisp-partner", name: "Companion", title: "Crisp Partner", titleByLang: { en: "Crisp Partner", ko: "깔끔한 파트너" }, summary: "Dry, direct, and ultra-concise.", summaryByLang: { en: "Dry, direct, and ultra-concise." } }
+      { id: "loyal-marine", name: "Companion", title: "Loyal Marine", titleByLang: { en: "Loyal Marine", ko: "충성 해병" }, summary: "Reads orders back.", summaryByLang: { en: "Reads orders back." } },
+      { id: "lethargic", name: "Companion", title: "Low-Battery", titleByLang: { en: "Low-Battery", ko: "무기력" }, summary: "3% battery.", summaryByLang: { en: "3% battery." } }
     ],
     activePresetId: "official-default",
+    launchSheetBudgetBytes: 8192,
     profile: "Prefers brief status notes.\n",
     recentEntries: [
       { id: "se-1", ts: "2026-11-28T12:00:00Z", machine_id: "m-local1234", kind: "rapport", content: "Likes dark themes." }
@@ -1905,7 +1944,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
     window: win,
     document: doc,
     location: new URL("http://localhost:19544/settings?scope=global&section=companion_soul&frame=1"),
-    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent, TextEncoder,
     setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
     fetch: async (reqUrl, opts = {}) => {
       const url = String(reqUrl);
@@ -2013,7 +2052,16 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   assert.equal(content.querySelector('[data-companion-soul-save="persona.md"]').disabled, false);
   assert.ok(content.querySelector("[data-companion-persona-presets]"), "preset picker renders");
   assert.equal(content.querySelector('[data-companion-persona-preset="official-default"]').className.includes("active"), false);
-  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 3, "every preset renders a pick");
+  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 6, "every preset renders a pick");
+  for (const id of ["official-default", "crisp-partner", "chill-buddy", "cheeky-imp", "loyal-marine", "lethargic"]) {
+    assert.ok(content.querySelector(`[data-companion-persona-preset="${id}"]`), `preset ${id} renders a pick`);
+  }
+  // The persona.md byte meter is seeded on load and stays under budget.
+  const loadMeter = content.querySelector("[data-companion-persona-bytes]");
+  assert.equal(loadMeter?.dataset.bytes, String(Buffer.byteLength(soulState.persona)), "meter seeds UTF-8 bytes on load");
+  assert.ok(loadMeter.textContent.startsWith("js.settings.companion.memory.persona_bytes:"));
+  assert.equal(content.querySelector("[data-companion-persona-bytes-warn]").hidden, true, "no warning under budget");
+  assert.equal(content.querySelectorAll("[data-companion-persona-bytes]").length, 1, "only persona.md carries the meter");
   const resetBtn = content.querySelector("[data-companion-persona-reset]");
   assert.equal(resetBtn.getAttribute("data-hold-mode"), "bar", "persona reset uses bar WsHoldConfirm");
   resetBtn.click();
@@ -2061,6 +2109,36 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   assert.deepEqual(JSON.parse(crispCall.body), { action: "preset", soulId: "default", presetId: "crisp-partner" });
   assert.ok(content.querySelector('[data-companion-persona-preset="crisp-partner"]').className.includes("active"));
   assert.equal(content.querySelector('[data-companion-persona-preset="cheeky-imp"]').className.includes("active"), false);
+  // A preset pick reseeds the meter from the new persona.
+  assert.equal(content.querySelector("[data-companion-persona-bytes]").dataset.bytes, String(Buffer.byteLength("# Companion\n\n## Voice\nDry.\n")));
+
+  // 1d. The meter counts UTF-8 bytes live (Korean 3 B, emoji 4 B): exactly
+  // 8192 B does not warn, one byte past does, and Save still posts.
+  const byteEditor = content.querySelector('[data-companion-soul-editor="persona.md"]');
+  const byteMeter = content.querySelector("[data-companion-persona-bytes]");
+  const byteWarn = content.querySelector("[data-companion-persona-bytes-warn]");
+  byteEditor.value = "가".repeat(2730) + "ab"; // 8190 + 2 = 8192 B
+  byteEditor.dispatchEvent(new FakeEvent("input"));
+  assert.equal(byteMeter.dataset.bytes, "8192");
+  assert.equal(byteWarn.hidden, true, "exactly 8192 B is within budget");
+  assert.equal(byteMeter.classList.contains("over"), false);
+  byteEditor.value = "가".repeat(2730) + "a😀"; // 8190 + 1 + 4 = 8195 B
+  byteEditor.dispatchEvent(new FakeEvent("input"));
+  assert.equal(byteMeter.dataset.bytes, "8195");
+  assert.equal(byteWarn.hidden, false, "over 8192 B shows the warning");
+  assert.ok(byteMeter.classList.contains("over"));
+  assert.ok(byteWarn.textContent.startsWith("js.settings.companion.memory.persona_bytes_over:"));
+  const overSave = content.querySelector('[data-companion-soul-save="persona.md"]');
+  assert.equal(overSave.disabled, false, "over budget never blocks Save");
+  overSave.click();
+  await flush();
+  await flush();
+  await flush();
+  const overCall = calls.filter(c => c.url === "/api/companion/soul" && c.method === "POST" && JSON.parse(c.body).target === "persona.md" && !JSON.parse(c.body).action).pop();
+  assert.equal(Buffer.byteLength(JSON.parse(overCall.body).content), 8195, "over-budget persona.md is posted whole");
+  assert.equal(content.querySelector("[data-companion-memory-feedback]")?.dataset.companionMemoryFeedback, "ok");
+  assert.equal(content.querySelector("[data-companion-persona-bytes]").dataset.bytes, "8195", "reload reseeds the meter");
+  assert.equal(content.querySelector("[data-companion-persona-bytes-warn]").hidden, false);
 
   // 2. Saving profile.md with suspicious email triggers scrubber hold_pending notice and updates left-rail .cnt to 2.
   profileEditor.value = "Mail a@b.test";

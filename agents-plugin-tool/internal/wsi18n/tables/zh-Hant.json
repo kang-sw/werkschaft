@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "無法載入伴侶記憶。",
   "js.settings.companion.memory.loading": "正在載入伴侶記憶…",
   "js.settings.companion.memory.pending_badge": "{0} 項待審",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} 位元組 · Brain 啟動預算",
+  "js.settings.companion.memory.persona_bytes_over": "超過 8 KiB：Companion Brain 啟動提示詞只會帶入前 {0} 位元組，其餘部分會被截斷。仍可儲存最多 256 KiB。",
   "js.settings.companion.memory.persona_hint": "核心身分、語氣與角色設定。在你儲存自己的版本之前，它會沿用你選擇的官方預設集、目前外觀包的人設或官方預設；你儲存的 persona.md 永遠不會被自動覆蓋。",
   "js.settings.companion.memory.persona_preset_done": "已切換到「{0}」預設集。",
   "js.settings.companion.memory.persona_preset_replaces_custom": "選擇預設集會取代你自訂的 persona.md（長按確認）。",

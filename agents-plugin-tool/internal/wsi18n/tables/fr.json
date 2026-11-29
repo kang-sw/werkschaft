@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "Impossible de charger la mémoire du compagnon.",
   "js.settings.companion.memory.loading": "Chargement de la mémoire du compagnon…",
   "js.settings.companion.memory.pending_badge": "{0} en attente",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} octets · budget de lancement du Brain",
+  "js.settings.companion.memory.persona_bytes_over": "Plus de 8 Kio : seuls les {0} premiers octets atteignent le prompt de lancement du Companion Brain ; le reste est tronqué. Vous pouvez toujours enregistrer jusqu'à 256 Kio.",
   "js.settings.companion.memory.persona_hint": "Identité centrale, voix et fiche de caractère. Tant que vous n'enregistrez pas la vôtre, elle suit le modèle officiel choisi, la persona du pack actif ou le défaut officiel ; votre persona.md enregistré n'est jamais écrasé automatiquement.",
   "js.settings.companion.memory.persona_preset_done": "Modèle « {0} » sélectionné.",
   "js.settings.companion.memory.persona_preset_replaces_custom": "Choisir un modèle remplace votre persona.md personnalisé (maintenez pour confirmer).",

@@ -284,6 +284,12 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		OrchestrateWarning: func(string) string {
 			return "Harness has not been verified."
 		},
+		// The shell merges the active view's session into every settings
+		// URL, and /api/config/* refuses a session context it cannot read
+		// (configLayers), so the fixture's live sessions need a session layer.
+		Session: func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+			return wsconfigservice.SessionLayer{}, nil, "", true
+		},
 	}
 	backend.LoadCompanion = func() (CompanionConfig, error) {
 		cfg := initial
