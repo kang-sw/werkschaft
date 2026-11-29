@@ -53,8 +53,9 @@ async function applyJsBox(page, mode) {
     } else {
       isl.style.transition = 'none';
       isl.style.width = '500px'; isl.style.height = 'auto';
-      const w = isl.offsetWidth, h = document.getElementById('agpop').offsetHeight;
+      const w = isl.offsetWidth;
       isl.style.setProperty('--ag-fw', w + 'px');
+      const h = document.getElementById('agpop').offsetHeight;
       isl.style.width = w + 'px'; isl.style.height = h + 'px';
     }
   }, mode);
@@ -66,7 +67,7 @@ async function run(theme) {
   const errors = [];
   try {
     for (const mode of ['compact', 'full']) {
-      for (const width of [360, 460]) {
+      for (const width of [340, 400, 540]) { // panes of 320 / 380 / 520px
         const page = await browser.newPage({ viewport: { width, height: 700 } });
         page.on('pageerror', e => errors.push('pageerror: ' + e.message));
         await page.setContent(html(theme, mode));
@@ -87,9 +88,35 @@ async function run(theme) {
         } else {
           assert.ok(m.pop.w >= 280 && m.pop.r <= m.i.r + 0.5 && m.pop.l >= m.i.l - 0.5, `full popover fits the island: ${JSON.stringify(m)}`);
           assert.ok(!m.popOverflow, 'full popover has no horizontal overflow');
-          assert.ok(m.i.w <= width - 20, 'full popover fits the compact pane');
+          assert.ok(m.i.w <= width - 20 - 16 + 0.5, 'full popover fits the compact pane');
+          // .agpop is pinned to --ag-fw: it must not follow the island's animated
+          // width (agWatch observes .agpop, so that would loop agMeasure).
+          const pin = await page.evaluate(() => {
+            const isl = document.getElementById('agisland'), pop = document.getElementById('agpop');
+            const fw = parseFloat(isl.style.getPropertyValue('--ag-fw'));
+            const prev = isl.style.width;
+            isl.style.transition = 'none'; isl.style.width = '120px';
+            const w = pop.getBoundingClientRect().width;
+            isl.style.width = prev;
+            return { fw, w };
+          });
+          assert.ok(Math.abs(pin.w - pin.fw) < 1, `agpop stays at --ag-fw while the island width changes: ${JSON.stringify(pin)}`);
         }
-        if (width === 360 && theme === 'dark' && shots) {
+        if (mode === 'compact') {
+          // a wide HUD stays clamped inside the pane, also while hovered
+          await page.evaluate(n => { document.querySelector('.hud-canvas').innerHTML = n; }, hudNodes(16));
+          await page.evaluate(() => { const i = document.getElementById('agisland'); i.style.width = ''; i.style.height = ''; });
+          await applyJsBox(page, 'compact');
+          await page.hover('#agisland');
+          await page.waitForTimeout(250);
+          const hv = await page.evaluate(() => { const g = document.getElementById('grid').getBoundingClientRect(), i = document.getElementById('agisland').getBoundingClientRect(); return { gl: g.left, gr: g.right, il: i.left, ir: i.right }; });
+          assert.ok(hv.il >= hv.gl && hv.ir <= hv.gr + 0.5, `hovered wide HUD stays in the pane: ${JSON.stringify(hv)}`);
+          await page.mouse.move(0, 690);
+          await page.evaluate(n => { document.querySelector('.hud-canvas').innerHTML = n; }, hudNodes(4));
+          await page.evaluate(() => { const i = document.getElementById('agisland'); i.style.width = ''; i.style.height = ''; });
+          await applyJsBox(page, 'compact');
+        }
+        if (width === 400 && theme === 'dark' && shots) {
           fs.mkdirSync(shots, { recursive: true });
           await page.screenshot({ path: path.join(shots, mode === 'compact' ? 'compact-subagent-pill.png' : 'compact-subagent-full.png') });
         }
@@ -103,9 +130,14 @@ async function run(theme) {
           assert.ok(t.contentW >= 150, `tool summary content is readable (${JSON.stringify(t)})`);
           assert.match(t.text, /15 tool calls/);
           assert.ok(t.countW >= 60, 'tool count is not crushed');
+          assert.ok(t.tokVisible, 'token total is visible');
           assert.ok(t.contentR <= t.timeX + 0.5, 'content does not run under the time');
           assert.ok(t.chevR <= t.sumR + 0.5, 'chevron stays inside the row');
-          if (width === 360 && theme === 'dark' && shots) await page.locator('.d-turn').screenshot({ path: path.join(shots, 'compact-toolrow.png') });
+          // idle hides the island in the compact frame
+          await page.evaluate(() => document.getElementById('agisland').setAttribute('data-mode', 'idle'));
+          assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('agisland')).display), 'none', 'idle island is hidden');
+          await page.evaluate(() => document.getElementById('agisland').setAttribute('data-mode', 'compact'));
+          if (width === 400 && theme === 'dark' && shots) await page.locator('.d-turn').screenshot({ path: path.join(shots, 'compact-toolrow.png') });
         }
         await page.close();
       }

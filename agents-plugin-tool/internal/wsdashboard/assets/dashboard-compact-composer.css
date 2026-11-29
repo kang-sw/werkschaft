@@ -169,7 +169,7 @@
 :root[data-compact="1"] .composer .ctx-tip { bottom: calc(100% + 6px); right: 0; left: auto; }
 
 /* the subagent HUD island floats top-right over the log instead of a bar above the card */
-:root[data-compact="1"] .dgrid.live > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; max-width: calc(100% - 20px); z-index: 16; }
+:root[data-compact="1"] .dgrid.live > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; max-width: calc(100% - 16px); z-index: 16; }
 
 @media (prefers-reduced-motion: reduce) {
   .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc,
