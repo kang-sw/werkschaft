@@ -27,21 +27,22 @@ func TestResolveAssetPinnedTable(t *testing.T) {
 		sha256       string
 		kind         ArchiveKind
 		bin          string
+		topPrefix    string
 	}{
-		{"darwin", "arm64", "pi-darwin-arm64.tar.gz", "56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b", ArchiveTarGz, "pi"},
-		{"darwin", "amd64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi"},
-		{"darwin", "x64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi"},
-		{"linux", "amd64", "pi-linux-x64.tar.gz", "811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5", ArchiveTarGz, "pi"},
-		{"linux", "arm64", "pi-linux-arm64.tar.gz", "42805cd5615952fcbbfc9c56b04f8feb84395134952e169a6cdc8d7676975666", ArchiveTarGz, "pi"},
-		{"windows", "amd64", "pi-windows-x64.zip", "e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8", ArchiveZip, "pi.exe"},
-		{"windows", "arm64", "pi-windows-arm64.zip", "e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77", ArchiveZip, "pi.exe"},
+		{"darwin", "arm64", "pi-darwin-arm64.tar.gz", "56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b", ArchiveTarGz, "pi", "pi"},
+		{"darwin", "amd64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi", "pi"},
+		{"darwin", "x64", "pi-darwin-x64.tar.gz", "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50", ArchiveTarGz, "pi", "pi"},
+		{"linux", "amd64", "pi-linux-x64.tar.gz", "811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5", ArchiveTarGz, "pi", "pi"},
+		{"linux", "arm64", "pi-linux-arm64.tar.gz", "42805cd5615952fcbbfc9c56b04f8feb84395134952e169a6cdc8d7676975666", ArchiveTarGz, "pi", "pi"},
+		{"windows", "amd64", "pi-windows-x64.zip", "e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8", ArchiveZip, "pi.exe", ""},
+		{"windows", "arm64", "pi-windows-arm64.zip", "e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77", ArchiveZip, "pi.exe", ""},
 	}
 	for _, tc := range cases {
 		spec, err := ResolveAsset(tc.goos, tc.goarch)
 		if err != nil {
 			t.Fatalf("ResolveAsset(%s, %s): %v", tc.goos, tc.goarch, err)
 		}
-		if spec.Filename != tc.filename || spec.SHA256 != tc.sha256 || spec.ArchiveKind != tc.kind || spec.BinaryName != tc.bin {
+		if spec.Filename != tc.filename || spec.SHA256 != tc.sha256 || spec.ArchiveKind != tc.kind || spec.BinaryName != tc.bin || spec.TopPrefix != tc.topPrefix {
 			t.Errorf("ResolveAsset(%s, %s) = %+v", tc.goos, tc.goarch, spec)
 		}
 	}
@@ -185,6 +186,7 @@ func TestInstallTarGzPreservesAssetsAndAtomicReady(t *testing.T) {
 		SHA256:      digest,
 		ArchiveKind: ArchiveTarGz,
 		BinaryName:  "pi",
+		TopPrefix:   "pi",
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -268,15 +270,19 @@ func TestInstallTarGzPreservesAssetsAndAtomicReady(t *testing.T) {
 }
 
 func TestInstallZipPreservesAssets(t *testing.T) {
+	// Upstream v1.5.2 Windows .zip archives are flat at the archive root (no "pi/" wrapper).
 	archive, digest := buildZip(t, []zipEntry{
-		{name: "pi/", dir: true},
-		{name: "pi/pi.exe", mode: 0o755, body: "MZ-FAKE-PE"},
-		{name: "pi/package.json", body: `{"name":"pi"}`},
-		{name: "pi/photon_rs_bg.wasm", body: "WASM"},
-		{name: "pi/theme/", dir: true},
-		{name: "pi/theme/light.json", body: `{}`},
-		{name: "pi/native/", dir: true},
-		{name: "pi/native/addon.node", body: "dll"},
+		{name: "pi.exe", mode: 0o755, body: "MZ-FAKE-PE"},
+		{name: "package.json", body: `{"name":"pi"}`},
+		{name: "photon_rs_bg.wasm", body: "WASM"},
+		{name: "theme/", dir: true},
+		{name: "theme/light.json", body: `{}`},
+		{name: "export-html/", dir: true},
+		{name: "export-html/template.html", body: "<html></html>"},
+		{name: "assets/", dir: true},
+		{name: "assets/icon.txt", body: "icon"},
+		{name: "native/", dir: true},
+		{name: "native/addon.node", body: "dll"},
 	})
 	spec := AssetSpec{
 		GOOS:        "windows",
@@ -285,6 +291,7 @@ func TestInstallZipPreservesAssets(t *testing.T) {
 		SHA256:      digest,
 		ArchiveKind: ArchiveZip,
 		BinaryName:  "pi.exe",
+		TopPrefix:   "",
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -307,7 +314,16 @@ func TestInstallZipPreservesAssets(t *testing.T) {
 	if !strings.HasSuffix(m.BinaryPath(), "pi.exe") {
 		t.Fatalf("BinaryPath = %q, want pi.exe suffix", m.BinaryPath())
 	}
-	for _, rel := range []string{"pi.exe", "package.json", "photon_rs_bg.wasm", "theme/light.json", "native/addon.node", readyMarkerName} {
+	for _, rel := range []string{
+		"pi.exe",
+		"package.json",
+		"photon_rs_bg.wasm",
+		"theme/light.json",
+		"export-html/template.html",
+		"assets/icon.txt",
+		"native/addon.node",
+		readyMarkerName,
+	} {
 		if _, err := os.Stat(filepath.Join(m.InstallDir(), filepath.FromSlash(rel))); err != nil {
 			t.Errorf("missing extracted zip file %s: %v", rel, err)
 		}
@@ -352,7 +368,7 @@ func TestReinstallOverPopulatedDirAndRollbackOnSwapFailure(t *testing.T) {
 		return AssetSpec{
 			GOOS: "darwin", GOARCH: "arm64",
 			Filename: "pi-darwin-arm64.tar.gz", SHA256: d,
-			ArchiveKind: ArchiveTarGz, BinaryName: "pi",
+			ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
 		}, nil
 	}
 
@@ -410,7 +426,7 @@ func TestSHA256MismatchRejection(t *testing.T) {
 	spec := AssetSpec{
 		GOOS: "linux", GOARCH: "amd64",
 		Filename: "pi-linux-x64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi",
+		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
 	}
 
 	t.Run("tampered SHA256SUMS", func(t *testing.T) {
@@ -522,33 +538,65 @@ func TestArchivePathTraversalAndSymlinkEscapeRejected(t *testing.T) {
 			if err := os.MkdirAll(staging, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := extractArchive(arch, ArchiveTarGz, staging, "pi"); err == nil {
+			if err := extractArchive(arch, ArchiveTarGz, "pi", staging, "pi"); err == nil {
 				t.Fatalf("expected error for unsafe tar case %s", tc.name)
 			}
 		})
 	}
 
 	zipCases := []struct {
-		name    string
-		entries []zipEntry
+		name      string
+		topPrefix string
+		entries   []zipEntry
 	}{
-		{"dotdot", []zipEntry{{name: "pi/../../evil.txt", body: "x"}}},
-		{"absolute", []zipEntry{{name: "/etc/evil", body: "x"}}},
-		{"drive prefix", []zipEntry{{name: "C:\\evil.exe", body: "x"}}},
-		{"escaping symlink", []zipEntry{
+		// Prefixed ("pi/") rejection cases.
+		{"prefixed/outside prefix", "pi", []zipEntry{{name: "pi.exe", body: "x"}}},
+		{"prefixed/dotdot", "pi", []zipEntry{{name: "pi/../../evil.txt", body: "x"}}},
+		{"prefixed/absolute", "pi", []zipEntry{{name: "/etc/evil", body: "x"}}},
+		{"prefixed/drive prefix", "pi", []zipEntry{{name: "C:\\evil.exe", body: "x"}}},
+		{"prefixed/escaping symlink", "pi", []zipEntry{
 			{name: "pi/pi.exe", body: "ok"},
 			{name: "pi/link", mode: os.ModeSymlink | 0o777, body: "../../outside"},
 		}},
-		{"chained symlink dir traversal", []zipEntry{
+		{"prefixed/chained symlink dir traversal", "pi", []zipEntry{
 			{name: "pi/pi.exe", body: "ok"},
 			{name: "pi/a/b/s1", mode: os.ModeSymlink | 0o777, body: ".."},
 			{name: "pi/a/b/s1/s2", mode: os.ModeSymlink | 0o777, body: "../.."},
 			{name: "pi/a/b/s1/s2/evil.txt", body: "pwned"},
 		}},
-		{"forward-referenced chained symlink escape", []zipEntry{
+		{"prefixed/forward-referenced chained symlink escape", "pi", []zipEntry{
 			{name: "pi/pi.exe", body: "ok"},
 			{name: "pi/x/y/z/s2", mode: os.ModeSymlink | 0o777, body: "s1/../.."},
 			{name: "pi/x/y/z/s1", mode: os.ModeSymlink | 0o777, body: "../.."},
+		}},
+		// Flat ("") rejection cases matching Windows zip layout.
+		{"flat/dotdot", "", []zipEntry{{name: "../evil.txt", body: "x"}}},
+		{"flat/nested dotdot", "", []zipEntry{{name: "theme/../../evil.txt", body: "x"}}},
+		{"flat/absolute slash", "", []zipEntry{{name: "/etc/evil", body: "x"}}},
+		{"flat/absolute backslash", "", []zipEntry{{name: `\Windows\evil.dll`, body: "x"}}},
+		{"flat/drive abs", "", []zipEntry{{name: `C:\evil.exe`, body: "x"}}},
+		{"flat/drive rel", "", []zipEntry{{name: "C:evil.exe", body: "x"}}},
+		{"flat/nested drive rel", "", []zipEntry{{name: "theme/C:evil.exe", body: "x"}}},
+		{"flat/nul byte", "", []zipEntry{{name: "pi\x00.exe", body: "x"}}},
+		{"flat/missing binary", "", []zipEntry{{name: "package.json", body: "{}"}}},
+		{"flat/escaping symlink", "", []zipEntry{
+			{name: "pi.exe", body: "ok"},
+			{name: "link", mode: os.ModeSymlink | 0o777, body: "../../outside"},
+		}},
+		{"flat/drive symlink", "", []zipEntry{
+			{name: "pi.exe", body: "ok"},
+			{name: "link", mode: os.ModeSymlink | 0o777, body: `C:\Windows\System32\cmd.exe`},
+		}},
+		{"flat/chained symlink dir traversal", "", []zipEntry{
+			{name: "pi.exe", body: "ok"},
+			{name: "a/b/s1", mode: os.ModeSymlink | 0o777, body: ".."},
+			{name: "a/b/s1/s2", mode: os.ModeSymlink | 0o777, body: "../.."},
+			{name: "a/b/s1/s2/evil.txt", body: "pwned"},
+		}},
+		{"flat/forward-referenced chained symlink escape", "", []zipEntry{
+			{name: "pi.exe", body: "ok"},
+			{name: "x/y/z/s2", mode: os.ModeSymlink | 0o777, body: "s1/../.."},
+			{name: "x/y/z/s1", mode: os.ModeSymlink | 0o777, body: "../.."},
 		}},
 	}
 	for _, tc := range zipCases {
@@ -563,7 +611,7 @@ func TestArchivePathTraversalAndSymlinkEscapeRejected(t *testing.T) {
 			if err := os.MkdirAll(staging, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := extractArchive(arch, ArchiveZip, staging, "pi.exe"); err == nil {
+			if err := extractArchive(arch, ArchiveZip, tc.topPrefix, staging, "pi.exe"); err == nil {
 				t.Fatalf("expected error for unsafe zip case %s", tc.name)
 			}
 		})
@@ -575,7 +623,7 @@ func TestSingleFlightConcurrentInstall(t *testing.T) {
 	spec := AssetSpec{
 		GOOS: "darwin", GOARCH: "arm64",
 		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi",
+		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
 	}
 
 	started := make(chan struct{})
@@ -636,7 +684,7 @@ func TestSingleFlightWaiterCancellationAllowsNewInstall(t *testing.T) {
 	spec := AssetSpec{
 		GOOS: "darwin", GOARCH: "arm64",
 		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi",
+		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
 	}
 
 	firstEntered := make(chan struct{})
@@ -713,7 +761,7 @@ func TestInMemoryReadinessCacheAndUninstall(t *testing.T) {
 	spec := AssetSpec{
 		GOOS: "darwin", GOARCH: "arm64",
 		Filename: "pi-darwin-arm64.tar.gz", SHA256: digest,
-		ArchiveKind: ArchiveTarGz, BinaryName: "pi",
+		ArchiveKind: ArchiveTarGz, BinaryName: "pi", TopPrefix: "pi",
 	}
 	var httpHits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

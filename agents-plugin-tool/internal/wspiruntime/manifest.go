@@ -32,6 +32,7 @@ type AssetSpec struct {
 	SHA256      string
 	ArchiveKind ArchiveKind
 	BinaryName  string
+	TopPrefix   string
 }
 
 // pinnedAssets holds the verbatim SHA256SUMS table for earendil-works/pi v1.5.2.
@@ -45,6 +46,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b",
 		ArchiveKind: ArchiveTarGz,
 		BinaryName:  "pi",
+		TopPrefix:   "pi",
 	},
 	"darwin/amd64": {
 		GOOS:        "darwin",
@@ -53,6 +55,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "f997a088613514ac97d913aeea7642094d84fe6d46854ff7e64e2c12e536dc50",
 		ArchiveKind: ArchiveTarGz,
 		BinaryName:  "pi",
+		TopPrefix:   "pi",
 	},
 	"linux/amd64": {
 		GOOS:        "linux",
@@ -61,6 +64,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5",
 		ArchiveKind: ArchiveTarGz,
 		BinaryName:  "pi",
+		TopPrefix:   "pi",
 	},
 	"linux/arm64": {
 		GOOS:        "linux",
@@ -69,6 +73,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "42805cd5615952fcbbfc9c56b04f8feb84395134952e169a6cdc8d7676975666",
 		ArchiveKind: ArchiveTarGz,
 		BinaryName:  "pi",
+		TopPrefix:   "pi",
 	},
 	"windows/amd64": {
 		GOOS:        "windows",
@@ -77,6 +82,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8",
 		ArchiveKind: ArchiveZip,
 		BinaryName:  "pi.exe",
+		TopPrefix:   "",
 	},
 	"windows/arm64": {
 		GOOS:        "windows",
@@ -85,6 +91,7 @@ var pinnedAssets = map[string]AssetSpec{
 		SHA256:      "e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77",
 		ArchiveKind: ArchiveZip,
 		BinaryName:  "pi.exe",
+		TopPrefix:   "",
 	},
 }
 
