@@ -1,10 +1,9 @@
 "use strict";
-// Behavior tests for the permanent Home setup and guide card
+// Behavior tests for the permanent Home three-step Setup card
 // (dashboard-onboarding*.js): the chapter math, the local-only boot gate and
 // the Home rail mark, the card with its table of contents and live marks,
 // revalidation, the Harnesses chapter with the in-card agy sign-in poll (and
-// its pause while the card cannot be seen), the Companion tiers, the Guide
-// chapters, and teardown. The tour and the shell runner live in
+// its pause while the card cannot be seen), the Companion tiers, and teardown. The tour and the shell runner live in
 // onboarding-tour.test.cjs; the live page runs in onboarding.browser.cjs.
 const test = require("node:test");
 const assert = require("node:assert/strict");

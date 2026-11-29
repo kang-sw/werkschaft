@@ -414,10 +414,15 @@
   // reveal focuses the new chapter's title and scrolls the chapter body back
   // to its top (Next at the end of a long chapter).
   P.reveal = function () {
-    var parts = this.parts;
+    var parts = this.parts, landing = this.landing;
     var title = parts && parts.body.querySelector(".wob-step-title");
     if (title && typeof title.focus === "function") { title.setAttribute("tabindex", "-1"); try { title.focus({ preventScroll: true }); } catch (_) {} }
     parts.body.scrollTop = 0;
+    // Phone width: the body does not scroll itself, the landing does.
+    try {
+      var top = parts.root.getBoundingClientRect().top, box = landing.getBoundingClientRect().top;
+      if (landing.scrollHeight > landing.clientHeight && top < box) landing.scrollTop += top - box - 16;
+    } catch (_) {}
   };
   P.disposeStep = function () {
     var s = this.stepApi;

@@ -20,8 +20,8 @@ async function settle(page) {
   await page.frameLocator(on).locator('body').evaluate(frames);
 }
 
-// fullShot saves the viewport; the viewport-fitted card never needs the
-// landing's scroll height.
+// fullShot saves the viewport: the viewport-fitted card needs no taller
+// capture than the window.
 async function fullShot(page, name) {
   if (!shots) return;
   await settle(page);
