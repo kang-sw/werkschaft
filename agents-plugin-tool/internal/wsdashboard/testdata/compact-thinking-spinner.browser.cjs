@@ -8,7 +8,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, shotDir] = process.argv.slice(2);
 
 (async () => {
-  fs.mkdirSync(shotDir, { recursive: true });
+  if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
   const browser = await chromium.launch({ headless: true });
   try {
     const ctx = await browser.newContext({ viewport: { width: 380, height: 640 }, colorScheme: 'dark', reducedMotion: 'no-preference' });
@@ -33,7 +33,13 @@ const [base, shotDir] = process.argv.slice(2);
     const frame = await (await page.waitForSelector('#cf')).contentFrame();
     await frame.waitForSelector('#r-convlive .clive .activity');
     await frame.waitForSelector('.d-conv-motion-overlay:not([hidden])');
-    await page.waitForTimeout(600);
+    await frame.waitForFunction(() => {
+      const c = document.querySelector('.d-conv-motion-overlay canvas');
+      if (!c || !c.width || !c.height) return false;
+      const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] > 12) return true;
+      return false;
+    });
     const m = await frame.evaluate(() => {
       const r = el => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
       const ov = document.querySelector('.d-conv-motion-overlay');
@@ -62,7 +68,7 @@ const [base, shotDir] = process.argv.slice(2);
     assert.ok(m.spin.w > 0 && m.spin.y >= m.overlay.y && m.spin.y + m.spin.h <= m.overlay.y + m.overlay.h, 'spin anchor inside overlay');
     assert.ok(m.total > 20, 'canvas painted ink: ' + m.total);
     assert.ok(m.near > 10, 'ink aligned with .activity spin anchor: ' + m.near);
-    await page.screenshot({ path: path.join(shotDir, '01-compact-thinking-spinner.png') });
+    if (shotDir) await page.screenshot({ path: path.join(shotDir, '01-compact-thinking-spinner.png') });
     assert.deepEqual(errors, [], 'no console errors');
     console.log('OK');
   } finally {

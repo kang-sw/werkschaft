@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,10 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+func TestCompanionDogfoodFixesNodeSuite(t *testing.T) {
+	runNodeTestSuite(t, "testdata/companion-dogfood-fixes.test.cjs")
+}
+
 // TestCompactThinkingSpinnerBrowser mounts /s/<rid>?frame=1&compact=1 (the
 // Companion chat) during a thinking turn: the Extra Motion overlay must keep a
 // non-zero box over the feed and its canvas must paint aligned with .activity.
@@ -17,6 +22,7 @@ func TestCompactThinkingSpinnerBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
+	ensurePlaywrightBrowsersPath(t)
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	dir := t.TempDir()
 	project := t.TempDir()
@@ -45,11 +51,12 @@ func TestCompactThinkingSpinnerBrowser(t *testing.T) {
 		return d.Index().Loaded() && ok
 	})
 	shots := os.Getenv("WS_COMPACT_SPINNER_SHOTS")
-	if shots == "" {
-		shots = filepath.Join(os.TempDir(), "ws-companion-dogfood-qa")
+	if shots != "" && !filepath.IsAbs(shots) {
+		t.Fatal("WS_COMPACT_SPINNER_SHOTS must be absolute")
 	}
-	cmd := exec.Command("node", "testdata/compact-thinking-spinner.browser.cjs", endpointURL(d.Endpoint(), ""), shots)
-	out, err := cmd.CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/compact-thinking-spinner.browser.cjs", endpointURL(d.Endpoint(), ""), shots).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("compact thinking spinner browser: %v", err)

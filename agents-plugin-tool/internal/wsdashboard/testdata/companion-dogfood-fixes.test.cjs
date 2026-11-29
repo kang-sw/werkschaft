@@ -30,11 +30,18 @@ test("compact CSS overlays the motion canvas over the flex column without :has("
   assert.match(read("dashboard-conv-motion.css"), /grid-area:\s*convo/);
 });
 
-test("stage gates awayDoze and dozing on an active phone", () => {
+test("stage gates awayDoze and dozing on an active phone (real source lines)", () => {
   const src = read("dashboard-companion-stage.js");
-  assert.match(src, /const phoneBusy = Boolean\(co\?\.phoneMode && co\.phoneMode !== "desk"\)/);
-  assert.match(src, /const awayDoze = !phoneBusy && S\.userAway/);
-  assert.match(src, /S\.dozing = !phoneBusy && \(awayDoze/);
+  const a = src.match(/const phoneBusy = [^\n]*\n\s*const awayDoze = [^\n]*/);
+  const d = src.match(/S\.dozing = [^\n]*/);
+  assert.ok(a && d, "the doze lines are found");
+  const run = (co, S) => JSON.parse(vm.runInNewContext(`${a[0]}\n${d[0]}\nJSON.stringify({ phoneBusy, awayDoze, dozing: S.dozing })`, { co, S, idleMs: 0 }));
+  const base = () => ({ userAway: true, now: 10000, dozeWakeUntil: 0, dozing: true, posture: { activity: "idle" } });
+  assert.deepEqual(run({ phoneMode: "typing" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
+  assert.deepEqual(run({ phoneMode: "pickup" }, base()), { phoneBusy: true, awayDoze: false, dozing: false });
+  assert.deepEqual(run({ phoneMode: "desk" }, base()), { phoneBusy: false, awayDoze: true, dozing: true });
+  assert.deepEqual(run(null, base()), { phoneBusy: false, awayDoze: true, dozing: true }, "no co-lead state stays safe");
+  assert.deepEqual(run(undefined, base()), { phoneBusy: false, awayDoze: true, dozing: true });
 });
 
 test("phoneWake resets busy/idle timers and extends the wake window", () => {
@@ -73,6 +80,47 @@ test("reflex user-send wakes the stage even without a rig", () => {
 
 test("messenger relays frame presence and sends as ws-shell-activity", () => {
   const src = read("dashboard-companion-messenger-control.js");
-  assert.match(src, /data\.wsShell === "press" \|\| data\.wsShell === "activity" \|\| data\.wsShell === "key"/);
-  assert.match(src, /wsCompanionCompact === "user-send"\) \{\s*try \{ docRef\(\)\?\.dispatchEvent\(new CustomEvent\("ws-shell-activity"\)\)/);
+  const m = src.match(/global\.addEventListener\?\.\("message", event => \{[\s\S]*?\n      \}, sig\);/);
+  assert.ok(m, "the messenger message listener is found");
+  const frameWin = {};
+  const events = [], sends = [];
+  let handler = null;
+  const global = {
+    addEventListener(type, fn) { if (type === "message") handler = fn; },
+    WsCompanion: { reflex: { onUserSend: d => sends.push(["reflex", d.rid]) } }
+  };
+  const S = { brainFrame: { contentWindow: frameWin }, opts: { onUserSend: d => sends.push(["opts", d.rid]) } };
+  vm.runInNewContext(`(function (global, S, currentOrigin, docRef, sig, CustomEvent) { ${m[0]} })`, {})(
+    global, S, () => "http://localhost", () => ({ dispatchEvent: ev => events.push(ev.type) }), {}, class { constructor(t) { this.type = t; } });
+  const send = (data, source = frameWin, origin = "http://localhost") => handler({ origin, source, data });
+  send({ wsShell: "press" });
+  send({ wsShell: "activity" });
+  send({ wsShell: "key", key: "esc" });
+  assert.deepEqual(events, ["ws-shell-activity", "ws-shell-activity", "ws-shell-activity"]);
+  assert.deepEqual(sends, []);
+  send({ wsCompanionCompact: "user-send", rid: "r9" });
+  assert.equal(events.length, 4, "a send counts as presence");
+  assert.deepEqual(sends, [["reflex", "r9"], ["opts", "r9"]]);
+  send({ wsShell: "nav", href: "/x" });
+  send({ wsShell: "press" }, frameWin, "http://elsewhere");
+  send({ wsShell: "press" }, {});
+  send({ wsCompanionCompact: "user-send", rid: "bad" }, {});
+  send(null);
+  send("press");
+  assert.equal(events.length, 4, "other kinds, foreign origin, wrong source and junk relay nothing");
+  assert.equal(sends.length, 2);
+});
+
+test("phone_active snapshots and gesture case wake the stage", () => {
+  const { C } = companion();
+  const S = { now: 5000, lastBusy: 0, nextIdle: 0, dozeWakeUntil: 0, activeRid: "r1", latestPhoneSnap: null, unreadBadge: { hidden: true, textContent: "" }, character: { dataset: {} } };
+  const sig = C.stageSignals.create(S, { isVrm: () => false });
+  sig.phoneState({ state: "phone_active", seq: 1 });
+  assert.equal(S.lastBusy, 5000);
+  S.lastBusy = 0;
+  sig.command({ sessionId: "r1", gesture: " Phone_Typing " });
+  assert.equal(S.lastBusy, 5000);
+  const bad = { now: NaN, lastBusy: 7, nextIdle: 7, dozeWakeUntil: 7 };
+  C.stageSignals.create(bad, {}).phoneWake();
+  assert.equal(bad.lastBusy, 7, "a non-finite clock is a no-op");
 });
