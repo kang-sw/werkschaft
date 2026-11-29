@@ -22,12 +22,16 @@
     let vpHeight = 480;
     let rectDirty = true;
     let passCount = 0;
+    let savedClearColor = null;
     const cachedRect = { x: 0, y: 0, w: 0, h: 0, valid: false };
 
     function init(THREE) {
       if (!THREE || typeof THREE.PerspectiveCamera !== "function") return null;
       if (!pipCamera) {
         pipCamera = new THREE.PerspectiveCamera(BASE_FOV, Math.max(0.45, slotPx / LIVE_SLOT_HEIGHT), 0.05, 30);
+      }
+      if (!savedClearColor && typeof THREE.Color === "function") {
+        savedClearColor = new THREE.Color();
       }
       if (pipViewEl && !resizeObserver && typeof ResizeObserver === "function") {
         resizeObserver = new ResizeObserver(() => {
@@ -95,7 +99,6 @@
         return false;
       }
       if (!rectDirty) return cachedRect.valid;
-      rectDirty = false;
       const cr = canvas.getBoundingClientRect?.();
       const pr = pipViewEl.getBoundingClientRect?.();
       if (!cr || !pr || !(cr.width > 0) || !(cr.height > 0) || !(pr.width > 0) || !(pr.height > 0)) {
@@ -117,6 +120,7 @@
       cachedRect.w = w;
       cachedRect.h = h;
       cachedRect.valid = true;
+      rectDirty = false;
       return true;
     }
 
@@ -131,17 +135,31 @@
 
       const prevGizmoVis = gizmosGroup ? gizmosGroup.visible : false;
       const prevTcVis = tcRoot ? tcRoot.visible : false;
+      const hasClearColor = typeof renderer.getClearColor === "function" && typeof renderer.getClearAlpha === "function";
+      let prevClearAlpha = 0;
+      if (hasClearColor) {
+        if (!savedClearColor) {
+          savedClearColor = { r: 0, g: 0, b: 0, copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; } };
+        }
+        renderer.getClearColor(savedClearColor);
+        prevClearAlpha = renderer.getClearAlpha();
+      }
+      const hasAutoClear = "autoClear" in renderer;
+      const prevAutoClear = hasAutoClear ? renderer.autoClear : undefined;
       if (gizmosGroup) gizmosGroup.visible = false;
       if (tcRoot) tcRoot.visible = false;
       try {
         renderer.setScissorTest(true);
         renderer.setScissor(cachedRect.x, cachedRect.y, cachedRect.w, cachedRect.h);
         renderer.setViewport(cachedRect.x, cachedRect.y, cachedRect.w, cachedRect.h);
+        if (hasAutoClear) renderer.autoClear = false;
         renderer.setClearColor?.(theme === "light" ? LIGHT_BG_HEX : DARK_BG_HEX, 1);
         renderer.clear?.(true, true, false);
         renderer.render(scene, pipCamera);
       } finally {
-        renderer.setClearColor?.(0x000000, 0);
+        if (hasAutoClear) renderer.autoClear = prevAutoClear;
+        if (hasClearColor) renderer.setClearColor?.(savedClearColor, prevClearAlpha);
+        else renderer.setClearColor?.(0x000000, 0);
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, vpWidth, vpHeight);
         if (gizmosGroup) gizmosGroup.visible = prevGizmoVis;

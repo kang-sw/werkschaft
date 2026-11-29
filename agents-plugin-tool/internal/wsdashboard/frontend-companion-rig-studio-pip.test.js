@@ -68,8 +68,10 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     },
     OrbitControls: class { constructor() { this.target = new Vector3(); } addEventListener() {} update() {} dispose() {} },
     TransformControls: class extends Object3D {
-      constructor() { super(); this.object = null; createdTransform = this; }
-      setMode() {} setSize() {} addEventListener() {} dispose() {}
+      constructor() { super(); this.object = null; this._listeners = {}; this._positionStart = new Vector3(); createdTransform = this; }
+      setMode() {} setSize() {} dispose() {}
+      addEventListener(ev, fn) { (this._listeners[ev] ||= []).push(fn); }
+      dispatchEvent(ev) { for (const fn of this._listeners[ev.type] || []) fn(ev); }
       attach(obj) { this.object = obj; attachCalls.push(obj?.userData?.gizmo || null); }
       detach() { this.object = null; detachCalls++; }
     },
@@ -131,14 +133,23 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
     getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 })
   };
   const makeNode = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, replaceChildren() {}, getBoundingClientRect: () => ({ width: 640, height: 480 }) });
+  let dragStateCount = 0;
   const stage = context.window.WsCompanion.rigStudioStage.createStage({
     canvas: canvasNode, overlaySvg: makeNode(), viewportEl: makeNode(),
-    onGizmoSelect: sel => gizmoSelections.push(sel)
+    onGizmoSelect: sel => gizmoSelections.push(sel),
+    onGizmoDragState: d => {
+      dragStateCount++;
+      if (d) {
+        // Simulates parent snapping pose to keyframe on drag start during playback.
+        stage.applyClipSample({ head: { yaw_deg: 0, pitch_deg: 0 }, hands: { right: { ik: [0.25, -0.35, 0.15] } } }, { head: { yaw_deg: 0, pitch_deg: 0 }, hands: { right: { ik: [0.25, -0.35, 0.15] } } }, true);
+      }
+    }
   });
 
   await stage.loadVrm("model.vrm", {}, { props: {} });
   const handles = createdGizmosGroup.children;
   const ikHandle = handles.find(h => h.userData.gizmo === "ik");
+  const ikRightHandle = handles.find(h => h.userData.gizmo === "ik" && h.userData.side === "right");
   const poleHandle = handles.find(h => h.userData.gizmo === "pole");
   const lookHandle = handles.find(h => h.userData.gizmo === "look");
   const propHandle = handles.find(h => h.userData.gizmo === "prop");
@@ -174,15 +185,29 @@ test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false,
   assert.equal(createdTransform.object.userData.gizmo, "ik");
   assert.ok(attachCalls.includes("ik"));
 
+  // M4: dragging-changed(true) runs onGizmoDragState(true) before gizmoDragging blocks syncGizmoPositions,
+  // and refreshes _positionStart from the snapped keyframe handle position.
+  createdTransform._positionStart.set(9, 9, 9);
+  createdTransform.dispatchEvent({ type: "dragging-changed", value: true });
+  assert.equal(dragStateCount, 1);
+  assert.deepEqual([ikRightHandle.position.x, ikRightHandle.position.y, ikRightHandle.position.z], [0.25, -0.35, 0.15]);
+  assert.deepEqual([createdTransform._positionStart.x, createdTransform._positionStart.y, createdTransform._positionStart.z], [0.25, -0.35, 0.15]);
+  createdTransform.dispatchEvent({ type: "dragging-changed", value: false });
+
   stage.dispose();
 });
 
-test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, reacts to slot/theme, and skips when collapsed", () => {
+test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, restores clearColor/viewport/autoClear on throw, retries zero-size rect, and skips when collapsed", () => {
   const resizeCallbacks = [];
   let canvasRectReads = 0;
   let pipRectReads = 0;
   const rendererCalls = [];
+  const renderObservedVis = [];
 
+  class Color {
+    constructor(r = 0, g = 0, b = 0) { this.r = r; this.g = g; this.b = b; }
+    copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; }
+  }
   class PerspectiveCamera {
     constructor(fov, aspect, near, far) {
       this.fov = fov; this.aspect = aspect; this.near = near; this.far = far;
@@ -204,52 +229,94 @@ test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, rea
   });
   vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-pip.js"), "utf8"), context);
 
+  let curPipRect = { left: 0, top: 0, width: 0, height: 0 };
   const canvas = { getBoundingClientRect: () => { canvasRectReads++; return { left: 100, top: 50, width: 800, height: 600 }; } };
-  const pipViewEl = { getBoundingClientRect: () => { pipRectReads++; return { left: 110, top: 456, width: 168, height: 144 }; } };
+  const pipViewEl = { getBoundingClientRect: () => { pipRectReads++; return curPipRect; } };
   const pip = context.window.WsCompanion.rigStudioPip.createPipController({ canvas, pipViewEl });
-  const pipCam = pip.init({ PerspectiveCamera });
+  const pipCam = pip.init({ PerspectiveCamera, Color });
   pip.setViewportSize(800, 600);
   const framing = { topY: 1.7, waistY: 0.9, bustSpan: 0.27, upperWidth: 0.6, frontOffset: 0.1, centerX: 0, headZ: 0 };
   pip.setSlot(280, framing);
   pip.setTheme("light");
   assert.ok(Math.abs(pipCam.aspect - 280 / 240) < 1e-6);
 
-  const renderer = {
-    setScissorTest: v => rendererCalls.push(["scissorTest", v]),
-    setScissor: (x, y, w, h) => rendererCalls.push(["scissor", x, y, w, h]),
-    setViewport: (x, y, w, h) => rendererCalls.push(["viewport", x, y, w, h]),
-    setClearColor: (c, a) => rendererCalls.push(["clearColor", c, a]),
-    clear: (c, d, s) => rendererCalls.push(["clear", c, d, s]),
-    render: (sc, cam) => rendererCalls.push(["render", sc, cam])
-  };
+  let curClearColor = new Color(0.2, 0.4, 0.6);
+  let curClearAlpha = 0.75;
+  let shouldThrow = false;
   const scene = { id: "scene" };
   const gizmosGroup = { visible: true };
   const tcRoot = { visible: true };
+  const renderer = {
+    autoClear: true,
+    getClearColor: target => target.copy(curClearColor),
+    getClearAlpha: () => curClearAlpha,
+    setScissorTest: v => rendererCalls.push(["scissorTest", v]),
+    setScissor: (x, y, w, h) => rendererCalls.push(["scissor", x, y, w, h]),
+    setViewport: (x, y, w, h) => rendererCalls.push(["viewport", x, y, w, h]),
+    setClearColor: (c, a) => {
+      curClearColor = typeof c === "number" ? new Color(c, c, c) : new Color(c.r, c.g, c.b);
+      curClearAlpha = a;
+      rendererCalls.push(["clearColor", typeof c === "number" ? c : [c.r, c.g, c.b], a]);
+    },
+    clear: (c, d, s) => rendererCalls.push(["clear", c, d, s]),
+    render: (sc, cam) => {
+      renderObservedVis.push({ gizmo: gizmosGroup.visible, tc: tcRoot.visible, autoClear: renderer.autoClear });
+      rendererCalls.push(["render", sc, cam]);
+      if (shouldThrow) throw new Error("render-boom");
+    }
+  };
 
-  // First pass caches rect and renders cleanly without gizmos/tcRoot.
+  // Zero-size initial measurement returns false and keeps rectDirty=true so later layout retries cleanly.
+  assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), false);
+  assert.equal(pip.getDebugState().rectDirty, true);
+  assert.equal(pip.getDebugState().rect, null);
+  assert.equal(rendererCalls.length, 0);
+
+  // Once layout is non-zero, next pass retries without manual invalidateRect and caches rect.
+  curPipRect = { left: 110, top: 456, width: 168, height: 144 };
   assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), true);
-  assert.equal(canvasRectReads, 1);
-  assert.equal(pipRectReads, 1);
+  assert.equal(pip.getDebugState().rectDirty, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(pip.getDebugState().rect)), { x: 10, y: 50, w: 168, h: 144 });
+  assert.equal(canvasRectReads, 2);
+  assert.equal(pipRectReads, 2);
+  assert.deepEqual(renderObservedVis[0], { gizmo: false, tc: false, autoClear: false });
   assert.equal(gizmosGroup.visible, true);
   assert.equal(tcRoot.visible, true);
+  assert.equal(renderer.autoClear, true);
+  assert.deepEqual([curClearColor.r, curClearColor.g, curClearColor.b, curClearAlpha], [0.2, 0.4, 0.6, 0.75]);
   assert.deepEqual(rendererCalls[0], ["scissorTest", true]);
   assert.deepEqual(rendererCalls[1], ["scissor", 10, 50, 168, 144]); // 600 - (406 + 144) = 50
   assert.deepEqual(rendererCalls[3], ["clearColor", 0xe7e7e2, 1]);
   assert.equal(rendererCalls[5][0], "render");
   assert.equal(rendererCalls[5][2], pipCam);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 3], ["clearColor", [0.2, 0.4, 0.6], 0.75]);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 2], ["scissorTest", false]);
   assert.deepEqual(rendererCalls[rendererCalls.length - 1], ["viewport", 0, 0, 800, 600]);
 
   // Second pass must NOT re-read getBoundingClientRect.
   rendererCalls.length = 0;
   assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), true);
-  assert.equal(canvasRectReads, 1);
-  assert.equal(pipRectReads, 1);
+  assert.equal(canvasRectReads, 2);
+  assert.equal(pipRectReads, 2);
+
+  // try/finally restores visibility, scissorTest, viewport, clearColor, and autoClear even when renderer.render throws.
+  rendererCalls.length = 0;
+  shouldThrow = true;
+  assert.throws(() => pip.renderPass(renderer, scene, gizmosGroup, tcRoot), /render-boom/);
+  shouldThrow = false;
+  assert.equal(gizmosGroup.visible, true);
+  assert.equal(tcRoot.visible, true);
+  assert.equal(renderer.autoClear, true);
+  assert.deepEqual([curClearColor.r, curClearColor.g, curClearColor.b, curClearAlpha], [0.2, 0.4, 0.6, 0.75]);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 3], ["clearColor", [0.2, 0.4, 0.6], 0.75]);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 2], ["scissorTest", false]);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 1], ["viewport", 0, 0, 800, 600]);
 
   // Slot change updates pipCamera aspect & marks rect dirty once.
   pip.setSlot(220, framing);
   assert.ok(Math.abs(pipCam.aspect - 220 / 240) < 1e-6);
   pip.renderPass(renderer, scene, gizmosGroup, tcRoot);
-  assert.equal(pipRectReads, 2);
+  assert.equal(pipRectReads, 3);
 
   // Collapsing skips second render pass completely.
   rendererCalls.length = 0;
@@ -372,10 +439,43 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   for (let i = 0; i < 10 && !windowObj.WsCompanion._rigStudio.stage; i++) await new Promise(r => setImmediate(r));
   const S = windowObj.WsCompanion._rigStudio;
 
+  // Instrument vpHint.textContent & btnVpCreateOverride.hidden to verify zero redundant DOM writes on repeated frames (I1).
+  let hintTextWrites = 0;
+  let overrideHiddenWrites = 0;
+  const vpHintEl = byId.get("vpHint");
+  let _hintVal = vpHintEl.textContent;
+  Object.defineProperty(vpHintEl, "textContent", {
+    get() { return _hintVal; },
+    set(v) { hintTextWrites++; _hintVal = String(v); }
+  });
+  const ovBtnEl = byId.get("btnVpCreateOverride");
+  let _ovHidden = ovBtnEl.hidden;
+  Object.defineProperty(ovBtnEl, "hidden", {
+    get() { return _ovHidden; },
+    set(v) { overrideHiddenWrites++; _ovHidden = !!v; }
+  });
+
   // Builtin sentinel: viewport hint shows override button & stage gets editable=false.
   assert.equal(S.getSelectedItem().kind, "builtin");
   assert.equal(byId.get("btnVpCreateOverride").hidden, false);
   assert.equal(stageLog.editables[stageLog.editables.length - 1], false);
+
+  // Repeated evaluateCurrentPose() / syncViewportHint() calls on identical state must not write DOM again.
+  const hwBefore = hintTextWrites;
+  const ohBefore = overrideHiddenWrites;
+  for (let i = 0; i < 5; i++) S.evaluateCurrentPose();
+  assert.equal(hintTextWrites, hwBefore, "repeated identical frames must not rewrite vpHint.textContent");
+  assert.equal(overrideHiddenWrites, ohBefore, "repeated identical frames must not rewrite btnVpCreateOverride.hidden");
+
+  // M7: non-sentinel builtin item must NOT show #btnVpCreateOverride.
+  S.state.items.set("non_sentinel_builtin", { key: "non_sentinel_builtin", isSentinel: false, kind: "builtin" });
+  const prevSelKey = S.state.selectedKey;
+  S.state.selectedKey = "non_sentinel_builtin";
+  S.syncViewportHint();
+  assert.equal(byId.get("btnVpCreateOverride").hidden, true);
+  S.state.selectedKey = prevSelKey;
+  S.syncViewportHint();
+  assert.equal(byId.get("btnVpCreateOverride").hidden, false);
 
   // Clicking 1-click viewport override button creates override, hides button, unlocks gizmo (editable=true).
   byId.get("btnVpCreateOverride").click();
@@ -383,14 +483,25 @@ test("Rig Studio read-only override button, drag playhead snap, PiP collapse tog
   assert.equal(byId.get("btnVpCreateOverride").hidden, true);
   assert.equal(stageLog.editables[stageLog.editables.length - 1], true);
 
-  // Gizmo drag while playing and scrubbed away from kf.t pauses playback & snaps playTime to kf.t.
+  // M3 + M4: Gizmo drag while playing and scrubbed away from kf.t pauses playback & snaps playTime to kf.t
+  // without mutating kf via ensureKf before history.beginTx (no dirty/undo entry if released without dragging).
+  const dragItem = S.getSelectedItem();
+  delete dragItem.clip.keyframes[1].hands;
+  delete dragItem.clip.keyframes[1].head;
+  dragItem.dirty = false;
+  S.history.reset();
+  S.history.syncSavedBaselinesFromCurrent();
   S.state.selectedKfIdx = 1; // kf 1 is at t=1.4s
   S.state.playTime = 0.25;
   S.setPlaying(true);
   assert.equal(S.state.playing, true);
   capturedStageOpts.onGizmoDragState(true);
   assert.equal(S.state.playing, false, "gizmo drag start must pause playback");
-  assert.equal(S.state.playTime, S.getSelectedItem().clip.keyframes[1].t, "gizmo drag must snap playTime to selected keyframe");
+  assert.equal(S.state.playTime, dragItem.clip.keyframes[1].t, "gizmo drag must snap playTime to selected keyframe");
+  assert.equal(dragItem.clip.keyframes[1].hands, undefined, "drag start must not mutate kf via ensureKf before drag delta");
+  capturedStageOpts.onGizmoDragState(false);
+  assert.equal(dragItem.dirty, false, "no-op drag release must not mark item dirty");
+  assert.equal(S.history.canUndo(), false, "no-op drag release must not push undo entry");
 
   // PiP collapse toggle updates DOM state, aria-expanded, and stage.setPipCollapsed.
   byId.get("btnPipToggle").click();

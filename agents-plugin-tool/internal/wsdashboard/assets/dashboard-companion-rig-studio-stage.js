@@ -268,9 +268,15 @@
       transform.setMode("translate");
       transform.setSize(0.68);
       transform.addEventListener("dragging-changed", ev => {
-        gizmoDragging = !!ev.value;
-        if (orbit) orbit.enabled = !gizmoDragging;
-        opts.onGizmoDragState?.(gizmoDragging);
+        const d = !!ev.value;
+        if (!d) gizmoDragging = false;
+        if (orbit) orbit.enabled = !d;
+        opts.onGizmoDragState?.(d);
+        if (d) {
+          syncGizmoPositions();
+          gizmoDragging = true;
+          if (transform.object) transform._positionStart?.copy?.(transform.object.position);
+        }
         requestRender();
       });
       transform.addEventListener("objectChange", () => {

@@ -148,17 +148,19 @@
     return true;
   }
 
-  function syncDragPlayheadToKf(item) {
-    if (!item || item.kind !== "clip" || !item.clip) return null;
-    if (state.playing) setPlaying(false);
-    const kf = ensureKf(item);
+  function snapDragPlayheadToKf(item) {
+    if (!item || item.kind !== "clip" || !item.clip?.keyframes?.length) return null;
+    const wasPlaying = state.playing;
+    if (wasPlaying) setPlaying(false);
+    const kf = item.clip.keyframes[state.selectedKfIdx] || item.clip.keyframes[0];
     if (!kf) return null;
-    if (Number.isFinite(kf.t) && Math.abs(state.playTime - kf.t) > 1e-4) {
+    const snapped = Number.isFinite(kf.t) && Math.abs(state.playTime - kf.t) > 1e-4;
+    if (snapped) {
       const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
       state.playTime = Math.max(0, Math.min(dur, kf.t));
       updateTimelineTimeReadout(dur);
-      evaluateCurrentPose();
     }
+    if (wasPlaying || snapped) evaluateCurrentPose();
     return kf;
   }
 
@@ -435,7 +437,7 @@
             } else {
               const item = getSelectedItem();
               if (item && item.kind === "clip" && item.clip) {
-                syncDragPlayheadToKf(item);
+                snapDragPlayheadToKf(item);
                 history.beginTx({ kind: "item", key: item.key });
               }
             }
@@ -459,7 +461,8 @@
             scheduleInspectorSync();
             return;
           }
-          const kf = syncDragPlayheadToKf(item);
+          if (!snapDragPlayheadToKf(item)) return;
+          const kf = ensureKf(item);
           if (!kf) return;
           if (ev.kind === "ik") kf.hands[ev.side].ik = ev.value;
           else if (ev.kind === "pole") kf.hands[ev.side].pole = ev.value;

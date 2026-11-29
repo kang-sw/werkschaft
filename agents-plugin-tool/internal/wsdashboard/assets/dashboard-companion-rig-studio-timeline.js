@@ -97,6 +97,9 @@
   let lastTimeCurStr = "";
   let lastTimeDurStr = "";
   let lastPlayheadTransform = "";
+  let lastHintText = null;
+  let lastOverrideHidden = null;
+  let lastOverrideDisabled = null;
 
   function measureTimelineMetrics() {
     if (!ui.lane || !ui.track) return;
@@ -199,6 +202,7 @@
     ui.sumBadge.textContent = tr("js.companion.rig_studio.exposed_summary", preview.exposedCount, MAX_EXPOSED_ACTIONS);
     ui.sumBadge.hidden = !state.packInfo;
     syncUndoButtons();
+    syncViewportHint();
   }
 
   function applyTheme(next) {
@@ -238,27 +242,46 @@
     if (state.inspectorTab === "rig") S.renderInspector?.();
   }
 
+  const MODE_HINT_KEYS = {
+    ik: "js.companion.rig_studio.hint.ik",
+    pole: "js.companion.rig_studio.hint.pole",
+    look: "js.companion.rig_studio.hint.look",
+    prop: "js.companion.rig_studio.hint.prop"
+  };
+
+  function isSentinel(item) {
+    return !!(item && item.isSentinel);
+  }
+
   function syncViewportHint() {
     const item = getSelectedItem();
     const isReadonlyMode = state.mode !== "prop";
+    const showOverride = !!(isReadonlyMode && item && item.kind === "builtin" && isSentinel(item));
+    let hintText = "";
     if (isReadonlyMode && item?.kind === "builtin") {
-      ui.vpHint.textContent = tr("js.companion.rig_studio.hint.readonly_builtin");
-      if (ui.btnVpCreateOverride) ui.btnVpCreateOverride.hidden = false;
-      return;
+      hintText = tr("js.companion.rig_studio.hint.readonly_builtin");
+    } else if (isReadonlyMode && item?.kind === "vrma") {
+      hintText = tr("js.companion.rig_studio.hint.readonly_vrma");
+    } else {
+      const key = MODE_HINT_KEYS[state.mode];
+      hintText = key ? tr(key) : "";
     }
-    if (isReadonlyMode && item?.kind === "vrma") {
-      ui.vpHint.textContent = tr("js.companion.rig_studio.hint.readonly_vrma");
-      if (ui.btnVpCreateOverride) ui.btnVpCreateOverride.hidden = true;
-      return;
+    if (ui.vpHint && hintText !== lastHintText) {
+      lastHintText = hintText;
+      ui.vpHint.textContent = hintText;
     }
-    const hints = {
-      ik: tr("js.companion.rig_studio.hint.ik"),
-      pole: tr("js.companion.rig_studio.hint.pole"),
-      look: tr("js.companion.rig_studio.hint.look"),
-      prop: tr("js.companion.rig_studio.hint.prop")
-    };
-    ui.vpHint.textContent = hints[state.mode] || "";
-    if (ui.btnVpCreateOverride) ui.btnVpCreateOverride.hidden = true;
+    if (ui.btnVpCreateOverride) {
+      const overrideHidden = !showOverride;
+      const overrideDisabled = overrideHidden || !!state.saving;
+      if (overrideHidden !== lastOverrideHidden) {
+        lastOverrideHidden = overrideHidden;
+        ui.btnVpCreateOverride.hidden = overrideHidden;
+      }
+      if (overrideDisabled !== lastOverrideDisabled) {
+        lastOverrideDisabled = overrideDisabled;
+        ui.btnVpCreateOverride.disabled = overrideDisabled;
+      }
+    }
   }
 
   function applyMode(mode) {
