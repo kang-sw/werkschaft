@@ -218,6 +218,25 @@ test("history prepended above the reader leaves what they read where it was", ()
   assert.equal(h.topOf(key), before);
 });
 
+// A box pinned to the pane's top whatever the scroll (the history .thead, the
+// zero-height .d-jump-wrap that is #convo's first child) never moves when
+// history lands above the reader, so it must never be the reading anchor.
+for (const [position, height] of [["sticky", 30], ["sticky", 0], ["fixed", 30], ["absolute", 30]]) {
+  test(`history prepended above a ${position} ${height}px first child still holds the reader's place`, () => {
+    const h = createHarness();
+    h.overlay(position, height);
+    h.wheel(-300);
+    h.frames(3);
+    assert.equal(h.mode, "reading");
+    const key = h.viewportKey(), before = h.topOf(key);
+    const tok = h.cs.captureAnchor();
+    for (let i = 0; i < 5; i++) h.addRow("old" + i, 70, i);
+    h.cs.restoreAnchor(tok, true);
+    assert.equal(h.topOf(key), before);
+    assert.equal(h.viewportKey(), key);
+  });
+}
+
 test("toggle stationarity: the clicked summary stays put while the block around it resizes", () => {
   const h = reading();
   const key = h.viewportKey(), s = h.summaryOf(key);

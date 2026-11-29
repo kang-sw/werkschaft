@@ -29,9 +29,10 @@ const probe = () => {
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
     let held = null, fetches = 0;
+    const violations = [];
     await page.route(/\/history\?/, route => {
       fetches++;
-      if (held) throw new Error('a page was requested while one is in flight');
+      if (held) { violations.push('a page was requested while one is in flight'); route.continue(); return; }
       held = route;
     });
     await page.goto(base + '/s/leadsess');
@@ -57,7 +58,7 @@ const probe = () => {
       // 1. The page lands with no input: the entry at the top stays put.
       await held.continue();
       held = null;
-      await sleep(400);
+      await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length >= want, drawn + 50, { timeout: 5000 });
       const settled = await frame.evaluate(probe);
       assert.equal(settled.n, drawn + 50, `cycle ${cycle}: one page of 50 entries: ${JSON.stringify(settled)}`);
       assert.equal(settled.key, before.key, `cycle ${cycle}: the top entry changed: ${JSON.stringify([before, settled])}`);
@@ -73,6 +74,7 @@ const probe = () => {
       }
       assert.equal(fetches, cycle, `cycle ${cycle}: requests ${fetches}`);
     }
+    assert.deepEqual(violations, [], 'unexpected fetches');
     assert.deepEqual(errors, [], 'page errors');
     console.log('PASS fetches=' + fetches);
   } finally {
