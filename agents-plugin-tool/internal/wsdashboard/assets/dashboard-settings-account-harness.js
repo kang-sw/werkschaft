@@ -427,6 +427,10 @@
 
       const signActive = pending(slotSignIn) && slotSignIn.harness === harness;
       const authAttempt = authItem ? authAttemptOf(authItem) : null;
+      // The provider's auth state describes the active slot's account, so it is
+      // shown on that slot's row (the default row when the id is unknown).
+      const reportedSlotID = authItem && authItem.slot_id ? authItem.slot_id : "default";
+      const authRowSlotID = list.some(s => s.id === reportedSlotID) ? reportedSlotID : "default";
       const anySignActive = pending(slotSignIn) || !!authAttempt;
       if (authAttempt) {
         block.acts.append(h.busyPill(authAttempt.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
@@ -492,12 +496,14 @@
         }
 
         const acts = el("div", "acc-row-act");
-        if (slot.id === "default" && authItem) {
+        if (authItem && slot.id === authRowSlotID) {
           const pill = authPillOf(authItem);
           main.append(authItem.probing ? h.busyPill("js.settings.account.checking") : h.pill(t(pill.label), pill.tone, "", pill.tone === "ok"));
           row.dataset.harnessAuth = authItem.harness;
           if (!authAttempt) {
-            if (authItem.auth_required || !authItem.probed || authItem.status) {
+            // The CLI login targets the default (Keychain) account, so only offer it
+            // while that account is the one being probed; a named slot just re-verifies.
+            if (authRowSlotID === "default" && (authItem.auth_required || !authItem.probed || authItem.status)) {
               acts.append(h.ab(t(authItem.auth_required ? "js.settings.account.sign_in_again" : "js.settings.account.sign_in"),
                 () => changeHarnessAuth("harness-auth/start", {harness: authItem.harness}),
                 {cls: "pri", icon: "l-external-link", disabled: harnessAuthBusy || anySignActive || !nav.status?.loopback_peer}));

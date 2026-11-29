@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +18,31 @@ func writeAgyToken(t *testing.T, slotHome, body string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "antigravity-oauth-token"), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRestrictAgySlotToken(t *testing.T) {
+	home := t.TempDir()
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatalf("missing token file must not error: %v", err)
+	}
+	if err := RestrictAgySlotToken(""); err != nil {
+		t.Fatalf("empty home must not error: %v", err)
+	}
+	writeAgyToken(t, home, `{"token":"x"}`)
+	path := filepath.Join(AgyCLIDir(home), "antigravity-oauth-token")
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RestrictAgySlotToken(home); err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		return
+	}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("token mode = %v (err=%v), want 0600", info.Mode().Perm(), err)
 	}
 }
 
@@ -48,6 +74,9 @@ func TestSlotAuthReadyAgy(t *testing.T) {
 		{"null token", `{"token":null}`, false},
 		{"empty string token", `{"token":""}`, false},
 		{"empty object token", `{"token":{}}`, false},
+		{"object with only empty strings", `{"token":{"access_token":"","refresh_token":"  "}}`, false},
+		{"object with only non-string values", `{"token":{"expiry":123,"scopes":["a"]}}`, false},
+		{"array token", `{"token":["x"]}`, false},
 		{"not json", `not-json`, false},
 	}
 	for _, tc := range cases {

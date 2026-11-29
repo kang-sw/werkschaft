@@ -424,6 +424,10 @@ func (d *Daemon) runSlotSignIn(
 		d.finishSlotSignIn(attempt, "failed", "auth_not_ready")
 		return
 	}
+	if isAgySlotHarness(harness) {
+		// The CLI's own umask decides the token file mode; keep it owner-only.
+		_ = wscred.RestrictAgySlotToken(slotDir)
+	}
 	if d.slotAuthPreflight != nil {
 		if err := d.slotAuthPreflight(harness, slotDir); err != nil {
 			d.finishSlotSignIn(attempt, "failed", "auth_not_ready")

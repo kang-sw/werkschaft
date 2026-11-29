@@ -112,6 +112,7 @@ type planUsageStore struct {
 	agySlotInit    bool
 	agyGen         uint64
 	agyProbeCancel context.CancelFunc
+	agyDefGroups   []planUsageEntry // default account's groups, parked while a named slot is active
 	agyHist        planUsageHistoryMemo
 	agyDebounce    time.Duration
 	agyTimeout     time.Duration

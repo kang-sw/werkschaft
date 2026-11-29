@@ -169,6 +169,29 @@ func TestSyncAgySlotLockedResets(t *testing.T) {
 	}
 }
 
+func TestSyncAgySlotLockedRestoresDefaultGroupsOnReturn(t *testing.T) {
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agyGroups = []planUsageEntry{{Group: "gemini"}}
+	s.syncAgySlotLocked(wscred.DefaultAccountSlotID, "")
+	s.syncAgySlotLocked("work", "/slot/work")
+	s.agyGroups = []planUsageEntry{{Group: "claude_gpt"}, {Group: "other"}}
+	s.syncAgySlotLocked("other", "/slot/other")
+	if len(s.agyGroups) != 0 {
+		t.Fatalf("named slot inherited groups: %+v", s.agyGroups)
+	}
+	if !s.syncAgySlotLocked(wscred.DefaultAccountSlotID, "") {
+		t.Fatal("switch back to default must reset")
+	}
+	if len(s.agyGroups) != 1 || s.agyGroups[0].Group != "gemini" {
+		t.Fatalf("default groups not restored on return: %+v", s.agyGroups)
+	}
+	if s.agyProbed || s.agyStatus != "" || s.agyAuthHold {
+		t.Fatalf("probe state not reset on return: probed=%v status=%q hold=%v", s.agyProbed, s.agyStatus, s.agyAuthHold)
+	}
+}
+
 func TestSyncAgySlotLockedFirstNonDefaultResets(t *testing.T) {
 	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
 	s.mu.Lock()
@@ -243,6 +266,37 @@ func TestPlanUsageAgyBilledLatchIsPerSlot(t *testing.T) {
 	defer s.mu.Unlock()
 	if !s.agyBilledLatch["a"] || !s.agyBilledLatch["b"] {
 		t.Fatalf("latches = %v, want both slots latched independently", s.agyBilledLatch)
+	}
+}
+
+func TestProjectHistoryKeepsUnstampedAgySamplesForDefaultOnly(t *testing.T) {
+	const reset = int64(1_800_000_000_000)
+	mk := func(h, slot string, asOf int64) planUsageHistoryRecord {
+		return planUsageHistoryRecord{Sample: planUsageSample{Harness: h, Group: "gemini", Kind: "5h", Source: "src", SlotID: slot, ResetsAt: reset, AsOf: asOf, Percent: 10}}
+	}
+	entry := func(h string) planUsageEntry {
+		return planUsageEntry{Harness: h, Group: "gemini", Source: "src", AsOf: 100, Windows: []planUsageWindow{{Kind: "5h", Percent: 20, ResetsAt: reset, AsOf: 100}}}
+	}
+	slotsOf := func(samples []planUsageSample) string {
+		var ids []string
+		for _, s := range samples {
+			ids = append(ids, s.Harness+":"+s.SlotID)
+		}
+		return strings.Join(ids, ",")
+	}
+
+	agy := []planUsageHistoryRecord{mk("agy", "", 1), mk("agy", "work", 2)}
+	if got := slotsOf(projectPlanUsageHistoryForSlots(agy, []planUsageEntry{entry("agy")}, map[string]string{"agy": "work"}, false)); got != "agy:work" {
+		t.Fatalf("named agy slot view = %q, want only its own stamped sample", got)
+	}
+	if got := slotsOf(projectPlanUsageHistoryForSlots(agy, []planUsageEntry{entry("agy")}, map[string]string{"agy": "default"}, false)); got != "agy:" {
+		t.Fatalf("default agy view = %q, want only the unstamped default sample", got)
+	}
+
+	// Legacy swap-style harnesses keep treating unstamped samples as the active slot's.
+	legacy := []planUsageHistoryRecord{mk("codex", "", 1)}
+	if got := slotsOf(projectPlanUsageHistoryForSlots(legacy, []planUsageEntry{entry("codex")}, map[string]string{"codex": "work"}, false)); got != "codex:" {
+		t.Fatalf("non-agy unstamped sample dropped for a named slot: %q", got)
 	}
 }
 

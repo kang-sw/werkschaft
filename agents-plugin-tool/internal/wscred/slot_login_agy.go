@@ -39,8 +39,10 @@ type AgySlotLoginEnv struct {
 // AgySlotLoginSpec returns the CLI args and environment contract that sign AgY
 // into the isolated slot rooted at slotHome. Credentials land only under
 // <slotHome>/.gemini/antigravity-cli: the file token store is forced so
-// nothing reaches the OS keychain, and the browser launcher is stubbed so the
-// CLI prints the authorization URL instead of opening a local browser.
+// nothing reaches the OS keychain. BROWSER=/usr/bin/false is a Unix-only,
+// best-effort attempt to stop the CLI opening a local browser (the CLI also
+// prints the authorization URL); on Windows the variable is ignored and a
+// browser may still open, which is harmless.
 func AgySlotLoginSpec(slotHome string) (args []string, env AgySlotLoginEnv) {
 	args = []string{"acp", "--gemini-dir", AgyGeminiDir(slotHome), "--login"}
 	env = AgySlotLoginEnv{
@@ -76,15 +78,44 @@ func readAgyTokenFile(slotHome string) (agyTokenFile, bool) {
 }
 
 // agySlotAuthReady reports whether slotHome holds a structurally valid AgY
-// OAuth token file with a non-empty "token" member. It never returns or logs
-// token bytes.
+// OAuth token file whose "token" member carries a non-empty credential: a
+// non-empty string, or an object with at least one non-empty string value (the
+// shape of the credential fields is the CLI's, so none is named here). It never
+// returns or logs token bytes.
 func agySlotAuthReady(slotHome string) bool {
 	doc, ok := readAgyTokenFile(slotHome)
 	if !ok {
 		return false
 	}
-	tok := strings.TrimSpace(string(doc.Token))
-	return tok != "" && tok != "null" && tok != `""` && tok != "{}"
+	var str string
+	if json.Unmarshal(doc.Token, &str) == nil {
+		return strings.TrimSpace(str) != ""
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(doc.Token, &fields) != nil {
+		return false
+	}
+	for _, raw := range fields {
+		var v string
+		if json.Unmarshal(raw, &v) == nil && strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// RestrictAgySlotToken tightens the AgY OAuth token file under slotHome to
+// owner-only (0600) after a login; a missing file is not an error.
+func RestrictAgySlotToken(slotHome string) error {
+	dir := AgyCLIDir(slotHome)
+	if dir == "" {
+		return nil
+	}
+	err := os.Chmod(filepath.Join(dir, "antigravity-oauth-token"), 0o600)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	return err
 }
 
 // ReadAgySlotEmail returns the optional account email recorded by the AgY

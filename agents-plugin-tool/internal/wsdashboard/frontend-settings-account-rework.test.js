@@ -1200,7 +1200,9 @@ test("Settings merges Antigravity default Keychain status and multi-account slot
   assert.ok(labels.includes("Re-verify"), "default Keychain re-verify present");
   assert.ok(!labels.includes("Add existing folder"), "agy slots are created by sign-in only");
   assert.ok(!labels.includes("Device login"));
-  assert.match(card.querySelector(".acc-row-sub, [title]") ? card.textContent : "", /Antigravity/);
+  const defaultRow = card.querySelector('[data-slot-id="default"]');
+  assert.ok(defaultRow, "default slot row present");
+  assert.equal(defaultRow.dataset.harnessAuth, "agy", "default row owns the auth status when default is active");
 
   const reverify = card.querySelectorAll("button").find(b => b.textContent === "Re-verify");
   reverify.click();
@@ -1209,6 +1211,32 @@ test("Settings merges Antigravity default Keychain status and multi-account slot
   assert.ok(call, "Re-verify posts the default harness-auth reverify");
   assert.deepEqual(call.body, { harness: "agy" });
   controller.destroy();
+});
+
+test("Settings shows Antigravity auth status and Re-verify on the active named slot row, not the default row", async () => {
+  const statusPayload = {
+    loopback_peer: true, openrouter: { configured: false }, sign_in: { state: "idle" }, local_keys: [],
+    slots: { agy: [{ ...agyDefaultSlot, active: false }, { ...agyWorkSlot, active: true }] },
+    slot_login_modes: { agy: ["browser"] },
+    harness_auth: [{ harness: "agy", label: "Antigravity", slot_id: "work", available: true, probed: true, auth_required: true }]
+  };
+  const { controller } = await mountAgyAccount(statusPayload);
+  try {
+    const card = controller.panel.querySelector('[data-account-row="slots-agy"]');
+    assert.ok(card, "merged Antigravity card");
+    const rows = card.querySelectorAll("[data-slot-id]");
+    assert.deepEqual(rows.map(r => r.dataset.slotId), ["default", "work"]);
+    const btnLabels = row => row.querySelectorAll(".acc-row-act button").map(b => b.textContent);
+    assert.equal(rows[0].dataset.harnessAuth, undefined, "default row must not carry the active slot's auth state");
+    assert.ok(!btnLabels(rows[0]).includes("Re-verify"), "default row has no Re-verify while a named slot is active");
+    assert.ok(!btnLabels(rows[0]).includes("Sign in again"), "default row offers no Keychain sign-in while a named slot is active");
+    assert.equal(rows[1].dataset.harnessAuth, "agy", "active named slot row owns the auth state");
+    assert.ok(btnLabels(rows[1]).includes("Re-verify"), "Re-verify renders on the active named slot row");
+    assert.ok(!btnLabels(rows[1]).includes("Sign in again"), "a named slot is never offered the default Keychain sign-in");
+    assert.ok(!card.querySelectorAll("button").some(b => b.textContent === "Sign in again"), "no default Keychain sign-in anywhere on the card");
+  } finally {
+    controller.destroy();
+  }
 });
 
 test("Settings agy sign-in drawer uses the authorization-code label, hides absent agy, and lists managed slots with rename/remove", async () => {

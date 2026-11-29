@@ -699,6 +699,8 @@ func projectPlanUsageHistoryForSlots(records []planUsageHistoryRecord, entries [
 				}
 			} else if r.Sample.SlotID != "" && r.Sample.SlotID != wantSlot {
 				continue
+			} else if r.Sample.SlotID == "" && !unstampedSampleFitsSlot(r.Sample.Harness, wantSlot) {
+				continue
 			}
 		}
 		series[g] = append(series[g], i)

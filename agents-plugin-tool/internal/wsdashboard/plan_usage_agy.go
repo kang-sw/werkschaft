@@ -39,6 +39,18 @@ const (
 // name stays in this adapter-owned file.
 func isAgySlotHarness(harness string) bool { return harness == slotHarnessAgy }
 
+// unstampedSampleFitsSlot reports whether a history sample without a slot stamp
+// belongs to wantSlot's view. Legacy unstamped samples of the swap-style
+// harnesses belong to whichever slot is active, but the AgY default account is
+// recorded unstamped (old binaries read that file) while each named slot is
+// stamped, so an unstamped AgY sample is the default account's alone.
+func unstampedSampleFitsSlot(harness, wantSlot string) bool {
+	if !isAgySlotHarness(harness) {
+		return true
+	}
+	return wscred.NormalizeAccountSlotID(wantSlot) == wscred.DefaultAccountSlotID
+}
+
 // resolveAgySlotLoginCmd resolves the agy CLI program and its leading args
 // through the daemon's AgY command resolver, falling back to PATH.
 func (d *Daemon) resolveAgySlotLoginCmd() (string, []string, error) {
@@ -202,10 +214,15 @@ func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
 		return false
 	}
 	first := !s.agySlotInit
+	wasDefault := first || s.agySlotID == wscred.DefaultAccountSlotID
 	s.agySlotInit = true
 	s.agySlotID, s.agySlotDir = id, dir
 	if first && id == wscred.DefaultAccountSlotID {
 		return false
+	}
+	if wasDefault {
+		// Park the default account's rows so switching back shows them at once.
+		s.agyDefGroups = s.agyGroups
 	}
 	s.agyGen++
 	if cancel := s.agyProbeCancel; cancel != nil {
@@ -213,6 +230,9 @@ func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
 		s.agyProbeCancel = nil
 	}
 	s.agyGroups = nil
+	if id == wscred.DefaultAccountSlotID {
+		s.agyGroups = s.agyDefGroups
+	}
 	s.agyStatus = ""
 	s.agyAuthHold = false
 	s.agyLastProbe = time.Time{}
@@ -449,6 +469,7 @@ func (s *planUsageStore) agyAuthState() harnessAuthSnapshot {
 		Harness:      "agy",
 		Label:        "Antigravity",
 		SingleSlot:   true,
+		SlotID:       s.agySlotKeyLocked(),
 		Available:    s.resolveAgy != nil,
 		Probed:       s.agyProbed,
 		Probing:      s.agyProbing,
@@ -532,7 +553,16 @@ func (s *planUsageStore) harnessAuthProviders() []harnessAuthProvider {
 			return prog, args, agyCommandEnv(baseEnv), nil
 		},
 		clearHoldAndReverify: s.clearAgyAuthHoldAndReverify,
+		signInBlocked:        s.agySignInBlocked,
 	}}
+}
+
+// agySignInBlocked reports that a named slot is active: the CLI login signs in
+// the default Keychain account, which would not be the account being probed.
+func (s *planUsageStore) agySignInBlocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agySlotKeyLocked() != wscred.DefaultAccountSlotID
 }
 
 type agyProbeOutcome int

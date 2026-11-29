@@ -63,6 +63,13 @@ func (d *Daemon) handleAccountSlotsAdd(w http.ResponseWriter, r *http.Request) {
 		accountError(w, http.StatusBadRequest, "account_slot_unsupported")
 		return
 	}
+	// AgY slots are managed homes created by sign-in. An arbitrary folder could
+	// alias the default account's home (the default has no resolvable home to
+	// compare against), so adding an existing folder is not supported.
+	if isAgySlotHarness(harness) {
+		accountError(w, http.StatusBadRequest, "unmanaged_slot_unsupported")
+		return
+	}
 	slotID := deriveSlotID(harness, body.SlotID, body.Label)
 	if !wscred.ValidAccountSlotID(slotID) || slotID == wscred.DefaultAccountSlotID {
 		accountError(w, http.StatusBadRequest, "invalid_slot_id")
