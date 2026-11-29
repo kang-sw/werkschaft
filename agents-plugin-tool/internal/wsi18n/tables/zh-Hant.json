@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "嚇一跳！",
   "js.companion.messenger.approval_paused_hint": "請在頂部確認橫幅中核准或拒絕以繼續。",
   "js.companion.messenger.approval_paused_title": "等待一鍵核准",
+  "js.companion.messenger.body_close": "關閉聊天",
+  "js.companion.messenger.body_open": "開啟聊天",
   "js.companion.messenger.brain_ready": "完整主代理已連線",
   "js.companion.messenger.brain_retry": "重試",
   "js.companion.messenger.brain_unavailable": "伴侶主代理無法使用 — 請重試以重新連線。",

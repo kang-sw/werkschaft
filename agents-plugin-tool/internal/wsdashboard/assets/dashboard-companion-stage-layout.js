@@ -81,6 +81,46 @@
     let observed = [];
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
+    let lastBodyHit = "", bodyDown = null, lastTipX = "", lastTipY = "";
+
+    function isDockedVrm() {
+      return deps.isVrm() && S.vrmRailVisible && !S.hit.hidden;
+    }
+
+    // Docked rail: the empty slot around the character stays pointer-events:
+    // none so .rlist rows beside it stay clickable; only a pointer over the
+    // silhouette sets data-body-hit, which lets CSS hand the body the click.
+    function setBodyHit(on) {
+      const next = on ? "1" : "0";
+      if (next === lastBodyHit) return;
+      lastBodyHit = next;
+      if (on) placeBodyTip();
+      S.node.dataset.bodyHit = next;
+    }
+
+    // The hover pill sits above the head: anchor it from the cached bounds
+    // (hit-local, no layout read) once per hover entry, writing only changes.
+    function placeBodyTip() {
+      const b = S.rig?.getCharacterBounds?.(), box = S.bodyBox;
+      if (!b || ![b.viewportX, b.viewportY, b.width, box.x, box.y].every(Number.isFinite)) return;
+      const x = Math.round(b.viewportX + b.width / 2 - box.x) + "px", y = Math.round(b.viewportY - box.y) + "px";
+      const style = S.character.style;
+      if (x !== lastTipX) { style?.setProperty?.("--companion-tip-x", x); lastTipX = x; }
+      if (y !== lastTipY) { style?.setProperty?.("--companion-tip-y", y); lastTipY = y; }
+    }
+
+    function syncBodyLabel(isOpen) {
+      const label = isOpen ? tOr("js.companion.messenger.body_close", "Close messenger") : tOr("js.companion.messenger.body_open", "Open messenger");
+      S.character.dataset.tip = label;
+      S.character.setAttribute("aria-label", label);
+      if (lastBodyHit === "1") placeBodyTip();
+    }
+
+    function syncBodyHit(clientX, clientY) {
+      const area = isDockedVrm() && isPointInCompanionSlot(clientX, clientY) ? hitTestVrmPoint(clientX, clientY) : null;
+      setBodyHit(area === "character");
+      return area;
+    }
 
     function setOverlayVisible(visible) {
       const hidden = !visible;
@@ -287,7 +327,9 @@
       S.vrmRailVisible = false;
       S.vrmPointer = null;
       S.lastVrmPointer = null;
+      bodyDown = null;
       setHitArea("");
+      setBodyHit(false);
       S.node.dataset.dock = "hidden";
       S.node.dataset.avoiding = "0";
       setOverlayVisible(false);
@@ -326,6 +368,7 @@
       if (!deps.isVrm()) {
         clearRailDock();
         S.vrmRailVisible = false;
+        setBodyHit(false);
         setOverlayVisible(false);
         S.node.dataset.dock = "hidden";
         S.node.dataset.avoiding = "0";
@@ -511,6 +554,44 @@
       invalidated();
     }
 
+    // Cosmetic glass knock; fxX/fxY undefined (keyboard) centers the FX.
+    function knockBody(fxX, fxY) {
+      const co = S.rig?.getCoLeadState?.();
+      const isSleepy = S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
+        S.latestPhoneSnap?.state === "laptop_sleepy";
+      const res = S.rig?.triggerKnock?.({ sleepy: isSleepy });
+      const label = res?.wokeFromSleepy
+        ? tOr("js.companion.knock.wakeup", "화들짝!")
+        : res?.kind === "annoyed_tap"
+          ? tOr("js.companion.knock.annoyed", "콕!")
+          : tOr("js.companion.knock.cue", "톡톡");
+      deps.signals.spawnKnockFx(fxX, fxY, label);
+      // The knock write route is loopback-only: a remote viewer (Brain
+      // refused) or a daemon that already answered 401/403/404 skips it.
+      if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
+        fetch("/api/companion/knock", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
+            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
+          })
+        }).then(r => {
+          if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
+        }).catch(() => {});
+      }
+    }
+
+    // A body click both knocks and toggles the messenger, on open and close alike.
+    function activateBody(fxX, fxY) {
+      controls.close();
+      deps.markVrmActivity();
+      knockBody(fxX, fxY);
+      window.WsCompanionMessenger?.toggle?.(S.character);
+      deps.schedule();
+    }
+
     function bindLayout(menuControls) {
       controls = menuControls;
       vrmSizing = resizeControl(S.grip, S.options, () => S.vrmHeight, invalidated, {
@@ -563,7 +644,9 @@
         if (isCompanionTarget(event.target)) setCompanionHover(true);
       }, { ...S.options, passive: true });
       S.node.addEventListener("pointerout", event => {
-        if (!isCompanionTarget(event.relatedTarget) && !isPointInCompanionSlot(event.clientX, event.clientY)) {
+        if (isCompanionTarget(event.relatedTarget)) return;
+        setBodyHit(false);
+        if (!isPointInCompanionSlot(event.clientX, event.clientY)) {
           setCompanionHover(false);
           setHitArea("");
         }
@@ -575,23 +658,53 @@
         trackVrmPointerMove(event);
         setCompanionHover(isCompanionTarget(event.target) || isPointInCompanionSlot(event.clientX, event.clientY));
         if (deps.isVrm() && S.vrmRailVisible) {
-          if (isCharacterSurfaceTarget(event.target)) {
-            setHitArea(hitTestVrmPoint(event.clientX, event.clientY));
-          } else {
-            setHitArea("");
-          }
+          const area = syncBodyHit(event.clientX, event.clientY);
+          setHitArea(area === "character" || isCharacterSurfaceTarget(event.target) ? area : "");
           deps.markVrmActivity();
           deps.schedule();
         } else {
+          setBodyHit(false);
           setHitArea("");
         }
       }, { ...S.options, passive: true });
+      // A press refreshes data-body-hit before its click resolves, so a touch
+      // tap or a click under a stale hover still lands on the silhouette.
+      S.doc.addEventListener("pointerdown", event => {
+        bodyDown = null;
+        if (event.button !== 0 || !isDockedVrm()) return;
+        if (syncBodyHit(event.clientX, event.clientY) === "character" && !isCompanionTarget(event.target)) {
+          bodyDown = { x: event.clientX, y: event.clientY };
+        }
+      }, { ...S.options, capture: true, passive: true });
+      // That press began on a rail row. The click then targets the common
+      // ancestor (mouse: the release hit the body) or stays on the row (a touch
+      // tap); either way route it to the body and keep the row's default off.
+      S.doc.addEventListener("click", event => {
+        const down = bodyDown;
+        bodyDown = null;
+        if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target)) return;
+        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
+        if (hitTestVrmPoint(event.clientX, event.clientY) !== "character") return;
+        event.preventDefault();
+        event.stopPropagation();
+        activateBody(event.clientX, event.clientY);
+      }, { ...S.options, capture: true });
       S.doc.addEventListener("pointerup", finishVrmPointerUp, { ...S.options, passive: true });
       S.doc.addEventListener("pointercancel", cancelVrmPointer, { ...S.options, passive: true });
       S.doc.documentElement?.addEventListener?.("pointerleave", () => {
         setCompanionHover(false);
         setHitArea("");
+        setBodyHit(false);
       }, { ...S.options, passive: true });
+      // The captured silhouette must not swallow the wheel: scroll the rail list.
+      S.character.addEventListener("wheel", event => {
+        if (!isDockedVrm() || activeVrmRenderMode() === "roam") return;
+        const list = S.rail?.querySelector?.("#rlist");
+        if (typeof list?.scrollBy !== "function") return;
+        event.preventDefault();
+        const unit = event.deltaMode === 1 ? 16 : (event.deltaMode === 2 ? (list.clientHeight || 400) : 1);
+        list.scrollBy(event.deltaX * unit, event.deltaY * unit);
+      }, { ...S.options, passive: false });
 
       S.character.addEventListener("pointerdown", event => {
         if (event.button !== 0) return;
@@ -625,48 +738,22 @@
         deps.markVrmActivity();
         if (event?.button !== undefined && event.button !== 0) return;
         if (ptr && (ptr.moved || ptr.button !== 0)) return;
-        const hasCoords = Number.isFinite(event?.clientX) && Number.isFinite(event?.clientY) &&
-          (event.clientX !== 0 || event.clientY !== 0 || !!ptr);
-        const renderMode = activeVrmRenderMode();
-        let area = ptr ? ptr.downArea : (hasCoords ? hitTestVrmPoint(event.clientX, event.clientY) : "character");
-        if (renderMode === "roam" && hasCoords && typeof S.rig?.raycastAt === "function") {
-          const ray = S.rig.raycastAt(event.clientX, event.clientY);
-          area = ray?.hit ? "character" : null;
+        const x = event?.clientX, y = event?.clientY;
+        // Enter/Space and element.click() report detail 0 and may carry no
+        // coordinates: they activate the body without hit-testing.
+        const keyboard = !ptr && (event?.detail === 0 || !Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0));
+        let area = keyboard ? "character" : (ptr ? ptr.downArea : hitTestVrmPoint(x, y));
+        if (!keyboard && activeVrmRenderMode() === "roam" && typeof S.rig?.raycastAt === "function") {
+          area = S.rig.raycastAt(x, y)?.hit ? "character" : null;
         }
         if (area === "messenger") {
+          // A bounds-less rig, or a click that drifted off the silhouette: toggle only.
           controls.close();
-          window.WsCompanionMessenger?.toggle?.(S.chatBtn);
+          window.WsCompanionMessenger?.toggle?.(S.character);
           deps.schedule();
           return;
         }
-        if (area !== "character") return;
-        // Pure cosmetic glass knock: NEVER opens the messenger popup or menu.
-        const co = S.rig?.getCoLeadState?.();
-        const isSleepy = S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
-          S.latestPhoneSnap?.state === "laptop_sleepy";
-        const res = S.rig?.triggerKnock?.({ sleepy: isSleepy });
-        const label = res?.wokeFromSleepy
-          ? tOr("js.companion.knock.wakeup", "화들짝!")
-          : res?.kind === "annoyed_tap"
-            ? tOr("js.companion.knock.annoyed", "콕!")
-            : tOr("js.companion.knock.cue", "톡톡");
-        deps.signals.spawnKnockFx(event?.clientX, event?.clientY, label);
-        // The knock write route is loopback-only: a remote viewer (Brain
-        // refused) or a daemon that already answered 401/403/404 skips it.
-        if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
-          fetch("/api/companion/knock", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-              count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-            })
-          }).then(r => {
-            if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
-          }).catch(() => {});
-        }
-        deps.schedule();
+        if (area === "character") activateBody(keyboard ? undefined : x, keyboard ? undefined : y);
       }, S.options);
       S.character.addEventListener("dblclick", () => { deps.markVrmActivity(); returnHome(); }, S.options);
 
@@ -682,27 +769,26 @@
             if (narrow) return narrow;
             return typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
           },
-          getChatButton() { return narrowEntryRect() ? S.narrowBtn : S.chatBtn; },
+          // The docked body is the trigger; otherwise the narrow entry is.
+          getChatButton() { return isDockedVrm() ? S.character : S.narrowBtn; },
           isToggleTarget(target, event) {
-            if (target && (target === S.laptopHit || S.laptopHit.contains(target))) return true;
-            // Either chat trigger handles its own click; pointerdown must not close first.
-            if (target && [S.chatBtn, S.narrowBtn].some(btn => btn && (btn === target || btn.contains?.(target)))) return true;
-            if (!deps.isVrm() || !S.vrmRailVisible || S.hit.hidden) return false;
-            if (!isCharacterSurfaceTarget(target)) return false;
+            // Each trigger toggles on its own click; pointerdown must not close first.
+            if (target && [S.character, S.laptopHit, S.narrowBtn].some(el => el && (el === target || el.contains?.(target)))) return true;
             const x = event?.clientX, y = event?.clientY;
-            if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-            return hitTestVrmPoint(x, y) === "messenger";
+            if (!isDockedVrm() || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+            // A silhouette press still targeting a rail row (stale hover, touch).
+            return isPointInCompanionSlot(x, y) && hitTestVrmPoint(x, y) === "character";
           },
           openSettings: deps.openSettings || null,
           onOpenChange(isOpen) {
             C.messengerPresence?.set?.(isOpen);
             const flag = isOpen ? "true" : "false";
-            S.chatBtn.setAttribute("aria-expanded", flag);
-            S.chatBtn.setAttribute("aria-pressed", flag);
-            S.narrowBtn?.setAttribute("aria-expanded", flag);
-            S.narrowBtn?.setAttribute("aria-pressed", flag);
-            S.laptopHit.setAttribute("aria-expanded", flag);
-            S.laptopHit.setAttribute("aria-pressed", flag);
+            S.character.setAttribute("aria-expanded", flag);
+            syncBodyLabel(isOpen);
+            for (const el of [S.narrowBtn, S.laptopHit]) {
+              el?.setAttribute("aria-expanded", flag);
+              el?.setAttribute("aria-pressed", flag);
+            }
             if (deps.isVrm() && S.vrmRailVisible) {
               deps.markVrmActivity();
               deps.schedule();
@@ -729,6 +815,7 @@
       abortVrmBreakout,
       resetSize,
       setHitArea,
+      setBodyHit,
       clearRailDock,
       layout,
       invalidated,

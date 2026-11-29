@@ -595,8 +595,9 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     await page.waitForTimeout(180);
     const restOpacity = await page.evaluate(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity));
     assert.equal(restOpacity, 0, `gear must stay hidden when not hovering .ws-companion-dock, got opacity=${restOpacity}`);
-    const dockBox = await page.locator('#companion-chat-btn').boundingBox();
-    await page.mouse.move(Math.floor(dockBox.x + dockBox.width * 0.5), Math.floor(dockBox.y + dockBox.height * 0.5));
+    // Hover the dock's own padding (left of the gear) so only the dock-hover reveal applies.
+    const dockBox = await page.locator('.ws-companion-dock').boundingBox();
+    await page.mouse.move(Math.floor(dockBox.x + 3), Math.floor(dockBox.y + dockBox.height * 0.5));
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.48, null, { timeout: 2000 });
     const hoverCheck = await page.evaluate(() => {
       const gear = document.querySelector('.ws-companion-gear');

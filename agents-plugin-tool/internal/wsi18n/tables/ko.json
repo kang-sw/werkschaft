@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "화들짝!",
   "js.companion.messenger.approval_paused_hint": "계속하려면 상단 확인 배너에서 승인 또는 거절을 눌러주세요.",
   "js.companion.messenger.approval_paused_title": "1-클릭 승인 대기 중",
+  "js.companion.messenger.body_close": "메신저 닫기",
+  "js.companion.messenger.body_open": "메신저 열기",
   "js.companion.messenger.brain_ready": "풀 리드 연결됨",
   "js.companion.messenger.brain_retry": "다시 시도",
   "js.companion.messenger.brain_unavailable": "컴패니언 리드에 연결할 수 없습니다 — 다시 시도해 재연결하세요.",

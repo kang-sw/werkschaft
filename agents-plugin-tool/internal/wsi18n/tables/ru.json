@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "Ой!",
   "js.companion.messenger.approval_paused_hint": "Подтвердите или отклоните действие в верхнем баннере, чтобы продолжить.",
   "js.companion.messenger.approval_paused_title": "Ожидание подтверждения в 1 клик",
+  "js.companion.messenger.body_close": "Закрыть мессенджер",
+  "js.companion.messenger.body_open": "Открыть мессенджер",
   "js.companion.messenger.brain_ready": "Full Lead подключён",
   "js.companion.messenger.brain_retry": "Повторить",
   "js.companion.messenger.brain_unavailable": "Companion Lead недоступен — повторите попытку для переподключения.",

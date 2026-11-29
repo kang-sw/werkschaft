@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "Hoppla!",
   "js.companion.messenger.approval_paused_hint": "Im oberen Bestätigungsbanner genehmigen oder ablehnen, um fortzufahren.",
   "js.companion.messenger.approval_paused_title": "Wartet auf 1-Klick-Freigabe",
+  "js.companion.messenger.body_close": "Messenger schließen",
+  "js.companion.messenger.body_open": "Messenger öffnen",
   "js.companion.messenger.brain_ready": "Full Lead verbunden",
   "js.companion.messenger.brain_retry": "Erneut versuchen",
   "js.companion.messenger.brain_unavailable": "Companion-Lead ist nicht verfügbar — zum erneuten Verbinden wiederholen.",

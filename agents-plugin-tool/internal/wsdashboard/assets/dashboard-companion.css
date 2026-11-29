@@ -79,7 +79,8 @@
   display: inline-flex;
   align-items: flex-end;
   gap: 6px;
-  padding: 4px 6px;
+  /* 4px insets mirror the resize grip's, so the gear sits flush in the corner. */
+  padding: 4px;
   pointer-events: auto;
 }
 .ws-companion-resize {
@@ -138,54 +139,24 @@
   color: var(--wb-fg);
 }
 .ws-companion-gear:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
-.ws-companion-chat-btn {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--companion-fab-bg);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  color: var(--companion-fab-fg);
-  box-shadow: var(--companion-fab-shadow);
-  opacity: 1;
-  cursor: pointer;
-  pointer-events: auto;
-  transition: background-color .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+/* Docked-rail unread count: a static pill right of the corner gear in the
+   slot's bottom-left, visible at rest while the gear stays hover-revealed. */
+.ws-companion-dock .ws-companion-unread {
+  position: static;
+  align-self: center;
+  box-sizing: border-box;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  font-size: 11px;
+  line-height: 18px;
+  box-shadow: 0 0 0 2px var(--wb-card), var(--wb-shadow);
 }
-.ws-companion-chat-btn svg { width: 24px; height: 24px; pointer-events: none; }
-.ws-companion-dock:is(:hover, :focus-within) .ws-companion-chat-btn {
-  opacity: 1;
-  color: #ffffff;
-}
-.ws-companion-dock .ws-companion-chat-btn:is(:hover, :focus-visible) {
-  opacity: 1;
-  color: #ffffff;
-  background: var(--companion-fab-bg-hover);
-  transform: translateY(-1px);
-}
-.ws-companion-dock .ws-companion-chat-btn:active {
-  opacity: 1;
-  color: #ffffff;
-  background: var(--companion-fab-bg-active);
-  transform: translateY(0) scale(0.96);
-}
-.ws-companion-dock .ws-companion-chat-btn[aria-expanded="true"] {
-  opacity: 1;
-  color: #ffffff;
-  background: var(--companion-fab-bg-active);
-  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px color-mix(in srgb, var(--companion-fab-ring) 45%, transparent), var(--companion-fab-shadow);
-}
-.ws-companion-chat-btn:focus-visible { outline: 2px solid var(--companion-fab-ring); outline-offset: 2px; }
-/* Narrow-viewport messenger entry: the rail companion slot is hidden below
-   1600px (and while the rail is collapsed), so this chip stands in. It is the
-   same 44px translucent Material Blue FAB as the rail launcher, riding the
-   bottom-right above the 28px status footer, clear of the composer controls
-   that fill the bottom-left. */
+/* Messenger entry wherever the docked VRM body is not the trigger: the rail
+   companion slot is hidden below 1600px and while the rail is collapsed, and a
+   wide rail without a docked VRM has no body to click. A 44px translucent
+   Material Blue FAB riding the bottom-right above the 28px status footer,
+   clear of the composer controls that fill the bottom-left. */
 .ws-companion-narrow-entry {
   position: absolute;
   right: max(12px, env(safe-area-inset-right));
@@ -221,6 +192,7 @@
   }
 }
 :root[data-rail-collapsed="true"] .ws-companion-narrow-entry { display: grid; }
+.ws-companion:not([data-dock="rail-slot"]) .ws-companion-narrow-entry { display: grid; }
 .ws-companion-narrow-entry svg { width: 24px; height: 24px; pointer-events: none; }
 .ws-companion-narrow-entry:is(:hover, :focus-visible),
 .ws-companion-narrow-entry[data-unread="1"] {
@@ -372,8 +344,9 @@
 /* Pure-VRM left-rail foreground overlay (>= 1600px): true pointer & wheel
    pass-through on the hit shell, character layer, and WebGL canvas so .rlist
    rows beside/above the silhouette remain directly clickable and scrollable.
-   Only the projected laptop hit-zone and bottom hover controls capture
-   pointer events. */
+   Only the projected laptop hit-zone, the bottom dock controls, and the
+   silhouette itself (while data-body-hit="1" tracks a pointer over it)
+   capture pointer events. */
 .ws-companion[data-dock="rail-slot"] .ws-companion-hit,
 .ws-companion[data-dock="rail-slot"] .ws-companion-character {
   pointer-events: none;
@@ -385,6 +358,35 @@
 .ws-companion[data-dock="rail-slot"] .ws-companion-character:active {
   cursor: default;
 }
+.ws-companion[data-dock="rail-slot"][data-body-hit="1"] .ws-companion-character,
+.ws-companion[data-dock="rail-slot"][data-body-hit="1"] .ws-companion-character:active {
+  pointer-events: auto;
+  cursor: pointer;
+}
+/* The body's live label ("Open messenger" / "Close messenger") as a zero-delay
+   tonal pill above the head while data-body-hit tracks a pointer over the
+   silhouette, or on keyboard focus. Layout anchors --companion-tip-x/-y from
+   the cached bounds; hover-capable pointers only, so a tap leaves none behind. */
+.ws-companion-character[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: var(--companion-tip-x, 50%);
+  top: var(--companion-tip-y, 0px);
+  transform: translate(-50%, calc(-100% - 6px));
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi, var(--wb-shadow));
+  font: 600 11.5px/18px var(--wb-sans, system-ui, sans-serif);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (hover: hover) {
+  .ws-companion[data-body-hit="1"] .ws-companion-character[data-tip]::after { opacity: 1; }
+}
+.ws-companion-character[data-tip]:focus-visible::after { opacity: 1; }
 .ws-companion[data-dock="rail-slot"] .ws-companion-vrm-canvas-wrap {
   filter: var(--companion-drop);
   pointer-events: none;
