@@ -38,6 +38,7 @@
     var orderEntry = byKey["dashboard.voice_backend_order"];
     var legacyEntry = byKey["dashboard.voice_backend"];
     var sharedEntry = byKey["dashboard.voice_openrouter_shared_key"];
+    var str = function (k) { return byKey[k] ? String(byKey[k].value || "").trim() : ""; };
 
     var storedOrder = parseOrderString(orderEntry ? String(orderEntry.value || "") : "");
     var legacyBackend = legacyEntry ? String(legacyEntry.value || "").trim() : "";
@@ -54,7 +55,10 @@
       storedOrder: storedOrder,
       legacyBackend: legacyBackend,
       sharedExplicit: sharedExplicit,
-      sharedEffective: sharedEffective
+      sharedEffective: sharedEffective,
+      openrouterModel: str("dashboard.voice_openrouter_model"),
+      voiceModel: str("dashboard.voice_model"),
+      language: str("dashboard.voice_language")
     };
   }
 
@@ -117,14 +121,25 @@
     noticeEl.hidden = true;
     var rowsEl = el("div", "vprows");
 
+    var vmod = win.WsSettingsVoiceModel && typeof win.WsSettingsVoiceModel.create === "function"
+      ? win.WsSettingsVoiceModel.create({
+        el: el, request: request, t: t, errorText: errorText,
+        onChange: function () { onChange(); },
+        rerender: function () { renderOpenRouterModal(); }
+      })
+      : null;
     sectionEl.append(head, plWrap, hintEl, liveEl, noticeEl, rowsEl);
+    if (vmod) sectionEl.append(vmod.languageEl);
 
     var voiceCfg = {
       order: ["native"],
       storedOrder: [],
       legacyBackend: "",
       sharedExplicit: false,
-      sharedEffective: false
+      sharedEffective: false,
+      openrouterModel: "",
+      voiceModel: "",
+      language: ""
     };
     var nativeStatus = readNativeStatus();
     var nativeUnsub = null;
@@ -610,6 +625,7 @@
       modal.key = "";
       modal.saving = false;
       modal.error = "";
+      if (vmod) vmod.beginModal();
       if (!modal.scrim) {
         var scrim = el("div", "vmodal-scrim");
         scrim.dataset.voiceOrModal = "1";
@@ -638,6 +654,12 @@
         renderOpenRouterModal();
         return;
       }
+      var modelError = vmod ? vmod.validate() : "";
+      if (modelError) {
+        modal.error = modelError;
+        renderOpenRouterModal();
+        return;
+      }
       modal.saving = true;
       modal.error = "";
       renderOpenRouterModal();
@@ -659,6 +681,8 @@
             if (res && res.status) updateStatusVoiceKey("openrouter_voice", res.status);
           });
         }
+      }).then(function () {
+        return vmod ? vmod.commit() : null;
       }).then(function () {
         var after = evalProvider("openrouter");
         if (after.configured) return ensureInOrder("openrouter");
@@ -738,6 +762,7 @@
         dlg.append(errEl);
       }
 
+      if (vmod) vmod.renderModal(dlg, modal.saving);
       var foot = el("div", "vmodal-foot");
       if (ev.masked && !shared) {
         var removeBtn = btn(t("js.settings.voice.or_remove_dedicated"), function () {
@@ -794,6 +819,11 @@
             hint.textContent = t(ev.sharedFlag && !ev.topConfigured
               ? "js.settings.voice.or_hint_shared_missing_top"
               : "js.settings.voice.or_hint_unset");
+          }
+          if (vmod) {
+            var modelPill = makePill(vmod.effectiveModel(), "model");
+            modelPill.title = t("js.settings.voice.or_model_pill_tip", vmod.effectiveModel());
+            nameLine.append(modelPill);
           }
           acts.append(btn(t("js.settings.voice.configure"), openOpenRouterModal));
           if (onOpenAccount) {
@@ -867,6 +897,7 @@
     function applyConfigSnapshot(config) {
       if (!config || !Array.isArray(config.entries)) return;
       voiceCfg = computeEffectiveVoiceConfig(config.entries);
+      if (vmod) vmod.setConfig(voiceCfg);
       render();
     }
 
