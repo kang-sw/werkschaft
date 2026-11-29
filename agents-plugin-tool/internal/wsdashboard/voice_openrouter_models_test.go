@@ -91,10 +91,10 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("ids = %v, want %s", ids, want)
 	}
-	if m := byID["elevenlabs/scribe-v2"]; !m.Diarize || !m.Recommended || m.Name != "ElevenLabs Scribe v2" || m.Pricing != "audio 0.0001" {
+	if m := byID["elevenlabs/scribe-v2"]; !m.Diarize || !m.Recommended || m.Name != "ElevenLabs Scribe v2" || m.Pricing != "audio $100 /1M" {
 		t.Fatalf("scribe = %+v", m)
 	}
-	if m := byID["openai/gpt-4o-transcribe"]; m.Diarize || m.Pricing != "completion 0.00001 · prompt 0.0000025" {
+	if m := byID["openai/gpt-4o-transcribe"]; m.Diarize || m.Pricing != "in $2.5 · out $10 /1M" {
 		t.Fatalf("gpt-4o-transcribe = %+v", m)
 	}
 	if m := byID["acme/param-diarizer"]; !m.Diarize || m.Recommended {
@@ -105,7 +105,7 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	if m := byID["acme/desc-diarizer"]; !m.Diarize || m.Recommended {
 		t.Fatalf("description diarize = %+v", m)
 	}
-	if m := byID["zeta/other-stt"]; m.Pricing != "request 0.0002" {
+	if m := byID["zeta/other-stt"]; m.Pricing != "$0.0002/req" {
 		t.Fatalf("zero prices must be skipped: %+v", m)
 	}
 
@@ -118,6 +118,24 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	getVoiceORModels(t, d)
 	if hits.Load() != 2 {
 		t.Fatalf("hits after TTL = %d, want 2", hits.Load())
+	}
+}
+
+func TestSummarizeVoiceOpenRouterPricingCompactUnits(t *testing.T) {
+	cases := []struct {
+		in   map[string]any
+		want string
+	}{
+		{map[string]any{"prompt": "0.0000611111111111", "completion": "0"}, "$0.22/hr"},
+		{map[string]any{"prompt": "0.0000716666666667", "completion": "0"}, "$0.258/hr"},
+		{map[string]any{"prompt": "0.0001", "completion": "0"}, "$0.36/hr"},
+		{map[string]any{"prompt": "0.0000025", "completion": "0.00001"}, "in $2.5 · out $10 /1M"},
+		{map[string]any{"prompt": "0", "completion": "0"}, ""},
+	}
+	for _, c := range cases {
+		if got := summarizeVoiceOpenRouterPricing(c.in); got != c.want {
+			t.Errorf("%v = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

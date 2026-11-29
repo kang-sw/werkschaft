@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,32 +237,98 @@ func voiceOpenRouterIDPattern(id string) bool {
 	return true
 }
 
+// formatVoiceUSD renders a USD amount compactly: two decimals from $1 up,
+// three significant digits below, trailing zeros trimmed.
+func formatVoiceUSD(v float64) string {
+	s := fmt.Sprintf("%.3g", v)
+	if v >= 1 {
+		s = fmt.Sprintf("%.2f", v)
+	}
+	if strings.ContainsAny(s, "e") {
+		s = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.6f", v), "0"), ".")
+	} else if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return "$" + s
+}
+
+// voicePriceFloat parses a pricing value (string or number); invalid is 0.
+func voicePriceFloat(v any) float64 {
+	switch x := v.(type) {
+	case string:
+		f, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil {
+			return 0
+		}
+		return f
+	case float64:
+		return x
+	}
+	return 0
+}
+
 // summarizeVoiceOpenRouterPricing renders up to three non-zero price entries
-// as "key value" pairs in a stable order; unknown shapes yield "".
+// in a stable order. OpenRouter prices are USD per token (per request for
+// "request"), so token-like entries are shown per 1M tokens: "in $2.5 ·
+// out $10 /1M". Unknown shapes yield "".
 func summarizeVoiceOpenRouterPricing(pricing map[string]any) string {
 	keys := make([]string, 0, len(pricing))
 	for k := range pricing {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
-	parts := make([]string, 0, 3)
-	for _, k := range keys {
-		var val string
-		switch v := pricing[k].(type) {
-		case string:
-			val = strings.TrimSpace(v)
-		case float64:
-			val = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.10f", v), "0"), ".")
+	sort.Slice(keys, func(i, j int) bool {
+		rank := func(k string) int {
+			switch k {
+			case "prompt":
+				return 0
+			case "completion":
+				return 1
+			case "audio":
+				return 2
+			}
+			return 3
 		}
-		if val == "" || val == "0" || val == "0.0" {
+		if ri, rj := rank(keys[i]), rank(keys[j]); ri != rj {
+			return ri < rj
+		}
+		return keys[i] < keys[j]
+	})
+	// STT-only models (no completion price) bill "prompt" per audio second:
+	// whisper-1 is 0.0001 = $0.36/hr. Show those per hour.
+	if p, ok := pricing["prompt"]; ok && len(pricing) <= 2 {
+		if c := voicePriceFloat(pricing["completion"]); voicePriceFloat(p) > 0 && c <= 0 && voicePriceFloat(pricing["audio"]) <= 0 && voicePriceFloat(pricing["request"]) <= 0 {
+			return formatVoiceUSD(voicePriceFloat(p)*3600) + "/hr"
+		}
+	}
+	parts := make([]string, 0, 3)
+	perMillion := false
+	for _, k := range keys {
+		v := voicePriceFloat(pricing[k])
+		if v <= 0 || math.IsInf(v, 0) || math.IsNaN(v) {
 			continue
 		}
-		parts = append(parts, k+" "+val)
+		switch k {
+		case "prompt":
+			parts = append(parts, "in "+formatVoiceUSD(v*1e6))
+			perMillion = true
+		case "completion":
+			parts = append(parts, "out "+formatVoiceUSD(v*1e6))
+			perMillion = true
+		case "request":
+			parts = append(parts, formatVoiceUSD(v)+"/req")
+		default:
+			parts = append(parts, k+" "+formatVoiceUSD(v*1e6))
+			perMillion = true
+		}
 		if len(parts) == 3 {
 			break
 		}
 	}
-	return strings.Join(parts, " · ")
+	out := strings.Join(parts, " · ")
+	if perMillion {
+		out += " /1M"
+	}
+	return out
 }
 
 // mergeVoiceOpenRouterModels puts curated presets first (enriched with live
