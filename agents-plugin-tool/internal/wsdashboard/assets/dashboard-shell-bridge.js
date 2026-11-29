@@ -441,7 +441,7 @@
         showRegions();
         pauseDocFrames(false);
         mountFramesPaced(doc);
-        // The shown frame, a cached one returning with stale scroll/positions, and
+        // The shown frame (possibly with stale scroll/positions) and
         // the board swap showRegions just applied all lay out only after this turn.
         if (typeof boardRevealSchedule === "function") boardRevealSchedule();
         tickTimes();
