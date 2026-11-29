@@ -15,6 +15,7 @@
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
     var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700, REST_MS = 280, intentAt = 0, restTimer = 0;
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo ? convo.scrollTop : 0, canScroll = true;
+    var pendingReadTop = null;
     var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
     var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
     var api = {};
@@ -32,6 +33,7 @@
     function setMode(m) {
       if (m === mode) return;
       mode = m;
+      pendingReadTop = null;
       if (convo.setAttribute) convo.setAttribute("data-scroll", m);
     }
     // The only writer. The offset the browser settled on is what its scroll
@@ -42,6 +44,7 @@
       convo.scrollTop = top;
       var after = convo.scrollTop;
       if (after === before) return false;
+      if (pendingReadTop !== null) pendingReadTop += after - before;
       expect.push({ top: after, at: now() });
       if (expect.length > 8) expect.shift();
       lastTop = after;
@@ -74,21 +77,28 @@
       setMode(FOLLOW); anchor = null; anchorUntil = 0;
       pin(); queueBtn();
     }
-    function toReading() {
+    function toReading(tentative) {
       intentAt = now();
-      if (mode === READING) { queueRest(); return; }
+      if (mode === READING) {
+        if (!tentative && pendingReadTop !== null) { pendingReadTop = null; queueBtn(); }
+        queueRest();
+        return;
+      }
       if (mode === JUMPING) endJump();
       if (mode === READING) return;
       if (pinFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrame);
       pinFrame = 0;
-      setMode(READING); queueCapture(); queueBtn(); queueRest();
+      setMode(READING);
+      if (tentative) pendingReadTop = convo.scrollTop;
+      queueCapture(); queueBtn(); queueRest();
     }
     // READING never rests on the bottom. Nothing can re-arm FOLLOW there: the
     // browser emits no scroll event at the edge, and the capsule is hidden
     // within NEAR of it. So an intent that did not move the view (a 1px wheel
     // jitter, a key with body focus), or a shrink that clamped the reader onto
     // the bottom, is settled by a timer once input has been quiet for REST_MS:
-    // still within NEAR of the bottom and not held by a pointer, it is FOLLOW.
+    // if the reader has moved at most NEAR, it is FOLLOW. A live update can
+    // move the bottom away without increasing the distance the reader moved.
     function queueRest() {
       if (restTimer || mode !== READING || typeof setTimeout !== "function") return;
       restTimer = setTimeout(rest, Math.max(0, intentAt + REST_MS - now()) + 60);
@@ -97,12 +107,13 @@
       restTimer = 0;
       if (mode !== READING || !shown() || pressed || onBar) return;
       if (compFrame || now() - intentAt < REST_MS) { queueRest(); return; } // a pending anchor pass runs first
-      if (gap() <= NEAR) toFollow();
+      if (pendingReadTop !== null || gap() <= NEAR) toFollow();
     }
     function settle() {
       if (!shown()) return;
       if (mode === READING && gap() <= NEAR) toFollow();
       else if (mode === FOLLOW) pin();
+      else if (pendingReadTop !== null) queueRest();
     }
     // --- READING: identity anchor ---------------------------------------------
     // First child whose bottom is below y; sized children are monotonic, and an
@@ -220,6 +231,7 @@
       if (!convo || !el || !shown()) return false;
       if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
       setMode(READING);
+      pendingReadTop = null;
       var y = edge();
       anchor = { top: convo.scrollTop, refs: refs(el, y) };
       anchor.refs[0].off = off;
@@ -234,7 +246,7 @@
       if (mode === FOLLOW) pin();
       else if (mode === READING && anchor) compensate(true);
       lastTop = convo.scrollTop;
-      if (mode === READING && gap() <= NEAR) queueRest(); // rest() gave up while hidden
+      if (mode === READING && (pendingReadTop !== null || gap() <= NEAR)) queueRest(); // rest() gave up while hidden
       queueBtn();
     }
     // --- JUMPING --------------------------------------------------------------
@@ -256,6 +268,7 @@
       var block = typeof opts === "string" ? opts : opts && opts.block;
       var smooth = !(opts && opts.instant) && !(typeof reducedMotion === "function" && reducedMotion());
       setMode(smooth ? JUMPING : READING);
+      pendingReadTop = null;
       anchor = null;
       target.scrollIntoView({ block: block || "center", behavior: smooth ? "smooth" : "instant" });
       if (smooth) { jumpEnd = now() + 2500; armJump(500); } else queueCapture();
@@ -280,7 +293,7 @@
     }
     function syncBtn() {
       if (!btn || !convo) return;
-      if (mode === FOLLOW || !shown()) { setBtn(false); return; }
+      if (mode === FOLLOW || pendingReadTop !== null || !shown()) { setBtn(false); return; }
       setBtn(convo.scrollHeight - convo.clientHeight > REARM && gap() > NEAR);
     }
     function queueBtn() {
@@ -291,16 +304,16 @@
     function onScroll() {
       if (!shown()) return;
       var t = convo.scrollTop, prev = lastTop, g = gap(), max = maxTop();
+      var clamped = max < lastMax && t >= max - NEAR, resized = convo.clientHeight !== lastClient;
       lastTop = t;
       if (mode === JUMPING) { armJump(160); queueBtn(); return; }
       if (own(t)) { queueBtn(); return; }
       if (mode === FOLLOW) {
-        // Up is the reader's, whatever the input (a key with focus on the page,
-        // a scrollbar drag): except what the layout did, which is structural:
-        // a shrink clamped scrollTop onto the moved-up bottom, or #convo's own
-        // box changed size (composer growth, window resize).
+        // A pending pin means a swap or disclosure changed the layout. The
+        // browser can clamp at an intermediate layout, then report the scroll
+        // after the content has already grown past that intermediate bottom.
         if (t < prev - 0.5) {
-          if ((max < lastMax && t >= max - NEAR) || convo.clientHeight !== lastClient) queuePin();
+          if (pinFrame || clamped || resized) queuePin();
           else if (g > NEAR) toReading();
         }
       } else if (g <= NEAR && t < prev - 0.5) {
@@ -308,7 +321,10 @@
         // position they left and let the anchor put it back.
         lastTop = prev; queueComp(); queueRest();
       } else if (g <= NEAR || (g <= REARM && t > prev)) toFollow();
-      else queueCapture();
+      else {
+        if (pendingReadTop !== null && !clamped && !resized && t < pendingReadTop - NEAR) pendingReadTop = null;
+        queueCapture();
+      }
       mark();
       queueBtn();
     }
@@ -374,7 +390,7 @@
     var P = { passive: true };
     convo.addEventListener("wheel", function (e) {
       if (mode === JUMPING) endJump();
-      if (e && e.deltaY < 0 && canScroll && !inner(e.target)) toReading();
+      if (e && e.deltaY < 0 && canScroll && !inner(e.target)) toReading(!e.deltaMode && e.deltaY >= -NEAR);
     }, P);
     convo.addEventListener("touchstart", function (e) {
       if (mode === JUMPING) endJump();
@@ -395,7 +411,7 @@
       if (!pageKey(t) || typing(t) || e.defaultPrevented) return;
       if (k === "ArrowUp" || k === "PageUp" || k === "Home" || (k === " " && e.shiftKey)) {
         if (mode === JUMPING) endJump();
-        if (canScroll && shown()) toReading();
+        if (canScroll && shown()) toReading(true);
       }
     }, { passive: true, capture: true });
     convo.addEventListener("pointerdown", function (e) {
@@ -422,6 +438,10 @@
       window.addEventListener("blur", release, P);
     }
     watch(onResize, onRemoved);
+    if (window.MutationObserver) {
+      // Details can close and reopen within a frame without a final resize.
+      new MutationObserver(queuePin).observe(convo, { subtree: true, attributes: true, attributeFilter: ["open"] });
+    }
     if (btn) btn.addEventListener("click", follow);
     if (convo.setAttribute) convo.setAttribute("data-scroll", mode);
     return api;

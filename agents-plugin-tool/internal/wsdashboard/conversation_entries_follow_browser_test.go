@@ -56,6 +56,31 @@ func TestConversationEntriesFollowBrowser(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		now := time.Now().UnixMilli()
+		if stage == "tool" {
+			if err := wslive.AppendRing(ringDir, []wslive.RingEntry{{Kind: wslive.RingMail, Direction: wslive.MailSent, Peer: "worker@worktree", Title: "Live tool status", HistoryKey: "follow-live-mail"}}); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			start := now - 95000
+			background := 7
+			f.d.snapshots.SetLive(f.dir, "livesession", wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now, HeartbeatMs: 3600000,
+				Usage: &wslive.Usage{Background: &background},
+				Lead: wslive.Lead{
+					TurnStartedAt: start, TurnAddedTokens: 21200,
+					ToolGap: &wslive.ToolSummary{Calls: 10, DurationMs: 3000, Batches: []wslive.ToolBatch{
+						{Names: []string{"mcp_ws_mailbox_send"}, Calls: 4, DurationMs: 1000},
+						{Names: []string{"mcp_ws_mailbox_recv"}, Calls: 6, DurationMs: 2000},
+					}},
+					Activity: wslive.Activity{Phase: wslive.PhaseTool, PhaseStartedAt: now - 1000, Done: 10, Batches: []wslive.BatchView{
+						{StartedAt: now - 1000, Running: &wslive.RunningView{ToolName: "mcp_ws_mailbox_send", StartedAt: now - 1000}},
+					}},
+				}})
+			f.d.broker.wake(ringDep("livesession"))
+			f.d.broker.wake(liveDep("livesession"))
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 		n, ok := map[string]int{"initial": 35, "reply": 43, "growth": 51, "cancelled": 59}[stage]
 		if !ok {
 			http.Error(w, "unknown fixture stage", http.StatusBadRequest)
@@ -66,7 +91,7 @@ func TestConversationEntriesFollowBrowser(t *testing.T) {
 			fmt.Fprintf(&text, "Conversation paragraph %02d. Real streamed reply text for the entries-follow browser fixture.\n\n", i)
 		}
 		text.WriteString("TAIL-" + stage)
-		f.d.snapshots.SetLive(f.dir, "livesession", wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 3600000,
+		f.d.snapshots.SetLive(f.dir, "livesession", wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now, HeartbeatMs: 3600000,
 			Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseReplying}, Reply: &wslive.Reply{Text: text.String()}}})
 		f.d.broker.wake(liveDep("livesession"))
 		w.WriteHeader(http.StatusNoContent)

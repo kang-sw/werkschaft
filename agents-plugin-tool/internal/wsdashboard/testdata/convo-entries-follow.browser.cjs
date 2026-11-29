@@ -10,7 +10,8 @@ console.log(`OWN node_pid=${process.pid}`);
 
 const geometry = f => f.evaluate(() => {
   const c = document.getElementById('convo');
-  return { top: c.scrollTop, height: c.scrollHeight, client: c.clientHeight, gap: c.scrollHeight - c.clientHeight - c.scrollTop, mode: c.getAttribute('data-scroll') };
+  return { top: c.scrollTop, height: c.scrollHeight, client: c.clientHeight, gap: c.scrollHeight - c.clientHeight - c.scrollTop, mode: c.dataset.scroll,
+    jump: document.getElementById('convo-bottom-btn').classList.contains('is-shown') };
 });
 const frames = (f, n = 3) => f.evaluate(k => new Promise(done => {
   const step = i => (i ? requestAnimationFrame(() => step(i - 1)) : done());
@@ -21,7 +22,7 @@ const mode = (f, m, timeout = 3000) => f.waitForFunction(x => document.getElemen
 const atBottom = async (f, why) => {
   await frames(f);
   const g = await geometry(f);
-  assert(g.gap <= 1 && g.mode === 'follow', `${why}: at the bottom and following: ${JSON.stringify(g)}`);
+  assert(g.gap <= 1 && g.mode === 'follow' && !g.jump, `${why}: at the bottom and following: ${JSON.stringify(g)}`);
   return g;
 };
 const entry = async (f, tag) => {
@@ -38,7 +39,16 @@ const entry = async (f, tag) => {
   const evidence = {};
   try {
     await call('stage=initial');
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-US' });
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, locale: 'en-US' });
+    await context.addInitScript(() => {
+      window.sessionSockets = [];
+      window.WebSocket = class extends WebSocket {
+        constructor(...args) {
+          super(...args);
+          if (new URL(this.url).pathname === '/s/livesession/events') window.sessionSockets.push(this);
+        }
+      };
+    });
     const errors = [], blocked = [];
     await context.route('**/*', route => {
       const origin = new URL(route.request().url()).origin;
@@ -121,6 +131,81 @@ const entry = async (f, tag) => {
     await atBottom(f, 'clamped onto the bottom');
     await entry(f, 'ENTRYE1');
     evidence.clamped = await atBottom(f, 'append after the clamp');
+
+    const regressions = [];
+    async function checkFollow(label) {
+      const g = await geometry(f);
+      console.log(label + ' ' + JSON.stringify(g));
+      if (g.mode !== 'follow' || g.gap > 1 || g.jump) regressions.push(label);
+      if (g.jump) await f.locator('#convo-bottom-btn').click();
+      if (g.mode !== 'follow' && !g.jump) await mode(f, 'follow');
+    }
+
+    // Use real WebSocket updates and the server-rendered live summary, ticker and mail.
+    await call('stage=tool');
+    const turn = f.locator('#r-convlive .d-turn-live');
+    await turn.waitFor();
+    await f.waitForFunction(() => document.querySelector('#r-convlive .activity')?.textContent.includes('mcp_ws_mailbox_send'));
+    await f.locator('#bgbadge').waitFor();
+    await frames(f, 5);
+    await checkFollow('live tool and mail');
+    const beforeComposer = await atBottom(f, 'after tool update');
+    const editor = f.locator('#composer .wsc-editor');
+    await editor.fill(Array.from({ length: 12 }, (_, i) => 'draft line ' + i).join('\n'));
+    const afterComposer = await atBottom(f, 'composer grows during live tool');
+    assert(afterComposer.client < beforeComposer.client - 40, JSON.stringify({ beforeComposer, afterComposer }));
+    await editor.fill('');
+    await atBottom(f, 'composer shrinks');
+
+    // A layout flush after closing a real live turn clamps the browser. Reopening it
+    // before scroll dispatch restores the old max, but the clamped offset persists.
+    await turn.evaluate(t => { t.open = true; });
+    await atBottom(f, 'expanded live tool and mail');
+    const clamp = await turn.evaluate(t => {
+      const c = document.getElementById('convo');
+      const top = c.scrollTop, client = c.clientHeight, height = c.scrollHeight;
+      t.open = false;
+      const clamped = c.scrollTop;
+      t.open = true;
+      return { top, clamped, client, height, after: c.scrollHeight };
+    });
+    assert(clamp.top - clamp.clamped > 20 && clamp.height === clamp.after, JSON.stringify(clamp));
+    await frames(f, 5);
+    await checkFollow('live turn clamp followed by regrowth');
+
+    // The new stream data must reach the DOM while a one-pixel wheel is still
+    // in the recovery window. The old test waited for FOLLOW before publishing.
+    await f.locator('#convo').hover();
+    await page.mouse.wheel(0, -1);
+    await mode(f, 'reading');
+    const jitterAt = await f.evaluate(() => performance.now());
+    const jitter = await geometry(f);
+    assert(jitter.gap >= 0 && jitter.gap <= 2, JSON.stringify(jitter));
+    await call('stage=growth');
+    const rendered = await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-growth') && document.getElementById('convo').dataset.scroll);
+    assert.equal(await rendered.jsonValue(), 'reading', 'the update arrived during the quiet window');
+    await f.waitForFunction(t => performance.now() - t > 450, jitterAt);
+    await checkFollow('live reply arrives during wheel jitter recovery');
+    assert.deepEqual(regressions, [], 'live update lost bottom-follow');
+
+    await f.locator('#ctabs [data-ctab="files"]').click();
+    await f.locator('#convo').waitFor({ state: 'hidden' });
+    await call('stage=reply');
+    await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-reply'));
+    await f.locator('#ctabs [data-ctab="convo"]').click();
+    await atBottom(f, 'reveal with newer reply');
+
+    const oldSocketCount = await f.evaluate(() => {
+      const sockets = window.sessionSockets;
+      const active = sockets.filter(s => s.readyState === WebSocket.OPEN);
+      if (active.length !== 1) throw new Error('expected one active session stream');
+      active[0].close();
+      return sockets.length;
+    });
+    await call('stage=cancelled');
+    await f.waitForFunction(count => window.sessionSockets.length > count &&
+      document.getElementById('r-convlive').textContent.includes('TAIL-cancelled'), oldSocketCount);
+    await atBottom(f, 'reconnect applies the newer snapshot');
 
     assert.deepEqual(errors, [], 'no page errors');
     assert.deepEqual(blocked, [], 'no external requests');
