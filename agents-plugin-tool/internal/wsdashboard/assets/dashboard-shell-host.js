@@ -252,6 +252,15 @@
       if (jTok) WsJank.end(jTok);
     }
   }
+  // WsShellState is a read-only snapshot of the iframe cache for the Frontend dump: entries in
+  // LRU order (oldest first), the shown and wanted entries, and the cache limit. It mutates nothing.
+  function shEntInfo(ent) {
+    if (!ent) return null;
+    return { el: ent.el, rid: ent.f && ent.f.rid || "", path: ent.f && ent.f.path || "", loaded: !!ent.loaded, ready: !!ent.ready, settingsSent: !!ent.settingsSent, shownSent: !!ent.shownSent, title: ent.title || "", dim: ent.dim || 0, y: ent.y || 0, pincol: !!ent.pincol, hasHead: !!ent.head };
+  }
+  window.WsShellState = function () {
+    return { cacheLimit: window.WsShell && window.WsShell.cacheLimit || 0, rid: rid || "", on: shEntInfo(shOn), want: shEntInfo(shWant), leaving: shEntInfo(shLeaving), order: shFrames.map(shEntInfo) };
+  };
   function shPrune() {
     var limit = Math.max(1, window.WsShell.cacheLimit || 0);
     while (shFrames.length > limit) {

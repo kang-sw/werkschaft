@@ -103,6 +103,7 @@ func (a *dashboardAssets) buildFrameFiles() {
 	d.FrameTermFile = add(string(d.TerminalScript), "js")
 	d.FrameWebFile = add(string(d.WebScript), "js")
 	d.FrameSelectFile = add(string(d.SelectAllScript), "js")
+	d.FrameCaptureFile = add(string(d.CaptureScript), "js")
 	var sm scriptSourceMapData
 	if len(d.ScriptSourceMap) > 0 {
 		_ = json.Unmarshal([]byte(d.ScriptSourceMap), &sm)

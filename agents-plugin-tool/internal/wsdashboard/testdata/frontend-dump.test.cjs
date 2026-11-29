@@ -1,0 +1,254 @@
+// Unit tests for the Frontend dump modules: ZIP payload, redaction, per-frame SecurityError
+// isolation, ring cap and snapshot structure. The modules run in vm contexts with fake windows.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+const zlib = require('node:zlib');
+
+const assets = path.join(__dirname, '..', 'assets');
+const read = (n) => fs.readFileSync(path.join(assets, n), 'utf8');
+
+function load(file, globals, tail) {
+  const ctx = vm.createContext(Object.assign({ TextEncoder, TextDecoder, setTimeout, clearTimeout, CompressionStream, Response, console }, globals));
+  vm.runInContext(read(file) + (tail || ''), ctx, { filename: file });
+  return ctx;
+}
+
+// parseZip reads the central directory like an unzip tool and inflates each entry.
+function parseZip(buf) {
+  const eocd = buf.length - 22;
+  assert.equal(buf.readUInt32LE(eocd), 0x06054b50, 'EOCD signature');
+  const n = buf.readUInt16LE(eocd + 10), cdSize = buf.readUInt32LE(eocd + 12), cdOff = buf.readUInt32LE(eocd + 16);
+  assert.equal(cdOff + cdSize, eocd, 'central directory ends at EOCD');
+  const out = {};
+  let p = cdOff;
+  for (let i = 0; i < n; i++) {
+    assert.equal(buf.readUInt32LE(p), 0x02014b50, 'central header signature');
+    const flags = buf.readUInt16LE(p + 8), method = buf.readUInt16LE(p + 10), crc = buf.readUInt32LE(p + 16);
+    const csize = buf.readUInt32LE(p + 20), usize = buf.readUInt32LE(p + 24), nlen = buf.readUInt16LE(p + 28);
+    const lho = buf.readUInt32LE(p + 42), name = buf.slice(p + 46, p + 46 + nlen).toString('utf8');
+    assert.equal(flags & 0x0800, 0x0800, 'UTF-8 name flag');
+    assert.equal(buf.readUInt32LE(lho), 0x04034b50, 'local header signature');
+    const lnlen = buf.readUInt16LE(lho + 26), lelen = buf.readUInt16LE(lho + 28), start = lho + 30 + lnlen + lelen;
+    const body = buf.slice(start, start + csize);
+    const data = method === 8 ? zlib.inflateRawSync(body) : body;
+    assert.equal(data.length, usize, name + ' size');
+    assert.equal(zlib.crc32 ? zlib.crc32(data) : crc, crc, name + ' crc');
+    out[name] = { data, method };
+    p += 46 + nlen;
+  }
+  return out;
+}
+
+test('zip: deflate and store round-trip with UTF-8 names and CRC', async () => {
+  const ctx = load('dashboard-frontend-dump-zip.js', {}, ';this.Z = WsDumpZip;');
+  const big = 'hello 한글 '.repeat(500);
+  const files = [{ name: 'dom/frame-0-ab.html', data: big }, { name: '한글.json', data: '{"a":1}' }, { name: 'bin.dat', data: new Uint8Array([0, 1, 2, 255]) }];
+  const zipped = Buffer.from(await ctx.Z.build(files, { date: new Date(2026, 10, 29, 10, 34, 56) }));
+  const parsed = parseZip(zipped);
+  assert.deepEqual(Object.keys(parsed), ['dom/frame-0-ab.html', '한글.json', 'bin.dat']);
+  assert.equal(parsed['dom/frame-0-ab.html'].method, 8, 'large text is deflated');
+  assert.equal(parsed['한글.json'].method, 0, 'tiny entries are stored');
+  assert.equal(parsed['dom/frame-0-ab.html'].data.toString('utf8'), big);
+  assert.deepEqual([...parsed['bin.dat'].data], [0, 1, 2, 255]);
+  const stored = parseZip(Buffer.from(await ctx.Z.build(files, { store: true })));
+  assert.ok(Object.values(stored).every((e) => e.method === 0));
+  assert.equal(ctx.Z.crc32(new TextEncoder().encode('123456789')), 0xCBF43926);
+});
+
+const collectCtx = () => load('dashboard-frontend-dump-collect.js', {}, ';this.C = WsDumpCollect;');
+
+test('redaction: urls, bearer, jwt, hex, attributes and storage values', () => {
+  const C = collectCtx().C;
+  const url = C.scrub('/auth/exchange?token=abc123&x=1&code=zz#key=k1 and /s/r?auth=Q&api_key=Z&mytoken=9');
+  for (const leaked of ['abc123', 'zz', 'k1', '=Q', '=Z', '=9']) assert.ok(!url.includes(leaked), leaked + ' leaked: ' + url);
+  assert.ok(url.includes('x=1'), 'benign params survive');
+  assert.ok(!C.scrub('Authorization: Bearer abcDEF123.456_-').includes('abcDEF'));
+  assert.equal(C.scrub('eyJhbGciOiJI.eyJzdWIiOiIx.sig'), '[jwt]');
+  assert.equal(C.scrub('id ' + 'a'.repeat(40)), 'id [hex]');
+  const html = C.scrubHtml('<div data-token="SECRET1" data-auth-link=\'SECRET2\' class="k"><img src="data:image/png;base64,' + 'A'.repeat(500) + '"><a href="/x?token=SECRET3">x</a></div>');
+  for (const leaked of ['SECRET1', 'SECRET2', 'SECRET3', 'AAAAAAAAAA']) assert.ok(!html.includes(leaked), leaked + ' leaked: ' + html);
+  assert.ok(html.includes('class="k"') && html.includes('[omitted'));
+  assert.match(C.redactValue('ws.auth.token', 'plain-secret'), /^\[redacted len=12\]$/);
+  assert.match(C.redactValue('cookie-jar', 'x'), /redacted/);
+  const nested = C.redactValue('prefs', JSON.stringify({ theme: 'dark', api_key: 'KEYVAL', deep: { password: 'PW', ok: 1 } }));
+  assert.ok(!nested.includes('KEYVAL') && !nested.includes('PW') && nested.includes('dark'));
+  assert.equal(C.redactValue('theme', 'dark'), 'dark');
+});
+
+test('storage: values redacted, cookie values never dumped', () => {
+  const C = collectCtx().C;
+  const mk = (o) => ({ get length() { return Object.keys(o).length; }, key: (i) => Object.keys(o)[i], getItem: (k) => o[k] });
+  const win = { localStorage: mk({ 'ws-theme': 'dark', 'auth-token': 'LOCALSECRET', 'session-link': 'https://h/?token=LINKSECRET' }), get sessionStorage() { throw new Error('denied'); }, document: { cookie: 'sid=COOKIEVAL; other=2' } };
+  const json = C.toJson(C.storageOf(win));
+  for (const leaked of ['LOCALSECRET', 'LINKSECRET', 'COOKIEVAL']) assert.ok(!json.includes(leaked), leaked + ' leaked');
+  const s = JSON.parse(json);
+  assert.equal(s.localStorage.items['ws-theme'].value, 'dark');
+  assert.deepEqual(s.cookies.names, ['sid', 'other']);
+  assert.match(s.sessionStorage.error, /denied/, 'one failing storage does not hide the other sections');
+});
+
+function el(tag, extra) {
+  return Object.assign({ tagName: tag.toUpperCase(), id: '', className: '', attributes: [], childElementCount: 0, getBoundingClientRect: () => ({ x: 1, y: 2, width: 30, height: 40 }) }, extra);
+}
+function fakeWindow(opts) {
+  opts = opts || {};
+  const frames = opts.frames || [];
+  const doc = {
+    readyState: 'complete', visibilityState: 'visible', hidden: false, title: 'Dash', lang: 'en', dir: '', compatMode: 'CSS1Compat', referrer: '', cookie: '', hasFocus: () => true, activeElement: el('body'),
+    documentElement: { lang: 'en', dir: '', className: '', attributes: [{ name: 'data-animation-paused', value: '1' }], dataset: { animationPaused: '1' }, outerHTML: '<html><body>' + (opts.html || 'shell') + '</body></html>' },
+    body: el('body', { className: 'dash', childElementCount: 3 }), scripts: [{ src: 'http://h/s/dashboard-aa.js?token=T0K', async: false, defer: false, type: '' }, { text: 'inline()', type: '' }],
+    styleSheets: [{ href: 'http://h/s/dashboard-bb.css', disabled: false, media: { mediaText: '' }, ownerNode: el('link'), get cssRules() { throw Object.assign(new Error('blocked'), { name: 'SecurityError' }); } }],
+    fonts: { status: 'loaded', size: 0, forEach() {} }, getAnimations: () => [{ playState: 'running', animationName: 'spin', constructor: { name: 'CSSAnimation' }, effect: { target: el('span') } }],
+    querySelector: () => null, getElementsByTagName: () => [1, 2, 3, 4],
+    querySelectorAll: (sel) => (sel === '#frames iframe' ? frames : []),
+  };
+  return {
+    document: doc, location: { href: 'http://127.0.0.1:1/s/r1?token=ABCDEF' }, navigator: { userAgent: 'UA', platform: 'P', language: 'en', languages: ['en'], hardwareConcurrency: 8, onLine: true },
+    screen: { width: 1, height: 2 }, innerWidth: 100, innerHeight: 50, devicePixelRatio: 2, visualViewport: null, isSecureContext: false,
+    getComputedStyle: () => ({ display: 'block', getPropertyValue: () => '' }), matchMedia: () => ({ matches: false }),
+    performance: { timeOrigin: 1, now: () => 5, memory: { usedJSHeapSize: 1, totalJSHeapSize: 2, jsHeapSizeLimit: 3 }, getEntriesByType: (t) => (t === 'resource' ? [{ name: 'http://h/a.js?token=Q', initiatorType: 'script', startTime: 1, duration: 2, responseStatus: 404, transferSize: 0, encodedBodySize: 0, decodedBodySize: 0, nextHopProtocol: 'h2' }, { name: 'http://h/ok.css', initiatorType: 'link', startTime: 1, duration: 2, responseStatus: 200, transferSize: 9, encodedBodySize: 5, decodedBodySize: 9 }] : []) },
+    WsFrontendLog: { snapshot: () => ({ cap: 500, total: 2, dropped: 0, entries: [{ seq: 1, kind: 'console.error', msg: 'boom ?token=LOGSECRET' }, { seq: 2, kind: 'lifecycle', name: 'load' }] }) },
+    WsShellState: opts.shell, werkschaftDesktop: opts.desktop, WsJank: undefined,
+  };
+}
+
+test('collectAll: a cross-origin iframe throwing SecurityError is isolated, others survive', async () => {
+  const C = collectCtx().C;
+  const good = fakeWindow({ html: 'FRAMEDOM <a href="/x?token=FRAMESECRET">' });
+  const goodEl = el('iframe', { className: 'sframe on', attributes: [{ name: 'src', value: '/s/r1?frame=1' }], getAttribute: (n) => (n === 'src' ? '/s/r1?frame=1' : null), contentWindow: good });
+  const badEl = el('iframe', { className: 'sframe', attributes: [{ name: 'src', value: 'https://other.example/' }], getAttribute: () => 'https://other.example/' });
+  Object.defineProperty(badEl, 'contentWindow', { get() { throw Object.assign(new Error('Blocked a frame with origin'), { name: 'SecurityError' }); } });
+  const deadEl = el('iframe', { className: 'sframe', getAttribute: () => null, contentWindow: { get document() { throw Object.assign(new Error('cross-origin'), { name: 'SecurityError' }); } } });
+  const shell = fakeWindow({ frames: [goodEl, badEl, deadEl], shell: () => ({ cacheLimit: 5, rid: 'r1', order: [{ el: goodEl, rid: 'r1', path: '/s/r1', loaded: true }], on: { el: goodEl, rid: 'r1' }, want: null, leaving: null }) });
+  const res = await C.collectAll(shell, { healthMs: 0, now: () => new Date('2026-11-29T01:34:56Z') });
+  const names = res.files.map((f) => f.name);
+  for (const n of ['summary.json', 'console.json', 'frames.json', 'performance.json', 'styles-and-assets.json', 'storage.json', 'dom/shell.html', 'dom/frame-0-r1.html']) assert.ok(names.includes(n), n + ' missing from ' + names);
+  assert.equal(names.filter((n) => n.startsWith('dom/frame-')).length, 1, 'only the readable frame has a DOM file');
+  const byName = Object.fromEntries(res.files.map((f) => [f.name, f.data]));
+  const frames = JSON.parse(byName['frames.json']);
+  assert.equal(frames.frames.length, 3);
+  assert.match(frames.frames[1].innerError, /SecurityError/);
+  assert.match(frames.frames[2].innerError, /SecurityError/);
+  assert.equal(frames.frames[0].inner.doc.readyState, 'complete');
+  assert.equal(frames.frames[0].rid, 'r1');
+  assert.equal(frames.frames[0].active, true);
+  assert.equal(frames.cache.cacheLimit, 5);
+  const summary = JSON.parse(byName['summary.json']);
+  assert.equal(summary.schema, 'werkschaft.frontend-dump.v1');
+  assert.equal(summary.counts.frames, 3);
+  assert.equal(summary.counts.framesInspected, 1);
+  assert.deepEqual(Array.from(summary.files).sort(), Array.from(names).sort());
+  const perf = JSON.parse(byName['performance.json']);
+  assert.equal(perf.shell.resources.suspectCount, 1, '404 resource flagged');
+  assert.equal(perf.shell.resources.entries[0].status, 404);
+  const assetsJson = JSON.parse(byName['styles-and-assets.json']);
+  assert.match(assetsJson.shell.stylesheets[0].rulesError, /SecurityError/, 'cross-origin sheet rules fail alone');
+  const all = res.files.map((f) => f.data).join('\n');
+  for (const leaked of ['FRAMESECRET', 'LOGSECRET', 'ABCDEF', 'T0K']) assert.ok(!all.includes(leaked), leaked + ' leaked');
+  assert.match(byName['dom/frame-0-r1.html'], /FRAMEDOM/);
+  const consoleJson = JSON.parse(byName['console.json']);
+  assert.equal(consoleJson.shell.entries[0].kind, 'console.error');
+  assert.equal(consoleJson.frames.length, 1);
+});
+
+test('collectAll: every collector failing still yields a complete bundle', async () => {
+  const C = collectCtx().C;
+  const bomb = new Proxy({}, { get() { throw new Error('boom'); } });
+  const win = { document: bomb, location: { href: 'http://h/' }, performance: bomb, navigator: bomb, screen: bomb, get WsFrontendLog() { throw new Error('boom'); } };
+  const res = await C.collectAll(win, { healthMs: 0 });
+  assert.equal(res.files.filter((f) => f.name.endsWith('.json')).length, 6);
+  assert.ok(res.summary.failedSections.length > 0, 'errors are recorded per section');
+  res.files.filter((f) => f.name.endsWith('.json')).forEach((f) => JSON.parse(f.data));
+});
+
+test('capture ring: cap 500, drops oldest, records errors, rejections, resource failures and csp', () => {
+  const listeners = {};
+  const docL = {};
+  const win = {
+    console: { error() {}, warn() {} }, performance: { now: () => 7 },
+    addEventListener: (n, f) => { (listeners[n] = listeners[n] || []).push(f); }, HTMLCanvasElement: function () {},
+  };
+  win.window = win;
+  const document = { visibilityState: 'visible', hasFocus: () => true, addEventListener: (n, f) => { (docL[n] = docL[n] || []).push(f); } };
+  const calls = [];
+  win.console.error = (...a) => calls.push(a);
+  const proto = win.HTMLCanvasElement.prototype;
+  proto.getContext = function (t) { return { isContextLost: () => true, t }; };
+  const ctx = vm.createContext(Object.assign(win, { document, WeakMap }));
+  vm.runInContext(read('dashboard-frontend-capture.js'), ctx);
+  for (let i = 0; i < 700; i++) win.console.error('msg', i, { a: 1 });
+  assert.equal(calls.length, 700, 'original console.error still called');
+  const snap = win.WsFrontendLog.snapshot();
+  assert.equal(snap.cap, 500);
+  assert.equal(snap.entries.length, 500);
+  assert.ok(snap.dropped >= 200 && snap.total >= 700);
+  assert.match(snap.entries[snap.entries.length - 1].msg, /msg 699/);
+  assert.ok(snap.entries.every((e, i, a) => !i || e.seq === a[i - 1].seq + 1), 'chronological order');
+  win.WsFrontendLog.clear();
+  listeners.error[0]({ target: { nodeType: 1, nodeName: 'SCRIPT', src: 'http://h/s/dashboard-x.js?token=SECRET' } });
+  listeners.error[0]({ target: win, message: 'ReferenceError: x', filename: 'a.js', lineno: 3, colno: 4, error: { stack: 'stack' } });
+  listeners.unhandledrejection[0]({ reason: new Error('nope') });
+  docL.securitypolicyviolation[0]({ violatedDirective: 'script-src', blockedURI: 'inline', sourceFile: '', lineNumber: 1 });
+  const kinds = Array.from(win.WsFrontendLog.snapshot().entries, (e) => e.kind);
+  assert.deepEqual(kinds, ['resource-error', 'error', 'unhandledrejection', 'csp']);
+  const canvas = new win.HTMLCanvasElement();
+  assert.equal(win.WsFrontendLog.contextOf(canvas), null);
+  canvas.getContext('webgl');
+  assert.deepEqual(JSON.parse(JSON.stringify(win.WsFrontendLog.contextOf(canvas))), { type: 'webgl', lost: true });
+});
+
+test('capture script is idempotent', () => {
+  const win = { console: {}, performance: { now: () => 1 }, addEventListener() {} };
+  win.window = win;
+  const ctx = vm.createContext(Object.assign(win, { document: { addEventListener() {}, visibilityState: 'visible', hasFocus: () => true }, WeakMap }));
+  vm.runInContext(read('dashboard-frontend-capture.js'), ctx);
+  const first = win.WsFrontendLog;
+  vm.runInContext(read('dashboard-frontend-capture.js'), ctx);
+  assert.equal(win.WsFrontendLog, first);
+});
+
+test('orchestrator: file name, blob in browsers, daemon echo in the desktop webview', async () => {
+  const mods = ['dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js'];
+  // The blob URL revoke timer is 60s long in production; unref it so the test process can exit.
+  const quietTimeout = (f, ms) => { const h = setTimeout(f, ms); if (ms > 1000) h.unref(); return h; };
+  const ctx = vm.createContext({ TextEncoder, TextDecoder, setTimeout: quietTimeout, clearTimeout, CompressionStream, Response, console });
+  mods.forEach((m) => vm.runInContext(read(m), ctx, { filename: m }));
+  vm.runInContext('this.D = WsFrontendDump;', ctx);
+  assert.equal(ctx.D.fileName(new Date(2026, 0, 2, 3, 4, 5)), 'werkschaft-frontend-dump-20260102-030405.zip');
+  const run = async (desktop, failBlob) => {
+    const clicks = [], posts = [], blobs = [];
+    const win = fakeWindow();
+    win.document.createElement = () => ({ style: {}, click() { clicks.push([this.href, this.download]); }, remove() {} });
+    win.document.body.appendChild = () => {};
+    win.document.getElementById = () => null;
+    win.URL = { createObjectURL: (b) => { if (failBlob) throw new Error('no blob'); blobs.push(b); return 'blob:x'; }, revokeObjectURL() {} };
+    win.Blob = function (parts, o) { this.parts = parts; this.type = o.type; };
+    win.fetch = async (url, init) => { posts.push([url, init && init.method, init && init.body && init.body.length]); return { ok: true, json: async () => ({ id: 'abc' }) }; };
+    if (desktop) win.werkschaftDesktop = Object.freeze({});
+    const r = await ctx.D.run(win, { healthMs: 0 });
+    return { r, clicks, posts, blobs };
+  };
+  const web = await run(false, false);
+  assert.equal(web.r.via, 'blob');
+  assert.equal(web.clicks.length, 1);
+  assert.equal(web.clicks[0][0], 'blob:x');
+  assert.match(web.clicks[0][1], /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
+  assert.equal(web.posts.length, 0, 'browsers need no daemon round trip');
+  const desk = await run(true, false);
+  assert.equal(desk.r.via, 'daemon');
+  assert.equal(desk.blobs.length, 0, 'desktop never uses blob: downloads');
+  assert.match(desk.posts[0][0], /^\/api\/frontend-dump\?name=werkschaft-frontend-dump-/);
+  assert.equal(desk.posts[0][1], 'POST');
+  assert.equal(desk.clicks[0][0], '/api/frontend-dump?id=abc');
+  const fallback = await run(false, true);
+  assert.equal(fallback.r.via, 'daemon', 'a blob failure falls back to the daemon echo');
+});
+
+test('new frontend dump assets stay under the 40,960 byte file limit', () => {
+  for (const f of ['dashboard-frontend-capture.js', 'dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js', 'dashboard-lifecycle.js', 'dashboard-shell-host.js']) {
+    assert.ok(fs.statSync(path.join(assets, f)).size < 40960, f + ' is ' + fs.statSync(path.join(assets, f)).size + ' bytes');
+  }
+});
