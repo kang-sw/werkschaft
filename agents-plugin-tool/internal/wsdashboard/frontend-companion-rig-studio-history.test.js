@@ -299,6 +299,7 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
         vrmRuntimeLoader: async () => fakeRuntime,
         vrmStudio: {
           createStudioLighting: () => ({ applyTheme() {}, attachPropEnvironment() {}, dispose() {} }),
+          measureBust: () => ({ headY: 1.45, headZ: 0, chestY: 1.18, centerX: 0, bustSpan: 0.27 }),
           solveBustFraming: () => ({ targetY: 1.35, frameHeight: 0.9, headroomRatio: 0.12, dist: 1.8, limitedBy: "height" })
         },
         vrmClip: {

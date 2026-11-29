@@ -166,9 +166,8 @@
 
   // Laptop: lid back faces +Z (camera), screen faces -Z (avatar). Three chassis
   // are built once; only the active lid slab + chassis group render (the lid
-  // slabs stay children[0..2] and share one material + lid canvas). Nothing
-  // extends below the hinge so the projected AABB stays tight.
-  function buildLaptopModel(THREE, kit) {
+  // slabs stay children[0..2] and share one material + lid canvas).
+  function buildLaptopModel(THREE, kit, lidTilt, keyboardY, keyboardZ) {
     const P = paint();
     const B = makeBuilder(THREE, kit);
     const group = new THREE.Group();
@@ -274,8 +273,28 @@
     const panel = B.add(group, B.geo(new THREE.PlaneGeometry(0.91, 0.535)), B.basic({ color: 0x1a2036 }), "ws-colead-inner-panel", 0, 0.012, -LID_FACE_Z - 0.0004);
     panel.rotation.set(0, Math.PI, 0);
 
+    // Keep the deck level at the rest angle and center the keys on the clip anchor.
+    const deck = new THREE.Group();
+    deck.name = "ws-colead-keyboard";
+    deck.position.set(0, keyboardY, keyboardZ);
+    deck.rotation.set(-lidTilt, 0, 0);
+    group.add(deck);
+    B.add(deck, B.geo(new THREE.BoxGeometry(0.97, 0.027, 0.50)), trimMat, "ws-colead-keyboard-deck", 0, -0.020, -0.032);
+    const keys = [];
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 12; col++) {
+        const x = (col - 5.5) * 0.068;
+        const z = (row - 1.5) * 0.057;
+        keys.push(new THREE.Shape().moveTo(x - 0.029, z - 0.022).lineTo(x + 0.029, z - 0.022)
+          .lineTo(x + 0.029, z + 0.022).lineTo(x - 0.029, z + 0.022).lineTo(x - 0.029, z - 0.022));
+      }
+    }
+    const keycaps = B.add(deck, B.geo(new THREE.ExtrudeGeometry(keys, { depth: 0.006, bevelEnabled: false })),
+      B.std({ color: HEX.ink, roughness: 0.75 }), "ws-colead-keycaps", 0, -0.006, 0);
+    keycaps.rotation.set(-Math.PI * 0.5, 0, 0);
+
     const model = {
-      group, lid: lids["field-unit"], lids, chassis, lidMat, logo, logoMat, trimMat, emblemMat, bezelIn, panel,
+      group, deck, lid: lids["field-unit"], lids, chassis, lidMat, logo, logoMat, trimMat, emblemMat, bezelIn, panel,
       rim, crest, chamfer, bezel, lip, pip, hinge, knuckles, hingeAccent, scan,
       theme: "dark", crestBase: THEME.dark.crestGlow, glowScale: 1, variant: "", colorway: ""
     };

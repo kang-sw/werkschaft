@@ -533,7 +533,7 @@
   // Without vrm-variants.js the dive falls back to a plain vertical sink.
   const FLAT_SWAP = Object.freeze({ dx: 0, dz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, wiggle: 0, roll: 0, eye: 0, sweep: 0, nod: 0, tuck: 0, settleYaw: 0, settleRoll: 0 });
   function evalSwapBeat(p) {
-    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH } = p;
+    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH, lidDrop = 0 } = p;
     const totalDur = outDur + inDur + settleDur;
     const tSwap = forcedSwapOut ? outDur * 0.72 : (forcedSwapIn ? outDur + inDur * 0.34 : clamp(swapElapsed, 0, totalDur));
     const swapProgress = clamp(tSwap / totalDur, 0, 1);
@@ -541,7 +541,7 @@
     // the laptop sinks and heaves back on one side, so its path never jumps;
     // head/eye/sweep curves run on from the dive into the heave.
     const P = C.vrmVariants?.swapProfile?.(swapDir) || FLAT_SWAP;
-    const tr = { dx: P.dx * baseScale, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
+    const tr = { dx: P.dx * baseScale, dy: -Math.max(baseVisH * SWAP_TROUGH_DEPTH, lidDrop), dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
     if (tSwap < outDur) {
       const u = clamp(tSwap / Math.max(0.05, outDur), 0, 1);
       const ant = u < SWAP_ANTICIPATION_END ? Math.sin((u / SWAP_ANTICIPATION_END) * Math.PI) : 0;

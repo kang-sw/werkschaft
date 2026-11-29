@@ -22,11 +22,88 @@
   // ---------------------------------------------------------------------------
   // Bust framing
   // ---------------------------------------------------------------------------
-  // Solve camera distance/height so the true hair top sits HEADROOM_RATIO of the
-  // slot height below the top edge (measured on the head plane), while the upper
-  // body width (hair, head, shoulders) fits horizontally on the nearer front plane.
-  // When width-limited the frame grows downward (more torso), never upward, so
-  // headroom stays pinned inside 10-14% at every 220-360px rail width.
+  // The dashboard and Rig Studio measure the same lowered reference pose.
+  function measureBust(THREE, vrm) {
+    const bone = name => vrm.humanoid?.getNormalizedBoneNode(name);
+    const at = node => node?.getWorldPosition(new THREE.Vector3());
+    const head = at(bone("head")) || new THREE.Vector3(0, 1.45, 0);
+    const chest = at(bone("upperChest") || bone("chest") || bone("spine")) || new THREE.Vector3(0, 1.18, 0);
+    const hips = at(bone("hips"));
+    const torsoSpan = Math.max(0.04, head.y - chest.y);
+    const waistY = hips && hips.y < chest.y
+      ? hips.y + (chest.y - hips.y) * 0.32
+      : chest.y - torsoSpan * 1.05;
+
+    let elbowY = 0, elbowZ = 0, elbowCount = 0;
+    let armChainLen = 0, chainCount = 0;
+    let handY = 0, handZ = 0, handCount = 0;
+    const shoulders = [];
+    for (const side of ["left", "right"]) {
+      const shoulder = at(bone(side + "UpperArm"));
+      if (shoulder) shoulders.push(shoulder.x);
+      const elbow = at(bone(side + "LowerArm"));
+      if (!elbow) continue;
+      elbowY += elbow.y;
+      elbowZ += elbow.z;
+      elbowCount++;
+      const wrist = at(bone(side + "Hand"));
+      if (!shoulder || !wrist) continue;
+      armChainLen += Math.hypot(shoulder.x - elbow.x, shoulder.y - elbow.y, shoulder.z - elbow.z)
+        + Math.hypot(wrist.x - elbow.x, wrist.y - elbow.y, wrist.z - elbow.z);
+      chainCount++;
+      const fingers = at(bone(side + "MiddleDistal") || bone(side + "IndexDistal"));
+      handY += fingers?.y ?? wrist.y;
+      handZ += fingers?.z ?? wrist.z;
+      handCount++;
+    }
+
+    let fullBox, upperBox;
+    if (typeof THREE.Box3 === "function") {
+      fullBox = new THREE.Box3();
+      upperBox = new THREE.Box3();
+      const meshBox = new THREE.Box3();
+      vrm.scene.traverse(obj => {
+        if (!obj.isMesh || obj.visible === false || !obj.geometry) return;
+        if (obj.isSkinnedMesh) obj.computeBoundingBox?.();
+        else if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox?.();
+        const box = obj.isSkinnedMesh ? obj.boundingBox : obj.geometry.boundingBox;
+        if (!box || box.isEmpty()) return;
+        meshBox.copy(box).applyMatrix4(obj.matrixWorld);
+        if (!Number.isFinite(meshBox.min.y) || !Number.isFinite(meshBox.max.y)) return;
+        fullBox.union(meshBox);
+        if (meshBox.min.y >= waistY - torsoSpan * 0.55) upperBox.union(meshBox);
+      });
+    }
+
+    const usedBox3 = !!fullBox && !fullBox.isEmpty();
+    const height = usedBox3 ? fullBox.max.y - fullBox.min.y : torsoSpan * 6;
+    const bustSpan = Math.max(torsoSpan, height * 0.075);
+    const shoulderSpan = Math.max(bustSpan * 1.25, Math.abs((shoulders[0] || 0) - (shoulders[1] || 0)));
+    let topY = head.y + bustSpan * 0.72;
+    let frontOffset = bustSpan * 0.45;
+    let upperWidth = shoulderSpan * 1.85;
+    if (usedBox3) {
+      topY = Math.max(topY, fullBox.max.y);
+      frontOffset = clamp(fullBox.max.z - head.z, bustSpan * 0.3, height * 0.24);
+      if (!upperBox.isEmpty()) {
+        const halfWidth = Math.max(Math.abs(upperBox.max.x - head.x), Math.abs(upperBox.min.x - head.x));
+        upperWidth = Math.max(upperWidth, Math.min(halfWidth * 2.12, shoulderSpan * 3.2));
+      }
+    }
+    return {
+      headY: head.y, chestY: chest.y, waistY, topY, centerX: head.x, headZ: head.z,
+      bustSpan, upperWidth, frontOffset, usedBox3,
+      bustOnly: usedBox3 && hips && fullBox.min.y >= hips.y,
+      elbowY: elbowCount ? elbowY / elbowCount : null,
+      elbowZ: elbowCount ? elbowZ / elbowCount : head.z,
+      armChainLen: chainCount ? armChainLen / chainCount : null,
+      handY: handCount ? handY / handCount : null,
+      handZ: handCount ? handZ / handCount : null
+    };
+  }
+
+  // Hold headroom on the head plane and fit the upper-body width on its nearer
+  // front plane. Size the vertical crop from the lowered elbow when available.
   function solveBustFraming(input) {
     const fov = Number.isFinite(input?.fov) && input.fov > 1 ? input.fov : 26;
     const tanHalf = Math.tan(fov * DEG * 0.5);
@@ -34,12 +111,18 @@
     const ratio = clamp(Number.isFinite(input?.headroomRatio) ? input.headroomRatio : HEADROOM_RATIO, HEADROOM_MIN, HEADROOM_MAX);
     const topY = Number.isFinite(input?.topY) ? input.topY : 1.6;
     const waistY = Number.isFinite(input?.waistY) ? input.waistY : topY - 0.6;
-    const bustSpan = Math.max(0.18, Number.isFinite(input?.bustSpan) ? input.bustSpan : 0.3);
-    const frontOffset = clamp(Number.isFinite(input?.frontOffset) ? input.frontOffset : 0.1, 0, 0.5);
-    const upperWidth = Math.max(0.1, Number.isFinite(input?.upperWidth) ? input.upperWidth : bustSpan * 2.3);
+    const bustSpan = Math.max(0.04, Number.isFinite(input?.bustSpan) ? input.bustSpan : 0.3);
+    const frontOffset = Math.max(0, Number.isFinite(input?.frontOffset) ? input.frontOffset : bustSpan * 0.45);
+    const upperWidth = Math.max(0.04, Number.isFinite(input?.upperWidth) ? input.upperWidth : bustSpan * 2.3);
 
     const visibleBustSpan = Math.max(bustSpan * 2.1, topY - waistY);
-    const heightFrame = visibleBustSpan / (1 - ratio);
+    const elbowPct = 0.575;
+    const elbowOffset = Number.isFinite(input?.elbowZ) ? input.elbowZ - (input.headZ || 0) : 0;
+    // Perspective changes the elbow's projected Y when it sits forward of the head.
+    const elbowFrame = (topY - input?.elbowY + (elbowPct - 0.5) * 2 * tanHalf * elbowOffset) / (elbowPct - ratio);
+    const heightFrame = Number.isFinite(input?.elbowY) && elbowFrame > 0
+      ? Math.max(bustSpan, elbowFrame)
+      : visibleBustSpan / (1 - ratio);
     const distForHeight = heightFrame * 0.5 / tanHalf;
     // Width must fit on the front plane, frontOffset nearer than the head plane:
     // (dist - frontOffset) * 2 * tanHalf * aspect >= upperWidth.
@@ -476,6 +559,7 @@
       HEADROOM_MAX,
       ENV_METALNESS_MIN,
       STUDIO_PRESETS,
+      measureBust,
       solveBustFraming,
       measureFraming,
       measureAlphaTopRow,

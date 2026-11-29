@@ -424,70 +424,14 @@
       if (mgr.customExpressionMap) for (const k of Object.keys(mgr.customExpressionMap)) exprAvailable.add(k);
     }
 
-    function computePosedBounds(THREE, loaded, waistY) {
-      const fullBox = new THREE.Box3();
-      const upperBox = new THREE.Box3();
-      const meshBox = new THREE.Box3();
-      let found = false;
-      loaded.scene.traverse(obj => {
-        if (!obj || !obj.isMesh || obj.visible === false || !obj.geometry) return;
-        const box = obj.isSkinnedMesh && typeof obj.computeBoundingBox === "function"
-          ? (obj.computeBoundingBox(), obj.boundingBox)
-          : (!obj.geometry.boundingBox && obj.geometry.computeBoundingBox(), obj.geometry.boundingBox);
-        if (!box || box.isEmpty()) return;
-        meshBox.copy(box).applyMatrix4(obj.matrixWorld);
-        if (!Number.isFinite(meshBox.max.y) || !Number.isFinite(meshBox.min.y)) return;
-        fullBox.union(meshBox);
-        if (meshBox.min.y >= waistY - 0.12) upperBox.union(meshBox);
-        found = true;
-      });
-      return found ? { fullBox, upperBox } : null;
-    }
-
     function computeBustFraming(loaded) {
       const { THREE } = runtime;
       loaded.scene.updateMatrixWorld(true);
-      const h = loaded.humanoid;
-      const headNode = h?.getNormalizedBoneNode("head");
-      const chestNode = h?.getNormalizedBoneNode("upperChest") || h?.getNormalizedBoneNode("chest") || h?.getNormalizedBoneNode("spine");
-      const hipsNode = h?.getNormalizedBoneNode("hips");
-      const lArm = h?.getNormalizedBoneNode("leftUpperArm");
-      const rArm = h?.getNormalizedBoneNode("rightUpperArm");
-      const headPos = new THREE.Vector3(0, 1.45, 0);
-      const chestPos = new THREE.Vector3(0, 1.18, 0);
-      if (headNode) headNode.getWorldPosition(headPos);
-      if (chestNode) chestNode.getWorldPosition(chestPos);
-      const bustSpan = Math.max(0.18, headPos.y - chestPos.y);
-      let waistY = chestPos.y - bustSpan * 1.05;
-      if (hipsNode) {
-        const hp = new THREE.Vector3();
-        hipsNode.getWorldPosition(hp);
-        if (Number.isFinite(hp.y) && hp.y < chestPos.y) waistY = hp.y + (chestPos.y - hp.y) * 0.32;
-      }
-      let shoulderSpan = bustSpan * 1.25;
-      if (lArm && rArm) {
-        const lp = new THREE.Vector3(), rp = new THREE.Vector3();
-        lArm.getWorldPosition(lp); rArm.getWorldPosition(rp);
-        const span = Math.abs(lp.x - rp.x);
-        if (Number.isFinite(span) && span > 0.12) shoulderSpan = span;
-      }
-      const bounds = computePosedBounds(THREE, loaded, waistY);
-      let topY = headPos.y + Math.max(0.18, bustSpan * 0.72);
-      let frontOffset = 0.10;
-      let upperWidth = shoulderSpan * 1.85;
-      if (bounds && !bounds.fullBox.isEmpty()) {
-        topY = Math.max(topY, Math.min(bounds.fullBox.max.y, headPos.y + Math.max(0.75, bustSpan * 3.0)));
-        frontOffset = clamp(bounds.fullBox.max.z - headPos.z, 0.08, 0.42);
-        if (!bounds.upperBox.isEmpty()) {
-          const halfW = Math.max(Math.abs(bounds.upperBox.max.x - headPos.x), Math.abs(bounds.upperBox.min.x - headPos.x));
-          upperWidth = Math.max(upperWidth, Math.min(halfW * 2.12, shoulderSpan * 3.2));
-        }
-      }
-      const fr = C.vrmStudio.solveBustFraming({ topY, waistY, bustSpan, upperWidth, frontOffset, aspect: SLOT_ASPECT, fov: BASE_FOV });
+      const anchors = C.vrmStudio.measureBust(THREE, loaded);
+      const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: SLOT_ASPECT, fov: BASE_FOV });
       framing = {
-        headY: headPos.y, chestY: chestPos.y, waistY, topY, centerX: headPos.x, headZ: headPos.z,
-        bustSpan, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: headPos.z + fr.dist, upperWidth, frontOffset, limitedBy: fr.limitedBy
+        ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
+        cameraZ: anchors.headZ + fr.dist, limitedBy: fr.limitedBy
       };
       pip?.updateFraming(framing, slotPx);
       resetCamera();
