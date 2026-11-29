@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,8 +63,65 @@ func TestAppendObservedLeanWriteRestores(t *testing.T) {
 	if len(entries) != 1 || !strings.HasSuffix(entries[0].Name(), ".json") {
 		t.Fatalf("unexpected directory contents: %v", entries)
 	}
-	if info, _ := os.Stat(leanPath(dir, r)); info.Mode().Perm()&0o077 != 0 && os.PathSeparator == '/' {
+	info, err := os.Stat(leanPath(dir, r))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" {
 		t.Fatalf("mode = %v, want owner-only", info.Mode())
+	}
+}
+
+func TestAppendObservedKeepsUnreadableRecord(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs POSIX permissions and a non-root user")
+	}
+	dir := t.TempDir()
+	r := leanRecord("a", "m1", "original")
+	if err := AppendObserved(dir, []ObservedRecord{r}); err != nil {
+		t.Fatal(err)
+	}
+	path := leanPath(dir, r)
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0600) })
+	if err := AppendObserved(dir, []ObservedRecord{r}); err == nil {
+		t.Fatal("unreadable existing record: want an error, got nil")
+	}
+	if _, err := os.Lstat(path); err != nil {
+		t.Fatalf("unreadable record was removed: %v", err)
+	}
+	_ = os.Chmod(path, 0600)
+	if got := leanFold(t, dir)[observationKey(r)]; got.Model != "original" {
+		t.Fatalf("record lost: %+v", got)
+	}
+}
+
+// TestObservedCacheSeesRecordCompletedAfterEmptyRead: a loader that reads the
+// created-but-unwritten file must not keep it invalid until the re-sweep.
+func TestObservedCacheSeesRecordCompletedAfterEmptyRead(t *testing.T) {
+	dir := t.TempDir()
+	r := leanRecord("a", "m1", "late")
+	path := leanPath(dir, r)
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Now()
+	cache := ObservedCache{now: func() time.Time { return clock }}
+	if m := cache.Load(dir).models["a"]; m != nil {
+		t.Fatalf("empty file loaded as %+v", m)
+	}
+	raw, _ := json.Marshal(r)
+	if err := os.WriteFile(path, raw, 0600); err != nil { // same inode, no dir mtime change
+		t.Fatal(err)
+	}
+	clock = clock.Add(2 * observedValidationInterval)
+	if m := cache.Load(dir).models["a"]; m == nil || m.Current.Model != "late" {
+		t.Fatalf("completed record not seen: %+v", m)
 	}
 }
 

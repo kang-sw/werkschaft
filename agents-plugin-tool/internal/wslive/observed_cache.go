@@ -104,6 +104,18 @@ func (s *observedRead) trusted(info os.FileInfo, now time.Time) bool {
 	return wsstate.SameDirMetadata(prev, info)
 }
 
+// observedMidWriteWindow is how long an invalid record's mtime keeps it
+// retryable; older invalid files (crash residue) are not re-read per load.
+const observedMidWriteWindow = 5 * time.Second
+
+func midWrite(f observedFile, now time.Time) bool {
+	if f.valid || f.info == nil {
+		return false
+	}
+	age := now.Sub(f.info.ModTime())
+	return age < observedMidWriteWindow
+}
+
 type observedFile struct {
 	info   os.FileInfo
 	record ObservedRecord
@@ -245,7 +257,10 @@ func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Ti
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
 		}
-		if prev, ok := slot.files[entry.Name()]; ok && !full {
+		// An invalid record this fresh may be another process mid-write
+		// (AppendObserved creates, then writes): it is re-checked and keeps
+		// the directory untrusted until it settles or ages out.
+		if prev, ok := slot.files[entry.Name()]; ok && !full && !midWrite(prev, now) {
 			files[entry.Name()] = prev
 			continue
 		}
@@ -260,6 +275,9 @@ func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Ti
 		prev, ok := slot.files[entry.Name()]
 		if ok && wsstate.SameFileMetadata(prev.info, info) {
 			files[entry.Name()] = prev
+			if midWrite(prev, now) {
+				unread = true
+			}
 			continue
 		}
 		changed = true
@@ -282,7 +300,11 @@ func (c *ObservedCache) loadObserved(dir string, slot *observedRead, now time.Ti
 					r.ModelObservation = *o
 				}
 			}
-			files[entry.Name()] = observedFile{info: info, record: r, valid: valid}
+			f := observedFile{info: info, record: r, valid: valid}
+			files[entry.Name()] = f
+			if midWrite(f, now) {
+				unread = true
+			}
 		} else {
 			unread = true
 		}

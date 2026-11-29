@@ -336,7 +336,7 @@ func AppendObserved(dir string, records []ObservedRecord) error {
 // is made only when the create finds it missing.
 func createObserved(dir, path string, data []byte) (bool, error) {
 	madeDir, removedTorn := false, false
-	for {
+	for attempt := 0; attempt < 4; attempt++ {
 		f, err := wsstate.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		switch {
 		case err == nil:
@@ -362,6 +362,11 @@ func createObserved(dir, path string, data []byte) (bool, error) {
 			if errors.Is(rerr, os.ErrNotExist) {
 				continue // pruned between create and read
 			}
+			if rerr != nil {
+				// A transient read failure says nothing about the content: never
+				// delete a record that may be valid.
+				return false, rerr
+			}
 			if removedTorn {
 				return false, nil // another writer is mid-write
 			}
@@ -373,6 +378,7 @@ func createObserved(dir, path string, data []byte) (bool, error) {
 			return false, err
 		}
 	}
+	return false, nil // contended or pruned repeatedly; the record is another writer's
 }
 
 // ReadObserved reads only bounded metadata records, tolerating missing files,

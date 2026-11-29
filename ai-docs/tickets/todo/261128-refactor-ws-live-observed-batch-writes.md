@@ -78,7 +78,10 @@ recovery role.
   is removed and re-created once; an existing valid file wins unchanged
   (first-write-wins). The directory is created only when the create finds it
   missing. A segment ring or batch flush is not adopted.
-- (1665) policy (auto-settled): compatibility tier T0. The on-disk layout is
+- (1665) policy (auto-settled): compatibility tier T0, format-compatible only:
+  old readers can see a brief mid-write window on a newly created file before
+  the write completes, and an old writer's `Stat` skips a torn file until a new
+  writer repairs it. The on-disk layout is
   unchanged (`observed.go` `readObservedRecord`/`ReadObservedFold`, and the
   `ObservedCache` directory-mtime invariants in `observed_cache.go:32-49`), so
   old binaries read and write it unchanged. No `release-compatibility.md`
@@ -87,8 +90,9 @@ recovery role.
   `fsync`. Evidence is recoverable metadata, and a crash-torn file is skipped
   by every reader and replaced by the next append of that record. Known
   bounded window: a concurrent reader can observe a created-but-not-yet-written
-  file as invalid; `ObservedCache` re-reads a record whose size or mtime moved
-  at its 5-minute sweep.
+  file as invalid; `ObservedCache` re-checks an invalid record whose mtime is
+  under 5 s old at every validation and keeps the directory untrusted until it
+  settles.
 
 Last ID: (1715)
 
