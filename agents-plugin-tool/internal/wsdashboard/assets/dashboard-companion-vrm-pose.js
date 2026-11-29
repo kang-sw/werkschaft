@@ -55,6 +55,12 @@
     })
   });
   const FINGER_SPREAD_SIGN = Object.freeze({ index: -1, middle: 0, ring: 0.5, little: 1 });
+  const LEFT_PHONE_THUMB = [[1.03, -0.71, -0.34], [-0.04, -0.02, -0.08], [-0.05, 0, -0.10]];
+  // Proximal yaw followed by the three flex angles that bring each pad to the rail.
+  const LEFT_PHONE_FINGERS = {
+    index: [0.11, 1.15, 0.16, 0.18], middle: [0.065, 1.10, 0.20, 0.34],
+    ring: [0.14, 1.10, 0.36, 0.355], little: [0.045, 1.04, 0.56, 0.51]
+  };
 
   function resolveFingerPreset(name) {
     return Object.hasOwn(FINGER_PRESETS, name) ? FINGER_PRESETS[name] : null;
@@ -72,6 +78,7 @@
     const tap = Number.isFinite(blend?.tap) ? blend.tap : 0;
     const forced = blend?.preset ? resolveFingerPreset(blend.preset) : null;
     const mirror = side === "right" ? -1 : 1;
+    const hold = side === "left" && !forced ? wG * (1 - wP) : 0;
     const mix = (key, i) => {
       if (forced) return i < 0 ? forced[key] : forced[key][i];
       const a = i < 0 ? rel[key] : rel[key][i];
@@ -89,14 +96,19 @@
     const opp = mix("thumbOpp", -1);
     for (let i = 0; i < 3; i++) {
       const c = mix("thumb", i);
-      put(side + "Thumb" + FINGER_SEGMENTS.Thumb[i], 0.7 * c, mirror * (i === 0 ? opp : 0), -mirror * 0.7 * c);
+      const held = LEFT_PHONE_THUMB[i], old = 0.7 * grip.thumb[i];
+      put(side + "Thumb" + FINGER_SEGMENTS.Thumb[i],
+        0.7 * c + hold * (held[0] - old),
+        mirror * (i === 0 ? opp : 0) + hold * (held[1] - (i === 0 ? grip.thumbOpp : 0)),
+        -mirror * 0.7 * c + hold * (held[2] + old));
     }
     for (const key of ["index", "middle", "ring", "little"]) {
       const digit = key[0].toUpperCase() + key.slice(1);
       const tapCurl = (key === "index" || key === "middle") && !forced ? tap * 0.10 * wT : 0;
+      const held = LEFT_PHONE_FINGERS[key];
       for (let i = 0; i < 3; i++) {
-        const c = mix(key, i) + (i < 2 ? tapCurl : 0);
-        const y = i === 0 ? spread * FINGER_SPREAD_SIGN[key] : 0;
+        const c = mix(key, i) + (i < 2 ? tapCurl : 0) + hold * (held[i + 1] - grip[key][i]);
+        const y = i === 0 ? spread * FINGER_SPREAD_SIGN[key] + hold * (held[0] - grip.spread * FINGER_SPREAD_SIGN[key]) : 0;
         put(side + digit + FINGER_SEGMENTS[digit][i], 0, mirror * y, -mirror * c);
       }
     }
@@ -283,6 +295,8 @@
     const tapR = (Math.sin(typingPhase + Math.PI * 0.92) * 0.62 + Math.sin(typingPhase * 1.61 + 2.4) * 0.38) * typingW * keyMask;
     const wristL = Math.sin(typingPhase * 1.15 + 0.4) * typingW * keyMask;
     const wristR = Math.sin(typingPhase * 1.15 + 3.4) * typingW * keyMask;
+    // Reading/typing liveliness gate: head sway + nod ride the typing phase, off on glance.
+    const typeLive = typingW * keyMask * (1 - glanceW);
 
     // Cozy forward seated lean while typing; straightens crisply on knock startle, stress tension, or phone lift.
     const leanScale = clamp(1 - glanceW * 0.65 - reactionW * 0.45 - dizzyW * 0.50 - phoneHoldW * 0.55 - knockJoltW * 0.9, 0.10, 1);
@@ -296,13 +310,13 @@
     const softenLean = postureSoftening * 0.012 * (1 - knockJoltW);
     const spinePitch = (0.036 + workingW * 0.014) * leanScale + sleepyW * 0.030 - knockJoltW * 0.055 - tensionStraighten + softenLean + breath * 0.010;
     const chestPitch = (0.028 + workingW * 0.012) * leanScale + sleepyW * 0.022 - knockJoltW * 0.045 - tensionStraighten * 0.7 + softenLean * 0.7 + breath * 0.015;
-    const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008;
+    const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008 + (tapL + tapR) * 0.004;
 
     // Anime head-tilt on glance-up (+/-7.6 deg), figure-eight sway when dizzy,
     // plus gentle follow-through roll during laptop swaps and empathetic softening.
     const glanceRoll = tiltDir * 0.132 * glanceW;
     const idleRollPhase = Number.isFinite(phases?.idleRoll) ? phases.idleRoll : t * 0.48;
-    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.014 * workingW * (1 - glanceW);
+    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.030 * workingW * (1 - glanceW);
     const sleepyNodPhase = Number.isFinite(phases?.sleepyNod) ? phases.sleepyNod : t * 0.82;
     const sleepyNod = sleepyW * (0.125 + Math.sin(sleepyNodPhase) * 0.035);
     const empathyHeadRoll = postureSoftening * 0.028 * tiltDir * (1 - glanceW - dizzyW - phoneMerongW);
@@ -310,9 +324,11 @@
     const totalPitch = headPitch + headPitchCue + sleepyNod;
     const totalRoll = glanceRoll + extraHeadRoll + empathyHeadRoll;
     const neckPitch = totalPitch * 0.40;
-    const craniumPitch = totalPitch * 0.60;
+    const readNod = Math.sin(typingPhase * 0.37 + 0.5) * 0.02 * typeLive * (1 - dizzyW);
+    const readYaw = Math.sin(idleRollPhase * 1.7 + 0.8) * 0.032 * workingW * typeLive * (1 - dizzyW);
+    const craniumPitch = totalPitch * 0.60 + readNod;
     const neckYaw = headYaw * 0.36;
-    const craniumYaw = headYaw * 0.64 + sway * 0.012 * (1 - glanceW - dizzyW * 0.8);
+    const craniumYaw = headYaw * 0.64 + sway * 0.012 * (1 - glanceW - dizzyW * 0.8) + readYaw;
     const neckRoll = totalRoll * 0.35;
     const craniumRoll = totalRoll * 0.65 + idleRoll * (1 - dizzyW - phoneMerongW * 0.8);
 
@@ -324,15 +340,16 @@
     const swapShLiftL = swapSweep * 0.032;
     const swapShLiftR = -swapSweep * 0.032;
     const joltShLift = knockJoltW * 0.095;
+    const offHandW = phoneHoldW * (1 - phoneTypingW);
     const lSh = [
-      0.012 + tapL * 0.006 + phoneHoldW * 0.028,
+      0.012 + tapL * 0.014 + phoneHoldW * 0.028,
       -shForward + swapSweep * 0.030 - phoneHoldW * 0.048,
-      -shDrop + breath * 0.012 + tapL * 0.007 + dizzyShWave + swapShLiftL + joltShLift + phoneHoldW * 0.072 + annoyedTapW * 0.052
+      -shDrop + breath * 0.018 + tapL * 0.016 + dizzyShWave + swapShLiftL + joltShLift + phoneHoldW * 0.072 + annoyedTapW * 0.052
     ];
     const rSh = [
-      0.012 + tapR * 0.006,
-      shForward + swapSweep * 0.030,
-      shDrop - breath * 0.012 - tapR * 0.007 + dizzyShWave + swapShLiftR - joltShLift
+      0.012 + tapR * 0.014,
+      shForward + swapSweep * 0.030 + offHandW * 0.02,
+      shDrop - breath * 0.018 - tapR * 0.016 - offHandW * 0.025 + dizzyShWave + swapShLiftR - joltShLift
     ];
 
     // Upper arms stay naturally lowered along sides (|z| >= 1.18) while typing,
@@ -355,7 +372,7 @@
     ];
     // Phone hold (solved on a generic VRM 1.0 rig): elbow tucked at the side, forearm
     // raised so the palm (and the phone screen) faces the face at upper-chest height.
-    const lUpperPhone = [-0.37 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
+    const lUpperPhone = [-0.58 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
     const lUpperTap = [-0.46 + tapGlassPulse * 0.35, -0.18, -0.84];
     const lUpper = [
       lerp(lerp(lUpperBase[0], lUpperPhone[0], phoneHoldW), lUpperTap[0], annoyedTapW),
@@ -363,13 +380,12 @@
       lerp(lerp(lUpperBase[2], lUpperPhone[2], phoneHoldW), lUpperTap[2], annoyedTapW)
     ];
 
-    // Non-phone arm relaxes softly onto desk/lap while holding phone. Phone-typing
-    // taps are a closed-loop quaternion IK post-pass over this FK pose
-    // (vrmIk.createPhoneTapArm), so no right-arm phone Euler constants live here.
+    // Resting off-hand floats out and forward to clear loose sleeves and torso.
+    // Phone-typing taps use the closed-loop quaternion IK post-pass over this FK pose.
     const rUpper = [
       uPitch * (1 - phoneHoldW * 0.45) + tapR * 0.015 - Math.max(0, -swapSweep) * 0.05 - knockJoltW * 0.12,
-      uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09,
-      uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05
+      uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09 + offHandW * 0.10,
+      uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05 - offHandW * 0.20
     ];
 
     // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
@@ -382,7 +398,7 @@
       -(fFlex + tapL * 0.045 + knockJoltW * 0.18),
       -(fInward + tapL * 0.018 - swapSweep * 0.06)
     ];
-    const lLowerPhone = [1.33 + thumbBob, -(2.0 + thumbBob * 0.65), 0.30];
+    const lLowerPhone = [1.53 + thumbBob, -(2.04 + thumbBob * 0.65), 0.42];
     const lLowerTap = [0.22, -(1.56 + tapGlassPulse), -0.12];
     const lLower = [
       lerp(lerp(lLowerBase[0], lLowerPhone[0], phoneHoldW), lLowerTap[0], annoyedTapW),
@@ -398,7 +414,7 @@
 
     // Delicate alternating wrist/hand key-tap articulation or phone thumb-typing micro-motion.
     const lHandBase = [0.08 + wristL * 0.055, 0.05 + tapL * 0.035, 0.10 + wristL * 0.04];
-    const lHandPhone = [-0.66 + thumbBob * 1.4, -0.67 - thumbBob * 0.8, 0.03];
+    const lHandPhone = [-0.91 + thumbBob * 1.4, 0.42 - thumbBob * 0.8, -0.10];
     const lHand = [
       lerp(lHandBase[0], lHandPhone[0], phoneHoldW),
       lerp(lHandBase[1], lHandPhone[1], phoneHoldW),
@@ -425,7 +441,7 @@
     const targets = {
       spine: [spinePitch + duckW * 0.2, sway * 0.009 * (1 - glanceW * 0.5) + dizzySpineYaw + swapTorsoYaw + phoneTorsoYaw, dizzySpineRoll + phoneTorsoRoll],
       chest: [chestPitch + duckW * 0.17, swapTorsoYaw * 0.65 + phoneTorsoYaw * 0.55, dizzySpineRoll * 0.55 + phoneTorsoRoll * 0.5],
-      upperChest: [upperChestPitch + duckW * 0.13, 0, 0],
+      upperChest: [upperChestPitch + duckW * 0.13, (tapL - tapR) * 0.007, breath * 0.004 * typingW],
       neck: [neckPitch + duckW * 0.12, neckYaw, neckRoll],
       head: [craniumPitch + duckW * 0.1, craniumYaw, craniumRoll],
       leftShoulder: lSh,
