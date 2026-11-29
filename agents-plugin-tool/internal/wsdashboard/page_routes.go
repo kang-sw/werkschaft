@@ -79,6 +79,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/act" {
 		d.handleFSAct(w, r, replyID)
 		return
+	} else if sub == "fs/clipboard-copy" {
+		d.handleFSClipboardCopy(w, r, replyID)
+		return
 	} else if sub == "fs/outside" {
 		d.handleFSOutside(w, r, replyID)
 		return

@@ -193,7 +193,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-popover.js", "shell.js", "gallery.js",
 		"cards.js", "cards-toolbar.js", "cards-gallery.js", "cards-gallery-nav.js", "cards-zoom.js", "cards-unit.js", "cards-sheet.js", "cards-drag.js", "cards-mount.js",
 		"overview.js", "preview.js", "panelcard.js",
-		"files.js", "files-views.js", "files-search.js", "files-dom.js",
+		"files-dnd.js", "files.js", "files-views.js", "files-search.js", "files-dom.js",
 	}
 	lines := strings.Split(frameBody, "\n")
 	for _, name := range expected {

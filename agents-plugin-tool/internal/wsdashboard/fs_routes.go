@@ -27,6 +27,8 @@ import (
 //	GET  /s/<reply-id>/fs/list?dir=<dir>[&root=<abs>]     one directory's entries
 //	GET  /s/<reply-id>/fs/preview?path=<p>[&root=<abs>]   what a preview card shows (text=1: as plain text)
 //	GET  /s/<reply-id>/fs/raw?path=<p>[&root=<abs>]       image, video, or PDF bytes
+//	GET  /s/<reply-id>/fs/download?path=<p>[&root=<abs>]  one file as an attachment (fs_download_route.go)
+//	POST /s/<reply-id>/fs/clipboard-copy                  files onto the host clipboard (fs_clipboard_route.go)
 //	GET  /s/<reply-id>/fs/find, /fs/search                name and content search (fs_search.go)
 //	GET  /s/<reply-id>/fs/cap/<capability>/<p>            the sandboxed HTML preview (fs_capability.go)
 //	GET  /s/<reply-id>/fs/view/<capability>/<p>           the file view's sandboxed HTML page (fs_capability.go)
@@ -481,6 +483,8 @@ func (d *Daemon) handleFSRoutes(w http.ResponseWriter, r *http.Request, replyID,
 		d.handleFSPreview(w, r, replyID)
 	case sub == "raw":
 		d.handleFSRaw(w, r, replyID)
+	case sub == "download":
+		d.handleFSDownload(w, r, replyID)
 	case sub == "find":
 		d.handleFSFind(w, r, replyID)
 	case sub == "search":

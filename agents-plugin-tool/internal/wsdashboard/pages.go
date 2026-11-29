@@ -269,6 +269,7 @@ var cardsScriptFiles = []string{
 }
 
 var filesScriptFiles = []string{
+	"files-dnd.js",
 	"files.js",
 	"files-views.js",
 	"files-search.js",

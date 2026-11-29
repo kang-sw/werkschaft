@@ -16,6 +16,44 @@
       toast(ok ? (action === "open" ? wsT("js.toast.openednative") : wsT("js.files.revealed")) : wsT("js.toast.openfail", v));
     });
   }
+  // downloadFile saves the file at path through the browser: an anchor with
+  // the download attribute, which the desktop shell's download hook also sees.
+  function downloadFile(path) {
+    var url = window.WsFilesDnd ? window.WsFilesDnd.downloadURL(window.location.href, routeBase, path, rootAbs) : "";
+    if (!url) return;
+    var a = doc.createElement("a");
+    a.href = url; a.download = ""; a.rel = "noopener";
+    doc.body.appendChild(a); a.click(); doc.body.removeChild(a);
+  }
+  // copyFiles puts the selected entries on the host's clipboard as files
+  // (fs/clipboard-copy; the daemon refuses a browser off the host's machine).
+  function copyFiles(values) {
+    if (!h.post || !values.length) return;
+    h.post("fs/clipboard-copy", { paths: values.map(function (s) { return s.path; }), root: rootAbs }, function (ok, v) {
+      toast(ok ? wsTn("js.files.clipboard.copied", values.length) : wsT("js.files.clipboard.failed", v));
+    });
+  }
+  // copyShortcut handles Ctrl/Cmd+C for the explorer: only with the focus
+  // inside this pane, outside a field, with no text selected in the page, on
+  // the host's own machine, and with entries picked on purpose (the folder
+  // shown when nothing is selected does not count). It reports whether the
+  // key was taken; otherwise the browser's own copy goes on.
+  function copyShortcut(ev) {
+    var D = window.WsFilesDnd;
+    if (!D || directoriesOnly || !D.isCopyKey(ev) || ev.defaultPrevented) return false;
+    var values = (viewMode === "column" ? sel !== null : sels.length > 0) ? selections() : [];
+    var g = window.getSelection ? window.getSelection() : null;
+    var ok = D.canCopy(ev, {
+      focused: shows(el) && el.contains(doc.activeElement) && el.contains(ev.target),
+      editable: editable(ev.target) || editable(doc.activeElement),
+      textSelected: !!g && !g.isCollapsed && String(g).length > 0,
+      local: local(), count: values.length, busy: !!menu || !!pop || !ui.path.hidden
+    });
+    if (!ok) return false;
+    ev.preventDefault();
+    copyFiles(values);
+    return true;
+  }
   // openMenu opens a row's menu at x, y: preview (a file), the two host
   // actions (a browser on the daemon's machine only; the daemon checks
   // again), a terminal in a folder (a page that offers terminals,
@@ -29,9 +67,11 @@
     var values = viewMode !== "column" && sels.indexOf(path) >= 0 ? selections() : [entrySelection(path)], multi = values.length > 1;
     if (!e.gone || multi) {
       if ((!e.dir && !e.link) || multi) items.push([wsT("js.menu.preview"), function () { resetSelection(path); render(); preview(path, 0, false, true); }, multi]);
+      if (!e.dir && !e.link && !multi && window.WsFilesDnd) items.push([wsT("js.files.menu.download"), function () { downloadFile(path); }]);
       if (local()) {
         items.push([wsT("js.preview.openext"), function () { act(path, "open"); }, multi]);
         items.push([wsT("js.files.menu.reveal"), function () { act(path, "reveal"); }, multi]);
+        items.push([wsT("js.files.menu.copyfiles"), function () { copyFiles(values); }]);
       }
       if (((e.dir && l && l.abs) || multi) && window.WsTerm) {
         var dirAbs = absPath(l.abs, l.sep || "/", e.name);
