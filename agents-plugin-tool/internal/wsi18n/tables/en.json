@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "scroll to the nearest item with a note above",
   "js.pins.drop": "Drop here to pin",
   "js.pins.edge": "No page in this direction",
+  "js.pins.launch.failed": "The new card could not be opened",
   "js.pins.launch.files": "New file explorer",
   "js.pins.launch.files.desc": "Browse the files and pin it here",
   "js.pins.launch.hint": "Or drag a panel or card here to pin it",

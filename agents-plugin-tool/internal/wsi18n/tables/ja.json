@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "上にある最も近いメモ付き項目へスクロール",
   "js.pins.drop": "ここにドロップしてピン留め",
   "js.pins.edge": "この方向にページはありません",
+  "js.pins.launch.failed": "新しいカードを開けませんでした",
   "js.pins.launch.files": "新規ファイルエクスプローラー",
   "js.pins.launch.files.desc": "ファイルを閲覧してここにピン留め",
   "js.pins.launch.hint": "またはパネルやカードをここにドラッグしてピン留め",

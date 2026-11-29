@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "rolar até o item com nota mais próximo acima",
   "js.pins.drop": "Solte aqui para fixar",
   "js.pins.edge": "Não há página nesta direção",
+  "js.pins.launch.failed": "Não foi possível abrir o novo cartão",
   "js.pins.launch.files": "Novo explorador de arquivos",
   "js.pins.launch.files.desc": "Navegar pelos arquivos e fixá-lo aqui",
   "js.pins.launch.hint": "Ou arraste um painel ou cartão para cá para fixá-lo",

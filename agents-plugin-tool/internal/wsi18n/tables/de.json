@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "zum nächsten Eintrag mit Notiz weiter oben scrollen",
   "js.pins.drop": "Zum Anheften hier ablegen",
   "js.pins.edge": "Keine Seite in dieser Richtung",
+  "js.pins.launch.failed": "Die neue Karte konnte nicht geöffnet werden",
   "js.pins.launch.files": "Neuer Datei-Explorer",
   "js.pins.launch.files.desc": "Dateien durchsuchen und hier anheften",
   "js.pins.launch.hint": "Oder ein Panel oder eine Karte hierher ziehen, um sie anzuheften",

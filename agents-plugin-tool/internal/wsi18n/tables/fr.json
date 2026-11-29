@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "défiler jusqu'à l'élément avec note le plus proche au-dessus",
   "js.pins.drop": "Déposer ici pour épingler",
   "js.pins.edge": "Aucune page dans cette direction",
+  "js.pins.launch.failed": "Impossible d'ouvrir la nouvelle carte",
   "js.pins.launch.files": "Nouvel explorateur de fichiers",
   "js.pins.launch.files.desc": "Parcourir les fichiers et l’épingler ici",
   "js.pins.launch.hint": "Ou faites glisser un panneau ou une carte ici pour l’épingler",

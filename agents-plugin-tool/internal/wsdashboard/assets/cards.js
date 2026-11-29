@@ -89,6 +89,9 @@
   // conversation's beside the board (0: the stylesheet's).
   var gal = null, lay = null, galEl = null, railEl = null, dotsEl = null, viewEl = null, plusEl = null;
   var launchUI = null;
+  // openN counts the cards opened (a card keeps its number); openTick is the
+  // token of the synchronous run that opened the latest one (see WsCards.fresh).
+  var openN = 0, openTick = null;
   var sepEl = null, sysGroupEl = null, sysPageEls = {}, sysActive = null, storedSys = null, galListeners = [];
   var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, railWheel = new G.RailWheel(), rg = null, railMoved = false, resizeBound = false;
   var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0;

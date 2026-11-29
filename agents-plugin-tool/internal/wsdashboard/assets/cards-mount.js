@@ -45,6 +45,9 @@
   // --- the module -----------------------------------------------------------------
   function add(kind, rec) {
     var c = new Card(kind, rec);
+    c.openN = ++openN;
+    if (!openTick) { openTick = {}; Promise.resolve().then(function () { openTick = null; }); }
+    c.openTick = openTick;
     cards.push(c);
     c.k.open(c);
     c.paint();
@@ -270,6 +273,20 @@
       return c;
     },
     list: function (kind) { return cards.filter(function (c) { return !kind || c.kind === kind; }); },
+    // mark is the open count now; fresh(kind, since, sync) is the most
+    // recently opened card of kind opened after mark() returned since (sync:
+    // and in the synchronous run asking), or null. A caller whose kind's
+    // create opens its card right before calling back asks with sync set,
+    // so a card another path opens meanwhile is never taken for its own.
+    mark: function () { return openN; },
+    fresh: function (kind, since, sync) {
+      var best = null;
+      cards.forEach(function (c) {
+        if (c.kind !== kind || c.openN <= since || (sync && (!openTick || c.openTick !== openTick))) return;
+        if (!best || c.openN > best.openN) best = c;
+      });
+      return best;
+    },
     // Explorer float shares the sheet lifecycle; it never owns another card node.
     float: function (c) { if (c instanceof Card && c.kind === "explorer" && cards.indexOf(c) >= 0) maximize(c, true); },
     dismissFiles: function () { if (maxed && maxed.files) maximize(null); },

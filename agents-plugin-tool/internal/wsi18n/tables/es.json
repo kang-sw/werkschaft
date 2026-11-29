@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "desplazarse al elemento con nota más cercano hacia arriba",
   "js.pins.drop": "Suelta aquí para fijar",
   "js.pins.edge": "No hay ninguna página en esta dirección",
+  "js.pins.launch.failed": "No se pudo abrir la tarjeta nueva",
   "js.pins.launch.files": "Nuevo explorador de archivos",
   "js.pins.launch.files.desc": "Explorar archivos y fijarlo aquí",
   "js.pins.launch.hint": "O arrastra un panel o una tarjeta aquí para fijarlo",

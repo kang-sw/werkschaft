@@ -1,9 +1,12 @@
 // Chromium acceptance for the quick-launch cards on the empty pinned page
 // (.gal-plus, gal-launch.js): the cards render and respect the page's
-// gating, each card runs its toolbar flow and pins the card it makes,
-// dragging a topic onto the page still pins, and no page or console error
-// shows in either theme. The terminal list/create routes are answered here:
-// no shell starts. Run by TestGalleryBrowser (same daemon fixture).
+// gating, each card runs its toolbar flow and pins the card it makes, the
+// narrow views (the always-open narrow gallery, a phone width) lay the cards
+// out inside the page, dragging a topic onto the page still pins, a drag
+// cancelled or dropped outside leaves the cards clickable, and no page or
+// console error shows in either theme. The terminal list/create routes are
+// answered here: no shell starts. Run by TestGalleryLaunchBrowser (same daemon
+// fixture as TestGalleryBrowser).
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base] = process.argv.slice(2);
@@ -110,8 +113,8 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(() => launch(page, 'term').isVisible(), 'terminal card renders');
         for (const id of ['term', 'files', 'web']) assert.equal(await launch(page, id).isVisible(), true, id + ' card visible');
         const plusText = await page.locator('#bgal .gal-plus').innerText();
-        assert.match(plusText, /Drop here to pin/, 'the drop text stays');
         assert.match(plusText, /drag a panel or card here/i, 'the drag hint shows');
+        assert.doesNotMatch(plusText, /Drop here to pin/, 'one drag hint at rest: the drop line is hidden');
         assert.equal(await page.locator('#bgal .gal-plus [data-launch]:visible').count(), 3, 'exactly the three kinds');
 
         if (process.env.WS_GALLERY_SHOTS) await tab.screenshot({ path: process.env.WS_GALLERY_SHOTS + '/launch-' + theme + '.png' });
@@ -217,6 +220,98 @@ const launch = (page, id) => page.locator(`#bgal .gal-plus [data-launch="${id}"]
         await until(async () => JSON.stringify(await leaves(page)) === '[["t:alpha"]]', theme + ': drop on the + page docks alpha');
         assert.deepEqual(errors, [], theme + ': no errors after the drop');
         done.push(theme + ' drag-and-drop onto the + page still pins');
+        await context.close();
+      }
+
+      // ---- narrow: the cards stay inside the page; a quick-launch still pins ----
+      for (const vp of [{ width: 1400, height: 900, mobile: false }, { width: 420, height: 860, mobile: true }]) {
+        const errors = [];
+        const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.mobile, isMobile: vp.mobile, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce' });
+        await routeTerminal(context, []);
+        await seed(context);
+        const { tab, page } = await open(context, errors);
+        assert.equal(await page.evaluate(() => document.documentElement.getAttribute('data-gal')), 'narrow', theme + ' ' + vp.width + ': the narrow gallery');
+        // A phone shows one tab at a time: the board tab carries the gallery.
+        if (await page.evaluate(() => getComputedStyle(document.getElementById('bcol')).display === 'none')) await page.locator('#tabbar [data-tab="board"]').tap();
+        await until(() => page.locator('#bgal .gal-rail').isVisible(), 'the narrow rail');
+        assert.equal(await page.locator('#bgal[data-narrow]').count(), 1, 'data-narrow on the gallery');
+        if (vp.mobile) await plusDot(page).tap(); else await plusDot(page).click();
+        await until(() => page.evaluate(() => document.querySelector('#bgal .gal-plus').hasAttribute('data-active')), 'the + page shows');
+        await until(() => launch(page, 'term').isVisible(), 'cards on the narrow + page');
+        const fit = await page.evaluate(() => {
+          const plus = document.querySelector('#bgal .gal-plus'), pr = plus.getBoundingClientRect();
+          const cards = [...plus.querySelectorAll('.gl-card')].filter(c => !c.hidden).map(c => c.getBoundingClientRect());
+          return {
+            count: cards.length,
+            inside: cards.every(r => r.left >= pr.left - 0.5 && r.right <= pr.right + 0.5 && r.width > 100),
+            hOverflow: plus.scrollWidth > plus.clientWidth + 1,
+            columns: new Set(cards.map(r => Math.round(r.left))).size,
+            plusWidth: Math.round(pr.width)
+          };
+        });
+        assert.equal(fit.count, 3, 'three cards');
+        assert.equal(fit.inside, true, theme + ' ' + vp.width + ': every card lies inside the page and keeps a usable width');
+        assert.equal(fit.hOverflow, false, 'no horizontal overflow');
+        if (vp.width < 600) assert.ok(fit.columns < 3, 'the auto-fit grid folds to fewer columns on a phone, got ' + fit.columns);
+        const hint = await page.locator('#bgal .gal-plus .gl-hint').isVisible();
+        assert.equal(hint, true, 'the drag hint shows in the narrow view too');
+        if (vp.mobile) await launch(page, 'files').tap(); else await launch(page, 'files').click();
+        await until(async () => JSON.stringify(await leaves(page)).includes('"c:'), theme + ' ' + vp.width + ': explorer pinned from the narrow page');
+        assert.deepEqual(errors, [], theme + ' ' + vp.width + ': no errors in the narrow view');
+        done.push(theme + ' narrow ' + vp.width + ': cards fit the page (' + fit.columns + ' col, page ' + fit.plusWidth + 'px) and launch');
+        await context.close();
+      }
+
+      // ---- a drag cancelled or dropped outside: nothing pins, state clears, cards still launch ----
+      {
+        const errors = [];
+        const context = await browser.newContext({ viewport: { width: 2560, height: 1000 }, colorScheme: theme, locale: 'en-US', reducedMotion: 'reduce' });
+        await routeTerminal(context, []);
+        await seed(context);
+        const { tab, page } = await open(context, errors);
+        await page.evaluate(() => { document.addEventListener('pointermove', e => { window.__pid = e.pointerId; }, true); });
+        await plusDot(page).click();
+        await until(() => launch(page, 'files').isVisible(), 'cards on + before the aborted drags');
+        const state = () => page.evaluate(() => {
+          const plus = document.querySelector('#bgal .gal-plus'), card = plus.querySelector('[data-launch="files"]'), cs = getComputedStyle(card);
+          return { bdrag: document.documentElement.hasAttribute('data-bdrag'), drop: plus.classList.contains('drop'), pe: cs.pointerEvents, opacity: +cs.opacity, hint: getComputedStyle(plus.querySelector('.gl-hint')).display, dropLine: getComputedStyle(plus.querySelector('.gl-drop')).display };
+        });
+        const settled = { bdrag: false, drop: false, pe: 'auto', opacity: 1, hint: 'block', dropLine: 'none' };
+        const startDrag = async () => {
+          const from = await grip(page.locator('section.topic[data-topic="alpha"] > .tophead > .tbar'));
+          await tab.mouse.move(from.x, from.y);
+          await tab.mouse.down();
+          await tab.mouse.move(from.x + 14, from.y + 14, { steps: 4 });
+          await until(() => page.evaluate(() => document.documentElement.hasAttribute('data-bdrag')), 'drag running');
+          const at = await center(page.locator('#bgal .gal-plus'));
+          await tab.mouse.move(at.x, at.y, { steps: 8 });
+          const live = await state();
+          assert.equal(live.drop, true, 'the page lights as the drop target');
+          assert.equal(live.pe, 'none', 'cards ignore the pointer during the drag');
+          assert.equal(live.hint, 'none', 'the quiet hint steps aside');
+          assert.notEqual(live.dropLine, 'none', 'the drop line shows during the drag');
+        };
+
+        // 1. pointercancel while over the page
+        await startDrag();
+        await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointercancel', { pointerId: window.__pid, pointerType: 'mouse', bubbles: true })));
+        await until(async () => JSON.stringify(await state()) === JSON.stringify(settled), theme + ': pointercancel clears data-bdrag, .drop and the dimmed cards');
+        assert.equal(JSON.stringify(await leaves(page)), '[]', 'a cancelled drag pins nothing');
+        await tab.mouse.up();
+
+        // 2. released outside every target
+        await startDrag();
+        await tab.mouse.move(8, 8, { steps: 8 });
+        assert.equal((await state()).drop, false, 'the page unlights once the pointer leaves it');
+        await tab.mouse.up();
+        await until(async () => JSON.stringify(await state()) === JSON.stringify(settled), theme + ': a drop outside clears the drag state');
+        assert.equal(JSON.stringify(await leaves(page)), '[]', 'a drop outside pins nothing');
+
+        // the cards are live again
+        await launch(page, 'files').click();
+        await until(async () => JSON.stringify(await leaves(page)).includes('"c:'), theme + ': a card still launches after the aborted drags');
+        assert.deepEqual(errors, [], theme + ': no errors across the aborted drags');
+        done.push(theme + ' aborted drag (pointercancel, drop outside): state clears and the cards stay clickable');
         await context.close();
       }
     }

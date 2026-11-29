@@ -23,6 +23,11 @@
 .gal-plus .gl-go:hover { background: color-mix(in srgb, var(--wb-primary) 88%, var(--wb-fg)); }
 .gal-plus .gl-go:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 2px; }
 .gal-plus .gl-hint { font-size: 11.5px; font-weight: 400; color: var(--wb-muted-fg); }
-.gal-plus:not([data-launch]) .gl-hint { display: none; }
+/* one drag hint at a time: with cards the quiet hint, while a drag is in
+   flight the drop line (its words say what the pointer is over), and with no
+   cards the drop line alone */
+.gal-plus:not([data-launch]) .gl-hint, .gal-plus[data-launch] .gl-drop { display: none; }
+:root[data-bdrag] .gal-plus .gl-hint, .gal-plus.drop .gl-hint { display: none; }
+:root[data-bdrag] .gal-plus[data-launch] .gl-drop, .gal-plus.drop[data-launch] .gl-drop { display: block; }
 /* a drag in flight: the page is a drop target, not a launcher */
 :root[data-bdrag] .gal-plus .gl-card, .gal-plus.drop .gl-card { opacity: .45; pointer-events: none; }

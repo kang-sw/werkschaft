@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "scorri fino all'elemento con nota più vicino più in alto",
   "js.pins.drop": "Rilascia qui per fissare",
   "js.pins.edge": "Nessuna pagina in questa direzione",
+  "js.pins.launch.failed": "Impossibile aprire la nuova scheda",
   "js.pins.launch.files": "Nuovo esplora file",
   "js.pins.launch.files.desc": "Sfoglia i file e fissalo qui",
   "js.pins.launch.hint": "Oppure trascina qui un pannello o una scheda per fissarli",

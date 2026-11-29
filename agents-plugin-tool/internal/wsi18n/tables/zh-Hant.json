@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "捲動至上方最近的有備註項目",
   "js.pins.drop": "拖到這裡釘選",
   "js.pins.edge": "此方向沒有頁面",
+  "js.pins.launch.failed": "無法開啟新卡片",
   "js.pins.launch.files": "新增檔案瀏覽器",
   "js.pins.launch.files.desc": "瀏覽檔案並釘選在此處",
   "js.pins.launch.hint": "或將面板或卡片拖到這裡釘選",

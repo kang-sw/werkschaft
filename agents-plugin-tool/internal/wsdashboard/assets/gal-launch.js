@@ -16,23 +16,24 @@
     return e;
   }
 
-  function kindCards(kind) { var C = win("WsCards"); return C && C.list ? C.list(kind) : []; }
-  function fresh(kind, before) {
-    return kindCards(kind).filter(function (c) { return before.indexOf(c) < 0; })[0] || null;
-  }
-
   // TOOLS lists the kinds in display order. ready tells whether the page has
   // mounted the kind (a worktree or session context it needs included); run
   // gets ctx {done(err, card), form()} and starts the canonical flow.
   var TOOLS = [
     {
-      // WsTerm hands its create's callback no card, so the new one is the
-      // card of its kind that was not there before the call.
+      // WsTerm hands its create's callback no card, but opens the new one
+      // (WsCards.open) in the very run that calls back: the card opened in
+      // that run is the one. A card another path opened since the click (a
+      // reconcile of restored terminals) is never taken for it; when the
+      // create reused such a card, the newest opened since the click is it.
       id: "term", icon: "square-terminal", title: "js.pins.launch.term", desc: "js.pins.launch.term.desc",
       ready: function () { return !!(win("WsTerm") && win("WsTerm").create && doc && doc.querySelector(".board-action.tnew")); },
       run: function (ctx) {
-        var before = kindCards("terminal");
-        win("WsTerm").create({}, function (err) { ctx.done(err, err ? null : fresh("terminal", before)); });
+        var C = win("WsCards"), since = C && C.mark ? C.mark() : 0;
+        win("WsTerm").create({}, function (err) {
+          if (err) { ctx.done(err, null); return; }
+          ctx.done(null, C && C.fresh ? C.fresh("terminal", since, true) || C.fresh("terminal", since, false) : null);
+        });
       }
     },
     {
@@ -63,6 +64,8 @@
     group.setAttribute("aria-label", t("js.pins.launch.label"));
     var hint = mk("div", "gl-hint", t("js.pins.launch.hint"));
     var form = mk("div", "gl-form"), input = mk("input", "gl-in"), go = mk("button", "gl-go", t("js.web.pop.open"));
+    var webBtn = null;
+    form.id = "gal-launch-form";
     form.hidden = true;
     input.type = "text";
     input.spellcheck = false;
@@ -78,10 +81,18 @@
     wrap.appendChild(hint);
     host.appendChild(wrap);
 
+    // setForm shows or hides the web card's inline form and tells its button.
+    function setForm(open) {
+      form.hidden = !open;
+      if (webBtn) webBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    function fail(text) { if (o.toast) o.toast(text); }
+    // finish ends a launch: the card pins, or a toast says why nothing did.
     function finish(err, card, btn) {
       if (btn) { btn.disabled = false; btn.removeAttribute("data-busy"); }
-      if (err) { if (o.toast) o.toast(err); return; }
-      if (card && o.pin) o.pin(card);
+      if (err) { fail(err); return; }
+      if (!card) { fail(t("js.pins.launch.failed")); return; }
+      if (o.pin) o.pin(card);
     }
     var els = tools.map(function (tool) {
       var b = mk("button", "gl-card");
@@ -94,22 +105,32 @@
       b.appendChild(mk("span", "gl-t", t(tool.title)));
       b.appendChild(mk("span", "gl-d", t(tool.desc)));
       b.hidden = true;
+      if (tool.id === "web") {
+        webBtn = b;
+        b.setAttribute("aria-controls", form.id);
+        b.setAttribute("aria-expanded", "false");
+      }
       b.addEventListener("click", function () {
         if (b.disabled || !tool.ready()) return;
-        if (tool.id !== "web") form.hidden = true;
+        if (tool.id !== "web") setForm(false);
         b.disabled = true;
         b.setAttribute("data-busy", "");
         var settled = false;
-        tool.run({
-          done: function (err, card) { if (settled) return; settled = true; finish(err, card, b); },
-          form: function () {
-            settled = true;
-            b.disabled = false;
-            b.removeAttribute("data-busy");
-            form.hidden = !form.hidden;
-            if (!form.hidden) input.focus();
-          }
-        });
+        try {
+          tool.run({
+            done: function (err, card) { if (settled) return; settled = true; finish(err, card, b); },
+            form: function () {
+              settled = true;
+              b.disabled = false;
+              b.removeAttribute("data-busy");
+              setForm(form.hidden);
+              if (!form.hidden) input.focus();
+            }
+          });
+        } catch (e) {
+          // a flow that threw never leaves the card disabled
+          if (!settled) { settled = true; finish(t("js.pins.launch.failed"), null, b); }
+        }
       });
       group.appendChild(b);
       return { tool: tool, el: b };
@@ -119,16 +140,21 @@
       var W = win("WsWeb"), target = W && W.target ? W.target(input.value) : null;
       if (!target) { input.focus(); return; }
       var card = W.open(target);
-      if (!card) { input.focus(); return; }
+      if (!card) { fail(t("js.pins.launch.failed")); input.focus(); return; }
       input.value = "";
-      form.hidden = true;
+      setForm(false);
       if (o.pin) o.pin(card);
     }
     go.addEventListener("click", submit);
     input.addEventListener("keydown", function (e) {
       if (e.isComposing || e.keyCode === 229) return;
       if (e.key === "Enter") { e.preventDefault(); submit(); }
-      else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); form.hidden = true; }
+      else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setForm(false);
+        if (webBtn && !webBtn.hidden) webBtn.focus();
+      }
     });
 
     function refresh() {
@@ -140,7 +166,7 @@
         if (ok && x.tool.id === "web") web = true;
       });
       if (group.hidden === any) group.hidden = !any;
-      if (!web && !form.hidden) form.hidden = true;
+      if (!web && !form.hidden) setForm(false);
       if (any) host.setAttribute("data-launch", ""); else host.removeAttribute("data-launch");
     }
     group.hidden = true;

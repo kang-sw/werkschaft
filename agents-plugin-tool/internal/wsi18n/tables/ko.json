@@ -1267,6 +1267,7 @@
   "js.pill.upnoted": "위쪽에서 가장 가까운 노트 항목으로 스크롤",
   "js.pins.drop": "여기에 놓으면 고정",
   "js.pins.edge": "이 방향에는 페이지가 없습니다",
+  "js.pins.launch.failed": "새 카드를 열지 못했습니다",
   "js.pins.launch.files": "새 파일 탐색기",
   "js.pins.launch.files.desc": "파일을 탐색하고 여기에 고정",
   "js.pins.launch.hint": "또는 패널이나 카드를 여기로 끌어 고정하세요",
