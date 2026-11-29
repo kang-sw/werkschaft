@@ -98,7 +98,8 @@
       clipTriggerSeq: 0,
       gaze: { x: 0, y: 0 },
       vp: null,
-      avatar: null
+      avatar: null,
+      headCrown: null // { node, local, scratch, source, samples } per VRM load
     };
 
     let cachedModel = null; // { key, buffer } retained across WebGL context loss
@@ -574,6 +575,7 @@
       raycastAt: vp.raycastAt,
       resize: vp.resize,
       getCharacterBounds: vp.getCharacterBounds,
+      getHeadAnchor: vp.getHeadAnchor,
       getLaptopBounds: vp.getLaptopBounds,
       pause() { S.paused = true; },
       resume() { S.paused = false; },
@@ -642,6 +644,8 @@
           },
           framing: av.framing,
           projectedBounds: vp.getCharacterBounds(),
+          headAnchor: vp.getHeadAnchor(),
+          headCrown: av.headCrown,
           laptopBounds: vp.getLaptopBounds(),
           renderMetrics: rigApi.getRenderMetrics(),
           coLead: S.coLead ? S.coLead.debugState() : null,

@@ -32,6 +32,13 @@
 
   function clamp(v, lo, hi) { return hi < lo ? lo : v < lo ? lo : v > hi ? hi : v; }
 
+  // snapPx rounds a CSS px coordinate to the device pixel grid (DPR 1-2):
+  // crisp text, and half-px steps at DPR 2 for smoother micro-motion.
+  function snapPx(v) {
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    return Math.round(v * dpr) / dpr;
+  }
+
   // cleanTitle folds a raw label to one safe line of at most max runes,
   // ending in an ellipsis when clipped; an empty label falls back.
   function cleanTitle(raw, fallback, max = TITLE_MAX) {
@@ -75,7 +82,7 @@
 
   function create(parentNode, doc) {
     let el = null, titleEl = null, reasonEl = null, current = null;
-    let width = 0, height = 24, bottom = DEFAULT_BOTTOM, bottomVh = -1;
+    let width = 0, height = 24, bottom = DEFAULT_BOTTOM, bottomVh = -1, lastLeft = NaN, lastTop = NaN;
 
     function onClick(event) {
       if (!current) return;
@@ -94,6 +101,7 @@
     function ensure() {
       if (el || !parentNode || !doc) return el;
       el = doc.createElement("a");
+      lastLeft = lastTop = NaN;
       el.className = "ws-companion-alert-src";
       el.setAttribute("aria-live", "polite");
       el.dataset.open = "0";
@@ -149,14 +157,20 @@
 
     // position perches the pill over the character's head, above a visible
     // quip bubble (ctx.above) so the two never overlap, clamped on screen.
+    // A per-frame head crown anchor (ctx.headAnchor) wins over the coarse
+    // projected bounds; coordinates snap to device pixels and an unchanged
+    // placement skips the transform write.
     function position(ctx) {
       if (!el || el.hidden || !ctx) return null;
       const vw = ctx.vw > 0 ? ctx.vw : 1280, vh = ctx.vh > 0 ? ctx.vh : 800;
       if (!width) { width = el.offsetWidth || 140; height = el.offsetHeight || 24; }
       if (bottomVh !== vh) { bottom = measureBottom(doc); bottomVh = vh; }
-      const pb = ctx.projectedBounds, bb = ctx.bodyBox;
+      const ha = ctx.headAnchor, pb = ctx.projectedBounds, bb = ctx.bodyBox;
       let x = Number.isFinite(ctx.position?.x) ? ctx.position.x : vw / 2, top = (ctx.position?.y || 120) - (ctx.vrmHeight || 160);
-      if (pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0) {
+      if (ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY)) {
+        x = ha.viewportX;
+        top = ha.viewportY;
+      } else if (pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0) {
         x = pb.viewportX + pb.width / 2;
         top = pb.viewportY;
       } else if (bb && Number.isFinite(bb.x) && Number.isFinite(bb.y)) {
@@ -165,9 +179,13 @@
       }
       let rawTop = top - height - GAP;
       if (Number.isFinite(ctx.above)) rawTop = Math.min(rawTop, ctx.above - height - GAP);
-      const left = Math.round(clamp(x - width / 2, PAD, vw - width - PAD));
-      const y = Math.round(clamp(rawTop, PAD, vh - bottom - height - PAD));
-      el.style.transform = "translate3d(" + left + "px," + y + "px,0)";
+      const left = snapPx(clamp(x - width / 2, PAD, vw - width - PAD));
+      const y = snapPx(clamp(rawTop, PAD, vh - bottom - height - PAD));
+      if (left !== lastLeft || y !== lastTop) {
+        lastLeft = left;
+        lastTop = y;
+        el.style.transform = "translate3d(" + left + "px," + y + "px,0)";
+      }
       return { left, top: y, width, height };
     }
 

@@ -672,7 +672,8 @@
           unreadClient: S.latestPhoneSnap?.unreadClient || 0,
           messengerOpen: !!window.WsCompanionMessenger?.isOpen?.(),
           vrm: S.rig?.debugState?.() || null,
-          projectedBounds: isVrm() ? (S.rig?.getCharacterBounds?.() || null) : null
+          projectedBounds: isVrm() ? (S.rig?.getCharacterBounds?.() || null) : null,
+          headAnchor: isVrm() ? (S.rig?.getHeadAnchor?.() || null) : null
         };
       },
       dispose() {
