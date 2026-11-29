@@ -77,9 +77,9 @@
     shStageList = [];
     held.forEach(function (fn) { try { fn(); } catch (e) { /* one deferred load never blocks the rest */ } });
   }
-  // docHidden is the browser's own hidden state with corrections for a stale
-  // document.hidden === true, which WKWebView can leave behind after a macOS
-  // full-screen/Space transition with no later visibilitychange to clear it.
+  // docHidden is the browser's hidden state, corrected for a stale
+  // document.hidden === true that WKWebView can leave after a macOS
+  // full-screen/Space transition with no visibilitychange to clear it.
   // A framed page the shell shows defers to the shell's top document
   // (same-origin; its corrected state when it exposes one). The top document
   // itself (topVisible) counts as visible while it has system focus, or while
@@ -118,14 +118,13 @@
     syncPageVisibility();
   });
   syncPageVisibility();
-  // A window regaining focus, a page restored from the bfcache, a resize, a
-  // fullscreenchange and the native shell's post-transition nudge are the
-  // moments a stale paused state would otherwise survive until the user opens
-  // devtools: recheck the state and flush the regions a hidden phase held. A
-  // recovery, a resize, a fullscreenchange or a nudge also reschedules the
-  // board reveal (one coalesced double-rAF remeasure), and a recovery or nudge
-  // in the shell reaches its shown frame (shNativeNudge). Everything is
-  // idempotent and cheap when nothing changed; resize coalesces to one frame.
+  // Focus, a bfcache restore, a resize, a fullscreenchange and the native
+  // shell's nudge are when a stale paused state would otherwise survive until
+  // devtools opens: recheck it and flush the regions a hidden phase held. A
+  // recovery, resize, fullscreenchange or nudge also reschedules the board
+  // reveal (one coalesced double-rAF remeasure); a recovery or nudge reaches
+  // the shell's shown frame (shNativeNudge). All idempotent and cheap; resize
+  // coalesces to one frame.
   var visRecheckQueued = false, visRevealQueued = false;
   function recheckVisibility(reveal, nudge) {
     visRecheckQueued = false;
@@ -154,23 +153,29 @@
   // The native macOS shell (desktop/src/macos/visibility_nudge.rs) calls these
   // on the top document only: the nudge once its window is verified visible
   // after a full-screen/Space transition or occlusion change has settled, the
-  // hidden call when the window becomes occluded, minimized or hidden. Both are
-  // idempotent; a page without them (an older dashboard) ignores the calls.
+  // hidden call when it becomes occluded, minimized or hidden. Both are
+  // idempotent, and reach the isolated browser's children (nativeRevive).
+  function nativeRevive() {
+    [window.WsNativeBrowser, window.WsWebNative].forEach(function (w) { if (w && w.revive) w.revive(); });
+  }
   window.__wsNativeVisibilityNudge = function (reason) {
     if (window.top === window) nativeVisible = true;
-    return recheckVisibility(true, typeof reason === "string" ? reason : "native");
+    var on = recheckVisibility(true, typeof reason === "string" ? reason : "native");
+    nativeRevive();
+    return on;
   };
   window.__wsNativeVisibilityHidden = function (reason) {
     nativeVisible = false;
     recheckVisibility();
+    nativeRevive();
     if (typeof shNativeNudge === "function") shNativeNudge(typeof reason === "string" ? reason : "native", true);
   };
-  // shNativeNudge passes the shell's visibility recovery, or the native
-  // shell's nudge (lost: its hidden call), on to the shown frame only (shOn,
-  // dashboard-lifecycle.js): hidden cached frames stay paused under shHidden.
-  // The frame rechecks its visibility, flushes held regions and reschedules
-  // its board reveal; then one layout read (shNudge) lets a frame WKWebView
-  // left composited blank paint now. Writes before the read, nothing persists.
+  // shNativeNudge passes the shell's recovery, or the native nudge (lost: its
+  // hidden call), to the shown frame only (shOn, dashboard-lifecycle.js);
+  // hidden cached frames stay paused under shHidden. The frame rechecks,
+  // flushes held regions and reschedules its board reveal; then one layout
+  // read (shNudge) lets a frame WKWebView left composited blank paint now.
+  // Writes before the read, nothing persists.
   function shNativeNudge(reason, lost) {
     var ent = shell && typeof shOn !== "undefined" ? shOn : null;
     if (!ent) return;

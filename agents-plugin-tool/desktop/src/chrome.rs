@@ -118,6 +118,34 @@ pub fn focus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     }
 }
 
+/// Gives keyboard input back to the dashboard webview after an isolated
+/// browser child hides or closes (browser.rs), only while the window is
+/// already the focused (key) window. Unlike `focus` it never focuses the
+/// window: on macOS that is `makeKeyAndOrderFront` and activating the app,
+/// which steals focus from another app and fights a full-screen Space
+/// transition. A webview's focus is only the window's first responder.
+/// `was_focused` is `is_focused` read before the hide or close: afterwards,
+/// Windows reports the loss of focus asynchronously and the read races.
+pub fn refocus<R: tauri::Runtime>(window: &WebviewWindow<R>, was_focused: bool) {
+    if !was_focused {
+        return;
+    }
+    if let Some(webview) = tauri::Manager::get_webview(window, window.label()) {
+        let _ = webview.set_focus();
+    }
+}
+
+/// Whether the window is focused now, for `refocus` after a hide or close:
+/// read it before. Only a window known to be focused counts.
+pub fn was_focused<R: tauri::Runtime>(window: &WebviewWindow<R>) -> bool {
+    refocuses(window.is_focused().ok())
+}
+
+/// Whether a focus as read (`None` when unreadable) is a focused window.
+fn refocuses(focused: Option<bool>) -> bool {
+    focused.unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use std::{sync::mpsc, thread, time::Duration};
@@ -182,5 +210,20 @@ mod tests {
         assert_eq!(windows.list().len(), 1);
         windows.drop_label("main");
         assert!(windows.find("main").is_none());
+    }
+
+    // A background, transitioning or unreadable window is never focused by the
+    // isolated browser's hide or close.
+    #[test]
+    fn refocus_acts_only_on_a_window_known_to_be_focused() {
+        assert!(super::refocuses(Some(true)));
+        assert!(!super::refocuses(Some(false)), "another app or a Space transition has the focus");
+        assert!(!super::refocuses(None), "an unreadable state is not a focused window");
+        let app = mock_app();
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
+            .build()
+            .unwrap();
+        super::refocus(&window, false);
+        super::refocus(&window, super::was_focused(&window));
     }
 }
