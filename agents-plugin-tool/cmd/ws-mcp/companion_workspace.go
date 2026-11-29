@@ -44,7 +44,27 @@ func companionScratchRoot(dir string, logw io.Writer) string {
 		}
 		return ""
 	}
-	return root
+	return companionCanonicalPath(root)
+}
+
+// companionCanonicalPath is p with symlinks resolved, the spelling a session
+// records as its root (the runner canonicalizes plain-folder roots). A path
+// not yet on disk resolves through its deepest existing ancestor; one with no
+// resolvable ancestor is only cleaned.
+func companionCanonicalPath(p string) string {
+	p = filepath.Clean(p)
+	rest := ""
+	for dir := p; ; {
+		if real, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(real, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return p
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // workspaceRoot is the root a Brain must run in. An explicit root (tests)
@@ -56,8 +76,9 @@ func (r *companionRuntime) workspaceRoot() string {
 	return companionWorkspacePath(r.dir)
 }
 
-// launchRoot returns workspaceRoot after creating it. A failed create falls
-// back to the state dir itself so a launch never fails on a missing home.
+// launchRoot returns workspaceRoot after creating it, in canonical form (the
+// spelling the runner records). A failed create falls back to the state dir
+// itself so a launch never fails on a missing home.
 func (r *companionRuntime) launchRoot() string {
 	root := r.workspaceRoot()
 	if r.root != "" {
@@ -67,7 +88,7 @@ func (r *companionRuntime) launchRoot() string {
 		fmt.Fprintf(r.logw, "companion runtime: create companion workspace %s: %v\n", root, err)
 		return r.dir
 	}
-	return root
+	return companionCanonicalPath(root)
 }
 
 // companionRootStale reports whether a Brain recorded at have must be handed
@@ -75,8 +96,10 @@ func (r *companionRuntime) launchRoot() string {
 // layout) is stale. have equal to want, or an ancestor of want, is current:
 // the runner normalizes a lead root to its enclosing git toplevel, so a state
 // dir inside a git checkout records that checkout, and handing off there would
-// relaunch at the same root forever. String comparison first; symlinks are
-// resolved only when that fails, which after a migration never recurs.
+// relaunch at the same root forever. Both sides compare canonically (symlinks
+// resolved, see companionCanonicalPath), so a record in either spelling of the
+// same place is current; the plain string check runs first to skip the
+// resolution in the common case.
 func companionRootStale(have, want string) bool {
 	have, want = strings.TrimSpace(have), strings.TrimSpace(want)
 	if have == "" || want == "" {
@@ -85,12 +108,7 @@ func companionRootStale(have, want string) bool {
 	if dirContains(have, want) {
 		return false
 	}
-	rh, errH := filepath.EvalSymlinks(have)
-	rw, errW := filepath.EvalSymlinks(want)
-	if errH != nil || errW != nil {
-		return true
-	}
-	return !dirContains(rh, rw)
+	return !dirContains(companionCanonicalPath(have), companionCanonicalPath(want))
 }
 
 // dirContains reports whether want is parent or a descendant of it.

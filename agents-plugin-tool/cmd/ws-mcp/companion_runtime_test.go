@@ -582,7 +582,9 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("seed project-rooted Brain: %v", err)
 	}
-	if rec, _ := agents.CompanionRecord(stale.ID); rec.Root != wsDir {
+	// Roots compare canonically: the runner may record the symlink-resolved
+	// spelling (e.g. /private/var for /var on macOS).
+	if rec, _ := agents.CompanionRecord(stale.ID); companionCanonicalPath(rec.Root) != companionCanonicalPath(wsDir) {
 		t.Fatalf("seed Brain Root=%q, want %q", rec.Root, wsDir)
 	}
 	if !rt.brainMisplaced(stale.ID) {
@@ -604,7 +606,7 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing companion-work record %s", workID)
 	}
-	if rec.Root != want {
+	if companionCanonicalPath(rec.Root) != companionCanonicalPath(want) {
 		t.Fatalf("companion-work Root=%q, want the dedicated workspace %q (not project %q)", rec.Root, want, wsDir)
 	}
 	if st, err := os.Stat(want); err != nil || !st.IsDir() {

@@ -3,8 +3,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -78,7 +81,7 @@ func convPeekTools() []map[string]any {
 		},
 		{
 			"name":        convWorkspaceTool,
-			"description": "Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): git branch and status, recent commits, and ready/todo tickets.",
+			"description": "Read-only peek at a listed session's workspace by reply-id (session_id from conv.sessions): ready/todo tickets plus, in a git project, branch, status, and recent commits; a plain folder reports plain.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -205,9 +208,11 @@ type convWorkspaceTicket struct {
 }
 
 // convWorkspacePeek is conv.workspace's result. A section that cannot be read
-// is left out and named in Problems; the others still answer.
+// is left out and named in Problems; the others still answer. Plain marks a
+// plain (non-git) folder workspace, which has no git sections by design.
 type convWorkspacePeek struct {
 	wsdashboard.ConvPeekTarget
+	Plain        bool                  `json:"plain,omitempty"`
 	Git          *wsgit.StatusResult   `json:"git,omitempty"`
 	Commits      []wsgit.Commit        `json:"commits,omitempty"`
 	Tickets      []convWorkspaceTicket `json:"tickets,omitempty"`
@@ -239,8 +244,10 @@ func (s *Server) handleConvWorkspace(ctx context.Context, id json.RawMessage, ar
 	return toolTextResponse(id, formatConvWorkspaceText(peek), nil)
 }
 
-// peekWorkspace reads target's workspace: git status, recent commits, and the
-// ready/todo tickets. Each section fails on its own.
+// peekWorkspace reads target's workspace: git status and recent commits (a
+// git project only; a plain folder is marked Plain instead) and the
+// ready/todo tickets (none when it has no board). Each section fails on its
+// own.
 func (s *Server) peekWorkspace(ctx context.Context, target wsdashboard.ConvPeekTarget, limit int) convWorkspacePeek {
 	peek := convWorkspacePeek{ConvPeekTarget: target}
 	root := strings.TrimSpace(target.Workspace)
@@ -254,19 +261,25 @@ func (s *Server) peekWorkspace(ctx context.Context, target wsdashboard.ConvPeekT
 	}
 	ctx, cancel := context.WithTimeout(ctx, convWorkspacePeekTimeout)
 	defer cancel()
-	if st, err := s.gitClient().Status(ctx, root); err != nil {
-		peek.Problems = append(peek.Problems, "git status: "+err.Error())
-	} else {
-		peek.Git = &st
-	}
-	if lg, err := s.gitClient().Log(ctx, root, wsgit.LogOptions{Limit: limit}); err != nil {
-		peek.Problems = append(peek.Problems, "git log: "+err.Error())
-	} else {
-		peek.Commits, peek.log = lg.Commits, &lg
+	peek.Plain = convPeekPlainFolder(root)
+	if !peek.Plain {
+		if st, err := s.gitClient().Status(ctx, root); err != nil {
+			peek.Problems = append(peek.Problems, "git status: "+err.Error())
+		} else {
+			peek.Git = &st
+		}
+		if lg, err := s.gitClient().Log(ctx, root, wsgit.LogOptions{Limit: limit}); err != nil {
+			peek.Problems = append(peek.Problems, "git log: "+err.Error())
+		} else {
+			peek.Commits, peek.log = lg.Commits, &lg
+		}
 	}
 	tickets, err := wsdoc.TicketsList(root, wsdoc.TicketListOptions{Statuses: []string{"ready", "todo"}})
 	if err != nil {
-		peek.Problems = append(peek.Problems, "tickets: "+err.Error())
+		// A workspace without a ticket board simply has no tickets.
+		if !errors.Is(err, fs.ErrNotExist) {
+			peek.Problems = append(peek.Problems, "tickets: "+err.Error())
+		}
 		return peek
 	}
 	peek.TicketsTotal = len(tickets)
@@ -279,11 +292,31 @@ func (s *Server) peekWorkspace(ctx context.Context, target wsdashboard.ConvPeekT
 	return peek
 }
 
+// convPeekPlainFolder reports whether root is a plain (non-git) folder: no
+// .git entry (a directory, or a worktree's or submodule's file) at root or any
+// ancestor, the same walk git's own discovery makes.
+func convPeekPlainFolder(root string) bool {
+	dir := filepath.Clean(root)
+	for {
+		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
+			return false
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return true
+		}
+		dir = parent
+	}
+}
+
 func formatConvWorkspaceText(peek convWorkspacePeek) string {
 	var b strings.Builder
 	formatConvPeekHeader(&b, peek.ConvPeekTarget)
 	if peek.HasBoard || peek.OpenAsks > 0 {
 		fmt.Fprintf(&b, "board: %v  open_asks=%d\n", peek.HasBoard, peek.OpenAsks)
+	}
+	if peek.Plain {
+		b.WriteString("plain folder: not a git repository (no branch, status, or commits)\n")
 	}
 	if peek.Git != nil {
 		b.WriteString("\n--- git ---\n")

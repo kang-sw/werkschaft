@@ -207,11 +207,98 @@ func TestConvWorkspacePeekReadsGitAndTickets(t *testing.T) {
 	}
 }
 
+// A non-git user lead (a plain-folder workspace) is peeked like a git one:
+// the peek reports it plain, with no git sections and no problems, and still
+// lists its tickets. A workspace without a ticket board has no tickets, not a
+// problem, in either kind.
+func TestConvWorkspacePeekPlainFolder(t *testing.T) {
+	plain := t.TempDir()
+	if !convPeekPlainFolder(plain) {
+		t.Skip("the temp dir sits inside a git checkout")
+	}
+	host := &fakePeekHost{fakeConvHost: &fakeConvHost{}, target: wsdashboard.ConvPeekTarget{SessionID: "lead-p", Label: "Notes", Workspace: plain, Status: "active"}}
+	s, key := companionPeekServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
+	peek := func(format string) string {
+		t.Helper()
+		args := map[string]any{"session_key": key, "session_id": "lead-p"}
+		if format != "" {
+			args["format"] = format
+		}
+		txt, isErr := invokeCompanionTestTool(t, s, convWorkspaceTool, args)
+		if isErr {
+			t.Fatalf("conv.workspace = %q", txt)
+		}
+		return txt
+	}
+
+	txt := peek("")
+	if !strings.Contains(txt, "plain folder: not a git repository") || !strings.Contains(txt, "workspace: "+plain) {
+		t.Fatalf("plain peek text lacks the plain marker or workspace:\n%s", txt)
+	}
+	for _, bad := range []string{"problem:", "--- git ---", "--- recent commits ---", "--- tickets"} {
+		if strings.Contains(txt, bad) {
+			t.Fatalf("plain peek text has %q:\n%s", bad, txt)
+		}
+	}
+	var got map[string]any
+	if js := peek("json"); json.Unmarshal([]byte(js), &got) != nil || got["plain"] != true || got["git"] != nil || got["commits"] != nil || got["problems"] != nil {
+		t.Fatalf("plain peek json = %s", js)
+	}
+
+	ticketDir := filepath.Join(plain, "ai-docs", "tickets", "todo")
+	if err := os.MkdirAll(ticketDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ticketDir, "261129-chore-notes.md"), []byte("---\ntitle: Tidy notes\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if txt := peek(""); !strings.Contains(txt, "261129-chore-notes  [todo]  Tidy notes") || !strings.Contains(txt, "plain folder") || strings.Contains(txt, "problem:") {
+		t.Fatalf("plain peek with tickets:\n%s", txt)
+	}
+
+	// A git project without a board: git sections, no plain marker, no
+	// tickets problem.
+	repo := initGitRepo(t)
+	host.target = wsdashboard.ConvPeekTarget{SessionID: "lead-g", Workspace: repo, Status: "active"}
+	txt, _ = invokeCompanionTestTool(t, s, convWorkspaceTool, map[string]any{"session_key": key, "session_id": "lead-g"})
+	if !strings.Contains(txt, "--- git ---") || strings.Contains(txt, "plain folder") || strings.Contains(txt, "problem: tickets") {
+		t.Fatalf("boardless git peek:\n%s", txt)
+	}
+}
+
+func TestConvPeekPlainFolderDetection(t *testing.T) {
+	base := t.TempDir()
+	if !convPeekPlainFolder(base) {
+		t.Skip("the temp dir sits inside a git checkout")
+	}
+	repo := filepath.Join(base, "repo")
+	sub := filepath.Join(repo, "pkg", "deep")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// A linked worktree or submodule carries a .git file, not a directory.
+	linked := filepath.Join(base, "linked")
+	if err := os.MkdirAll(linked, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for dir, want := range map[string]bool{base: true, repo: false, sub: false, linked: false, filepath.Join(base, "plain") + string(filepath.Separator): true} {
+		if got := convPeekPlainFolder(dir); got != want {
+			t.Errorf("convPeekPlainFolder(%q) = %v, want %v", dir, got, want)
+		}
+	}
+}
+
 func TestConvReadOmissionDefaults(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		args               map[string]any
-		companion          bool
+		name                string
+		args                map[string]any
+		companion           bool
 		wantTools, wantMail bool
 	}{
 		{"lead default reads in full", map[string]any{}, false, false, false},

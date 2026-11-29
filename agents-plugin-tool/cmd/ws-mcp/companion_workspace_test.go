@@ -33,7 +33,7 @@ func TestCompanionRootStaleGuards(t *testing.T) {
 		{"project root", filepath.Join(string(filepath.Separator), "src", "proj"), want, true},
 		{"sibling prefix", filepath.Join(state, "companion", "workspace2"), want, true},
 		{"inside the workspace", filepath.Join(want, "sub"), want, true},
-		{"parent's sibling", filepath.Join(state+"x"), want, true},
+		{"parent's sibling", filepath.Join(state + "x"), want, true},
 	} {
 		if got := companionRootStale(tc.have, tc.want); got != tc.stale {
 			t.Errorf("%s: companionRootStale(%q, %q) = %v, want %v", tc.name, tc.have, tc.want, got, tc.stale)
@@ -80,6 +80,42 @@ func TestCompanionRootStaleResolvesSymlinks(t *testing.T) {
 	}
 }
 
+func TestCompanionCanonicalPath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on Windows")
+	}
+	// Only the filesystem root resolves: the rest is cleaned and kept.
+	sep := string(filepath.Separator)
+	if got, want := companionCanonicalPath(sep+"no-such-ws-root"+sep+"a"+sep+".."+sep+"b"+sep), filepath.Join(sep, "no-such-ws-root", "b"); got != want {
+		t.Fatalf("unresolvable path = %q, want the cleaned %q", got, want)
+	}
+	real, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "cache-link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ in, want string }{
+		{link, real},
+		{link + sep, real},
+		// Not yet created: resolves through the deepest existing ancestor.
+		{filepath.Join(link, "companion", "workspace"), filepath.Join(real, "companion", "workspace")},
+		{filepath.Join(link, "companion", "..", "companion", "scratch"), filepath.Join(real, "companion", "scratch")},
+		{real, real},
+	} {
+		if got := companionCanonicalPath(tc.in); got != tc.want {
+			t.Errorf("companionCanonicalPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	// The canonical and symlinked spellings of a not-yet-created workspace
+	// are the same place.
+	if companionRootStale(filepath.Join(link, "companion", "workspace"), filepath.Join(real, "companion", "workspace")) {
+		t.Fatal("a symlinked spelling of an uncreated workspace was treated as stale")
+	}
+}
+
 func TestCompanionWorkspaceRootAndScratchPaths(t *testing.T) {
 	dir := t.TempDir()
 	var logw bytes.Buffer
@@ -91,11 +127,17 @@ func TestCompanionWorkspaceRootAndScratchPaths(t *testing.T) {
 	if _, err := os.Stat(want); !os.IsNotExist(err) {
 		t.Fatalf("workspaceRoot must touch no filesystem: %v", err)
 	}
-	if got := rt.launchRoot(); got != want {
-		t.Fatalf("launchRoot = %q, want %q", got, want)
-	}
+	// launchRoot is the canonical (symlink-resolved) spelling the runner
+	// records; t.TempDir sits under a symlink on macOS (/var -> /private/var).
+	got := rt.launchRoot()
 	if st, err := os.Stat(want); err != nil || !st.IsDir() || st.Mode().Perm()&0o077 != 0 && runtime.GOOS != "windows" {
 		t.Fatalf("launchRoot must create a private workspace dir: %v %v", st, err)
+	}
+	if real, err := filepath.EvalSymlinks(want); err != nil || got != real {
+		t.Fatalf("launchRoot = %q, want the canonical %q (%v)", got, real, err)
+	}
+	if companionRootStale(got, rt.workspaceRoot()) || companionRootStale(want, got) {
+		t.Fatal("the raw and canonical workspace spellings must compare as the same place")
 	}
 
 	// An explicit root (tests) overrides the dedicated workspace and is never
@@ -125,8 +167,8 @@ func TestCompanionWorkspaceRootAndScratchPaths(t *testing.T) {
 
 	// The ephemeral pool's scratch parent sits beside the workspace.
 	scratch := companionScratchRoot(dir, nil)
-	if scratch != filepath.Join(dir, "companion", "scratch") {
-		t.Fatalf("scratch root = %q", scratch)
+	if real, err := filepath.EvalSymlinks(filepath.Join(dir, "companion", "scratch")); err != nil || scratch != real {
+		t.Fatalf("scratch root = %q, want the canonical %q (%v)", scratch, real, err)
 	}
 	if st, err := os.Stat(scratch); err != nil || !st.IsDir() {
 		t.Fatalf("scratch root not created: %v", err)
