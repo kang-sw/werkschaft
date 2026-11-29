@@ -1,4 +1,14 @@
-# Werkschaft Tauri shell
+# Werkschaft desktop shell
+
+> **Electron cutover (Stage E1, `track/electron`).** The shell is now a thin
+> Electron app: `electron/main.cjs` (main process), `electron/preload.cjs`
+> (sandboxed bridge globals + frozen `window.__wsDesktopCaps`), and focused
+> modules for the daemon runtime (`runtime-manager.cjs`), self-update
+> (`shell-updater.cjs`), in-card browser (`browser-cards.cjs`) and native
+> bridges. Tests: `npm test` (`node --test "test/*.test.cjs" …`; Node 25
+> rejects a bare directory argument). Packaging, CI and the native speech
+> addon move over in Stage E2; until then `scripts/package.cjs`, the
+> Tauri-era build and release notes below describe the 0.54.0 shell.
 
 Werkschaft opens the dashboard at its verified `http://127.0.0.1:<port>/`
 origin. It discovers the endpoint under `WS_CACHE_HOME` or the default ws

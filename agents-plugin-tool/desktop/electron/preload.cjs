@@ -1,0 +1,326 @@
+'use strict';
+// The dashboard preload. Sandboxed: it may require only 'electron' (and a few
+// builtins), so it repeats the channel names of ipc-channels.cjs
+// (test/preload.test.cjs asserts both lists stay equal).
+//
+// It ports the Tauri bridge scripts desktop/src/*-bridge.js. Their gates hold
+// here: nothing is exposed unless the main process answers ws:init (only for
+// the pinned dashboard's top frame), the page is that frame at that origin,
+// and the page is not the daemon's login gate (<html data-login-gate>).
+//
+// Timing: the dashboard reads window.__wsDesktopCaps "before the page's
+// scripts run" (dashboard-desktop-caps.js) and waits for each bridge's ready
+// event otherwise. The gate attribute is on <html>, which does not exist when
+// a preload runs, so the preload watches for <html> to be inserted (a
+// microtask the parser delivers before the first script executes) and falls
+// back to DOMContentLoaded, the moment the Tauri shell injected its bridges.
+//
+// Unavoidable differences from the Tauri scripts (contextBridge semantics):
+// - Values cross worlds as copies, functions as proxies. Whether the main
+//   world copy is frozen is contextBridge's choice; the exposed properties
+//   themselves are read-only, as Object.defineProperty made them.
+// - The native -> page entry points (__werkschaftUpdateStatus,
+//   __werkschaftBrowserState, __werkschaftCaptureResult, __werkschaftDragResult,
+//   __werkschaftNotifyResult, __werkschaftSpeechEvent) are not exposed: the
+//   main process answers through IPC instead of page evaluation.
+// - A callback passed twice is two proxies, so a Set no longer dedupes it.
+const { contextBridge, ipcRenderer } = require('electron');
+
+const CHANNELS = Object.freeze({
+  INIT: 'ws:init',
+  BROWSER: 'ws:browser',
+  BROWSER_STATE: 'ws:browser-state',
+  NOTIFY: 'ws:notify',
+  CAPTURE: 'ws:capture',
+  DRAG: 'ws:drag',
+  THEME: 'ws:theme',
+  SPEECH: 'ws:speech',
+  SPEECH_EVENT: 'ws:speech-event',
+  UPDATE: 'ws:update',
+  UPDATE_STATUS: 'ws:update-status',
+  RUNTIME_STATE: 'ws:runtime-update:state',
+  RUNTIME_APPLY: 'ws:runtime-update:apply',
+  RUNTIME_DISMISS: 'ws:runtime-update:dismiss',
+  RUNTIME_CHANGED: 'ws:runtime-update:changed',
+  LOGIN_COPY: 'ws:login:copy',
+  DAEMON_INFO: 'ws:daemon:info',
+  DAEMON_REPLACE: 'ws:daemon:replace',
+});
+
+const expose = (key, value) => contextBridge.exposeInMainWorld(key, value);
+const isTop = () => {
+  try { return window === window.top; } catch { return false; }
+};
+const activated = () => navigator.userActivation?.isActive === true;
+const loginGate = () => document.documentElement.hasAttribute('data-login-gate');
+
+// One bounded request: settles once, with `onTimeout` after `ms`, with
+// `failed` when the main process refuses, else with `accept(result)`.
+function request(channel, payload, ms, onTimeout, failed, accept) {
+  return new Promise((resolve) => {
+    let done = false;
+    let timer = null;
+    const settle = (value) => {
+      if (done) return;
+      done = true;
+      if (timer !== null) clearTimeout(timer);
+      resolve(value);
+    };
+    timer = setTimeout(() => settle(onTimeout), ms);
+    try {
+      ipcRenderer.invoke(channel, payload).then((result) => settle(accept(result)), () => settle(failed));
+    } catch (e) {
+      settle(failed);
+    }
+  });
+}
+
+function installCaps(caps) {
+  const features = Object.freeze(Array.isArray(caps?.features) ? caps.features.filter((f) => typeof f === 'string') : []);
+  const frozen = Object.freeze({
+    shell: String(caps?.shell ?? 'electron'),
+    apiVersion: Number(caps?.apiVersion ?? 1),
+    shellVersion: String(caps?.shellVersion ?? ''),
+    features,
+  });
+  expose('__wsDesktopCaps', frozen);
+  return frozen;
+}
+
+// update-bridge.js + the contract's runtimeUpdate / login / daemon.
+function installDesktop(init) {
+  const channel = init.update?.channel ?? null;
+  const send = (command) => {
+    if (navigator.userActivation?.isActive === false) return;
+    ipcRenderer.send(CHANNELS.UPDATE, command);
+  };
+  let status = { state: 'phase', phase: init.update?.phase ?? { phase: 'unchecked' } };
+  let listener;
+  ipcRenderer.on(CHANNELS.UPDATE_STATUS, (_event, next) => {
+    status = next;
+    if (listener) listener(status);
+  });
+  const update = Object.freeze({
+    channel: () => Object.freeze(channel),
+    check: () => send('check'),
+    checkCanary: () => send('canary'),
+    backToStable: () => send('stable-return'),
+    download: () => send('download'),
+    skip: () => send('skip'),
+    restart: () => send('restart'),
+    onStatus: (callback) => {
+      if (typeof callback !== 'function') return;
+      listener = callback;
+      callback(status);
+    },
+  });
+
+  const runtimeListeners = new Set();
+  ipcRenderer.on(CHANNELS.RUNTIME_CHANGED, (_event, state) => {
+    if (!state || typeof state !== 'object') return;
+    for (const callback of [...runtimeListeners]) {
+      try { callback(state); } catch (e) {}
+    }
+  });
+  const refused = () => Promise.resolve({ ok: false, error: 'user-activation' });
+  const runtimeUpdate = Object.freeze({
+    state: () => ipcRenderer.invoke(CHANNELS.RUNTIME_STATE),
+    onChange: (callback) => {
+      if (typeof callback !== 'function') return () => false;
+      runtimeListeners.add(callback);
+      return () => runtimeListeners.delete(callback);
+    },
+    apply: () => (activated() ? ipcRenderer.invoke(CHANNELS.RUNTIME_APPLY) : refused()),
+    dismiss: () => {
+      ipcRenderer.send(CHANNELS.RUNTIME_DISMISS);
+    },
+  });
+  const login = Object.freeze({
+    copyLink: () => ipcRenderer.invoke(CHANNELS.LOGIN_COPY).then((copied) => copied === true, () => false),
+  });
+  const daemon = Object.freeze({
+    info: () => ipcRenderer.invoke(CHANNELS.DAEMON_INFO),
+    replace: () => (activated() ? ipcRenderer.invoke(CHANNELS.DAEMON_REPLACE) : refused()),
+  });
+  // An unconfigured updater (init.update null) exposes no `update` at all.
+  expose('werkschaftDesktop', Object.freeze(init.update ? { update, runtimeUpdate, login, daemon } : { runtimeUpdate, login, daemon }));
+  if (init.update) window.dispatchEvent(new Event('werkschaft-update-ready'));
+}
+
+// notify-bridge.js: resolves true once the shell showed the notification.
+function installNotify() {
+  const text = (value, limit) =>
+    Array.from(String(value ?? ''), (c) => (c.length === 1 && c >= '\uD800' && c <= '\uDFFF' ? '�' : c))
+      .slice(0, limit)
+      .join('');
+  const notify = (title, body, tag) => request(
+    CHANNELS.NOTIFY,
+    { title: text(title, 200), body: text(body, 1000), tag: text(tag, 300) },
+    // A shell that does not answer counts as a failed native delivery.
+    10000, false, false, (shown) => shown === true,
+  );
+  expose('werkschaftNotify', Object.freeze({ notify }));
+}
+
+// capture-bridge.js.
+function installCapture() {
+  const unavailable = { ok: false, error: 'screenshot_unavailable' };
+  const capture = () => request(CHANNELS.CAPTURE, {}, 15000, { ok: false, error: 'timeout' }, unavailable,
+    (result) => (result && typeof result === 'object' ? result : unavailable));
+  expose('wsDaemonNativeCapture', Object.freeze({ capture }));
+  try { document.dispatchEvent(new CustomEvent('ws-daemon-native-capture-ready')); } catch (e) {}
+}
+
+// drag-bridge.js: the page names a daemon ticket, never a path.
+function installDrag() {
+  const unavailable = { ok: false, error: 'drag_unavailable' };
+  const start = (ticket) => {
+    if (typeof ticket !== 'string' || !/^[0-9a-f]{32}$/.test(ticket)) {
+      return Promise.resolve({ ok: false, error: 'bad_ticket' });
+    }
+    // The shell answers every request it accepts; this only bounds one it
+    // dropped, so no promise outlives a minute.
+    return request(CHANNELS.DRAG, { ticket }, 60000, { ok: false, error: 'timeout' }, unavailable,
+      (result) => (result && typeof result === 'object' ? result : unavailable));
+  };
+  expose('wsDaemonNativeDrag', Object.freeze({ start }));
+  try { document.dispatchEvent(new CustomEvent('ws-daemon-native-drag-ready')); } catch (e) {}
+}
+
+// browser-bridge.js.
+function installBrowser() {
+  const listeners = new Set();
+  ipcRenderer.on(CHANNELS.BROWSER_STATE, (_event, state) => {
+    if (!state || typeof state !== 'object' || typeof state.id !== 'string') return;
+    for (const listener of [...listeners]) {
+      try { listener(state); } catch (e) {}
+    }
+  });
+  const send = (op, fields) => {
+    try {
+      ipcRenderer.send(CHANNELS.BROWSER, { op, ...fields });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+  const rect = (b) => ({ x: +b.x || 0, y: +b.y || 0, w: +b.w || 0, h: +b.h || 0 });
+  const api = {
+    open: (id, url, bounds, visible = true) => send('open', { id, url, bounds: rect(bounds), visible: !!visible }),
+    navigate: (id, url) => send('navigate', { id, url }),
+    setBounds: (id, bounds) => send('setBounds', { id, bounds: rect(bounds) }),
+    setVisible: (id, visible) => send('setVisible', { id, visible: !!visible }),
+    goBack: (id) => send('goBack', { id }),
+    goForward: (id) => send('goForward', { id }),
+    reload: (id) => send('reload', { id }),
+    close: (id) => send('close', { id }),
+    onState: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  expose('wsDaemonNativeBrowser', Object.freeze(api));
+  try { document.dispatchEvent(new CustomEvent('ws-daemon-native-browser-ready')); } catch (e) {}
+}
+
+// speech-bridge.js; installed only when the shell loaded a native backend.
+function installSpeech() {
+  const sanitizeLocale = (locale) => {
+    if (typeof locale !== 'string') return undefined;
+    const trimmed = locale.trim();
+    if (!trimmed) return undefined;
+    return trimmed.slice(0, 35);
+  };
+  const send = (op, locale) => {
+    const payload = { op };
+    const clean = sanitizeLocale(locale);
+    if (clean) payload.locale = clean;
+    try {
+      ipcRenderer.invoke(CHANNELS.SPEECH, payload).catch(() => {});
+      return true;
+    } catch (e) {
+      return false;
+    }
+  };
+  ipcRenderer.on(CHANNELS.SPEECH_EVENT, (_event, detail) => {
+    if (!detail || typeof detail !== 'object') return;
+    window.dispatchEvent(new CustomEvent('ws-native-speech', { detail }));
+  });
+  expose('werkschaftSpeech', Object.freeze({
+    status: (locale) => send('status', locale),
+    start: (locale) => send('start', locale),
+    stop: () => send('stop'),
+    cancel: () => send('cancel'),
+  }));
+  window.dispatchEvent(new CustomEvent('ws-native-speech-bridge'));
+}
+
+// theme-bridge.js: reports the resolved theme ('light' | 'dark') on change.
+function installTheme() {
+  const root = document.documentElement;
+  const dark = window.matchMedia('(prefers-color-scheme: dark)');
+  let last = '';
+  const report = () => {
+    const pinned = root.getAttribute('data-theme');
+    const theme = pinned === 'light' || pinned === 'dark' ? pinned : (dark.matches ? 'dark' : 'light');
+    if (theme === last) return;
+    last = theme;
+    try {
+      ipcRenderer.send(CHANNELS.THEME, theme);
+    } catch (e) {
+      last = '';
+    }
+  };
+  expose('werkschaftThemeBridge', true);
+  new MutationObserver(report).observe(root, { attributes: true, attributeFilter: ['data-theme'] });
+  dark.addEventListener('change', report);
+  report();
+}
+
+function installAll(init) {
+  const caps = installCaps(init.caps);
+  // The update bridge first: the daemon notice offers its check.
+  installDesktop(init);
+  installNotify();
+  installCapture();
+  installDrag();
+  installBrowser();
+  if (caps.features.includes('speech.v1')) installSpeech();
+  installTheme();
+}
+
+function start() {
+  let init = null;
+  try {
+    init = ipcRenderer.sendSync(CHANNELS.INIT);
+  } catch (e) {
+    return;
+  }
+  if (!init || typeof init !== 'object' || typeof init.origin !== 'string') return;
+  if (!isTop() || location.origin !== init.origin) return;
+  if (init.secondary === true) {
+    // notify.rs mark_secondary: the page only learns it is a secondary.
+    expose('werkschaftSecondary', true);
+    return;
+  }
+  let decided = false;
+  let observer = null;
+  const decide = () => {
+    if (decided || !document.documentElement) return;
+    decided = true;
+    if (observer) observer.disconnect();
+    if (location.origin !== init.origin || loginGate()) return;
+    installAll(init);
+  };
+  if (document.documentElement) {
+    decide();
+    return;
+  }
+  try {
+    observer = new MutationObserver(decide);
+    observer.observe(document, { childList: true });
+  } catch (e) {}
+  document.addEventListener('DOMContentLoaded', decide, { once: true });
+}
+
+start();

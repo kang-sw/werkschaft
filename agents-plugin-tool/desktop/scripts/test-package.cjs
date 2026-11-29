@@ -108,15 +108,9 @@ test('macOS voice bundle verification requires microphone and speech usage descr
   );
 
   const desktopDir = path.resolve(__dirname, '..');
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(desktopDir, 'tauri.conf.json'), 'utf8'));
-  assert.equal(tauriConf.app.withGlobalTauri, false);
-  assert.equal(tauriConf.app.security.capabilities[0].identifier, 'no-native-authority');
-  assert.deepEqual(tauriConf.app.security.capabilities[0].permissions, []);
-  assert.equal(tauriConf.bundle.macOS.infoPlist, 'Info.plist');
-  assert.equal(tauriConf.bundle.macOS.entitlements, 'entitlements.plist');
-
-  const infoPlistPath = path.join(desktopDir, tauriConf.bundle.macOS.infoPlist);
-  const entitlementsPath = path.join(desktopDir, tauriConf.bundle.macOS.entitlements);
+  // The Electron packaging (Stage E2) reuses these plists unchanged.
+  const infoPlistPath = path.join(desktopDir, 'Info.plist');
+  const entitlementsPath = path.join(desktopDir, 'entitlements.plist');
   assert.ok(fs.existsSync(infoPlistPath), 'desktop/Info.plist must exist');
   assert.ok(fs.existsSync(entitlementsPath), 'desktop/entitlements.plist must exist');
   if (process.platform === 'darwin') {

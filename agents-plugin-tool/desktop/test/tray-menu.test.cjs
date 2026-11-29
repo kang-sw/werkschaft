@@ -1,0 +1,134 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const tm = require('../electron/tray-menu.cjs');
+
+test('tray.rs action: ids map to show / check / exit kinds', () => {
+  assert.deepEqual(tm.action('tray_show'), { kind: 'show' });
+  assert.deepEqual(tm.action('tray_check_updates'), { kind: 'check-updates' });
+  assert.deepEqual(tm.action('tray_close'), { kind: 'exit', exit: 'close' });
+  assert.deepEqual(tm.action('tray_full_quit'), { kind: 'exit', exit: 'full-quit' });
+  assert.equal(tm.action('retry'), null);
+  assert.equal(tm.action(undefined), null);
+});
+
+test('a left click restores except on macOS', () => {
+  assert.equal(tm.menuOnLeftClick('darwin'), true);
+  assert.equal(tm.menuOnLeftClick('win32'), false);
+  assert.equal(tm.restores('win32', 'left'), true);
+  assert.equal(tm.restores('win32', 'right'), false);
+  assert.equal(tm.restores('darwin', 'left'), false);
+});
+
+test('tray template: labels, order and the update label', () => {
+  const clicks = [];
+  const items = tm.trayTemplate('Restart to Update (v1.2.3)', (id) => clicks.push(id));
+  assert.deepEqual(items.map((i) => i.type === 'separator' ? '-' : i.label),
+    ['Show Werkschaft', 'Restart to Update (v1.2.3)', '-', 'Close Werkschaft', 'Quit Werkschaft and Stop the Background…']);
+  items[0].click();
+  items[4].click();
+  assert.deepEqual(clicks, ['tray_show', 'tray_full_quit']);
+});
+
+function ids(template) {
+  const out = [];
+  const walk = (items) => {
+    for (const item of items) {
+      if (item.id) out.push(item.id);
+      if (Array.isArray(item.submenu)) walk(item.submenu);
+    }
+  };
+  walk(template);
+  return out;
+}
+
+test('app menu: Connection and View items on both platforms', () => {
+  for (const platform of ['darwin', 'win32']) {
+    const template = tm.appMenuTemplate({ platform, updateLabel: tm.CHECK_LABEL, click: () => {} });
+    assert.deepEqual(ids(template).sort(), Object.values(tm.MENU).sort(), platform);
+    const connection = template.find((m) => m.label === 'Connection');
+    assert.deepEqual(connection.submenu.filter((i) => i.label).map((i) => i.label),
+      ['Retry', 'Replace daemon (same core)', 'Copy Browser Login Link to Clipboard', tm.CHECK_LABEL]);
+  }
+  const mac = tm.appMenuTemplate({ platform: 'darwin', updateLabel: 'x', click: () => {} });
+  assert.deepEqual(mac[0], { role: 'appMenu' });
+  assert.equal(mac.find((m) => m.label === 'View').submenu[0].role, 'togglefullscreen');
+  const win = tm.appMenuTemplate({ platform: 'win32', updateLabel: 'x', click: () => {} });
+  assert.equal(win.at(-1).label, 'View');
+  assert.equal(tm.devtoolsItem('darwin').label, 'Toggle Developer Tools');
+  assert.equal(tm.devtoolsItem('win32').accelerator, 'Ctrl+Shift+I');
+});
+
+test('app menu clicks pass the id and the focused window', () => {
+  const seen = [];
+  const template = tm.appMenuTemplate({ platform: 'win32', updateLabel: 'x', click: (id, w) => seen.push([id, w]) });
+  const view = template.find((m) => m.label === 'View');
+  view.submenu.find((i) => i.id === 'zoom_in').click({}, 'window-1');
+  assert.deepEqual(seen, [['zoom_in', 'window-1']]);
+});
+
+function fakeElectron() {
+  const built = [];
+  let appMenu = null;
+  const trays = [];
+  const Menu = {
+    buildFromTemplate: (template) => { built.push(template); return { template }; },
+    setApplicationMenu: (menu) => { appMenu = menu; },
+  };
+  class Tray {
+    constructor(image) { this.image = image; this.handlers = {}; this.destroyed = false; trays.push(this); }
+    setToolTip(text) { this.tooltip = text; }
+    setContextMenu(menu) { this.menu = menu; }
+    on(name, fn) { this.handlers[name] = fn; }
+    destroy() { this.destroyed = true; }
+  }
+  const image = { isEmpty: () => false, resize: (size) => ({ resized: size, isEmpty: () => false }) };
+  const nativeImage = { createFromPath: () => image, createEmpty: () => ({ empty: true }) };
+  return { Menu, Tray, nativeImage, built, trays, appMenu: () => appMenu };
+}
+
+test('installMenus: tray, tooltip, left click and relabel rebuilding both menus', () => {
+  const e = fakeElectron();
+  const actions = [];
+  const menus = tm.installMenus({ ...e, platform: 'win32', iconPath: '/icon.png', onAction: (id) => actions.push(id) });
+  const tray = e.trays[0];
+  assert.equal(tray.tooltip, 'Werkschaft');
+  assert.equal(menus.tray, tray);
+  tray.handlers.click();
+  assert.deepEqual(actions, ['tray_show']);
+  const before = e.built.length;
+  menus.relabelUpdate('Restart to Update (v2.0.0)');
+  assert.equal(e.built.length, before + 2);
+  assert.equal(tray.menu.template[1].label, 'Restart to Update (v2.0.0)');
+  menus.relabelUpdate('Restart to Update (v2.0.0)');
+  assert.equal(e.built.length, before + 2, 'an unchanged label rebuilds nothing');
+  menus.destroy();
+  assert.ok(tray.destroyed);
+  assert.equal(menus.tray, null);
+});
+
+test('installMenus on macOS: resized icon, no left-click handler; a failing action is logged', () => {
+  const e = fakeElectron();
+  const logs = [];
+  tm.installMenus({ ...e, platform: 'darwin', iconPath: '/icon.png', log: (m) => logs.push(m), onAction: () => { throw new Error('boom'); } });
+  const tray = e.trays[0];
+  assert.deepEqual(tray.image.resized, { width: 18, height: 18 });
+  assert.equal(tray.handlers.click, undefined);
+  tray.menu.template[0].click();
+  assert.match(logs[0], /tray_show failed: boom/);
+});
+
+test('installMenus survives a Tray that cannot be created', () => {
+  const e = fakeElectron();
+  const logs = [];
+  class Broken { constructor() { throw new Error('no tray'); } }
+  const menus = tm.installMenus({ ...e, Tray: Broken, platform: 'win32', onAction: () => {}, log: (m) => logs.push(m) });
+  assert.equal(menus.tray, null);
+  assert.ok(e.appMenu());
+  assert.match(logs[0], /no tray/);
+});
+
+test('menuLabel', () => {
+  assert.equal(tm.menuLabel(null), 'Check for Updates…');
+  assert.equal(tm.menuLabel('1.2.3'), 'Restart to Update (v1.2.3)');
+});

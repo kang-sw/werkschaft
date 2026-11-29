@@ -1,0 +1,217 @@
+'use strict';
+// main.cjs keeps its decisions in main-policy.cjs; these cover them, plus a
+// smoke load of main.cjs itself under a stubbed `electron`.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('node:module');
+const path = require('node:path');
+const policy = require('../electron/main-policy.cjs');
+const nav = require('../electron/navigation.cjs');
+
+const PIN = 'http://127.0.0.1:39417';
+const FILE_BASE = 'file:///opt/werkschaft/ui';
+
+test('web preferences isolate every shell page', () => {
+  const prefs = policy.webPreferences({ preload: '/p.cjs' });
+  assert.deepEqual(prefs, {
+    preload: '/p.cjs', contextIsolation: true, sandbox: true, nodeIntegration: false,
+    nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false, webSecurity: true,
+    allowRunningInsecureContent: false, webviewTag: false, navigateOnDragDrop: false,
+    safeDialogs: true, spellcheck: true, devTools: true,
+  });
+  assert.equal(policy.webPreferences({ spellcheck: false }).spellcheck, false);
+});
+
+test('window options: main shows with the connecting title, secondaries stay hidden', () => {
+  const main = policy.windowOptions({ main: true, platform: 'darwin', preload: '/p', icon: '/i.png' });
+  assert.equal(main.title, 'Werkschaft — Connecting…');
+  assert.equal(main.show, true);
+  assert.equal(main.icon, undefined, 'macOS takes the bundle icon');
+  assert.deepEqual([main.width, main.height, main.minWidth, main.minHeight], [1280, 860, 760, 520]);
+  assert.equal(main.frame, undefined);
+  const secondary = policy.windowOptions({ main: false, platform: 'win32', icon: '/i.ico' });
+  assert.equal(secondary.title, 'Werkschaft');
+  assert.equal(secondary.show, false);
+  assert.equal(secondary.icon, '/i.ico');
+  assert.equal(secondary.frame, undefined);
+  assert.equal(policy.windowOptions({ main: true, platform: 'win32', ownTitleStrip: true }).frame, false);
+  assert.equal(policy.windowOptions({ main: true, platform: 'darwin', ownTitleStrip: true }).frame, undefined);
+});
+
+test('caps: base features, speech only when loaded, frozen', () => {
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  assert.deepEqual({ ...caps, features: [...caps.features] }, {
+    shell: 'electron', apiVersion: 1, shellVersion: '0.1.0',
+    features: ['browser.v1', 'capture.v1', 'drag.v1', 'notify.v1', 'theme.v1', 'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1'],
+  });
+  assert.ok(Object.isFrozen(caps) && Object.isFrozen(caps.features));
+  assert.ok(!caps.features.includes('speech.v1'));
+  assert.ok(policy.buildCaps({ shellVersion: 1, apiVersion: 1, speech: true }).features.includes('speech.v1'));
+  assert.ok(!policy.buildCaps({ shellVersion: 1, apiVersion: 1, update: false }).features.includes('update.v1'));
+});
+
+test('initAnswer: only the pinned dashboard top frame, secondaries get the marker', () => {
+  const caps = policy.buildCaps({ shellVersion: '0.1.0', apiVersion: 1 });
+  const base = { isMainWindow: true, isSecondaryWindow: false, isMainFrame: true, frameUrl: `${PIN}/s/x`, pin: PIN, caps };
+  assert.deepEqual(policy.initAnswer({ ...base, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } }),
+    { origin: PIN, caps, update: { channel: { version: '0.1.0', canary: false }, phase: { phase: 'none' } } });
+  assert.deepEqual(policy.initAnswer({ ...base, update: {} }).update, { channel: null, phase: { phase: 'unchecked' } });
+  assert.equal(policy.initAnswer(base).update, null, 'an unconfigured updater exposes no update API');
+  assert.equal(policy.initAnswer({ ...base, isMainFrame: false }), null);
+  assert.equal(policy.initAnswer({ ...base, pin: null }), null);
+  assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://127.0.0.1:39418/' }), null);
+  assert.equal(policy.initAnswer({ ...base, frameUrl: `${FILE_BASE}/index.html` }), null);
+  assert.equal(policy.initAnswer({ ...base, frameUrl: 'http://user@127.0.0.1:39417/' }), null);
+  assert.deepEqual(policy.initAnswer({ ...base, isMainWindow: false, isSecondaryWindow: true }), { origin: PIN, secondary: true });
+  assert.equal(policy.initAnswer({ ...base, isMainWindow: false }), null, 'a card or unknown webContents');
+});
+
+test('isDashboardFrame', () => {
+  const base = { isMainWindow: true, isMainFrame: true, frameUrl: `${PIN}/`, pin: PIN };
+  assert.equal(policy.isDashboardFrame(base), true);
+  assert.equal(policy.isDashboardFrame({ ...base, isMainWindow: false }), false);
+  assert.equal(policy.isDashboardFrame({ ...base, isMainFrame: false }), false);
+  assert.equal(policy.isDashboardFrame({ ...base, pin: null }), false);
+  assert.equal(policy.isDashboardFrame({ ...base, frameUrl: 'https://example.com/' }), false);
+});
+
+test('updatePhase prefers phase(), then status().phase, else unchecked', () => {
+  assert.deepEqual(policy.updatePhase({ phase: () => ({ phase: 'ready', version: '1.0.0' }) }), { phase: 'ready', version: '1.0.0' });
+  assert.deepEqual(policy.updatePhase({ status: () => ({ state: 'phase', phase: { phase: 'none' } }) }), { phase: 'none' });
+  assert.deepEqual(policy.updatePhase({ status: () => null }), { phase: 'unchecked' });
+  assert.deepEqual(policy.updatePhase({ phase: () => { throw new Error('x'); } }), { phase: 'unchecked' });
+  assert.deepEqual(policy.updatePhase(null), { phase: 'unchecked' });
+});
+
+test('permissions: audio capture, clipboard and fullscreen for the dashboard origin only', () => {
+  const url = `${PIN}/s/x`;
+  assert.equal(policy.permissionAllowed({ permission: 'media', mediaTypes: ['audio'], requestingUrl: url, pin: PIN }), true);
+  assert.equal(policy.permissionAllowed({ permission: 'media', mediaTypes: ['audio', 'video'], requestingUrl: url, pin: PIN }), false);
+  assert.equal(policy.permissionAllowed({ permission: 'media', mediaTypes: [], requestingUrl: url, pin: PIN }), false);
+  assert.equal(policy.permissionAllowed({ permission: 'media', requestingUrl: url, pin: PIN }), false);
+  for (const permission of ['clipboard-read', 'clipboard-sanitized-write', 'fullscreen']) {
+    assert.equal(policy.permissionAllowed({ permission, requestingUrl: url, pin: PIN }), true, permission);
+    assert.equal(policy.permissionAllowed({ permission, requestingUrl: 'https://example.com/', pin: PIN }), false, permission);
+  }
+  for (const permission of ['geolocation', 'notifications', 'midi', 'openExternal', 'display-capture']) {
+    assert.equal(policy.permissionAllowed({ permission, requestingUrl: url, pin: PIN }), false, permission);
+  }
+  assert.equal(policy.permissionAllowed({ permission: 'clipboard-read', requestingUrl: url, pin: null }), false);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'media', mediaType: 'audio', requestingOrigin: PIN, pin: PIN }), true);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'media', mediaType: 'video', requestingOrigin: PIN, pin: PIN }), false);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'clipboard-read', requestingOrigin: PIN, pin: PIN }), true);
+  assert.equal(policy.permissionCheckAllowed({ permission: 'clipboard-read', requestingOrigin: 'http://127.0.0.1:1', pin: PIN }), false);
+});
+
+test('titles: notices and local pages (shell.rs)', () => {
+  assert.equal(policy.fallbackTitle('1.2.3'), 'Werkschaft — Safe Fallback v1.2.3');
+  assert.equal(policy.noticeTitle(null), 'Werkschaft');
+  assert.equal(policy.noticeTitle({ reason: 'Newer daemon running', fallback: null }), 'Werkschaft — Newer daemon running');
+  assert.equal(policy.noticeTitle({ reason: 'x', fallback: { version: '1.0.0' } }), 'Werkschaft — Safe Fallback v1.0.0');
+  assert.equal(policy.localTitle(nav.CONNECT_VIEW), 'Werkschaft — Recovery');
+  assert.equal(policy.localTitle(nav.CONNECT_VIEW, { floor_blocked: true }), 'Werkschaft — Recovery (Fallback Blocked)');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW, { reason: 'Python 3 not found' }), 'Werkschaft — Python 3 not found — Connection → Retry');
+  assert.equal(policy.localTitle(nav.PYTHON_VIEW), 'Werkschaft — Python 3 is required — Connection → Retry');
+});
+
+test('connectNotice reads RuntimeManager answers', () => {
+  assert.equal(policy.connectNotice(null), null);
+  assert.equal(policy.connectNotice({ url: PIN, notice: null }), null);
+  assert.deepEqual(policy.connectNotice({ notice: { kind: 'refusal', version: null, title: 'Werkschaft — No', text: 'No' } }),
+    { reason: 'No', fallback: null, title: 'Werkschaft — No' });
+  const fallback = policy.connectNotice({ notice: { kind: 'fallback', version: '1.0.0', text: 'Running on…' } });
+  assert.deepEqual(fallback, { reason: 'Running on…', fallback: { version: '1.0.0' }, title: 'Werkschaft — Safe Fallback v1.0.0' });
+  assert.deepEqual(policy.connectNotice({ fallback: { lkgVersion: '0.9.0' } }).fallback, { version: '0.9.0' });
+  assert.equal(policy.connectNotice({ fallback: { lkgVersion: '0.9.0' } }).reason, policy.fallbackText('0.9.0'));
+  assert.deepEqual(policy.connectNotice({ refusal: 'Busy' }), { reason: 'Busy', fallback: null, title: 'Werkschaft — Busy' });
+});
+
+test('failurePage: python errors show the Python view', () => {
+  assert.equal(policy.failurePage({ code: 'python-missing' }), nav.PYTHON_VIEW);
+  assert.equal(policy.failurePage({ code: 'launch-failed', pythonRequired: true }), nav.PYTHON_VIEW);
+  assert.equal(policy.failurePage({ code: 'launch-failed' }), nav.CONNECT_VIEW);
+  assert.equal(policy.failurePage(null), nav.CONNECT_VIEW);
+});
+
+test('attachTarget keeps the open dashboard page only for a bare root at its origin', () => {
+  const current = `${PIN}/s/session?tab=terminal`;
+  assert.equal(policy.attachTarget(current, `${PIN}/`), current);
+  assert.equal(policy.attachTarget(current, `${PIN}/?login=abc`), `${PIN}/?login=abc`);
+  assert.equal(policy.attachTarget(current, 'http://127.0.0.1:39418/'), 'http://127.0.0.1:39418/');
+  assert.equal(policy.attachTarget(`${FILE_BASE}/index.html`, `${PIN}/`), `${PIN}/`);
+  assert.equal(policy.attachTarget('', `${PIN}/`), `${PIN}/`);
+});
+
+test('closeStep: macOS leaves full screen first; others hide', () => {
+  assert.equal(policy.closeStep({ platform: 'win32', fullScreen: true }), 'hide');
+  assert.equal(policy.closeStep({ platform: 'darwin' }), 'hide');
+  assert.equal(policy.closeStep({ platform: 'darwin', fullScreen: true }), 'exit-full-screen');
+  assert.equal(policy.closeStep({ platform: 'darwin', fullScreen: true, pending: true }), 'wait');
+});
+
+test('navigationVerdict: dashboard allowed, local only in the main window, the rest external or blocked', () => {
+  const previous = nav.localBase();
+  nav.setLocalBase(FILE_BASE);
+  try {
+    assert.equal(policy.navigationVerdict({ url: `${PIN}/x`, pin: PIN, isMainWindow: false }), 'allow');
+    assert.equal(policy.navigationVerdict({ url: `${FILE_BASE}/index.html`, pin: PIN, isMainWindow: true }), 'allow');
+    assert.equal(policy.navigationVerdict({ url: `${FILE_BASE}/index.html`, pin: PIN, isMainWindow: false }), 'block');
+    assert.equal(policy.navigationVerdict({ url: 'https://example.com/', pin: PIN, isMainWindow: true }), 'external');
+    assert.equal(policy.navigationVerdict({ url: 'javascript:alert(1)', pin: PIN, isMainWindow: true }), 'block');
+    assert.equal(policy.navigationVerdict({ url: `${FILE_BASE}/strip.html`, pin: PIN, isMainWindow: true }), 'block');
+  } finally {
+    nav.setLocalBase(previous);
+  }
+});
+
+test('loadFailureRecovers: real dashboard load failures only', () => {
+  const base = { errorCode: -102, isMainFrame: true, url: `${PIN}/`, pin: PIN };
+  assert.equal(policy.loadFailureRecovers(base), true);
+  assert.equal(policy.loadFailureRecovers({ ...base, errorCode: -3 }), false);
+  assert.equal(policy.loadFailureRecovers({ ...base, isMainFrame: false }), false);
+  assert.equal(policy.loadFailureRecovers({ ...base, url: 'https://example.com/' }), false);
+});
+
+test('cookieDetails: host-only, HttpOnly, strict, with an expiry from maxAge', () => {
+  assert.deepEqual(policy.cookieDetails({ url: `${PIN}/`, name: 'ws', value: 'v', maxAge: 60 }, 1_000_000),
+    { url: `${PIN}/`, name: 'ws', value: 'v', httpOnly: true, secure: false, sameSite: 'strict', path: '/', expirationDate: 1060 });
+  assert.equal(policy.cookieDetails({ url: PIN, name: 'ws', value: 'v' }).expirationDate, undefined);
+});
+
+// ---- main.cjs smoke load ----------------------------------------------------
+
+function loadMainWith(electron) {
+  const file = require.resolve('../electron/main.cjs');
+  const original = Module._load;
+  Module._load = function load(request, parent, isMain) {
+    if (request === 'electron') return electron;
+    return original.call(this, request, parent, isMain);
+  };
+  try {
+    delete require.cache[file];
+    require(file);
+  } finally {
+    Module._load = original;
+    delete require.cache[file];
+  }
+}
+
+test('main.cjs: a second instance quits at once and creates nothing', () => {
+  const calls = [];
+  const app = {
+    setName: (n) => calls.push(['setName', n]),
+    setPath: (k, v) => calls.push(['setPath', k, path.basename(v)]),
+    setAppUserModelId: (id) => calls.push(['aumid', id]),
+    requestSingleInstanceLock: () => false,
+    quit: () => calls.push(['quit']),
+    on: (name) => calls.push(['on', name]),
+    whenReady: () => { calls.push(['whenReady']); return new Promise(() => {}); },
+  };
+  loadMainWith({ app });
+  assert.ok(calls.some(([c, n]) => c === 'setName' && n === 'Werkschaft'));
+  assert.ok(calls.some(([c]) => c === 'quit'));
+  assert.ok(!calls.some(([c]) => c === 'whenReady'), 'no startup without the lock');
+  const events = calls.filter(([c]) => c === 'on').map(([, n]) => n);
+  assert.ok(!events.includes('second-instance'));
+  for (const name of ['before-quit', 'will-quit', 'activate', 'window-all-closed']) assert.ok(events.includes(name), name);
+});
