@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} элемент",
   "js.files.count.other": "элементов: {0}",
   "js.files.directory": "Текущая папка",
+  "js.files.drag.failed": "Не удалось начать перетаскивание файлов: {0}",
   "js.files.empty": "Эта папка пуста",
   "js.files.failed": "Не удалось прочитать папку",
   "js.files.file": "Файл",

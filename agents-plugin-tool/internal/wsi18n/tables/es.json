@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} elemento",
   "js.files.count.other": "{0} elementos",
   "js.files.directory": "Carpeta actual",
+  "js.files.drag.failed": "No se pudo iniciar el arrastre de archivos: {0}",
   "js.files.empty": "Esta carpeta está vacía",
   "js.files.failed": "No se pudo listar la carpeta",
   "js.files.file": "Archivo",

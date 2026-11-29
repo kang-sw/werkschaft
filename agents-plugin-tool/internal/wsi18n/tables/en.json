@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} item",
   "js.files.count.other": "{0} items",
   "js.files.directory": "Current directory",
+  "js.files.drag.failed": "Could not start the file drag: {0}",
   "js.files.empty": "This folder is empty",
   "js.files.failed": "The folder could not be listed",
   "js.files.file": "File",

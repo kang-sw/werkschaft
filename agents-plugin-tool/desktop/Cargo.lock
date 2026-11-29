@@ -5100,6 +5100,7 @@ dependencies = [
  "clipboard-win",
  "mac-notification-sys",
  "objc2",
+ "objc2-app-kit",
  "objc2-avf-audio",
  "objc2-foundation",
  "objc2-speech",
@@ -5124,6 +5125,7 @@ dependencies = [
  "url",
  "webview2-com",
  "windows",
+ "windows-core",
 ]
 
 [[package]]

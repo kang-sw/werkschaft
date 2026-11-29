@@ -13,6 +13,7 @@ mod daemon;
 mod daemon_package;
 mod diagnostics;
 mod downloads;
+mod drag;
 mod endpoint;
 #[cfg(all(test, unix))]
 mod full_stop_e2e;
@@ -37,6 +38,8 @@ mod tray;
 mod updates;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_drag;
 #[cfg(windows)]
 mod windows_speech;
 mod zoom;
@@ -106,6 +109,7 @@ fn build_webview(
                     notice.show_refusal(&window);
                     notify::inject(&window, payload.url());
                     capture::inject(&window, payload.url());
+                    drag::inject(&window, payload.url());
                     browser::inject(&window, payload.url());
                     speech::inject(&window, payload.url());
                     #[cfg(windows)]
@@ -445,6 +449,7 @@ fn main() {
             install_menu(app.handle())?;
             notify::manage(app.handle(), setup_state.clone());
             capture::manage(app.handle(), setup_state.clone());
+            drag::manage(app.handle(), setup_state.clone());
             browser::manage(app.handle(), setup_state.clone());
             speech::manage(app.handle(), setup_state.clone());
             let tray_state = setup_state.clone();

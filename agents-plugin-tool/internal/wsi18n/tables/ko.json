@@ -794,6 +794,7 @@
   "js.files.count.one": "항목 {0}개",
   "js.files.count.other": "항목 {0}개",
   "js.files.directory": "현재 폴더",
+  "js.files.drag.failed": "파일 끌기를 시작하지 못했습니다: {0}",
   "js.files.empty": "빈 폴더입니다",
   "js.files.failed": "폴더 내용을 읽지 못했습니다",
   "js.files.file": "파일",

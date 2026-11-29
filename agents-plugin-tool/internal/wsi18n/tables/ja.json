@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} 項目",
   "js.files.count.other": "{0} 項目",
   "js.files.directory": "現在のフォルダー",
+  "js.files.drag.failed": "ファイルのドラッグを開始できませんでした: {0}",
   "js.files.empty": "このフォルダーは空です",
   "js.files.failed": "フォルダーの一覧を取得できませんでした",
   "js.files.file": "ファイル",

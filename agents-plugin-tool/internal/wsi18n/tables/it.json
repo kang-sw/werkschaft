@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} elemento",
   "js.files.count.other": "{0} elementi",
   "js.files.directory": "Cartella attuale",
+  "js.files.drag.failed": "Impossibile avviare il trascinamento dei file: {0}",
   "js.files.empty": "Questa cartella è vuota",
   "js.files.failed": "Impossibile elencare la cartella",
   "js.files.file": "File",

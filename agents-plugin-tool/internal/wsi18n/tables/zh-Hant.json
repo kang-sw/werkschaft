@@ -794,6 +794,7 @@
   "js.files.count.one": "{0} 個項目",
   "js.files.count.other": "{0} 個項目",
   "js.files.directory": "目前資料夾",
+  "js.files.drag.failed": "無法開始拖曳檔案:{0}",
   "js.files.empty": "此資料夾是空的",
   "js.files.failed": "無法列出此資料夾",
   "js.files.file": "檔案",

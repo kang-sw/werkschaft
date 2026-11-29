@@ -46,6 +46,8 @@ pub(super) enum Bridge {
     Recovery,
     Notify,
     Capture,
+    /// The explorer's native drag-out (drag.rs).
+    Drag,
     /// The isolated browser's children (browser.rs).
     Browser,
     Speech,
@@ -88,6 +90,7 @@ define_class!(
                     }
                     Bridge::Notify => notify::receive(window, state.epoch, source, &text),
                     Bridge::Capture => capture::receive(window, state.epoch, source, &text),
+                    Bridge::Drag => crate::drag::receive(window, state.epoch, source, &text),
                     Bridge::Browser => browser::receive(window, state.epoch, source, &text),
                     Bridge::Speech => speech::receive(window, state.epoch, source, &text),
                 }
