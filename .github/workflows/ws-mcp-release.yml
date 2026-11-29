@@ -124,9 +124,13 @@ jobs:
       - name: Generate embedded workflow packages
         run: python3 scripts/generate-package-assets.py
 
+      # Every build embeds the runtime update public key (the updater key pair's
+      # public half, the evaluation one for dry runs) that verifies the
+      # ws-mcp-runtime.json werkschaft-tauri-build.yml signs.
       - name: Build release assets
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             scripts/build-release-assets.sh "$DISPATCH_VERSION"
@@ -192,6 +196,7 @@ jobs:
         shell: pwsh
         env:
           DISPATCH_VERSION: ${{ inputs.version }}
+          WS_RUNTIME_DEFAULT_PUBKEY: ${{ (inputs.tauri_dry_run && vars.WERKSCHAFT_EVAL_UPDATER_PUBLIC_KEY) || (!inputs.tauri_dry_run && vars.WERKSCHAFT_UPDATER_PUBLIC_KEY) || '' }}
         run: |
           $ErrorActionPreference = "Stop"
           if ($env:GITHUB_EVENT_NAME -eq "workflow_dispatch" -and -not [string]::IsNullOrWhiteSpace($env:DISPATCH_VERSION)) {
@@ -212,7 +217,12 @@ jobs:
           if (-not (Test-Path internal/wsdashboard/assets/generated/format-bytes.mjs) -or (Get-Item internal/wsdashboard/assets/generated/format-bytes.mjs).Length -eq 0) { throw "frontend build produced no format-bytes.mjs" }
           python scripts/generate-package-assets.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go build -trimpath -ldflags "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit" -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
+          $ldflags = "-s -w -X main.version=$buildVersion -X main.sourceCommit=$sourceCommit"
+          if ($env:WS_RUNTIME_DEFAULT_PUBKEY) {
+            if ($env:WS_RUNTIME_DEFAULT_PUBKEY -notmatch '^[A-Za-z0-9+/=]+$') { throw "WS_RUNTIME_DEFAULT_PUBKEY must be a base64 minisign public key" }
+            $ldflags += " -X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=$($env:WS_RUNTIME_DEFAULT_PUBKEY)"
+          }
+          go build -trimpath -ldflags $ldflags -o dist/ws-mcp-windows-amd64.exe ./cmd/ws-mcp
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/write-runtime-metadata.py dist/ws-mcp-windows-amd64.exe --version "$buildVersion" --source-commit "$sourceCommit"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
