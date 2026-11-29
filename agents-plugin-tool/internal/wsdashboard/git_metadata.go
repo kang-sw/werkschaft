@@ -9,10 +9,12 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const gitSafetyInterval = 5 * time.Minute
+const gitStampCacheTTL = 15 * time.Second
 
 // A suppression hint, never admission authority. The owning reader serializes
 // it; failed probes/reads are not cached. Metadata cannot see every worktree
@@ -53,65 +55,73 @@ func writeGitMetadata(w io.Writer, path string, info fs.FileInfo) {
 	fmt.Fprintf(w, "%q:%d:%d:%d\n", path, info.Mode(), size, modified)
 }
 
-// gitMetadataStamp reads only Git administration metadata, never worktree
-// contents or objects. The old status/list commands read these and much more;
-// a stable hint suppresses their process launches until the safety deadline.
-// Unsupported layouts, symlinks and errors fail open to the existing reader.
-func gitMetadataStamp(root string) (string, error) {
+type resolvedGitDirs struct {
+	admin      string
+	common     string
+	localStamp string
+}
+
+var gitCommonMetadataFiles = []string{"commondir", "gitdir", "config", "config.worktree", "packed-refs", "shallow"}
+var gitMetadataSubdirs = []string{"refs", "worktrees", "reftable"}
+
+// resolveGitDirs resolves root's admin and common directories and fingerprints
+// the caller's uncached local metadata: the .git pointer, commondir, caller's
+// own admin/HEAD and admin/index (even when admin == common), and for linked
+// worktrees admin's own files and metadata subdirs.
+func resolveGitDirs(root string) (resolvedGitDirs, error) {
 	for _, name := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
 		if os.Getenv(name) != "" {
-			return "", fmt.Errorf("custom %s", name)
+			return resolvedGitDirs{}, fmt.Errorf("custom %s", name)
 		}
 	}
 	root, err := filepath.Abs(root)
 	if err != nil {
-		return "", err
+		return resolvedGitDirs{}, err
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return "", err
+		return resolvedGitDirs{}, err
 	}
 	if !info.IsDir() {
-		return "", fmt.Errorf("git root is not a directory")
+		return resolvedGitDirs{}, fmt.Errorf("git root is not a directory")
 	}
 	h := sha256.New()
-	metadata := func(path string, info fs.FileInfo) { writeGitMetadata(h, path, info) }
 	var admin string
 	for dir := root; ; dir = filepath.Dir(dir) {
 		path := filepath.Join(dir, ".git")
 		info, err := os.Lstat(path)
 		if err == nil {
-			metadata(path, info)
+			writeGitMetadata(h, path, info)
 			switch {
 			case info.IsDir():
 				admin = path
 			case info.Mode().IsRegular():
 				raw, err := os.ReadFile(path)
 				if err != nil {
-					return "", err
+					return resolvedGitDirs{}, err
 				}
 				text := strings.TrimSpace(string(raw))
 				if !strings.HasPrefix(text, "gitdir:") {
-					return "", fmt.Errorf("invalid git pointer")
+					return resolvedGitDirs{}, fmt.Errorf("invalid git pointer")
 				}
 				admin = strings.TrimSpace(strings.TrimPrefix(text, "gitdir:"))
 				if admin == "" {
-					return "", fmt.Errorf("empty git pointer")
+					return resolvedGitDirs{}, fmt.Errorf("empty git pointer")
 				}
 				fmt.Fprintf(h, "pointer:%q\n", raw)
 				if !filepath.IsAbs(admin) {
 					admin = filepath.Join(dir, admin)
 				}
 			default:
-				return "", fmt.Errorf("unsupported git pointer")
+				return resolvedGitDirs{}, fmt.Errorf("unsupported git pointer")
 			}
 			break
 		}
 		if !os.IsNotExist(err) {
-			return "", err
+			return resolvedGitDirs{}, err
 		}
 		if filepath.Dir(dir) == dir {
-			return "", fmt.Errorf("no git directory")
+			return resolvedGitDirs{}, fmt.Errorf("no git directory")
 		}
 	}
 	admin = filepath.Clean(admin)
@@ -119,7 +129,7 @@ func gitMetadataStamp(root string) (string, error) {
 	if raw, err := os.ReadFile(filepath.Join(admin, "commondir")); err == nil {
 		common = strings.TrimSpace(string(raw))
 		if common == "" {
-			return "", fmt.Errorf("empty common directory")
+			return resolvedGitDirs{}, fmt.Errorf("empty common directory")
 		}
 		fmt.Fprintf(h, "commondir:%q\n", raw)
 		if !filepath.IsAbs(common) {
@@ -127,75 +137,252 @@ func gitMetadataStamp(root string) (string, error) {
 		}
 		common = filepath.Clean(common)
 	} else if !os.IsNotExist(err) {
-		return "", err
+		return resolvedGitDirs{}, err
 	}
 	for _, dir := range []string{admin, common} {
 		info, err := os.Stat(dir)
 		if err != nil {
-			return "", err
+			return resolvedGitDirs{}, err
 		}
 		if !info.IsDir() {
-			return "", fmt.Errorf("invalid git directory")
+			return resolvedGitDirs{}, fmt.Errorf("invalid git directory")
 		}
 	}
-	files := map[string]bool{}
-	for _, dir := range []string{admin, common} {
-		for _, name := range []string{"HEAD", "index", "commondir", "gitdir", "config", "config.worktree", "packed-refs", "shallow"} {
-			files[filepath.Join(dir, name)] = true
+	localFiles := []string{
+		filepath.Join(admin, "HEAD"),
+		filepath.Join(admin, "index"),
+	}
+	if admin != common {
+		for _, name := range gitCommonMetadataFiles {
+			localFiles = append(localFiles, filepath.Join(admin, name))
+		}
+		if err := walkGitMetadataDirs(h, admin, gitMetadataSubdirs); err != nil {
+			return resolvedGitDirs{}, err
 		}
 	}
-	// Sort through WalkDir for deterministic fingerprints, including nested
-	// loose refs and other linked worktrees' HEAD/index/lock/prunable records.
-	walked := map[string]bool{}
-	for _, dir := range []string{admin, common} {
-		for _, name := range []string{"refs", "worktrees", "reftable"} {
-			path := filepath.Join(dir, name)
-			if walked[path] {
-				continue
-			}
-			walked[path] = true
-			err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
-				if os.IsNotExist(err) {
-					fmt.Fprintf(h, "missing:%q\n", path)
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if entry.Type()&os.ModeSymlink != 0 {
-					return fmt.Errorf("symlink in git metadata")
-				}
-				info, err := entry.Info()
-				if err != nil {
-					return err
-				}
-				metadata(path, info)
+	if err := hashGitMetadataFiles(h, localFiles); err != nil {
+		return resolvedGitDirs{}, err
+	}
+	return resolvedGitDirs{
+		admin:      admin,
+		common:     common,
+		localStamp: fmt.Sprintf("%x", h.Sum(nil)),
+	}, nil
+}
+
+// commonGitMetadataStamp fingerprints shared files and directories under common,
+// excluding HEAD and index so each worktree's checkout/staging changes stay
+// uncached in resolveGitDirs.
+func commonGitMetadataStamp(common string) (string, error) {
+	common = filepath.Clean(common)
+	h := sha256.New()
+	if err := walkGitMetadataDirs(h, common, gitMetadataSubdirs); err != nil {
+		return "", err
+	}
+	files := make([]string, 0, len(gitCommonMetadataFiles))
+	for _, name := range gitCommonMetadataFiles {
+		files = append(files, filepath.Join(common, name))
+	}
+	if err := hashGitMetadataFiles(h, files); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func walkGitMetadataDirs(h io.Writer, root string, names []string) error {
+	for _, name := range names {
+		path := filepath.Join(root, name)
+		err := filepath.WalkDir(path, func(path string, entry fs.DirEntry, err error) error {
+			if os.IsNotExist(err) {
+				fmt.Fprintf(h, "missing:%q\n", path)
 				return nil
-			})
-			if err != nil {
-				return "", err
 			}
+			if err != nil {
+				return err
+			}
+			if entry.Type()&os.ModeSymlink != 0 {
+				return fmt.Errorf("symlink in git metadata")
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			writeGitMetadata(h, path, info)
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
-	// Map iteration must not make an unchanged root look changed.
-	paths := make([]string, 0, len(files))
-	for path := range files {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
+	return nil
+}
+
+func hashGitMetadataFiles(h io.Writer, paths []string) error {
+	// Map/slice ordering must not make an unchanged root look changed.
+	sorted := append([]string(nil), paths...)
+	sort.Strings(sorted)
+	for _, path := range sorted {
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
 			fmt.Fprintf(h, "missing:%q\n", path)
 			continue
 		}
 		if err != nil {
-			return "", err
+			return err
 		}
 		if info.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("symlink in git metadata")
+			return fmt.Errorf("symlink in git metadata")
 		}
-		metadata(path, info)
+		writeGitMetadata(h, path, info)
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	return nil
+}
+
+// gitMetadataStamp reads only Git administration metadata, never worktree
+// contents or objects. The old status/list commands read these and much more;
+// a stable hint suppresses their process launches until the safety deadline.
+// Unsupported layouts, symlinks and errors fail open to the existing reader.
+func gitMetadataStamp(root string) (string, error) {
+	dirs, err := resolveGitDirs(root)
+	if err != nil {
+		return "", err
+	}
+	commonStamp, err := commonGitMetadataStamp(dirs.common)
+	if err != nil {
+		return "", err
+	}
+	return dirs.localStamp + ":" + commonStamp, nil
+}
+
+type gitStampEntry struct {
+	stamp string
+	at    time.Time
+}
+
+type gitStampInFlight struct {
+	done  chan struct{}
+	gen   uint64
+	stamp string
+	err   error
+}
+
+// gitStampCache shares commonGitMetadataStamp walks across linked worktrees
+// and both gitWatcher and railLister for gitStampCacheTTL (15 s). Callers'
+// own HEAD/index stay uncached in resolveGitDirs.
+type gitStampCache struct {
+	now        func() time.Time
+	readCommon func(string) (string, error)
+
+	mu       sync.Mutex
+	entries  map[string]gitStampEntry
+	gen      map[string]uint64
+	inflight map[string]*gitStampInFlight
+}
+
+func newGitStampCache() *gitStampCache {
+	return &gitStampCache{
+		now:        time.Now,
+		readCommon: commonGitMetadataStamp,
+		entries:    map[string]gitStampEntry{},
+		gen:        map[string]uint64{},
+		inflight:   map[string]*gitStampInFlight{},
+	}
+}
+
+func (c *gitStampCache) clock() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
+func (c *gitStampCache) fetchCommon(common string) (string, error) {
+	if c != nil && c.readCommon != nil {
+		return c.readCommon(common)
+	}
+	return commonGitMetadataStamp(common)
+}
+
+func (c *gitStampCache) invalidateCommon(common string) {
+	if c == nil || common == "" {
+		return
+	}
+	key := filepath.Clean(common)
+	c.mu.Lock()
+	c.gen[key]++
+	delete(c.entries, key)
+	delete(c.inflight, key)
+	c.mu.Unlock()
+}
+
+func (c *gitStampCache) probe(root string) (string, error) {
+	return c.probeWithMode(root, false)
+}
+
+func (c *gitStampCache) probeFresh(root string) (string, error) {
+	return c.probeWithMode(root, true)
+}
+
+func (c *gitStampCache) probeWithMode(root string, fresh bool) (string, error) {
+	dirs, err := resolveGitDirs(root)
+	if err != nil {
+		return "", err
+	}
+	commonStamp, err := c.getCommon(dirs.common, fresh)
+	if err != nil {
+		return "", err
+	}
+	return dirs.localStamp + ":" + commonStamp, nil
+}
+
+func (c *gitStampCache) getCommon(common string, fresh bool) (string, error) {
+	if c == nil {
+		return commonGitMetadataStamp(common)
+	}
+	key := filepath.Clean(common)
+	c.mu.Lock()
+	if c.entries == nil {
+		c.entries = map[string]gitStampEntry{}
+	}
+	if c.gen == nil {
+		c.gen = map[string]uint64{}
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]*gitStampInFlight{}
+	}
+	if !fresh {
+		if entry, ok := c.entries[key]; ok {
+			elapsed := c.clock().Sub(entry.at)
+			if elapsed >= 0 && elapsed < gitStampCacheTTL {
+				c.mu.Unlock()
+				return entry.stamp, nil
+			}
+		}
+		if flight := c.inflight[key]; flight != nil {
+			done := flight.done
+			c.mu.Unlock()
+			<-done
+			return flight.stamp, flight.err
+		}
+	} else {
+		c.gen[key]++
+		delete(c.entries, key)
+	}
+	flight := &gitStampInFlight{done: make(chan struct{}), gen: c.gen[key]}
+	c.inflight[key] = flight
+	c.mu.Unlock()
+
+	stamp, err := c.fetchCommon(key)
+
+	c.mu.Lock()
+	if c.inflight[key] == flight {
+		delete(c.inflight, key)
+	}
+	if err == nil && c.gen[key] == flight.gen {
+		c.entries[key] = gitStampEntry{stamp: stamp, at: c.clock()}
+	}
+	flight.stamp, flight.err = stamp, err
+	close(flight.done)
+	c.mu.Unlock()
+	return stamp, err
 }

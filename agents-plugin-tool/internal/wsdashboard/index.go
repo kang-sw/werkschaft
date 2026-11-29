@@ -65,6 +65,47 @@ type LiveSessionSource interface {
 	ReadLiveSession(reg Registration, previous SessionData, stores LiveStores) (SessionData, bool, error)
 }
 
+// SweepSessionSource is an optional SessionSource used during Index.Refresh()
+// sweeps. Unlike explicit ReadSession calls (Nudge/Reread/RefreshSession),
+// sweep reads skip redundant presentation cache invalidation and share
+// sweep-scoped memos.
+type SweepSessionSource interface {
+	ReadSessionSweep(reg Registration, sweep *RefreshSweep) (SessionData, bool, error)
+}
+
+// RefreshSweep is sweep-scoped state passed to SweepSessionSource during an
+// Index.Refresh() safety sweep and discarded when the sweep finishes.
+type RefreshSweep struct {
+	mu   sync.Mutex
+	memo map[string]any
+}
+
+// Memo returns the cached value for key within this sweep, computing it once
+// with build on the first request.
+func (s *RefreshSweep) Memo(key string, build func() any) any {
+	if s == nil {
+		return build()
+	}
+	s.mu.Lock()
+	if val, ok := s.memo[key]; ok {
+		s.mu.Unlock()
+		return val
+	}
+	s.mu.Unlock()
+	val := build()
+	s.mu.Lock()
+	if s.memo == nil {
+		s.memo = map[string]any{}
+	}
+	if existing, ok := s.memo[key]; ok {
+		s.mu.Unlock()
+		return existing
+	}
+	s.memo[key] = val
+	s.mu.Unlock()
+	return val
+}
+
 // SessionForgetter is an optional interface of a SessionSource that keeps
 // per-session caches: the daemon calls ForgetSession once a session left
 // the index, so they do not outlive it.
@@ -243,6 +284,7 @@ func (x *Index) Refresh() {
 	probe := &projectProbe{}
 	x.sweepProbe.Store(probe)
 	defer x.sweepProbe.CompareAndSwap(probe, nil)
+	sweep := &RefreshSweep{}
 	seen := map[string]bool{}
 	regs, err := readRegistrations(x.opts.Dir, func(id string, err error) {
 		// Remember unreadable startup rows too. This uses the listing's
@@ -260,7 +302,7 @@ func (x *Index) Refresh() {
 		if x.endedApplied(reg) || x.coldApplied(reg) {
 			continue
 		}
-		x.reread(reg.ReplyID)
+		x.rereadWithSweep(reg.ReplyID, sweep)
 	}
 	x.mu.Lock()
 	var gone []string
@@ -278,7 +320,7 @@ func (x *Index) Refresh() {
 	for _, id := range gone {
 		// A listing omits unreadable registrations too. Confirm absence;
 		// unreadability must retain the last valid identity.
-		x.reread(id)
+		x.rereadWithSweep(id, sweep)
 	}
 	x.loaded.Store(true)
 }
@@ -396,6 +438,14 @@ func (x *Index) Reread(replyID string) {
 	if ValidReplyID(replyID) {
 		x.schedule(replyID, true, AllLiveStores)
 	}
+}
+
+// RefreshSession synchronously re-reads one session under its lane on the caller.
+func (x *Index) RefreshSession(replyID string) {
+	if !ValidReplyID(replyID) {
+		return
+	}
+	x.reread(replyID)
 }
 
 // RereadLive schedules a runner write without refreshing record, board, ticket
@@ -564,17 +614,21 @@ func (x *Index) drain(replyID string, l *lane) {
 		}
 		x.lastScheduled[replyID] = now
 		x.lanesMu.Unlock()
-		x.readLaneLocked(replyID, full, stores)
+		x.readLaneLocked(replyID, full, stores, nil)
 		l.mu.Unlock()
 	}
 }
 
 // reread re-reads one session under its lane on the caller.
 func (x *Index) reread(replyID string) {
+	x.rereadWithSweep(replyID, nil)
+}
+
+func (x *Index) rereadWithSweep(replyID string, sweep *RefreshSweep) {
 	x.lanesMu.Lock()
 	l := x.hold(replyID)
 	x.lanesMu.Unlock()
-	x.readLane(replyID, l, true, AllLiveStores)
+	x.readLane(replyID, l, true, AllLiveStores, sweep)
 	x.lanesMu.Lock()
 	x.unhold(replyID, l)
 	x.lanesMu.Unlock()
@@ -605,20 +659,20 @@ func (x *Index) purge(replyID string) error {
 
 // readLane confirms registration absence under the session lane. An
 // unreadable registration retains the entry for the next polling backstop.
-func (x *Index) readLane(replyID string, l *lane, full bool, stores LiveStores) {
+func (x *Index) readLane(replyID string, l *lane, full bool, stores LiveStores, sweep *RefreshSweep) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	x.readLaneLocked(replyID, full, stores)
+	x.readLaneLocked(replyID, full, stores, sweep)
 }
 
-func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores) {
-	changed := x.readAndApplyLaneLocked(replyID, full, stores)
+func (x *Index) readLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) {
+	changed := x.readAndApplyLaneLocked(replyID, full, stores, sweep)
 	if changed && x.opts.OnChange != nil {
 		x.opts.OnChange(replyID)
 	}
 }
 
-func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores) bool {
+func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveStores, sweep *RefreshSweep) bool {
 	if x.readSem != nil {
 		x.readSem <- struct{}{}
 		defer func() { <-x.readSem }()
@@ -626,7 +680,7 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 	reg, err := ReadRegistration(x.opts.Dir, replyID)
 	switch {
 	case err == nil:
-		return x.applyRead(replyID, &reg, full, stores)
+		return x.applyRead(replyID, &reg, full, stores, sweep)
 	case errors.Is(err, os.ErrNotExist) || errors.Is(err, errRegistrationMismatch):
 		return x.apply(replyID, nil)
 	default:
@@ -639,10 +693,10 @@ func (x *Index) readAndApplyLaneLocked(replyID string, full bool, stores LiveSto
 // apply re-reads one session from its registration (nil when it has none)
 // and its stores, and reports whether the index entry changed.
 func (x *Index) apply(replyID string, reg *Registration) bool {
-	return x.applyRead(replyID, reg, true, AllLiveStores)
+	return x.applyRead(replyID, reg, true, AllLiveStores, nil)
 }
 
-func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores LiveStores) bool {
+func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores LiveStores, sweep *RefreshSweep) bool {
 	// A hosted heartbeat can publish while the source read is in flight.
 	// Its newer clock handoff must not be rolled back by that older read.
 	x.mu.Lock()
@@ -668,6 +722,12 @@ func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores L
 		var err error
 		if live, ok := x.opts.Source.(LiveSessionSource); ok && !full {
 			data, keep, err = live.ReadLiveSession(*reg, previous, stores)
+		} else if sweep != nil {
+			if ss, ok := x.opts.Source.(SweepSessionSource); ok {
+				data, keep, err = ss.ReadSessionSweep(*reg, sweep)
+			} else {
+				data, keep, err = x.opts.Source.ReadSession(*reg)
+			}
 		} else {
 			data, keep, err = x.opts.Source.ReadSession(*reg)
 		}

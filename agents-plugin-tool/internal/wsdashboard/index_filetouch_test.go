@@ -158,3 +158,43 @@ func TestRefreshSweepProbesEachProjectOnce(t *testing.T) {
 		t.Fatalf("after removing one project root: %d sessions, want %d", got, n/2)
 	}
 }
+
+func TestRefreshSessionReadsOnlyTargetWithoutSweepingExternal(t *testing.T) {
+	dir, project := t.TempDir(), t.TempDir()
+	now := testNow
+	src := newFakeSource()
+	for i := range 5 {
+		id := fmt.Sprintf("ext%d", i)
+		register(t, dir, id, project, now)
+		src.set(id, SessionData{Fingerprint: "fp-" + id})
+	}
+	idx, _ := newTestIndex(t, dir, src, &now)
+	idx.Refresh()
+	idx.Settle()
+
+	beforeReads := src.readCounts()
+	register(t, dir, "hired0", project, now)
+	src.set("hired0", SessionData{Fingerprint: "fp-hired"})
+
+	beforeIO := wsstate.FileIOCounters()
+	idx.RefreshSession("hired0")
+	afterIO := wsstate.FileIOCounters()
+
+	if _, ok := idx.Session("hired0"); !ok {
+		t.Fatal("RefreshSession did not index target session")
+	}
+	afterReads := src.readCounts()
+	if afterReads["hired0"] != 1 {
+		t.Fatalf("target read count = %d, want 1", afterReads["hired0"])
+	}
+	for i := range 5 {
+		id := fmt.Sprintf("ext%d", i)
+		if afterReads[id] != beforeReads[id] {
+			t.Fatalf("external session %s swept during RefreshSession: before=%d after=%d", id, beforeReads[id], afterReads[id])
+		}
+	}
+	regListDirs := ioDelta(beforeIO, afterIO, "registry.go", "read_dir") + ioDelta(beforeIO, afterIO, "registry_listed.go", "read_dir")
+	if regListDirs != 0 {
+		t.Fatalf("RefreshSession scanned registry directory: read_dir=%d", regListDirs)
+	}
+}

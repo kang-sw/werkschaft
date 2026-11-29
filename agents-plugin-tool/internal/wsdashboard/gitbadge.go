@@ -225,9 +225,10 @@ type gitWatcher struct {
 	// read and the next a refresh asks for.
 	interval, gap time.Duration
 	// after is time.After, injected so a test drives the clock.
-	after func(time.Duration) <-chan time.Time
-	now   func() time.Time
-	probe func(string) (string, error)
+	after      func(time.Duration) <-chan time.Time
+	now        func() time.Time
+	probe      func(string) (string, error)
+	probeFresh func(string) (string, error)
 	// changed is told the root after each read.
 	changed func(root string)
 	// stop ends every root's goroutine.
@@ -406,7 +407,11 @@ func (g *gitWatcher) run(key string, r *gitRoot) {
 				return
 			}
 		}
-		stamp, probeErr := g.probe(key)
+		probe := g.probe
+		if woken && g.probeFresh != nil {
+			probe = g.probeFresh
+		}
+		stamp, probeErr := probe(key)
 		if probeErr != nil {
 			stamp = ""
 		}

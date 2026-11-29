@@ -293,6 +293,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			d.shell = daemonShell
 		}
 	}
+	gitStamps := newGitStampCache()
 	if !opts.noGitBadge {
 		read := opts.gitRead
 		if read == nil {
@@ -303,6 +304,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 			d.stats.WakeGit.Add(1)
 			d.broker.wake(gitDep(root))
 		}, d.stop)
+		d.git.probe = gitStamps.probe
+		d.git.probeFresh = gitStamps.probeFresh
 	}
 	var railRead func(string, []Registration) (RepoWorktrees, error)
 	if src, ok := opts.Worktrees.(RepoWorktreeSource); ok {
@@ -310,6 +313,8 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 	}
 	d.railMsgs = newRailMessages()
 	d.rail = newRailLister(railRead, func() { d.broker.wake(railListRepoKey) }, d.stop)
+	d.rail.probe = gitStamps.probe
+	d.rail.probeFresh = gitStamps.probeFresh
 	d.workspaces = openWorkspaceStore(opts.WorkspacesFile)
 	d.wsAdmission = openWorkspaceAdmissionStore(WorkspaceAdmissionFilePath(opts.WorkspacesFile))
 	if d.meta != nil {

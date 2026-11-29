@@ -828,7 +828,7 @@ func (w *liveWriter) applyMode(ev wslive.Event, coalesceTurnEnd bool) bool {
 			}
 		}
 	}
-	changed := w.write(res, err, ev.Kind, coalesceTurnEnd)
+	changed := w.writeWithStream(res, err, ev.Kind, coalesceTurnEnd, streamSnapshotEvent(ev))
 	if w.owner != nil {
 		w.retrySummaries()
 	}
@@ -882,6 +882,10 @@ func (w *liveWriter) setHost(h *wslive.Host, quiet bool) bool {
 // write writes what an applied change of kind brought; a refused one (err)
 // is logged and dropped.
 func (w *liveWriter) write(res wslive.Result, err error, kind string, coalesceTurnEnd bool) bool {
+	return w.writeWithStream(res, err, kind, coalesceTurnEnd, false)
+}
+
+func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, coalesceTurnEnd, stream bool) bool {
 	if err != nil {
 		fmt.Fprintf(w.log, "agent %s: drop %s event: %v\n", w.st.ReplyID(), kind, err)
 		return false
@@ -915,6 +919,8 @@ func (w *liveWriter) write(res wslive.Result, err error, kind string, coalesceTu
 	}
 	if kind == wslive.KindTurnEnd {
 		w.forceSnapshot()
+	} else if !ringAppended && stream {
+		w.writeStreamSnapshot()
 	} else {
 		w.writeSnapshot()
 	}
@@ -961,99 +967,15 @@ func (w *liveWriter) holdOutputRate(rate *wslive.OutputRate) {
 	w.pendingOutputRate = &copy
 }
 
-func (w *liveWriter) writeSnapshot() { w.flushSnapshot(false, false) }
+func (w *liveWriter) writeSnapshot() { w.flushSnapshot(snapshotFlushImmediate) }
+
+func (w *liveWriter) writeStreamSnapshot() { w.flushSnapshot(snapshotFlushStream) }
 
 // Only file-only writers need a disk heartbeat. Hosted liveness stays in RAM.
-func (w *liveWriter) heartbeatSnapshot() { w.flushSnapshot(true, false) }
+func (w *liveWriter) heartbeatSnapshot() { w.flushSnapshot(snapshotFlushHeartbeat) }
 
 // Turn end and shutdown are recovery boundaries, even inside the disk interval.
-func (w *liveWriter) forceSnapshot() { w.flushSnapshot(false, true) }
-
-func (w *liveWriter) flushSnapshot(heartbeat, force bool) {
-	if w.batch {
-		// The batch's closing write goes instead (endBatch).
-		w.batchChanged = true
-		return
-	}
-	if w.beforeSnapshot != nil {
-		w.beforeSnapshot()
-	}
-	now := w.now()
-	snap := w.st.Snapshot(now.UnixMilli())
-	w.publishSnapshot(snap)
-	if w.diskHold {
-		// Pending output-rate evidence waits too: it goes with the first
-		// write after the hold.
-		return
-	}
-	disk := snap.ForDisk()
-	disk.UpdatedAt = 0
-	content, err := json.Marshal(disk)
-	if !force && err == nil {
-		if w.currentSlot() != nil {
-			if w.pendingOutputRate != nil && w.lastDiskAt.IsZero() && !heartbeat {
-				err = w.withOwner(func() error {
-					if err := w.outputRates.Append(w.pendingOutputRate); err != nil {
-						return err
-					}
-					w.pendingOutputRate = nil
-					return nil
-				})
-				if err != nil {
-					fmt.Fprintf(w.log, "agent %s: output-rate write: %v\n", w.st.ReplyID(), err)
-				}
-				return
-			}
-			if (!w.lastDiskAt.IsZero() && now.Sub(w.lastDiskAt) < wslive.HeartbeatInterval) || (bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil) {
-				return
-			}
-		} else if !heartbeat && bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil {
-			return
-		}
-	}
-	var raw []byte
-	if err == nil {
-		disk.UpdatedAt = snap.UpdatedAt
-		// The covered holder record is not part of content: a write the
-		// content skips keeps an older, smaller coverage, which only keeps
-		// more rebuilt rows on a rejoin.
-		if w.coverage != nil {
-			// A current writer always names its coverage: a known holder
-			// with its seq, 0 included (no record applied yet), and no
-			// holder as seq 0 with no holder ID, which covers no record of
-			// any holder. Only absent coverage is a writer that predates it.
-			id, seq := w.coverage()
-			if id == "" {
-				seq = 0
-			}
-			disk.HolderID, disk.HolderSeq = id, &seq
-		}
-		raw, err = json.Marshal(disk)
-	}
-	if err == nil {
-		err = w.withOwner(func() error {
-			// The extra file goes first: a snapshot that names coverage never
-			// exists without it.
-			if err := w.writeExtra(snap); err != nil {
-				return err
-			}
-			if err := w.writeSnapshotFile(wslive.SnapshotPath(w.dir), raw, 0o644); err != nil {
-				return err
-			}
-			w.lastSnapshot, w.lastDiskAt = content, now
-			if w.pendingOutputRate != nil {
-				if err := w.outputRates.Append(w.pendingOutputRate); err != nil {
-					return err
-				}
-				w.pendingOutputRate = nil
-			}
-			return nil
-		})
-	}
-	if err != nil {
-		fmt.Fprintf(w.log, "agent %s: snapshot write: %v\n", w.st.ReplyID(), err)
-	}
-}
+func (w *liveWriter) forceSnapshot() { w.flushSnapshot(snapshotFlushForce) }
 
 // writeExtra writes the session's extra file (wslive.SnapshotExtra) when its
 // content differs from what the file holds: the coverage mark with a

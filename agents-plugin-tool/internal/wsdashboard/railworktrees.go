@@ -71,9 +71,10 @@ type railLister struct {
 	interval, gap time.Duration
 	// after is time.After and now time.Now, injected so a test drives the
 	// clock.
-	after func(time.Duration) <-chan time.Time
-	now   func() time.Time
-	probe func(string) (string, error)
+	after      func(time.Duration) <-chan time.Time
+	now        func() time.Time
+	probe      func(string) (string, error)
+	probeFresh func(string) (string, error)
 	// changed is called after a read that changed a list.
 	changed func()
 	// sweep runs before each full read, on the lister's goroutine and never
@@ -372,7 +373,11 @@ func (l *railLister) run() {
 			l.mu.Lock()
 			gate := l.gates[repo]
 			l.mu.Unlock()
-			stamp, probeErr := l.probe(repo)
+			probe := l.probe
+			if forced[repo] && l.probeFresh != nil {
+				probe = l.probeFresh
+			}
+			stamp, probeErr := probe(repo)
 			if probeErr != nil {
 				stamp = ""
 			}

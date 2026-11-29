@@ -5,6 +5,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -225,5 +227,194 @@ func TestGitReadGateSafetyExplicitFailureAndClock(t *testing.T) {
 	gate.complete("a", now, false)
 	if !gate.needed("a", now, false) {
 		t.Fatal("failed read cached")
+	}
+}
+
+func makeLinkedWorktreeFixture(t *testing.T) (mainDir, linkedDir, commonDir string) {
+	t.Helper()
+	base := t.TempDir()
+	mainDir = filepath.Join(base, "main")
+	commonDir = filepath.Join(mainDir, ".git")
+	linkedDir = filepath.Join(base, "linked")
+	admin := filepath.Join(commonDir, "worktrees", "linked")
+	for _, p := range []struct{ path, body string }{
+		{filepath.Join(commonDir, "HEAD"), "ref: refs/heads/main\n"},
+		{filepath.Join(commonDir, "index"), "main-index\n"},
+		{filepath.Join(commonDir, "refs", "heads", "main"), "commit1\n"},
+		{filepath.Join(admin, "commondir"), "../..\n"},
+		{filepath.Join(admin, "HEAD"), "ref: refs/heads/topic\n"},
+		{filepath.Join(admin, "index"), "linked-index\n"},
+		{filepath.Join(linkedDir, ".git"), "gitdir: ../main/.git/worktrees/linked\n"},
+	} {
+		if err := os.MkdirAll(filepath.Dir(p.path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p.path, []byte(p.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return mainDir, linkedDir, commonDir
+}
+
+func TestGitStampCacheSharesCommonWalkAcrossLinkedWorktreesAndRail(t *testing.T) {
+	mainDir, linkedDir, commonDir := makeLinkedWorktreeFixture(t)
+	now := time.Unix(1700000000, 0)
+	var walks int
+	var failNext bool
+	cache := newGitStampCache()
+	cache.now = func() time.Time { return now }
+	cache.readCommon = func(common string) (string, error) {
+		walks++
+		if failNext {
+			return "", os.ErrPermission
+		}
+		return commonGitMetadataStamp(common)
+	}
+
+	// Simulate gitWatcher on linkedDir and railLister on mainDir sharing cache.
+	fg := newFakeGit()
+	fg.still = true
+	g, _ := newTestWatcher(t, fg)
+	g.probe = cache.probe
+	g.probeFresh = cache.probeFresh
+
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	l := newRailLister(func(string, []Registration) (RepoWorktrees, error) {
+		return RepoWorktrees{}, nil
+	}, nil, stop)
+	l.probe = cache.probe
+	l.probeFresh = cache.probeFresh
+
+	mainStamp1, err := l.probe(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkedStamp1, err := g.probe(linkedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if walks != 1 {
+		t.Fatalf("common walks across main+linked = %d, want 1", walks)
+	}
+
+	// Main-worktree HEAD / index edits must have 0ms staleness without re-walking common.
+	if err := os.WriteFile(filepath.Join(commonDir, "HEAD"), []byte("ref: refs/heads/other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mainStamp2, err := l.probe(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mainStamp2 == mainStamp1 {
+		t.Fatal("main HEAD change was hidden by common cache")
+	}
+	if walks != 1 {
+		t.Fatalf("main HEAD change re-walked common: walks=%d, want 1", walks)
+	}
+
+	// Linked-worktree index edit must also have 0ms staleness without re-walking common.
+	if err := os.WriteFile(filepath.Join(commonDir, "worktrees", "linked", "index"), []byte("linked-index-2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	linkedStamp2, err := g.probe(linkedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkedStamp2 == linkedStamp1 {
+		t.Fatal("linked index change was hidden by common cache")
+	}
+	if walks != 1 {
+		t.Fatalf("linked index change re-walked common: walks=%d, want 1", walks)
+	}
+
+	// Env override guard must stay ahead of cache even when cache is warm.
+	t.Setenv("GIT_DIR", commonDir)
+	if _, err := cache.probe(mainDir); err == nil {
+		t.Fatal("GIT_DIR override did not fail open ahead of cache")
+	}
+	t.Setenv("GIT_DIR", "")
+
+	// Advancing past 15s TTL expires the common entry; errors are never cached.
+	now = now.Add(gitStampCacheTTL)
+	failNext = true
+	if _, err := cache.probe(mainDir); err == nil {
+		t.Fatal("expected injected common error")
+	}
+	if walks != 2 {
+		t.Fatalf("walks after TTL expiry = %d, want 2", walks)
+	}
+	failNext = false
+	if _, err := cache.probe(linkedDir); err != nil {
+		t.Fatalf("failed probe was cached: %v", err)
+	}
+	if walks != 3 {
+		t.Fatalf("walks after failed probe retry = %d, want 3", walks)
+	}
+}
+
+func TestGitStampCacheForcedProbeBypassesAndUpdatesGeneration(t *testing.T) {
+	mainDir, linkedDir, _ := makeLinkedWorktreeFixture(t)
+	now := time.Unix(1700000000, 0)
+	startedGen0 := make(chan struct{})
+	releaseGen0 := make(chan struct{})
+	cache := newGitStampCache()
+	cache.now = func() time.Time { return now }
+
+	var callCount int
+	var mu sync.Mutex
+	cache.readCommon = func(common string) (string, error) {
+		mu.Lock()
+		callCount++
+		n := callCount
+		mu.Unlock()
+		if n == 1 {
+			close(startedGen0)
+			<-releaseGen0
+			return "stale-common-gen0", nil
+		}
+		return "fresh-common-gen1", nil
+	}
+
+	// Launch gen-0 non-forced probe and a second singleflight joiner.
+	errCh := make(chan error, 2)
+	stampCh := make(chan string, 2)
+	go func() {
+		s, err := cache.probe(mainDir)
+		stampCh <- s
+		errCh <- err
+	}()
+	<-startedGen0
+	go func() {
+		s, err := cache.probe(linkedDir)
+		stampCh <- s
+		errCh <- err
+	}()
+	// Let the second caller enter singleflight wait before forcing.
+	time.Sleep(15 * time.Millisecond)
+
+	// Forced probe bypasses the in-flight gen-0 call and advances generation.
+	freshStamp, err := cache.probeFresh(mainDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(freshStamp, ":fresh-common-gen1") {
+		t.Fatalf("probeFresh returned %q, want suffix :fresh-common-gen1", freshStamp)
+	}
+
+	// Release gen-0 in-flight; it must not overwrite the gen-1 cache entry.
+	close(releaseGen0)
+	for range 2 {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+		<-stampCh
+	}
+	cachedStamp, err := cache.probe(linkedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(cachedStamp, ":fresh-common-gen1") {
+		t.Fatalf("stale gen-0 flight overwrote cache: got %q", cachedStamp)
 	}
 }

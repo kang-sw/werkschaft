@@ -29,12 +29,12 @@ func TestSnapshotBurstAtomicWriteCounts(t *testing.T) {
 				now = now.Add(10 * time.Millisecond)
 				w.apply(wslive.Event{Kind: wslive.KindReply, Text: fmt.Sprintf("delta %d", i)})
 			}
-			want := 202 // initial + turn start + each changed reply
+			want := 3 // initial + 2 throttled 1s stream flushes over 2s
 			if hosted {
 				want = 1
 			}
-			if writes != want {
-				t.Fatalf("stream atomic writes=%d, want %d", writes, want)
+			if writes != want || (!hosted && writes > 4) {
+				t.Fatalf("stream atomic writes=%d, want %d (<= 4 for file-only)", writes, want)
 			}
 			if hosted && (w.slot.(*idleSnapshotSlot).snapshot.Lead.Reply == nil || w.slot.(*idleSnapshotSlot).snapshot.Lead.Reply.Text != "delta 199") {
 				t.Fatal("disk throttle delayed RAM publication")
@@ -113,5 +113,93 @@ func TestFileOnlyRingWakeFollowsSnapshotWrite(t *testing.T) {
 	w.apply(wslive.Event{Kind: wslive.KindReply, Text: "finished", Final: true})
 	if wakes != 1 {
 		t.Fatalf("ring wakes=%d, want 1", wakes)
+	}
+}
+
+func TestHostedForceSnapshotDeduplicatesUnchangedContent(t *testing.T) {
+	now := time.Unix(1000, 0)
+	w := newLiveWriter(t.TempDir(), "force-dedup", "pi", func() time.Time { return now }, io.Discard)
+	w.slot = &idleSnapshotSlot{}
+	writes := 0
+	w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+		writes++
+		return writeFileAtomic(path, raw, mode)
+	}
+	w.writeSnapshot()
+	if writes != 1 {
+		t.Fatalf("initial writes=%d, want 1", writes)
+	}
+	w.apply(wslive.Event{Kind: wslive.KindTurnStart})
+	w.apply(wslive.Event{Kind: wslive.KindReply, Text: "done", Final: true})
+	w.apply(wslive.Event{Kind: wslive.KindTurnEnd})
+	if writes != 2 {
+		t.Fatalf("turn-end writes=%d, want 2", writes)
+	}
+	// Calling forceSnapshot again (e.g. closeSlot after an idle turn end) with
+	// identical content and no pending output rate must not rewrite disk.
+	w.forceSnapshot()
+	if writes != 2 {
+		t.Fatalf("redundant forceSnapshot wrote disk: writes=%d, want 2", writes)
+	}
+	// Pending output-rate evidence must still flush on forceSnapshot even when
+	// snapshot content did not change.
+	w.holdOutputRate(&wslive.OutputRate{OutputTps: 12.5, At: now.UnixMilli()})
+	w.forceSnapshot()
+	if writes != 3 || w.pendingOutputRate != nil {
+		t.Fatalf("forceSnapshot with pending output rate: writes=%d pending=%v", writes, w.pendingOutputRate)
+	}
+	// Adapter/state changes throttled during the interval must flush on closeSlot.
+	w.setAdapter("")
+	if writes != 3 {
+		t.Fatalf("in-interval setAdapter did not throttle: writes=%d", writes)
+	}
+	w.closeSlot()
+	if writes != 4 {
+		t.Fatalf("closeSlot did not flush adapter change: writes=%d, want 4", writes)
+	}
+}
+
+func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
+	for _, hosted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("hosted=%v", hosted), func(t *testing.T) {
+			now := time.Unix(1000, 0)
+			w := newLiveWriter(t.TempDir(), "skew", "pi", func() time.Time { return now }, io.Discard)
+			if hosted {
+				w.slot = &idleSnapshotSlot{}
+			}
+			writes := 0
+			w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+				writes++
+				return writeFileAtomic(path, raw, mode)
+			}
+			w.writeSnapshot()
+			if writes != 1 {
+				t.Fatalf("initial writes=%d, want 1", writes)
+			}
+			w.apply(wslive.Event{Kind: wslive.KindTurnStart})
+			// Clock steps backwards: negative elapsed must not stall changed writes,
+			// and must reset lastDiskAt to the skewed clock.
+			now = now.Add(-10 * time.Minute)
+			w.apply(wslive.Event{Kind: wslive.KindReply, Text: "after skew"})
+			if writes != 2 || w.lastDiskAt != now {
+				t.Fatalf("negative elapsed stalled or failed to reset clock: writes=%d lastDiskAt=%v now=%v", writes, w.lastDiskAt, now)
+			}
+			// Subsequent delta inside the throttle window relative to the new clock is throttled.
+			now = now.Add(500 * time.Millisecond)
+			w.apply(wslive.Event{Kind: wslive.KindReply, Text: "throttled after skew"})
+			if writes != 2 {
+				t.Fatalf("in-interval write after skew was not throttled: writes=%d", writes)
+			}
+			// Advancing past the interval writes normally without waiting for the pre-skew timestamp.
+			if hosted {
+				now = now.Add(wslive.HeartbeatInterval)
+			} else {
+				now = now.Add(fileSnapshotThrottle)
+			}
+			w.apply(wslive.Event{Kind: wslive.KindReply, Text: "after interval"})
+			if writes != 3 {
+				t.Fatalf("post-interval write stalled: writes=%d, want 3", writes)
+			}
+		})
 	}
 }

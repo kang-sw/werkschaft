@@ -442,8 +442,9 @@ func (d *Daemon) approveHireLocked(proposals []HireProposal, index int) error {
 		return err
 	}
 	// Creation publishes the row before returning, but the asynchronous index
-	// may not have seen it. Refresh before applying the exact rail attach op.
-	d.index.Refresh()
+	// may not have seen it. Refresh this session synchronously before applying
+	// the rail attach op without sweeping unrelated external sessions.
+	d.index.RefreshSession(id)
 	answer, err := d.layout.apply(railLayoutRequest{Op: "attach", RID: id, Parent: p.Requester}, railFactsOf(d.railBaseView(d.pages())), d.index.Loaded())
 	if err != nil {
 		return err
