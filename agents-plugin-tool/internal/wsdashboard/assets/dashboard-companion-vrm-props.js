@@ -2,11 +2,12 @@
   "use strict";
 
   // ============================================================================
-  // Co-Lead 3D Prop Builders, Procedural Textures, Framing & Hand-Sync Helpers
+  // Co-Lead Prop Lifecycle, Framing, Telemetry & Hand-Sync Helpers
   // ============================================================================
-  // Owns the beveled foreground laptop lid, minimalist desk/held smartphone prop,
-  // per-session accent palette visuals, upward screen bounce light, and prop AABB
-  // accessors consumed by the 3-mode dynamic scissor overlay.
+  // Owns the Werkschaft CI field laptop + smartphone lifecycle (built once via
+  // C.vrmPropModels, disposed here), session accent visuals, telemetry LEDs,
+  // upward screen bounce light, and prop AABB accessors consumed by the 3-mode
+  // dynamic scissor overlay.
 
   const DEG = Math.PI / 180;
   const DEFAULT_ACCENT = "#7aa2ff";
@@ -18,6 +19,7 @@
   const GRIP_HAND_HALF_DEPTH = 0.2;
   const PHONE_BACK_DEPTH = 0.016;
   const GRIP_ROLL = 0;
+  const SCREEN_BOUNCE_BASE = Object.freeze([224, 236, 255]);
 
   // Curated 6-color dark-UI-friendly session laptop palette.
   const SESSION_ACCENT_PALETTE = Object.freeze([
@@ -102,33 +104,21 @@
     return null;
   }
 
-  // Procedural prop textures are painted by dashboard-companion-vrm-studio.js
-  // (loaded first) and re-exported here for backwards-compatible callers.
-  function studioPainter(name) {
-    return THREE => (typeof C.vrmStudio?.[name] === "function" ? C.vrmStudio[name](THREE) : null);
+  // Werkschaft CI prop textures are painted by dashboard-companion-vrm-props-
+  // paint.js and the 3D builders live in dashboard-companion-vrm-props-models.js
+  // (both loaded first); painters are re-exported for backwards-compatible callers.
+  function painter(name, arg) {
+    return THREE => (typeof C.vrmPropPaint?.[name] === "function" ? C.vrmPropPaint[name](THREE, arg) : null);
   }
-  const makeLidTexture = studioPainter("makeLidTexture");
-  const makeEmblemGlowTexture = studioPainter("makeEmblemGlowTexture");
-  const makePhoneScreenTexture = studioPainter("makePhoneScreenTexture");
-  const makePhoneBackTexture = studioPainter("makePhoneBackTexture");
-  const makeContactShadowTexture = studioPainter("makeContactShadowTexture");
+  const makeLidTexture = painter("makeLidTexture");
+  const makeEmblemGlowTexture = painter("makeCrestTexture");
+  const makePhoneScreenTexture = painter("makePhoneScreenTexture", "dark");
+  const makePhoneBackTexture = painter("makePhoneBackTexture");
+  const makeContactShadowTexture = painter("makeContactShadowTexture");
 
   // Build a smooth rounded-rectangle THREE.Shape centered at (0, 0).
   function makeRoundedRectShape(THREE, w, h, radius) {
-    const shape = new THREE.Shape();
-    const hw = w * 0.5;
-    const hh = h * 0.5;
-    const r = Math.min(radius, hw * 0.35, hh * 0.35);
-    shape.moveTo(-hw + r, -hh);
-    shape.lineTo(hw - r, -hh);
-    shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
-    shape.lineTo(hw, hh - r);
-    shape.quadraticCurveTo(hw, hh, hw - r, hh);
-    shape.lineTo(-hw + r, hh);
-    shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
-    shape.lineTo(-hw, -hh + r);
-    shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
-    return shape;
+    return C.vrmPropModels?.makeRoundedRectShape?.(THREE, w, h, radius) || null;
   }
 
   function createCoLeadProps(opts = {}) {
@@ -138,22 +128,17 @@
 
     let laptopGroup = null;
     let lidMesh = null;
-    let rimMesh = null;
-    let emblemMesh = null;
     let phoneGroup = null;
-    let phoneBodyMesh = null;
     let phoneScreenMesh = null;
-    let phoneBackMesh = null;
-    let phoneCameraBumpMesh = null;
     let phoneBuzzGlowMesh = null;
     let screenLight = null;
-    let lidTexture = null;
-    let emblemTexture = null;
-    let phoneScreenTexture = null;
-    let phoneBackTexture = null;
+    let laptopModel = null;
+    let phoneModel = null;
+    let propStats = { triangles: 0, drawCalls: 0, textures: 0 };
     const geometries = [];
     const materials = [];
     const textures = [];
+    const kit = { geometries, materials, textures };
 
     let lastFraming = null;
     let basePos = { x: 0, y: 0, z: 0 };
@@ -173,10 +158,15 @@
     let headViewportPct = 0;
     let screenGlow = 0.13;
     let phoneScreenGlow = 0.14;
-    let bounceColorRgb = hexToRgb(DEFAULT_ACCENT);
-    let hingeAccentMesh = null;
+    // Accent RGB caches mutated in place (zero allocation per frame).
+    const bounceColorRgb = hexToRgb(DEFAULT_ACCENT);
+    let goalAccentHex = DEFAULT_ACCENT;
+    let goalAccentRgb = hexToRgb(DEFAULT_ACCENT);
+    let ledAccentRgb = goalAccentRgb;
+    let emblemLevel = 0.88;
+    let telemetryClock = 0;
+    let telemetryState = "idle";
     let phoneShadowMesh = null;
-    let shadowTexture = null;
     const calibration = {
       laptop: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 },
       smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 }
@@ -201,27 +191,26 @@
         typeof THREE.Shape === "function" &&
         typeof THREE.ExtrudeGeometry === "function" &&
         typeof THREE.Mesh === "function" &&
-        typeof THREE.MeshStandardMaterial === "function"
+        typeof THREE.MeshStandardMaterial === "function" &&
+        typeof C.vrmPropModels?.buildLaptopModel === "function"
       );
     }
 
+    // CI hardware stays navy; the session accent drives the idle telemetry LED
+    // tone and the upward screen bounce tint only.
     function applyAccentVisuals(accentHex, immediateBounce = true) {
       const rgb = hexToRgb(accentHex);
-      if (emblemMesh?.material?.color?.setRGB) {
-        emblemMesh.material.color.setRGB(rgb[0] / 255, rgb[1] / 255, rgb[2] / 255);
-      }
-      if (rimMesh?.material?.color?.setHex) {
-        rimMesh.material.color.setHex(mixRgbToHex([192, 206, 228], rgb, 0.58));
-      }
-      hingeAccentMesh?.material?.color?.setHex?.(mixRgbToHex([200, 214, 236], rgb, 0.82));
-      if (lidMesh?.material?.emissive?.setHex) {
-        lidMesh.material.emissive.setHex(mixRgbToHex([11, 14, 20], rgb, 0.13));
+      ledAccentRgb = rgb;
+      if (laptopModel) {
+        C.vrmPropModels.animateLaptop(laptopModel, { state: telemetryState, clock: telemetryClock, level: emblemLevel, accentRgb: rgb });
       }
       if (immediateBounce) {
-        bounceColorRgb = rgb;
+        bounceColorRgb[0] = rgb[0];
+        bounceColorRgb[1] = rgb[1];
+        bounceColorRgb[2] = rgb[2];
       }
       if (screenLight?.color?.setHex) {
-        const bounceHex = mixRgbToHex([224, 236, 255], bounceColorRgb, 0.26);
+        const bounceHex = mixRgbToHex(SCREEN_BOUNCE_BASE, bounceColorRgb, 0.26);
         screenLight.color.setHex(bounceHex);
       }
     }
@@ -319,310 +308,37 @@
         applyAccentVisuals(accentHex);
         return;
       }
+      const M = C.vrmPropModels;
 
-      laptopGroup = new THREE.Group();
-      laptopGroup.name = "ws-colead-laptop";
-
-      const lidShape = makeRoundedRectShape(THREE, 1.0, 0.62, 0.048);
-      const lidGeo = new THREE.ExtrudeGeometry(lidShape, {
-        depth: 0.012,
-        bevelEnabled: true,
-        bevelThickness: 0.007,
-        bevelSize: 0.006,
-        bevelSegments: 4,
-        curveSegments: 10
-      });
-      lidGeo.translate(0, 0, -0.006);
-      const posAttr = lidGeo.attributes?.position;
-      const uvAttr = lidGeo.attributes?.uv;
-      if (posAttr && uvAttr) {
-        for (let i = 0; i < posAttr.count; i++) {
-          const u = clamp((posAttr.getX(i) + 0.506) / 1.012, 0, 1);
-          const v = clamp((posAttr.getY(i) + 0.316) / 0.632, 0, 1);
-          uvAttr.setXY(i, u, v);
-        }
-        uvAttr.needsUpdate = true;
-      }
-      geometries.push(lidGeo);
-
-      lidTexture = makeLidTexture(THREE);
-      if (lidTexture) textures.push(lidTexture);
-
-      const lidMat = new THREE.MeshStandardMaterial({
-        color: lidTexture ? 0xffffff : 0x262b36,
-        map: lidTexture || null,
-        roughness: 0.42,
-        metalness: 0.34,
-        emissive: 0x0b0e14,
-        emissiveIntensity: 0.35
-      });
-      materials.push(lidMat);
-
-      lidMesh = new THREE.Mesh(lidGeo, lidMat);
-      lidMesh.frustumCulled = false;
-      laptopGroup.add(lidMesh);
-
-      if (typeof THREE.PlaneGeometry === "function" && typeof THREE.MeshBasicMaterial === "function") {
-        const rimGeo = new THREE.PlaneGeometry(0.92, 0.013);
-        const rimMat = new THREE.MeshBasicMaterial({
-          color: 0xb6c8e8,
-          transparent: true,
-          opacity: 0.68,
-          depthWrite: false
-        });
-        geometries.push(rimGeo);
-        materials.push(rimMat);
-        rimMesh = new THREE.Mesh(rimGeo, rimMat);
-        rimMesh.position.set(0, 0.311, 0.0115);
-        rimMesh.frustumCulled = false;
-        laptopGroup.add(rimMesh);
-
-        emblemTexture = makeEmblemGlowTexture(THREE);
-        if (emblemTexture) textures.push(emblemTexture);
-        const emblemGeo = new THREE.PlaneGeometry(0.168, 0.072);
-        const emblemMat = new THREE.MeshBasicMaterial({
-          color: 0x7aa2ff,
-          map: emblemTexture || null,
-          transparent: true,
-          opacity: 0.96,
-          depthWrite: false
-        });
-        geometries.push(emblemGeo);
-        materials.push(emblemMat);
-        emblemMesh = new THREE.Mesh(emblemGeo, emblemMat);
-        emblemMesh.position.set(0, 0.266, 0.0145);
-        emblemMesh.frustumCulled = false;
-        laptopGroup.add(emblemMesh);
-
-        // Thin accent hinge light strip just above the barrel.
-        const accentGeo = new THREE.PlaneGeometry(0.30, 0.008);
-        const accentMat = new THREE.MeshBasicMaterial({ color: 0x7aa2ff, transparent: true, opacity: 0.82, depthWrite: false });
-        geometries.push(accentGeo);
-        materials.push(accentMat);
-        hingeAccentMesh = new THREE.Mesh(accentGeo, accentMat);
-        hingeAccentMesh.name = "ws-colead-hinge-accent";
-        hingeAccentMesh.position.set(0, -0.292, 0.0142);
-        hingeAccentMesh.frustumCulled = false;
-        laptopGroup.add(hingeAccentMesh);
-      }
-
-      // Diamond-cut chamfer frame catching the prop-only studio env highlights.
-      if (typeof THREE.ShapeGeometry === "function" && typeof THREE.Path === "function") {
-        const outer = makeRoundedRectShape(THREE, 0.998, 0.618, 0.047);
-        const inner = makeRoundedRectShape(THREE, 0.978, 0.598, 0.040);
-        outer.holes.push(new THREE.Path(inner.getPoints(10).reverse()));
-        const chamferGeo = new THREE.ShapeGeometry(outer, 10);
-        const chamferMat = new THREE.MeshStandardMaterial({ color: 0xaeb9cc, roughness: 0.24, metalness: 0.82 });
-        geometries.push(chamferGeo);
-        materials.push(chamferMat);
-        const chamfer = new THREE.Mesh(chamferGeo, chamferMat);
-        chamfer.name = "ws-colead-lid-chamfer";
-        chamfer.position.set(0, 0, 0.0132);
-        chamfer.frustumCulled = false;
-        laptopGroup.add(chamfer);
-      }
-
-      // Brushed metal hinge barrel along the lid's bottom edge.
-      if (typeof THREE.CylinderGeometry === "function") {
-        const hingeGeo = new THREE.CylinderGeometry(0.017, 0.017, 0.84, 20, 1);
-        const hingeMat = new THREE.MeshStandardMaterial({ color: 0x3a4152, roughness: 0.3, metalness: 0.78 });
-        geometries.push(hingeGeo);
-        materials.push(hingeMat);
-        const hinge = new THREE.Mesh(hingeGeo, hingeMat);
-        hinge.name = "ws-colead-hinge";
-        hinge.rotation.set(0, 0, Math.PI * 0.5);
-        hinge.position.set(0, -0.318, -0.002);
-        hinge.frustumCulled = false;
-        laptopGroup.add(hinge);
-      }
-
+      // Werkschaft CI field laptop (lid slab stays children[0]).
+      laptopModel = M.buildLaptopModel(THREE, kit);
+      laptopGroup = laptopModel.group;
+      lidMesh = laptopModel.lid;
       laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
       scene.add(laptopGroup);
 
-      // Minimalist 3D desk smartphone prop ("ws-colead-phone").
-      phoneGroup = new THREE.Group();
-      phoneGroup.name = "ws-colead-phone";
-      const phoneW = 0.21;
-      const phoneH = 0.39;
-      const phoneD = 0.018;
-      const phoneShape = makeRoundedRectShape(THREE, phoneW, phoneH, 0.032);
-      const phoneGeo = new THREE.ExtrudeGeometry(phoneShape, {
-        depth: phoneD,
-        bevelEnabled: true,
-        bevelThickness: 0.005,
-        bevelSize: 0.004,
-        bevelSegments: 3,
-        curveSegments: 8
-      });
-      phoneGeo.translate(0, 0, -phoneD * 0.5);
-      geometries.push(phoneGeo);
-
-      const phoneBodyMat = new THREE.MeshStandardMaterial({
-        color: 0x303645,
-        roughness: 0.32,
-        metalness: 0.52,
-        emissive: 0x0b0e14,
-        emissiveIntensity: 0.22
-      });
-      materials.push(phoneBodyMat);
-      phoneBodyMesh = new THREE.Mesh(phoneGeo, phoneBodyMat);
-      phoneBodyMesh.frustumCulled = false;
-      phoneGroup.add(phoneBodyMesh);
-
-      if (typeof THREE.PlaneGeometry === "function") {
-        phoneScreenTexture = makePhoneScreenTexture(THREE);
-        if (phoneScreenTexture) textures.push(phoneScreenTexture);
-        const screenGeo = new THREE.PlaneGeometry(phoneW * 0.87, phoneH * 0.90);
-        const screenMat = new THREE.MeshStandardMaterial({
-          color: phoneScreenTexture ? 0xffffff : 0x3b82f6,
-          map: phoneScreenTexture || null,
-          roughness: 0.16,
-          metalness: 0.08,
-          emissive: 0x4f86ff,
-          emissiveIntensity: 0.18
-        });
-        geometries.push(screenGeo);
-        materials.push(screenMat);
-        phoneScreenMesh = new THREE.Mesh(screenGeo, screenMat);
-        phoneScreenMesh.name = "ws-colead-phone-screen";
-        phoneScreenMesh.position.set(0, 0, phoneD * 0.5 + 0.0062);
-        phoneScreenMesh.frustumCulled = false;
-        phoneGroup.add(phoneScreenMesh);
-
-        if (typeof THREE.MeshBasicMaterial === "function") {
-          const glowGeo = new THREE.PlaneGeometry(phoneW * 1.24, phoneH * 1.18);
-          const glowMat = new THREE.MeshBasicMaterial({
-            color: 0x60a5fa,
-            transparent: true,
-            opacity: 0.0,
-            depthWrite: false
-          });
-          geometries.push(glowGeo);
-          materials.push(glowMat);
-          phoneBuzzGlowMesh = new THREE.Mesh(glowGeo, glowMat);
-          phoneBuzzGlowMesh.position.set(0, 0, phoneD * 0.5 + 0.004);
-          phoneBuzzGlowMesh.frustumCulled = false;
-          phoneGroup.add(phoneBuzzGlowMesh);
-        }
-
-        phoneBackTexture = makePhoneBackTexture(THREE);
-        if (phoneBackTexture) textures.push(phoneBackTexture);
-        const backGeo = new THREE.PlaneGeometry(phoneW * 0.92, phoneH * 0.94);
-        const backMat = new THREE.MeshStandardMaterial({
-          color: phoneBackTexture ? 0xffffff : 0xaab6cc,
-          map: phoneBackTexture || null,
-          roughness: 0.36,
-          metalness: 0.42,
-          emissive: 0x1c2333,
-          emissiveIntensity: 0.25
-        });
-        geometries.push(backGeo);
-        materials.push(backMat);
-        phoneBackMesh = new THREE.Mesh(backGeo, backMat);
-        phoneBackMesh.name = "ws-colead-phone-back";
-        phoneBackMesh.position.set(0, 0, -(phoneD * 0.5 + 0.0062));
-        phoneBackMesh.rotation.set(0, Math.PI, 0);
-        phoneBackMesh.frustumCulled = false;
-        phoneGroup.add(phoneBackMesh);
-      }
-
-      const camIslandShape = makeRoundedRectShape(THREE, 0.088, 0.118, 0.018);
-      const camIslandGeo = new THREE.ExtrudeGeometry(camIslandShape, {
-        depth: 0.012,
-        bevelEnabled: true,
-        bevelThickness: 0.003,
-        bevelSize: 0.002,
-        bevelSegments: 2,
-        curveSegments: 6
-      });
-      const camIslandMat = new THREE.MeshStandardMaterial({
-        color: 0x181c24,
-        roughness: 0.22,
-        metalness: 0.65,
-        emissive: 0x0a0d14,
-        emissiveIntensity: 0.2
-      });
-      geometries.push(camIslandGeo);
-      materials.push(camIslandMat);
-      phoneCameraBumpMesh = new THREE.Mesh(camIslandGeo, camIslandMat);
-      phoneCameraBumpMesh.name = "ws-colead-phone-camera";
-      phoneCameraBumpMesh.position.set(0.036, 0.098, -(phoneD * 0.5 + 0.017));
-      phoneCameraBumpMesh.frustumCulled = false;
-      phoneGroup.add(phoneCameraBumpMesh);
-
-      if (typeof THREE.CylinderGeometry === "function") {
-        const lensGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.008, 16);
-        const lensMat = new THREE.MeshStandardMaterial({
-          color: 0x67e8f9,
-          roughness: 0.12,
-          metalness: 0.85,
-          emissive: 0x1e40af,
-          emissiveIntensity: 0.55
-        });
-        const flashGeo = new THREE.CylinderGeometry(0.009, 0.009, 0.006, 12);
-        const flashMat = new THREE.MeshStandardMaterial({
-          color: 0xfef08a,
-          roughness: 0.2,
-          metalness: 0.1,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 0.45
-        });
-        geometries.push(lensGeo, flashGeo);
-        materials.push(lensMat, flashMat);
-
-        // Polished lens rims + dark sapphire glass discs (back faces -Z).
-        const hasRim = typeof THREE.TorusGeometry === "function" && typeof THREE.CircleGeometry === "function";
-        const rimGeo = hasRim ? new THREE.TorusGeometry(0.0235, 0.0034, 8, 24) : null;
-        const rimMat = hasRim ? new THREE.MeshStandardMaterial({ color: 0xd6dde9, roughness: 0.18, metalness: 0.92 }) : null;
-        const glassGeo = hasRim ? new THREE.CircleGeometry(0.0145, 20) : null;
-        const glassMat = hasRim ? new THREE.MeshStandardMaterial({ color: 0x0b1020, roughness: 0.06, metalness: 0.6, emissive: 0x10204a, emissiveIntensity: 0.4 }) : null;
-        if (hasRim) {
-          geometries.push(rimGeo, glassGeo);
-          materials.push(rimMat, glassMat);
-        }
-        for (const ly of [0.126, 0.072]) {
-          const lens = new THREE.Mesh(lensGeo, lensMat);
-          lens.rotation.set(Math.PI * 0.5, 0, 0);
-          lens.position.set(0.052, ly, -(phoneD * 0.5 + 0.021));
-          lens.frustumCulled = false;
-          phoneGroup.add(lens);
-          if (hasRim) {
-            const ring = new THREE.Mesh(rimGeo, rimMat);
-            ring.position.set(0.052, ly, -(phoneD * 0.5 + 0.0252));
-            ring.frustumCulled = false;
-            const glass = new THREE.Mesh(glassGeo, glassMat);
-            glass.rotation.set(0, Math.PI, 0);
-            glass.position.set(0.052, ly, -(phoneD * 0.5 + 0.0253));
-            glass.frustumCulled = false;
-            phoneGroup.add(ring, glass);
-          }
-        }
-        const flash = new THREE.Mesh(flashGeo, flashMat);
-        flash.rotation.set(Math.PI * 0.5, 0, 0);
-        flash.position.set(0.014, 0.099, -(phoneD * 0.5 + 0.020));
-        flash.frustumCulled = false;
-        phoneGroup.add(flash);
-      }
-
-      // Soft contact shadow grounding the desk phone (fades when held or flipped).
-      shadowTexture = makeContactShadowTexture(THREE);
-      if (shadowTexture && typeof THREE.PlaneGeometry === "function" && typeof THREE.MeshBasicMaterial === "function") {
-        textures.push(shadowTexture);
-        const shadowGeo = new THREE.PlaneGeometry(phoneW * 1.55, phoneH * 1.22);
-        const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, map: shadowTexture, transparent: true, opacity: 0.3, depthWrite: false });
-        shadowMat.userData = { studioOpacity: 0.3 };
-        geometries.push(shadowGeo);
-        materials.push(shadowMat);
-        phoneShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-        phoneShadowMesh.name = "ws-colead-contact-shadow";
-        phoneShadowMesh.userData.contactShadow = true;
-        phoneShadowMesh.position.set(0.012, -0.024, -(phoneD * 0.5 + 0.034));
-        phoneShadowMesh.renderOrder = -1;
-        phoneShadowMesh.frustumCulled = false;
-        phoneGroup.add(phoneShadowMesh);
-      }
-
+      // Werkschaft CI field smartphone ("ws-colead-phone").
+      phoneModel = M.buildPhoneModel(THREE, kit);
+      phoneGroup = phoneModel.group;
+      phoneScreenMesh = phoneModel.screen;
+      phoneBuzzGlowMesh = phoneModel.glow;
+      phoneShadowMesh = phoneModel.shadow;
       scene.add(phoneGroup);
+
+      // Studio theme hooks (createStudioLighting.attachPropEnvironment registers
+      // them); a disposed prop answers false so the studio prunes the hook.
+      laptopGroup.userData.onStudioTheme = mode => (laptopModel ? (M.applyLaptopTheme(laptopModel, mode), true) : false);
+      phoneGroup.userData.onStudioTheme = mode => (phoneModel ? (M.applyPhoneTheme(THREE, kit, phoneModel, mode), true) : false);
+
+      const lapStats = M.countTriangles(laptopGroup);
+      const phoneStats = M.countTriangles(phoneGroup);
+      propStats = {
+        triangles: lapStats.triangles + phoneStats.triangles,
+        laptopTriangles: lapStats.triangles,
+        phoneTriangles: phoneStats.triangles,
+        drawCalls: lapStats.drawCalls + phoneStats.drawCalls,
+        textures: textures.length
+      };
       applyAccentVisuals(accentHex);
     }
 
@@ -820,27 +536,38 @@
 
       phoneScreenGlow = damp(phoneScreenGlow, targetPhoneGlow, 10.0, dt);
       if (phoneScreenMesh?.material) {
-        phoneScreenMesh.material.emissiveIntensity = phoneScreenGlow;
+        // Textured HUD: keep a lit floor and cap highlights below clipping.
+        phoneScreenMesh.material.emissiveIntensity = phoneScreenMesh.material.emissiveMap
+          ? clamp(0.42 + phoneScreenGlow * 0.55, 0.3, 1.05)
+          : phoneScreenGlow;
       }
       if (phoneBuzzGlowMesh?.material) {
         phoneBuzzGlowMesh.material.opacity = damp(phoneBuzzGlowMesh.material.opacity ?? 0, targetBuzzRingAlpha, 12.0, dt);
       }
 
-      const goalRgb = hexToRgb(accentHex);
+      if (accentHex !== goalAccentHex) {
+        goalAccentHex = accentHex;
+        goalAccentRgb = hexToRgb(accentHex);
+      }
       const colA = dampAlpha(9.0, dt);
-      bounceColorRgb = [
-        bounceColorRgb[0] + (goalRgb[0] - bounceColorRgb[0]) * colA,
-        bounceColorRgb[1] + (goalRgb[1] - bounceColorRgb[1]) * colA,
-        bounceColorRgb[2] + (goalRgb[2] - bounceColorRgb[2]) * colA
-      ];
+      for (let i = 0; i < 3; i++) bounceColorRgb[i] += (goalAccentRgb[i] - bounceColorRgb[i]) * colA;
       if (screenLight?.color?.setHex) {
-        screenLight.color.setHex(mixRgbToHex([224, 236, 255], bounceColorRgb, 0.26));
+        screenLight.color.setHex(mixRgbToHex(SCREEN_BOUNCE_BASE, bounceColorRgb, 0.26));
       }
 
       screenGlow = damp(screenGlow, targetGlow, 6.0, dt);
       if (screenLight) screenLight.intensity = screenGlow;
-      if (emblemMesh?.material) {
-        emblemMesh.material.opacity = damp(emblemMesh.material.opacity ?? emblemTarget, emblemTarget, 6.0, dt);
+
+      // CI telemetry: crest glow, hinge LED strip/pip and the rear phone status cue.
+      const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.2) : 0.016;
+      telemetryClock += safeDt;
+      emblemLevel = damp(emblemLevel, Number.isFinite(emblemTarget) ? emblemTarget : 0.88, 6.0, dt);
+      telemetryState = C.vrmPropModels?.classifyTelemetry?.(emblemTarget) || "idle";
+      if (laptopModel) {
+        C.vrmPropModels.animateLaptop(laptopModel, { state: telemetryState, clock: telemetryClock, level: emblemLevel, accentRgb: ledAccentRgb });
+      }
+      if (phoneModel) {
+        C.vrmPropModels.animatePhone(phoneModel, { buzz: phoneBuzzGlowMesh?.material?.opacity ?? 0, clock: telemetryClock });
       }
     }
 
@@ -914,6 +641,9 @@
         phoneScreenGlow,
         hasLaptopProp: !!laptopGroup,
         hasPhoneProp: !!phoneGroup,
+        telemetry: telemetryState,
+        phoneScreenTheme: phoneModel?.screenMode || null,
+        propStats: { ...propStats, textures: textures.length },
         palmGrip
       };
     }
@@ -922,16 +652,18 @@
       if (laptopGroup && scene) scene.remove(laptopGroup);
       if (phoneGroup && scene) scene.remove(phoneGroup);
       if (screenLight && scene) scene.remove(screenLight);
+      if (laptopGroup) delete laptopGroup.userData.onStudioTheme;
+      if (phoneGroup) delete phoneGroup.userData.onStudioTheme;
       for (const g of geometries) { try { g.dispose?.(); } catch (_) { /* ignore */ } }
       for (const m of materials) { try { m.dispose?.(); } catch (_) { /* ignore */ } }
       for (const tx of textures) { try { tx.dispose?.(); } catch (_) { /* ignore */ } }
       geometries.length = 0;
       materials.length = 0;
       textures.length = 0;
-      laptopGroup = lidMesh = rimMesh = emblemMesh = null;
-      phoneGroup = phoneBodyMesh = phoneScreenMesh = phoneBackMesh = phoneCameraBumpMesh = phoneBuzzGlowMesh = null;
-      screenLight = lidTexture = emblemTexture = phoneScreenTexture = phoneBackTexture = null;
-      hingeAccentMesh = phoneShadowMesh = shadowTexture = null;
+      laptopGroup = lidMesh = laptopModel = null;
+      phoneGroup = phoneScreenMesh = phoneBuzzGlowMesh = phoneModel = null;
+      screenLight = phoneShadowMesh = null;
+      propStats = { triangles: 0, drawCalls: 0, textures: 0 };
       palmGrip.mode = "none";
       palmGrip.weight = 0;
       lastFraming = null;

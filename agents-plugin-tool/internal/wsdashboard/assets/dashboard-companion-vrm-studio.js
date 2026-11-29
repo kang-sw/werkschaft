@@ -215,6 +215,15 @@
     let envFailed = false;
     const envMaterials = new Set();
     const shadowMaterials = new Set();
+    // Prop roots may expose userData.onStudioTheme(mode, preset); a hook that
+    // returns false (its prop was disposed) is pruned.
+    const themeHooks = new Set();
+
+    function runThemeHook(fn, m, p) {
+      let keep = true;
+      try { keep = fn(m, p) !== false; } catch (_) { keep = true; }
+      if (!keep) themeHooks.delete(fn);
+    }
 
     const mk = (Ctor, a, b, c) => (typeof Ctor === "function" ? new Ctor(a, b, c) : null);
     const key = mk(THREE?.DirectionalLight, 0xffffff, 1);
@@ -251,6 +260,7 @@
         hemi.intensity = p.hemi.intensity;
       }
       applyPresetToMaterials(p);
+      for (const fn of [...themeHooks]) runThemeHook(fn, m, p);
       opts.onThemeChange?.(m, p);
       return mode;
     }
@@ -308,6 +318,11 @@
       const preset = STUDIO_PRESETS[mode || "dark"];
       const env = ensureEnvironment();
       for (const root of roots) {
+        const hook = root?.userData?.onStudioTheme;
+        if (typeof hook === "function" && !themeHooks.has(hook)) {
+          themeHooks.add(hook);
+          runThemeHook(hook, mode || "dark", preset);
+        }
         if (!root || typeof root.traverse !== "function") continue;
         root.traverse(obj => {
           const mat = obj?.material;
@@ -343,6 +358,7 @@
         hemiIntensity: hemi ? hemi.intensity : p.hemi.intensity,
         envReady: !!envTexture,
         envMaterialCount: envMaterials.size,
+        themeHookCount: themeHooks.size,
         shadowOpacity: p.shadowOpacity,
         lightCount: lights.length
       };
@@ -360,6 +376,7 @@
       for (const m of envMaterials) { if (m.envMap === envTexture) m.envMap = null; }
       envMaterials.clear();
       shadowMaterials.clear();
+      themeHooks.clear();
       // WebGLRenderTarget.dispose releases the FBO and its texture together.
       try {
         if (envTarget && typeof envTarget.dispose === "function") envTarget.dispose();
@@ -452,204 +469,6 @@
     return out;
   }
 
-  // ---------------------------------------------------------------------------
-  // Procedural prop textures (MToon/Standard-compatible sRGB canvas textures)
-  // ---------------------------------------------------------------------------
-  function makeCanvas(w, h) {
-    if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
-    const canvas = document.createElement("canvas");
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext?.("2d");
-    if (!ctx || typeof ctx.createLinearGradient !== "function" || typeof ctx.fillRect !== "function") return null;
-    return { canvas, ctx };
-  }
-
-  function toTexture(THREE, canvas) {
-    const tex = new THREE.CanvasTexture(canvas);
-    if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
-    if (typeof THREE.LinearMipmapLinearFilter !== "undefined") tex.minFilter = THREE.LinearMipmapLinearFilter;
-    tex.anisotropy = 4;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  function roundRectPath(ctx, x, y, w, h, r) {
-    const rr = Math.min(r, w * 0.5, h * 0.5);
-    ctx.beginPath();
-    ctx.moveTo(x + rr, y);
-    ctx.lineTo(x + w - rr, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
-    ctx.lineTo(x + w, y + h - rr);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-    ctx.lineTo(x + rr, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
-    ctx.lineTo(x, y + rr);
-    ctx.quadraticCurveTo(x, y, x + rr, y);
-    ctx.closePath();
-  }
-
-  // Brushed anodized dark-slate lid with a chamfered specular perimeter.
-  function makeLidTexture(THREE) {
-    if (typeof THREE?.CanvasTexture !== "function") return null;
-    const c = makeCanvas(512, 320);
-    if (!c) return null;
-    const { canvas, ctx } = c;
-    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
-    grad.addColorStop(0.0, "#3d4658");
-    grad.addColorStop(0.04, "#2f3645");
-    grad.addColorStop(0.30, "#262b38");
-    grad.addColorStop(0.76, "#1f242f");
-    grad.addColorStop(1.0, "#171a22");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const sheen = ctx.createLinearGradient(0, 0, canvas.width, 0);
-    sheen.addColorStop(0.0, "rgba(185, 205, 240, 0.03)");
-    sheen.addColorStop(0.28, "rgba(215, 228, 252, 0.11)");
-    sheen.addColorStop(0.52, "rgba(235, 244, 255, 0.17)");
-    sheen.addColorStop(0.76, "rgba(210, 224, 248, 0.09)");
-    sheen.addColorStop(1.0, "rgba(185, 205, 240, 0.03)");
-    ctx.fillStyle = sheen;
-    ctx.fillRect(0, 0, canvas.width, 54);
-
-    ctx.fillStyle = "rgba(255, 255, 255, 0.016)";
-    for (let y = 4; y < canvas.height; y += 3) ctx.fillRect(0, y, canvas.width, 1);
-
-    // Chamfered perimeter: bright top bevel, soft side bevels, darker bottom lip.
-    const rim = ctx.createLinearGradient(24, 0, canvas.width - 24, 0);
-    rim.addColorStop(0.0, "rgba(164, 184, 220, 0.22)");
-    rim.addColorStop(0.5, "rgba(230, 240, 255, 0.56)");
-    rim.addColorStop(1.0, "rgba(164, 184, 220, 0.22)");
-    ctx.fillStyle = rim;
-    ctx.fillRect(14, 2, canvas.width - 28, 3);
-    if (typeof ctx.strokeRect === "function") {
-      ctx.strokeStyle = "rgba(196, 210, 236, 0.16)";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(5, 5, canvas.width - 10, canvas.height - 10);
-    }
-    ctx.fillStyle = "rgba(6, 8, 12, 0.32)";
-    ctx.fillRect(10, canvas.height - 6, canvas.width - 20, 4);
-    return toTexture(THREE, canvas);
-  }
-
-  // Soft radial halo texture for the center-upper accent emblem pill.
-  function makeEmblemGlowTexture(THREE) {
-    if (typeof THREE?.CanvasTexture !== "function") return null;
-    const c = makeCanvas(128, 64);
-    if (!c || typeof c.ctx.createRadialGradient !== "function" || typeof c.ctx.beginPath !== "function") return null;
-    const { canvas, ctx } = c;
-    ctx.clearRect?.(0, 0, 128, 64);
-    const halo = ctx.createRadialGradient(64, 32, 3, 64, 32, 54);
-    halo.addColorStop(0.0, "rgba(255, 255, 255, 0.92)");
-    halo.addColorStop(0.28, "rgba(255, 255, 255, 0.45)");
-    halo.addColorStop(0.62, "rgba(255, 255, 255, 0.12)");
-    halo.addColorStop(1.0, "rgba(255, 255, 255, 0.0)");
-    ctx.fillStyle = halo;
-    ctx.fillRect(0, 0, 128, 64);
-    roundRectPath(ctx, 42, 26, 44, 12, 6);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.96)";
-    ctx.fill();
-    return toTexture(THREE, canvas);
-  }
-
-  // Crisp 2x OLED chat preview: true-black panel, status bar, punch-hole camera,
-  // chat bubbles with avatar dots, and a composer pill.
-  function makePhoneScreenTexture(THREE) {
-    if (typeof THREE?.CanvasTexture !== "function") return null;
-    const c = makeCanvas(256, 512);
-    if (!c) return null;
-    const { canvas, ctx } = c;
-    const bg = ctx.createLinearGradient(0, 0, 0, 512);
-    bg.addColorStop(0.0, "#0d1220");
-    bg.addColorStop(0.5, "#090d17");
-    bg.addColorStop(1.0, "#05070d");
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 256, 512);
-    const hasPath = typeof ctx.beginPath === "function" && typeof ctx.fill === "function";
-    const pill = (x, y, w, h, r, style) => {
-      ctx.fillStyle = style;
-      if (hasPath && typeof ctx.quadraticCurveTo === "function") { roundRectPath(ctx, x, y, w, h, r); ctx.fill(); }
-      else ctx.fillRect(x, y, w, h);
-    };
-    const dot = (x, y, r, style) => {
-      ctx.fillStyle = style;
-      if (hasPath && typeof ctx.arc === "function") { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
-      else ctx.fillRect(x - r, y - r, r * 2, r * 2);
-    };
-    // Status bar + punch-hole camera.
-    pill(20, 18, 34, 8, 4, "rgba(226, 234, 250, 0.78)");
-    pill(196, 18, 40, 8, 4, "rgba(226, 234, 250, 0.62)");
-    dot(128, 22, 7, "#000000");
-    dot(128, 22, 3, "rgba(80, 110, 170, 0.55)");
-    // Chat header.
-    dot(36, 64, 14, "#7aa2ff");
-    pill(58, 54, 92, 9, 4, "rgba(236, 242, 255, 0.92)");
-    pill(58, 68, 60, 7, 3, "rgba(160, 176, 204, 0.6)");
-    ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
-    ctx.fillRect(14, 92, 228, 1);
-    // Incoming / outgoing bubbles.
-    pill(18, 110, 168, 46, 16, "#1f2a40");
-    pill(30, 124, 128, 7, 3, "rgba(232, 238, 250, 0.9)");
-    pill(30, 138, 92, 7, 3, "rgba(232, 238, 250, 0.62)");
-    pill(82, 172, 156, 40, 16, "#3b6fe0");
-    pill(96, 186, 124, 7, 3, "rgba(255, 255, 255, 0.95)");
-    pill(18, 228, 140, 34, 16, "#1f2a40");
-    pill(30, 241, 104, 7, 3, "rgba(232, 238, 250, 0.82)");
-    pill(118, 278, 120, 54, 16, "#f6e4ad");
-    pill(132, 292, 84, 7, 3, "rgba(60, 50, 34, 0.9)");
-    pill(132, 306, 58, 7, 3, "rgba(60, 50, 34, 0.7)");
-    // Typing indicator.
-    pill(18, 348, 62, 28, 14, "#1f2a40");
-    dot(36, 362, 4, "rgba(200, 214, 240, 0.85)");
-    dot(49, 362, 4, "rgba(200, 214, 240, 0.6)");
-    dot(62, 362, 4, "rgba(200, 214, 240, 0.4)");
-    // Composer + home indicator.
-    pill(16, 448, 190, 30, 15, "rgba(255, 255, 255, 0.09)");
-    dot(224, 463, 15, "#7aa2ff");
-    pill(92, 496, 72, 5, 3, "rgba(255, 255, 255, 0.55)");
-    return toTexture(THREE, canvas);
-  }
-
-  // Satin metallic back shell with brushed grain and a subtle logo disc.
-  function makePhoneBackTexture(THREE) {
-    if (typeof THREE?.CanvasTexture !== "function") return null;
-    const c = makeCanvas(128, 256);
-    if (!c) return null;
-    const { canvas, ctx } = c;
-    const grad = ctx.createLinearGradient(0, 0, 128, 256);
-    grad.addColorStop(0.0, "#c8d2e6");
-    grad.addColorStop(0.45, "#9eaac2");
-    grad.addColorStop(1.0, "#76829c");
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 128, 256);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.035)";
-    for (let y = 2; y < 256; y += 3) ctx.fillRect(0, y, 128, 1);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
-    if (typeof ctx.arc === "function" && typeof ctx.beginPath === "function") {
-      ctx.beginPath();
-      ctx.arc(64, 134, 16, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    return toTexture(THREE, canvas);
-  }
-
-  // Soft elliptical radial falloff used by prop contact shadows.
-  function makeContactShadowTexture(THREE) {
-    if (typeof THREE?.CanvasTexture !== "function") return null;
-    const c = makeCanvas(128, 128);
-    if (!c || typeof c.ctx.createRadialGradient !== "function") return null;
-    const { canvas, ctx } = c;
-    ctx.clearRect?.(0, 0, 128, 128);
-    const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-    g.addColorStop(0.0, "rgba(0, 0, 0, 1)");
-    g.addColorStop(0.45, "rgba(0, 0, 0, 0.55)");
-    g.addColorStop(1.0, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 128, 128);
-    return toTexture(THREE, canvas);
-  }
-
   Object.assign(C, {
     vrmStudio: {
       HEADROOM_RATIO,
@@ -664,13 +483,7 @@
       createStudioLighting,
       createPalmProbe,
       samplePalmProbe,
-      measureSlotPoints,
-      roundRectPath,
-      makeLidTexture,
-      makeEmblemGlowTexture,
-      makePhoneScreenTexture,
-      makePhoneBackTexture,
-      makeContactShadowTexture
+      measureSlotPoints
     }
   });
 })(window.WsCompanion);
