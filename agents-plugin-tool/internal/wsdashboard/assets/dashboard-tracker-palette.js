@@ -327,7 +327,7 @@
   // follows (a frame shown again, a reconnect) revalidates what the page
   // holds, so an unchanged store answers it with 304s.
   function trackerNudge(rev) {
-    if (!window.WsTracker || !window.fetch) return;
+    if (compact || !window.WsTracker || !window.fetch) return;
     if (tkBusy) { tkNudgedRev = rev; return; }
     if (rev === tkLastRev) return;
     tkLastRev = rev;

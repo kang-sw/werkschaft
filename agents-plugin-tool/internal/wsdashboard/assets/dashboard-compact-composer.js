@@ -66,18 +66,6 @@
     n = Math.min(100, Math.max(0, n));
     return { pct: Math.round(n), tone: n >= 80 ? "fail" : n >= 60 ? "warn" : "ok", dash: RING_C, offset: RING_C * (1 - n / 100) };
   }
-  var LIMITS = { minW: 320, maxW: 560, minH: 360, maxH: 680 };
-  // clampSize keeps a resized panel inside its limits and the viewport.
-  function clampSize(w, h, viewport, margin, limits) {
-    var L = limits || LIMITS, m = margin == null ? 12 : margin;
-    var vw = Number(viewport && viewport.width) || 1280, vh = Number(viewport && viewport.height) || 800;
-    var upW = Math.min(L.maxW, Math.max(260, vw - m * 2)), upH = Math.min(L.maxH, Math.max(280, vh - m * 2));
-    var loW = Math.min(L.minW, upW), loH = Math.min(L.minH, upH);
-    return {
-      width: Math.round(Math.min(upW, Math.max(loW, Number(w) || loW))),
-      height: Math.round(Math.min(upH, Math.max(loH, Number(h) || loH)))
-    };
-  }
   function tr(key, fallback) {
     var args = Array.prototype.slice.call(arguments, 2), s = key;
     if (typeof global.wsT === "function") {
@@ -551,7 +539,7 @@
   global.WsCompactComposer = {
     create: create, adoptReal: adoptReal,
     compactTier: compactTier, effortLabel: effortLabel, harnessCode: harnessCode, fitSuffix: fitSuffix,
-    ringState: ringState, clampSize: clampSize, canvasMeasure: canvasMeasure,
-    RING_CIRCUMFERENCE: RING_C, LIMITS: LIMITS
+    ringState: ringState, canvasMeasure: canvasMeasure,
+    RING_CIRCUMFERENCE: RING_C
   };
 })(typeof window !== "undefined" ? window : globalThis);

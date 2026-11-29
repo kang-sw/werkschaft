@@ -913,36 +913,70 @@
 }
 
 /* Resize grips: the top edge, the outer side (opposite the caret) and the
-   outer corner. They sit inside the popup's clip, over its own border. */
+   outer corner. They sit inside the popup's clip, over its own edge, above the
+   Brain frame. Borderless: a quiet tonal pill appears on hover/focus/drag. */
 .ws-cm-grip {
   position: absolute;
-  z-index: 3;
+  z-index: 5;
   touch-action: none;
   outline: none;
 }
 
+.ws-cm-grip::after {
+  content: "";
+  position: absolute;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wb-fg) 34%, transparent);
+  opacity: 0;
+  transition: opacity .14s ease;
+}
+
 .ws-cm-grip[data-edge="top"] {
   top: 0;
-  left: 16px;
-  right: 16px;
-  height: 6px;
+  left: 20px;
+  right: 20px;
+  height: 10px;
   cursor: ns-resize;
 }
 
+.ws-cm-grip[data-edge="top"]::after {
+  top: 3px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+}
+
 .ws-cm-grip[data-edge="side"] {
-  top: 16px;
-  bottom: 16px;
+  top: 20px;
+  bottom: 20px;
   right: 0;
-  width: 6px;
+  width: 10px;
   cursor: ew-resize;
+}
+
+.ws-cm-grip[data-edge="side"]::after {
+  top: calc(50% - 18px);
+  right: 3px;
+  width: 4px;
+  height: 36px;
 }
 
 .ws-cm-grip[data-edge="corner"] {
   top: 0;
   right: 0;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   cursor: nesw-resize;
+}
+
+.ws-cm-grip[data-edge="corner"]::after {
+  top: 5px;
+  right: 5px;
+  width: 9px;
+  height: 9px;
+  border-radius: 2px 6px 2px 2px;
+  background: none;
+  box-shadow: inset -2px 2px 0 color-mix(in srgb, var(--wb-fg) 40%, transparent);
 }
 
 .ws-cm-caret[data-side="left"] ~ .ws-cm-grip[data-edge="side"],
@@ -957,19 +991,47 @@
   right: auto;
 }
 
+.ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="side"]::after {
+  left: 3px;
+  right: auto;
+}
+
 .ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="corner"] {
   cursor: nwse-resize;
 }
 
-.ws-cm-grip:hover,
-.ws-cm-grip:focus-visible,
-.ws-cm-resizing .ws-cm-grip {
-  background: color-mix(in srgb, var(--wb-primary) 28%, transparent);
+.ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="corner"]::after {
+  left: 5px;
+  right: auto;
+  border-radius: 6px 2px 2px 2px;
+  box-shadow: inset 2px 2px 0 color-mix(in srgb, var(--wb-fg) 40%, transparent);
 }
 
+.ws-cm-grip:hover::after,
+.ws-cm-grip:focus-visible::after,
+.ws-cm-resizing .ws-cm-grip::after {
+  opacity: 1;
+}
+
+.ws-cm-grip:focus-visible::after {
+  background-color: var(--wb-primary);
+}
+
+/* While a drag runs the popup stops transitioning and the Brain frame stops
+   taking pointer events, so no move or up is ever swallowed by the iframe. */
 .ws-cm-resizing {
   transition: none;
   user-select: none;
+}
+
+.ws-cm-resizing .ws-cm-frame {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-cm-grip::after {
+    transition: none;
+  }
 }
 
 /* Compact Brain Session Frame Embed (/s/<brainRid>?frame=1&compact=1) */

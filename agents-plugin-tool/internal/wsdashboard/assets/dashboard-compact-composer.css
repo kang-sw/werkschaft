@@ -139,7 +139,13 @@
 :root[data-compact="1"] .composer > .crow { grid-area: row; }
 :root[data-compact="1"] .composer > .cfoot { grid-area: foot; min-width: 0; padding-top: 0; flex-wrap: nowrap; overflow: hidden; align-items: center; height: 24px; gap: 3px; }
 :root[data-compact="1"] .composer > .cimgs, :root[data-compact="1"] .composer > .cchips { grid-column: 1 / -1; }
-:root[data-compact="1"] .composer > [data-region="ctx"] { grid-area: ctx; align-self: center; justify-self: end; padding: 0; width: auto; }
+/* The ctx region is an inline-size container on the session page, which makes
+   its intrinsic width 0 and leaves the auto column empty: the ring then spills
+   past the card's right edge. Here it is a plain content-sized cell that never
+   shrinks, so the ring is always fully inside the card; the pills give way. */
+:root[data-compact="1"] .composer > [data-region="ctx"] { grid-area: ctx; align-self: center; justify-self: end; padding: 0; width: auto; container-type: normal; flex: none; min-width: 0; margin-left: 6px; }
+:root[data-compact="1"] .composer .sb-native { display: none; }
+:root[data-compact="1"] .composer .sb.sb-top { flex-wrap: nowrap; padding: 0; gap: 0; }
 :root[data-compact="1"] .composer .cbadges { top: 0; bottom: auto; left: 10px; right: 10px; }
 :root[data-compact="1"] .composer .cfield { background: var(--cc-well); border-radius: 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); }
 :root[data-compact="1"] .composer .cfield:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 72%, transparent); }
@@ -148,6 +154,10 @@
 :root[data-compact="1"] .composer .cvox { width: 24px; height: 24px; border-radius: 50%; }
 :root[data-compact="1"] .composer .fpills { display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; }
 :root[data-compact="1"] .composer .fpill-wrap { min-width: 0; flex: 0 1 auto; }
+/* the long model name gives way first; the short effort pill keeps its label */
+:root[data-compact="1"] .composer .fpill-wrap:has(> .fpill[data-pop="effort"]) { flex: none; }
+:root[data-compact="1"] .composer[data-cc-tier="narrow"] > .cfoot { gap: 2px; }
+:root[data-compact="1"] .composer[data-cc-tier="narrow"] .fpill { padding: 0 4px; }
 :root[data-compact="1"] .composer .fpill { height: 22px; min-width: 0; max-width: 100%; font-size: 11px; padding: 0 6px; border: 0; background: transparent; }
 :root[data-compact="1"] .composer .fpill .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
 :root[data-compact="1"] .composer .sb-ctx { cursor: help; gap: 4px; min-width: 0; flex: none; }

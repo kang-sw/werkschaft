@@ -7,15 +7,19 @@
   // Three grips on the popup's free edges: the top edge, the outer side
   // (opposite the anchor caret) and the outer corner. A drag only moves
   // in-memory state: pointermove records the pointer, one rAF per frame clamps
-  // the size (320..560 x 360..680 inside the viewport) and asks the host to
-  // reposition. The size is written to localStorage once, on pointerup (or on
-  // a discrete keyboard step), never while frames are in flight.
+  // the size (320..760 wide, 340..85vh tall, 12px inside the viewport) and asks
+  // the host to reposition. While a drag runs the popup carries
+  // ws-cm-resizing, which also shields the Brain iframe from pointer events.
+  // The size is written to localStorage once, on pointerup (or on a discrete
+  // keyboard step), never while frames are in flight. A double click on a grip
+  // resets that axis (the corner both) to the default and forgets the stored size.
   // ============================================================================
 
   var KEY = "ws.companion.messenger.size";
   var STEP = 16;
   var MARGIN = 12;
   var DEFAULTS = { width: 360, height: 540 };
+  var MIN_W = 320, MAX_W = 760, MIN_H = 340, MAX_H_FRAC = 0.85;
 
   function label(key, fallback) {
     if (typeof global.wsT === "function") {
@@ -27,16 +31,15 @@
     return fallback;
   }
 
-  // clampSize defers to the shared composer module's limits; without it the
-  // same limits apply here.
+  // clampSize keeps a size inside 320..min(760, vw-24) x 340..min(85vh, vh-24);
+  // a viewport smaller than the minimum shrinks the minimum with it.
   function clampSize(w, h, viewport) {
-    var cc = global.WsCompactComposer;
-    if (cc && typeof cc.clampSize === "function") return cc.clampSize(w, h, viewport, MARGIN);
     var vw = Number(viewport && viewport.width) || 1280, vh = Number(viewport && viewport.height) || 800;
-    var upW = Math.min(560, Math.max(260, vw - MARGIN * 2)), upH = Math.min(680, Math.max(280, vh - MARGIN * 2));
+    var upW = Math.min(MAX_W, Math.max(260, vw - MARGIN * 2));
+    var upH = Math.min(Math.floor(vh * MAX_H_FRAC), Math.max(280, vh - MARGIN * 2));
     return {
-      width: Math.round(Math.min(upW, Math.max(Math.min(320, upW), Number(w) || 320))),
-      height: Math.round(Math.min(upH, Math.max(Math.min(360, upH), Number(h) || 360)))
+      width: Math.round(Math.min(upW, Math.max(Math.min(MIN_W, upW), Number(w) || MIN_W))),
+      height: Math.round(Math.min(upH, Math.max(Math.min(MIN_H, upH), Number(h) || MIN_H)))
     };
   }
 
@@ -75,6 +78,15 @@
       size = next;
       if (o.onResize) o.onResize(size);
       return true;
+    }
+    // reset puts the grip's axis (the corner: both) back to the default size; a
+    // fully default size is not kept in storage, so it follows future defaults
+    function reset(edge) {
+      var def = clampSize(DEFAULTS.width, DEFAULTS.height, viewport());
+      apply(edge === "top" ? size.width : def.width, edge === "side" ? size.height : def.height);
+      if (size.width === def.width && size.height === def.height) {
+        try { if (storage) storage.removeItem(KEY); } catch (_) { /* storage may be unavailable */ }
+      } else persist();
     }
     function side() { return o.getSide ? o.getSide() : "left"; }
     // outer-side direction: +1 grows with the pointer moving right
@@ -135,7 +147,9 @@
       function up(e) { if (mine(e)) release(true); }
       function cancel(e) { if (mine(e)) release(false); }
       function lost(e) { if (mine(e)) release(false); }
+      function dbl(e) { e.preventDefault(); reset(edge); }
       function key_(e) {
+        if (e.key === "Home") { e.preventDefault(); reset(edge); return; }
         var dx = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
         var dy = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
         if (!dx && !dy) return;
@@ -150,7 +164,9 @@
       g.addEventListener("pointercancel", cancel);
       g.addEventListener("lostpointercapture", lost);
       g.addEventListener("keydown", key_);
+      g.addEventListener("dblclick", dbl);
       off.push(function () {
+        g.removeEventListener("dblclick", dbl);
         g.removeEventListener("pointerdown", down);
         g.removeEventListener("pointermove", move);
         g.removeEventListener("pointerup", up);

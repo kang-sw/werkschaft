@@ -243,7 +243,8 @@
       });
     });
   }
-  if (!shell) trackerStart();
+  // the compact Messenger embed never mounts the tracker drawer
+  if (!shell && !compact) trackerStart();
   window.addEventListener("werkschaft-update-ready", desktopUpdate);
   desktopUpdate();
   jankMenuMount();
