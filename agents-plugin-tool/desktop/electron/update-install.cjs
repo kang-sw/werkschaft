@@ -5,6 +5,7 @@
 // the folder needs privileges); the plugin removes no quarantine attribute,
 // so neither does this. Windows: write the installer to a temp file and start
 // it with the plugin's passive-update arguments; the caller then quits.
+const childProcess = require('node:child_process');
 const nodeFs = require('node:fs');
 const nodeOs = require('node:os');
 const path = require('node:path');
@@ -25,12 +26,29 @@ function macBundlePath(execPath) {
   return bundle;
 }
 
+// The per-user key the Tauri MSI (v0.54.0) wrote; the NSIS layout is told
+// apart by its uninstaller instead.
+const LEGACY_MSI_KEY = 'HKCU\\Software\\werkschaft\\Werkschaft';
+
+// Whether a registry key exists (`reg query` exits 0). Only on a Windows
+// host; anything else, or any failure, is false.
+function registryKeyExists(key, { execFileSync = childProcess.execFileSync, env = process.env, hostPlatform = process.platform } = {}) {
+  if (hostPlatform !== 'win32') return false;
+  const reg = path.win32.join(env.SystemRoot || env.SYSTEMROOT || 'C:\\Windows', 'System32', 'reg.exe');
+  try {
+    execFileSync(reg, ['query', key], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    return true;
+  } catch { return false; }
+}
+
 // Tauri baked the bundle type into the binary at bundling time. The Electron
 // package states it in `<resources>/bundle-type` (`app`, `nsis` or `msi`);
-// without that marker a macOS `.app` layout counts as `app`, and a Windows
-// install with the NSIS uninstaller beside the exe counts as `nsis`. Anything
-// else (development runs, unknown layouts) has no updater.
-function detectBundleType({ platform, execPath, fs = nodeFs }) {
+// without that marker a macOS `.app` layout counts as `app`, a Windows
+// install with the NSIS uninstaller beside the exe counts as `nsis`, and one
+// without it counts as `msi` when the Tauri MSI's HKCU key exists
+// (`registryKey`, injectable). Anything else (development runs, unknown
+// layouts) has no updater.
+function detectBundleType({ platform, execPath, fs = nodeFs, registryKey = registryKeyExists }) {
   const read = (file) => {
     try { return fs.readFileSync(file, 'utf8').trim(); } catch { return null; }
   };
@@ -47,7 +65,8 @@ function detectBundleType({ platform, execPath, fs = nodeFs }) {
     if (marker === 'nsis' || marker === 'msi') return marker;
     if (marker !== null) return null;
     const exists = (name) => { try { return fs.existsSync(path.win32.join(dir, name)); } catch { return false; } };
-    return exists('uninstall.exe') || exists(`Uninstall ${identity.PRODUCT_NAME}.exe`) ? 'nsis' : null;
+    if (exists('uninstall.exe') || exists(`Uninstall ${identity.PRODUCT_NAME}.exe`)) return 'nsis';
+    return registryKey(LEGACY_MSI_KEY) ? 'msi' : null;
   }
   return null;
 }
@@ -207,6 +226,19 @@ function msiParameters(file, args = []) {
     `LAUNCHAPPARGS="${args.map(escapeMsiArg).join(' ')}"`].join(' ');
 }
 
+// argv[0] of the installer's command line. Node puts `options.argv0` (else
+// the file) in front of the arguments, and libuv (uv_spawn ->
+// make_program_args) joins them with spaces, copying each element unquoted
+// when windowsVerbatimArguments is set; argv[0] is no exception. The image
+// itself is found from `file` (search_path -> lpApplicationName), so an
+// unquoted `C:\Users\John Doe\...\installer.exe` still starts, but its
+// command line then splits at the space: NSIS skips its own name only up to
+// the first space unless it is quoted, and would read `Doe\...` as its
+// parameters. Windows paths cannot hold `"`, so plain quotes suffice.
+function installerArgv0(program) {
+  return `"${program}"`;
+}
+
 const MZ = Buffer.from('MZ');
 const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 
@@ -226,8 +258,10 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
   await new Promise((resolve, reject) => {
     let child;
     try {
-      // One verbatim parameter string, as ShellExecuteW received it.
-      child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true });
+      // One verbatim parameter string, as ShellExecuteW received it, after
+      // the program quoted as ShellExecuteW quoted lpFile (installerArgv0).
+      child = spawn(program, [parameters], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true,
+        argv0: installerArgv0(program) });
     } catch (error) { reject(error); return; }
     child.once('error', reject);
     child.once('spawn', () => { child.unref?.(); resolve(); });
@@ -237,5 +271,6 @@ async function installWindows({ bytes, bundleType, version, args = [], env = {},
 
 module.exports = {
   macBundlePath, detectBundleType, plistExecutable, validateMacApp, privilegedSwapScript, installMac, relaunchMac,
-  escapeNsisArg, escapeMsiArg, nsisParameters, msiParameters, installWindows,
+  escapeNsisArg, escapeMsiArg, nsisParameters, msiParameters, installerArgv0, installWindows,
+  LEGACY_MSI_KEY, registryKeyExists,
 };

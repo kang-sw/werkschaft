@@ -72,6 +72,8 @@ let speech = null;
 let caps = null;
 let showDaemonNotice = null;
 let localPages = null;
+// Developer tools: development runs and evaluation builds only (set in start()).
+let devTools = false;
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -132,13 +134,13 @@ function sendDashboard(channel, payload) {
 function createMainWindow() {
   const chrome = PLATFORM === 'win32' ? optional('window-chrome') : null;
   const ownTitleStrip = !!(chrome && WebContentsView);
-  const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip });
+  const options = policy.windowOptions({ main: true, platform: PLATFORM, preload: PRELOAD, icon: ICON, ownTitleStrip, devTools });
   let view = null;
   if (ownTitleStrip) {
     // The window's own webContents stays blank under the strip and the
     // dashboard view; it gets no preload.
     options.webPreferences = { ...options.webPreferences, preload: undefined };
-    view = new WebContentsView({ webPreferences: policy.webPreferences({ preload: PRELOAD }) });
+    view = new WebContentsView({ webPreferences: policy.webPreferences({ preload: PRELOAD, devTools }) });
   }
   const window = new BrowserWindow(options);
   const host = { window, view, contents: view ? view.webContents : window.webContents, strip: null, cards: null };
@@ -244,7 +246,7 @@ function restoreMain() {
 }
 
 function openSecondary(url) {
-  const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON }));
+  const window = new BrowserWindow(policy.windowOptions({ main: false, platform: PLATFORM, preload: PRELOAD, icon: ICON, devTools }));
   state.secondaries.add(window);
   wireContents(window.webContents, false);
   window.on('page-title-updated', (event) => event.preventDefault());
@@ -450,6 +452,7 @@ function menuAction(id, focused) {
     case MENU.COPY_LOGIN: copyLoginLink(); break;
     case MENU.DEVTOOLS:
     case MENU.DEVTOOLS_F12: {
+      if (!devTools) break; // the items are not even built then
       const contents = focused && alive(focused) && focused !== state.main?.window ? focused.webContents : mainContents();
       if (!contents) break;
       if (PLATFORM === 'darwin') contents.toggleDevTools();
@@ -546,6 +549,7 @@ function installPermissions(ses) {
 
 async function start() {
   const ses = session.defaultSession;
+  devTools = policy.devToolsAllowed({ isPackaged: app.isPackaged, evaluation: packageUpdater().evaluation });
   navigation.setLocalBase(pathToFileURL(UI_DIR).href);
   zoom = zoomStore.openZoom({ file: paths.zoom, log });
   speech = loadSpeech({ resourcesDir: app.isPackaged ? process.resourcesPath : undefined, log });
@@ -638,7 +642,7 @@ async function start() {
 
   menus = trayMenu.installMenus({
     Menu, Tray, nativeImage, platform: PLATFORM, iconPath: nodePath.join(__dirname, '..', 'icons', 'icon.png'),
-    initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log,
+    initialLabel: updater ? updater.menuLabel() : trayMenu.CHECK_LABEL, onAction: menuAction, log, devTools,
   });
 
   if (runtime) {

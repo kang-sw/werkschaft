@@ -29,9 +29,9 @@ func runtimeFetchCommand(ctx context.Context, args []string, stdout, stderr io.W
 	channel := fs.String("channel", "stable", "update channel: stable or canary")
 	into := fs.String("into", "", "directory that holds staged runtimes (required)")
 	manifestURL := fs.String("manifest-url", "", "runtime manifest URL (default: the channel's release feed)")
-	pubkey := fs.String("pubkey", "", "base64 minisign public key (default: $"+wsruntimeupdate.PubkeyEnv+", then the built-in key)")
+	pubkey := fs.String("pubkey", "", "base64 minisign public key (default: the built-in key; $"+wsruntimeupdate.PubkeyEnv+" only when none is built in)")
 	shellAPI := fs.Int("shell-api", 1, "shell API version the caller provides")
-	current := fs.String("current-version", "", "installed runtime version; a feed version whose x.y.z core is not newer reports up-to-date")
+	current := fs.String("current-version", "", "installed runtime version; a feed version not newer by SemVer precedence reports up-to-date")
 	protocol := fs.String("mcp-protocol", mcp.ProtocolVersion, "MCP protocol the runtime must speak")
 	platform := fs.String("platform", wsruntimeupdate.DefaultPlatform(), "platform key <os>-<arch>")
 	asJSON := fs.Bool("json", false, "print exactly one JSON result line")
@@ -53,11 +53,15 @@ func runtimeFetchCommand(ctx context.Context, args []string, stdout, stderr io.W
 		fs.Usage()
 		return 2
 	}
+	key, notice := wsruntimeupdate.ResolvePubkey(*pubkey, getenv)
+	if notice != "" {
+		fmt.Fprintf(stderr, "ws-mcp runtime fetch: %s\n", notice)
+	}
 	res := wsruntimeupdate.Fetch(ctx, wsruntimeupdate.Options{
 		Channel:        *channel,
 		Into:           *into,
 		ManifestURL:    *manifestURL,
-		Pubkey:         wsruntimeupdate.ResolvePubkey(*pubkey, getenv),
+		Pubkey:         key,
 		ShellAPI:       *shellAPI,
 		CurrentVersion: *current,
 		MCPProtocol:    *protocol,

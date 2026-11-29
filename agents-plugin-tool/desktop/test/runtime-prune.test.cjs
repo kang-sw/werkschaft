@@ -90,6 +90,16 @@ test('a republished version keeps the most recently fetched dir', (t) => {
   assert.deepEqual(plan({ runtimeUpdates: dir, now: NOW, platform: 'darwin' }), { keep: [second.name, first.name], remove: [third.name] });
 });
 
+test('runtimes rank by SemVer precedence: a release above its canaries, canary.10 above canary.9', (t) => {
+  const dir = root(t);
+  // mtimes run opposite to precedence, so only the version can order them.
+  const release = runtime(dir, '0.55.1', { mtime: NOW - 9000 }), ten = runtime(dir, '0.55.1-canary.10', { mtime: NOW - 5000 });
+  const nine = runtime(dir, '0.55.1-canary.9', { mtime: NOW - 100 }), alpha = runtime(dir, '0.55.1-alpha', { mtime: NOW - 10 });
+  const result = plan({ runtimeUpdates: dir, now: NOW, platform: 'darwin' });
+  assert.deepEqual(result.keep, [release.name, ten.name]);
+  assert.deepEqual(sorted(result.remove), sorted([nine.name, alpha.name]));
+});
+
 test('stale fetch leftovers go; fresh ones, the lock and quarantine.json stay', (t) => {
   const dir = root(t);
   const stalePartial = leftover(dir, '0.52.0-0123456789abcdef.partial', { age: STALE_MS });

@@ -42,4 +42,63 @@ function sameCore(a, b) {
   return !!a && !!b && compareCore(a, b) === 0;
 }
 
-module.exports = { versionCore, versionText, compareCore, sameCore };
+// A version for SemVer 2.0 precedence: { core, prerelease: [identifier] }, or
+// null. Accepts everything versionCore accepts, plus `+build` metadata of
+// [A-Za-z0-9.-], which precedence ignores.
+function parseVersion(version) {
+  if (typeof version !== 'string') return null;
+  let text = version;
+  const plus = text.indexOf('+');
+  if (plus >= 0) {
+    if (!/^[A-Za-z0-9.-]+$/.test(text.slice(plus + 1))) return null;
+    text = text.slice(0, plus);
+  }
+  const core = versionCore(text);
+  if (!core) return null;
+  const bare = text.startsWith('v') ? text.slice(1) : text;
+  const dash = bare.indexOf('-');
+  return { core, prerelease: dash >= 0 ? bare.slice(dash + 1).split('.') : [] };
+}
+
+const NUMERIC = /^[0-9]+$/;
+
+// Numeric identifiers compare by value at any length (no safe-integer limit).
+function compareNumeric(a, b) {
+  const x = a.replace(/^0+(?=.)/, ''), y = b.replace(/^0+(?=.)/, '');
+  if (x.length !== y.length) return x.length < y.length ? -1 : 1;
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
+// semver.org §11 for two prerelease identifier lists (both non-empty).
+function comparePrerelease(a, b) {
+  for (let index = 0; index < Math.min(a.length, b.length); index++) {
+    const x = a[index], y = b[index];
+    const xn = NUMERIC.test(x), yn = NUMERIC.test(y);
+    let order;
+    if (xn && yn) order = compareNumeric(x, y);
+    else if (xn !== yn) order = xn ? -1 : 1; // numeric < alphanumeric
+    else order = x === y ? 0 : x < y ? -1 : 1; // ASCII lexical
+    if (order) return order;
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+}
+
+const parsed = value => (value && typeof value === 'object' && Array.isArray(value.core) && Array.isArray(value.prerelease)
+  ? value : parseVersion(value));
+
+// SemVer 2.0 precedence of two versions (strings, or parseVersion results):
+// -1, 0 or 1; null when either does not parse. Cores compare numerically; on
+// equal cores a release outranks any prerelease; build metadata is ignored.
+// The Go runtime fetch (internal/wsruntimeupdate) applies the same rule.
+function comparePrecedence(a, b) {
+  const x = parsed(a), y = parsed(b);
+  if (!x || !y) return null;
+  const core = compareCore(x.core, y.core);
+  if (core) return core;
+  if (!x.prerelease.length || !y.prerelease.length) {
+    return x.prerelease.length === y.prerelease.length ? 0 : x.prerelease.length ? -1 : 1;
+  }
+  return comparePrerelease(x.prerelease, y.prerelease);
+}
+
+module.exports = { versionCore, versionText, compareCore, sameCore, parseVersion, comparePrecedence };

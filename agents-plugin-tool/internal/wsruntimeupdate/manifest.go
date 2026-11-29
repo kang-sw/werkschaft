@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
@@ -47,42 +46,8 @@ func validReleaseVersion(version string) bool {
 	if len(version) > maxVersionLength || !releaseVersionRE.MatchString(version) {
 		return false
 	}
-	_, ok := versionCore(version)
+	_, ok := parseSemver(version)
 	return ok
-}
-
-// versionCore parses the numeric x.y.z core and ignores any "-suffix" for
-// ordering, matching how the desktop shell compares daemon versions.
-func versionCore(value string) ([3]uint64, bool) {
-	var core [3]uint64
-	head, _, _ := strings.Cut(strings.TrimSpace(value), "-")
-	parts := strings.Split(head, ".")
-	if len(parts) != 3 {
-		return core, false
-	}
-	for i, part := range parts {
-		if part == "" || strings.TrimLeft(part, "0123456789") != "" {
-			return core, false
-		}
-		n, err := strconv.ParseUint(part, 10, 53)
-		if err != nil {
-			return core, false
-		}
-		core[i] = n
-	}
-	return core, true
-}
-
-func compareCore(a, b [3]uint64) int {
-	for i := range a {
-		switch {
-		case a[i] < b[i]:
-			return -1
-		case a[i] > b[i]:
-			return 1
-		}
-	}
-	return 0
 }
 
 // parseManifest decodes and validates a manifest whose bytes were already

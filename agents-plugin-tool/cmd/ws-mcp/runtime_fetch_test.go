@@ -171,6 +171,28 @@ func TestRuntimeFetchCommandJSON(t *testing.T) {
 	}
 }
 
+// TestRuntimeFetchEmbeddedKeyIgnoresEnv: a build with an embedded key ignores
+// $WS_RUNTIME_UPDATE_PUBKEY (saying so on stderr) but honours --pubkey.
+func TestRuntimeFetchEmbeddedKeyIgnoresEnv(t *testing.T) {
+	fx := newRuntimeFeed(t)
+	other := newRuntimeFeed(t)
+	saved := wsruntimeupdate.DefaultPubkey
+	wsruntimeupdate.DefaultPubkey = other.pubkey
+	t.Cleanup(func() { wsruntimeupdate.DefaultPubkey = saved })
+	env := map[string]string{wsruntimeupdate.PubkeyEnv: fx.pubkey}
+	args := []string{"--into", t.TempDir(), "--manifest-url", fx.manifestURL, "--platform", "linux-amd64", "--json"}
+
+	code, stdout, stderr := runRuntimeFetch(t, env, args...)
+	got := decodeRuntimeFetchLine(t, stdout)
+	if code != 1 || got["status"] != "error" || !strings.Contains(stderr, "ignoring $"+wsruntimeupdate.PubkeyEnv) {
+		t.Fatalf("embedded key with env: exit %d JSON %v stderr %q", code, got, stderr)
+	}
+	code, stdout, stderr = runRuntimeFetch(t, env, append(args, "--pubkey", fx.pubkey)...)
+	if got := decodeRuntimeFetchLine(t, stdout); code != 0 || got["status"] != "installed" || stderr != "" {
+		t.Fatalf("explicit --pubkey: exit %d JSON %v stderr %q", code, got, stderr)
+	}
+}
+
 func TestRuntimeFetchCommandTextAndUsage(t *testing.T) {
 	fx := newRuntimeFeed(t)
 	into := t.TempDir()

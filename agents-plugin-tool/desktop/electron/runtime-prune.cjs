@@ -19,7 +19,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { readMarker } = require('./runtime-candidates.cjs');
-const { versionCore, compareCore } = require('./daemon-version.cjs');
+const { parseVersion, comparePrecedence } = require('./daemon-version.cjs');
 
 const KEEP_NEWEST = 2;
 const STALE_MS = 60 * 60 * 1000;
@@ -38,7 +38,8 @@ function binarySha(dir, platform) {
   } catch { return null; }
 }
 
-const newestFirst = (a, b) => compareCore(b.version, a.version) || b.mtime - a.mtime || (a.name < b.name ? 1 : -1);
+// SemVer 2.0 precedence (0.55.1 above 0.55.1-canary.3), then mtime, then name.
+const newestFirst = (a, b) => comparePrecedence(b.version, a.version) || b.mtime - a.mtime || (a.name < b.name ? 1 : -1);
 
 // -> { remove: [name], keep: [name] } for the entries of `runtimeUpdates`.
 // keepDirs: dir paths or names to keep; keepSha: binary digests to keep;
@@ -68,7 +69,7 @@ function plan({ runtimeUpdates, keepDirs = [], keepSha = [], quarantine = [], pl
     let marker = null;
     try { marker = readMarker(full); } catch {}
     // An unreadable marker (perhaps a newer schema) still ranks by its name.
-    const version = versionCore(marker ? marker.version : match[1]);
+    const version = parseVersion(marker ? marker.version : match[1]);
     if (!version) continue;
     let mtime = 0;
     try { mtime = fs.statSync(full).mtimeMs; } catch {}

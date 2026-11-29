@@ -62,8 +62,13 @@ test('a first connect stages and starts the bundled daemon and records it as LKG
 
 test('a staged runtime newer than the bundled one is selected at startup; a tie stays bundled', async (t) => {
   const tie = setup(t);
-  tie.stage('0.50.1');
+  tie.stage('0.50.1-dev');
   assert.equal((await tie.manager.connect()).source, 'bundled');
+
+  // SemVer: the release outranks the bundled 0.50.1-dev prerelease.
+  const release = setup(t);
+  release.stage('0.50.1');
+  assert.equal((await release.manager.connect()).version, '0.50.1');
 
   const newer = setup(t);
   newer.stage('0.51.0');
@@ -181,6 +186,52 @@ test('checkForUpdate: up-to-date, older and patch-only offers', async (t) => {
   s.manager.dismissPending();
   assert.equal(s.manager.runtimeUpdateState().pending, null);
   assert.equal(s.states.length, 2);
+});
+
+// A manager connected to a staged runtime of `version`.
+async function runningAt(t, version) {
+  const s = setup(t);
+  s.stage(version);
+  assert.equal((await s.manager.connect()).version, version);
+  return s;
+}
+
+test('runtime update offers follow SemVer precedence within one core', async (t) => {
+  const s = await runningAt(t, '0.55.1-canary.1');
+  s.offer(s.stage('0.55.1-canary.2'), 'present');
+  await s.manager.checkForUpdate();
+  assert.deepEqual(s.manager.runtimeUpdateState().pending,
+    { version: '0.55.1-canary.2', current: '0.55.1-canary.1', channel: 'stable', minorChange: false });
+  // The apply verifies the exact prerelease, not just the core.
+  assert.deepEqual(await s.manager.applyPending(), { ok: true });
+  assert.equal(s.manager.pinned().version, '0.55.1-canary.2');
+  s.offer(s.stage('0.55.1-canary.10'), 'present');
+  await s.manager.checkForUpdate();
+  assert.equal(s.manager.runtimeUpdateState().pending.version, '0.55.1-canary.10');
+
+  const canary = await runningAt(t, '0.55.1-canary.3');
+  canary.offer(canary.stage('0.55.1'), 'present');
+  await canary.manager.checkForUpdate();
+  assert.equal(canary.manager.runtimeUpdateState().pending.version, '0.55.1');
+
+  const stable = await runningAt(t, '0.55.1');
+  stable.offer(stable.stage('0.55.1-canary.4'), 'present');
+  await stable.manager.checkForUpdate();
+  assert.equal(stable.manager.runtimeUpdateState().pending, null);
+});
+
+test('an apply whose daemon still reports the old prerelease is quarantined', async (t) => {
+  const s = await runningAt(t, '0.55.1-canary.1');
+  const runtime = s.stage('0.55.1-canary.2');
+  s.offer(runtime, 'present');
+  await s.manager.checkForUpdate();
+  const start = s.world.onStart;
+  s.world.onStart = (ctx) => (ctx.args.includes('--replace')
+    ? s.world.startPackage(ctx, { healthVersion: '0.55.1-canary.1' }) : start(ctx));
+  const answer = await s.manager.applyPending();
+  assert.equal(answer.ok, false);
+  assert.match(answer.error, /reports version 0\.55\.1-canary\.1/);
+  assert.equal(quarantined(s.paths).entries[0].dir, runtime.name);
 });
 
 test('canary channel and the development override', async (t) => {

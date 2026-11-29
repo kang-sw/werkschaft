@@ -14,9 +14,18 @@ const BASE_FEATURES = Object.freeze([
   'update.v1', 'runtime-update.v1', 'login.v1', 'daemon.v1',
 ]);
 
+// Developer tools only in development runs (`app.isPackaged === false`) and
+// evaluation builds (`werkschaft.evaluation: true` in the packaged
+// package.json); a packaged production build gets none: no webPreferences
+// devTools, no View menu items, no F12. Anything unclear is production.
+function devToolsAllowed({ isPackaged, evaluation } = {}) {
+  return isPackaged === false || evaluation === true;
+}
+
 // Every shell window renders remote dashboard pages: isolated, sandboxed, no
-// Node, same-origin policy on. The preload is the only bridge.
-function webPreferences({ preload, spellcheck = true } = {}) {
+// Node, same-origin policy on. The preload is the only bridge. `devTools`
+// comes from devToolsAllowed and defaults off.
+function webPreferences({ preload, spellcheck = true, devTools = false } = {}) {
   return {
     preload,
     contextIsolation: true,
@@ -30,7 +39,7 @@ function webPreferences({ preload, spellcheck = true } = {}) {
     navigateOnDragDrop: false,
     safeDialogs: true,
     spellcheck: spellcheck !== false,
-    devTools: true,
+    devTools: devTools === true,
   };
 }
 
@@ -38,7 +47,7 @@ function webPreferences({ preload, spellcheck = true } = {}) {
 // title; a secondary stays hidden until its page is set (open_secondary).
 // On Windows the main window draws its own title strip (strip.rs) when the
 // window-chrome module is there.
-function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck } = {}) {
+function windowOptions({ main, platform = process.platform, preload, icon, ownTitleStrip = false, spellcheck, devTools = false } = {}) {
   const options = {
     width: 1280,
     height: 860,
@@ -47,7 +56,7 @@ function windowOptions({ main, platform = process.platform, preload, icon, ownTi
     title: main ? MAIN_TITLE_CONNECTING : TITLE,
     show: Boolean(main),
     autoHideMenuBar: false,
-    webPreferences: webPreferences({ preload, spellcheck }),
+    webPreferences: webPreferences({ preload, spellcheck, devTools }),
   };
   if (icon && platform !== 'darwin') options.icon = icon;
   if (main && platform === 'win32' && ownTitleStrip) options.frame = false;
@@ -248,7 +257,7 @@ function cookieDetails({ url, name, value, maxAge }, now = Date.now()) {
 
 module.exports = {
   MAIN_TITLE_CONNECTING, TITLE, BASE_FEATURES,
-  webPreferences, windowOptions, buildCaps, isDashboardFrame, initAnswer, updatePhase,
+  devToolsAllowed, webPreferences, windowOptions, buildCaps, isDashboardFrame, initAnswer, updatePhase,
   permissionAllowed, permissionCheckAllowed, fallbackTitle, noticeTitle, fallbackText, localTitle,
   connectNotice, failurePage, attachTarget, closeStep, navigationVerdict, loadFailureRecovers, cookieDetails,
 };

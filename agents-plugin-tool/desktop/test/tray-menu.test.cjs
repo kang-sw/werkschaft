@@ -44,7 +44,7 @@ function ids(template) {
 
 test('app menu: Connection and View items on both platforms', () => {
   for (const platform of ['darwin', 'win32']) {
-    const template = tm.appMenuTemplate({ platform, updateLabel: tm.CHECK_LABEL, click: () => {} });
+    const template = tm.appMenuTemplate({ platform, updateLabel: tm.CHECK_LABEL, click: () => {}, devTools: true });
     assert.deepEqual(ids(template).sort(), Object.values(tm.MENU).sort(), platform);
     const connection = template.find((m) => m.label === 'Connection');
     assert.deepEqual(connection.submenu.filter((i) => i.label).map((i) => i.label),
@@ -57,6 +57,34 @@ test('app menu: Connection and View items on both platforms', () => {
   assert.equal(win.at(-1).label, 'View');
   assert.equal(tm.devtoolsItem('darwin').label, 'Toggle Developer Tools');
   assert.equal(tm.devtoolsItem('win32').accelerator, 'Ctrl+Shift+I');
+});
+
+test('app menu: developer tools items and F12 only when devTools is allowed', () => {
+  const accelerators = template => template.flatMap(m => (Array.isArray(m.submenu) ? m.submenu : [])).map(i => i.accelerator).filter(Boolean);
+  for (const platform of ['darwin', 'win32']) {
+    const on = tm.appMenuTemplate({ platform, updateLabel: 'x', click: () => {}, devTools: true });
+    const view = on.find(m => m.label === 'View').submenu.filter(i => i.id);
+    assert.deepEqual(view.slice(0, 2).map(i => i.id), [tm.MENU.DEVTOOLS, tm.MENU.DEVTOOLS_F12], platform);
+    assert.ok(accelerators(on).includes('F12'));
+    for (const off of [tm.appMenuTemplate({ platform, updateLabel: 'x', click: () => {} }),
+      tm.appMenuTemplate({ platform, updateLabel: 'x', click: () => {}, devTools: false })]) {
+      const offIds = ids(off);
+      assert.ok(!offIds.includes(tm.MENU.DEVTOOLS) && !offIds.includes(tm.MENU.DEVTOOLS_F12), platform);
+      assert.ok(!accelerators(off).includes('F12'));
+      assert.ok(!accelerators(off).includes(tm.devtoolsItem(platform).accelerator));
+      const offView = off.find(m => m.label === 'View').submenu;
+      assert.notEqual(offView[platform === 'darwin' ? 2 : 0].type, 'separator', 'no dangling separator');
+      assert.equal(offView.filter(i => i.id).length, 4);
+    }
+  }
+});
+
+test('installMenus builds the app menu with or without developer tools', () => {
+  for (const devTools of [true, false, undefined]) {
+    const e = fakeElectron();
+    tm.installMenus({ ...e, platform: 'win32', onAction: () => {}, ...(devTools === undefined ? {} : { devTools }) });
+    assert.equal(ids(e.appMenu().template).includes(tm.MENU.DEVTOOLS_F12), devTools === true, String(devTools));
+  }
 });
 
 test('app menu clicks pass the id and the focused window', () => {

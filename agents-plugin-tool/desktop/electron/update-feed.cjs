@@ -4,6 +4,8 @@
 // minisign verification (desktop/scripts/release-signature.cjs).
 const { createHash } = require('node:crypto');
 const { publicKey, verifySignature } = require('../scripts/release-signature.cjs');
+// Electron's BoringSSL has no BLAKE2b digest; see blake2b.cjs.
+const { blake2b512 } = require('./blake2b.cjs');
 
 const REPO = 'kang-sw/werkschaft';
 const GITHUB = 'https://github.com';
@@ -179,7 +181,7 @@ class Offer {
     }
     try {
       if (!this.key) throw new Error('no key');
-      verifySignature(this.key, this.integrity.signature, createHash('blake2b512').update(bytes).digest(), this.version);
+      verifySignature(this.key, this.integrity.signature, blake2b512(bytes), this.version);
     } catch {
       throw new Error('The update signature could not be verified.');
     }

@@ -60,13 +60,46 @@ test('bundle path and bundle type come from execPath', (t) => {
   const files = new Map();
   const winFs = { readFileSync: (f) => { if (files.has(f)) return files.get(f); throw new Error('ENOENT'); }, existsSync: (f) => files.has(f) };
   const winExe = 'C:\\Users\\u\\AppData\\Local\\Werkschaft\\werkschaft-desktop.exe';
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs }), null);
+  const noKey = () => false;
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), null);
   files.set('C:\\Users\\u\\AppData\\Local\\Werkschaft\\uninstall.exe', '');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs }), 'nsis');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), 'nsis');
   files.set('C:\\Users\\u\\AppData\\Local\\Werkschaft\\resources\\bundle-type', 'msi');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs }), 'msi');
-  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'C:\\x\\electron.exe', fs: winFs }), null);
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: winExe, fs: winFs, registryKey: noKey }), 'msi');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: 'C:\\x\\electron.exe', fs: winFs, registryKey: noKey }), null);
   assert.equal(inst.detectBundleType({ platform: 'linux', execPath: '/usr/bin/werkschaft' }), null);
+});
+
+test('Windows without a marker or NSIS uninstaller is msi only when the Tauri MSI key exists', () => {
+  const files = new Map();
+  const winFs = { readFileSync: (f) => { if (files.has(f)) return files.get(f); throw new Error('ENOENT'); }, existsSync: (f) => files.has(f) };
+  const exe = 'C:\\Program Files\\Werkschaft\\werkschaft-desktop.exe';
+  const asked = [];
+  const probe = present => key => { asked.push(key); return present; };
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), 'msi');
+  assert.deepEqual(asked, ['HKCU\\Software\\werkschaft\\Werkschaft']);
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(false) }), null);
+  // A marker or the NSIS uninstaller decides first; the registry is not asked.
+  asked.length = 0;
+  files.set('C:\\Program Files\\Werkschaft\\Uninstall Werkschaft.exe', '');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), 'nsis');
+  files.set('C:\\Program Files\\Werkschaft\\resources\\bundle-type', 'dev');
+  assert.equal(inst.detectBundleType({ platform: 'win32', execPath: exe, fs: winFs, registryKey: probe(true) }), null);
+  assert.deepEqual(asked, []);
+});
+
+test('registryKeyExists runs reg query on a Windows host only', () => {
+  const calls = [];
+  const ok = (file, args, options) => { calls.push({ file, args, options }); };
+  const env = { SystemRoot: 'C:\\Windows' };
+  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: ok, env, hostPlatform: 'win32' }), true);
+  assert.equal(calls[0].file, 'C:\\Windows\\System32\\reg.exe');
+  assert.deepEqual(calls[0].args, ['query', 'HKCU\\Software\\werkschaft\\Werkschaft']);
+  assert.equal(calls[0].options.windowsHide, true);
+  const missing = () => { throw Object.assign(new Error('exit 1'), { status: 1 }); };
+  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: missing, env, hostPlatform: 'win32' }), false);
+  assert.equal(inst.registryKeyExists(inst.LEGACY_MSI_KEY, { execFileSync: ok, env, hostPlatform: 'darwin' }), false);
+  assert.equal(calls.length, 1);
 });
 
 test('installs a valid bundle by rename and removes the previous one', async (t) => {
@@ -193,6 +226,29 @@ test('Windows NSIS and MSI start with the plugin passive-update arguments', asyn
   assert.equal(inst.escapeMsiArg('plain'), 'plain');
   assert.equal(inst.escapeMsiArg('--opt=a b'), '--opt=""a b""');
   assert.equal(inst.escapeMsiArg('a b'), '""a b""');
+});
+
+// The command line libuv builds under windowsVerbatimArguments: argv0, then
+// every argument, joined by spaces, nothing quoted or escaped.
+const verbatimCommandLine = call => [call.options.argv0 ?? call.file, ...call.args].join(' ');
+
+test('installer paths with spaces are quoted on the verbatim command line', async (t) => {
+  const temp = path.join(tmp(t), 'John Doe', 'Temp');
+  fs.mkdirSync(temp, { recursive: true });
+  const calls = [];
+  const exe = Buffer.concat([Buffer.from('MZ'), Buffer.alloc(30)]);
+  const nsis = await inst.installWindows({ bytes: exe, bundleType: 'nsis', version: '1.3.0', spawn: fakeSpawn(calls), tmpdir: temp });
+  assert.ok(nsis.file.includes('John Doe'));
+  assert.equal(calls[0].file, nsis.file, 'the image path itself stays unquoted');
+  assert.equal(calls[0].options.argv0, `"${nsis.file}"`);
+  assert.equal(verbatimCommandLine(calls[0]), `"${nsis.file}" /P /UPDATE /R /ARGS`);
+  const msiBytes = Buffer.concat([Buffer.from('d0cf11e0a1b11ae1', 'hex'), Buffer.alloc(30)]);
+  const msi = await inst.installWindows({ bytes: msiBytes, bundleType: 'msi', version: '1.3.0', env: { SYSTEMROOT: 'D:\\My Windows' },
+    spawn: fakeSpawn(calls), tmpdir: temp });
+  assert.equal(calls[1].file, 'D:\\My Windows\\System32\\msiexec.exe');
+  assert.equal(verbatimCommandLine(calls[1]),
+    `"D:\\My Windows\\System32\\msiexec.exe" /i "${msi.file}" /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS=""`);
+  assert.equal(inst.installerArgv0('C:\\Users\\John Doe\\x.exe'), '"C:\\Users\\John Doe\\x.exe"');
 });
 
 test('a spawn error rejects instead of quitting', async (t) => {

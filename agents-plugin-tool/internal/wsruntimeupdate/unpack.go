@@ -41,8 +41,35 @@ func entryPath(name string) (string, error) {
 		if part == "" || part == "." || part == ".." {
 			return "", fmt.Errorf("unsafe archive entry %q", name)
 		}
+		if windowsUnsafeSegment(part) {
+			return "", fmt.Errorf("unsafe archive entry %q (name not portable to Windows)", name)
+		}
 	}
 	return clean, nil
+}
+
+// windowsUnsafeSegment reports a path segment Windows would silently alter or
+// open as a device: one ending in "." or " ", or whose base name (before the
+// first ".", trailing spaces dropped, ASCII case-insensitive) is a reserved
+// device name. Checked on every GOOS because a package is cross-platform.
+func windowsUnsafeSegment(part string) bool {
+	if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+		return true
+	}
+	base, _, _ := strings.Cut(part, ".")
+	base = strings.ToUpper(strings.TrimRight(base, " "))
+	switch base {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(base) < 4 || (base[:3] != "COM" && base[:3] != "LPT") {
+		return false
+	}
+	switch suffix := base[3:]; suffix {
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+		return true
+	}
+	return false
 }
 
 type extractor struct {

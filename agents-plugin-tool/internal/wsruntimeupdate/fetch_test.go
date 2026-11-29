@@ -214,7 +214,9 @@ func TestFetchCompatibilityAndCurrency(t *testing.T) {
 	other.Platform = "darwin-amd64"
 	fetchOK(t, other, StatusIncompatible)
 
-	for _, current := range []string{"0.55.1", "0.55.1-dev", "0.56.0", "1.0.0-canary.1"} {
+	// 0.55.1-dev precedes 0.55.1 under SemVer, so it is no longer up to date
+	// (TestFetchCurrentVersionPrecedence covers that it installs).
+	for _, current := range []string{"0.55.1", "0.55.1+build.2", "0.56.0", "0.56.0-dev", "1.0.0-canary.1"} {
 		cur := opts
 		cur.CurrentVersion = current
 		fetchOK(t, cur, StatusUpToDate)

@@ -33,7 +33,18 @@ function entryPath(name) {
       clean.split('/').some(part => part === '' || part === '.' || part === '..')) {
     throw new Error(`Unsafe archive entry ${JSON.stringify(name)}`);
   }
+  if (clean.split('/').some(windowsUnsafeSegment)) {
+    throw new Error(`Unsafe archive entry ${JSON.stringify(name)} (name not portable to Windows)`);
+  }
   return clean;
+}
+
+// Go windowsUnsafeSegment: a trailing "." or " ", or a reserved device base
+// name (before the first ".", trailing spaces dropped, case-insensitive).
+function windowsUnsafeSegment(part) {
+  if (part.endsWith('.') || part.endsWith(' ')) return true;
+  const base = part.split('.')[0].replace(/ +$/, '').toUpperCase();
+  return /^(CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[1-9¹²³])$/.test(base);
 }
 
 // Collects what validatePackage reads; other files are only counted.

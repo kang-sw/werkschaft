@@ -23,7 +23,10 @@
  *     and window.__wsDesktopCaps reports shell 'electron' (plus every
  *     --expect-feature).
  * Either way stderr and shell.log must carry no uncaught exception or shell
- * module load failure. The page is inspected over the remote debugging port
+ * module load failure. Before the launch, the same binary runs as Node
+ * (ELECTRON_RUN_AS_NODE) through smoke-update-verify.cjs: the app sources'
+ * Offer.verify must accept genuine minisign-signed payloads and reject
+ * tampered ones under Electron's own crypto (checks.updateVerify). The page is inspected over the remote debugging port
  * (CDP Runtime.evaluate). Teardown stops only what this run started: the
  * Electron PID it spawned, the daemon PID named by the isolated
  * endpoint.json, then any leftover process whose command line names this
@@ -35,6 +38,7 @@ const net = require('node:net');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { parseArgs } = require('node:util');
+const updateVerify = require('./smoke-update-verify.cjs');
 
 const desktop = path.resolve(__dirname, '..');
 const APP_ID = 'dev.werkschaft.desktop';
@@ -174,6 +178,9 @@ async function run(options) {
   const expectDashboard = packaged || !!options.daemonRoot;
   report.mode = `${packaged ? 'packaged' : 'dev'}${expectDashboard ? '+daemon' : '+no-daemon'}`;
   const env = isolatedEnv(base, options);
+  const verify = updateVerify.runInElectron(exe, updateVerify.appRootFor(exe, packaged), env);
+  report.checks.updateVerify = verify.ok === true;
+  report.updateVerify = verify.ok === true ? { electron: verify.electron, nativeBlake2b: verify.nativeBlake2b, checks: verify.checks } : verify;
   const userData = userDataOf(env);
   const logFile = path.join(userData, 'logs', 'shell.log');
   const port = await freePort();

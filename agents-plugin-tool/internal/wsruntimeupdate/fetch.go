@@ -29,7 +29,9 @@ var DefaultPubkey = ""
 // DefaultPubkeyLDFlag is the -X symbol release builds set DefaultPubkey with.
 const DefaultPubkeyLDFlag = "github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey"
 
-// PubkeyEnv overrides DefaultPubkey when set.
+// PubkeyEnv supplies the key only in builds without an embedded
+// DefaultPubkey (dev and test builds); a release build ignores it so an
+// inherited environment cannot swap the update trust root.
 const PubkeyEnv = "WS_RUNTIME_UPDATE_PUBKEY"
 
 // Fetch result statuses.
@@ -53,18 +55,28 @@ func DefaultManifestURL(channel string) string { return defaultManifestURLs[chan
 // DefaultPlatform is this binary's "<GOOS>-<GOARCH>" platform key.
 func DefaultPlatform() string { return runtime.GOOS + "-" + runtime.GOARCH }
 
-// ResolvePubkey picks the explicit key, then the environment, then the
-// built-in key.
-func ResolvePubkey(explicit string, getenv func(string) string) string {
+// ResolvePubkey picks the explicit key (the --pubkey argument), then the
+// built-in key, then — only when no key is built in — the environment. notice
+// is non-empty when a set PubkeyEnv was ignored because a key is built in.
+//
+// The explicit key stays honoured in release builds: it is a deliberate
+// command-line argument, and the desktop shell never passes one, so it does
+// not widen what an inherited environment can influence.
+func ResolvePubkey(explicit string, getenv func(string) string) (key, notice string) {
 	if key := strings.TrimSpace(explicit); key != "" {
-		return key
+		return key, ""
 	}
+	env := ""
 	if getenv != nil {
-		if key := strings.TrimSpace(getenv(PubkeyEnv)); key != "" {
-			return key
-		}
+		env = strings.TrimSpace(getenv(PubkeyEnv))
 	}
-	return strings.TrimSpace(DefaultPubkey)
+	if builtin := strings.TrimSpace(DefaultPubkey); builtin != "" {
+		if env != "" {
+			notice = "ignoring $" + PubkeyEnv + ": this build embeds a runtime update public key"
+		}
+		return builtin, notice
+	}
+	return env, ""
 }
 
 // Options configures one fetch.
@@ -134,10 +146,10 @@ func fetch(ctx context.Context, opts Options, res *Result) error {
 	if platform == "" {
 		platform = DefaultPlatform()
 	}
-	var current [3]uint64
+	var current semver
 	if opts.CurrentVersion != "" {
 		var ok bool
-		if current, ok = versionCore(opts.CurrentVersion); !ok {
+		if current, ok = parseSemver(opts.CurrentVersion); !ok {
 			return fmt.Errorf("invalid current version %q", opts.CurrentVersion)
 		}
 	}
@@ -161,9 +173,11 @@ func fetch(ctx context.Context, opts Options, res *Result) error {
 	}
 	res.Version, res.MinShellAPI, res.MCPProtocol = m.Version, m.MinShellAPI, m.MCPProtocol
 
+	// Only a strictly higher SemVer precedence installs; equal or lower
+	// (including a prerelease of the running release) is up to date.
 	if opts.CurrentVersion != "" {
-		core, _ := versionCore(m.Version)
-		if compareCore(core, current) <= 0 {
+		offered, _ := parseSemver(m.Version)
+		if compareSemver(offered, current) <= 0 {
 			res.Status = StatusUpToDate
 			return nil
 		}

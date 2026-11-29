@@ -17,9 +17,38 @@ test('web preferences isolate every shell page', () => {
     preload: '/p.cjs', contextIsolation: true, sandbox: true, nodeIntegration: false,
     nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false, webSecurity: true,
     allowRunningInsecureContent: false, webviewTag: false, navigateOnDragDrop: false,
-    safeDialogs: true, spellcheck: true, devTools: true,
+    safeDialogs: true, spellcheck: true, devTools: false,
   });
   assert.equal(policy.webPreferences({ spellcheck: false }).spellcheck, false);
+  assert.equal(policy.webPreferences({ devTools: true }).devTools, true);
+  assert.equal(policy.webPreferences({ devTools: 'yes' }).devTools, false);
+});
+
+test('developer tools: development runs and evaluation builds only', () => {
+  assert.equal(policy.devToolsAllowed({ isPackaged: false, evaluation: false }), true, 'unpackaged development run');
+  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: true }), true, 'packaged evaluation build');
+  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: false }), false, 'packaged production build');
+  assert.equal(policy.devToolsAllowed({ isPackaged: true, evaluation: 'true' }), false);
+  assert.equal(policy.devToolsAllowed({}), false, 'unknown counts as production');
+  assert.equal(policy.devToolsAllowed(), false);
+  for (const devTools of [true, false]) {
+    for (const main of [true, false]) {
+      assert.equal(policy.windowOptions({ main, platform: 'win32', devTools }).webPreferences.devTools, devTools);
+    }
+  }
+  assert.equal(policy.windowOptions({ main: true, platform: 'darwin' }).webPreferences.devTools, false);
+});
+
+test('main.cjs gates every devtools path on devToolsAllowed(app.isPackaged, evaluation)', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
+  assert.match(source, /devTools = policy\.devToolsAllowed\(\{ isPackaged: app\.isPackaged, evaluation: packageUpdater\(\)\.evaluation \}\)/);
+  const windows = source.match(/policy\.windowOptions\(\{[^}]*\}\)/g);
+  assert.equal(windows.length, 2);
+  for (const call of windows) assert.match(call, /\bdevTools\b/);
+  assert.match(source, /policy\.webPreferences\(\{ preload: PRELOAD, devTools \}\)/);
+  assert.match(source, /trayMenu\.installMenus\(\{[^}]*\bdevTools\b[^}]*\}\)/);
+  assert.match(source, /case MENU\.DEVTOOLS_F12: \{\s*if \(!devTools\) break;/);
+  assert.ok(source.indexOf('devTools = policy.devToolsAllowed') < source.indexOf('trayMenu.installMenus('));
 });
 
 test('window options: main shows with the connecting title, secondaries stay hidden', () => {

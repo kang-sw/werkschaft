@@ -26,6 +26,36 @@ func TestEntryPath(t *testing.T) {
 	}
 }
 
+func TestEntryPathWindowsReservedNames(t *testing.T) {
+	for _, name := range []string{
+		"CON", "con", "Con.txt", "nul.tar.gz", "aux", "PRN.md", "rsrc/NUL", "rsrc/com1/x", "COM9.log",
+		"lpt1", "LPT9.txt", "com¹", "LPT³.txt", "conin$", "CONOUT$.x", "NUL .txt", "dir/a.", "a ", "rsrc/x./y",
+	} {
+		if _, err := entryPath(name); err == nil {
+			t.Errorf("entryPath(%q) accepted", name)
+		}
+	}
+	for _, name := range []string{
+		"console", "CONx.txt", "nul_file", "com0", "COM10", "lpt", "LPT0.txt", "auxiliary/a", "a.con", "x/prn-y.md",
+		".hidden", "a b", "com´",
+	} {
+		if _, err := entryPath(name); err != nil {
+			t.Errorf("entryPath(%q) = %v", name, err)
+		}
+	}
+	files := []pkgFile{{name: "ok", body: []byte("1")}, {name: "rsrc/Aux.json", body: []byte("2")}}
+	for _, format := range []string{formatTarGz, formatZip} {
+		data := buildTarGz(t, files)
+		if format == formatZip {
+			data = buildZip(t, files)
+		}
+		err := unpackArchive(writeArchive(t, data), format, t.TempDir(), defaultUnpackLimits)
+		if err == nil || !strings.Contains(err.Error(), "not portable to Windows") {
+			t.Errorf("%s: unpack of a reserved name = %v", format, err)
+		}
+	}
+}
+
 func writeArchive(t *testing.T, data []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "archive")

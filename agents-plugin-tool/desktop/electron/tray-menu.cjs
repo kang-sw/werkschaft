@@ -77,13 +77,17 @@ function trayTemplate(updateLabel, click) {
 // The platform default menus Tauri's Menu::default built, as Electron roles,
 // with the View submenu carrying the shell's own items (no Electron reload or
 // zoom roles: the shell's zoom is persisted and shared, see zoom.cjs).
-function appMenuTemplate({ platform, updateLabel, click }) {
+// The developer tools items (and their F12 accelerator) are there only when
+// `devTools` (main-policy devToolsAllowed) says so.
+function appMenuTemplate({ platform, updateLabel, click, devTools = false }) {
   const item = (id, label, accelerator) => ({ id, label, accelerator, click: (_item, window) => click(id, window) });
   const devtools = devtoolsItem(platform);
   const viewItems = [
-    item(MENU.DEVTOOLS, devtools.label, devtools.accelerator),
-    item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
-    { type: 'separator' },
+    ...(devTools === true ? [
+      item(MENU.DEVTOOLS, devtools.label, devtools.accelerator),
+      item(MENU.DEVTOOLS_F12, devtools.label, 'F12'),
+      { type: 'separator' },
+    ] : []),
     item(MENU.ZOOM_RESET, 'Actual Size', 'CmdOrCtrl+0'),
     item(MENU.ZOOM_IN, 'Zoom In', 'CmdOrCtrl+='),
     item(MENU.ZOOM_IN_SHIFTED, 'Zoom In', 'CmdOrCtrl+Shift+='),
@@ -133,11 +137,13 @@ function trayImage({ nativeImage, iconPath, platform }) {
 }
 
 /**
- * installMenus({ Menu, Tray, nativeImage, platform, iconPath, initialLabel, onAction, log })
+ * installMenus({ Menu, Tray, nativeImage, platform, iconPath, initialLabel, onAction, log, devTools })
  *   onAction(id, focusedWindow?) receives every app menu and tray item id.
+ *   devTools: whether the View menu carries the developer tools items.
  * -> { relabelUpdate(label), destroy(), tray }
  */
-function installMenus({ Menu, Tray, nativeImage, platform = process.platform, iconPath, initialLabel = CHECK_LABEL, onAction, log = () => {} }) {
+function installMenus({ Menu, Tray, nativeImage, platform = process.platform, iconPath, initialLabel = CHECK_LABEL, onAction,
+  log = () => {}, devTools = false }) {
   let label = initialLabel || CHECK_LABEL;
   let tray = null;
   let destroyed = false;
@@ -150,7 +156,7 @@ function installMenus({ Menu, Tray, nativeImage, platform = process.platform, ic
   };
 
   const buildAppMenu = () => {
-    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click })));
+    Menu.setApplicationMenu(Menu.buildFromTemplate(appMenuTemplate({ platform, updateLabel: label, click, devTools })));
   };
   const buildTrayMenu = () => {
     if (tray) tray.setContextMenu(Menu.buildFromTemplate(trayTemplate(label, click)));

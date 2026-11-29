@@ -124,6 +124,10 @@ test('refuses unsafe tar members and links, and pack refuses links', async t => 
   for (const name of ['/abs', 'a/../b', 'c:d', 'a//b']) assert.throws(() => entryPath(name), /Unsafe/);
   assert.equal(entryPath('./'), '');
   assert.equal(entryPath('./rsrc/'), 'rsrc');
+  for (const name of ['rsrc/Aux.json', 'CON', 'a/nul.txt', 'com1', 'LPT9.x', 'COM²', 'conin$', 'x/a.', 'b /c', 'Con .txt']) {
+    assert.throws(() => entryPath(name), /not portable to Windows/, name);
+  }
+  for (const name of ['console.json', 'COM0', 'lpt10', 'auxiliary/a', 'a.b/c.d']) assert.equal(entryPath(name), name);
   if (process.platform !== 'win32') {
     const root = fakePackage(path.join(dir, 'pkg'), { platform: 'darwin-arm64' });
     fs.symlinkSync('ws-mcp', path.join(root, 'alias'));

@@ -2,11 +2,11 @@
 // Which daemon package to start: the bundled one (`<resources>/daemon`, or the
 // WERKSCHAFT_DAEMON_ROOT development override) or a runtime update that
 // `ws-mcp runtime fetch` staged under `<userData>/runtime-updates/<version>-<sha16>/`.
-// The highest numeric core wins; a tie goes to the bundled package.
+// The highest SemVer 2.0 precedence wins; a tie goes to the bundled package.
 const fs = require('node:fs');
 const path = require('node:path');
 const pkg = require('./daemon-package.cjs');
-const { versionCore, compareCore } = require('./daemon-version.cjs');
+const { versionCore, versionText, comparePrecedence } = require('./daemon-version.cjs');
 
 const MARKER = 'runtime-update.json';
 const MAX_JSON = 64 * 1024;
@@ -85,7 +85,9 @@ function examineStaged(dir, { quarantine = [], apiVersion, mcpProtocol, platform
   if (marker.min_shell_api > apiVersion) throw new Error('min_shell_api');
   if (!mcpProtocol || marker.mcp_protocol !== mcpProtocol) throw new Error('mcp_protocol');
   const candidate = pkg.select(dir, null, platform, 'staged');
-  if (compareCore(candidate.version, versionCore(marker.version)) !== 0) throw new Error('marker version mismatch');
+  // The whole version, prerelease included: the marker (and so the directory
+  // name) ranks the runtime, so it must be the package's own.
+  if (comparePrecedence(candidate.metadata?.version, marker.version) !== 0) throw new Error('marker version mismatch');
   if (candidate.contract?.mcp_protocol !== mcpProtocol) throw new Error('package mcp_protocol mismatch');
   candidate.source = 'staged';
   candidate.marker = marker;
@@ -93,12 +95,16 @@ function examineStaged(dir, { quarantine = [], apiVersion, mcpProtocol, platform
   return candidate;
 }
 
-// The highest core among the valid candidates; a tie goes to the first listed
-// (callers list the bundled candidate first). Null when none.
+// A candidate's full declared version (its metadata), else its core.
+const fullVersion = candidate => (typeof candidate.metadata?.version === 'string' ? candidate.metadata.version : versionText(candidate.version));
+
+// The highest SemVer precedence among the valid candidates (0.55.1 outranks
+// 0.55.1-canary.3; canary.10 outranks canary.2); a tie goes to the first
+// listed (callers list the bundled candidate first). Null when none.
 function pickHighest(candidates) {
   let best = null;
   for (const candidate of candidates) {
-    if (!best || compareCore(candidate.version, best.version) > 0) best = candidate;
+    if (!best || comparePrecedence(fullVersion(candidate), fullVersion(best)) > 0) best = candidate;
   }
   return best;
 }

@@ -37,10 +37,29 @@ test('a staged runtime with a higher core wins', (t) => {
   assert.equal(chosen.marker.archive_sha256, high.archive);
 });
 
-test('a tie on the numeric core goes to the bundled package', (t) => {
+test('a tie on SemVer precedence goes to the bundled package', (t) => {
   const { select, stage } = setup(t);
-  stage('0.50.1');
+  stage('0.50.1-dev');
   assert.equal(select().source, 'bundled');
+});
+
+test('on an equal core the release outranks the bundled prerelease', (t) => {
+  const { select, stage } = setup(t);
+  // The bundled fixture is 0.50.1-dev; 0.50.1 has higher precedence.
+  const release = stage('0.50.1');
+  assert.equal(select().root, release.dir);
+});
+
+test('selection prefers 0.55.1 over 0.55.1-canary.3 and canary.10 over canary.2', (t) => {
+  const { select, stage } = setup(t);
+  stage('0.55.1-canary.2');
+  const ten = stage('0.55.1-canary.10');
+  assert.equal(select().root, ten.dir);
+  stage('0.55.1-canary.3');
+  const release = stage('0.55.1');
+  const chosen = select();
+  assert.equal(chosen.root, release.dir);
+  assert.equal(chosen.metadata.version, '0.55.1');
 });
 
 test('a lower staged runtime never beats the bundled package', (t) => {
@@ -155,11 +174,31 @@ test('a rejected bundled package still lets a valid staged runtime run', (t) => 
   assert.throws(() => select(), error => error.variant === 'HashMismatch');
 });
 
-test('pickHighest keeps the first of equal cores', () => {
+test('pickHighest keeps the first of equal precedence', () => {
   const a = { version: [1, 2, 3], id: 'a' }, b = { version: [1, 2, 3], id: 'b' }, c = { version: [1, 2, 2], id: 'c' };
   assert.equal(candidates.pickHighest([a, b, c]).id, 'a');
   assert.equal(candidates.pickHighest([c, b, a]).id, 'b');
   assert.equal(candidates.pickHighest([]), null);
+});
+
+test('pickHighest ranks the declared metadata version by SemVer precedence', () => {
+  const at = (version, id) => ({ version: [0, 55, 1], metadata: { version }, id });
+  const canary3 = at('0.55.1-canary.3', 'c3'), release = at('0.55.1', 'r'), canary10 = at('0.55.1-canary.10', 'c10');
+  assert.equal(candidates.pickHighest([canary3, release, canary10]).id, 'r');
+  assert.equal(candidates.pickHighest([canary3, canary10]).id, 'c10');
+  assert.equal(candidates.pickHighest([at('0.55.1-canary.3', 'first'), canary3]).id, 'first');
+});
+
+test('a marker naming another prerelease of the package core is ignored', (t) => {
+  const { select, stage } = setup(t);
+  const liar = stage('0.52.0-canary.2');
+  const metadataFile = fs.readdirSync(liar.dir).find(name => name.endsWith('.metadata.json'));
+  const metadata = JSON.parse(fs.readFileSync(path.join(liar.dir, metadataFile), 'utf8'));
+  metadata.version = '0.52.0-canary.1';
+  fs.writeFileSync(path.join(liar.dir, metadataFile), JSON.stringify(metadata));
+  const skipped = [];
+  assert.equal(select({ skipped }).source, 'bundled');
+  assert.equal(skipped[0].reason, 'marker version mismatch');
 });
 
 test('stagedCandidate maps marker and gate failures to Unavailable', (t) => {

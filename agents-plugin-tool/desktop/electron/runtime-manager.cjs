@@ -14,7 +14,7 @@ const { activeCacheRoot, checkHealth, discoverAt, delay } = require('./daemon-en
 const { connectWith, fallBack, ConnectionError, sameDaemon } = require('./daemon-connect.cjs');
 const { NativeLifecycle } = require('./daemon-lifecycle.cjs');
 const { createDiagnostics, report, redact } = require('./diagnostics.cjs');
-const { versionCore, compareCore, sameCore } = require('./daemon-version.cjs');
+const { versionCore, sameCore, comparePrecedence } = require('./daemon-version.cjs');
 const fetcher = require('./runtime-fetch.cjs');
 const pruner = require('./runtime-prune.cjs');
 
@@ -401,8 +401,11 @@ class RuntimeManager extends EventEmitter {
       if (result.status !== 'up-to-date') this.log(`Runtime update check: ${result.status}${result.error ? ` (${result.error})` : ''}`);
       return result;
     }
+    // SemVer 2.0 precedence, as the Go fetch decides: canary.1 -> canary.2 and
+    // canary.N -> the release of the same core are updates.
     const offered = versionCore(result.version), running = versionCore(current);
-    if (!offered || !running || compareCore(offered, running) <= 0 || typeof result.dir !== 'string') return result;
+    const order = comparePrecedence(result.version, current);
+    if (!offered || !running || order === null || order <= 0 || typeof result.dir !== 'string') return result;
     if (this._pending && this._pending.version === result.version && this._pending.dir === result.dir) return result;
     try {
       candidates.stagedCandidate({ dir: result.dir, quarantine: this.quarantine(), apiVersion: this.apiVersion,
@@ -449,7 +452,7 @@ class RuntimeManager extends EventEmitter {
       this._emitState();
       return ok ? { ok: true } : { ok: false, error };
     };
-    const expected = versionCore(pending.version);
+    const expected = pending.version;
     let candidate;
     try {
       candidate = candidates.stagedCandidate({ dir: pending.dir, quarantine: this.quarantine(), apiVersion: this.apiVersion,
@@ -478,14 +481,16 @@ class RuntimeManager extends EventEmitter {
     return finish(false, failure.message);
   }
 
-  // A fresh /health: the ws-dashboard service at the expected version core.
+  // A fresh /health: the ws-dashboard service at the expected version (equal
+  // SemVer precedence: an update within one core, canary.1 -> canary.2, must
+  // not verify against the daemon it was meant to replace).
   async _verify(expected) {
     const pin = this._pinned;
     if (!pin) return 'No daemon is connected after the update';
     try {
       const { health } = await checkHealth(this.fetch, pin.daemon.endpoint);
       if (health.service !== 'ws-dashboard') return 'The updated daemon is not the dashboard service';
-      if (!sameCore(versionCore(health.version), expected)) return `The updated daemon reports version ${health.version || 'unknown'}`;
+      if (comparePrecedence(health.version, expected) !== 0) return `The updated daemon reports version ${health.version || 'unknown'}`;
       return null;
     } catch (error) { return error.message; }
   }
