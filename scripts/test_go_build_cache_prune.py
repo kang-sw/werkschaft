@@ -20,7 +20,10 @@ class PruneTest(unittest.TestCase):
         self.root = self._tmp.name
         self.now = time.time()
         self.addCleanup(self._tmp.cleanup)
-        self.mk("README", 0, 0)  # marks the temp dir as a Go build cache
+        self.mk("README", 0, 0)
+        with open(os.path.join(self.root, "README"), "w") as fh:
+            fh.write(gcp.README_MARK + ".\n")  # marks the temp dir as a Go build cache
+        os.utime(os.path.join(self.root, "README"), (self.now, self.now))
 
     def test_refuses_non_cache_home_and_relative(self):
         with tempfile.TemporaryDirectory() as other:
@@ -35,11 +38,47 @@ class PruneTest(unittest.TestCase):
             self.assertEqual(gcp.main(["--cache-dir", os.sep]), 2)
             self.assertEqual(gcp.main(["--cache-dir", os.path.join(other, "missing")]), 0)
 
-    def test_hex_subdir_marks_cache(self):
-        with tempfile.TemporaryDirectory() as other:
-            os.mkdir(os.path.join(other, "0f"))
-            self.assertEqual(gcp.check_cache_dir(other)[1], None)
-            self.assertIsNotNone(gcp.check_cache_dir(other)[0])
+    def test_cache_shape_detection(self):
+        def build(files=(), dirs=()):
+            d = tempfile.mkdtemp()
+            self.addCleanup(__import__("shutil").rmtree, d, True)
+            for n in dirs:
+                os.mkdir(os.path.join(d, n))
+            for n, text in files:
+                with open(os.path.join(d, n), "w") as fh:
+                    fh.write(text)
+            return d
+        # Rejected: generic README, lone hex dir, trim.txt alone, git-like dir.
+        for d in (build([("README", "# my project\n")]),
+                  build(dirs=["ab"]),
+                  build([("trim.txt", "1")]),
+                  build([("README", "hi")], ["ab"]),
+                  build(dirs=["objects", "ab"])):
+            self.assertIsNone(gcp.check_cache_dir(d)[0])
+            self.assertIsNotNone(gcp.check_cache_dir(d)[1])
+        # Accepted: the real Go cache shapes.
+        self.assertIsNotNone(gcp.check_cache_dir(build([("README", gcp.README_MARK + " .\n")]))[0])
+        self.assertIsNotNone(gcp.check_cache_dir(build([("trim.txt", "1")], ["0f"]))[0])
+
+    def test_launchd_stdout_does_not_duplicate_log(self):
+        import plistlib
+        home = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, home, True)
+        log = os.path.join(home, "p.log")
+        calls = []
+        orig_run, orig_home = gcp.subprocess.run, os.environ.get("HOME")
+        gcp.subprocess.run = lambda *a, **k: calls.append(a) or type("R", (), {"returncode": 0})()
+        os.environ["HOME"] = home
+        try:
+            gcp.install_launchd(15, 3, log)
+        finally:
+            gcp.subprocess.run = orig_run
+            os.environ["HOME"] = orig_home
+        with open(os.path.join(home, "Library/LaunchAgents", gcp.LABEL + ".plist"), "rb") as fh:
+            data = plistlib.load(fh)
+        self.assertIn(log, data["ProgramArguments"])
+        self.assertNotEqual(data["StandardOutPath"], log)
+        self.assertNotEqual(data["StandardErrorPath"], log)
 
     def mk(self, name, age_h, size=MB):
         path = os.path.join(self.root, name)
