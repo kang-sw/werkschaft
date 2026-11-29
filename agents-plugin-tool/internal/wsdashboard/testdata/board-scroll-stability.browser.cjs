@@ -98,21 +98,23 @@ test('a window resize and a pane-reveal restore leave whiteboard scrollTop uncha
   } finally { await browser.close(); }
 });
 
-test('a wheel gesture with >150ms pauses is never fought by a programmatic scrollTop write', async () => {
+// swallow=true models a momentum pause (no scrollend: the quiet-period timer alone settles the
+// gesture); swallow=false lets Chromium's own scrollend settle it right after each wheel tick.
+async function wheelGesture(swallow) {
   const { browser, page } = await open(30, { width: 1440, height: 900 });
   try {
     await page.evaluate(() => window.WsBoardAnchor.select(document.getElementById('topic-2'), { smooth: false }));
     await page.waitForTimeout(1900);
     await frames(page, 4);
-    const info = await page.evaluate(() => {
+    const info = await page.evaluate(swallowEnd => {
       const col = document.getElementById('bcol'), d = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
       window.__writes = [];
       // A momentum pause delivers no scrollend (headless wheel ticks fire one at once): swallow it
       // so the momentum-safe quiet period alone ends the gesture.
-      col.addEventListener('scrollend', e => e.stopImmediatePropagation(), true);
+      if (swallowEnd) col.addEventListener('scrollend', e => e.stopImmediatePropagation(), true);
       Object.defineProperty(col, 'scrollTop', { configurable: true, get() { return d.get.call(this); }, set(v) { window.__writes.push({ t: performance.now(), v }); d.set.call(this, v); } });
       return { start: window.WsBoardAnchor.windowInfo().start, top: document.getElementById('topic-2').getBoundingClientRect().top };
-    });
+    }, swallow);
     assert.equal(info.start, 0, 'window starts at card 0 so a card above the anchor can rebase the top boundary');
     await page.mouse.move(1000, 450);
     const t0 = await page.evaluate(() => performance.now());
@@ -122,10 +124,13 @@ test('a wheel gesture with >150ms pauses is never fought by a programmatic scrol
       await page.waitForTimeout(200); // longer than the 150ms idle recenter, shorter than the momentum-safe quiet period
     }
     const mid = await page.evaluate(t => window.__writes.filter(w => w.t >= t).length, t0);
-    assert.equal(mid, 0, 'no programmatic scrollTop write while the gesture is live');
+    if (swallow) assert.equal(mid, 0, 'no programmatic scrollTop write while the gesture is live');
     await page.waitForTimeout(800); // quiet period -> deferred rebase flushes
     await frames(page, 4);
     const end = await page.evaluate(() => ({ top: document.getElementById('topic-2').getBoundingClientRect().top, writes: window.__writes.length }));
     assert.ok(Math.abs(end.top - (info.top - 300)) <= 2, `content moved only by the wheel: ${end.top} vs ${info.top - 300}`);
   } finally { await browser.close(); }
-});
+}
+
+test('a wheel gesture with >150ms pauses (no scrollend) is never fought by a programmatic scrollTop write', () => wheelGesture(true));
+test('a wheel gesture settled by scrollend still ends with the deferred top rebase applied once', () => wheelGesture(false));

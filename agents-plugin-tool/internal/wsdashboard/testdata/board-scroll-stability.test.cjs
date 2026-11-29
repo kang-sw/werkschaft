@@ -303,3 +303,40 @@ test('D: pinned top-boundary rebase compensates scrollTop inside the ResizeObser
   w.flushRaf();
   assert.equal(bcol.scrollTop, before + 100, 'rAF settle pass is a no-op');
 });
+
+test('A: the shipped revealPanes restores #bcol only on hide->show, never on a resize while shown', () => {
+  const m = dashboardSrc.match(/  function revealPanes\(\) \{[\s\S]*?\n  \}\n  function setLayout/);
+  assert.ok(m, 'revealPanes source found');
+  const w = landed(20, 10);
+  const { ctx, bcol, nodes } = w;
+  bcol.wbScrollOwner = true;
+  let shown = true, restores = 0;
+  const real = ctx.WsBoardAnchor.restore;
+  const anchor = { restore() { restores++; return real(); } };
+  const els = { bcol, 'r-tree': { id: 'r-tree' }, convo: { id: 'convo' } };
+  const run = new Function('$', 'visible', 'PANES', 'paneVisible', 'paneScroll', 'convo', 'ConvoScroll', 'window', 'syncFilePreview',
+    'pinConvo', 'nearTop', 'tabDot', 'tabShown', 'PANE', 'ctabDot', 'fpane', 'filesSeen', 'filesTab', 'grid', 'doc',
+    m[0].replace(/\n  function setLayout$/, '') + '\nreturn revealPanes;');
+  const visible = el => el === bcol ? shown : false;
+  const revealPanes = run(id => els[id], visible, ['bcol', 'r-tree', 'convo'], {}, {}, els.convo, { revealed() {} }, { WsBoardAnchor: anchor, WsTerm: null },
+    () => {}, () => {}, () => {}, () => null, () => false, {}, () => null, null, false, null, null, { body: {} });
+  const y = ctx.freePos.get(nodes[10]);
+  bcol.scrollTop = y + 90;
+  w.fire('scroll'); w.flushRaf(); // the reader's own scroll is tracked
+  bcol.scrollWrites.length = 0;
+  revealPanes(); // first pass records the pane as shown (unseen -> shown counts as a reveal)
+  restores = 0; bcol.scrollWrites.length = 0;
+  revealPanes(); revealPanes(); // resizes while shown
+  assert.equal(restores, 0, 'resize never restores');
+  assert.deepEqual(bcol.scrollWrites, [], 'resize never writes scrollTop');
+  assert.equal(bcol.scrollTop, y + 90);
+  shown = false; revealPanes();
+  bcol.scrollTop = 0; // display:none resets the scroller
+  bcol.scrollWrites.length = 0;
+  revealPanes(); // still hidden
+  assert.equal(restores, 0);
+  shown = true; revealPanes();
+  assert.equal(restores, 1, 'hide->show restores once');
+  assert.equal(bcol.scrollTop, y + 90, 'the reading offset is back');
+  assert.equal(ctx.WsBoardAnchor.pinning(), false);
+});
