@@ -26,12 +26,22 @@
     let slotBusy = false;
     let slotError = "";
     let installPollTimer = null;
-    let addDrawerOpen = false;
-    let addDraft = {label: "", provider: ""};
+    let namesRequested = false;
+    const providerNames = new Map();
     let renameState = null; // {slotId, form, input, saveBtn, cancelBtn, errEl, busy}
     let destroyed = false;
 
-    const uiCtx = {el, append, t, h, accountRequest, refreshStatus, invalidateChoices, render: () => render()};
+    function ptyAvailable() {
+      return !!nav.status?.pi_runtime?.installed && nav.status?.loopback_peer !== false &&
+        !!window.WsSettingsAccountPiPty.termScriptName();
+    }
+
+    const uiCtx = {
+      el, append, t, h, accountRequest, refreshStatus, invalidateChoices,
+      render: () => render(),
+      canFallback: () => ptyAvailable() && !pty.isRunning(),
+      fallback: (sel, opener) => startLogin({existing: !!sel.slotId, slot_id: sel.slotId, label: sel.label || sel.slotLabel}, opener)
+    };
     const pty = window.WsSettingsAccountPiPty.create(uiCtx);
     const picker = window.WsSettingsAccountPiPicker.create(uiCtx);
     const native = window.WsSettingsAccountPiNative.create(uiCtx);
@@ -93,7 +103,6 @@
       try {
         const res = await accountRequest("pi/runtime/uninstall", {});
         if (nav.status && res) nav.status.pi_runtime = res;
-        addDrawerOpen = false;
         invalidateChoices();
         await refreshStatus();
       } catch (error) {
@@ -237,8 +246,6 @@
         if (opts.label) body.label = opts.label;
         if (opts.provider) body.provider = opts.provider;
         const started = await accountRequest("pi/login/start", body);
-        addDrawerOpen = false;
-        addDraft = {label: "", provider: ""};
         slotBusy = false;
         if (!started || started.state !== "running" || !started.ws_path) {
           if (started && started.state === "succeeded") {
@@ -261,11 +268,7 @@
     function openPicker(opts) {
       if (slotBusy || runtimeBusy || isLoginRunning()) return;
       picker.open(Object.assign({}, opts, {
-        onPick: (sel, opener) => {
-          addDrawerOpen = false;
-          addDraft = {label: "", provider: ""};
-          native.start(sel, opener);
-        }
+        onPick: (sel, opener) => native.start(sel, opener)
       }));
     }
 
@@ -286,6 +289,16 @@
       }
     }
 
+    // Display names come from the provider catalog; chips show raw IDs until it loads.
+    function loadProviderNames() {
+      if (namesRequested || destroyed) return;
+      namesRequested = true;
+      accountRequest("pi/providers").then(res => {
+        for (const p of Array.isArray(res?.providers) ? res.providers : []) if (p && p.id) providerNames.set(p.id, p.name || p.id);
+        if (!destroyed && providerNames.size) render();
+      }).catch(() => {});
+    }
+
     function renderProviders(slot, loginActive) {
       const wrap = el("div", "acc-pv-list");
       wrap.dataset.piProviders = slot.id;
@@ -294,17 +307,19 @@
         wrap.append(el("span", "acc-pv-none", t("js.settings.account.pi_native_no_providers")));
         return wrap;
       }
+      loadProviderNames();
       for (const prov of provs) {
+        const name = providerNames.get(prov.id) || prov.id;
         const chip = el("span", "acc-pv");
         chip.dataset.piProvider = prov.id;
         chip.dataset.piType = prov.type;
         chip.append(
-          el("span", "acc-pv-id", prov.id),
+          el("span", "acc-pv-id", name),
           el("span", "acc-pv-type", t(prov.type === "oauth" ? "js.settings.account.pi_native_pill_oauth" : "js.settings.account.pi_native_pill_api_key"))
         );
         const out = h.holdBar(
           t("js.settings.account.pi_native_logout"),
-          t("js.settings.account.pi_native_logout_aria", prov.id),
+          t("js.settings.account.pi_native_logout_aria", name),
           () => logoutProvider(slot, prov),
           {cls: "acc-pv-out", disabled: slotBusy || loginActive}
         );
@@ -393,7 +408,7 @@
       const installed = !!rt.installed;
       const installing = !!rt.installing;
       const loginActive = isLoginRunning();
-      const canPty = installed && !!window.WsSettingsAccountPiPty.termScriptName() && isLoopback;
+      const canPty = ptyAvailable();
       const canNative = installed && isLoopback;
 
       const block = h.providerBlock({
@@ -406,15 +421,7 @@
 
       const addBtn = h.ab(
         t("js.settings.account.pi_add_account"),
-        () => {
-          addDrawerOpen = !addDrawerOpen;
-          slotError = "";
-          render();
-          if (addDrawerOpen) {
-            const inp = group.body.querySelector("[data-pi-login-label]");
-            if (inp && typeof inp.focus === "function") inp.focus();
-          }
-        },
+        () => { slotError = ""; openPicker({askLabel: true, opener: addBtn}); },
         {cls: "pri", disabled: !canNative || installing || loginActive || slotBusy}
       );
       addBtn.dataset.piAddAccount = "1";
@@ -497,62 +504,6 @@
         block.kids.append(row);
       }
 
-      if (addDrawerOpen && canNative) {
-        const drawer = el("form", "acc-drawer account-form");
-        drawer.dataset.piAddDrawer = "1";
-        drawer.autocomplete = "off";
-
-        const labelInp = el("input", "inp acc-inp");
-        labelInp.type = "text";
-        labelInp.id = "account-pi-login-label";
-        labelInp.maxLength = 80;
-        labelInp.placeholder = t("js.settings.account.pi_login_label_placeholder");
-        labelInp.value = addDraft.label;
-        labelInp.dataset.piLoginLabel = "1";
-        labelInp.addEventListener("input", () => { addDraft.label = labelInp.value; });
-
-        const provInp = el("input", "inp mono acc-inp");
-        provInp.hidden = !canPty;
-        provInp.type = "text";
-        provInp.id = "account-pi-login-provider";
-        provInp.maxLength = 64;
-        provInp.spellcheck = false;
-        provInp.placeholder = t("js.settings.account.pi_login_provider_placeholder");
-        provInp.value = addDraft.provider;
-        provInp.dataset.piLoginProvider = "1";
-        provInp.addEventListener("input", () => { addDraft.provider = provInp.value; });
-
-        const chooseBtn = h.ab(
-          t("js.settings.account.pi_native_choose"),
-          () => openPicker({askLabel: true, label: labelInp.value.trim(), opener: addBtn}),
-          {cls: "solid", disabled: slotBusy || loginActive}
-        );
-        chooseBtn.dataset.piAddNative = "1";
-        const launchBtn = h.ab(t("js.settings.account.pi_login_launch"), null, {submit: true, disabled: slotBusy || loginActive});
-        launchBtn.hidden = !canPty;
-        const cancelBtn = h.ab(t("js.settings.account.cancel"), () => {
-          addDrawerOpen = false;
-          addDraft = {label: "", provider: ""};
-          render();
-        });
-        drawer.addEventListener("submit", ev => {
-          ev.preventDefault();
-          if (!canPty) { chooseBtn.click(); return; }
-          startLogin({
-            existing: false,
-            label: labelInp.value.trim(),
-            provider: provInp.value.trim()
-          }, addBtn);
-        });
-
-        drawer.append(
-          h.field(t("js.settings.account.pi_login_label"), labelInp),
-          canPty ? h.field(t("js.settings.account.pi_login_provider"), provInp, h.message(t("js.settings.account.pi_login_provider_help"))) : el("span"),
-          append(el("div", "account-actions"), chooseBtn, launchBtn, cancelBtn)
-        );
-        block.kids.append(drawer);
-      }
-
       h.setNotice(block.noticeSlot, slotError, slotError ? "fail" : "");
       return block.root;
     }
@@ -613,8 +564,6 @@
       applyStatus,
       focus,
       closeEditors() {
-        addDrawerOpen = false;
-        addDraft = {label: "", provider: ""};
         cancelRename(false);
         picker.close(false);
         pty.cancel();

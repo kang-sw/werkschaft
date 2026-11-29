@@ -89,6 +89,10 @@
       cur.progressEl.replaceChildren();
       cur.cancelBtn.hidden = true;
       cur.closeBtn2.hidden = false;
+      if (state === "failed") {
+        cur.retryBtn.hidden = false;
+        cur.ptyBtn.hidden = !(typeof ctx.canFallback === "function" && ctx.canFallback());
+      }
       render();
     }
 
@@ -332,7 +336,13 @@
       const closeBtn2 = h.ab(t("js.settings.account.pi_native_close"), null, {cls: "solid"});
       closeBtn2.dataset.piNativeClose = "1";
       closeBtn2.hidden = true;
-      foot.append(errEl, append(el("div", "acc-nat-acts"), cancelBtn, closeBtn2));
+      const retryBtn = h.ab(t("js.settings.account.pi_native_retry"), null, {cls: "pri"});
+      retryBtn.dataset.piNativeRetry = "1";
+      retryBtn.hidden = true;
+      const ptyBtn = h.ab(t("js.settings.account.pi_slot_manage_auth"), null, {});
+      ptyBtn.dataset.piNativeFallback = "1";
+      ptyBtn.hidden = true;
+      foot.append(errEl, append(el("div", "acc-nat-acts"), ptyBtn, retryBtn, cancelBtn, closeBtn2));
 
       dialog.append(head, body, foot);
       backdrop.append(dialog);
@@ -341,9 +351,11 @@
       const cur = {
         attempt: "", slotId: sel.slotId || "", running: true, closed: false,
         submitting: false, promptId: "", opener, backdrop, pillSlot, stage, infoBox, progressEl, promptBox,
-        errEl, cancelBtn, closeBtn2, source: null, onKeyDown: null
+        errEl, cancelBtn, closeBtn2, retryBtn, ptyBtn, source: null, onKeyDown: null
       };
       modal = cur;
+      retryBtn.addEventListener("click", () => { teardown(false); start(sel, opener); });
+      ptyBtn.addEventListener("click", () => { teardown(false); ctx.fallback(sel, opener); });
       setPill(cur, "running");
       progressEl.append(h.pill(t("js.settings.account.pi_native_starting"), "busy"));
       cancelBtn.addEventListener("click", () => cancel(cur));

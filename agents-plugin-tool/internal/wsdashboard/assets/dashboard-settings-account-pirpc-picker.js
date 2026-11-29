@@ -15,9 +15,36 @@
       return map;
     }
 
-    function matches(p, query) {
+    function matches(cur, p, query) {
+      if (cur.filter === "oauth" && !p.oauth) return false;
+      if (cur.filter === "api_key" && !p.api_key) return false;
+      if (cur.filter === "connected" && !cur.auth.has(p.id)) return false;
       if (!query) return true;
       return (String(p.name || "") + " " + String(p.id || "")).toLowerCase().includes(query);
+    }
+
+    function filterDefs(cur) {
+      const n = pred => cur.providers.filter(pred).length;
+      return [
+        ["all", t("js.settings.account.pi_native_filter_all"), cur.providers.length],
+        ["oauth", t("js.settings.account.pi_native_pill_oauth"), n(p => p.oauth)],
+        ["api_key", t("js.settings.account.pi_native_pill_api_key"), n(p => p.api_key)],
+        ["connected", t("js.settings.account.pi_native_filter_connected"), n(p => cur.auth.has(p.id))]
+      ];
+    }
+
+    function renderChips(cur) {
+      const chips = filterDefs(cur).map(([id, label, count]) => {
+        const chip = h.ab(label + " (" + count + ")", () => {
+          cur.filter = id;
+          renderChips(cur);
+          renderList(cur);
+        }, {cls: cur.filter === id ? "pri" : ""});
+        chip.dataset.piFilter = id;
+        chip.setAttribute("aria-pressed", cur.filter === id ? "true" : "false");
+        return chip;
+      });
+      cur.chips.replaceChildren(...chips);
     }
 
     function methodButton(cur, p, method) {
@@ -56,12 +83,17 @@
       if (p.oauth) acts.append(methodButton(cur, p, "oauth"));
       if (p.api_key) acts.append(methodButton(cur, p, "api_key"));
       row.append(main, acts);
+      if (!(p.oauth && p.api_key)) {
+        // Single-method rows launch from anywhere on the row (a closed picker ignores the second click).
+        row.classList.add("is-single");
+        row.addEventListener("click", () => pick(cur, p, p.oauth ? "oauth" : "api_key"));
+      }
       return row;
     }
 
     function renderList(cur) {
       const query = cur.search.value.trim().toLowerCase();
-      const rows = cur.providers.filter(p => matches(p, query)).map(p => renderRow(cur, p));
+      const rows = cur.providers.filter(p => matches(cur, p, query)).map(p => renderRow(cur, p));
       cur.list.replaceChildren(...rows);
       cur.empty.hidden = rows.length > 0 || !cur.loaded;
       cur.count.textContent = String(rows.length) + " / " + String(cur.providers.length);
@@ -79,16 +111,30 @@
       }
     }
 
+    // Returns the trimmed new-account label, or null (and shows the error) when it is too long.
+    function readLabel(cur) {
+      const label = cur.labelInput ? cur.labelInput.value.trim() : "";
+      if (Array.from(label).length <= LABEL_MAX) return label;
+      cur.errEl.textContent = t("js.settings.account.slot_label_too_long");
+      cur.errEl.hidden = false;
+      cur.labelInput.setAttribute("aria-invalid", "true");
+      cur.labelInput.focus();
+      return null;
+    }
+
+    function fallback(cur) {
+      if (cur.closed) return;
+      const label = readLabel(cur);
+      if (label === null) return;
+      const opener = cur.opener;
+      close(false);
+      ctx.fallback({slotId: cur.slotId, slotLabel: cur.slotLabel, label}, opener);
+    }
+
     function pick(cur, p, method) {
       if (cur.closed) return;
-      const label = cur.labelInput ? cur.labelInput.value.trim() : "";
-      if (Array.from(label).length > LABEL_MAX) {
-        cur.errEl.textContent = t("js.settings.account.slot_label_too_long");
-        cur.errEl.hidden = false;
-        cur.labelInput.setAttribute("aria-invalid", "true");
-        cur.labelInput.focus();
-        return;
-      }
+      const label = readLabel(cur);
+      if (label === null) return;
       const sel = {
         provider: p.id,
         providerName: p.name || p.id,
@@ -110,6 +156,7 @@
         cur.auth = authMap(res?.slots, cur.slotId);
         cur.loaded = true;
         cur.loadingEl.hidden = true;
+        renderChips(cur);
         renderList(cur);
       } catch (error) {
         if (cur.closed) return;
@@ -163,6 +210,9 @@
       search.dataset.piPickerSearch = "1";
       const count = el("span", "acc-pk-count", "");
       body.append(append(el("div", "acc-pk-searchbar"), search, count));
+      const chips = el("div", "acc-pk-chips");
+      chips.setAttribute("role", "group");
+      body.append(chips);
 
       const loadingEl = el("p", "acc-nat-note", t("js.settings.account.pi_native_picker_loading"));
       const errEl = el("p", "acc-nat-err");
@@ -174,12 +224,20 @@
       empty.hidden = true;
       body.append(loadingEl, errEl, list, empty);
 
-      dialog.append(head, body);
+      const foot = el("div", "acc-nat-foot");
+      const acts = el("div", "acc-nat-acts");
+      const fbBtn = h.ab(t("js.settings.account.pi_slot_manage_auth"), () => fallback(cur), {});
+      fbBtn.dataset.piPickerFallback = "1";
+      fbBtn.hidden = !(typeof ctx.canFallback === "function" && ctx.canFallback());
+      const cancelBtn = h.ab(t("js.settings.account.cancel"), () => close(true), {});
+      foot.append(fbBtn, append(acts, cancelBtn));
+
+      dialog.append(head, body, foot);
       backdrop.append(dialog);
       document.body.append(backdrop);
 
       const cur = {
-        backdrop, search, list, empty, count, loadingEl, errEl, labelInput,
+        backdrop, search, list, empty, count, loadingEl, errEl, labelInput, chips, filter: "all",
         opener: opts.opener || null,
         slotId: opts.slotId || "",
         slotLabel: slotName,

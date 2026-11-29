@@ -2,88 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const vm = require("node:vm");
-
-function readAsset(name) {
-  return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
-}
-
-function readLocale(name) {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", name + ".json"), "utf8"));
-}
-
-const { createFakeDOM } = require("./frontend-fake-dom.testutil.js");
-
-function makeEnv(opts = {}) {
-  const { doc } = createFakeDOM();
-  const en = readLocale("en");
-  const timers = [];
-  const winListeners = Object.create(null);
-  const calls = [];
-  const sources = [];
-  const routes = opts.routes || {};
-  let nextTimerId = 1;
-
-  class FakeES {
-    constructor(url) { this.url = url; this.listeners = {}; this.readyState = 1; this.closed = false; sources.push(this); }
-    addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
-    close() { this.closed = true; this.readyState = 2; }
-    emit(name, data) { for (const fn of this.listeners[name] || []) fn({ data: JSON.stringify(data) }); }
-    emitBare(name) { for (const fn of this.listeners[name] || []) fn({}); }
-  }
-  const win = {
-    document: doc,
-    EventSource: FakeES,
-    setTimeout(fn, ms) { const id = nextTimerId++; timers.push({ id, fn, ms, cleared: false }); return id; },
-    clearTimeout(id) { const t = timers.find(item => item.id === id); if (t) t.cleared = true; },
-    wsT(key, ...args) {
-      let raw = en[key] || key;
-      args.forEach((arg, idx) => { raw = raw.replaceAll("{" + idx + "}", String(arg)); });
-      return raw;
-    },
-    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
-    removeEventListener(type, fn) { winListeners[type] = (winListeners[type] || []).filter(f => f !== fn); },
-    dispatchEvent(ev) {
-      const event = Object.assign({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }, ev);
-      for (const fn of (winListeners[event.type] || []).slice()) fn(event);
-    }
-  };
-  const fetchImpl = async (url, options = {}) => {
-    const pathName = String(url).replace("/api/account/", "");
-    const body = options.body ? JSON.parse(options.body) : undefined;
-    calls.push({ path: pathName, method: options.method || "GET", body });
-    const route = routes[pathName];
-    const out = route ? await route(body) : {};
-    if (out && out.__error) return { ok: false, status: out.__status || 400, json: async () => ({ error: out.__error }) };
-    return { ok: true, status: 200, json: async () => out };
-  };
-  const ctx = vm.createContext({
-    window: win, document: doc, fetch: fetchImpl, URL, Date, Uint8Array, atob: globalThis.atob,
-    location: { protocol: "http:", host: "127.0.0.1:4123" },
-    setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
-    navigator: { clipboard: { writeText: async () => {} } }
-  });
-  for (const name of ["hold-confirm.js", "dashboard-settings-account-shared.js", "dashboard-settings-account-pirpc-pty.js",
-    "dashboard-settings-account-pirpc-picker.js", "dashboard-settings-account-pirpc-native.js", "dashboard-settings-account-pirpc.js"]) {
-    vm.runInContext(readAsset(name), ctx);
-  }
-  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null && text !== "") n.textContent = text; return n; };
-  const button = (cls, label, onClick) => { const b = el("button", cls, label); b.type = "button"; if (onClick) b.addEventListener("click", onClick); return b; };
-  const append = (parent, ...items) => { parent.append(...items); return parent; };
-  const svgIcon = name => { const s = el("span", "svg-icon"); s.dataset.icon = name; return s; };
-  const t = win.wsT;
-  const h = win.WsSettingsAccountShared.createHelpers({ el, button, append, svgIcon, t });
-  const state = { refreshed: 0, invalidated: 0, renders: 0 };
-  const uiCtx = {
-    el, append, t, h, accountRequest: win.WsSettingsAccountShared.accountRequest,
-    refreshStatus: async () => { state.refreshed++; },
-    invalidateChoices: () => { state.invalidated++; },
-    render: () => { state.renders++; }
-  };
-  return { doc, win, el, button, append, svgIcon, t, h, uiCtx, state, calls, sources, timers, winListeners };
-}
-
-const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+const { makeEnv, tick, readAsset, readLocale } = require("./frontend-fake-dom.testutil.js");
 const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "pi_providers.json"), "utf8"));
 const sizeOf = name => Buffer.byteLength(readAsset(name));
 const body = env => env.doc.body;
@@ -99,13 +18,13 @@ test("native login sources stay inside their size budgets, never log, and pages.
   for (const [name, max] of Object.entries(budgets)) assert.ok(sizeOf(name) < max, `${name} is ${sizeOf(name)} bytes; budget ${max}`);
   for (const name of Object.keys(budgets).filter(n => n.endsWith(".js"))) {
     const src = readAsset(name);
-    assert.doesNotMatch(src, /console\./, `${name} must not log`);
-    assert.doesNotMatch(src, /localStorage|sessionStorage/, `${name} must not persist state`);
+    assert.doesNotMatch(src, /console\./);
+    assert.doesNotMatch(src, /localStorage|sessionStorage/);
   }
-  assert.ok(!/\binnerHTML\b/.test(readAsset("dashboard-settings-account-pirpc-native.js")), "provider text must never be parsed as HTML");
+  assert.ok(!/\binnerHTML\b/.test(readAsset("dashboard-settings-account-pirpc-native.js")));
   const pagesGo = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
-  const order = ["pirpc-pty.js", "pirpc-picker.js", "pirpc-native.js", "pirpc.js", "dashboard-settings-account.js"].map(n => pagesGo.indexOf("dashboard-settings-account" + (n.startsWith("dashboard") ? n.slice("dashboard-settings-account".length) : "-" + n)));
-  assert.ok(order.every(i => i > 0) && order.every((i, k) => k === 0 || i > order[k - 1]), `pages.go script order: ${order}`);
+  const order = ["-pirpc-pty.js", "-pirpc-picker.js", "-pirpc-native.js", "-pirpc.js"].map(n => pagesGo.indexOf("dashboard-settings-account" + n));
+  assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `pages.go script order: ${order}`);
   assert.ok(pagesGo.indexOf("dashboard-settings-account-native.css") > pagesGo.indexOf("dashboard-settings-account.css"));
   const css = readAsset("dashboard-settings-account-native.css");
   assert.doesNotMatch(css, /:has\(/);
@@ -445,10 +364,10 @@ test("Pi slot cards show provider pills, native Sign In primary, Terminal Login 
   pirpc.destroy();
 });
 
-test("Add Account offers the native picker with a label and keeps the terminal fallback wired to the PTY modal", async () => {
+test("Add Account opens the labelled picker directly; fallback buttons in the picker and failed modal launch the PTY modal", async () => {
   const env = makeEnv({ routes: {
     "pi/providers": () => ({ providers: catalog.providers, slots: {} }),
-    "pi/native-login/start": startRoute(),
+    "pi/native-login/start": body => (env.failStart ? { __error: "login_exited", __status: 500 } : startRoute()(body)),
     "pi/login/start": () => ({ state: "running", attempt: "pty-1", slot_id: "default", label: "Default", ws_path: "/api/account/pi/login/ws?attempt=pty-1" }),
     "pi/login/cancel": () => ({ state: "cancelled" })
   } });
@@ -459,30 +378,81 @@ test("Add Account offers the native picker with a label and keeps the terminal f
   env.win.WebSocket = class { constructor(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); } send(m) { this.sent.push(m); } close() { this.readyState = 3; } };
   const { pirpc } = makePiGroup(env, piStatus());
   const root = pirpc.element;
+  assert.equal(root.querySelector("[data-pi-add-drawer]"), null, "there is no pre-picker drawer");
 
   root.querySelector("[data-pi-add-account]").click();
-  const drawer = root.querySelector("[data-pi-add-drawer]");
-  assert.ok(drawer.querySelector("[data-pi-add-native]"), "the drawer offers the native provider picker");
-  assert.ok(drawer.querySelector("[data-pi-login-provider]"), "terminal fallback fields remain");
-  drawer.querySelector("[data-pi-login-label]").value = "Team Pi";
-  drawer.querySelector("[data-pi-add-native]").click();
   await tick();
-  assert.equal(body(env).querySelector("[data-pi-picker-label]").value, "Team Pi");
-  body(env).querySelector('[data-pi-provider="deepseek"] [data-pi-method="api_key"]').click();
+  let pk = body(env).querySelector("[data-pi-picker]");
+  assert.ok(pk && pk.querySelector("[data-pi-picker-label]"), "Add Account opens the picker with the label input");
+  pk.querySelector("[data-pi-picker-label]").value = "Team Pi";
+  pk.querySelector('[data-pi-provider="deepseek"] [data-pi-method="api_key"]').click();
   await tick();
   assert.deepEqual(env.calls.find(c => c.path === "pi/native-login/start").body, { provider: "deepseek", method: "api_key", label: "Team Pi" });
   body(env).querySelector("[data-pi-native-cancel]").click();
   await tick();
 
-  root.querySelector('[data-pi-slot-login="work"]').click();
+  root.querySelector("[data-pi-add-account]").click();
   await tick();
+  pk = body(env).querySelector("[data-pi-picker]");
+  pk.querySelector("[data-pi-picker-label]").value = "Fallback Pi";
+  pk.querySelector("[data-pi-picker-fallback]").click();
+  await tick();
+  assert.equal(body(env).querySelector("[data-pi-picker]"), null);
   const pty = body(env).querySelector("[data-pi-pty-modal]");
-  assert.ok(pty, "Terminal Login (Fallback) still opens the xterm.js PTY modal");
+  assert.ok(pty, "the picker footer opens the xterm.js PTY modal");
+  assert.deepEqual({ ...env.calls.find(c => c.path === "pi/login/start").body }, { existing: false, rows: 24, cols: 80, label: "Fallback Pi" });
   assert.equal(sockets[0].url, "ws://127.0.0.1:4123/api/account/pi/login/ws?attempt=pty-1");
-  assert.equal(env.calls.find(c => c.path === "pi/login/start").body.slot_id, "work");
   pty.querySelector("[data-pi-modal-cancel]").click();
   await tick();
   assert.deepEqual(env.calls.find(c => c.path === "pi/login/cancel").body, { attempt: "pty-1" });
-  assert.equal(body(env).querySelector("[data-pi-pty-modal]"), null);
+
+  // A failed native login offers Retry and Terminal Login (Fallback) for the same slot.
+  env.failStart = true;
+  root.querySelector('[data-pi-slot-signin="work"]').click();
+  await tick();
+  body(env).querySelector('[data-pi-provider="openai"] [data-pi-method="api_key"]').click();
+  await tick();
+  assert.equal(body(env).querySelector("[data-pi-native-retry]").hidden, false);
+  env.failStart = false;
+  body(env).querySelector("[data-pi-native-retry]").click();
+  await tick();
+  assert.equal(env.sources.length, 2, "retry restarts the native login");
+  body(env).querySelector("[data-pi-native-cancel]").click();
+  await tick();
+  env.failStart = true;
+  root.querySelector('[data-pi-slot-signin="work"]').click();
+  await tick();
+  body(env).querySelector('[data-pi-provider="openai"] [data-pi-method="api_key"]').click();
+  await tick();
+  body(env).querySelector("[data-pi-native-fallback]").click();
+  await tick();
+  assert.equal(env.calls.filter(c => c.path === "pi/login/start").at(-1).body.slot_id, "work");
+  assert.ok(body(env).querySelector("[data-pi-pty-modal]"));
+  assert.equal(body(env).querySelector("[data-pi-native-modal]"), null);
+  pirpc.destroy();
+});
+
+test("picker filter chips count and narrow providers; slot chips show catalog display names", async () => {
+  const env = makeEnv({ routes: { "pi/providers": () => ({ providers: catalog.providers, slots: { default: [{ id: "openai", type: "oauth" }] } }) } });
+  const { pirpc } = makePiGroup(env, piStatus());
+  await tick();
+  assert.match(pirpc.element.querySelector('[data-pi-providers="default"] [data-pi-provider="openai"]').textContent, /OpenAI|ChatGPT/i);
+  pirpc.element.querySelector('[data-pi-slot-signin="default"]').click();
+  await tick();
+  const dlg = body(env).querySelector("[data-pi-picker]");
+  const chip = id => dlg.querySelector(`[data-pi-filter="${id}"]`);
+  assert.match(chip("all").textContent, /\(43\)/);
+  assert.match(chip("oauth").textContent, /\(9\)/);
+  assert.match(chip("api_key").textContent, /\(42\)/);
+  assert.match(chip("connected").textContent, /\(1\)/);
+  chip("oauth").click();
+  assert.equal(dlg.querySelectorAll(".acc-pk-row").length, 9);
+  assert.equal(chip("oauth").getAttribute("aria-pressed"), "true");
+  chip("connected").click();
+  assert.deepEqual(dlg.querySelectorAll(".acc-pk-row").map(r => r.getAttribute("data-pi-provider")), ["openai"]);
+  chip("api_key").click();
+  dlg.querySelector('[data-pi-provider="deepseek"]').click();
+  await tick();
+  assert.equal(env.calls.find(c => c.path === "pi/native-login/start").body.provider, "deepseek", "a single-method row launches from the whole row");
   pirpc.destroy();
 });

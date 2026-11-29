@@ -1,5 +1,16 @@
 // Minimal fake DOM shared by the Pi native-login frontend tests (not a *.test.js file, so node --test skips it).
 "use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function readAsset(name) {
+  return fs.readFileSync(path.join(__dirname, "assets", name), "utf8");
+}
+
+function readLocale(name) {
+  return JSON.parse(fs.readFileSync(path.join(__dirname, "..", "wsi18n", "tables", name + ".json"), "utf8"));
+}
 
 function createFakeDOM() {
   class FakeClassList {
@@ -277,5 +288,76 @@ function createFakeDOM() {
   return { doc, FakeElement };
 }
 
+// Loads the Pi account modules into a vm context with fake window/document/fetch/EventSource/timers.
+function makeEnv(opts = {}) {
+  const { doc } = createFakeDOM();
+  const en = readLocale("en");
+  const timers = [];
+  const winListeners = Object.create(null);
+  const calls = [];
+  const sources = [];
+  const routes = opts.routes || {};
+  let nextTimerId = 1;
 
-module.exports = { createFakeDOM };
+  class FakeES {
+    constructor(url) { this.url = url; this.listeners = {}; this.readyState = 1; this.closed = false; sources.push(this); }
+    addEventListener(name, fn) { (this.listeners[name] ||= []).push(fn); }
+    close() { this.closed = true; this.readyState = 2; }
+    emit(name, data) { for (const fn of this.listeners[name] || []) fn({ data: JSON.stringify(data) }); }
+    emitBare(name) { for (const fn of this.listeners[name] || []) fn({}); }
+  }
+  const win = {
+    document: doc,
+    EventSource: FakeES,
+    setTimeout(fn, ms) { const id = nextTimerId++; timers.push({ id, fn, ms, cleared: false }); return id; },
+    clearTimeout(id) { const t = timers.find(item => item.id === id); if (t) t.cleared = true; },
+    wsT(key, ...args) {
+      let raw = en[key] || key;
+      args.forEach((arg, idx) => { raw = raw.replaceAll("{" + idx + "}", String(arg)); });
+      return raw;
+    },
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { winListeners[type] = (winListeners[type] || []).filter(f => f !== fn); },
+    dispatchEvent(ev) {
+      const event = Object.assign({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {} }, ev);
+      for (const fn of (winListeners[event.type] || []).slice()) fn(event);
+    }
+  };
+  const fetchImpl = async (url, options = {}) => {
+    const pathName = String(url).replace("/api/account/", "");
+    const body = options.body ? JSON.parse(options.body) : undefined;
+    calls.push({ path: pathName, method: options.method || "GET", body });
+    const route = routes[pathName];
+    const out = route ? await route(body) : {};
+    if (out && out.__error) return { ok: false, status: out.__status || 400, json: async () => ({ error: out.__error }) };
+    return { ok: true, status: 200, json: async () => out };
+  };
+  const ctx = vm.createContext({
+    window: win, document: doc, fetch: fetchImpl, URL, Date, Uint8Array, atob: globalThis.atob,
+    location: { protocol: "http:", host: "127.0.0.1:4123" },
+    setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
+    navigator: { clipboard: { writeText: async () => {} } }
+  });
+  for (const name of ["hold-confirm.js", "dashboard-settings-account-shared.js", "dashboard-settings-account-pirpc-pty.js",
+    "dashboard-settings-account-pirpc-picker.js", "dashboard-settings-account-pirpc-native.js", "dashboard-settings-account-pirpc.js"]) {
+    vm.runInContext(readAsset(name), ctx);
+  }
+  const el = (tag, cls, text) => { const n = doc.createElement(tag); if (cls) n.className = cls; if (text != null && text !== "") n.textContent = text; return n; };
+  const button = (cls, label, onClick) => { const b = el("button", cls, label); b.type = "button"; if (onClick) b.addEventListener("click", onClick); return b; };
+  const append = (parent, ...items) => { parent.append(...items); return parent; };
+  const svgIcon = name => { const s = el("span", "svg-icon"); s.dataset.icon = name; return s; };
+  const t = win.wsT;
+  const h = win.WsSettingsAccountShared.createHelpers({ el, button, append, svgIcon, t });
+  const state = { refreshed: 0, invalidated: 0, renders: 0 };
+  const uiCtx = {
+    el, append, t, h, accountRequest: win.WsSettingsAccountShared.accountRequest,
+    refreshStatus: async () => { state.refreshed++; },
+    invalidateChoices: () => { state.invalidated++; },
+    render: () => { state.renders++; }
+  };
+  return { doc, win, el, button, append, svgIcon, t, h, uiCtx, state, calls, sources, timers, winListeners };
+}
+
+const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+
+module.exports = { createFakeDOM, makeEnv, tick, readAsset, readLocale };
