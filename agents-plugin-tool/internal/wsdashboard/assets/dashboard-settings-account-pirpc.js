@@ -26,8 +26,6 @@
     let slotBusy = false;
     let slotError = "";
     let installPollTimer = null;
-    let namesRequested = false;
-    const providerNames = new Map();
     let renameState = null; // {slotId, form, input, saveBtn, cancelBtn, errEl, busy}
     let destroyed = false;
 
@@ -289,16 +287,6 @@
       }
     }
 
-    // Display names come from the provider catalog; chips show raw IDs until it loads.
-    function loadProviderNames() {
-      if (namesRequested || destroyed) return;
-      namesRequested = true;
-      accountRequest("pi/providers").then(res => {
-        for (const p of Array.isArray(res?.providers) ? res.providers : []) if (p && p.id) providerNames.set(p.id, p.name || p.id);
-        if (!destroyed && providerNames.size) render();
-      }).catch(() => {});
-    }
-
     function renderProviders(slot, loginActive) {
       const wrap = el("div", "acc-pv-list");
       wrap.dataset.piProviders = slot.id;
@@ -307,9 +295,8 @@
         wrap.append(el("span", "acc-pv-none", t("js.settings.account.pi_native_no_providers")));
         return wrap;
       }
-      loadProviderNames();
       for (const prov of provs) {
-        const name = providerNames.get(prov.id) || prov.id;
+        const name = prov.name || prov.id; // the server resolves catalog display names
         const chip = el("span", "acc-pv");
         chip.dataset.piProvider = prov.id;
         chip.dataset.piType = prov.type;
@@ -575,7 +562,7 @@
         clearInstallPoll();
         picker.close(false);
         pty.teardown(false);
-        native.teardown(false);
+        native.abandon(); // page/section teardown while signing in: cancel the daemon attempt too
       }
     };
   }

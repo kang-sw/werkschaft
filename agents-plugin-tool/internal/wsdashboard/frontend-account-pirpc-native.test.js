@@ -137,7 +137,7 @@ test("native API-key flow: secret prompt posts once, never lingers in the DOM, a
   const SECRET = "sk-live-ABCDEF-123456";
   const env = makeEnv({ routes: { "pi/native-login/start": startRoute(), "pi/native-login/respond": () => ({ ok: true }) } });
   const { es, opener } = await startNative(env, { label: "Work Pi" });
-  assert.deepEqual(env.calls[0], { path: "pi/native-login/start", method: "POST", body: { provider: "deepseek", method: "api_key", label: "Work Pi" } });
+  assert.deepEqual(env.calls[0], { path: "pi/native-login/start", method: "POST", body: { provider: "deepseek", method: "api_key", label: "Work Pi" }, keepalive: false });
   assert.equal(es.url, "/api/account/pi/native-login/events?attempt=att-1");
   es.emit("hello", { attempt: "att-1", provider: "deepseek", method: "api_key", slot_id: "new-1", label: "Work Pi", existing: false });
   es.emit("prompt", { prompt_id: "p1", kind: "secret", message: "Enter DeepSeek API key" });

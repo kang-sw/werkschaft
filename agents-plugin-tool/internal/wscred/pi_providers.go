@@ -14,6 +14,8 @@ import (
 type PiSlotProvider struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
+	// Name is the catalog display name, filled by the dashboard (never read from auth.json).
+	Name string `json:"name,omitempty"`
 }
 
 // piStoredCredentialType decodes only the "type" discriminator of an auth.json

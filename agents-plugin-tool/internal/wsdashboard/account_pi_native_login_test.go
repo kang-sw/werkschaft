@@ -412,7 +412,7 @@ func TestPiNativeProvidersRouteAndGuards(t *testing.T) {
 	if body.Version != "1.5.2" || len(body.Providers) != 43 {
 		t.Fatalf("version %q providers %d", body.Version, len(body.Providers))
 	}
-	if got := body.Slots["work"]; len(got) != 1 || got[0] != (wscred.PiSlotProvider{ID: "openai", Type: "oauth"}) {
+	if got := body.Slots["work"]; len(got) != 1 || got[0] != (wscred.PiSlotProvider{ID: "openai", Type: "oauth", Name: "OpenAI"}) {
 		t.Fatalf("work slot providers = %+v", got)
 	}
 	if _, ok := body.Slots["default"]; !ok {
@@ -938,25 +938,6 @@ func TestPiNativeLogoutTimeout(t *testing.T) {
 	}
 	if f.d.piNative.isRunning() {
 		t.Fatalf("logout slot lock still held after %v", time.Since(start))
-	}
-}
-
-func TestPiNativeSlotProvidersCacheUsesStat(t *testing.T) {
-	dir := t.TempDir()
-	if got := piSlotProviders.get(dir); got != nil {
-		t.Fatalf("no auth.json: %v", got)
-	}
-	piNativeHelperWriteAuth(dir, "openai", map[string]any{"type": "api_key", "key": "k"})
-	if got := piSlotProviders.get(dir); len(got) != 1 {
-		t.Fatalf("after write: %v", got)
-	}
-	piNativeHelperWriteAuth(dir, "anthropic", map[string]any{"type": "oauth"})
-	if got := piSlotProviders.get(dir); len(got) != 2 {
-		t.Fatalf("cache served a stale list: %v", got)
-	}
-	_ = os.Remove(filepath.Join(dir, "auth.json"))
-	if got := piSlotProviders.get(dir); got != nil {
-		t.Fatalf("removed auth.json: %v", got)
 	}
 }
 

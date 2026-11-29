@@ -147,7 +147,7 @@ async function run(ctx) {
     }
   } catch (err) {
     if (ac.signal.aborted) return fail("cancelled", "login cancelled");
-    return fail("login_failed", err && err.message ? err.message : "login failed");
+    return fail("login_failed", "login failed" /* never forward err.message: it may echo provider internals */);
   }
   emit(ctx, { type: "done", providers: credentials(rt) });
   finish(0);

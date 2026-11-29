@@ -31,6 +31,12 @@ const (
 	piNativeHeartbeat    = 15 * time.Second
 	piNativeLogoutLimit  = 15 * time.Second
 	piNativeMaxPromptLen = 600
+	// piNativeDisconnectGrace outlives an EventSource auto-reconnect but frees an
+	// abandoned tab's Pi child and callback port long before the 5-minute max.
+	piNativeDisconnectGrace = 20 * time.Second
+	// piNativeLastRetain bounds how long a finished attempt (and its terminal
+	// event) can be replayed to a reconnecting stream.
+	piNativeLastRetain = 2 * time.Minute
 )
 
 // piNativeEvent is one retained SSE event.
@@ -64,12 +70,27 @@ type piNativeController struct {
 	maxTimeout  time.Duration
 	idleTimeout time.Duration
 	heartbeat   time.Duration
+	// disconnectGrace overrides how long an attempt survives with no SSE subscriber.
+	disconnectGrace time.Duration
+	// lastRetain overrides how long a finished attempt stays replayable via byID.
+	lastRetain time.Duration
 }
 
 func (c *piNativeController) isRunning() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.starting || c.active != nil
+}
+
+// busyForSlot reports whether a native login or logout holds the slot. A logout in
+// its starting window has no attempt yet, so it conservatively blocks every slot.
+func (c *piNativeController) busyForSlot(normSlot string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.starting {
+		return true
+	}
+	return c.active != nil && wscred.NormalizeAccountSlotID(c.active.slotID) == normSlot
 }
 
 func (c *piNativeController) byID(id string) (att *piNativeAttempt, running bool) {
@@ -119,11 +140,14 @@ type piNativeAttempt struct {
 	finished  bool
 	terminal  string // state of the final event ("done", "error", "cancelled")
 	doneSeen  bool
-	bridgeErr [2]string // code, message
+	bridgeErr string // fixed code only; the bridge message is never kept
 	providers []wscred.PiSlotProvider
 	maxTimer  *time.Timer
 	idleTimer *time.Timer
 	idleDur   time.Duration
+
+	subs       int         // open SSE subscribers
+	graceTimer *time.Timer // cancels the attempt when no subscriber remains
 }
 
 func newPiNativeAttempt(id string) *piNativeAttempt {
@@ -252,7 +276,8 @@ func piNativeEnvAllowed(upper string) bool {
 	case "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "LANG",
 		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "NODE_EXTRA_CA_CERTS",
 		"SYSTEMROOT", "COMSPEC", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE",
-		"HOMEPATH", "PATHEXT", "WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA":
+		"HOMEPATH", "PATHEXT", "WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA",
+		"SYSTEMDRIVE", "ALLUSERSPROFILE", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)":
 		return true
 	}
 	return strings.HasPrefix(upper, "LC_") || strings.HasPrefix(upper, "SSL_")
@@ -299,8 +324,9 @@ func (d *Daemon) spawnPiBridge(spec piNativeSpec) (*exec.Cmd, io.WriteCloser, io
 
 // readPiNativeFrames scans RPC stdout lines and calls fn with each decoded
 // WSLOGIN payload (and the RPC request id for blocking prompts). Unrelated RPC
-// lines are ignored. It returns when stdout closes.
-func readPiNativeFrames(stdout io.Reader, fn func(frame map[string]json.RawMessage, reqID string)) {
+// lines are ignored. It returns nil when stdout closes, or the scanner error
+// (for example an oversized line) without draining the rest.
+func readPiNativeFrames(stdout io.Reader, fn func(frame map[string]json.RawMessage, reqID string)) error {
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64<<10), piNativeMaxLine)
 	for sc.Scan() {
@@ -329,7 +355,11 @@ func readPiNativeFrames(stdout io.Reader, fn func(frame map[string]json.RawMessa
 		}
 		fn(frame, line.ID)
 	}
+	if err := sc.Err(); err != nil {
+		return err // fail fast: the caller kills the child instead of draining a hostile stream
+	}
 	_, _ = io.Copy(io.Discard, stdout)
+	return nil
 }
 
 func frameString(frame map[string]json.RawMessage, key string) string {
@@ -536,33 +566,41 @@ func (d *Daemon) onPiNativeFrame(att *piNativeAttempt, frame map[string]json.Raw
 		att.mu.Unlock()
 		if first {
 			// Pi exits right after done; kill a lingering child.
-			time.AfterFunc(piNativeDoneGrace, func() { killSlotLoginProcessTree(att.cmd) })
+			time.AfterFunc(piNativeDoneGrace, att.killTree)
 		}
 	case "error":
+		// Only the fixed code is kept: the bridge message may echo provider internals.
 		att.mu.Lock()
-		att.bridgeErr = [2]string{frameString(frame, "code"), cleanPiText(frameString(frame, "message"), 300)}
+		att.bridgeErr = frameString(frame, "code")
 		att.mu.Unlock()
 	}
 }
 
 // runPiNativeAttempt reads child output until it exits and finalizes.
 func (d *Daemon) runPiNativeAttempt(att *piNativeAttempt, stdout io.Reader) {
-	readPiNativeFrames(stdout, func(frame map[string]json.RawMessage, reqID string) {
+	scanErr := readPiNativeFrames(stdout, func(frame map[string]json.RawMessage, reqID string) {
 		d.onPiNativeFrame(att, frame, reqID)
 	})
+	if scanErr != nil {
+		// Oversized or unreadable bridge output: fail fast (finishPiNative kills the child).
+		go d.finishPiNative(att, "error", "login_failed", piNativeErrorMessage("login_failed"))
+	}
 	_ = att.cmd.Wait()
 	close(att.exited)
 
 	att.mu.Lock()
-	done, berr := att.doneSeen, att.bridgeErr
+	done, bcode := att.doneSeen, att.bridgeErr
 	att.mu.Unlock()
 	switch {
-	case done && berr[0] == "":
+	case scanErr != nil:
+		d.finishPiNative(att, "error", "login_failed", piNativeErrorMessage("login_failed"))
+	case done && bcode == "":
 		d.finishPiNative(att, "success", "", "")
-	case berr[0] == "cancelled":
+	case bcode == "cancelled":
 		d.finishPiNative(att, "cancelled", "cancelled", "")
-	case berr[0] != "":
-		d.finishPiNative(att, "error", piNativeErrorCode(berr[0]), berr[1])
+	case bcode != "":
+		code := piNativeErrorCode(bcode)
+		d.finishPiNative(att, "error", code, piNativeErrorMessage(code))
 	default:
 		// A clean exit without a done frame is still a failure.
 		d.finishPiNative(att, "error", "login_exited", "Sign-in ended before completing.")
@@ -575,6 +613,34 @@ func piNativeErrorCode(code string) string {
 		return code
 	}
 	return "login_failed"
+}
+
+// piNativeErrorMessage maps a safe error code to a fixed message; raw bridge text is never relayed.
+func piNativeErrorMessage(code string) string {
+	switch code {
+	case "bad_action", "bad_provider", "bad_method", "unknown_provider":
+		return "The provider or sign-in method is not supported."
+	}
+	return "Sign-in failed."
+}
+
+// hasExited reports (without blocking) whether the child was already reaped.
+func (att *piNativeAttempt) hasExited() bool {
+	select {
+	case <-att.exited:
+		return true
+	default:
+		return false
+	}
+}
+
+// killTree kills the child's process tree unless it already exited, so a normal
+// exit never spawns taskkill or signals a recycled PID.
+func (att *piNativeAttempt) killTree() {
+	if att.cmd == nil || att.hasExited() {
+		return
+	}
+	killSlotLoginProcessTree(att.cmd)
 }
 
 // finishPiNative moves att to a terminal state exactly once: it stops the child,
@@ -593,6 +659,9 @@ func (d *Daemon) finishPiNative(att *piNativeAttempt, kind, code, msg string) {
 	if att.idleTimer != nil {
 		att.idleTimer.Stop()
 	}
+	if att.graceTimer != nil {
+		att.graceTimer.Stop()
+	}
 	pending := att.prompt
 	att.mu.Unlock()
 
@@ -600,12 +669,14 @@ func (d *Daemon) finishPiNative(att *piNativeAttempt, kind, code, msg string) {
 		_ = att.writeFrame(map[string]any{"type": "extension_ui_response", "id": pending.reqID, "cancelled": true})
 	}
 	att.closeStdin()
-	killSlotLoginProcessTree(att.cmd)
+	att.killTree()
 	select {
 	case <-att.exited:
 	case <-time.After(piNativeExitWait):
 	}
 
+	// Pi may have rewritten auth.json: drop the memoized list so the next read is fresh.
+	piSlotProviders.invalidate(att.dir)
 	var providers []wscred.PiSlotProvider
 	if kind == "success" {
 		providers = piSlotProviders.get(att.dir)
@@ -643,7 +714,23 @@ func (d *Daemon) finishPiNative(att *piNativeAttempt, kind, code, msg string) {
 		c.active = nil
 	}
 	c.last = att
+	retain := c.lastRetain
 	c.mu.Unlock()
+	if retain <= 0 {
+		retain = piNativeLastRetain
+	}
+	// A finished attempt keeps its retained events (auth URLs, user codes) only for a
+	// short replay window; afterwards it is unreachable and its history is dropped.
+	time.AfterFunc(retain, func() {
+		c.mu.Lock()
+		if c.last == att {
+			c.last = nil
+		}
+		c.mu.Unlock()
+		att.mu.Lock()
+		att.events, att.prompt = nil, nil
+		att.mu.Unlock()
+	})
 
 	var name string
 	var payload map[string]any
@@ -664,6 +751,50 @@ func (d *Daemon) finishPiNative(att *piNativeAttempt, kind, code, msg string) {
 		d.notifyPiRuntimeChanged()
 	}
 	d.accountChanged()
+}
+
+func (d *Daemon) piNativeGraceDur() time.Duration {
+	if g := d.piNative.disconnectGrace; g > 0 {
+		return g
+	}
+	return piNativeDisconnectGrace
+}
+
+// armPiNativeGrace cancels the attempt after the grace period unless a
+// subscriber is (or becomes) connected. It is a no-op while one is connected.
+func (d *Daemon) armPiNativeGrace(att *piNativeAttempt) {
+	att.mu.Lock()
+	defer att.mu.Unlock()
+	if att.finished || att.subs > 0 {
+		return
+	}
+	if att.graceTimer != nil {
+		att.graceTimer.Stop()
+	}
+	att.graceTimer = time.AfterFunc(d.piNativeGraceDur(), func() {
+		d.finishPiNative(att, "cancelled", "disconnected", "")
+	})
+}
+
+// subscribe registers an SSE reader and disarms the disconnect-grace timer.
+func (att *piNativeAttempt) subscribe() {
+	att.mu.Lock()
+	att.subs++
+	if att.graceTimer != nil {
+		att.graceTimer.Stop()
+	}
+	att.mu.Unlock()
+}
+
+// unsubscribePiNative drops an SSE reader; the last one leaving starts the grace timer.
+func (d *Daemon) unsubscribePiNative(att *piNativeAttempt) {
+	att.mu.Lock()
+	att.subs--
+	last := att.subs <= 0
+	att.mu.Unlock()
+	if last {
+		d.armPiNativeGrace(att)
+	}
 }
 
 func (d *Daemon) armPiNativeTimers(att *piNativeAttempt) {

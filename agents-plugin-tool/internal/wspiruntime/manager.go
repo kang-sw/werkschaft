@@ -648,12 +648,12 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 			BinaryPath: m.BinaryPath(),
 			InstallDir: installDir,
 		}
-		m.bridgePath = ""
+		m.bridgePath, m.loginBridgePath = "", ""
 		m.mu.Unlock()
 		return nil
 	}
 
-	fl := flock.New(filepath.Join(root, installLockName))
+	fl :=flock.New(filepath.Join(root, installLockName))
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if err != nil {
 		return fmt.Errorf("acquire pi runtime lock for uninstall: %w", err)
@@ -672,7 +672,8 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 	if entries, err := os.ReadDir(root); err == nil {
 		for _, entry := range entries {
 			name := entry.Name()
-			if strings.HasPrefix(name, "bridge-") && strings.HasSuffix(name, ".mjs") {
+			isBridge := strings.HasPrefix(name, "bridge-") || strings.HasPrefix(name, "login-bridge-")
+			if isBridge && strings.HasSuffix(name, ".mjs") {
 				_ = os.Remove(filepath.Join(root, name))
 			}
 		}
@@ -686,7 +687,7 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 		BinaryPath: m.BinaryPath(),
 		InstallDir: installDir,
 	}
-	m.bridgePath = ""
+	m.bridgePath, m.loginBridgePath = "", ""
 	m.mu.Unlock()
 	return nil
 }

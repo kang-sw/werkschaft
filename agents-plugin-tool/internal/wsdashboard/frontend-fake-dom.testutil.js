@@ -296,6 +296,7 @@ function makeEnv(opts = {}) {
   const winListeners = Object.create(null);
   const calls = [];
   const sources = [];
+  const beacons = [];
   const routes = opts.routes || {};
   let nextTimerId = 1;
 
@@ -326,7 +327,7 @@ function makeEnv(opts = {}) {
   const fetchImpl = async (url, options = {}) => {
     const pathName = String(url).replace("/api/account/", "");
     const body = options.body ? JSON.parse(options.body) : undefined;
-    calls.push({ path: pathName, method: options.method || "GET", body });
+    calls.push({ path: pathName, method: options.method || "GET", body, keepalive: options.keepalive === true });
     const route = routes[pathName];
     const out = route ? await route(body) : {};
     if (out && out.__error) return { ok: false, status: out.__status || 400, json: async () => ({ error: out.__error }) };
@@ -336,7 +337,12 @@ function makeEnv(opts = {}) {
     window: win, document: doc, fetch: fetchImpl, URL, Date, Uint8Array, atob: globalThis.atob,
     location: { protocol: "http:", host: "127.0.0.1:4123" },
     setTimeout: win.setTimeout, clearTimeout: win.clearTimeout,
-    navigator: { clipboard: { writeText: async () => {} } }
+    Blob: globalThis.Blob,
+    navigator: {
+      clipboard: { writeText: async () => {} },
+      // opts.noBeacon removes sendBeacon to exercise the keepalive-fetch fallback.
+      ...(opts.noBeacon ? {} : { sendBeacon(url, blob) { beacons.push({ url, blob }); return true; } })
+    }
   });
   for (const name of ["hold-confirm.js", "dashboard-settings-account-shared.js", "dashboard-settings-account-pirpc-pty.js",
     "dashboard-settings-account-pirpc-picker.js", "dashboard-settings-account-pirpc-native.js", "dashboard-settings-account-pirpc.js"]) {
@@ -355,7 +361,7 @@ function makeEnv(opts = {}) {
     invalidateChoices: () => { state.invalidated++; },
     render: () => { state.renders++; }
   };
-  return { doc, win, el, button, append, svgIcon, t, h, uiCtx, state, calls, sources, timers, winListeners };
+  return { doc, win, el, button, append, svgIcon, t, h, uiCtx, state, calls, sources, beacons, timers, winListeners };
 }
 
 const tick = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };

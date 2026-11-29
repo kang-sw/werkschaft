@@ -37,7 +37,7 @@ func TestReadPiSlotProvidersSortedTypesOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []PiSlotProvider{{"anthropic", "oauth"}, {"bedrock", "api_key"}, {"zai", "api_key"}}
+	want := []PiSlotProvider{{ID: "anthropic", Type: "oauth"}, {ID: "bedrock", Type: "api_key"}, {ID: "zai", Type: "api_key"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("providers = %+v, want %+v", got, want)
 	}
@@ -73,7 +73,7 @@ func TestAccountSlotViewPiProvidersOmittedWhenEmpty(t *testing.T) {
 	if strings.Contains(string(raw), "pi_providers") {
 		t.Fatalf("pi_providers must be omitted when empty: %s", raw)
 	}
-	raw, _ = json.Marshal(AccountSlotView{ID: "a", PiProviders: []PiSlotProvider{{"openai", "oauth"}}})
+	raw, _ = json.Marshal(AccountSlotView{ID: "a", PiProviders: []PiSlotProvider{{ID: "openai", Type: "oauth"}}})
 	if !strings.Contains(string(raw), `"pi_providers":[{"id":"openai","type":"oauth"}]`) {
 		t.Fatalf("unexpected JSON: %s", raw)
 	}

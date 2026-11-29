@@ -15,6 +15,45 @@
     }
   }
 
+  const SVG_NS = "http://www.w3.org/2000/svg";
+  const EYE_SHAPES = {
+    eye: [["path", {d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"}], ["circle", {cx: "12", cy: "12", r: "3"}]],
+    off: [
+      ["path", {d: "M9.88 9.88a3 3 0 1 0 4.24 4.24"}],
+      ["path", {d: "M10.73 5.08A10.43 10.43 0 0 1 12 5c6.5 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"}],
+      ["path", {d: "M6.61 6.61A13.526 13.526 0 0 0 2 12s3.5 7 10 7a9.74 9.74 0 0 0 5.39-1.61"}],
+      ["line", {x1: "2", y1: "2", x2: "22", y2: "22"}]
+    ]
+  };
+
+  function eyeIcon(visible) {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    const attrs = {viewBox: "0 0 24 24", width: "16", height: "16", fill: "none", stroke: "currentColor",
+      "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true"};
+    for (const k of Object.keys(attrs)) svg.setAttribute(k, attrs[k]);
+    for (const [tag, a] of EYE_SHAPES[visible ? "off" : "eye"]) {
+      const node = document.createElementNS(SVG_NS, tag);
+      for (const k of Object.keys(a)) node.setAttribute(k, a[k]);
+      svg.append(node);
+    }
+    return svg;
+  }
+
+  // Best-effort cancel that survives page unload (sendBeacon, else keepalive fetch).
+  function sendCancel(attempt) {
+    if (!attempt) return;
+    const url = "/api/account/pi/native-login/cancel";
+    const payload = JSON.stringify({attempt});
+    try {
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function" &&
+          navigator.sendBeacon(url, new Blob([payload], {type: "application/json"}))) return;
+    } catch (_) {}
+    try {
+      fetch(url, {method: "POST", keepalive: true, credentials: "same-origin",
+        headers: {"Content-Type": "application/json"}, body: payload}).catch(() => {});
+    } catch (_) {}
+  }
+
   function create(ctx) {
     const {el, append, t, h, accountRequest, refreshStatus, invalidateChoices, render} = ctx;
     let modal = null; // active native login controller; holds no secret values
@@ -74,6 +113,7 @@
       cur.running = false;
       closeSource(cur);
       if (cur.onKeyDown) document.removeEventListener("keydown", cur.onKeyDown, true);
+      if (cur.onPageHide) window.removeEventListener("pagehide", cur.onPageHide);
       if (cur.backdrop && cur.backdrop.parentNode) cur.backdrop.remove();
       if (restoreFocus && cur.opener && cur.opener.isConnected && typeof cur.opener.focus === "function") {
         cur.opener.focus({preventScroll: true});
@@ -178,6 +218,32 @@
       const submitBtn = h.ab(t("js.settings.account.pi_native_submit"), null, {cls: "solid", submit: true});
       submitBtn.dataset.piNativeSubmit = "1";
       const controls = [input, submitBtn];
+      let field = input;
+      let resetReveal = () => {};
+      if (secret) {
+        // Show/hide toggle; the input is password-masked by default and again after every clear.
+        field = el("div", "acc-nat-inwrap");
+        const eye = el("button", "acc-nat-eye");
+        eye.type = "button";
+        eye.dataset.piNativeReveal = "1";
+        const sync = () => {
+          const shown = input.type === "text";
+          const label = t(shown ? "js.settings.account.pi_native_secret_hide" : "js.settings.account.pi_native_secret_show");
+          eye.replaceChildren(eyeIcon(shown));
+          eye.setAttribute("aria-label", label);
+          eye.setAttribute("aria-pressed", shown ? "true" : "false");
+          eye.title = label;
+        };
+        eye.addEventListener("click", () => {
+          input.type = input.type === "password" ? "text" : "password";
+          sync();
+          input.focus();
+        });
+        resetReveal = () => { input.type = "password"; sync(); };
+        sync();
+        field.append(input, eye);
+        controls.push(eye);
+      }
       const label = text || (manual ? t("js.settings.account.pi_native_manual_label") : "");
       if (label) {
         const labelEl = el("label", "acc-nat-msg", label);
@@ -185,7 +251,7 @@
         box.append(labelEl);
       }
       if (manual) box.append(el("p", "acc-nat-note", t("js.settings.account.pi_native_manual_hint")));
-      box.append(append(el("div", "acc-nat-inrow"), input, submitBtn));
+      box.append(append(el("div", "acc-nat-inrow"), field, submitBtn));
       box.addEventListener("submit", () => {
         const value = input.value;
         if ((secret || manual) && !value.trim()) {
@@ -195,7 +261,7 @@
         }
         // Leave no copy of a typed secret in the DOM once it is on its way.
         submit(cur, promptId, secret || manual ? value.trim() : value, controls).then(sent => {
-          if (sent && secret) input.value = "";
+          if (sent && secret) { input.value = ""; resetReveal(); }
         });
       });
       cur.promptBox.replaceChildren(box);
@@ -292,6 +358,8 @@
       source.onerror = () => {
         if (cur.closed || !cur.running) return;
         if (source.readyState === 2) {
+          // The stream is gone for good: free the daemon's Pi child instead of waiting for its grace timer.
+          if (cur.attempt) accountRequest("pi/native-login/cancel", {attempt: cur.attempt}).catch(() => {});
           showError(cur, t("js.settings.account.pi_native_stream_lost"));
           finish(cur, "failed");
         }
@@ -309,13 +377,13 @@
       dialog.setAttribute("aria-labelledby", "acc-nat-title");
 
       const head = el("div", "acc-nat-head");
-      const title = el("h3", "acc-nat-title", t("js.settings.account.pi_native_title"));
+      const title = el("h3", "acc-nat-title", t("js.settings.account.pi_native_title", sel.providerName || sel.provider));
       title.id = "acc-nat-title";
       const pillSlot = el("span", "");
       const closeBtn = el("button", "acc-nat-close", "×");
       closeBtn.type = "button";
       closeBtn.setAttribute("aria-label", t("js.settings.account.cancel"));
-      head.append(title, el("span", "acc-nat-slot", sel.providerName || sel.provider), pillSlot, el("span", "acc-nat-sp"), closeBtn);
+      head.append(title, pillSlot, el("span", "acc-nat-sp"), closeBtn);
 
       const body = el("div", "acc-nat-body");
       const stage = el("div", "acc-nat-stage");
@@ -368,6 +436,9 @@
         cancel(cur);
       };
       document.addEventListener("keydown", cur.onKeyDown, true);
+      // Closing the tab or navigating away must not leave the Pi child and its callback port running.
+      cur.onPageHide = () => { if (cur.running && cur.attempt) sendCancel(cur.attempt); };
+      window.addEventListener("pagehide", cur.onPageHide);
       render();
 
       try {
@@ -393,6 +464,13 @@
     return {
       start,
       cancel() { if (modal) cancel(modal); },
+      // Section/page teardown: drop the modal and cancel a running attempt without waiting for a reply.
+      abandon() {
+        if (!modal) return;
+        const cur = modal;
+        if (cur.running && cur.attempt) sendCancel(cur.attempt);
+        teardown(false);
+      },
       teardown,
       isRunning() { return !!(modal && modal.running); },
       slotId() { return modal ? modal.slotId : ""; }

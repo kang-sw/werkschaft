@@ -3,11 +3,9 @@ package wsdashboard
 import (
 	_ "embed"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
-	"time"
 
 	"github.com/kang-sw/devenv/internal/wscred"
 )
@@ -69,54 +67,77 @@ func (p *piProviderInfo) supports(method string) bool {
 	return false
 }
 
-// piSlotProvidersCache memoizes ReadPiSlotProviders per auth.json, validated by
-// a stat of (mtime, size) so a status build costs one stat per slot and a read
-// only after the file actually changed. It holds no secret material.
+// piSlotProvidersCache is a memory-first summary of the providers stored in each
+// slot's auth.json (Performance Rule 4: status builds do no disk I/O). A slot is
+// read from disk once on its first (cold) get; afterwards the in-memory list is
+// authoritative until a state transition invalidates it: native login/logout
+// completion, PTY login completion, slot add/remove and opening the picker.
+// Edits made outside the dashboard therefore show up at the next of those
+// events, not on every poll. It holds no secret material.
 type piSlotProvidersCache struct {
-	mu sync.Mutex
-	m  map[string]piSlotProvidersEntry
-}
-
-type piSlotProvidersEntry struct {
-	mod  time.Time
-	size int64
-	list []wscred.PiSlotProvider
+	mu    sync.Mutex
+	m     map[string][]wscred.PiSlotProvider
+	reads int // cold disk reads, for tests
 }
 
 var piSlotProviders piSlotProvidersCache
 
 const piSlotProvidersCacheMax = 128
 
+func (c *piSlotProvidersCache) key(dir string) string { return filepath.Clean(dir) }
+
+// get returns a copy of the slot's stored providers (with catalog display names).
 func (c *piSlotProvidersCache) get(dir string) []wscred.PiSlotProvider {
 	if dir == "" {
 		return nil
 	}
-	path := filepath.Join(dir, "auth.json")
-	info, err := os.Stat(path)
-	if err != nil || info.IsDir() {
+	k := c.key(dir)
+	c.mu.Lock()
+	list, ok := c.m[k]
+	c.mu.Unlock()
+	if !ok {
+		var err error
+		list, err = wscred.ReadPiSlotProviders(dir)
+		if err != nil {
+			return nil // unreadable: not cached, retried on the next call
+		}
+		for i := range list {
+			if info := piCatalogByID[list[i].ID]; info != nil {
+				list[i].Name = info.Name
+			}
+		}
 		c.mu.Lock()
-		delete(c.m, path)
+		c.reads++
+		if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
+			c.m = map[string][]wscred.PiSlotProvider{}
+		}
+		c.m[k] = list
 		c.mu.Unlock()
-		return nil
 	}
-	c.mu.Lock()
-	if e, ok := c.m[path]; ok && e.size == info.Size() && e.mod.Equal(info.ModTime()) {
-		list := append([]wscred.PiSlotProvider(nil), e.list...)
-		c.mu.Unlock()
-		return list
-	}
-	c.mu.Unlock()
-	list, err := wscred.ReadPiSlotProviders(dir)
-	if err != nil {
-		return nil
-	}
-	c.mu.Lock()
-	if c.m == nil || len(c.m) >= piSlotProvidersCacheMax {
-		c.m = map[string]piSlotProvidersEntry{}
-	}
-	c.m[path] = piSlotProvidersEntry{mod: info.ModTime(), size: info.Size(), list: list}
-	c.mu.Unlock()
 	return append([]wscred.PiSlotProvider(nil), list...)
+}
+
+// invalidate forgets one slot's list so the next get re-reads auth.json.
+func (c *piSlotProvidersCache) invalidate(dir string) {
+	if dir == "" {
+		return
+	}
+	c.mu.Lock()
+	delete(c.m, c.key(dir))
+	c.mu.Unlock()
+}
+
+// invalidateAll forgets every slot (slot add/remove, runtime changes).
+func (c *piSlotProvidersCache) invalidateAll() {
+	c.mu.Lock()
+	c.m = nil
+	c.mu.Unlock()
+}
+
+func (c *piSlotProvidersCache) readCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reads
 }
 
 // piSlotDir resolves the credential directory of a pi-rpc slot without

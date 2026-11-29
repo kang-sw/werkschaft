@@ -39,7 +39,10 @@ func (d *Daemon) handleAccountPiNative(w http.ResponseWriter, r *http.Request, a
 }
 
 func (d *Daemon) handleAccountPiProviders(w http.ResponseWriter) {
-	slots := map[string][]wscred.PiSlotProvider{}
+	// Opening the picker is user-initiated (not a poll): re-read each slot once so
+	// credentials changed outside the dashboard show up.
+	piSlotProviders.invalidateAll()
+	slots :=map[string][]wscred.PiSlotProvider{}
 	for _, v := range d.piSlotsWithProviders() {
 		list := v.PiProviders
 		if list == nil {
@@ -174,6 +177,13 @@ func (d *Daemon) handleAccountPiNativeStart(w http.ResponseWriter, r *http.Reque
 		}
 	}()
 
+	// Runtime install/uninstall set their flag then check isRunning(); re-checking after our
+	// own flag is set closes the window in which both could pass (the defer releases starting).
+	if d.piRuntimeState.isBusy() {
+		accountError(w, http.StatusConflict, "runtime_busy")
+		return
+	}
+
 	if !existing {
 		var err error
 		if dir, err = wscred.CreateManagedSlotDirUnder(d.dir, piRPCHarnessName, slotID); err != nil {
@@ -213,6 +223,7 @@ func (d *Daemon) handleAccountPiNativeStart(w http.ResponseWriter, r *http.Reque
 	published = true // finishPiNative owns the staging dir and temp deny from here
 	c.mu.Unlock()
 	d.armPiNativeTimers(att)
+	d.armPiNativeGrace(att) // cancelled if the browser never opens (or abandons) the stream
 	go d.runPiNativeAttempt(att, stdout)
 	d.accountChanged()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -239,6 +250,8 @@ func (d *Daemon) handleAccountPiNativeEvents(w http.ResponseWriter, r *http.Requ
 			after = n
 		}
 	}
+	att.subscribe()
+	defer d.unsubscribePiNative(att)
 	sink := newSSESink(w, r, flusher)
 	beat := d.piNative.heartbeat
 	if beat <= 0 {
@@ -390,6 +403,10 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 		accountError(w, http.StatusNotFound, "account_slot_not_found")
 		return
 	}
+	if d.piRuntimeState.isBusy() {
+		accountError(w, http.StatusConflict, "runtime_busy")
+		return
+	}
 	c := &d.piNative
 	c.mu.Lock()
 	if c.closed || c.starting || c.active != nil || d.piLogin.isRunning() {
@@ -404,10 +421,16 @@ func (d *Daemon) handleAccountPiNativeLogout(w http.ResponseWriter, r *http.Requ
 		c.starting = false
 		c.mu.Unlock()
 	}()
+	if d.piRuntimeState.isBusy() { // see handleAccountPiNativeStart
+		accountError(w, http.StatusConflict, "runtime_busy")
+		return
+	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), piNativeLogoutLimit)
 	defer cancel()
-	if err := d.runPiNativeLogout(ctx, provider, filepath.Clean(dir)); err != nil {
+	err := d.runPiNativeLogout(ctx, provider, filepath.Clean(dir))
+	piSlotProviders.invalidate(dir) // the credential store may have changed even on failure
+	if err != nil {
 		code := "logout_failed"
 		if ctx.Err() != nil {
 			code = "logout_timeout"
@@ -440,7 +463,7 @@ func (d *Daemon) runPiNativeLogout(ctx context.Context, provider, dir string) er
 	}()
 	var done bool
 	var bridgeErr string
-	readPiNativeFrames(stdout, func(frame map[string]json.RawMessage, _ string) {
+	scanErr := readPiNativeFrames(stdout, func(frame map[string]json.RawMessage, _ string) {
 		switch frameString(frame, "type") {
 		case "done":
 			done = true
@@ -448,13 +471,16 @@ func (d *Daemon) runPiNativeLogout(ctx context.Context, provider, dir string) er
 			bridgeErr = frameString(frame, "code")
 		}
 	})
+	if scanErr != nil {
+		killSlotLoginProcessTree(cmd) // fail fast on a hostile or oversized stream
+	}
 	close(finished)
 	_ = stdin.Close()
 	_ = cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if !done || bridgeErr != "" {
+	if scanErr != nil || !done || bridgeErr != "" {
 		return fmt.Errorf("pi logout did not complete")
 	}
 	return nil

@@ -80,7 +80,24 @@
 .acc-nat-progress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .acc-nat-prompt { display: flex; flex-direction: column; gap: 8px; margin: 0; }
 .acc-nat-inrow { display: flex; align-items: center; gap: 8px; }
-.acc-nat-inrow > .inp { flex: 1 1 auto; min-width: 0; }
+.acc-nat-inrow > .inp, .acc-nat-inrow > .acc-nat-inwrap { flex: 1 1 auto; min-width: 0; }
+.acc-nat-inwrap { position: relative; display: flex; align-items: center; }
+.acc-nat-inwrap > .inp { width: 100%; box-sizing: border-box; padding-right: 36px; }
+.acc-nat-eye {
+  position: absolute;
+  right: 4px;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  cursor: pointer;
+}
+.acc-nat-eye:hover:not(:disabled) { background: var(--wb-card); color: var(--wb-fg); }
+.acc-nat-eye:focus-visible { outline: 1.5px solid var(--wb-primary); }
 .acc-nat-options { display: flex; flex-direction: column; gap: 4px; }
 .acc-nat-opt {
   display: flex;
