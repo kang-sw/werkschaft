@@ -351,6 +351,9 @@ function makeAccountEnv(opts = {}) {
   vm.runInContext(readAsset("dashboard-settings-account-shared.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-harness.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-runtime.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-pty.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-picker.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-native.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-pirpc.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-voice.js"), ctx);
@@ -378,6 +381,9 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
     "dashboard-settings-account-shared.js",
     "dashboard-settings-account-harness.js",
     "dashboard-settings-account-runtime.js",
+    "dashboard-settings-account-pirpc-pty.js",
+    "dashboard-settings-account-pirpc-picker.js",
+    "dashboard-settings-account-pirpc-native.js",
     "dashboard-settings-account-pirpc.js",
     "dashboard-settings-account.js",
     "dashboard-settings-voice.js"
