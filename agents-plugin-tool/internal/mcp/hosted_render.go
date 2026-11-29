@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -129,7 +130,7 @@ func (a *AgentKeyStore) RenderHostedSessionState(key string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return renderSessionState(rec), nil
+	return withProjectMode(renderSessionState(rec), rec.Root != "" && wsstate.IsPlainFolder(os.Environ(), rec.Root)), nil
 }
 
 // RenderHostedRestoreBundle reads the current split session state and renders

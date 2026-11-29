@@ -41,6 +41,10 @@ Apply before dispatch, and again when scope changes.
     checkout, also pass that checkout as `root_override`
   - anything else → `delegate-report`; for evidence gathering, require
     sources and material gaps in the assignment
+- `project_mode: plain` (the folder is not a Git repository) → the
+  assignment says so: the executor verifies and reports its changed paths
+  without branching or committing, and you offer no
+  {{.SkillNamespace}}:lead-review afterwards.
 - The render returned a `plan-path:` line → write the brief into that file
   before spawning. Never edit it after; later instructions go in messages.
   No executor commits it (not spawned, stopped, failed) → delete it.

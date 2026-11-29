@@ -1071,11 +1071,15 @@ func TestToolsCommandShowUnknownToolExitsNonZero(t *testing.T) {
 // the path that needs it: the caller acted on the error's widen-then-retry
 // remedy and the retry appended a second `## Resolution` section.
 //
-// The git move is made to fail by occupying the destination status directory
-// with a regular file, so this does not depend on the host's git version — the
-// real trigger is git < 2.42, where check-rules is absent and the destination
-// pre-flight fails open.
+// The git move is made to fail by a read-only destination status directory: it
+// passes the pre-write destination check (an occupied, non-directory path is
+// refused before any write), so the writes land and `git mv` then fails. This
+// does not depend on the host's git version — the real trigger is git < 2.42,
+// where check-rules is absent and the destination pre-flight fails open.
 func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
+	if goruntime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("directory permissions do not block the move here")
+	}
 	bin := wsMCPTestBin(t)
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -1092,9 +1096,14 @@ func TestTicketsCloseCLIDeliversPartialMutationNotice(t *testing.T) {
 	runGit(t, root, "add", "-A")
 	runGit(t, root, "commit", "-q", "-m", "board")
 	runGit(t, root, "sparse-checkout", "set", "--no-cone", "/*", "!/ai-docs/tickets/todo/*")
-	if err := os.WriteFile(filepath.Join(root, "ai-docs", "tickets", ".done"), []byte("occupied\n"), 0o644); err != nil {
+	done := filepath.Join(root, "ai-docs", "tickets", ".done")
+	if err := os.MkdirAll(done, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(done, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(done, 0o755) })
 
 	cmd := exec.Command(bin, "tickets", "close",
 		"--root", root, "--stem", "260101-feat-a", "--status", "done",

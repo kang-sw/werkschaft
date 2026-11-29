@@ -69,7 +69,8 @@ type Record struct {
 	HandedOffAt string `json:"handed_off_at,omitempty"`
 
 	// Lead marks a hosted lead session (Profile.Lead when it was opened):
-	// WSKey is a lead key, Root its canonical git root, and the fields
+	// WSKey is a lead key, Root its canonical setup root (a git root or a
+	// plain folder), and the fields
 	// below apply.
 	Lead bool `json:"lead,omitempty"`
 	// WhiteboardOnly is the lead's sticky whiteboard-only state: set by a user

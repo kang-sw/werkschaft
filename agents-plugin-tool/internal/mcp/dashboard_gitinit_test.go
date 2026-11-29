@@ -20,8 +20,10 @@ func TestDashboardGitInitUnbornRailAndSpawnEligibility(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := wstestutil.CanonicalTempDir(t)
 	keys := NewAgentKeyStore()
-	if _, err := keys.LeadRoot(root); err == nil {
-		t.Fatal("plain folder admitted as a lead root")
+	// A plain folder is a lead root too (it resolves by its canonical path), and
+	// `git init` leaves that root unchanged.
+	if got, err := keys.LeadRoot(root); err != nil || got != root {
+		t.Fatalf("plain folder lead root = %q (%v), want %q", got, err, root)
 	}
 	runGit(t, root, "init")
 	branch := strings.TrimSpace(string(runGitOutput(t, root, "symbolic-ref", "--short", "HEAD")))

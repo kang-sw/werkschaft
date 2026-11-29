@@ -55,7 +55,8 @@ func (a *AgentKeyStore) MintChild(root, parentKey string) (string, error) {
 	return a.store.mintWithPolicyParent(root, roleDelegate, "", parentKey)
 }
 
-// MintLead creates a parent-less lead key at root's canonical git root, the
+// MintLead creates a parent-less lead key at root's canonical setup root (its
+// git root, or a plain folder's canonical path; canonicalSetupRoot), the
 // record a top-lead ferrule mint writes, so the session's later ferrule
 // re-login at the same root accepts it. The daemon mints a hosted lead
 // session's key with it and passes it as WS_HOSTED_SESSION_KEY; the key is
@@ -77,8 +78,9 @@ func (a *AgentKeyStore) Ensure(root, key string) error {
 	return a.ensure(root, key, roleDelegate, "")
 }
 
-// LeadRoot is root's canonical git root, the root MintLead records; it
-// fails for a folder outside a git worktree.
+// LeadRoot is root's canonical setup root, the root MintLead records: its git
+// root, or a plain folder's canonical path when Git explicitly reports no
+// repository. Any other Git failure stays an error.
 func (a *AgentKeyStore) LeadRoot(root string) (string, error) {
 	return canonicalSetupRoot(wsgit.ExecRunner{}, root)
 }

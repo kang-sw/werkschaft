@@ -1154,7 +1154,7 @@ func (s *Server) handleEnter(id json.RawMessage, tool, mode string, args map[str
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 	text := fmt.Sprintf("entered %s mode; todo list replaced (%d items)\n%s\n", mode, len(todos), renderTodos(todos, false))
-	if record, ok := s.sessions.readState(sessionKey, partKey); ok {
+	if record, ok := s.sessions.readState(sessionKey, partKey); ok && !s.rootIsPlain(record.Root) {
 		if reviewNudge := wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), record.Root); reviewNudge != "" {
 			text += "review-watermark: " + reviewNudge + "\n"
 		}
@@ -1220,7 +1220,7 @@ func (s *Server) handleEnterImplement(id json.RawMessage, args map[string]any) r
 		return toolTextResponse(id, text, err)
 	}
 	raw := result.Raw
-	if s.reviewNudgeWanted(sessionKey) {
+	if s.reviewNudgeWanted(sessionKey) && !s.rootIsPlain(record.Root) {
 		if reviewNudge := wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), record.Root); reviewNudge != "" {
 			raw += "review-watermark: " + reviewNudge + "\n"
 		}

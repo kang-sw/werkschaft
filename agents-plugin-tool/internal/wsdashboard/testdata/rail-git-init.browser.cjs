@@ -40,7 +40,9 @@ const [base, light, dark, shots] = process.argv.slice(2);
       await button.waitFor({ state: 'visible' });
       assert.equal(await button.getAttribute('title'), 'git init하기');
       assert.equal(await button.getAttribute('aria-label'), 'git init하기');
-      assert.equal(await workspace.locator('.rnew, .radd').count(), 0);
+      assert.equal(await workspace.locator('.radd').count(), 0);
+      assert.equal(await workspace.locator('.rnew').count(), 1);
+      assert.equal(await workspace.locator('.rnew').getAttribute('data-branch'), '');
       await page.mouse.move(1250, 750);
       await page.waitForTimeout(150);
       assert.deepEqual(await button.evaluate(b => {
