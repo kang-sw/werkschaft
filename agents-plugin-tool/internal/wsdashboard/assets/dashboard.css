@@ -220,8 +220,9 @@ html[data-can-control] .tph.child-close:disabled { opacity: .5; cursor: default;
 .hb[data-h="claude"]::before { content: "Cl"; }
 .hb[data-h="pi-rpc"] { background: #0b0b0c; color: #e6e6e6; box-shadow: inset 0 0 0 1px #5a5a5a; }
 .hb[data-h="pi-rpc"]::before { content: "Pi"; }
-/* archived legacy Pi (history only): muted wash and a pi glyph, so it never reads as the live pi-rpc "Pi" */
-.hb[data-h="pi"] { background: color-mix(in srgb, var(--wb-fg) 6%, transparent); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 16%, transparent); opacity: .7; }
+/* archived legacy Pi (history only): muted wash and a pi glyph, so it never reads as the live pi-rpc "Pi";
+   the glyph falls back to the ui-rounded/system face outside the WsHarnessBadge subset */
+.hb[data-h="pi"] { background: var(--wb-wash); color: var(--wb-muted-fg); box-shadow: inset 0 0 0 1px var(--wb-line); opacity: .7; }
 .hb[data-h="pi"]::before { content: "π"; }
 .hb[data-h="codex"] { background: #f2f2f2; color: #1e1f22; }
 .hb[data-h="codex"]::before { content: "Co"; }

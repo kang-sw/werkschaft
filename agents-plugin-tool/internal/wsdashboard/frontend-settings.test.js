@@ -1971,6 +1971,8 @@ test("caller switcher and new bundle/target selects never offer retired pi", asy
   const callers = tierWalk(card, n => n.dataset && n.dataset.tierCaller).map(n => n.dataset.tierCaller);
   assert.deepEqual(callers, ["claude", "codex", "agy", "werk", "pi-rpc"]);
   assert.equal(card.querySelector("[data-tier-caller=\"pi\"]"), null);
+  assert.equal(card.querySelector("[data-tier-caller=\"claude\"]").getAttribute("aria-pressed"), "true", "the server-returned harness is the active caller after the stale pi fallback");
+  assert.equal(card.querySelector("[data-tier-caller=\"pi-rpc\"]").getAttribute("aria-pressed"), "false");
 
   card.querySelector(".tr-add-bundle").click();
   const sel = tierByClass(doc.body, "tr-bundle-harness")[0];
@@ -1988,7 +1990,10 @@ test("a stored pi route and bundle keep a labelled retired option and terminal c
   const { card, doc } = await mountTier(tierViewWith({ edgeTo: "pi", bundleHarness: "pi" }), "");
   const terminal = tierWalk(card, n => n.dataset && n.dataset.id === "h:pi")[0];
   assert.ok(terminal, "the stored pi edge still renders its terminal card");
-  assert.ok(tierWalk(terminal, n => n.dataset && n.dataset.tierRetired === "pi").length, "terminal card carries the retired cue");
+  const cue = tierWalk(terminal, n => n.dataset && n.dataset.tierRetired === "pi");
+  assert.equal(cue.length, 1, "terminal card carries one retired cue");
+  assert.equal(cue[0].textContent, "js.settings.tier_routing.retired_pi");
+  assert.ok(cue[0].classList.contains("tr-badge") && cue[0].classList.contains("fall"));
 
   card.querySelector(".tr-node").click();
   const targets = tierByClass(doc.body, "tr-target");
@@ -1996,7 +2001,6 @@ test("a stored pi route and bundle keep a labelled retired option and terminal c
   assert.ok(main, "the stored pi target is preserved as an option");
   assert.equal(main.value, "harness:pi", "the stored target never blanks");
   assert.equal(Array.from(main.options).find(o => o.value === "harness:pi").textContent, "pi (js.settings.tier_routing.retired_pi)");
-  doc.body.children.filter(c => c !== card).forEach(c => c.remove && c.remove());
 });
 
 test("editing a stored pi bundle keeps harness pi selected", async () => {

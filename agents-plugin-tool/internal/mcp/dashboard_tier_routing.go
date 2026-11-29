@@ -128,11 +128,11 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	if err != nil {
 		return dashboardTierView{}, err
 	}
-	// harnesses validates the graph, so stored pi.* routes keep loading; shown
-	// is what the editor offers: the retired legacy Pi harness is never a new
-	// caller, target, or bundle harness.
+	// harnesses validates the graph, so stored retired-harness routes keep
+	// loading; shown is what the editor offers for new callers, targets, and
+	// bundles.
 	harnesses := wsagent.TierHarnesses()
-	shown := slices.DeleteFunc(slices.Clone(harnesses), func(h string) bool { return h == wsagent.BackendPi })
+	shown := wsagent.TierSelectableHarnesses()
 	if !slices.Contains(shown, harness) {
 		harness = ""
 		// The first harness is the first built-in registration, which the
