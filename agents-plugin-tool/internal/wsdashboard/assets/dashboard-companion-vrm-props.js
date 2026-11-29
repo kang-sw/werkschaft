@@ -12,13 +12,13 @@
   const DEG = Math.PI / 180;
   const DEFAULT_ACCENT = "#7aa2ff";
   const LID_TILT_RAD = 11 * DEG;
-  // Palm grip tuning: phone center slides GRIP_ALONG x palm length toward the
-  // fingers, lifts off the palm by half the hand depth (relative to palm width)
-  // plus the phone back depth (local units x lid scale), and rolls GRIP_ROLL.
-  const GRIP_ALONG = 0.15;
-  const GRIP_HAND_HALF_DEPTH = 0.2;
-  const PHONE_BACK_DEPTH = 0.016;
-  const GRIP_ROLL = 0;
+  // The palm frame starts at the knuckle/wrist plane. Give the thenar pad and
+  // loose cuffs room below the entire tilted handset, including its camera.
+  const GRIP_PALM_DEPTH = 0.774;
+  const GRIP_SCALE = 5.248;
+  const GRIP_PITCH = 0.3094, GRIP_TILT = 0.3654, GRIP_ROLL = 1.2888;
+  const PHONE_BEVEL = 0.0038;
+  const PHONE_BACK_DEPTH = 0.024;
   const SCREEN_BOUNCE_BASE = Object.freeze([224, 236, 255]);
   const OFFSET_KEYS = Object.freeze(["dx", "dy", "dz", "rx", "ry", "rz"]);
   const POSE_KEYS = Object.freeze(["x", "y", "z", "rx", "ry", "rz"]);
@@ -195,14 +195,21 @@
     };
     const scratchVec = THREE && typeof THREE.Vector3 === "function" ? new THREE.Vector3() : null;
     // Preallocated palm-grip scratch (zero allocation per frame).
-    const hasQuat = !!(THREE && typeof THREE.Quaternion === "function" && typeof THREE.Matrix4 === "function" && typeof THREE.Vector3 === "function");
+    const hasQuat = !!(THREE && typeof THREE.Quaternion === "function" && typeof THREE.Euler === "function" && typeof THREE.Matrix4 === "function" && typeof THREE.Vector3 === "function");
     const palmFrame = { palmX: { x: 0, y: 0, z: 0 }, palmY: { x: 0, y: 0, z: 0 }, palmZ: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 } };
     const gripBasis = hasQuat ? new THREE.Matrix4() : null;
     const gripQuat = hasQuat ? new THREE.Quaternion() : null;
-    const gripRoll = hasQuat ? new THREE.Quaternion() : null;
+    const leftGripRotation = hasQuat ? new THREE.Quaternion().setFromEuler(new THREE.Euler(GRIP_PITCH, GRIP_TILT, GRIP_ROLL, "ZYX")) : null;
+    const rightGripRotation = hasQuat ? new THREE.Quaternion().setFromEuler(new THREE.Euler(GRIP_PITCH, -GRIP_TILT, -GRIP_ROLL, "ZYX")) : null;
     const gripAxisX = hasQuat ? new THREE.Vector3() : null;
     const gripAxisY = hasQuat ? new THREE.Vector3() : null;
     const gripAxisZ = hasQuat ? new THREE.Vector3() : null;
+    const phoneDims = C.vrmPropModels?.PHONE_DIMS;
+    // Support of the tilted phone along the palm normal. Roll is in-plane.
+    const tiltCos = Math.cos(GRIP_TILT);
+    const gripPhoneDepth = phoneDims ? (phoneDims.w * 0.5 + PHONE_BEVEL) * Math.sin(GRIP_TILT) +
+      (phoneDims.h * 0.5 + PHONE_BEVEL) * tiltCos * Math.sin(GRIP_PITCH) +
+      PHONE_BACK_DEPTH * tiltCos * Math.cos(GRIP_PITCH) : 0;
     const palmGrip = { mode: "none", side: "left", weight: 0, screenFacing: 0, normal: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 }, phoneUpDot: 0 };
 
     function canBuild3DProp() {
@@ -457,37 +464,34 @@
       applyAccentVisuals(accentHex);
     }
 
-    // Held phone grip (post-vrm.update). Given a palm probe (wrist + index/middle/
-    // little proximal world positions) the phone sits flush in the palm: screen
-    // normal = palm normal (palmZ), long axis along palmY, centered on the palm and
-    // lifted by half the hand + phone thickness, so VRM 0.x and 1.0 hold it
-    // identically. Rigs without finger bones (or a bare Vector3 input) keep the
-    // legacy position-only knuckle anchor and the authored Euler orientation.
+    // The post-update world-space frame works across VRM versions. The diagonal
+    // mount sets the outer rail across the curled digits and the near rail at the
+    // thumb. A bare wrist or an incomplete finger rig uses the knuckle anchor.
     function syncPhoneToHand(input, phoneHoldWeight) {
       const w = clamp(Number.isFinite(phoneHoldWeight) ? phoneHoldWeight : 0, 0, 1);
       palmGrip.weight = w;
-      if (!phoneGroup || !input || w <= 0.01) { palmGrip.mode = "none"; return; }
-      const probe = input.wrist ? input : null;
+      if (!phoneGroup) return;
+      const deskScale = baseScale * calibration.smartphone.scale;
+      const probe = input?.wrist ? input : null;
       const holdBlend = easeInOutCubic(w);
       const computePalm = C.vrmCoLeadPose?.computePalmFrame;
-      if (probe?.hasFingers && hasQuat && typeof computePalm === "function" &&
+      if (w > 0.01 && probe?.hasFingers && hasQuat && typeof computePalm === "function" &&
           computePalm(probe.wrist, probe.index, probe.middle, probe.little, probe.side || "left", palmFrame)) {
         const px = palmFrame.palmX, py = palmFrame.palmY, pz = palmFrame.palmZ, pc = palmFrame.center;
+        const right = palmFrame.side === "right";
         gripAxisX.set(px.x, px.y, px.z);
         gripAxisY.set(py.x, py.y, py.z);
         gripAxisZ.set(pz.x, pz.y, pz.z);
         gripBasis.makeBasis(gripAxisX, gripAxisY, gripAxisZ);
-        gripQuat.setFromRotationMatrix(gripBasis);
-        if (GRIP_ROLL !== 0) {
-          gripAxisZ.set(0, 0, 1);
-          gripRoll.setFromAxisAngle(gripAxisZ, GRIP_ROLL);
-          gripQuat.multiply(gripRoll);
-        }
-        const along = palmFrame.length * GRIP_ALONG;
-        const lift = palmFrame.width * GRIP_HAND_HALF_DEPTH + PHONE_BACK_DEPTH * baseScale;
-        const cx = pc.x + py.x * along + pz.x * lift;
-        const cy = pc.y + py.y * along + pz.y * lift;
-        const cz = pc.z + py.z * along + pz.z * lift;
+        gripQuat.setFromRotationMatrix(gripBasis).multiply(right ? rightGripRotation : leftGripRotation);
+        const scale = palmFrame.length * GRIP_SCALE * calibration.smartphone.scale;
+        phoneGroup.scale.setScalar(lerp(deskScale, scale, holdBlend));
+        const lift = palmFrame.width * GRIP_PALM_DEPTH + gripPhoneDepth * scale;
+        const across = palmFrame.length * (right ? -0.312 : 0.312);
+        const along = palmFrame.length * -0.166;
+        const cx = pc.x + px.x * across + py.x * along + pz.x * lift;
+        const cy = pc.y + px.y * across + py.y * along + pz.y * lift;
+        const cz = pc.z + px.z * across + py.z * along + pz.z * lift;
         phoneGroup.position.set(
           lerp(livePhonePose.x, cx, holdBlend),
           lerp(livePhonePose.y, cy, holdBlend),
@@ -496,16 +500,20 @@
         phoneGroup.quaternion.slerp(gripQuat, holdBlend);
         palmGrip.mode = "palm";
         palmGrip.side = palmFrame.side;
-        palmGrip.normal.x = pz.x; palmGrip.normal.y = pz.y; palmGrip.normal.z = pz.z;
+        gripAxisZ.set(0, 0, 1).applyQuaternion(gripQuat);
+        palmGrip.normal.x = gripAxisZ.x; palmGrip.normal.y = gripAxisZ.y; palmGrip.normal.z = gripAxisZ.z;
         palmGrip.center.x = cx; palmGrip.center.y = cy; palmGrip.center.z = cz;
-        palmGrip.phoneUpDot = py.y;
+        palmGrip.phoneUpDot = gripAxisY.set(0, 1, 0).applyQuaternion(gripQuat).y;
+        palmGrip.screenFacing = 0;
         if (probe.hasHead) {
           const hx = probe.head.x - cx, hy = probe.head.y - cy, hz = probe.head.z - cz;
           const hl = Math.hypot(hx, hy, hz) || 1;
-          palmGrip.screenFacing = (pz.x * hx + pz.y * hy + pz.z * hz) / hl;
+          palmGrip.screenFacing = (gripAxisZ.x * hx + gripAxisZ.y * hy + gripAxisZ.z * hz) / hl;
         }
         return;
       }
+      if (palmGrip.mode === "palm") phoneGroup.scale.setScalar(deskScale);
+      if (!input || w <= 0.01) { palmGrip.mode = "none"; return; }
       const handWorldPos = probe ? (probe.anchor || probe.wrist) : input;
       if (!Number.isFinite(handWorldPos.x) || !Number.isFinite(handWorldPos.y) || !Number.isFinite(handWorldPos.z)) return;
       palmGrip.mode = "anchor";

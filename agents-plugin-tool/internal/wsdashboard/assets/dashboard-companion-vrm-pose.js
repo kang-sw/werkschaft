@@ -55,6 +55,12 @@
     })
   });
   const FINGER_SPREAD_SIGN = Object.freeze({ index: -1, middle: 0, ring: 0.5, little: 1 });
+  const LEFT_PHONE_THUMB = [[1.03, -0.71, -0.34], [-0.04, -0.02, -0.08], [-0.05, 0, -0.10]];
+  // Proximal yaw followed by the three flex angles that bring each pad to the rail.
+  const LEFT_PHONE_FINGERS = {
+    index: [0.11, 1.15, 0.16, 0.18], middle: [0.065, 1.10, 0.20, 0.34],
+    ring: [0.14, 1.10, 0.36, 0.355], little: [0.045, 1.04, 0.56, 0.51]
+  };
 
   function resolveFingerPreset(name) {
     return Object.hasOwn(FINGER_PRESETS, name) ? FINGER_PRESETS[name] : null;
@@ -72,6 +78,7 @@
     const tap = Number.isFinite(blend?.tap) ? blend.tap : 0;
     const forced = blend?.preset ? resolveFingerPreset(blend.preset) : null;
     const mirror = side === "right" ? -1 : 1;
+    const hold = side === "left" && !forced ? wG * (1 - wP) : 0;
     const mix = (key, i) => {
       if (forced) return i < 0 ? forced[key] : forced[key][i];
       const a = i < 0 ? rel[key] : rel[key][i];
@@ -89,14 +96,19 @@
     const opp = mix("thumbOpp", -1);
     for (let i = 0; i < 3; i++) {
       const c = mix("thumb", i);
-      put(side + "Thumb" + FINGER_SEGMENTS.Thumb[i], 0.7 * c, mirror * (i === 0 ? opp : 0), -mirror * 0.7 * c);
+      const held = LEFT_PHONE_THUMB[i], old = 0.7 * grip.thumb[i];
+      put(side + "Thumb" + FINGER_SEGMENTS.Thumb[i],
+        0.7 * c + hold * (held[0] - old),
+        mirror * (i === 0 ? opp : 0) + hold * (held[1] - (i === 0 ? grip.thumbOpp : 0)),
+        -mirror * 0.7 * c + hold * (held[2] + old));
     }
     for (const key of ["index", "middle", "ring", "little"]) {
       const digit = key[0].toUpperCase() + key.slice(1);
       const tapCurl = (key === "index" || key === "middle") && !forced ? tap * 0.10 * wT : 0;
+      const held = LEFT_PHONE_FINGERS[key];
       for (let i = 0; i < 3; i++) {
-        const c = mix(key, i) + (i < 2 ? tapCurl : 0);
-        const y = i === 0 ? spread * FINGER_SPREAD_SIGN[key] : 0;
+        const c = mix(key, i) + (i < 2 ? tapCurl : 0) + hold * (held[i + 1] - grip[key][i]);
+        const y = i === 0 ? spread * FINGER_SPREAD_SIGN[key] + hold * (held[0] - grip.spread * FINGER_SPREAD_SIGN[key]) : 0;
         put(side + digit + FINGER_SEGMENTS[digit][i], 0, mirror * y, -mirror * c);
       }
     }
@@ -360,7 +372,7 @@
     ];
     // Phone hold (solved on a generic VRM 1.0 rig): elbow tucked at the side, forearm
     // raised so the palm (and the phone screen) faces the face at upper-chest height.
-    const lUpperPhone = [-0.37 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
+    const lUpperPhone = [-0.58 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
     const lUpperTap = [-0.46 + tapGlassPulse * 0.35, -0.18, -0.84];
     const lUpper = [
       lerp(lerp(lUpperBase[0], lUpperPhone[0], phoneHoldW), lUpperTap[0], annoyedTapW),
@@ -395,7 +407,7 @@
       -(fFlex + tapL * 0.045 + knockJoltW * 0.18),
       -(fInward + tapL * 0.018 - swapSweep * 0.06)
     ];
-    const lLowerPhone = [1.33 + thumbBob, -(2.0 + thumbBob * 0.65), 0.30];
+    const lLowerPhone = [1.53 + thumbBob, -(2.04 + thumbBob * 0.65), 0.42];
     const lLowerTap = [0.22, -(1.56 + tapGlassPulse), -0.12];
     const lLower = [
       lerp(lerp(lLowerBase[0], lLowerPhone[0], phoneHoldW), lLowerTap[0], annoyedTapW),
@@ -417,7 +429,7 @@
 
     // Delicate alternating wrist/hand key-tap articulation or phone thumb-typing micro-motion.
     const lHandBase = [0.08 + wristL * 0.055, 0.05 + tapL * 0.035, 0.10 + wristL * 0.04];
-    const lHandPhone = [-0.66 + thumbBob * 1.4, -0.67 - thumbBob * 0.8, 0.03];
+    const lHandPhone = [-0.91 + thumbBob * 1.4, 0.42 - thumbBob * 0.8, -0.10];
     const lHand = [
       lerp(lHandBase[0], lHandPhone[0], phoneHoldW),
       lerp(lHandBase[1], lHandPhone[1], phoneHoldW),

@@ -150,6 +150,106 @@ test("desk phone rests on the laptop chassis/desk plane, below the lid and still
   co.dispose();
 });
 
+test("held handset clears the palm plane and lines both rails up with the grip in VRM 0.x and 1.0", async () => {
+  const { THREE } = await import(pathToFileURL(path.join(ASSETS, "companion-vrm-runtime.mjs")).href);
+  const C = loadModules();
+  const targets = C.vrmCoLeadPose.computeCoLeadTargets({ elapsed: 1.7, phoneHoldWeight: 1 });
+  // Approximate normalized T-pose landmarks, in metres from the wrist.
+  const fingers = {
+    Thumb: [[0.003, -0.0084, 0.0133], [0.0324, -0.0101, 0.0386], [0.0512, -0.0109, 0.0533]],
+    Index: [[0.0546, 0.0062, 0.0164], [0.0823, 0.0062, 0.0159], [0.0994, 0.0057, 0.0152]],
+    Middle: [[0.0553, 0.0062, 0.0017], [0.0862, 0.0062, 0.0017], [0.1053, 0.0062, 0.0017]],
+    Ring: [[0.0547, 0.0062, -0.0113], [0.0833, 0.0062, -0.0113], [0.0999, 0.0062, -0.0113]],
+    Little: [[0.0509, 0.0062, -0.0243], [0.0771, 0.0062, -0.0243], [0.0922, 0.0062, -0.0243]]
+  };
+  const v = (x, y, z) => new THREE.Vector3(x, y, z);
+  const outcomes = [];
+  for (const sign of [1, -1]) {
+    const rig = new THREE.Group();
+    rig.position.set(0.10, 1.16, 0.22);
+    // rotateVRM0 rotates the root by pi; the avatar conjugates normalized X/Z.
+    rig.rotation.y = sign === -1 ? Math.PI : 0;
+    const wrist = new THREE.Object3D();
+    rig.add(wrist);
+    const bones = { leftHand: wrist };
+    const setTarget = (bone, name) => {
+      const [x, y, z] = targets[name];
+      bone.rotation.set(sign * x, y, sign * z);
+    };
+    setTarget(wrist, "leftHand");
+    for (const [digit, joints] of Object.entries(fingers)) {
+      const segments = digit === "Thumb" ? ["Metacarpal", "Proximal", "Distal"] : ["Proximal", "Intermediate", "Distal"];
+      let parent = wrist;
+      let prev = v(0, 0, 0);
+      joints.forEach(([x, y, z], i) => {
+        const rest = v(sign * x, y, sign * z);
+        const name = `left${digit}${segments[i]}`;
+        const bone = new THREE.Object3D();
+        bone.position.copy(rest).sub(prev);
+        setTarget(bone, name);
+        parent.add(bone);
+        bones[name] = bone;
+        parent = bone;
+        prev = rest;
+      });
+    }
+    bones.head = new THREE.Object3D();
+    bones.head.position.set(0.10 * sign, -0.22, -0.07 * sign);
+    wrist.add(bones.head);
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(26, 1.2, 0.1, 20);
+    camera.position.set(0, 1.38, 1.85);
+    const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene, camera });
+    props.layoutProp({ headY: 1.45, chestY: 1.18, targetY: 1.38 }, camera);
+    const [, phone] = props.getPropObjects();
+    const deskScale = phone.scale.x;
+    const probe = C.vrmStudio.createPalmProbe(THREE, "left");
+    assert.ok(C.vrmStudio.samplePalmProbe({ getNormalizedBoneNode: name => bones[name] }, probe));
+    props.syncPhoneToHand(probe, 1);
+    phone.updateMatrixWorld(true);
+    const palm = {};
+    assert.ok(C.vrmCoLeadPose.computePalmFrame(probe.wrist, probe.index, probe.middle, probe.little, "left", palm));
+    const normal = v().copy(palm.palmZ);
+    assert.ok(normal.dot(wrist.localToWorld(v(0, -1, 0)).sub(probe.wrist)) > 0.95, "normal points to the palm side");
+
+    const surface = phone.getObjectByName("ws-colead-phone-body");
+    let min = Infinity;
+    for (const mesh of [surface, phone.getObjectByName("ws-colead-phone-camera")]) {
+      const vertices = mesh.geometry.getAttribute("position");
+      const p = v();
+      for (let i = 0; i < vertices.count; i++) {
+        mesh.localToWorld(p.fromBufferAttribute(vertices, i));
+        min = Math.min(min, p.sub(palm.center).dot(normal));
+      }
+    }
+    assert.ok(min > 0.70 * palm.width, `handset and camera clear the cuff/palm envelope (${min})`);
+    assert.ok(props.getMetrics().palmGrip.screenFacing > 0.75, "screen faces the avatar");
+    const local = name => phone.worldToLocal(bones[name].getWorldPosition(v()));
+    const halfWidth = C.vrmPropModels.PHONE_DIMS.w * 0.5;
+    for (const digit of ["Index", "Middle", "Ring", "Little"]) {
+      const start = local(`left${digit}Proximal`);
+      const tip = local(`left${digit}Distal`);
+      assert.ok(tip.z > start.z + 0.10, `${digit} flexes away from the back of the hand`);
+      assert.ok(tip.x < start.x && tip.x > halfWidth && tip.x - halfWidth < 0.06, `${digit} follows the outer rail`);
+      assert.ok(Math.abs(tip.y) < 0.15, `${digit} stays below the top edge`);
+    }
+    const thumb = local("leftThumbDistal");
+    assert.ok(Math.abs(thumb.x + halfWidth) < 0.025 && thumb.z < 0, "thumb supports the near rail from behind");
+    outcomes.push({ center: phone.position.clone(), quaternion: phone.quaternion.clone(), scale: phone.scale.x });
+    props.layoutProp({ headY: 1.45, chestY: 1.18, targetY: 1.38 }, new THREE.PerspectiveCamera(26, 0.8, 0.1, 20));
+    props.syncPhoneToHand(probe, 1);
+    assert.equal(phone.scale.x, outcomes.at(-1).scale, "the same hand fits the phone across viewport widths");
+    props.layoutProp({ headY: 1.45, chestY: 1.18, targetY: 1.38 }, camera);
+    props.syncPhoneToHand(null, 0);
+    assert.equal(phone.scale.x, deskScale, "releasing restores the desk scale");
+    props.dispose();
+  }
+  assert.ok(outcomes[0].center.distanceTo(outcomes[1].center) < 1e-9);
+  assert.ok(outcomes[0].quaternion.angleTo(outcomes[1].quaternion) < 1e-7);
+  assert.ok(Math.abs(outcomes[0].scale - outcomes[1].scale) < 1e-9);
+});
+
 test("module size budgets hold", () => {
   const pose = fs.statSync(path.join(ASSETS, "dashboard-companion-vrm-pose.js")).size;
   const props = fs.statSync(path.join(ASSETS, "dashboard-companion-vrm-props.js")).size;
