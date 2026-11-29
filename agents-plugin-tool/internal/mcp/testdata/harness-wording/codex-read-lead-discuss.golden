@@ -8,7 +8,8 @@ When the user moves to execution, invoke
 `ws:lead-delegate`; its routing gate hands settled, bounded
 work to an executor and sends the rest to a ticket. Invoke
 `ws:lead-ticket` when the user asks to capture the work, and
-`ws:lead-run` for a ready ticket.
+`ws:lead-run` for a ready ticket. Visual or interactive UI
+mockups go through `ws:lead-mockup`.
 
 ## Evidence
 

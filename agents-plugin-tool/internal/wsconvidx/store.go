@@ -121,7 +121,7 @@ func Open(dir string, opts Options) (*Store, error) {
 		`PRAGMA busy_timeout=100`,
 		`PRAGMA foreign_keys=ON`,
 	} {
-		if err := retry(ctx, func() error { _, err := db.ExecContext(ctx, stmt); return err }); err != nil {
+		if err := retry(ctx, func() error { _, err := db.ExecContext(driverCtx(ctx), stmt); return err }); err != nil {
 			_ = db.Close()
 			return nil, fmt.Errorf("wsconvidx %s: %s: %w", path, stmt, err)
 		}
@@ -139,8 +139,9 @@ func (s *Store) Path() string { return s.path }
 // Dir returns the dashboard state directory.
 func (s *Store) Dir() string { return s.dir }
 
-func (s *Store) migrate(ctx context.Context) error {
-	return retry(ctx, func() error {
+func (s *Store) migrate(bound context.Context) error {
+	ctx := driverCtx(bound)
+	return retry(bound, func() error {
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
@@ -259,9 +260,25 @@ func (s *Store) Checkpoint(ctx context.Context) error {
 }
 
 func (s *Store) checkpointLocked(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(driverCtx(ctx), `PRAGMA wal_checkpoint(TRUNCATE)`)
 	return err
 }
+
+// driverCtx is ctx without its cancellation, for every call that reaches the
+// SQLite driver; ctx itself still gates each attempt and the retry backoff.
+//
+// modernc.org/sqlite v1.30.2 drops a query's rows unclosed when its context
+// is cancelled mid-step (stmt.query's deferred "r, err = nil, ctx.Err()"):
+// the statement is never finalized, so the connection's next checkpoint fails
+// SQLITE_LOCKED and Close's sqlite3_close_v2 leaves a zombie connection that
+// holds conv-index.sqlite and its WAL open for the life of the process. The
+// daemon cancels its backfill context on Close before the index closes, so a
+// cancellable context here leaked the handle (Windows then cannot remove the
+// file). Every statement is short and bounded, so none needs interrupting.
+func driverCtx(ctx context.Context) context.Context { return context.WithoutCancel(ctx) }
 
 func (s *Store) armCheckpointLocked() {
 	if s.opts.CheckpointIdle < 0 || s.closed {
@@ -283,19 +300,25 @@ func (s *Store) armCheckpointLocked() {
 	})
 }
 
-func (s *Store) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
+// write runs fn in one transaction, retried while busy. fn gets the
+// non-cancellable driverCtx for its statements; ctx gates each attempt.
+func (s *Store) write(ctx context.Context, fn func(ctx context.Context, tx *sql.Tx) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
 	}
+	qctx := driverCtx(ctx)
 	err := retry(ctx, func() error {
-		tx, err := s.db.BeginTx(ctx, nil)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		tx, err := s.db.BeginTx(qctx, nil)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback()
-		if err := fn(tx); err != nil {
+		if err := fn(qctx, tx); err != nil {
 			return err
 		}
 		return tx.Commit()
@@ -306,13 +329,21 @@ func (s *Store) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	return err
 }
 
-func (s *Store) read(ctx context.Context, fn func(db *sql.DB) error) error {
+// read runs fn, retried while busy. fn gets the non-cancellable driverCtx
+// for its statements; ctx gates each attempt.
+func (s *Store) read(ctx context.Context, fn func(ctx context.Context, db *sql.DB) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return ErrClosed
 	}
-	return retry(ctx, func() error { return fn(s.db) })
+	qctx := driverCtx(ctx)
+	return retry(ctx, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fn(qctx, s.db)
+	})
 }
 
 // ApplyDelta applies incremental additions and RingHistoryCap evictions for one
@@ -324,7 +355,7 @@ func (s *Store) ApplyDelta(ctx context.Context, sessionID, workspace string, add
 		return nil
 	}
 	nowMs := s.opts.Now().UnixMilli()
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		st, err := readSessionRowLocked(ctx, tx, sessionID)
 		if err != nil {
 			return err
@@ -384,7 +415,7 @@ func (s *Store) ReconcileSession(ctx context.Context, sessionID, workspace strin
 		return nil
 	}
 	nowMs := s.opts.Now().UnixMilli()
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		st, err := readSessionRowLocked(ctx, tx, sessionID)
 		if err != nil {
 			return err
@@ -473,7 +504,7 @@ func (s *Store) DeleteSession(ctx context.Context, sessionID string) error {
 	if sessionID == "" {
 		return nil
 	}
-	return s.write(ctx, func(tx *sql.Tx) error {
+	return s.write(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM conv_entries WHERE session_id = ?`, sessionID); err != nil {
 			return err
 		}
@@ -493,7 +524,7 @@ func (s *Store) SessionIndexed(ctx context.Context, sessionID string) (indexed b
 	if sessionID == "" {
 		return false, "", nil
 	}
-	err = s.read(ctx, func(db *sql.DB) error {
+	err = s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var flag int
 		qerr := db.QueryRowContext(ctx, `SELECT indexed, high_water FROM conv_sessions WHERE session_id = ?`, sessionID).Scan(&flag, &highWater)
 		if errors.Is(qerr, sql.ErrNoRows) {
@@ -524,7 +555,7 @@ type SessionStat struct {
 // for the requested sessions (or all tracked sessions when sessionIDs is nil).
 func (s *Store) SessionStats(ctx context.Context, sessionIDs []string) (map[string]SessionStat, error) {
 	out := map[string]SessionStat{}
-	err := s.read(ctx, func(db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		// s.read may retry the closure; drop rows from a failed attempt.
 		clear(out)
 		var rows *sql.Rows

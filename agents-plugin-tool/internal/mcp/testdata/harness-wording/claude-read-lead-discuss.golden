@@ -8,7 +8,8 @@ When the user moves to execution, invoke
 `/lead-delegate`; its routing gate hands settled, bounded
 work to an executor and sends the rest to a ticket. Invoke
 `/lead-ticket` when the user asks to capture the work, and
-`/lead-run` for a ready ticket.
+`/lead-run` for a ready ticket. Visual or interactive UI
+mockups go through `/lead-mockup`.
 
 ## Evidence
 

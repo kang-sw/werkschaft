@@ -528,3 +528,52 @@ func TestStorePragmasCheckpointNewerSchemaAndPermissions(t *testing.T) {
 		t.Fatalf("Open newer schema err = %v, want ErrNewerSchema", err)
 	}
 }
+
+// TestStoreCancelledContextNeverReachesDriver: a caller context cancelled while
+// a read or write runs never cancels the statements already under way (the
+// driver would drop their rows unfinalized and leave a zombie connection
+// holding the file open past Close), and a context cancelled before the call
+// stops it before any statement.
+func TestStoreCancelledContextNeverReachesDriver(t *testing.T) {
+	st, err := Open(t.TempDir(), Options{CheckpointIdle: -1})
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer st.Close()
+	if err := st.ApplyDelta(context.Background(), "sess", "/ws", []wslive.RingRecord{makeRingRec("0001000-001-a", "user", 1000, "hello")}, nil); err != nil {
+		t.Fatalf("ApplyDelta: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	err = st.read(ctx, func(qctx context.Context, db *sql.DB) error {
+		rows, err := db.QueryContext(qctx, `SELECT entry_id FROM conv_entries`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		cancel()
+		for rows.Next() {
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatalf("read cancelled mid-query = %v, want its statement to finish", err)
+	}
+	if err := st.write(ctx, func(context.Context, *sql.Tx) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("write with a cancelled context = %v, want context.Canceled", err)
+	}
+
+	ctx, cancel = context.WithCancel(context.Background())
+	err = st.write(ctx, func(qctx context.Context, tx *sql.Tx) error {
+		cancel()
+		var n int
+		return tx.QueryRowContext(qctx, `SELECT count(*) FROM conv_entries`).Scan(&n)
+	})
+	if err != nil {
+		t.Fatalf("write cancelled mid-transaction = %v, want it to commit", err)
+	}
+	// No statement was left unfinalized: the checkpoint Close runs succeeds.
+	if err := st.Checkpoint(context.Background()); err != nil {
+		t.Fatalf("Checkpoint after cancelled calls: %v", err)
+	}
+}

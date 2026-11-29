@@ -14,6 +14,19 @@ func TestManualsListMissingDirectoryReturnsZeroManuals(t *testing.T) {
 	}
 }
 
+// TestManualsListFileAtManualsPathIsAnError: a regular file standing at
+// ai-docs/manuals is a read failure on every platform, never the empty
+// listing a missing directory yields.
+func TestManualsListFileAtManualsPathIsAnError(t *testing.T) {
+	root := t.TempDir()
+	mustWrite(t, root, "ai-docs/manuals", "not a dir")
+
+	got, err := ManualsList(root)
+	if err == nil {
+		t.Fatalf("ManualsList = %#v, nil; want an error for a file at ai-docs/manuals", got)
+	}
+}
+
 func TestManualsListEmptyDirectoryReturnsZeroManuals(t *testing.T) {
 	root := t.TempDir()
 	mustWrite(t, root, "ai-docs/manuals/.gitkeep", "")
