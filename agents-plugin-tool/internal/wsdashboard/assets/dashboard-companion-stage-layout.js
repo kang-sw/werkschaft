@@ -588,40 +588,11 @@
       invalidated();
     }
 
-    // Cosmetic glass knock; fxX/fxY undefined (keyboard) centers the FX.
-    function knockBody(fxX, fxY) {
-      const co = S.rig?.getCoLeadState?.();
-      const isSleepy = S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
-        S.latestPhoneSnap?.state === "laptop_sleepy";
-      const res = S.rig?.triggerKnock?.({ sleepy: isSleepy });
-      const label = res?.wokeFromSleepy
-        ? tOr("js.companion.knock.wakeup", "화들짝!")
-        : res?.kind === "annoyed_tap"
-          ? tOr("js.companion.knock.annoyed", "콕!")
-          : tOr("js.companion.knock.cue", "톡톡");
-      deps.signals.spawnKnockFx(fxX, fxY, label);
-      // The knock write route is loopback-only: a remote viewer (Brain
-      // refused) or a daemon that already answered 401/403/404 skips it.
-      if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
-        fetch("/api/companion/knock", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-          })
-        }).then(r => {
-          if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
-        }).catch(() => {});
-      }
-    }
-
     // A body click both knocks and toggles the messenger, on open and close alike.
     function activateBody(fxX, fxY) {
       controls.close();
       deps.markVrmActivity();
-      knockBody(fxX, fxY);
+      deps.signals.knockBody(fxX, fxY);
       window.WsCompanionMessenger?.toggle?.(S.character);
       deps.schedule();
     }
@@ -791,7 +762,7 @@
         const x = event?.clientX, y = event?.clientY;
         // Enter/Space and element.click() report detail 0 and may carry no
         // coordinates: they activate the body without hit-testing.
-        const keyboard = !ptr && (event?.detail === 0 || !Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0));
+        const keyboard = !ptr && (event?.detail === 0 || !Number.isFinite(x) || !Number.isFinite(y));
         let area = keyboard ? "character" : (ptr ? ptr.downArea : hitTestVrmPoint(x, y));
         if (!keyboard && activeVrmRenderMode() === "roam" && typeof S.rig?.raycastAt === "function") {
           area = S.rig.raycastAt(x, y)?.hit ? "character" : null;

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -76,17 +77,24 @@ func TestObservedCacheUnchangedOpensAndProjection(t *testing.T) {
 	}
 	// Atomic replacement with identical size, mode and timestamp is no
 	// legitimate write either: a listing reuses the known name, and the
-	// forced re-sweep's SameFile check reloads it.
+	// forced re-sweep's SameFile check reloads it. Windows identity is only
+	// the creation time (wsstate.SameFileMetadata opens no handle), and NTFS
+	// tunneling carries the replaced name's creation time onto the renamed
+	// file, so there the replacement must differ in mtime to be visible.
 	info, _ := os.Stat(path)
 	raw, _ = json.Marshal(observedCacheRecord("one", "third-longerr"))
 	if int64(len(raw)) != info.Size() {
 		t.Fatal("test replacement must preserve size")
 	}
+	stamp := info.ModTime()
+	if runtime.GOOS == "windows" {
+		stamp = stamp.Add(-time.Second)
+	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, raw, info.Mode()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+	if err := os.Chtimes(tmp, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, path); err != nil {

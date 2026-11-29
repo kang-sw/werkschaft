@@ -88,3 +88,25 @@ func railFallbackRoot(path string) string {
 	railFallbacks.Store(path, root)
 	return root
 }
+
+// forgetRailFallbacks drops the memoized "no repository" answers for the
+// folder whose canonical path is canonical (any spelling that cleans or
+// resolves to it), so a session registered while the folder was plain finds
+// the repository `git init` just created there. Only empty answers can name a
+// plain folder, so only they are checked.
+func forgetRailFallbacks(canonical string) {
+	canonical = filepath.Clean(canonical)
+	railFallbacks.Range(func(k, v any) bool {
+		path, _ := k.(string)
+		if root, _ := v.(string); root != "" {
+			return true
+		}
+		clean := filepath.Clean(path)
+		if clean == canonical {
+			railFallbacks.Delete(k)
+		} else if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved == canonical {
+			railFallbacks.Delete(k)
+		}
+		return true
+	})
+}

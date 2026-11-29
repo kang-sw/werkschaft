@@ -479,8 +479,9 @@ func (c *hostedCLI) ticketsCommand(args []string) int {
 		var result wsdoc.TicketMutateResult
 		var err error
 		verb := "closed"
+		plain := wsstate.IsPlainFolder(c.env, c.root(*root))
 		if args[0] == "close" {
-			result, err = wsdoc.TicketsClose(c.root(*root), c.runner(), wsdoc.TicketCloseOptions{TicketStem: *stem, Status: status, Resolution: resolution, Today: time.Now().Format("2006-01-02"), Env: c.env})
+			result, err = wsdoc.TicketsClose(c.root(*root), c.runner(), wsdoc.TicketCloseOptions{TicketStem: *stem, Status: status, Resolution: resolution, Today: time.Now().Format("2006-01-02"), Env: c.env, Plain: plain})
 		} else {
 			verb = "moved"
 			opts := c.config()
@@ -488,7 +489,7 @@ func (c *hostedCLI) ticketsCommand(args []string) int {
 			resolver := wsconfig.NewResolver(opts, nil, nil, nil)
 			design, _ := resolver.Get("", wsconfig.ItemSageReviewDesign)
 			completeness, _ := resolver.Get("", wsconfig.ItemSageReview)
-			result, err = wsdoc.TicketsMove(c.root(*root), c.runner(), wsdoc.TicketMoveOptions{TicketStem: *stem, To: to, SageReview: wsdoc.SageReviewConfig{Design: design.Value, Completeness: completeness.Value}, Env: c.env})
+			result, err = wsdoc.TicketsMove(c.root(*root), c.runner(), wsdoc.TicketMoveOptions{TicketStem: *stem, To: to, SageReview: wsdoc.SageReviewConfig{Design: design.Value, Completeness: completeness.Value}, Env: c.env, Plain: plain})
 		}
 		return c.output(command, "", nil, mcp.FormatTicketMutate(verb, result), withPartialMutationNotice(err, result.PartialMutationNotice))
 	case "create-empty":

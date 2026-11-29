@@ -165,33 +165,68 @@
       }
     }
 
-    function spawnKnockFx(clientX, clientY, label) {
+    function knockBody(fxX, fxY) {
+      const co = S.rig?.getCoLeadState?.();
+      const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
+        S.dozing || S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.activity === "sleepy"));
+      const rect = S.hit.getBoundingClientRect?.();
+      const dirX = rect?.width > 0 && Number.isFinite(fxX) ? clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1) : undefined;
+      const dirY = rect?.height > 0 && Number.isFinite(fxY) ? clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1) : undefined;
+      S.lastBusy = S.now;
+      S.nextIdle = S.now + 45000;
+      const res = S.rig?.triggerKnock?.({ sleepy, dirX, dirY });
+      if (sleepy || res?.wokeFromSleepy) S.dozeWakeUntil = S.now + 3000;
+      const label = res?.wokeFromSleepy
+        ? tOr("js.companion.knock.wakeup", "화들짝!")
+        : res?.kind === "annoyed_tap"
+          ? tOr("js.companion.knock.annoyed", "콕!")
+          : tOr("js.companion.knock.cue", "톡톡");
+      spawnKnockFx(rect, fxX, fxY, label, res?.wokeFromSleepy);
+      // The knock write route is loopback-only: a remote viewer (Brain
+      // refused) or a daemon that already answered 401/403/404 skips it.
+      if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
+        fetch("/api/companion/knock", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
+            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
+          })
+        }).then(r => {
+          if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
+        }).catch(() => {});
+      }
+    }
+
+    function spawnKnockFx(rect, clientX, clientY, label, wake) {
       if (!S.knockFxLayer) return;
-      const rect = typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
-      const relX = rect && Number.isFinite(clientX) && (clientX !== 0 || clientY !== 0)
+      const relX = rect && Number.isFinite(clientX)
         ? clamp(clientX - rect.left, 18, Math.max(18, (rect.width || S.size) - 18))
         : Math.round((rect?.width || S.size) * 0.5);
-      const relY = rect && Number.isFinite(clientY) && (clientX !== 0 || clientY !== 0)
+      const relY = rect && Number.isFinite(clientY)
         ? clamp(clientY - rect.top, 22, Math.max(22, (rect.height || S.vrmHeight) - 22))
         : Math.round((rect?.height || S.vrmHeight) * 0.42);
       const r1 = S.doc.createElement("span");
-      r1.className = "ws-knock-ring";
+      r1.className = wake ? "ws-knock-ring is-wake" : "ws-knock-ring";
       r1.style.left = relX + "px";
       r1.style.top = relY + "px";
-      const r2 = S.doc.createElement("span");
-      r2.className = "ws-knock-ring ring-2";
-      r2.style.left = relX + "px";
-      r2.style.top = relY + "px";
+      const r2 = wake ? S.doc.createElement("span") : null;
+      if (r2) {
+        r2.className = "ws-knock-ring ring-2 is-wake";
+        r2.style.left = r1.style.left;
+        r2.style.top = r1.style.top;
+      }
       const word = S.doc.createElement("span");
-      word.className = "ws-knock-word";
-      word.textContent = label || tOr("js.companion.knock.cue", "톡톡");
+      word.className = wake ? "ws-knock-word is-wake" : "ws-knock-word";
+      word.textContent = label;
       word.style.left = relX + "px";
       word.style.top = Math.max(18, relY - 8) + "px";
-      S.knockFxLayer.append(r1, r2, word);
+      S.knockFxLayer.append(...(r2 ? [r1, r2, word] : [r1, word]));
       const tid = setTimeout(() => {
         S.knockTimers.delete(tid);
         r1.remove?.();
-        r2.remove?.();
+        r2?.remove?.();
         word.remove?.();
       }, 840);
       S.knockTimers.add(tid);
@@ -567,7 +602,7 @@
     return {
       setMood,
       replayPhoneToRig,
-      spawnKnockFx,
+      knockBody,
       updateUnreadBadge,
       phoneState,
       command,

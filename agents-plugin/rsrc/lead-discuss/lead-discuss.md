@@ -15,7 +15,8 @@ When the user moves to execution, invoke
 `{{.SkillNamespace}}:lead-delegate`; its routing gate hands settled, bounded
 work to an executor and sends the rest to a ticket. Invoke
 `{{.SkillNamespace}}:lead-ticket` when the user asks to capture the work, and
-`{{.SkillNamespace}}:lead-run` for a ready ticket.
+`{{.SkillNamespace}}:lead-run` for a ready ticket. Visual or interactive UI
+mockups go through `{{.SkillNamespace}}:lead-mockup`.
 
 ## Evidence
 

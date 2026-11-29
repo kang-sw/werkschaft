@@ -286,12 +286,6 @@
       by = clamp(h * 0.24, 28, h - 32);
       fg = "#fdba74";
       stroke = "rgba(245, 158, 11, 0.82)";
-    } else if (kind === "knock-startle") {
-      label = "!?";
-      bx = clamp(w * 0.74, 42, w - 38);
-      by = clamp(h * 0.22, 26, h - 32);
-      fg = "#fde68a";
-      stroke = "rgba(122, 162, 255, 0.80)";
     }
 
     if (label) {

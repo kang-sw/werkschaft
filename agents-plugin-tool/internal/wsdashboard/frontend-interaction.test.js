@@ -252,6 +252,20 @@ test('a framed page never takes the native override for itself', () => {
   assert.equal(h.reveals.length, 1);
 });
 
+test('the native nudge and hidden call re-place the isolated browser children', () => {
+  const h = visibilityHarness({ noTop: true, childHidden: true, focus: false });
+  const revived = [];
+  h.win.WsNativeBrowser = { revive: () => revived.push(['relay', h.win.wsTopVisible()]) };
+  h.win.WsWebNative = { revive: () => revived.push(['cards', h.win.wsTopVisible()]) };
+  h.win.__wsNativeVisibilityNudge('fullscreen-exit');
+  assert.deepEqual(revived, [['relay', true], ['cards', true]], 'after the override is taken: the children show again');
+  revived.length = 0;
+  h.win.__wsNativeVisibilityHidden('occlusion');
+  assert.deepEqual(revived, [['relay', false], ['cards', false]], 'after it is dropped: they hide');
+  delete h.win.WsNativeBrowser; delete h.win.WsWebNative;
+  assert.equal(h.win.__wsNativeVisibilityNudge('occlusion'), true, 'a page without the native browser is unaffected');
+});
+
 test('resize and fullscreenchange reveal the board while visible; focus reveals only on recovery', () => {
   const h = visibilityHarness({ reveal: true, shell: true });
   h.fire('focus'); h.fire('pageshow');

@@ -4,7 +4,7 @@
 // live marks, opening on the first unfinished Setup step; the session rail
 // docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
 // which stays stored, Ctrl+` included; Harnesses readiness; the Companion tiers (on/off, the
-// empty official catalog, the coming-soon placeholder, bring your own); the
+// stubbed-empty official catalog, the coming-soon placeholder, bring your own); the
 // live tour over the real rail (title card, HUD Previous/Next, finish);
 // persisted completion; the Guide chapters with every step's screenshot; a
 // reload opening on the Guide; and zero console errors. Waits are
@@ -48,6 +48,13 @@ async function stubRoutes(context) {
     route.fulfill({ json: { rev: 1, stores: [] } }));
   await context.route(url => url.origin === origin && url.pathname === '/api/account/status', route =>
     route.fulfill({ json: accountStatus }));
+  // The shipped official catalog lists real packs hosted on GitHub; this test
+  // stays offline, so the official fetch answers an empty catalog and an
+  // install (which the empty state never offers) fails loudly.
+  await context.route(url => url.origin === origin && url.pathname === '/api/companion/sources/fetch', route =>
+    route.fulfill({ json: { listing: { source: 'official', kind: 'zip', official: true, name: 'Werkschaft official packs', packs: [], errors: [] } } }));
+  await context.route(url => url.origin === origin && url.pathname === '/api/companion/sources/install', route =>
+    route.fulfill({ status: 500, json: { error: 'the offline onboarding test must not install' } }));
 }
 
 async function homeFrame(page) {

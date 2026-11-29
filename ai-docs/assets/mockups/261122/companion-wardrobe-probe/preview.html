@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stand wardrobe probe</title>
+<style>
+  :root { color-scheme:dark; font:16px/1.45 system-ui,sans-serif; background:#171c25; color:#f4eee1 }
+  body { margin:0 }
+  main { max-width:780px; margin:auto; padding:clamp(16px,4vw,32px) }
+  h1 { margin:0 0 18px; font-size:clamp(1.35rem,4vw,1.9rem); font-weight:630 }
+  .controls { display:flex; flex-wrap:wrap; align-items:end; gap:12px 24px; margin-bottom:14px }
+  label { display:flex; gap:7px; align-items:center; min-height:40px }
+  select { background:#252d3a; color:inherit; font:inherit; padding:7px 29px 7px 9px; border:1px solid #596579; border-radius:6px }
+  input { accent-color:#9cdbe5 }
+  :focus-visible { outline:2px solid #9cdbe5; outline-offset:3px }
+  .sprite { margin:0; display:grid; place-items:center; min-width:0; overflow:hidden; border:1px solid #414d5d; border-radius:10px; background:#2a3444 }
+  canvas { width:min(100%,512px); height:auto; display:block; background:conic-gradient(#273140 25%,#313c4d 0 50%,#273140 0 75%,#313c4d 0) 0 0/24px 24px }
+  #legend { margin:12px 0 0; font-size:.9rem; color:#e1e5eb }
+  .dot { display:inline-block; width:.7em; height:.7em; border-radius:50%; margin-right:.3em }
+  .base { background:#13bee5 }
+  .edit { background:#ff5c31; margin-left:1em }
+  a { color:#a9dce8 }
+  #status { margin:10px 0; color:#f9bd9b }
+  [hidden] { display:none }
+</style>
+</head>
+<body>
+<main>
+  <h1>Stand wardrobe probe</h1>
+  <div class="controls">
+    <label>Outfit <select id="outfit">
+      <option value="w">W</option>
+      
+      <option value="none">None</option>
+    </select></label>
+    <label>Hair <select id="hair">
+      <option value="d1">d1</option>
+      
+    </select></label>
+    <label><input id="diff" type="checkbox"> Show silhouette difference</label>
+  </div>
+  <figure class="sprite">
+    <canvas id="sprite" width="512" height="512" role="img" aria-label="Standing figure, outfit W, hair d1"></canvas>
+  </figure>
+  <p id="legend" hidden><span class="dot base"></span>Base only <span class="dot edit"></span>Dressed edit only</p>
+  <p id="status" role="status">Loading layers…</p>
+    <p><a href="../companion-local-cast-v2/wardrobe-probe/preview.html">Open full local preview</a></p>
+</main>
+<script>
+const layers = [
+  {
+    "id": "hair-d1-back-fill",
+    "group": "hair-d1",
+    "file": "../companion-proportion-live/h32/pack/hair-d1-back-fill.webp",
+    "mode": "tint",
+    "z": 10,
+    "tint": "#ec8468"
+  },
+  {
+    "id": "hair-d1-back-line",
+    "group": "hair-d1",
+    "file": "../companion-proportion-live/h32/pack/hair-d1-back-line.webp",
+    "mode": "raster",
+    "z": 11
+  },
+  {
+    "id": "body-stand-base-skin-fill",
+    "group": "base",
+    "file": "base/body-stand-base-skin-fill.webp",
+    "mode": "tint",
+    "z": 30,
+    "tint": "#f4cdb4"
+  },
+  {
+    "id": "body-stand-base-suit-fill",
+    "group": "base",
+    "file": "base/body-stand-base-suit-fill.webp",
+    "mode": "tint",
+    "z": 31,
+    "tint": "#898994",
+    "baseReveal": true
+  },
+  {
+    "id": "body-stand-base-line",
+    "group": "base",
+    "file": "base/body-stand-base-line.webp",
+    "mode": "raster",
+    "z": 32,
+    "baseReveal": true
+  },
+  {
+    "id": "body-stand-outfit-w-base-reveal",
+    "group": "outfit-w",
+    "file": "outfit-w/body-stand-outfit-w-base-reveal.webp",
+    "mode": "base-reveal-mask",
+    "z": 33
+  },
+  {
+    "id": "body-stand-outfit-w-detail",
+    "group": "outfit-w",
+    "file": "outfit-w/body-stand-outfit-w-detail.webp",
+    "mode": "raster",
+    "z": 40
+  },
+  {
+    "id": "body-stand-outfit-w-primary-fill",
+    "group": "outfit-w",
+    "file": "outfit-w/body-stand-outfit-w-primary-fill.webp",
+    "mode": "tint",
+    "z": 41,
+    "tint": "#f5e4d0"
+  },
+  {
+    "id": "body-stand-outfit-w-accent-fill",
+    "group": "outfit-w",
+    "file": "outfit-w/body-stand-outfit-w-accent-fill.webp",
+    "mode": "tint",
+    "z": 42,
+    "tint": "#ffb321"
+  },
+  {
+    "id": "body-stand-outfit-w-line",
+    "group": "outfit-w",
+    "file": "outfit-w/body-stand-outfit-w-line.webp",
+    "mode": "raster",
+    "z": 43
+  },
+  {
+    "id": "head-egg-fill",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/head-egg-fill.webp",
+    "mode": "tint",
+    "z": 60,
+    "tint": "#f4cdb4"
+  },
+  {
+    "id": "head-egg-line",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/head-egg-line.webp",
+    "mode": "raster",
+    "z": 61
+  },
+  {
+    "id": "eye-sclera",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-sclera.webp",
+    "mode": "raster",
+    "z": 62
+  },
+  {
+    "id": "eye-iris-fill",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-iris-fill.webp",
+    "mode": "tint",
+    "z": 63,
+    "tint": "#dfa040",
+    "clip": true
+  },
+  {
+    "id": "eye-iris-line",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-iris-line.webp",
+    "mode": "clip-to-sclera",
+    "z": 64
+  },
+  {
+    "id": "eye-frame-lower",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-frame-lower.webp",
+    "mode": "raster",
+    "z": 65
+  },
+  {
+    "id": "eye-lid-cover-l",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-lid-cover-l.webp",
+    "mode": "tint",
+    "z": 66,
+    "tint": "#f4cdb4"
+  },
+  {
+    "id": "eye-lid-cover-r",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-lid-cover-r.webp",
+    "mode": "tint",
+    "z": 66,
+    "tint": "#f4cdb4"
+  },
+  {
+    "id": "eye-lid-lash-l",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-lid-lash-l.webp",
+    "mode": "raster",
+    "z": 67
+  },
+  {
+    "id": "eye-lid-lash-r",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-lid-lash-r.webp",
+    "mode": "raster",
+    "z": 67
+  },
+  {
+    "id": "eye-brow-l",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-brow-l.webp",
+    "mode": "raster",
+    "z": 68
+  },
+  {
+    "id": "eye-brow-r",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/eye-brow-r.webp",
+    "mode": "raster",
+    "z": 68
+  },
+  {
+    "id": "mouth-idle",
+    "group": "head",
+    "file": "../companion-proportion-live/h32/pack/mouth-idle.webp",
+    "mode": "raster",
+    "z": 69
+  },
+  {
+    "id": "hair-d1-front-fill",
+    "group": "hair-d1",
+    "file": "../companion-proportion-live/h32/pack/hair-d1-front-fill.webp",
+    "mode": "tint",
+    "z": 80,
+    "tint": "#ec8468"
+  },
+  {
+    "id": "hair-d1-front-line",
+    "group": "hair-d1",
+    "file": "../companion-proportion-live/h32/pack/hair-d1-front-line.webp",
+    "mode": "raster",
+    "z": 81
+  },
+  {
+    "id": "hair-d1-acc",
+    "group": "hair-d1",
+    "file": "../companion-proportion-live/h32/pack/hair-d1-acc.webp",
+    "mode": "raster",
+    "z": 82
+  },
+  {
+    "id": "outfit-w-silhouette-diff",
+    "group": "outfit-w",
+    "file": "outfit-w/silhouette-diff.png",
+    "mode": "overlay",
+    "z": 100
+  }
+];
+
+const size = 512;
+const outfit = document.querySelector('#outfit');
+const hair = document.querySelector('#hair');
+const showDiff = document.querySelector('#diff');
+const sprite = document.querySelector('#sprite');
+const legend = document.querySelector('#legend');
+const status = document.querySelector('#status');
+const frame = sprite.getContext('2d');
+const imageCache = new Map();
+const tintCache = new Map();
+let renderVersion = 0;
+
+function buffer() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  return canvas.getContext('2d');
+}
+
+function load(file) {
+  if (!imageCache.has(file)) {
+    imageCache.set(file, new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Layer unavailable — ' + file));
+      image.src = file;
+    }));
+  }
+  return imageCache.get(file);
+}
+
+function bitmap(layer, source) {
+  if (layer.mode !== 'tint') return source;
+  if (!tintCache.has(layer.id)) {
+    const tint = buffer();
+    tint.drawImage(source, 0, 0);
+    tint.globalCompositeOperation = 'multiply';
+    tint.fillStyle = layer.tint;
+    tint.fillRect(0, 0, size, size);
+    tint.globalCompositeOperation = 'destination-in';
+    tint.drawImage(source, 0, 0);
+    tintCache.set(layer.id, tint.canvas);
+  }
+  return tintCache.get(layer.id);
+}
+
+async function render() {
+  const version = ++renderVersion;
+  const outfitId = outfit.value;
+  const hairId = hair.value;
+  showDiff.disabled = outfitId === 'none';
+  const diffOn = showDiff.checked && !showDiff.disabled;
+  const groups = new Set(['base', 'head', 'hair-' + hairId, 'outfit-' + outfitId]);
+  const selected = layers
+    .filter(layer => groups.has(layer.group) && (layer.mode !== 'overlay' || diffOn))
+    .sort((a, b) => a.z - b.z);
+
+  try {
+    const ready = await Promise.all(selected.map(async layer => ({
+      ...layer,
+      image: bitmap(layer, await load(layer.file)),
+    })));
+    if (version !== renderVersion) return;
+    const reveal = ready.find(layer => layer.mode === 'base-reveal-mask');
+    const sclera = ready.find(layer => layer.id === 'eye-sclera');
+    frame.clearRect(0, 0, size, size);
+    for (const layer of ready) {
+      if (layer.mode === 'base-reveal-mask') continue;
+      if (layer.clip || layer.mode === 'clip-to-sclera' || (layer.baseReveal && reveal)) {
+        const clipped = buffer();
+        clipped.drawImage(layer.image, 0, 0);
+        if (layer.clip || layer.mode === 'clip-to-sclera') {
+          clipped.globalCompositeOperation = 'destination-in';
+          clipped.drawImage(sclera.image, 0, 0);
+        } else {
+          clipped.globalCompositeOperation = 'destination-out';
+          clipped.drawImage(reveal.image, 0, 0);
+        }
+        frame.drawImage(clipped.canvas, 0, 0);
+      } else {
+        frame.drawImage(layer.image, 0, 0);
+      }
+    }
+    sprite.setAttribute('aria-label',
+      'Standing figure, outfit ' + (outfitId === 'none' ? 'none' : outfitId.toUpperCase()) +
+      ', hair ' + hairId + (diffOn ? ', with silhouette difference' : ''));
+    legend.hidden = !diffOn;
+    status.textContent = '';
+    status.hidden = true;
+  } catch (error) {
+    if (version !== renderVersion) return;
+    status.textContent = error.message;
+    status.hidden = false;
+  }
+}
+
+for (const control of [outfit, hair, showDiff]) control.addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

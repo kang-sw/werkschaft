@@ -212,6 +212,8 @@
       now: 0,
       viewStart: 0,
       lastBusy: 0,
+      dozing: false,
+      dozeWakeUntil: 0,
       nextIdle: 45000,
       userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
@@ -508,7 +510,7 @@
       const speaking = !!S.rig?.isSpeaking?.();
       // The user away dozes the companion (rule-based, no call) unless an
       // alert posture waits for them; a dozing busy posture is not activity.
-      const awayDoze = S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error";
+      const awayDoze = S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
       const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking ||
         Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
       if (activeNow) markVrmActivity();
@@ -534,8 +536,8 @@
       const playing = S.runner.tick(S.now, false);
       const beats = S.timing.passive;
       const idleMs = S.now - S.lastBusy;
-      const dozing = awayDoze || S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000;
-      const passive = dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
+      S.dozing = awayDoze || S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000;
+      const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const next = playing?.beat || passive;
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
       S.position.x = S.home.x;

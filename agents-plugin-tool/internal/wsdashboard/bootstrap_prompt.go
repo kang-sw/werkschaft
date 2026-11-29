@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
-// The unbootstrapped-repository prompt: a live (running or asleep) hosted lead session whose
-// git repository holds neither ai-docs/WORKFLOW.md nor an AGENTS.md carrying
-// a Template Version marker is offered the lead-bootstrap playbook as an
-// inline card in its conversation.
+// The unbootstrapped-project prompt: a live (running or asleep) hosted lead session whose
+// project folder (a git repository, or a plain folder Git explicitly reports
+// as no repository) holds neither ai-docs/WORKFLOW.md nor an AGENTS.md
+// carrying a Template Version marker is offered the lead-bootstrap playbook as
+// an inline card in its conversation.
 //
 // File-touch budget (performance.md: Windows antivirus makes every stat and
 // read costly): the check is memory-first. Per session root the result is
@@ -32,8 +34,10 @@ import (
 // (GitBadge.At), when a caller asks for a fresh check (the click, or the page
 // seeing its conversation change while the card shows), and after
 // bootstrapCacheTTL as a backstop that only matters to the next request. A
-// check racing an invalidation is never cached. A dismissal is a memory map loaded from the
-// wsmeta store at start; nothing is ever written into the user's repository.
+// check racing an invalidation is never cached. A plain folder has no git
+// watcher notification, so its staleness is bounded by the fresh checks and
+// the TTL alone. A dismissal is a memory map loaded from the wsmeta store at
+// start; nothing is ever written into the user's project folder.
 
 const (
 	// bootstrapCommand is the playbook command a one-click start runs.
@@ -58,7 +62,7 @@ var bootstrapMarker = regexp.MustCompile(`<!--\s*Template Version:`)
 // bootstrapPrompt is the daemon's prompt state; its zero value works.
 type bootstrapPrompt struct {
 	mu        sync.Mutex
-	dismissed map[string]int64          // canonical repo key -> dismissed at (ms)
+	dismissed map[string]int64          // canonical repo key, or "plain:"+project key -> dismissed at (ms)
 	checked   map[string]bootstrapCheck // gitKey(session root) -> last disk check
 	gen       map[string]uint64         // gitKey(session root) -> invalidations so far
 	// exists, readHead, and now are test seams (nil in production).
@@ -124,7 +128,15 @@ func (b *bootstrapPrompt) isDismissed(key string) bool {
 	return ok
 }
 
-// detect reports whether the repository at top is unbootstrapped, reading
+// dismissedAt is key's dismissal time, and whether key is dismissed.
+func (b *bootstrapPrompt) dismissedAt(key string) (int64, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	at, ok := b.dismissed[key]
+	return at, ok
+}
+
+// detect reports whether the project folder at top is unbootstrapped, reading
 // the disk only as the file-touch budget allows: a WORKFLOW.md stat first,
 // then AGENTS.md when that is missing. An AGENTS.md that cannot be read for
 // a reason other than absence reads as bootstrapped: no prompt on doubt.
@@ -157,7 +169,7 @@ func readBootstrapHead(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, bootstrapReadLimit))
 }
 
-// check is root's cached detection for the repository at top, reading the
+// check is root's cached detection for the project folder at top, reading the
 // disk when fresh is set or no trusted entry exists.
 //
 // badgeAt is the git badge's read time (GitBadge.At; 0 without a watcher). A
@@ -255,16 +267,45 @@ func bootstrapLeadSession(s Session, agents AgentHost, cardBound func(string) bo
 	return agents == nil
 }
 
-// bootstrapTopLevel is the git top level of root's last badge read, or "":
-// pending, not a repo, or an unreadable one all read as no repository. An
-// unborn HEAD still has a top level and is a repository. at is the badge's
-// read time, which a cached check is keyed to.
-func (d *Daemon) bootstrapTopLevel(root string) (top string, at int64) {
-	badge := d.git.badge(root)
-	if badge == nil || badge.State == gitNoRepo || badge.State == gitPending {
-		return "", 0
+// bootstrapPlainKeyPrefix namespaces a plain folder's dismissal key. Git keys
+// are absolute paths (canonRepoKey), so a "plain:" key can never equal one.
+const bootstrapPlainKeyPrefix = "plain:"
+
+// bootstrapPlainKey is the dismissal key of the plain folder whose canonical
+// path is canonical: the wsstate path-hash project key, which is the same one
+// `git init` in that folder later yields. "" when it cannot be resolved.
+func bootstrapPlainKey(canonical string) string {
+	layout, _, _, err := wsstate.NewManager(wsstate.Options{}).Resolve(canonical)
+	if err != nil || layout.ProjectKey == "" {
+		return ""
 	}
-	return badge.TopLevel, badge.At
+	return bootstrapPlainKeyPrefix + layout.ProjectKey
+}
+
+// bootstrapTopLevel is the directory the prompt inspects for root's last badge
+// read, or "": pending or an unreadable read all read as no project. A git
+// top level (an unborn HEAD still has one) is returned as is; a folder Git
+// explicitly reports as no repository (gitNoRepo) that wsstate also resolves
+// as a plain folder is its canonical path, and plainKey is then its
+// namespaced dismissal key. at is the badge's read time, which a cached check
+// is keyed to.
+func (d *Daemon) bootstrapTopLevel(root string) (top string, at int64, plainKey string) {
+	badge := d.git.badge(root)
+	if badge == nil || badge.State == gitPending {
+		return "", 0, ""
+	}
+	if badge.State == gitNoRepo {
+		canonical, err := wsstate.PlainRoot(nil, root)
+		if err != nil {
+			return "", 0, ""
+		}
+		key := bootstrapPlainKey(canonical)
+		if key == "" {
+			return "", 0, ""
+		}
+		return canonical, badge.At, key
+	}
+	return badge.TopLevel, badge.At, ""
 }
 
 // bootstrapAnswerFor is the prompt's state for one session: whether to show
@@ -278,8 +319,15 @@ func (d *Daemon) bootstrapAnswerFor(replyID string, local, fresh bool) bootstrap
 	if !ok || !bootstrapLeadSession(s, d.agents, d.cardBound, d.bootstrap.clock()) {
 		return bootstrapAnswer{}
 	}
-	top, at := d.bootstrapTopLevel(s.Project)
-	if top == "" || d.bootstrap.isDismissed(bootstrapRepoKey(s.Registration, top)) {
+	top, at, plainKey := d.bootstrapTopLevel(s.Project)
+	if top == "" {
+		return bootstrapAnswer{}
+	}
+	key := plainKey
+	if key == "" {
+		key = bootstrapRepoKey(s.Registration, top)
+	}
+	if d.bootstrap.isDismissed(key) {
 		return bootstrapAnswer{}
 	}
 	if !d.bootstrap.check(s.Project, top, at, fresh) {
@@ -305,7 +353,7 @@ func (d *Daemon) handleBootstrapPrompt(w http.ResponseWriter, r *http.Request, r
 }
 
 // handleBootstrapDismiss serves POST /s/<reply-id>/bootstrap-prompt/dismiss:
-// it keeps "Don't ask for this repo" in the wsmeta store (memory only when
+// it keeps "Don't ask for this project" in the wsmeta store (memory only when
 // the daemon runs without one) and in the live state.
 func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, replyID string) {
 	if r.Method != http.MethodPost {
@@ -334,10 +382,12 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, bootstrapDismissLimit))
-	top, _ := d.bootstrapTopLevel(s.Project)
-	key := bootstrapRepoKey(s.Registration, top)
+	top, _, key := d.bootstrapTopLevel(s.Project)
 	if key == "" {
-		http.Error(w, "this session is in no git repository", http.StatusConflict)
+		key = bootstrapRepoKey(s.Registration, top)
+	}
+	if key == "" {
+		http.Error(w, "this session is in no project folder", http.StatusConflict)
 		return
 	}
 	at := d.bootstrap.clock().UnixMilli()

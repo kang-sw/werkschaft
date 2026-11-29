@@ -12,14 +12,18 @@
   // offsets. This module hands it the card body's box in this frame's own
   // viewport, cut to what shows, and null whenever the card is not in view
   // or something of this page stands over it:
-  //   - the card's gallery page is out of view (inert, translated away), or
-  //     the card is folded, scrolled or clipped out (clipping parents cut the
-  //     box; nothing left hides the child);
-  //   - a modal, a popover, or a drag overlay of this page is up, or a
-  //     floating element (a toast, a menu, a tooltip, a non-modal dialog)
-  //     overlaps the box: a native child stands over any of them;
+  //   - the card's gallery page, or the Main Board under a docked page, is
+  //     inert, or the card is folded, scrolled or clipped out (clipping
+  //     parents cut the box; nothing left hides the child), or not visible
+  //     (the file preview hides the board and the gallery by visibility);
+  //   - a modal, a popover, a drag overlay or another card's sheet
+  //     ([data-max] over .bc-scrim) is up, or a floating element (a toast, a
+  //     menu, a tooltip, a non-modal dialog) overlaps the box: a native child
+  //     stands over any of them. A card that is itself maximized is fixed over
+  //     the page, so what holds it clips nothing;
   //   - the session frame is hidden (the shell's hide hook calls frameHidden),
-  //     or the window is (document.hidden).
+  //     or the window is: the top page's wsTopVisible (dashboard.js), which
+  //     sees past a stale document.hidden after a macOS Space switch.
   // A child is made only once its box shows, so cards that were restored out
   // of view hold none of the native side's three children. One the native
   // side closed for staying out of view too long ("idle") opens again, at the
@@ -61,16 +65,33 @@
     });
     return r - l >= 1 && b - t >= 1 ? { x: l, y: t, w: r - l, h: b - t } : null;
   }
+  // maxed tells whether n is a maximized sheet (cards-sheet.js): fixed over
+  // the page, out of its board column's and gallery's clips.
+  function maxed(n) { return !!(n.hasAttribute && n.hasAttribute("data-max")); }
   // clipsOf lists what cuts an element off: each ancestor that clips its
-  // overflow, and the viewport.
+  // overflow, up to a maximized sheet that holds it, and the viewport.
   function clipsOf(el) {
     var out = [];
     for (var n = el.parentElement; n && n !== root; n = n.parentElement) {
       var s = window.getComputedStyle(n);
       if (/auto|scroll|hidden|clip/.test(s.overflowX + " " + s.overflowY)) out.push(n.getBoundingClientRect());
+      if (maxed(n)) break;
     }
     out.push({ left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight });
     return out;
+  }
+  // sheeted tells whether another card's sheet stands over el: a sheet is up
+  // (data-board-max, or its scrim shows) and none holds el.
+  function sheeted(el) {
+    if (!root.hasAttribute("data-board-max") && !doc.querySelector("body > .bc-scrim:not([hidden])")) return false;
+    for (var n = el; n && n !== root; n = n.parentElement) if (maxed(n)) return false;
+    return true;
+  }
+  // shown tells whether the window is on screen: the top page's corrected
+  // state where it has one, else this document's own.
+  function shown() {
+    try { var t = window.top; if (t && typeof t.wsTopVisible === "function") return t.wsTopVisible() === true; } catch (e) { /* cross-origin top */ }
+    return !doc.hidden;
   }
   // rendered tells whether el takes part in the page: not hidden, laid out,
   // visible and not transparent.
@@ -80,9 +101,11 @@
     return s.visibility !== "hidden" && s.display !== "none" && s.opacity !== "0";
   }
   // covered tells whether el, the card's body, is out of reach: off its
-  // gallery page, or under a modal, a popover, or a drag.
+  // gallery page or on the Main Board a docked page stands over (both inert;
+  // data-gal-away alone says nothing of a docked card, which stays in view),
+  // or under a modal, another card's sheet, a popover, or a drag.
   function covered(el) {
-    if (el.closest("[inert]") || root.hasAttribute("data-gal-away") || root.hasAttribute("data-lifted")) return true;
+    if (el.closest("[inert]") || root.hasAttribute("data-lifted") || sheeted(el)) return true;
     if (window.WsCards && typeof window.WsCards.dragging === "function" && window.WsCards.dragging()) return true;
     return Array.prototype.some.call(doc.querySelectorAll(MODAL), rendered);
   }
@@ -97,7 +120,9 @@
   }
   // measure is the box of el to hand over, or null to keep the child away.
   function measure(el) {
-    if (hiddenFrame || doc.hidden || !el.getClientRects().length || covered(el)) return null;
+    if (hiddenFrame || !shown() || !el.getClientRects().length) return null;
+    var vis = window.getComputedStyle(el).visibility;
+    if (vis === "hidden" || vis === "collapse" || covered(el)) return null;
     var box = clip(el.getBoundingClientRect(), clipsOf(el));
     return box && !floated(box, el) ? box : null;
   }
@@ -111,6 +136,16 @@
     });
   }
   function syncAll() { live.slice().forEach(function (c) { c.sync(); }); }
+  // revive places every child again and restarts the loop: the page's
+  // visibility changed (visibilitychange, ws-page-visibility) or the native
+  // shell nudged it after a Space switch (dashboard.js), when a frame
+  // WKWebView held back may have left the loop's frame pending.
+  function revive() {
+    if (raf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    raf = 0;
+    syncAll();
+    loop();
+  }
   // A frame that unloads takes its children with it.
   function leave() {
     var t = top();
@@ -124,6 +159,8 @@
     if (wired) return;
     wired = true;
     doc.addEventListener("scroll", syncAll, true);
+    doc.addEventListener("visibilitychange", revive);
+    doc.addEventListener("ws-page-visibility", revive);
     window.addEventListener("resize", syncAll);
     window.addEventListener("pagehide", leave);
   }
@@ -131,6 +168,8 @@
     if (!wired) return;
     wired = false;
     doc.removeEventListener("scroll", syncAll, true);
+    doc.removeEventListener("visibilitychange", revive);
+    doc.removeEventListener("ws-page-visibility", revive);
     window.removeEventListener("resize", syncAll);
     window.removeEventListener("pagehide", leave);
   }
@@ -292,5 +331,5 @@
     return v;
   }
 
-  window.WsWebNative = { external: external, ready: ready, attach: attach, view: view, frameHidden: frameHidden, clip: clip, measure: measure, covered: covered, floated: floated };
+  window.WsWebNative = { external: external, ready: ready, attach: attach, view: view, frameHidden: frameHidden, revive: revive, clip: clip, measure: measure, covered: covered, floated: floated };
 })();

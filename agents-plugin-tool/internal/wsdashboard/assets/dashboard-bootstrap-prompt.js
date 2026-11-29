@@ -1,7 +1,8 @@
-  // --- unbootstrapped-repository prompt -----------------------------------------
+  // --- unbootstrapped-project prompt --------------------------------------------
   // An inline card in #convo offers the lead-bootstrap playbook when this
-  // hosted lead's git repository holds no ws workflow. The daemon decides
-  // (GET bootstrap-prompt: lead gate, repo, dismissal, cached file check) and
+  // hosted lead's project folder (a git repository or a plain folder) holds no
+  // ws workflow. The daemon decides
+  // (GET bootstrap-prompt: lead gate, project, dismissal, cached file check) and
   // names how a start is sent: the playbook command where the host adapter
   // lists it, else a plain message (Codex lists no playbook commands). The page
   // asks on load, after a git region swap (a bootstrap changes the badge), when
@@ -10,7 +11,7 @@
   // it never polls, and the daemon answers from memory unless its file cache
   // was dropped. "Later" and a sent start mute the
   // card for this tab only (sessionStorage, keyed by the session); "Don't ask
-  // for this repo" is the daemon's persisted dismissal.
+  // for this project" is the daemon's persisted dismissal.
   var bpState = { card: null, busy: false, again: false, againFresh: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 };
   function bpStoreKey() { return "wsBootstrapPrompt:" + rid; }
   function bpMuted() {

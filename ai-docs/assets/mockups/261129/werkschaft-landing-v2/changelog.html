@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changelog — Werkschaft Releases</title>
+<meta name="description" content="Mechanically parsed Werkschaft release timeline generated from Git tags and first-parent commits.">
+<link rel="icon" href="./werkschaft-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./changelog.css">
+</head>
+<body id="top" data-title-key="cl.title">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="site-nav">
+  <div class="nav-in">
+    <a class="brand nav-brand" href="./index.html" aria-label="Werkschaft">
+      <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="124" height="26">
+      <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="124" height="26">
+    </a>
+    <nav class="links" data-i18n-aria="nav.aria" aria-label="Primary">
+      <a href="./index.html" data-i18n="nav.home">Home</a>
+      <a href="./docs.html" data-i18n="nav.docs">Docs</a>
+      <a href="./changelog.html" aria-current="page" data-i18n="nav.changelog">Changelog</a>
+    </nav>
+    <div class="nav-act">
+      <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ko" aria-pressed="false">KO</button>
+      </div>
+      <button type="button" class="seg-btn" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="Switch theme">
+        <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label" data-i18n="theme.light">Light</span>
+      </button>
+      <a class="btn btn-ghost gh" href="https://github.com/kang-sw/devenv" target="_blank" rel="noopener">
+        <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="cl-hero wrap">
+    <div class="cl-hero-in">
+      <p class="cl-kicker" data-i18n="cl.kicker">Release Timeline · Git Tags</p>
+      <h1 class="cl-h1" data-i18n="cl.h1">Changelog</h1>
+      <p class="cl-lead" data-i18n="cl.lead">Generated mechanically from Git release tags (refs/tags/v*) and first-parent commits so every listed change links directly to its repository commit.</p>
+      <div class="cl-hero-bar">
+        <div class="cl-meta" id="cl-meta"><span>refs/tags/v*</span></div>
+        <div class="cl-ext">
+          <a class="cl-ext-link" href="https://github.com/kang-sw/devenv/releases" target="_blank" rel="noopener" data-i18n="cl.gh.rel">GitHub Releases</a>
+          <a class="cl-ext-link" href="https://github.com/kang-sw/devenv/blob/main/CHANGELOG.md" target="_blank" rel="noopener" data-i18n="cl.gh.arch">CHANGELOG.md Archive</a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <div class="cl-bar-wrap">
+    <div class="wrap">
+      <div class="cl-bar">
+        <div class="cl-cats" role="group" data-i18n-aria="cl.cat.aria" aria-label="Filter by change category">
+          <button type="button" class="cl-cat" data-cat="all" aria-pressed="true" data-i18n="cl.cat.all">All</button>
+          <button type="button" class="cl-cat" data-cat="feat" aria-pressed="false" data-i18n="cl.cat.feat">Features</button>
+          <button type="button" class="cl-cat" data-cat="fix" aria-pressed="false" data-i18n="cl.cat.fix">Fixes</button>
+          <button type="button" class="cl-cat" data-cat="perf" aria-pressed="false" data-i18n="cl.cat.perf">Performance</button>
+          <button type="button" class="cl-cat" data-cat="docs" aria-pressed="false" data-i18n="cl.cat.docs">Workflow &amp; Docs</button>
+        </div>
+        <div class="cl-right">
+          <div class="cl-kinds" role="group" data-i18n-aria="cl.kind.aria" aria-label="Filter by release type">
+            <button type="button" class="cl-kind" data-kind="all" aria-pressed="true" data-i18n="cl.kind.all">All releases</button>
+            <button type="button" class="cl-kind" data-kind="minor" aria-pressed="false" data-i18n="cl.kind.minor">Minor</button>
+            <button type="button" class="cl-kind" data-kind="patch" aria-pressed="false" data-i18n="cl.kind.patch">Patch</button>
+          </div>
+          <div class="cl-search-box">
+            <svg class="cl-search-ic" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7.1" cy="7.1" r="4.3"/><path d="M10.3 10.3l3.2 3.2"/></svg>
+            <input type="search" class="cl-search" id="cl-search" data-i18n-aria="cl.search.aria" data-i18n-ph="cl.search.ph" aria-label="Search commits and scopes" placeholder="Filter scope, commit, or tag…">
+            <button type="button" class="cl-clear" id="cl-clear" hidden data-i18n-aria="cl.search.clear" aria-label="Clear search">×</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <section class="cl-body wrap" aria-live="polite">
+    <div class="cl-status" id="cl-status"></div>
+    <div class="cl-timeline" id="cl-timeline"></div>
+  </section>
+</main>
+
+<footer class="ft wrap" id="footer" data-i18n-aria="ft.aria" aria-label="Footer">
+  <div class="ft-top">
+    <div class="ft-brand">
+      <a class="ft-id" href="./index.html">
+        <img class="ft-mark" src="./werkschaft-mark.svg" alt="" width="24" height="24">
+        <span class="ft-word">WERKSCHAFT</span>
+      </a>
+      <p class="ft-slogan">Working with Slices</p>
+      <p class="ft-note" data-i18n="ft.note">Opinionated local-first agentic workspace.</p>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c1">Product</h3>
+      <ul class="ft-list">
+        <li><a href="./index.html#stage" data-i18n="ft.c1.ws">Workspace</a></li>
+        <li><a href="./index.html#architecture" data-i18n="nav.arch">Architecture</a></li>
+        <li><a href="./index.html#features" data-i18n="nav.features">Features</a></li>
+        <li><a href="./index.html#download" data-i18n="nav.download">Download</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c2">Open Source</h3>
+      <ul class="ft-list">
+        <li><a href="https://github.com/kang-sw/devenv" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel">Releases</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/issues" target="_blank" rel="noopener" data-i18n="ft.c2.iss">Issues</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic">MIT License</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c3">Trust &amp; Architecture</h3>
+      <ul class="ft-list ft-trust">
+        <li data-i18n="ft.c3.t1">Local-first (zero telemetry)</li>
+        <li><a href="./index.html#security" data-i18n="ft.c3.t2">SignPath OSS (Windows)</a></li>
+        <li><a href="./index.html#security" data-i18n="ft.c3.t3">Open-source transparency</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="ft-bot">
+    <p class="ft-copy" data-i18n="ft.copy">© 2026 Werkschaft · MIT License · Local-first multi-agent workspace</p>
+    <a class="ft-top-link" href="#top" data-i18n="ft.top">Back to top ↑</a>
+  </div>
+</footer>
+
+<script src="./i18n.js"></script>
+<script src="./changelog-data.js"></script>
+<script src="./changelog.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

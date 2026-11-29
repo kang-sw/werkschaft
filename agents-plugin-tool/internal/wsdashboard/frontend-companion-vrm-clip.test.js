@@ -338,10 +338,10 @@ test("vrmCoLead sentinel mapping covers all 7 sentinels, propagates knock/wakeup
   // Clear putdown after it completes (> 0.72s).
   for (let i = 0; i < 16; i++) coLead.step({ dt: 0.06, elapsed: 1.5 + i * 0.06, expression: "idle" });
 
-  // 6. knock_startle duration_s (2.35s > default 1.05s): still active at 1.8s, cleared after 2.5s.
+  // 6. knock_startle duration_s (2.35s > default 1.75s): still active at 1.8s, cleared after 2.5s.
   coLead.triggerKnock({ nowMs: 10000 });
   for (let i = 0; i < 18; i++) st = coLead.step({ dt: 0.1, elapsed: 3 + i * 0.1, expression: "idle" });
-  assert.equal(st.activeSentinel, "knock_startle", "knock_startle must honor 2.35s sentinel duration_s past default 1.05s");
+  assert.equal(st.activeSentinel, "knock_startle", "knock_startle must honor 2.35s sentinel duration_s past default 1.75s");
   for (let i = 0; i < 8; i++) st = coLead.step({ dt: 0.1, elapsed: 4.8 + i * 0.1, expression: "idle" });
   assert.notEqual(st.activeSentinel, "knock_startle", "knock_startle must end after 2.35s");
 

@@ -38,7 +38,8 @@ live by the daemon.
 - The user approved a deliverable → build it without re-asking.
 - Text mockups (HTML/SVG) → save under
   `ai-docs/assets/mockups/YYMMDD/<topic name>/`; track only text mockups there
-  and include them in your next commit. Keep PNG and other raster images under
+  and commit them immediately on every creation or update (for example
+  `docs(mockups): ...`); never leave them unstaged for a later commit. Keep PNG and other raster images under
   `ai-docs/assets/mockups/` gitignored and never commit them. Write a mockup
   as a file there (entry `index.html` for full/multi-file HTML mockups) and
   post it with `wb:panel src="<path>"`; never pass mockup HTML bodies between

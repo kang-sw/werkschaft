@@ -1,0 +1,2129 @@
+<style>
+  .ws-d-svg-root {
+    --ws-d-bg: #151922;
+    --ws-d-surface: #1d2330;
+    --ws-d-surface-2: #252d3d;
+    --ws-d-border: #313b50;
+    --ws-d-text: #eef1f7;
+    --ws-d-muted: #98a4bc;
+    --ws-d-accent: #f08e73;
+    --ws-d-accent-2: #e7aa3d;
+    --ws-d-stage-bg: #181d28;
+    --ws-d-grid: rgba(238, 241, 247, 0.055);
+    --ws-d-ground: rgba(238, 241, 247, 0.18);
+    --ws-d-shadow: rgba(6, 9, 15, 0.44);
+
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    color: var(--ws-d-text);
+    background: var(--ws-d-bg);
+    border: 1px solid var(--ws-d-border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 920px;
+    margin: 0 auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .ws-d-svg-root *,
+  .ws-d-svg-root *::before,
+  .ws-d-svg-root *::after {
+    box-sizing: border-box;
+  }
+
+  .ws-d-svg-root.ws-d-svg-light {
+    --ws-d-bg: #f4f0e6;
+    --ws-d-surface: #fbf8f1;
+    --ws-d-surface-2: #ede7da;
+    --ws-d-border: #d8cfc0;
+    --ws-d-text: #1e2433;
+    --ws-d-muted: #666e80;
+    --ws-d-accent: #d96342;
+    --ws-d-accent-2: #c9861f;
+    --ws-d-stage-bg: #f8f4eb;
+    --ws-d-grid: rgba(30, 36, 51, 0.065);
+    --ws-d-ground: rgba(30, 36, 51, 0.22);
+    --ws-d-shadow: rgba(30, 36, 51, 0.16);
+  }
+
+  .ws-d-svg-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 16px;
+    background: var(--ws-d-surface);
+    border-bottom: 1px solid var(--ws-d-border);
+    flex-wrap: wrap;
+  }
+
+  .ws-d-svg-title-group {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ws-d-svg-swatch-row {
+    display: flex;
+    gap: 4px;
+  }
+
+  .ws-d-svg-swatch {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    border: 1.5px solid #1e2433;
+  }
+
+  .ws-d-svg-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--ws-d-text);
+  }
+
+  .ws-d-svg-subtitle {
+    font-size: 11px;
+    color: var(--ws-d-muted);
+    font-weight: 500;
+  }
+
+  .ws-d-svg-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ws-d-svg-badge {
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--ws-d-surface-2);
+    border: 1px solid var(--ws-d-border);
+    color: var(--ws-d-muted);
+    font-weight: 600;
+  }
+
+  .ws-d-svg-badge-live {
+    color: var(--ws-d-accent);
+  }
+
+  .ws-d-svg-stage {
+    position: relative;
+    height: 332px;
+    background-color: var(--ws-d-stage-bg);
+    background-image:
+      radial-gradient(var(--ws-d-grid) 1.25px, transparent 1.25px);
+    background-size: 18px 18px;
+    overflow: hidden;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  .ws-d-svg-ground-line {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 34px;
+    height: 2px;
+    background: var(--ws-d-ground);
+    border-radius: 2px;
+    pointer-events: none;
+  }
+
+  .ws-d-svg-track {
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 22px;
+    height: 10px;
+    overflow: hidden;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+
+  .ws-d-svg-track.ws-d-svg-track-on {
+    opacity: 1;
+  }
+
+  .ws-d-svg-track-strip {
+    position: absolute;
+    top: 2px;
+    left: -64px;
+    right: -64px;
+    height: 6px;
+    background-image: repeating-linear-gradient(
+      90deg,
+      var(--ws-d-ground) 0px,
+      var(--ws-d-ground) 14px,
+      transparent 14px,
+      transparent 38px
+    );
+    will-change: transform;
+  }
+
+  .ws-d-svg-hint {
+    position: absolute;
+    top: 10px;
+    left: 14px;
+    font-size: 11px;
+    color: var(--ws-d-muted);
+    background: var(--ws-d-surface);
+    border: 1px solid var(--ws-d-border);
+    border-radius: 8px;
+    padding: 4px 9px;
+    pointer-events: none;
+    opacity: 0.9;
+  }
+
+  .ws-d-svg-rig-anchor {
+    position: absolute;
+    bottom: 21px;
+    left: 50%;
+    transform: translateX(-50%);
+    transform-origin: bottom center;
+    cursor: pointer;
+    will-change: transform;
+  }
+
+  .ws-d-svg-rig-svg {
+    display: block;
+    overflow: visible;
+    shape-rendering: geometricPrecision;
+  }
+
+  .ws-d-svg-xray {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+
+  .ws-d-svg-show-xray .ws-d-svg-art {
+    opacity: 0.68;
+  }
+
+  .ws-d-svg-show-xray .ws-d-svg-xray {
+    opacity: 1;
+  }
+
+  .ws-d-svg-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 16px 14px;
+    background: var(--ws-d-surface);
+    border-top: 1px solid var(--ws-d-border);
+  }
+
+  .ws-d-svg-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .ws-d-svg-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .ws-d-svg-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ws-d-muted);
+    margin-right: 2px;
+  }
+
+  .ws-d-svg-btn {
+    appearance: none;
+    border: 1px solid var(--ws-d-border);
+    background: var(--ws-d-surface-2);
+    color: var(--ws-d-text);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+    line-height: 1.25;
+  }
+
+  .ws-d-svg-btn:hover {
+    border-color: var(--ws-d-accent);
+  }
+
+  .ws-d-svg-btn:active {
+    transform: translateY(1px);
+  }
+
+  .ws-d-svg-btn.ws-d-svg-active {
+    background: var(--ws-d-accent);
+    border-color: #1e2433;
+    color: #151922;
+    font-weight: 700;
+  }
+
+  .ws-d-svg-root.ws-d-svg-light .ws-d-svg-btn.ws-d-svg-active {
+    color: #fffdf9;
+  }
+
+  .ws-d-svg-btn.ws-d-svg-active-alt {
+    background: var(--ws-d-accent-2);
+    border-color: #1e2433;
+    color: #151922;
+    font-weight: 700;
+  }
+
+  .ws-d-svg-slider-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 200px;
+    min-width: 180px;
+    max-width: 340px;
+  }
+
+  .ws-d-svg-slider {
+    flex: 1;
+    accent-color: var(--ws-d-accent);
+    cursor: pointer;
+    height: 4px;
+  }
+
+  .ws-d-svg-phase-val {
+    font-size: 11px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    color: var(--ws-d-text);
+    min-width: 36px;
+    text-align: right;
+  }
+
+  .ws-d-svg-spark {
+    pointer-events: none;
+    opacity: 0;
+  }
+</style>
+
+<div class="ws-d-svg-root" data-ws-d-component="paperdoll">
+  <div class="ws-d-svg-header">
+    <div class="ws-d-svg-title-group">
+      <div class="ws-d-svg-swatch-row" aria-hidden="true">
+        <span class="ws-d-svg-swatch" style="background:#f08e73"></span>
+        <span class="ws-d-svg-swatch" style="background:#efeadd"></span>
+        <span class="ws-d-svg-swatch" style="background:#252e42"></span>
+        <span class="ws-d-svg-swatch" style="background:#e7aa3d"></span>
+      </div>
+      <div>
+        <h3 class="ws-d-svg-title">Style D · Lo-Fi Indie Zine Flat</h3>
+        <div class="ws-d-svg-subtitle">Articulated SVG Paper-Doll · Standing &amp; Walking Rig</div>
+      </div>
+    </div>
+    <div class="ws-d-svg-badges">
+      <span class="ws-d-svg-badge ws-d-svg-badge-live" data-ws-el="mode-badge">서기 · Standing</span>
+      <span class="ws-d-svg-badge" data-ws-el="phase-badge">0°</span>
+      <span class="ws-d-svg-badge" data-ws-el="scale-badge">240px</span>
+    </div>
+  </div>
+
+  <div class="ws-d-svg-stage" data-ws-el="stage">
+    <div class="ws-d-svg-hint" data-ws-el="hint">캐릭터 클릭: 윙크 + 점프 · 커서로 시선 추적</div>
+    <div class="ws-d-svg-ground-line"></div>
+    <div class="ws-d-svg-track" data-ws-el="track">
+      <div class="ws-d-svg-track-strip" data-ws-el="track-strip"></div>
+    </div>
+
+    <div class="ws-d-svg-rig-anchor" data-ws-el="anchor" title="Click for reaction">
+      <svg
+        class="ws-d-svg-rig-svg"
+        data-ws-el="svg"
+        viewBox="0 0 360 420"
+        width="206"
+        height="240"
+        xmlns="http://www.w3.org/2000/svg"
+        role="img"
+        aria-label="Werkschaft Style D Mascot Paper-Doll"
+      >
+        <!-- Ground Shadow -->
+        <ellipse
+          data-ws-bone="shadow"
+          cx="180" cy="396" rx="58" ry="8.5"
+          fill="var(--ws-d-shadow)"
+        />
+
+        <!-- Flip / Facing Wrapper centered at x=180 -->
+        <g data-ws-bone="facing" transform="translate(180, 0)">
+          <g transform="translate(-180, 0)">
+
+            <!-- ROOT PELVIS BONE at (180, 238) -->
+            <g data-ws-bone="pelvis" transform="translate(180, 238)">
+
+              <!-- ========================================================= -->
+              <!-- 1. FAR LEG (Character's Left Leg, viewer's right in stand) -->
+              <!-- Carries the iconic thigh strap + star/ring charm!         -->
+              <!-- ========================================================= -->
+              <g data-ws-bone="legL-hip" transform="translate(17, 4)">
+                <!-- Thigh (hip pivot 0,0 inside shorts; knee pivot 0,55; R_knee=11.8) -->
+                <g class="ws-d-svg-art">
+                  <!-- Seamless thigh fill: generous hip dome + knee circle R=11.8 at (0,55) -->
+                  <path
+                    d="M -15.6,-16 A 15.6,15.6 0 0,1 15.6,-16 L 11.8,55 A 11.8,11.8 0 0,1 -11.8,55 Z"
+                    fill="#fbe5d4"
+                  />
+                  <!-- Subtle flat shadow tucked under shorts cuff -->
+                  <path
+                    d="M -14.8,13 L 14.8,13 L 14.3,19.5 Q 0,21.5 -14.3,19.5 Z"
+                    fill="#ebd0be"
+                  />
+                  <!-- Thigh outlines + front kneecap reveal arc (0°..62° around knee 0,55):
+                       Hidden inside opaque shin when straight, seamlessly revealed when bent! -->
+                  <path
+                    d="M -15.6,-12 L -11.8,55"
+                    fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                  />
+                  <path
+                    d="M 15.6,-12 L 11.8,55 A 11.8,11.8 0 0,1 5.5,65.4"
+                    fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                  />
+
+                  <!-- Thigh Strap (navy belt + buckle) -->
+                  <path
+                    d="M -14.2,24.5 Q 0,27.2 14.2,24.5 L 13.8,32 Q 0,34.8 -13.8,32 Z"
+                    fill="#252e42" stroke="#1e2433" stroke-width="2.3" stroke-linejoin="round"
+                  />
+                  <rect
+                    x="-2" y="23.8" width="8.6" height="9.2" rx="1.8"
+                    fill="#efeadd" stroke="#1e2433" stroke-width="2"
+                  />
+                  <rect
+                    x="0.4" y="26" width="3.8" height="4.8" rx="0.8"
+                    fill="#252e42"
+                  />
+                  <circle cx="9.6" cy="28.4" r="1.2" fill="#e7aa3d" />
+
+                  <!-- Dangling Star + Ring Charm -->
+                  <g data-ws-bone="charm-thigh" transform="translate(13.8, 31.5)">
+                    <line x1="0" y1="0" x2="0" y2="5" stroke="#1e2433" stroke-width="2.2" stroke-linecap="round" />
+                    <path
+                      d="M 0,4.5 L 2.5,9.2 L 7.6,9.9 L 3.9,13.5 L 4.8,18.5 L 0,16.1 L -4.8,18.5 L -3.9,13.5 L -7.6,9.9 L -2.5,9.2 Z"
+                      fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                    />
+                    <circle cx="0" cy="26.5" r="7.2" fill="none" stroke="#1e2433" stroke-width="4.4" />
+                    <circle cx="0" cy="26.5" r="7.2" fill="none" stroke="#efeadd" stroke-width="1.9" />
+                  </g>
+                </g>
+
+                <!-- SHIN L (knee pivot 0,55; ankle pivot 0,59) -->
+                <g data-ws-bone="legL-knee" transform="translate(0, 55)">
+                  <g class="ws-d-svg-art">
+                    <!-- Seamless knee fill cap R=11.8 centered at (0,0), covers thigh reveal arc cleanly! -->
+                    <path
+                      d="M -11.8,0 A 11.8,11.8 0 0,1 11.8,0 L 8.8,62 A 8.8,8.8 0 0,1 -8.8,62 Z"
+                      fill="#fbe5d4"
+                    />
+                    <!-- Navy Sock starting below knee down into sneaker collar -->
+                    <path
+                      d="M -11.0,15 Q 0,18.2 11.0,15 L 8.8,65 A 8.8,8.8 0 0,1 -8.8,65 Z"
+                      fill="#252e42"
+                    />
+                    <!-- Ochre + Terracotta sock stripes -->
+                    <path
+                      d="M -10.7,20.5 Q 0,23.5 10.7,20.5 L 10.4,26 Q 0,29 -10.4,26 Z"
+                      fill="#e7aa3d"
+                    />
+                    <path
+                      d="M -10.2,29 Q 0,31.8 10.2,29 L 9.9,33.8 Q 0,36.6 -9.9,33.8 Z"
+                      fill="#d96342"
+                    />
+                    <path
+                      d="M -11.0,15 Q 0,18.2 11.0,15"
+                      fill="none" stroke="#1e2433" stroke-width="2.2" stroke-linecap="round"
+                    />
+                    <!-- Shin outer/inner monoline ink edges ONLY -->
+                    <path
+                      d="M -11.8,0 L -8.8,61"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <path
+                      d="M 11.8,0 L 8.8,61"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <!-- Minimal Style D knee crease tick -->
+                    <path
+                      d="M -3.5,-2 Q -4.4,2 -3.2,5.2 M 4.2,-0.5 Q 4.8,2.2 3.8,4.6"
+                      fill="none" stroke="#1e2433" stroke-width="1.6" stroke-linecap="round" opacity="0.6"
+                    />
+                  </g>
+
+                  <!-- FOOT / SNEAKER L (ankle pivot 0,59; sole bottom at y=40) -->
+                  <g data-ws-bone="legL-ankle" transform="translate(0, 59)">
+                    <g class="ws-d-svg-art">
+                      <!-- Standing Front-3/4 Chunky Sneaker -->
+                      <g data-ws-shoe="L-front">
+                        <path
+                          d="M -13.5,-4 C -14.5,-11 -6,-13 0,-13 C 6,-13 14.5,-11 13.5,-4 L 15.5,8 L -15.5,8 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -7,-11 L 7,-11 L 8,5 L -8,5 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <rect
+                          x="-3.6" y="-14" width="7.2" height="7" rx="1.6"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2"
+                        />
+                        <path
+                          d="M -16.5,5 C -20,11 -22,21 -20,27 L 21,27 C 23,21 21,11 16.5,5 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -20,22 C -12,18 12,18 21,22 L 22,28 C 12,26 -12,26 -21,28 Z"
+                          fill="#d96342" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -22,27 C -12,25 12,25 23,27 L 24,34 C 12,35 -12,35 -23,34 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -23,33 L -14,33 L -11,30.5 L 11,30.5 L 14,33 L 24,33 C 24,38 16,40 0,40 C -17,40 -23,38 -23,33 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -9,7 L 9,12 M 9,7 L -9,12 M -10,13 L 10,17 M 10,13 L -10,17"
+                          fill="none" stroke="#1e2433" stroke-width="4.4" stroke-linecap="round"
+                        />
+                        <path
+                          d="M -9,7 L 9,12 M 9,7 L -9,12 M -10,13 L 10,17 M 10,13 L -10,17"
+                          fill="none" stroke="#e7aa3d" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <path
+                          d="M -1,6 C -11,-1 -17,5 -9,9 C -5,10 -2,8 -1,6 Z M 1,6 C 11,-1 17,5 9,9 C 5,10 2,8 1,6 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                      </g>
+
+                      <!-- Walking 3/4 Side-Facing Chunky Sneaker (pointing RIGHT +X) -->
+                      <g data-ws-shoe="L-side" opacity="0">
+                        <path
+                          d="M -14,-5 C -14,-11 -6,-12 2,-12 C 8,-12 13,-9 14,-3 L 12,10 L -15,10 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -12,-5 C -10,-10 0,-11 8,-9 L 11,4 L -12,4 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M 4,-14 L 11,-11 L 9,-4 L 2,-7 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -16,6 C -19,13 -19,22 -17,27 L 28,27 C 31,21 28,13 18,10 L 11,3 L -14,3 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -16,8 C -11,9 -7,14 -7,22 L -17,22 C -19,17 -18,12 -16,8 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -17,21 C -6,23 8,19 28,22 L 29,28 C 12,27 -6,29 -18,27 Z"
+                          fill="#d96342" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -19,26 C -4,28 12,26 30,27 L 31,34 C 12,35 -6,35 -20,33 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -20,32 L -10,33.5 L -5,31 L 12,31 L 17,33.5 L 31,32.5 C 31,38 23,40 6,40 C -11,40 -20,38.5 -20,32 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M 6,6 L 14,9 M 9,11 L 17,14"
+                          fill="none" stroke="#1e2433" stroke-width="4.4" stroke-linecap="round"
+                        />
+                        <path
+                          d="M 6,6 L 14,9 M 9,11 L 17,14"
+                          fill="none" stroke="#e7aa3d" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <path
+                          d="M 8,5 C 15,-2 22,2 15,8 C 12,9 9,7 8,5 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                        />
+                      </g>
+                    </g>
+                    <g class="ws-d-svg-xray">
+                      <line x1="0" y1="0" x2="12" y2="34" stroke="#38d9a9" stroke-width="1.8" stroke-dasharray="3 2" />
+                      <circle cx="0" cy="0" r="3.8" fill="#38d9a9" stroke="#151922" stroke-width="1.3" />
+                    </g>
+                  </g>
+
+                  <g class="ws-d-svg-xray">
+                    <line x1="0" y1="0" x2="0" y2="59" stroke="#38d9a9" stroke-width="1.8" stroke-dasharray="3 2" />
+                    <circle cx="0" cy="0" r="4.2" fill="#38d9a9" stroke="#151922" stroke-width="1.3" />
+                  </g>
+                </g>
+
+                <g class="ws-d-svg-xray">
+                  <line x1="0" y1="0" x2="0" y2="55" stroke="#38d9a9" stroke-width="1.8" stroke-dasharray="3 2" />
+                  <circle cx="0" cy="0" r="4.4" fill="#ffd43b" stroke="#151922" stroke-width="1.3" />
+                </g>
+              </g>
+
+              <!-- ========================================================= -->
+              <!-- 2. NEAR LEG (Character's Right Leg, viewer's left in stand) -->
+              <!-- ========================================================= -->
+              <g data-ws-bone="legR-hip" transform="translate(-17, 4)">
+                <g class="ws-d-svg-art">
+                  <path
+                    d="M -15.6,-16 A 15.6,15.6 0 0,1 15.6,-16 L 11.8,55 A 11.8,11.8 0 0,1 -11.8,55 Z"
+                    fill="#fbe5d4"
+                  />
+                  <path
+                    d="M -14.8,13 L 14.8,13 L 14.3,19.5 Q 0,21.5 -14.3,19.5 Z"
+                    fill="#ebd0be"
+                  />
+                  <path
+                    d="M -15.6,-12 L -11.8,55"
+                    fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                  />
+                  <!-- Continuous kneecap reveal arc (0°..62° around 0,55) -->
+                  <path
+                    d="M 15.6,-12 L 11.8,55 A 11.8,11.8 0 0,1 5.5,65.4"
+                    fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                  />
+                </g>
+
+                <!-- SHIN R -->
+                <g data-ws-bone="legR-knee" transform="translate(0, 55)">
+                  <g class="ws-d-svg-art">
+                    <path
+                      d="M -11.8,0 A 11.8,11.8 0 0,1 11.8,0 L 8.8,62 A 8.8,8.8 0 0,1 -8.8,62 Z"
+                      fill="#fbe5d4"
+                    />
+                    <path
+                      d="M -11.1,13 Q 0,16.2 11.1,13 L 8.8,65 A 8.8,8.8 0 0,1 -8.8,65 Z"
+                      fill="#252e42"
+                    />
+                    <path
+                      d="M -10.8,18.5 Q 0,21.5 10.8,18.5 L 10.5,24 Q 0,27 -10.5,24 Z"
+                      fill="#e7aa3d"
+                    />
+                    <path
+                      d="M -10.3,27 Q 0,29.8 10.3,27 L 10.0,31.8 Q 0,34.6 -10.0,31.8 Z"
+                      fill="#d96342"
+                    />
+                    <path
+                      d="M -11.1,13 Q 0,16.2 11.1,13"
+                      fill="none" stroke="#1e2433" stroke-width="2.2" stroke-linecap="round"
+                    />
+                    <path
+                      d="M -11.8,0 L -8.8,61"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <path
+                      d="M 11.8,0 L 8.8,61"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <path
+                      d="M -3.5,-2 Q -4.4,2 -3.2,5.2 M 4.2,-0.5 Q 4.8,2.2 3.8,4.6"
+                      fill="none" stroke="#1e2433" stroke-width="1.6" stroke-linecap="round" opacity="0.6"
+                    />
+                  </g>
+
+                  <!-- FOOT / SNEAKER R -->
+                  <g data-ws-bone="legR-ankle" transform="translate(0, 59)">
+                    <g class="ws-d-svg-art">
+                      <g data-ws-shoe="R-front">
+                        <path
+                          d="M -13.5,-4 C -14.5,-11 -6,-13 0,-13 C 6,-13 14.5,-11 13.5,-4 L 15.5,8 L -15.5,8 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -7,-11 L 7,-11 L 8,5 L -8,5 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <rect
+                          x="-3.6" y="-14" width="7.2" height="7" rx="1.6"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2"
+                        />
+                        <path
+                          d="M -16.5,5 C -21,11 -23,21 -21,27 L 20,27 C 22,21 20,11 16.5,5 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -21,22 C -12,18 12,18 20,22 L 21,28 C 12,26 -12,26 -22,28 Z"
+                          fill="#d96342" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -23,27 C -12,25 12,25 22,27 L 23,34 C 12,35 -12,35 -24,34 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -24,33 L -14,33 L -11,30.5 L 11,30.5 L 14,33 L 23,33 C 23,38 16,40 0,40 C -17,40 -24,38 -24,33 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -9,7 L 9,12 M 9,7 L -9,12 M -10,13 L 10,17 M 10,13 L -10,17"
+                          fill="none" stroke="#1e2433" stroke-width="4.4" stroke-linecap="round"
+                        />
+                        <path
+                          d="M -9,7 L 9,12 M 9,7 L -9,12 M -10,13 L 10,17 M 10,13 L -10,17"
+                          fill="none" stroke="#e7aa3d" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <path
+                          d="M -1,6 C -11,-1 -17,5 -9,9 C -5,10 -2,8 -1,6 Z M 1,6 C 11,-1 17,5 9,9 C 5,10 2,8 1,6 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                      </g>
+
+                      <g data-ws-shoe="R-side" opacity="0">
+                        <path
+                          d="M -14,-5 C -14,-11 -6,-12 2,-12 C 8,-12 13,-9 14,-3 L 12,10 L -15,10 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -12,-5 C -10,-10 0,-11 8,-9 L 11,4 L -12,4 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M 4,-14 L 11,-11 L 9,-4 L 2,-7 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -16,6 C -19,13 -19,22 -17,27 L 28,27 C 31,21 28,13 18,10 L 11,3 L -14,3 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -16,8 C -11,9 -7,14 -7,22 L -17,22 C -19,17 -18,12 -16,8 Z"
+                          fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -17,21 C -6,23 8,19 28,22 L 29,28 C 12,27 -6,29 -18,27 Z"
+                          fill="#d96342" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -19,26 C -4,28 12,26 30,27 L 31,34 C 12,35 -6,35 -20,33 Z"
+                          fill="#efeadd" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -20,32 L -10,33.5 L -5,31 L 12,31 L 17,33.5 L 31,32.5 C 31,38 23,40 6,40 C -11,40 -20,38.5 -20,32 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M 6,6 L 14,9 M 9,11 L 17,14"
+                          fill="none" stroke="#1e2433" stroke-width="4.4" stroke-linecap="round"
+                        />
+                        <path
+                          d="M 6,6 L 14,9 M 9,11 L 17,14"
+                          fill="none" stroke="#e7aa3d" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <path
+                          d="M 8,5 C 15,-2 22,2 15,8 C 12,9 9,7 8,5 Z"
+                          fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                        />
+                      </g>
+                    </g>
+                    <g class="ws-d-svg-xray">
+                      <line x1="0" y1="0" x2="12" y2="34" stroke="#ff5a7a" stroke-width="1.8" stroke-dasharray="3 2" />
+                      <circle cx="0" cy="0" r="3.8" fill="#ff5a7a" stroke="#151922" stroke-width="1.3" />
+                    </g>
+                  </g>
+
+                  <g class="ws-d-svg-xray">
+                    <line x1="0" y1="0" x2="0" y2="59" stroke="#ff5a7a" stroke-width="1.8" stroke-dasharray="3 2" />
+                    <circle cx="0" cy="0" r="4.2" fill="#ff5a7a" stroke="#151922" stroke-width="1.3" />
+                  </g>
+                </g>
+
+                <g class="ws-d-svg-xray">
+                  <line x1="0" y1="0" x2="0" y2="55" stroke="#ff5a7a" stroke-width="1.8" stroke-dasharray="3 2" />
+                  <circle cx="0" cy="0" r="4.4" fill="#ffd43b" stroke="#151922" stroke-width="1.3" />
+                </g>
+              </g>
+
+              <!-- ========================================================= -->
+              <!-- 3. FAR ARM (Character's Left Arm, viewer's right in stand) -->
+              <!-- ========================================================= -->
+              <g data-ws-bone="torso-far-anchor" transform="translate(0, -18)">
+                <g data-ws-bone="armL-shoulder" transform="translate(33, -62)">
+                  <g class="ws-d-svg-art">
+                    <!-- Upper puffy sleeve: shoulder R=13.5, elbow circle R=15.4 at (0,34) -->
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 15.4,34 A 15.4,15.4 0 0,1 -15.4,34 Z"
+                      fill="#efeadd"
+                    />
+                    <!-- Navy shoulder block -->
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 14.2,13.5 Q 0,15.5 -14.2,13.5 Z"
+                      fill="#263044"
+                    />
+                    <path
+                      d="M -13.9,13.5 Q 0,15.5 13.9,13.5"
+                      fill="none" stroke="#1e2433" stroke-width="2.2"
+                    />
+                    <!-- Back-elbow reveal arc on -X side (hidden when straight, revealed when bent forward!) -->
+                    <path
+                      d="M -13.5,0 L -15.4,34 A 15.4,15.4 0 0,0 -4.8,45.2"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 15.4,34"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                  </g>
+
+                  <!-- FOREARM L (elbow pivot 0,34; cuff at 0,39) -->
+                  <g data-ws-bone="armL-elbow" transform="translate(0, 34)">
+                    <g data-ws-bone="armL-hand" transform="translate(0, 40)">
+                      <g class="ws-d-svg-art">
+                        <path
+                          d="M -6.2,-7 L 6.2,-7 L 7.6,2 C 9.4,7 9.6,14 7.8,18 C 6.6,20.5 4.2,19.8 3.6,17.2 L 2.8,21.5 C 1.8,23.8 -0.8,23.5 -1.4,20.8 L -2.8,18 C -4.6,19.8 -6.8,18.2 -6.2,14.5 L -8.6,11.5 C -10.5,9 -9.4,5.8 -6.8,5.8 L -6.8,1 Z"
+                          fill="#fbe5d4" stroke="#1e2433" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"
+                        />
+                        <circle cx="7.4" cy="17.8" r="1.3" fill="#e7aa3d" />
+                        <circle cx="1.6" cy="21.5" r="1.3" fill="#e7aa3d" />
+                        <circle cx="-5.6" cy="16.8" r="1.2" fill="#e7aa3d" />
+                      </g>
+                    </g>
+
+                    <g class="ws-d-svg-art">
+                      <!-- Blousier streetwear hoodie forearm starting with exact elbow circle R=15.4 -->
+                      <path
+                        d="M -15.4,0 A 15.4,15.4 0 0,1 15.4,0 C 18.6,12 18,24 12.2,32 L -12.2,32 C -18,24 -18.6,12 -15.4,0 Z"
+                        fill="#efeadd"
+                      />
+                      <!-- Twin muted terracotta sleeve stripes -->
+                      <path
+                        d="M -2.5,5 L 16.4,3.2 L 17.5,10.8 L -1.8,12.4 Z"
+                        fill="#d96342" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -1.8,16.8 L 17.2,15 L 16.0,22.5 L -1.2,24 Z"
+                        fill="#d96342" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                      />
+                      <!-- Forearm outer contours only (no seam across elbow!) -->
+                      <path
+                        d="M -15.4,0 C -18.6,12 -18,24 -12.2,32 L 12.2,32 C 18,24 18.6,12 15.4,0"
+                        fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+                      />
+                      <!-- Striped cuff -->
+                      <path
+                        d="M -11.6,31 L 11.6,31 L 10.6,41.5 Q 0,43.5 -10.6,41.5 Z"
+                        fill="#252e42" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -11.1,35 L 11.1,35 L 10.9,38.4 L -10.9,38.4 Z"
+                        fill="#e7aa3d"
+                      />
+                    </g>
+
+                    <g class="ws-d-svg-xray">
+                      <line x1="0" y1="0" x2="0" y2="40" stroke="#38d9a9" stroke-width="1.8" stroke-dasharray="3 2" />
+                      <circle cx="0" cy="0" r="4" fill="#38d9a9" stroke="#151922" stroke-width="1.3" />
+                    </g>
+                  </g>
+
+                  <g class="ws-d-svg-xray">
+                    <line x1="0" y1="0" x2="0" y2="34" stroke="#38d9a9" stroke-width="1.8" stroke-dasharray="3 2" />
+                    <circle cx="0" cy="0" r="4.2" fill="#ffd43b" stroke="#151922" stroke-width="1.3" />
+                  </g>
+                </g>
+              </g>
+
+              <!-- ========================================================= -->
+              <!-- 4. SHORTS / PELVIS (3/4 scales cleanly in walk mode!)     -->
+              <!-- ========================================================= -->
+              <g class="ws-d-svg-art" data-ws-part="shorts-shell">
+                <!-- Far hip cargo pocket -->
+                <g data-ws-part="pocket-L">
+                  <path
+                    d="M 28,-14 L 41,-10 C 45,-4 44,10 39,17 L 29,16 Z"
+                    fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 30,-12 L 41,-9 L 38,3 L 29,0 Z"
+                    fill="#252e42" stroke="#e7aa3d" stroke-width="2.2" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 30,-12 L 41,-9 L 38,3 L 29,0 Z"
+                    fill="none" stroke="#1e2433" stroke-width="1.4" stroke-linejoin="round"
+                  />
+                </g>
+
+                <!-- Shorts main navy body -->
+                <path
+                  d="M -31,-22 L 31,-22 L 36,15 L 3,19 L 0,11 L -3,19 L -36,15 Z"
+                  fill="#252e42" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                />
+                <!-- Rolled lighter slate-navy cuffs -->
+                <path
+                  d="M -36.5,11 L -3,15 L -2.5,22.5 L -37.5,19 Z"
+                  fill="#39455e" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                />
+                <path
+                  d="M 36.5,11 L 3,15 L 2.5,22.5 L 37.5,19 Z"
+                  fill="#39455e" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                />
+
+                <!-- Shorts front details -->
+                <g data-ws-part="shorts-front">
+                  <path d="M -30,-14.5 L 30,-14.5" fill="none" stroke="#1e2433" stroke-width="2.1" />
+                  <path d="M 0,-14.5 L 0,7 Q 0,10 -3.5,11" fill="none" stroke="#1e2433" stroke-width="2" stroke-linecap="round" />
+                  <path d="M -27,-12 C -23,-4 -19,-3 -15,-12 M 27,-12 C 23,-4 19,-3 15,-12" fill="none" stroke="#1e2433" stroke-width="1.8" stroke-linecap="round" />
+                  <circle cx="0" cy="-18.2" r="2.7" fill="#efeadd" stroke="#1e2433" stroke-width="1.8" />
+                </g>
+
+                <!-- Near hip cargo pocket -->
+                <g data-ws-part="pocket-R">
+                  <path
+                    d="M -28,-14 L -41,-10 C -45,-4 -44,10 -39,17 L -29,16 Z"
+                    fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -30,-12 L -41,-9 L -38,3 L -29,0 Z"
+                    fill="#252e42" stroke="#e7aa3d" stroke-width="2.2" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -30,-12 L -41,-9 L -38,3 L -29,0 Z"
+                    fill="none" stroke="#1e2433" stroke-width="1.4" stroke-linejoin="round"
+                  />
+                </g>
+              </g>
+
+              <!-- ========================================================= -->
+              <!-- 5. TORSO BONE (pivots at waist 0,-18)                     -->
+              <!-- ========================================================= -->
+              <g data-ws-bone="torso" transform="translate(0, -18)">
+
+                <!-- Torso Shell (subtly narrows in 3/4 walk so shoulders read cleanly!) -->
+                <g class="ws-d-svg-art" data-ws-part="torso-shell">
+                  <!-- Midriff skin -->
+                  <path
+                    d="M -24,-26 L 24,-26 L 26,2 L -26,2 Z"
+                    fill="#fbe5d4" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -24,-20 Q 0,-16 24,-20 L 24,-14 Q 0,-10 -24,-14 Z"
+                    fill="#ebd0be"
+                  />
+                  <path
+                    data-ws-part="navel"
+                    d="M 0,-9.5 L 0,-6.5"
+                    stroke="#1e2433" stroke-width="1.9" stroke-linecap="round"
+                  />
+
+                  <!-- Overall suspender straps + ochre buckles -->
+                  <g data-ws-part="suspenders">
+                    <path d="M -19,-24 L -11.5,-24 L -13.5,1 L -21,1 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round" />
+                    <rect x="-21.4" y="-5.5" width="8.4" height="7.4" rx="1.4" fill="#e7aa3d" stroke="#1e2433" stroke-width="2" />
+                    <circle cx="-17.2" cy="-1.8" r="1.2" fill="#1e2433" />
+
+                    <path d="M 11.5,-24 L 19,-24 L 21,1 L 13.5,1 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.1" stroke-linejoin="round" />
+                    <rect x="13" y="-5.5" width="8.4" height="7.4" rx="1.4" fill="#e7aa3d" stroke="#1e2433" stroke-width="2" />
+                    <circle cx="17.2" cy="-1.8" r="1.2" fill="#1e2433" />
+                  </g>
+
+                  <!-- Back of Hoodie Collar / Ochre Inner Hood Lining -->
+                  <path
+                    d="M -31,-74 C -25,-86 25,-86 31,-74 L 39,-56 L -39,-56 Z"
+                    fill="#e5b041" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                  />
+
+                  <!-- Neck & Off-Shoulder Chest Skin -->
+                  <path
+                    d="M -9.5,-86 L 9.5,-86 L 10.5,-74 C 19,-72 29,-69 32,-56 L -29,-56 C -26,-69 -16,-72 -10.5,-74 Z"
+                    fill="#fbe5d4" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -9,-84 L 9,-84 L 9,-75.5 Q 0,-72.5 -9,-75.5 Z"
+                    fill="#ebd0be"
+                  />
+
+                  <!-- Inner Navy Tank Top -->
+                  <path
+                    d="M -18,-73 L -11,-73 L -10,-62 L 10,-62 L 11,-73 L 18,-73 L 23,-44 L -23,-44 Z"
+                    fill="#252e42" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                  />
+
+                  <!-- Cropped Hoodie Body -->
+                  <path
+                    d="M -35,-69 C -27,-73 -18,-71 -12,-63 L 0,-52 L 12,-63 C 20,-68 30,-65 37,-56 L 36,-18 C 20,-22 -20,-22 -36,-18 Z"
+                    fill="#efeadd" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -35,-24 C -16,-27 16,-27 35,-24 L 36,-18 C 18,-22 -18,-22 -36,-18 Z"
+                    fill="#dfd7c5" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round"
+                  />
+
+                  <!-- Slouchy Hood Drape (with off-shoulder reveal on viewer's right!) -->
+                  <path
+                    d="M -38,-64 C -37,-78 -25,-83 -13,-75 C -8,-71 -4,-62 0,-53 C -12,-58 -25,-62 -38,-64 Z"
+                    fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -30,-76 C -21,-79 -14,-74 -8,-65 C -16,-70 -24,-73 -30,-76 Z"
+                    fill="#e5b041" stroke="#1e2433" stroke-width="1.9" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 39,-56 C 40,-67 33,-73 25,-69 C 16,-65 8,-59 0,-53 C 14,-53 28,-54 39,-56 Z"
+                    fill="#efeadd" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M 33,-68 C 26,-70 16,-64 8,-57 C 18,-60 28,-63 33,-68 Z"
+                    fill="#e5b041" stroke="#1e2433" stroke-width="1.9" stroke-linejoin="round"
+                  />
+
+                  <!-- Front Zipper, Ring Pull & Ochre Drawstrings -->
+                  <g data-ws-part="hoodie-front">
+                    <line x1="0" y1="-52" x2="0" y2="-21" stroke="#1e2433" stroke-width="2.3" stroke-linecap="round" />
+                    <rect x="-3.2" y="-51" width="6.4" height="6" rx="1.4" fill="#d6932b" stroke="#1e2433" stroke-width="1.8" />
+                    <circle cx="0" cy="-42.2" r="5" fill="none" stroke="#1e2433" stroke-width="3.8" />
+                    <circle cx="0" cy="-42.2" r="5" fill="none" stroke="#e7aa3d" stroke-width="1.8" />
+
+                    <path d="M -11.5,-61 C -12.5,-46 -13.5,-31 -14.5,-13" fill="none" stroke="#1e2433" stroke-width="5.2" stroke-linecap="round" />
+                    <path d="M -11.5,-61 C -12.5,-46 -13.5,-31 -14.5,-13" fill="none" stroke="#e7aa3d" stroke-width="2.5" stroke-linecap="round" />
+                    <path d="M 11.5,-57 C 12.5,-42 13.5,-28 14.5,-11" fill="none" stroke="#1e2433" stroke-width="5.2" stroke-linecap="round" />
+                    <path d="M 11.5,-57 C 12.5,-42 13.5,-28 14.5,-11" fill="none" stroke="#e7aa3d" stroke-width="2.5" stroke-linecap="round" />
+                    <rect x="-16.3" y="-15" width="3.6" height="5.5" rx="1" fill="#d6932b" stroke="#1e2433" stroke-width="1.5" />
+                    <rect x="12.7" y="-13" width="3.6" height="5.5" rx="1" fill="#d6932b" stroke="#1e2433" stroke-width="1.5" />
+                  </g>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- 6. HEAD BONE (pivots at neck base 0,-83; ~1.1x lush Style D scale!) -->
+                <!-- ========================================================= -->
+                <g data-ws-bone="head" transform="translate(0, -83)">
+
+                  <!-- BACK HAIR LAYER: Cascading S-Curl Twintails + Dangling Diamond Charms -->
+                  <g class="ws-d-svg-art">
+                    <!-- LEFT TWINTAIL (Cascading vertically downward in lush Style D S-curls!) -->
+                    <g data-ws-bone="tailR-upper" transform="translate(-44, -66)">
+                      <!-- Upper cascading spiral volume -->
+                      <path
+                        d="M 10,0 C 2,-14 -16,-22 -24,-10 C -29,-2 -22,5 -27,9 C -39,14 -45,30 -36,42 C -46,48 -47,62 -33,68 C -18,74 -4,60 2,44 C 8,28 15,14 10,0 Z"
+                        fill="#f08e73" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                      />
+                      <!-- Flat shadow crevice inside curl -->
+                      <path
+                        d="M -25,24 C -17,20 -9,26 -8,38 C -15,41 -24,35 -25,24 Z"
+                        fill="#df745c"
+                      />
+                      <path
+                        d="M -24,22 C -15,19 -9,26 -10,39 M -32,45 C -23,43 -18,51 -20,60"
+                        fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                      />
+
+                      <!-- Lower cascading S-ringlet (pivots at -20, 56; hangs gracefully down beside hoodie!) -->
+                      <g data-ws-bone="tailR-lower" transform="translate(-20, 56)">
+                        <!-- Graceful cascading curl body ending in curled hook tip -->
+                        <path
+                          d="M 14,-8 C 22,12 18,38 4,56 C -8,71 -26,72 -32,58 C -36,49 -27,44 -23,51 C -20,56 -12,56 -9,48 C -21,50 -36,40 -36,24 C -36,10 -24,-2 -10,-10 Z"
+                          fill="#f08e73" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                        />
+                        <!-- Delicate outer downward curl wisp -->
+                        <path
+                          d="M -18,-4 C -34,2 -45,18 -38,34 C -33,44 -21,42 -24,33 C -26,27 -20,18 -11,16"
+                          fill="#f08e73" stroke="#1e2433" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
+                        />
+                        <!-- Flat shadow fold -->
+                        <path
+                          d="M 4,14 C 11,24 8,40 -1,46 C -5,38 -2,24 4,14 Z"
+                          fill="#df745c"
+                        />
+                        <path
+                          d="M 5,12 C 12,26 6,43 -6,50"
+                          fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <g class="ws-d-svg-xray">
+                          <line x1="0" y1="0" x2="-10" y2="54" stroke="#f08e73" stroke-width="1.6" stroke-dasharray="3 2" />
+                          <circle cx="0" cy="0" r="3.4" fill="#f08e73" stroke="#151922" stroke-width="1.2" />
+                        </g>
+                      </g>
+
+                      <g class="ws-d-svg-xray">
+                        <line x1="0" y1="0" x2="-20" y2="56" stroke="#f08e73" stroke-width="1.6" stroke-dasharray="3 2" />
+                        <circle cx="0" cy="0" r="3.8" fill="#ffd43b" stroke="#151922" stroke-width="1.2" />
+                      </g>
+                    </g>
+
+                    <!-- RIGHT TWINTAIL (Mirror cascading S-curls!) -->
+                    <g data-ws-bone="tailL-upper" transform="translate(44, -66)">
+                      <path
+                        d="M -10,0 C -2,-14 16,-22 24,-10 C 29,-2 22,5 27,9 C 39,14 45,30 36,42 C 46,48 47,62 33,68 C 18,74 4,60 -2,44 C -8,28 -15,14 -10,0 Z"
+                        fill="#f08e73" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M 25,24 C 17,20 9,26 8,38 C 15,41 24,35 25,24 Z"
+                        fill="#df745c"
+                      />
+                      <path
+                        d="M 24,22 C 15,19 9,26 10,39 M 32,45 C 23,43 18,51 20,60"
+                        fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                      />
+
+                      <g data-ws-bone="tailL-lower" transform="translate(20, 56)">
+                        <path
+                          d="M -14,-8 C -22,12 -18,38 -4,56 C 8,71 26,72 32,58 C 36,49 27,44 23,51 C 20,56 12,56 9,48 C 21,50 36,40 36,24 C 36,10 24,-2 10,-10 Z"
+                          fill="#f08e73" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M 18,-4 C 34,2 45,18 38,34 C 33,44 21,42 24,33 C 26,27 20,18 11,16"
+                          fill="#f08e73" stroke="#1e2433" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"
+                        />
+                        <path
+                          d="M -4,14 C -11,24 -8,40 1,46 C 5,38 2,24 -4,14 Z"
+                          fill="#df745c"
+                        />
+                        <path
+                          d="M -5,12 C -12,26 -6,43 6,50"
+                          fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                        />
+                        <g class="ws-d-svg-xray">
+                          <line x1="0" y1="0" x2="10" y2="54" stroke="#f08e73" stroke-width="1.6" stroke-dasharray="3 2" />
+                          <circle cx="0" cy="0" r="3.4" fill="#f08e73" stroke="#151922" stroke-width="1.2" />
+                        </g>
+                      </g>
+
+                      <g class="ws-d-svg-xray">
+                        <line x1="0" y1="0" x2="20" y2="56" stroke="#f08e73" stroke-width="1.6" stroke-dasharray="3 2" />
+                        <circle cx="0" cy="0" r="3.8" fill="#ffd43b" stroke="#151922" stroke-width="1.2" />
+                      </g>
+                    </g>
+
+                    <!-- Back hair base behind jaw/ears -->
+                    <path
+                      d="M -47,-38 C -51,-12 -47,7 -31,13 L 31,13 C 47,7 51,-12 47,-38 Z"
+                      fill="#df745c" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                    />
+                  </g>
+
+                  <!-- DANGLING BOW DIAMOND CHARMS -->
+                  <g class="ws-d-svg-art">
+                    <g data-ws-bone="charm-hairR" transform="translate(-52, -48)">
+                      <line x1="0" y1="0" x2="0" y2="28" stroke="#1e2433" stroke-width="2" />
+                      <circle cx="0" cy="7" r="2.2" fill="#e7aa3d" stroke="#1e2433" stroke-width="1.5" />
+                      <polygon points="0,13 4.2,18 0,23 -4.2,18" fill="#fcfaf4" stroke="#1e2433" stroke-width="1.8" stroke-linejoin="round" />
+                      <polygon points="0,24 5.5,32 0,40 -5.5,32" fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round" />
+                      <line x1="0" y1="26" x2="0" y2="38" stroke="#d6932b" stroke-width="1.4" />
+                    </g>
+                    <g data-ws-bone="charm-hairL" transform="translate(52, -48)">
+                      <line x1="0" y1="0" x2="0" y2="28" stroke="#1e2433" stroke-width="2" />
+                      <circle cx="0" cy="7" r="2.2" fill="#e7aa3d" stroke="#1e2433" stroke-width="1.5" />
+                      <polygon points="0,13 4.2,18 0,23 -4.2,18" fill="#fcfaf4" stroke="#1e2433" stroke-width="1.8" stroke-linejoin="round" />
+                      <polygon points="0,24 5.5,32 0,40 -5.5,32" fill="#e7aa3d" stroke="#1e2433" stroke-width="2" stroke-linejoin="round" />
+                      <line x1="0" y1="26" x2="0" y2="38" stroke="#d6932b" stroke-width="1.4" />
+                    </g>
+                  </g>
+
+                  <!-- TWIN BOWS + PENTAGON CHARMS -->
+                  <g class="ws-d-svg-art">
+                    <g transform="translate(-46, -71) rotate(-18)">
+                      <path d="M 2,0 C -8,-23 6,-31 15,-14 C 18,-8 14,0 2,0 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round" />
+                      <path d="M 0,4 C -19,4 -25,19 -8,23 C -1,24 5,15 0,4 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round" />
+                      <polygon points="0,-10.5 10,-3.2 6.2,9 -6.2,9 -10,-3.2" fill="#e7aa3d" stroke="#1e2433" stroke-width="2.3" stroke-linejoin="round" />
+                      <polygon points="0,-5.8 5.5,-1.7 3.4,5 -3.4,5 -5.5,-1.7" fill="#f3c864" stroke="#d6932b" stroke-width="1.2" stroke-linejoin="round" />
+                    </g>
+
+                    <g transform="translate(46, -71) rotate(18)">
+                      <path d="M -2,0 C 8,-23 -6,-31 -15,-14 C -18,-8 -14,0 -2,0 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round" />
+                      <path d="M 0,4 C 19,4 25,19 8,23 C 1,24 -5,15 0,4 Z" fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round" />
+                      <polygon points="0,-10.5 10,-3.2 6.2,9 -6.2,9 -10,-3.2" fill="#e7aa3d" stroke="#1e2433" stroke-width="2.3" stroke-linejoin="round" />
+                      <polygon points="0,-5.8 5.5,-1.7 3.4,5 -3.4,5 -5.5,-1.7" fill="#f3c864" stroke="#d6932b" stroke-width="1.2" stroke-linejoin="round" />
+                    </g>
+                  </g>
+
+                  <!-- EARS + FULLER STYLE D FACE SILHOUETTE -->
+                  <g class="ws-d-svg-art">
+                    <path data-ws-part="ear-R" d="M -43,-36 C -52,-37 -54,-20 -44,-16" fill="#fbe5d4" stroke="#1e2433" stroke-width="2.4" stroke-linecap="round" />
+                    <path data-ws-part="ear-L" d="M 43,-36 C 52,-37 54,-20 44,-16" fill="#fbe5d4" stroke="#1e2433" stroke-width="2.4" stroke-linecap="round" />
+
+                    <!-- Lush soft wide Style D face contour -->
+                    <path
+                      d="M -45,-48 C -45,-82 45,-82 45,-48 C 46,-21 38,-5 19,2 C 8,5.5 -8,5.5 -19,2 C -38,-5 -46,-21 -45,-48 Z"
+                      fill="#fbe5d4" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                    />
+
+                    <!-- FACE FEATURES -->
+                    <g data-ws-part="face-features">
+                      <!-- Warm flat peach cheek ovals -->
+                      <ellipse cx="-28" cy="-16.5" rx="7.8" ry="4.8" fill="#f3b09c" opacity="0.88" />
+                      <ellipse cx="28" cy="-16.5" rx="7.8" ry="4.8" fill="#f3b09c" opacity="0.88" />
+
+                      <!-- EYES (Open — Style D half-almond sleepy/confident!) -->
+                      <g data-ws-el="eyes-open">
+                        <!-- Left Eye -->
+                        <g transform="translate(-18.5, -29)">
+                          <path
+                            d="M -12.5,0 L 11,-1 C 10,8.8 3.5,11.6 -2.2,11.4 C -8.8,11.1 -12.5,6.4 -12.5,0 Z"
+                            fill="#fcfaf4" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                          />
+                          <g data-ws-el="pupil-R">
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 C 7.2,7.2 3.2,10.2 -0.2,10.2 C -4.6,10.2 -7.5,6.4 -7.5,-0.4 Z"
+                              fill="#e29f33"
+                            />
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 L 6.7,4.2 C 2.2,5.1 -2.2,5.1 -6.8,4.2 Z"
+                              fill="#1e2433"
+                            />
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 C 7.2,7.2 3.2,10.2 -0.2,10.2 C -4.6,10.2 -7.5,6.4 -7.5,-0.4 Z"
+                              fill="none" stroke="#1e2433" stroke-width="1.9"
+                            />
+                          </g>
+                          <!-- Crisp monoline heavy dark-ink upper lash bar + slight outer wing -->
+                          <path
+                            d="M -15.2,-1.4 C -6,-2.8 4.5,-2.8 12.2,-1.5 L 11.4,1.9 C 3.8,0.8 -5.5,0.8 -13.2,1.9 Z"
+                            fill="#1e2433"
+                          />
+                          <path
+                            d="M -10,-9.5 Q -1,-11.8 8.2,-9.5"
+                            fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                          />
+                        </g>
+
+                        <!-- Right Eye -->
+                        <g transform="translate(18.5, -29)">
+                          <path
+                            d="M -11,-1 L 12.5,0 C 12.5,6.4 8.8,11.1 2.2,11.4 C -3.5,11.6 -10,8.8 -11,-1 Z"
+                            fill="#fcfaf4" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                          />
+                          <g data-ws-el="pupil-L">
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 C 7.5,6.4 4.6,10.2 0.2,10.2 C -3.2,10.2 -7.2,7.2 -7.5,-0.4 Z"
+                              fill="#e29f33"
+                            />
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 L 6.8,4.2 C 2.2,5.1 -2.2,5.1 -6.7,4.2 Z"
+                              fill="#1e2433"
+                            />
+                            <path
+                              d="M -7.5,-0.4 L 7.5,-0.4 C 7.5,6.4 4.6,10.2 0.2,10.2 C -3.2,10.2 -7.2,7.2 -7.5,-0.4 Z"
+                              fill="none" stroke="#1e2433" stroke-width="1.9"
+                            />
+                          </g>
+                          <path
+                            d="M -12.2,-1.5 C -4.5,-2.8 6,-2.8 15.2,-1.4 L 13.2,1.9 C 5.5,0.8 -3.8,0.8 -11.4,1.9 Z"
+                            fill="#1e2433"
+                          />
+                          <path
+                            d="M -8.2,-9.5 Q 1,-11.8 10,-9.5"
+                            fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round"
+                          />
+                        </g>
+                      </g>
+
+                      <!-- EYES (Blink) -->
+                      <g data-ws-el="eyes-blink" opacity="0">
+                        <path d="M -31,-26.5 Q -18.5,-23 -6.5,-27 M -28,-38.5 Q -19.5,-40.8 -10.5,-38.5" fill="none" stroke="#1e2433" stroke-width="2.7" stroke-linecap="round" />
+                        <path d="M 6.5,-27 Q 18.5,-23 31,-26.5 M 10.5,-38.5 Q 19.5,-40.8 28,-38.5" fill="none" stroke="#1e2433" stroke-width="2.7" stroke-linecap="round" />
+                      </g>
+
+                      <!-- EYES (Click Wink) -->
+                      <g data-ws-el="eyes-wink" opacity="0">
+                        <g transform="translate(-18.5, -29)">
+                          <path d="M -12.5,0 L 11,-1 C 10,8.8 3.5,11.6 -2.2,11.4 C -8.8,11.1 -12.5,6.4 -12.5,0 Z" fill="#fcfaf4" stroke="#1e2433" stroke-width="2" />
+                          <path d="M -7,-0.4 L 7,-0.4 C 6.8,7.2 3.2,10.1 0,10.1 C -4.4,10.1 -7,6.4 -7,-0.4 Z" fill="#e29f33" stroke="#1e2433" stroke-width="1.9" />
+                          <path d="M -7,-0.4 L 7,-0.4 L 6.3,4.2 C 2.2,5.1 -2.2,5.1 -6.4,4.2 Z" fill="#1e2433" />
+                          <path d="M -15.2,-1.4 C -6,-2.8 4.5,-2.8 12.2,-1.5 L 11.4,1.9 C 3.8,0.8 -5.5,0.8 -13.2,1.9 Z" fill="#1e2433" />
+                          <path d="M -10,-10.5 Q -1,-12.8 8.2,-10.5" fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round" />
+                        </g>
+                        <path d="M 8,-26.5 C 15,-33 23.5,-33 30,-26" fill="none" stroke="#1e2433" stroke-width="3.2" stroke-linecap="round" />
+                        <path d="M 10.5,-39 Q 20,-42 29,-38" fill="none" stroke="#1e2433" stroke-width="2.1" stroke-linecap="round" />
+                      </g>
+
+                      <!-- Subtle nose dot -->
+                      <circle cx="0" cy="-19" r="1.2" fill="#1e2433" opacity="0.5" />
+
+                      <!-- Mouth: Default Mischievous Tiny Fang Smirk -->
+                      <g data-ws-el="mouth-smirk">
+                        <path d="M -8,-10.2 Q 1.5,-7.6 12,-13" fill="none" stroke="#1e2433" stroke-width="2.3" stroke-linecap="round" />
+                        <polygon points="6.6,-11.0 10.6,-12.5 9.1,-6.8" fill="#fcfaf4" stroke="#1e2433" stroke-width="1.8" stroke-linejoin="round" />
+                      </g>
+
+                      <!-- Mouth: Click Fang Grin -->
+                      <g data-ws-el="mouth-grin" opacity="0">
+                        <path d="M -9,-12 Q 1.5,-9.6 12,-13 C 10.8,-5 4.5,-3.2 -1,-3.6 C -6.8,-4 -9.5,-7.2 -9,-12 Z" fill="#d96342" stroke="#1e2433" stroke-width="2.2" stroke-linejoin="round" />
+                        <polygon points="6.2,-11.4 10.4,-12.4 8.8,-7.2" fill="#fcfaf4" stroke="#1e2433" stroke-width="1.5" stroke-linejoin="round" />
+                      </g>
+                    </g>
+
+                    <!-- FRONT HAIR: Organic Curved Style D Bangs + Cheek Locks + Hairpins -->
+                    <g data-ws-part="front-hair">
+                      <!-- Soft flat forehead bang shadow -->
+                      <path
+                        d="M -41,-44 C -26,-34 -12,-33 -2,-27 C 8,-34 22,-34 41,-44 L 39,-58 L -39,-58 Z"
+                        fill="#ebd0be" opacity="0.8"
+                      />
+
+                      <!-- Soft, organic curved Style D bangs (zero sawtooth zig-zag!) -->
+                      <path
+                        d="M -49,-36
+                           C -51,-70 -28,-91 0,-91
+                           C 28,-91 51,-70 49,-36
+                           C 50,-14 43,2 25,7
+                           C 34,-4 38,-18 36,-33
+                           C 33,-29 30,-27 28,-29
+                           C 30,-36 30,-44 26,-51
+                           C 22,-42 18,-36 12,-32
+                           C 14,-41 12,-49 8,-56
+                           C 6,-44 2,-33 -5,-27
+                           C -8,-35 -11,-44 -11,-53
+                           C -16,-44 -20,-35 -23,-29
+                           C -26,-36 -27,-43 -27,-49
+                           C -31,-42 -34,-35 -36,-31
+                           C -37,-17 -34,-4 -24,7
+                           C -43,2 -50,-14 -49,-36 Z"
+                        fill="#f08e73" stroke="#1e2433" stroke-width="2.7" stroke-linejoin="round"
+                      />
+
+                      <!-- Subtle flat risograph crown highlight shapes -->
+                      <path
+                        d="M -25,-65 C -16,-72 -7,-71 -4,-64 C -11,-66 -18,-65 -25,-65 Z M 7,-68 C 16,-71 24,-66 27,-60 C 19,-63 12,-64 7,-68 Z"
+                        fill="#f6a992"
+                      />
+
+                      <!-- Soft hair parting line accents -->
+                      <path
+                        d="M -18,-72 C -14,-62 -12,-54 -11,-50 M 14,-74 C 12,-63 10,-56 8,-53"
+                        fill="none" stroke="#1e2433" stroke-width="1.9" stroke-linecap="round" opacity="0.65"
+                      />
+
+                      <!-- Twin Ochre Diagonal Hairpins on Viewer's Right Temple -->
+                      <g transform="translate(23, -59) rotate(-35)">
+                        <rect x="-11.5" y="-5.2" width="21" height="4.4" rx="2.1" fill="#e7aa3d" stroke="#1e2433" stroke-width="1.9" />
+                        <rect x="-9.5" y="2.2" width="21" height="4.4" rx="2.1" fill="#e7aa3d" stroke="#1e2433" stroke-width="1.9" />
+                      </g>
+                    </g>
+
+                    <!-- AHOGE (Independent spring bone at crown -2,-90) -->
+                    <g data-ws-bone="ahoge" transform="translate(-2, -90)">
+                      <path
+                        d="M 2,2 C -15,-11 -13,-36 9,-35 C 24,-34 25,-15 15,-12 C 17,-20 11,-27 4,-26 C -4,-25 -5,-9 4,2 Z"
+                        fill="#f08e73" stroke="#1e2433" stroke-width="2.6" stroke-linejoin="round"
+                      />
+                      <g class="ws-d-svg-xray">
+                        <line x1="0" y1="0" x2="4" y2="-30" stroke="#f08e73" stroke-width="1.6" stroke-dasharray="3 2" />
+                        <circle cx="0" cy="0" r="3.4" fill="#ffd43b" stroke="#151922" stroke-width="1.2" />
+                      </g>
+                    </g>
+                  </g>
+
+                  <!-- Playful Click Sparkle Star -->
+                  <g class="ws-d-svg-spark" data-ws-el="spark" transform="translate(60, -58)">
+                    <path d="M 0,-11 L 2.8,-2.8 L 11,0 L 2.8,2.8 L 0,11 L -2.8,2.8 L -11,0 L -2.8,-2.8 Z" fill="#e7aa3d" stroke="#1e2433" stroke-width="1.8" stroke-linejoin="round" />
+                  </g>
+
+                  <g class="ws-d-svg-xray">
+                    <line x1="0" y1="0" x2="0" y2="-90" stroke="#ffd43b" stroke-width="1.8" stroke-dasharray="3 2" />
+                    <circle cx="0" cy="0" r="4.5" fill="#ffd43b" stroke="#151922" stroke-width="1.4" />
+                  </g>
+                </g>
+
+                <!-- ========================================================= -->
+                <!-- 7. NEAR ARM (Character's Right Arm, viewer's left in stand) -->
+                <!-- Sits cleanly on the near shoulder in 3/4 Walk!            -->
+                <!-- ========================================================= -->
+                <g data-ws-bone="armR-shoulder" transform="translate(-33, -62)">
+                  <g class="ws-d-svg-art">
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 15.4,34 A 15.4,15.4 0 0,1 -15.4,34 Z"
+                      fill="#efeadd"
+                    />
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 14.2,13.5 Q 0,15.5 -14.2,13.5 Z"
+                      fill="#263044"
+                    />
+                    <path
+                      d="M -13.9,13.5 Q 0,15.5 13.9,13.5"
+                      fill="none" stroke="#1e2433" stroke-width="2.2"
+                    />
+                    <!-- Back-elbow reveal arc on -X side (hidden when straight, revealed when bent forward!) -->
+                    <path
+                      d="M -13.5,0 L -15.4,34 A 15.4,15.4 0 0,0 -4.8,45.2"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                    <path
+                      d="M -13.5,0 A 13.5,13.5 0 0,1 13.5,0 L 15.4,34"
+                      fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round"
+                    />
+                  </g>
+
+                  <!-- FOREARM R -->
+                  <g data-ws-bone="armR-elbow" transform="translate(0, 34)">
+                    <g data-ws-bone="armR-hand" transform="translate(0, 40)">
+                      <g class="ws-d-svg-art">
+                        <path
+                          d="M -6.2,-7 L 6.2,-7 L 6.8,1 C 9.4,5.8 10.5,9 8.6,11.5 L 6.2,14.5 C 6.8,18.2 4.6,19.8 2.8,18 L 1.4,20.8 C 0.8,23.5 -1.8,23.8 -2.8,21.5 L -3.6,17.2 C -4.2,19.8 -6.6,20.5 -7.8,18 C -9.6,14 -9.4,7 -7.6,2 Z"
+                          fill="#fbe5d4" stroke="#1e2433" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round"
+                        />
+                        <circle cx="-7.4" cy="17.8" r="1.3" fill="#e7aa3d" />
+                        <circle cx="-1.6" cy="21.5" r="1.3" fill="#e7aa3d" />
+                        <circle cx="5.6" cy="16.8" r="1.2" fill="#e7aa3d" />
+                      </g>
+                    </g>
+
+                    <g class="ws-d-svg-art">
+                      <!-- Blousier streetwear hoodie forearm starting with exact elbow circle R=15.4 -->
+                      <path
+                        d="M -15.4,0 A 15.4,15.4 0 0,1 15.4,0 C 18.6,12 18,24 12.2,32 L -12.2,32 C -18,24 -18.6,12 -15.4,0 Z"
+                        fill="#efeadd"
+                      />
+                      <!-- Twin muted terracotta sleeve stripes -->
+                      <path
+                        d="M -16.4,3.2 L 2.5,5 L 1.8,12.4 L -17.5,10.8 Z"
+                        fill="#d96342" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -17.2,15 L 1.8,16.8 L 1.2,24 L -16.0,22.5 Z"
+                        fill="#d96342" stroke="#1e2433" stroke-width="2" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -15.4,0 C -18.6,12 -18,24 -12.2,32 L 12.2,32 C 18,24 18.6,12 15.4,0"
+                        fill="none" stroke="#1e2433" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -11.6,31 L 11.6,31 L 10.6,41.5 Q 0,43.5 -10.6,41.5 Z"
+                        fill="#252e42" stroke="#1e2433" stroke-width="2.4" stroke-linejoin="round"
+                      />
+                      <path
+                        d="M -11.1,35 L 11.1,35 L 10.9,38.4 L -10.9,38.4 Z"
+                        fill="#e7aa3d"
+                      />
+                    </g>
+
+                    <g class="ws-d-svg-xray">
+                      <line x1="0" y1="0" x2="0" y2="40" stroke="#ff5a7a" stroke-width="1.8" stroke-dasharray="3 2" />
+                      <circle cx="0" cy="0" r="4" fill="#ff5a7a" stroke="#151922" stroke-width="1.3" />
+                    </g>
+                  </g>
+
+                  <g class="ws-d-svg-xray">
+                    <line x1="0" y1="0" x2="0" y2="34" stroke="#ff5a7a" stroke-width="1.8" stroke-dasharray="3 2" />
+                    <circle cx="0" cy="0" r="4.2" fill="#ffd43b" stroke="#151922" stroke-width="1.3" />
+                  </g>
+                </g>
+
+                <!-- Standing-only Hip Pocket Cover (tucks right wrist behind hip in Standing!) -->
+                <g class="ws-d-svg-art" data-ws-part="pocket-R-tuck-cover" transform="translate(0, 18)">
+                  <path
+                    d="M -28,-14 L -41,-10 C -45,-4 -44,10 -39,17 L -29,16 Z"
+                    fill="#252e42" stroke="#1e2433" stroke-width="2.5" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -30,-12 L -41,-9 L -38,3 L -29,0 Z"
+                    fill="#252e42" stroke="#e7aa3d" stroke-width="2.2" stroke-linejoin="round"
+                  />
+                  <path
+                    d="M -30,-12 L -41,-9 L -38,3 L -29,0 Z"
+                    fill="none" stroke="#1e2433" stroke-width="1.4" stroke-linejoin="round"
+                  />
+                </g>
+
+                <g class="ws-d-svg-xray">
+                  <line x1="0" y1="0" x2="0" y2="-83" stroke="#ffd43b" stroke-width="2" stroke-dasharray="4 2" />
+                  <circle cx="0" cy="0" r="4.6" fill="#ffd43b" stroke="#151922" stroke-width="1.4" />
+                </g>
+              </g>
+
+              <g class="ws-d-svg-xray">
+                <circle cx="0" cy="0" r="5.5" fill="#ffffff" stroke="#ff5a7a" stroke-width="2" />
+              </g>
+            </g>
+          </g>
+        </g>
+      </svg>
+    </div>
+  </div>
+
+  <div class="ws-d-svg-controls">
+    <div class="ws-d-svg-row">
+      <div class="ws-d-svg-group" role="group" aria-label="Animation Mode">
+        <span class="ws-d-svg-label">Mode</span>
+        <button type="button" class="ws-d-svg-btn ws-d-svg-active" data-ws-cmd="mode" data-ws-val="stand">서기 (Standing)</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="mode" data-ws-val="patrol">걷기·순찰 (Patrol)</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="mode" data-ws-val="treadmill">제자리 걷기 (Treadmill)</button>
+      </div>
+
+      <div class="ws-d-svg-group" role="group" aria-label="Playback Speed">
+        <span class="ws-d-svg-label">Speed</span>
+        <button type="button" class="ws-d-svg-btn ws-d-svg-active" data-ws-cmd="speed" data-ws-val="1">1.0x</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="speed" data-ws-val="0.4">0.4x</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="speed" data-ws-val="0">Pause</button>
+      </div>
+    </div>
+
+    <div class="ws-d-svg-row">
+      <div class="ws-d-svg-slider-wrap">
+        <span class="ws-d-svg-label">Phase</span>
+        <input
+          type="range"
+          min="0"
+          max="360"
+          step="1"
+          value="0"
+          class="ws-d-svg-slider"
+          data-ws-el="phase-slider"
+          aria-label="Walk Phase Degrees"
+        />
+        <span class="ws-d-svg-phase-val" data-ws-el="phase-val">0°</span>
+      </div>
+
+      <div class="ws-d-svg-group" role="group" aria-label="Character Scale">
+        <span class="ws-d-svg-label">Size</span>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="scale" data-ws-val="72">72px</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="scale" data-ws-val="110">110px</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="scale" data-ws-val="160">160px</button>
+        <button type="button" class="ws-d-svg-btn ws-d-svg-active" data-ws-cmd="scale" data-ws-val="240">240px</button>
+      </div>
+
+      <div class="ws-d-svg-group">
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="theme">Light UI</button>
+        <button type="button" class="ws-d-svg-btn" data-ws-cmd="xray">관절 X-Ray</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var root = document.querySelector('.ws-d-svg-root:not([data-ws-d-init])');
+  if (!root) return;
+  root.setAttribute('data-ws-d-init', '1');
+
+  var q = function (sel) { return root.querySelector(sel); };
+  var qa = function (sel) { return Array.prototype.slice.call(root.querySelectorAll(sel)); };
+
+  var stageEl = q('[data-ws-el="stage"]');
+  var anchorEl = q('[data-ws-el="anchor"]');
+  var svgEl = q('[data-ws-el="svg"]');
+  var trackEl = q('[data-ws-el="track"]');
+  var trackStripEl = q('[data-ws-el="track-strip"]');
+  var modeBadgeEl = q('[data-ws-el="mode-badge"]');
+  var phaseBadgeEl = q('[data-ws-el="phase-badge"]');
+  var scaleBadgeEl = q('[data-ws-el="scale-badge"]');
+  var phaseSliderEl = q('[data-ws-el="phase-slider"]');
+  var phaseValEl = q('[data-ws-el="phase-val"]');
+
+  var bone = function (name) { return q('[data-ws-bone="' + name + '"]'); };
+  var part = function (name) { return q('[data-ws-part="' + name + '"]'); };
+
+  var bones = {
+    shadow: bone('shadow'),
+    facing: bone('facing'),
+    pelvis: bone('pelvis'),
+    torso: bone('torso'),
+    torsoFar: bone('torso-far-anchor'),
+    head: bone('head'),
+    ahoge: bone('ahoge'),
+    tailRU: bone('tailR-upper'),
+    tailRL: bone('tailR-lower'),
+    tailLU: bone('tailL-upper'),
+    tailLL: bone('tailL-lower'),
+    charmHairR: bone('charm-hairR'),
+    charmHairL: bone('charm-hairL'),
+    charmThigh: bone('charm-thigh'),
+    armRS: bone('armR-shoulder'),
+    armRE: bone('armR-elbow'),
+    armRH: bone('armR-hand'),
+    armLS: bone('armL-shoulder'),
+    armLE: bone('armL-elbow'),
+    armLH: bone('armL-hand'),
+    legRH: bone('legR-hip'),
+    legRK: bone('legR-knee'),
+    legRA: bone('legR-ankle'),
+    legLH: bone('legL-hip'),
+    legLK: bone('legL-knee'),
+    legLA: bone('legL-ankle')
+  };
+
+  var parts = {
+    torsoShell: part('torso-shell'),
+    shortsShell: part('shorts-shell'),
+    face: part('face-features'),
+    frontHair: part('front-hair'),
+    earR: part('ear-R'),
+    earL: part('ear-L'),
+    hoodieFront: part('hoodie-front'),
+    suspenders: part('suspenders'),
+    navel: part('navel'),
+    shortsFront: part('shorts-front'),
+    pocketR: part('pocket-R'),
+    pocketL: part('pocket-L'),
+    pocketCover: part('pocket-R-tuck-cover'),
+    shoeRFront: q('[data-ws-shoe="R-front"]'),
+    shoeRSide: q('[data-ws-shoe="R-side"]'),
+    shoeLFront: q('[data-ws-shoe="L-front"]'),
+    shoeLSide: q('[data-ws-shoe="L-side"]'),
+    eyesOpen: q('[data-ws-el="eyes-open"]'),
+    eyesBlink: q('[data-ws-el="eyes-blink"]'),
+    eyesWink: q('[data-ws-el="eyes-wink"]'),
+    pupilR: q('[data-ws-el="pupil-R"]'),
+    pupilL: q('[data-ws-el="pupil-L"]'),
+    mouthSmirk: q('[data-ws-el="mouth-smirk"]'),
+    mouthGrin: q('[data-ws-el="mouth-grin"]'),
+    spark: q('[data-ws-el="spark"]')
+  };
+
+  var DEG = Math.PI / 180;
+  var TWO_PI = Math.PI * 2;
+  var lerp = function (a, b, t) { return a + (b - a) * t; };
+  var clamp = function (v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; };
+  var smoothstep = function (t) { return t * t * (3 - 2 * t); };
+
+  // Kinematics constants matching SVG geometry (238 + 4 + 55 + 59 + 40 = 396)
+  var THIGH_LEN = 55;
+  var SHIN_LEN = 59;
+  var SOLE_OFFSET = 40;
+  var GROUND_Y = 396;
+  var PELVIS_BASE_Y = 238;
+
+  var state = {
+    mode: 'stand',      // 'stand' | 'patrol' | 'treadmill'
+    speed: 1.0,
+    scale: 240,
+    light: false,
+    xray: false,
+
+    t: 0,
+    walkPhase: 0,
+    walkBlend: 0,
+    facing: 1,
+    patrolX: 0,
+    trackOffset: 0,
+
+    gazeTargetX: 0,
+    gazeTargetY: 0,
+    gazeX: 0,
+    gazeY: 0,
+
+    blinkTimer: 2.6,
+    blinkState: 0,
+
+    reactTimer: 0
+  };
+
+  function setTf(el, x, y, deg, sx, sy) {
+    if (!el) return;
+    var s = 'translate(' + x.toFixed(2) + ',' + y.toFixed(2) + ')';
+    if (deg) s += ' rotate(' + deg.toFixed(2) + ')';
+    if (sx !== undefined) s += ' scale(' + sx.toFixed(3) + ',' + (sy !== undefined ? sy : sx).toFixed(3) + ')';
+    el.setAttribute('transform', s);
+  }
+
+  // Smooth cyclic 3/4 walk pose evaluator for a single leg at phase p in [0, 2PI).
+  function evalWalkLeg(p) {
+    var a = ((p % TWO_PI) + TWO_PI) % TWO_PI;
+    var c = Math.cos(a);
+    var s = Math.sin(a);
+    var s2 = Math.sin(2 * a);
+
+    // Thigh swing: -24° forward at contact (0°), +23° back at push-off (180°),
+    // slight forward drive through passing (270° => -s = +1) for crisp silhouette separation.
+    var thigh = -24.0 * c + 4.0 * s - 1.8 * s2;
+
+    // Knee bend: nearly straight at heel strike (5°) & stance pass (4°),
+    // cushioned down (14°), high bent swing-through (53°) around 270°!
+    var swingLift = Math.pow(Math.max(0, -s), 1.4);
+    var downCushion = Math.pow(Math.max(0, Math.sin(a * 1.15) * (a < Math.PI ? 1 : 0)), 1.6);
+    var knee = 4.5 + 11.5 * downCushion + 49.0 * swingLift + 4.5 * Math.max(0, -c);
+
+    var desiredWorldFoot;
+    if (a < 0.45) {
+      desiredWorldFoot = lerp(-13, 0, smoothstep(a / 0.45));
+    } else if (a < 2.25) {
+      desiredWorldFoot = 0;
+    } else if (a < 3.45) {
+      desiredWorldFoot = lerp(0, 22, smoothstep((a - 2.25) / 1.2));
+    } else if (a < 5.25) {
+      desiredWorldFoot = lerp(22, 7, smoothstep((a - 3.45) / 1.8));
+    } else {
+      desiredWorldFoot = lerp(7, -13, smoothstep((a - 5.25) / (TWO_PI - 5.25)));
+    }
+
+    var ankle = desiredWorldFoot - (thigh + knee);
+    return { thigh: thigh, knee: knee, ankle: clamp(ankle, -38, 38) };
+  }
+
+  function computeFootSoleY(hipYOffset, leg) {
+    var a1 = leg.thigh * DEG;
+    var a2 = (leg.thigh + leg.knee) * DEG;
+    var a3 = (leg.thigh + leg.knee + leg.ankle) * DEG;
+    var ankleY = hipYOffset + THIGH_LEN * Math.cos(a1) + SHIN_LEN * Math.cos(a2);
+    var heelY = ankleY + SOLE_OFFSET * Math.cos(a3) - 14 * Math.sin(a3);
+    var toeY = ankleY + SOLE_OFFSET * Math.cos(a3) + 22 * Math.sin(a3);
+    return Math.max(heelY, toeY);
+  }
+
+  function renderPose() {
+    var wb = smoothstep(clamp(state.walkBlend, 0, 1));
+    var t = state.t;
+    var ph = state.walkPhase;
+
+    // Click hop arc
+    var hopY = 0;
+    var hopSquash = 0;
+    if (state.reactTimer > 0) {
+      var rp = 1 - state.reactTimer / 0.55;
+      if (rp < 0.72) {
+        hopY = -Math.sin((rp / 0.72) * Math.PI) * 18;
+      } else {
+        hopSquash = Math.sin(((rp - 0.72) / 0.28) * Math.PI) * 3.5;
+      }
+    }
+
+    // ---------------------------------------------------------
+    // 1. STANDING POSE (Faithful Style D relaxed contrapposto!)
+    // ---------------------------------------------------------
+    var breath = Math.sin(t * 2.1);
+    var sway = Math.sin(t * 1.15);
+
+    var sPelvisX = -2.5 + sway * 0.8;
+    var sPelvisY = 2.0 + breath * 1.4;
+    var sPelvisRot = -2.4 + sway * 0.5;
+
+    var sTorsoRot = 2.0 - sway * 0.6;
+    var sTorsoY = -18 + breath * 0.8;
+
+    var sHeadRot = -1.6 + Math.sin(t * 1.15 - 0.5) * 1.6 + state.gazeX * 2.8;
+    var sHeadY = -83 + Math.sin(t * 2.1 - 0.35) * 0.9;
+
+    // Wider confident Style D A-stance: weight on viewer's left (R), relaxed right (L)
+    var sLegR = { hipX: -17, thigh: 11.8, knee: 0.5, ankle: -10.5 };
+    var sLegL = { hipX: 17, thigh: -5.2, knee: 4.2, ankle: 1.0 };
+
+    // Arms: right hand tucked casually behind left cargo pocket; left arm hanging relaxed
+    var sArmR = { shX: -33, shY: -62, upper: 36.0 + breath * 0.9, elbow: -70.5 - breath * 1.1, hand: 8 };
+    var sArmL = { shX: 33, shY: -62, upper: -14.5 - breath * 1.1, elbow: 5.5 + sway * 1.2, hand: 4 };
+
+    // ---------------------------------------------------------
+    // 2. WALKING POSE (True 3/4 articulated walk cycle)
+    // ---------------------------------------------------------
+    var wLegR = evalWalkLeg(ph);
+    var wLegL = evalWalkLeg(ph + Math.PI);
+
+    var soleRY = computeFootSoleY(4, wLegR);
+    var soleLY = computeFootSoleY(4, wLegL);
+    var exactGroundOffset = (GROUND_Y - PELVIS_BASE_Y) - Math.max(soleRY, soleLY);
+
+    var wPelvisX = 0;
+    var wPelvisY = exactGroundOffset;
+    var wPelvisRot = 2.6 + Math.cos(ph) * 2.2;
+
+    var wTorsoRot = 4.6 + Math.sin(2 * ph - 0.4) * 1.6;
+    var wTorsoY = -18 + Math.cos(2 * ph) * 1.1;
+
+    var wHeadRot = -5.4 + Math.sin(2 * ph - 0.85) * 2.2 + state.gazeX * 1.8;
+    var wHeadY = -83 + Math.sin(2 * ph - 0.65) * 1.3;
+
+    // Counter-phase arm swing positioned cleanly on near (-20) and far (+18) 3/4 shoulders!
+    var cPh = Math.cos(ph);
+    var sPh = Math.sin(ph);
+    var wArmR = {
+      shX: -20,
+      shY: -60.5,
+      upper: 24 * cPh + 4.0,
+      elbow: -20 - 12 * Math.max(0, -cPh) - 4 * sPh,
+      hand: -5 * cPh
+    };
+    var wArmL = {
+      shX: 18,
+      shY: -62,
+      upper: -23 * cPh + 2.0,
+      elbow: -19 - 11 * Math.max(0, cPh) + 4 * sPh,
+      hand: 5 * cPh
+    };
+
+    // ---------------------------------------------------------
+    // 3. BLEND STANDING <-> WALKING
+    // ---------------------------------------------------------
+    var pelvisX = lerp(sPelvisX, wPelvisX, wb);
+    var pelvisY = PELVIS_BASE_Y + lerp(sPelvisY, wPelvisY, wb) + hopY + hopSquash;
+    var pelvisRot = lerp(sPelvisRot, wPelvisRot, wb);
+    var torsoRot = lerp(sTorsoRot, wTorsoRot, wb);
+    var torsoY = lerp(sTorsoY, wTorsoY, wb);
+    var headRot = lerp(sHeadRot, wHeadRot, wb);
+    var headY = lerp(sHeadY, wHeadY, wb);
+
+    setTf(bones.pelvis, 180 + pelvisX, pelvisY, pelvisRot);
+    setTf(bones.torso, 0, torsoY, torsoRot);
+    setTf(bones.torsoFar, 0, torsoY, torsoRot);
+    setTf(bones.head, 0, headY, headRot);
+
+    // Subtle 3/4 torso/shorts horizontal foreshortening so body genuinely turns 3/4!
+    var bodyScaleX = lerp(1.0, 0.86, wb);
+    setTf(parts.torsoShell, 0, 0, 0, bodyScaleX, 1);
+    setTf(parts.shortsShell, 0, 0, 0, bodyScaleX, 1);
+
+    // Legs
+    var legRHipX = lerp(sLegR.hipX, -5.5, wb);
+    var legLHipX = lerp(sLegL.hipX, 6.5, wb);
+    var rThigh = lerp(sLegR.thigh, wLegR.thigh, wb);
+    var rKnee = lerp(sLegR.knee, wLegR.knee, wb);
+    var rAnkle = lerp(sLegR.ankle, wLegR.ankle, wb);
+
+    var lThigh = lerp(sLegL.thigh, wLegL.thigh, wb);
+    var lKnee = lerp(sLegL.knee, wLegL.knee, wb);
+    var lAnkle = lerp(sLegL.ankle, wLegL.ankle, wb);
+
+    if (hopY < -1) {
+      var hf = Math.min(1, -hopY / 18);
+      rThigh -= hf * 8; rKnee += hf * 16; rAnkle += hf * 10;
+      lThigh -= hf * 6; lKnee += hf * 14; lAnkle += hf * 10;
+    }
+
+    setTf(bones.legRH, legRHipX, 4, rThigh);
+    setTf(bones.legRK, 0, THIGH_LEN, rKnee);
+    setTf(bones.legRA, 0, SHIN_LEN, rAnkle);
+
+    setTf(bones.legLH, legLHipX, 4, lThigh);
+    setTf(bones.legLK, 0, THIGH_LEN, lKnee);
+    setTf(bones.legLA, 0, SHIN_LEN, lAnkle);
+
+    // Arms
+    setTf(bones.armRS, lerp(sArmR.shX, wArmR.shX, wb), lerp(sArmR.shY, wArmR.shY, wb), lerp(sArmR.upper, wArmR.upper, wb));
+    setTf(bones.armRE, 0, 34, lerp(sArmR.elbow, wArmR.elbow, wb));
+    setTf(bones.armRH, 0, 40, lerp(sArmR.hand, wArmR.hand, wb));
+
+    setTf(bones.armLS, lerp(sArmL.shX, wArmL.shX, wb), lerp(sArmL.shY, wArmL.shY, wb), lerp(sArmL.upper, wArmL.upper, wb));
+    setTf(bones.armLE, 0, 34, lerp(sArmL.elbow, wArmL.elbow, wb));
+    setTf(bones.armLH, 0, 40, lerp(sArmL.hand, wArmL.hand, wb));
+
+    // Standing-only hip pocket cover over tucked right wrist
+    parts.pocketCover.setAttribute('opacity', (wb < 0.35 ? 1 - wb / 0.35 : 0).toFixed(3));
+    bones.armRH.setAttribute('opacity', (wb < 0.25 ? 0 : Math.min(1, (wb - 0.25) / 0.35)).toFixed(3));
+
+    // ---------------------------------------------------------
+    // 4. 3/4 PERSPECTIVE MORPH (Shoes, Face, Hoodie Front, Shorts)
+    // ---------------------------------------------------------
+    var sideShoeOp = wb >= 0.45 ? 1 : 0;
+    var frontShoeOp = 1 - sideShoeOp;
+    parts.shoeRFront.setAttribute('opacity', frontShoeOp);
+    parts.shoeLFront.setAttribute('opacity', frontShoeOp);
+    parts.shoeRSide.setAttribute('opacity', sideShoeOp);
+    parts.shoeLSide.setAttribute('opacity', sideShoeOp);
+
+    var turnShift = wb * 5.2;
+    setTf(parts.face, turnShift + state.gazeX * 1.4, state.gazeY * 0.8, 0);
+    setTf(parts.frontHair, wb * 2.5, 0, 0);
+    setTf(parts.earR, -wb * 2.2, 0, 0);
+    setTf(parts.earL, -wb * 4.5, 0, 0);
+    parts.earL.setAttribute('opacity', (1 - wb * 0.72).toFixed(2));
+    setTf(parts.hoodieFront, wb * 7.5, 0, 0);
+    setTf(parts.suspenders, wb * 6.0, 0, 0);
+    setTf(parts.navel, wb * 6.0, 0, 0);
+    setTf(parts.shortsFront, wb * 6.5, 0, 0);
+    setTf(parts.pocketR, wb * 3.0, 0, 0);
+    setTf(parts.pocketL, -wb * 4.0, 0, 0);
+    parts.pocketL.setAttribute('opacity', (1 - wb * 0.5).toFixed(2));
+
+    // ---------------------------------------------------------
+    // 5. SECONDARY PHYSICS: Cascading Twintails, Ahoge & Charms
+    // ---------------------------------------------------------
+    var idleWave = Math.sin(t * 2.1 - 0.8);
+    var idleWave2 = Math.sin(t * 2.1 - 1.55);
+
+    var walkBounce1 = Math.sin(2 * ph - 0.95);
+    var walkBounce2 = Math.sin(2 * ph - 1.75);
+    var walkStrideSway = Math.cos(ph - 0.6);
+
+    // Ahoge: trails gently backward (-deg) and springs on every step
+    var ahogeRot = lerp(idleWave * 4.2, -9 + walkBounce1 * 8.5, wb) + hopY * 0.45;
+    setTf(bones.ahoge, -2, -90, ahogeRot);
+
+    // Left Twintail (trailing tail when walking right -> gentle clockwise +deg trails back!)
+    var tailRU = lerp(idleWave * 3.0, 6.5 + walkBounce1 * 5.5 + walkStrideSway * 2.0, wb) - hopY * 0.35;
+    var tailRL = lerp(idleWave2 * 4.6, 5.5 + walkBounce2 * 8.0, wb) - hopY * 0.45;
+    setTf(bones.tailRU, -44, -66, tailRU);
+    setTf(bones.tailRL, -20, 56, tailRL);
+
+    // Right Twintail (leading side -> subtle backward sweep + phase-lagged bounce!)
+    var tailLU = lerp(-idleWave * 2.8, 5.5 + walkBounce1 * 5.0 - walkStrideSway * 1.8, wb) + hopY * 0.35;
+    var tailLL = lerp(-idleWave2 * 4.2, 4.5 + walkBounce2 * 7.5, wb) + hopY * 0.45;
+    setTf(bones.tailLU, 44, -66, tailLU);
+    setTf(bones.tailLL, 20, 56, tailLL);
+
+    // Dangling diamond bow charms
+    var charmHR = -(headRot + torsoRot + pelvisRot) * 0.7 + lerp(idleWave2 * 3.8, 8 + walkBounce2 * 7.5, wb);
+    var charmHL = -(headRot + torsoRot + pelvisRot) * 0.7 + lerp(-idleWave2 * 3.4, 6.5 + walkBounce2 * 6.5, wb);
+    setTf(bones.charmHairR, -52, -48, charmHR);
+    setTf(bones.charmHairL, 52, -48, charmHL);
+
+    // Thigh strap star/ring charm
+    var charmThighRot = -(pelvisRot + lThigh) * 0.82 + lerp(idleWave * 2.5, Math.sin(ph - 0.7) * 14, wb);
+    setTf(bones.charmThigh, 13.8, 31.5, charmThighRot);
+
+    // ---------------------------------------------------------
+    // 6. EYES, BLINK, GAZE & CLICK REACTION
+    // ---------------------------------------------------------
+    var isWinking = state.reactTimer > 0.08;
+    var isBlinking = !isWinking && state.blinkState > 0;
+
+    parts.eyesOpen.setAttribute('opacity', (!isWinking && !isBlinking) ? '1' : '0');
+    parts.eyesBlink.setAttribute('opacity', isBlinking ? '1' : '0');
+    parts.eyesWink.setAttribute('opacity', isWinking ? '1' : '0');
+
+    parts.mouthSmirk.setAttribute('opacity', isWinking ? '0' : '1');
+    parts.mouthGrin.setAttribute('opacity', isWinking ? '1' : '0');
+
+    if (state.reactTimer > 0) {
+      var sp = 1 - state.reactTimer / 0.55;
+      var spOp = Math.sin(sp * Math.PI);
+      var spScale = 0.65 + spOp * 0.5;
+      parts.spark.setAttribute('opacity', spOp.toFixed(2));
+      setTf(parts.spark, 60 + sp * 8, -58 - sp * 10, sp * 35, spScale);
+    } else {
+      parts.spark.setAttribute('opacity', '0');
+    }
+
+    var px = clamp(state.gazeX * 2.5 * state.facing, -2.6, 2.6);
+    var py = clamp(state.gazeY * 1.1, -1.0, 1.2);
+    setTf(parts.pupilR, px, py, 0);
+    setTf(parts.pupilL, px, py, 0);
+
+    // ---------------------------------------------------------
+    // 7. FACING FLIP & GROUND SHADOW
+    // ---------------------------------------------------------
+    setTf(bones.facing, 180, 0, 0, state.facing, 1);
+
+    var strideSpread = wb * Math.abs(Math.cos(ph));
+    var shadowRx = (56 + strideSpread * 12) * (1 + hopY * 0.012);
+    var shadowRy = (8.2 + strideSpread * 0.8) * (1 + hopY * 0.012);
+    bones.shadow.setAttribute('rx', shadowRx.toFixed(1));
+    bones.shadow.setAttribute('ry', shadowRy.toFixed(1));
+    bones.shadow.setAttribute('cx', (180 + pelvisX * state.facing).toFixed(1));
+
+    anchorEl.style.transform = 'translateX(calc(-50% + ' + state.patrolX.toFixed(1) + 'px))';
+
+    if (state.mode === 'treadmill') {
+      trackStripEl.style.transform = 'translateX(' + (-(state.trackOffset % 38)).toFixed(1) + 'px)';
+    }
+
+    var degDisplay = Math.round((((ph / TWO_PI) * 360) % 360 + 360) % 360);
+    if (degDisplay === 360) degDisplay = 0;
+    phaseBadgeEl.textContent = degDisplay + '°';
+    phaseValEl.textContent = degDisplay + '°';
+    if (document.activeElement !== phaseSliderEl) {
+      phaseSliderEl.value = String(degDisplay);
+    }
+  }
+
+  function updateUI() {
+    qa('[data-ws-cmd="mode"]').forEach(function (btn) {
+      btn.classList.toggle('ws-d-svg-active', btn.getAttribute('data-ws-val') === state.mode);
+    });
+    qa('[data-ws-cmd="speed"]').forEach(function (btn) {
+      var v = parseFloat(btn.getAttribute('data-ws-val'));
+      btn.classList.toggle('ws-d-svg-active', Math.abs(v - state.speed) < 0.01);
+    });
+    qa('[data-ws-cmd="scale"]').forEach(function (btn) {
+      btn.classList.toggle('ws-d-svg-active', parseInt(btn.getAttribute('data-ws-val'), 10) === state.scale);
+    });
+
+    var themeBtn = q('[data-ws-cmd="theme"]');
+    themeBtn.textContent = state.light ? 'Dark UI' : 'Light UI';
+    root.classList.toggle('ws-d-svg-light', state.light);
+
+    var xrayBtn = q('[data-ws-cmd="xray"]');
+    xrayBtn.classList.toggle('ws-d-svg-active-alt', state.xray);
+    root.classList.toggle('ws-d-svg-show-xray', state.xray);
+
+    trackEl.classList.toggle('ws-d-svg-track-on', state.mode === 'treadmill');
+
+    var modeNames = {
+      stand: '서기 · Standing',
+      patrol: '걷기·순찰 · Walk Patrol',
+      treadmill: '제자리 걷기 · Treadmill'
+    };
+    modeBadgeEl.textContent = modeNames[state.mode];
+    scaleBadgeEl.textContent = state.scale + 'px';
+
+    var h = state.scale;
+    var w = Math.round(h * (360 / 420));
+    svgEl.setAttribute('width', String(w));
+    svgEl.setAttribute('height', String(h));
+    stageEl.style.height = h >= 220 ? '320px' : '240px';
+  }
+
+  root.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-ws-cmd]');
+    if (!btn) return;
+    var cmd = btn.getAttribute('data-ws-cmd');
+    var val = btn.getAttribute('data-ws-val');
+
+    if (cmd === 'mode') {
+      state.mode = val;
+      if (val === 'stand' || val === 'treadmill') {
+        state.patrolX = 0;
+        state.facing = 1;
+      }
+      updateUI();
+    } else if (cmd === 'speed') {
+      state.speed = parseFloat(val);
+      updateUI();
+    } else if (cmd === 'scale') {
+      state.scale = parseInt(val, 10);
+      updateUI();
+    } else if (cmd === 'theme') {
+      state.light = !state.light;
+      updateUI();
+    } else if (cmd === 'xray') {
+      state.xray = !state.xray;
+      updateUI();
+    }
+  });
+
+  phaseSliderEl.addEventListener('input', function () {
+    var deg = parseFloat(phaseSliderEl.value) || 0;
+    if (state.mode === 'stand') {
+      state.mode = 'treadmill';
+      state.patrolX = 0;
+      state.facing = 1;
+    }
+    state.speed = 0;
+    state.walkBlend = 1;
+    state.walkPhase = (deg / 360) * TWO_PI;
+    updateUI();
+    renderPose();
+  });
+
+  anchorEl.addEventListener('click', function () {
+    state.reactTimer = 0.55;
+  });
+
+  stageEl.addEventListener('pointermove', function (e) {
+    var rect = anchorEl.getBoundingClientRect();
+    var headCx = rect.left + rect.width * 0.5;
+    var headCy = rect.top + rect.height * 0.25;
+    state.gazeTargetX = clamp((e.clientX - headCx) / 140, -1, 1);
+    state.gazeTargetY = clamp((e.clientY - headCy) / 140, -1, 1);
+  });
+
+  stageEl.addEventListener('pointerleave', function () {
+    state.gazeTargetX = 0;
+    state.gazeTargetY = 0;
+  });
+
+  var lastTs = performance.now();
+  function tick(now) {
+    if (!root.isConnected) return;
+    var dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+    lastTs = now;
+
+    var effDt = dt * state.speed;
+    state.t += effDt;
+
+    var targetBlend = state.mode === 'stand' ? 0 : 1;
+    if (state.speed === 0) {
+      state.walkBlend = targetBlend;
+    } else {
+      state.walkBlend += (targetBlend - state.walkBlend) * Math.min(1, dt * 10);
+    }
+
+    var cycleHz = 1.05;
+    if (state.mode !== 'stand') {
+      var dPhase = effDt * cycleHz * TWO_PI;
+      state.walkPhase = (state.walkPhase + dPhase) % TWO_PI;
+
+      var scaleFactor = state.scale / 420;
+      var pxPerSec = 132 * scaleFactor * cycleHz * state.speed;
+
+      if (state.mode === 'patrol') {
+        var stageW = stageEl.clientWidth || 640;
+        var limit = Math.max(40, stageW * 0.5 - state.scale * 0.42 - 20);
+        state.patrolX += state.facing * pxPerSec * dt;
+        if (state.patrolX >= limit) {
+          state.patrolX = limit;
+          state.facing = -1;
+        } else if (state.patrolX <= -limit) {
+          state.patrolX = -limit;
+          state.facing = 1;
+        }
+      } else if (state.mode === 'treadmill') {
+        state.trackOffset += pxPerSec * dt;
+      }
+    }
+
+    state.gazeX += (state.gazeTargetX - state.gazeX) * Math.min(1, dt * 8);
+    state.gazeY += (state.gazeTargetY - state.gazeY) * Math.min(1, dt * 8);
+
+    if (state.speed > 0) {
+      if (state.blinkState > 0) {
+        state.blinkState -= dt;
+      } else {
+        state.blinkTimer -= dt;
+        if (state.blinkTimer <= 0) {
+          state.blinkState = 0.13;
+          state.blinkTimer = 2.8 + Math.random() * 3.0;
+        }
+      }
+    } else {
+      state.blinkState = 0;
+    }
+
+    if (state.reactTimer > 0) {
+      state.reactTimer = Math.max(0, state.reactTimer - dt);
+    }
+
+    renderPose();
+    requestAnimationFrame(tick);
+  }
+
+  root._wsRig = {
+    setMode: function (m) {
+      state.mode = m;
+      state.walkBlend = m === 'stand' ? 0 : 1;
+      if (m !== 'patrol') { state.patrolX = 0; state.facing = 1; }
+      updateUI();
+      renderPose();
+    },
+    setSpeed: function (s) {
+      state.speed = s;
+      updateUI();
+      renderPose();
+    },
+    setPhaseDeg: function (deg) {
+      state.walkPhase = (((deg % 360) + 360) % 360) / 360 * TWO_PI;
+      state.blinkState = 0;
+      renderPose();
+    },
+    setScale: function (px) {
+      state.scale = px;
+      updateUI();
+      renderPose();
+    },
+    setTheme: function (isLight) {
+      state.light = !!isLight;
+      updateUI();
+      renderPose();
+    },
+    setXray: function (on) {
+      state.xray = !!on;
+      updateUI();
+      renderPose();
+    },
+    triggerClick: function () {
+      state.reactTimer = 0.42;
+      renderPose();
+    },
+    getState: function () {
+      return Object.assign({}, state);
+    }
+  };
+
+  updateUI();
+  renderPose();
+  requestAnimationFrame(tick);
+})();
+</script>

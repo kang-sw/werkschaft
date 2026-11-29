@@ -242,7 +242,7 @@ test("desk contact survives pauses and fades through other arm postures", async 
   assert.ok(working.some(f => f.beat === "working-read"));
   assert.ok(working.every(f => f.keyboardW === 1));
 
-  for (const beat of ["phone-pickup", "annoyed-tap", "sleepy", "dizzy", "knock-startle", "swap-out", "bleed"]) {
+  for (const beat of ["phone-pickup", "annoyed-tap", "sleepy", "dizzy", "wakeup-jolt", "swap-out", "bleed"]) {
     co.setCoLeadBeat(beat);
     const departure = run(0.4, idle);
     assert.ok(departure[0].keyboardW > 0.8, beat);
@@ -253,6 +253,11 @@ test("desk contact survives pauses and fades through other arm postures", async 
     assert.ok(returning[0].keyboardW < 0.3, beat);
     assert.ok(returning.at(-1).keyboardW > 0.99, beat);
   }
+
+  // Gentle awake knock is a head/eye reaction only: hands stay on the keyboard.
+  co.setCoLeadBeat("knock-startle");
+  assert.ok(run(0.4, idle).every(f => f.keyboardW > 0.99), "knock-startle");
+  co.abortBreakout("test");
 });
 
 test("hero starts centered and keeps center through its first working spell; later edges draw from the bag", async () => {

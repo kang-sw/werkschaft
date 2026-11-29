@@ -477,15 +477,16 @@ func (s *Server) handleWorkflowState(id json.RawMessage, args map[string]any) re
 	//    Hosted leads already carry # Notes in their launch system prompt
 	//    (RenderLeadManual), so omitting the redundant # Notes block keeps
 	//    workflow_state compact and avoids host-side tool-result truncation.
+	state := withProjectMode(renderSessionState(rec), s.rootIsPlain(rec.Root))
 	if s.hostedSessionKey() != "" {
-		return toolTextResponse(id, renderSessionState(rec)+"\n(Notes already in system prompt; use note.query if fresh notes are needed.)\n", nil)
+		return toolTextResponse(id, state+"\n(Notes already in system prompt; use note.query if fresh notes are needed.)\n", nil)
 	}
 	//    Non-hosted callers match workflow_manual's exact trailing-newline and
 	//    notes-append shape (its CONTINUE branch appends "\n\n"+computeNotes(rec.Root)
 	//    after renderSessionState, then a final "\n") so workflow_state's output
 	//    stays byte-identical to workflow_manual's "## Session State" suffix
 	//    for every resolved non-hosted session.
-	return toolTextResponse(id, renderSessionState(rec)+"\n\n"+computeNotes(rec.Root, s.configOptions(), s.stateOptions())+"\n", nil)
+	return toolTextResponse(id, state+"\n\n"+computeNotes(rec.Root, s.configOptions(), s.stateOptions())+"\n", nil)
 }
 
 // handleWorkflowManual implements the ws.workflow_manual tool. A valid
@@ -634,6 +635,9 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 				return toolTextResponse(id, "", fmt.Errorf("workflow_manual: mint session: %w", err))
 			}
 			mintedKey := resolved.key
+			// A plain folder (no Git repository) reports project_mode: plain
+			// and carries none of the Git-only banners below.
+			plain := s.rootIsPlain(canonical)
 			// Ferrule owner binding (mailbox core Decision 3): this FRESH-
 			// with-root path is itself a parent-less top-lead bootstrap,
 			// exactly like handleLeadLogin's own ws.ferrule path — it must
@@ -646,7 +650,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			body = injectWorktreeProfiles(body, profilesBlock)
 			body = injectSessionKeyLine(body, mintedKey)
 			body += "\n\n## Session Key\n" + mintedKey
-			body += "\n\n" + renderSessionState(sessionRecord{})
+			body += "\n\n" + withProjectMode(renderSessionState(sessionRecord{}), plain)
 			notes := computeNotesBlock(canonical, s.configOptions(), s.stateOptions())
 			body += "\n\n" + notes.Text
 			if skepticalPosture {
@@ -660,16 +664,20 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			}
 			// FRESH-with-root mints a parent-less top-lead key (parent: ""), so
 			// the occupied-root banner is always safe to inject here.
-			body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), canonical))
+			if !plain {
+				body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), canonical))
+			}
 			body = injectBootstrapStalenessWarning(body, mailboxAddressAnnouncement(s, mintedKey, canonical))
 			// The minted key is a top-level lead, so it may spend the clone's
 			// daily cleanup-warning slot.
 			body = injectBootstrapStalenessWarning(body, notesCleanupWarning(s.gitRunner(), canonical, notes, notesCleanupNow()))
-			body = injectBootstrapStalenessWarning(body, computeManuals(canonical))
-			body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), canonical))
-			if nudge := reviewTrackNudge(canonical); nudge != "" {
-				body = injectReviewTrackNudge(body, nudge)
-				_ = s.sessions.setReviewTrackNudgeShown(mintedKey)
+			body = injectBootstrapStalenessWarning(body, computeManualsFor(canonical, plain))
+			if !plain {
+				body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), canonical))
+				if nudge := reviewTrackNudge(canonical); nudge != "" {
+					body = injectReviewTrackNudge(body, nudge)
+					_ = s.sessions.setReviewTrackNudgeShown(mintedKey)
+				}
 			}
 			return toolTextResponse(id, workflowManualReadFullNotice+"\n\n"+body+"\n", nil)
 		}
@@ -690,8 +698,14 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 		}
 		body = injectSessionKeyLine(body, key)
 		body += "\n\n## Session Key\n" + key
+		// A plain folder (no Git repository) reports project_mode: plain —
+		// inside Session State when it renders (workflow_state matches), else
+		// on its own line — and carries none of the Git-only banners below.
+		plain := s.rootIsPlain(rec.Root)
 		if includeSessionState {
-			body += "\n\n" + renderSessionState(rec)
+			body += "\n\n" + withProjectMode(renderSessionState(rec), plain)
+		} else if plain {
+			body += "\n\n" + projectModePlainLine
 		}
 		notes := computeNotesBlock(rec.Root, s.configOptions(), s.stateOptions())
 		body += "\n\n" + notes.Text
@@ -709,7 +723,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			// banner: a worker's own key carries the lead's key as parent, and on
 			// its own impl/* root the banner would tell it "do not commit here"
 			// about the branch it owns.
-			if rec.Parent == "" {
+			if rec.Parent == "" && !plain {
 				body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), rec.Root))
 			}
 			// A top-level lead's revive is a session start too; the check's
@@ -724,9 +738,11 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			if (sessionEntry{scope: toolRole(rec.Scope), parent: rec.Parent}).isTopLevelLead() {
 				body = injectBootstrapStalenessWarning(body, notesCleanupWarning(s.gitRunner(), rec.Root, notes, notesCleanupNow()))
 			}
-			body = injectBootstrapStalenessWarning(body, computeManuals(rec.Root))
-			body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), rec.Root))
-			if !rec.ReviewTrackNudgeShown {
+			body = injectBootstrapStalenessWarning(body, computeManualsFor(rec.Root, plain))
+			if !plain {
+				body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), rec.Root))
+			}
+			if !rec.ReviewTrackNudgeShown && !plain {
 				if nudge := reviewTrackNudge(rec.Root); nudge != "" {
 					body = injectReviewTrackNudge(body, nudge)
 					_ = s.sessions.setReviewTrackNudgeShown(key)

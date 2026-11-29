@@ -1,5 +1,6 @@
 ---
 title: "Git 저장소가 아닌 폴더에서도 ws 세션 생성 지원"
+dropped: 2026-11-29
 ---
 
 # Create a ws session in a folder that is not a Git repository
@@ -27,3 +28,8 @@ Not yet designed. The ticket is captured as backlog (owner: "todo 티켓 감"). 
 - **Non-Git behavior per tool family.** Pick one per family: refuse with a clear message, hide, or offer a non-Git equivalent. Families: tickets, git, worktrees, notes, review ledger.
 - **`git init` later.** What happens when a folder that hosts a session becomes a repository, or sits inside one.
 - **Compatibility tier.** Any store or hello shape change must state its tier per AGENTS.md `### Compatibility Tiers`.
+
+
+## Resolution (2026-11-29)
+
+Superseded and absorbed into 261127-feat-ws-non-git-directory-workspace-support per owner decision (1893)=a, including its mcp/server_sessions.go canonicalSetupRoot / canonicalGitRoot plain-root acceptance requirement in Phase 1.

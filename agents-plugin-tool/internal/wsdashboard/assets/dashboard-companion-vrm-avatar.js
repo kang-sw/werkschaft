@@ -186,6 +186,7 @@
       bustAnchors = null;
       keyboardReach = null;
       setBustSink(0);
+      phoneGaze = null;
       vrmaSyncGen++;
       wantedVrmaKey = "";
       wantedVrmaCacheKey = "";

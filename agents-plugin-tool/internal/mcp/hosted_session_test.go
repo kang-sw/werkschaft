@@ -16,6 +16,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 // hostedHarnessPID stands for the harness process of a hosted session in
@@ -94,11 +95,33 @@ func TestMintLeadWritesAParentlessLeadKeyAtTheCanonicalRoot(t *testing.T) {
 	}
 }
 
-func TestMintLeadRefusesARootOutsideGit(t *testing.T) {
+// TestMintLeadAcceptsAPlainFolderButNotABrokenRepository pins the plain-folder
+// fallback's boundary: a folder Git reports as no repository mints a lead
+// rooted at its canonical path, while a broken `.git` (Git fails for another
+// reason) still fails loudly instead of being treated as plain.
+func TestMintLeadAcceptsAPlainFolderButNotABrokenRepository(t *testing.T) {
 	useLeadProfile(t)
 	t.Setenv("WS_CACHE_HOME", filepath.Join(t.TempDir(), "cache"))
-	if _, err := NewAgentKeyStore().MintLead(t.TempDir()); err == nil {
-		t.Fatal("MintLead outside a git worktree should fail")
+	keys := NewAgentKeyStore()
+
+	plain := wstestutil.CanonicalTempDir(t)
+	if key, err := keys.MintLead(plain); err != nil || key == "" {
+		t.Fatalf("MintLead in a plain folder = %q (%v)", key, err)
+	}
+	if got, err := keys.LeadRoot(plain); err != nil || got != plain {
+		t.Fatalf("LeadRoot of a plain folder = %q (%v), want %q", got, err, plain)
+	}
+
+	broken := t.TempDir()
+	gitdir := "gitdir: " + filepath.Join(t.TempDir(), "missing") + "\n"
+	if err := os.WriteFile(filepath.Join(broken, ".git"), []byte(gitdir), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := keys.MintLead(broken); err == nil {
+		t.Fatal("MintLead under a broken .git should fail, not fall back to a plain folder")
+	}
+	if _, err := keys.LeadRoot(broken); err == nil {
+		t.Fatal("LeadRoot under a broken .git should fail, not fall back to a plain folder")
 	}
 }
 

@@ -86,7 +86,7 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 	if len(board.order) != 24 {
 		t.Fatalf("board holds %d topics", len(board.order))
 	}
-	out := frameWindowRegions(regions, nil, board)
+	out := frameWindowRegions(regions, nil, board, "")
 	full, win := regions[regionBoard], out[regionBoard]
 	if win.Hash != full.Hash || len(win.HTML) >= len(full.HTML)*3/5 {
 		t.Fatalf("windowed board: hash %q (full %q), %d of %d bytes", win.Hash, full.Hash, len(win.HTML), len(full.HTML))
@@ -128,13 +128,13 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 	}
 	// A board within the window, or one whose split units are not the
 	// region's own, is served whole.
-	if _, ok := windowBoard(string(full.HTML), board, 24); ok {
+	if _, ok := windowBoard(string(full.HTML), board, 0, 24); ok {
 		t.Error("a board within the window was windowed")
 	}
-	if _, ok := windowBoard(strings.Replace(string(full.HTML), "Section 0 of topic 23", "edited", 1), board, frameBoardWindow); ok {
+	if _, ok := windowBoard(strings.Replace(string(full.HTML), "Section 0 of topic 23", "edited", 1), board, 0, frameBoardWindow); ok {
 		t.Error("a board whose units differ from its region was windowed")
 	}
-	if _, ok := windowBoard(string(full.HTML), nil, frameBoardWindow); ok {
+	if _, ok := windowBoard(string(full.HTML), nil, 0, frameBoardWindow); ok {
 		t.Error("a board without units was windowed")
 	}
 }
@@ -299,7 +299,7 @@ func TestFrameWindowPage(t *testing.T) {
 		t.Fatalf("frame = %d", code)
 	}
 	pr := sharedRender(t, f, "livesession")
-	win := frameWindowRegions(pr.regions, pr.entries, pr.board)
+	win := frameWindowRegions(pr.regions, pr.entries, pr.board, "")
 	before := after
 	for _, name := range []string{regionBoard, regionEntries} {
 		w, full := string(win[name].HTML), string(pr.regions[name].HTML)

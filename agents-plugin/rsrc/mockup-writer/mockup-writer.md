@@ -87,6 +87,8 @@ and serves it from `/fs/mock/` inside an opaque-origin sandboxed iframe:
   files when `node` is available) and confirm every relative reference points
   to an allowlisted file inside the mockup folder.
 - Never paste mockup HTML bodies into your response.
+- Write the text mockup files and return their exact paths without committing;
+  the lead commits them immediately.
 - In your final Report, include:
   - the relative entry path (`ai-docs/assets/mockups/YYMMDD/<topic>/index.html`)
     and files written;

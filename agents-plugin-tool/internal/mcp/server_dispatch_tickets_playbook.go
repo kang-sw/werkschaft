@@ -174,12 +174,14 @@ func (s *Server) handleTicketsClose(id json.RawMessage, args, meta map[string]an
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	plain := s.rootIsPlain(root)
 	result, err := wsdoc.TicketsClose(root, s.gitRunner(), wsdoc.TicketCloseOptions{
 		Env:        s.environ(),
 		TicketStem: stem,
 		Status:     status,
 		Resolution: resolution,
 		Today:      time.Now().Format("2006-01-02"),
+		Plain:      plain,
 	})
 	if err != nil {
 		// The error branch must not drop result: TicketsClose populates
@@ -197,6 +199,10 @@ func (s *Server) handleTicketsClose(id json.RawMessage, args, meta map[string]an
 	text := formatTicketMutate("closed", result)
 	text += guard.text()
 	text += s.indexPiggyback(root, wsindex.OpClose, strings.TrimSuffix(filepath.Base(result.NewPath), ".md"), guard.override)
+	if plain {
+		// No branch to merge and no review watermark outside Git.
+		return toolTextResponse(id, text, nil)
+	}
 	if nudge := implementCloseMergeReviewNudge(s.gitClient(), root); nudge != "" {
 		text += "next_instruction: " + nudge + "\n"
 	}
@@ -279,11 +285,13 @@ func (s *Server) handleTicketsMove(id json.RawMessage, args, meta map[string]any
 	stem, _ := args["stem"].(string)
 	to, _ := args["to"].(string)
 	entry, _ := s.lookupSession(strings.TrimSpace(sessionKey)) // resolveToolRoot verified the key.
+	plain := s.rootIsPlain(root)
 	checkRoot := func() error {
 		// Native workers are parented; daemon-spawned workers instead have
 		// parentless delegate keys. resolveToolRoot pins both to entry.root;
 		// neither exemption asserts branch ownership or requires a lease.
-		if entry.parent != "" || entry.scope == roleDelegate {
+		// A plain folder has no branch, so no worker branch can occupy it.
+		if plain || entry.parent != "" || entry.scope == roleDelegate {
 			return nil
 		}
 		return guardOccupiedRoot(context.Background(), s.gitRunner(), root)
@@ -310,6 +318,7 @@ func (s *Server) handleTicketsMove(id json.RawMessage, args, meta map[string]any
 		TicketStem: stem,
 		To:         to,
 		SageReview: sageReview,
+		Plain:      plain,
 	})
 	if err != nil {
 		if result.PartialMutationNotice != "" {
@@ -511,7 +520,9 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 	var worktreeRoot string
 	if rootOverride != "" {
 		var err error
-		rootOverride, err = canonicalGitRoot(s.gitRunner(), rootOverride)
+		// Plain-aware, as the lead's own root is: a delegate or bootstrap
+		// render binds to a plain folder too.
+		rootOverride, err = canonicalSetupRoot(s.gitRunner(), rootOverride)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}

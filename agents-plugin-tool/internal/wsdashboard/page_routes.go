@@ -268,7 +268,9 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 		if readErr == nil && ok {
 			view, regions = *pr.view, pr.regions
 			if regions != nil {
-				regions = frameWindowRegions(regions, pr.entries, pr.board)
+				// Windowed per request on a clone; the shared render and
+				// its hashes stay canonical, whatever ?anchor= names.
+				regions = frameWindowRegions(regions, pr.entries, pr.board, r.URL.Query().Get("anchor"))
 			}
 			d.cache.holdFor(src.key, page, pageHandoffHold)
 		} else {

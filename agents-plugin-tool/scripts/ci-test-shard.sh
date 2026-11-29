@@ -21,6 +21,10 @@
 # module. Extra arguments after the shard selector are passed to `go test`
 # (for example -list to preview a shard without running tests).
 #
+# A test shard whose -run regex would exceed CI_TEST_SHARD_MAX_RUN_BYTES
+# (default 4000) compiles the package's test binary once and runs it in
+# batches, so no shard nears the Windows command-line limit as tests grow.
+#
 # -count=1 bypasses cached test results: CI restores GOCACHE, and a cached pass
 # would skip tests whose inputs go test cannot see (git subprocesses, the
 # runner's tools). The restored compile cache still applies.
@@ -157,6 +161,86 @@ select_pkg_test_names() {
   printf '%s\n' "${picked[@]}"
 }
 
+# Longest -run regex passed on one command line. Windows caps a whole command
+# line at 32767 chars, and go test re-passes the regex to the test binary, so a
+# shard whose regex is longer runs as batches through one compiled binary.
+max_run_bytes="${CI_TEST_SHARD_MAX_RUN_BYTES:-4000}"
+
+# Test flags (`go help testflag`) taking a value; -test.<name> on the binary.
+test_value_flags=" bench benchtime blockprofile blockprofilerate count coverprofile cpu cpuprofile fuzz fuzzminimizetime fuzztime list memprofile memprofilerate mutexprofile mutexprofilefraction outputdir parallel run shuffle skip timeout trace "
+test_bool_flags=" benchmem failfast fullpath short v "
+
+# run_test_batches PKG NAME... -- GO_TEST_ARGS...: compile PKG's test binary
+# once with GO_TEST_ARGS (build flags and vet apply; go test -c ignores test
+# flags), then run it from PKG's directory, as go test does, over batches of
+# NAMEs whose ^(...)$ regex stays within max_run_bytes. Every batch runs; the
+# exit status is the first failing batch's.
+run_test_batches() {
+  local pkg="$1"
+  shift
+  local names=()
+  while (( $# > 0 )) && [[ "$1" != -- ]]; do
+    names+=("$1")
+    shift
+  done
+  shift
+  local go_args=("$@")
+  local test_args=(-test.paniconexit0)
+  local arg name
+  while (( $# > 0 )); do
+    arg="$1"
+    shift
+    name="${arg#-}"
+    name="${name#-}"
+    name="${name%%=*}"
+    if [[ "$arg" != -* ]]; then
+      continue
+    elif [[ "$name" == json ]]; then
+      echo "ci-test-shard: -json is unsupported for a batched shard" >&2
+      exit 2
+    elif [[ "$test_bool_flags" == *" $name "* ]]; then
+      test_args+=("-test.${arg#"${arg%%[!-]*}"}")
+    elif [[ "$test_value_flags" == *" $name "* ]]; then
+      if [[ "$arg" == *=* ]]; then
+        test_args+=("-test.${arg#"${arg%%[!-]*}"}")
+      elif (( $# > 0 )); then
+        test_args+=("-test.$name=$1")
+        shift
+      fi
+    fi
+  done
+
+  # Callers run this under `||`, where set -e is off: check each step.
+  local tmp bin
+  tmp="$(mktemp -d)" || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  bin="$tmp/shard.test$(go env GOEXE)" || exit 1
+  go test -c -o "$bin" "${go_args[@]}" "$pkg" || exit $?
+
+  local status=0 batch="" batches=0 rc
+  local total="${#names[@]}"
+  local i=0
+  while (( i <= total )); do
+    name=""
+    (( i < total )) && name="${names[$i]}"
+    if [[ -n "$batch" ]] && { [[ -z "$name" ]] || (( ${#batch} + ${#name} + 5 > max_run_bytes )); }; then
+      batches=$((batches + 1))
+      echo "ci-test-shard: $pkg batch $batches ($(( ${#batch} + 4 )) B regex)" >&2
+      rc=0
+      (cd "$pkg" && "$bin" "${test_args[@]}" -test.run="^($batch)\$") || rc=$?
+      (( status == 0 )) && status=$rc
+      batch=""
+    fi
+    if [[ -n "$name" ]]; then
+      batch="${batch:+$batch|}$name"
+    fi
+    i=$((i + 1))
+  done
+  rm -rf "$tmp"
+  trap - EXIT
+  return "$status"
+}
+
 run_pkg_shard() {
   local pkg="$1"
   shift
@@ -174,7 +258,12 @@ run_pkg_shard() {
     done <<< "$selected"
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
-    exec go test -count=1 -timeout 30m -run "$pattern" "$@" "$pkg"
+    if (( ${#pattern} <= max_run_bytes )); then
+      exec go test -count=1 -timeout 30m -run "$pattern" "$@" "$pkg"
+    fi
+    local status=0
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m "$@" || status=$?
+    exit "$status"
   fi
   exec go test -count=1 -timeout 30m "$@" "$pkg"
 }

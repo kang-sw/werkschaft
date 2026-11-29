@@ -335,17 +335,20 @@ func (c *conv) canKick() bool {
 	if c.proc == nil && !c.r.publicationReady() {
 		return false
 	}
-	durable := c.r.durableProcess(c.rec.Backend)
+	// Send stamps c.rec.Sends/LastActiveAt from outside the loop under mu, so
+	// the loop reads the record through a copy taken under mu.
+	rec := c.record()
+	durable := c.r.durableProcess(rec.Backend)
 	if durable && (c.r.durableStopping.Load() || !c.r.startupReady() || c.r.exec.deferred.Load() && !c.r.exec.bound.Load()) {
 		return false
 	}
 	// A processless cutover session waits for BindExecJobs, which signals
 	// every inbox: its start would be refused (errExecNotBound).
-	if c.proc == nil && c.execNotBound(c.rec) != nil {
+	if c.proc == nil && c.execNotBound(rec) != nil {
 		return false
 	}
 	return !c.closed && !c.hidden && !c.quitting && !c.turn && !c.replaying &&
-		(len(c.steered) == 0 || durable && c.rec.DurableTurn != nil) && c.leverC == nil &&
+		(len(c.steered) == 0 || durable && rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
 }
 

@@ -456,7 +456,7 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
     results[version] = [];
     for (const x of [0.12, -0.10]) {
       reset();
-      screen.position.copy(origin).add(new THREE.Vector3(x, -0.19, 0.28));
+      screen.position.copy(origin).add(new THREE.Vector3(x, -0.10, 0.28));
       const middle = target.position.clone().lerp(screen.position, 0.5);
       assert.equal(aim.apply(vrm, read, target, 0.5, 0), true);
       assert.ok(target.position.distanceTo(middle) < 1e-9, "the target blends with the previous gaze");
@@ -467,9 +467,11 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
       assert.ok(target.position.equals(screen.position), "full weight aims at the new center in the current frame");
       const look = forward();
       const ray = screen.position.clone().sub(eyeMid());
-      assert.ok(Math.sign(look.x) === Math.sign(x) && look.y < -0.3, "yaw and pitch turn toward the screen");
+      const headPitch = Math.asin(-look.y) / DEG;
+      assert.ok(Math.sign(look.x) === Math.sign(x) && headPitch > 0 && headPitch <= 22.01,
+        "the face turns toward the screen without bowing");
       const eyeShare = look.angleTo(ray) / DEG;
-      assert.ok(eyeShare >= 7 && eyeShare < 9.5, `VRM ${version} reserves downward motion for the eyes (${eyeShare}°)`);
+      assert.ok(eyeShare > 7 && eyeShare < 10.5, `VRM ${version} uses the authored eye range (${eyeShare}°)`);
       results[version].push(look);
       aim.convergeEyes(vrm, target, 1.5);
       for (const raw of rawEyes.values()) {
@@ -483,8 +485,17 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
     screen.position.copy(origin).add(new THREE.Vector3(0.3, -0.55, -0.12));
     assert.equal(aim.apply(vrm, read, target, 1, 0.23), true);
     const look = forward();
-    assert.ok(Math.abs(Math.atan2(look.x, look.z)) <= 36.01 * DEG);
-    assert.ok(Math.asin(-look.y) <= 42.01 * DEG);
+    const yaw = Math.atan2(look.x, look.z) / DEG;
+    assert.ok(yaw > 36 && yaw <= 42.01, "horizontal turning uses the wider range and stops at its cap");
+    assert.ok(Math.asin(-look.y) <= 22.01 * DEG, "a low target cannot pull the face past the pitch cap");
+    vrm.lookAt.applier.rangeMapVerticalDown.outputScale = 35;
+    aim.convergeEyes(vrm, target, 1);
+    const toHead = head.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const raw of rawEyes.values()) {
+      const localEye = new THREE.Vector3(0, 0, sign).applyQuaternion(raw.getWorldQuaternion(new THREE.Quaternion())).applyQuaternion(toHead);
+      assert.ok(Math.abs(Math.asin(-localEye.y) / DEG - 12) < 0.01,
+        "the phone gaze caps look-down even when the model allows more rotation");
+    }
     delete vrm.humanoid.getRawBoneNode;
     assert.doesNotThrow(() => aim.convergeEyes(vrm, target, 1));
     const local = screen.worldToLocal(target.position.clone());
@@ -492,6 +503,42 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
     assert.equal(allocations, initialAllocations, "gaze uses only its preallocated scratch objects");
   }
   for (const [i, gaze] of results["0"].entries()) assert.ok(gaze.distanceTo(results["1"][i]) < 1e-9);
+});
+
+test("disposing the avatar resets the phone gaze solver before the next VRM", async () => {
+  const THREE = await loadThree();
+  const { C } = loadModules([...TAP_MODS, "vrm-expr", "vrm-avatar"]);
+  const first = makeBustVrm(THREE, "1"), next = makeBustVrm(THREE, "0");
+  const lookTarget = new THREE.Object3D();
+  const state = {
+    vrm: first, lookTarget, runtime: { THREE },
+    coLead: { getPhoneScreenWorld: (out, x = 0, y = 0) => out.set(x, 1.3 + y, 0.25) }
+  };
+  const createPhoneGaze = C.vrmPhoneTap.createPhoneGaze;
+  let instances = 0, eyePasses = 0;
+  C.vrmPhoneTap.createPhoneGaze = runtime => {
+    instances++;
+    const solver = createPhoneGaze(runtime);
+    const converge = solver.convergeEyes;
+    solver.convergeEyes = (...args) => {
+      eyePasses++;
+      return converge(...args);
+    };
+    return solver;
+  };
+  const avatar = C.vrmAvatar.create({ state });
+
+  assert.equal(avatar.aimAtPhone(1), true);
+  avatar.convergePhoneEyes(1);
+  assert.equal(instances, 1);
+  assert.equal(eyePasses, 1);
+
+  avatar.disposeVrmState();
+  state.vrm = next;
+  avatar.convergePhoneEyes(1);
+  assert.equal(eyePasses, 1, "the disposed solver cannot run on the next VRM");
+  assert.equal(avatar.aimAtPhone(1), true);
+  assert.equal(instances, 2, "the next VRM starts with a fresh solver");
 });
 
 test("phone gaze reaches the rendered screen before LookAt in the same frame", async () => {

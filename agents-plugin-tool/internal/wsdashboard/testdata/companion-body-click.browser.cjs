@@ -368,7 +368,7 @@ async function checkNarrowEntry(ctx, label, panels) {
       await until(() => knocks.length >= n + 1, `${label} first knock POST`);
       await waitMessenger(page, true, `${label} first body click`);
       const first = knocks[n];
-      assert.ok(['knock_startle', 'wakeup_jolt'].includes(first.kind), `${label}: first knock kind ${JSON.stringify(first)}`);
+      assert.equal(first.kind, 'knock_startle', `${label}: first knock while awake`);
       const openState = await page.evaluate(() => ({
         expanded: document.querySelector('.ws-companion-character').getAttribute('aria-expanded'),
         rings: document.querySelectorAll('.ws-companion-knock-fx > *').length
@@ -595,6 +595,18 @@ async function checkNarrowEntry(ctx, label, panels) {
       await composeGrid(browser, path.join(shots, '04-body-hover-pill-ko.png'),
         '(1826)=a body hover pill (ko): the docked body names its toggle', pillPanels);
     }
+    // Explicit doze exercises the localized wake cue with the real rig.
+    await ko.page.evaluate(() => window.WsCompanion.setCoLeadBeat('sleepy'));
+    await ko.page.waitForFunction(() => window.WsCompanion.getCoLeadState().activity === 'sleepy');
+    n = ko.knocks.length;
+    const wakeWord = await ko.page.evaluate(() => {
+      document.querySelector('.ws-companion-character').click();
+      return document.querySelector('.ws-knock-word.is-wake')?.textContent;
+    });
+    await until(() => ko.knocks.length >= n + 1, 'sleepy knock POST');
+    assert.equal(ko.knocks[n].kind, 'wakeup_jolt', 'a sleeping rig wakes on knock');
+    assert.equal(wakeWord, '화들짝!', 'the wake ripple uses the localized cue');
+    await waitMessenger(ko.page, false, 'sleepy knock closes messenger');
     await ko.context.close();
 
     assert.deepEqual(errors.page, [], `unexpected page errors: ${errors.page}`);

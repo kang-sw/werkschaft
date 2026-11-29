@@ -284,10 +284,11 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, fmt.Errorf("mint the companion session key: %w", err)
 		}
 	} else if lead != nil {
-		// A lead key lives at the canonical git root, which is then the
-		// session's root: its registration and session record must agree.
+		// A lead key lives at the canonical setup root (a git root or a plain
+		// folder), which is then the session's root: its registration and
+		// session record must agree.
 		if root, err = r.opts.LeadKeys.LeadRoot(root); err != nil {
-			return State{}, badRequest("a lead session needs a git worktree: %v", err)
+			return State{}, badRequest("a lead session needs a git worktree or a plain folder: %v", err)
 		}
 		if key, err = r.opts.LeadKeys.MintLead(root); err != nil {
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)

@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft — Working with Slices</title>
+<meta name="description" content="Werkschaft — Working with Slices. Heavily opinionated ADE. Unified mental model. Vendor-free.">
+<link rel="icon" href="./werkschaft-mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./stage-real.css">
+<link rel="stylesheet" href="./stage-board.css">
+<link rel="stylesheet" href="./features.css">
+<link rel="stylesheet" href="./download.css">
+</head>
+<body id="top">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <!-- Landing icons -->
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-dl" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 4v11M7 11l5 5 5-5M5 20h14"/></symbol>
+  <!-- Real Werkschaft dashboard & whiteboard sprites -->
+  <symbol id="ws-menu" viewBox="0 0 16 16"><path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4"/></symbol>
+  <symbol id="ws-search" viewBox="0 0 16 16"><circle cx="7.1" cy="7.1" r="4.3"/><path d="M10.3 10.3l3.2 3.2"/></symbol>
+  <symbol id="ws-branch" viewBox="0 0 16 16"><circle cx="4.5" cy="3.6" r="1.5"/><circle cx="4.5" cy="12.4" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.1v5.8M11.5 7.5c0 2.6-3.2 2.4-7 3.4"/></symbol>
+  <symbol id="ws-repo" viewBox="0 0 16 16"><path d="M3.5 2.5h8.5v9H5a1.5 1.5 0 0 0-1.5 1.5z"/><path d="M3.5 13a1.5 1.5 0 0 0 1.5 1.5h7v-3"/><path d="M6 5h4"/></symbol>
+  <symbol id="ws-ticket" viewBox="0 0 16 16"><path d="M2.5 4.8a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1.7a1.5 1.5 0 0 0 0 3v1.7a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V9.5a1.5 1.5 0 0 0 0-3z"/><path d="M10.2 4.6v1.2M10.2 7.4v1.2M10.2 10.2v1.2"/></symbol>
+  <symbol id="ws-layers" viewBox="0 0 16 16"><path d="M8 2.2 14 5.4 8 8.6 2 5.4z"/><path d="M2 8.4l6 3.2 6-3.2M2 11.2l6 3.2 6-3.2"/></symbol>
+  <symbol id="ws-grid" viewBox="0 0 16 16"><rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1"/><rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1"/><rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1"/></symbol>
+  <symbol id="ws-term" viewBox="0 0 16 16"><rect x="2" y="2.8" width="12" height="10.4" rx="2"/><path d="M4.8 6.4L7.2 8 4.8 9.6M8.4 9.8h2.8"/></symbol>
+  <symbol id="ws-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.6"/><path d="M2.6 8h10.8M8 2.4c1.8 1.6 1.8 9.6 0 11.2M8 2.4c-1.8 1.6-1.8 9.6 0 11.2"/></symbol>
+  <symbol id="ws-house" viewBox="0 0 16 16"><path d="M2.6 7.4L8 2.8l5.4 4.6"/><path d="M4.2 6.6v6.2h7.6V6.6"/></symbol>
+  <symbol id="ws-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1"/><circle cx="8" cy="8" r="4.6"/><path d="M8 1.5v1.9M8 12.6v1.9M1.5 8h1.9M12.6 8h1.9M3.4 3.4l1.3 1.3M11.3 11.3l1.3 1.3M3.4 12.6l1.3-1.3M11.3 4.7l1.3-1.3"/></symbol>
+  <symbol id="ws-agents" viewBox="0 0 16 16"><rect x="3" y="5.6" width="10" height="7.4" rx="2"/><path d="M8 5.6V3.4M1.6 8.6v2M14.4 8.6v2M6.2 11h3.6"/><circle cx="8" cy="2.6" r="0.8"/><circle cx="6" cy="8.6" r="0.7"/><circle cx="10" cy="8.6" r="0.7"/></symbol>
+  <symbol id="ws-robot" viewBox="0 0 16 16"><path d="M8 2.2v2"/><circle cx="8" cy="1.8" r=".9" fill="currentColor" stroke="none"/><rect x="2.8" y="4.6" width="10.4" height="8.4" rx="2.4"/><circle cx="6" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="1.05" fill="currentColor" stroke="none"/><path d="M1.2 8v2.2M14.8 8v2.2"/></symbol>
+  <symbol id="ws-person" viewBox="0 0 16 16"><circle cx="8" cy="5.3" r="2.6"/><path d="M3.2 13.6c.5-2.6 2.4-4.1 4.8-4.1s4.3 1.5 4.8 4.1"/></symbol>
+  <symbol id="ws-chev" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></symbol>
+  <symbol id="ws-send" viewBox="0 0 16 16"><path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/><path d="M7.6 9.1l5.9-6.3"/></symbol>
+  <symbol id="ws-star" viewBox="0 0 16 16"><path fill="currentColor" stroke="none" d="M8 1.9l1.8 3.8 4.1.5-3 2.9.8 4.1L8 11.2l-3.7 2 .8-4.1-3-2.9 4.1-.5z"/></symbol>
+  <symbol id="ws-pause" viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9"/></symbol>
+  <symbol id="ws-pen" viewBox="0 0 16 16"><path d="M10.4 2.8l2.8 2.8-7.6 7.6H2.8v-2.8z"/></symbol>
+  <symbol id="ws-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.1L13 4.6"/></symbol>
+  <symbol id="ws-mail-open" viewBox="0 0 16 16"><path d="M2 7.2L8 3l6 4.2V12a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12z"/><path d="M2.6 7.8L8 11l5.4-3.2"/></symbol>
+  <symbol id="ws-st-discuss" viewBox="0 0 16 16"><path d="M13.2 7.5c0 2.6-2.3 4.5-5.2 4.5-.7 0-1.4-.1-2-.3L3 12.9l.8-2.5c-.6-.8-1-1.8-1-2.9C2.8 4.9 5.1 3 8 3s5.2 1.9 5.2 4.5z"/></symbol>
+  <symbol id="ws-st-impl" viewBox="0 0 16 16"><circle cx="8" cy="9.1" r="4.9"/><path d="M8 6.6v2.5l1.7 1.1M6.3 2.2h3.4M8 2.2v2"/></symbol>
+  <symbol id="ws-st-confirm" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.7" stroke-dasharray="2.6 1.9"/><path d="M5.6 8.2l1.7 1.6 3.1-3.3"/></symbol>
+  <symbol id="ws-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8"/><path d="M8 4.8V8l2.2 1.4"/></symbol>
+  <symbol id="ws-gauge" viewBox="0 0 16 16"><path d="M2.6 11.4a6 6 0 1 1 10.8 0"/><path d="M8 9.6l2.6-3.2"/><circle cx="8" cy="10.2" r="1.2"/></symbol>
+  <symbol id="ws-cpu" viewBox="0 0 16 16"><rect x="4.2" y="4.2" width="7.6" height="7.6" rx="1.4"/><path d="M6.2 2v2.2M9.8 2v2.2M6.2 11.8V14M9.8 11.8V14M2 6.2h2.2M2 9.8h2.2M11.8 6.2H14M11.8 9.8H14"/></symbol>
+  <symbol id="ws-history" viewBox="0 0 16 16"><path d="M2.8 8a5.2 5.2 0 1 0 1.6-3.8"/><path d="M2.6 2.6v2.6h2.6M8 5.2V8l2 1.4"/></symbol>
+  <symbol id="i-biarrow" viewBox="0 0 20 12"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M5 2.5L1.5 6 5 9.5M15 2.5L18.5 6 15 9.5M2 6h16"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="site-nav">
+  <div class="nav-in">
+    <a class="brand nav-brand" href="#top" aria-label="Werkschaft">
+      <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="124" height="26">
+      <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="124" height="26">
+    </a>
+    <nav class="links" data-i18n-aria="nav.aria" aria-label="Primary">
+      <a href="./index.html" aria-current="page" data-i18n="nav.home">Home</a>
+      <a href="./docs.html" data-i18n="nav.docs">Docs</a>
+      <a href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
+    </nav>
+    <div class="nav-act">
+      <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ko" aria-pressed="false">KO</button>
+      </div>
+      <button type="button" class="seg-btn" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="Switch theme">
+        <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label" data-i18n="theme.light">Light</span>
+      </button>
+      <a class="btn btn-ghost gh" href="https://github.com/kang-sw/devenv" target="_blank" rel="noopener">
+        <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero" id="hero">
+    <div class="hero-gate" id="hero-gate">
+      <div class="hero-gate-sticky" id="hero-gate-sticky">
+        <div class="hero-aura-clip" aria-hidden="true">
+          <div class="hero-gate-aura"></div>
+        </div>
+        <div class="hero-copy wrap" id="hero-copy">
+          <h1 class="hero-ci">
+            <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="335" height="70">
+            <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="335" height="70">
+          </h1>
+          <p class="slogan">Working with Slices</p>
+          <ul class="thesis" data-i18n-aria="hero.thesis.aria" aria-label="Core principles">
+            <li data-i18n="hero.l1">Heavily opinionated ADE</li>
+            <li data-i18n="hero.l2">Unified mental model</li>
+            <li data-i18n="hero.l3">Vendor-free</li>
+          </ul>
+          <div class="cta">
+            <a class="btn btn-primary btn-lg" id="hero-cta" href="#download">
+              <svg class="ic" aria-hidden="true"><use href="#i-dl"/></svg>
+              <span id="hero-cta-t">Download for macOS</span>
+              <span class="cta-ver" id="hero-ver">v0.53.2</span>
+            </a>
+            <a class="btn btn-soft btn-lg" href="https://github.com/kang-sw/devenv" target="_blank" rel="noopener">
+              <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg>
+              <span>GitHub</span>
+            </a>
+          </div>
+        </div>
+        <a class="hero-scroll" href="#stage" data-i18n-aria="hero.scroll.aria" aria-label="Scroll to workspace preview">
+          <span data-i18n="hero.scroll">Scroll</span>
+          <span class="scroll-stem" aria-hidden="true"></span>
+          <svg class="scroll-chev" aria-hidden="true"><use href="#ws-chev"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="stage-outer wrap">
+    <div class="stage" id="stage" data-i18n-aria="st.aria" aria-label="Product preview">
+      <div class="ws-stage-app" id="ws-stage-app" data-mobile-tab="board">
+        <div class="top">
+          <div class="top-left">
+            <button type="button" class="back" id="ws-railbtn" aria-expanded="false" aria-controls="ws-rail" data-i18n-aria="ws.rail.toggle" aria-label="Toggle sessions rail"><svg class="i" aria-hidden="true"><use href="#ws-menu"/></svg></button>
+            <div class="tph tph-id"><div class="tph-c"><span class="tph-r1" id="ws-top-proj">acme-api</span><span class="sname"><span class="snm lbl" id="ws-top-sess">oauth-refresh</span></span></div></div>
+            <div class="tph tph-branch"><span class="worktree-branch"><svg class="i" aria-hidden="true"><use href="#ws-branch"/></svg><span class="wbr-tx" id="ws-top-branch">impl/develop/oauth-refresh</span></span></div>
+            <button type="button" class="tph tph-hs" id="ws-top-hs-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="ws-usage-pop"><span class="hb" id="ws-top-hb" data-h="claude" aria-hidden="true"><i class="hbr"></i></span><span class="host sse" id="ws-top-host"><span class="dot"></span><span id="ws-top-hname">Claude</span></span></button>
+          </div>
+          <div class="top-center"><div class="tkqs-btn" role="presentation"><svg class="i" aria-hidden="true"><use href="#ws-search"/></svg><span class="tkqs-ph" data-i18n="ws.search">Search sessions, tickets, files…</span><kbd class="tkqs-kbd">Ctrl+K</kbd></div></div>
+          <div class="top-right">
+            <span class="dr-handle"><svg class="i" aria-hidden="true"><use href="#ws-ticket"/></svg><span data-i18n="ws.h.tickets">Tickets</span><b class="dr-n">4</b></span>
+            <span class="dr-handle"><svg class="i" aria-hidden="true"><use href="#ws-branch"/></svg><span>Git</span><b class="dr-n">+2</b></span>
+            <span class="dr-handle dr-workpanel"><svg class="i" aria-hidden="true"><use href="#ws-layers"/></svg><span data-i18n="ws.h.panel">Workpanel</span></span>
+          </div>
+        </div>
+        <div class="dbody">
+          <div class="rscrim" id="ws-rscrim" aria-hidden="true"></div>
+          <aside class="rail" id="ws-rail" data-i18n-aria="ws.rail.title" aria-label="Sessions">
+            <div class="rhd"><span data-i18n="ws.rail.title">Sessions</span><span class="rsp"></span><span class="chip">3</span></div>
+            <div class="rlist" id="ws-rlist"></div>
+          </aside>
+          <div class="stage-well">
+            <div class="ws-mtabs" role="tablist" data-i18n-aria="ws.mtab.aria" aria-label="Pane switcher">
+              <button type="button" role="tab" data-mtab="board" aria-selected="true" data-i18n="ws.tab.board">Whiteboard</button>
+              <button type="button" role="tab" data-mtab="convo" aria-selected="false" data-i18n="ws.tab.convo">Conversation</button>
+            </div>
+            <div class="dgrid live" id="ws-dgrid">
+              <div class="convo-pane">
+                <div class="agisland" data-mode="compact" id="ws-agisland" data-i18n-aria="ws.hud.aria" aria-label="Active agents">
+                  <div class="agcompact"><div class="hud-canvas">
+                    <svg class="hud-lines" viewBox="0 0 88 54" aria-hidden="true"><path d="M44 24 V31 H18 V35 M44 31 H70 V35"/></svg>
+                    <div class="hud-roots"><div class="tree-node">
+                      <span class="hud-node" data-state="thinking" title="Lead · Claude Code"><span class="hud-emblem" data-h="claude">Cl</span><span class="hud-ring"></span></span>
+                      <div class="tree-kids">
+                        <span class="hud-node" data-state="tool" title="worker-auth · Codex"><span class="hud-emblem" data-h="codex">Co</span><span class="hud-ring"></span></span>
+                        <span class="hud-node" data-state="idle" title="review-diff · Antigravity"><span class="hud-emblem" data-h="agy">Ag</span><span class="hud-ring"></span></span>
+                      </div>
+                    </div></div>
+                  </div></div>
+                </div>
+                <div class="convo" id="ws-convo"></div>
+                <div class="composer">
+                  <div class="cbadges"><span class="sbadge" id="ws-sbadge"><span class="spin" aria-hidden="true"></span><svg class="i" aria-hidden="true"><use href="#ws-agents"/></svg><span class="slabel" id="ws-sbadge-lbl">2</span><span class="sword" data-i18n="ws.sub.running">running</span></span></div>
+                  <div class="sb-top"><div class="sb-ctx" id="ws-ctx-meter"><span class="sb-pct" id="ws-ctx-pct">28%</span><div class="sb-bar" aria-hidden="true"><i class="fill" id="ws-ctx-fill" style="width:28%"></i><u class="m-soft" style="left:65%"></u></div><span class="sb-tok" id="ws-ctx-tok">56k / 200k</span></div></div>
+                  <div class="cchips" id="ws-cchips"></div>
+                  <div class="crow"><div class="cfield" id="ws-cfield" data-i18n="ws.composer.ph">Steer lead or answer on whiteboard…</div><button type="button" class="csend" id="ws-csend" data-i18n-aria="ws.composer.send" aria-label="Send"><svg class="i" aria-hidden="true"><use href="#ws-send"/></svg></button></div>
+                  <div class="fpills">
+                    <span class="fpill"><svg class="i" aria-hidden="true"><use href="#ws-cpu"/></svg><span id="ws-pill-model">claude-opus-4</span></span>
+                    <span class="fpill"><svg class="i" aria-hidden="true"><use href="#ws-gauge"/></svg><span id="ws-pill-effort">high</span></span>
+                  </div>
+                </div>
+              </div>
+              <div class="bcol" id="ws-bcol">
+                <div class="board-toolbar"><div class="board-toolbar-face"><div class="board-tools">
+                  <button type="button" class="board-action board-overview" id="ws-ov-btn" aria-pressed="false" data-i18n-aria="ws.tb.overview" aria-label="Board overview"><svg class="li" aria-hidden="true"><use href="#ws-grid"/></svg></button>
+                  <div class="board-stack">
+                    <div class="board-acts"><span class="board-action"><svg class="li" aria-hidden="true"><use href="#ws-term"/></svg><span class="term-arrow">▾</span></span><span class="board-action"><svg class="li" aria-hidden="true"><use href="#ws-globe"/></svg></span><span class="board-acts-vdiv" aria-hidden="true"></span></div>
+                    <div class="board-state-filter" role="radiogroup" data-i18n-aria="ws.tb.filter" aria-label="Topic state filter"><div class="board-state-meta" id="ws-state-meta"></div><div class="board-state-pipeline" id="ws-state-pipe"></div></div>
+                  </div>
+                </div></div></div>
+                <div class="r-board" id="ws-board"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Real 26px Bottom Status Bar with interactive Multi-Harness Usage Pill -->
+        <footer class="shell-bottom" data-i18n-aria="ws.bot.aria" aria-label="Status bar">
+          <div class="bot-left">
+            <span class="bot-btn"><svg class="i" aria-hidden="true"><use href="#ws-house"/></svg><span class="bot-lbl" data-i18n="ws.bot.home">Home</span></span>
+            <span class="bot-btn"><svg class="i" aria-hidden="true"><use href="#ws-gear"/></svg><span class="bot-lbl" data-i18n="ws.bot.settings">Settings</span></span>
+            <span class="bot-local"><i aria-hidden="true"></i><code>127.0.0.1</code></span>
+          </div>
+          <div class="bot-right">
+            <button type="button" class="usage-toggle" id="ws-usage-btn" aria-haspopup="dialog" aria-expanded="false" aria-controls="ws-usage-pop">
+              <span class="usage-bar-items" id="ws-usage-bar"></span>
+            </button>
+          </div>
+        </footer>
+
+        <!-- Real-DOM Multi-Account Slot & Plan Usage Popover (.rpop.usage-pop) -->
+        <div class="rpop usage-pop" id="ws-usage-pop" role="dialog" data-i18n-aria="ws.up.title" aria-label="Plan usage" hidden>
+          <div class="up-hd">
+            <span class="up-title" data-i18n="ws.up.title">Plan usage</span>
+            <span class="up-sync"><span class="up-sdot" aria-hidden="true"></span><span data-i18n="ws.up.live">Live</span></span>
+            <span class="up-rsp"></span>
+            <span class="up-subhint" data-i18n="ws.up.hint">Click a slot to switch account</span>
+            <button type="button" class="usage-close" id="ws-usage-close" data-i18n-aria="ws.up.close" aria-label="Close">×</button>
+          </div>
+          <div class="up-scroll">
+            <div class="up-cgrid" id="ws-up-charts"></div>
+            <div class="up-rows" id="ws-up-rows"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- Piece 2: Core 3 Pillars + 1-Row Architecture Flow -->
+  <section class="sec wrap" id="architecture" aria-labelledby="arch-h">
+    <h2 class="sec-h" id="arch-h" data-i18n="arch.title">Architecture</h2>
+
+    <div class="pillars">
+      <article class="pillar">
+        <div class="pillar-hd">
+          <span class="pillar-num" aria-hidden="true">01</span>
+          <h3 data-i18n="arch.p1.t">Heavily opinionated ADE</h3>
+        </div>
+        <ul class="pillar-list">
+          <li data-i18n="arch.p1.b1">Aggressive compaction tuned to each model's peak-efficiency window</li>
+          <li data-i18n="arch.p1.b2">Purpose-built Git worktree and artifact management</li>
+        </ul>
+      </article>
+
+      <article class="pillar">
+        <div class="pillar-hd">
+          <span class="pillar-num" aria-hidden="true">02</span>
+          <h3 data-i18n="arch.p2.t">Unified mental model</h3>
+        </div>
+        <ul class="pillar-list">
+          <li data-i18n="arch.p2.b1">Shared whiteboard aligning developer and agent mental models</li>
+          <li data-i18n="arch.p2.b2">Persistent second brain independent of chat context</li>
+        </ul>
+      </article>
+
+      <article class="pillar">
+        <div class="pillar-hd">
+          <span class="pillar-num" aria-hidden="true">03</span>
+          <h3 data-i18n="arch.p3.t">Vendor-free</h3>
+        </div>
+        <ul class="pillar-list">
+          <li data-i18n="arch.p3.b1">Unified execution and subagent engine over existing CLI subscriptions</li>
+          <li data-i18n="arch.p3.b2">Local-only architecture free from vendor lock-in or cloud proxies</li>
+        </ul>
+      </article>
+    </div>
+
+    <div class="arch-flow" role="group" data-i18n-aria="arch.flow.aria" aria-label="Execution flow">
+      <div class="af-node">
+        <span class="af-t" data-i18n="arch.f1.t">Developer</span>
+      </div>
+      <span class="af-conn" aria-hidden="true"><svg class="af-arr"><use href="#i-biarrow"/></svg></span>
+      <div class="af-node">
+        <span class="af-t" data-i18n="arch.f2.t">Whiteboard</span>
+      </div>
+      <span class="af-conn" aria-hidden="true"><svg class="af-arr"><use href="#i-biarrow"/></svg></span>
+      <div class="af-node af-core">
+        <span class="af-t" data-i18n="arch.f3.t">Werkschaft Engine</span>
+        <span class="af-sub" data-i18n="arch.f3.s">Worktrees · Subagents · Review</span>
+      </div>
+      <span class="af-conn" aria-hidden="true"><svg class="af-arr"><use href="#i-biarrow"/></svg></span>
+      <div class="af-node">
+        <span class="af-t" data-i18n="arch.f4.t">CLI Subscription Adapters</span>
+        <span class="af-sub" data-i18n="arch.f4.s">Claude Code · Codex · Antigravity · Pi</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Piece 3: Core Features Sticky Scrollytelling Showcase -->
+  <section class="sec wrap" id="features" aria-labelledby="feat-h">
+    <div class="feat-head">
+      <h2 class="sec-h" id="feat-h" data-i18n="feat.title">Core Features</h2>
+      <span class="feat-scroll-hint" data-i18n="feat.scroll">Scroll to explore</span>
+    </div>
+
+    <div class="feat-deck">
+      <div class="feat-rail" id="feat-rail">
+        <span class="feat-rail-fill" aria-hidden="true"></span>
+        <div class="feat-chapters" role="list" data-i18n-aria="feat.tabs.aria" aria-label="Core features">
+          <button type="button" class="feat-chap" id="feat-chap-1" role="listitem" data-step="0" aria-current="step" aria-controls="feat-panel-1" data-chrome-path="acme-api / whiteboard" data-chrome-meta="feat.1.meta" data-title-key="feat.1.t">
+            <span class="feat-thd"><span class="feat-num" aria-hidden="true">01</span><span class="feat-tt" data-i18n="feat.1.t">Whiteboard &amp; Decision Queue</span></span>
+            <span class="feat-tsum" data-i18n="feat.1.sum">Policy calls surface on a shared board; technical defaults auto-settle</span>
+            <span class="feat-pts"><span class="feat-pt" data-i18n="feat.1.b1">Numbered (nn) policy cards alongside live artifact panels</span><span class="feat-pt" data-i18n="feat.1.b2">Technical defaults auto-settled so only owner calls queue up</span></span>
+          </button>
+          <button type="button" class="feat-chap" id="feat-chap-2" role="listitem" data-step="1" aria-current="false" aria-controls="feat-panel-2" data-chrome-path="acme-api / subagents" data-chrome-meta="feat.2.meta" data-title-key="feat.2.t">
+            <span class="feat-thd"><span class="feat-num" aria-hidden="true">02</span><span class="feat-tt" data-i18n="feat.2.t">Cross-Harness Subagent Engine</span></span>
+            <span class="feat-tsum" data-i18n="feat.2.sum">Spawn and coordinate subagents across Claude, Codex, Antigravity, and Pi</span>
+            <span class="feat-pts"><span class="feat-pt" data-i18n="feat.2.b1">Tier-routed agent.spawn children across harnesses with async mailbox handoffs</span><span class="feat-pt" data-i18n="feat.2.b2">Live 5H/7D quota meters and instant multi-account slot hot-swap</span></span>
+          </button>
+          <button type="button" class="feat-chap" id="feat-chap-3" role="listitem" data-step="2" aria-current="false" aria-controls="feat-panel-3" data-chrome-path="acme-api / worktrees" data-chrome-meta="feat.3.meta" data-title-key="feat.3.t">
+            <span class="feat-thd"><span class="feat-num" aria-hidden="true">03</span><span class="feat-tt" data-i18n="feat.3.t">Worktree-Isolated Slices</span></span>
+            <span class="feat-tsum" data-i18n="feat.3.sum">Pooled worktrees keep root clean on develop with zero branch collisions</span>
+            <span class="feat-pts"><span class="feat-pt" data-i18n="feat.3.b1">Pooled worktree.acquire checkouts per task on impl/develop/*</span><span class="feat-pt" data-i18n="feat.3.b2">Root permanently clean on develop with pre-merge conflict checks</span></span>
+          </button>
+          <button type="button" class="feat-chap" id="feat-chap-4" role="listitem" data-step="3" aria-current="false" aria-controls="feat-panel-4" data-chrome-path="acme-api / review-gate" data-chrome-meta="feat.4.meta" data-title-key="feat.4.t">
+            <span class="feat-thd"><span class="feat-num" aria-hidden="true">04</span><span class="feat-tt" data-i18n="feat.4.t">Independent Review &amp; Release Gate</span></span>
+            <span class="feat-tsum" data-i18n="feat.4.sum">Cross-model adversarial review and append-only release watermarks</span>
+            <span class="feat-pts"><span class="feat-pt" data-i18n="feat.4.b1">Cross-model APPROVE / REQUEST_CHANGES verdict and severity gates</span><span class="feat-pt" data-i18n="feat.4.b2">Append-only watermark verifying base..develop is clear before release</span></span>
+          </button>
+          <button type="button" class="feat-chap" id="feat-chap-5" role="listitem" data-step="4" aria-current="false" aria-controls="feat-panel-5" data-chrome-path="acme-api / companion" data-chrome-meta="feat.5.meta" data-title-key="feat.5.t">
+            <span class="feat-thd"><span class="feat-num" aria-hidden="true">05</span><span class="feat-tt" data-i18n="feat.5.t">VRM Lead Companion</span></span>
+            <span class="feat-tsum" data-i18n="feat.5.sum">Live 3D VRM companion reacting to agent turns, mail, and alerts</span>
+            <span class="feat-pts"><span class="feat-pt" data-i18n="feat.5.b1">Real-time facial expressions and desk choreography synced to session state</span><span class="feat-pt" data-i18n="feat.5.b2">Swappable VRM 1.0 avatars with custom motion clips in Control Rig Studio</span></span>
+          </button>
+        </div>
+      </div>
+
+      <div class="feat-stage-wrap">
+        <div class="feat-stage" data-i18n-aria="feat.preview.aria" aria-label="Feature workspace preview">
+          <div class="fs-micro">
+            <span class="fs-step-idx" id="fs-step-num">01 / 05</span>
+            <span class="fs-step-title" id="fs-step-title" data-i18n="feat.1.t">Whiteboard &amp; Decision Queue</span>
+            <div class="fs-dots" role="group" data-i18n-aria="feat.jump.aria" aria-label="Jump to feature">
+              <button type="button" class="fs-dot-btn" data-jump="0" aria-pressed="true" data-i18n-aria="feat.1.t" aria-label="Whiteboard &amp; Decision Queue"></button>
+              <button type="button" class="fs-dot-btn" data-jump="1" aria-pressed="false" data-i18n-aria="feat.2.t" aria-label="Cross-Harness Subagent Engine"></button>
+              <button type="button" class="fs-dot-btn" data-jump="2" aria-pressed="false" data-i18n-aria="feat.3.t" aria-label="Worktree-Isolated Slices"></button>
+              <button type="button" class="fs-dot-btn" data-jump="3" aria-pressed="false" data-i18n-aria="feat.4.t" aria-label="Independent Review &amp; Release Gate"></button>
+              <button type="button" class="fs-dot-btn" data-jump="4" aria-pressed="false" data-i18n-aria="feat.5.t" aria-label="VRM Lead Companion"></button>
+            </div>
+          </div>
+          <div class="fs-bar">
+            <span class="fs-path"><span class="fs-dot" aria-hidden="true"></span><span id="fs-chrome-path">acme-api / whiteboard</span></span>
+            <span class="fs-meta" id="fs-chrome-meta" data-i18n="feat.1.meta">1 policy open</span>
+          </div>
+
+          <div class="fs-well" id="fs-well"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Piece 4: Download & Honest Signing Posture -->
+  <section class="sec wrap" id="download" aria-labelledby="dl-h">
+    <div class="dl-head">
+      <div class="dl-head-l">
+        <h2 class="sec-h" id="dl-h" data-i18n="dl.title">Download</h2>
+        <span class="dl-meta-line"><span class="dl-meta-ver">v0.53.2</span><span class="dl-meta-sep" aria-hidden="true">·</span><span data-i18n="dl.badge">MIT · Local-only</span></span>
+      </div>
+      <div class="dl-os-tabs" role="tablist" data-i18n-aria="dl.os.aria" aria-label="Operating system">
+        <button type="button" class="dl-os-tab" id="dl-tab-mac" role="tab" data-os="mac" aria-selected="true" aria-controls="dl-panel-mac">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.6 8.4c0-1.5 1.2-2.2 1.3-2.3-.7-1-1.8-1.2-2.2-1.2-1-.1-1.9.6-2.4.6s-1.2-.6-2-.5c-1 0-2 .6-2.5 1.5-1.1 1.9-.3 4.7.8 6.2.5.7 1.1 1.5 1.9 1.5.8 0 1.1-.5 2-.5s1.2.5 2 .5 1.3-.7 1.8-1.4c.6-.8.8-1.6.8-1.7 0 0-1.5-.6-1.5-2.7zM10 3.7c.4-.5.7-1.2.6-1.9-.6 0-1.4.4-1.8.9-.4.4-.7 1.2-.6 1.9.7.1 1.4-.3 1.8-.9z"/></svg>
+          <span data-i18n="os.mac">macOS</span>
+          <span class="dl-det" hidden></span>
+        </button>
+        <button type="button" class="dl-os-tab" id="dl-tab-win" role="tab" data-os="win" aria-selected="false" aria-controls="dl-panel-win">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M2 3.4l5.3-.7v4.9H2zm6.1-.8L14 1.8v5.8H8.1zM2 8.4h5.3v4.9L2 12.6zm6.1 0H14v5.8l-5.9-.8z"/></svg>
+          <span data-i18n="os.win">Windows</span>
+          <span class="dl-det" hidden></span>
+        </button>
+        <button type="button" class="dl-os-tab" id="dl-tab-lin" role="tab" data-os="lin" aria-selected="false" aria-controls="dl-panel-lin">
+          <svg class="dl-os-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.8" width="12" height="10.4" rx="2"/><path d="M4.8 6.4L7.2 8 4.8 9.6M8.4 9.8h2.8"/></svg>
+          <span data-i18n="os.lin">Linux</span>
+          <span class="dl-det" hidden></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="dl-stage" id="dl-stage"></div>
+
+    <div class="dl-prereq" role="region" data-i18n-aria="dl.pre.aria" aria-label="Prerequisites and included components">
+      <div class="dl-pre-col">
+        <div class="dl-pre-head">
+          <span class="dl-lbl" data-i18n="dl.pre.bring">Works with (you bring)</span>
+          <span class="dl-pre-note" data-i18n="dl.pre.bring.note">Uses your existing local CLI subscriptions</span>
+        </div>
+        <div class="dl-items">
+          <span class="dl-item"><span class="dl-hdot is-claude" aria-hidden="true"></span>Claude Code</span>
+          <span class="dl-item"><span class="dl-hdot is-codex" aria-hidden="true"></span>Codex CLI</span>
+          <span class="dl-item"><span class="dl-hdot is-agy" aria-hidden="true"></span>Antigravity</span>
+          <span class="dl-item"><span class="dl-hdot is-pi" aria-hidden="true"></span>Pi</span>
+          <span class="dl-item"><span class="dl-hdot is-git" aria-hidden="true"></span>Git</span>
+        </div>
+      </div>
+      <div class="dl-pre-div" aria-hidden="true"></div>
+      <div class="dl-pre-col">
+        <span class="dl-lbl" data-i18n="dl.pre.inst">Werkschaft installs</span>
+        <div class="dl-items">
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i1">Desktop app</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i2">Local ws daemon</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i3">MCP runtime</span>
+          <span class="dl-item dl-item-mut" data-i18n="dl.pre.i4">Zero cloud proxy</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="dl-policy" id="dl-policy">
+      <span class="sec-anchor" id="security" aria-hidden="true"></span>
+      <button type="button" class="dl-pol-btn" id="dl-pol-btn" aria-expanded="false" aria-controls="dl-pol-body">
+        <span class="dl-pol-left">
+          <svg class="dl-pol-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8L13.2 4v3.8c0 3.2-2.2 5.4-5.2 6.4-3-1-5.2-3.2-5.2-6.4V4z"/><path d="M5.8 8.1l1.5 1.5 3-3.1"/></svg>
+          <span class="dl-pol-title" data-i18n="dl.pol.t">Signing &amp; Security Policy</span>
+          <span class="dl-pol-summary">
+            <span data-i18n="dl.pol.s1">SignPath.io (Windows)</span>
+            <span data-i18n="dl.pol.s2">Unsigned + SHA-256 (macOS)</span>
+            <span data-i18n="dl.pol.s3">Local-only runtime</span>
+          </span>
+        </span>
+        <span class="dl-pol-toggle">
+          <span id="dl-pol-toggle-lbl" data-i18n="dl.pol.open">Details</span>
+          <svg class="dl-pol-chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>
+        </span>
+      </button>
+      <div class="dl-pol-body" id="dl-pol-body" hidden>
+        <div class="dl-pol-grid">
+          <div class="dl-pol-col">
+            <h4 data-i18n="dl.pol.c1.t">Code Signing Policy</h4>
+            <ul class="dl-pol-list">
+              <li data-i18n="dl.pol.c1.b1">Windows: Free code signing by SignPath.io with a SignPath Foundation certificate, built deterministically in GitHub Actions and approved by @kang-sw.</li>
+              <li data-i18n="dl.pol.c1.b2">macOS: Unsigned during Phase 1/2 prior to Apple Developer notarization; verify SHA-256 and clear quarantine via xattr or System Settings.</li>
+              <li data-i18n="dl.pol.c1.b3">Linux: Tagged GitHub Actions tarballs published alongside SHA256SUMS.txt for local verification.</li>
+            </ul>
+          </div>
+          <div class="dl-pol-col">
+            <h4 data-i18n="dl.pol.c2.t">Security &amp; Local Boundary</h4>
+            <ul class="dl-pol-list">
+              <li data-i18n="dl.pol.c2.b1">Local-only execution: No Werkschaft cloud proxy, hosted relay, or background telemetry.</li>
+              <li data-i18n="dl.pol.c2.b2">Credential isolation: Uses your existing CLI auth, OS keychain, or owner-only 0600 local files.</li>
+              <li data-i18n="dl.pol.c2.b3">Verifiable source: MIT-licensed repository with public release workflows and reproducible checksums.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="ft wrap" id="footer" data-i18n-aria="ft.aria" aria-label="Footer">
+  <div class="ft-top">
+    <div class="ft-brand">
+      <a class="ft-id" href="#top">
+        <img class="ft-mark" src="./werkschaft-mark.svg" alt="" width="24" height="24">
+        <span class="ft-word">WERKSCHAFT</span>
+      </a>
+      <p class="ft-slogan">Working with Slices</p>
+      <p class="ft-note" data-i18n="ft.note">Opinionated local-first agentic workspace.</p>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c1">Product</h3>
+      <ul class="ft-list">
+        <li><a href="#stage" data-i18n="ft.c1.ws">Workspace</a></li>
+        <li><a href="#architecture" data-i18n="nav.arch">Architecture</a></li>
+        <li><a href="#features" data-i18n="nav.features">Features</a></li>
+        <li><a href="#download" data-i18n="nav.download">Download</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c2">Open Source</h3>
+      <ul class="ft-list">
+        <li><a href="https://github.com/kang-sw/devenv" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel">Releases</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/issues" target="_blank" rel="noopener" data-i18n="ft.c2.iss">Issues</a></li>
+        <li><a href="https://github.com/kang-sw/devenv/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic">MIT License</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c3">Trust &amp; Architecture</h3>
+      <ul class="ft-list ft-trust">
+        <li data-i18n="ft.c3.t1">Local-first (zero telemetry)</li>
+        <li><a href="#security" data-i18n="ft.c3.t2">SignPath OSS (Windows)</a></li>
+        <li><a href="#security" data-i18n="ft.c3.t3">Open-source transparency</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="ft-bot">
+    <p class="ft-copy" data-i18n="ft.copy">© 2026 Werkschaft · MIT License · Local-first multi-agent workspace</p>
+    <a class="ft-top-link" href="#top" data-i18n="ft.top">Back to top ↑</a>
+  </div>
+</footer>
+
+<script src="./i18n.js"></script>
+<script src="./stage-real.js"></script>
+<script src="./features.js"></script>
+<script src="./download.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
