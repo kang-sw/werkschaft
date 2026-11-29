@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Heredando global",
   "js.settings.tier_routing.scope.label": "Ámbito",
   "js.settings.tier_routing.scope.override": "Anulación de proyecto activa",
-  "js.settings.tier_routing.scope.project": "Proyecto · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} anula este grafo",
   "js.settings.tier_routing.scope.shadowed_hint": "El ámbito de proyecto guarda su propio enrutamiento, que allí sustituye a este grafo global",
   "js.settings.tier_routing.size.pass": "* (tamaño solicitado)",

@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "繼承全域中",
   "js.settings.tier_routing.scope.label": "範圍",
   "js.settings.tier_routing.scope.override": "專案覆寫生效中",
-  "js.settings.tier_routing.scope.project": "專案 · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} 覆寫了此圖",
   "js.settings.tier_routing.scope.shadowed_hint": "專案範圍儲存了自己的路由，在那裡會取代此全域圖",
   "js.settings.tier_routing.size.pass": "*（要求的尺寸）",

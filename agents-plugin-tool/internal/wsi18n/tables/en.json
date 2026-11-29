@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Inheriting global",
   "js.settings.tier_routing.scope.label": "Scope",
   "js.settings.tier_routing.scope.override": "Project override active",
-  "js.settings.tier_routing.scope.project": "Project · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} overrides this graph",
   "js.settings.tier_routing.scope.shadowed_hint": "The project scope stores its own routing, which replaces this global graph there",
   "js.settings.tier_routing.size.pass": "* (requested size)",

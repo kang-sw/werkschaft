@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "전역 상속 중",
   "js.settings.tier_routing.scope.label": "범위",
   "js.settings.tier_routing.scope.override": "프로젝트 오버라이드 중",
-  "js.settings.tier_routing.scope.project": "프로젝트 · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0}이(가) 이 그래프를 대체함",
   "js.settings.tier_routing.scope.shadowed_hint": "프로젝트 범위에 자체 라우팅이 저장되어 있어 그곳에서는 이 전역 그래프를 대체합니다",
   "js.settings.tier_routing.size.pass": "* (요청한 크기)",

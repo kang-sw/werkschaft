@@ -92,15 +92,9 @@ func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
 // the inspector docks at 1000px with a bottom sheet below it.
 func TestTierRoutingStylesAreScoped(t *testing.T) {
 	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css"} {
-		css := mustAsset(t, name)
-		for _, line := range strings.Split(css, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "}") ||
-				strings.HasPrefix(trimmed, "from") || strings.HasPrefix(trimmed, "to") || strings.HasPrefix(trimmed, "0%") || strings.HasPrefix(trimmed, "50%") || strings.HasPrefix(trimmed, "100%") {
-				continue
-			}
-			if !strings.HasPrefix(trimmed, ".tr-card") && !strings.HasPrefix(trimmed, "body.tr-dragging") {
-				t.Errorf("%s has an unscoped rule: %.80s", name, trimmed)
+		for _, selector := range ruleSelectors(mustAsset(t, name)) {
+			if !strings.HasPrefix(selector, ".tr-card") && !strings.HasPrefix(selector, "body.tr-dragging") {
+				t.Errorf("%s has an unscoped selector: %.80s", name, selector)
 			}
 		}
 	}
@@ -110,6 +104,48 @@ func TestTierRoutingStylesAreScoped(t *testing.T) {
 			t.Errorf("dashboard-settings-tiers.css lacks %q", want)
 		}
 	}
+}
+
+// ruleSelectors lists every comma-separated selector of the style rules in
+// css, at any depth of @media, but not the step names inside @keyframes.
+func ruleSelectors(css string) []string {
+	var out []string
+	var prelude strings.Builder
+	var kinds []string
+	for i := 0; i < len(css); i++ {
+		switch c := css[i]; {
+		case c == '/' && i+1 < len(css) && css[i+1] == '*':
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				return out
+			}
+			i += end + 3
+		case c == '{':
+			head := strings.TrimSpace(prelude.String())
+			prelude.Reset()
+			switch {
+			case strings.HasPrefix(head, "@"):
+				kinds = append(kinds, map[bool]string{true: "keyframes", false: "block"}[strings.Contains(head, "keyframes")])
+			case len(kinds) > 0 && kinds[len(kinds)-1] == "keyframes":
+				kinds = append(kinds, "step")
+			default:
+				for _, selector := range strings.Split(head, ",") {
+					out = append(out, strings.TrimSpace(selector))
+				}
+				kinds = append(kinds, "rule")
+			}
+		case c == '}':
+			prelude.Reset()
+			if len(kinds) > 0 {
+				kinds = kinds[:len(kinds)-1]
+			}
+		case c == ';':
+			prelude.Reset()
+		default:
+			prelude.WriteByte(c)
+		}
+	}
+	return out
 }
 
 // The footer link, launcher download destinations, and plugin manifest links

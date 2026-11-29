@@ -37,6 +37,12 @@
     const failure = json && json.error;
     return { ok: false, code: failure && failure.code || (response.status === 404 ? "upgrade_required" : "config_error"), error: failure && failure.message || "" };
   }
+  // The daemon's error codes the settings page has a message for; any other
+  // code (a stale revision names itself in the daemon's message) reads as a
+  // plain config error.
+  const KNOWN = { config_error: 1, forbidden: 1, invalid_context: 1, invalid_request: 1, scope_unsupported: 1, target_not_found: 1, upgrade_required: 1 };
+  const codeKey = (code) => "js.settings.error." + (KNOWN[code] ? code : "config_error");
+  const failText = (result) => result.error || tr(codeKey(result.code));
   function storedCaller() {
     try { return localStorage.getItem(CALLER_KEY) || ""; } catch (error) { return ""; }
   }
@@ -47,7 +53,7 @@
     const S = {
       scope: ctx.scope === "project" ? "project" : "global", harness: storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
-      seq: 0, saving: false, groupInput: false, flash: "", notice: "", late: false
+      seq: 0, cseq: 0, saving: false, switching: false, groupInput: false, flash: "", notice: "", late: false
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -77,7 +83,7 @@
       return s.cur;
     }
     function edit(label, fn, flash) {
-      if (!editable || !S.view) return;
+      if (!editable || !S.view || S.saving || S.switching) return;
       const s = sc();
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       const routing = ensureCur();
@@ -88,15 +94,16 @@
       refresh();
     }
     function undo() {
-      const s = sc(), u = s.undo.pop();
-      if (!u) return;
+      const s = sc();
+      if (S.saving || S.switching || !s.undo.length) return;
+      const u = s.undo.pop();
       s.cur = u.cur;
       s.label = u.label;
       refresh();
     }
     function discard() {
       const s = sc();
-      if (!dirty(S.scope)) return;
+      if (S.saving || S.switching || !dirty(S.scope)) return;
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       s.cur = M.clone(s.saved);
       s.label = "";
@@ -106,7 +113,7 @@
     // the global graph, the global scope the packaged defaults. Save commits.
     function resetScope() {
       const s = sc();
-      if (M.norm(s.cur) === null) return;
+      if (S.saving || S.switching || M.norm(s.cur) === null) return;
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       s.cur = null;
       s.label = tr("js.settings.tier_routing.edit.reset_scope");
@@ -127,9 +134,10 @@
     }
     // loadScope reads a scope's stored graph and its description; fresh also
     // restarts the draft from the stored value.
-    async function loadScope(scope, fresh) {
+    async function loadScope(scope, fresh, stale) {
       const result = await call(query(scope));
       if (!result.ok) throw Object.assign(new Error(result.error), { code: result.code });
+      if (stale && stale()) return null;
       const s = S.scopes[scope];
       s.base = result.json;
       if (fresh) {
@@ -163,14 +171,15 @@
       if (dirty(S.scope)) {
         const value = M.norm(s.cur);
         const result = await call("/api/config/tier-routing/preview", Object.assign(selection(S.scope), { harness: S.harness, value: value === null ? null : value }));
-        if (mine !== S.seq) return;
-        if (!result.ok) { toast(result.error || tr("js.settings.error." + result.code), "bad"); return; }
+        if (mine !== S.seq) return true;
+        if (!result.ok) { toast(failText(result), "bad"); return false; }
         view = result.json;
       }
       S.loading = false;
       S.view = view;
       if (S.selected && S.selected.type === "node" && !M.findNode(view, S.selected.name)) S.selected = null;
       if (S.drag) S.late = true; else renderAll();
+      return true;
     }
     async function save() {
       const s = sc();
@@ -183,7 +192,7 @@
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
       S.saving = false;
       if (!result.ok) {
-        const why = result.error || tr("js.settings.error." + result.code);
+        const why = failText(result);
         toast(why, "bad");
         if (result.code === "stale_revision") {
           S.notice = why;
@@ -195,34 +204,41 @@
       }
       S.notice = "";
       if (ctx.onSaved) ctx.onSaved(result.json, scope);
-      try { await loadScope(scope, true); } catch (error) { /* shown on the next load */ }
+      // The other scope's description depends on this one (a project inherits
+      // the global graph, the global view notes a project override): reread both.
+      try { await Promise.all([loadScope(scope, true), loadScope(scope === "global" ? "project" : "global", false)]); } catch (error) { /* shown on the next load */ }
       toast(tr("js.settings.tier_routing.toast.saved", scope === "global" ? tr("js.settings.tier_routing.scope.global") : projectLabel(), s.revision), "ok");
       await refresh();
     }
-    function setScope(scope) {
-      if (S.scope === scope) return;
+    // A scope whose preview fails is not entered: the page stays on the scope
+    // it was showing, so an edit never meets a view of the other scope.
+    async function setScope(scope) {
+      if (S.scope === scope || S.switching) return;
+      const prior = { scope: S.scope, selected: S.selected, draft: S.bundleDraft };
       S.scope = scope;
       S.selected = null;
       S.bundleDraft = null;
       S.hover = null;
-      refresh();
+      S.switching = true;
+      const ok = await refresh();
+      S.switching = false;
+      if (ok === false) {
+        S.scope = prior.scope;
+        S.selected = prior.selected;
+        S.bundleDraft = prior.draft;
+        renderAll();
+      }
     }
     async function setCaller(harness) {
+      const mine = ++S.cseq;
       S.harness = harness;
       try { localStorage.setItem(CALLER_KEY, harness); } catch (error) { /* storage may be unavailable */ }
-      try { await Promise.all(["global", "project"].map(function (k) { return loadScope(k, false); })); } catch (error) { /* shown on refresh */ }
-      refresh();
+      try { await Promise.all(["global", "project"].map(function (k) { return loadScope(k, false, function () { return mine !== S.cseq; }); })); } catch (error) { /* shown on refresh */ }
+      if (mine === S.cseq) refresh();
     }
-    // The daemon names the project from its repository root; without one the
-    // plain scope word stands in.
-    function projectName() {
-      const p = S.scopes.project.base;
-      return p && p.project_name || tr("js.settings.tier_routing.prec.project");
-    }
-    function projectLabel() {
-      const p = S.scopes.project.base;
-      return p && p.project_name ? tr("js.settings.tier_routing.scope.project", p.project_name) : tr("js.settings.tier_routing.prec.project");
-    }
+    // The project config is not tied to one worktree, so the scope is named by
+    // the plain word, not by a repository.
+    function projectLabel() { return tr("js.settings.tier_routing.prec.project"); }
 
     // ---- selection, hover, drop
     function select(sel) {
@@ -242,6 +258,7 @@
       select({ type: "newbundle" });
     }
     function applyDrop(src, res) {
+      if (S.saving || S.switching) return;
       const name = src.type === "node" ? src.name : tr("js.settings.tier_routing.bare.title") + " " + src.size;
       const pointer = res.ptr || tr("js.settings.tier_routing.chip.caller");
       if (src.type === "node") edit(tr("js.settings.tier_routing.edit.pointer", src.name, pointer), function (r) { M.setPtr(r, src.name, "*", res.ptr); }, src.name);
@@ -299,7 +316,7 @@
       scopeBar.append(badge);
       if (S.scope === "global" && proj.saved) {
         const soft = el("span", "scope-badge over soft", "");
-        soft.append(el("i"), el("span", "", tr("js.settings.tier_routing.scope.shadowed", projectName())));
+        soft.append(el("i"), el("span", "", tr("js.settings.tier_routing.scope.shadowed", projectLabel())));
         soft.title = tr("js.settings.tier_routing.scope.shadowed_hint");
         soft.dataset.tierShadowed = "1";
         scopeBar.append(soft);
@@ -373,7 +390,7 @@
       body.replaceChildren();
       if (observer) { observer.disconnect(); observer = null; }
       if (S.loadError) {
-        body.append(note(tr("js.settings.error." + S.loadError), "bad", "alert"), btn("btn", tr("js.settings.tier_routing.retry"), init));
+        body.append(note(tr(codeKey(S.loadError)), "bad", "alert"), btn("btn", tr("js.settings.tier_routing.retry"), init));
         return;
       }
       if (S.loading || !S.view) {
@@ -401,7 +418,8 @@
     }
     function flash() {
       if (!S.flash) return;
-      const n = body.querySelector('[data-node="' + S.flash + '"]');
+      const key = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(S.flash) : S.flash.replace(/["\\]/g, "\\$&");
+      const n = body.querySelector('[data-node="' + key + '"]');
       if (n) { n.classList.remove("flash"); void n.offsetWidth; n.classList.add("flash"); }
       S.flash = "";
     }

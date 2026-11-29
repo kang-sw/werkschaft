@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Erbt Global",
   "js.settings.tier_routing.scope.label": "Bereich",
   "js.settings.tier_routing.scope.override": "Projektüberschreibung aktiv",
-  "js.settings.tier_routing.scope.project": "Projekt · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} überschreibt diesen Graphen",
   "js.settings.tier_routing.scope.shadowed_hint": "Der Projektbereich speichert ein eigenes Routing, das dort diesen globalen Graphen ersetzt",
   "js.settings.tier_routing.size.pass": "* (angeforderte Größe)",

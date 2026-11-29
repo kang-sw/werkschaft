@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Hérite du global",
   "js.settings.tier_routing.scope.label": "Portée",
   "js.settings.tier_routing.scope.override": "Surcharge de projet active",
-  "js.settings.tier_routing.scope.project": "Projet · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} surcharge ce graphe",
   "js.settings.tier_routing.scope.shadowed_hint": "La portée projet stocke son propre routage, qui remplace ici ce graphe global",
   "js.settings.tier_routing.size.pass": "* (taille demandée)",

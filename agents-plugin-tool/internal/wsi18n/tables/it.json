@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Eredita il globale",
   "js.settings.tier_routing.scope.label": "Ambito",
   "js.settings.tier_routing.scope.override": "Sostituzione di progetto attiva",
-  "js.settings.tier_routing.scope.project": "Progetto · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} sostituisce questo grafo",
   "js.settings.tier_routing.scope.shadowed_hint": "L'ambito progetto memorizza un proprio instradamento che lì sostituisce questo grafo globale",
   "js.settings.tier_routing.size.pass": "* (dimensione richiesta)",

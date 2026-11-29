@@ -11,6 +11,8 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
+// Objects from the page's realm compare by shape only through JSON.
+const plain = value => JSON.parse(JSON.stringify(value));
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -214,6 +216,19 @@ const SIZES = ['small', 'medium', 'large', 'xlarge'];
     await settle(250);
     console.log('drag: harness card and size chip drops, cycle refused with a toast, Esc cancels');
 
+    // 6b. A save in one scope refreshes the other scope's inherited base: the
+    // Project view reads the global graph saved above without a reload.
+    await setScope('project');
+    assert.equal(await badge(), 'inherit');
+    await card.locator('[data-node=explore]').click();
+    await card.locator('[data-tier-inspector] .tlines').waitFor();
+    const inherited = await card.locator('[data-tier-inspector] .tlines').textContent();
+    assert.match(inherited, /claude/, 'the project view inherits the global graph just saved');
+    assert.doesNotMatch(inherited, /codex/, 'no stale pre-save base in the project view');
+    assert.match(traceOf(await view('project'), 'explore', 'large'), /claude\.large/);
+    await setScope('global');
+    console.log('cross-scope: a global save shows in the inheriting project view at once');
+
     // 7. Inspector: docked at desktop width, a bottom sheet when narrow.
     await card.locator('[data-node=review]').click();
     await settle(300);
@@ -241,6 +256,98 @@ const SIZES = ['small', 'medium', 'large', 'xlarge'];
     await card.screenshot({ path: shot('project-dark.png') });
     await setScope('global');
     await page.emulateMedia({ colorScheme: 'light' });
+
+    // 8b. Retired pi and the project override. A project value holding stored
+    // pi routes loads; the editor never offers pi, keeps the labelled retired
+    // option and terminal for what is stored, and a stale pi caller falls back.
+    const projectWrite = async (path, value) => {
+      const data = { scope: 'project', target: '', context: { worktree: '', session: '' }, key: 'agent.tier_routing', selectors: {}, revision: (await view('project')).revision };
+      if (value !== undefined) data.value = value;
+      const res = await page.request.post(origin + path, { headers: { Origin: origin }, data });
+      assert.equal(res.status(), 200, await res.text());
+    };
+    await projectWrite('/api/config/set', {
+      nodes: { review: { '*': 'pi.*' }, 'pi-user': { '*': 'pi-bundle' } },
+      bundles: { 'pi-bundle': { harness: 'pi', model: 'pi-model' } }
+    });
+    await page.evaluate(() => localStorage.setItem('ws.settings.tierCaller', 'pi'));
+    await page.reload();
+    await openSettings();
+    assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'a stale pi caller is not offered');
+    const shownCaller = (await view('project', 'pi')).harness;
+    assert.notEqual(shownCaller, 'pi', 'the daemon resets a retired caller');
+    assert.equal(await card.locator(`[data-tier-caller=${shownCaller}]`).getAttribute('aria-pressed'), 'true', 'the shown caller is the daemon-reset one');
+    assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'global stores no pi route');
+    await setScope('project');
+    assert.equal(await badge(), 'override');
+    assert.equal(await card.locator('[data-id="h:pi"] [data-tier-retired=pi]').count(), 1, 'the stored pi route keeps its retired terminal');
+    assert.equal(await card.locator('[data-bundle=pi-bundle]').count(), 1, 'the stored pi bundle loads');
+    // A stored pi bundle keeps its labelled retired harness through an edit.
+    await card.locator('[data-bundle=pi-bundle]').click();
+    const bh = card.locator('.tr-bundle-harness');
+    await bh.waitFor();
+    assert.equal(await bh.inputValue(), 'pi');
+    assert.match(await bh.locator('option[value=pi]').textContent(), /^pi \(.+\)$/, 'the retired harness is labelled');
+    await card.locator('.tr-bundle-effort').fill('high');
+    await card.locator('.tr-bundle-effort').dispatchEvent('change');
+    await settle(300);
+    // A stored pi pointer keeps its labelled retired option; other nodes never get one.
+    await card.locator('[data-node=review]').click();
+    const primary = card.locator('[data-tier-inspector] .prow select').first();
+    await primary.waitFor();
+    assert.equal(await primary.inputValue(), 'harness:pi');
+    assert.match(await primary.locator('option[value="harness:pi"]').textContent(), /^pi \(.+\)$/);
+    await card.locator('[data-exception=small] select').first().selectOption('harness:claude');
+    await settle(300);
+    await card.locator('[data-node=explore]').click();
+    await card.locator('[data-tier-inspector] .prow select').first().waitFor();
+    assert.equal(await card.locator('[data-tier-inspector] select option[value="harness:pi"]').count(), 0, 'pi is no target for a node that does not store it');
+    await save();
+    proj = await view('project');
+    assert.deepEqual(plain(proj.stored.nodes.review), { '*': 'pi.*', small: 'claude.*' }, 'the pi pointer survives an edit and save');
+    assert.deepEqual(plain(proj.stored.bundles['pi-bundle']), { harness: 'pi', model: 'pi-model', effort: 'high' }, 'the pi bundle survives an edit and save');
+    assert.deepEqual(plain(proj.stored.nodes['pi-user']), { '*': 'pi-bundle' });
+    assert.equal(await card.locator('[data-id="h:pi"] [data-tier-retired=pi]').count(), 1);
+    // A new bundle never offers pi, even with stored pi routes around.
+    await card.locator('.addb').click();
+    const nh = card.locator('.tr-bundle-harness');
+    await nh.waitFor();
+    assert.equal(await nh.locator('option[value=pi]').count(), 0, 'a new bundle does not offer pi');
+    assert.ok(await nh.locator('option').count() > 1);
+    await card.locator('[data-node=explore]').click();
+    console.log('pi: stale caller reset, no pi offered, stored pi route and bundle kept through edit and save');
+
+    // 8c. The project override notice (global side) and the cross-scope refresh
+    // in the other direction; a stale revision names itself and keeps the draft.
+    await setScope('global');
+    assert.equal(await card.locator('[data-tier-shadowed]').count(), 1, 'the global view notes the project override at once');
+    assert.ok((await view('global')).project_override, 'the daemon reports the override');
+    await setScope('project');
+    // Another writer changes the project value behind the page's revision.
+    const elsewhere = plain((await view('project')).stored);
+    elsewhere.bundles['other-writer'] = { harness: 'claude', model: 'claude-opus-4-6' };
+    await projectWrite('/api/config/set', elsewhere);
+    await card.locator('[data-node=explore]').click();
+    await card.locator('[data-exception=medium] select').first().selectOption('harness:codex');
+    await settle(300);
+    const conflict = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
+    await card.locator('.tr-save').click();
+    assert.equal((await conflict).status(), 409, 'a stale revision is refused');
+    await card.locator('[role=alert]').first().waitFor();
+    const alertText = await card.locator('[role=alert]').first().textContent();
+    assert.ok(alertText.trim() && !/^js\./.test(alertText.trim()), `the refusal reads as text: ${alertText}`);
+    await dirtyOn().waitFor();
+    await card.locator('.tr-discard').click();
+    await settle(250);
+    await card.locator('[data-tier-reset=project]').click();
+    await settle(200);
+    await save();
+    assert.equal(await badge(), 'inherit');
+    await setScope('global');
+    assert.equal(await card.locator('[data-tier-shadowed]').count(), 0, 'resetting the project clears the global override note');
+    assert.equal((await view('global')).project_override, undefined);
+    await page.evaluate(() => localStorage.removeItem('ws.settings.tierCaller'));
+    console.log('override: global notes the project value, stale revision refused with text, reset clears it');
 
     // 9. After a reload the drawn graph matches the daemon's.
     await page.reload();

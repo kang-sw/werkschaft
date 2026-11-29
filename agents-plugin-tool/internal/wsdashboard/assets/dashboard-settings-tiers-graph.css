@@ -1,4 +1,4 @@
-/* Tier routing editor graph: columns of one-line node cards, the terminal palette, wires, the project's bare card, and the drag layer. Scoped under .tr-card by the build of this file. */
+/* Tier routing editor graph: columns of one-line node cards, the terminal palette, wires, the project's bare card, and the drag layer. Every selector is scoped under .tr-card (enforced by TestTierRoutingStylesAreScoped). */
 .tr-card .stage-wrap { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; min-width: 0; padding-bottom: 8px; }
 .tr-card .main { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* the project's bare sizes: a 2x2 card of compact rows */

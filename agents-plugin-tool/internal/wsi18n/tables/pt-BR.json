@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Herdando global",
   "js.settings.tier_routing.scope.label": "Escopo",
   "js.settings.tier_routing.scope.override": "Substituição de projeto ativa",
-  "js.settings.tier_routing.scope.project": "Projeto · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} substitui este grafo",
   "js.settings.tier_routing.scope.shadowed_hint": "O escopo de projeto guarda seu próprio roteamento, que ali substitui este grafo global",
   "js.settings.tier_routing.size.pass": "* (tamanho solicitado)",

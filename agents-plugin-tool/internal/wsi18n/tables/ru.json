@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "Наследуется глобальное",
   "js.settings.tier_routing.scope.label": "Область",
   "js.settings.tier_routing.scope.override": "Переопределение проекта активно",
-  "js.settings.tier_routing.scope.project": "Проект · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} переопределяет этот граф",
   "js.settings.tier_routing.scope.shadowed_hint": "В области проекта хранится собственная маршрутизация, которая там заменяет этот глобальный граф",
   "js.settings.tier_routing.size.pass": "* (запрошенный размер)",

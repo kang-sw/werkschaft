@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"path/filepath"
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -18,10 +17,10 @@ import (
 // resolver, so the page lays out and explains what agent.spawn resolves and
 // never re-implements resolution.
 type dashboardTierView struct {
-	// Scope is the layer this view edits: global, or project (the project file
-	// of the request's worktree, named ProjectName).
-	Scope       wsconfig.Scope `json:"scope"`
-	ProjectName string         `json:"project_name,omitempty"`
+	// Scope is the layer this view edits: global, or project (the project
+	// layer's own file). The field is additive: a view that predates scopes
+	// carries none and means global.
+	Scope wsconfig.Scope `json:"scope"`
 	// Stored is the value this scope's own file stores (absent: none stored). A
 	// project with none Inherits the global graph, which Routing then describes.
 	Stored   *wsconfig.TierRouting `json:"stored,omitempty"`
@@ -177,9 +176,6 @@ func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsc
 		}
 	}
 	view := dashboardTierView{Scope: scope, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
-	if opts.RepoRoot != "" {
-		view.ProjectName = filepath.Base(opts.RepoRoot)
-	}
 	type availability struct {
 		why   string
 		known bool

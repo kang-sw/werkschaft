@@ -2344,7 +2344,6 @@
   "js.settings.tier_routing.scope.inherit": "グローバルを継承中",
   "js.settings.tier_routing.scope.label": "スコープ",
   "js.settings.tier_routing.scope.override": "プロジェクトの上書き中",
-  "js.settings.tier_routing.scope.project": "プロジェクト · {0}",
   "js.settings.tier_routing.scope.shadowed": "{0} がこのグラフを上書き",
   "js.settings.tier_routing.scope.shadowed_hint": "プロジェクトスコープには独自のルーティングが保存されており、そこではこのグローバルのグラフを置き換えます",
   "js.settings.tier_routing.size.pass": "*（要求されたサイズ）",
