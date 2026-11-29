@@ -179,6 +179,9 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 		"dashboard.companion_eyes",
 		"dashboard.companion_attachments",
 		"dashboard.companion_palette",
+		// git.merge's size guard is byte-based; the line keys stay declared.
+		wsconfig.ItemGitMergeSizeSoftLines,
+		wsconfig.ItemGitMergeSizeHardLines,
 	}
 	var panelCompanion []string
 	for _, row := range ui {

@@ -58,9 +58,16 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 **/tests/** ws-size-guard=3000
 **/testdata/** ws-size-guard=3000
 /agents-plugin-tool/internal/wsdashboard/assets/terminal.js ws-size-guard=1300
-# Owner (1568)=b 2026-11-24: single //go:embed Python script at 2199 lines; raise its own soft limit.
-/agents-plugin-tool/internal/wsholder/holder.py ws-size-guard=2700
+# Owner (1568)=b 2026-11-24: single //go:embed Python script at 2199 lines; its override is now byte-based (holder.py below).
 # Owner (1799)=a 2026-11-28: auto-generated esbuild bundle (Three.js/TransformControls); exempt from the size guard.
 /agents-plugin-tool/internal/wsdashboard/assets/companion-rig-studio-runtime.mjs -ws-size-guard
 # Auto-generated esbuild bundle (Three.js/VRM runtime); exempt from the size guard.
 /agents-plugin-tool/internal/wsdashboard/assets/companion-vrm-runtime.mjs -ws-size-guard
+# Owner (1720)=a 2026-11-29: git.merge's size guard is byte-based (40 KiB soft / 80 KiB hard).
+# ws-size-guard-bytes=<N>[K|KiB] overrides it per path and wins over the legacy ws-size-guard
+# (a plain number there still means lines; a K/KiB value means bytes). The four files below
+# are single-responsibility and stay whole (261127 byte-guard overrides).
+/agents-plugin-tool/internal/wsholder/holder.py ws-size-guard-bytes=120K
+/agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-colead.js ws-size-guard-bytes=52K
+/agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js ws-size-guard-bytes=50K
+/agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-props.js ws-size-guard-bytes=48K

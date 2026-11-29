@@ -232,11 +232,16 @@ const (
 	ItemWorktreeNudgeStaleDays   = "worktree.nudge_stale_days"
 	ItemWorktreeNudgePreservedGB = "worktree.nudge_preserved_gb"
 
-	// ItemGitMergeSizeSoftLines, ItemGitMergeSizeHardLines, and
+	// ItemGitMergeSizeSoftBytes, ItemGitMergeSizeHardBytes, and
 	// ItemGitMergeSizeExtensions drive git.merge's advisory source-file size
-	// warnings: the soft line limit a merge must not push a file past, the
-	// hard line limit at which any edit warns (0 disables either), and the
+	// warnings: the soft byte limit a merge must not push a file past, the
+	// hard byte limit at which any edit warns (0 disables either), and the
 	// space-separated file extensions (without dots) the check covers.
+	// ItemGitMergeSizeSoftLines and ItemGitMergeSizeHardLines are the
+	// deprecated line-count predecessors: still declared so older
+	// config.tune calls and stored values stay valid, but no longer read.
+	ItemGitMergeSizeSoftBytes  = "git.merge_size_soft_bytes"
+	ItemGitMergeSizeHardBytes  = "git.merge_size_hard_bytes"
 	ItemGitMergeSizeSoftLines  = "git.merge_size_soft_lines"
 	ItemGitMergeSizeHardLines  = "git.merge_size_hard_lines"
 	ItemGitMergeSizeExtensions = "git.merge_size_extensions"
@@ -370,6 +375,8 @@ func init() {
 	RegisterDefaultScope(ItemWorktreePool, ScopeProject)
 	RegisterDefaultScope(ItemWorktreeNudgeStaleDays, ScopeProject)
 	RegisterDefaultScope(ItemWorktreeNudgePreservedGB, ScopeProject)
+	RegisterDefaultScope(ItemGitMergeSizeSoftBytes, ScopeProject)
+	RegisterDefaultScope(ItemGitMergeSizeHardBytes, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeSoftLines, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeHardLines, ScopeProject)
 	RegisterDefaultScope(ItemGitMergeSizeExtensions, ScopeProject)
