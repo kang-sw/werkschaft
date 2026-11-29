@@ -104,6 +104,7 @@ for (const mode of ['absent', false, true]) {
     function shUnstage() {}
     function showRegions() {}
     function mountFramesPaced() {}
+    function pauseDocFrames() {}
     function tickTimes() {}
     function startCompanionRelay() { relayStarts++; return { dispose: function () {} }; }
     function shPost(kind, m) { posts.push([kind, m]); }

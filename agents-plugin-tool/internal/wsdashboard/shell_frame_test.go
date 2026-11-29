@@ -54,8 +54,8 @@ doc.body = {};
 var MutationObserver = window.MutationObserver = function () { var seen = new Map(); this.observe = function (node, opts) { if (node === doc.body) { if (seen.has(node)) bodyWatch[seen.get(node)] = opts; else { seen.set(node, bodyWatch.length); bodyWatch.push(opts); } } }; };
 var root = { toggleAttribute: function (k, on) { if (on) rootAttrs[k] = true; else delete rootAttrs[k]; }, setAttribute: function (k) { rootAttrs[k] = true; }, removeAttribute: function (k) { delete rootAttrs[k]; }, hasAttribute: function (k) { return !!rootAttrs[k]; }, clientWidth: 1200 };
 function CustomEvent(type) { this.type = type; }
-var suspended = 0, mounted = 0;
-function suspendDocFrames() { suspended++; }
+var pauses = [], mounted = 0;
+function pauseDocFrames(paused) { pauses.push(paused); }
 function mountFramesPaced() { mounted++; }
 var unstaged = 0;
 function shUnstage() { unstaged++; }
@@ -136,15 +136,15 @@ check("a browser-hidden frame holds regions and skips the clock while light trac
 doc.hidden = false;
 log = [];
 fromShell({ shown: false });
-check("caching closes the stream and suspends author documents", [s.closed, suspended, root.hasAttribute("data-animation-paused")], [true, 1, true]);
+check("caching closes the stream and pauses, never unmounts, the doc frames", [s.closed, pauses.join(), root.hasAttribute("data-animation-paused")], [true, "true", true]);
 s.msg("region", { name: "board", hash: "late", html: "" });
 s.msg("tracker", { rev: 99 });
 s.fail(); advance(10000); tickTimes();
 check("cached frames ignore late events and never retry or tick", [log, sockets.length, times, hiddenRegions.board.hash], [[], 1, 1, "5"]);
 fromShell({ shown: true });
 check("shown, it applies each held region once in arrival order and resumes rendering",
-  [log, Object.keys(hiddenRegions), shTrackerRev, times, mounted, sockets.length, root.hasAttribute("data-animation-paused")],
-  [["swap:convlive.4", "swap:board.5"], [], null, 2, 1, 2, false]);
+  [log, Object.keys(hiddenRegions), shTrackerRev, times, mounted, sockets.length, root.hasAttribute("data-animation-paused"), pauses.join()],
+  [["swap:convlive.4", "swap:board.5"], [], null, 2, 1, 2, false, "true,false"]);
 check("resumed stream requests display work", sockets[1].url, s.url);
 check("a shown message releases the staged loads, a hidden or foreign one does not", unstaged, 1);
 log = [];

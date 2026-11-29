@@ -35,7 +35,7 @@
   // sandbox set later applies only to the next navigation, and an iframe
   // connected without srcdoc commits about:blank at once. data-srcdoc stays
   // for comparisons.
-  var mountTimer = 0;
+  var mountTimer = 0, mountGen = 0;
   function mountFrame(p) {
     if (shHidden || (typeof shStaged !== "undefined" && shStaged)) return p;
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountFrame") : null;
@@ -47,7 +47,10 @@
       if (isMockup) {
         f.setAttribute("src", p.getAttribute("data-mockup-src") || "");
       } else {
-        f.setAttribute("srcdoc", p.getAttribute("data-srcdoc") || "");
+        // The shared frame assets go in as inline text (dashboard-frame-inline.js);
+        // data-srcdoc itself stays the server's small document.
+        var sd = p.getAttribute("data-srcdoc") || "";
+        f.setAttribute("srcdoc", typeof frameSrcdoc === "function" ? frameSrcdoc(sd) : sd);
         // A frame never laid out (no height yet) grows its topic when its first
         // height lands, and a frame mounted again (unmountFrame) may land at
         // another height than the one its placeholder kept (a narrower column,
@@ -94,6 +97,18 @@
     var jTok = mountList.length && typeof WsJank !== "undefined" && WsJank ? WsJank.begin("frames", "mountSlice") : null;
     var jCount = 0;
     try {
+      // A page's first mount waits once for the shared frame assets to reach
+      // memory (frameInlineWait); a failed fetch ends the wait, and the frames
+      // then load those files by name.
+      var cold = mountList.length && typeof frameInlineWait === "function" ? frameInlineWait(mountList[0]) : null;
+      // A hide during the wait bumps mountGen, so the stale callback ends there
+      // and cannot start a second chain beside one a later show began.
+      if (cold) {
+        mountTask = true;
+        var gen = mountGen, resume = function () { if (gen === mountGen) mountSlice(); };
+        cold.then(resume, resume);
+        return;
+      }
       var t = performance.now();
       mountTask = true;
       while (mountList.length && performance.now() - t < 8) {
@@ -114,7 +129,10 @@
   // --- viewport bands: open frames mount near the view, unmount far ----------
   // Where the view kit has scroll margins (wbHistory.bands), each board
   // topic is watched in two bands (bandTopic): NEAR, a viewport above and
-  // below the view, and FAR, four. A topic entering NEAR mounts its shown
+  // below the view, and FAR, eight (four before ticket 261123 Phase 3: each
+  // frame's mount costs native renderer memory the browser returns late, so
+  // a scroll back and forth over a board of ordinary length reloads none). A
+  // topic entering NEAR mounts its shown
   // placeholders, paced; one leaving FAR turns its frames back into
   // placeholders that keep their height (unmountFrames), so nothing moves.
   // Between the two a topic keeps what it has, so scrolling back and forth
@@ -225,22 +243,36 @@
       unmountFrame(f);
     });
   }
+  // pauseDocFrames(true) runs as the session page hides behind the shell's
+  // session cache (wsHideFrame), pauseDocFrames(false) as it shows again. The
+  // frames stay mounted: a cached page that returns finds its documents as it
+  // left them, and no frame is parsed again on a session switch (a reload
+  // costs native renderer memory and the return's main-thread time, ticket
+  // 261123 Phase 3). Only the shell dropping the cached page (shDrop) takes
+  // the frames down, with the page's document. A hidden frame is told to
+  // pause (doc-frame.js: data-animation-paused, which stops its clock) and to
+  // report its height again when it resumes; an author script's own timers
+  // cannot be paused, but the browser draws no frame of a hidden page and
+  // throttles its timers. A hide also drops what is pending for the page:
+  // paced mounts and height batches (nothing mounts or sizes while hidden).
+  function pauseDocFrames(paused) {
+    if (paused) {
+      clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false; mountGen++;
+      if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
+      frameSizeFrame = 0;
+      // Finish replacement ownership while both live documents still exist,
+      // so a pending next frame never stays behind a hidden shell.
+      q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
+      frameSizes.clear();
+    }
+    q("iframe.doc-frame[data-srcdoc]").forEach(function (f) { postDoc(f, { wbDoc: "pause", paused: paused }); });
+  }
   // unmountFrame replaces frame f with its placeholder, mountFrame's
   // inverse, and returns it: the same attributes, the sandbox tokens back
   // as data-sandbox (data-srcdoc stayed), the height the frame stood at, or
   // the one it reported last when that has not landed yet, and the marks
   // a board swap left for its first height (wbKeep, wbGrow), which the
   // frame mounted again takes; it is marked as unmounted (wbUnmounted).
-  function suspendDocFrames() {
-    clearTimeout(mountTimer); mountTimer = 0; mountList = []; mountTask = false;
-    if (frameSizeFrame) cancelAnimationFrame(frameSizeFrame);
-    frameSizeFrame = 0;
-    // Finish replacement ownership while both live documents still exist;
-    // placeholders must never inherit a permanently hidden next-frame shell.
-    q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
-    q("iframe.doc-frame").forEach(unmountFrame);
-    frameSizes.clear();
-  }
   function unmountFrame(f) {
     var w = window.wbHistory, kept = frameSizes.has(f) && w && w.keep ? w.keep(f) : null;
     var p = doc.createElement("div");

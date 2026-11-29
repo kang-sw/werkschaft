@@ -333,7 +333,7 @@
   // The board frames' paced mount list and the viewport bands' state
   // (mountFramesPaced, frameNear: the lazy frames block), set here, before
   // the page load's first mount pass runs.
-  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "400% 0px", topicNear = {}, topicRO = null;
+  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "800% 0px", topicNear = {}, topicRO = null;
   // boardBoxes are the elements holding the board's topics: the board
   // region and the docking gallery (cards.js #bgal), whose docked topics
   // are the board's as much as the region's. boardQ queries both; inBoard
