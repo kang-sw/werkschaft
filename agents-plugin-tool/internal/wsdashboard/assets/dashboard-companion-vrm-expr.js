@@ -112,6 +112,8 @@
       this.expressionMap = expressionMap && typeof expressionMap === "object" ? expressionMap : {};
       this.available = new Set();
       this.weights = new Map();
+      this.eyeSmileMorphs = [];
+      this.eyeSmileWeight = 0;
       this.currentState = "idle";
       this.coLeadOverlay = null;
       this.clipTargets = null;
@@ -162,6 +164,15 @@
       this.vrm = vrm;
       this.available.clear();
       this.weights.clear();
+      this.eyeSmileMorphs.length = 0;
+      this.eyeSmileWeight = 0;
+      // VRoid's eye-only joy morph keeps the closed arc without the full preset's grin.
+      vrm?.scene?.traverse(mesh => {
+        const index = mesh.morphTargetDictionary?.Fcl_EYE_Joy;
+        if (Number.isInteger(index) && mesh.morphTargetInfluences) {
+          this.eyeSmileMorphs.push({ influences: mesh.morphTargetInfluences, index });
+        }
+      });
       this.speechBlink?.reset?.();
       this.lastVisemeAttenuation = 1;
       this.lastSpeechBlink = 0;
@@ -200,8 +211,20 @@
       this.currentState = Object.hasOwn(VRM_EXPRESSIONS, name) ? name : "idle";
     }
 
+    applyEyeSmile() {
+      if (!this.eyeSmileWeight) return;
+      for (const { influences, index } of this.eyeSmileMorphs) {
+        influences[index] = Math.max(influences[index], this.eyeSmileWeight);
+      }
+    }
+
     update(dt) {
       if (!this.vrm?.expressionManager) return;
+      // Clear our last frame's overlay before the manager applies current binds.
+      if (this.eyeSmileWeight) {
+        for (const { influences, index } of this.eyeSmileMorphs) influences[index] = 0;
+        this.eyeSmileWeight = 0;
+      }
       const overlay = this.coLeadOverlay;
       const sleepyOverride = overlay?.mode === "sleepy";
       const dizzyOverride = overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake" || overlay?.mode === "dizzy-recover";
@@ -284,7 +307,16 @@
         setTarget(kBlink, overlay.blink ?? 0.92);
         setTarget(kRelaxed, overlay.relaxed ?? 0.44);
       } else if (actionOverride) {
-        if (overlay.mode === "knock-startle" || overlay.mode === "wakeup-jolt") {
+        if (overlay.mode === "knock-startle") {
+          const smile = Number.isFinite(overlay.eyeSmile) ? Math.max(0, Math.min(1, overlay.eyeSmile)) : 0;
+          if (this.eyeSmileMorphs.length) {
+            this.eyeSmileWeight = smile;
+            setTarget(kRelaxed, smile * 0.15);
+          } else {
+            setTarget(kRelaxed || kHappy, smile * (kRelaxed ? 1 : 0.65));
+          }
+          setTarget(kNeutral, 1 - smile * 0.35);
+        } else if (overlay.mode === "wakeup-jolt") {
           const surp = overlay.surprised ?? 1.0;
           if (kSurprised) setTarget(kSurprised, surp);
           else if (kOh) setTarget(kOh, Math.min(0.75, surp * 0.72));

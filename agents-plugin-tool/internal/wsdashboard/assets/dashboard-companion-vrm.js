@@ -218,7 +218,7 @@
       const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
       sampleSpeechDriver(clampedDt);
       exprCtrl.update(clampedDt);
-      if (rawHead && avatar.aimAtPhone(coState.phoneHoldW)) {
+      if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
         // VRM.update transfers the posed normalized bones to the raw rig. LookAt
         // reads the raw head matrix, so flush it before evaluating the new target.
         look.autoUpdate = false;
@@ -226,11 +226,12 @@
         rawHead.updateWorldMatrix(true, false);
         S.lookTarget.updateMatrixWorld(true);
         look.update(clampedDt);
-        avatar.convergePhoneEyes(coState.phoneHoldW);
+        avatar.convergePhoneEyes(coState.phoneGazeW);
         look.applier?.expressions?.update();
       } else {
         S.vrm.update(clampedDt);
       }
+      exprCtrl.applyEyeSmile();
       if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
       vp.beginFrameScissor(R, bounds);

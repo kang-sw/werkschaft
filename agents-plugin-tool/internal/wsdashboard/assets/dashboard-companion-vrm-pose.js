@@ -621,7 +621,7 @@
   }
 
   function evalKnockBeat(p) {
-    const { activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle, knockElapsed, knockDuration, gx } = p;
+    const { activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle, knockElapsed, knockDuration, gx, knockX, knockY } = p;
     if (activeKnockKind === "wakeup-jolt") {
       const env = forcedWakeupJolt ? 1.0 : Math.sin(clamp(knockElapsed / Math.max(0.2, knockDuration), 0, 1) * Math.PI);
       return {
@@ -640,12 +640,14 @@
         targetActionFxKind: "annoyed-tap", targetActionFxAlpha: env
       };
     }
-    const env = forcedKnockStartle ? 1.0 : Math.sin(clamp(knockElapsed / Math.max(0.2, knockDuration), 0, 1) * Math.PI);
+    const t = forcedKnockStartle ? 1.05 : 1.75 * knockElapsed / knockDuration;
+    const mix = easeOutCubic(t / 0.28) * easeInOutCubic((1.75 - t) / 0.35);
+    const eyeSmile = easeInOutCubic((t - 0.7) / 0.14) * easeInOutCubic((1.4 - t) / 0.14);
+    const x = knockX ?? gx * 0.6, y = knockY ?? 0;
     return {
-      wantHeadYaw: gx * 5 * DEG, wantHeadPitch: -3.0 * DEG * env, extraHeadRoll: -3.2 * DEG * env,
-      eyeYaw: gx * 8 * DEG, eyePitch: 3.0 * DEG,
-      exprOverlay: { mode: "knock-startle", surprised: 1.0, blink: 0.0, allowBlink: false },
-      targetActionFxKind: "knock-startle", targetActionFxAlpha: Math.max(0.25, env)
+      mix, wantHeadYaw: x * 13 * DEG, wantHeadPitch: y * 5 * DEG, extraHeadRoll: -x * 2 * DEG,
+      eyeYaw: x * 7 * DEG, eyePitch: -y * 4 * DEG,
+      exprOverlay: { mode: "knock-startle", eyeSmile }
     };
   }
 

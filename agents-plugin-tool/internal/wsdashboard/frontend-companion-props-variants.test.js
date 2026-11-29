@@ -555,10 +555,10 @@ test("session switch during a knock defers the swap; no on-desk pop or swap-in t
   assert.equal(res.swapDeferred, true);
   const frames = run(3.4);
   const knockFrames = frames.filter(f => f.s.knockActive);
-  assert.ok(knockFrames.length > 50, "the startle (1.05 s) outlasts swapOutDuration (0.62 s)");
+  assert.ok(knockFrames.length > 50, "the awake knock (1.75 s) outlasts swapOutDuration (0.62 s)");
   for (const f of knockFrames) {
     assert.equal(lookOf(f.s), lookOf(hero), "knock: the on-desk laptop keeps its look");
-    assert.equal(SWAP_BEATS.has(f.beat), false, `knock: no swap beat during the startle (got ${f.beat})`);
+    assert.equal(SWAP_BEATS.has(f.beat), false, `knock: no swap beat during the awake knock (got ${f.beat})`);
   }
   assertNoPopOrSnap(frames, hero, "knock");
   assertCleanDive(frames.slice(knockFrames.length), "knock", hero);
