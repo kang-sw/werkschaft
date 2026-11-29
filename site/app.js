@@ -4,7 +4,9 @@
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
   var I18N = window.WS_I18N;
-  var VERSION = 'v0.53.2';
+  // release-data.js (generated) sets WS_RELEASE; fall back to the last known release.
+  var REL = window.WS_RELEASE;
+  var VERSION = REL && /^v\d+\.\d+\.\d+$/.test(REL.version || '') ? REL.version : 'v0.53.2';
 
   var store = {
     get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
@@ -46,13 +48,14 @@
     var ver = $('#hero-ver');
     if (ctaT) ctaT.textContent = t('cta.dl', { os: t('os.' + S.platform) });
     if (ver) ver.textContent = VERSION;
+    $$('.dl-meta-ver').forEach(function (n) { n.textContent = VERSION; });
   }
 
   function applyI18n() {
     document.documentElement.lang = S.lang;
     var titleKey = (document.body && document.body.getAttribute('data-title-key')) || 'title';
     document.title = t(titleKey);
-    $$('[data-i18n]').forEach(function (n) { n.textContent = t(n.getAttribute('data-i18n')); });
+    $$('[data-i18n]').forEach(function (n) { n.textContent = t(n.getAttribute('data-i18n'), { ver: VERSION }); });
     $$('[data-i18n-aria]').forEach(function (n) { n.setAttribute('aria-label', t(n.getAttribute('data-i18n-aria'))); });
     $$('[data-i18n-ph]').forEach(function (n) { n.setAttribute('placeholder', t(n.getAttribute('data-i18n-ph'))); });
     $$('[data-lang]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.lang === S.lang)); });
@@ -150,6 +153,23 @@
     });
   });
 
+  // Deep links to #security (including ./index.html#security from other
+  // pages) open the signing policy panel, on load and on hash changes.
+  function openSecurityIfHash() {
+    if (window.location.hash !== '#security') return;
+    var polBtn = $('#dl-pol-btn');
+    if (!polBtn) return;
+    if (polBtn.getAttribute('aria-expanded') !== 'true') polBtn.click();
+    var target = $('#dl-policy');
+    if (!target) return;
+    var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.requestAnimationFrame(function () {
+      target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    });
+  }
+
   applyI18n();
   initHeroChoreography();
+  openSecurityIfHash();
+  window.addEventListener('hashchange', openSecurityIfHash);
 })();

@@ -86,7 +86,10 @@ Team roles:
 | Committers and Reviewers | [@kang-sw](https://github.com/kang-sw) |
 | Approvers | [@kang-sw](https://github.com/kang-sw) |
 
-Every signing request is approved manually by an Approver.
+Every signing request is approved manually by an Approver. Signing keys are
+held exclusively in SignPath-managed hardware security modules (HSMs) and
+never reside on developer machines, and all maintainer accounts involved in
+the release and signing process require multi-factor authentication (MFA).
 
 ### macOS
 

@@ -161,7 +161,7 @@
     function render() {
       var t = getT();
       var data = window.WS_CHANGELOG;
-      var repoUrl = (data && data.repoUrl) || 'https://github.com/kang-sw/werkschaft';
+      var repoUrl = (data && typeof data.repoUrl === 'string' && /^https:\/\//i.test(data.repoUrl)) ? data.repoUrl : 'https://github.com/kang-sw/werkschaft';
       renderMeta(data, t);
 
       catBtns.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.cat === state.cat)); });
@@ -226,7 +226,7 @@
           var rows = b.items.map(function (c) {
             var scope = c.scope ? '<span class="cl-scope">' + esc(c.scope) + '</span>' : '';
             var hash = c.hash
-              ? '<a class="cl-cm-hash" href="' + esc(repoUrl) + '/commit/' + esc(c.hash) + '" target="_blank" rel="noopener">' + esc(c.hash.slice(0, 7)) + '</a>'
+              ? '<a class="cl-cm-hash" href="' + esc(repoUrl) + '/commit/' + esc(encodeURIComponent(c.hash)) + '" target="_blank" rel="noopener">' + esc(c.hash.slice(0, 7)) + '</a>'
               : '';
             return '<li class="cl-cm"><span class="cl-cm-main">' + scope + '<span class="cl-subj">' + esc(c.subject) + '</span></span>' + hash + '</li>';
           }).join('');
@@ -237,7 +237,7 @@
         }).join('');
 
         var commitLink = rel.commit
-          ? '<a class="cl-hash" href="' + esc(repoUrl) + '/commit/' + esc(rel.commit) + '" target="_blank" rel="noopener">' + esc(rel.commit.slice(0, 7)) + '</a>'
+          ? '<a class="cl-hash" href="' + esc(repoUrl) + '/commit/' + esc(encodeURIComponent(rel.commit)) + '" target="_blank" rel="noopener">' + esc(rel.commit.slice(0, 7)) + '</a>'
           : '';
 
         var statsHtml = renderStats(rel, t);
@@ -247,7 +247,7 @@
           '<article class="cl-rel' + (isLatest ? ' is-latest' : '') + '">' +
             '<div class="cl-rail">' +
               '<div class="cl-tag-row">' +
-                '<a class="cl-tag" href="' + esc(repoUrl) + '/releases/tag/' + esc(rel.tag) + '" target="_blank" rel="noopener">' + esc(rel.tag) + '</a>' +
+                '<a class="cl-tag" href="' + esc(repoUrl) + '/releases/tag/' + esc(encodeURIComponent(rel.tag)) + '" target="_blank" rel="noopener">' + esc(rel.tag) + '</a>' +
                 latestBadge + kindBadge +
               '</div>' +
               '<time class="cl-date" datetime="' + esc(rel.date) + '">' + esc(rel.date) + '</time>' +

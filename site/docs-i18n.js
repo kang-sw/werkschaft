@@ -17,7 +17,7 @@
     "docs.toc.3": "Commits & AI Context",
     "docs.toc.4": "Review & Watermark",
     "docs.toc.5": "Whiteboard & Memory",
-    "docs.side.dl": "Download v0.53.2 →",
+    "docs.side.dl": "Download {ver} →",
     "docs.side.cl": "Release Changelog →",
 
     "docs.s1.k": "01 · Overview",
@@ -128,7 +128,7 @@
     "docs.toc.3": "커밋과 AI Context",
     "docs.toc.4": "리뷰와 워터마크",
     "docs.toc.5": "화이트보드와 메모리",
-    "docs.side.dl": "v0.53.2 다운로드 →",
+    "docs.side.dl": "{ver} 다운로드 →",
     "docs.side.cl": "릴리스 변경사항 →",
 
     "docs.s1.k": "01 · 개요",

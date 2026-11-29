@@ -10,19 +10,9 @@ const DEFAULT_OUTPUT = "site/changelog-data.js";
 const REPO_URL = "https://github.com/kang-sw/werkschaft";
 const MAX_RELEASES = 15;
 const MAX_BYTES = 34_500;
-
-function git(args) {
-  return execFileSync("git", args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  }).trimEnd();
-}
-
-const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
-  encoding: "utf8",
-  stdio: ["ignore", "pipe", "pipe"],
-}).trim();
+const GIT_MAX_BUFFER = 16 * 1024 * 1024;
+const LS = String.fromCharCode(0x2028);
+const PS = String.fromCharCode(0x2029);
 
 const USAGE = "Usage: node scripts/build-werkschaft-changelog.mjs [--out <path>]\n"
   + `  --out <path>  output file, relative to the repository root or absolute (default: ${DEFAULT_OUTPUT})`;
@@ -41,20 +31,37 @@ function parseArgs(argv) {
       process.exit(0);
     } else if (arg === "--out") {
       const value = argv[index + 1];
-      if (!value || value.startsWith("--")) usageError("--out requires a path");
+      if (!value || value.startsWith("-")) usageError("--out requires a path");
       out = value;
       index += 1;
     } else if (arg.startsWith("--out=")) {
       out = arg.slice("--out=".length);
-      if (!out) usageError("--out requires a path");
+      if (!out || out.startsWith("-")) usageError("--out requires a path");
     } else {
       usageError(`Unknown argument: ${arg}`);
     }
   }
-  return { outputPath: resolve(repoRoot, out) };
+  return { out };
 }
 
-const { outputPath } = parseArgs(process.argv.slice(2));
+// Parse arguments (and answer --help) before touching git.
+const { out } = parseArgs(process.argv.slice(2));
+
+const repoRoot = execFileSync("git", ["rev-parse", "--show-toplevel"], {
+  encoding: "utf8",
+  maxBuffer: GIT_MAX_BUFFER,
+  stdio: ["ignore", "pipe", "pipe"],
+}).trim();
+const outputPath = resolve(repoRoot, out);
+
+function git(args) {
+  return execFileSync("git", args, {
+    cwd: repoRoot,
+    encoding: "utf8",
+    maxBuffer: GIT_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trimEnd();
+}
 
 function compareVersions(left, right) {
   const a = left.slice(1).split(".").map(Number);
@@ -189,8 +196,9 @@ function releaseItems(olderTag, newerTag) {
   ]);
   const groups = Object.fromEntries(BUCKETS.map((bucket) => [bucket, []]));
   for (const record of raw.split("\x1e")) {
-    if (!record.trim()) continue;
-    const item = parseCommitRecord(record.replace(/\n$/, ""));
+    const trimmed = record.trim();
+    if (!trimmed) continue;
+    const item = parseCommitRecord(trimmed);
     if (item) groups[item.bucket].push({ hash: item.hash, scope: item.scope, subject: item.subject });
   }
   return groups;
@@ -238,7 +246,13 @@ function render(releases, generatedAt) {
     totalTags: releases.length,
     releases,
   };
-  return `${HEADER}\nwindow.WS_CHANGELOG = ${JSON.stringify(data, null, 2)};\n`;
+  // Escape "<" and the JS line/paragraph separators so commit text is safe in
+  // a <script> context and in pre-ES2019 parsers.
+  const json = JSON.stringify(data, null, 2)
+    .replaceAll("<", "\\u003c")
+    .replaceAll(LS, "\\u2028")
+    .replaceAll(PS, "\\u2029");
+  return `${HEADER}\nwindow.WS_CHANGELOG = ${json};\n`;
 }
 
 const allTags = selectedTags();

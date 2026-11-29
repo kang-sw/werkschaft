@@ -68,7 +68,7 @@ Verify each download before running it (see
 | Platform | Asset | Notes |
 |---|---|---|
 | macOS (Apple Silicon) | `Werkschaft-darwin-arm64.app.tar.gz` | Unsigned and not notarized; see below. |
-| Windows x64 | `Werkschaft-win32-x64-setup.exe` or `Werkschaft-win32-x64.msi` | Free OSS code signing via [SignPath.io](https://about.signpath.io) is in enrollment; see the [code signing policy](SECURITY.md#code-signing-policy). |
+| Windows x64 | `Werkschaft-win32-x64-setup.exe` or `Werkschaft-win32-x64.msi` | Currently published unsigned while free OSS code signing via [SignPath.io](https://about.signpath.io) is in enrollment; see the [code signing policy](SECURITY.md#code-signing-policy). |
 | Linux x64 / arm64 | `ws-mcp-linux-amd64` / `ws-mcp-linux-arm64` | Native `ws-mcp` runtime only; no Linux desktop app yet. |
 
 **macOS:** the app is distributed unsigned. Extract it into `/Applications`,

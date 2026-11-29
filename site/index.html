@@ -421,7 +421,7 @@
           <div class="dl-pol-col">
             <h4 data-i18n="dl.pol.c1.t">Code Signing Policy</h4>
             <ul class="dl-pol-list">
-              <li data-i18n="dl.pol.c1.b1">Windows: Free OSS code signing via SignPath.io with a SignPath Foundation certificate (enrollment in progress); releases are built in GitHub Actions from tagged commits and approved by @kang-sw.</li>
+              <li data-i18n="dl.pol.c1.b1">Windows: Installers are currently published unsigned while SignPath Foundation OSS enrollment (free code signing via SignPath.io) is in progress; releases are built in GitHub Actions from tagged commits and approved by @kang-sw.</li>
               <li data-i18n="dl.pol.c1.b2">macOS: Unsigned until Apple Developer ID notarization; verify SHA-256 and clear quarantine via xattr or System Settings.</li>
               <li data-i18n="dl.pol.c1.b3">Linux: Native ws-mcp binaries built from release tags in GitHub Actions, published with SHA256SUMS.</li>
             </ul>
@@ -484,6 +484,7 @@
   </div>
 </footer>
 
+<script src="./release-data.js"></script>
 <script src="./i18n.js"></script>
 <script src="./stage-real.js"></script>
 <script src="./features.js"></script>

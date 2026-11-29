@@ -80,6 +80,7 @@
   font-family:var(--wb-mono); font-size:11px; font-weight:500;
   text-transform:uppercase; letter-spacing:.05em; color:var(--wb-muted-fg);
 }
+.dl-lbl-f { text-transform:none; letter-spacing:0; overflow-wrap:anywhere; }
 
 /* Command & Checksum Recessed Wells */
 .dl-cmd {
@@ -133,9 +134,10 @@
   background:var(--wb-well); border:1px solid var(--bd-dim);
   min-width:0;
 }
-.dl-digest-meta { display:flex; align-items:center; gap:8px; min-width:0; flex:1; }
-.dl-digest-k { font-size:11px; font-weight:500; color:var(--wb-muted-fg); flex:none; }
+.dl-digest-meta { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0; flex:1; }
+.dl-digest-k { font-size:11px; font-weight:500; color:var(--wb-muted-fg); max-width:100%; overflow-wrap:anywhere; }
 .dl-digest-v {
+  max-width:100%;
   font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
   overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all;
 }

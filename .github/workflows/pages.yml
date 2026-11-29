@@ -1,8 +1,20 @@
 name: Werkschaft site (GitHub Pages)
 
 # Publishes the static site under site/ to https://kang-sw.github.io/werkschaft/.
-# Every release tag also redeploys, so site/changelog-data.js is regenerated
-# from the full tag history on each release.
+#
+# Release lifecycle: a stable vX.Y.Z tag push starts ws-mcp-release.yml, whose
+# Tauri publisher creates the GitHub release with every native and desktop
+# asset attached (a draft until all uploads finish). That release is created
+# with GITHUB_TOKEN, and GITHUB_TOKEN events never start other workflows, so
+# `release: published` does not fire for it. The post-release refresh comes
+# from `workflow_run` on "ws-mcp release" instead. `release: published` stays
+# for releases published by hand.
+#
+# - push to main (site paths): redeploy the site.
+# - push of a stable tag: refresh the changelog right away; release-data.js
+#   keeps the previous release until the new one has all its assets.
+# - workflow_run / release: refresh release-data.js once assets exist.
+# Canary/prerelease tags (vX.Y.Z-canary.N) never deploy.
 on:
   push:
     branches:
@@ -10,15 +22,19 @@ on:
     paths:
       - "site/**"
       - "scripts/build-werkschaft-changelog.mjs"
+      - "scripts/build-werkschaft-release-data.mjs"
       - ".github/workflows/pages.yml"
     tags:
       - "v*"
+      - "!v*-*"
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["ws-mcp release"]
+    types: [completed]
   workflow_dispatch:
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 # One deployment at a time; a queued run waits rather than cancelling an
 # in-flight deployment.
@@ -29,8 +45,27 @@ concurrency:
 jobs:
   build:
     name: Build site
+    # Skip prereleases/drafts, canary or non-v tags, and failed or non-tag
+    # release-workflow runs. The release-data generator separately refuses
+    # incomplete releases.
+    if: >-
+      (github.event_name != 'release'
+        || (!github.event.release.prerelease
+          && !github.event.release.draft
+          && startsWith(github.event.release.tag_name, 'v')
+          && !contains(github.event.release.tag_name, '-')))
+      && (github.event_name != 'workflow_run'
+        || (github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push'
+          && startsWith(github.event.workflow_run.head_branch, 'v')
+          && !contains(github.event.workflow_run.head_branch, '-')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      # configure-pages reads the Pages site (GET /repos/{owner}/{repo}/pages),
+      # which needs the Pages read permission.
+      pages: read
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
@@ -46,6 +81,17 @@ jobs:
       - name: Regenerate the changelog data
         run: node scripts/build-werkschaft-changelog.mjs --out site/changelog-data.js
 
+      - name: Refresh the release download data
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || github.event.workflow_run.head_branch || '' }}
+        run: |
+          args=(--out site/release-data.js)
+          if [ -n "$RELEASE_TAG" ]; then
+            args+=(--tag "$RELEASE_TAG")
+          fi
+          node scripts/build-werkschaft-release-data.mjs "${args[@]}"
+
       - name: Syntax-check the site scripts
         run: |
           for file in site/*.js; do
@@ -53,22 +99,26 @@ jobs:
           done
 
       - name: Configure Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Upload the Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
+          include-hidden-files: true
 
   deploy:
     name: Deploy to GitHub Pages
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
