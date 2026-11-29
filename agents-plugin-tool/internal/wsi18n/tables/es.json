@@ -4556,7 +4556,7 @@
   "rail.ws.empty.hint": "Abre los espacios no registrados ({0}) para aprobar carpetas de sesiones.",
   "rail.ws.empty.sub": "Añade un repositorio Git o carpeta para gestionar aquí sus árboles y sesiones.",
   "rail.ws.empty.title": "No hay espacios de trabajo",
-  "rail.ws.forget": "Olvidar {0}: quitarlo de la lista (la carpeta se queda)",
+  "rail.ws.forget": "Olvidar {0}: quitarlo de la lista (la carpeta se queda) · Mantén pulsado para confirmar",
   "rail.ws.known": "{0} ya es un workspace; no se cambió nada",
   "rail.ws.known.worktree": "{0} ya es un worktree de {1}; no se cambió nada",
   "rail.ws.merged": "{0} es un worktree de {1}, así que ahora aparece bajo {1}",

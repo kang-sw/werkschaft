@@ -4556,7 +4556,7 @@
   "rail.ws.empty.hint": "Open Unregistered workspaces ({0}) below to approve an existing session folder.",
   "rail.ws.empty.sub": "Add a Git repository or folder to manage its worktrees and sessions here.",
   "rail.ws.empty.title": "No workspaces added",
-  "rail.ws.forget": "Forget {0}: remove it from the list (its folder stays)",
+  "rail.ws.forget": "Forget {0}: remove it from the list (its folder stays) · Hold to confirm",
   "rail.ws.known": "{0} is already a workspace; nothing changed",
   "rail.ws.known.worktree": "{0} is already a worktree of {1}; nothing changed",
   "rail.ws.merged": "{0} is a worktree of {1}, so it now shows under {1}",

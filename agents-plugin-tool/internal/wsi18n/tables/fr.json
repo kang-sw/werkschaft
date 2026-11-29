@@ -4556,7 +4556,7 @@
   "rail.ws.empty.hint": "Ouvrez les espaces non enregistrés ({0}) ci-dessous pour approuver un dossier.",
   "rail.ws.empty.sub": "Ajoutez un dépôt Git ou un dossier pour gérer ici ses worktrees et sessions.",
   "rail.ws.empty.title": "Aucun espace de travail ajouté",
-  "rail.ws.forget": "Oublier {0} : le retirer de la liste (le dossier reste)",
+  "rail.ws.forget": "Oublier {0} : le retirer de la liste (le dossier reste) · Maintenir pour confirmer",
   "rail.ws.known": "{0} est déjà un espace de travail ; rien n'a changé",
   "rail.ws.known.worktree": "{0} est déjà un worktree de {1} ; rien n'a changé",
   "rail.ws.merged": "{0} est un worktree de {1}, il apparaît donc maintenant sous {1}",

@@ -4556,7 +4556,7 @@
   "rail.ws.empty.hint": "展开下方未注册工作区（{0}）以批准已有会话文件夹。",
   "rail.ws.empty.sub": "添加 Git 仓库或文件夹，即可在此管理工作树和会话。",
   "rail.ws.empty.title": "尚未添加工作区",
-  "rail.ws.forget": "忘记 {0}：仅从列表中移除（文件夹保留）",
+  "rail.ws.forget": "忘记 {0}：仅从列表中移除（文件夹保留） · 长按以确认",
   "rail.ws.known": "{0} 已经是工作区；未做任何更改",
   "rail.ws.known.worktree": "{0} 已经是 {1} 的工作树；未做任何更改",
   "rail.ws.merged": "{0} 是 {1} 的工作树，因此现在显示在 {1} 下",
