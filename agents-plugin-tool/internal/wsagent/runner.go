@@ -494,6 +494,9 @@ type Runner struct {
 	// companionPrompts supplies a companion-work Brain's live persona text
 	// (SetCompanionPromptSource).
 	companionPrompts atomic.Pointer[companionPromptHolder]
+	// companionLive coalesces a Brain's live-context changes into mid-turn
+	// deliveries (NotifyCompanionLiveChanged).
+	companionLive companionLiveNotifier
 
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex

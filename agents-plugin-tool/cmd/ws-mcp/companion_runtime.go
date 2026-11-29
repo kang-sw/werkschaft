@@ -89,18 +89,6 @@ func newCompanionRuntime(dir, root string, agents *wsagent.Runner, daemon func()
 	return r
 }
 
-func (r *companionRuntime) launchRoot(d *wsdashboard.Daemon) string {
-	if r.root != "" {
-		return r.root
-	}
-	if d != nil {
-		if wsRoot := d.CompanionActiveRoot(); wsRoot != "" {
-			return wsRoot
-		}
-	}
-	return r.dir
-}
-
 func (r *companionRuntime) now() time.Time {
 	if r.nowFunc != nil {
 		return r.nowFunc()
@@ -129,12 +117,15 @@ func (r *companionRuntime) spawn(fn func()) {
 func (r *companionRuntime) Start() {
 	r.spawn(func() {
 		if d := r.liveDaemon(); d != nil && r.agents != nil {
+			r.installLiveHook(d)
 			r.workLaunchMu.Lock()
-			if id, _ := r.reattachWorkLocked(d); id != "" && r.brainPromptObsolete(id) {
-				// A surviving Brain from before the persona-first prompt is
-				// replaced by a clean handoff, never left reattached.
+			if id, _ := r.reattachWorkLocked(d); id != "" && (r.brainPromptObsolete(id) || r.brainMisplaced(id)) {
+				// A surviving Brain from before the persona-first prompt, or
+				// one launched in a project root before the global companion
+				// workspace, is replaced by a clean handoff (its checkpoint
+				// carries the episode forward), never left reattached.
 				if _, err := r.ensureBrainLocked(d); err != nil {
-					fmt.Fprintf(r.logw, "companion runtime: refresh obsolete companion-work brain %s: %v\n", id, err)
+					fmt.Fprintf(r.logw, "companion runtime: refresh companion-work brain %s: %v\n", id, err)
 				}
 			}
 			r.workLaunchMu.Unlock()
@@ -341,9 +332,12 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 	if existingID != "" && existingKey != "" && r.agents.IsConversationOpen(existingID) {
 		rec, known := r.agents.CompanionRecord(existingID)
 		obsolete := ok && known && wsdashboard.CompanionBrainPromptObsolete(rec.CompanionSystemPrompt)
+		misplaced := ok && known && companionRootStale(rec.Root, r.workspaceRoot())
 		reuse := !ok || !known || companionSpecMatches(rec, spec)
 		if obsolete {
 			fmt.Fprintf(r.logw, "companion runtime: companion-work brain %s carries an obsolete system prompt; handing off\n", existingID)
+		} else if misplaced {
+			fmt.Fprintf(r.logw, "companion runtime: companion-work brain %s runs in %s, not the companion workspace; handing off\n", existingID, rec.Root)
 		} else if reuse {
 			if known {
 				// A persona, preset, pack, soul, or language change since
@@ -397,11 +391,12 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 		legacySeed = d.CompanionLegacyMessengerSeed(10, 4096)
 	}
 	seeded := legacySeed != ""
-	root := r.launchRoot(d)
+	root := r.launchRoot()
 	var prompt string
 	if d != nil {
-		// workflow.lang resolves against the launch root (repo/worktree, then
-		// global) so a repo-scoped language selects its voice_by_lang overlay.
+		// workflow.lang resolves against the launch root: the dedicated
+		// non-git companion workspace resolves to the global layer, and an
+		// explicit test root may still carry a repo-scoped language.
 		var name string
 		prompt, name = d.CompanionBrainLaunchPrompt(r.scopedWorkflowLang(d, root), legacySeed)
 		if name != "" {

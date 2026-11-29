@@ -35,7 +35,8 @@ var _ ConvHost = (*wsdashboard.Daemon)(nil)
 
 func isConvTool(name string) bool {
 	switch name {
-	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool:
+	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool,
+		convBoardTool, convWorkspaceTool:
 		return true
 	default:
 		return false
@@ -51,7 +52,8 @@ func (s *Server) convToolsListed() bool {
 
 // companionWorkConvCaller reports whether the trusted bound conversation is an
 // open top-level companion-work record (memory-only record read, mirroring
-// daemonControlCallRefusal). It grants conv.sessions metadata access only.
+// daemonControlCallRefusal). It grants guest reads of listed sessions
+// (sessions, search, history, read) and the read-only peeks, never reveal.
 func (s *Server) companionWorkConvCaller() bool {
 	if s.conversation == "" || s.recordReader == nil {
 		return false
@@ -61,13 +63,17 @@ func (s *Server) companionWorkConvCaller() bool {
 }
 
 // convToolListedFor reports whether one conv.* tool is advertised on this
-// connection: all five for an opted-in lead, and only conv.sessions for
-// companion-work without conv_history_access.
+// connection: the original five for an opted-in lead; for companion-work,
+// every read tool (all but conv.reveal, which keeps the opt-in) plus the
+// read-only peeks its host answers.
 func (s *Server) convToolListedFor(name string) bool {
+	if isConvPeekTool(name) {
+		return s.convPeekAvailable() && s.companionWorkConvCaller()
+	}
 	if s.convToolsListed() {
 		return true
 	}
-	return name == convSessionsTool && s.conv != nil && s.companionWorkConvCaller()
+	return name != convRevealTool && s.conv != nil && s.companionWorkConvCaller()
 }
 
 // convAccessRefusal enforces live call-time authorization against the session's
@@ -84,9 +90,14 @@ func (s *Server) convAccessRefusal(name string) string {
 	if s.conv == nil {
 		return fmt.Sprintf("%s: conversation history host is not available in this session", name)
 	}
-	if name == convSessionsTool && s.companionWorkConvCaller() {
-		// companion-work reads session metadata (no message bodies) without
-		// the conv_history_access opt-in; search/history/read/reveal stay gated.
+	companion := s.companionWorkConvCaller()
+	if isConvPeekTool(name) {
+		return s.convPeekRefusal(name, companion)
+	}
+	if companion && name != convRevealTool {
+		// companion-work reads listed sessions as a guest without the
+		// conv_history_access opt-in (the daemon hides unlisted ones and
+		// conv.read is prose-first); conv.reveal stays gated by the opt-in.
 		return ""
 	}
 	if !s.conv.ConvHistoryAccess(s.conversation) {
@@ -96,43 +107,43 @@ func (s *Server) convAccessRefusal(name string) string {
 }
 
 func convTools() []map[string]any {
-	return []map[string]any{
+	return append([]map[string]any{
 		{
 			"name":        convSessionsTool,
-			"description": "List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all); pass workspace: \"all\" for every one. Rows show hosted and, if active and hosted, mailbox (id:<reply-id>) for mailbox.send.",
+			"description": "List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all). Rows show hosted, board/open-ask/focus flags, and, if active and hosted, a mailbox address (id:reply-id) for mailbox.send.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key":      stringProperty(sessionKeyPropertyDescription),
-					"workspace":        stringProperty(`Workspace path filter; "all" for every workspace (default: current).`),
-					"status":           enumStringProperty(`Session status filter: "active", "archived", "closed", or "all" (default "all").`, []string{"active", "archived", "closed", "all"}),
-					"include_children": boolProperty("Include child/worker sessions too (default false)."),
-					"query":            stringProperty("Case-insensitive substring of session ID, label, workspace, harness, or model."),
-					"since":            stringProperty("Optional inclusive lower bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
-					"until":            stringProperty("Optional inclusive upper bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
-					"limit":            integerProperty("Maximum sessions to return. Defaults to 20; max 100."),
-					"offset":           integerProperty("Pagination offset. Defaults to 0."),
+					"workspace":        stringProperty(`Workspace path, or "all" (default: current).`),
+					"status":           enumStringProperty(`Status filter (default "all").`, []string{"active", "archived", "closed", "all"}),
+					"include_children": boolProperty("Include child/worker sessions (default false)."),
+					"query":            stringProperty("Case-insensitive substring of ID, label, workspace, harness, or model."),
+					"since":            stringProperty("Inclusive lower bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
+					"until":            stringProperty("Inclusive upper bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
+					"limit":            integerProperty("Max sessions. Default 20; max 100."),
+					"offset":           integerProperty("Pagination offset (default 0)."),
 					"format":           stringProperty(formatPropertyDescription),
 				},
 			},
 		},
 		{
 			"name":        convSearchTool,
-			"description": "Full-text search across indexed conversation display rings using SQLite FTS5. Defaults to the calling session's current workspace; pass workspace: \"all\" to search every workspace.",
+			"description": "FTS5 search of conversation display rings. Defaults to the caller's workspace (companion-work: all); workspace \"all\" searches every one.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key":   stringProperty(sessionKeyPropertyDescription),
-					"query":         stringProperty("Search query (required). Supports plain words and quoted phrases."),
-					"session_id":    stringProperty("Optional session reply-id to restrict the search to one session."),
-					"workspace":     stringProperty(`Workspace path to filter by (ignored when session_id is set). Defaults to the current workspace; pass "all" for all workspaces.`),
-					"status":        enumStringProperty(`Session status filter when session_id is unset: "active", "archived", "closed", or "all" (default "all").`, []string{"active", "archived", "closed", "all"}),
-					"kinds":         stringArrayProperty("Optional entry kind filters (e.g. user, reply, mail, tools, compact, notice, command, whiteboard-effects)."),
-					"since":         stringProperty("Optional inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD UTC)."),
-					"until":         stringProperty("Optional inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD UTC)."),
-					"order":         enumStringProperty(`Sort order: "relevance" (default BM25) or "time" (newest first).`, []string{"relevance", "time"}),
-					"limit":         integerProperty("Maximum matching entries to return. Defaults to 20; max 50."),
-					"snippet_chars": integerProperty("Maximum snippet characters per hit. Defaults to 200; max 500."),
+					"query":         stringProperty("Words or quoted phrases (required)."),
+					"session_id":    stringProperty("Restrict the search to one session reply-id."),
+					"workspace":     stringProperty(`Workspace path or "all" (default: current).`),
+					"status":        enumStringProperty(`Status filter (default "all").`, []string{"active", "archived", "closed", "all"}),
+					"kinds":         stringArrayProperty("Entry kinds (user, reply, mail, tools, command, ...)."),
+					"since":         stringProperty("Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC)."),
+					"until":         stringProperty("Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC)."),
+					"order":         enumStringProperty(`"relevance" (BM25, default) or "time" (newest first).`, []string{"relevance", "time"}),
+					"limit":         integerProperty("Max hits. Default 20; max 50."),
+					"snippet_chars": integerProperty("Snippet chars per hit. Default 200; max 500."),
 					"format":        stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"query"},
@@ -140,19 +151,19 @@ func convTools() []map[string]any {
 		},
 		{
 			"name":        convHistoryTool,
-			"description": "Return a compact chronological index of conversation ring entries for one session (entry_id, timestamp, kind, preview, byte size, truncated flag) without returning full message bodies.",
+			"description": "Compact chronological index of one session's conversation ring entries (entry_id, timestamp, kind, preview, byte size, truncated flag) without full message bodies.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key":   stringProperty(sessionKeyPropertyDescription),
 					"session_id":    stringProperty("Target session reply-id (required)."),
-					"kinds":         stringArrayProperty("Optional entry kind filters (e.g. user, reply, mail, tools, compact, notice, command)."),
-					"before":        stringProperty("Cursor: return entries strictly before this entry_id."),
-					"after":         stringProperty("Cursor: return entries strictly after this entry_id."),
-					"since":         stringProperty("Optional inclusive lower timestamp bound (RFC3339 or YYYY-MM-DD UTC)."),
-					"until":         stringProperty("Optional inclusive upper timestamp bound (RFC3339 or YYYY-MM-DD UTC)."),
-					"limit":         integerProperty("Maximum entries to return. Defaults to 20; max 100."),
-					"snippet_chars": integerProperty("Maximum preview characters per entry. Defaults to 160; max 400."),
+					"kinds":         stringArrayProperty("Entry kinds (e.g. user, reply, mail, tools, compact, notice, command)."),
+					"before":        stringProperty("Cursor: entries strictly before this entry_id."),
+					"after":         stringProperty("Cursor: entries strictly after this entry_id."),
+					"since":         stringProperty("Inclusive lower time bound (RFC3339 or YYYY-MM-DD UTC)."),
+					"until":         stringProperty("Inclusive upper time bound (RFC3339 or YYYY-MM-DD UTC)."),
+					"limit":         integerProperty("Max entries. Default 20; max 100."),
+					"snippet_chars": integerProperty("Max preview chars per entry. Default 160; max 400."),
 					"format":        stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"session_id"},
@@ -160,19 +171,21 @@ func convTools() []map[string]any {
 		},
 		{
 			"name":        convReadTool,
-			"description": "Read verbatim display text from one conversation ring entry (by exact or unambiguous prefix entry_id) with byte_offset/max_bytes pagination, or read a bounded window around around_entry_id.",
+			"description": "Read one ring entry's display text (entry_id, paged by byte_offset/max_bytes) or a window around around_entry_id; ids accept a unique prefix. Prose is verbatim; companion-work omits tool output and mail bodies by default.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"session_key":     stringProperty(sessionKeyPropertyDescription),
-					"session_id":      stringProperty("Target session reply-id (required)."),
-					"entry_id":        stringProperty("Exact or unambiguous prefix of one entry_id to read. Mutually exclusive with around_entry_id."),
-					"around_entry_id": stringProperty("Exact or unambiguous prefix of a center entry_id to read with surrounding context. Mutually exclusive with entry_id."),
-					"context_before":  integerProperty("Entries to include before around_entry_id. Defaults to 2; max 10."),
-					"context_after":   integerProperty("Entries to include after around_entry_id. Defaults to 2; max 10."),
-					"max_bytes":       integerProperty("Maximum UTF-8 bytes returned. Defaults to 16384 (16 KiB); max 65536 (64 KiB)."),
-					"byte_offset":     integerProperty("Byte offset for paginating a single entry_id read. Defaults to 0."),
-					"format":          stringProperty(formatPropertyDescription),
+					"session_key":          stringProperty(sessionKeyPropertyDescription),
+					"session_id":           stringProperty("Target session reply-id (required)."),
+					"entry_id":             stringProperty("Entry to read; excludes around_entry_id."),
+					"around_entry_id":      stringProperty("Center entry of a window read; excludes entry_id."),
+					"context_before":       integerProperty("Entries before the center. Default 2; max 10."),
+					"context_after":        integerProperty("Entries after the center. Default 2; max 10."),
+					"max_bytes":            integerProperty("Max UTF-8 bytes returned. Default 16384; max 65536."),
+					"byte_offset":          integerProperty("Byte offset when paging one entry_id read (default 0)."),
+					"include_tool_output":  boolProperty("Keep tool arguments whole and command output (companion default false)."),
+					"include_mail_content": boolProperty("Keep mail and wake bodies (companion default false)."),
+					"format":               stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"session_id"},
 			},
@@ -185,16 +198,16 @@ func convTools() []map[string]any {
 				"properties": map[string]any{
 					"session_key": stringProperty(sessionKeyPropertyDescription),
 					"session_id":  stringProperty("Target session reply-id (required)."),
-					"entry_id":    stringProperty("Optional ring entry_id to attach as the #entry=<key> jump target."),
-					"revive":      boolProperty("When true, unhide an archived lead or reopen a non-pruned closed lead into the live rail before revealing. Defaults to false."),
-					"focus":       boolProperty("When true, instruct the active/focused browser tab to navigate immediately to /s/<session_id>#entry=<entry_id>. Defaults to false."),
+					"entry_id":    stringProperty("Optional ring entry_id to attach as the #entry= jump target."),
+					"revive":      boolProperty("Unhide an archived lead or reopen a non-pruned closed lead into the live rail before revealing (default false)."),
+					"focus":       boolProperty("Navigate the focused browser tab to the session page at entry_id now (default false)."),
 					"reason":      stringProperty("Optional short human-facing reason shown with the reveal."),
 					"format":      stringProperty(formatPropertyDescription),
 				},
 				"required": []string{"session_id"},
 			},
 		},
-	}
+	}, convPeekTools()...)
 }
 
 func (s *Server) handleConvTool(ctx context.Context, id json.RawMessage, name string, args map[string]any, meta map[string]any) response {
@@ -212,6 +225,10 @@ func (s *Server) handleConvTool(ctx context.Context, id json.RawMessage, name st
 		return s.handleConvRead(ctx, id, args)
 	case convRevealTool:
 		return s.handleConvReveal(ctx, id, args)
+	case convBoardTool:
+		return s.handleConvBoard(ctx, id, args)
+	case convWorkspaceTool:
+		return s.handleConvWorkspace(ctx, id, args)
 	default:
 		return errorResponse(id, -32602, fmt.Sprintf("unknown tool: %s", name))
 	}
@@ -376,7 +393,13 @@ func (s *Server) handleConvSearch(ctx context.Context, id json.RawMessage, args 
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
+	companion := s.companionWorkConvCaller()
+	if companion && strings.TrimSpace(workspace) == "" {
+		// The Brain's own workspace holds no user sessions.
+		workspace = "all"
+	}
 	res, err := s.conv.ConvSearch(ctx, wsdashboard.ConvSearchRequest{
+		CallerCompanion: companion,
 		CallerWorkspace: s.resolveConvCallerWorkspace(args, meta),
 		Query:           query,
 		SessionID:       strings.TrimSpace(sessionID),
@@ -440,14 +463,15 @@ func (s *Server) handleConvHistory(ctx context.Context, id json.RawMessage, args
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 	res, err := s.conv.ConvHistory(ctx, wsdashboard.ConvHistoryRequest{
-		SessionID:    strings.TrimSpace(sessionID),
-		Kinds:        stringList(args["kinds"]),
-		Before:       strings.TrimSpace(before),
-		After:        strings.TrimSpace(after),
-		SinceMs:      sinceMs,
-		UntilMs:      untilMs,
-		Limit:        limit,
-		SnippetChars: snippetChars,
+		CallerCompanion: s.companionWorkConvCaller(),
+		SessionID:       strings.TrimSpace(sessionID),
+		Kinds:           stringList(args["kinds"]),
+		Before:          strings.TrimSpace(before),
+		After:           strings.TrimSpace(after),
+		SinceMs:         sinceMs,
+		UntilMs:         untilMs,
+		Limit:           limit,
+		SnippetChars:    snippetChars,
 	})
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
@@ -517,16 +541,24 @@ func (s *Server) handleConvRead(ctx context.Context, id json.RawMessage, args ma
 	if byteOffset < 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: byte_offset must be 0 or greater", tool))
 	}
+	companion := s.companionWorkConvCaller()
+	omitTools, omitMail, err := convReadOmissions(args, companion)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
+	}
 	res, err := s.conv.ConvRead(ctx, wsdashboard.ConvReadRequest{
-		SessionID:     strings.TrimSpace(sessionID),
-		EntryID:       strings.TrimSpace(entryID),
-		AroundEntryID: strings.TrimSpace(aroundID),
-		ContextBefore: contextBefore,
-		ContextAfter:  contextAfter,
-		HasBefore:     hasBefore,
-		HasAfter:      hasAfter,
-		ByteOffset:    byteOffset,
-		MaxBytes:      maxBytes,
+		CallerCompanion: companion,
+		OmitToolOutput:  omitTools,
+		OmitMailContent: omitMail,
+		SessionID:       strings.TrimSpace(sessionID),
+		EntryID:         strings.TrimSpace(entryID),
+		AroundEntryID:   strings.TrimSpace(aroundID),
+		ContextBefore:   contextBefore,
+		ContextAfter:    contextAfter,
+		HasBefore:       hasBefore,
+		HasAfter:        hasAfter,
+		ByteOffset:      byteOffset,
+		MaxBytes:        maxBytes,
 	})
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
@@ -615,6 +647,15 @@ func formatConvSessionsText(res wsdashboard.ConvSessionsResponse) string {
 		} else if s.Hosted {
 			b.WriteString("  hosted")
 		}
+		if s.HasBoard {
+			b.WriteString("  board")
+		}
+		if s.OpenAsks > 0 {
+			fmt.Fprintf(&b, "  open_asks=%d", s.OpenAsks)
+		}
+		if s.Focused {
+			b.WriteString("  focused")
+		}
 		b.WriteByte('\n')
 	}
 	if res.Total > len(res.Sessions) {
@@ -689,6 +730,7 @@ func formatConvReadText(res wsdashboard.ConvReadResponse) string {
 			b.WriteString(", window_clipped=true")
 		}
 		b.WriteString(")\n")
+		formatConvOmitted(&b, res.OmittedBytes)
 		for _, e := range res.Entries {
 			marker := ""
 			if e.EntryID == res.TargetEntryID {
@@ -715,6 +757,7 @@ func formatConvReadText(res wsdashboard.ConvReadResponse) string {
 	e := res.Entry
 	fmt.Fprintf(&b, "session: %s\nentry_id: %s\nkind: %s\nts: %s\nbytes: %d (slice %d..%d, truncated=%v, has_more=%v)\n",
 		res.SessionID, e.EntryID, e.Kind, formatConvTS(e.TS), e.FullBytes, res.ByteOffset, res.NextOffset, e.StoredTruncated, res.HasMore)
+	formatConvOmitted(&b, res.OmittedBytes)
 	if e.Kind == "mail" && (e.Direction != "" || e.Peer != "" || e.Title != "") {
 		fmt.Fprintf(&b, "mail: %s %s — %s\n", e.Direction, e.Peer, e.Title)
 	}

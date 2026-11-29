@@ -161,6 +161,9 @@ type conv struct {
 	// set by turnInput in the loop and acknowledged when that send succeeds.
 	passive     passiveInput
 	passiveTook []passiveTake
+	// companionLive is a companion-work Brain's live-context delivery state
+	// (companion_live.go); loop-owned, in memory only.
+	companionLive companionLiveState
 	// wbRev is the lead's board revision when the running turn started, valid
 	// when wbRevOK (whiteboard_only.go). Loop-owned.
 	wbRev   uint64

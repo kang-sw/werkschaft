@@ -137,11 +137,12 @@ func parseMailboxHistorySince(raw string) (time.Time, error) {
 }
 
 // mailboxHistoryTitle is the one title rule for a ring entry: the first line
-// the sender wrote. A leading peer-lead note line is skipped, an empty body
+// the sender wrote. A leading sender note line (peer lead or Companion
+// Brain) is skipped, an empty body
 // gives an empty title, and a first line longer than mailboxHistoryTitleMax
 // runes is cut there with an ellipsis.
 func mailboxHistoryTitle(body string) string {
-	if hasPeerLeadNote(body) {
+	if hasSenderNote(body) {
 		_, rest, ok := strings.Cut(body, "\n")
 		if !ok {
 			return ""

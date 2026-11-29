@@ -253,7 +253,7 @@ func companionConvServer(t *testing.T, host *fakeConvHost, rec wsagent.Record, r
 	return s, mintCompanionTestKey(t, s, root, role)
 }
 
-func TestConvSessionsCompanionWorkNarrowAccess(t *testing.T) {
+func TestConvCompanionWorkGuestAccess(t *testing.T) {
 	host := &fakeConvHost{sessionsResp: wsdashboard.ConvSessionsResponse{
 		Sessions: []wsdashboard.ConvSessionItem{{SessionID: "lead-a", Status: "active", EntryCount: 3, Hosted: true, Mailbox: "id:lead-a"}},
 		Total:    1,
@@ -266,31 +266,26 @@ func TestConvSessionsCompanionWorkNarrowAccess(t *testing.T) {
 		t.Fatal("test server unexpectedly has a confirmation host")
 	}
 
-	// tools/list: only conv.sessions, never the content-reading conv tools.
+	// tools/list: the guest read tools, never conv.reveal, and no peek tool on
+	// a host that cannot answer peeks.
+	guest := []string{convSessionsTool, convSearchTool, convHistoryTool, convReadTool}
+	gated := []string{convRevealTool, convBoardTool, convWorkspaceTool}
 	listed := listToolNames(t, s)
-	if !listed[convSessionsTool] {
-		t.Fatalf("companion-work tools/list missing %s", convSessionsTool)
-	}
-	for _, name := range []string{convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
-		if listed[name] {
-			t.Fatalf("companion-work tools/list leaked %s", name)
-		}
-	}
 	entry, ok := s.lookupSession(key)
 	if !ok {
 		t.Fatal("companion-work key not found")
 	}
 	disc := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
-	if !disc[convSessionsTool] {
-		t.Fatalf("call discovery missing %s", convSessionsTool)
-	}
-	for _, name := range []string{convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
-		if disc[name] {
-			t.Fatalf("call discovery leaked %s", name)
+	direct := connectionDescriptor{directTools: []string{"todo.list"}}
+	for _, name := range guest {
+		if !listed[name] || !disc[name] || !s.isDirectTool(direct, name) {
+			t.Fatalf("companion-work missing %s (tools/list=%v discovery=%v)", name, listed[name], disc[name])
 		}
 	}
-	if !s.isDirectTool(connectionDescriptor{directTools: []string{"todo.list"}}, convSessionsTool) || s.isDirectTool(connectionDescriptor{directTools: []string{"todo.list"}}, convSearchTool) {
-		t.Fatal("direct-tool listing must carry conv.sessions only")
+	for _, name := range gated {
+		if listed[name] || disc[name] || s.isDirectTool(direct, name) {
+			t.Fatalf("companion-work leaked %s", name)
+		}
 	}
 
 	// conv.sessions runs without approval, defaults workspace to "all", flags
@@ -314,22 +309,48 @@ func TestConvSessionsCompanionWorkNarrowAccess(t *testing.T) {
 		t.Fatalf("call(conv.sessions) = (%q, isErr=%v)", txt, isErr)
 	}
 
-	// The content-reading conv tools stay refused by name, with the same
-	// permission text a non-opted-in lead gets.
-	denied := map[string]map[string]any{
-		convSearchTool:  {"query": "x"},
-		convHistoryTool: {"session_id": "lead-a"},
-		convReadTool:    {"session_id": "lead-a", "entry_id": "e1"},
-		convRevealTool:  {"session_id": "lead-a"},
+	// The guest reads run without approval and flag the caller as companion,
+	// so the daemon hides unlisted sessions; search spans every workspace.
+	if _, isErr := invokeCompanionTestTool(t, s, convSearchTool, map[string]any{"session_key": key, "query": "x"}); isErr {
+		t.Fatal("conv.search refused for companion-work")
 	}
-	for name, args := range denied {
+	if got := host.lastSearch; !got.CallerCompanion || got.Workspace != "all" {
+		t.Fatalf("search request = %+v, want CallerCompanion and workspace all", got)
+	}
+	if _, isErr := invokeCompanionTestTool(t, s, convHistoryTool, map[string]any{"session_key": key, "session_id": "lead-a"}); isErr || !host.lastHistory.CallerCompanion {
+		t.Fatalf("conv.history = isErr %v, request %+v", isErr, host.lastHistory)
+	}
+	// conv.read is prose-first for the Brain unless it asks for more.
+	if _, isErr := invokeCompanionTestTool(t, s, convReadTool, map[string]any{"session_key": key, "session_id": "lead-a", "entry_id": "e1"}); isErr {
+		t.Fatal("conv.read refused for companion-work")
+	}
+	if got := host.lastRead; !got.CallerCompanion || !got.OmitToolOutput || !got.OmitMailContent {
+		t.Fatalf("read request = %+v, want companion prose-first", got)
+	}
+	if _, isErr := invokeCompanionTestTool(t, s, convReadTool, map[string]any{"session_key": key, "session_id": "lead-a", "entry_id": "e1", "include_tool_output": true, "include_mail_content": true}); isErr {
+		t.Fatal("conv.read with includes refused")
+	}
+	if got := host.lastRead; got.OmitToolOutput || got.OmitMailContent {
+		t.Fatalf("read request = %+v, want includes honored", got)
+	}
+	if txt, isErr := invokeCompanionTestTool(t, s, convReadTool, map[string]any{"session_key": key, "session_id": "lead-a", "include_tool_output": "yes"}); !isErr || !strings.Contains(txt, "must be a boolean") {
+		t.Fatalf("non-boolean include = (%q, isErr=%v)", txt, isErr)
+	}
+
+	// conv.reveal stays behind the opt-in; the peeks need a peek host.
+	for name, args := range map[string]map[string]any{
+		convRevealTool:    {"session_id": "lead-a"},
+		convBoardTool:     {"session_id": "lead-a"},
+		convWorkspaceTool: {"session_id": "lead-a"},
+	} {
 		args["session_key"] = key
-		if txt, isErr := invokeCompanionTestTool(t, s, name, args); !isErr || !strings.Contains(txt, "permission denied") {
-			t.Fatalf("%s for companion-work = (%q, isErr=%v), want permission denied", name, txt, isErr)
+		txt, isErr := invokeCompanionTestTool(t, s, name, args)
+		if !isErr || !(strings.Contains(txt, "permission denied") || strings.Contains(txt, "not available")) {
+			t.Fatalf("%s for companion-work = (%q, isErr=%v), want refused", name, txt, isErr)
 		}
 	}
-	if host.lastSearch.Query != "" || host.lastHistory.SessionID != "" || host.lastRead.SessionID != "" || host.lastReveal.SessionID != "" {
-		t.Fatal("a refused conv tool reached the host")
+	if host.lastReveal.SessionID != "" {
+		t.Fatal("a refused conv.reveal reached the host")
 	}
 }
 

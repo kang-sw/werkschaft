@@ -16,6 +16,9 @@ import (
 // entry files, and snapshot, and the source's caches of it
 // (SessionForgetter), once it left the index.
 func (d *Daemon) sessionChanged(replyID string) {
+	// The companion live-context hook only schedules a debounced in-memory
+	// roster diff (companion_live_context.go); it never blocks this lane.
+	defer d.daemonBridge.notifyLive()
 	// Expire the snapshot's file validation window first: the 5 s FileCache
 	// interval would otherwise serve the pre-change snapshot to the plan-usage
 	// push below and to the stream woken at the end. Pure in-memory.

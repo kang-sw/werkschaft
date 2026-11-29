@@ -121,7 +121,7 @@ func configTools() []map[string]any {
 		},
 		{
 			"name":        "config.tune",
-			"description": "Write one ws config knob by key. Call config.list first: it gives each key's value domain, scopes, and whether it varies by harness. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness's own bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes the committed .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
+			"description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness's bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes the committed .ws-workflow/config.json unstaged; commit the reported path next. Lead-only.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
