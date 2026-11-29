@@ -15,22 +15,21 @@ import (
 )
 
 const (
-	archiveTopPrefix = "pi"
-	maxFileBytes     = 512 << 20 // 512 MiB per file (covers Bun standalone binary + assets)
-	maxTotalBytes    = 1 << 30   // 1 GiB total extracted budget
+	maxFileBytes  = 512 << 20 // 512 MiB per file (covers Bun standalone binary + assets)
+	maxTotalBytes = 1 << 30   // 1 GiB total extracted budget
 )
 
 // extractArchive unpacks archivePath (of kind ArchiveTarGz or ArchiveZip) into
-// stagingDir, stripping the single top-level "pi/" directory and enforcing
-// strict path-traversal, symlink-escape, and special-node defenses.
-func extractArchive(archivePath string, kind ArchiveKind, stagingDir, binaryName string) error {
+// stagingDir, stripping topPrefix when non-empty and enforcing strict
+// path-traversal, symlink-escape, and special-node defenses.
+func extractArchive(archivePath string, kind ArchiveKind, topPrefix, stagingDir, binaryName string) error {
 	switch kind {
 	case ArchiveTarGz:
-		if err := extractTarGz(archivePath, stagingDir); err != nil {
+		if err := extractTarGz(archivePath, topPrefix, stagingDir); err != nil {
 			return err
 		}
 	case ArchiveZip:
-		if err := extractZip(archivePath, stagingDir); err != nil {
+		if err := extractZip(archivePath, topPrefix, stagingDir); err != nil {
 			return err
 		}
 	default:
@@ -56,7 +55,7 @@ func extractArchive(archivePath string, kind ArchiveKind, stagingDir, binaryName
 	return nil
 }
 
-func extractTarGz(archivePath, stagingDir string) error {
+func extractTarGz(archivePath, topPrefix, stagingDir string) error {
 	f, err := os.Open(archivePath)
 	if err != nil {
 		return err
@@ -83,7 +82,7 @@ func extractTarGz(archivePath, stagingDir string) error {
 			continue
 		}
 
-		rel, skip, err := normalizeArchiveEntryPath(hdr.Name)
+		rel, skip, err := normalizeArchiveEntryPath(hdr.Name, topPrefix)
 		if err != nil {
 			return err
 		}
@@ -129,7 +128,7 @@ func extractTarGz(archivePath, stagingDir string) error {
 				return fmt.Errorf("create symlink %s: %w", rel, err)
 			}
 		case tar.TypeLink:
-			linkRel, linkSkip, err := normalizeArchiveEntryPath(hdr.Linkname)
+			linkRel, linkSkip, err := normalizeArchiveEntryPath(hdr.Linkname, topPrefix)
 			if err != nil || linkSkip {
 				return fmt.Errorf("unsafe hardlink %q -> %q", hdr.Name, hdr.Linkname)
 			}
@@ -163,7 +162,7 @@ func extractTarGz(archivePath, stagingDir string) error {
 	return nil
 }
 
-func extractZip(archivePath, stagingDir string) error {
+func extractZip(archivePath, topPrefix, stagingDir string) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
 		return fmt.Errorf("open zip: %w", err)
@@ -172,7 +171,7 @@ func extractZip(archivePath, stagingDir string) error {
 
 	var totalBytes int64
 	for _, f := range zr.File {
-		rel, skip, err := normalizeArchiveEntryPath(f.Name)
+		rel, skip, err := normalizeArchiveEntryPath(f.Name, topPrefix)
 		if err != nil {
 			return err
 		}
@@ -241,9 +240,10 @@ func extractZip(archivePath, stagingDir string) error {
 }
 
 // normalizeArchiveEntryPath rejects absolute paths, Windows drive prefixes,
-// and ".." traversal segments, then strips the required single top-level "pi/"
-// directory. It returns skip=true for the bare "pi" / "pi/" directory entry.
-func normalizeArchiveEntryPath(raw string) (rel string, skip bool, err error) {
+// NUL bytes, and ".." traversal segments. When topPrefix is non-empty, it
+// requires and strips that leading directory prefix, returning skip=true for
+// the bare prefix directory entry itself.
+func normalizeArchiveEntryPath(raw, topPrefix string) (rel string, skip bool, err error) {
 	if raw == "" {
 		return "", true, nil
 	}
@@ -270,17 +270,21 @@ func normalizeArchiveEntryPath(raw string) (rel string, skip bool, err error) {
 			return "", false, fmt.Errorf("archive entry has drive prefix segment: %q", raw)
 		}
 	}
-	if parts[0] != archiveTopPrefix {
-		return "", false, fmt.Errorf("archive entry %q is outside expected %q/ top-level directory", raw, archiveTopPrefix)
+	prefix := strings.Trim(strings.ReplaceAll(topPrefix, `\`, "/"), "/")
+	if prefix != "" {
+		if parts[0] != prefix {
+			return "", false, fmt.Errorf("archive entry %q is outside expected %q/ top-level directory", raw, prefix)
+		}
+		if len(parts) == 1 {
+			return "", true, nil
+		}
+		trimmed := strings.Join(parts[1:], "/")
+		if trimmed == "" || trimmed == "." {
+			return "", true, nil
+		}
+		return trimmed, false, nil
 	}
-	if len(parts) == 1 {
-		return "", true, nil
-	}
-	trimmed := strings.Join(parts[1:], "/")
-	if trimmed == "" || trimmed == "." {
-		return "", true, nil
-	}
-	return trimmed, false, nil
+	return norm, false, nil
 }
 
 func hasWindowsDrivePrefix(s string) bool {

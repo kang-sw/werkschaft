@@ -450,7 +450,7 @@ func (m *Manager) executeInstall(ctx context.Context, force bool, notify Progres
 	if notify != nil {
 		notify(Progress{Phase: "extract"})
 	}
-	if err := extractArchive(archiveTmp, spec.ArchiveKind, stagingDir, spec.BinaryName); err != nil {
+	if err := extractArchive(archiveTmp, spec.ArchiveKind, spec.TopPrefix, stagingDir, spec.BinaryName); err != nil {
 		return err
 	}
 
