@@ -148,7 +148,9 @@
     var t = f.parentNode ? f.parentNode.closest("section.topic[data-topic]") : null;
     if (!t) return true;
     if (t.matches("[data-overview-live], [data-max], [data-has-panel-max]")) return true;
-    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t)) return true;
+    // Not the free-canvas window (7-17 topics, each frame a ~175 KB parse):
+    // the viewport NEAR band below, plus the anchor card and its neighbors.
+    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t, 1)) return true;
     bandTopic(t);
     var near = t.wbNear !== undefined ? t.wbNear : topicNear[t.getAttribute("data-topic")] === true;
     return near;
@@ -231,6 +233,7 @@
     }
     t.wbNear = r.visible;
     topicNear[t.getAttribute("data-topic")] = r.visible;
+    if (r.visible) wakeFrames(t);
     if (r.visible && !t.hasAttribute("data-wb-virtual")) mountFramesPaced(t);
   }
   // unmountFrames turns topic t's frames back into placeholders, except a
@@ -266,11 +269,25 @@
       frameSizes.clear();
     }
     q("iframe.doc-frame[data-srcdoc]").forEach(function (f) {
+      // A show wakes only the frames in the viewport NEAR band (frameNear):
+      // the rest stay parked paused and unsized until topicBand sees their
+      // topic come near (wakeFrames).
+      if (!paused && !frameNear(f)) return;
+      f.wbParked = paused;
       postDoc(f, { wbDoc: "pause", paused: paused });
       // A frame still loading at the hide missed the pause, and its first
-      // height report was dropped while hidden; the show asks every frame to
-      // report again whether or not it was paused.
+      // height report was dropped while hidden; the show asks each woken
+      // frame to report again whether or not it was paused.
       if (!paused) postDoc(f, { wbDoc: "size" });
+    });
+  }
+  function wakeFrames(t) {
+    if (shHidden) return;
+    q("iframe.doc-frame[data-srcdoc]", t).forEach(function (f) {
+      if (!f.wbParked) return;
+      f.wbParked = false;
+      postDoc(f, { wbDoc: "pause", paused: false });
+      postDoc(f, { wbDoc: "size" });
     });
   }
   // unmountFrame replaces frame f with its placeholder, mountFrame's

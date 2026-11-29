@@ -1046,11 +1046,14 @@ test('every hidden-to-visible edge re-measures #bcol and settles, with no _skipp
   ctx.shHidden = false;
   assert.equal(ctx.freeHeightCache._skippedHidden, false, 'precondition: nothing was skipped');
   docEmit(ctx, 'ws-page-visibility');
+  assert.equal(ctx.calls.settle, 0, 'the edge itself reads and settles nothing synchronously (no forced style recalc in the event)');
+  assert.equal(ctx.calls.apply, 0);
+  assert.equal(ctx.rafs.filter(Boolean).length, 1, 'the visible edge queues one coalesced reveal');
+  ctx.flush();
   assert.equal(ctx.calls.settle, 1, 'visible edge settles even when no card measurement was skipped');
   assert.equal(ctx.calls.apply, 1);
   assert.equal(ctx.anchorSized.h, 700 - 10 - 6, 'content-box height re-read from the laid-out column');
   assert.equal(ctx.anchorSized.bounded, true);
-  assert.equal(ctx.rafs.length, 0, 'the edge itself schedules no frame loop');
 });
 
 test('boardRevealSchedule coalesces to one post-layout settle (double rAF) and cancels the superseded pass', () => {
@@ -1096,6 +1099,7 @@ test('a still-unsized #bcol keeps the last valid sizes but still settles', () =>
   ctx.anchorSized.h = 555;
   ctx.col.clientHeight = 0;
   docEmit(ctx, 'ws-page-visibility');
+  ctx.flush();
   assert.equal(ctx.anchorSized.h, 555);
   assert.equal(ctx.calls.apply, 0);
   assert.equal(ctx.calls.settle, 1);

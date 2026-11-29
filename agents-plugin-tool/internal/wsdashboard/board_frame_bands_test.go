@@ -24,7 +24,7 @@ import (
 // The cases execute under node when it is installed.
 func TestBoardFrameBands(t *testing.T) {
 	src := dashboardFuncs(t, "boardBands", "frameInOverviewPreview", "frameNear", "bandBoard", "bandTopic", "topicBand", "unmountFrames", "unmountFrame",
-		"frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice", "frameToggle", "cvWatch")
+		"frameShown", "mountFrame", "mountFrames", "mountFramesPaced", "mountSlice", "frameToggle", "cvWatch", "wakeFrames")
 	runNode(t, "viewport bands", frameDOM+src+`
 SEL["[data-overview-live], [data-max], [data-has-panel-max]"] = function (n) {
   return ["data-overview-live", "data-max", "data-has-panel-max"].some(function (attr) { return n.hasAttribute(attr); });
