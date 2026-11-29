@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -103,7 +104,7 @@ func getPreviewMarkdown() goldmark.Markdown {
 			util.Prioritized(parser.NewCodeSpanParser(), 100),
 			util.Prioritized(parser.NewLinkParser(), 200),
 			util.Prioritized(parser.NewAutoLinkParser(), 300),
-			util.Prioritized(parser.NewEmphasisParser(), 500),
+			util.Prioritized(wswhiteboard.NewCJKEmphasisParser(), 500),
 		}
 		previewParser = goldmark.New(
 			goldmark.WithParser(parser.NewParser(

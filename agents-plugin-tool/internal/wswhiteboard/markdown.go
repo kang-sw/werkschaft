@@ -168,7 +168,7 @@ func inlineParsers(refs util.PrioritizedValue, rawHTML, inlineTags, emphasis boo
 		refs,
 	}
 	if emphasis {
-		list = append(list, util.Prioritized(parser.NewEmphasisParser(), 500))
+		list = append(list, util.Prioritized(NewCJKEmphasisParser(), 500))
 	}
 	list = append(list, bareLinkParsers()...)
 	if rawHTML {
