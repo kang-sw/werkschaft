@@ -420,6 +420,9 @@
       [window.wbHistory.loading(id), alternate !== id && window.wbHistory.loading(alternate)].filter(Boolean);
     if (waiting && waiting.length) { Promise.all(waiting).then(function (results) { if (results.some(Boolean)) boardJump(id); }); return true; }
     if (!target) target = $(id) || (alternate !== id && $(alternate));
+    // A target in a stub's body jumps once the stubs fill.
+    var stubs = !target && typeof boardStubWait === "function" && boardStubWait();
+    if (stubs) { stubs.then(function (n) { if (n) boardJump(id); }); return true; }
     if (!target || (target.id !== id && target.id !== alternate) || !inBoard(target)) return;
     if (isTopic && (target.tagName !== "SECTION" || !target.hasAttribute("data-topic"))) return;
     function reveal() {

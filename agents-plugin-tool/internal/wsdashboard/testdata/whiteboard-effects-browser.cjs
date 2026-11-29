@@ -230,12 +230,21 @@ async function until(check, message) {
         await arrived(refresh, savedKeys);
         assert.equal(await effect().evaluate(e => e.effectsBrowserIdentity === 'original-effect-node'), true, 'real stream refresh preserves keyed update node');
         assert.equal(await page.getByText('old-history-marker', { exact: true }).count(), 0, 'old marker is outside initial ring window');
-        const older = tab.waitForResponse(r => new URL(r.url()).pathname === '/s/effectsession/history' && r.status() === 200);
-        await page.locator('#convo').evaluate(e => { e.scrollTop = 0; e.dispatchEvent(new Event('scroll')); });
-        const historyResponse = await older;
-        const historyBody = await historyResponse.json();
-        assert(historyBody.html.includes('old-history-marker'), 'production history handler supplies older records');
-        await page.getByText('old-history-marker', { exact: true }).waitFor({ state: 'attached' });
+        // The framed page draws a short viewport-first window (24 rows), so
+        // the reader may page more than once before reaching the oldest row.
+        const historyBodies = [];
+        const onHistory = r => {
+          if (new URL(r.url()).pathname === '/s/effectsession/history' && r.status() === 200) historyBodies.push(r.json().catch(() => ({})));
+        };
+        tab.on('response', onHistory);
+        await until(async () => {
+          if (await page.getByText('old-history-marker', { exact: true }).count()) return true;
+          await page.locator('#convo').evaluate(e => { e.scrollTop = 0; e.dispatchEvent(new Event('scroll')); });
+          return false;
+        }, 'older-history paging reaches the oldest record');
+        tab.off('response', onHistory);
+        const pages = await Promise.all(historyBodies);
+        assert(pages.some(b => typeof b.html === 'string' && b.html.includes('old-history-marker')), 'production history handler supplies older records');
         assert(history.length > 0, 'real older-history paging occurred');
         assert.equal(await effect().evaluate(e => e.effectsBrowserIdentity === 'original-effect-node'), true, 'paging retains existing keyed entry identity');
         await effect().scrollIntoViewIfNeeded();

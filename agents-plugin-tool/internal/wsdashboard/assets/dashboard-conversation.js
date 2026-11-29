@@ -29,6 +29,13 @@
     }
   }
   function resetEntries(box) { box.textContent = ""; box.wsKeys = Object.create(null); }
+  // A framed page draws only its newest rows (data-trimmed, frame_window.go):
+  // a stream window's rows older than the box's oldest are left to the
+  // history route, which pages from that row, so they never land above it.
+  function entryFloor(box) {
+    var o = box && box.hasAttribute && box.hasAttribute("data-trimmed") ? firstEntryEl(box) : null;
+    return o ? o.getAttribute("data-entry") || "" : "";
+  }
   // One completed turn is one summary. The server anchors a completed turn's
   // summary (data-turn-key = the closing turn entry) at the first folded entry
   // it can still see, so a newest window or history page that truncates the
@@ -354,9 +361,9 @@
         if (!previous || (previous.rows[key] && previous.rows[key].html !== next.rows[key].html)) changed[key] = true;
       });
       if (box && next && previous && next.shell === previous.shell && keyedSame(next.order, previous.order)) {
-        var incoming = doc.createElement("div"), have = entryKeys(box);
+        var incoming = doc.createElement("div"), have = entryKeys(box), floor = entryFloor(box);
         next.order.forEach(function (key) {
-          if (!have[key] || changed[key]) incoming.appendChild(entryRowNode(next.rows[key].html, key));
+          if ((!have[key] || changed[key]) && !(floor && key < floor)) incoming.appendChild(entryRowNode(next.rows[key].html, key));
         });
         var inserted = mergeEntries(box, incoming, changed);
         inserted.forEach(sweepOutImgs); mermaid(inserted);
@@ -376,6 +383,8 @@
       }
       if (head && nhead) { head.parentNode.replaceChild(nhead, head); fmtTimes(nhead); }
       if (gapped(box, nbox)) { resetEntries(box); histReset(); }
+      var floor = entryFloor(box);
+      if (floor) Array.prototype.slice.call(nbox.children).forEach(function (n) { var k = n.getAttribute("data-entry"); if (k && k < floor) nbox.removeChild(n); });
       var added = mergeEntries(box, nbox, changed);
       added.forEach(sweepOutImgs);
       mermaid(added);

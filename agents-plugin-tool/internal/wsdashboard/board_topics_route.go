@@ -1,0 +1,68 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+// handleBoardTopics serves /s/<reply-id>/board/topics?name=<topic>[&name=...]:
+// the named topics exactly as the board region of the session page's shared
+// render holds them, as {"topics":[{"name","hash","html"}]} in board order.
+// hash is the section's data-th. The framed page fetches it to fill the
+// lazy stubs its viewport-first window drew (frame_window.go). A name the
+// board does not hold is left out. It reads the shared render the page's
+// own stream keeps current (and the page request holds for the stream), so
+// it adds no store read while the page is open. It is read-only and serves
+// what the session page shows, so it takes the page's own access rule. The
+// answer is revalidated by ETag and gzip-compressed when large.
+func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, replyID string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	names := r.URL.Query()["name"]
+	if len(names) == 0 || len(names) > topicHistoryMax {
+		http.Error(w, "name required", http.StatusBadRequest)
+		return
+	}
+	if !ValidReplyID(replyID) {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	lang, _ := requestLang(r)
+	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false)
+	page := d.cache.acquire(src.key)
+	pr, _ := d.cache.get(page, src, false)
+	d.cache.release(src.key, page)
+	if pr.err != nil {
+		http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if !pr.ok || pr.regions == nil {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	type topic struct {
+		Name string `json:"name"`
+		Hash string `json:"hash"`
+		HTML string `json:"html"`
+	}
+	out := struct {
+		Topics []topic `json:"topics"`
+	}{Topics: []topic{}}
+	if pr.board != nil {
+		want := make(map[string]bool, len(names))
+		for _, name := range names {
+			want[name] = true
+		}
+		for _, key := range pr.board.order {
+			if want[key] {
+				t := pr.board.topics[key]
+				out.Topics = append(out.Topics, topic{Name: key, Hash: t.Hash, HTML: t.HTML})
+			}
+		}
+	}
+	raw, _ := json.Marshal(out)
+	serveRevalidatedJSON(w, r, raw)
+}
