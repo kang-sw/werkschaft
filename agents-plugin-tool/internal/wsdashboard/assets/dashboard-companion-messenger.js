@@ -719,16 +719,33 @@
       }
     }
 
-    async function ensureBrain() {
+    // ensureBrain shares one in-flight handshake; callers may await it.
+    let brainPending = null;
+    let brainDenied = false;
+    function ensureBrain() {
+      if (!brainPending) brainPending = fetchBrain().finally(() => { brainPending = null; });
+      return brainPending;
+    }
+
+    async function fetchBrain() {
       const f = fetchImpl();
       if (!f || brainLoading) return;
       brainLoading = true;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
         if (!res) return;
+        brainDenied = res.status === 401 || res.status === 403;
         if (res.status === 404) {
           brainMode = false;
           brainError = "";
+          applyBrainView();
+          return;
+        }
+        if (brainDenied) {
+          // An unauthenticated or refused viewer sees the retry panel, never a
+          // silent switch to the loopback-only /api/companion/phone/* routes.
+          brainMode = false;
+          brainError = t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
           applyBrainView();
           return;
         }
@@ -778,12 +795,17 @@
       popup.classList.remove("is-closed");
       popup.setAttribute("aria-hidden", "false");
       opts?.onOpenChange?.(true);
-      ensureBrain();
+      const handshake = ensureBrain();
       if (brainMode && brainFrame) {
         syncBrainVisibility(true);
       } else {
-        if (!fetchedOnce) fetchThread();
-        if ((snapshot.unreadClient || 0) > 0) markRead();
+        // The legacy thread loads only once the Brain handshake settled
+        // without a Brain: never alongside it, and never after a refusal.
+        handshake.then(() => {
+          if (!openState || brainMode || brainDenied) return;
+          if (!fetchedOnce) fetchThread();
+          if ((snapshot.unreadClient || 0) > 0) markRead();
+        });
       }
       render();
       applyBrainView();
@@ -920,6 +942,7 @@
       brainInfo = null;
       brainError = "";
       brainLoading = false;
+      brainDenied = false;
       mountedBrainRid = "";
       openState = false;
       mounted = false;

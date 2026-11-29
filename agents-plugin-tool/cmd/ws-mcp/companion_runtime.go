@@ -72,7 +72,7 @@ func newCompanionRuntime(dir, root string, agents *wsagent.Runner, daemon func()
 	if logw == nil {
 		logw = io.Discard
 	}
-	return &companionRuntime{
+	r := &companionRuntime{
 		dir:            dir,
 		root:           root,
 		agents:         agents,
@@ -81,6 +81,12 @@ func newCompanionRuntime(dir, root string, agents *wsagent.Runner, daemon func()
 		closedWorkKeys: map[string]struct{}{},
 		stopCh:         make(chan struct{}),
 	}
+	if agents != nil {
+		// Every Brain launch and every per-turn ambient block reads the live
+		// persona through this source (companion_brain_persona.go).
+		agents.SetCompanionPromptSource(r)
+	}
+	return r
 }
 
 func (r *companionRuntime) launchRoot(d *wsdashboard.Daemon) string {
@@ -124,7 +130,13 @@ func (r *companionRuntime) Start() {
 	r.spawn(func() {
 		if d := r.liveDaemon(); d != nil && r.agents != nil {
 			r.workLaunchMu.Lock()
-			r.reattachWorkLocked(d)
+			if id, _ := r.reattachWorkLocked(d); id != "" && r.brainPromptObsolete(id) {
+				// A surviving Brain from before the persona-first prompt is
+				// replaced by a clean handoff, never left reattached.
+				if _, err := r.ensureBrainLocked(d); err != nil {
+					fmt.Fprintf(r.logw, "companion runtime: refresh obsolete companion-work brain %s: %v\n", id, err)
+				}
+			}
 			r.workLaunchMu.Unlock()
 			r.bodyLaunchMu.Lock()
 			r.teardownLegacyBodiesLocked()
@@ -296,7 +308,11 @@ func (r *companionRuntime) EnsureBrainSession(d *wsdashboard.Daemon) (wsdashboar
 	}
 	r.workLaunchMu.Lock()
 	defer r.workLaunchMu.Unlock()
+	return r.ensureBrainLocked(d)
+}
 
+// ensureBrainLocked is EnsureBrainSession for a caller holding workLaunchMu.
+func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard.CompanionBrainInfo, error) {
 	r.mu.Lock()
 	existingID, existingKey := r.workReplyID, r.workWSKey
 	seeded := r.workSeededFromLegacy
@@ -324,7 +340,17 @@ func (r *companionRuntime) EnsureBrainSession(d *wsdashboard.Daemon) (wsdashboar
 
 	if existingID != "" && existingKey != "" && r.agents.IsConversationOpen(existingID) {
 		rec, known := r.agents.CompanionRecord(existingID)
-		if !ok || !known || companionSpecMatches(rec, spec) {
+		obsolete := ok && known && wsdashboard.CompanionBrainPromptObsolete(rec.CompanionSystemPrompt)
+		reuse := !ok || !known || companionSpecMatches(rec, spec)
+		if obsolete {
+			fmt.Fprintf(r.logw, "companion runtime: companion-work brain %s carries an obsolete system prompt; handing off\n", existingID)
+		} else if reuse {
+			if known {
+				// A persona, preset, pack, soul, or language change since
+				// launch: persist the fresh head so the next launch carries
+				// it; the per-turn tone reminder covers the live process.
+				r.agents.RefreshCompanionPrompt(existingID)
+			}
 			if d != nil {
 				d.SetCompanionBrainReplyID(existingID)
 			}
@@ -338,8 +364,9 @@ func (r *companionRuntime) EnsureBrainSession(d *wsdashboard.Daemon) (wsdashboar
 				Ready:            true,
 				SeededFromLegacy: seeded,
 			}, nil
+		} else {
+			fmt.Fprintf(r.logw, "companion runtime: companion-work brain spec changed (%s/%s -> %s/%s); handing off\n", rec.Backend, rec.Model, spec.Backend, spec.Model)
 		}
-		fmt.Fprintf(r.logw, "companion runtime: companion-work brain spec changed (%s/%s -> %s/%s); handing off\n", rec.Backend, rec.Model, spec.Backend, spec.Model)
 	}
 	if !ok {
 		return wsdashboard.CompanionBrainInfo{
@@ -365,20 +392,24 @@ func (r *companionRuntime) EnsureBrainSession(d *wsdashboard.Daemon) (wsdashboar
 // companion-messenger/seg-*.jsonl to preserve recent conversational continuity.
 // The caller holds workLaunchMu.
 func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companionLaunchSpec, tierLabel, personaName, prevID, prevKey string) (wsdashboard.CompanionBrainInfo, error) {
-	var sheet wsdashboard.CharacteristicSheet
-	var lang string
 	var legacySeed string
-	if d != nil {
-		sheet, lang, _ = d.CompanionActiveSoulLaunch()
-		if name := strings.TrimSpace(sheet.Name); name != "" {
-			personaName = name
-		}
-		if prevID == "" {
-			legacySeed = d.CompanionLegacyMessengerSeed(10, 4096)
-		}
+	if d != nil && prevID == "" {
+		legacySeed = d.CompanionLegacyMessengerSeed(10, 4096)
 	}
 	seeded := legacySeed != ""
-	prompt := wsdashboard.BuildCompanionBrainSystemPrompt(sheet, lang, legacySeed)
+	root := r.launchRoot(d)
+	var prompt string
+	if d != nil {
+		// workflow.lang resolves against the launch root (repo/worktree, then
+		// global) so a repo-scoped language selects its voice_by_lang overlay.
+		var name string
+		prompt, name = d.CompanionBrainLaunchPrompt(r.scopedWorkflowLang(d, root), legacySeed)
+		if name != "" {
+			personaName = name
+		}
+	} else {
+		prompt = wsdashboard.BuildCompanionBrainSystemPrompt(wsdashboard.CharacteristicSheet{}, "", legacySeed)
+	}
 	if prevID != "" {
 		if checkpoint, err := r.agents.CompanionHandoffCheckpoint(prevID, ""); err == nil {
 			prompt += "\n\n" + companionHandoffPreamble + "\n\n" + checkpoint
@@ -386,7 +417,7 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 			fmt.Fprintf(r.logw, "companion runtime: handoff checkpoint from companion-work %s: %v\n", prevID, err)
 		}
 	}
-	st, err := r.agents.CreateLead(spec.Backend, r.launchRoot(d), wsagent.LeadOptions{
+	st, err := r.agents.CreateLead(spec.Backend, root, wsagent.LeadOptions{
 		CompanionRole:         mcp.CompanionRoleWork,
 		CompanionSystemPrompt: prompt,
 		Model:                 spec.Model,

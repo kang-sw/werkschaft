@@ -491,6 +491,10 @@ type Runner struct {
 	// for good (BindCron).
 	cron atomic.Pointer[cronLink]
 
+	// companionPrompts supplies a companion-work Brain's live persona text
+	// (SetCompanionPromptSource).
+	companionPrompts atomic.Pointer[companionPromptHolder]
+
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex
 	watchers map[*func(State)]struct{}

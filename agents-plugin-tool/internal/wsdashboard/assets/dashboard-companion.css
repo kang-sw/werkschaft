@@ -164,6 +164,47 @@
   box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px rgb(66 165 245 / .45), var(--companion-fab-shadow);
 }
 .ws-companion-chat-btn:focus-visible { outline: 2px solid #42a5f5; outline-offset: 2px; }
+/* Narrow-viewport messenger entry: the rail companion slot is hidden below
+   1600px (and while the rail is collapsed), so this quiet tonal chip stands in.
+   It rides the bottom-right, above the 28px status footer, clear of the
+   composer controls that fill the bottom-left. */
+.ws-companion-narrow-entry {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(40px + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--wb-muted);
+  color: var(--wb-muted-fg);
+  box-shadow: var(--wb-shadow);
+  opacity: 0.88;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity .15s ease, background .15s ease, color .15s ease;
+}
+@media (max-width: 1599.98px) {
+  .ws-companion-narrow-entry { display: grid; }
+}
+:root[data-rail-collapsed="true"] .ws-companion-narrow-entry { display: grid; }
+.ws-companion-narrow-entry svg { width: 18px; height: 18px; pointer-events: none; }
+.ws-companion-narrow-entry:is(:hover, :active, :focus-visible),
+.ws-companion-narrow-entry[data-unread="1"] {
+  opacity: 1;
+  color: var(--wb-fg);
+}
+.ws-companion-narrow-entry[aria-expanded="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
+  color: var(--wb-primary);
+}
+.ws-companion-narrow-entry:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+:root[data-shell][data-fdim] .ws-companion-narrow-entry { pointer-events: none !important; }
 .ws-companion-unread {
   position: absolute;
   top: 0;
