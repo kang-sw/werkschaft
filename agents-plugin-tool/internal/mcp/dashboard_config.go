@@ -70,13 +70,17 @@ const (
 	DashboardLANKey = "dashboard.lan_enabled"
 	// The machine-wide mailbox sweep likewise reads only the global value.
 	DashboardMailboxUndeliveredKey = "dashboard.mailbox_undelivered_minutes"
+	// DashboardOnboardingCompletedKey records that the machine's Home setup
+	// was completed (the permanent setup-and-guide card's live tour finished),
+	// so Home opens on the Guide chapters; one daemon serves one Home.
+	DashboardOnboardingCompletedKey = "dashboard.onboarding_completed"
 )
 
 // manifestGlobalOnlyKeys are manifest-declared keys that pin themselves
 // global-only through wsconfig. The manifest namespace check treats a
 // registered key as ws-mcp's own, so it skips these.
 var manifestGlobalOnlyKeys = map[string]struct{}{
-	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {},
+	DashboardLANKey: {}, DashboardMailboxUndeliveredKey: {}, DashboardOnboardingCompletedKey: {},
 	wsdashboard.CompanionEnabledKey: {}, wsdashboard.CompanionModeKey: {}, wsdashboard.CompanionDirectorKey: {},
 	wsdashboard.CompanionPackKey: {}, wsdashboard.CompanionPresetKey: {},
 	wsdashboard.CompanionOutfitKey: {}, wsdashboard.CompanionHairKey: {}, wsdashboard.CompanionEyesKey: {},

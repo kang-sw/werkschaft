@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,32 +237,109 @@ func voiceOpenRouterIDPattern(id string) bool {
 	return true
 }
 
-// summarizeVoiceOpenRouterPricing renders up to three non-zero price entries
-// as "key value" pairs in a stable order; unknown shapes yield "".
-func summarizeVoiceOpenRouterPricing(pricing map[string]any) string {
-	keys := make([]string, 0, len(pricing))
-	for k := range pricing {
-		keys = append(keys, k)
+// formatVoiceUSD renders a USD amount compactly: up to two decimals from $1
+// up, three significant digits below, trailing zeros always trimmed.
+func formatVoiceUSD(v float64) string {
+	s := fmt.Sprintf("%.3g", v)
+	if v >= 1 {
+		s = fmt.Sprintf("%.2f", v)
 	}
-	sort.Strings(keys)
+	if strings.ContainsAny(s, "e") {
+		s = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.6f", v), "0"), ".")
+	} else if strings.Contains(s, ".") {
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+	}
+	return "$" + s
+}
+
+// voicePriceFloat parses a pricing value (string or number). Anything that is
+// not a positive finite number (invalid, zero, negative, NaN, Inf) is 0.
+func voicePriceFloat(v any) float64 {
+	var f float64
+	switch x := v.(type) {
+	case string:
+		p, err := strconv.ParseFloat(strings.TrimSpace(x), 64)
+		if err != nil {
+			return 0
+		}
+		f = p
+	case float64:
+		f = x
+	}
+	if f <= 0 || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0
+	}
+	return f
+}
+
+// summarizeVoiceOpenRouterPricing renders up to three positive price entries
+// in a stable order.
+//
+// Observed live (/models?output_modalities=transcription): STT-only models
+// carry just prompt+completion, completion "0": whisper-1 prompt 0.0001,
+// elevenlabs/scribe-v2 0.0000611111111111, deepgram/nova-3 0.0000716666666667.
+// Those match the vendors' per-audio-second rates (0.0001/s = $0.36/hr), so a
+// map whose only positive key is "prompt" is shown per hour. Token-priced
+// models (openai/gpt-4o-transcribe prompt 0.0000025, completion 0.00001) are
+// USD per token and shown per 1M tokens. Real entries also carry zero keys
+// (request, image, ...), which are ignored. "audio" was not seen on any
+// transcription model; if present it is assumed per token like the others.
+func summarizeVoiceOpenRouterPricing(pricing map[string]any) string {
+	positive := map[string]float64{}
+	keys := make([]string, 0, len(pricing))
+	for k, raw := range pricing {
+		if v := voicePriceFloat(raw); v > 0 {
+			positive[k] = v
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	if p, ok := positive["prompt"]; ok && len(keys) == 1 {
+		return formatVoiceUSD(p*3600) + "/hr"
+	}
+	rank := func(k string) int {
+		switch k {
+		case "prompt":
+			return 0
+		case "completion":
+			return 1
+		}
+		return 2
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if ri, rj := rank(keys[i]), rank(keys[j]); ri != rj {
+			return ri < rj
+		}
+		return keys[i] < keys[j]
+	})
 	parts := make([]string, 0, 3)
+	perMillion := false
 	for _, k := range keys {
-		var val string
-		switch v := pricing[k].(type) {
-		case string:
-			val = strings.TrimSpace(v)
-		case float64:
-			val = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.10f", v), "0"), ".")
+		v := positive[k]
+		switch k {
+		case "prompt":
+			parts = append(parts, "in "+formatVoiceUSD(v*1e6))
+			perMillion = true
+		case "completion":
+			parts = append(parts, "out "+formatVoiceUSD(v*1e6))
+			perMillion = true
+		case "request":
+			parts = append(parts, formatVoiceUSD(v)+"/req")
+		default:
+			parts = append(parts, k+" "+formatVoiceUSD(v*1e6))
+			perMillion = true
 		}
-		if val == "" || val == "0" || val == "0.0" {
-			continue
-		}
-		parts = append(parts, k+" "+val)
 		if len(parts) == 3 {
 			break
 		}
 	}
-	return strings.Join(parts, " · ")
+	out := strings.Join(parts, " · ")
+	if perMillion {
+		out += " /1M"
+	}
+	return out
 }
 
 // mergeVoiceOpenRouterModels puts curated presets first (enriched with live

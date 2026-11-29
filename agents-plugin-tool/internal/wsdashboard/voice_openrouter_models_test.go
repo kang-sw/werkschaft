@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,7 +57,7 @@ func getVoiceORModels(t *testing.T, d *Daemon) voiceOpenRouterModelsResponse {
 
 const voiceORLiveBody = `{"data":[
  {"id":"zeta/other-stt","name":"Zeta STT","pricing":{"prompt":"0","request":"0.0002"}},
- {"id":"elevenlabs/scribe-v2","name":"ElevenLabs Scribe v2","pricing":{"audio":"0.0001"},"supported_parameters":["diarize","language"]},
+ {"id":"elevenlabs/scribe-v2","name":"ElevenLabs Scribe v2","pricing":{"prompt":"0.0000611111111111","completion":"0"},"supported_parameters":["diarize","language"]},
  {"id":"openai/gpt-4o-transcribe","name":"GPT-4o Transcribe","pricing":{"prompt":"0.0000025","completion":"0.00001"}},
  {"id":"acme/param-diarizer","name":"Acme","supported_parameters":["diarization"]},
  {"id":"acme/desc-diarizer","name":"Acme D","description":"Returns a transcript with timestamps and speaker diarization."},
@@ -91,10 +92,10 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("ids = %v, want %s", ids, want)
 	}
-	if m := byID["elevenlabs/scribe-v2"]; !m.Diarize || !m.Recommended || m.Name != "ElevenLabs Scribe v2" || m.Pricing != "audio 0.0001" {
+	if m := byID["elevenlabs/scribe-v2"]; !m.Diarize || !m.Recommended || m.Name != "ElevenLabs Scribe v2" || m.Pricing != "$0.22/hr" {
 		t.Fatalf("scribe = %+v", m)
 	}
-	if m := byID["openai/gpt-4o-transcribe"]; m.Diarize || m.Pricing != "completion 0.00001 · prompt 0.0000025" {
+	if m := byID["openai/gpt-4o-transcribe"]; m.Diarize || m.Pricing != "in $2.5 · out $10 /1M" {
 		t.Fatalf("gpt-4o-transcribe = %+v", m)
 	}
 	if m := byID["acme/param-diarizer"]; !m.Diarize || m.Recommended {
@@ -105,7 +106,7 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	if m := byID["acme/desc-diarizer"]; !m.Diarize || m.Recommended {
 		t.Fatalf("description diarize = %+v", m)
 	}
-	if m := byID["zeta/other-stt"]; m.Pricing != "request 0.0002" {
+	if m := byID["zeta/other-stt"]; m.Pricing != "$0.0002/req" {
 		t.Fatalf("zero prices must be skipped: %+v", m)
 	}
 
@@ -118,6 +119,56 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	getVoiceORModels(t, d)
 	if hits.Load() != 2 {
 		t.Fatalf("hits after TTL = %d, want 2", hits.Load())
+	}
+}
+
+func TestSummarizeVoiceOpenRouterPricingCompactUnits(t *testing.T) {
+	cases := []struct {
+		in   map[string]any
+		want string
+	}{
+		{map[string]any{"prompt": "0.0000611111111111", "completion": "0"}, "$0.22/hr"},
+		{map[string]any{"prompt": "0.0000716666666667", "completion": "0"}, "$0.258/hr"},
+		{map[string]any{"prompt": "0.0001", "completion": "0"}, "$0.36/hr"},
+		{map[string]any{"prompt": "0.0000025", "completion": "0.00001"}, "in $2.5 · out $10 /1M"},
+		{map[string]any{"prompt": "0", "completion": "0"}, ""},
+		{map[string]any{"prompt": "0.0001", "completion": "0", "request": "0", "image": "0", "web_search": "0", "internal_reasoning": "0"}, "$0.36/hr"},
+		{map[string]any{"prompt": "0.0001", "image": "0.005"}, "in $100 · image $5000 /1M"},
+		{map[string]any{"prompt": "Inf"}, ""},
+		{map[string]any{"prompt": "NaN", "completion": "+Inf"}, ""},
+		{map[string]any{"prompt": 0.0001}, "$0.36/hr"},
+		{map[string]any{"audio": "0.0000025"}, "audio $2.5 /1M"},
+	}
+	for _, c := range cases {
+		if got := summarizeVoiceOpenRouterPricing(c.in); got != c.want {
+			t.Errorf("%v = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+// The flex-shrink bug (rows collapsing below their content inside the
+// scrolling list) must not regress silently.
+func TestVoiceModelPickerCSSLayoutContract(t *testing.T) {
+	raw, err := os.ReadFile("assets/dashboard-settings-voice.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(raw)
+	block := func(sel string) string {
+		i := strings.Index(css, "\n"+sel+" {")
+		if i < 0 {
+			t.Fatalf("selector %s not found", sel)
+		}
+		j := strings.Index(css[i:], "}")
+		return css[i : i+j]
+	}
+	for _, sel := range []string{".vmodel-row", ".vmodel-group"} {
+		if b := block(sel); !strings.Contains(b, "flex: none") && !strings.Contains(b, "flex-shrink: 0") {
+			t.Errorf("%s must not shrink: %s", sel, b)
+		}
+	}
+	if b := block(".vmodel-price"); !strings.Contains(b, "white-space: nowrap") {
+		t.Errorf(".vmodel-price must stay nowrap: %s", b)
 	}
 }
 

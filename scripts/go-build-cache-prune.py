@@ -16,6 +16,7 @@ import time
 STAMP = "ws-prune-stamp.txt"
 PROTECTED = {"README", "trim.txt", STAMP}
 GB = 1024 ** 3
+README_MARK = "This directory holds cached build artifacts from the Go build system"
 
 
 def resolve_cache_dir(arg):
@@ -51,13 +52,22 @@ def check_cache_dir(raw):
         return None, None
     if not names:
         return None, None
-    if "README" in names or "trim.txt" in names:
+    if _readme_is_go_cache(root):
         return root, None
-    for n in names:
-        if len(n) == 2 and all(c in "0123456789abcdef" for c in n) \
-                and os.path.isdir(os.path.join(root, n)):
-            return root, None
+    if "trim.txt" in names and any(
+            len(n) == 2 and all(c in "0123456789abcdef" for c in n)
+            and os.path.isdir(os.path.join(root, n)) for n in names):
+        return root, None
     return None, "does not look like a Go build cache"
+
+
+def _readme_is_go_cache(root):
+    """Go writes this README into every build cache it creates."""
+    try:
+        with open(os.path.join(root, "README"), "r", errors="replace") as fh:
+            return fh.read(256).startswith(README_MARK)
+    except OSError:
+        return False
 
 
 LABEL = "com.devenv.go-build-cache-prune"
@@ -82,7 +92,11 @@ def install_launchd(max_gb, protect_hours, log_file):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copyfile(os.path.abspath(__file__), dest)
     data["ProgramArguments"][1] = dest
-    data["StandardOutPath"] = data["StandardErrorPath"] = log
+    # --log-file is the only sink for run output: launchd stdout would double
+    # every line and keep writing to the inode append_log rotates away. Only
+    # stderr (tracebacks) gets its own file.
+    data["StandardOutPath"] = "/dev/null"
+    data["StandardErrorPath"] = log + ".err"
     os.makedirs(os.path.dirname(plist), exist_ok=True)
     with open(plist, "wb") as fh:
         plistlib.dump(data, fh)

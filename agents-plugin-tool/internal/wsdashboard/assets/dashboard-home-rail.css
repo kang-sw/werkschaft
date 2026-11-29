@@ -1,0 +1,61 @@
+/* class prefix: none (no new classes; Home keeps the session rail docked, dashboard-onboarding.js) */
+/* While Home shows, the root carries data-home-rail (the shell from its
+   route, a framed Home from its own path) and the session rail stays docked
+   open at every width, as it is from 1600px with the rail expanded: flush
+   left under the header, down to the bottom bar, the stage well and the
+   framed page starting right of it. Below 1600px that overrides the
+   overlay drawer (no slide, no scrim, its rows' motion running), and from
+   1600px a collapsed rail shows anyway. Only the rendering changes: the
+   stored ws.dashboard.railCollapsed preference and the rail-open state stay
+   as they are and apply again on a session page. The rail button hides,
+   since there is nothing on Home for it to open or close. */
+:root[data-shell][data-home-rail] .dwrap > .top .back { visibility: hidden; pointer-events: none; }
+/* With the companion docked in the Home rail, its dock is the messenger
+   entry, so the narrow-viewport chip stands down. */
+:root[data-home-rail] .ws-companion[data-dock="rail-slot"] .ws-companion-narrow-entry { display: none; }
+
+@media (max-width: 1599.98px) {
+  :root[data-shell][data-home-rail] { --well-left: var(--rail-w, 280px); }
+  :root[data-shell][data-home-rail] #rail {
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px));
+    bottom: var(--botbar-h, 26px); left: 0; width: var(--rail-w, 280px); max-width: none;
+    transform: none; visibility: visible; transition: none;
+    border-radius: var(--wb-radius) var(--wb-radius) 0 0; box-shadow: var(--wb-shadow); }
+  :root[data-shell][data-home-rail] .rscrim { display: none; }
+  /* The companion keeps its rail slot too (the stage docks it on Home at
+     every width, dashboard-companion-stage-layout.js), laid out as from
+     1600px: one card rail, the session panel flat on it, the slot over the
+     list's foot. */
+  :root[data-shell][data-home-rail] #rail[data-companion-dock="rail-slot"] { background: var(--wb-card); overflow: hidden; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] > .r-rail { gap: 0; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-session-panel { background: transparent; border-radius: 0; box-shadow: none; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-companion-slot { display: block !important; height: var(--companion-slot, 240px); }
+  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *,
+  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::before,
+  :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::after { animation-play-state: running !important; }
+
+  /* The framed Home lays out beside the rail's placeholder, as from 1600px:
+     one window-tall row, so the landing stays its own scroll box. */
+  :root[data-frame][data-home-rail] .dwrap:not(.narrow) { max-width: none; padding-left: 0; }
+  :root[data-frame][data-home-rail] .dbody { --rail-stage-gap: 8px; display: grid; grid-template-columns: var(--rail-w, 280px) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr); gap: 0 var(--rail-stage-gap); align-items: stretch; flex: 1 1 0; min-height: 0; }
+  :root[data-frame][data-home-rail] .dbody > .dgrid { min-height: 0; }
+  :root[data-frame][data-home-rail] .dbody > .rail-ph { position: sticky; top: 12px; left: auto; bottom: auto; width: auto; max-width: none;
+    max-height: calc(100vh - 24px); max-height: calc(100dvh - 24px); margin: calc(-1 * var(--topgap, 12px)) 0 0 0; transform: none; transition: none; z-index: auto; }
+  :root[data-frame][data-home-rail] .dlanding { --dl-r: var(--dl-x); margin-left: calc(0px - var(--rail-stage-gap)); }
+  :root[data-frame][data-home-rail] .dwrap > .top { margin-left: var(--rail-reserve, 288px); }
+  :root[data-frame][data-home-rail] .dwrap > .top > .back { display: none; }
+}
+
+@media (min-width: 1600px) {
+  :root[data-home-rail][data-rail-collapsed="true"] {
+    --rail-eff-w: var(--rail-w, 280px); --rail-gap: 8px;
+    --rail-reserve: calc(var(--rail-eff-w) + var(--rail-gap)); --well-left: var(--rail-w, 280px); }
+  :root[data-shell][data-home-rail][data-rail-collapsed="true"] .dwrap:not(.narrow),
+  :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dwrap:not(.narrow) { padding-left: 0; }
+  :root[data-shell][data-home-rail][data-rail-collapsed="true"] #rail { display: flex; }
+  :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody > .rail-ph { display: flex; }
+  :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody { grid-template-columns: var(--rail-w, 280px) minmax(0, 1fr); }
+  :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody > .dgrid,
+  :root[data-frame][data-home-rail][data-rail-collapsed="true"] .dbody > .tk-spage { grid-column: 2; }
+}

@@ -19,6 +19,13 @@ func TestCompanionVrmVariantsContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/companion-vrm-variants.test.cjs")
 }
 
+// TestCompanionVrmPolish1778Contracts runs the node contracts for the (1778)
+// polish: phone_hold off-hand clearance, grounded desk phone, and livelier
+// typing/working shoulders + head.
+func TestCompanionVrmPolish1778Contracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/companion-vrm-polish-1778.test.cjs")
+}
+
 // TestCompanionVrmLaptopVariantsBrowser drives the left / center / right laptop
 // pull-out dive, heave, and settled working posture on both VRM 0.x and VRM 1.0
 // in headless Chromium: each direction's laptop lands on its own side, the

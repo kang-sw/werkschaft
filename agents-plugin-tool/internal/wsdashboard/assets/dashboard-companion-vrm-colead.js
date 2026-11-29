@@ -115,6 +115,13 @@
       const input = typeof palmProbeOrHandPos === "function" ? (phoneHoldWeight > 0.01 ? palmProbeOrHandPos() : null) : palmProbeOrHandPos;
       props.syncPhoneToHand(input, phoneHoldWeight);
     }
+    // Phone-typing right index: closed-loop quaternion IK over the FK pose (vrm-phone-tap.js).
+    let tapArm = null;
+    function applyArmIK(vrm, THREE, dt) {
+      if (!tapArm && (phoneTypingWeight < 0.002 || !C.vrmPhoneTap?.createPhoneTapArm)) return false;
+      tapArm ||= C.vrmPhoneTap.createPhoneTapArm(THREE);
+      return !!tapArm?.apply(vrm, props.getMetrics().palmGrip, phoneTypingWeight, dt);
+    }
 
     function advanceRhythm(dt, activity, hovered) {
       if (activity !== lastActivity) {
@@ -379,8 +386,9 @@
       if (isWorking && !dirWasWorking && !dirFresh && !inSwap) workingDir = V.variantDir(dirBag.next());
       if (isWorking && !inSwap) dirFresh = false;
       dirWasWorking = isWorking;
-      dirWeight = damp(dirWeight, workingDir * workingWeight, 5.2, dt);
-      const dirEff = dirWeight * (1 - swapWeight);
+      // Left/center/right variants live ONLY in evalSwapBeat (swapProfile(swapDir): laptop
+      // pull-out from / stow below). Working/idle/interrupts keep zero direction weight.
+      dirWeight = 0;
       dizzyWeight = damp(dizzyWeight, inDizzySway ? 1 : 0, inDizzySway ? 7.5 : 9.0, dt);
       phoneHoldWeight = damp(phoneHoldWeight, wantPhoneHold ? 1 : 0, wantPhoneHold ? 8.5 : 9.5, dt);
       phoneTypingWeight = damp(phoneTypingWeight, wantPhoneTyping ? 1 : 0, 8.0, dt);
@@ -544,7 +552,6 @@
           if (res.targetActionFxAlpha !== undefined) targetActionFxAlpha = res.targetActionFxAlpha;
         }
       }
-      eyeYaw += dirEff * V.WORK.eyeYaw;
 
       const phoneIsFacedownNow = forcedPhoneMerong
         ? true
@@ -554,8 +561,8 @@
         activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow,
         elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY, phoneRestPos: pm.phoneRestPos
       });
-      // Work-side slide fades by (1 - swapWeight); the desk phone follows.
-      V.laptopDirOffset(dirEff, baseScale, pm.dirDxMax, dirOff);
+      // No persistent work-side slide/yaw (dirOff stays 0); swap trough comes from evalSwapBeat.
+      V.laptopDirOffset(0, baseScale, pm.dirDxMax, dirOff);
       targetOffset.dx += dirOff.dx; targetOffset.ry += dirOff.ry;
       if (!wantPhoneHold) phoneTarget.x += dirOff.dx;
 
@@ -632,7 +639,7 @@
       const boneTargets = computeCoLeadTargets({
         elapsed, phases, moodProfile, breakoutPose: br.poseDelta,
         typingWeight, glanceWeight, sleepyWeight, reactionWeight, workingWeight,
-        swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight, dirWeight: dirEff,
+        swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight, dirWeight: 0,
         phoneHoldWeight, phoneTypingWeight, phoneMerongWeight,
         knockJoltWeight, annoyedTapWeight,
         extraHeadRoll: headLive.roll,
@@ -777,7 +784,7 @@
       swapDeferred = false;
       const pm = props.getMetrics();
       swapStartPose = { ...pm.liveLaptopOffset };
-      swapStartPose.dx -= dirOff.dx; swapStartPose.ry -= dirOff.ry; // re-added via dirEff
+      swapStartPose.dx -= dirOff.dx; swapStartPose.ry -= dirOff.ry; // dirOff is 0 now
       const depthRatio = clamp(Math.abs(pm.liveLaptopOffset.dy) / Math.max(0.05, pm.baseVisH * 0.4), 0, 0.85);
       swapOutDuration = SWAP_OUT_DURATION * (1 - depthRatio * 0.45);
       swapDir = workingDir = V.variantDir(dirBag.next());
@@ -821,7 +828,7 @@
       zeroWeights();
       if (key === "glance-up") { glanceTiltDir = 1; glanceWeight = 1; }
       else if (key === "typing") typingWeight = 1;
-      else if (key === "working") { typingWeight = 1; workingWeight = 1; dirWeight = workingDir; }
+      else if (key === "working") { typingWeight = 1; workingWeight = 1; dirWeight = 0; }
       else if (key === "sleepy") sleepyWeight = 1;
       else if (key === "reading-left" || key === "reading-right") typingWeight = 0.85;
       else if (key === "swap-out" || key === "swap-in") swapWeight = 1;
@@ -1016,12 +1023,13 @@
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
-        palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) }
+        palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },
+        phoneTap: tapArm ? { ...tapArm.stats } : null
       };
     }
 
     return {
-      layoutProp, step, syncPhoneToHand, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
+      layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,

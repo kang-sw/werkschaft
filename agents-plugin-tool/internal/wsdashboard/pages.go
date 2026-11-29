@@ -135,6 +135,11 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-onboarding-harness.js",
+	"dashboard-onboarding-vrm.js",
+	"dashboard-onboarding-tour.js",
+	"dashboard-onboarding-guide.js",
+	"dashboard-onboarding.js",
 }
 
 var companionScriptFiles = []string{
@@ -160,6 +165,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
+	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",
 	"dashboard-companion-vrm-expr.js",
@@ -196,6 +202,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
 	"dashboard-layout.css",
+	"dashboard-files-write.css",
 	"dashboard-drawer.css",
 	"dashboard-ticketmap.css",
 	"dashboard-workpanel.css",
@@ -227,6 +234,8 @@ var dashboardStyleFiles = []string{
 	"dashboard-jank.css",
 	"dashboard-compact.css",
 	"dashboard-compact-composer.css",
+	"dashboard-onboarding.css",
+	"dashboard-home-rail.css",
 }
 
 var trackerStyleFiles = []string{
@@ -282,6 +291,7 @@ var filesScriptFiles = []string{
 	"files.js",
 	"files-views.js",
 	"files-search.js",
+	"files-write.js",
 	"files-dom.js",
 }
 

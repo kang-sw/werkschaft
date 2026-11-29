@@ -64,6 +64,13 @@
       "description": "Days a session's audit record is kept after the session was last seen (registered, heartbeating, ended or captured). After that the whole record is removed, even when the session's conversation is kept longer, and deleting a session removes its record at once. A record a session deleted by an older daemon left behind ages out by this period. A shorter period limits how long masked-but-imperfect secret handling keeps data on disk. Only the global value applies; read when the daemon starts and checked hourly."
     },
     {
+      "key": "dashboard.onboarding_completed",
+      "type": "boolean",
+      "default": false,
+      "default_scope": "global",
+      "description": "When true, the dashboard Home's setup and guide card marks Setup (harness check, companion, live tour) complete and opens on its Guide chapters instead of the first unfinished Setup step. The card itself always stays on Home, with no skip, dismiss, or replay. The card's Live tour chapter sets it when the tour finishes or Finish now is chosen; set it to false to show Setup as unfinished again. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_enabled",
       "type": "boolean",
       "default": false,

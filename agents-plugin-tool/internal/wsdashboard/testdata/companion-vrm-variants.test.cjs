@@ -247,26 +247,32 @@ test("hero starts centered and keeps center through its first working spell; lat
   co.dispose();
 });
 
-test("working slide: dirDxMax keeps lid and desk phone in view, the phone slides along, the lid yaws toward the avatar", async () => {
+test("variants are swap-only: working/idle/transitions carry zero direction weight and identical motion across sides; swap troughs differ", async () => {
   const { C, co, run } = await makeRig();
   const V = C.vrmVariants;
   assert.ok(co.getCoLeadState().dirDxMax > 0, "room to slide");
-  // Settle a forced working pose per side.
-  const settle = side => {
+  // idle -> working -> idle per side: zero variant weight/offset in every frame, identical laptop motion across sides.
+  const cycle = side => {
     co.setWorkingDirOverride(side);
-    co.setCoLeadBeat("working");
-    const frames = run(1.5);
-    return frames[frames.length - 1];
+    const pull = run(3.5, WORKING);
+    const stow = run(4);
+    return [...pull, ...stow];
   };
-  const center = settle("center"), right = settle("right"), left = settle("left");
-  near(center.s.liveLaptopOffsetX, 0, 1e-4, "center stays put");
-  assert.ok(right.s.liveLaptopOffsetX > 0 && left.s.liveLaptopOffsetX < 0, "right slides +X, left slides -X");
-  near(right.s.liveLaptopOffsetX, -left.s.liveLaptopOffsetX, 1e-4, "mirrored slide");
-  assert.ok(Math.abs(right.s.laptopDirDx) <= right.s.dirDxMax + 1e-9, "clamped to dirDxMax");
-  near(right.s.liveLaptopOffsetX, right.s.laptopDirDx, 2e-4, "laptop spring settles on the slide");
-  // Phone (parked at its rest spot while working) slides with the laptop.
-  near(right.phoneX - center.phoneX, right.s.laptopDirDx, 2e-4, "phone follows the right slide");
-  near(left.phoneX - center.phoneX, left.s.laptopDirDx, 2e-4, "phone follows the left slide");
+  const center = cycle("center"), right = cycle("right"), left = cycle("left");
+  for (const fr of [...center, ...right, ...left]) {
+    assert.equal(fr.s.dirWeight, 0, "zero variant weight outside swap");
+    assert.equal(fr.s.laptopDirDx, 0, "zero variant dx outside swap");
+  }
+  const n = Math.min(center.length, right.length, left.length);
+  for (let i = Math.floor(n / 3); i < n; i++) {
+    if (center[i].beat.startsWith("swap") || right[i].beat.startsWith("swap") || left[i].beat.startsWith("swap")) continue;
+    near(right[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
+    near(left[i].s.liveLaptopOffsetX, center[i].s.liveLaptopOffsetX, 1e-3, "no sideways twitch on idle<->working");
+  }
+  const last = [center, right, left].map(f => f[f.length - 1].s);
+  for (const s of last) near(s.liveLaptopOffsetX, 0, 5e-4, "steady idle laptop centered");
+  assert.ok(V.swapProfile(-1).dx < 0 && V.swapProfile(1).dx > 0 && V.swapProfile(0).dx === 0, "swap profiles differ per side");
+  assert.equal(V.swapProfile(1).dx, -V.swapProfile(-1).dx, "mirrored swap troughs");
   // Layout clamp math: lid half + slide and phone edge + slide both stay inside the visible half-width.
   near(V.laptopDirDxMax(1, 0.6, 0.9), Math.min(1 - 0.6, 1 - 0.9), 1e-12, "min of lid and phone room");
   assert.equal(V.laptopDirDxMax(0.5, 0.6, 0.4), 0, "never negative");
@@ -293,7 +299,8 @@ test("(1 - swapWeight) fold: the work-side slide never compounds with the swap p
   const settled = run(2.0, WORKING);
   const pre = settled[settled.length - 1].s;
   assert.equal(pre.workingDir, "right");
-  assert.ok(pre.liveLaptopOffsetX > 0.01, `working slide applied (${pre.liveLaptopOffsetX})`);
+  near(pre.liveLaptopOffsetX, 0, 5e-4, "steady working: laptop centered");
+  assert.equal(pre.laptopDirDx, 0);
   co.onSessionSwitch("sess-b", { nowMs: 9000 });
   // Swap (~1.34 s) plus the damped return of workingWeight -> dirWeight.
   const frames = run(3.4, WORKING);
@@ -305,13 +312,12 @@ test("(1 - swapWeight) fold: the work-side slide never compounds with the swap p
   const troughFrame = frames.find(f => f.beat === "swap-out" && f.s.duckWeight > 0.97);
   assert.ok(troughFrame, "reached the trough");
   // Trough dx is the profile's alone (+/- the rummage wiggle), not profile + slide.
-  const scaleGuess = pre.laptopDirDx / V.LAPTOP_DX;
-  const tr = V.swapProfile(1).dx * scaleGuess;
-  assert.ok(Math.abs(troughFrame.s.liveLaptopOffsetX - tr) < scaleGuess * 0.02 + 1e-4,
-    `trough dx ${troughFrame.s.liveLaptopOffsetX} ~ profile ${tr} (slide ${pre.laptopDirDx} not compounded)`);
+  assert.ok(troughFrame.s.liveLaptopOffsetX > 0.01, "right swap trough dives below-right");
+  assert.ok(V.swapProfile(-1).dx < 0 && V.swapProfile(0).dx === 0, "swap profiles keep left/center/right");
   const end = frames[frames.length - 1].s;
   assert.equal(end.swapActive, false);
-  near(end.liveLaptopOffsetX, pre.liveLaptopOffsetX, 2e-3, "back on the right-angled work spot after the settle");
+  near(end.liveLaptopOffsetX, 0, 2e-3, "centered again after the swap settles");
+  assert.equal(end.dirWeight, 0);
   // Unit view of the fold: full swap weight zeroes the slide.
   assert.equal(V.laptopDirOffset(1 * (1 - 1), 0.3, 1, {}).dx, 0);
   co.dispose();

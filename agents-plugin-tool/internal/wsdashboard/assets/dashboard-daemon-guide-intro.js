@@ -122,12 +122,35 @@
       ], { duration: POP_MS, easing: "cubic-bezier(.34, 1.56, .64, 1)", fill: "backwards" });
       later(c, function () { fly(c); }, POP_MS + HOLD_MS);
     }
+    // playLocal shows the card for a client-run tour (the Home setup wizard),
+    // which has no monitor chip to fly into: pop in, hold, fade out. The
+    // monitor hook leaves a local card alone; a live monitor's card replaces it.
+    var FADE_MS = 260;
+    function playLocal(info) {
+      if (!info || !info.title || reduced()) return false;
+      cancel();
+      cancelSettle();
+      var n = build({ title: String(info.title).slice(0, 120), subtitle: String(info.subtitle || "").slice(0, 240) });
+      I.ensureLayer().appendChild(n.root);
+      I.placeLayer();
+      var c = cur = { id: "", local: true, root: n.root, card: n.card, title: n.title, sub: n.sub, anims: [], timers: [] };
+      play(c, n.card, [
+        { opacity: 0, transform: "translateY(12px) scale(.7)" },
+        { opacity: 1, transform: "translateY(0) scale(1)" }
+      ], { duration: POP_MS, easing: "cubic-bezier(.34, 1.56, .64, 1)", fill: "backwards" });
+      later(c, function () {
+        play(c, n.card, [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-8px) scale(.96)" }],
+          { duration: FADE_MS, easing: "ease-in", fill: "forwards" });
+        later(c, cancel, FADE_MS);
+      }, POP_MS + HOLD_MS);
+      return true;
+    }
 
     // The monitor hook runs after every chip render with the live monitor ids
     // and their titles.
     H.monitor = function (st) {
       var live = (st && st.live) || [], info = (st && st.info) || {};
-      if (cur && live.indexOf(cur.id) < 0) cancel();
+      if (cur && !cur.local && live.indexOf(cur.id) < 0) cancel();
       if (!cur && !live.length) cancelSettle();
       var fresh = live.filter(function (id) { return !seen.has(id); });
       fresh.forEach(remember);
@@ -136,6 +159,7 @@
     };
     G.intro = {
       cancel: cancel,
-      stats: function () { return { active: !!cur, id: cur ? cur.id : "", seen: seen.size }; }
+      play: playLocal,
+      stats: function () { return { active: !!cur, id: cur ? cur.id : "", local: !!(cur && cur.local), seen: seen.size }; }
     };
   })();

@@ -277,11 +277,11 @@ test('boardJump, ctrl+f and anchorRestore hydration paths do not depend on the n
 // --- 4. companion stage + relay ----------------------------------------------
 test('companion invalidated() reads no layout; the slot rect is read by the scheduled frame', () => {
   const src = asset('dashboard-companion-stage-layout.js');
-  const fn = extractFunc(src, 'invalidated', '    ');
+  const fn = extractFunc(src, 'invalidated', '    ') + '\n' + extractFunc(src, 'railDocked', '    ');
   let rectReads = 0, scheduled = 0, layouts = 0;
   const slot = { hidden: false, getBoundingClientRect() { rectReads++; return { width: 200, height: 200, left: 0, bottom: 0 }; } };
   const ctx = {
-    S: { dirty: false, doc: { hidden: false }, cancel: { signal: { aborted: false } }, wideMq: null, root: { getAttribute: () => null }, vrmRailVisible: true, rail: { querySelector: () => slot }, home: { x: 0, y: 0 } },
+    S: { dirty: false, doc: { hidden: false }, cancel: { signal: { aborted: false } }, wideMq: null, root: { getAttribute: () => null, hasAttribute: () => false }, vrmRailVisible: true, rail: { querySelector: () => slot }, home: { x: 0, y: 0 } },
     deps: { isVrm: () => true, schedule: () => { scheduled++; } },
     window: { innerWidth: 1600 }, RAIL_MIN_WIDTH: 1000,
     layout: () => { layouts++; },
