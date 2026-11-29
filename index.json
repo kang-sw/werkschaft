@@ -438,16 +438,6 @@
     "261125-research-ws-live-voice-gpt-realtime": {
       "registered_at": "2026-11-25T12:38:04Z"
     },
-    "261126-refactor-oversized-multi-responsibility-files": {
-      "registered_at": "2026-11-26T05:40:46Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-28T22:09:41Z"
-      }
-    },
     "261126-research-housekeeping-sparse-dirty-and-einval": {
       "registered_at": "2026-11-26T01:35:04Z"
     },
