@@ -77,6 +77,7 @@
       vrm: null,
       coLead: null,
       studio: null,
+      badge: null,
       lookTarget: null,
       headPosVec: null,
       projHeadVec: null,
@@ -162,6 +163,8 @@
 
     function disposeVrmOnly() {
       avatar.disposeVrmState();
+      // Unparent the CI pin first so deepDispose never frees its GPU resources.
+      S.badge?.detach();
       if (S.vrm && S.scene && S.runtime) {
         S.scene.remove(S.vrm.scene);
         try { S.runtime.VRMUtils.deepDispose(S.vrm.scene); } catch (_) { /* ignore */ }
@@ -178,6 +181,8 @@
         try { S.coLead.dispose(); } catch (_) { /* ignore */ }
         S.coLead = null;
       }
+      try { S.badge?.dispose(); } catch (_) { /* ignore */ }
+      S.badge = null;
       try { S.studio?.dispose(); } catch (_) { /* ignore */ }
       S.studio = null;
       if (S.renderer) {
@@ -262,6 +267,9 @@
       // Theme-adaptive key/fill/rim + hemisphere studio lighting (live data-theme /
       // prefers-color-scheme) with a prop-only PMREM env; avatar MToon untouched.
       S.studio = C.vrmStudio?.createStudioLighting?.({ THREE, scene: S.scene, renderer: S.renderer }) || null;
+      // Werkschaft CI lapel pin: raycast-fitted once per VRM load (avatar.js).
+      S.badge = C.vrmBadge?.createBadgeController?.({ THREE }) || null;
+      S.badge?.setCalibration(pack?.calibration);
 
       if (typeof C.createVrmCoLead === "function") {
         S.coLead = C.createVrmCoLead({ THREE, scene: S.scene, camera: S.camera });
@@ -632,6 +640,7 @@
           renderMetrics: rigApi.getRenderMetrics(),
           coLead: S.coLead ? S.coLead.debugState() : null,
           studio: S.studio ? S.studio.getState() : null,
+          badge: S.badge ? S.badge.getDiagnostics() : null,
           fingerBoneCount: av.fingerBoneCount,
           headroomCalibPending: av.headroomCalibPending,
           slotPoints: S.runtime && S.vrm ? C.vrmStudio.measureSlotPoints(S.runtime.THREE, S.camera, S.vrm, S.coLead?.getPropObjects?.()) : null,

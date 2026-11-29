@@ -365,7 +365,7 @@
   }
 
   function appendPropCalibrationSection() {
-    if (state.propId === "none") return;
+    if (state.propId === "none") return appendBadgeSection();
     const sec = el("div", "rs-insp-sec");
     sec.appendChild(el("div", "rs-sh", tr("js.companion.rig_studio.sec.prop_cal") + " (" + state.propId + ")"));
     if (!state.calibration.props) state.calibration.props = {};
@@ -390,6 +390,73 @@
       sec.appendChild(makeSlider(lbl, cal.rotation_deg[i] || 0, -180, 180, 1, "°", v => { cal.rotation_deg[i] = v; onCal(); }, { liveKey: "prop.rot." + i, registerLive, txSlice: calTx }));
     });
     sec.appendChild(makeSlider("Scale", Number.isFinite(cal.scale) ? cal.scale : 1, 0.25, 4, 0.05, "x", v => { cal.scale = v; onCal(); }, { liveKey: "prop.scale", registerLive, txSlice: calTx }));
+    ui.inspBody.appendChild(sec);
+    appendBadgeSection();
+  }
+
+  // Werkschaft CI lapel pin: show toggle + manual offset/scale over the one-time
+  // auto-raycast fit. Pruned into calibration.badge (T0 additive pack key), so
+  // the live stage and, after save, the dashboard overlay rig pick it up.
+  function appendBadgeSection() {
+    const B = C.vrmBadge;
+    if (!B) return;
+    const sec = el("div", "rs-insp-sec");
+    sec.id = "rsBadgeSec";
+    sec.appendChild(el("div", "rs-sh", tr("js.companion.rig_studio.sec.ci_badge")));
+    const cur = B.normalizeBadgeCalibration(state.calibration);
+    const calTx = () => ({ kind: "calibration" });
+    const status = el("p", "rs-note rs-mb-8", "");
+    const syncStatus = () => {
+      const d = S.stage?.getDebugState?.()?.badge;
+      status.textContent = !d?.attached ? "" : d.method === "raycast"
+        ? tr("js.companion.rig_studio.ci_badge.raycast", d.bone, d.hits)
+        : tr("js.companion.rig_studio.ci_badge.fallback");
+    };
+    const write = patch => {
+      const wasDirty = state.calibrationDirty;
+      B.writeBadgeCalibration(state.calibration, patch);
+      history.syncCalibrationDirty();
+      S.stage?.setCalibration(state.calibration);
+      if (state.calibrationDirty !== wasDirty) syncTopBar();
+      syncStatus();
+    };
+    const swt = el("label", "rs-swt rs-mb-8" + (cur.enabled ? " on" : ""));
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "rs-sr-only";
+    chk.id = "badgeEnabledChk";
+    chk.checked = cur.enabled;
+    chk.addEventListener("change", () => {
+      history.runTx(calTx(), () => write({ enabled: chk.checked }));
+      renderInspector();
+      syncTopBar();
+    });
+    swt.append(chk, el("span", "rs-trk"), el("span", "", tr("js.companion.rig_studio.ci_badge.enabled")));
+    sec.append(swt, status);
+    syncStatus();
+    // Offsets edit in whole millimetres (stored in metres): fits the 40px value
+    // column and matches pin-scale adjustments.
+    const L = B.LIMITS;
+    const rows = [
+      ["x", tr("js.companion.rig_studio.ci_badge.offset_x")],
+      ["y", tr("js.companion.rig_studio.ci_badge.offset_y")],
+      ["z", tr("js.companion.rig_studio.ci_badge.depth")]
+    ];
+    rows.forEach(([k, lbl], i) => {
+      sec.appendChild(makeSlider(lbl, Math.round(cur.offset[i] * 1000), L[k][0] * 1000, L[k][1] * 1000, 1, "mm",
+        v => write({ [k]: v / 1000 }), { liveKey: "badge." + k, registerLive, txSlice: calTx }));
+    });
+    sec.appendChild(makeSlider(tr("js.companion.rig_studio.ci_badge.scale"), cur.scale, L.scale[0], L.scale[1], 0.01, "x",
+      v => write({ scale: v }), { liveKey: "badge.scale", registerLive, txSlice: calTx }));
+    const reset = el("button", "rs-tbtn", tr("js.companion.rig_studio.ci_badge.reset"));
+    reset.type = "button";
+    reset.id = "btnBadgeReset";
+    reset.addEventListener("click", () => {
+      history.runTx(calTx(), () => write({ x: 0, y: 0, z: 0, scale: 1 }));
+      renderInspector();
+      syncTopBar();
+    });
+    sec.appendChild(reset);
     ui.inspBody.appendChild(sec);
   }
 

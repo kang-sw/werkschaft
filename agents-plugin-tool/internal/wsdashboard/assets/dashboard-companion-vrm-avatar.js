@@ -293,6 +293,9 @@
       applyImmediateStandPose(loaded, isVrm0);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
+      // One-time CI lapel pin surface fit; bone-parented, zero per-frame cost.
+      S.badge?.attach(loaded);
+      S.studio?.attachPropEnvironment(S.badge?.getPropObjects());
       S.vp.invalidateBounds();
       deps.setOverlay("");
       deps.renderTick(0.016, S.gaze, null, S.activeBeatMeta);
