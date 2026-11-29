@@ -540,7 +540,7 @@ test("resize: phone-width viewports (<= 640px) show a fixed sheet: no drag, step
 });
 
 test("resize: the focus-visible grip tints the ink, never a background (no solid corner square)", () => {
-  const css = read("dashboard-companion-messenger.css");
+  const css = ["dashboard-companion-messenger.css", "dashboard-companion-messenger-cards.css"].map(read).join("\n");
   assert.match(css, /\.ws-cm-grip:focus-visible\s*\{\s*--ws-cm-grip-ink:\s*var\(--wb-primary\)/);
   assert.doesNotMatch(css, /\.ws-cm-grip:focus-visible::after\s*\{[^}]*background/);
   assert.match(css, /\[data-edge="corner"\]::after\s*\{[^}]*background:\s*none;[^}]*box-shadow:\s*inset -2px 2px 0 var\(--ws-cm-grip-ink\)/);
@@ -548,7 +548,7 @@ test("resize: the focus-visible grip tints the ink, never a background (no solid
 });
 
 test("resize: <= 640px renders a full-width bottom sheet without caret or grips", () => {
-  const css = read("dashboard-companion-messenger.css");
+  const css = ["dashboard-companion-messenger.css", "dashboard-companion-messenger-cards.css"].map(read).join("\n");
   const m = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n/);
   assert.ok(m, "a 640px sheet media block exists");
   assert.match(m[1], /\.ws-cm-popup\s*\{[^}]*left:\s*8px !important;[^}]*right:\s*8px !important;[^}]*top:\s*auto !important;[^}]*width:\s*auto !important;[^}]*height:[^;]*!important/);
@@ -584,7 +584,7 @@ test("resize: a double click (or Home) resets the grip's axis and forgets a defa
 });
 
 test("resize: the Brain frame is shielded from pointer events while dragging", () => {
-  const css = read("dashboard-companion-messenger.css");
+  const css = ["dashboard-companion-messenger.css", "dashboard-companion-messenger-cards.css"].map(read).join("\n");
   assert.match(css, /\.ws-cm-resizing \.ws-cm-frame\s*\{[^}]*pointer-events:\s*none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ws-cm-grip::after/);
   assert.match(css, /\.ws-cm-grip:hover::after,[^{]*\.ws-cm-resizing \.ws-cm-grip::after\s*\{\s*opacity:\s*1/);
@@ -792,12 +792,12 @@ test("WsInput onVoiceReady fires synchronously when voice exists, and from flush
 // --- integration (source level: the one component serves both hosts) -------------
 test("tracker support chat and messenger both build the shared composer", () => {
   const tracker = read("dashboard-tracker-support.js");
-  const messenger = read("dashboard-companion-messenger.js");
+  const messenger = ["dashboard-companion-messenger.js", "dashboard-companion-messenger-control.js"].map(read).join("\n");
   assert.match(tracker, /window\.WsCompactComposer\.create\(doc, \{/);
   assert.match(tracker, /rootClass: "supcomp"/);
   assert.match(tracker, /c\.cc\.setSelection\(/);
   assert.match(messenger, /global\.WsCompactComposer\.create\(doc, \{/);
-  assert.match(messenger, /WsCompanionMessengerResize\?\.attach\(popup/);
+  assert.match(messenger, /WsCompanionMessengerResize\?\.attach\(S\.popup/);
   assert.match(messenger, /resizer\?\.size\(\)/);
   assert.match(messenger, /resizer\?\.refit\?\.\(\)/, "viewport resize refits the panel");
   assert.match(messenger, /onVoiceReady/);
@@ -839,7 +839,8 @@ test("every new string exists in all 11 locales with matching placeholders", () 
 // --- the 40 KiB cap ------------------------------------------------------------
 test("every source file this feature touches stays under 40960 bytes", () => {
   ["dashboard-compact-composer.js", "dashboard-compact-composer.css", "dashboard-companion-messenger-resize.js",
-    "dashboard-companion-messenger.js", "dashboard-companion-messenger.css", "dashboard-tracker.js",
+    "dashboard-companion-messenger.js", "dashboard-companion-messenger-control.js", "dashboard-companion-messenger.css",
+    "dashboard-companion-messenger-cards.css", "dashboard-tracker.js",
     "dashboard-tracker-palette.js", "dashboard-tracker-support.js", "dashboard-menus.css", "dashboard-compact.css",
     "dashboard-voice-field.js", "dashboard-selection.js", "dashboard-lifecycle.js"].forEach(f => {
     assert.ok(fs.statSync(path.join(ASSETS, f)).size < 40960, f);
