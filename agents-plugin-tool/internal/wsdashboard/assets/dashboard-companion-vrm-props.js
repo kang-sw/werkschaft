@@ -163,6 +163,7 @@
     let phoneRestPos = { x: 0.25, y: -1, z: 0 };
     let frameBottomY = -Infinity;
     let phoneRestHidden = false;
+    let dirDxMax = 0;
     const laptopSpring = C.vrmMotion?.createSpringSet?.(["dx", "dy", "dz", "rx", "ry", "rz"]) || null;
     const phoneSpring = C.vrmMotion?.createSpringSet?.(["x", "y", "z", "rx", "ry", "rz"], { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG }) || null;
     const liveLaptopOffset = laptopSpring ? laptopSpring.values : { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
@@ -570,6 +571,10 @@
       // the rail, bleed padding included); lifts/buzzes spring it up into view.
       frameBottomY = screenBottomY;
       phoneRestPos = { x: phoneDeskX, y: screenBottomY - lidScale * 0.5, z: phoneDeskZ };
+      // Working-direction slide limit: the lid and the desk phone sliding with it stay in view.
+      const V = C.vrmVariants, lc = calibration.laptop, pc = calibration.smartphone;
+      dirDxMax = V ? V.laptopDirDxMax(visHalfW, lidScale * lc.scale * V.LID_HALF_W + Math.abs(lc.offset[0]),
+        Math.abs(phoneDeskX - centerX + pc.offset[0]) + lidScale * pc.scale * V.PHONE_HALF_W) : 0;
 
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
@@ -779,6 +784,7 @@
       m.baseVisHalfW = baseVisHalfW;
       m.phoneBasePos = phoneBasePos;
       m.phoneRestPos = phoneRestPos;
+      m.dirDxMax = dirDxMax;
       m.frameBottomY = frameBottomY;
       m.lidTopWorldY = lidTopWorldY;
       m.lidTopViewportPct = lidTopViewportPct;

@@ -17,7 +17,7 @@ function loadCompanion(globals = {}) {
   context.window = context.window || {};
   for (const name of [
     "builtins", "packs", "focus", "compositor", "scenarios", "menu",
-    "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-pose",
+    "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose",
     "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"
   ]) {
     vm.runInContext(

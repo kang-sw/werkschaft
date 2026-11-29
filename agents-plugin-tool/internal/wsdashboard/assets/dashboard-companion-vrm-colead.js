@@ -14,6 +14,7 @@
   const Props = C.vrmCoLeadProps;
   const Pose = C.vrmCoLeadPose;
   const Motion = C.vrmMotion;
+  const V = C.vrmVariants;
 
   const { DEFAULT_ACCENT, SESSION_ACCENT_PALETTE, normalizeHexColor, sessionAccentForKey, findPaletteEntryByHex, createCoLeadProps } = Props;
   const { clamp, dampAlpha, damp, hashPhase, mirrorLR, classifyActivity, computeCoLeadTargets, evalDizzyBeat, evalSwapBeat, evalKnockBeat, evalPhoneBeat, evalPhonePropTarget } = Pose;
@@ -43,10 +44,13 @@
     // Rhythm state machine ('typing' | 'reading' | 'glance-up').
     let phase = "typing", phaseTimer = 2.1, phaseCycle = 0, timeSinceGlance = 0, nextGlanceInterval = 8.4, glanceTiltDir = 1, lastActivity = "idle";
     // Session-switch laptop swap choreography (~1.35s deep duck, smoothly interruptible).
-    let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 1, swapSwitchedColor = false, swapDeferred = false;
+    let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 0, swapSwitchedColor = false, swapDeferred = false;
     // Per-session laptop look seed (chassis/colorway/stickers) and duck/reach blend weights.
     let laptopSeed = 0, duckWeight = 0, reachWeight = 0;
     let swapStartPose = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
+    // Work side (vrm-variants.js), drawn per pull-out or idle->working edge.
+    const dirBag = V.createDirectionBag(""), dirOff = { dx: 0, ry: 0 };
+    let workingDir = 0, dirWeight = 0, dirFresh = true, dirWasWorking = false;
     // Rapid-switch sliding-window dizzy easter egg (>=4 distinct switches within 2.8s).
     const switchTimestamps = [];
     let dizzyPhase = "none", dizzyElapsed = 0, dizzyCooldownUntil = -Infinity, dizzyFxAlpha = 0;
@@ -371,6 +375,12 @@
       reactionWeight = damp(reactionWeight, wantReaction ? 1 : 0, 8.0, dt);
       workingWeight = damp(workingWeight, wantWorking ? 1 : 0, 5.2, dt);
       swapWeight = damp(swapWeight, inSwap ? 1 : 0, inSwap ? 11.0 : 8.5, dt);
+      const isWorking = overrideBeat === "auto" && activity === "working";
+      if (isWorking && !dirWasWorking && !dirFresh && !inSwap) workingDir = V.variantDir(dirBag.next());
+      if (isWorking && !inSwap) dirFresh = false;
+      dirWasWorking = isWorking;
+      dirWeight = damp(dirWeight, workingDir * workingWeight, 5.2, dt);
+      const dirEff = dirWeight * (1 - swapWeight);
       dizzyWeight = damp(dizzyWeight, inDizzySway ? 1 : 0, inDizzySway ? 7.5 : 9.0, dt);
       phoneHoldWeight = damp(phoneHoldWeight, wantPhoneHold ? 1 : 0, wantPhoneHold ? 8.5 : 9.5, dt);
       phoneTypingWeight = damp(phoneTypingWeight, wantPhoneTyping ? 1 : 0, 8.0, dt);
@@ -534,6 +544,7 @@
           if (res.targetActionFxAlpha !== undefined) targetActionFxAlpha = res.targetActionFxAlpha;
         }
       }
+      eyeYaw += dirEff * V.WORK.eyeYaw;
 
       const phoneIsFacedownNow = forcedPhoneMerong
         ? true
@@ -543,6 +554,10 @@
         activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow,
         elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY, phoneRestPos: pm.phoneRestPos
       });
+      // Work-side slide fades by (1 - swapWeight); the desk phone follows.
+      V.laptopDirOffset(dirEff, baseScale, pm.dirDxMax, dirOff);
+      targetOffset.dx += dirOff.dx; targetOffset.ry += dirOff.ry;
+      if (!wantPhoneHold) phoneTarget.x += dirOff.dx;
 
       const keyFlicker = (Math.sin(phases.flickerA) * 0.5 + Math.sin(phases.flickerB + 1.2) * 0.5) * 0.016 * typingWeight;
       let targetGlow = 0.13 + keyFlicker * 0.5;
@@ -617,7 +632,7 @@
       const boneTargets = computeCoLeadTargets({
         elapsed, phases, moodProfile, breakoutPose: br.poseDelta,
         typingWeight, glanceWeight, sleepyWeight, reactionWeight, workingWeight,
-        swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight,
+        swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight, dirWeight: dirEff,
         phoneHoldWeight, phoneTypingWeight, phoneMerongWeight,
         knockJoltWeight, annoyedTapWeight,
         extraHeadRoll: headLive.roll,
@@ -690,6 +705,7 @@
       props.applyAccentVisuals(accentHex, true);
       laptopSeed = laptopSeedFor(rid, true);
       props.applyLaptopVariant(laptopSeed);
+      dirBag.reset(rid, dirBag.getLast());
       return getCoLeadState();
     }
 
@@ -761,9 +777,11 @@
       swapDeferred = false;
       const pm = props.getMetrics();
       swapStartPose = { ...pm.liveLaptopOffset };
+      swapStartPose.dx -= dirOff.dx; swapStartPose.ry -= dirOff.ry; // re-added via dirEff
       const depthRatio = clamp(Math.abs(pm.liveLaptopOffset.dy) / Math.max(0.05, pm.baseVisH * 0.4), 0, 0.85);
       swapOutDuration = SWAP_OUT_DURATION * (1 - depthRatio * 0.45);
-      swapDir = -swapDir;
+      swapDir = workingDir = V.variantDir(dirBag.next());
+      dirFresh = true;
       swapActive = true;
       swapElapsed = 0;
       swapSwitchedColor = false;
@@ -775,7 +793,14 @@
 
     function zeroWeights() {
       typingWeight = glanceWeight = sleepyWeight = workingWeight = swapWeight = dizzyWeight = dizzyFxAlpha = 0;
-      knockJoltWeight = annoyedTapWeight = phoneHoldWeight = phoneTypingWeight = phoneMerongWeight = duckWeight = reachWeight = 0;
+      knockJoltWeight = annoyedTapWeight = phoneHoldWeight = phoneTypingWeight = phoneMerongWeight = duckWeight = reachWeight = dirWeight = 0;
+    }
+
+    // QA: pin the work side (left|center|right); null resumes the bag.
+    function setWorkingDirOverride(v) {
+      const n = dirBag.setOverride(v);
+      if (n) swapDir = workingDir = V.variantDir(n);
+      return n;
     }
 
     function setCoLeadBeat(beat) {
@@ -796,7 +821,7 @@
       zeroWeights();
       if (key === "glance-up") { glanceTiltDir = 1; glanceWeight = 1; }
       else if (key === "typing") typingWeight = 1;
-      else if (key === "working") { typingWeight = 1; workingWeight = 1; }
+      else if (key === "working") { typingWeight = 1; workingWeight = 1; dirWeight = workingDir; }
       else if (key === "sleepy") sleepyWeight = 1;
       else if (key === "reading-left" || key === "reading-right") typingWeight = 0.85;
       else if (key === "swap-out" || key === "swap-in") swapWeight = 1;
@@ -969,6 +994,8 @@
         duckWeight: Number(duckWeight.toFixed(3)),
         liveLaptopOffsetY: Number(pm.liveLaptopOffset.dy.toFixed(4)),
         liveLaptopOffsetX: Number(pm.liveLaptopOffset.dx.toFixed(4)),
+        workingDir: V.variantName(workingDir), workingDirOverride: dirBag.getOverride(), swapDir,
+        dirWeight: Number(dirWeight.toFixed(3)), laptopDirDx: Number(dirOff.dx.toFixed(4)), dirDxMax: Number((pm.dirDxMax || 0).toFixed(4)),
         dizzyActive: dizzyActiveNow,
         dizzyPhase: overrideBeat === "dizzy" ? "sway" : (overrideBeat === "dizzy-shake" || overrideBeat === "dizzy-recover") ? "recover" : dizzyPhase,
         dizzyProgress: Number(dizzyProg.toFixed(3)), dizzyFxAlpha: Number(dizzyFxAlpha.toFixed(3)),
@@ -995,7 +1022,7 @@
 
     return {
       layoutProp, step, syncPhoneToHand, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
-      setCoLeadBeat, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
+      setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,

@@ -11,6 +11,7 @@ function loadRigStudio() {
     console
   });
   for (const file of [
+    "dashboard-companion-vrm-variants.js",
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",
