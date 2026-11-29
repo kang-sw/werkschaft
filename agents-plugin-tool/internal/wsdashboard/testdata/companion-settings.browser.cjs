@@ -52,6 +52,31 @@ async function shot(page, name) {
 
     // The messenger+gear dock sits at the bottom-left of the VRM slot and the resize grip at bottom-right; gear appears on dock hover.
     const gear = page.locator('.ws-companion-gear');
+    const restPlacement = await page.evaluate(() => {
+      const chatNode = document.getElementById('companion-chat-btn');
+      const chatBtn = chatNode.getBoundingClientRect();
+      const chatSvg = chatNode.querySelector('svg').getBoundingClientRect();
+      const chatStyle = getComputedStyle(chatNode);
+      const botBar = document.querySelector('.shell-bottom')?.getBoundingClientRect();
+      return {
+        fabW: chatBtn.width,
+        fabH: chatBtn.height,
+        svgW: chatSvg.width,
+        svgH: chatSvg.height,
+        bg: chatStyle.backgroundColor,
+        color: chatStyle.color,
+        radius: chatStyle.borderRadius,
+        opacity: Number(chatStyle.opacity),
+        clearOfBotBar: !botBar || chatBtn.bottom <= botBar.top + 0.5
+      };
+    });
+    assert.ok(restPlacement.fabW >= 54 && restPlacement.fabH >= 54 && restPlacement.svgW >= 30 && restPlacement.svgH >= 30,
+      'rest FAB must be scaled ~2.5x (~56px button, ~32px icon): ' + JSON.stringify(restPlacement));
+    assert.equal(restPlacement.bg, 'rgb(26, 115, 232)', 'rest FAB must use Material Blue #1a73e8');
+    assert.equal(restPlacement.color, 'rgb(255, 255, 255)', 'rest FAB icon must be #ffffff');
+    assert.equal(restPlacement.opacity, 1, 'rest FAB must be full opacity');
+    assert.equal(restPlacement.clearOfBotBar, true, 'rest FAB must not overlap bottom nav bar');
+
     const hoverDock = async () => {
       const box = await page.locator('.ws-companion-dock').boundingBox();
       await page.mouse.move(box.x + 12, box.y + box.height * 0.5);
@@ -59,23 +84,37 @@ async function shot(page, name) {
     assert.equal(await gear.evaluate(el => getComputedStyle(el).opacity), '0', 'gear hidden until dock hover');
     await hoverDock();
     await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.45, null, { timeout: 2000 });
+    await page.waitForTimeout(180);
     const placement = await page.evaluate(() => {
       const dock = document.querySelector('.ws-companion-dock').getBoundingClientRect();
-      const chatBtn = document.getElementById('companion-chat-btn').getBoundingClientRect();
+      const chatNode = document.getElementById('companion-chat-btn');
+      const chatBtn = chatNode.getBoundingClientRect();
+      const chatSvg = chatNode.querySelector('svg').getBoundingClientRect();
+      const chatStyle = getComputedStyle(chatNode);
       const grip = document.querySelector('.ws-companion-resize').getBoundingClientRect();
       const gearEl = document.querySelector('.ws-companion-gear').getBoundingClientRect();
       const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
+      const botBar = document.querySelector('.shell-bottom')?.getBoundingClientRect();
       return {
         opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity),
-        sameRow: Math.abs(chatBtn.bottom - gearEl.bottom) < 1 && Math.abs(grip.bottom - gearEl.bottom) < 1,
+        sameRow: Math.abs(chatBtn.bottom - gearEl.bottom) <= 2 && Math.abs(grip.bottom - gearEl.bottom) < 1,
         gearRightOfChat: gearEl.left >= chatBtn.right - 1,
         gripClearOfDock: grip.left > dock.right,
-        dockBottomLeft: Math.abs(dock.left - slot.left) < 2 && Math.abs(dock.bottom - slot.bottom) < 2
+        dockBottomLeft: Math.abs(dock.left - slot.left) < 2 && Math.abs(dock.bottom - slot.bottom) < 2,
+        fabW: chatBtn.width,
+        fabH: chatBtn.height,
+        svgW: chatSvg.width,
+        svgH: chatSvg.height,
+        fabBg: chatStyle.backgroundColor,
+        fabColor: chatStyle.color,
+        clearOfBotBar: !botBar || chatBtn.bottom <= botBar.top + 0.5
       };
     });
     assert.ok(placement.opacity >= 0.45, 'gear revealed on dock hover: ' + placement.opacity);
     assert.ok(placement.sameRow && placement.gearRightOfChat && placement.gripClearOfDock && placement.dockBottomLeft,
       'dock at bottom-left with chatBtn + gear and resize grip clear at bottom-right: ' + JSON.stringify(placement));
+    assert.ok(placement.fabW >= 54 && placement.fabH >= 54 && placement.svgW >= 30 && placement.svgH >= 30 && placement.clearOfBotBar,
+      'scaled Material Blue FAB (~56px, ~32px icon) clear of bottom nav bar: ' + JSON.stringify(placement));
     await shot(page, 'companion-gear-hover');
 
     // Clicking the gear opens Dashboard Settings on ?section=companion (no legacy floating modal).
