@@ -31,6 +31,9 @@ type pirpcEnvelope struct {
 	Args       json.RawMessage `json:"args"`
 	Result     json.RawMessage `json:"result"`
 	IsError    bool            `json:"isError"`
+	// ParentToolCallID names the tool call a nested (subagent) tool event
+	// ran under; the audit adapter records it, the stream mapper ignores it.
+	ParentToolCallID string `json:"parentToolCallId"`
 	// agent_end / agent_settled
 	Messages  []json.RawMessage `json:"messages"`
 	WillRetry bool              `json:"willRetry"`

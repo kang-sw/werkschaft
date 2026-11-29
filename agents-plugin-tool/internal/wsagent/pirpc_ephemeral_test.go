@@ -1,0 +1,466 @@
+package wsagent
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wspiruntime"
+	"github.com/kang-sw/devenv/internal/wstestutil"
+)
+
+// pirpcLogRecord is one stand-in log line: a boot (argv, env, cwd) or an
+// inbound request (its JSON type).
+type pirpcLogRecord struct {
+	Kind string          `json:"kind"`
+	Argv []string        `json:"argv"`
+	Env  []string        `json:"env"`
+	Cwd  string          `json:"cwd"`
+	Raw  json.RawMessage `json:"raw"`
+}
+
+func (r pirpcLogRecord) reqType() string {
+	var req struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(r.Raw, &req)
+	return req.Type
+}
+
+func readPirpcLog(t *testing.T, path string) []pirpcLogRecord {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []pirpcLogRecord
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 64<<10), 8<<20)
+	for sc.Scan() {
+		var rec pirpcLogRecord
+		if err := json.Unmarshal(sc.Bytes(), &rec); err != nil {
+			t.Fatalf("stand-in log line %q: %v", sc.Text(), err)
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
+func pirpcLogCount(recs []pirpcLogRecord, kind, reqType string) int {
+	n := 0
+	for _, rec := range recs {
+		if rec.Kind == kind && (reqType == "" || rec.reqType() == reqType) {
+			n++
+		}
+	}
+	return n
+}
+
+// newPiRPCEphemeralPool is a pool whose only harness is the pi-rpc backend
+// pointed at the test binary's stand-in, plus the stand-in's log path and the
+// pool's scratch root.
+func newPiRPCEphemeralPool(t *testing.T, newSession string) (pool *EphemeralPool, logPath, scratch string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath = filepath.Join(t.TempDir(), "standin.jsonl")
+	t.Setenv(pirpcStandinLogEnv, logPath)
+	t.Setenv(pirpcStandinNewSessionEnv, newSession)
+	mgr := wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()})
+	scratch = t.TempDir()
+	pool = NewEphemeralPool(EphemeralPoolOptions{
+		Backends:      map[string]Backend{BackendPiRPC: PiRPCBackend{Runtime: mgr, Command: exe}},
+		ScratchRoot:   scratch,
+		SweepInterval: -1,
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	return pool, logPath, scratch
+}
+
+func piRPCPoolRequest(prompt string) EphemeralRequest {
+	return EphemeralRequest{
+		Acquire: AcquireSpec{Harness: BackendPiRPC, Model: "openrouter/anthropic/claude-3.7-sonnet", Mode: PureOneShot},
+		Prompt:  prompt,
+		Timeout: 20 * time.Second,
+	}
+}
+
+func TestEphemeralPiRPCLifecycleDeclaration(t *testing.T) {
+	lc := BuiltinLifecycle(BackendPiRPC)
+	if !lc.EphemeralNoScratchCwd {
+		t.Error("pi-rpc must declare EphemeralNoScratchCwd: in-memory sessions need no scratch cwd")
+	}
+	if lc.EphemeralIsolatedStateDir {
+		t.Error("pi-rpc must not declare an isolated state dir: --no-session writes none")
+	}
+	proc := &pirpcProcess{}
+	if proc.processControls().reset == nil {
+		t.Error("pi-rpc controls expose no conversation reset")
+	}
+}
+
+func TestPiRPCEphemeralResetKeepsOneProcessAndNoScratch(t *testing.T) {
+	pool, logPath, scratch := newPiRPCEphemeralPool(t, "")
+	for i, prompt := range []string{"one", "two", "three"} {
+		reply, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt))
+		if err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+		if reply != "Hello world" {
+			t.Fatalf("call %d reply = %q", i, reply)
+		}
+	}
+	recs := readPirpcLog(t, logPath)
+	if got := pirpcLogCount(recs, "boot", ""); got != 1 {
+		t.Fatalf("Pi processes started = %d, want 1 warm process across 3 PureOneShot calls", got)
+	}
+	if got := pirpcLogCount(recs, "in", "new_session"); got != 2 {
+		t.Errorf("new_session requests = %d, want 2 (before calls 2 and 3)", got)
+	}
+	if got := pirpcLogCount(recs, "in", "prompt"); got != 3 {
+		t.Errorf("prompt requests = %d, want 3", got)
+	}
+	if got := pirpcLogCount(recs, "in", "follow_up"); got != 0 {
+		t.Errorf("follow_up requests = %d, want 0 (each call is a fresh turn)", got)
+	}
+
+	var boot pirpcLogRecord
+	for _, rec := range recs {
+		if rec.Kind == "boot" {
+			boot = rec
+		}
+	}
+	for _, want := range []string{"--no-session", "-nbt", "-ne"} {
+		if !slices.Contains(boot.Argv, want) {
+			t.Errorf("ephemeral argv lacks %s: %v", want, boot.Argv)
+		}
+	}
+	if slices.Contains(boot.Argv, "--session-dir") || slices.Contains(boot.Argv, "--session") {
+		t.Errorf("ephemeral argv names a session path: %v", boot.Argv)
+	}
+	// EphemeralNoScratchCwd: the neutral os.TempDir, never a pool scratch dir.
+	if got, want := wstestutil.CanonicalPath(boot.Cwd), wstestutil.CanonicalPath(os.TempDir()); got != want {
+		t.Errorf("cwd = %q, want %q", got, want)
+	}
+	entries, err := os.ReadDir(scratch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("pool scratch root holds %d entries, want none (no scratch cwd, no state dir)", len(entries))
+	}
+	pool.mu.Lock()
+	created := pool.scratchCwd
+	pool.mu.Unlock()
+	if created != "" {
+		t.Errorf("pool created scratch cwd %q", created)
+	}
+}
+
+func TestPiRPCEphemeralResetFailureFallsBackToColdRestart(t *testing.T) {
+	for _, mode := range []string{"fail", "cancel", "exit"} {
+		t.Run(mode, func(t *testing.T) {
+			pool, logPath, _ := newPiRPCEphemeralPool(t, mode)
+			for i, prompt := range []string{"one", "two"} {
+				reply, err := pool.Execute(context.Background(), piRPCPoolRequest(prompt))
+				if err != nil {
+					t.Fatalf("call %d: %v", i, err)
+				}
+				if reply != "Hello world" {
+					t.Fatalf("call %d reply = %q", i, reply)
+				}
+			}
+			recs := readPirpcLog(t, logPath)
+			if got := pirpcLogCount(recs, "boot", ""); got != 2 {
+				t.Errorf("Pi processes started = %d, want 2 (failed reset restarts cold)", got)
+			}
+			if got := pirpcLogCount(recs, "in", "new_session"); got != 1 {
+				t.Errorf("new_session requests = %d, want 1", got)
+			}
+		})
+	}
+}
+
+func startPiRPCEphemeralProcess(t *testing.T, newSession string) *pirpcProcess {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(pirpcStandinLogEnv, filepath.Join(t.TempDir(), "standin.jsonl"))
+	t.Setenv(pirpcStandinNewSessionEnv, newSession)
+	b := PiRPCBackend{Runtime: wspiruntime.NewManager(wspiruntime.Options{CacheRoot: t.TempDir()}), Command: exe}
+	proc, err := b.Start(context.Background(), StartSpec{
+		Ephemeral: true,
+		Root:      os.TempDir(),
+		Cwd:       os.TempDir(),
+		Env:       environ(),
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	t.Cleanup(func() { _ = proc.Close() })
+	return proc.(*pirpcProcess)
+}
+
+func TestPiRPCProcessResetOutcomes(t *testing.T) {
+	ctx := context.Background()
+	t.Run("success", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "")
+		if err := p.Reset(ctx); err != nil {
+			t.Fatalf("Reset: %v", err)
+		}
+		// The process stays usable: a second reset also works.
+		if err := p.Reset(ctx); err != nil {
+			t.Fatalf("second Reset: %v", err)
+		}
+	})
+	t.Run("success false", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "fail")
+		err := p.Reset(ctx)
+		if err == nil || !strings.Contains(err.Error(), "new_session refused") {
+			t.Fatalf("Reset = %v, want the refusal", err)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "cancel")
+		err := p.Reset(ctx)
+		if err == nil || !strings.Contains(err.Error(), "cancelled") {
+			t.Fatalf("Reset = %v, want a cancelled error", err)
+		}
+	})
+	t.Run("process dies", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "exit")
+		if err := p.Reset(ctx); err == nil {
+			t.Fatal("Reset on a dying process succeeded")
+		}
+	})
+	t.Run("context timeout", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "hang")
+		tctx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		if err := p.Reset(tctx); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Reset = %v, want deadline exceeded", err)
+		}
+	})
+	t.Run("context cancelled before send", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "")
+		cctx, cancel := context.WithCancel(ctx)
+		cancel()
+		if err := p.Reset(cctx); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Reset = %v, want canceled", err)
+		}
+	})
+	t.Run("closed process", func(t *testing.T) {
+		p := startPiRPCEphemeralProcess(t, "")
+		_ = p.Close()
+		if err := p.Reset(ctx); err == nil {
+			t.Fatal("Reset on a closed process succeeded")
+		}
+	})
+}
+
+// invalidateFake is a pool with fake claude and codex harnesses; InvalidateHarness
+// is harness-agnostic, so fakes cover it without a real backend.
+func invalidateFake(t *testing.T) (*EphemeralPool, map[string]*fakeEphemeralBackend) {
+	t.Helper()
+	fakes := map[string]*fakeEphemeralBackend{BackendClaude: {}, BackendCodex: {}}
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends: map[string]Backend{
+			BackendClaude: fakes[BackendClaude],
+			BackendCodex:  fakes[BackendCodex],
+		},
+		ScratchRoot:   t.TempDir(),
+		SweepInterval: -1,
+	})
+	t.Cleanup(func() { _ = pool.Close() })
+	return pool, fakes
+}
+
+func (p *fakeEphemeralProcess) isClosed() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.closed
+}
+
+func TestEphemeralPoolInvalidateHarnessEvictsIdle(t *testing.T) {
+	pool, fakes := invalidateFake(t)
+	run := func(harness, prompt string) string {
+		t.Helper()
+		reply, err := pool.Execute(context.Background(), EphemeralRequest{
+			Acquire: AcquireSpec{Harness: harness, Model: "m", Mode: BoundedRotation},
+			Prompt:  prompt,
+			Timeout: 2 * time.Second,
+		})
+		if err != nil {
+			t.Fatalf("%s %s: %v", harness, prompt, err)
+		}
+		return reply
+	}
+	run(BackendClaude, "a")
+	run(BackendCodex, "a")
+	if got := run(BackendClaude, "b"); got != "p1:b" {
+		t.Fatalf("warm reuse reply = %q, want p1:b", got)
+	}
+
+	if got := pool.InvalidateHarness(BackendClaude); got != 1 {
+		t.Fatalf("InvalidateHarness evicted %d, want 1", got)
+	}
+	if !fakes[BackendClaude].procs[0].isClosed() {
+		t.Error("the idle claude process was not closed")
+	}
+	if fakes[BackendCodex].procs[0].isClosed() || pool.SlotCount() != 1 {
+		t.Errorf("another harness was touched: closed=%v slots=%d", fakes[BackendCodex].procs[0].isClosed(), pool.SlotCount())
+	}
+	if got := run(BackendClaude, "c"); got != "p2:c" {
+		t.Errorf("post-invalidate reply = %q, want a fresh process p2", got)
+	}
+	if got := run(BackendCodex, "b"); got != "p1:b" {
+		t.Errorf("codex reply = %q, want its warm p1", got)
+	}
+
+	if got := pool.InvalidateHarness(""); got != 2 {
+		t.Errorf("InvalidateHarness(\"\") evicted %d, want 2", got)
+	}
+	if pool.SlotCount() != 0 {
+		t.Errorf("slots left = %d", pool.SlotCount())
+	}
+	var nilPool *EphemeralPool
+	if nilPool.InvalidateHarness(BackendClaude) != 0 {
+		t.Error("nil pool evicted something")
+	}
+	_ = pool.Close()
+	if pool.InvalidateHarness(BackendClaude) != 0 {
+		t.Error("closed pool evicted something")
+	}
+}
+
+func TestEphemeralPoolInvalidateHarnessBusySlotNeverReused(t *testing.T) {
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	fake := &fakeEphemeralBackend{
+		newProc: func(_ StartSpec, idx int) *fakeEphemeralProcess {
+			p := newFakeEphemeralProcess(idx, true)
+			if idx == 1 {
+				p.onSend = func(fp *fakeEphemeralProcess, text string) {
+					close(entered)
+					<-release
+					fp.events <- Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: "p1:" + text, Final: true}}
+					fp.events <- Event{TurnEnd: true}
+				}
+			}
+			return p
+		},
+	}
+	pool := NewEphemeralPool(EphemeralPoolOptions{
+		Backends:      map[string]Backend{BackendClaude: fake},
+		ScratchRoot:   t.TempDir(),
+		SweepInterval: -1,
+	})
+	defer pool.Close()
+	req := func(prompt string) EphemeralRequest {
+		return EphemeralRequest{
+			Acquire: AcquireSpec{Harness: BackendClaude, Model: "m", Mode: BoundedRotation},
+			Prompt:  prompt,
+			Timeout: 5 * time.Second,
+		}
+	}
+
+	var wg sync.WaitGroup
+	replies := make([]string, 2)
+	errs := make([]error, 2)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		replies[0], errs[0] = pool.Execute(context.Background(), req("first"))
+	}()
+	<-entered
+
+	if got := pool.InvalidateHarness(BackendClaude); got != 0 {
+		t.Fatalf("evicted %d busy slots, want 0", got)
+	}
+	if fake.procs[0].isClosed() {
+		t.Fatal("the in-flight process was closed under its call")
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		replies[1], errs[1] = pool.Execute(context.Background(), req("second"))
+	}()
+	time.Sleep(30 * time.Millisecond) // let "second" queue on the slot gate
+	close(release)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("call %d: %v", i, err)
+		}
+	}
+	if replies[0] != "p1:first" {
+		t.Errorf("in-flight call reply = %q, want it to finish on p1", replies[0])
+	}
+	if replies[1] != "p2:second" {
+		t.Errorf("queued call reply = %q, want a fresh p2", replies[1])
+	}
+	if !fake.procs[0].isClosed() {
+		t.Error("the stale process was not closed after its call")
+	}
+	// The fresh process is current again and is reused warm.
+	reply, err := pool.Execute(context.Background(), req("third"))
+	if err != nil || reply != "p2:third" {
+		t.Fatalf("third call = %q, %v; want warm p2", reply, err)
+	}
+	if fake.startCount() != 2 {
+		t.Errorf("starts = %d, want 2", fake.startCount())
+	}
+}
+
+func TestEphemeralPoolInvalidateHarnessDuringStartLeavesProcessStale(t *testing.T) {
+	var pool *EphemeralPool
+	fake := &fakeEphemeralBackend{}
+	fake.newProc = func(_ StartSpec, idx int) *fakeEphemeralProcess {
+		if idx == 1 {
+			// Lands while the process is still binding what it starts with.
+			go pool.InvalidateHarness(BackendClaude)
+			time.Sleep(50 * time.Millisecond)
+		}
+		return newFakeEphemeralProcess(idx, true)
+	}
+	pool = NewEphemeralPool(EphemeralPoolOptions{
+		Backends:      map[string]Backend{BackendClaude: fake},
+		ScratchRoot:   t.TempDir(),
+		SweepInterval: -1,
+	})
+	defer pool.Close()
+	req := func(prompt string) EphemeralRequest {
+		return EphemeralRequest{
+			Acquire: AcquireSpec{Harness: BackendClaude, Model: "m", Mode: BoundedRotation},
+			Prompt:  prompt,
+			Timeout: 5 * time.Second,
+		}
+	}
+	if reply, err := pool.Execute(context.Background(), req("a")); err != nil || reply != "p1:a" {
+		t.Fatalf("first call = %q, %v", reply, err)
+	}
+	if !fake.procs[0].isClosed() {
+		t.Error("a process started before the invalidation was kept warm")
+	}
+	if reply, err := pool.Execute(context.Background(), req("b")); err != nil || reply != "p2:b" {
+		t.Fatalf("second call = %q, %v; want a fresh p2", reply, err)
+	}
+}

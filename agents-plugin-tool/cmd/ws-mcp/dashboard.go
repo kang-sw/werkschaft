@@ -256,9 +256,12 @@ func dashboardCommand(args []string) {
 		PiRuntime:         piRuntime,
 		OnPiRuntimeChanged: func() {
 			wsagent.ClearPiRPCChoices("")
+			// A warm ephemeral process keeps the account home and runtime
+			// binary it started with, so a slot or runtime change retires it.
+			wsagent.InvalidatePiRPCEphemeral(ephemeralPool)
 			support.InvalidateChoices("")
 		},
-		LeadNudges:        nudges,
+		LeadNudges:     nudges,
 		Tracker:        &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
 		Holders:        holders,
 		Support:        support,
@@ -723,9 +726,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		ExpandCommand: func(backend, dir, key, name string) (string, error) {
 			return renderLeadPlaybook(hostedRender(backends[backend], boards, runner), dir, key, name)
 		},
-		Log:            logw,
-		TrackerChanged: trackerChanged,
-		AgyActivity:    agyActivity,
+		Log:                 logw,
+		TrackerChanged:      trackerChanged,
+		AgyActivity:         agyActivity,
 		QuotaResetAt:        quotaResetAt,
 		WhiteboardRevision:  boards.Revision,
 		OnHired:             onHired,

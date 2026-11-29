@@ -234,7 +234,10 @@ type pirpcProcess struct {
 	piHome string
 }
 
-var _ workerRecoverer = (*pirpcProcess)(nil)
+var (
+	_ workerRecoverer      = (*pirpcProcess)(nil)
+	_ conversationResetter = (*pirpcProcess)(nil)
+)
 
 func (p *pirpcProcess) processControls() processControls {
 	controls := processControls{
@@ -242,6 +245,7 @@ func (p *pirpcProcess) processControls() processControls {
 		steer:    p,
 		commands: p,
 		turns:    p,
+		reset:    p,
 		// mode is intentionally nil: lead permission switches restart the
 		// process via LifecyclePolicy.RestartLeadOnPermissionChange.
 	}
@@ -290,6 +294,30 @@ func (p *pirpcProcess) Send(text string) error {
 	}
 	_, err := p.call(cmdType, map[string]any{"type": cmdType, "message": text})
 	return err
+}
+
+// Reset clears the conversation in-stream with Pi's `new_session` RPC so an
+// ephemeral pool slot can serve the next call warm. Under --no-session Pi keeps
+// the fresh session in memory, so no session file is written. Any failure (a
+// `success:false` response, `cancelled:true` from an extension veto, a dead
+// process, ctx end) is returned; the pool then restarts the slot cold.
+func (p *pirpcProcess) Reset(ctx context.Context) error {
+	raw, err := p.callContext(ctx, "newSession", map[string]any{"type": "new_session"})
+	if err != nil {
+		return fmt.Errorf("new_session: %w", err)
+	}
+	var data struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return fmt.Errorf("parse new_session: %w", err)
+		}
+	}
+	if data.Cancelled {
+		return errors.New("new_session was cancelled")
+	}
+	return nil
 }
 
 func (p *pirpcProcess) Steer(text string) error {
