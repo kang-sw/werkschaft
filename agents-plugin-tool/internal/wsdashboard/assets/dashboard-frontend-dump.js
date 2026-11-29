@@ -6,6 +6,7 @@
 var WsFrontendDump = (function () {
   "use strict";
   var ROUTE = "/api/frontend-dump";
+  var MAX_BYTES = 48 * 1024 * 1024;
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function fileName(d) {
     return "werkschaft-frontend-dump-" + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "-" + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds()) + ".zip";
@@ -30,6 +31,8 @@ var WsFrontendDump = (function () {
   }
   // echo posts the zip to the daemon slot and navigates to its attachment URL.
   function echo(win, bytes, name) {
+    // The daemon refuses larger bodies; fail here instead of uploading them first.
+    if (bytes.length > MAX_BYTES) return Promise.reject(new Error("dump over 48 MiB"));
     return win.fetch(ROUTE + "?name=" + encodeURIComponent(name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: bytes }).then(function (r) {
       if (!r.ok) throw new Error("daemon " + r.status);
       return r.json();

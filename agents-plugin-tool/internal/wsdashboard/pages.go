@@ -473,23 +473,23 @@ type pageAssetsData struct {
 	FrameSelectFile     string
 	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
 	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
-	CaptureScript    template.JS
-	FrameCaptureFile string
-	FrameI18nFiles   map[string]string
-	SettingsCSS         template.CSS
-	SettingsScript      template.JS
-	SettingsCatalog     template.JS
-	SettingsCSSFile     string
-	SettingsScriptFile  string
-	SettingsI18nFiles   map[string]string
-	Sprite              template.HTML
-	WhiteboardCSS       template.CSS
-	WhiteboardSprite    template.HTML
-	FormScript          template.JS
-	AnswersScript       template.JS
-	MermaidInit         template.JS
-	MermaidFile         string
-	ViewerScript        template.JS
+	CaptureScript      template.JS
+	FrameCaptureFile   string
+	FrameI18nFiles     map[string]string
+	SettingsCSS        template.CSS
+	SettingsScript     template.JS
+	SettingsCatalog    template.JS
+	SettingsCSSFile    string
+	SettingsScriptFile string
+	SettingsI18nFiles  map[string]string
+	Sprite             template.HTML
+	WhiteboardCSS      template.CSS
+	WhiteboardSprite   template.HTML
+	FormScript         template.JS
+	AnswersScript      template.JS
+	MermaidInit        template.JS
+	MermaidFile        string
+	ViewerScript       template.JS
 	// SelectAllScript is shared with standalone whiteboards, separate from
 	// the assembled dashboard script and loaded once in every page kind.
 	SelectAllScript template.JS

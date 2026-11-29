@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,16 +136,166 @@ func TestFrontendDumpSlotExpires(t *testing.T) {
 	var s frontendDumpSlot
 	now := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
-	id := s.put("a.zip", []byte("PKxx"))
-	if _, _, ok := s.get(id); !ok {
+	id := s.put("a.zip", []byte("PK\x03\x04xx"))
+	if _, _, ok := s.get(id, false); !ok {
 		t.Fatal("fresh dump missing")
 	}
 	now = now.Add(frontendDumpTTL + time.Second)
-	if _, _, ok := s.get(id); ok {
+	if _, _, ok := s.get(id, false); ok {
 		t.Fatal("expired dump still served")
 	}
 	if s.data != nil {
 		t.Error("expired bytes were not released")
+	}
+}
+
+func (s *frontendDumpSlot) held() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.data != nil || s.id != "" || s.name != ""
+}
+
+func waitReleased(t *testing.T, s *frontendDumpSlot, within time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(within)
+	for s.held() {
+		if time.Now().After(deadline) {
+			t.Fatal("slot was not released by its timer")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// An idle daemon must free the dump on its own: after the TTL when nobody
+// downloads it, and shortly after a full GET, with no further HTTP call.
+func TestFrontendDumpSlotReleasesWithoutRequests(t *testing.T) {
+	s := &frontendDumpSlot{ttl: 60 * time.Millisecond, grace: 40 * time.Millisecond}
+	s.put("a.zip", []byte("PK\x03\x04xx"))
+	if !s.held() {
+		t.Fatal("dump not stored")
+	}
+	waitReleased(t, s, 2*time.Second)
+
+	// A full GET shortens the lifetime to the grace window; HEAD does not.
+	s = &frontendDumpSlot{ttl: 10 * time.Second, grace: 40 * time.Millisecond}
+	id := s.put("a.zip", []byte("PK\x03\x04xx"))
+	if _, _, ok := s.get(id, false); !ok {
+		t.Fatal("HEAD-style get failed")
+	}
+	time.Sleep(120 * time.Millisecond)
+	if !s.held() {
+		t.Fatal("HEAD must not trigger the post-download release")
+	}
+	if _, _, ok := s.get(id, true); !ok {
+		t.Fatal("full get failed")
+	}
+	if _, _, ok := s.get(id, false); !ok {
+		t.Fatal("retry within the grace window must still work")
+	}
+	waitReleased(t, s, 2*time.Second)
+
+	// A stale timer never wipes a newer dump.
+	s = &frontendDumpSlot{ttl: 80 * time.Millisecond, grace: time.Second}
+	s.put("old.zip", []byte("PK\x03\x04a"))
+	time.Sleep(50 * time.Millisecond)
+	s.ttl = 10 * time.Second
+	s.put("new.zip", []byte("PK\x03\x04b"))
+	time.Sleep(120 * time.Millisecond)
+	if !s.held() {
+		t.Fatal("newer dump was released by the older timer")
+	}
+}
+
+func fdumpPostRaw(t *testing.T, url, contentType string, body io.Reader) (*http.Response, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, url, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	req.Header.Set("Origin", strings.TrimSuffix(strings.TrimSuffix(url, frontendDumpRoute), "?"))
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	resp, err := testClient().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp, string(raw)
+}
+
+func TestFrontendDumpRouteRejectsOversizeAndBadInput(t *testing.T) {
+	f := startPageFixture(t)
+	url := f.base + frontendDumpRoute
+	big := append([]byte("PK\x03\x04"), make([]byte, frontendDumpMaxBytes+1-4)...)
+
+	// Known length: refused up front from Content-Length.
+	if resp, _ := fdumpPostRaw(t, url, "application/zip", bytes.NewReader(big)); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversize with Content-Length = %d, want 413", resp.StatusCode)
+	}
+	// Unknown length (chunked): refused by the byte limit while reading.
+	if resp, _ := fdumpPostRaw(t, url, "application/zip", io.MultiReader(bytes.NewReader(big))); resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversize chunked = %d, want 413", resp.StatusCode)
+	}
+	// Exactly the limit is accepted.
+	ok := append([]byte("PK\x03\x04"), make([]byte, frontendDumpMaxBytes-4)...)
+	if resp, raw := fdumpPostRaw(t, url, "application/zip", bytes.NewReader(ok)); resp.StatusCode != http.StatusOK {
+		t.Errorf("limit-sized dump = %d: %s", resp.StatusCode, raw)
+	}
+	// Wrong content type and wrong magic.
+	if resp, _ := fdumpPostRaw(t, url, "text/html", bytes.NewReader([]byte("PK\x03\x04x"))); resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("wrong content type = %d, want 415", resp.StatusCode)
+	}
+	if resp, _ := fdumpPostRaw(t, url, "", bytes.NewReader([]byte("PK\x03\x04x"))); resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Errorf("missing content type = %d, want 415", resp.StatusCode)
+	}
+	for _, body := range []string{"PKxx", "PK\x05\x06", "<html>"} {
+		if resp, _ := fdumpPostRaw(t, url, "application/zip", strings.NewReader(body)); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("magic %q = %d, want 400", body, resp.StatusCode)
+		}
+	}
+}
+
+func TestFrontendDumpRouteSingleUploadAtATime(t *testing.T) {
+	f := startPageFixture(t)
+	f.d.frontendDump.upload.Lock() // simulate an upload already in flight
+	code, _ := fdumpPost(t, f.base+frontendDumpRoute, f.base, "same-origin", []byte("PK\x03\x04x"))
+	f.d.frontendDump.upload.Unlock()
+	if code != http.StatusTooManyRequests {
+		t.Errorf("concurrent upload = %d, want 429", code)
+	}
+	if code, raw := fdumpPost(t, f.base+frontendDumpRoute, f.base, "same-origin", []byte("PK\x03\x04x")); code != http.StatusOK {
+		t.Errorf("upload after release = %d: %s", code, raw)
+	}
+}
+
+func TestFrontendDumpRouteHeadersAndHTTPExpiry(t *testing.T) {
+	f := startPageFixture(t)
+	var skew atomic.Int64 // nanoseconds the injected clock is ahead
+	base := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	f.d.frontendDump.now = func() time.Time { return base.Add(time.Duration(skew.Load())) }
+	name := "werkschaft-frontend-dump-20261129-100000.zip"
+	code, raw := fdumpPost(t, f.base+frontendDumpRoute+"?name="+name, f.base, "same-origin", []byte("PK\x03\x04data"))
+	m := regexp.MustCompile(`"id":"([0-9a-f]{32})"`).FindStringSubmatch(raw)
+	if code != http.StatusOK || m == nil {
+		t.Fatalf("POST = %d %s", code, raw)
+	}
+	url := f.base + frontendDumpRoute + "?id=" + m[1]
+	resp, _ := fdumpGet(t, url, "same-origin")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET = %d", resp.StatusCode)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q", got)
+	}
+	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="`+name+`"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	skew.Store(int64(frontendDumpTTL + time.Second))
+	if resp, _ := fdumpGet(t, url, "same-origin"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET after TTL = %d, want 404", resp.StatusCode)
 	}
 }
 

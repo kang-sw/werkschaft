@@ -78,6 +78,57 @@ test('redaction: urls, bearer, jwt, hex, attributes and storage values', () => {
   assert.equal(C.redactValue('theme', 'dark'), 'dark');
 });
 
+test('redaction: extended names, text-position params, key:value forms', () => {
+  const C = collectCtx().C;
+  const urls = C.scrub('/a?session_key=SK1&api-key=AK2&access_key=AC3&state=ST4&code_challenge=CC5&device_code=DC6&user_code=UC7&verifier=VF8&otp=OT9&private=PR0&page=2');
+  for (const leaked of ['SK1', 'AK2', 'AC3', 'ST4', 'CC5', 'DC6', 'UC7', 'VF8', 'OT9', 'PR0']) assert.ok(!urls.includes(leaked), leaked + ' leaked: ' + urls);
+  assert.ok(urls.includes('page=2'), 'benign params survive');
+  // Parameters in free text: start of string and after whitespace.
+  for (const [text, secret] of [['password=PW1 next', 'PW1'], ['session_key=SK2', 'SK2'], ['boom token=TK3 x', 'TK3'], ['login state=ST5', 'ST5'], ['retry device_code=DC9\nverifier=VF9', 'DC9'], ['x\nverifier=VF9', 'VF9']]) {
+    assert.ok(!C.scrub(text).includes(secret), secret + ' leaked from ' + JSON.stringify(text));
+  }
+  // key: value and key=value, bare or quoted, as produced by brief()/console serialization.
+  for (const [text, secret] of [['token: TK4', 'TK4'], ['{token: TK5}', 'TK5'], ['{"api_key": "AK6", "ok": 1}', 'AK6'], ["password = 'PW7'", 'PW7'], ['secret:SC8,', 'SC8'], ['session-key: SK9', 'SK9'], ['Authorization: Basic QWxhZGRpbg==', 'QWxhZGRpbg'], ['access_token="AT1"', 'AT1']]) {
+    assert.ok(!C.scrub(text).includes(secret), secret + ' leaked from ' + JSON.stringify(text));
+  }
+  assert.equal(C.scrub('{"api_key": "AK6", "ok": 1}'), '{"api_key": "[redacted]", "ok": 1}', 'quotes and structure are kept');
+  assert.equal(C.scrub('estate=1 footprint=2 statement: ok'), 'estate=1 footprint=2 statement: ok', 'short names match whole names only');
+  assert.equal(C.scrub(C.scrub('token=T1 password: P2')), C.scrub('token=T1 password: P2'), 'scrubbing is idempotent');
+  // The same names redact storage keys and attribute names.
+  assert.match(C.redactValue('oauth-state', 'S'), /redacted/);
+  assert.match(C.redactValue('device_code', 'S'), /redacted/);
+  assert.equal(C.redactValue('estate', 'plain'), 'plain');
+});
+
+test('redaction: sensitive input values are stripped from dumped DOM', () => {
+  const C = collectCtx().C;
+  const html = C.scrubHtml([
+    '<input type="password" value="PWA">',
+    '<input value="PWB" class="x" type=password>',
+    "<input id='f' VALUE='PWC' type = 'Password' />",
+    '<input name="api_key" value="KEYD" type="text">',
+    '<input value="TOKE" id="csrf-token">',
+    '<input name="city" value="Seoul" type="text">',
+    '<input type="text" name="q" value="a > b">',
+  ].join('\n'));
+  for (const leaked of ['PWA', 'PWB', 'PWC', 'KEYD', 'TOKE']) assert.ok(!html.includes(leaked), leaked + ' leaked: ' + html);
+  assert.ok(html.includes('value="Seoul"') && html.includes('value="a > b"'), 'benign inputs keep their value: ' + html);
+  assert.ok(html.includes('type="password"') && html.includes('name="api_key"'), 'other attributes survive');
+});
+
+test('scrubHtml: inline script/style bodies become a compact placeholder, attributes stay', () => {
+  const C = collectCtx().C;
+  const js = 'var secretish = 1;'.repeat(100000);
+  const css = '.a{color:red}'.repeat(50000);
+  const html = C.scrubHtml('<head><script id="boot" data-k="v">' + js + '</script><style media="all">' + css + '</style><script src="/x.js"></script><script type="application/json">{"a":"b"}</script></head><body>kept</body>');
+  assert.ok(html.length < 400, 'bloat removed: ' + html.length + ' bytes');
+  assert.ok(html.includes('<script id="boot" data-k="v">/* [inline ' + js.length + ' chars] */</script>'), html);
+  assert.ok(html.includes('<style media="all">/* [inline ' + css.length + ' chars] */</style>'), html);
+  assert.ok(html.includes('<script src="/x.js"></script>'), 'empty script is untouched');
+  assert.ok(html.includes('<script type="application/json">/* [inline 9 chars] */</script>'), 'json script body is stripped too');
+  assert.ok(html.includes('<body>kept</body>'), 'page markup after the stripped blocks survives');
+});
+
 test('storage: values redacted, cookie values never dumped', () => {
   const C = collectCtx().C;
   const mk = (o) => ({ get length() { return Object.keys(o).length; }, key: (i) => Object.keys(o)[i], getItem: (k) => o[k] });
@@ -245,6 +296,15 @@ test('orchestrator: file name, blob in browsers, daemon echo in the desktop webv
   assert.equal(desk.clicks[0][0], '/api/frontend-dump?id=abc');
   const fallback = await run(false, true);
   assert.equal(fallback.r.via, 'daemon', 'a blob failure falls back to the daemon echo');
+
+  // A zip over the daemon's 48 MiB cap is refused client-side, before any upload.
+  vm.runInContext('WsDumpZip.build = function () { return Promise.resolve(new Uint8Array(48 * 1024 * 1024 + 1)); };', ctx);
+  const posts = [];
+  const win = fakeWindow();
+  win.werkschaftDesktop = Object.freeze({});
+  win.fetch = async (url) => { posts.push(url); return { ok: true, json: async () => ({ id: 'x' }) }; };
+  await assert.rejects(ctx.D.run(win, { healthMs: 0 }), /48 MiB/);
+  assert.equal(posts.length, 0, 'oversize dump never reaches the daemon');
 });
 
 test('new frontend dump assets stay under the 40,960 byte file limit', () => {

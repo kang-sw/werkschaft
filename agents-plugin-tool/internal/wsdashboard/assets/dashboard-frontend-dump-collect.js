@@ -4,14 +4,22 @@
    nothing here mutates the page. Redaction is applied to every emitted string (toJson / scrubHtml). */
 var WsDumpCollect = (function () {
   "use strict";
-  var NAMEPART = "[^=&#\\s\"'<>]*(?:token|secret|passw|auth|cookie|bearer|credential|signature|ticket|api_?key)[^=&#\\s\"'<>]*";
-  var QUERY = new RegExp("([?&;#])(" + NAMEPART + "|code|key|session|link|sig)=([^&#\\s\"'<>]*)", "gi");
+  // Query/fragment/text parameter names: substring families first, then exact short names (a bare
+  // "state" or "otp" substring would also hit "estate" or "footprint").
+  var NAMEPART = "[^=&#\\s\"'<>]*(?:token|secret|passw|auth|cookie|bearer|credential|signature|ticket|session[-_.]?key|(?:api|access)[-_]?key|code_challenge|(?:user|device)_?code|verifier)[^=&#\\s\"'<>]*";
+  var QUERY = new RegExp("(^|[\\s?&;#])(" + NAMEPART + "|code|key|session|link|sig|state|otp|private)=([^&#\\s\"'<>]+)", "gi");
   var BEARER = /Bearer\s+[A-Za-z0-9._~+/=-]+/gi;
   var JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g;
   var HEX = /[0-9a-fA-F]{32,}/g;
+  // `token: abc`, `password=x`, `{"api_key": "v"}`: key, separator, then a bare or quoted value.
+  var KEYVAL = /(\b[\w.-]*(?:token|password|passwd|secret|authorization|session[-_]?key|api[-_]?key)[\w-]*["']?\s*[:=]\s*)("[^"]*"|'[^']*'|(?:(?:Bearer|Basic|Digest)\s+)?[^\s,;&}"')]+)/gi;
   var ATTR = /(\s[\w:-]*(?:token|secret|passw|cookie|credential|bearer|auth|api[-_]?key|session[-_]?link|signature)[\w:-]*\s*=\s*)("[^"]*"|'[^']*')/gi;
   var DATA_URI = /data:[a-z0-9.+\/-]+(?:;[a-z0-9=.+-]+)*,[^"')\s]{256,}/gi;
-  var SENS_KEY = /auth|token|secret|cookie|passw|bearer|credential|session[-_. ]?link|api[-_. ]?key|private[-_. ]?key|signature|ticket/i;
+  var INLINE_CODE = /(<(script|style)\b(?:"[^"]*"|'[^']*'|[^>"'])*>)([\s\S]*?)(<\/\2\s*>)/gi;
+  var INPUT_TAG = /<input\b(?:"[^"]*"|'[^']*'|[^>"'])*>/gi;
+  var INPUT_VALUE = /\svalue\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi;
+  var INPUT_NAME = /\s(?:name|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi;
+  var SENS_KEY = /auth|token|secret|cookie|passw|bearer|credential|session[-_. ]?(?:link|key)|(?:api|access|private)[-_. ]?key|signature|ticket|code_challenge|(?:user|device)_?code|verifier|(?:^|[-_. ])(?:state|otp|private)(?:$|[-_. ])/i;
   var DOM_MAX = 8000000;
   var STYLE_PROPS = ["display", "position", "visibility", "opacity", "overflow", "overflowX", "overflowY", "zIndex", "transform", "width", "height", "pointerEvents", "contentVisibility", "backgroundColor", "color", "fontSize", "fontFamily", "animationPlayState", "flex", "gridTemplateColumns", "inset"];
   var KEY_SELECTORS = ["#rail", "#railbtn", "#frames", "#gear", "#gmenu", "#r-board", "#convo", "#composer", "#companion-stage", "#r-head", ".wb-topic"];
@@ -21,10 +29,25 @@ var WsDumpCollect = (function () {
   function rd(n) { return typeof n === "number" ? Math.round(n * 10) / 10 : n; }
   function scrub(s) {
     if (typeof s !== "string" || !s) return s;
-    return s.replace(QUERY, "$1$2=[redacted]").replace(BEARER, "Bearer [redacted]").replace(JWT, "[jwt]").replace(HEX, "[hex]");
+    return s.replace(QUERY, "$1$2=[redacted]").replace(BEARER, "Bearer [redacted]").replace(KEYVAL, function (m, head, val) {
+      var q = val.charAt(0);
+      return head + (q === '"' || q === "'" ? q + "[redacted]" + q : "[redacted]");
+    }).replace(JWT, "[jwt]").replace(HEX, "[hex]");
   }
+  // stripInputValue drops the value attribute of password inputs and of inputs named like a secret.
+  function stripInputValue(tag) {
+    var sensitive = /\stype\s*=\s*["']?\s*password\b/i.test(tag);
+    tag.replace(INPUT_NAME, function (m, a, b, c) { if (SENS_KEY.test(a || b || c || "")) sensitive = true; return m; });
+    return sensitive ? tag.replace(INPUT_VALUE, "") : tag;
+  }
+  // scrubHtml drops inline script/style bodies (placeholder keeps the tag and its attributes), unwanted
+  // bulky or secret payloads (data URIs, secret attributes, sensitive input values), caps the size,
+  // then scrubs text.
   function scrubHtml(s) {
-    s = String(s).replace(DATA_URI, function (m) { return "data:[omitted " + m.length + " chars]"; }).replace(ATTR, '$1"[redacted]"');
+    s = String(s).replace(INLINE_CODE, function (m, open, tag, body, close) {
+      return body ? open + "/* [inline " + body.length + " chars] */" + close : m;
+    });
+    s = s.replace(DATA_URI, function (m) { return "data:[omitted " + m.length + " chars]"; }).replace(ATTR, '$1"[redacted]"').replace(INPUT_TAG, stripInputValue);
     if (s.length > DOM_MAX) s = s.slice(0, DOM_MAX) + "\n<!-- truncated: " + (s.length - DOM_MAX) + " chars omitted -->";
     return scrub(s);
   }
