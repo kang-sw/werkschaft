@@ -347,6 +347,8 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		inputs.watch = append(inputs.watch, in.AttachDir)
 		inputs.contacts = len(page.Contacts) > 0
 	}
+	// After the ring read: a lazily pinned ring seeds its accumulator on load.
+	in.Snapshot = withCtxBreakdown(in.Snapshot, wslive.RingDir(SessionDir(r.dir, replyID)))
 	view := buildSessionView(in)
 	for id := range looked {
 		if id != replyID {

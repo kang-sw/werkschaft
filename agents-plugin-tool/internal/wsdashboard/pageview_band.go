@@ -81,6 +81,9 @@ type ContextBar struct {
 	TipM2      string
 	TipHard    string
 	TipNative  string
+	// Breakdown is the click popover's chart (pageview_ctxbreakdown.go); nil
+	// when the snapshot carries none (hover cards).
+	Breakdown *CtxBreakdownView
 }
 
 // LimitChip is retained for compatibility with BandView callers.
@@ -255,6 +258,7 @@ func contextBar(c wslive.UsageContext) *ContextBar {
 	} else if denom > 0 {
 		bar.TipNative = tokenCount(denom)
 	}
+	bar.Breakdown = ctxBreakdownView(c.Breakdown)
 	if c.CacheHit != nil {
 		bar.Cache = strconv.Itoa(int(math.Round(*c.CacheHit))) + "%"
 	}
