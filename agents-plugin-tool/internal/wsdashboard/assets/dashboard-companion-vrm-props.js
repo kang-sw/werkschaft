@@ -163,6 +163,7 @@
     let phoneRestPos = { x: 0.25, y: -1, z: 0 };
     let frameBottomY = -Infinity;
     let phoneRestHidden = false;
+    let dirDxMax = 0;
     const laptopSpring = C.vrmMotion?.createSpringSet?.(["dx", "dy", "dz", "rx", "ry", "rz"]) || null;
     const phoneSpring = C.vrmMotion?.createSpringSet?.(["x", "y", "z", "rx", "ry", "rz"], { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG }) || null;
     const liveLaptopOffset = laptopSpring ? laptopSpring.values : { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
@@ -322,10 +323,20 @@
       };
     }
 
+    // Working-direction slide limit from the last layout: the lid and the desk
+    // phone sliding with it stay in view. Re-run on layout and calibration.
+    function recomputeDirDxMax() {
+      const V = C.vrmVariants, lc = calibration.laptop, pc = calibration.smartphone;
+      dirDxMax = V ? V.laptopDirDxMax(baseVisHalfW, baseScale * lc.scale * V.LID_HALF_W + Math.abs(lc.offset[0]),
+        Math.abs(phoneBasePos.x - basePos.x + pc.offset[0]) + baseScale * pc.scale * V.PHONE_HALF_W) : 0;
+    }
+
     function setCalibration(cal) {
       const propsCal = cal?.props && typeof cal.props === "object" ? cal.props : (cal || {});
       calibration.laptop = normalizeCalEntry(propsCal.laptop);
       calibration.smartphone = normalizeCalEntry(propsCal.smartphone);
+      // Before the first layout the base metrics are placeholders; keep 0.
+      if (lastFraming) recomputeDirDxMax();
       if (laptopGroup) {
         const ls = baseScale * calibration.laptop.scale;
         laptopGroup.scale.set(ls, ls, ls);
@@ -570,6 +581,7 @@
       // the rail, bleed padding included); lifts/buzzes spring it up into view.
       frameBottomY = screenBottomY;
       phoneRestPos = { x: phoneDeskX, y: screenBottomY - lidScale * 0.5, z: phoneDeskZ };
+      recomputeDirDxMax();
 
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
@@ -779,6 +791,7 @@
       m.baseVisHalfW = baseVisHalfW;
       m.phoneBasePos = phoneBasePos;
       m.phoneRestPos = phoneRestPos;
+      m.dirDxMax = dirDxMax;
       m.frameBottomY = frameBottomY;
       m.lidTopWorldY = lidTopWorldY;
       m.lidTopViewportPct = lidTopViewportPct;

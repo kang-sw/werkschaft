@@ -105,7 +105,7 @@
     let modelFetchPromise = null, loadEpoch = 0;
     let modelFetchCount = 0, framesRendered = 0;
     let lastSeconds = 0;
-    let pendingAccent = null, pendingCoLeadBeat = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
+    let pendingAccent = null, pendingCoLeadBeat = null, pendingWorkingDir = null, pendingHover = null, pendingPhoneState = null, pendingMood = null, pendingGesture = "";
     // Arrival order of the buffered gesture and phone state (0 = none).
     let pendingOrder = 0, pendingGestureOrder = 0, pendingPhoneOrder = 0;
     let pendingInitialRid = "", pendingSessionSwitch = null;
@@ -282,6 +282,7 @@
           pendingSessionSwitch = null;
         }
         if (pendingAccent !== null) S.coLead.setLaptopAccent(pendingAccent);
+        if (pendingWorkingDir !== null) S.coLead.setWorkingDirOverride?.(pendingWorkingDir);
         if (pendingCoLeadBeat !== null) S.coLead.setCoLeadBeat(pendingCoLeadBeat);
         if (pendingHover !== null) S.coLead.setHover(pendingHover);
         if (pendingMood !== null) S.coLead.setMood?.(pendingMood);
@@ -497,6 +498,11 @@
         pendingCoLeadBeat = beat;
         return S.coLead ? S.coLead.setCoLeadBeat(beat) : String(beat || "auto");
       },
+      // QA seam: pin the laptop work side ("left" | "center" | "right"); null resumes the shuffle bag.
+      setWorkingDirOverride(v) {
+        pendingWorkingDir = C.vrmVariants?.normalizeVariant?.(v) ?? null;
+        return S.coLead ? (S.coLead.setWorkingDirOverride?.(v) ?? null) : pendingWorkingDir;
+      },
       setHover(flag) {
         pendingHover = flag;
         S.coLead?.setHover(flag);
@@ -683,6 +689,7 @@
     onSessionSwitch(sessionId, meta) { return activeVrmRig?.onSessionSwitch?.(sessionId, meta) ?? null; },
     getCoLeadState() { return activeVrmRig?.getCoLeadState?.() ?? null; },
     setCoLeadBeat(beat) { return activeVrmRig?.setCoLeadBeat?.(beat) ?? null; },
+    setWorkingDirOverride(v) { return activeVrmRig?.setWorkingDirOverride?.(v) ?? null; },
     setVrmHover(flag) { activeVrmRig?.setHover?.(flag); },
     triggerKnock(opts) { return activeVrmRig?.triggerKnock?.(opts) ?? null; },
     triggerGesture(name) { return activeVrmRig?.triggerGesture?.(name) ?? false; },
