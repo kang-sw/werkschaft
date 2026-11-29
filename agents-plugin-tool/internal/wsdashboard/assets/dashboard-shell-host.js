@@ -276,6 +276,11 @@
       if (d && d.documentElement) void d.documentElement.offsetHeight;
     } catch (e) { /* unloading or inaccessible */ }
   }
+  // shNative tells the isolated browser's relay that the shell shows or
+  // hides a frame, so the native children laid over it follow.
+  function shNative(ent, shown) {
+    try { if (window.WsNativeBrowser) window.WsNativeBrowser.frameShown(ent.el.contentWindow, shown); } catch (e) { /* unloading */ }
+  }
   function shDrop(ent, leaving) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("shell", "shDrop") : null;
     try {
@@ -291,6 +296,9 @@
       } catch (e) { /* only safe or never-shown documents are discarded */ }
       shFrames.splice(shFrames.indexOf(ent), 1);
       if (shWant === ent) shWant = null;
+      // A web card's native browser children are windows of their own: they
+      // close with the frame, not with the document they were laid over.
+      try { if (window.WsNativeBrowser) window.WsNativeBrowser.release(ent.el.contentWindow); } catch (e) { /* unloading */ }
       ent.el.remove();
     } finally {
       if (jTok) WsJank.end(jTok);
@@ -448,7 +456,10 @@
     shWant.from = from;
     el.src = window.WsShell.src(f);
     $("frames").appendChild(el);
-    if (shOn) return; // Keep the previous pixels until the target loads.
+    // A frame staged behind the shown one is hidden to the isolated browser
+    // until shShow reveals it, so a card restored in it opens no native child
+    // over the session the user is looking at.
+    if (shOn) { shNative(shWant, false); return; } // Keep the previous pixels until the target loads.
     shRid(f.rid);
     shHead({ head: null });
     shLayout({ pincol: false, dim: 0 });
@@ -512,8 +523,10 @@
     shClearHandoff();
     ent.el.inert = false;
     ent.el.classList.add("on");
+    shNative(ent, true);
     var wantAck = false;
     if (was) {
+      shNative(was, false);
       var hasSyncHide = false;
       try {
         if (was.el && was.el.contentWindow && typeof was.el.contentWindow.wsHideFrame === "function") {

@@ -17,7 +17,7 @@ use objc2_web_kit::{WKNavigationDelegate, WKUIDelegate, WKWebView};
 use tauri::{Manager, WebviewWindow};
 
 use crate::{
-    capture, chrome::queue, close, notify, shell::Connection, speech as native_speech, updates,
+    browser, capture, chrome::queue, close, notify, shell::Connection, speech as native_speech, updates,
     webview_setup_failed,
 };
 use escape_guard::guard_escape;
@@ -129,6 +129,11 @@ pub fn install(
                     Bridge::Capture,
                     ns_string!("werkschaftCapture"),
                     target.try_state::<Arc<capture::Capturer>>().is_some(),
+                ),
+                (
+                    Bridge::Browser,
+                    ns_string!("werkschaftBrowser"),
+                    target.try_state::<Arc<browser::Browser>>().is_some(),
                 ),
                 (
                     Bridge::Speech,

@@ -274,7 +274,9 @@ fn show(main: Option<&WebviewWindow>) {
         let _ = window.run_on_main_thread(crate::macos::keep_shown);
         let _ = window.show();
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        // With browser children in the window a window-level focus can land on
+        // one; the dashboard webview itself is what the dialog's caller means.
+        crate::chrome::focus(window);
     }
 }
 

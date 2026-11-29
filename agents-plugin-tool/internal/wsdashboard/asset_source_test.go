@@ -12,11 +12,34 @@ func dashboardTestAsset(name string) ([]byte, error) {
 	return readDashboardSource(embeddedDashboardAsset, strings.TrimPrefix(name, "assets/"))
 }
 
+func dashboardExpectedAssetFiles(name string, files []string) []string {
+	want := append([]string(nil), files...)
+	var insertAfter, asset string
+	switch name {
+	case "dashboard.js":
+		insertAfter, asset = "dashboard-shell-bridge.js", "dashboard-native-browser.js"
+	case "dashboard.css":
+		insertAfter, asset = "dashboard-board.css", "dashboard-webcard-native.css"
+	default:
+		return want
+	}
+	for i, file := range want {
+		if file == insertAfter {
+			want = append(want, "")
+			copy(want[i+2:], want[i+1:])
+			want[i+1] = asset
+			return want
+		}
+	}
+	return want
+}
+
 func TestDashboardAssetSourceAssembly(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files []string
 	}{
+		// merged asset order follows pages.go
 		{"dashboard.js", []string{"dashboard.js", "dashboard-convo-scroll.js", "dashboard-jank.js", "dashboard-frontend-dump-zip.js", "dashboard-frontend-dump-collect.js", "dashboard-frontend-dump.js", "dashboard-animation.js", "dashboard-board.js", "dashboard-board-mount.js", "dashboard-board-export.js", "dashboard-board-staging.js", "dashboard-board-virtual.js", "dashboard-board-free-canvas.js", "dashboard-board-scroll.js", "dashboard-board-anchor.js", "dashboard-board-reveal.js", "dashboard-board-dial.js", "dashboard-conversation.js", "dashboard-conv-navigation.js", "dashboard-icapsule-pop.js", "dashboard-wbupdate-state.js", "dashboard-wbupdate-cards.js", "dashboard-conv-motion.js", "dashboard-bundles.js", "dashboard-hud.js", "dashboard-composer.js", "dashboard-composer-references.js", "dashboard-composer-input.js", "dashboard-composer-images.js", "dashboard-composer-textrefs.js", "dashboard-composer-pickers.js", "dashboard-composer-highlight.js", "dashboard-composer-selections.js", "dashboard-composer-delivery.js", "dashboard-whiteboard-only.js", "dashboard-composer-exec.js", "dashboard-composer-ucmd-editor.js", "dashboard-composer-ucmd-card.js", "dashboard-composer-ucmd.js", "dashboard-composer-restore.js", "dashboard-composer-status.js", "dashboard-ctx-breakdown.js", "dashboard-exec-hud.js", "dashboard-exec-hud-peek.js", "dashboard-bg-exec-monitor.js", "dashboard-composer-keyboard.js", "dashboard-actions.js", "dashboard-drawer.js", "dashboard-ticketmap.js", "dashboard-ticketmap-viewb.js", "dashboard-ticketmap-geom.js", "dashboard-ticketmap-graph.js", "dashboard-workpanel.js", "dashboard-frame-inline.js", "dashboard-frames.js", "dashboard-git.js", "dashboard-gitpage.js", "dashboard-gitpage-wt.js", "dashboard-tracker.js", "dashboard-tracker-palette.js", "dashboard-tracker-support.js", "dashboard-selection.js", "dashboard-stream.js", "dashboard-daemon-confirm.js", "dashboard-daemon-bridge.js", "dashboard-daemon-guide.js", "dashboard-daemon-guide-layout.js", "dashboard-daemon-guide-intro.js", "dashboard-daemon-guide-steps.js", "dashboard-rail.js", "dashboard-workspace-admission.js", "dashboard-rail-popovers.js", "dashboard-holders.js", "dashboard-lead-permissions.js", "dashboard-lead-menu.js", "dashboard-leads.js", "dashboard-harness-switch.js", "dashboard-new-session.js", "dashboard-tier-picker.js", "dashboard-session-view.js", "dashboard-companion-relay.js", "dashboard-audit-window.js", "dashboard-audit.js", "dashboard-audit-plan.js", "dashboard-audit-rows.js", "dashboard-ide-shell.js", "dashboard-notifications.js", "dashboard-drafts.js", "dashboard-shell-host.js", "dashboard-shell-bridge.js", "dashboard-lifecycle.js", "dashboard-voice-ptt.js", "dashboard-voice.js", "dashboard-voice-field.js", "dashboard-voice-native.js"}},
 		{"dashboard.css", []string{"dashboard.css", "dashboard-conversation.css", "dashboard-composer.css", "dashboard-composer-input.css", "dashboard-conv-trace.css", "dashboard-conv-turns.css", "dashboard-conv-motion.css", "dashboard-composer-md.css", "dashboard-board.css", "dashboard-layout.css", "dashboard-drawer.css", "dashboard-ticketmap.css", "dashboard-workpanel.css", "dashboard-git.css", "dashboard-gitpage.css", "dashboard-menus.css", "dashboard-rail.css", "dashboard-rail-popovers.css", "dashboard-ctx-breakdown.css", "dashboard-rail-leads.css", "dashboard-gallery.css", "dashboard-new-session.css", "dashboard-shell.css", "dashboard-account-consent.css", "dashboard-daemon-confirm.css", "dashboard-daemon-guide.css", "dashboard-daemon-guide-steps.css", "dashboard-ide-shell.css", "dashboard-holders.css", "dashboard-audit.css", "dashboard-audit-rows.css", "dashboard-exec-hud.css", "dashboard-bg-exec-monitor.css", "dashboard-composer-ucmd.css", "dashboard-composer-ucmd-editor.css", "dashboard-voice.css", "dashboard-jank.css", "dashboard-compact.css", "dashboard-compact-composer.css"}},
 		{"tracker.css", []string{"tracker.css", "tracker-items.css", "tracker-window.css", "tracker-views.css", "tracker-menus.css", "tracker-org.css"}},
@@ -28,16 +51,17 @@ func TestDashboardAssetSourceAssembly(t *testing.T) {
 		{"rail.js", []string{"rail.js"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			files := dashboardExpectedAssetFiles(tc.name, tc.files)
 			var calls []string
 			raw, err := readDashboardSource(func(name string) ([]byte, error) {
 				calls = append(calls, name)
 				return []byte("<" + name + ">"), nil
 			}, tc.name)
-			want := "<" + strings.Join(tc.files, "><") + ">"
-			if err != nil || string(raw) != want || strings.Join(calls, ",") != strings.Join(tc.files, ",") {
-				t.Fatalf("assembly = %q, %v, reads %v; want %q, reads %v", raw, err, calls, want, tc.files)
+			want := "<" + strings.Join(files, "><") + ">"
+			if err != nil || string(raw) != want || strings.Join(calls, ",") != strings.Join(files, ",") {
+				t.Fatalf("assembly = %q, %v, reads %v; want %q, reads %v", raw, err, calls, want, files)
 			}
-			for _, missing := range tc.files {
+			for _, missing := range files {
 				failure := errors.New("missing " + missing)
 				_, err := readDashboardSource(func(name string) ([]byte, error) {
 					if name == missing {

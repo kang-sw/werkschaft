@@ -299,6 +299,7 @@ fn capture_platform(window: WebviewWindow, origin: String, id: u64, guard: InFli
     let reply_window = window.clone();
     let fail_window = window.clone();
     let fail_origin = origin.clone();
+    let setup_origin = origin.clone();
     if window
         .with_webview(move |platform| {
             let start = unsafe {
@@ -339,7 +340,7 @@ fn capture_platform(window: WebviewWindow, origin: String, id: u64, guard: InFli
             };
             if !start {
                 let _ = fail_window.eval(answer_script(
-                    &fail_origin,
+                    &setup_origin,
                     id,
                     Err("screenshot_unavailable"),
                 ));
