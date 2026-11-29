@@ -344,7 +344,8 @@ func (c *conv) parkEligibleLocked() bool {
 		return false
 	}
 	if c.idle != nil || c.actionTimer != nil || c.bgGraceTimer != nil || c.spawnTimer != nil || c.leverC != nil ||
-		c.compactC != nil || c.modelWaitC != nil || c.modelWaitDrainC != nil || c.modelWaitCancelC != nil || c.modelWaitBackoffC != nil || c.quotaC != nil {
+		c.compactC != nil || c.modelWaitC != nil || c.modelWaitDrainC != nil || c.modelWaitCancelC != nil || c.modelWaitBackoffC != nil || c.quotaC != nil ||
+		c.live.streamTimerC() != nil {
 		return false
 	}
 	if len(c.inboxC) != 0 || len(c.mailC) != 0 || len(c.spawnC) != 0 || len(c.reqs) != 0 {

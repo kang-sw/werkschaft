@@ -646,7 +646,7 @@ func (c *conv) loop() {
 	}
 	for {
 		c.syncLoopBusy()
-		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC <-chan time.Time
+		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		leverC = c.leverC
 		compactC = c.compactC
 		modelWaitC = c.modelWaitC
@@ -665,6 +665,9 @@ func (c *conv) loop() {
 		}
 		if c.bgGraceTimer != nil {
 			bgGraceC = c.bgGraceTimer.C
+		}
+		if c.live != nil {
+			streamC = c.live.streamTimerC()
 		}
 		select {
 		case fn := <-c.reqs:
@@ -730,6 +733,8 @@ func (c *conv) loop() {
 				c.restartIfDue()
 				c.kickCompactionNudge()
 			}
+		case <-streamC:
+			c.live.flushPendingStream()
 		case <-compactC:
 			c.compactTimedOut()
 		case <-modelWaitC:

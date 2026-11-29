@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -261,5 +264,240 @@ func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
 				t.Fatalf("post-interval write stalled: writes=%d, want 3", writes)
 			}
 		})
+	}
+}
+
+func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.Now = time.Now
+	h.opts.heartbeat = time.Hour
+	h.start()
+
+	id := h.lead(BackendClaude, LeadOptions{}).ID
+	h.send(id, "first")
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	dir := wsdashboard.SessionDir(h.dir, id)
+	snapPath := wslive.SnapshotPath(dir)
+
+	var writes atomic.Int32
+	woken := make(chan struct{}, 16)
+	var armed, pendingBefore bool
+	var writesBefore int32
+	c.do(func() {
+		origWake := c.live.wake
+		c.live.wake = func() {
+			if origWake != nil {
+				origWake()
+			}
+			select {
+			case woken <- struct{}{}:
+			default:
+			}
+		}
+		origWrite := c.live.writeSnapshotFile
+		c.live.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+			err := origWrite(path, raw, mode)
+			if err == nil && path == snapPath {
+				writes.Add(1)
+			}
+			return err
+		}
+
+		// Force an idle boundary write so the next events land inside the 1s window.
+		c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+		writes.Store(0)
+		for len(woken) > 0 {
+			<-woken
+		}
+
+		tokens := int64(4321)
+		c.apply(wslive.Event{Kind: wslive.KindTurnStart}, false)
+		c.apply(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens}}, false)
+		c.apply(wslive.Event{Kind: wslive.KindReply, Text: "thinking quietly"}, false)
+
+		writesBefore = writes.Load()
+		pendingBefore = c.live.streamPending
+		armed = c.live.streamTimer != nil
+	})
+	if writesBefore != 0 {
+		t.Fatalf("throttled TurnStart/Status/Reply wrote %d snapshots immediately, want 0", writesBefore)
+	}
+	if !pendingBefore || !armed {
+		t.Fatalf("throttled updates did not arm trailing flush: pending=%v armed=%v", pendingBefore, armed)
+	}
+
+	// Without any heartbeat or subsequent event, the trailing timer must flush within the window.
+	select {
+	case <-woken:
+	case <-time.After(3 * time.Second):
+		t.Fatal("trailing stream update did not flush within throttle window")
+	}
+
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("trailing flush writes=%d, want 1", got)
+	}
+	snap, err := wslive.ReadSnapshot(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Lead.TurnStartedAt == 0 {
+		t.Fatalf("disk snapshot remained idle after trailing flush: %+v", snap.Lead)
+	}
+	if snap.Usage == nil || snap.Usage.Context == nil || snap.Usage.Context.Tokens == nil || *snap.Usage.Context.Tokens != 4321 {
+		t.Fatalf("disk snapshot missed Status update: %+v", snap.Usage)
+	}
+	if snap.Lead.Reply == nil || snap.Lead.Reply.Text != "thinking quietly" {
+		t.Fatalf("disk snapshot missed Reply delta: %+v", snap.Lead.Reply)
+	}
+
+	var pendingAfter, armedAfter bool
+	c.do(func() {
+		pendingAfter = c.live.streamPending
+		armedAfter = c.live.streamTimer != nil
+	})
+	if pendingAfter || armedAfter {
+		t.Fatalf("trailing flush left pending state: pending=%v armed=%v", pendingAfter, armedAfter)
+	}
+}
+
+func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
+	h := newLeadHarness(t)
+	h.opts.Now = time.Now
+	h.opts.heartbeat = time.Hour
+	h.start()
+
+	id := h.lead(BackendClaude, LeadOptions{}).ID
+	h.send(id, "first")
+	h.quiesce(id)
+	c := h.runner.conv(id)
+	dir := wsdashboard.SessionDir(h.dir, id)
+	snapPath := wslive.SnapshotPath(dir)
+
+	var writes atomic.Int32
+	woken := make(chan struct{}, 16)
+	var writesDuringBurst int32
+	c.do(func() {
+		origWake := c.live.wake
+		c.live.wake = func() {
+			if origWake != nil {
+				origWake()
+			}
+			select {
+			case woken <- struct{}{}:
+			default:
+			}
+		}
+		origWrite := c.live.writeSnapshotFile
+		c.live.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+			err := origWrite(path, raw, mode)
+			if err == nil && path == snapPath {
+				writes.Add(1)
+			}
+			return err
+		}
+
+		c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+		writes.Store(0)
+		for len(woken) > 0 {
+			<-woken
+		}
+
+		c.apply(wslive.Event{Kind: wslive.KindTurnStart}, false)
+		for i := range 25 {
+			tokens := int64(1000 + i)
+			c.apply(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens}}, false)
+			c.apply(wslive.Event{Kind: wslive.KindReply, Text: fmt.Sprintf("burst %d", i)}, false)
+		}
+		writesDuringBurst = writes.Load()
+	})
+	if writesDuringBurst != 0 {
+		t.Fatalf("in-window burst wrote %d snapshots, want 0", writesDuringBurst)
+	}
+
+	select {
+	case <-woken:
+	case <-time.After(3 * time.Second):
+		t.Fatal("trailing burst update did not flush within throttle window")
+	}
+
+	if got := writes.Load(); got != 1 {
+		t.Fatalf("burst trailing flush writes=%d, want 1", got)
+	}
+	snap, err := wslive.ReadSnapshot(snapPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Lead.Reply == nil || snap.Lead.Reply.Text != "burst 24" {
+		t.Fatalf("trailing burst snapshot = %+v, want burst 24", snap.Lead.Reply)
+	}
+	if snap.Usage == nil || snap.Usage.Context == nil || snap.Usage.Context.Tokens == nil || *snap.Usage.Context.Tokens != 1024 {
+		t.Fatalf("trailing burst usage = %+v, want 1024", snap.Usage)
+	}
+}
+
+func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
+	// Standalone writer: closeSlot stops the pending timer and flushes once.
+	dir := t.TempDir()
+	w := newLiveWriter(dir, "close-cancel", "pi", time.Now, io.Discard)
+	writes := 0
+	w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
+		if path == wslive.SnapshotPath(dir) {
+			writes++
+		}
+		return writeFileAtomic(path, raw, mode)
+	}
+	w.writeSnapshot()
+	w.apply(wslive.Event{Kind: wslive.KindTurnStart})
+	w.apply(wslive.Event{Kind: wslive.KindReply, Text: "pending on close"})
+	if !w.streamPending || w.streamTimer == nil || writes != 1 {
+		t.Fatalf("before closeSlot: pending=%v timer=%v writes=%d", w.streamPending, w.streamTimer != nil, writes)
+	}
+	w.closeSlot()
+	if w.streamPending || w.streamTimer != nil || writes != 2 {
+		t.Fatalf("after closeSlot: pending=%v timer=%v writes=%d", w.streamPending, w.streamTimer != nil, writes)
+	}
+	if w.flushPendingStream() || writes != 2 {
+		t.Fatalf("flushPendingStream after closeSlot wrote disk: writes=%d", writes)
+	}
+
+	// Live runner loop: closing while a trailing flush timer is armed and
+	// concurrent wake calls run must complete cleanly with zero data race.
+	for range 5 {
+		h := newLeadHarness(t)
+		h.opts.Now = time.Now
+		h.opts.heartbeat = time.Hour
+		h.start()
+
+		id := h.lead(BackendClaude, LeadOptions{}).ID
+		h.send(id, "first")
+		h.quiesce(id)
+		c := h.runner.conv(id)
+		cDir := wsdashboard.SessionDir(h.dir, id)
+
+		c.do(func() {
+			c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+			c.apply(wslive.Event{Kind: wslive.KindTurnStart}, false)
+			c.apply(wslive.Event{Kind: wslive.KindReply, Text: "closing before timer"}, false)
+		})
+
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 20 {
+				c.live.wake()
+			}
+		}()
+		h.runner.Close()
+		wg.Wait()
+
+		snap, err := wslive.ReadSnapshot(wslive.SnapshotPath(cDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap.Lead.TurnStartedAt == 0 || snap.Lead.Reply == nil || snap.Lead.Reply.Text != "closing before timer" {
+			t.Fatalf("close did not persist pending trailing state: %+v", snap)
+		}
 	}
 }
