@@ -283,7 +283,7 @@ async function ready(env, ...els) {
 
 test("all six shared WsInput surfaces opt into voice and the bundle loads the hub after the voice engine", () => {
   ["dashboard-composer-pickers.js", "dashboard-composer-selections.js", "dashboard-composer.js",
-    "dashboard-companion-messenger.js", "memo.js", "dashboard-tracker.js"
+    "dashboard-companion-messenger.js", "memo.js", "dashboard-tracker-support.js"
   ].forEach(name => assert.match(read(name), /voice: true/));
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   assert.ok(pages.indexOf('"dashboard-voice.js"') < pages.indexOf('"dashboard-voice-field.js"'));

@@ -248,5 +248,16 @@
   desktopUpdate();
   jankMenuMount();
   syncSpinnerPhases(doc);
+  // the compact Messenger embed shows the session composer as the v3 card
+  // (the handle is kept so a re-adopt or page teardown undoes the previous one)
+  var ccAdopt = null;
+  function ccAdoptReal() {
+    if (ccAdopt) { ccAdopt.destroy(); ccAdopt = null; }
+    ccAdopt = window.WsCompactComposer.adoptReal(doc);
+  }
+  if (compact && window.WsCompactComposer) {
+    ccAdoptReal();
+    window.addEventListener("pagehide", function (event) { if (!event.persisted && ccAdopt) { ccAdopt.destroy(); ccAdopt = null; } });
+  }
   connect();
 })();

@@ -92,6 +92,10 @@
     let brainWrap = null, brainFrame = null, brainFallbackEl = null, brainFallbackMsg = null, brainRetryBtn = null;
     let threadEl = null, typingEl = null, typingLabel = null, composerEl = null;
     let inputEl = null, sendBtn = null;
+    // the shared compact composer instance (null in the plain fallback)
+    let cc = null;
+    // the panel's resize grips (null when the resize module is absent)
+    let resizer = null;
     // WsInput instance owning inputEl (null in the plain-textarea fallback)
     // and per-key rendered thread nodes.
     let inputApi = null;
@@ -258,22 +262,36 @@
       // Composer Footer
       composerEl = doc.createElement("footer");
       composerEl.className = "ws-cm-composer";
-      const well = doc.createElement("div");
-      well.className = "ws-cm-input-well";
-      inputEl = doc.createElement("textarea");
-      inputEl.className = "ws-cm-input";
-      inputEl.rows = 1;
-      inputEl.placeholder = t("js.companion.messenger.placeholder", "Message… (Enter to send)");
-      inputEl.setAttribute("aria-label", inputEl.placeholder);
-      sendBtn = doc.createElement("button");
-      sendBtn.type = "button";
-      sendBtn.className = "ws-cm-send-btn";
+      const ph = t("js.companion.messenger.placeholder", "Message… (Enter to send)");
+      const sendTitle = t("js.companion.messenger.send", "Send message");
+      if (global.WsCompactComposer) {
+        // the shared compact card (also the Tracker chat's): well, send, mic
+        cc = global.WsCompactComposer.create(doc, {
+          rootClass: "ws-cm-cc", placeholder: ph, label: ph, sendLabel: sendTitle,
+          toolbar: { mic: true, harness: false, model: false, effort: false, ctx: false },
+          onSend: () => sendMessage(),
+          onMic: () => inputApi?.voice?.toggle?.()
+        });
+        inputEl = cc.ta; sendBtn = cc.sendBtn;
+        composerEl.append(cc.el);
+      } else {
+        const well = doc.createElement("div");
+        well.className = "ws-cm-input-well";
+        inputEl = doc.createElement("textarea");
+        inputEl.className = "ws-cm-input";
+        inputEl.rows = 1;
+        inputEl.placeholder = ph;
+        inputEl.setAttribute("aria-label", ph);
+        sendBtn = doc.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "ws-cm-send-btn";
+        sendBtn.title = sendTitle;
+        sendBtn.setAttribute("aria-label", sendTitle);
+        sendBtn.append(makeSvg(doc, "send"));
+        well.append(inputEl, sendBtn);
+        composerEl.append(well);
+      }
       sendBtn.disabled = true;
-      sendBtn.title = t("js.companion.messenger.send", "Send message");
-      sendBtn.setAttribute("aria-label", sendBtn.title);
-      sendBtn.append(makeSvg(doc, "send"));
-      well.append(inputEl, sendBtn);
-      composerEl.append(well);
 
       popup.append(caret, header, brainFallbackEl, brainWrap, tier1Strip, threadEl, typingEl, composerEl);
       doc.body.append(popup);
@@ -317,7 +335,12 @@
             autoGrow: true
           },
           onChange: () => { syncInputSize(); },
-          onSubmit: () => { sendMessage(); }
+          onSubmit: () => { sendMessage(); },
+          // voice may bind after mount (script order): reveal the mic then
+          onVoiceReady: voice => {
+            cc?.setMicAvailable(true);
+            voice?.onLive?.(on => cc?.setMicLive(on));
+          }
         });
       } catch (_) {
         return null;
@@ -334,7 +357,8 @@
       const anchorRect = typeof opts?.getAnchorRect === "function" ? opts.getAnchorRect() : null;
       const vw = global.innerWidth || 1280;
       const vh = global.innerHeight || 800;
-      const rect = computePopupRect(anchorRect, { width: vw, height: vh }, { width: POPUP_DEFAULT_W, height: POPUP_DEFAULT_H });
+      const sz = resizer?.size();
+      const rect = computePopupRect(anchorRect, { width: vw, height: vh }, { width: sz?.width || POPUP_DEFAULT_W, height: sz?.height || POPUP_DEFAULT_H });
       popup.style.left = rect.left + "px";
       popup.style.top = rect.top + "px";
       popup.style.width = rect.width + "px";
@@ -846,12 +870,13 @@
 
       closeBtn.addEventListener("click", () => close(), sig);
       tier1ResetBtn.addEventListener("click", () => resetSummary(), sig);
-      sendBtn.addEventListener("click", () => sendMessage(), sig);
+      if (!cc) sendBtn.addEventListener("click", () => sendMessage(), sig);
 
       // WsInput, when present, owns Enter (send) / Shift+Enter (newline), the
       // IME composition guard and list continuation; its onChange keeps the
       // send button state in sync. The plain textarea gets the same keys.
       inputApi = attachWsInput();
+      if (cc) cc.setMicAvailable(!!inputApi?.voice);
       if (!inputApi) {
         inputEl.addEventListener("input", syncInputSize, sig);
         inputEl.addEventListener("keydown", event => {
@@ -881,7 +906,12 @@
         close();
       }, sig);
 
-      global.addEventListener?.("resize", reposition, sig);
+      // resizable panel: grips update an in-memory size (rAF-coalesced), the
+      // size persists once per drag
+      resizer = global.WsCompanionMessengerResize?.attach(popup, {
+        doc, getSide: () => caret?.dataset.side, onResize: reposition
+      }) || null;
+      global.addEventListener?.("resize", () => { resizer?.refit?.(); reposition(); }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !brainFrame || !brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -909,6 +939,8 @@
       cancel = null;
       try { inputApi?.destroy?.(); } catch (_) { /* best effort */ }
       inputApi = null;
+      try { cc?.destroy?.(); resizer?.destroy?.(); } catch (_) { /* best effort */ }
+      cc = resizer = null;
       nodeCache.clear();
       popup?.remove?.();
       popup = caret = statusDot = nameEl = subtitleEl = null;

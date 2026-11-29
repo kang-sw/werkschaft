@@ -900,6 +900,78 @@
   filter: brightness(1.08);
 }
 
+/* Shared compact composer card (dashboard-compact-composer.css) in the legacy
+   footer: the card is its own surface, so the footer drops its chrome. */
+.ws-cm-composer:has(.ccomp) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.ws-cm-popup .ws-cm-cc {
+  margin: 8px 8px 8px;
+}
+
+/* Resize grips: the top edge, the outer side (opposite the caret) and the
+   outer corner. They sit inside the popup's clip, over its own border. */
+.ws-cm-grip {
+  position: absolute;
+  z-index: 3;
+  touch-action: none;
+  outline: none;
+}
+
+.ws-cm-grip[data-edge="top"] {
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.ws-cm-grip[data-edge="side"] {
+  top: 16px;
+  bottom: 16px;
+  right: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+.ws-cm-grip[data-edge="corner"] {
+  top: 0;
+  right: 0;
+  width: 16px;
+  height: 16px;
+  cursor: nesw-resize;
+}
+
+.ws-cm-caret[data-side="left"] ~ .ws-cm-grip[data-edge="side"],
+.ws-cm-caret[data-side="left"] ~ .ws-cm-grip[data-edge="corner"] {
+  right: 0;
+  left: auto;
+}
+
+.ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="side"],
+.ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="corner"] {
+  left: 0;
+  right: auto;
+}
+
+.ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="corner"] {
+  cursor: nwse-resize;
+}
+
+.ws-cm-grip:hover,
+.ws-cm-grip:focus-visible,
+.ws-cm-resizing .ws-cm-grip {
+  background: color-mix(in srgb, var(--wb-primary) 28%, transparent);
+}
+
+.ws-cm-resizing {
+  transition: none;
+  user-select: none;
+}
+
 /* Compact Brain Session Frame Embed (/s/<brainRid>?frame=1&compact=1) */
 .ws-cm-brain-wrap {
   flex: 1 1 0;

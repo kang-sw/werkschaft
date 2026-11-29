@@ -121,7 +121,7 @@ func selectionProductionRuntime(t *testing.T) string {
 		}
 	}
 	source += selectionActualSource(t, composer.String(), nil, nil, true)
-	source += selectionActualSource(t, read("dashboard-tracker.js"), []string{"capsuleTopicLoad ="}, []string{"paletteText", "capsuleTopics"}, false)
+	source += selectionActualSource(t, read("dashboard-tracker-palette.js"), []string{"capsuleTopicLoad ="}, []string{"paletteText", "capsuleTopics"}, false)
 	source += selectionActualSource(t, read("dashboard-rail.js"), []string{"railEl =", "railStore ="}, nil, false)
 	source += selectionDraftSource(t)
 	return source

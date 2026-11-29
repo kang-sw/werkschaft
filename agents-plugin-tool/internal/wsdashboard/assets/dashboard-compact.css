@@ -221,21 +221,8 @@
   box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 26%, var(--wb-line));
 }
 
-/* Subagent HUD island: slim pill bar above composer */
-:root[data-compact="1"] .dgrid.live > .agisland {
-  position: relative !important;
-  inset: auto !important;
-  left: auto !important;
-  right: auto !important;
-  bottom: auto !important;
-  top: auto !important;
-  flex: none;
-  margin: 0 8px 4px;
-  width: auto !important;
-  max-width: calc(100% - 16px);
-  border-radius: 10px;
-  z-index: 8;
-}
+/* Subagent HUD island: the top-right [Ag][+N] overlay (its placement lives in
+   dashboard-compact-composer.css). */
 
 :root[data-compact="1"] .dgrid.live > .agisland[data-mode="idle"] {
   display: none;
@@ -265,30 +252,14 @@
   bottom: 74px;
 }
 
-/* Compact composer footer */
-:root[data-compact="1"] .dgrid.live > .composer {
-  flex: none;
-  margin: 0;
-  padding: 6px 8px 8px;
-  border-radius: 0;
-  background: var(--ws-compact-ai-bg);
-  box-shadow: 0 -1px 0 var(--wb-wash);
+/* Compact composer: the v3 floating card is dashboard-compact-composer.css
+   (loaded after this file); the card background follows the messenger surface. */
+:root[data-compact="1"] {
+  --composer-bg: var(--ws-compact-ai-bg);
 }
 
 :root[data-compact="1"] .composer .crow {
   gap: 6px;
-}
-
-:root[data-compact="1"] .composer .cfoot {
-  padding-top: 4px;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-:root[data-compact="1"] .composer .cbadges {
-  bottom: calc(100% + 4px);
-  left: 8px;
-  right: 8px;
 }
 
 :root[data-compact="1"] .composer .wbonly-btn {

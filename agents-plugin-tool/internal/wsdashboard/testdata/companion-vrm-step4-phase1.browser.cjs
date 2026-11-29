@@ -363,7 +363,7 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     assert.equal(await page.evaluate(() => window.WsCompanionMessenger.isOpen()), true, 'clicking #companion-chat-btn must open messenger');
 
     // Send a real message via composer -> POST /api/companion/phone/send round-trip!
-    const input = page.locator('#companion-messenger .ws-cm-input');
+    const input = page.locator('#companion-messenger .cc-input, #companion-messenger .ws-cm-input');
     await input.fill('빌드 상태랑 테스트 결과 알려줘');
     await input.press('Enter');
     await page.waitForFunction(() => {

@@ -87,9 +87,12 @@ func TestSupportChatCarriesTheSubagentBadge(t *testing.T) {
 		t.Fatalf("GET /?frame=1 = %d", code)
 	}
 	for _, want := range []string{
-		`'<div class="composer supcomp"><div class="cbadges"><span class="sbadge" title="' + supEsc(wsT("js.subagents.title")) + '" hidden>'`,
-		`'<span class="spin"></span><svg class="i" aria-hidden="true"><use href="#i-agents"/></svg><span class="slabel"></span></span></div>`,
-		`subBadge(c.sbadge, c.live.querySelector(".clive"), !!c.conv);`,
+		`window.WsCompactComposer.create(doc, {`,
+		`rootClass: "supcomp"`,
+		`c.sbadge = cc.subBtn;`,
+		`subBadge(c.sbadge, clive, !!c.conv);`,
+		`c.cc.syncBadges();`,
+		`sub.append(mk(doc, "span", "spin"), icon(doc, "agents"), mk(doc, "span", "slabel"));`,
 	} {
 		if !strings.Contains(index, want) {
 			t.Errorf("index page script lacks %q", want)
