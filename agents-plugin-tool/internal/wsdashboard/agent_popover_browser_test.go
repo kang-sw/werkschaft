@@ -115,8 +115,16 @@ func TestAgentBadgePopoverBrowser(t *testing.T) {
 	}))
 	defer updates.Close()
 	// Every row the agents region renders, by its stable key: the server's
-	// own markup is the list the popover must keep whole.
-	_, body := get(t, f.base+"/s/livesession?frame=1")
+	// own markup is the list the popover must keep whole. The framed page
+	// serves the region as its lazy stub; ?regions=tree is the canonical one.
+	_, tree := get(t, f.base+"/s/livesession/fragment?regions=tree")
+	var canon struct {
+		Regions map[string]struct{ HTML string } `json:"regions"`
+	}
+	if err := json.Unmarshal([]byte(tree), &canon); err != nil {
+		t.Fatal(err)
+	}
+	body := canon.Regions[regionTree].HTML
 	rows := map[string]any{"peers": len(regexp.MustCompile(`class="peer `).FindAllString(body, -1))}
 	var keys []string
 	for _, m := range regexp.MustCompile(`data-key="(agent-[^"]+)"`).FindAllStringSubmatch(body, -1) {

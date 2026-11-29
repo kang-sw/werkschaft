@@ -76,7 +76,7 @@ func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, r
 		http.Error(w, "render failed", http.StatusInternalServerError)
 		return
 	}
-	page.regions = frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor"))
+	page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 	raw, err := sessionFragment(page)
 	if err != nil {
 		fmt.Fprintf(d.log, "dashboard: render fragment %s: %v\n", replyID, err)

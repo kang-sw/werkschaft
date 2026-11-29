@@ -69,7 +69,12 @@ func TestSessionFragment(t *testing.T) {
 		t.Errorf("assets %+v", fr.Assets)
 	}
 	pr := sharedRender(t, f, "livesession")
-	win := frameWindowRegions(pr.regions, pr.entries, pr.board, "")
+	// The framed page and the fragment draw the agents region as its lazy
+	// stub (frameLazyTree), the canonical hash kept.
+	win := frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, ""), pr.view)
+	if !strings.Contains(fr.Regions[regionTree].HTML, "data-lazy-tree") || fr.Regions[regionTree].H != pr.regions[regionTree].Hash {
+		t.Error("the fragment's agents region is not the lazy stub under the canonical hash")
+	}
 	if len(fr.Regions) != len(win) {
 		t.Errorf("fragment holds %d regions, the page %d", len(fr.Regions), len(win))
 	}

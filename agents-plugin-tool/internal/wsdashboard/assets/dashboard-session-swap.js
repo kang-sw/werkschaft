@@ -146,3 +146,64 @@
     if (typeof boardRevealSchedule === "function") boardRevealSchedule();
     tickTimes();
   }
+
+  // A framed page's agents region is served as its lazy stub (frame_window.go
+  // lazyTree): the island, the subagent badge and the companion read its
+  // .ag-source at once, and the agents list comes in on the popover's first
+  // open or when the shown page is idle (treeMaterialize, from the canonical
+  // region). A stream update of the tree meanwhile is not drawn
+  // (treeLazyDrop, called by dashboard-board.js swap): it marks treeStale
+  // and is kept (treeHeld), the newest canonical tree, which materializes
+  // with no read. Only a page with none yet (each connection's first frame
+  // carries a full tree, sse.go) reads it (fragment_route.go ?regions=tree),
+  // again if one arrives meanwhile. The stream's row baseline never reads
+  // the DOM, so nothing is lost.
+  var treeStale = false, treeFilling = false, treeFetch = null, treeHeld = null;
+  function treeLazy() { var t = region("tree"); return t && t.querySelector("[data-lazy-tree]") ? t : null; }
+  function treeLazyDrop(el, hash, html) {
+    if (treeFilling || !el.querySelector("[data-lazy-tree]")) return false;
+    treeStale = true;
+    treeHeld = { hash: hash, html: html };
+    return true;
+  }
+  // treeFill writes the canonical tree over the stub, whose canonical hash
+  // is cleared so the swap writes.
+  function treeFill(hash, html) {
+    var t = treeLazy();
+    if (!t) return;
+    treeHeld = null;
+    treeFilling = true;
+    try { t.setAttribute("data-h", ""); swap("tree", hash, html); } finally { treeFilling = false; }
+  }
+  function treeMaterialize() {
+    if (treeHeld && treeLazy()) { treeFill(treeHeld.hash, treeHeld.html); return null; }
+    if (treeFetch || !treeLazy() || !rid || !window.fetch) return treeFetch;
+    var live = sessionCurrent(), tries = 0;
+    function read() {
+      treeStale = false;
+      return fetch("/s/" + encodeURIComponent(rid) + "/fragment?frame=1&regions=tree", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      }).then(function (a) {
+        if (!live()) return;
+        if (treeHeld) { treeFill(treeHeld.hash, treeHeld.html); return; }
+        if (treeStale && ++tries < 3) return read();
+        var r = a && a.v === 1 && a.regions && a.regions.tree;
+        if (r && typeof r.html === "string") treeFill(r.h, r.html);
+      });
+    }
+    treeFetch = read().catch(function () { /* the next open reads again */ }).then(function () { if (live()) treeFetch = null; });
+    return treeFetch;
+  }
+  // treeIdle materializes about 2 s after the page shows, when it is idle.
+  function treeIdle() {
+    if (!treeLazy()) return;
+    sessionTimeout(function () {
+      if (pageHidden()) { treeIdle(); return; }
+      var live = sessionCurrent(), run = function () { if (live()) treeMaterialize(); };
+      if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2000 }); else run();
+    }, 2000);
+  }
+  onSessionReset(function () { treeStale = treeFilling = false; treeFetch = treeHeld = null; });
+  onSessionBoot(treeIdle);
+  treeIdle();

@@ -172,6 +172,24 @@ func windowBoard(raw string, board *boardTopics, start, n int) (string, bool) {
 	return b.String(), true
 }
 
+// frameLazyTree swaps a framed window's agents region (out, which the
+// window cloned) for its lazy stub, the canonical hash kept, carrying view's
+// own HUD rows (hudOwnJSON). A region lazyTree cannot cut stays whole.
+func frameLazyTree(out regionSet, view *SessionView) regionSet {
+	r, ok := out[regionTree]
+	if !ok {
+		return out
+	}
+	own := ""
+	if view != nil {
+		own = hudOwnJSON(view.Tree.HUD)
+	}
+	if s, ok := lazyTree(r, own); ok {
+		out[regionTree] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
+	}
+	return out
+}
+
 // lazyTree is the agents region's first-paint stub: its .ag-source element
 // alone (the HUD data and the compact agents strip, which the island, the
 // subagent badge and the companion read at once), marked data-lazy-tree

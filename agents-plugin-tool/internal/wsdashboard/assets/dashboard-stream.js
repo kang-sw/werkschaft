@@ -160,6 +160,7 @@
     var t = tlRoot("tree"), c = tlRoot("convlive"), units = [];
     function add(u) { if (units.indexOf(u) < 0) units.push(u); }
     if (t) q(".phase.permission, .brow.perm", t).forEach(function (el) { if (!el.closest(".ag-source")) add(el.closest(".agent, .peer") || "lead"); });
+    if (t && t.querySelector("[data-lazy-tree][data-perm]")) add("lead");
     if (c && c.querySelector(".permwait")) add((t && t.querySelector(".agent.root")) || "lead");
     return units.length;
   }

@@ -35,6 +35,9 @@ const CHANGEABLE = ['convlive', 'entries', 'tree', 'ctx', 'git', 'cmds', 'sline'
     await f.waitForSelector('#bcol');
     await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
     await wait(1200);
+    // A tree update waits while the lazy agents stub shows (treeLazyDrop):
+    // let the idle fill land first, so every region applies.
+    await f.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
     await f.evaluate(() => {
       const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
       window.phase = { bcol: 0, convo: 0, root: 0 };

@@ -626,6 +626,9 @@ async function checkKeyedRebuild(frame) {
       await chooseTheme(tab, frame, scheme);
       await tab.mouse.move(1, 1);
       await frame.waitForTimeout(250);
+      // The first paint serves the agents region as its lazy stub; the
+      // full list lands once the page is idle (treeIdle).
+      await frame.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
       const foldState = await frame.evaluate(() => {
         const nodes = [...document.querySelectorAll('#agcompact .hud-node')];
         const idleDirect = nodes.filter(n => n.getAttribute('data-state') === 'idle');

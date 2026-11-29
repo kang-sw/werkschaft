@@ -291,7 +291,7 @@ func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID
 	}
 	err := errors.New("session regions failed to render")
 	if pr.regions != nil {
-		page.regions = frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor"))
+		page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 		var html string
 		if html, err = renderSessionPageData(page); err == nil {
 			admitShellFrame(w, sessionPageCSP(true))
