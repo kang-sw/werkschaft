@@ -1,0 +1,293 @@
+"use strict";
+// Behavior tests for the onboarding live tour (dashboard-onboarding-tour.js):
+// the visible-target filter, the shell-side runner's WsDaemonGuide call and
+// state relay, and the framed Step 3 phases (live tour, inline fallback, the
+// completion card) with clean teardown. See onboarding.test.cjs for the rest.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { Doc, h, page, flush, ONBOARDING_FILES } = require("./onboarding-fake-dom.cjs");
+
+const plain = (v) => JSON.parse(JSON.stringify(v));
+const MSGS = { sessions: "S", rail: "R", workspace: "W", new: "N", search: "Q", companion: "C", settings: "G", home: "H" };
+
+function rail(doc, opts) {
+  opts = opts || {};
+  const companion = h(doc, "div#rail-companion-slot");
+  if (opts.zeroCompanion) companion.rect = { left: 0, top: 0, width: 0, height: 0 };
+  const search = h(doc, "input#tkqs");
+  search.style.display = "none";
+  const nodes = [
+    h(doc, "header.top", [h(doc, "a.back#railbtn")]),
+    h(doc, "aside#rail", [
+      h(doc, "div.rail-session-panel", [h(doc, "div#rlist")]),
+      h(doc, "button.radd[data-add=ws]"),
+      h(doc, "button.rnew"),
+      companion
+    ]),
+    h(doc, "div#qsslot", [search]),
+    h(doc, "div#shell-bottom", [h(doc, "button.r-config-global"), h(doc, "a.rail-home")]),
+    h(doc, "div[data-daemon-confirm]", [h(doc, "button.rnew")])
+  ];
+  if (opts.hideAll) nodes.forEach((n) => { n.hidden = true; });
+  if (opts.collapsed) nodes[1].hidden = true;
+  nodes.forEach((n) => doc.body.appendChild(n));
+}
+
+function guideStub(opts) {
+  opts = opts || {};
+  const calls = [], plays = [];
+  return {
+    calls, plays,
+    G: {
+      hooks: { script() {} },
+      highlight(p) { calls.push(p); return opts.error ? { error: opts.error } : { ok: true }; },
+      intro: { play(info) { plays.push(info); return true; } },
+      internals: { scopes: () => [{ doc: opts.doc }] }
+    }
+  };
+}
+
+function shell(opts) {
+  opts = opts || {};
+  const frameWin = { sent: [], closed: false, postMessage(m, origin) { this.sent.push({ m, origin }); } };
+  let stub = null;
+  const p = page({
+    mode: "shell",
+    routes: { "POST /api/config/set": { ok: true } },
+    build: (doc, win) => {
+      rail(doc, opts);
+      const frame = h(doc, "iframe.sframe");
+      frame.contentWindow = frameWin;
+      doc.body.appendChild(h(doc, "div#frames", [frame]));
+      if (!opts.noGuide) { stub = guideStub({ doc, error: opts.error }); win.WsDaemonGuide = stub.G; }
+    },
+    files: ONBOARDING_FILES
+  });
+  const start = (src) => p.message({ wsShell: "onboarding", op: "tour-start", params: { title: "Welcome", subtitle: "Look", messages: MSGS, finish_label: "Done" } }, src || frameWin);
+  return { p, frameWin, stub, start, replies: () => frameWin.sent.map((s) => plain(s.m)) };
+}
+
+test("filterSteps keeps visible targets in tour order and labels the last", () => {
+  const p = page({ mode: "session", files: ONBOARDING_FILES, build: (doc) => rail(doc, { zeroCompanion: true }) });
+  const T = p.win.WsOnboarding.tour;
+  const steps = plain(T.filterSteps(MSGS, [p.doc], "Done"));
+  assert.deepEqual(steps.map((s) => s.target.selector), [
+    "#rail .rail-session-panel", "#rail .radd[data-add=\"ws\"]", "#rail .rnew", "#qsslot",
+    "#shell-bottom .r-config-global", "#shell-bottom .rail-home"
+  ], "the hidden #tkqs falls back to #qsslot and the zero-area companion slot is skipped");
+  assert.ok(steps.every((s) => s.style === "spotlight" && s.target.kind === "selector"));
+  assert.equal(steps[0].message, "S");
+  assert.equal(steps[5].finish_label, "Done");
+  assert.equal(steps.filter((s) => s.finish_label).length, 1);
+  assert.deepEqual(plain(T.filterSteps({}, [p.doc], "Done")), [], "a step without text is dropped");
+  const keys = plain(T.messages((k) => k));
+  assert.equal(keys.sessions, "js.onboarding.tour.s.sessions");
+  assert.equal(keys.rail, "js.onboarding.tour.s.rail");
+  assert.equal(Object.keys(keys).length, 8);
+  const confirm = p.doc.querySelector("[data-daemon-confirm] .rnew");
+  assert.equal(T.shown(confirm), false, "a daemon confirmation is excluded like the guide does");
+});
+
+test("a collapsed rail swaps the session-list step for the header button that opens it", () => {
+  const p = page({ mode: "session", files: ONBOARDING_FILES, build: (doc) => rail(doc, { collapsed: true }) });
+  const T = p.win.WsOnboarding.tour;
+  const steps = plain(T.filterSteps(MSGS, [p.doc], "Done"));
+  assert.deepEqual(steps.map((s) => s.target.selector), [
+    "#railbtn", "#qsslot", "#shell-bottom .r-config-global", "#shell-bottom .rail-home"
+  ]);
+  assert.equal(steps[0].message, "R");
+  assert.equal(steps[3].finish_label, "Done");
+  const noAlt = Object.assign({}, MSGS, { rail: "" });
+  assert.deepEqual(plain(T.filterSteps(noAlt, [p.doc], "Done")).map((s) => s.target.selector)[0], "#qsslot",
+    "an alt step without text is dropped too");
+});
+
+test("the shell runner starts a WsDaemonGuide script, plays the title card, and relays guide states", () => {
+  const r = shell();
+  r.start();
+  assert.equal(r.stub.calls.length, 1, "nothing to clear on the first start");
+  const show = plain(r.stub.calls[0]);
+  assert.equal(show.action, "show");
+  assert.equal(show.id, "onboarding-tour");
+  assert.equal(show.title, "Welcome");
+  assert.equal(show.subtitle, "Look");
+  assert.equal(show.steps.length, 7);
+  assert.equal(show.steps[6].finish_label, "Done");
+  assert.deepEqual(plain(r.stub.plays), [{ title: "Welcome", subtitle: "Look" }], "the Game Intro title card plays");
+  assert.deepEqual(r.replies().pop(), { wsShell: "onboarding-state", state: "started", id: "onboarding-tour", step: 1, total: 7 });
+  assert.equal(r.frameWin.sent[0].origin, r.p.win.location.origin);
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "advance", id: "onboarding-tour", step: 2, total: 7 } });
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "advance", id: "other", step: 9 } });
+  assert.deepEqual(r.replies().pop(), { wsShell: "onboarding-state", state: "advance", id: "onboarding-tour", step: 2, total: 7, reason: "" });
+  assert.equal(r.p.doc.listenerCount("ws:guide-state"), 1);
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
+  assert.equal(r.replies().pop().state, "finish");
+  assert.equal(r.p.doc.listenerCount("ws:guide-state"), 0, "the relay drops itself on finish");
+  assert.equal(r.p.win.WsOnboarding.tour._shell.running(), false);
+  assert.equal(r.p.log.length, 0, "the live frame persists completion itself");
+  r.start();
+  r.start();
+  assert.deepEqual(r.stub.calls.slice(-3).map((c) => c.action), ["show", "clear", "show"], "a restart clears the running tour first");
+  assert.equal(r.p.doc.listenerCount("ws:guide-state"), 1);
+});
+
+test("the shell runner ignores foreign senders and answers unavailable without a guide or targets", () => {
+  const r = shell();
+  const stranger = { sent: [], postMessage(m) { this.sent.push(m); } };
+  r.start(stranger);
+  r.p.message({ wsShell: "onboarding", op: "tour-start", params: {} }, r.frameWin, "http://evil.example");
+  r.p.message({ wsShell: "onboarding", op: "tour-start", params: [] }, r.frameWin);
+  assert.equal(r.stub.calls.length, 0);
+  assert.equal(stranger.sent.length, 0);
+
+  const none = shell({ noGuide: true });
+  none.start();
+  assert.deepEqual(none.replies(), [{ wsShell: "onboarding-state", state: "unavailable", id: "onboarding-tour", reason: "no_guide" }]);
+  const hidden = shell({ hideAll: true });
+  hidden.start();
+  assert.equal(hidden.replies()[0].reason, "no_targets");
+  assert.equal(hidden.stub.calls.filter((c) => c.action === "show").length, 0);
+  const refused = shell({ error: "busy" });
+  refused.start();
+  assert.equal(refused.replies().pop().state, "unavailable");
+  assert.equal(refused.p.doc.listenerCount("ws:guide-state"), 0);
+});
+
+test("tour-stop clears the guide, new-session clicks the rail, and a finish after the frame left still persists", async () => {
+  const r = shell();
+  r.start();
+  r.p.message({ wsShell: "onboarding", op: "tour-stop", params: {} }, r.frameWin);
+  assert.deepEqual(plain(r.stub.calls.pop()), { action: "clear", id: "onboarding-tour" });
+  assert.equal(r.p.doc.listenerCount("ws:guide-state"), 0);
+  let clicked = 0;
+  r.p.doc.querySelector("#rail .rnew").addEventListener("click", () => clicked++);
+  r.p.message({ wsShell: "onboarding", op: "new-session", params: {} }, r.frameWin);
+  assert.equal(clicked, 1);
+
+  r.start();
+  r.frameWin.closed = true;
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
+  await flush();
+  assert.deepEqual(r.p.log.map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }]);
+  assert.equal(r.p.storage.get("ws.onboarding.done"), "1");
+});
+
+function framed(opts) {
+  opts = opts || {};
+  const parentDoc = new Doc();
+  parentDoc.body.appendChild(h(parentDoc, "aside#rail", [h(parentDoc, "div#rlist")]));
+  const parent = { posted: [], WsShell: {}, location: { search: "" }, document: parentDoc, postMessage(m) { this.posted.push(plain(m)); } };
+  const p = page({
+    mode: "index", frame: true, parent: opts.noShell ? undefined : parent,
+    routes: {
+      "GET /api/config/snapshot": { entries: [] },
+      "/support/choices": { harnesses: [{ harness: "claude", available: true }] },
+      "/api/account/status": { harness_auth: [], pi_runtime: null },
+      "/api/companion/packs": { packs: [] },
+      "POST /api/config/set": { ok: true }
+    },
+    build: (doc) => doc.body.appendChild(h(doc, "main#grid.dgrid", [h(doc, "div#guide.dlanding", [h(doc, "div.dlogo"), h(doc, "article.dguide")])])),
+    files: ONBOARDING_FILES
+  });
+  const state = (m) => p.message(Object.assign({ wsShell: "onboarding-state", id: "onboarding-tour" }, m), parent);
+  return { p, parent, state, q: (sel) => p.doc.querySelector(sel), toTour: async () => { await flush(); p.win.WsOnboarding.controller().go(2, true); } };
+}
+
+test("Step 3 runs the live tour through the shell and finishing persists completion", async () => {
+  const f = framed();
+  await f.toTour();
+  assert.equal(f.q(".wob").getAttribute("data-step"), "tour");
+  assert.equal(f.q(".wob-next").hidden, true);
+  f.q("[data-onboarding-tour-start]").click();
+  const ask = f.parent.posted.pop();
+  assert.equal(ask.wsShell, "onboarding");
+  assert.equal(ask.op, "tour-start");
+  assert.equal(ask.params.title, "js.onboarding.tour.intro_title");
+  assert.equal(ask.params.messages.home, "js.onboarding.tour.s.home");
+  assert.equal(ask.params.finish_label, "js.onboarding.tour.done_label");
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "starting");
+  f.state({ state: "started", step: 1, total: 5 });
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "running");
+  assert.match(f.q(".wob-tour-status").text(), /card_counter\|1,5/);
+  f.p.message({ wsShell: "onboarding-state", id: "onboarding-tour", state: "finish" }, {});
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "running", "a message from anything but the shell is ignored");
+  f.state({ state: "advance", step: 3, total: 5 });
+  assert.match(f.q(".wob-tour-status").text(), /card_counter\|3,5/);
+  f.p.clock.advance(5000);
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "running", "the start timeout is cleared once running");
+  f.state({ state: "finish", step: 5, total: 5 });
+  assert.ok(f.q("[data-onboarding-done]"));
+  assert.equal(f.q(".wob-foot").hidden, true);
+  await flush();
+  assert.deepEqual(f.p.log.filter((c) => c.method === "POST").map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }]);
+  assert.equal(f.p.storage.get("ws.onboarding.done"), "1");
+  f.q("[data-onboarding-start-session]").click();
+  assert.equal(f.parent.posted.pop().op, "new-session");
+  assert.ok(f.q("[data-onboarding-replay]"), "the completion card hands back to Home");
+  assert.equal(f.p.clock.count(), 0);
+});
+
+test("Step 3 falls back to inline cards when the shell answers unavailable or never answers", async () => {
+  const f = framed();
+  await f.toTour();
+  f.q("[data-onboarding-tour-start]").click();
+  f.state({ state: "unavailable", reason: "no_guide" });
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "fallback");
+  assert.equal(f.q("[data-onboarding-card]").getAttribute("data-onboarding-card"), "1");
+  assert.equal(f.q("[data-onboarding-card-prev]").disabled, true);
+  f.q("[data-onboarding-card-next]").click();
+  f.q("[data-onboarding-card-next]").click();
+  assert.equal(f.q("[data-onboarding-card]").getAttribute("data-onboarding-card"), "3");
+  f.q("[data-onboarding-card-prev]").click();
+  f.q("[data-onboarding-card-next]").click();
+  f.q("[data-onboarding-card-finish]").click();
+  assert.ok(f.q("[data-onboarding-done]"));
+  await flush();
+  assert.equal(f.p.storage.get("ws.onboarding.done"), "1");
+
+  const silent = framed();
+  await silent.toTour();
+  silent.q("[data-onboarding-tour-start]").click();
+  silent.p.clock.advance(2499);
+  assert.equal(silent.q(".wob-tour").getAttribute("data-phase"), "starting");
+  silent.p.clock.advance(1);
+  assert.equal(silent.q(".wob-tour").getAttribute("data-phase"), "fallback");
+
+  const alone = framed({ noShell: true });
+  await alone.toTour();
+  alone.q("[data-onboarding-tour-start]").click();
+  assert.equal(alone.q(".wob-tour").getAttribute("data-phase"), "fallback", "an unframed Home goes straight to the cards");
+});
+
+test("Stop, a guide end, Finish now, and unmount leave the tour clean", async () => {
+  const f = framed();
+  await f.toTour();
+  f.q("[data-onboarding-tour-start]").click();
+  f.state({ state: "started", step: 1, total: 4 });
+  f.q("[data-onboarding-tour-stop]").click();
+  assert.equal(f.parent.posted.pop().op, "tour-stop");
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "intro");
+  assert.match(f.q("[data-onboarding-tour-start]").text(), /tour\.restart/);
+  f.q("[data-onboarding-tour-start]").click();
+  f.state({ state: "start", step: 1, total: 4 });
+  f.state({ state: "end", reason: "dismissed" });
+  assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "intro");
+  f.q("[data-onboarding-tour-start]").click();
+  f.state({ state: "started", step: 1, total: 4 });
+  f.q("[data-onboarding-finish-now]").click();
+  assert.equal(f.parent.posted.pop().op, "tour-stop", "Finish now stops the live guide");
+  assert.ok(f.q("[data-onboarding-done]"));
+  await flush();
+  f.q("[data-onboarding-home]").click();
+  assert.ok(f.q("[data-onboarding-replay]"));
+
+  const g = framed();
+  await g.toTour();
+  g.q("[data-onboarding-tour-start]").click();
+  assert.ok(g.p.clock.count() > 0);
+  g.p.win.WsOnboarding.unmount();
+  assert.equal(g.parent.posted.pop().op, "tour-stop");
+  assert.equal(g.p.clock.count(), 0, "the start timeout is cleared");
+  assert.equal(g.p.win.listenerCount("message"), 0);
+  assert.equal(g.p.doc.observers.length, 0);
+});

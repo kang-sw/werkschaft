@@ -129,6 +129,10 @@ var dashboardScriptFiles = []string{
 	"dashboard-voice.js",
 	"dashboard-voice-field.js",
 	"dashboard-voice-native.js",
+	"dashboard-onboarding-harness.js",
+	"dashboard-onboarding-vrm.js",
+	"dashboard-onboarding-tour.js",
+	"dashboard-onboarding.js",
 }
 
 var companionScriptFiles = []string{
@@ -213,6 +217,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-jank.css",
 	"dashboard-compact.css",
 	"dashboard-compact-composer.css",
+	"dashboard-onboarding.css",
 }
 
 var trackerStyleFiles = []string{

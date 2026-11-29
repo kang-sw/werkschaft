@@ -64,6 +64,13 @@
       "description": "Days a session's audit record is kept after the session was last seen (registered, heartbeating, ended or captured). After that the whole record is removed, even when the session's conversation is kept longer, and deleting a session removes its record at once. A record a session deleted by an older daemon left behind ages out by this period. A shorter period limits how long masked-but-imperfect secret handling keeps data on disk. Only the global value applies; read when the daemon starts and checked hourly."
     },
     {
+      "key": "dashboard.onboarding_completed",
+      "type": "boolean",
+      "default": false,
+      "default_scope": "global",
+      "description": "When true, the dashboard Home no longer opens the first-launch setup wizard (harness check, companion avatar, live tour) on its own and shows a Replay setup button instead. The wizard sets it when it is finished, skipped, or dismissed; set it to false to see the wizard again. Only the global value applies."
+    },
+    {
       "key": "dashboard.companion_enabled",
       "type": "boolean",
       "default": false,
