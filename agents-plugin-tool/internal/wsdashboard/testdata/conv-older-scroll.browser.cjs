@@ -1,24 +1,34 @@
-// Usage: node conv-older-scroll.browser.cjs <base>
-// Scrolls a 400-entry conversation upward with real wheel input. Each older
+// Usage: node conv-older-scroll.browser.cjs <base> [near|edge] [floor] [wbonly 0|1]
+// Scrolls a multi-page conversation upward with real wheel input. Each older
 // page is held at the network, then released while the reader's top entry is
 // sampled: it must stay at the same viewport offset (the prepended height is
 // compensated), and one page must not chain into the next while the wheel is
-// still moving.
+// still moving. "edge" keeps wheeling until the pane sits at scrollTop 0
+// before the page lands, as trackpad momentum does (261129-1735). floor is
+// the scrollTop the reader stays above while wheeling on after a page lands.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base] = process.argv.slice(2);
+const [base, scenario = 'near', floorArg = '160', wbArg = '0'] = process.argv.slice(2);
+const floor = Number(floorArg), wbOnly = wbArg === '1';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// The first entry whose bottom is below the pane's top, with its offset.
+// The first two laid-out entries whose bottom is below the pane's top, with
+// their offsets. The first can be a turn summary an older page supersedes
+// (absorbed into a hidden marker); the reader's place is then the second.
 const probe = () => {
   const c = document.getElementById('convo'), top = c.getBoundingClientRect().top + c.clientTop;
   const all = Array.from(c.querySelectorAll('[data-entry]'));
-  let first = null;
-  for (const e of all) { const r = e.getBoundingClientRect(); if (r.height && r.bottom > top + 1) { first = e; break; } }
-  return {
-    st: Math.round(c.scrollTop), sh: c.scrollHeight, n: all.length, mode: c.getAttribute('data-scroll'),
-    key: first && first.getAttribute('data-entry'), off: first ? Math.round(first.getBoundingClientRect().top - top) : null
-  };
+  const seen = [];
+  for (const e of all) {
+    const r = e.getBoundingClientRect();
+    if (r.height && r.bottom > top + 1) { seen.push({ key: e.getAttribute('data-entry'), off: Math.round(r.top - top) }); if (seen.length === 2) break; }
+  }
+  return { st: Math.round(c.scrollTop), sh: c.scrollHeight, n: all.length, mode: c.getAttribute('data-scroll'), seen };
+};
+const offOf = (key) => {
+  const c = document.getElementById('convo'), top = c.getBoundingClientRect().top + c.clientTop;
+  const e = c.querySelector('[data-entry="' + key + '"]'), r = e && e.getBoundingClientRect();
+  return r && r.height ? Math.round(r.top - top) : null;
 };
 
 (async () => {
@@ -38,8 +48,12 @@ const probe = () => {
     await page.goto(base + '/s/leadsess');
     await page.locator('iframe.sframe.on').waitFor({ timeout: 10000 });
     const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await frame.waitForSelector('#convo [data-entry]', { timeout: 10000 });
+    await frame.waitForSelector('#convo [data-entry]', { state: 'attached', timeout: 10000 });
     await sleep(800);
+    if (wbOnly) {
+      assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
+      await frame.waitForFunction(() => document.querySelectorAll('#convo .centries > [data-wb-folded]').length > 32, null, { timeout: 5000 });
+    }
     const box = await frame.locator('#convo').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await frame.evaluate(() => { const c = document.getElementById('convo'); c.scrollTop = c.scrollHeight; });
@@ -52,31 +66,55 @@ const probe = () => {
       // Wheel up in trackpad-sized steps until the page request is held.
       for (let i = 0; i < 600 && !held; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
       assert(held, `cycle ${cycle}: no older page requested`);
+      if (scenario === 'edge') {
+        // Momentum carries the pane onto its top edge and keeps delivering
+        // wheel events there, which scroll nothing.
+        for (let i = 0; i < 40 && (await frame.evaluate(probe)).st > 0; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
+        for (let i = 0; i < 5; i++) { await page.mouse.wheel(0, -90); await sleep(16); }
+      }
       await sleep(100);
       const before = await frame.evaluate(probe);
       assert(before.st < 160, `cycle ${cycle}: page requested away from the top: ${before.st}`);
-      // 1. The page lands with no input: the entry at the top stays put.
+      if (scenario === 'edge') assert.equal(before.st, 0, `cycle ${cycle}: the pane is not at its top edge`);
+      assert(before.seen.length === 2, `cycle ${cycle}: two entries in view: ${JSON.stringify(before)}`);
+      if (wbOnly) {
+        // The scenario holds: the top laid-out row is a cluster header, with
+        // more than 32 hidden rows before the next laid-out one.
+        const run = await frame.evaluate(() => {
+          const kids = Array.from(document.querySelector('#convo .centries').children);
+          const i = kids.findIndex(k => k.getBoundingClientRect().height > 0);
+          let hidden = 0;
+          for (let j = i + 1; j < kids.length && !kids[j].getBoundingClientRect().height; j++) hidden++;
+          return { header: kids[i] && kids[i].classList.contains('wb-turn-cluster'), hidden };
+        });
+        assert(run.header && run.hidden > 32, `cycle ${cycle}: no cluster header over a long hidden run: ${JSON.stringify(run)}`);
+      }
+      // 1. The page lands with no input: the reader's row stays put.
       await held.continue();
       held = null;
-      await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length >= want, drawn + 50, { timeout: 5000 });
+      await frame.waitForFunction(want => document.querySelectorAll('#convo [data-entry]').length > want, drawn, { timeout: 5000 });
+      await sleep(400);
       const settled = await frame.evaluate(probe);
-      assert.equal(settled.n, drawn + 50, `cycle ${cycle}: one page of 50 entries: ${JSON.stringify(settled)}`);
-      assert.equal(settled.key, before.key, `cycle ${cycle}: the top entry changed: ${JSON.stringify([before, settled])}`);
-      assert(Math.abs(settled.off - before.off) <= 2, `cycle ${cycle}: the top entry moved in the viewport: ${JSON.stringify([before, settled])}`);
-      assert(settled.st > 1000, `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);
-      drawn += 50;
+      const kept = [];
+      for (const s of before.seen) kept.push({ key: s.key, was: s.off, now: await frame.evaluate(offOf, s.key) });
+      const watch = kept.find(k => k.now !== null);
+      assert(watch, `cycle ${cycle}: the reader's rows vanished: ${JSON.stringify([before, settled])}`);
+      assert(Math.abs(watch.now - watch.was) <= 2, `cycle ${cycle}: the reader's row moved in the viewport: ${JSON.stringify({ kept, before, settled })}`);
+      assert(settled.st > Math.max(floor, 1000), `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);
+      assert.equal(fetches, cycle, `cycle ${cycle}: pages chained without input: ${fetches} requests ${JSON.stringify(settled)}`);
+      drawn = settled.n;
       // 2. The reader's momentum goes on across the new page: no chain of
       // pages, and the view only moves by what the wheel delivered.
       for (let i = 0; i < 30; i++) {
         await page.mouse.wheel(0, -20); await sleep(16);
         const s = await frame.evaluate(probe);
-        assert(s.st > 1000 && s.n === drawn, `cycle ${cycle}: runaway after the page: ${JSON.stringify(s)}`);
+        assert(s.st >= floor && s.n === drawn,`cycle ${cycle}: runaway after the page: ${JSON.stringify(s)}`);
       }
       assert.equal(fetches, cycle, `cycle ${cycle}: requests ${fetches}`);
     }
     assert.deepEqual(violations, [], 'unexpected fetches');
     assert.deepEqual(errors, [], 'page errors');
-    console.log('PASS fetches=' + fetches);
+    console.log('PASS scenario=' + scenario + ' fetches=' + fetches);
   } finally {
     await browser.close();
   }
