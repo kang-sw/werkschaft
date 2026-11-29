@@ -40,7 +40,7 @@ function load() {
     addEventListener() { listeners.doc++; }, removeEventListener() { listeners.doc--; }
   });
   const window = { innerWidth: 1280, innerHeight: 800, addEventListener() { listeners.win++; }, removeEventListener() { listeners.win--; } };
-  class MO { constructor(f) { this.f = f; this.on = false; observers.push(this); } observe() { this.on = true; } disconnect() { this.on = false; } }
+  class MO { constructor(f) { this.f = f; this.on = false; this.targets = []; observers.push(this); } observe(t) { this.on = true; this.targets.push(t); } disconnect() { this.on = false; this.targets = []; } }
   class RO extends MO { }
   const posts = [], timers = new Set();
   let tid = 0;
@@ -69,10 +69,20 @@ function load() {
   };
   const convo = new Node_('div');
   const setPane = on => { delete reg.convo; if (on) { convo.rect = { left: 10, top: 60, width: 500, height: 560 }; reg.convo = convo; } observers.filter(o => o.on && o.constructor === MO).forEach(o => o.f()); };
+  const fire = () => observers.filter(o => o.on).forEach(o => o.f());
+  const mo = () => observers.find(o => o.on && o.constructor === MO);
+  const ro = () => observers.find(o => o.on && o.constructor === RO);
+  const mkFrame = (name, rect) => {
+    const f = new Node_('iframe'), convo = new Node_('div'), grid = new Node_('main');
+    f.rect = rect; convo.rect = { left: 0, top: 0, width: rect.width, height: rect.height };
+    f.contentDocument = { getElementById: id => (id === 'convo' ? convo : id === 'grid' ? grid : null), querySelector: () => null };
+    return { name, f, convo, grid };
+  };
+  const useFrame = fr => { if (fr) reg['.frames .sframe.on'] = fr.f; else delete reg['.frames .sframe.on']; fire(); };
   const ev = { request_id: 'r1', nonce: 'n0nce-1234', tab_id: 'tab-1', summary: 'POST /x', expires_in_ms: 60000 };
   const where = () => banner.parentNode === popup ? 'messenger' : banner.parentNode?.className === 'dc-pane-host' ? 'pane' : banner.parentNode === dwrap ? 'shell' : 'lost';
   const active = () => observers.filter(o => o.on).length;
-  return { api, banner, dwrap, popup, iframe, composer, root, body, setOpen, setPane, ev, where, active, listeners, posts, timers };
+  return { api, banner, dwrap, popup, iframe, composer, root, body, reg, fire, mo, ro, mkFrame, useFrame, convo, setOpen, setPane, ev, where, active, listeners, posts, timers };
 }
 
 test('opens inline above the messenger composer: one card, no shell slot, iframe untouched', () => {
@@ -139,4 +149,88 @@ test('only trusted clicks POST the exact reply, 409 is idempotent, and the card 
   await new Promise(r => setImmediate(r));
   assert.equal(t.banner.hidden, true, 'cleared after the reply');
   assert.equal(t.active(), 0);
+});
+
+test('switching session frames re-targets the pane ResizeObserver by element reference', () => {
+  const t = load();
+  const a = t.mkFrame('A', { left: 300, top: 50, width: 700, height: 600 }), b = t.mkFrame('B', { left: 320, top: 60, width: 640, height: 560 });
+  t.useFrame(a);
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'pane');
+  assert.deepEqual(t.ro().targets, [a.convo, a.f]);
+  assert.equal(t.banner.parentNode.style.left, '300px');
+  t.useFrame(b);
+  assert.deepEqual(t.ro().targets, [b.convo, b.f], 'observer follows session B (stringified elements would compare equal)');
+  assert.equal(t.banner.parentNode.style.left, '320px');
+  assert.match(t.banner.parentNode.style.width, /640px/);
+  t.useFrame(null);
+  assert.equal(t.where(), 'shell');
+  assert.equal(t.banner.parentNode.attrs['data-ws-dom-exclude'], undefined);
+});
+
+test('pane host is excluded from DOM snapshots and clamps to a standalone composer', () => {
+  const t = load();
+  t.setPane(true);
+  const comp = new Node_('div'); comp.rect = { left: 10, top: 400, width: 500, height: 100 };
+  t.reg['.composer, .ccomp'] = comp;
+  t.api.show(t.ev);
+  const host = t.banner.parentNode;
+  assert.equal(host.className, 'dc-pane-host');
+  assert.equal(host.getAttribute('data-ws-dom-exclude'), '1');
+  assert.match(host.style.height, /340px/, 'bottom clamped to the composer top (400 - 60)');
+});
+
+test('a disposed messenger re-hosts the card; body, messenger and root are observed together', () => {
+  const t = load();
+  t.setOpen(true);
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'messenger');
+  const tg = t.mo().targets;
+  assert.ok(tg.includes(t.body) && tg.includes(t.popup) && tg.includes(t.root), 'body + messenger + root observed');
+  t.popup.parentNode.removeChild(t.popup); delete t.reg['companion-messenger'];
+  t.fire();
+  assert.equal(t.where(), 'shell', 'no pane: the shell slot, never a detached popup');
+  assert.equal(t.root.hasAttribute('data-daemon-confirm'), true);
+  assert.ok(!t.mo().targets.includes(t.popup), 'disposed messenger no longer observed');
+  t.setPane(true);
+  assert.equal(t.where(), 'pane');
+  assert.equal(t.banner.getAttribute('data-request-id'), 'r1');
+});
+
+test('an in-frame popover or modal dim lifts .frames: the card falls back to the shell slot', () => {
+  const t = load();
+  t.setPane(true);
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'pane');
+  for (const flag of ['data-fpopover', 'data-fdim']) {
+    t.root.setAttribute(flag, ''); t.fire();
+    assert.equal(t.where(), 'shell', flag);
+    assert.equal(t.root.hasAttribute('data-daemon-confirm'), true);
+    t.root.removeAttribute(flag); t.fire();
+    assert.equal(t.where(), 'pane', flag + ' cleared');
+  }
+  t.setOpen(true); t.root.setAttribute('data-fdim', ''); t.fire();
+  assert.equal(t.where(), 'messenger', 'an open messenger keeps priority');
+});
+
+test('an in-frame tab switch (files <-> convo) re-hosts the card', () => {
+  const t = load();
+  const a = t.mkFrame('A', { left: 300, top: 50, width: 700, height: 600 });
+  t.useFrame(a);
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'pane');
+  assert.ok(t.mo().targets.includes(a.grid), 'the frame #grid tab attributes are observed');
+  a.convo.rect = null; t.fire();
+  assert.equal(t.where(), 'shell', '#convo hidden by the files tab');
+  a.convo.rect = { left: 0, top: 0, width: 700, height: 600 }; t.fire();
+  assert.equal(t.where(), 'pane');
+  t.api.clear('r1');
+  assert.equal(t.active(), 0);
+});
+
+test('docked controls stay pinned: copy scrolls, buttons never shrink', () => {
+  const css = readAssetSource('wsdashboard', 'dashboard-daemon-confirm.css');
+  assert.match(css, /\.daemon-confirm-banner\[data-dc-dock\] \.daemon-confirm-copy \{[^}]*overflow: hidden auto/);
+  assert.match(css, /\.daemon-confirm-banner\[data-dc-dock\] \.daemon-confirm-controls \{[^}]*flex: none/);
+  assert.match(css, /html:root \.daemon-confirm-banner\[data-dc-dock\] \{[^}]*overflow: hidden;/);
 });

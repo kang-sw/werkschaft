@@ -116,8 +116,7 @@ html:root .daemon-confirm-banner[data-dc-dock] {
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  overflow: hidden auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
   margin: 0;
   pointer-events: auto;
   font-size: 12px;
@@ -136,10 +135,17 @@ html:root .daemon-confirm-banner[data-dc-dock="pane"] {
   max-height: 100%;
   margin: 0 auto;
 }
-.daemon-confirm-banner[data-dc-dock] .daemon-confirm-copy { flex: none; }
+/* Long summaries scroll inside the copy; Approve/Deny/Dismiss stay pinned. */
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-copy {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-hd { min-width: 0; }
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-badge { flex: 0 1 auto; min-width: 0; }
 .daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls {
+  flex: none;
   flex-wrap: nowrap;
   margin: 0;
   gap: 6px;

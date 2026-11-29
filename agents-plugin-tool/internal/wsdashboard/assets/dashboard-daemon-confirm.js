@@ -18,7 +18,7 @@
   // Only the card moves (never the Brain iframe). The observers and listeners
   // below exist only while a confirmation is active.
   var dcAnchor = null, dcDock = "", dcPaneHost = null, dcPaneKey = "", dcPaneEls = [];
-  var dcWatching = false, dcMO = null, dcMOTarget = null, dcRO = null;
+  var dcWatching = false, dcMO = null, dcMOTarget = null, dcMOGrids = [], dcRO = null;
 
   function dcMessengerOpen() {
     var m = doc.getElementById("companion-messenger");
@@ -28,12 +28,12 @@
   }
 
   function dcPaneBox() {
-    var frame = doc.querySelector(".frames .sframe.on"), cands = [{ el: doc.getElementById("convo"), dx: 0, dy: 0, fb: null }];
+    var frame = doc.querySelector(".frames .sframe.on"), cands = [{ el: doc.getElementById("convo"), dx: 0, dy: 0, fb: null, comp: doc.querySelector(".composer, .ccomp") }];
     try {
       var fd = frame && frame.contentDocument;
       if (fd) {
         var fr = frame.getBoundingClientRect();
-        cands.push({ el: fd.getElementById("convo"), dx: fr.left, dy: fr.top, fb: fr, comp: fd.querySelector(".composer"), frame: frame });
+        cands.push({ el: fd.getElementById("convo"), dx: fr.left, dy: fr.top, fb: fr, comp: fd.querySelector(".composer, .ccomp"), frame: frame });
       }
     } catch (e) {}
     for (var i = 0; i < cands.length; i++) {
@@ -44,9 +44,9 @@
       if (c.fb) {
         left = Math.max(left, c.fb.left); top = Math.max(top, c.fb.top);
         right = Math.min(right, c.fb.right); bottom = Math.min(bottom, c.fb.bottom);
-        var cr = c.comp && c.comp.getBoundingClientRect();
-        if (cr && cr.height > 0 && cr.top + c.dy > top + 80) bottom = Math.min(bottom, cr.top + c.dy);
       }
+      var cr = c.comp && c.comp.getBoundingClientRect();
+      if (cr && cr.height > 0 && cr.top + c.dy > top + 80) bottom = Math.min(bottom, cr.top + c.dy);
       left = Math.max(left, 0); top = Math.max(top, 0);
       right = Math.min(right, window.innerWidth || right); bottom = Math.min(bottom, window.innerHeight || bottom);
       if (right - left >= 200 && bottom - top >= 120) {
@@ -98,10 +98,17 @@
     }
   }
 
+  function dcElsChanged(a, b) {
+    return a.length !== b.length || a.some(function (el, i) { return el !== b[i]; });
+  }
+
   // dcPlace is idempotent: it only moves the card when the best host changed.
   function dcPlace() {
     if (!dcBanner || !dcActive || dcBanner.hidden) return;
-    var m = dcMessengerOpen(), pane = m ? null : dcPaneBox();
+    // An in-frame popover/modal lifts .frames above the pane overlay (z 60/70 vs
+    // 40): never dock under it, fall back to the shell strip above .frames.
+    var lifted = root.hasAttribute("data-fpopover") || root.hasAttribute("data-fdim");
+    var m = dcMessengerOpen(), pane = m || lifted ? null : dcPaneBox();
     var kind = m ? "messenger" : pane ? "pane" : "shell";
     var keep = doc.activeElement && dcBanner.contains(doc.activeElement) ? doc.activeElement : null;
     if (kind === "shell") {
@@ -118,6 +125,7 @@
       if (!dcPaneHost) {
         dcPaneHost = doc.createElement("div");
         dcPaneHost.className = "dc-pane-host";
+        dcPaneHost.setAttribute("data-ws-dom-exclude", "1");
         doc.body.appendChild(dcPaneHost);
       }
       if (dcBanner.parentNode !== dcPaneHost) { dcLeaveHome(); dcPaneHost.appendChild(dcBanner); }
@@ -129,7 +137,7 @@
         dcPaneHost.style.width = Math.round(pane.width) + "px";
         dcPaneHost.style.height = Math.round(pane.height) + "px";
       }
-      if (typeof ResizeObserver === "function" && pane.els.join() !== dcPaneEls.join()) {
+      if (typeof ResizeObserver === "function" && dcElsChanged(pane.els, dcPaneEls)) {
         dcPaneEls = pane.els;
         dcRO = dcRO || new ResizeObserver(dcPlace);
         dcRO.disconnect();
@@ -145,36 +153,60 @@
     if (keep && doc.activeElement !== keep && keep.focus) keep.focus({ preventScroll: true });
   }
 
-  function dcObserveMessenger() {
-    if (!dcMO) return;
-    var m = doc.getElementById("companion-messenger");
-    if (m && m === dcMOTarget) return;
-    dcMO.disconnect();
-    dcMOTarget = m;
-    if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
-    else if (doc.body) dcMO.observe(doc.body, { childList: true });
+  // In-frame tab state of the visible conversation surfaces (#grid of this
+  // document and of the active session frame): data-tab / data-ctab decide
+  // whether #convo is shown, so a tab switch must re-host the card.
+  function dcGrids() {
+    var out = [], g = doc.getElementById("grid");
+    if (g) out.push(g);
+    try {
+      var f = doc.querySelector(".frames .sframe.on"), fg = f && f.contentDocument && f.contentDocument.getElementById("grid");
+      if (fg) out.push(fg);
+    } catch (e) {}
+    return out;
   }
 
-  function dcOnChange() { dcObserveMessenger(); dcPlace(); }
+  // One observer: body childList (messenger mount/dispose), the messenger's own
+  // class/hidden/aria-hidden, root flags (popover/dim lift, rail shift) and the
+  // conversation grids' tab attributes. Rebuilt only when a target changes.
+  function dcObserve() {
+    if (!dcMO) return;
+    var m = doc.getElementById("companion-messenger"), grids = dcGrids();
+    if (m === dcMOTarget && !dcElsChanged(grids, dcMOGrids)) return;
+    dcMO.disconnect();
+    dcMOTarget = m; dcMOGrids = grids;
+    if (doc.body) dcMO.observe(doc.body, { childList: true });
+    if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
+    dcMO.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "data-rail-collapsed", "style"] });
+    grids.forEach(function (g) { dcMO.observe(g, { attributes: true, attributeFilter: ["data-tab", "data-ctab"] }); });
+  }
+
+  function dcOnChange() { dcObserve(); dcPlace(); }
+  function dcOnLoad(e) {
+    if (e && e.target && e.target.tagName && e.target.tagName !== "IFRAME") return;
+    dcOnChange();
+  }
 
   function dcWatch(on) {
     if (!on) {
       if (!dcWatching) return;
       dcWatching = false;
       if (dcMO) dcMO.disconnect();
-      dcMO = null; dcMOTarget = null;
+      dcMO = null; dcMOTarget = null; dcMOGrids = [];
       if (dcRO) dcRO.disconnect();
       doc.removeEventListener("ws-shell-route", dcOnChange);
-      doc.removeEventListener("load", dcOnChange, true);
+      doc.removeEventListener("load", dcOnLoad, true);
+      doc.removeEventListener("pointerup", dcOnChange, true);
       window.removeEventListener("resize", dcOnChange);
       return;
     }
     if (dcWatching) return;
     dcWatching = true;
     doc.addEventListener("ws-shell-route", dcOnChange);
-    doc.addEventListener("load", dcOnChange, true);
+    doc.addEventListener("load", dcOnLoad, true);
+    doc.addEventListener("pointerup", dcOnChange, true);
     window.addEventListener("resize", dcOnChange);
-    if (typeof MutationObserver === "function") { dcMO = new MutationObserver(dcOnChange); dcObserveMessenger(); }
+    if (typeof MutationObserver === "function") { dcMO = new MutationObserver(dcOnChange); dcObserve(); }
   }
 
   function setDaemonConfirmHidden(hidden) {

@@ -183,7 +183,7 @@ const CHOICES_WITH_DC = {
       if (convo) convo.style.display = 'none';
     });
     const approveCall = ctrlJSON('/ctrl/curl', { method: 'POST', path: '/health' });
-    const confirm2 =page2.locator('section[data-daemon-confirm]:not([hidden])');
+    const confirm2 = page2.locator('section[data-daemon-confirm]:not([hidden])');
     await confirm2.waitFor();
 
     // Unfocused tab 1 must NOT show the confirmation banner.

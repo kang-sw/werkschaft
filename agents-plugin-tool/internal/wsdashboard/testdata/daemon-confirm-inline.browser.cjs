@@ -63,6 +63,8 @@ async function waitFor(label, fn, timeoutMs = 10000) {
         left: timer ? Number((timer.textContent.match(/\d+/) || [0])[0]) : null,
         card: rect(c), pop: rect(pop), header: rect(hd), frame: rect(frame),
         close: rect(pop && pop.querySelector('[data-action="close-messenger"]')),
+        comp: rect(pop && pop.querySelector('.ws-cm-composer')),
+        copyOverflow: c && c.querySelector('.daemon-confirm-copy') ? c.querySelector('.daemon-confirm-copy').scrollHeight > c.querySelector('.daemon-confirm-copy').clientHeight + 1 : false,
         scrollW: c ? c.scrollWidth : 0, clientW: c ? c.clientWidth : 0,
         buttons: c ? [...c.querySelectorAll('button')].map(b => rect(b)) : [],
         popOpen: !!pop && !pop.classList.contains('is-closed'),
@@ -94,11 +96,11 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     await shot('confirm-in-conv-pane-dark');
 
     // Opening the messenger mid-confirmation moves the same live card inline.
-    const leftBefore = p.left;
+    const leftBefore = p.left, requestIdBefore = p.requestId;
     await toggleMessenger(true);
     await markBrain();
     p = await waitFor('card inline in the open messenger', async () => { const q = await probe(); return q.dock === 'messenger' && q; });
-    assert.equal(p.requestId, (await probe()).requestId);
+    assert.equal(p.requestId, requestIdBefore, 'same live request survives the handoff');
     assert.equal(p.cards, 1); assert.equal(p.paneHosts, 0, 'pane host torn down'); assert.equal(p.outerBanners, 0);
     assert.equal(p.parent, 'companion-messenger'); assert.equal(p.rootAttr, false);
     inside(p.card, p.pop, 'messenger card');
@@ -138,6 +140,13 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     p = await waitFor('inline on arrival', async () => { const q = await probe(); return q.dock === 'messenger' && q; });
     inside(p.card, p.pop, 'arrival card'); assert.ok(p.card.top >= p.header.bottom - 0.5);
     assert.ok(p.close && p.card.top >= p.close.bottom - 0.5, 'card never covers the close button');
+    assert.ok(!p.comp || p.comp.width === 0 || p.card.bottom <= p.comp.top + 0.5, 'card docks above the composer when shown');
+    // Legacy messenger mode shows .ws-cm-composer: the card must stay above it.
+    await page.evaluate(() => { const m = document.querySelector('#companion-messenger'); m.dataset.mode = 'legacy'; m.querySelector('.ws-cm-composer').hidden = false; });
+    p = await waitFor('legacy composer visible', async () => { const q = await probe(); return q.comp && q.comp.width > 0 && q; });
+    assert.ok(p.card.bottom <= p.comp.top + 0.5, 'legacy: card above the visible .ws-cm-composer');
+    inside(p.card, p.pop, 'legacy card inside the messenger');
+    await page.evaluate(() => { const m = document.querySelector('#companion-messenger'); m.dataset.mode = 'brain'; m.querySelector('.ws-cm-composer').hidden = true; });
     assert.ok(p.scrollW <= p.clientW + 1, 'long summary wraps without horizontal overflow');
     p.buttons.forEach(b => inside(b, p.card, 'button inside the card'));
     assert.ok(p.buttons.every(b => b.width >= 32 && b.height >= 32), 'tappable buttons');
@@ -153,19 +162,48 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     // C: narrow 320px viewport, messenger open: nothing clipped.
     await page.setViewportSize({ width: 320, height: 640 });
     await page.waitForTimeout(300);
-    const callC = request('DELETE /rail/memos/narrow');
+    const callC = request('DELETE /rail/memos/narrow ' + 'very long summary text '.repeat(60));
     await card.waitFor({ state: 'visible' });
     p = await waitFor('inline at 320px', async () => { const q = await probe(); return q.dock === 'messenger' && q; });
     inside(p.card, p.pop, '320px card'); inside(p.pop, { left: 0, top: 0, right: 320, bottom: 640 }, '320px messenger');
     assert.ok(p.scrollW <= p.clientW + 1, '320px: no horizontal overflow');
+    assert.ok(p.copyOverflow, 'long summary scrolls inside the copy area');
+    assert.ok(!p.comp || p.comp.width === 0 || p.card.bottom <= p.comp.top + 0.5, '320px: card above the composer');
     p.buttons.forEach(b => { inside(b, p.card, '320px button'); assert.ok(b.width >= 32 && b.height >= 32); });
     await shot('confirm-in-messenger-320');
     await card.locator('[data-daemon-confirm-action="dismiss"]').click();
     assert.equal((await callC).approved, false);
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // D: no messenger and no conversation pane (Home) -> the top-level slot.
+    // E: messenger closed. Pane dock follows a framed popover/modal lift (falls
+    // back to the shell strip above .frames), in-frame tab switches and the
+    // viewport size, and always ends back in the pane.
     await toggleMessenger(false);
+    const callE = request('POST /rail/memos E');
+    await card.waitFor({ state: 'visible' });
+    await waitFor('pane dock', async () => (await probe()).dock === 'pane');
+    for (const flag of ['data-fpopover', 'data-fdim']) {
+      await page.evaluate(f => document.documentElement.setAttribute(f, ''), flag);
+      p = await waitFor(flag + ' falls back to the shell slot', async () => { const q = await probe(); return q.dock === null && q.parent === 'dwrap' && q; });
+      assert.equal(p.rootAttr, true); assert.equal(p.paneHosts, 0);
+      await page.evaluate(f => document.documentElement.removeAttribute(f), flag);
+      await waitFor(flag + ' cleared: back in the pane', async () => (await probe()).dock === 'pane');
+    }
+    const setCtab = v => page.evaluate(x => document.querySelector('.sframe.on').contentDocument.getElementById('grid').setAttribute('data-ctab', x), v);
+    await setCtab('files');
+    p = await waitFor('files tab hides #convo: shell slot', async () => { const q = await probe(); return q.dock === null && q.parent === 'dwrap' && q; });
+    assert.equal(p.rootAttr, true);
+    await setCtab('convo');
+    await waitFor('convo tab: pane again', async () => (await probe()).dock === 'pane');
+    await page.setViewportSize({ width: 900, height: 700 });
+    p = await waitFor('resized pane dock stays inside the frame', async () => { const q = await probe(); return q.dock === 'pane' && q.frame && q.card.bottom <= 700 && q; });
+    inside(p.card, p.frame, 'resized pane card');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await card.locator('[data-daemon-confirm-action="deny"]').click();
+    assert.equal((await callE).approved, false);
+    await waitFor('E cleared', async () => (await probe()).hidden === true);
+
+    // D: no messenger and no conversation pane (Home) -> the top-level slot.
     await page.goto(base + '/');
     await page.locator('.dwrap').waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -180,6 +218,23 @@ async function waitFor(label, fn, timeoutMs = 10000) {
     assert.equal((await callD).approved, false);
     await waitFor('home card cleared', async () => (await probe()).hidden === true);
     assert.equal((await probe()).rootAttr, false);
+    // F: the messenger disposed mid-confirmation (element removed) re-hosts the
+    // card instead of leaving it detached from the document.
+    await page.goto(base + '/s/livesession');
+    await page.frameLocator('.sframe.on').locator('#convo').waitFor({ state: 'attached' });
+    await page.locator('#companion-narrow-entry').waitFor({ state: 'attached' });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const tabF = await page.evaluate(() => window.wsDaemonTabId);
+    await waitFor('session tab registered', async () => (await ctrlJSON('/ctrl/tabs')).tabs.some(t => t.tab_id === tabF));
+    await toggleMessenger(true);
+    const callF = ctrlJSON('/ctrl/confirm', { tab_id: tabF, tool: 'daemon.ui', summary: 'disposed messenger' });
+    await card.waitFor({ state: 'visible' });
+    await waitFor('inline before dispose', async () => (await probe()).dock === 'messenger');
+    await page.evaluate(() => document.querySelector('#companion-messenger').remove());
+    p = await waitFor('card re-hosted after dispose', async () => { const q = await probe(); return q.dock === 'pane' && q.card && q.card.width > 0 && q; });
+    assert.equal(p.cards, 1); inside(p.card, p.frame, 'recovered card');
+    await card.locator('[data-daemon-confirm-action="deny"]').click();
+    assert.equal((await callF).approved, false);
     assert.deepEqual(errors, [], 'zero page errors');
     console.log('daemon confirm inline browser: ok');
   } finally {
