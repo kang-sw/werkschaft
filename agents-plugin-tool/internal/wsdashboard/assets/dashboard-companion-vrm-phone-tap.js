@@ -259,7 +259,7 @@
     const parentWorld = new THREE.Quaternion(), pose = new THREE.Quaternion(), aim = new THREE.Quaternion();
     const neckUndo = new THREE.Quaternion(), rawParent = new THREE.Quaternion();
     const euler = new THREE.Euler(0, 0, 0, "YXZ");
-    const maxYaw = 55 * DEG, minPitch = -24 * DEG, maxPitch = 64 * DEG;
+    const maxYaw = 36 * DEG, minPitch = -24 * DEG, maxPitch = 42 * DEG;
     const finite = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
     let yaw = 0, pitch = 0;
     const forwardSign = vrm => vrm.meta?.metaVersion === "0" ? -1 : 1;
@@ -275,6 +275,10 @@
       return true;
     }
 
+    function headPitch(eyeShare) {
+      return clamp(pitch - Math.min(Math.max(pitch, 0), eyeShare), minPitch, maxPitch);
+    }
+
     function apply(vrm, readScreen, target, hold, elapsed) {
       if (!(hold > 0) || !target || !readScreen?.(center) || !finite(center)) return false;
       const humanoid = vrm?.humanoid;
@@ -287,20 +291,27 @@
       const parent = neckParent || head.parent;
       const w = Math.min(hold, 1);
       if (!angles(head, left, right, parent, sign)) return false;
+      const applier = vrm.lookAt?.applier;
+      const downLimit = applier?.rangeMapVerticalDown?.outputScale;
+      // Bone maps specify degrees. Expression maps specify blendshape weights.
+      const eyeShare = (applier?.constructor.type === "bone" && Number.isFinite(downLimit)
+        ? clamp(downLimit * 0.84, 0, 9) : 8) * DEG;
+      pose.copy(head.quaternion);
+      aim.copy(pose);
+      if (neckParent) aim.premultiply(neck.quaternion);
+      const roll = euler.setFromQuaternion(aim).z;
       neckUndo.identity();
       if (neckParent) {
         const neckYaw = clamp(yaw, -maxYaw, maxYaw) * 0.36;
-        const neckPitch = clamp(pitch, minPitch, maxPitch) * 0.36;
+        const neckPitch = headPitch(eyeShare) * 0.36;
         aim.setFromEuler(euler.set(sign * neckPitch, neckYaw, 0));
         neck.quaternion.slerp(aim, w);
         neckUndo.copy(aim).invert();
       }
       // The eye midpoint moves around the head pivot as the face tilts.
-      pose.copy(head.quaternion);
       for (let i = 0; i < 4 && angles(head, left, right, parent, sign); i++) {
         const y = clamp(yaw, -maxYaw, maxYaw);
-        const p = clamp(pitch, minPitch, maxPitch);
-        aim.setFromEuler(euler.set(sign * p, y, 0)).premultiply(neckUndo);
+        aim.setFromEuler(euler.set(sign * headPitch(eyeShare), y, roll)).premultiply(neckUndo);
         head.quaternion.copy(pose).slerp(aim, w);
       }
 
@@ -313,7 +324,7 @@
     }
 
     function convergeEye(humanoid, applier, name, left, point, w, sign) {
-      const eyeNode = humanoid.getNormalizedBoneNode(name), rawEye = humanoid.getRawBoneNode(name);
+      const eyeNode = humanoid?.getNormalizedBoneNode?.(name), rawEye = humanoid?.getRawBoneNode?.(name);
       if (!eyeNode?.parent || !rawEye?.parent) return;
       eyeNode.parent.getWorldQuaternion(parentWorld);
       sight.subVectors(point, rawEye.getWorldPosition(eye)).applyQuaternion(aim.copy(parentWorld).invert());
@@ -336,6 +347,7 @@
     function convergeEyes(vrm, target, w) {
       const applier = vrm.lookAt?.applier;
       if (!(w > 0) || applier?.constructor.type !== "bone") return;
+      w = Math.min(w, 1);
       const point = target.getWorldPosition(scan);
       const sign = forwardSign(vrm);
       // A nearby phone needs separate rays for the two eyes. The native LookAt

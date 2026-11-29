@@ -680,7 +680,7 @@
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneHoldW: wantPhoneMerong ? 0 : phoneHoldWeight, phoneFaceDown: phoneIsFacedownNow, hover: hovered
+        phoneHoldW: phoneHoldWeight * (1 - phoneMerongWeight), phoneFaceDown: phoneIsFacedownNow, hover: hovered
       };
     }
 

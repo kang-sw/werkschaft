@@ -670,7 +670,7 @@
       syncBoneCacheFromRig,
       setBoneEuler,
       updatePoseAndLook, aimAtPhone,
-      convergePhoneEyes: weight => phoneGaze.convergeEyes(S.vrm, S.lookTarget, weight),
+      convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
       getCameraFraming: () => cameraFraming,
       getBaseTransform: () => ({ pos: vrmBasePos, rot: vrmBaseRot }),
       getDebugFields: () => ({
