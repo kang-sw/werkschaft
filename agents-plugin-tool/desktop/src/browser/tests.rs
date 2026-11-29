@@ -262,6 +262,83 @@ fn a_hidden_or_minimized_window_shows_its_children_to_nobody() {
 }
 
 #[test]
+fn a_child_is_shown_or_hidden_only_when_that_changes() {
+    let Some((mut worker, _inbox)) = ready() else {
+        return;
+    };
+    let app = mock_app();
+    let owner = owner(&app);
+    open(&mut worker, &owner, "a", "https://example.com/");
+    assert_eq!(worker.pool.peek("a").unwrap().shown, Some(true), "applied once at open");
+    let child = worker.pool.peek_mut("a").unwrap();
+    assert_eq!(apply_visibility(child, Instant::now()), None, "already shown: no show again");
+    worker.request(&owner, Request::SetBounds { id: "a".into(), bounds: Bounds { x: 1.0, ..bounds() } });
+    assert_eq!(worker.pool.peek("a").unwrap().shown, Some(true));
+    let child = worker.pool.peek_mut("a").unwrap();
+    child.visible = false;
+    assert_eq!(apply_visibility(child, Instant::now()), Some(false), "the hide is applied");
+    assert_eq!(apply_visibility(child, Instant::now()), None, "once");
+    assert!(child.idle_since.is_some(), "the idle clock runs whether or not the webview is touched");
+    worker.request(&owner, Request::SetVisible { id: "a".into(), visible: true });
+    assert_eq!(worker.pool.peek("a").unwrap().shown, Some(true));
+    assert!(worker.pool.peek("a").unwrap().idle_since.is_none());
+}
+
+#[test]
+fn a_burst_of_placements_coalesces_between_structural_jobs() {
+    let app = mock_app();
+    let owner = owner(&app);
+    let request = |r: Request| Job::<MockRuntime>::Request(owner.clone(), r);
+    let at = |x: f64| Request::SetBounds { id: "a".into(), bounds: Bounds { x, ..bounds() } };
+    let jobs = vec![
+        request(at(1.0)),
+        request(Request::SetVisible { id: "a".into(), visible: false }),
+        request(at(2.0)),
+        request(Request::SetVisible { id: "a".into(), visible: true }),
+        request(Request::Reload { id: "a".into() }),
+        request(at(3.0)),
+        Job::CloseAll,
+        request(at(4.0)),
+        request(at(5.0)),
+    ];
+    let kept: Vec<String> = batch::coalesce(jobs, Job::slot)
+        .into_iter()
+        .map(|job| match job {
+            Job::Request(_, Request::SetBounds { bounds, .. }) => format!("bounds {}", bounds.x),
+            Job::Request(_, Request::SetVisible { visible, .. }) => format!("visible {visible}"),
+            Job::Request(_, request) => format!("fence {}", request.id()),
+            Job::CloseAll => "close all".into(),
+            _ => "other".into(),
+        })
+        .collect();
+    assert_eq!(kept, ["bounds 2", "visible true", "fence a", "bounds 3", "close all", "bounds 5"]);
+}
+
+#[test]
+fn drain_takes_what_queued_up_and_never_more_than_a_batch() {
+    let (send, inbox) = mpsc::channel();
+    for n in 1..=3 {
+        send.send(n).unwrap();
+    }
+    assert_eq!(drain(0, &inbox), [0, 1, 2, 3]);
+    for n in 0..BATCH + 10 {
+        send.send(n).unwrap();
+    }
+    assert_eq!(drain(0, &inbox).len(), BATCH);
+    assert_eq!(drain(0, &inbox).len(), 12, "the 11 left wait for the next batch");
+}
+
+// A window-level focus activates the app on macOS: the isolated browser never
+// asks for one, only the guarded webview refocus.
+#[test]
+fn the_browser_never_focuses_the_window() {
+    let source = include_str!("../browser.rs");
+    assert!(!source.contains("chrome::focus("));
+    assert!(!source.contains("window.set_focus("));
+    assert!(source.contains("chrome::refocus("));
+}
+
+#[test]
 fn a_history_move_is_looked_at_again_only_after_it_settles() {
     let Some((mut worker, _inbox)) = ready() else {
         return;

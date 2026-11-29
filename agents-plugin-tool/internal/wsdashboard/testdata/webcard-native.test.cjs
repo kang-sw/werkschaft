@@ -5,70 +5,8 @@
 // the card's routing in webcard.js, and the shell's cleanup hooks.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const vm = require('node:vm');
-
-const read = f => fs.readFileSync(path.join(__dirname, '..', 'assets', f), 'utf8');
-const plain = v => JSON.parse(JSON.stringify(v));
-
-function el(over = {}) {
-  const e = {
-    tagName: 'DIV', className: '', children: [], attrs: {}, listeners: {}, hidden: false, disabled: false, style: {},
-    textContent: '', innerHTML: '', title: '', value: '', src: '', rects: [1], box: { left: 0, top: 0, right: 100, bottom: 50 },
-    parentElement: null, inert: false,
-    appendChild(c) { this.children.push(c); c.parentElement = this; return c; },
-    insertBefore(c, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, c); c.parentElement = this; return c; },
-    setAttribute(k, v) { this.attrs[k] = String(v); }, getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
-    hasAttribute(k) { return k in this.attrs; }, removeAttribute(k) { delete this.attrs[k]; },
-    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); },
-    fire(t, ev = {}) { for (const fn of this.listeners[t] || []) fn(ev); },
-    focus() {}, blur() {}, contains(x) { return x === this; },
-    closest() { for (let n = this; n; n = n.parentElement) if (n.inert) return n; return null; },
-    getClientRects() { return this.rects; }, getBoundingClientRect() { return this.box; },
-  };
-  return Object.assign(e, over);
-}
-
-// ---- the top page's relay ----------------------------------------------------------------
-function relay({ send = true } = {}) {
-  const calls = [], attrs = new Set(), classes = new Set(), overlays = [], floats = [], observers = [];
-  let listener = null;
-  const bridge = {
-    open: (...a) => { calls.push(['open', ...plain(a)]); return send; },
-    navigate: (...a) => calls.push(['navigate', ...a]), setBounds: (id, r) => calls.push(['bounds', id, { ...r }]),
-    setVisible: (...a) => calls.push(['visible', ...a]), goBack: (...a) => calls.push(['back', ...a]),
-    goForward: (...a) => calls.push(['forward', ...a]), reload: (...a) => calls.push(['reload', ...a]),
-    close: (...a) => calls.push(['close', ...a]), onState: fn => { listener = fn; return () => {}; },
-  };
-  class Observer {
-    constructor(fn) { this.fn = fn; this.live = false; observers.push(this); }
-    observe() { this.live = true; } disconnect() { this.live = false; }
-  }
-  const root = { hasAttribute: n => attrs.has(n), classList: { contains: n => classes.has(n) } };
-  // The relay asks for the modal selector and the floating one apart.
-  const document = { documentElement: root, querySelectorAll: sel => (sel.includes('.wstoasts') ? floats : overlays), addEventListener() {} };
-  const ctx = {
-    document, Object, Array, Map, WeakMap, Math, MutationObserver: Observer, innerWidth: 1400, innerHeight: 900, wsDaemonNativeBrowser: bridge,
-    getComputedStyle: e => e.style || {},
-  };
-  ctx.window = ctx;
-  ctx.top = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(read('dashboard-native-browser.js'), ctx);
-  // Inside a vm context `window` is the context's global, not the sandbox object.
-  const global = vm.runInContext('window', ctx);
-  // A session frame: an iframe element of the top page, shown unless its style says otherwise.
-  const shell = (left = 200, top = 100) => ({
-    parent: global,
-    frameElement: {
-      hidden: false, style: {}, rects: [1], getClientRects() { return this.rects; },
-      getBoundingClientRect: () => ({ left, top, width: 800, height: 600 }), clientLeft: 0, clientTop: 0, offsetWidth: 800, offsetHeight: 600,
-    },
-  });
-  return { host: ctx.WsNativeBrowser, calls, attrs, classes, overlays, floats, observers, shell, emit: s => listener(s), ctx };
-}
-const BOX = { x: 10, y: 20, w: 300, h: 200 };
+const { read, plain, el, relay, frame, BOX } = require('./webcard-native-harness.cjs');
 
 test('a box moves up through the frame element into the top window and is cut to it', () => {
   const { host } = relay();
@@ -268,38 +206,6 @@ test('the native side\'s words reach the card under its own id and a closed chil
 });
 
 // ---- the card frame's side ---------------------------------------------------------------
-function frame({ bridge = true, wsCards = {} } = {}) {
-  const calls = [], rafs = [], attrs = new Set(), overlays = [], floats = [], windowListeners = {}, docListeners = {};
-  const drop = (map, t, fn) => { map[t] = (map[t] || []).filter(x => x !== fn); };
-  const host = {
-    on: bridge, readyFns: [], cb: null,
-    ready() { return this.on; }, onReady(fn) { this.readyFns.push(fn); },
-    open(win, id, url, box, cb) { calls.push(['open', id, url, plain(box)]); this.cb = cb; return true; },
-    place(win, id, box) { calls.push(['place', id, plain(box)]); },
-    navigate(win, id, url) { calls.push(['navigate', id, url]); }, goBack(win, id) { calls.push(['back', id]); },
-    goForward(win, id) { calls.push(['forward', id]); }, reload(win, id) { calls.push(['reload', id]); },
-    close(win, id) { calls.push(['close', id]); }, release() { calls.push(['release']); },
-  };
-  const document = {
-    documentElement: { hasAttribute: n => attrs.has(n), getAttribute: () => null }, body: el(), activeElement: null,
-    querySelectorAll: sel => (sel.includes('.wstoasts') ? floats : overlays), createElement: tag => el({ tagName: tag.toUpperCase() }), getElementById: () => null,
-    querySelector: () => null, addEventListener: (t, fn) => { (docListeners[t] ||= []).push(fn); },
-    removeEventListener: (t, fn) => drop(docListeners, t, fn),
-  };
-  const ctx = {
-    document, URL, JSON, Math, Array, String, wsT: (k, ...a) => k + (a.length ? ':' + a.join(',') : ''),
-    setTimeout: () => 0, clearTimeout() {},
-    requestAnimationFrame: fn => { rafs.push(fn); return rafs.length; }, innerWidth: 1000, innerHeight: 800,
-    getComputedStyle: e => e.style, addEventListener: (t, fn) => { (windowListeners[t] ||= []).push(fn); },
-    removeEventListener: (t, fn) => drop(windowListeners, t, fn),
-    top: { WsNativeBrowser: host }, WsCards: { icon: n => '<svg>' + n + '</svg>', ...wsCards },
-  };
-  ctx.window = ctx;
-  vm.createContext(ctx);
-  vm.runInContext(read('webcard-native.js'), ctx);
-  const frames = () => { const n = rafs.splice(0); n.forEach(f => f()); };
-  return { WN: ctx.WsWebNative, host, calls, attrs, overlays, floats, windowListeners, docListeners, ctx, frames };
-}
 
 test('external is an http(s) page off this machine', () => {
   const { WN } = frame();
@@ -334,11 +240,14 @@ test('what stands over the card hides the child: gallery, popover, modal, drag',
   page.inert = true;
   assert.equal(shows(), false, 'an inactive gallery page is inert');
   page.inert = false;
-  for (const attr of ['data-gal-away', 'data-lifted']) {
-    f.attrs.add(attr);
-    assert.equal(shows(), false, attr);
-    f.attrs.delete(attr);
-  }
+  f.attrs.add('data-lifted');
+  assert.equal(shows(), false, 'data-lifted');
+  f.attrs.delete('data-lifted');
+  // A docked page over the Main Board sets data-gal-away and makes the board
+  // inert: the inert board covers its cards, the attribute alone covers none.
+  f.attrs.add('data-gal-away');
+  assert.equal(shows(), true, 'data-gal-away alone hides no docked card');
+  f.attrs.delete('data-gal-away');
   dragging = true;
   assert.equal(shows(), false, 'a card drag');
   dragging = false;

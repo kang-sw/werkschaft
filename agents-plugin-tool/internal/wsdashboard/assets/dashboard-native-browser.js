@@ -20,7 +20,11 @@
   //   - a frame that is not shown (the shell switched sessions, or has it
   //     staged: hidden, not yet revealed) hides its children, and a frame the
   //     shell drops (past the session cache) or that unloads closes them
-  //     (release), so none outlives its card.
+  //     (release), so none outlives its card;
+  //   - a hidden window hides every child: wsTopVisible (dashboard.js), which
+  //     sees past a stale document.hidden after a macOS Space switch, and a
+  //     visibility change or the native shell's nudge (revive) places them
+  //     all again.
   // Ids are the frame's own, made global here by a per-frame prefix; the
   // native side holds at most three children and closes the least recently
   // used one (the card is told).
@@ -29,7 +33,7 @@
   var entries = new Map(), frames = new WeakMap(), nframe = 0, listening = false;
   var MODAL = "dialog[open], [aria-modal=\"true\"], [role=\"alertdialog\"], .gal-overlay";
   var FLOATS = ".wstoasts > *, [role=\"menu\"], [role=\"listbox\"], [role=\"tooltip\"], [role=\"dialog\"]";
-  var rootWatch = null, subtreeWatch = null;
+  var rootWatch = null, subtreeWatch = null, visWatch = false;
 
   function bridge() { return window.wsDaemonNativeBrowser || null; }
   function frame(win) {
@@ -92,9 +96,14 @@
     }
     return out;
   }
+  // shown tells whether the window is on screen: dashboard.js's corrected
+  // state where it is loaded, else the document's own.
+  function shown() {
+    return typeof window.wsTopVisible === "function" ? window.wsTopVisible() === true : !doc.hidden;
+  }
   // place is where an entry's child stands now, or null to hide it.
   function place(e) {
-    if (!e.box || frame(e.win).hidden || doc.hidden || modal()) return null;
+    if (!e.box || frame(e.win).hidden || !shown() || modal()) return null;
     var chain, r;
     try { chain = chainOf(e.win); } catch (x) { return null; }
     r = chain && translate(chain, e.box, { w: window.innerWidth, h: window.innerHeight });
@@ -127,9 +136,16 @@
     try { e.cb(out); } catch (x) { /* the card's own failure */ }
     if (!entries.size) unwatch();
   }
+  // The page's visibility events are listened to while a child exists, as
+  // the observers are.
   function watch() {
     if (!bridge()) return;
     if (!listening) { listening = true; bridge().onState(route); }
+    if (!visWatch) {
+      visWatch = true;
+      doc.addEventListener("visibilitychange", reapply);
+      doc.addEventListener("ws-page-visibility", reapply);
+    }
     if (rootWatch || typeof MutationObserver !== "function") return;
     rootWatch = new MutationObserver(reapply);
     rootWatch.observe(root, { attributes: true, attributeFilter: ["data-fpopover", "data-fdim", "class"] });
@@ -139,6 +155,11 @@
   function unwatch() {
     if (rootWatch) { rootWatch.disconnect(); rootWatch = null; }
     if (subtreeWatch) { subtreeWatch.disconnect(); subtreeWatch = null; }
+    if (visWatch) {
+      visWatch = false;
+      doc.removeEventListener("visibilitychange", reapply);
+      doc.removeEventListener("ws-page-visibility", reapply);
+    }
   }
   function entry(win, id) { return entries.get("f" + frame(win).n + "-" + id) || null; }
   function shut(e) {
@@ -196,6 +217,9 @@
       frame(win).hidden = !shown;
       entries.forEach(function (e) { if (e.win === win) apply(e); });
     },
+    // revive places every child again: the native shell's visibility nudge
+    // (dashboard.js), which no page event announces.
+    revive: reapply,
     translate: translate,
     count: function () { return entries.size; }
   };

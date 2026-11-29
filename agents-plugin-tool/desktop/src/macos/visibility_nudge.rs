@@ -24,6 +24,7 @@ use objc2::{
     class, msg_send,
     rc::{Retained, Weak},
     runtime::AnyObject,
+    ClassType,
 };
 use objc2_foundation::NSString;
 use objc2_web_kit::WKWebView;
@@ -195,12 +196,50 @@ fn evaluate(webview: &AnyObject, script: &str) {
 /// scroll jump, and an unchanged layout redraws nothing visible. A resize
 /// jiggle (a visible flicker and a page resize) and private WebKit calls
 /// were rejected.
+///
+/// The isolated browser's children (`ws-browser-N`, browser.rs) are web views
+/// of their own in the same window and can come back blank the same way, so
+/// every other `WKWebView` under the content view is marked too.
 fn repaint(window: &AnyObject, webview: &AnyObject) {
-    let _: () = unsafe { msg_send![webview, setNeedsLayout: true] };
-    let _: () = unsafe { msg_send![webview, setNeedsDisplay: true] };
+    mark(webview);
     let content: Option<Retained<AnyObject>> = unsafe { msg_send![window, contentView] };
     if let Some(content) = content {
         let _: () = unsafe { msg_send![&*content, setNeedsDisplay: true] };
+        mark_web_views(&content, webview, MAX_DEPTH);
+    }
+}
+
+/// How deep under the content view the walk looks for web views: a child sits
+/// a level or two down (Wry's container views), never deeper than this.
+const MAX_DEPTH: usize = 6;
+
+fn mark(webview: &AnyObject) {
+    let _: () = unsafe { msg_send![webview, setNeedsLayout: true] };
+    let _: () = unsafe { msg_send![webview, setNeedsDisplay: true] };
+}
+
+/// Marks every `WKWebView` among `view`'s subviews, `depth` levels down,
+/// other than `marked` (the dashboard's, done already). A web view's own
+/// subviews are WebKit's and are not walked. Main thread only, as the nudge.
+fn mark_web_views(view: &AnyObject, marked: &AnyObject, depth: usize) {
+    if depth == 0 {
+        return;
+    }
+    let subviews: Option<Retained<AnyObject>> = unsafe { msg_send![view, subviews] };
+    let Some(subviews) = subviews else {
+        return;
+    };
+    let count: usize = unsafe { msg_send![&*subviews, count] };
+    for at in 0..count {
+        let sub: Retained<AnyObject> = unsafe { msg_send![&*subviews, objectAtIndex: at] };
+        let web: bool = unsafe { msg_send![&*sub, isKindOfClass: WKWebView::class()] };
+        if web {
+            if !std::ptr::eq(&*sub, marked) {
+                mark(&sub);
+            }
+        } else {
+            mark_web_views(&sub, marked, depth - 1);
+        }
     }
 }
 
