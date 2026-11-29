@@ -99,9 +99,10 @@ function load({ capable = true, stored = null, serverWbonly = null, serverRev = 
     doc: { createElement: (tag) => new El(tag) },
     wsT: (k) => k,
     wsTn: (k, n) => k + (n === 1 ? ".one" : ".other") + ":" + n,
-    scrollState: () => { calls.push("scrollState"); return []; },
-    restoreScroll: () => calls.push("restoreScroll"),
-    queuePinConvo: () => calls.push("pin"),
+    ConvoScroll: {
+      captureAnchor: () => { calls.push("capture"); return { anchor: true }; },
+      restoreAnchor: (tok, sync) => { assert.ok(tok && tok.anchor); calls.push(sync ? "restore-sync" : "restore"); },
+    },
     requestAnimationFrame: (fn) => { rafs.push(fn); return rafs.length; },
     cancelAnimationFrame: () => {},
     noteWarn: (msg) => warnings.push(msg),
@@ -180,8 +181,7 @@ test("toggling is persisted per session, scroll-locked, and reversible", () => {
   const n = populate(box);
   btn.click();
   assert.equal(store.get("ws.dashboard.whiteboardFirst.r1"), "on");
-  assert.deepEqual(calls.slice(0, 2), ["scrollState", "restoreScroll"]);
-  assert.ok(calls.includes("pin"));
+  assert.deepEqual(calls.slice(0, 2), ["capture", "restore-sync"]);
   assert.equal(n.r1.hasAttribute("data-wb-folded"), true);
   btn.click();
   assert.equal(store.has("ws.dashboard.whiteboardFirst.r1"), false);
@@ -399,7 +399,7 @@ test("expanding and collapsing toggles members in place and keeps drawer state",
   assert.deepEqual(turns.map(state), ["open", "open", "open"]);
   assert.deepEqual(box.children.slice(1), turns, "members stay direct children in order");
   assert.equal(turns[1].open, true, "a member's drawer stays open");
-  assert.ok(calls.includes("scrollState") && calls.includes("restoreScroll"), "the toggle is scroll-locked");
+  assert.ok(calls.includes("capture") && calls.includes("restore-sync"), "the toggle keeps the reading anchor");
   h.click();
   assert.equal(h.getAttribute("aria-expanded"), "false");
   assert.deepEqual(turns.map(state), ["clustered", "clustered", "clustered"]);

@@ -9,7 +9,7 @@ const vm = require("node:vm");
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 const convSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.js"), "utf8");
-const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-rows.js"), "utf8");
+const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-plan.js"), "utf8") + fs.readFileSync(path.join(assetsDir, "dashboard-audit-rows.js"), "utf8");
 const relaySrc = fs.readFileSync(path.join(assetsDir, "dashboard-companion-relay.js"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 const convCss = ['dashboard-conversation.css', 'dashboard-composer.css', 'dashboard-composer-input.css', 'dashboard-conv-trace.css', 'dashboard-conv-turns.css'].map(f => fs.readFileSync(path.join(assetsDir, f), "utf8")).join("");
@@ -251,10 +251,10 @@ test("default collapsed state, toggle aria-expanded, and zero storage/disk write
   assert.equal(storageWrites, 0);
 });
 
-test("SSE mergeEntries preserves expanded state across turn updates and keeps scroll lock stick=false intact", () => {
+test("SSE mergeEntries preserves expanded state across turn updates and never snapshots or restores #convo's pixel offset", () => {
   const docListeners = new Map();
   const openSection = sliceBetween(dashSrc, "  // --- open details:", "\n  // --- scroll offsets");
-  const scrollSection = sliceBetween(dashSrc, "  var scrollSnap = null;", "\n  // --- layout and tabs");
+  const scrollSection = sliceBetween(dashSrc, "  var scrollSnap = null;", "\n  // #convo's scroll position");
   const mergeSection = sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports");
 
   const box = new FakeEl("div", { class: "conv centries" });
@@ -272,18 +272,21 @@ test("SSE mergeEntries preserves expanded state across turn updates and keeps sc
     addEventListener(type, fn) { this._ev = this._ev || {}; (this._ev[type] = this._ev[type] || []).push(fn); },
     dispatch(type, ev) { ((this._ev && this._ev[type]) || []).forEach(fn => fn(ev || {})); },
   };
-  const btn = new FakeEl("button", { id: "convo-bottom-btn" });
-  btn.addEventListener = () => {};
   const rafs = [];
+  let sideTop = 70;
+  const side = {
+    isConnected: true, wbScrollOwner: false,
+    get scrollTop() { return sideTop; }, set scrollTop(v) { sideTop = v; },
+  };
 
   const sandbox = {
     rid: "sess-1",
     railSets: null,
-    PANES: ["convo"],
+    PANES: ["convo", "side"],
     paneObserver: null,
-    paneVisible: { convo: true },
-    visible: (el) => el === convo,
-    $: (id) => (id === "convo" ? convo : id === "convo-bottom-btn" ? btn : null),
+    paneVisible: { convo: true, side: true },
+    visible: () => true,
+    $: (id) => (id === "convo" ? convo : id === "side" ? side : null),
     load: () => null,
     save: () => {},
     fmtTimes: () => {},
@@ -299,16 +302,14 @@ test("SSE mergeEntries preserves expanded state across turn updates and keeps sc
   };
   vm.runInNewContext(
     openSection + "\n" + scrollSection + "\n" + mergeSection +
-    ";globalThis.__api = { openState, restoreOpen, mergeEntries, get stick() { return stick; }, scrollState, restoreScroll };",
+    ";globalThis.__api = { openState, restoreOpen, mergeEntries, scrollState, restoreScroll };",
     sandbox
   );
 
-  // User scrolls up to read history (stick becomes false).
-  convo.dispatch("wheel", { deltaY: -100 });
-  convo.dispatch("scroll");
-  while (rafs.length) rafs.shift()();
-  assert.equal(sandbox.__api.stick, false);
+  // The snapshot covers the other scrollers but never #convo: its position
+  // belongs to ConvoScroll's anchor, not to a pixel written back after a swap.
   const snap = sandbox.__api.scrollState();
+  assert.deepEqual(Array.from(snap, (p) => p[0]), [side], "#convo is not part of the scroll snapshot");
 
   // User opens the collapsed turn summary drawer.
   initial._onToggle = (el) => docListeners.get("toggle")({ target: el });
@@ -329,10 +330,13 @@ test("SSE mergeEntries preserves expanded state across turn updates and keeps sc
   assert.equal(updated.querySelector("[data-conv-turn-tokens]").textContent, "+2.8k tok");
   assert.equal(updated.querySelector("[data-conv-turn-tokens]").hasAttribute("data-estimated"), false);
 
-  // Restore scroll after swap: scroll lock remains false and reading offset unchanged.
+  // Restore after swap: #convo is never written back, the others are.
+  convo.scrollTop = 500;
+  sideTop = 0;
   sandbox.__api.restoreScroll(snap);
-  assert.equal(sandbox.__api.stick, false);
-  assert.equal(convo.scrollTop, 240);
+  while (rafs.length) rafs.shift()();
+  assert.equal(convo.scrollTop, 500, "restoreScroll must not write #convo");
+  assert.equal(sideTop, 70, "other scrollers still restore");
 
   // Unchanged rev on next SSE tick performs zero replacement (returns empty array).
   const unchanged = new FakeEl("div", {}, [

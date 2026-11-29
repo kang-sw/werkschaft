@@ -66,8 +66,8 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
 
 test('pane scroll bookkeeping uses observer visibility instead of geometry probes', () => {
   const frames = [], handlers = {}, order = []; let observer;
-  const pane = { id: 'convo', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
-  const context = { PANES: ['convo'], window: { ResizeObserver: true },
+  const pane = { id: 'r-tree', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
+  const context = { PANES: ['r-tree'], window: { ResizeObserver: true },
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} },
     $(id) { return pane; }, doc: {}, visible() { throw Error('live visibility probe forbidden'); },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
@@ -76,11 +76,11 @@ test('pane scroll bookkeeping uses observer visibility instead of geometry probe
   vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
   handlers.scroll(); handlers.scroll(); assert.equal(frames.length, 1); frames.shift()();
-  assert.equal(context.paneScroll.convo, 80);
+  assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState()[0][1], 80);
   observer([{ target: pane, contentRect: { width: 0, height: 0 } }]);
   pane.scrollTop = 0; handlers.scroll(); frames.shift()();
-  assert.equal(context.paneScroll.convo, 80);
+  assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState().length, 0);
 });
 

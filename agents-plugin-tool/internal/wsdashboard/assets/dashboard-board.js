@@ -104,7 +104,7 @@
       html = boardStageInput(boardLatest.html || html);
     }
     var pin = (name === "entries" || name === "convlive") && pinned();
-    var scroll = scrollState();
+    var scroll = scrollState(), ctok = name === "entries" || name === "convlive" ? ConvoScroll.captureAnchor() : null;
     var treeFocus = name === "tree" ? doc.activeElement : null;
     var panelReader = name === "panels" ? panelReaderState(el) : null;
     var answers = board ? boardRead(readAnswers) : null;
@@ -232,8 +232,7 @@
       if (!boardRelease) boardReturnApply();
       boardApplied();
     }
-    if (pin) (typeof queuePinConvo === "function" ? queuePinConvo() : pinConvo());
-    else if (convoRegion && typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
+    if (ctok) ConvoScroll.restoreAnchor(ctok); // FOLLOW re-pins; READING keeps its anchor still
     if (live && TAB[name]) queueSwapDot(TAB[name]);
     if (name === "tree" || name === "convlive") drawerWait();
     if (name === "tree") agSwapped();

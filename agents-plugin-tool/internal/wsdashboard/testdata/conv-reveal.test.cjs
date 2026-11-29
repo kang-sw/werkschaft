@@ -206,7 +206,7 @@ function makeConvEnv(pagesByBefore = {}) {
   box.appendChild(addEntry('e50'));
   box.appendChild(addEntry('e51'));
 
-  const fetched = [], timers = [];
+  const fetched = [], timers = [], jumps = [];
   const doc = { createElement: tag => new El(tag) };
   const win = {
     fetch: url => {
@@ -221,7 +221,16 @@ function makeConvEnv(pagesByBefore = {}) {
   };
   const ctx = {
     rid: 'r1', convo, doc, window: win, fetch: win.fetch, location: { hash: '' },
-    grid: null, stick: true, shHidden: false,
+    grid: null, shHidden: false,
+    // The controller's contract as the history/jump code sees it: an anchor
+    // token keeps the reading position across a prepend, and jump() is the
+    // one way a target is scrolled to.
+    ConvoScroll: {
+      jumps,
+      captureAnchor: () => ({ h: convo.scrollHeight, t: convo.scrollTop }),
+      restoreAnchor: (tok) => { convo.scrollTop = tok.t + (convo.scrollHeight - tok.h); },
+      jump: (el, block) => { jumps.push(el); el.scrollIntoView({ block: block || 'center' }); }
+    },
     wsT: k => k,
     visible: () => true,
     entriesBox: () => box,
@@ -254,7 +263,7 @@ function makeConvEnv(pagesByBefore = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(histAndJumpBlock[0].replace(/\n  \/\/ --- chat jump arrow$/, '') + '\nthis.api = { entryJumpFromHash, entryJumpTo, parseEntryHash };', ctx);
-  return { ctx, convo, box, fetched, timers };
+  return { ctx, convo, box, fetched, timers, jumps };
 }
 
 test('entryJumpFromHash flashes an in-DOM entry and reveals wb-folded turn drawer', async () => {
@@ -275,7 +284,7 @@ test('entryJumpFromHash flashes an in-DOM entry and reveals wb-folded turn drawe
   assert.equal(turn.open, true, 'folded turn drawer opened');
   assert.equal(clone.classList.contains('conv-entry-flash'), true, 'clone highlighted');
   assert.equal(clone.scrolled.length, 1);
-  assert.equal(env.ctx.stick, false);
+  assert.equal(env.jumps.length, 1, 'the target is reached through ConvoScroll.jump');
   assert.equal(env.fetched.length, 0, 'in-DOM hit makes no history fetch');
 });
 
@@ -310,7 +319,7 @@ test('entryJumpTo stops at 5 pages, shows not-found notice, and preserves visual
   assert.equal(notice.hidden, false);
   assert.equal(notice.textContent, 'js.conv.entry.not_found');
   assert.equal(env.convo.scrollHeight - env.convo.scrollTop, beforeFromBottom, 'visual scroll position unchanged');
-  assert.equal(env.ctx.stick, true, 'stick untouched when not found');
+  assert.equal(env.jumps.length, 0, 'no jump when not found');
 });
 
 test('entryJumpTo flushes wbFoldSync synchronously for paginated replies and matches partial-window clones by entry key', async () => {

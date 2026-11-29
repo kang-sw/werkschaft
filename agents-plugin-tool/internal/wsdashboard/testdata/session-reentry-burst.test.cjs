@@ -36,7 +36,7 @@ function extractFunc(source, name) {
 }
 
 test("dashboard-audit-rows coalesces reveal bursts into one scheduled reconcile pass", async () => {
-  const src = readAsset("dashboard-audit-rows.js");
+  const src = readAsset("dashboard-audit-plan.js") + readAsset("dashboard-audit-rows.js");
   const listeners = {};
   const observerCbs = [];
   const rafs = new Map();

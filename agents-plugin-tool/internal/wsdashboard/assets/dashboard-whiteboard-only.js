@@ -357,9 +357,9 @@
     if (!box || !keys.length) return;
     var open = keys.some(function (k) { return wbClusterOpen[k]; });
     keys.forEach(function (k) { if (open) delete wbClusterOpen[k]; else wbClusterOpen[k] = true; });
-    var s = typeof scrollState === "function" ? scrollState() : null;
+    var tok = ConvoScroll.captureAnchor();
     wbClusterSync(box);
-    if (s) { restoreScroll(s); queuePinConvo(); }
+    ConvoScroll.restoreAnchor(tok, true);
   }
   // wbRevealClustered opens the cluster that hides node (an entry jump target).
   function wbRevealClustered(box, node) {
@@ -397,11 +397,11 @@
   function wbApply(on, live) {
     var b = wbButton();
     if (!b) return;
-    var s = live ? scrollState() : null;
+    var tok = live ? ConvoScroll.captureAnchor() : null;
     b.setAttribute("aria-pressed", on ? "true" : "false");
     root.toggleAttribute("data-wb-only", on);
     wbFoldSync();
-    if (s) { restoreScroll(s); queuePinConvo(); }
+    if (tok) ConvoScroll.restoreAnchor(tok, true);
   }
   function wbSyncFromServer() {
     var info = wbServerInfo();
