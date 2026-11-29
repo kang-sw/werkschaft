@@ -36,6 +36,10 @@ func main() {
 				mailboxWait(os.Args[3:])
 				return
 			}
+		case "runtime":
+			if len(os.Args) > 2 && os.Args[2] == "fetch" {
+				os.Exit(runtimeFetchMain(os.Args[3:]))
+			}
 		}
 	}
 	cwd, err := os.Getwd()
