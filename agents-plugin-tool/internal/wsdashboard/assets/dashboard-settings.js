@@ -25,7 +25,7 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "agents", "tier_routing", "account", "voice", "compaction", "adapters", "companion", "companion_avatars", "companion_soul", "profiles", "prompts"];
+  var sections = ["workflow", "prompts", "agents", "tier_routing", "profiles", "account", "voice", "companion", "companion_avatars", "companion_soul", "compaction", "adapters"];
   var adapters = ["claude", "agy", "dashboard"];
   function isCompanionSection(name) {
     return name === "companion" || name === "companion_avatars" || name === "companion_soul";
@@ -614,34 +614,10 @@ var wsSettingsChoiceLabels = {
 
   function renderSections() {
     var nav = view.querySelector("[data-settings-sections]");
-    var visibleSections = sections.filter(function (name) {
-      if (name === "account") return !!account;
-      if (name === "voice") return !!voice;
-      return true;
-    });
-    var navItems = [], opened = {};
-    visibleSections.forEach(function (name, idx) {
-      var grp = name === "account" || name === "voice" ? "account-auth" : isCompanionSection(name) ? "companion" : "";
-      if (grp && !opened[grp]) {
-        opened[grp] = true;
-        var grpLbl = el("div", "snav-group-lbl", grp === "companion" ? tr("js.settings.nav.companion") : tr("js.settings.nav.account_auth"));
-        grpLbl.dataset.settingsNavGroup = grp;
-        grpLbl.setAttribute("aria-hidden", "true");
-        navItems.push(grpLbl);
-      }
-      var node = button("snav-btn", "", function () { selectSection(name); });
-      node.dataset.settingsSection = name;
-      node.setAttribute("aria-current", String(name === activeSection));
-      navItems.push(append(node, el("span", "dot none"), el("span", "", sectionName(name)), el("span", "cnt")));
-      var next = visibleSections[idx + 1];
-      var nextGrp = next === "account" || next === "voice" ? "account-auth" : isCompanionSection(next) ? "companion" : "";
-      if (grp && nextGrp !== grp && next) {
-        var sep = el("div", "snav-sep");
-        sep.setAttribute("aria-hidden", "true");
-        navItems.push(sep);
-      }
-    });
-    nav.replaceChildren(...navItems);
+    nav.replaceChildren(...window.WsSettingsNav.render({
+      el, button, append, tr, sectionName, active: activeSection, select: selectSection,
+      visible: function (name) { return name === "account" ? !!account : name === "voice" ? !!voice : true; }
+    }));
     var bar = view.querySelector("[data-settings-filters]");
     bar.replaceChildren(...Object.keys(filterLabels).map(function (name) {
       var node = button("fchip", tr(filterLabels[name]), function () {

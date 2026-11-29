@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -130,8 +131,9 @@ var (
 		"": true, "global": true, "project": true, "repo": true, "session": true,
 	}
 	allowedUISettingsSection = map[string]bool{
-		"": true, "workflow": true, "agents": true, "tier_routing": true, "account": true,
-		"compaction": true, "adapters": true, "companion": true, "profiles": true, "prompts": true,
+		"": true, "workflow": true, "agents": true, "tier_routing": true, "account": true, "voice": true,
+		"compaction": true, "adapters": true, "companion": true, "companion_avatars": true, "companion_soul": true,
+		"profiles": true, "prompts": true,
 	}
 	allowedUIPanels = map[string]string{
 		"convo":        "convo",
@@ -776,4 +778,17 @@ func (d *Daemon) decodeDaemonUIResponse(raw json.RawMessage, action, tabID strin
 		}
 	}
 	return resp
+}
+
+// AllowedUISettingsSections lists the non-empty open_settings sections the daemon accepts, so the
+// MCP tool schema enum can be checked against it.
+func AllowedUISettingsSections() []string {
+	out := make([]string, 0, len(allowedUISettingsSection))
+	for name := range allowedUISettingsSection {
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
