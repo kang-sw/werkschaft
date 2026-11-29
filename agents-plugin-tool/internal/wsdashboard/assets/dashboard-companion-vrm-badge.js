@@ -103,6 +103,7 @@
   // ---- pin model ---------------------------------------------------------------
 
   function paintFace(THREE, P, size, data) {
+    if (typeof THREE?.CanvasTexture !== "function") return null;
     const c = P?.makeCanvas?.(size, size);
     if (!c || typeof P.drawWerkschaftMark !== "function") return null;
     const { canvas, ctx } = c;
@@ -141,6 +142,7 @@
   }
 
   function paintShadow(THREE, P) {
+    if (typeof THREE?.CanvasTexture !== "function") return null;
     const c = P?.makeCanvas?.(64, 64);
     if (!c || typeof c.ctx.createRadialGradient !== "function") return null;
     const { canvas, ctx } = c;
@@ -187,6 +189,7 @@
       const x = fp.getX(i) / FACE_R * DOME, y = fp.getY(i) / FACE_R * DOME, l = Math.hypot(x, y, 1);
       fn.setXYZ(i, x / l, y / l, 1 / l);
     }
+    fn.needsUpdate = true;
     const faceTex = keep(textures, paintFace(THREE, P, 1024, false));
     const dataTex = keep(textures, faceTex ? paintFace(THREE, P, 512, true) : null);
     const faceMat = keep(materials, new Physical(faceTex && dataTex ? {

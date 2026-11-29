@@ -9,6 +9,13 @@ import (
 	"time"
 )
 
+// TestCompanionVrmBadgeUnit runs the headless Node contracts for the lapel pin:
+// geometry/disposal, raycast placement and fallback, VRM 0.x/1.0 orientation,
+// and calibration offset/toggle/reset.
+func TestCompanionVrmBadgeUnit(t *testing.T) {
+	runNodeTestSuite(t, "testdata/companion-vrm-badge.test.cjs")
+}
+
 // TestCompanionVrmBadgeCalibrationAdditive pins the T0 contract of the Rig
 // Studio lapel-pin calibration: `calibration.badge` is an additive key that the
 // calibration route validator and the manifest catalog accept unchanged (they
