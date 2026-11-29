@@ -464,9 +464,9 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-11-29T09:24:53Z",
+        "touched_at": "2026-11-29T09:26:43Z",
         "impl": {
-          "branch": "impl/develop/non-git-directory-workspace"
+          "branch": "impl/develop/rind-thumb-lapel"
         }
       }
     },
