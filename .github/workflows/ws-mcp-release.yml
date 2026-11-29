@@ -16,9 +16,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to embed in ws-mcp binaries, for example 0.53.2-dev"
+        description: "Version to embed in ws-mcp binaries, for example 0.54.0-dev"
         required: false
-        default: "0.53.2-dev"
+        default: "0.54.0-dev"
       tauri_dry_run:
         description: "Build signed Tauri desktop artifacts without publishing; supply a stable or canary version"
         type: boolean
@@ -133,7 +133,7 @@ jobs:
           elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
             scripts/build-release-assets.sh "${GITHUB_REF_NAME}"
           else
-            scripts/build-release-assets.sh 0.53.2-dev
+            scripts/build-release-assets.sh 0.54.0-dev
           fi
 
       - name: Verify release asset checksums
@@ -199,7 +199,7 @@ jobs:
           } elseif ($env:GITHUB_REF -like "refs/tags/*") {
             $buildVersion = $env:GITHUB_REF_NAME -replace '^v', ''
           } else {
-            $buildVersion = "0.53.2-dev"
+            $buildVersion = "0.54.0-dev"
           }
           if ($buildVersion -notmatch '^[0-9A-Za-z._+-]+$') {
             throw "Invalid build version: $buildVersion"

@@ -32,9 +32,14 @@ live by the daemon.
   promotion, the next phase) and who runs it; or a `wb:log` line reporting
   that the follow-up already started. A conclusion with no next step leaves
   settled work to rot.
-- Work finished, its follow-up started or handed off, and no open ask → close
-  the topic; a decision alone is not finished work. A report that asks
-  nothing → create and close it in the same update.
+- Close a topic (`wb:close`) only when no open ask remains and its scope is
+  truly finished, cancelled/abandoned, or folded into another open topic (state
+  the destination topic in the closing `wb:log`); a decision alone is not
+  finished work. Never `wb:close` a topic that is blocked, queued, or waiting
+  on a prerequisite (another topic, release, ticket, owner action, or exec
+  job) — keep it open in `<wb:state value="waiting" on="..."/>` instead
+  (prevents closing live threads just because they were queued or deferred).
+  A report that asks nothing → create and close it in the same update.
 - The user approved a deliverable → build it without re-asking.
 - Text mockups (HTML/SVG) → save under
   `ai-docs/assets/mockups/YYMMDD/<topic name>/`; track only text mockups there
@@ -112,7 +117,9 @@ it.
   match by subject against open topics (`{{.McpNamespace}}/whiteboard.query`);
   if none fits, open a new stem (or reopen a closed one on that subject).
 - `tickets="<stem> <stem>"` links the tickets the topic tracks (replaces the
-  list). A topic that defers work to a ticket links it before closing.
+  list). Link any deferred ticket; close the topic only when its own scope is
+  genuinely ended (retired/archived with no remaining active thread, not paused
+  waiting on that ticket to finish).
 - A group's content reopens a closed topic. `wb:close` withdraws the topic's
   open items; put answers and a closing `wb:log` before it.
 
