@@ -576,11 +576,11 @@ func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
 }
 
 // TestCompanionVrmStep4Phase1Browser verifies Step 4 Phase 1 end-to-end in
-// headless Chromium on BOTH VRM 1.0 and VRM 0.x: pure cosmetic glass knock
-// (startle, 3-knock annoyed tap, sleepy wake-up jolt; NEVER opens messenger),
+// headless Chromium on BOTH VRM 1.0 and VRM 0.x: a body click that both knocks
+// (startle, 3-knock annoyed tap, sleepy wake-up jolt) and toggles the messenger,
 // 3D desk smartphone prop & choreography (phone_buzz, phone_pickup, phone_typing,
-// normal putdown, facedown_merong flip), #companion-chat-btn with unread badge,
-// and the borderless Material KakaoTalk-style messenger popup mounted under
+// normal putdown, facedown_merong flip), the dock corner unread badge, and the
+// borderless Material KakaoTalk-style messenger popup mounted under
 // document.body in Dark & Light themes. Optional WS_COMPANION_QA_SHOTS
 // (absolute dir) writes the 4 high-DPI visual QA contact sheets.
 func TestCompanionVrmStep4Phase1Browser(t *testing.T) {

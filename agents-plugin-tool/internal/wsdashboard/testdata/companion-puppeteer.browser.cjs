@@ -41,6 +41,13 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
     const sendCommand = cmd => page.evaluate(detail => {
       document.dispatchEvent(new CustomEvent('ws-companion-command', { detail }));
     }, cmd);
+    // The docked VRM body is the messenger trigger: click inside its projected bounds.
+    const clickBody = async () => {
+      const box = await page.locator('.ws-companion-character').boundingBox();
+      const b = await page.evaluate(() => window.WsCompanion.debugStage().projectedBounds);
+      assert.ok(box && b && b.width > 0 && b.height > 0, 'docked body bounds: ' + JSON.stringify({ box, b }));
+      await page.mouse.click(box.x + b.x + b.width * 0.5, box.y + b.y + b.height * 0.55);
+    };
 
     await page.goto(base + '/s/livesession');
     await page.frameLocator('.sframe.on').locator('#grid').waitFor();
@@ -54,7 +61,7 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       }, pack.id, { timeout: 25000 });
 
       // 1. Open Companion Messenger and verify compact Brain iframe mounts with data-compact="1".
-      await page.locator('#companion-chat-btn').click();
+      await clickBody();
       const cmFrame = page.locator('iframe.ws-cm-frame');
       await cmFrame.waitFor({ state: 'visible', timeout: 10000 });
       const frameSrc = await cmFrame.getAttribute('src');
@@ -176,7 +183,7 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       await page.waitForFunction(() => window.WsCompanion?.reflex?.isPhoneHoldActive?.() === false, null, { timeout: 3000 });
 
       // 6. Close Messenger popup and verify closed state.
-      await page.locator('#companion-chat-btn').click();
+      await clickBody();
       await page.waitForFunction(() => {
         const panel = document.querySelector('.ws-cm-popup');
         return !panel || (panel.classList.contains('is-closed') && panel.getAttribute('aria-hidden') === 'true');

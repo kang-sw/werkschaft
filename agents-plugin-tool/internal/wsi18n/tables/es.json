@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "¡Uy!",
   "js.companion.messenger.approval_paused_hint": "Aprueba o rechaza en el banner superior de confirmación para continuar.",
   "js.companion.messenger.approval_paused_title": "Esperando aprobación en 1 clic",
+  "js.companion.messenger.body_close": "Cerrar mensajero",
+  "js.companion.messenger.body_open": "Abrir mensajero",
   "js.companion.messenger.brain_ready": "Full Lead conectado",
   "js.companion.messenger.brain_retry": "Reintentar",
   "js.companion.messenger.brain_unavailable": "El Companion Lead no está disponible — reintenta para reconectar.",

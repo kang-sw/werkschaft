@@ -3,8 +3,8 @@
 // stands in: it must be visible there, never cover the topbar, the composer or
 // its send button (desktop 1280x800, tablet 768x1024 and mobile 390x844), open
 // the Companion Messenger inside the viewport with zero console/page errors,
-// stay available while the wide rail is collapsed, and disappear again on a
-// wide viewport with the rail showing.
+// and stay available on a wide viewport whenever no VRM is docked, with the
+// rail showing or collapsed.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -157,12 +157,17 @@ const [base, shots] = process.argv.slice(2);
       small[label] = { entryBox: p.entryBox, popupBox: (await openAndClose(label, p)).popupBox };
     }
 
-    // 1680x900: the rail shows its own slot, so the entry hides; collapsing the
-    // rail hides the slot and brings the entry back, visible and clickable.
+    // 1680x900: this fixture docks no VRM (empty pack), so nothing in the rail
+    // slot can open the messenger and the entry stays (the VRM-docked hide is
+    // covered by companion-body-click.browser.cjs); collapsing the rail keeps
+    // it visible and clickable.
     await page.setViewportSize({ width: 1680, height: 900 });
     await page.waitForTimeout(300);
     const wide = await probe();
-    assert.equal(wide.entryDisplay, 'none', 'narrow entry is hidden on a wide viewport');
+    assert.equal(wide.entryDisplay, 'grid', 'narrow entry stays on a wide viewport with no VRM docked');
+    assertInside(wide, '1680x900 no VRM');
+    assertClear(wide, '1680x900 no VRM');
+    await assertReachable('1680x900 no VRM');
     await page.evaluate(() => document.documentElement.setAttribute('data-rail-collapsed', 'true'));
     await page.waitForTimeout(300);
     const collapsed = await probe();

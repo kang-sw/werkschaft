@@ -12,7 +12,8 @@ import (
 // TestCompanionNarrowEntryBrowser drives the real shell below 1600px in
 // Chromium: the rail companion slot is hidden there, so the compact narrow
 // entry must be visible, open the Companion Messenger onto a ready Brain frame
-// with zero console errors, and be hidden again on a wide viewport.
+// with zero console errors, and stay on a wide viewport while no VRM is docked
+// (this fixture's pack is empty).
 // WS_COMPANION_SHOTS (absolute) keeps the captures.
 func TestCompanionNarrowEntryBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {

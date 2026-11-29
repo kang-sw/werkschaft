@@ -64,10 +64,15 @@
     const character = doc.createElement("button");
     character.type = "button";
     character.className = "ws-companion-character";
-    character.title = wsT("js.companion.character");
-    character.setAttribute("aria-label", character.title);
-    character.setAttribute("aria-haspopup", "true");
+    // A body click (or Enter/Space) toggles the messenger dialog and knocks.
+    // Its label names that action; the hover pill renders data-tip (no native
+    // title, so no second browser tooltip), and layout swaps both on toggle.
+    const bodyLabel = tOr("js.companion.messenger.body_open", "Open messenger");
+    character.dataset.tip = bodyLabel;
+    character.setAttribute("aria-label", bodyLabel);
+    character.setAttribute("aria-haspopup", "dialog");
     character.setAttribute("aria-expanded", "false");
+    character.setAttribute("aria-controls", "companion-messenger");
     const stageOverlay = doc.createElement("div");
     stageOverlay.className = "ws-companion-stage-overlay";
     stageOverlay.setAttribute("aria-hidden", "true");
@@ -96,34 +101,22 @@
     } else {
       gear.hidden = true;
     }
-    const chatBtn = doc.createElement("button");
-    chatBtn.type = "button";
-    chatBtn.id = "companion-chat-btn";
-    chatBtn.className = "ws-companion-chat-btn";
-    chatBtn.title = tOr("js.companion.messenger.open", "Open companion messenger");
-    chatBtn.setAttribute("aria-label", chatBtn.title);
-    chatBtn.setAttribute("aria-expanded", "false");
-    chatBtn.setAttribute("aria-pressed", "false");
-    chatBtn.setAttribute("aria-controls", "companion-messenger");
-    chatBtn.append(chatIcon(doc));
+    const openLabel = tOr("js.companion.messenger.open", "Open companion messenger");
+    // The docked body is the messenger trigger, so its unread count rides the
+    // stage's bottom-left corner as a passive pill (clicks pass through).
     const unreadBadge = doc.createElement("span");
     unreadBadge.className = "ws-companion-unread";
     unreadBadge.hidden = true;
     unreadBadge.setAttribute("aria-live", "polite");
-    chatBtn.append(unreadBadge);
-    chatBtn.addEventListener("click", event => {
-      event.stopPropagation();
-      handlers.onChatClick(chatBtn);
-    }, options);
-    // Below 1600px the rail companion slot (and with it the dock) is gone; this
-    // compact trigger is the messenger entry there. CSS shows it only on narrow
-    // viewports, and the stage exists only while dashboard.companion_enabled.
+    // The fallback messenger entry whenever no docked VRM body is on screen:
+    // below 1600px, with a collapsed rail, or with no VRM loaded (CSS keys it
+    // off .ws-companion[data-dock]); the stage exists only while companion is on.
     const narrowBtn = doc.createElement("button");
     narrowBtn.type = "button";
     narrowBtn.id = "companion-narrow-entry";
     narrowBtn.className = "ws-companion-narrow-entry";
-    narrowBtn.title = chatBtn.title;
-    narrowBtn.setAttribute("aria-label", chatBtn.title);
+    narrowBtn.title = openLabel;
+    narrowBtn.setAttribute("aria-label", openLabel);
     narrowBtn.setAttribute("aria-expanded", "false");
     narrowBtn.setAttribute("aria-pressed", "false");
     narrowBtn.setAttribute("aria-controls", "companion-messenger");
@@ -139,7 +132,7 @@
     const laptopHit = doc.createElement("button");
     laptopHit.type = "button";
     laptopHit.className = "ws-companion-laptop-hit";
-    laptopHit.title = tOr("js.companion.messenger.open", "Open companion messenger");
+    laptopHit.title = openLabel;
     laptopHit.setAttribute("aria-label", laptopHit.title);
     laptopHit.setAttribute("aria-expanded", "false");
     laptopHit.setAttribute("aria-pressed", "false");
@@ -157,15 +150,17 @@
     const dock = doc.createElement("div");
     dock.className = "ws-companion-dock";
     dock.hidden = true;
-    dock.append(chatBtn, gear);
+    // The gear holds the slot's bottom-left corner; the badge rides beside it,
+    // so an unread count never shifts the gear.
+    dock.append(gear, unreadBadge);
     grip.hidden = true;
     const menu = doc.createElement("div");
     menu.className = "ws-companion-menu";
-    menu.setAttribute("aria-label", character.title);
+    menu.setAttribute("aria-label", wsT("js.companion.character"));
     menu.hidden = true;
     node.append(stageOverlay, hit, dock, narrowBtn, grip, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, chatBtn, unreadBadge, narrowBtn, narrowBadge, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadBadge, narrowBtn, narrowBadge, laptopHit, knockFxLayer, menu };
   }
 
   function mount(config, mute, openSettings) {
@@ -178,9 +173,9 @@
         controls.close();
         openSettings(gear);
       },
-      onChatClick(chatBtn) {
+      onChatClick(trigger) {
         controls.close();
-        window.WsCompanionMessenger?.toggle?.(chatBtn);
+        window.WsCompanionMessenger?.toggle?.(trigger);
       },
       onLaptopClick(laptopHit) {
         controls.close();
@@ -340,6 +335,7 @@
       S.lastVrmAnchorTop = NaN;
       layoutCtrl.clearRailDock();
       layoutCtrl.setHitArea("");
+      layoutCtrl.setBodyHit(false);
       S.node.dataset.pack = "";
       S.node.dataset.rev = "";
       S.node.dataset.renderer = "none";
@@ -664,6 +660,7 @@
           railSlotRect: slotRect ? { left: slotRect.left, top: slotRect.top, right: slotRect.right, bottom: slotRect.bottom, width: slotRect.width, height: slotRect.height } : null,
           avoiding: false,
           companionHover: S.companionHover,
+          bodyHit: S.node.dataset.bodyHit === "1",
           vrmIdleMode: S.vrmIdleMode,
           vrmBreakoutActive: S.vrmBreakoutActive,
           vrmTargetFps: S.vrmTargetFps,

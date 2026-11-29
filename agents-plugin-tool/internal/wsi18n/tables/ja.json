@@ -548,6 +548,8 @@
   "js.companion.knock.wakeup": "びくっ！",
   "js.companion.messenger.approval_paused_hint": "続行するには上部の確認バナーで承認または拒否を選択してください。",
   "js.companion.messenger.approval_paused_title": "ワンクリック承認を待機中",
+  "js.companion.messenger.body_close": "メッセンジャーを閉じる",
+  "js.companion.messenger.body_open": "メッセンジャーを開く",
   "js.companion.messenger.brain_ready": "フルリード接続済み",
   "js.companion.messenger.brain_retry": "再試行",
   "js.companion.messenger.brain_unavailable": "コンパニオンリードに接続できません — 再試行して再接続してください。",

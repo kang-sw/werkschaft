@@ -199,14 +199,17 @@
 
     function updateUnreadBadge(count) {
       const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+      const text = n > 9 ? "9+" : (n > 0 ? String(n) : "");
+      const flag = n > 0 ? "1" : "0";
+      // The docked stage-corner pill and the fallback narrow entry share one count.
       S.unreadBadge.hidden = n <= 0;
-      S.unreadBadge.textContent = n > 9 ? "9+" : (n > 0 ? String(n) : "");
-      S.chatBtn.dataset.unread = n > 0 ? "1" : "0";
+      S.unreadBadge.textContent = text;
+      S.character.dataset.unread = flag;
       if (S.narrowBadge) {
         S.narrowBadge.hidden = n <= 0;
-        S.narrowBadge.textContent = S.unreadBadge.textContent;
+        S.narrowBadge.textContent = text;
       }
-      if (S.narrowBtn) S.narrowBtn.dataset.unread = S.chatBtn.dataset.unread;
+      if (S.narrowBtn) S.narrowBtn.dataset.unread = flag;
     }
 
     function phoneState(snap) {

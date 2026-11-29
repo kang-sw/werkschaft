@@ -184,6 +184,9 @@ async function railBottomWideClip(page, extraRight = 460) {
           const rlist = document.getElementById('rlist');
           rlist.scrollTop = Math.floor((rlist.scrollHeight - rlist.clientHeight) * 0.35);
         });
+        // Park the pointer off the rail: a pointer left over the silhouette (the
+        // previous laptop click) keeps data-body-hit=1, which hands the body the hit.
+        await rich.page.mouse.move(1200, 120);
         await rich.page.waitForTimeout(180);
 
         const overlapCheck = await rich.page.evaluate(() => {
