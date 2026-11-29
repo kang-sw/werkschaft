@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "重置为内置默认值",
   "js.settings.tier_routing.reset_confirm": "再次点击以重置所有覆盖",
   "js.settings.tier_routing.reset_node": "重置为默认值",
+  "js.settings.tier_routing.retired_pi": "已停用 → werk",
   "js.settings.tier_routing.save": "保存",
   "js.settings.tier_routing.scope": "全局 · 所有工作树共用一张图",
   "js.settings.tier_routing.size.pass": "*（请求的尺寸）",

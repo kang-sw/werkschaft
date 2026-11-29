@@ -2275,6 +2275,7 @@
   "js.settings.tier_routing.reset_all": "Reset to packaged defaults",
   "js.settings.tier_routing.reset_confirm": "Click again to reset every override",
   "js.settings.tier_routing.reset_node": "Reset to default",
+  "js.settings.tier_routing.retired_pi": "retired → werk",
   "js.settings.tier_routing.save": "Save",
   "js.settings.tier_routing.scope": "Global · one graph for every worktree",
   "js.settings.tier_routing.size.pass": "* (requested size)",
