@@ -385,6 +385,61 @@ for (const [position, height] of [["sticky", 30], ["sticky", 0], ["fixed", 30], 
   });
 }
 
+// 261129-1735 (Safari timeline): momentum pinned #convo at scrollTop 0 (wheel
+// events ran to 3.87 s, the last scroll event was at 2.84 s), then 21 history
+// pages landed back to back, 18 of them with no scroll event at all: every
+// restoreAnchor wrote nothing and fetchHistoryPage's nearTop() found the pane
+// still under 160px each time. olderPage mirrors fetchHistoryPage: capture,
+// merge 50 older rows (optionally superseding the top turn summary), restore,
+// then nearTop, which chains the next page while scrollTop stays under 160.
+function olderPage(h, tag, absorb) {
+  const tok = h.cs.captureAnchor();
+  if (absorb) h.absorbRow(absorb);
+  for (let i = 0; i < 50; i++) h.addRow(tag + String(i).padStart(2, "0"), 60, i);
+  h.cs.restoreAnchor(tok, true);
+}
+function landPages(h, tag, absorbFirst) {
+  let pages = 0;
+  do { olderPage(h, tag + pages + "-", pages === 0 ? absorbFirst : ""); pages++; } while (h.top < 160 && pages < 12);
+  return pages;
+}
+function wheelToTop(h) {
+  while (h.top > 0) { h.wheel(-90); h.frame(); }
+  h.wheel(-90); h.frames(3); // momentum at the edge: wheel events, no scroll
+  assert.equal(h.top, 0);
+  assert.equal(h.mode, "reading");
+}
+for (const absorb of [false, true]) {
+  test(`history at scrollTop 0${absorb ? " superseding the top turn summary" : ""} holds the reader's row and lands one page`, () => {
+    const h = createHarness();
+    h.settleAll();
+    for (let cycle = 0; cycle < 3; cycle++) {
+      wheelToTop(h);
+      const top = h.entries.children[0].attrs["data-entry"], next = h.entries.children[1].attrs["data-entry"];
+      const watch = absorb ? next : top, before = h.topOf(watch);
+      const pages = landPages(h, "c" + cycle + "p", absorb ? top : "");
+      assert.equal(pages, 1, `cycle ${cycle}: one page, not a chain (scrollTop ${h.top})`);
+      assert.equal(h.topOf(watch), before, `cycle ${cycle}: ${watch} stayed where the reader left it`);
+      assert.equal(h.top >= 50 * 60 - 60, true, `cycle ${cycle}: the prepended page went above the view: ${h.top}`);
+      h.frames(5);
+      assert.equal(h.topOf(watch), before, `cycle ${cycle}: no late drift`);
+      assert.equal(h.mode, "reading");
+    }
+  });
+}
+
+test("a superseded top turn summary just below the pane's edge falls back to the next row, not the entries box", () => {
+  const h = createHarness();
+  h.settleAll();
+  wheelToTop(h);
+  h.wheel(30); h.frames(3); // the summary straddles the edge
+  h.wheel(-1); h.frames(3);
+  assert.equal(h.mode, "reading");
+  const before = h.topOf("e1");
+  assert.equal(landPages(h, "s", "e0"), 1);
+  assert.equal(h.topOf("e1"), before);
+});
+
 test("toggle stationarity: the clicked summary stays put while the block around it resizes", () => {
   const h = reading();
   const key = h.viewportKey(), s = h.summaryOf(key);

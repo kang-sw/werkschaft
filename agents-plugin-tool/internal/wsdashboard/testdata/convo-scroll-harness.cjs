@@ -36,6 +36,7 @@ function createHarness(opts) {
       return off;
     }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    get nextElementSibling() { const p = this.parentNode, i = p ? p.children.indexOf(this) : -1; return i >= 0 ? p.children[i + 1] || null : null; }
     closest(sel) {
       for (let n = this; n; n = n.parentNode) {
         if (sel === "[data-entry]" && "data-entry" in n.attrs) return n;
@@ -200,6 +201,14 @@ function createHarness(opts) {
       const old = rows[key], at = entries.children.indexOf(old), r = new Node("div", { "data-entry": key });
       r.h = height == null ? old.h : height; r.parentNode = entries; entries.children[at] = r;
       old.parentNode = null; rows[key] = r; clamp();
+      return r;
+    },
+    // dedupTurn: an older page's summary supersedes the row, which becomes a
+    // hidden absorbed marker under the same key (display: none, no box).
+    absorbRow(key) {
+      const r = this.replaceRow(key, 0);
+      r.attrs["data-turn-absorbed"] = "1";
+      r.getBoundingClientRect = () => { L.layoutReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
       return r;
     },
     // A child that does not scroll with the content: its box stays at the
