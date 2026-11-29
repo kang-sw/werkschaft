@@ -102,13 +102,14 @@
     };
   }
 
-  // Hold headroom on the head plane and fit the upper-body width on its nearer
-  // front plane. Size the vertical crop from the lowered elbow when available.
+  // Fit the crown and keyboard deck at their different depths. A narrower
+  // lens keeps the nearer laptop and the face closer to the same scale.
   function solveBustFraming(input) {
-    const fov = Number.isFinite(input?.fov) && input.fov > 1 ? input.fov : 26;
+    const typingProp = input && C.vrmCoLeadProps?.solveTypingProp?.(input);
+    const fov = typingProp ? 15 : Number.isFinite(input?.fov) && input.fov > 1 ? input.fov : 26;
     const tanHalf = Math.tan(fov * DEG * 0.5);
     const aspect = Math.max(0.45, Number.isFinite(input?.aspect) ? input.aspect : 1.2);
-    const ratio = clamp(Number.isFinite(input?.headroomRatio) ? input.headroomRatio : HEADROOM_RATIO, HEADROOM_MIN, HEADROOM_MAX);
+    const ratio = clamp(Number.isFinite(input?.headroomRatio) ? input.headroomRatio : typingProp ? 0.11 : HEADROOM_RATIO, HEADROOM_MIN, HEADROOM_MAX);
     const topY = Number.isFinite(input?.topY) ? input.topY : 1.6;
     const waistY = Number.isFinite(input?.waistY) ? input.waistY : topY - 0.6;
     const bustSpan = Math.max(0.04, Number.isFinite(input?.bustSpan) ? input.bustSpan : 0.3);
@@ -116,23 +117,24 @@
     const upperWidth = Math.max(0.04, Number.isFinite(input?.upperWidth) ? input.upperWidth : bustSpan * 2.3);
 
     const visibleBustSpan = Math.max(bustSpan * 2.1, topY - waistY);
-    const elbowPct = 0.575;
-    const elbowOffset = Number.isFinite(input?.elbowZ) ? input.elbowZ - (input.headZ || 0) : 0;
-    // Perspective changes the elbow's projected Y when it sits forward of the head.
-    const elbowFrame = (topY - input?.elbowY + (elbowPct - 0.5) * 2 * tanHalf * elbowOffset) / (elbowPct - ratio);
-    const heightFrame = Number.isFinite(input?.elbowY) && elbowFrame > 0
-      ? Math.max(bustSpan, elbowFrame)
+    const keyboardPct = 0.98;
+    const keyboardDepth = typingProp ? typingProp.frontZ - (input.headZ || 0) : 0;
+    const heightFrame = typingProp
+      ? (topY - typingProp.deckY + (keyboardPct - 0.5) * 2 * tanHalf * keyboardDepth) / (keyboardPct - ratio)
       : visibleBustSpan / (1 - ratio);
-    const distForHeight = heightFrame * 0.5 / tanHalf;
-    // Width must fit on the front plane, frontOffset nearer than the head plane:
-    // (dist - frontOffset) * 2 * tanHalf * aspect >= upperWidth.
-    const distForWidth = (upperWidth / aspect) * 0.5 / tanHalf + frontOffset;
+    const distForHeight = Math.max(bustSpan, heightFrame) * 0.5 / tanHalf;
+    // Width must fit on the front plane, including the nearer laptop lid.
+    const bodyDist = (upperWidth / aspect) * 0.5 / tanHalf + frontOffset;
+    const laptopDist = typingProp ? (typingProp.scale / aspect) * 0.55 / tanHalf + typingProp.z - (input.headZ || 0) : 0;
+    const distForWidth = Math.max(bodyDist, laptopDist);
     const limitedBy = distForWidth > distForHeight ? "width" : "height";
     const dist = Math.max(distForHeight, distForWidth);
     const frameHeight = 2 * dist * tanHalf;
-    const frameTopY = topY + frameHeight * ratio;
-    const targetY = frameTopY - frameHeight * 0.5;
-    return { dist, frameHeight, frameTopY, targetY, headroomRatio: ratio, limitedBy, aspect, fov };
+    const targetY = typingProp
+      ? typingProp.deckY + (keyboardPct - 0.5) * 2 * tanHalf * (dist - keyboardDepth)
+      : topY + frameHeight * (ratio - 0.5);
+    const frameTopY = targetY + frameHeight * 0.5;
+    return { dist, frameHeight, frameTopY, targetY, keyboardCrop: !!typingProp, headroomRatio: ratio, limitedBy, aspect, fov };
   }
 
   // Load-time framing QA metrics (slot percentages) from the solved camera.

@@ -51,7 +51,7 @@
       const fr = C.vrmStudio.solveBustFraming({ ...framing, aspect: slotAspect, fov: BASE_FOV });
       const cx = framing.centerX || 0;
       const hz = framing.headZ || 0;
-      pipCamera.fov = BASE_FOV;
+      pipCamera.fov = fr.fov ?? BASE_FOV;
       pipCamera.aspect = slotAspect;
       pipCamera.position.set(cx, fr.targetY, hz + fr.dist);
       pipCamera.lookAt(cx, fr.targetY, hz);

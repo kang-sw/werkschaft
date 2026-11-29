@@ -19,6 +19,29 @@
   const keyboardOffsetZ = KEYBOARD_Y * lidSin + KEYBOARD_Z * lidCos;
   const lidTopOffsetY = 0.316 * lidCos + 0.013 * lidSin;
   const lidTopOffsetZ = 0.316 * lidSin + 0.013 * lidCos;
+  const deckTop = 0.0065;
+  const deckUnderside = 0.0335;
+  const deckFront = 0.218;
+
+  function solveTypingProp(framing) {
+    const { headY, chestY, bustSpan, headZ, elbowY, elbowZ = headZ } = framing;
+    if (!Number.isFinite(elbowY) || framing.bustOnly) return null;
+    const armLen = Math.max(0.04, framing.armChainLen || bustSpan * 1.9);
+    const handY = framing.handY ?? elbowY - armLen * 0.18;
+    const handZ = framing.handZ ?? elbowZ + armLen * 0.5;
+    const keyboardY = elbowY + clamp(handY - elbowY, -armLen * 0.48, armLen * 0.12) - armLen * 0.026;
+    const keyboardZ = elbowZ + clamp(handZ - elbowZ, -armLen * 0.12, armLen * 0.78);
+    const maxSafeTopY = Math.min(chestY + bustSpan * 0.06, headY - bustSpan * 0.60);
+    const scale = Math.max(0.04, Math.min(armLen * 0.94, (maxSafeTopY - keyboardY) / (lidTopOffsetY - keyboardOffsetY)));
+    return {
+      scale,
+      y: keyboardY - keyboardOffsetY * scale,
+      z: keyboardZ - keyboardOffsetZ * scale,
+      deckY: keyboardY - deckTop * scale,
+      bottomY: keyboardY - deckUnderside * scale,
+      frontZ: keyboardZ + deckFront * scale
+    };
+  }
   // Palm grip tuning: phone center slides GRIP_ALONG x palm length toward the
   // fingers, lifts off the palm by half the hand depth (relative to palm width)
   // plus the phone back depth (local units x lid scale), and rolls GRIP_ROLL.
@@ -141,7 +164,6 @@
 
     let laptopGroup = null;
     let lidMesh = null;
-    let deskTop = null, deskApron = null;
     let deskPlaneY = null;
     let phoneGroup = null;
     let phoneScreenMesh = null;
@@ -182,6 +204,7 @@
     let lidTopWorldZ = 0;
     let lidTopViewportPct = 0;
     let elbowViewportPct = null;
+    let keyboardBaseViewportPct = null;
     let chinViewportPct = 0;
     let headViewportPct = 0;
     let screenGlow = 0.13;
@@ -421,37 +444,6 @@
       );
     }
 
-    function setDeskDocked(docked) {
-      if (deskTop) deskTop.visible = deskApron.visible = docked && deskPlaneY !== null;
-    }
-
-    function layoutDesk(x, y, z, scale, halfWidth, height) {
-      if (!deskTop) {
-        const geometry = new THREE.BoxGeometry(1, 1, 1);
-        const topMaterial = new THREE.MeshBasicMaterial({ color: 0x2c2e33, toneMapped: false });
-        const apronMaterial = new THREE.MeshBasicMaterial({ color: 0x202126, toneMapped: false });
-        geometries.push(geometry);
-        materials.push(topMaterial, apronMaterial);
-        deskTop = new THREE.Mesh(geometry, topMaterial);
-        deskApron = new THREE.Mesh(geometry, apronMaterial);
-        scene.add(deskTop, deskApron);
-        themeDesk();
-      }
-      const depth = scale * 0.89;
-      const lip = scale * 0.05;
-      deskTop.position.set(x, y - lip * 0.5, z - depth * 0.5);
-      deskTop.scale.set(halfWidth * 2.06, lip, depth);
-      deskApron.position.set(x, y - lip - height * 0.5, z - lip * 0.65);
-      deskApron.scale.set(halfWidth * 2.06, height, lip);
-      setDeskDocked(true);
-    }
-
-    function themeDesk() {
-      if (!deskTop) return;
-      deskTop.material.color.setHex(studioTheme === "light" ? 0xdadad7 : 0x2c2e33);
-      deskApron.material.color.setHex(studioTheme === "light" ? 0xe6e6e3 : 0x202126);
-    }
-
     function buildPropIfNeeded(accentHex) {
       if (laptopGroup || !THREE || !scene) return;
       // Guard against a re-entrant build (light-only fallback) adding a second light.
@@ -487,7 +479,6 @@
       laptopGroup.userData.onStudioTheme = mode => {
         if (!laptopModel) return false;
         studioTheme = M.applyLaptopTheme(laptopModel, mode);
-        themeDesk();
         applyLaptopVariant(laptopSeed);
         return true;
       };
@@ -595,21 +586,12 @@
       const aspect = Math.max(0.45, cam.aspect || 1.4);
 
       const hasElbow = Number.isFinite(lastFraming.elbowY);
-      const elbowY = hasElbow ? lastFraming.elbowY : chestY - bustSpan * 0.5;
+      const elbowY = lastFraming.elbowY;
       const elbowZ = Number.isFinite(lastFraming.elbowZ) ? lastFraming.elbowZ : headZ;
+      const typingProp = solveTypingProp(lastFraming);
       const armLen = Math.max(0.04, lastFraming.armChainLen || bustSpan * 1.9);
-      const handY = lastFraming.handY ?? elbowY - armLen * 0.28;
-      const handZ = lastFraming.handZ ?? elbowZ + armLen * 0.5;
-      const keyboardY = elbowY + clamp(handY - elbowY, -armLen * 0.48, armLen * 0.12) - armLen * 0.026;
-      const keyboardZ = elbowZ + clamp(handZ - elbowZ, -armLen * 0.12, armLen * 0.68);
-      const maxSafeTopY = Math.min(chestY, headY - bustSpan * 0.60);
-
-      // Width and face clearance can shrink the laptop while the keyboard stays in reach.
-      const lidScale = Math.max(0.04, Math.min(
-        armLen * 0.94, (camZ - keyboardZ) * tanHalf * aspect * 1.55,
-        (maxSafeTopY - keyboardY) / (lidTopOffsetY - keyboardOffsetY)
-      ));
-      const laptopZ = Math.min(keyboardZ - keyboardOffsetZ * lidScale, camZ - camDist * 0.38);
+      const lidScale = typingProp?.scale ?? Math.min(armLen * 0.94, camDist * tanHalf * aspect);
+      const laptopZ = typingProp?.z ?? headZ + Math.min(armLen * 0.77, camDist * 0.42);
       const dToCam = Math.max(0.04, camZ - laptopZ);
       const visHalfH = dToCam * tanHalf;
       const visHalfW = visHalfH * aspect;
@@ -617,11 +599,9 @@
       const rayY = camY + (targetY - camY) * (dToCam / camDist);
       const screenBottomY = rayY - visHalfH;
 
-      // Incomplete bust-only rigs have no lower-body reference for the desk.
-      const desiredTopY = hasElbow && !lastFraming.bustOnly
-        ? keyboardY + (lidTopOffsetY - keyboardOffsetY) * lidScale
-        : screenBottomY + visH * 0.172;
-      const lidTopY = Math.min(maxSafeTopY, Math.max(screenBottomY + visH * 0.10, desiredTopY));
+      const lidTopY = typingProp
+        ? typingProp.y + lidTopOffsetY * lidScale
+        : Math.min(chestY, screenBottomY + visH * 0.172);
       lidTopWorldY = lidTopY;
       lidTopWorldZ = laptopZ + lidTopOffsetZ * lidScale;
       basePos = { x: centerX, y: lidTopY - lidTopOffsetY * lidScale, z: laptopZ };
@@ -629,15 +609,7 @@
       baseVisH = visH;
       baseVisHalfW = visHalfW;
 
-      const hasDesk = opts.dockedDesk === true && hasElbow && !lastFraming.bustOnly && laptopGroup;
-      deskPlaneY = hasDesk ? basePos.y + (keyboardOffsetY - 0.034) * lidScale : null;
-      if (hasDesk) {
-        const deskFrontZ = laptopZ + lidScale * 0.20;
-        layoutDesk(centerX, deskPlaneY, deskFrontZ, lidScale, (camZ - deskFrontZ) * tanHalf * aspect, visH);
-      } else {
-        setDeskDocked(false);
-      }
-
+      deskPlaneY = typingProp?.bottomY ?? null;
       const phoneDeskX = centerX + Math.min(lidScale * 0.67, Math.max(lidScale * 0.55, visHalfW - lidScale * 0.14));
       const phoneDeskY = deskPlaneY === null ? lidTopY - lidScale * 0.03 : deskPlaneY + lidScale * 0.17;
       const phoneDeskZ = laptopZ + lidScale * 0.045;
@@ -682,6 +654,7 @@
       elbowViewportPct = hasElbow
         ? 50 + (rayY - elbowY) * 50 / (Math.max(0.04, camZ - elbowZ) * tanHalf)
         : null;
+      keyboardBaseViewportPct = null;
       if (scratchVec && typeof cam.updateMatrixWorld === "function" && typeof scratchVec.project === "function") {
         cam.updateMatrixWorld(true);
         const ndcToBottomPct = ndcY => clamp((ndcY + 1) * 50, -50, 150);
@@ -690,6 +663,11 @@
         if (hasElbow) {
           scratchVec.set(centerX, elbowY, elbowZ).project(cam);
           elbowViewportPct = (1 - scratchVec.y) * 50;
+        }
+
+        if (typingProp) {
+          scratchVec.set(centerX, typingProp.deckY, typingProp.frontZ).project(cam);
+          keyboardBaseViewportPct = (1 - scratchVec.y) * 50;
         }
 
         const chinEstY = headY - bustSpan * 0.10;
@@ -871,6 +849,7 @@
       m.lidTopWorldY = lidTopWorldY;
       m.lidTopViewportPct = lidTopViewportPct;
       m.elbowViewportPct = elbowViewportPct;
+      m.keyboardBaseViewportPct = keyboardBaseViewportPct;
       m.chinViewportPct = chinViewportPct;
       m.headViewportPct = headViewportPct;
       m.screenGlow = screenGlow;
@@ -889,8 +868,7 @@
       if (laptopGroup && scene) scene.remove(laptopGroup);
       if (phoneGroup && scene) scene.remove(phoneGroup);
       if (screenLight && scene) scene.remove(screenLight);
-      if (deskTop) scene.remove(deskTop, deskApron);
-      deskTop = deskApron = deskPlaneY = null;
+      deskPlaneY = null;
       if (laptopGroup) delete laptopGroup.userData.onStudioTheme;
       if (phoneGroup) delete phoneGroup.userData.onStudioTheme;
       for (const g of geometries) { try { g.dispose?.(); } catch (_) { /* ignore */ } }
@@ -923,7 +901,6 @@
       applyLaptopTransform,
       applyPhoneTransform,
       layoutProp,
-      setDeskDocked,
       syncPhoneToHand,
       updateVisuals,
       getLaptopObject,
@@ -955,6 +932,7 @@
       makePhoneBackTexture,
       makeContactShadowTexture,
       makeRoundedRectShape,
+      solveTypingProp,
       createCoLeadProps
     }
   });

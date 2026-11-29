@@ -36,7 +36,7 @@
   const workingWOffset = w => w * 1.1;
 
   function createVrmCoLead(opts = {}) {
-    const props = createCoLeadProps({ ...opts, dockedDesk: true });
+    const props = createCoLeadProps(opts);
     let accentHex = DEFAULT_ACCENT, targetAccentHex = DEFAULT_ACCENT, accentId = "sapphire";
     let activeSessionId = "", activeSessionMeta = null, overrideBeat = "auto", explicitHover = null;
     // Monotonic clock bridging simulated step(dt) and live browser wall time.
@@ -108,7 +108,6 @@
 
     function layoutProp(framing, camOverride) {
       props.layoutProp(framing, camOverride, { accentHex, phoneFaceDown });
-      props.setDeskDocked(breakoutMode === "docked");
     }
 
     const fingerScratch = {};
@@ -599,7 +598,6 @@
       const allowIdleRoam = overrideBeat === "auto" && activity === "idle" && !hovered &&
         !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
       const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, duckWeight) * baseVisH * DUCK_DROP, duckDz: -duckWeight * baseScale * 0.15 });
-      if (breakoutMode !== br.mode) props.setDeskDocked(br.mode === "docked");
       breakoutMode = br.mode;
       breakoutActive = br.active;
 
@@ -919,7 +917,6 @@
       if (norm === "roam") breakout.triggerRoam(spec);
       else breakout.triggerBleed(spec);
       breakoutMode = norm;
-      props.setDeskDocked(false);
       breakoutActive = true;
       return breakoutMode;
     }
@@ -927,7 +924,6 @@
     function abortBreakout(reason = "interrupted") {
       const was = breakout.abortBreakout(reason);
       breakoutMode = "docked";
-      props.setDeskDocked(true);
       breakoutActive = false;
       return was;
     }
@@ -961,7 +957,6 @@
 
     function setBreakoutState(mode) {
       const next = breakout.setManualMode(mode);
-      props.setDeskDocked(next === "docked");
       breakoutMode = next;
       breakoutActive = next !== "docked";
       return breakoutActive;
@@ -1028,6 +1023,7 @@
         eyeBehavior: { blinkCount: eyeBehavior.state.blinkCount, doubleBlinkCount: eyeBehavior.state.doubleBlinkCount },
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
         elbowViewportPct: pm.elbowViewportPct === null ? null : Number(pm.elbowViewportPct.toFixed(2)),
+        keyboardBaseViewportPct: pm.keyboardBaseViewportPct === null ? null : Number(pm.keyboardBaseViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
         palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },

@@ -431,7 +431,7 @@
       const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: SLOT_ASPECT, fov: BASE_FOV });
       framing = {
         ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: anchors.headZ + fr.dist, limitedBy: fr.limitedBy
+        cameraZ: anchors.headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy
       };
       pip?.updateFraming(framing, slotPx);
       resetCamera();
@@ -454,7 +454,7 @@
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
       // Fit the 280px slot guide (12% headroom) with IK gizmos in view.
       const zoomOut = clamp(h / Math.max(180, refGuide.sh), 1.15, 1.85);
-      camera.fov = BASE_FOV;
+      camera.fov = framing.fov ?? BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
       orbit.target.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ);
       orbitActive = false;

@@ -289,9 +289,19 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
           };
           summary[entry.tag].sweep.push(row);
 
-          check(stats.headroomPct >= 10 && stats.headroomPct <= 14, `${label}: pixel headroom ${stats.headroomPct}% outside 10-14%`);
+          // The alpha probe measures the canvas directly. The composited mask
+          // diffs two captures, so allow two edge pixels of silhouette drift.
+          const maskTolerancePct = 200 / stats.h;
+          check(qa.pixelHeadroomPct >= 10 && qa.pixelHeadroomPct <= 14, `${label}: alpha headroom ${qa.pixelHeadroomPct}% outside 10-14%`);
+          check(stats.headroomPct >= 10 - maskTolerancePct && stats.headroomPct <= 14 + maskTolerancePct,
+            `${label}: composited headroom ${stats.headroomPct}% outside 10-14% within two pixels`);
           checkEq(stats.leftEdgeUpper + stats.rightEdgeUpper, 0, `${label}: head/hair/shoulders clip the slot edge (${JSON.stringify(row)})`);
-          check(co.laptopTopViewportPct >= 14 && co.laptopTopViewportPct <= 19, `${label}: laptop top ${co.laptopTopViewportPct}% outside 14-19%`);
+          if (co.keyboardBaseViewportPct === null) {
+            check(co.laptopTopViewportPct >= 14 && co.laptopTopViewportPct <= 19, `${label}: fallback laptop top ${co.laptopTopViewportPct}% outside 14-19%`);
+          } else {
+            check(co.laptopTopViewportPct >= 10, `${label}: laptop top ${co.laptopTopViewportPct}% must clear the bottom edge`);
+            check(co.keyboardBaseViewportPct >= 95 && co.keyboardBaseViewportPct <= 98, `${label}: keyboard base ${co.keyboardBaseViewportPct}% must meet the card edge`);
+          }
           check(co.laptopTopViewportPct <= co.chinViewportPct - 12, `${label}: laptop top ${co.laptopTopViewportPct}% must sit >= 12% below chin ${co.chinViewportPct}%`);
           const sp = st.slotPoints || {};
           inFrame(sp.head, `${label} head`);

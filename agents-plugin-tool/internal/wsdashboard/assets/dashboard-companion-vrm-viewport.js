@@ -111,8 +111,9 @@
 
     function applyAsymmetricProjection(rect) {
       if (!S.camera) return null;
-      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, S.camera.near || 0.08, S.camera.far || 25, BASE_FOV);
-      S.camera.fov = BASE_FOV;
+      const fov = S.avatar?.getCameraFraming().fov ?? BASE_FOV;
+      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, S.camera.near || 0.08, S.camera.far || 25, fov);
+      S.camera.fov = fov;
       S.camera.aspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
       if (S.camera.projectionMatrix && typeof S.camera.projectionMatrix.makePerspective === "function") {
         S.camera.projectionMatrix.makePerspective(f.left, f.right, f.top, f.bottom, f.near, f.far);
@@ -127,7 +128,7 @@
 
     function applyCanonicalSlotProjection() {
       if (!S.camera) return;
-      S.camera.fov = BASE_FOV;
+      S.camera.fov = S.avatar?.getCameraFraming().fov ?? BASE_FOV;
       S.camera.aspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
       if (typeof S.camera.updateProjectionMatrix === "function") S.camera.updateProjectionMatrix();
     }

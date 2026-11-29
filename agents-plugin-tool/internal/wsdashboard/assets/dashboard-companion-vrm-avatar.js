@@ -126,15 +126,12 @@
       const { centerX, headZ } = bustAnchors;
       const anchorRect = S.vp.getAnchorRect();
       const slotAspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
-      S.camera.fov = BASE_FOV;
       S.camera.aspect = slotAspect;
       const fr = C.vrmStudio.solveBustFraming({ ...bustAnchors, aspect: slotAspect, fov: BASE_FOV });
-      S.camera.position.set(centerX, fr.targetY, headZ + fr.dist);
-      S.camera.lookAt(centerX, fr.targetY, headZ);
-      S.camera.updateProjectionMatrix();
+      setBustCamera(fr, centerX, headZ);
       cameraFraming = {
         ...bustAnchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: headZ + fr.dist, limitedBy: fr.limitedBy
+        cameraZ: headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy, keyboardCrop: fr.keyboardCrop, silhouetteTopY: bustAnchors.topY
       };
       cameraFraming.qa = C.vrmStudio.measureFraming(THREE, S.camera, cameraFraming);
       S.coLead?.layoutProp(cameraFraming, S.camera);
@@ -144,9 +141,16 @@
       calibPasses = 0;
     }
 
+    function setBustCamera(framing, centerX, headZ) {
+      S.camera.fov = framing.fov;
+      S.camera.position.set(centerX, framing.targetY, headZ + framing.dist);
+      S.camera.lookAt(centerX, framing.targetY, headZ);
+      S.camera.updateProjectionMatrix();
+    }
+
     // Pixel-true headroom: once per framing, read the docked slot alpha after render
-    // and slide the camera vertically so the visible silhouette top (not alpha-cut
-    // card bounds) lands on the solved headroom ratio. At most two corrections.
+    // so the visible silhouette lands on the solved headroom ratio. Keep the
+    // keyboard crop fixed while compensating for alpha cards and perspective.
     function calibrateHeadroom(R, bounds) {
       const fr = cameraFraming;
       if (!S.camera || !(fr.frameHeight > 0)) return;
@@ -163,8 +167,18 @@
       if (Math.abs(err) < 0.006 || calibPasses >= 2) return;
       // Clamp so a mis-read can never throw the avatar out of frame.
       const dy = C.clamp(err, -0.06, 0.08) * fr.frameHeight;
-      S.camera.position.y -= dy;
-      fr.targetY -= dy;
+      if (fr.keyboardCrop) {
+        fr.silhouetteTopY -= dy;
+        const solved = C.vrmStudio.solveBustFraming({ ...fr, topY: fr.silhouetteTopY, aspect: S.camera.aspect });
+        setBustCamera(solved, fr.centerX, fr.headZ);
+        fr.targetY = solved.targetY;
+        fr.frameHeight = solved.frameHeight;
+        fr.cameraZ = fr.headZ + solved.dist;
+        fr.limitedBy = solved.limitedBy;
+      } else {
+        S.camera.position.y -= dy;
+        fr.targetY -= dy;
+      }
       S.camera.updateMatrixWorld?.(true);
       calibPasses++;
       calibFrames = 2;

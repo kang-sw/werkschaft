@@ -34,8 +34,8 @@ function makeVrm(THREE, VRMUtils, height, version, sides = ['left', 'right']) {
     const sign = side === 'left' ? 1 : -1;
     bone(side + 'UpperArm', sign * 0.085, 0.81, 0);
     bone(side + 'LowerArm', sign * 0.103, 0.715, 0.015);
-    bone(side + 'Hand', sign * 0.06, 0.674, 0.09);
-    bone(side + 'MiddleDistal', sign * 0.033, 0.652, 0.115);
+    bone(side + 'Hand', sign * 0.06, 0.694, 0.09);
+    bone(side + 'MiddleDistal', sign * 0.033, 0.680, 0.115);
   }
   const geometry = new THREE.BoxGeometry(0.28 * height, height, 0.16 * height);
   const mesh = new THREE.Mesh(geometry);
@@ -51,11 +51,11 @@ function makeVrm(THREE, VRMUtils, height, version, sides = ['left', 'right']) {
 function layout(THREE, vrm, aspect) {
   const anchors = C.vrmStudio.measureBust(THREE, vrm);
   const framed = C.vrmStudio.solveBustFraming({ ...anchors, aspect, fov: 26 });
-  const camera = new THREE.PerspectiveCamera(26, aspect, 0.01, 30);
+  const camera = new THREE.PerspectiveCamera(framed.fov, aspect, 0.01, 30);
   camera.position.set(anchors.centerX, framed.targetY, anchors.headZ + framed.dist);
   camera.lookAt(anchors.centerX, framed.targetY, anchors.headZ);
   const stage = new THREE.Scene();
-  const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene: stage, camera, dockedDesk: true });
+  const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene: stage, camera });
   props.buildPropIfNeeded();
   props.layoutProp({ ...anchors, targetY: framed.targetY }, camera);
   const metrics = props.getMetrics();
@@ -64,8 +64,7 @@ function layout(THREE, vrm, aspect) {
   const deck = props.getLaptopObject().getObjectByName('ws-colead-keyboard');
   assert.ok(deck.getWorldPosition(new THREE.Vector3()).distanceTo(keyboard) < 1e-8);
   const snapshot = { ...metrics, ...anchors, keyboard, headroom };
-  props.setDeskDocked(false);
-  assert.equal(stage.children.filter(obj => obj.isMesh && obj.visible).length, 0);
+  assert.equal(stage.children.filter(obj => obj.isMesh).length, 0, "the card border supplies the desk edge");
   props.dispose();
   assert.equal(stage.children.length, 0);
   return snapshot;
@@ -82,9 +81,10 @@ test('short and tall VRMs put the lowered elbow in frame and their fingertips ov
     assert.ok(short.baseScale < 0.24 && tall.baseScale > short.baseScale);
     for (const model of [short, tall]) {
       assert.ok(model.headroom >= 10 && model.headroom <= 14);
-      assert.ok(model.elbowViewportPct >= 45 && model.elbowViewportPct <= 60);
+      assert.ok(model.elbowViewportPct >= 78 && model.elbowViewportPct <= 86, String(model.elbowViewportPct));
+      assert.ok(model.keyboardBaseViewportPct >= 95 && model.keyboardBaseViewportPct <= 98.01);
       assert.ok(model.lidTopViewportPct >= 10 && model.lidTopViewportPct < model.chinViewportPct - 12);
-      assert.ok(model.lidTopWorldY <= model.chestY + 1e-9);
+      assert.ok(model.lidTopWorldY <= model.chestY + model.bustSpan * 0.06 + 1e-9);
       assert.ok(Math.abs(model.keyboard.z - model.handZ) < model.armChainLen * 0.02);
       assert.ok(model.handY - model.keyboard.y > 0 && model.handY - model.keyboard.y < model.armChainLen * 0.04);
       assert.ok(model.deskPlaneY < model.keyboard.y && model.phoneBasePos.y > model.deskPlaneY);
