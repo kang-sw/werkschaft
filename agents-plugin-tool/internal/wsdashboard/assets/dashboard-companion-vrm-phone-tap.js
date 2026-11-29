@@ -15,7 +15,7 @@
   // All scratch is preallocated: apply() allocates nothing per frame.
   const DEG = Math.PI / 180, TAU = Math.PI * 2;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-  const TAP = Object.freeze({ approach: 46 * DEG, maxBend: 34 * DEG, clear: 0.16, lift: 0.18, tipExt: 0.85, foreTwist: 0.55, rate: 10.4, su: 0.9, sv: 0.57,
+  const TAP = Object.freeze({ approach: 42 * DEG, maxBend: 34 * DEG, clear: 0.11, lift: 0.18, tipExt: 0.85, foreTwist: 0.55, rate: 10.4, su: 0.9, sv: 0.57,
     au: 0.24, av: 0.72, du: 0.14, dv: 0.07, rf: 0.11, keep: 0.42, settle: 6 });
 
   function createPhoneTapArm(THREE) {
@@ -259,7 +259,7 @@
     const parentWorld = new THREE.Quaternion(), pose = new THREE.Quaternion(), aim = new THREE.Quaternion();
     const neckUndo = new THREE.Quaternion(), rawParent = new THREE.Quaternion();
     const euler = new THREE.Euler(0, 0, 0, "YXZ");
-    const maxYaw = 36 * DEG, minPitch = -24 * DEG, maxPitch = 42 * DEG;
+    const maxYaw = 42 * DEG, minPitch = -24 * DEG, maxPitchDown = 16 * DEG;
     const finite = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
     let yaw = 0, pitch = 0;
     const forwardSign = vrm => vrm.meta?.metaVersion === "0" ? -1 : 1;
@@ -275,8 +275,14 @@
       return true;
     }
 
-    function headPitch(eyeShare) {
-      return clamp(pitch - Math.min(Math.max(pitch, 0), eyeShare), minPitch, maxPitch);
+    function eyeDownLimit(applier) {
+      // Close reading uses more vertical eye travel than the default LookAt.
+      const degrees = applier?.rangeMapVerticalDown?.outputScale;
+      return clamp(degrees * 2.8, 0, 28) * DEG;
+    }
+
+    function headPitch(eyeLimit) {
+      return clamp(pitch - Math.min(Math.max(pitch * 0.62, 0), eyeLimit), minPitch, maxPitchDown);
     }
 
     function apply(vrm, readScreen, target, hold, elapsed) {
@@ -292,18 +298,17 @@
       const w = Math.min(hold, 1);
       if (!angles(head, left, right, parent, sign)) return false;
       const applier = vrm.lookAt?.applier;
-      const downLimit = applier?.rangeMapVerticalDown?.outputScale;
       // Bone maps specify degrees. Expression maps specify blendshape weights.
-      const eyeShare = (applier?.constructor.type === "bone" && Number.isFinite(downLimit)
-        ? clamp(downLimit * 0.84, 0, 9) : 8) * DEG;
+      const downLimit = applier?.constructor.type === "bone" ? eyeDownLimit(applier) : NaN;
+      const eyeLimit = Number.isFinite(downLimit) ? downLimit : 8 * DEG;
       pose.copy(head.quaternion);
       aim.copy(pose);
       if (neckParent) aim.premultiply(neck.quaternion);
       const roll = euler.setFromQuaternion(aim).z;
       neckUndo.identity();
       if (neckParent) {
-        const neckYaw = clamp(yaw, -maxYaw, maxYaw) * 0.36;
-        const neckPitch = headPitch(eyeShare) * 0.36;
+        const neckYaw = clamp(yaw, -maxYaw, maxYaw) * 0.48;
+        const neckPitch = headPitch(eyeLimit) * 0.22;
         aim.setFromEuler(euler.set(sign * neckPitch, neckYaw, 0));
         neck.quaternion.slerp(aim, w);
         neckUndo.copy(aim).invert();
@@ -311,7 +316,7 @@
       // The eye midpoint moves around the head pivot as the face tilts.
       for (let i = 0; i < 4 && angles(head, left, right, parent, sign); i++) {
         const y = clamp(yaw, -maxYaw, maxYaw);
-        aim.setFromEuler(euler.set(sign * headPitch(eyeShare), y, roll)).premultiply(neckUndo);
+        aim.setFromEuler(euler.set(sign * headPitch(eyeLimit), y, roll)).premultiply(neckUndo);
         head.quaternion.copy(pose).slerp(aim, w);
       }
 
@@ -332,7 +337,7 @@
       const y = Math.atan2(sign * sight.x, sign * sight.z);
       const p = Math.atan2(-sight.y, Math.hypot(sight.x, sight.z));
       const horizontal = ((y >= 0) === left ? applier.rangeMapHorizontalOuter : applier.rangeMapHorizontalInner)?.outputScale * DEG;
-      const vertical = (p >= 0 ? applier.rangeMapVerticalDown : applier.rangeMapVerticalUp)?.outputScale * DEG;
+      const vertical = p >= 0 ? eyeDownLimit(applier) : applier.rangeMapVerticalUp?.outputScale * DEG;
       if (!(horizontal >= 0 && vertical >= 0) || !Number.isFinite(horizontal + vertical)) return;
       aim.setFromEuler(euler.set(sign * clamp(p, -vertical, vertical), clamp(y, -horizontal, horizontal), 0));
       pose.copy(eyeNode.quaternion).invert();

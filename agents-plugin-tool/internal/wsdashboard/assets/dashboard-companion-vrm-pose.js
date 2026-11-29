@@ -376,9 +376,9 @@
       -uYaw + tapL * 0.010 + swapSweep * 0.09,
       -uDrop - breath * 0.008 + swapActiveW * 0.02 + knockJoltW * 0.14
     ];
-    // Phone hold (solved on a generic VRM 1.0 rig): elbow tucked at the side, forearm
-    // raised so the palm (and the phone screen) faces the face at upper-chest height.
-    const lUpperPhone = [-0.58 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
+    // Keep the upper arm at the side and open the elbow to hold the screen
+    // forward and below the chin without bending the wrist farther.
+    const lUpperPhone = [-0.66 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
     const lUpperTap = [-0.46 + tapGlassPulse * 0.35, -0.18, -0.84];
     const lUpper = [
       lerp(lerp(lUpperBase[0], lUpperPhone[0], phoneHoldW), lUpperTap[0], annoyedTapW),
@@ -404,7 +404,7 @@
       -(fFlex + tapL * 0.045 + knockJoltW * 0.18),
       -(fInward + tapL * 0.018 - swapSweep * 0.06)
     ];
-    const lLowerPhone = [1.53 + thumbBob, -(2.04 + thumbBob * 0.65), 0.42];
+    const lLowerPhone = [1.53 + thumbBob, -(1.72 + thumbBob * 0.65), 0.72];
     const lLowerTap = [0.22, -(1.56 + tapGlassPulse), -0.12];
     const lLower = [
       lerp(lerp(lLowerBase[0], lLowerPhone[0], phoneHoldW), lLowerTap[0], annoyedTapW),
