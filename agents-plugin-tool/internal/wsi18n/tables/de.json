@@ -4551,7 +4551,7 @@
   "rail.ws.empty.hint": "Nicht registrierte Workspaces ({0}) unten öffnen, um Sitzungsordner zu genehmigen.",
   "rail.ws.empty.sub": "Git-Repository oder Ordner hinzufügen, um Worktrees und Sitzungen hier zu verwalten.",
   "rail.ws.empty.title": "Keine Workspaces hinzugefügt",
-  "rail.ws.forget": "{0} vergessen: aus der Liste entfernen (der Ordner bleibt)",
+  "rail.ws.forget": "{0} vergessen: aus der Liste entfernen (der Ordner bleibt) · Zum Bestätigen gedrückt halten",
   "rail.ws.known": "{0} ist bereits ein Workspace; nichts geändert",
   "rail.ws.known.worktree": "{0} ist bereits ein Worktree von {1}; nichts geändert",
   "rail.ws.merged": "{0} ist ein Worktree von {1} und wird jetzt unter {1} angezeigt",

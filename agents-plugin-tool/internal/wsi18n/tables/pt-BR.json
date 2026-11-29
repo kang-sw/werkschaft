@@ -4551,7 +4551,7 @@
   "rail.ws.empty.hint": "Abra os espaços não registrados ({0}) abaixo para aprovar uma pasta.",
   "rail.ws.empty.sub": "Adicione um repositório Git ou pasta para gerenciar worktrees e sessões aqui.",
   "rail.ws.empty.title": "Nenhum espaço de trabalho adicionado",
-  "rail.ws.forget": "Esquecer {0}: tirar da lista (a pasta continua)",
+  "rail.ws.forget": "Esquecer {0}: tirar da lista (a pasta continua) · Mantenha pressionado para confirmar",
   "rail.ws.known": "{0} já é um workspace; nada mudou",
   "rail.ws.known.worktree": "{0} já é um worktree de {1}; nada mudou",
   "rail.ws.merged": "{0} é um worktree de {1}, então agora aparece em {1}",

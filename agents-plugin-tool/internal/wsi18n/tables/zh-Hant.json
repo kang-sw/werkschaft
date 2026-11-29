@@ -4551,7 +4551,7 @@
   "rail.ws.empty.hint": "展開下方未註冊工作區（{0}）以核准現有工作階段資料夾。",
   "rail.ws.empty.sub": "新增 Git 儲存庫或資料夾，即可在此管理工作樹與工作階段。",
   "rail.ws.empty.title": "尚未新增工作區",
-  "rail.ws.forget": "忘記 {0}：僅從清單中移除（資料夾保留）",
+  "rail.ws.forget": "忘記 {0}：僅從清單中移除（資料夾保留） · 長按以確認",
   "rail.ws.known": "{0} 已經是工作區；未做任何變更",
   "rail.ws.known.worktree": "{0} 已經是 {1} 的工作樹；未做任何變更",
   "rail.ws.merged": "{0} 是 {1} 的工作樹，因此現在顯示在 {1} 下",

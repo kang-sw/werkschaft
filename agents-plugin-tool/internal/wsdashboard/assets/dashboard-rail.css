@@ -459,3 +459,14 @@ html.rpop-open .rail .rs.attn .hb::after { animation-play-state: paused; }
   .rail .rail-companion-slot { display: none !important; }
 }
 
+/* Workspace forget x: 1.5s radial hold-to-confirm (WsHoldConfirm), as .drstop.d-stop-unsafe */
+.rail .rforget { position: relative; overflow: hidden; isolation: isolate; }
+.rail .rforget .i { position: relative; z-index: 1; }
+.rail .rforget::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: color-mix(in srgb, var(--wb-fail) 34%, transparent); transform: scale(0); transform-origin: center; opacity: 0; pointer-events: none; z-index: 0; }
+.rail .rforget.d-hold-active, .rail .rforget.d-hold-ready { opacity: 1; }
+.rail .rforget.d-hold-active::before { opacity: 1; animation: d-hold-radial var(--d-hold-dur, 1500ms) linear forwards; }
+.rail .rforget.d-hold-ready { color: var(--wb-card); box-shadow: inset 0 0 0 1.5px var(--wb-fail); }
+.rail .rforget.d-hold-ready::before { background: var(--wb-fail); transform: scale(1); opacity: 1; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .rail .rforget.d-hold-active::before { animation: none; transform: scale(1); opacity: .45; }
+}

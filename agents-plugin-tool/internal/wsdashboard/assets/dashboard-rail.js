@@ -735,7 +735,7 @@
       var forget = t.closest && t.closest(".rforget");
       if (forget) {
         e.preventDefault();
-        railForget(forget);
+        railForgetHint();
         return;
       }
       var rev = t.closest && t.closest(".rrev");
