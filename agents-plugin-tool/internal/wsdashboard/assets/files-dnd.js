@@ -53,8 +53,12 @@
     return true;
   }
 
+  // isCopyKey is Ctrl/Cmd+C. The physical key (e.code "KeyC") counts as well
+  // as the character, which a Korean or other non-Latin layout reports as
+  // another letter ("ㅊ"); a keydown inside an IME composition never counts.
   function isCopyKey(e) {
-    return !!(e && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key || "").toLowerCase() === "c");
+    if (!e || e.isComposing || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return false;
+    return e.code === "KeyC" || String(e.key || "").toLowerCase() === "c";
   }
 
   // canCopy decides whether a keydown e is the explorer's copy-files command.

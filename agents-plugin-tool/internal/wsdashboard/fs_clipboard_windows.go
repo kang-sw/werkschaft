@@ -19,7 +19,8 @@ const (
 	cfHDrop       = 15     // CF_HDROP
 	gmemMoveable  = 0x0002 // GMEM_MOVEABLE
 	hwndMessage   = ^uintptr(2)
-	clipboardOpen = 10 // OpenClipboard attempts, 10 ms apart
+	clipboardOpen = 20 // OpenClipboard attempts, clipboardWait apart (300 ms in all)
+	clipboardWait = 15 * time.Millisecond
 )
 
 var (
@@ -59,26 +60,8 @@ func writeFileClipboard(ctx context.Context, paths []string) error {
 		defer procDestroyWindow.Call(owner)
 	}
 
-	opened := false
-	for i := 0; i < clipboardOpen; i++ {
-		if r, _, _ := procOpenClipboard.Call(owner); r != 0 {
-			opened = true
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-	if !opened {
-		return fmt.Errorf("the clipboard is held by another program")
-	}
-	defer procCloseClipboard.Call()
-
-	if r, _, err := procEmptyClipboard.Call(); r == 0 {
-		return fmt.Errorf("EmptyClipboard: %w", err)
-	}
+	// Build the global block before touching the clipboard, so an allocation
+	// failure never leaves the user's clipboard emptied.
 	mem, _, err := procGlobalAlloc.Call(gmemMoveable, uintptr(len(data)))
 	if mem == 0 {
 		return fmt.Errorf("GlobalAlloc: %w", err)
@@ -93,7 +76,32 @@ func writeFileClipboard(ctx context.Context, paths []string) error {
 	dst := unsafe.Slice((*byte)(*(*unsafe.Pointer)(unsafe.Pointer(&locked))), len(data))
 	copy(dst, data)
 	procGlobalUnlock.Call(mem)
-	// On success the clipboard owns mem; on failure it is still ours.
+
+	// From here mem is ours until SetClipboardData succeeds, then the
+	// clipboard's: free it on every failure before that, never after.
+	opened := false
+	for i := 0; i < clipboardOpen; i++ {
+		if r, _, _ := procOpenClipboard.Call(owner); r != 0 {
+			opened = true
+			break
+		}
+		select {
+		case <-ctx.Done():
+			procGlobalFree.Call(mem)
+			return ctx.Err()
+		case <-time.After(clipboardWait):
+		}
+	}
+	if !opened {
+		procGlobalFree.Call(mem)
+		return fmt.Errorf("the clipboard is held by another program")
+	}
+	defer procCloseClipboard.Call()
+
+	if r, _, err := procEmptyClipboard.Call(); r == 0 {
+		procGlobalFree.Call(mem)
+		return fmt.Errorf("EmptyClipboard: %w", err)
+	}
 	if r, _, err := procSetClipboardData.Call(cfHDrop, mem); r == 0 {
 		procGlobalFree.Call(mem)
 		return fmt.Errorf("SetClipboardData: %w", err)

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -14,10 +15,11 @@ import (
 // toward the desktop or a file manager.
 //
 // It reads as fs/raw reads: the same browsing root (browseRootWith), the
-// same confined open for a LAN viewer and the same local open for a browser
-// on this machine (openViewerFile), which refuses a traversal, a NUL, a
-// directory, a device, a FIFO, a symlink out of the root, and a sensitive
-// path both as written and once resolved. Every refusal answers 404, as the
+// same local open for a browser on this machine (openViewerFile), and the
+// confined open for a LAN viewer with the denylist and secret names added
+// (openDownloadFile). Both refuse a traversal, a NUL, a directory, a device,
+// a FIFO, a symlink out of the root, and a sensitive path both as written and
+// once resolved. Every refusal answers 404, as the
 // other file routes do. The bytes stream from the open handle through
 // http.ServeContent (Range included); the file is never read whole.
 //
@@ -42,7 +44,7 @@ func (d *Daemon) handleFSDownload(w http.ResponseWriter, r *http.Request, replyI
 		fsNotFound(w)
 		return
 	}
-	f, rel, info, ok := openViewerFile(r, deny, root, path)
+	f, rel, info, ok := openDownloadFile(r, deny, root, path)
 	if !ok {
 		fsNotFound(w)
 		return
@@ -58,6 +60,62 @@ func (d *Daemon) handleFSDownload(w http.ResponseWriter, r *http.Request, replyI
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	http.ServeContent(w, r, "", info.ModTime(), f)
+}
+
+// openDownloadFile is openViewerFile with the denylist also held against a
+// LAN viewer. A local browser gets openViewerFile as is. A LAN token holder
+// keeps the confined open, whose check now also refuses, as written and once
+// resolved, a credential location (the daemon's state, provider logins, ~/.ssh
+// and the like, when the root holds one), and a name that usually holds a
+// secret (lanSecretName): unlike the file view, a download hands out the
+// bytes of any file, so a remote holder does not get a workspace's .env, git
+// metadata or private keys through it. The owner on this machine still can.
+func openDownloadFile(r *http.Request, deny *denySet, root, path string) (*os.File, string, os.FileInfo, bool) {
+	if localViewer(r) {
+		return openViewerFile(r, deny, root, path)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, "", nil, false
+	}
+	return openContainedVia(root, path, func(full, real string) bool {
+		return !deny.lexical(full) && !deny.lexical(real) && !deny.identityAtOrAbove(filepath.Dir(real)) &&
+			!lanSecretName(root, full) && !lanSecretName(realRoot, real)
+	}, deny.opened)
+}
+
+// lanSecretName reports whether path, under root, is named like a secret: a
+// segment of it is git metadata or a credential folder, or its base is a dotenv
+// file, a key or certificate store, or a well-known token file. Case does not
+// matter. A root that itself sits under such a folder is not held against its
+// files.
+func lanSecretName(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return true
+	}
+	parts := strings.Split(strings.ToLower(filepath.ToSlash(rel)), "/")
+	for i, p := range parts {
+		switch p {
+		case ".git", ".ssh", ".aws", ".gnupg", ".kube", ".docker":
+			return true
+		}
+		if i < len(parts)-1 {
+			continue
+		}
+		if p == ".env" || strings.HasPrefix(p, ".env.") || strings.HasSuffix(p, ".env") {
+			return true
+		}
+		switch p {
+		case ".netrc", ".npmrc", ".pypirc", ".htpasswd", ".git-credentials", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials.json":
+			return true
+		}
+		switch filepath.Ext(p) {
+		case ".pem", ".key", ".p12", ".pfx", ".kdbx", ".jks", ".keystore":
+			return true
+		}
+	}
+	return false
 }
 
 // downloadType is the media type the file name's extension names, else

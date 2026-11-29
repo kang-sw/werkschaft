@@ -73,6 +73,15 @@ test('files-dnd helpers: names, DownloadURL header, mime, copy key, copy guards'
   assert.equal(D.isCopyKey(key('C', { metaKey: true })), true);
   for (const m of [{}, { ctrlKey: true, shiftKey: true }, { ctrlKey: true, altKey: true }, { shiftKey: true }]) assert.equal(D.isCopyKey(key('c', m)), false);
   assert.equal(D.isCopyKey(key('v', { ctrlKey: true })), false);
+  // A Korean layout reports the C key as "ㅊ": the physical code decides.
+  assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC', ctrlKey: true }), true);
+  assert.equal(D.isCopyKey({ key: 'Process', code: 'KeyC', metaKey: true }), true);
+  assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyV', ctrlKey: true }), false);
+  assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC' }), false, 'no modifier');
+  assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC', ctrlKey: true, shiftKey: true }), false);
+  // A keydown inside an IME composition is never the copy command.
+  assert.equal(D.isCopyKey({ key: 'c', code: 'KeyC', ctrlKey: true, isComposing: true }), false);
+  assert.equal(D.isCopyKey({ key: 'ㅊ', code: 'KeyC', ctrlKey: true, isComposing: true }), false);
   const ok = { focused: true, editable: false, textSelected: false, local: true, count: 2, busy: false };
   const ev = key('c', { ctrlKey: true });
   assert.equal(D.canCopy(ev, ok), true);

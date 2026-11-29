@@ -146,6 +146,61 @@ func TestFSDownloadRefusesSensitivePaths(t *testing.T) {
 	}
 }
 
+// TestFSDownloadLANRefusesSecrets pins the LAN gate: a token holder gets 404
+// for a dotenv file, git metadata, a private key, and a credential folder's
+// file when the root holds one (the denylist), and still downloads a plain
+// file and a source file beside them. A local browser may take the dotenv.
+func TestFSDownloadLANRefusesSecrets(t *testing.T) {
+	f := startPageFixture(t, lanMode)
+	local, lan := fsViewers(t, f)
+	escapeTree(t, f)
+	// The session root is the home, so its .ssh is a denied credential folder.
+	t.Setenv("HOME", f.project)
+	t.Setenv("USERPROFILE", f.project)
+	for _, key := range []string{"GH_CONFIG_DIR", "XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "KUBECONFIG", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "APPDATA"} {
+		t.Setenv(key, "")
+	}
+	secrets := map[string]string{
+		".env":             "DOTENV-SECRET",
+		"app/.env.local":   "DOTENV-SECRET",
+		".git/config":      "GIT-SECRET",
+		"keys/server.pem":  "PEM-SECRET",
+		"keys/id_ed25519":  "KEY-SECRET",
+		".ssh/known_creds": "SSH-SECRET",
+		".ENV":             "DOTENV-SECRET",
+		"sub/.git/HEAD":    "GIT-SECRET",
+		"deploy/prod.env":  "DOTENV-SECRET",
+		"keys/store.p12":   "P12-SECRET",
+	}
+	for p, body := range secrets {
+		writeFile(t, filepath.Join(f.project, filepath.FromSlash(p)), body)
+	}
+	writeFile(t, filepath.Join(f.project, "src", "env.go"), "PLAIN-SOURCE")
+	get := func(v viewer, p string) *httptest.ResponseRecorder {
+		return serve(f.d, v, http.MethodGet, "/s/livesession/fs/download?path="+url.QueryEscape(p), "")
+	}
+	for p := range secrets {
+		if rec := get(lan, p); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "SECRET") {
+			t.Errorf("lan download %q = %d %q, want 404", p, rec.Code, rec.Body.String())
+		}
+	}
+	for p, body := range map[string]string{"notes.txt": "TEXT-INSIDE", "src/env.go": "PLAIN-SOURCE"} {
+		if rec := get(lan, p); rec.Code != http.StatusOK || rec.Body.String() != body {
+			t.Errorf("lan download %q = %d %q, want 200 %q", p, rec.Code, rec.Body.String(), body)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(filepath.Join(f.project, ".git"), filepath.Join(f.project, "gitlink")); err == nil {
+			if rec := get(lan, "gitlink/config"); rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "SECRET") {
+				t.Errorf("lan download through a link to .git = %d %q, want 404", rec.Code, rec.Body.String())
+			}
+		}
+	}
+	if rec := get(local, ".env"); rec.Code != http.StatusOK || rec.Body.String() != "DOTENV-SECRET" {
+		t.Errorf("local download of .env = %d %q, want 200", rec.Code, rec.Body.String())
+	}
+}
+
 // TestFSDownloadNames pins the saved name's escaping: the base name only,
 // no control character or separator, an ASCII fallback that cannot break out
 // of its quotes, and the exact name as an RFC 5987 value.
