@@ -281,7 +281,7 @@
   }
   function attach(field) {
     if (!field || field.wsc) return field && field.wsc;
-    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, composing = false, nextKey = 0, revealFrame = 0;
+    var editor = doc.createElement("div"), text = field.value, ranges = [], selection = [0, 0], seenCaret = false, programmaticFocus = false, composing = false, nextKey = 0, revealFrame = 0;
     var nativeValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value");
     // Board snapshots clone DOM, not expando properties or event handlers.
     if (field.nextElementSibling && field.nextElementSibling.classList.contains("wsc-editor")) field.nextElementSibling.remove();
@@ -399,7 +399,14 @@
       return chip;
     }
     function render() {
-      cache(); editor.textContent = ""; var at = 0;
+      cache();
+      if (!focused(field)) {
+        // Clearing children under a live unfocused Range collapses it to (editor, 0); a later
+        // focus would read that as the caret. The cached selection is authoritative here.
+        var live = window.getSelection();
+        if (live && live.rangeCount && (editor.contains(live.anchorNode) || editor.contains(live.focusNode))) live.removeAllRanges();
+      }
+      editor.textContent = ""; var at = 0;
       ranges.forEach(function (r) {
         editor.appendChild(doc.createTextNode(text.slice(at, r.start)));
         editor.appendChild(capsule(r.kind, r.id, r.label, r.key, r.payload)); at = r.end;
@@ -492,7 +499,7 @@
     });
     field.setSelectionRange = function (a, b) { seenCaret = true; select(a, b); };
     field.setRangeText = function (s, a, b, mode) { var before = valid(text, ranges); replace(s, a, b, mode); changed(before); };
-    field.focus = function () { attrs(); if (!field.hidden && !field.disabled) { if (doc.activeElement === editor) offsets(); seenCaret = true; editor.focus(); select(selection[0], selection[1]); } };
+    field.focus = function () { attrs(); if (!field.hidden && !field.disabled) { if (doc.activeElement === editor) offsets(); seenCaret = true; programmaticFocus = true; try { editor.focus(); } finally { programmaticFocus = false; } select(selection[0], selection[1]); } };
     field.blur = function () { editor.blur(); };
     field.select = function () { field.focus(); select(0, text.length); };
     editor.addEventListener("beforeinput", function (e) {
@@ -557,7 +564,7 @@
         }
       });
     });
-    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function () { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } offsets(); field.dispatchEvent(new Event(type)); }); });
+    ["focus", "blur", "click", "mouseup", "scroll"].forEach(function (type) { editor.addEventListener(type, function () { if (type === "focus") seenCaret = true; if (type === "blur") { rawPasteArmed = false; rawPasteActive = false; } if (!(type === "focus" && programmaticFocus)) offsets(); field.dispatchEvent(new Event(type)); }); });
     editor.addEventListener("paste", function (e) {
       e.stopPropagation();
       var bypass = rawPasteArmed;
