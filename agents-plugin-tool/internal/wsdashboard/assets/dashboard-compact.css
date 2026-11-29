@@ -117,7 +117,7 @@
 }
 
 :root[data-compact="1"] .conv {
-  padding: 10px 10px 8px;
+  padding: 8px 8px 6px;
   gap: 8px;
   font-size: 12.5px;
   line-height: 1.48;
@@ -125,7 +125,7 @@
 
 :root[data-compact="1"] .conv.clive {
   padding-top: 2px;
-  padding-bottom: 14px;
+  padding-bottom: 8px;
 }
 
 /* Messenger-density tonal bubbles */
@@ -170,7 +170,8 @@
   font-size: 12.5px;
 }
 
-:root[data-compact="1"] .msg.fromlead > .d-acts {
+:root[data-compact="1"] .msg.fromlead > .d-acts,
+:root[data-compact="1"] .msg.user > .d-acts {
   right: 4px;
 }
 
@@ -186,6 +187,14 @@
   column-gap: 5px;
   padding: 3px 2px;
   font-size: 11.5px;
+}
+
+/* Trace rows (tools, exec notices, mail) are [arrow][icon][content][time]; the
+   chevron cell is hidden for them (dashboard-conv-trace.css), so the four-cell
+   template must not reserve a fifth or it pushes the time past the feed edge. */
+:root[data-compact="1"] .conv-row:not(.mh),
+:root[data-compact="1"] .au-call-details > summary.au-row.conv-row {
+  grid-template-columns: 12px 14px minmax(0, 1fr) auto;
 }
 
 :root[data-compact="1"] .toolsline .brows,
@@ -246,10 +255,26 @@
   z-index: 30;
 }
 
-/* Jump-to-bottom / steer buttons */
-:root[data-compact="1"] #convo-bottom-btn {
-  right: 10px;
-  bottom: 74px;
+/* Jump-to-bottom / steer-all pills float over the feed's bottom edge. In the
+   column flow they are real flex items, so a negative top margin equal to
+   their height gives them zero net height: no dead band above the composer. */
+:root[data-compact="1"] .dgrid.live > #convo-bottom-btn {
+  align-self: flex-end;
+  margin: -30px 10px 0 0;
+  bottom: 10px;
+}
+
+:root[data-compact="1"] .dgrid.live > .d-convo-steer-all {
+  align-self: flex-start;
+  margin: -28px 0 0 10px;
+  bottom: 10px;
+}
+
+/* The tracker drawer is not part of the Messenger: lifecycle.js never mounts
+   it in a compact frame; this keeps any late handle out of the feed. */
+:root[data-compact="1"] .tk,
+:root[data-compact="1"] .tk .tk-handles {
+  display: none !important;
 }
 
 /* Compact composer: the v3 floating card is dashboard-compact-composer.css

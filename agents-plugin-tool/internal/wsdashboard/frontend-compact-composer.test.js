@@ -79,12 +79,19 @@ function queryAll(root, sel) {
   (function walk(n) { n.children.forEach(k => { if (lists.some(l => matchSel(k, l))) out.push(k); walk(k); }); })(root);
   return out;
 }
+function emitter(o) {
+  o.listeners = {};
+  o.addEventListener = (t, f) => { (o.listeners[t] = o.listeners[t] || []).push(f); };
+  o.removeEventListener = (t, f) => { o.listeners[t] = (o.listeners[t] || []).filter(x => x !== f); };
+  o.fire = (t, ev) => (o.listeners[t] || []).slice().forEach(f => f(Object.assign({ preventDefault() {} }, ev)));
+  return o;
+}
 function makeDoc(win) {
-  const doc = {
+  const doc = emitter({
     defaultView: win || {},
     createElement: t => makeNode(t, doc),
     createElementNS: (ns, t) => makeNode(t, doc)
-  };
+  });
   doc.body = makeNode("body", doc);
   doc.getElementById = id => queryAll(doc.body, "#" + id)[0] || null;
   doc.querySelector = sel => queryAll(doc.body, sel)[0] || null;
@@ -144,7 +151,7 @@ test("badge rail straddles the card top edge out of flow", () => {
   assert.match(css, /\.cbadges\[hidden\]\s*\{[^}]*display:\s*none/);
 });
 
-test("pure helpers: tier, progressive effort, harness code, ring, clamp", () => {
+test("pure helpers: tier, progressive effort, harness code, ring", () => {
   const cc = sandbox();
   assert.equal(cc.compactTier(420), "wide");
   assert.equal(cc.compactTier(360), "medium");
@@ -161,9 +168,6 @@ test("pure helpers: tier, progressive effort, harness code, ring, clamp", () => 
   assert.equal(cc.ringState(65).tone, "warn");
   assert.equal(cc.ringState(91).tone, "fail");
   assert.equal(cc.ringState(null).tone, "unknown");
-  eq(cc.clampSize(100, 100, { width: 1280, height: 800 }), { width: 320, height: 360 });
-  eq(cc.clampSize(9999, 9999, { width: 1920, height: 1200 }), { width: 560, height: 680 });
-  eq(cc.clampSize(9999, 9999, { width: 500, height: 500 }), { width: 476, height: 476 });
 });
 
 test("model name keeps its suffix with a leading ellipsis (LTR)", () => {
@@ -278,10 +282,18 @@ function resizeRig(viewport, stored) {
   const writes = [];
   const storage = {
     getItem: k => (k in store ? store[k] : null),
-    setItem: (k, v) => { store[k] = v; writes.push(v); }
+    setItem: (k, v) => { store[k] = v; writes.push(v); },
+    removeItem: k => { delete store[k]; }
   };
   const frames = [];
-  const win = { innerWidth: viewport.width, innerHeight: viewport.height, localStorage: storage };
+  const win = emitter({ innerWidth: viewport.width, innerHeight: viewport.height, localStorage: storage });
+  // a stand-in MutationObserver: mutate() reports a popup attribute change
+  const observers = [];
+  win.MutationObserver = function (cb) {
+    const ob = { cb, live: false, observe() { ob.live = true; }, disconnect() { ob.live = false; } };
+    observers.push(ob);
+    return ob;
+  };
   let side = "left";
   const globals = { wsT: undefined };
   const g = load(["dashboard-compact-composer.js", "dashboard-companion-messenger-resize.js"], globals);
@@ -293,7 +305,8 @@ function resizeRig(viewport, stored) {
   });
   const grip = e => popup.children.find(c => c.dataset.edge === e);
   const flush = () => frames.splice(0).forEach(f => f());
-  return { api, popup, sizes, writes, frames, grip, flush, win, setSide: v => { side = v; } };
+  const mutate = () => observers.filter(o => o.live).forEach(o => o.cb([]));
+  return { api, popup, sizes, writes, store, frames, grip, flush, win, doc, observers, mutate, setSide: v => { side = v; } };
 }
 
 test("resize: grips on top edge, outer side and corner", () => {
@@ -310,14 +323,14 @@ test("resize: a drag is rAF-coalesced, clamped, and persists once on pointerup",
   assert.equal(r.frames.length, 1, "fifty pointer moves queue one frame");
   assert.equal(r.writes.length, 0, "no disk write while dragging");
   r.flush();
-  eq(r.api.size(), { width: 560, height: 680 }, "clamped at the maximum");
+  eq(r.api.size(), { width: 760, height: 680 }, "clamped at the maximum (760 wide, 85% of the viewport tall)");
   g.fire("pointermove", { clientX: -5000, clientY: 5000 });
   r.flush();
-  eq(r.api.size(), { width: 320, height: 360 }, "clamped at the minimum");
+  eq(r.api.size(), { width: 320, height: 340 }, "clamped at the minimum");
   assert.equal(r.writes.length, 0);
   g.fire("pointerup", { clientX: -5000, clientY: 5000 });
   assert.equal(r.writes.length, 1, "one write on drag end");
-  eq(JSON.parse(r.writes[0]), { width: 320, height: 360 });
+  eq(JSON.parse(r.writes[0]), { width: 320, height: 340 });
 });
 
 test("resize: the top edge changes height only, the side width only", () => {
@@ -337,7 +350,7 @@ test("resize: the top edge changes height only, the side width only", () => {
 
 test("resize: stays inside a small viewport and restores the stored size", () => {
   const small = resizeRig({ width: 400, height: 500 }, { width: 560, height: 680 });
-  eq(small.api.size(), { width: 376, height: 476 });
+  eq(small.api.size(), { width: 376, height: 425 });
   const big = resizeRig({ width: 1600, height: 1000 }, { width: 500, height: 620 });
   eq(big.api.size(), { width: 500, height: 620 });
   const junk = resizeRig({ width: 1600, height: 1000 }, { width: "x", height: -1 });
@@ -432,7 +445,7 @@ test("resize: cancel, zero-delta and fully clamped drags write nothing", () => {
   g.fire("pointerdown", { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
   g.fire("pointerup", { clientX: 10, clientY: 10, pointerId: 2 });
   assert.equal(r.writes.length, 0, "a plain click");
-  const max = resizeRig({ width: 1280, height: 800 }, { width: 560, height: 680 });
+  const max = resizeRig({ width: 1280, height: 800 }, { width: 760, height: 680 });
   const mg = max.grip("corner");
   mg.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
   mg.fire("pointermove", { clientX: 200, clientY: -200, pointerId: 1 });
@@ -447,11 +460,161 @@ test("resize: refit re-clamps after the viewport shrinks, without persisting", (
   eq(r.api.size(), { width: 560, height: 680 });
   r.win.innerWidth = 400; r.win.innerHeight = 500;
   r.api.refit();
-  eq(r.api.size(), { width: 376, height: 476 });
-  eq(r.sizes, [{ width: 376, height: 476 }]);
+  eq(r.api.size(), { width: 376, height: 425 });
+  eq(r.sizes, [{ width: 376, height: 425 }]);
   assert.equal(r.writes.length, 0);
   r.api.refit();
   assert.equal(r.sizes.length, 1, "an unchanged refit does not notify");
+  r.win.innerWidth = 1280; r.win.innerHeight = 800;
+  r.api.refit();
+  eq(r.api.size(), { width: 560, height: 680 }, "the preferred size returns when the viewport grows back");
+  assert.equal(r.writes.length, 0, "refits never write");
+});
+
+test("resize: a user resize in a small viewport becomes the new preferred size", () => {
+  const r = resizeRig({ width: 700, height: 500 }, { width: 760, height: 680 });
+  eq(r.api.size(), { width: 676, height: 425 });
+  r.grip("side").fire("keydown", { key: "ArrowLeft" });
+  eq(r.api.size(), { width: 660, height: 425 });
+  eq(JSON.parse(r.writes.at(-1)), { width: 660, height: 425 }, "the stored size is the user's choice, not the old stale one");
+  r.win.innerWidth = 1280; r.win.innerHeight = 800;
+  r.api.refit();
+  eq(r.api.size(), { width: 660, height: 425 });
+});
+
+test("resize: a drag never leaves ws-cm-resizing behind (blur, Escape, pointer end elsewhere, closing)", () => {
+  const start = () => {
+    const r = resizeRig({ width: 1280, height: 800 });
+    const g = r.grip("corner");
+    g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+    g.fire("pointermove", { clientX: 40, clientY: -40, pointerId: 1 });
+    r.flush();
+    assert.ok(r.popup.classList.contains("ws-cm-resizing"));
+    return r;
+  };
+  const clear = r => assert.ok(!r.popup.classList.contains("ws-cm-resizing") && !(r.doc.listeners.pointerup || []).length && !(r.win.listeners.blur || []).length, "class and temporary listeners are gone");
+  let r = start();
+  r.win.fire("blur", {});
+  clear(r);
+  assert.equal(r.writes.length, 0, "blur aborts without writing");
+  r = start();
+  r.doc.fire("keydown", { key: "Escape" });
+  clear(r);
+  r = start();
+  r.doc.fire("pointerup", { pointerId: 1 });
+  clear(r);
+  assert.equal(r.writes.length, 1, "a pointerup that missed the grip still commits");
+  r = start();
+  r.doc.fire("pointercancel", { pointerId: 1 });
+  clear(r);
+  r = start();
+  r.popup.classList.add("is-closed");
+  r.mutate();
+  clear(r);
+  assert.ok(r.observers.every(o => !o.live), "the observer is disconnected");
+  r = start();
+  r.popup.hidden = true;
+  r.mutate();
+  clear(r);
+  r = start();
+  r.mutate();
+  assert.ok(r.popup.classList.contains("ws-cm-resizing"), "an unrelated attribute change keeps the drag");
+  r.api.destroy();
+  clear(r);
+});
+
+test("resize: phone-width viewports (<= 640px) show a fixed sheet: no drag, steps or reset", () => {
+  const r = resizeRig({ width: 640, height: 800 }, { width: 500, height: 600 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+  assert.ok(!r.popup.classList.contains("ws-cm-resizing"));
+  g.fire("keydown", { key: "ArrowRight" });
+  g.fire("keydown", { key: "Home" });
+  g.fire("dblclick", {});
+  eq(r.api.size(), { width: 500, height: 600 });
+  assert.equal(r.writes.length, 0);
+  assert.equal(r.store["ws.companion.messenger.size"], JSON.stringify({ width: 500, height: 600 }));
+  r.win.innerWidth = 641;
+  g.fire("keydown", { key: "ArrowRight" });
+  eq(r.api.size(), { width: 516, height: 600 }, "resizing works again just above the sheet breakpoint");
+});
+
+test("resize: the focus-visible grip tints the ink, never a background (no solid corner square)", () => {
+  const css = read("dashboard-companion-messenger.css");
+  assert.match(css, /\.ws-cm-grip:focus-visible\s*\{\s*--ws-cm-grip-ink:\s*var\(--wb-primary\)/);
+  assert.doesNotMatch(css, /\.ws-cm-grip:focus-visible::after\s*\{[^}]*background/);
+  assert.match(css, /\[data-edge="corner"\]::after\s*\{[^}]*background:\s*none;[^}]*box-shadow:\s*inset -2px 2px 0 var\(--ws-cm-grip-ink\)/);
+  assert.match(css, /\[data-edge="corner"\]\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px/, "the corner hit box stays clear of the header's close button");
+});
+
+test("resize: <= 640px renders a full-width bottom sheet without caret or grips", () => {
+  const css = read("dashboard-companion-messenger.css");
+  const m = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n/);
+  assert.ok(m, "a 640px sheet media block exists");
+  assert.match(m[1], /\.ws-cm-popup\s*\{[^}]*left:\s*8px !important;[^}]*right:\s*8px !important;[^}]*top:\s*auto !important;[^}]*width:\s*auto !important;[^}]*height:[^;]*!important/);
+  assert.match(m[1], /\.ws-cm-caret,\s*\.ws-cm-grip\s*\{\s*display:\s*none/);
+});
+
+test("resize: limits are 320..760 wide and 340..85% of the viewport tall", () => {
+  const wide = resizeRig({ width: 1920, height: 1200 }, { width: 9999, height: 9999 });
+  eq(wide.api.size(), { width: 760, height: 1020 });
+  const tall = resizeRig({ width: 1280, height: 900 }, { width: 100, height: 100 });
+  eq(tall.api.size(), { width: 320, height: 340 });
+  const phone = resizeRig({ width: 390, height: 844 }, { width: 9999, height: 9999 });
+  eq(phone.api.size(), { width: 366, height: 717 }, "vw-24 wide, 85vh tall");
+});
+
+test("resize: a double click (or Home) resets the grip's axis and forgets a default size", () => {
+  const r = resizeRig({ width: 1280, height: 800 }, { width: 600, height: 620 });
+  r.grip("top").fire("dblclick", {});
+  eq(r.api.size(), { width: 600, height: 540 }, "the top grip resets the height only");
+  assert.equal(JSON.parse(r.writes.at(-1)).height, 540);
+  r.grip("side").fire("dblclick", {});
+  eq(r.api.size(), { width: 360, height: 540 }, "the side grip resets the width only");
+  assert.equal(r.store["ws.companion.messenger.size"], undefined, "the default size is not kept in storage");
+  r.grip("corner").fire("keydown", { key: "ArrowUp" });
+  r.grip("corner").fire("keydown", { key: "ArrowRight" });
+  eq(r.api.size(), { width: 376, height: 556 });
+  r.grip("corner").fire("dblclick", {});
+  eq(r.api.size(), { width: 360, height: 540 }, "the corner resets both");
+  assert.equal(r.store["ws.companion.messenger.size"], undefined);
+  r.grip("corner").fire("keydown", { key: "ArrowUp" });
+  r.grip("corner").fire("keydown", { key: "Home" });
+  eq(r.api.size(), { width: 360, height: 540 }, "Home resets from the keyboard");
+});
+
+test("resize: the Brain frame is shielded from pointer events while dragging", () => {
+  const css = read("dashboard-companion-messenger.css");
+  assert.match(css, /\.ws-cm-resizing \.ws-cm-frame\s*\{[^}]*pointer-events:\s*none/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.ws-cm-grip::after/);
+  assert.match(css, /\.ws-cm-grip:hover::after,[^{]*\.ws-cm-resizing \.ws-cm-grip::after\s*\{\s*opacity:\s*1/);
+  const r = resizeRig({ width: 1280, height: 800 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+  assert.ok(r.popup.classList.contains("ws-cm-resizing"), "the class that carries the shield is set for the whole drag");
+  g.fire("pointerup", { pointerId: 1 });
+  assert.ok(!r.popup.classList.contains("ws-cm-resizing"));
+});
+
+// --- the Messenger Brain frame: ring, tracker, margins -----------------------------
+test("compact frame: the ctx region is a content-sized cell, never a size container", () => {
+  const css = read("dashboard-compact-composer.css");
+  assert.match(css, /\[data-region="ctx"\]\s*\{[^}]*container-type:\s*normal/);
+  assert.match(css, /\.composer \.sb\.sb-top\s*\{[^}]*flex-wrap:\s*nowrap/);
+});
+
+test("compact frame: the tracker drawer never mounts and the jump pills cost no height", () => {
+  const life = read("dashboard-lifecycle.js");
+  assert.match(life, /if \(!shell && !compact\) trackerStart\(\)/);
+  assert.match(read("dashboard-tracker-palette.js"), /if \(compact \|\| !window\.WsTracker/);
+  const css = read("dashboard-compact.css");
+  assert.match(read("dashboard-drawer.js"), /var drawer = compact \? null : \$\("drawer"\)/);
+  assert.match(read("dashboard-tracker-palette.js"), /function tkSearch\(\) \{\s*if \(compact\) return;/);
+  assert.match(css, /:root\[data-compact="1"\] \.tk,\s*:root\[data-compact="1"\] \.tk \.tk-handles\s*\{\s*display:\s*none !important/);
+  assert.match(css, /\.conv-row:not\(\.mh\),[^{]*\{\s*grid-template-columns:\s*12px 14px minmax\(0, 1fr\) auto/, "trace rows use the four-cell template");
+  assert.match(css, /\.msg\.user > \.d-acts\s*\{\s*right:\s*4px/);
+  assert.match(css, /#convo-bottom-btn\s*\{[^}]*margin:\s*-30px 10px 0 0/);
+  assert.match(css, /\.d-convo-steer-all\s*\{[^}]*margin:\s*-28px 0 0 10px/);
 });
 
 // --- adoptReal: restyle the session page's own composer -------------------------

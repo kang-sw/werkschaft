@@ -144,8 +144,8 @@ async function run(theme) {
       await page.waitForTimeout(60);
       await page.mouse.up();
       let box = await pop.boundingBox();
-      assert.ok(box.width <= 560.5 && box.height <= 680.5, `max clamp, got ${box.width}x${box.height}`);
-      assert.ok(box.width >= 559 && box.height >= 679, `grew to the maximum, got ${box.width}x${box.height}`);
+      assert.ok(box.width <= 760.5 && box.height <= 765.5, `max clamp, got ${box.width}x${box.height}`);
+      assert.ok(box.width >= 759 && box.height >= 764, `grew to the maximum, got ${box.width}x${box.height}`);
       assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= await page.evaluate(() => innerWidth) + 0.5, 'inside the viewport');
       assert.equal(await page.evaluate(() => window.__writes.length), 1, 'one write at drag end');
       if (shots) await page.screenshot({ path: path.join(shots, `messenger-${theme}-max-${width}.png`) });
@@ -173,7 +173,8 @@ async function run(theme) {
       await page.setViewportSize({ width: 420, height: 520 });
       await page.waitForTimeout(120);
       const vbox = await pop.boundingBox();
-      assert.ok(vbox.width <= 420 - 24 + 0.5 && vbox.height <= 520 - 24 + 0.5, `refit inside the viewport, got ${vbox.width}x${vbox.height}`);
+      // <= 640px wide the popup is the bottom sheet: 8px side margins, 112px of room above
+      assert.ok(vbox.width <= 420 - 16 + 0.5 && vbox.height <= 520 - 112 + 0.5, `refit inside the viewport, got ${vbox.width}x${vbox.height}`);
       assert.equal(await page.evaluate(() => window.__writes.length), 1, 'refit never persists');
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForTimeout(120);
@@ -186,7 +187,7 @@ async function run(theme) {
       await page.mouse.move(sx - 700, sy + 700, { steps: 6 });
       await page.mouse.up();
       box = await pop.boundingBox();
-      assert.ok(Math.abs(box.width - 320) <= 1 && Math.abs(box.height - 360) <= 1, `min clamp, got ${box.width}x${box.height}`);
+      assert.ok(Math.abs(box.width - 320) <= 1 && Math.abs(box.height - 340) <= 1, `min clamp, got ${box.width}x${box.height}`);
       const small = await page.evaluate(() => {
         const ccEl = document.querySelector('.ws-cm-popup .ccomp'), p = document.querySelector('.ws-cm-popup');
         return { cardOverflow: ccEl.scrollWidth > ccEl.clientWidth + 1, popOverflow: p.scrollWidth > p.clientWidth + 1, tier: ccEl.dataset.tier };

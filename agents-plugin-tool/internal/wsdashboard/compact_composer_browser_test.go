@@ -13,8 +13,8 @@ import (
 // Messenger panel and the Tracker chat card) in headless Chromium at 320px and
 // 560px: idle badges cost 0px, the active rail straddles the card's top edge,
 // the model name keeps its suffix, effort shortens progressively, the context
-// ring is 18px, nothing overflows, and the panel resizes within 320-560 x
-// 360-680 with a single storage write per drag.
+// ring is 18px, nothing overflows, and the panel resizes within 320-760 x
+// 340-85vh with a single storage write per drag.
 func TestCompactComposerBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Playwright browser tests")
