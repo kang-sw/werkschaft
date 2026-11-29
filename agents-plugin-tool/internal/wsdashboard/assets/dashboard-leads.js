@@ -325,10 +325,6 @@
   var harnessNotices = new Set();
   function harnessDraw(st) {
     var c = !leadGone(st) && st.capabilities, lines = [];
-    if (c && c.unverified) {
-      var range = c.oldest && c.newest && c.oldest !== c.newest ? c.oldest + "\u2013" + c.newest : String(c.newest || c.oldest || c.profile_version || "");
-      lines.push(wsT("js.lead.harness.unverified", c.version ? String(c.version) : wsT("js.lead.harness.unreported"), range, String(c.profile_version || "")));
-    }
     if (c && Array.isArray(c.demoted) && c.demoted.length) lines.push(wsT("js.lead.harness.demoted", c.demoted.map(String).join(", ")));
     if (!lines.length || !window.WsToast) return;
     var key = lines.join(" ");
