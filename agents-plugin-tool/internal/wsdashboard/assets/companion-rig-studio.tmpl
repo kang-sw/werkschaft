@@ -24,6 +24,10 @@
     <span class="rs-kitchip" id="kitChip" hidden></span>
     <span class="rs-sumbadge" id="sumBadge" hidden></span>
     <span class="rs-grow"></span>
+    <span class="rs-undo-grp" role="group" aria-label="{{t "js.companion.rig_studio.history_group"}}">
+      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnUndo" title="{{t "js.companion.rig_studio.undo_title"}}" aria-label="{{t "js.companion.rig_studio.undo"}}" disabled>↶</button>
+      <button type="button" class="rs-tbtn rs-tbtn-icon" id="btnRedo" title="{{t "js.companion.rig_studio.redo_title"}}" aria-label="{{t "js.companion.rig_studio.redo"}}" disabled>↷</button>
+    </span>
     <input type="file" id="vrmaFileInput" class="rs-sr-only" accept=".vrma" tabindex="-1">
     <button type="button" class="rs-tbtn" id="btnImport" disabled>↥ {{t "js.companion.rig_studio.import_vrma"}}</button>
     <button type="button" class="rs-tbtn" id="btnExport" disabled>↧ {{t "js.companion.rig_studio.export_json"}}</button>

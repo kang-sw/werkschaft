@@ -143,6 +143,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .rs-tbtn.primary { background: var(--wb-primary); color: var(--wb-primary-fg); font-weight: 750; }
 .rs-tbtn.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .rs-tbtn.danger { background: color-mix(in srgb, var(--wb-fail) 16%, var(--wb-card)); color: var(--wb-fail); }
+.rs-undo-grp { display: inline-flex; align-items: center; gap: 4px; }
+.rs-tbtn-icon { width: 28px; padding: 0; justify-content: center; font-size: 14px; }
 .rs-tbtn .rs-cnt {
   font-size: 11px; font-weight: 800; padding: 0 6px; border-radius: 999px;
   background: rgb(12 20 36 / .2); font-variant-numeric: tabular-nums;
@@ -264,13 +266,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .rs-seg {
   display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 10px;
-  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
-  backdrop-filter: blur(8px); box-shadow: var(--wb-shadow-hi);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
 }
 .rs-seg-btn {
   width: 30px; height: 30px; border-radius: 10px; display: grid; place-items: center;
-  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
-  backdrop-filter: blur(8px); box-shadow: var(--wb-shadow-hi);
+  background: var(--wb-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
   font-size: 14px; color: var(--wb-muted-fg);
 }
 .rs-seg-btn:hover { color: var(--wb-fg); background: var(--wb-muted); }
@@ -297,9 +299,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .rs-hint {
   font-size: 11.5px; color: var(--wb-muted-fg); padding: 4px 10px; border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-card) 74%, transparent); backdrop-filter: blur(6px); white-space: nowrap;
+  background: var(--wb-card); box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wb-line); white-space: nowrap;
 }
-.rs-viewport[data-theme="light"] .rs-hint { color: #3d424b; background: rgb(255 255 255 / .72); }
+.rs-viewport[data-theme="light"] .rs-hint { color: var(--wb-muted-fg); background: var(--wb-card); }
 
 .rs-toast {
   position: absolute; left: 50%; bottom: 52px; transform: translate(-50%, 8px); z-index: 20;
@@ -379,7 +381,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 .rs-kfc:hover .rs-kx { display: grid; }
 .rs-kfc .rs-kx:hover { background: var(--wb-fail); color: #fff; }
-.rs-playhead { position: absolute; top: 0; bottom: 0; width: 0; z-index: 4; pointer-events: none; }
+.rs-playhead { position: absolute; left: 0; top: 0; bottom: 0; width: 0; z-index: 4; pointer-events: none; will-change: transform; }
 .rs-playhead::before { content: ""; position: absolute; left: -1px; top: 20px; bottom: 0; width: 2px; background: var(--wb-hot); opacity: .88; }
 .rs-playhead::after { content: ""; position: absolute; left: -5px; top: 13px; width: 10px; height: 8px; border-radius: 2px 2px 5px 5px; background: var(--wb-hot); }
 

@@ -25,6 +25,8 @@
     tr,
     ui,
     state,
+    history,
+    measureTimelineMetrics,
     showToast,
     showBanner,
     hideBanner,
@@ -46,13 +48,103 @@
     renderTimeline,
     updateTimelineTimeReadout,
     ensureKf,
+    resetSentinelToBuiltin,
     renderInspector,
+    syncInspectorValues,
     renderExpoStrip
   } = S;
 
   let stage = null;
   let broadcast = null;
+  let inspectorSyncRaf = 0;
   try { if (typeof BroadcastChannel === "function") broadcast = new BroadcastChannel("ws-companion-packs"); } catch (_) {}
+
+  function scheduleInspectorSync() {
+    if (inspectorSyncRaf || state.inspectorTab !== "rig") return;
+    inspectorSyncRaf = requestAnimationFrame(() => {
+      inspectorSyncRaf = 0;
+      syncInspectorValues?.();
+    });
+  }
+
+  function isTextEditingTarget(target) {
+    if (!target || typeof target !== "object") return false;
+    if (target.isContentEditable) return true;
+    const tag = String(target.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+      const type = String(target.type || "text").toLowerCase();
+      return type !== "range" && type !== "checkbox" && type !== "radio" && type !== "button" && type !== "submit";
+    }
+    return false;
+  }
+
+  function inferItemPropId(item, kfIdx) {
+    if (item?.prop === "laptop" || item?.prop === "smartphone") return item.prop;
+    if (item?.clip?.prop?.id === "laptop" || item?.clip?.prop?.id === "smartphone") return item.clip.prop.id;
+    const kf = item?.clip?.keyframes?.[kfIdx] || item?.clip?.keyframes?.[0];
+    const ta = kf?.target_attach;
+    if (ta && typeof ta === "object") {
+      for (const spec of Object.values(ta)) {
+        const sp = String(spec?.space || "");
+        if (sp.startsWith("prop:smartphone")) return "smartphone";
+        if (sp.startsWith("prop:laptop")) return "laptop";
+      }
+    }
+    return "";
+  }
+
+  function syncStageProp(propId) {
+    state.propId = propId === "laptop" || propId === "smartphone" ? propId : "none";
+    for (const b of ui.segProp.querySelectorAll("button")) b.classList.toggle("on", b.dataset.prop === state.propId);
+    stage?.setProp(state.propId);
+  }
+
+  function applyHistoryStep(dir) {
+    if (state.saving || !state.packInfo || !ui.errorSec.hidden) return false;
+    const prevKey = state.selectedKey;
+    const res = dir === "redo" ? history.redo() : history.undo();
+    if (!res) return false;
+    if (res.kind === "calibration") {
+      stage?.setCalibration(state.calibration);
+      if (state.inspectorTab === "rig") renderInspector();
+      syncTopBar();
+      evaluateCurrentPose();
+      return true;
+    }
+    const wantKey = res.selection?.selectedKey || res.key || state.selectedKey || "idle";
+    if (wantKey && state.items.has(wantKey)) state.selectedKey = wantKey;
+    else if (!state.items.has(state.selectedKey)) state.selectedKey = "idle";
+
+    const item = getSelectedItem();
+    if (prevKey !== state.selectedKey) {
+      setPlaying(false);
+      if (item?.kind !== "vrma") stage?.stopVrma();
+      else if (item.vrmaBuffer && stage) {
+        Promise.resolve(stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop)).catch(err => {
+          showBanner(err?.message || tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
+        });
+      }
+    }
+    if (item?.kind === "clip" && item.clip?.keyframes?.length) {
+      const wantKf = Number.isInteger(res.selection?.selectedKfIdx) ? res.selection.selectedKfIdx : state.selectedKfIdx;
+      state.selectedKfIdx = Math.max(0, Math.min(wantKf, item.clip.keyframes.length - 1));
+      const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
+      state.playTime = Math.max(0, Math.min(dur, state.playTime));
+    } else {
+      state.selectedKfIdx = 0;
+    }
+    const wantProp = inferItemPropId(item, state.selectedKfIdx);
+    syncStageProp(wantProp || state.propId);
+    if (item?.kind === "vrma") stage?.setVrmaLoop?.(!!item.loop);
+    renderRail();
+    renderTimeline();
+    renderInspector();
+    renderExpoStrip();
+    syncTopBar();
+    evaluateCurrentPose();
+    return true;
+  }
 
   function notifyBroadcast(packId, rev) {
     try { broadcast?.postMessage({ type: "companion-packs-changed", pack: packId, rev }); } catch (_) {}
@@ -60,6 +152,7 @@
 
   async function saveAllDirty() {
     if (state.saving || !state.packInfo) return;
+    history.flushPendingTx();
     const dirty = dirtyItems();
     for (const it of dirty) {
       if (!it.isSentinel) {
@@ -93,8 +186,8 @@
         if (data?.pack?.rev) state.rev = data.pack.rev;
         if (data?.pack) state.packInfo = data.pack;
         it.saved = true;
-        it.dirty = false;
         it.rawEntry = body.entry;
+        history.recordSavedItem(it);
       }
       if (state.calibrationDirty) {
         const resp = await fetch("/api/companion/packs/" + encodeURIComponent(state.packInfo.id) + "/calibration", {
@@ -114,7 +207,7 @@
         }
         if (data?.pack?.rev) state.rev = data.pack.rev;
         if (data?.pack) state.packInfo = data.pack;
-        state.calibrationDirty = false;
+        history.recordSavedCalibration(state.calibration);
       }
       notifyBroadcast(state.packInfo.id, state.rev);
       showToast(tr("js.companion.rig_studio.toast.saved"));
@@ -147,10 +240,14 @@
       }
       if (data?.pack?.rev) state.rev = data.pack.rev;
       if (data?.pack) state.packInfo = data.pack;
+      history.pruneKey(item.key);
       if (item.isSentinel) {
-        item.saved = false; item.dirty = false; item.kind = "builtin"; item.clip = null; item.vrmaBuffer = null;
+        resetSentinelToBuiltin(item);
+        item.dirty = false;
+        history.recordSavedItem(item);
       } else {
         state.items.delete(item.key);
+        history.removeSavedItem(item.key);
         state.selectedKey = "idle";
       }
       notifyBroadcast(state.packInfo.id, state.rev);
@@ -226,6 +323,16 @@
     });
     state.calibration = res.calibration;
     state.calibrationDirty = res.calibrationDirty;
+    if (!opts?.preserveDirty) {
+      history.reset();
+      history.syncSavedBaselinesFromCurrent();
+    } else {
+      if (opts?.replaceKey) history.pruneKey(opts.replaceKey);
+      for (const it of state.items.values()) {
+        if (!it.dirty) history.recordSavedItem(it);
+      }
+      if (!state.calibrationDirty) history.recordSavedCalibration(state.calibration);
+    }
   }
 
   async function reloadPackCatalogOnly(focusKey, opts) {
@@ -304,16 +411,34 @@
           applyMode(mode);
           if (state.inspectorTab === "rig") renderInspector();
         },
+        onGizmoDragState: dragging => {
+          if (dragging) {
+            if (state.mode === "prop") {
+              history.beginTx({ kind: "calibration" });
+            } else {
+              const item = getSelectedItem();
+              if (item && item.kind === "clip" && item.clip) {
+                history.beginTx({ kind: "item", key: item.key });
+              }
+            }
+          } else {
+            history.commitTx();
+            syncTopBar();
+            if (state.inspectorTab === "rig") syncInspectorValues?.();
+          }
+        },
         onGizmoDrag: ev => {
           const item = getSelectedItem();
           if (ev.kind === "prop") {
             if (!state.calibration.props) state.calibration.props = {};
             if (!state.calibration.props[ev.propId]) state.calibration.props[ev.propId] = { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
             state.calibration.props[ev.propId].offset = ev.offset;
-            state.calibrationDirty = true;
+            const wasDirty = state.calibrationDirty;
+            history.syncCalibrationDirty();
             stage.setCalibration(state.calibration);
-            syncTopBar();
+            if (state.calibrationDirty !== wasDirty) syncTopBar();
             evaluateCurrentPose();
+            scheduleInspectorSync();
             return;
           }
           if (!item || item.kind !== "clip" || !item.clip) return;
@@ -322,10 +447,11 @@
           if (ev.kind === "ik") kf.hands[ev.side].ik = ev.value;
           else if (ev.kind === "pole") kf.hands[ev.side].pole = ev.value;
           else if (ev.kind === "look") { kf.head.yaw_deg = ev.value.yaw_deg; kf.head.pitch_deg = ev.value.pitch_deg; }
-          item.dirty = true;
-          syncTopBar();
+          const wasDirty = item.dirty;
+          history.syncItemDirty(item);
+          if (item.dirty !== wasDirty) syncTopBar();
           evaluateCurrentPose();
-          if (state.inspectorTab === "rig") renderInspector();
+          scheduleInspectorSync();
         },
         onPlayStep: (dtOrTime, vrmaFinished, kind) => {
           const item = getSelectedItem();
@@ -416,10 +542,12 @@
     ui.btnLoop.addEventListener("click", () => {
       const item = getSelectedItem();
       if (!item || item.kind === "builtin") return;
-      item.loop = !item.loop;
-      if (item.clip) item.clip.loop = item.loop;
-      if (item.kind === "vrma") stage?.setVrmaLoop?.(item.loop);
-      item.dirty = true;
+      history.runTx({ kind: "item", key: item.key }, () => {
+        item.loop = !item.loop;
+        if (item.clip) item.clip.loop = item.loop;
+        if (item.kind === "vrma") stage?.setVrmaLoop?.(item.loop);
+        history.syncItemDirty(item);
+      });
       renderTimeline(); syncTopBar();
     });
     ui.pSpeed.addEventListener("click", () => {
@@ -429,43 +557,60 @@
     ui.pDur.addEventListener("click", () => {
       const item = getSelectedItem();
       if (!item || item.kind !== "clip" || !item.clip) return;
-      const cur = Number(item.clip.duration_s) || 1.4;
-      const idx = DURATION_PRESETS.findIndex(d => Math.abs(d - cur) < 0.05);
-      const next = DURATION_PRESETS[(idx + 1) % DURATION_PRESETS.length];
-      rescaleClipDuration(item.clip, next);
-      item.duration_s = next;
-      state.playTime = Math.min(state.playTime, next);
-      item.dirty = true;
+      history.runTx({ kind: "item", key: item.key }, () => {
+        const cur = Number(item.clip.duration_s) || 1.4;
+        const idx = DURATION_PRESETS.findIndex(d => Math.abs(d - cur) < 0.05);
+        const next = DURATION_PRESETS[(idx + 1) % DURATION_PRESETS.length];
+        rescaleClipDuration(item.clip, next);
+        item.duration_s = next;
+        state.playTime = Math.min(state.playTime, next);
+        history.syncItemDirty(item);
+      });
       renderTimeline(); syncTopBar(); evaluateCurrentPose();
     });
     ui.pEase.addEventListener("click", () => {
       const item = getSelectedItem();
       if (!item || item.kind !== "clip" || !item.clip) return;
-      const idx = EASING_OPTIONS.indexOf(item.clip.easing || "ease_in_out");
-      item.clip.easing = EASING_OPTIONS[(idx + 1) % EASING_OPTIONS.length];
-      item.dirty = true;
+      history.runTx({ kind: "item", key: item.key }, () => {
+        const idx = EASING_OPTIONS.indexOf(item.clip.easing || "ease_in_out");
+        item.clip.easing = EASING_OPTIONS[(idx + 1) % EASING_OPTIONS.length];
+        history.syncItemDirty(item);
+      });
       renderTimeline(); syncTopBar(); evaluateCurrentPose();
     });
     ui.btnSnap.addEventListener("click", () => {
       const item = getSelectedItem();
       if (!item || item.kind !== "clip" || !item.clip) return;
       const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
-      const res = addKeyframeSnapshot(item.clip, state.playTime, sample);
-      if (!res.ok) { showToast(tr("js.companion.rig_studio.err.max_kf")); return; }
-      state.selectedKfIdx = res.index;
-      item.dirty = true;
+      let res = null;
+      history.beginTx({ kind: "item", key: item.key });
+      try {
+        res = addKeyframeSnapshot(item.clip, state.playTime, sample);
+        if (!res.ok) {
+          history.cancelTx();
+          showToast(tr("js.companion.rig_studio.err.max_kf"));
+          return;
+        }
+        state.selectedKfIdx = res.index;
+        history.syncItemDirty(item);
+        history.commitTx({ nextKey: item.key, selectedKey: item.key, selectedKfIdx: res.index });
+      } catch (err) {
+        history.cancelTx();
+        throw err;
+      }
       renderTimeline(); renderInspector(); syncTopBar(); evaluateCurrentPose();
     });
 
-    // Scrubber pointer drag on track
+    // Scrubber pointer drag on track (cache lane rect on pointerdown to avoid per-move reflows)
     let scrubbing = false;
+    let scrubLaneLeft = 0;
+    let scrubLaneWidth = 0;
     const scrubAt = clientX => {
       const item = getSelectedItem();
       if (!item || (item.kind !== "clip" && item.kind !== "vrma")) return;
-      const rect = ui.lane.getBoundingClientRect();
-      if (!rect.width) return;
+      if (!scrubLaneWidth) return;
       const dur = Number(item.clip?.duration_s || item.duration_s || 1.4);
-      const u = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      const u = Math.max(0, Math.min(1, (clientX - scrubLaneLeft) / scrubLaneWidth));
       state.playTime = Number((u * dur).toFixed(2));
       updateTimelineTimeReadout(dur);
       if (item.kind === "vrma") stage?.seekVrma(state.playTime);
@@ -473,6 +618,10 @@
     };
     ui.track.addEventListener("pointerdown", ev => {
       if (ev.target.closest(".rs-kfc")) return;
+      measureTimelineMetrics?.();
+      const rect = ui.lane.getBoundingClientRect();
+      scrubLaneLeft = rect.left;
+      scrubLaneWidth = rect.width;
       scrubbing = true;
       setPlaying(false);
       scrubAt(ev.clientX);
@@ -481,6 +630,30 @@
     const stopScrub = () => { scrubbing = false; };
     window.addEventListener("pointerup", stopScrub);
     window.addEventListener("pointercancel", stopScrub);
+
+    ui.btnUndo?.addEventListener("click", () => applyHistoryStep("undo"));
+    ui.btnRedo?.addEventListener("click", () => applyHistoryStep("redo"));
+    document.addEventListener("keydown", ev => {
+      if (state.saving || !state.packInfo || !ui.errorSec.hidden) return;
+      if (!ui.exportScrim.hidden || !ui.importScrim.hidden) return;
+      if (history.isGestureTxActive?.()) return;
+      if (ev.altKey) return;
+      const mod = ev.metaKey || ev.ctrlKey;
+      if (!mod) return;
+      if (isTextEditingTarget(ev.target) || isTextEditingTarget(document.activeElement)) return;
+      const k = String(ev.key || "").toLowerCase();
+      if (k === "z" && !ev.shiftKey) {
+        if (history.canUndo()) {
+          ev.preventDefault();
+          applyHistoryStep("undo");
+        }
+      } else if ((k === "z" && ev.shiftKey) || (k === "y" && ev.ctrlKey && !ev.metaKey && !ev.shiftKey)) {
+        if (history.canRedo()) {
+          ev.preventDefault();
+          applyHistoryStep("redo");
+        }
+      }
+    });
 
     for (const tabBtn of document.querySelectorAll(".rs-tab")) {
       tabBtn.addEventListener("click", () => {
@@ -567,6 +740,7 @@
         propId: state.propId,
         mode: state.mode,
         stage: stage?.getDebugState?.() || null,
+        history: history.getDebugState(),
         errorVisible: !ui.errorSec.hidden
       };
     },
@@ -575,6 +749,8 @@
     applySlot,
     applyProp,
     applyMode,
+    undo: () => applyHistoryStep("undo"),
+    redo: () => applyHistoryStep("redo"),
     saveAllDirty
   };
 

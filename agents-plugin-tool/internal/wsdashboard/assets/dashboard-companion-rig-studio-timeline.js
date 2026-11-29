@@ -28,6 +28,7 @@
   const ui = {
     packPill: $("packPill"), packDot: $("packDot"), packName: $("packName"), packMenu: $("packMenu"),
     kitChip: $("kitChip"), sumBadge: $("sumBadge"),
+    btnUndo: $("btnUndo"), btnRedo: $("btnRedo"),
     vrmaFileInput: $("vrmaFileInput"), btnImport: $("btnImport"), btnExport: $("btnExport"),
     btnSave: $("btnSave"), saveLbl: $("saveLbl"), saveCnt: $("saveCnt"),
     banner: $("studioBanner"), bannerMsg: $("studioBannerMsg"),
@@ -78,6 +79,60 @@
 
   let selectGen = 0;
 
+  const history = C.rigStudioHistory.createHistoryManager({
+    getItems: () => state.items,
+    getCalibration: () => state.calibration,
+    setCalibration: cal => { state.calibration = cal || { props: {} }; },
+    setCalibrationDirty: d => { state.calibrationDirty = !!d; },
+    getSelection: () => ({ selectedKey: state.selectedKey, selectedKfIdx: state.selectedKfIdx }),
+    onChange: () => syncUndoButtons()
+  });
+
+  const tlMetrics = { laneOffset: 52, laneWidth: 0, ready: false };
+  let tlResizeObserver = null;
+  let tlTimeCurEl = null;
+  let tlTimeDurNode = null;
+  let lastTimeCurStr = "";
+  let lastTimeDurStr = "";
+  let lastPlayheadTransform = "";
+
+  function measureTimelineMetrics() {
+    if (!ui.lane || !ui.track) return;
+    const laneW = ui.lane.offsetWidth || 0;
+    if (laneW > 0) {
+      tlMetrics.laneOffset = ui.lane.offsetLeft || 0;
+      tlMetrics.laneWidth = laneW;
+      tlMetrics.ready = true;
+      return;
+    }
+    const laneRect = ui.lane.getBoundingClientRect();
+    const trackRect = ui.track.getBoundingClientRect();
+    if (laneRect.width > 0 && trackRect.width > 0) {
+      tlMetrics.laneOffset = laneRect.left - trackRect.left;
+      tlMetrics.laneWidth = laneRect.width;
+      tlMetrics.ready = true;
+    }
+  }
+
+  if (typeof ResizeObserver === "function" && ui.track && ui.lane) {
+    tlResizeObserver = new ResizeObserver(() => {
+      measureTimelineMetrics();
+      const item = getSelectedItem();
+      if (item) {
+        const dur = item.kind === "clip" && item.clip ? (Number(item.clip.duration_s) || 1.4) : (Number(item.duration_s) || 1.4);
+        updateTimelineTimeReadout(dur);
+      }
+    });
+    tlResizeObserver.observe(ui.track);
+    tlResizeObserver.observe(ui.lane);
+  }
+
+  function syncUndoButtons() {
+    const busy = state.saving || !state.packInfo || !ui.errorSec.hidden;
+    if (ui.btnUndo) ui.btnUndo.disabled = busy || !history.canUndo();
+    if (ui.btnRedo) ui.btnRedo.disabled = busy || !history.canRedo();
+  }
+
   function showToast(msg) {
     ui.toast.textContent = String(msg || "");
     ui.toast.classList.add("show");
@@ -108,6 +163,7 @@
     ui.btnImport.disabled = true;
     ui.btnExport.disabled = true;
     ui.btnSave.disabled = true;
+    syncUndoButtons();
   }
 
   function getSelectedItem() { return state.items.get(state.selectedKey) || null; }
@@ -140,6 +196,7 @@
     ui.tabBadge.classList.toggle("off", preview.exposedCount === 0);
     ui.sumBadge.textContent = tr("js.companion.rig_studio.exposed_summary", preview.exposedCount, MAX_EXPOSED_ACTIONS);
     ui.sumBadge.hidden = !state.packInfo;
+    syncUndoButtons();
   }
 
   function applyTheme(next) {
@@ -276,6 +333,22 @@
     ui.railFootR.textContent = tr("js.companion.rig_studio.rail_foot_exposed", exposedN);
   }
 
+  function resetSentinelToBuiltin(item) {
+    if (!item) return;
+    item.saved = false;
+    item.kind = "builtin";
+    item.file = "";
+    item.description = "";
+    item.expression = "";
+    item.prop = "";
+    item.expose_to_agent = false;
+    item.loop = !!SENTINEL_DEFAULTS[item.key]?.loop;
+    item.duration_s = 1.4;
+    item.rawEntry = null;
+    item.clip = null;
+    item.vrmaBuffer = null;
+  }
+
   function createNewActionClip() {
     let idx = customActionsList().length + 1;
     let key = "custom_action_" + idx;
@@ -297,12 +370,21 @@
       clip,
       dirty: true
     };
-    state.items.set(key, item);
+    history.beginTx({ kind: "item", key });
+    try {
+      state.items.set(key, item);
+      history.syncItemDirty(item);
+      history.commitTx({ nextKey: key, selectedKey: key, selectedKfIdx: 0 });
+    } catch (err) {
+      history.cancelTx();
+      throw err;
+    }
     selectClip(key);
     showToast(tr("js.companion.rig_studio.toast.new_clip", key));
   }
 
   async function selectClip(key) {
+    history.flushPendingTx();
     const gen = ++selectGen;
     state.selectedKey = key;
     state.selectedKfIdx = 0;
@@ -325,6 +407,7 @@
         dirty: false
       };
       state.items.set(key, item);
+      history.recordSavedItem(item);
     }
 
     if (item && item.saved && item.kind === "clip" && !item.clip && !item.loading) {
@@ -332,7 +415,10 @@
       try {
         const res = await C.fetchPackClip({ id: state.packInfo.id, rev: state.rev }, item.file);
         if (res?.rev) state.rev = res.rev;
-        if (res?.json) item.clip = res.json;
+        if (res?.json) {
+          item.clip = res.json;
+          if (!item.dirty) history.recordSavedItem(item);
+        }
       } catch (err) {
         if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
       } finally {
@@ -350,7 +436,10 @@
         if (item.vrmaBuffer && S.stage) {
           const info = await S.stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop);
           if (gen !== selectGen) return;
-          if (info?.duration_s && !item.duration_s) item.duration_s = info.duration_s;
+          if (info?.duration_s && !item.duration_s) {
+            item.duration_s = info.duration_s;
+            if (!item.dirty) history.recordSavedItem(item);
+          }
         }
       } catch (err) {
         if (gen === selectGen) showBanner(tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
@@ -391,6 +480,7 @@
     ui.vSpeed.textContent = currentSpeed().toFixed(1) + "x";
     ui.vDur.textContent = dur.toFixed(1) + "s";
     ui.vEase.textContent = isEditableClip ? (item.clip.easing || "ease_in_out") : (item?.kind === "vrma" ? ".vrma" : "—");
+    if (!tlMetrics.ready) measureTimelineMetrics();
     updateTimelineTimeReadout(dur);
 
     // Ruler ticks
@@ -426,9 +516,11 @@
           del.title = tr("js.companion.rig_studio.remove_kf");
           del.addEventListener("click", ev => {
             ev.stopPropagation();
-            item.clip.keyframes.splice(idx, 1);
-            state.selectedKfIdx = Math.max(0, Math.min(state.selectedKfIdx, item.clip.keyframes.length - 1));
-            item.dirty = true;
+            history.runTx({ kind: "item", key: item.key }, () => {
+              item.clip.keyframes.splice(idx, 1);
+              state.selectedKfIdx = Math.max(0, Math.min(state.selectedKfIdx, item.clip.keyframes.length - 1));
+              history.syncItemDirty(item);
+            });
             renderTimeline();
             S.renderInspector?.();
             syncTopBar();
@@ -450,20 +542,45 @@
     }
   }
 
+  function ensureTimelineTimeNodes() {
+    if (tlTimeCurEl && tlTimeDurNode && tlTimeCurEl.parentNode === ui.tlTime) return;
+    const existingB = ui.tlTime.querySelector("b");
+    if (existingB && existingB.nextSibling && existingB.nextSibling.nodeType === 3) {
+      tlTimeCurEl = existingB;
+      tlTimeDurNode = existingB.nextSibling;
+    } else {
+      tlTimeCurEl = el("b", "", "0.00");
+      tlTimeDurNode = document.createTextNode(" / 1.40s");
+      ui.tlTime.replaceChildren(tlTimeCurEl, tlTimeDurNode);
+    }
+    lastTimeCurStr = tlTimeCurEl.textContent || "";
+    lastTimeDurStr = tlTimeDurNode.nodeValue || "";
+  }
+
   function updateTimelineTimeReadout(dur) {
     const d = Math.max(0.1, Number(dur) || 1.4);
-    ui.tlTime.replaceChildren(el("b", "", state.playTime.toFixed(2)), document.createTextNode(" / " + d.toFixed(2) + "s"));
-    const laneRect = ui.lane.getBoundingClientRect();
-    const trackRect = ui.track.getBoundingClientRect();
-    if (laneRect.width > 0 && trackRect.width > 0) {
-      const leftPx = (laneRect.left - trackRect.left) + (Math.max(0, Math.min(1, state.playTime / d)) * laneRect.width);
-      ui.playhead.style.left = leftPx.toFixed(1) + "px";
-    } else {
-      ui.playhead.style.left = "52px";
+    ensureTimelineTimeNodes();
+    const curStr = state.playTime.toFixed(2);
+    if (curStr !== lastTimeCurStr) {
+      lastTimeCurStr = curStr;
+      tlTimeCurEl.textContent = curStr;
+    }
+    const durStr = " / " + d.toFixed(2) + "s";
+    if (durStr !== lastTimeDurStr) {
+      lastTimeDurStr = durStr;
+      tlTimeDurNode.nodeValue = durStr;
+    }
+    const leftPx = tlMetrics.laneWidth > 0
+      ? tlMetrics.laneOffset + Math.max(0, Math.min(1, state.playTime / d)) * tlMetrics.laneWidth
+      : 52;
+    const xf = "translateX(" + leftPx.toFixed(1) + "px)";
+    if (xf !== lastPlayheadTransform) {
+      lastPlayheadTransform = xf;
+      ui.playhead.style.transform = xf;
     }
   }
 
-  function makeSlider(label, value, min, max, step, unit, onInput) {
+  function makeSlider(label, value, min, max, step, unit, onInput, sliderOpts) {
     const row = el("div", "rs-sl-row");
     const lbl = el("label", "", label);
     const inp = document.createElement("input");
@@ -472,12 +589,45 @@
     inp.max = String(max);
     inp.step = String(step);
     inp.value = String(value);
-    const out = el("output", "", formatVal(value, step, unit));
+    const formattedInit = formatVal(value, step, unit);
+    const out = el("output", "", formattedInit);
+    const txSlice = sliderOpts?.txSlice || null;
+    let pointerTx = false;
+    const resolveSlice = () => (typeof txSlice === "function" ? txSlice() : txSlice);
+    const beginSliderTx = () => {
+      if (pointerTx || !txSlice) return;
+      const slice = resolveSlice();
+      if (slice && history.beginTx(slice)) pointerTx = true;
+    };
+    const commitSliderTx = () => {
+      if (!pointerTx) return;
+      pointerTx = false;
+      history.commitTx();
+      syncTopBar();
+    };
+    if (txSlice) {
+      inp.addEventListener("pointerdown", beginSliderTx);
+      inp.addEventListener("change", commitSliderTx);
+      inp.addEventListener("pointerup", commitSliderTx);
+      inp.addEventListener("pointercancel", commitSliderTx);
+      inp.addEventListener("blur", commitSliderTx);
+    }
     inp.addEventListener("input", () => {
+      if (!pointerTx && txSlice) {
+        const slice = resolveSlice();
+        if (slice) history.touchDebouncedTx({ ...slice, fieldTag: "slider:" + (sliderOpts?.liveKey || label) });
+      }
       const v = Number(inp.value);
-      out.textContent = formatVal(v, step, unit);
+      const formatted = formatVal(v, step, unit);
+      out.textContent = formatted;
+      if (binding) binding.lastFormatted = formatted;
       onInput(v);
     });
+    let binding = null;
+    if (sliderOpts?.liveKey && typeof sliderOpts.registerLive === "function") {
+      binding = { inp, out, step, unit, lastFormatted: formattedInit };
+      sliderOpts.registerLive(sliderOpts.liveKey, binding);
+    }
     row.append(lbl, inp, out);
     return row;
   }
@@ -526,11 +676,20 @@
       const disc = el("button", "rs-linkbtn", tr("js.companion.rig_studio.discard"));
       disc.type = "button";
       disc.addEventListener("click", () => {
-        if (item.isSentinel) {
-          item.kind = "builtin"; item.clip = null; item.dirty = false;
-        } else {
-          state.items.delete(item.key);
-          state.selectedKey = "idle";
+        const key = item.key;
+        history.beginTx({ kind: "item", key });
+        try {
+          if (item.isSentinel) {
+            resetSentinelToBuiltin(item);
+            history.syncItemDirty(item);
+          } else {
+            state.items.delete(key);
+            state.selectedKey = "idle";
+          }
+          history.commitTx({ nextKey: key, selectedKey: state.selectedKey, selectedKfIdx: 0 });
+        } catch (err) {
+          history.cancelTx();
+          throw err;
         }
         renderRail(); renderTimeline(); S.renderInspector?.(); S.renderExpoStrip?.(); syncTopBar(); evaluateCurrentPose();
       });
@@ -543,7 +702,10 @@
     el,
     ui,
     state,
+    history,
     stage: null,
+    measureTimelineMetrics,
+    syncUndoButtons,
     showToast,
     showBanner,
     hideBanner,
@@ -560,6 +722,7 @@
     evaluateCurrentPose,
     renderPackMenu,
     renderRail,
+    resetSentinelToBuiltin,
     createNewActionClip,
     selectClip,
     setPlaying,
