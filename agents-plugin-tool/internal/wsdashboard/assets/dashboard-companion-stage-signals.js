@@ -165,6 +165,15 @@
       }
     }
 
+    // phoneWake: a phone_pickup / phone_typing / Companion send is presence, so
+    // a long Brain turn never re-enters idle doze mid-conversation (same wake
+    // pattern as knockBody).
+    function phoneWake() {
+      S.lastBusy = S.now;
+      S.nextIdle = S.now + 45000;
+      S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
+    }
+
     function knockBody(fxX, fxY) {
       const co = S.rig?.getCoLeadState?.();
       const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
@@ -275,6 +284,7 @@
       if (!C.record(payload)) return false;
       if (payload.sessionId !== "*" && (!S.activeRid || payload.sessionId !== S.activeRid)) return false;
       if (C.reflex && C.reflex.onCommand(payload) === false) return false;
+      if (payload.gesture === "phone_pickup" || payload.gesture === "phone_typing") phoneWake();
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
       if (!S.rig) {
@@ -603,6 +613,7 @@
       setMood,
       replayPhoneToRig,
       knockBody,
+      phoneWake,
       updateUnreadBadge,
       phoneState,
       command,

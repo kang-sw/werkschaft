@@ -448,7 +448,7 @@ test("the stage dozes on away edges and unsubscribes on dispose", () => {
   const src = read("dashboard-companion-stage.js");
   assert.match(src, /C\.focus\?\.subscribe\?\.\(/);
   assert.match(src, /stopAway\?\.\(\);/);
-  assert.match(src, /awayDoze = S\.userAway && S\.posture\.activity !== "permission"/);
+  assert.match(src, /awayDoze = !phoneBusy && S\.userAway && S\.posture\.activity !== "permission"/);
   const signals = read("dashboard-companion-stage-signals.js");
   assert.match(signals, /S\.alertCtrl\?\.show\(signal\)/);
   for (const name of ["dashboard-companion-focus.js", "dashboard-companion-alert.js"]) {
