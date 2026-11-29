@@ -261,7 +261,7 @@ test('capture script is idempotent', () => {
   assert.equal(win.WsFrontendLog, first);
 });
 
-test('orchestrator: file name, blob in browsers, daemon echo in the desktop webview', async () => {
+test('orchestrator: daemon disk save first, blob in browsers and daemon echo in the desktop webview as fallbacks', async () => {
   const mods = ['dashboard-frontend-dump-zip.js', 'dashboard-frontend-dump-collect.js', 'dashboard-frontend-dump.js'];
   // The blob URL revoke timer is 60s long in production; unref it so the test process can exit.
   const quietTimeout = (f, ms) => { const h = setTimeout(f, ms); if (ms > 1000) h.unref(); return h; };
@@ -269,7 +269,9 @@ test('orchestrator: file name, blob in browsers, daemon echo in the desktop webv
   mods.forEach((m) => vm.runInContext(read(m), ctx, { filename: m }));
   vm.runInContext('this.D = WsFrontendDump;', ctx);
   assert.equal(ctx.D.fileName(new Date(2026, 0, 2, 3, 4, 5)), 'werkschaft-frontend-dump-20260102-030405.zip');
-  const run = async (desktop, failBlob) => {
+  // save: 'decline' (404 like a remote viewer), 'error' (500), 'reject' (network), 'ok' (daemon wrote a file),
+  // 'legacy' (an answer without a path, which is not proof of a file).
+  const run = async (desktop, failBlob, save = 'decline', ua = '') => {
     const clicks = [], posts = [], blobs = [];
     const win = fakeWindow();
     win.document.createElement = () => ({ style: {}, click() { clicks.push([this.href, this.download]); }, remove() {} });
@@ -277,8 +279,19 @@ test('orchestrator: file name, blob in browsers, daemon echo in the desktop webv
     win.document.getElementById = () => null;
     win.URL = { createObjectURL: (b) => { if (failBlob) throw new Error('no blob'); blobs.push(b); return 'blob:x'; }, revokeObjectURL() {} };
     win.Blob = function (parts, o) { this.parts = parts; this.type = o.type; };
-    win.fetch = async (url, init) => { posts.push([url, init && init.method, init && init.body && init.body.length]); return { ok: true, json: async () => ({ id: 'abc' }) }; };
+    win.fetch = async (url, init) => {
+      posts.push([url, init && init.method, init && init.body && init.body.length]);
+      if (/[?&]save=1/.test(url)) {
+        if (save === 'reject') throw new Error('network');
+        if (save === 'decline') return { ok: false, status: 404, json: async () => { throw new Error('no json'); } };
+        if (save === 'error') return { ok: false, status: 500, json: async () => ({}) };
+        if (save === 'ok') return { ok: true, json: async () => ({ path: '/Users/me/Downloads/dump.zip', name: 'dump.zip' }) };
+        return { ok: true, json: async () => ({ id: 'abc' }) };
+      }
+      return { ok: true, json: async () => ({ id: 'abc' }) };
+    };
     if (desktop) win.werkschaftDesktop = Object.freeze({});
+    if (ua) win.navigator = { userAgent: ua };
     const r = await ctx.D.run(win, { healthMs: 0 });
     return { r, clicks, posts, blobs };
   };
@@ -287,15 +300,46 @@ test('orchestrator: file name, blob in browsers, daemon echo in the desktop webv
   assert.equal(web.clicks.length, 1);
   assert.equal(web.clicks[0][0], 'blob:x');
   assert.match(web.clicks[0][1], /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
-  assert.equal(web.posts.length, 0, 'browsers need no daemon round trip');
+  assert.equal(web.posts.length, 1, 'the disk save is tried first and declined');
+  assert.match(web.posts[0][0], /^\/api\/frontend-dump\?save=1&name=werkschaft-frontend-dump-/);
   const desk = await run(true, false);
   assert.equal(desk.r.via, 'daemon');
   assert.equal(desk.blobs.length, 0, 'desktop never uses blob: downloads');
-  assert.match(desk.posts[0][0], /^\/api\/frontend-dump\?name=werkschaft-frontend-dump-/);
-  assert.equal(desk.posts[0][1], 'POST');
+  assert.match(desk.posts[1][0], /^\/api\/frontend-dump\?name=werkschaft-frontend-dump-/);
+  assert.equal(desk.posts[1][1], 'POST');
   assert.equal(desk.clicks[0][0], '/api/frontend-dump?id=abc');
   const fallback = await run(false, true);
   assert.equal(fallback.r.via, 'daemon', 'a blob failure falls back to the daemon echo');
+
+  // Root cause of the "saved, nothing in Downloads" report: a desktop build without the update bridge has no
+  // werkschaftDesktop, so it took the blob: path, which the shell drops silently. The daemon write needs no
+  // such detection, and the shell is also recognised by its user agent and by the WebView2 host object.
+  const disk = await run(false, false, 'ok');
+  assert.equal(disk.r.via, 'disk');
+  assert.equal(disk.r.path, '/Users/me/Downloads/dump.zip');
+  assert.equal(disk.clicks.length, 0, 'a daemon-written file needs no download click');
+  assert.equal(disk.blobs.length, 0, 'a daemon-written file never touches blob: URLs');
+  assert.equal(disk.posts.length, 1);
+  assert.equal(disk.posts[0][2] > 0, true, 'the zip is the body');
+  for (const save of ['error', 'reject']) {
+    const web2 = await run(false, false, save);
+    assert.equal(web2.r.via, 'blob', 'a failed disk save (' + save + ') falls back to the blob download in a browser');
+    const desk2 = await run(false, false, save, 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Werkschaft/1.2.3');
+    assert.equal(desk2.r.via, 'daemon', 'the shell user agent alone selects the daemon echo (' + save + ')');
+    assert.equal(desk2.blobs.length, 0);
+  }
+  const legacy = await run(false, false, 'legacy');
+  assert.equal(legacy.r.via, 'blob', 'an answer without a path is not a saved file');
+  const wv2 = await run(false, false, 'decline');
+  assert.equal(wv2.r.via, 'blob');
+  const winWin = fakeWindow();
+  winWin.chrome = { webview: {} };
+  winWin.document.createElement = () => ({ style: {}, click() {}, remove() {} });
+  winWin.document.body.appendChild = () => {};
+  winWin.document.getElementById = () => null;
+  winWin.fetch = async (url) => /save=1/.test(url) ? { ok: false, status: 404 } : { ok: true, json: async () => ({ id: 'w' }) };
+  winWin.URL = { createObjectURL() { throw new Error('blob must not be used'); }, revokeObjectURL() {} };
+  assert.equal((await ctx.D.run(winWin, { healthMs: 0 })).via, 'daemon', 'a WebView2 host selects the daemon echo');
 
   // A zip over the daemon's 48 MiB cap is refused client-side, before any upload.
   vm.runInContext('WsDumpZip.build = function () { return Promise.resolve(new Uint8Array(48 * 1024 * 1024 + 1)); };', ctx);
@@ -305,6 +349,19 @@ test('orchestrator: file name, blob in browsers, daemon echo in the desktop webv
   win.fetch = async (url) => { posts.push(url); return { ok: true, json: async () => ({ id: 'x' }) }; };
   await assert.rejects(ctx.D.run(win, { healthMs: 0 }), /48 MiB/);
   assert.equal(posts.length, 0, 'oversize dump never reaches the daemon');
+});
+
+test('result toast never claims a save it cannot know about', () => {
+  const ctx = vm.createContext({ console, wsT: (k, a) => k + (a === undefined ? '' : '|' + a) });
+  vm.runInContext(read('dashboard-frontend-dump.js'), ctx, { filename: 'dashboard-frontend-dump.js' });
+  vm.runInContext('this.F = fdumpResult;', ctx);
+  assert.equal(ctx.F({ via: 'disk', path: '/Users/me/Downloads/a.zip' }), 'js.fdump.savedas|/Users/me/Downloads/a.zip');
+  const long = '/Users/someone/' + 'x'.repeat(80) + '/werkschaft-frontend-dump-20261129-100000.zip';
+  const text = ctx.F({ via: 'disk', path: long });
+  assert.ok(text.endsWith('werkschaft-frontend-dump-20261129-100000.zip') && text.includes('|…'), text);
+  assert.equal(ctx.F({ via: 'blob' }), 'js.fdump.saved');
+  assert.equal(ctx.F({ via: 'daemon' }), 'js.fdump.started', 'a desktop echo can only claim the download started');
+  assert.equal(ctx.F(undefined), 'js.fdump.started');
 });
 
 test('new frontend dump assets stay under the 40,960 byte file limit', () => {

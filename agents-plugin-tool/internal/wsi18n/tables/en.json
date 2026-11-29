@@ -776,6 +776,8 @@
   "js.fdump.failed": "Dump failed: {0}",
   "js.fdump.open": "Frontend dump",
   "js.fdump.saved": "Saved to Downloads",
+  "js.fdump.savedas": "Saved: {0}",
+  "js.fdump.started": "Download started",
   "js.fdump.sub": "Save a diagnostics zip to Downloads",
   "js.files.back": "Back",
   "js.files.case": "Match case",

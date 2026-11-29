@@ -776,6 +776,8 @@
   "js.fdump.failed": "Falha no dump: {0}",
   "js.fdump.open": "Dump do frontend",
   "js.fdump.saved": "Salvo em Downloads",
+  "js.fdump.savedas": "Salvo: {0}",
+  "js.fdump.started": "Download iniciado",
   "js.fdump.sub": "Salvar um zip de diagnóstico em Downloads",
   "js.files.back": "Voltar",
   "js.files.case": "Diferenciar maiúsculas e minúsculas",
