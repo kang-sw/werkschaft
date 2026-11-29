@@ -1,8 +1,10 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +59,7 @@ const voiceORLiveBody = `{"data":[
  {"id":"elevenlabs/scribe-v2","name":"ElevenLabs Scribe v2","pricing":{"audio":"0.0001"},"supported_parameters":["diarize","language"]},
  {"id":"openai/gpt-4o-transcribe","name":"GPT-4o Transcribe","pricing":{"prompt":"0.0000025","completion":"0.00001"}},
  {"id":"acme/param-diarizer","name":"Acme","supported_parameters":["diarization"]},
+ {"id":"acme/desc-diarizer","name":"Acme D","description":"Returns a transcript with timestamps and speaker diarization."},
  {"id":"openai/gpt-4o-transcribe"},
  {"id":"bad id with spaces"}
 ]}`
@@ -84,7 +87,7 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	}
 	// Curated presets present in the live list come first in preset order,
 	// then the rest by ID; duplicates and malformed IDs are dropped.
-	want := "openai/gpt-4o-transcribe,elevenlabs/scribe-v2,acme/param-diarizer,zeta/other-stt"
+	want := "openai/gpt-4o-transcribe,elevenlabs/scribe-v2,acme/desc-diarizer,acme/param-diarizer,zeta/other-stt"
 	if strings.Join(ids, ",") != want {
 		t.Fatalf("ids = %v, want %s", ids, want)
 	}
@@ -96,6 +99,11 @@ func TestVoiceOpenRouterModelsLiveCachesAndMergesDiarize(t *testing.T) {
 	}
 	if m := byID["acme/param-diarizer"]; !m.Diarize || m.Recommended {
 		t.Fatalf("metadata diarize = %+v", m)
+	}
+	// The live catalog leaves supported_parameters empty and names diarization
+	// only in the description, so the description must drive the badge too.
+	if m := byID["acme/desc-diarizer"]; !m.Diarize || m.Recommended {
+		t.Fatalf("description diarize = %+v", m)
 	}
 	if m := byID["zeta/other-stt"]; m.Pricing != "request 0.0002" {
 		t.Fatalf("zero prices must be skipped: %+v", m)
@@ -347,5 +355,62 @@ func TestVoiceTranscribeOpenRouterModelPrecedence(t *testing.T) {
 				t.Fatalf("status=%d upstream model=%q, want %q (%s)", w.Code, gotModel, tc.want, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestVoiceOpenRouterMergeKeepsPresetsUnderEntryCap(t *testing.T) {
+	var live []VoiceOpenRouterModel
+	for i := 0; i < voiceORModelsMaxEntries+100; i++ {
+		live = append(live, VoiceOpenRouterModel{ID: fmt.Sprintf("a/m%04d", i)})
+	}
+	// Presets arrive after hundreds of unrelated models; a pre-merge cap would
+	// have truncated them away.
+	for _, p := range voiceOpenRouterPresets() {
+		live = append(live, VoiceOpenRouterModel{ID: p.ID})
+	}
+	merged := mergeVoiceOpenRouterModels(live)
+	if len(merged) != voiceORModelsMaxEntries {
+		t.Fatalf("len = %d, want cap %d", len(merged), voiceORModelsMaxEntries)
+	}
+	for i, p := range voiceOpenRouterPresets() {
+		if merged[i].ID != p.ID || !merged[i].Recommended {
+			t.Fatalf("merged[%d] = %+v, want preset %s", i, merged[i], p.ID)
+		}
+	}
+	if merged[len(voiceOpenRouterPresets())].ID != "a/m0000" {
+		t.Fatalf("tail must start with the lowest non-preset ID, got %s", merged[len(voiceOpenRouterPresets())].ID)
+	}
+
+	// The parser itself no longer truncates before the merge sees the list.
+	var sb strings.Builder
+	sb.WriteString(`{"data":[`)
+	for i := 0; i < voiceORModelsMaxEntries+5; i++ {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		fmt.Fprintf(&sb, `{"id":"b/m%04d"}`, i)
+	}
+	sb.WriteString(`]}`)
+	parsed, err := parseVoiceOpenRouterModels([]byte(sb.String()))
+	if err != nil || len(parsed) != voiceORModelsMaxEntries+5 {
+		t.Fatalf("parsed %d models, err=%v", len(parsed), err)
+	}
+}
+
+func TestVoiceOpenRouterCancelledRequestDoesNotPoisonCache(t *testing.T) {
+	d, hits, _ := voiceORModelsFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, voiceORLiveBody)
+	})
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if resp := d.voiceOpenRouterCatalog(cancelled); resp.Source != "fallback" || len(resp.Models) == 0 {
+		t.Fatalf("cancelled caller should still get the fallback body: %+v", resp)
+	}
+	if !d.voiceORModels.expires.IsZero() {
+		t.Fatalf("cancelled request wrote a cache entry expiring %s", d.voiceORModels.expires)
+	}
+	// The next caller must reach upstream instead of being served the stale fallback.
+	if resp := d.voiceOpenRouterCatalog(context.Background()); resp.Source != "live" {
+		t.Fatalf("follow-up source = %s, want live (hits=%d)", resp.Source, hits.Load())
 	}
 }

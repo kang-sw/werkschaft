@@ -130,10 +130,15 @@ func (d *Daemon) voiceOpenRouterCatalog(ctx context.Context) voiceOpenRouterMode
 	if client == nil {
 		client = &http.Client{}
 	}
-	if live, err := fetchVoiceOpenRouterModels(ctx, client, base); err == nil && len(live) > 0 {
+	live, err := fetchVoiceOpenRouterModels(ctx, client, base)
+	if err == nil && len(live) > 0 {
 		resp.Source = "live"
 		resp.Models = mergeVoiceOpenRouterModels(live)
 		ttl = voiceORModelsTTL
+	} else if ctx.Err() != nil {
+		// The caller went away, which says nothing about upstream health:
+		// answer with the fallback but leave the shared cache untouched.
+		return resp
 	}
 	c.base, c.resp, c.expires = base, resp, now.Add(ttl)
 	return resp
@@ -170,12 +175,14 @@ func fetchVoiceOpenRouterModels(ctx context.Context, client *http.Client, base s
 }
 
 // parseVoiceOpenRouterModels extracts id, name, a pricing summary and the
-// diarize badge from an OpenRouter /models payload.
+// diarize badge from an OpenRouter /models payload. It does not cap the list:
+// mergeVoiceOpenRouterModels does, after the curated presets are placed.
 func parseVoiceOpenRouterModels(raw []byte) ([]VoiceOpenRouterModel, error) {
 	var payload struct {
 		Data []struct {
 			ID                  string         `json:"id"`
 			Name                string         `json:"name"`
+			Description         string         `json:"description"`
 			Pricing             map[string]any `json:"pricing"`
 			SupportedParameters []string       `json:"supported_parameters"`
 		} `json:"data"`
@@ -191,7 +198,9 @@ func parseVoiceOpenRouterModels(raw []byte) ([]VoiceOpenRouterModel, error) {
 			continue
 		}
 		seen[id] = true
-		diarize := voiceOpenRouterDiarizeSlugs[id] || strings.Contains(strings.ToLower(id), "diariz")
+		// The live catalog leaves supported_parameters empty and states
+		// diarization support only in the description text.
+		diarize := voiceOpenRouterDiarizeSlugs[id] || strings.Contains(strings.ToLower(id+" "+m.Description), "diariz")
 		for _, p := range m.SupportedParameters {
 			if strings.Contains(strings.ToLower(p), "diariz") {
 				diarize = true
@@ -203,9 +212,6 @@ func parseVoiceOpenRouterModels(raw []byte) ([]VoiceOpenRouterModel, error) {
 			Pricing: summarizeVoiceOpenRouterPricing(m.Pricing),
 			Diarize: diarize,
 		})
-		if len(out) >= voiceORModelsMaxEntries {
-			break
-		}
 	}
 	return out, nil
 }
@@ -286,5 +292,9 @@ func mergeVoiceOpenRouterModels(live []VoiceOpenRouterModel) []VoiceOpenRouterMo
 		}
 	}
 	sort.Slice(rest, func(i, j int) bool { return rest[i].ID < rest[j].ID })
+	// Cap only the non-preset tail so a huge upstream list never evicts a preset.
+	if room := voiceORModelsMaxEntries - len(out); room < len(rest) {
+		rest = rest[:max(room, 0)]
+	}
 	return append(out, rest...)
 }

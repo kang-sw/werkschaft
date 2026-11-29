@@ -5,6 +5,7 @@
   "use strict";
 
   var MODEL_KEY = "dashboard.voice_openrouter_model";
+  var LEGACY_MODEL_KEY = "dashboard.voice_model";
   var LANG_KEY = "dashboard.voice_language";
   var DEFAULT_MODEL = "openai/gpt-4o-transcribe";
   var MODEL_RE = /^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,127}$/;
@@ -34,7 +35,7 @@
 
     var cfg = { model: "", legacyModel: "", language: "" };
     var cat = { state: "idle", source: "", defaultModel: DEFAULT_MODEL, models: [] };
-    var draft = { model: "" };
+    var draft = { model: "", start: "" };
     var lang = { busy: false, customOpen: false, error: "" };
     var modelRows = [];
     var customInput = null;
@@ -246,17 +247,27 @@
         return cfg.model || cfg.legacyModel || cat.defaultModel;
       },
       beginModal: function () {
-        draft.model = cfg.model;
+        // Start from the model that is actually in effect, so a stale legacy
+        // dashboard.voice_model is shown (as a custom ID) instead of "Default".
+        draft.start = draft.model = cfg.model || cfg.legacyModel;
         loadCatalog();
       },
       renderModal: renderModal,
       validate: function () {
+        if (draft.model === draft.start) return "";
         return draft.model && !MODEL_RE.test(draft.model) ? t("js.settings.voice.or_model_invalid") : "";
       },
       commit: function () {
-        if (draft.model === cfg.model) return Promise.resolve();
+        if (draft.model === draft.start) return Promise.resolve();
         var next = draft.model;
-        return persist(MODEL_KEY, next).then(function () { cfg.model = next; });
+        var done = persist(MODEL_KEY, next).then(function () { cfg.model = next; });
+        // Default must really mean the built-in default: a legacy voice_model
+        // that OpenRouter still honors would otherwise win silently.
+        if (!next && cfg.legacyModel) {
+          done = done.then(function () { return persist(LEGACY_MODEL_KEY, ""); })
+            .then(function () { cfg.legacyModel = ""; });
+        }
+        return done;
       }
     };
   }

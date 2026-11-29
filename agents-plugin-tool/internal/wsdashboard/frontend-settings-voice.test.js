@@ -762,6 +762,43 @@ test("OpenRouter model picker lists presets with diarize badge, saves a preset, 
   assert.equal(m.resetWrites.filter(r => r.key === "dashboard.voice_openrouter_model").length, 1);
 });
 
+test("picking Default clears a stale legacy voice_model so the pill and the modal agree", async () => {
+  const entries = [
+    OR_ENTRY(""),
+    { key: "dashboard.voice_backend", value: "openrouter", layers: [{ scope: "global", present: true, value: "openrouter" }] },
+    { key: "dashboard.voice_model", value: "openai/whisper-1", layers: [{ scope: "global", present: true, value: "openai/whisper-1" }] }
+  ];
+  const m = mountVoiceSection({ entries });
+  const open = () => m.section.element.querySelector('[data-voice-provider="openrouter"] button').click();
+  assert.match(m.section.element.querySelector('[data-voice-provider="openrouter"]').textContent, /openai\/whisper-1/, "pill shows the legacy model in effect");
+  open();
+  await flush();
+  assert.equal(m.doc.body.querySelector("[data-voice-model-custom]").value, "openai/whisper-1",
+    "the modal shows the legacy model in effect instead of claiming Default");
+  assert.equal(m.doc.body.querySelector('[data-voice-model=""]').getAttribute("aria-checked"), "false");
+  m.doc.body.querySelector('[data-voice-model=""]').click();
+  m.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  const reset = m.resetWrites.map(r => r.key);
+  assert.ok(reset.includes("dashboard.voice_openrouter_model"), "new key reset");
+  assert.ok(reset.includes("dashboard.voice_model"), "stale legacy key reset too");
+
+  // Without a legacy OpenRouter model, Default must not touch dashboard.voice_model.
+  const clean = mountVoiceSection({ entries: [OR_ENTRY("elevenlabs/scribe-v2")] });
+  clean.section.element.querySelector('[data-voice-provider="openrouter"] button').click();
+  await flush();
+  clean.doc.body.querySelector('[data-voice-model=""]').click();
+  clean.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  assert.deepEqual(clean.resetWrites.map(r => r.key), ["dashboard.voice_openrouter_model"]);
+
+  // A direct-provider legacy model is not an OpenRouter model and stays alone.
+  const direct = mountVoiceSection({ entries: [OR_ENTRY(""),
+    { key: "dashboard.voice_backend", value: "groq", layers: [{ scope: "global", present: true, value: "groq" }] },
+    { key: "dashboard.voice_model", value: "whisper-large-v3", layers: [{ scope: "global", present: true, value: "whisper-large-v3" }] }] });
+  assert.doesNotMatch(direct.section.element.querySelector('[data-voice-provider="openrouter"]').textContent, /whisper-large-v3/);
+});
+
 test("OpenRouter model picker accepts a custom ID, rejects malformed IDs, and falls back offline", async () => {
   const m = mountVoiceSection({ models: null, entries: [OR_ENTRY("")] });
   m.section.element.querySelector('[data-voice-provider="openrouter"] button').click();
@@ -804,12 +841,15 @@ test("Language hint row saves presets and custom codes, resets on Auto, and vali
   sel().dispatchEvent({ type: "change" });
   const input = rowEl().querySelector(".vlang-in");
   assert.ok(input, "custom input appears");
+  const before = m.configWrites.length;
+  const resetsBefore = m.resetWrites.length;
   input.value = "not a code!";
   input.dispatchEvent({ type: "change" });
+  await flush();
   assert.ok(rowEl().querySelector(".vlang-err"), "invalid code shows an alert");
-  const before = m.configWrites.length;
-  assert.equal(m.configWrites.length, before);
-  rowEl().querySelector(".vlang-in").value = "pt-BR,ko";
+  assert.equal(m.configWrites.length, before, "an invalid code must not be written");
+  assert.equal(m.resetWrites.length, resetsBefore, "an invalid code must not reset either");
+  rowEl().querySelector(".vlang-in").value = "pt-BR,ko"; // multi-code input stays valid
   rowEl().querySelector(".vlang-in").dispatchEvent({ type: "change" });
   await flush();
   assert.equal(m.configWrites[m.configWrites.length - 1].value, "pt-BR,ko");
@@ -823,5 +863,12 @@ test("voice-model module loads before the voice section in the settings bundle a
   const css = readAsset("dashboard-settings-voice.css");
   assert.match(css, /\.vmodel-badge/);
   assert.doesNotMatch(css, /:has\(/);
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b(?![^{]*\})/, "no stray hex outside declarations");
+  // The picker/pill/language rules must take colors from --wb-* tokens only.
+  let checked = 0;
+  for (const m of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/\.vmodel|\.vlang|\.vprow-pill\.model/.test(m[1])) continue;
+    checked++;
+    assert.doesNotMatch(m[2], /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/, `literal color in rule ${m[1].trim()}`);
+  }
+  assert.ok(checked >= 10, `expected the new picker/language rules to be checked, saw ${checked}`);
 });
