@@ -99,7 +99,12 @@ func TestConvOlderScrollWhiteboardOnlyBrowser(t *testing.T) {
 			turn(p*4+k, 13) // 15 entries each
 		}
 	}
-	if len(entries)%50 != 5 {
+	// The framed page draws only the newest 24 rows (frame_window.go), and the
+	// pages that follow are cut 24 rows from the ring's end, so a 24-row tail
+	// keeps every page boundary at t2 as above.
+	question(9, "a")
+	turn(33, 21)
+	if len(entries)%50 != 29 {
 		t.Fatalf("fixture misaligned: %d entries", len(entries))
 	}
 	t.Run("at-top", func(t *testing.T) {
