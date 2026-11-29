@@ -214,7 +214,10 @@
         view = {project: ws.project || "", worktree: row.worktree || "", session: row.live && row.worktree ? rid : ""};
         return;
       }
-      var path = pathname && pathname.indexOf("/w/") === 0 ? decodeURIComponent(pathname.slice(3)) : "";
+      var path = "";
+      if (pathname && pathname.indexOf("/w/") === 0) {
+        try { path = decodeURIComponent(pathname.slice(3)); } catch (e) { path = ""; }
+      }
       var wt = path && (ws.worktrees || []).filter(function (w) { return w.path === path && w.id; })[0];
       if (wt) view = {project: ws.project || "", worktree: wt.id, session: ""};
     });
@@ -229,7 +232,7 @@
   // its own worktree, never the view's worktree or session.
   function settingsContext(entry, view) {
     var scope = entry.scope || "global", worktree = entry.worktree || "";
-    if (entry.session) return {worktree: worktree, session: entry.session};
+    if (entry.session) return {worktree: worktree || (entry.session === view.session ? view.worktree : ""), session: entry.session};
     var project = scope === "project" ? entry.target || "" : "";
     if (scope === "repo" && !worktree) worktree = entry.target || "";
     var ok = (!project || project === view.project) && (!worktree || worktree === view.worktree);
@@ -242,7 +245,8 @@
   // section shortcut). A link naming a worktree or session is left alone.
   function settingsMerge(u, view) {
     if (u.pathname !== "/settings" || u.searchParams.has("worktree") || u.searchParams.has("session")) return u;
-    var ctx = settingsContext({scope: u.searchParams.get("scope"), target: u.searchParams.get("target")}, view);
+    var scope = u.searchParams.get("scope") || "global", target = u.searchParams.get("target") || "";
+    var ctx = settingsContext({scope: scope, target: target, session: scope === "session" ? target : ""}, view);
     var out = new URL(u.href);
     if (ctx.worktree) out.searchParams.set("worktree", ctx.worktree);
     if (ctx.session) out.searchParams.set("session", ctx.session);

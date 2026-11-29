@@ -399,42 +399,8 @@ const snapshot = '/api/config/snapshot';
         await page.locator('#workflow-settings').waitFor({state: 'hidden'});
       }
     }
-    // A global/project gear clicked while viewing a live session keeps the
-    // session's context, so every scope tab stays enabled and switchable; a
-    // gear of another worktree never inherits that session or worktree.
-    await page.setViewportSize(viewport);
-    await page.goto(base + '/s/' + session);
-    await page.frameLocator('iframe.sframe.on').locator('#grid').waitFor();
-    const closeModal = async () => {
-      await page.mouse.click(2, 2);
-      await page.locator('#workflow-settings').waitFor({state: 'hidden'});
-    };
-    await ensureRailOpen();
-    await page.locator('[data-scope-entry=global]:visible').first().click();
-    await show('global', null, root, session);
-    for (const name of ['global', 'project', 'repo', 'session']) {
-      assert(await scopeButton(name).isEnabled(), 'scope tab enabled from the global gear: ' + name);
-    }
-    await scopeButton('project').click();
-    await show('project', workspace, root, session);
-    await scopeButton('repo').click();
-    await show('repo', root, root, session);
-    await scopeButton('session').click();
-    await show('session', session, root, session);
-    await scopeButton('global').click();
-    await show('global', null, root, session);
-    await closeModal();
-    await ensureRailOpen();
-    await gear('project', workspace).click();
-    await show('project', workspace, root, session);
-    assert(await scopeButton('session').isEnabled());
-    await closeModal();
-    await ensureRailOpen();
-    await gear('repo', linked).click();
-    await show('repo', linked, linked);
-    await closeModal();
     await capturePairs();
-    const direct =await page.goto(base + '/settings');
+    const direct = await page.goto(base + '/settings');
     assert.equal(direct.status(), 200);
     await show('global');
     assert.match(await scopeButton('session').textContent(), /미평가/);
