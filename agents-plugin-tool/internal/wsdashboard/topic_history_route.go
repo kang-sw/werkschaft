@@ -65,6 +65,14 @@ func (d *Daemon) handleTopicHistory(w http.ResponseWriter, r *http.Request, repl
 		return
 	}
 	raw, _ := json.Marshal(out)
+	serveRevalidatedJSON(w, r, raw)
+}
+
+// serveRevalidatedJSON answers raw with a weak ETag over its exact bytes,
+// to be revalidated (private, no-cache): a matching If-None-Match answers
+// 304 with no body, and a large answer is gzip-compressed for a client that
+// accepts it.
+func serveRevalidatedJSON(w http.ResponseWriter, r *http.Request, raw []byte) {
 	sum := sha256.Sum256(raw)
 	etag := `W/"` + hex.EncodeToString(sum[:16]) + `"`
 	h := w.Header()

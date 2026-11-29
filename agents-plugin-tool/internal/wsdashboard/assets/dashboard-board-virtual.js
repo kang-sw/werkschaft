@@ -345,6 +345,12 @@
     if (typeof sec === "string") sec = virtualFindTopic(sec);
     if (!sec || !sec.hasAttribute || !sec.hasAttribute("data-wb-virtual")) return false;
     var k = topicKey(sec);
+    // A stub's body is still on the server (dashboard-board-stub.js): it
+    // stays collapsed until its body arrives, which mounts it.
+    if (sec.hasAttribute("data-wb-stub") && (k === null || !virtualStore.has(k))) {
+      if (typeof boardStubWant === "function") boardStubWant(sec);
+      return false;
+    }
     var rec = k !== null ? virtualStore.get(k) : null;
     sec.removeAttribute("data-wb-virtual");
     if (k !== null) {

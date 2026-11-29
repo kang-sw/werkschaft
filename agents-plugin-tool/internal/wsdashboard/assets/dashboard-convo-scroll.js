@@ -151,25 +151,50 @@
       });
       return out;
     }
+    // The entries box is never the pick, even when its top is in view (the
+    // pane at scrollTop 0): an older page lands inside it, so its top never
+    // moves, and anchoring on it held nothing while pages chained (261129).
+    // With no laid-out row of its own under the edge, nothing is picked.
     function pick(y) {
-      var node = convo, hit = null;
+      var node = convo, hit = null, box = entriesBox();
       for (var depth = 0; depth < 6; depth++) {
         var next = below(kidsOf(node), y);
         if (!next) break;
         hit = next;
-        if (next.getBoundingClientRect().top >= y) break;
+        if (next !== box && next.getBoundingClientRect().top >= y) break;
         node = next;
       }
-      return hit;
+      return hit === box ? null : hit;
+    }
+    // A box child hidden by attribute (absorbed marker, folded reply, clustered
+    // turn) has no box; telling so reads no layout.
+    function shut(n) {
+      return n.hasAttribute("hidden") || n.hasAttribute("data-turn-absorbed") || n.hasAttribute("data-wb-folded") || n.hasAttribute("data-wb-clustered");
     }
     // The element, its entry row (re-found by key when a merge replaces the
-    // node) and its region, deepest first: the first one still laid out wins.
+    // node), then its region, deepest first: the first one still laid out wins.
+    // Under the entries box the region is the box, which would hold nothing,
+    // so the next laid-out rows stand in: an older page can supersede the row
+    // itself (a turn summary becomes a hidden absorbed marker, a cluster header
+    // is rebuilt) but lands above the rows after it. Whiteboard-only mode hides
+    // long runs of rows, so the walk passes them until two keyed rows are found;
+    // a laid-out unkeyed row (a cluster header) on the way stands in unkeyed.
     function refs(el, y) {
-      var list = [], row = el.closest ? el.closest("[data-entry]") : null, top = el;
+      var list = [], box = entriesBox(), row = el.closest ? el.closest("[data-entry]") : null, top = el, more = [], keyed = 0;
       while (top.parentNode && top.parentNode !== convo && !region(top.parentNode)) top = top.parentNode;
-      [el, row, top].forEach(function (n) {
+      if (top === box && el !== box) {
+        var unit = el;
+        while (unit.parentNode !== box) unit = unit.parentNode;
+        for (var s = unit.nextElementSibling, i = 0; s && keyed < 2 && more.length < 4 && i < 2048; s = s.nextElementSibling, i++) {
+          if (shut(s) || !sized(s)) continue;
+          more.push(s);
+          if (s.getAttribute("data-entry")) keyed++;
+        }
+        top = null;
+      }
+      [el, row, top].concat(more).forEach(function (n) {
         if (n && n !== convo && !list.some(function (r) { return r.el === n; })) {
-          list.push({ el: n, key: n === row ? n.getAttribute("data-entry") : "", off: n.getBoundingClientRect().top - y });
+          list.push({ el: n, key: n === row || more.indexOf(n) >= 0 ? n.getAttribute("data-entry") || "" : "", off: n.getBoundingClientRect().top - y });
         }
       });
       return list;
