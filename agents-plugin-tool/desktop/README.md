@@ -59,22 +59,30 @@ to the Tauri launch environment.
 
 ## Build and run
 
-Use Node 24 or later. `npm ci` installs the pinned Electron runtime, and
-`npm start` runs the shell from the checkout. `npm test` runs every desktop
-test offline, with no Electron binary.
+Use Node 24 or later. `npm ci` installs the pinned `electron` package; it has
+no install script, so download its binary once with
+`node node_modules/electron/install.js` (`npm start` would also fetch it on
+first run; packaging does not). `npm start` runs the shell from the checkout.
+`npm test` runs every desktop test offline, with no Electron binary.
+`node scripts/smoke-electron.cjs [--daemon-root DIR | --app Werkschaft.app]`
+launches the real app under a temporary HOME and `WS_CACHE_HOME` and checks
+that it reaches the recovery page (no daemon package) or the dashboard.
 
 For a packaged build, first build a daemon for the target platform
 with the current generated inventory embedded and matching version metadata.
+Its version core must equal `plugin_version` in
+`agents-plugin-wsflow/runtime.json` (0.53.2 below).
 For example, from the repository root on macOS arm64:
 
 ```sh
 cd agents-plugin-tool
 python3 scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.51.0-dev' -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
-python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version 0.51.0-dev
+go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o /tmp/ws-mcp-darwin-arm64 ./cmd/ws-mcp
+python3 scripts/write-runtime-metadata.py /tmp/ws-mcp-darwin-arm64 --version 0.53.2-dev
 node desktop/scripts/assemble-daemon-input.cjs --binary /tmp/ws-mcp-darwin-arm64 --out /tmp/werkschaft-daemon-input --platform darwin
 cd desktop
 npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 WERKSCHAFT_DAEMON_INPUT=/tmp/werkschaft-daemon-input npm run build:package
 ```
 
@@ -102,11 +110,12 @@ On Windows x64, from `agents-plugin-tool` in PowerShell:
 
 ```powershell
 python scripts/generate-package-assets.py
-go build -trimpath -ldflags '-s -w -X main.version=0.51.0-dev' -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
-python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version 0.51.0-dev
+go build -trimpath -ldflags '-s -w -X main.version=0.53.2-dev' -o "$env:TEMP\ws-mcp-windows-amd64.exe" ./cmd/ws-mcp
+python scripts/write-runtime-metadata.py "$env:TEMP\ws-mcp-windows-amd64.exe" --version 0.53.2-dev
 node desktop/scripts/assemble-daemon-input.cjs --binary "$env:TEMP\ws-mcp-windows-amd64.exe" --out "$env:TEMP\werkschaft-daemon-input" --platform win32
 cd desktop
 npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 $env:WERKSCHAFT_DAEMON_INPUT = "$env:TEMP\werkschaft-daemon-input"
 npm run build:package -- --bundles nsis,msi
 ```

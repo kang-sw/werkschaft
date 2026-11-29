@@ -104,7 +104,11 @@ test('electronDist: explicit, then WERKSCHAFT_ELECTRON_DIST, then node_modules/e
   assert.equal(app.electronDist({ env: {}, resolve }).dist, modules);
   assert.throws(() => app.electronDist({ env: {}, resolve: () => { throw new Error('nope'); } }), /npm ci.*--electron-dist/);
   assert.throws(() => app.electronDist({ explicit: dist('old', '44.0.0'), env: {} }), /differs from the pinned electron/);
-  assert.throws(() => app.electronDist({ explicit: path.join(root, 'none'), env: {} }), /no version file/);
+  assert.throws(() => app.electronDist({ explicit: path.join(root, 'none'), env: {} }), (error) =>
+    /no version file/.test(error.message) && !/install\.js/.test(error.message));
+  // `npm ci` alone: the package resolves but its binary was never downloaded.
+  const bare = () => path.join(root, 'bare', 'node_modules', 'electron', 'package.json');
+  assert.throws(() => app.electronDist({ env: {}, resolve: bare }), /no version file.*node_modules\/electron\/install\.js/);
 });
 
 test('checkArchitecture accepts only darwin-arm64 Mach-O and win32-x64 PE images', (t) => {

@@ -85,7 +85,9 @@ rejects the default development version.
 ## Local signed packages
 
 Use Node 24 or later and Python 3. `npm ci` in the desktop directory installs
-the pinned Electron runtime. Without network access, pass an extracted
+the pinned `electron` package, which has no install script: run
+`node node_modules/electron/install.js` once to download its runtime into
+`node_modules/electron/dist`. Without network access, pass an extracted
 Electron release of the pinned version with `--electron-dist <dir>` or
 `WERKSCHAFT_ELECTRON_DIST`; its `version` file must match.
 
@@ -115,6 +117,7 @@ node agents-plugin-tool/desktop/scripts/assemble-daemon-input.cjs \
   --binary "$PWD/ws-mcp-assets/ws-mcp-darwin-arm64" --out "$output/daemon" --platform darwin --package wsflow
 cd agents-plugin-tool/desktop
 npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 WERKSCHAFT_DAEMON_INPUT="$output/daemon" WERKSCHAFT_RELEASE_OUTPUT="$output/tauri-darwin-arm64" \
   node scripts/package.cjs --release [--electron-dist <dir>] [--speech-addon <werkschaft-speech.node>]
 ```
@@ -133,6 +136,7 @@ New-Item -ItemType Directory $output | Out-Null
 node agents-plugin-tool/desktop/scripts/assemble-daemon-input.cjs --binary "$PWD\ws-mcp-assets\ws-mcp-windows-amd64.exe" --out "$output\daemon" --platform win32 --package wsflow
 Set-Location agents-plugin-tool/desktop
 npm ci --no-audit --no-fund
+node node_modules/electron/install.js
 $env:WERKSCHAFT_DAEMON_INPUT = "$output\daemon"
 $env:WERKSCHAFT_RELEASE_OUTPUT = "$output\tauri-win32-x64"
 node scripts/package.cjs --release

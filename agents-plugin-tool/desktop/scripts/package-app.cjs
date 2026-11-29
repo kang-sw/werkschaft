@@ -151,6 +151,7 @@ function expectedElectronVersion(root = desktop) {
 // Its `version` file must match the pinned devDependency.
 function electronDist({ explicit, env = process.env, root = desktop, resolve = require.resolve } = {}) {
   let dist = explicit || env.WERKSCHAFT_ELECTRON_DIST;
+  const installed = !dist;
   if (!dist) {
     let pkg;
     try { pkg = resolve('electron/package.json', { paths: [root] }); } catch {
@@ -161,7 +162,10 @@ function electronDist({ explicit, env = process.env, root = desktop, resolve = r
   if (!path.isAbsolute(dist)) dist = path.resolve(dist);
   let version;
   try { version = fs.readFileSync(path.join(dist, 'version'), 'utf8').trim().replace(/^v/, ''); } catch {
-    throw new Error(`Electron dist has no version file: ${dist}`);
+    // The electron package (45+) has no install script: `npm ci` leaves dist/
+    // empty until its installer downloads the binary.
+    const hint = installed ? '; download it with `node node_modules/electron/install.js`' : '';
+    throw new Error(`Electron dist has no version file: ${dist}${hint}`);
   }
   const expected = expectedElectronVersion(root);
   if (version !== expected) throw new Error(`Electron dist ${version} differs from the pinned electron ${expected}: ${dist}`);
