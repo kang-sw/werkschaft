@@ -131,7 +131,7 @@ function rig() {
       const id = String(params.id || "default");
       if (action === "clear_all") { const ids = [...slots.keys()]; ids.forEach((k) => I.clearSlot(k)); return { payload: { cleared: ids.length } }; }
       if (action === "clear") return { payload: { cleared: I.clearSlot(id) } };
-      if (params.target && params.target.selector === "#missing") return { error: "target_not_found" };
+      if (params.target && (params.target.selector === "#missing" || params.target.selector === G.failSelector)) return { error: "target_not_found" };
       shows.push({ id, selector: params.target && params.target.selector, comment: params.comment });
       const slot = slots.get(id) || { id, spot: layer.appendChild(Object.assign(new El("div"), { className: "dg-spot" })), card: layer.appendChild(Object.assign(new El("div"), { className: "dg-card" })) };
       slots.set(id, slot);
@@ -274,6 +274,82 @@ test("steps[] advance statically at 0ms and the final step carries the finish CT
   assert.deepEqual(r.emits, [{ name: "guide_finished", highlight_id: "g", step: 3, total: 3, reason: "finished" }]);
   assert.equal(r.states.at(-1).state, "finish");
   assert.equal(r.hooks.hold(), false);
+  assert.equal(r.clk.pending(), 0);
+});
+
+test("Previous steps back through steps[] with no wire traffic and is hidden when it cannot apply", () => {
+  const r = rig();
+  r.G.highlight({
+    action: "show", id: "g",
+    steps: [
+      { target: sel("#one"), message: "One" },
+      { target: sel("#two"), message: "Two" },
+      { target: sel("#three"), message: "Three", finish_label: "Done" }
+    ]
+  });
+  const h = hud(r), prev = h.find("dg-hud-prev");
+  assert.ok(prev, "the HUD builds a Previous button");
+  assert.equal(prev.textContent, en["js.dc.guide.previous"]);
+  assert.equal(prev.hidden, true, "hidden on the first step");
+  const kids = h.children.map((c) => c.className.split(" ").pop());
+  assert.ok(kids.indexOf("dg-hud-prev") < kids.indexOf("dg-hud-badge") && kids.indexOf("dg-hud-badge") < kids.indexOf("dg-hud-next"), "Previous precedes the counter and Next: " + kids);
+  h.find("dg-hud-next").click();
+  h.find("dg-hud-next").click();
+  assert.equal(h.find("dg-hud-badge").textContent, "3 / 3");
+  assert.equal(prev.hidden, false, "visible past the first step");
+  const pending = r.clk.pending(), states = r.states.length;
+  prev.click();
+  assert.equal(r.shows.at(-1).selector, "#two", "step two is on screen synchronously");
+  assert.equal(r.shows.at(-1).comment, "Two");
+  assert.equal(h.find("dg-hud-badge").textContent, "2 / 3");
+  assert.equal(h.find("dg-hud-finish").hidden, true, "leaving the last step restores Next");
+  assert.equal(h.find("dg-hud-next").hidden, false);
+  assert.equal(r.states.length, states + 1);
+  assert.equal(r.states.at(-1).state, "advance");
+  assert.equal(r.emits.length, 0, "going back never wakes the brain");
+  assert.equal(r.clk.pending(), pending, "going back arms no timer");
+  prev.click();
+  assert.equal(r.shows.at(-1).selector, "#one");
+  assert.equal(prev.hidden, true, "hidden again on the first step");
+  prev.click();
+  assert.equal(r.shows.at(-1).selector, "#one", "Previous on step one is a no-op");
+  assert.equal(h.find("dg-hud-badge").textContent, "1 / 3");
+  h.find("dg-hud-next").click();
+  assert.equal(r.shows.at(-1).selector, "#two", "forward still works after going back");
+  assert.equal(r.emits.length, 0);
+  assert.equal(r.clk.pending(), pending);
+});
+
+test("Previous is hidden for a single step and while the brain prepares", () => {
+  const one = rig();
+  show(one, { interaction: "next" });
+  assert.equal(hud(one).find("dg-hud-prev").hidden, true);
+  const r = rig();
+  r.G.highlight({
+    action: "show", id: "g",
+    steps: [{ target: sel("#one") }, { target: sel("#two"), interaction: "click", next_prep_message: "Opening…" }]
+  });
+  hud(r).find("dg-hud-next").click();
+  assert.equal(hud(r).find("dg-hud-prev").hidden, false);
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 1, clientY: 1 });
+  assert.equal(hud(r).find("dg-hud-status-text").textContent, "Opening…");
+  assert.equal(hud(r).find("dg-hud-prev").hidden, true, "hidden while preparing");
+  hud(r).find("dg-hud-prev").click();
+  assert.equal(r.shows.at(-1).selector, "#two", "a hidden Previous is inert");
+  assert.deepEqual(r.emits.map((e) => e.name), ["guide_step"]);
+});
+
+test("a Previous step whose target vanished ends the script and keeps the step index", () => {
+  const r = rig();
+  r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }, { target: sel("#two") }, { target: sel("#three") }] });
+  hud(r).find("dg-hud-next").click();
+  hud(r).find("dg-hud-next").click();
+  r.G.failSelector = "#two";
+  hud(r).find("dg-hud-prev").click();
+  assert.equal(hud(r), null, "the HUD is gone");
+  assert.equal(r.G.script(), null);
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason, e.step, e.total]), [["guide_finished", "target_not_found", 3, 3]]);
+  assert.equal(r.slots.size, 0);
   assert.equal(r.clk.pending(), 0);
 });
 
@@ -519,7 +595,7 @@ test("the companion reflex degrades safely with no companion event support", () 
 });
 
 test("every locale ships the guide HUD labels", () => {
-  const keys = ["finish", "hud_label", "next", "preparing", "step_aria", "step_counter"].map((k) => "js.dc.guide." + k);
+  const keys = ["finish", "hud_label", "next", "preparing", "previous", "step_aria", "step_counter"].map((k) => "js.dc.guide." + k);
   const files = fs.readdirSync(tablesDir).filter((f) => f.endsWith(".json"));
   assert.equal(files.length, 11);
   for (const f of files) {
@@ -528,7 +604,7 @@ test("every locale ships the guide HUD labels", () => {
     assert.match(t["js.dc.guide.step_aria"], /\{0\}/, f);
     assert.match(t["js.dc.guide.step_aria"], /\{1\}/, f);
     if (f !== "en.json") {
-      for (const k of ["finish", "next", "preparing"]) assert.notEqual(t["js.dc.guide." + k], en["js.dc.guide." + k], f + " " + k + " is untranslated");
+      for (const k of ["finish", "next", "preparing", "previous"]) assert.notEqual(t["js.dc.guide." + k], en["js.dc.guide." + k], f + " " + k + " is untranslated");
     }
   }
   assert.equal(JSON.parse(fs.readFileSync(path.join(tablesDir, "ko.json"), "utf8"))["js.dc.guide.finish"], "튜토리얼 끝내기");

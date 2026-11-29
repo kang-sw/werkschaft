@@ -86,13 +86,15 @@
 .dg-card-close:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .dg-card-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .dg-chip {
+  /* Placed by transform from dashboard-daemon-guide-layout.js (clear of the
+     search pill, spotlight); a move glides through the transform transition. */
   position: fixed;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 0;
+  left: 0;
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: calc(100vw - 24px);
   height: 24px;
   padding: 0 11px;
   border: 0;
@@ -104,16 +106,92 @@
   white-space: nowrap;
   pointer-events: auto;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: transform 260ms cubic-bezier(.3, 1.3, .5, 1), background-color 140ms ease, color 140ms ease;
 }
+.dg-chip[data-intro] { opacity: 0; pointer-events: none; }
+.dg-chip [hidden] { display: none; }
 .dg-chip:hover { background: color-mix(in srgb, var(--wb-primary) 10%, var(--wb-card)); }
 .dg-chip:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.dg-chip-label { min-width: 0; max-width: min(46vw, 420px); overflow: hidden; text-overflow: ellipsis; }
+.dg-chip-x { flex: none; margin-right: -2px; color: var(--wb-muted-fg); font: 600 14px/1 var(--wb-sans); }
+.dg-chip:hover .dg-chip-x { color: var(--wb-fg); }
 .dg-chip-dot {
+  flex: none;
   width: 7px;
   height: 7px;
   border-radius: 999px;
   background: var(--wb-primary);
 }
+/* Start title card (dashboard-daemon-guide-intro.js): a centered game-style
+   banner on the same tonal card surface, never a click target. */
+.dg-intro {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding-bottom: 8vh;
+  pointer-events: none;
+}
+.dg-intro::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(56% 38% at 50% 46%, color-mix(in srgb, var(--wb-bg) 58%, transparent), transparent 72%);
+  animation: dg-intro-scrim 1900ms ease-out 1 forwards;
+}
+.dg-intro-card {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: min(320px, calc(100vw - 32px));
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 22px 36px 20px;
+  border-radius: 18px;
+  overflow: hidden;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi), 0 16px 44px rgb(0 0 0 / 20%), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, var(--wb-line));
+  text-align: center;
+  will-change: transform;
+}
+.dg-intro-rule {
+  flex: none;
+  width: 44px;
+  height: 3px;
+  margin-bottom: 6px;
+  border-radius: 999px;
+  background: var(--wb-primary);
+  animation: dg-intro-rule 520ms cubic-bezier(.2, .8, .2, 1) 120ms 1 backwards;
+}
+.dg-intro-title { font: 800 24px/1.2 var(--wb-sans); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.dg-intro-sub { font: 500 13.5px/1.45 var(--wb-sans); color: var(--wb-muted-fg); overflow-wrap: anywhere; }
+.dg-intro-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, color-mix(in srgb, var(--wb-primary) 16%, transparent) 50%, transparent 62%);
+  transform: translateX(-120%);
+  animation: dg-intro-sheen 900ms ease-out 260ms 1 forwards;
+}
+@keyframes dg-intro-scrim {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  70% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes dg-intro-rule {
+  0% { transform: scaleX(0); opacity: 0; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+@keyframes dg-intro-sheen {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(120%); }
+}
 @media (prefers-reduced-motion: reduce) {
   .dg-spot[data-anim]::after { animation: none; }
+  .dg-chip { transition: background-color 140ms ease, color 140ms ease; }
+  .dg-intro { display: none; }
 }

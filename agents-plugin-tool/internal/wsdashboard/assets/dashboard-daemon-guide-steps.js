@@ -141,15 +141,16 @@
       msg.className = "dg-hud-status-text";
       status.appendChild(dot);
       status.appendChild(msg);
+      var prev = button("dg-hud-btn dg-hud-prev", onPrev);
       var next = button("dg-hud-btn dg-hud-next", onNext);
       var fin = button("dg-hud-btn dg-hud-finish", function () { finishScript("finished"); });
       var close = button("dg-hud-close", function () { finishScript("dismissed"); });
       close.setAttribute("aria-label", wsT("js.dc.guide.dismiss"));
       close.textContent = "×";
-      [badge, status, next, fin, close].forEach(function (n) { hud.appendChild(n); });
+      [prev, badge, status, next, fin, close].forEach(function (n) { hud.appendChild(n); });
       I.ensureLayer().appendChild(hud);
       I.placeLayer();
-      return { el: hud, badge: badge, status: status, msg: msg, next: next, fin: fin };
+      return { el: hud, badge: badge, status: status, msg: msg, prev: prev, next: next, fin: fin };
     }
     function renderHud() {
       if (!script) return;
@@ -168,11 +169,17 @@
       h.badge.setAttribute("aria-label", wsT("js.dc.guide.step_aria", n, total));
       h.status.hidden = !script.prep;
       if (script.prep) h.msg.textContent = s.nextPrep || wsT("js.dc.guide.preparing");
+      h.prev.hidden = !!(script.prep || script.i === 0 || !multi());
+      h.prev.textContent = wsT("js.dc.guide.previous");
       h.next.hidden = !showNext;
       h.next.textContent = s.nextLabel || wsT("js.dc.guide.next");
       h.fin.hidden = !fin;
       h.fin.textContent = s.finishLabel || wsT("js.dc.guide.finish");
+      relayout();
     }
+    // The HUD and monitor chip keep clear of the composer and the spotlight
+    // (dashboard-daemon-guide-layout.js); a stub core without it is a no-op.
+    function relayout() { if (typeof I.relayout === "function") I.relayout(); }
 
     // ---- script control ---------------------------------------------------------
     function showStep(i) {
@@ -192,6 +199,7 @@
       clearTimeout(s.prepTimer);
       dropBubbles();
       if (s.hud) s.hud.el.remove();
+      relayout();
       if (!keepSlot) {
         s.busy = true;
         I.clearSlot(s.id, "script_end");
@@ -232,6 +240,20 @@
       var s = cur();
       if (reason === "next" || multi() || s.nextPrep) { enterPrep(reason); return; }
       I.emit("guide_step", { highlight_id: script.id, step: script.i + 1, total: script.steps.length, reason: reason });
+    }
+    // onPrev steps back through the script history, mirroring onNext: the
+    // previous step is shown again at 0ms and the companion hears an advance.
+    function onPrev() {
+      if (!script || script.busy || script.prep || script.i <= 0) return;
+      var from = script.i;
+      var res = showStep(from - 1);
+      if (res.error) {
+        script.i = from;
+        finishScript("target_not_found");
+        return;
+      }
+      renderHud();
+      announce("advance");
     }
     function onNext() {
       if (!script || script.prep) return;

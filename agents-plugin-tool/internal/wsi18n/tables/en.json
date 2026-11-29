@@ -718,6 +718,7 @@
   "js.dc.guide.monitor_stop": "Guide monitoring · Stop",
   "js.dc.guide.next": "Next",
   "js.dc.guide.preparing": "Preparing the next step…",
+  "js.dc.guide.previous": "Previous",
   "js.dc.guide.step_aria": "Step {0} of {1}",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "Off",

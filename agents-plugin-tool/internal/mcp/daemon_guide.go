@@ -115,6 +115,8 @@ func daemonGuideTools() []map[string]any {
 					},
 					"ttl_sec":     map[string]any{"type": "integer", "description": "For start: lifetime in seconds, default 600, clamped to [60, 900]."},
 					"debounce_ms": map[string]any{"type": "integer", "description": "For start: batch window in milliseconds, default 400, clamped to [300, 2000]."},
+					"title":       stringProperty("For start: a few words naming this guidance (max 120 chars). The dashboard plays a one-time start title card with it, then keeps it as the compact monitor badge. No secrets or typed text."),
+					"subtitle":    stringProperty("For start: optional one-line subtitle shown only on the start title card (max 200 chars)."),
 					"format":      stringProperty("\"json\" for the structured result; default is one compact text line."),
 				},
 				"required": []string{"action"},
@@ -251,6 +253,16 @@ func (s *Server) handleDaemonMonitor(ctx context.Context, id json.RawMessage, ar
 		return toolTextResponse(id, "", err)
 	}
 	req := wsdashboard.DaemonMonitorRequest{Owner: s.conversation, Action: action}
+	for _, field := range []struct {
+		key string
+		dst *string
+	}{{"title", &req.Title}, {"subtitle", &req.Subtitle}} {
+		v, err := daemonOptionalStringArg(daemonMonitorTool, field.key, args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		*field.dst = v
+	}
 	if raw, present := args["events"]; present && raw != nil {
 		list, ok := raw.([]any)
 		if !ok {

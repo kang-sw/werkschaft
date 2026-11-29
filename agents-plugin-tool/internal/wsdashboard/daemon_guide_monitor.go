@@ -29,6 +29,10 @@ const (
 	guideMonitorSweepInterval   = 30 * time.Second
 	guideMonitorLastStopMax     = 64
 	guideMonitorFieldMax        = 64
+	// guideTitleMaxRunes and guideSubtitleMaxRunes bound the optional start
+	// title card text (counted in characters, so CJK titles are not halved).
+	guideTitleMaxRunes    = 120
+	guideSubtitleMaxRunes = 200
 
 	// guideMonitorLabel is the display label of a delivered monitor envelope.
 	guideMonitorLabel = "guide-monitor"
@@ -91,12 +95,16 @@ type DaemonMonitorRequest struct {
 	Events     []string `json:"events,omitempty"`
 	TTLSec     int      `json:"ttl_sec,omitempty"`
 	DebounceMS int      `json:"debounce_ms,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Subtitle   string   `json:"subtitle,omitempty"`
 }
 
 // DaemonMonitorStatus is the state of the caller's monitor.
 type DaemonMonitorStatus struct {
 	Active       bool     `json:"active"`
 	MonitorID    string   `json:"monitor_id,omitempty"`
+	Title        string   `json:"title,omitempty"`
+	Subtitle     string   `json:"subtitle,omitempty"`
 	Events       []string `json:"events,omitempty"`
 	TTLSec       int      `json:"ttl_sec,omitempty"`
 	DebounceMS   int      `json:"debounce_ms,omitempty"`
@@ -156,6 +164,7 @@ type guideBatch struct {
 
 type guideMonitor struct {
 	id, owner         string
+	title, subtitle   string
 	events            []string
 	eventSet          map[string]bool
 	ttl, debounce     time.Duration
@@ -280,6 +289,8 @@ func (r *guideMonitorRegistry) start(owner string, req DaemonMonitorRequest) (Da
 	m := &guideMonitor{
 		id:        id,
 		owner:     owner,
+		title:     sanitizeGuideText(req.Title, guideTitleMaxRunes),
+		subtitle:  sanitizeGuideText(req.Subtitle, guideSubtitleMaxRunes),
 		events:    events,
 		eventSet:  seen,
 		ttl:       ttl,
@@ -330,6 +341,8 @@ func (m *guideMonitor) statusLocked(now time.Time) DaemonMonitorStatus {
 	return DaemonMonitorStatus{
 		Active:       !m.stopped,
 		MonitorID:    m.id,
+		Title:        m.title,
+		Subtitle:     m.subtitle,
 		Events:       append([]string(nil), m.events...),
 		TTLSec:       int(m.ttl / time.Second),
 		DebounceMS:   int(m.debounce / time.Millisecond),
@@ -681,6 +694,8 @@ func (r *guideMonitorRegistry) activeCount() int {
 
 type guidePushMonitor struct {
 	MonitorID   string   `json:"monitor_id"`
+	Title       string   `json:"title,omitempty"`
+	Subtitle    string   `json:"subtitle,omitempty"`
 	Events      []string `json:"events"`
 	ExpiresInMs int64    `json:"expires_in_ms"`
 }
@@ -699,7 +714,7 @@ func (r *guideMonitorRegistry) stateJSON() []byte {
 		if ms < 0 {
 			ms = 0
 		}
-		st.Monitors = append(st.Monitors, guidePushMonitor{MonitorID: m.id, Events: append([]string(nil), m.events...), ExpiresInMs: ms})
+		st.Monitors = append(st.Monitors, guidePushMonitor{MonitorID: m.id, Title: m.title, Subtitle: m.subtitle, Events: append([]string(nil), m.events...), ExpiresInMs: ms})
 	}
 	r.mu.Unlock()
 	sort.Slice(st.Monitors, func(i, j int) bool { return st.Monitors[i].MonitorID < st.Monitors[j].MonitorID })
@@ -745,6 +760,17 @@ func sanitizeGuideField(s string, maxBytes int) string {
 		cut--
 	}
 	return s[:cut]
+}
+
+// sanitizeGuideText strips control characters and clamps s to maxRunes
+// characters (never splitting a rune).
+func sanitizeGuideText(s string, maxRunes int) string {
+	s = sanitizeGuideField(s, maxRunes*utf8.UTFMax)
+	if utf8.RuneCountInString(s) <= maxRunes {
+		return s
+	}
+	r := []rune(s)
+	return strings.TrimSpace(string(r[:maxRunes]))
 }
 
 type guideMonitorFrame struct {
