@@ -7,9 +7,8 @@
   // from beside the page when the first card needs it.
   //
   // The page offers terminals only when the server marked it data-term (a
-  // browser on the daemon's machine, and a daemon that runs terminals); the
-  // attribute's value is the emulator script's name. Without it this module
-  // registers nothing, and no terminal control shows anywhere.
+  // browser on the daemon's machine, and a daemon that runs terminals); its
+  // value is the emulator script's name. Without it nothing registers or shows.
   //
   // A card's record is the terminal's id and folder. Its output is the
   // holder's: a card that opens asks for everything the holder's ring
@@ -25,13 +24,12 @@
   var rid = worktree ? "host0" : root.getAttribute("data-rid");
   if (!cards || !script || !rid) return;
   var KIND = "terminal";
-  // ROWS is the base height in rows; SCROLLBACK the lines the emulator
-  // keeps; FIT_WAIT the resize debounce in ms; RETRY the reconnect delays
-  // in ms, the last one repeating.
+  // ROWS: base height in rows; SCROLLBACK: emulator lines; FIT_WAIT: resize
+  // debounce ms; RETRY: reconnect delays ms, the last repeating.
   var ROWS = 14, SCROLLBACK = 5000, FIT_WAIT = 150, RETRY = [300, 700, 1500, 3000, 6000, 10000];
-  // IN_MAX is the most text one input frame carries, in UTF-16 units.
+  // IN_MAX: most UTF-16 units one input frame carries.
   var IN_MAX = 64 * 1024;
-  // GUESS is a row's height in px before the emulator has measured one.
+  // GUESS: a row's px height before the emulator measures one.
   var GUESS = 17;
   // SYMBOLS is the symbols-only Nerd Font the page's inlined stylesheet
   // declares (terminal_routes.go termSymbolsFamily: change the two
@@ -49,8 +47,7 @@
   var tabIdentity = worktree ? "wt:" + worktree : rid;
   var TAB_KEY = "ws.dashboard.cterm." + tabIdentity;
   var tabList = [], activeTabId = null, tabCreating = 0, tabUI = {};
-  // Only an explicit tab activation moves focus into xterm; a resize or
-  // layout pass that re-syncs the panes leaves the composer's focus alone.
+  // Only an explicit tab activation moves focus into xterm, not a layout pass.
   var tabFocusPending = false;
 
   function mk(tag, cls, text) {
@@ -413,7 +410,8 @@
   }
   function activate(c) {
     var s = c.t;
-    if (s.gone || s.term || s.starting) return;
+    // A closed-drawer card opens no emulator; its observer or sized() starts it once it has a box.
+    if (s.gone || s.term || s.starting || !c.folded && !c.isTab && !shows(c)) return;
     s.starting = true;
     if (s.io) { s.io.disconnect(); s.io = null; }
     emulator().then(function () {

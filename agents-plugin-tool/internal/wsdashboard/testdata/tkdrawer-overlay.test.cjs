@@ -412,7 +412,8 @@ test('Ctrl+Backquote in framed page and shell railOpen collapse #tkdrawer and cl
   }));
   assert.equal(prevented, true);
   assert.equal(tkdrawer.hasAttribute('open'), false);
-  assert.deepEqual(trace, ['closeStore', 'post:key:rail']);
+  // The keystroke also relays one throttled user-activity hint (the companion's away detector).
+  assert.deepEqual(trace, ['closeStore', 'post:key:rail', 'post:activity']);
   flushFrames();
   assert.equal(frameCtx.root.hasAttribute('data-lifted'), false);
   assert.equal(trace[trace.length - 1], 'post:layout');

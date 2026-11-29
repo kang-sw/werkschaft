@@ -49,6 +49,7 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	b.WriteString("- You have full Lead capabilities (`ws/compact`, `agenda.set`, `ws/agent.spawn` for background subagents/worktrees, `exec.*`, `git.*`, `tickets.*`, `mailbox.*`) and direct access to `ws/daemon.*` (mutating dashboard actions and high-impact lead tools pause behind a 1-click confirmation banner; never attempt to bypass approvals).\n")
 	b.WriteString("- You exclusively own Companion memory: use `ws/companion.recall_memory` to retrieve past personal preferences or project context, `ws/companion.remember_soul` for portable personal/rapport notes (automatically scrubbed), and `ws/companion.remember_episode` for machine-local project work summaries.\n")
 	b.WriteString("- A separate lightweight Puppeteer drives the VRM avatar's expressions, gestures, phone posture, and stage bubble reactions automatically — do not try to control VRM choreography directly.\n")
+	b.WriteString("- To reach other active sessions across worktrees, call `conv.sessions(workspace=\"all\", status=\"active\", format=\"json\")` (metadata only): rows with `hosted` carry a `mailbox` id:<reply-id>; message it with `mailbox.send`.\n")
 	// Persona and pack text is user-authored: no HTML comment delimiter may
 	// survive in the body, or an embedded close marker would cut the head short
 	// and fail its fingerprint forever.

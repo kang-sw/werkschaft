@@ -206,7 +206,7 @@ function makeConvEnv(pagesByBefore = {}) {
   box.appendChild(addEntry('e50'));
   box.appendChild(addEntry('e51'));
 
-  const fetched = [], timers = [], jumps = [];
+  const fetched = [], timers = [], jumps = [], jumpOpts = [];
   const doc = { createElement: tag => new El(tag) };
   const win = {
     fetch: url => {
@@ -226,10 +226,10 @@ function makeConvEnv(pagesByBefore = {}) {
     // token keeps the reading position across a prepend, and jump() is the
     // one way a target is scrolled to.
     ConvoScroll: {
-      jumps,
+      jumps, jumpOpts,
       captureAnchor: () => ({ h: convo.scrollHeight, t: convo.scrollTop }),
       restoreAnchor: (tok) => { convo.scrollTop = tok.t + (convo.scrollHeight - tok.h); },
-      jump: (el, block) => { jumps.push(el); el.scrollIntoView({ block: block || 'center' }); }
+      jump: (el, opts) => { jumps.push(el); jumpOpts.push(opts); el.scrollIntoView({ block: 'center' }); }
     },
     wsT: k => k,
     visible: () => true,
@@ -262,8 +262,8 @@ function makeConvEnv(pagesByBefore = {}) {
     clearTimeout() {}
   };
   vm.createContext(ctx);
-  vm.runInContext(histAndJumpBlock[0].replace(/\n  \/\/ --- chat jump arrow$/, '') + '\nthis.api = { entryJumpFromHash, entryJumpTo, parseEntryHash };', ctx);
-  return { ctx, convo, box, fetched, timers, jumps };
+  vm.runInContext(histAndJumpBlock[0].replace(/\n  \/\/ --- chat jump arrow$/, '') + '\nthis.api = { entryJumpFromHash, entryJumpTo, entryJumpRunPending, parseEntryHash };', ctx);
+  return { ctx, convo, box, fetched, timers, jumps, jumpOpts };
 }
 
 test('entryJumpFromHash flashes an in-DOM entry and reveals wb-folded turn drawer', async () => {
@@ -359,4 +359,52 @@ test('entryJumpTo flushes wbFoldSync synchronously for paginated replies and mat
   assert.equal(cloned.scrolled.length, 1, 'clone scrolled into view');
   const orig = env.box.querySelector('[data-entry="e41"]');
   assert.equal(orig.classList.contains('conv-entry-flash'), false, 'hidden original not flashed');
+});
+
+// Session-return scroll travel: a deferred or replayed #entry= jump restores a
+// position (instant); only an explicit navigation to a key is interactive.
+test('entryJumpFromHash and hashchange stay interactive (no instant) for an explicit #entry= navigation', async () => {
+  const env = makeConvEnv();
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e50'), true);
+  assert.deepEqual(env.jumpOpts, [undefined], 'explicit jump keeps the smooth path');
+});
+
+test('a jump deferred while the frame is hidden runs instant on show, once', async () => {
+  const env = makeConvEnv();
+  env.ctx.shHidden = true;
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e50'), false, 'queued, not run, while hidden');
+  assert.equal(env.jumps.length, 0);
+  env.ctx.shHidden = false;
+  env.ctx.api.entryJumpRunPending();
+  await Promise.resolve();
+  assert.equal(env.jumps.length, 1);
+  assert.deepEqual(env.jumpOpts.map(o => o && o.instant), [true], 'a deferred jump lands instantly');
+  env.ctx.api.entryJumpRunPending();
+  assert.equal(env.jumps.length, 1, 'the pending key is consumed');
+});
+
+test('a replayed #entry= hash lands instant once, then every later return skips it', async () => {
+  const env = makeConvEnv();
+  const replay = () => env.ctx.api.entryJumpFromHash('#entry=e50', { replay: true });
+  assert.equal(await replay(), true);
+  assert.deepEqual(env.jumpOpts.map(o => o && o.instant), [true]);
+  // Switching back to the session again and again replays the same hash.
+  env.ctx.shHidden = true;
+  assert.equal(await replay(), false);
+  assert.equal(await replay(), false);
+  env.ctx.shHidden = false;
+  env.ctx.api.entryJumpRunPending();
+  assert.equal(env.jumps.length, 1, 'a consumed hash neither jumps nor queues on return');
+});
+
+test('a new #entry= target after a consumed one still jumps, replayed or explicit', async () => {
+  const env = makeConvEnv();
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e50', { replay: true }), true);
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e51', { replay: true }), true, 'a different key is a new target');
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e51'), true, 'an explicit repeat of the key still jumps');
+  assert.equal(env.jumps.length, 3);
+  // Leaving the hash clears the consumed key: navigating to it again is new.
+  assert.equal(await env.ctx.api.entryJumpFromHash('#'), false);
+  assert.equal(await env.ctx.api.entryJumpFromHash('#entry=e51', { replay: true }), true);
+  assert.equal(env.jumps.length, 4);
 });

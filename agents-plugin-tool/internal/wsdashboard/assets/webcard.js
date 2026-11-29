@@ -17,13 +17,19 @@
   // a daemon restart. The record follows the page the card shows, so a
   // restored card comes back to it.
   //
+  // A page that is not on this machine (http or https off loopback) is
+  // not proxied: in the desktop app the card shows it in the isolated
+  // browser (webcard-native.js: a native child with a profile of its own, and
+  // a chrome of Back, Forward, and the address bar); elsewhere the card says
+  // to open it in the system browser. The record is the same {url}.
+  //
   // The card takes a message only when it comes from its own iframe's
   // window on this page's origin: the proxied page is the wrapper's inner
   // frame, whose own posts (another source) are dropped, and every post
   // this card makes names this page's origin. A pick or a console block is
   // taken only as the answer to the user's own toggle or attach, so a page
   // cannot put elements into the message on its own.
-  var doc = document, root = doc.documentElement, cards = window.WsCards;
+  var doc = document, root = doc.documentElement, cards = window.WsCards, WN = window.WsWebNative;
   if (!cards || !root.hasAttribute("data-sysopen")) return;
   var KIND = "web", hooks = {}, ui = {};
   // BASE is the body's base height in px. The byte limits are the inbox's
@@ -148,6 +154,8 @@
   // page's script answered), the error badge, and the note.
   function paint(card) {
     var w = card.w, here = w.cur && w.reg ? pageURL(w, w.cur) : card.data.url || card.data.path || "";
+    var ext = !!(w.ext && w.ext.on);
+    if (ext) here = w.ext.url || here;
     if (doc.activeElement !== w.bar) w.bar.value = here;
     w.frame.title = here;
     if (w.pick) {
@@ -162,6 +170,8 @@
       w.badge.textContent = w.errors > 99 ? "99+" : String(w.errors);
     }
     w.tab.disabled = !tabHref(card);
+    w.tab.title = ext ? wsT("js.web.native.system") : wsT("js.web.tab");
+    w.tab.setAttribute("aria-label", w.tab.title);
     head(card);
   }
   function note(card, text) {
@@ -179,6 +189,18 @@
   // instead of the page.
   function register(card, t, again) {
     var w = card.w, turn = ++w.turn, want = t || card.data;
+    if (want.url && WN && w.ext && WN.external(want.url)) {
+      w.want = w.ready = w.picking = w.armed = w.asked = false;
+      w.reg = null;
+      w.cur = "";
+      w.frame.hidden = true;
+      w.frame.src = "about:blank";
+      if (t) { card.data = { url: want.url }; card.save(); }
+      w.ext.show(want.url);
+      paint(card);
+      return;
+    }
+    if (w.ext && w.ext.on) { w.ext.stop(); paint(card); }
     if (!hooks.post) return;
     note(card, "");
     hooks.post("web", want.url ? { url: want.url } : { path: want.path }, function (ok, v) {
@@ -245,7 +267,11 @@
       if (!framed && w.want) retry(card);
     }, SETTLE);
   }
-  function reload(card) { register(card, null, true); }
+  function reload(card) {
+    var w = card.w;
+    if (w.ext && w.ext.on && w.ext.live()) w.ext.reload();
+    else register(card, null, true);
+  }
   function tabHref(card) {
     var w = card.w;
     if (w.reg && w.reg.kind === "static") return w.proxy && w.cur ? w.proxy + w.cur : "";
@@ -395,6 +421,20 @@
       });
     }
     w.tab = btns[btns.length - 1];
+    if (WN) {
+      w.ext = WN.view({
+        row: bar,
+        bar: w.bar,
+        body: card.body,
+        note: function (text) { if (!w.dead) note(card, text); },
+        saved: function (url) {
+          if (w.dead || card.data.url === url) return;
+          card.data = { url: url };
+          card.save();
+        },
+        paint: function () { if (!w.dead) paint(card); }
+      });
+    }
     paint(card);
     register(card);
   }
@@ -406,6 +446,7 @@
       if (!card.w) return;
       card.w.dead = true;
       card.w.turn++;
+      if (card.w.ext) card.w.ext.stop();
     }
   });
 
@@ -526,6 +567,8 @@
       button();
     },
     open: open,
+    // ready tells whether the page mounted the kind (quick-launch gating).
+    ready: function () { return !!ui.btn; },
     localLink: localLink,
     target: target
   };

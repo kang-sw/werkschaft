@@ -18,9 +18,11 @@ import (
 // Bytes are the estimate's input: tool call input+output bytes (ToolSummary
 // batches' CallArgs), message text, mail body bytes. A turn entry that
 // carries an exact AddedTokens calibrates the entries since the previous
-// turn: their estimates are scaled to sum to it (within ctxScaleMin..Max, the
-// rest of an out-of-range turn being thinking or other unattributed context).
-// Without AddedTokens an entry counts (bytes+2)/4 tokens.
+// turn: their estimates are scaled to sum to it (within ctxScaleMin..Max; a
+// turn above the max keeps the raw estimate, the rest being thinking, a
+// restore prompt, or other unattributed context left in Base).
+// Without AddedTokens an entry counts (bytes+2)/4 tokens. A received mail line
+// and the mail wake that delivered it carry one body: they count once.
 
 // Context breakdown categories.
 const (
@@ -33,9 +35,19 @@ const (
 	ctxCatN
 )
 
+// ctxScaleMax is the densest believable token-per-estimate ratio: dense JSON,
+// code, and CJK text run about 1-3x the bytes/4 estimate. A turn whose added
+// tokens exceed est*ctxScaleMax carried context no entry recorded (the
+// <ws-restore> prompt of the first turn after a compaction, a long reasoning
+// block): its calibration is untrustworthy, so the entries keep their raw
+// estimate and the excess stays in Base rather than inflating them.
+//
+// ctxPairScan bounds how far back a mail wake looks for the received-mail line
+// of the same delivery (Drain writes the line just before the wake).
 const (
 	ctxScaleMin = 0.125
-	ctxScaleMax = 8.0
+	ctxScaleMax = 3.0
+	ctxPairScan = 64
 )
 
 // ContextBreakdown is the estimated token split of the active context window
@@ -60,8 +72,12 @@ type ctxItem struct {
 	name    string
 	turn    bool
 	settled bool
-	raw     [ctxCatN]int64
-	tok     [ctxCatN]float64
+	// recv marks a received-mail line not yet paired with its delivery wake
+	// (peer is its sender); the wake carries the same body, so a pair counts once.
+	recv bool
+	peer string
+	raw  [ctxCatN]int64
+	tok  [ctxCatN]float64
 }
 
 type ctxAcc struct {
@@ -173,6 +189,10 @@ func (a *ctxAcc) fold(rec RingRecord) {
 		for c, b := range it.raw {
 			it.tok[c] = float64((b + 2) / 4)
 		}
+		it.recv = e.Kind == RingMail && e.Direction == MailRecv
+		if it.recv {
+			it.peer = e.Peer
+		}
 	}
 	i, dup := a.find(rec.Name)
 	if dup {
@@ -187,7 +207,52 @@ func (a *ctxAcc) fold(rec RingRecord) {
 	}
 	if it.turn {
 		a.settle(i, e.AddedTokens)
+	} else if e.Kind == RingWake && e.Cause == "mail" {
+		if peer, ok := ctxWakeMailPeer(e.Text); ok {
+			a.pairMail(i, peer)
+		}
 	}
+}
+
+// pairMail zeroes the newest unpaired received-mail line from peer before the
+// mail wake at i: the wake's text is what the model read (envelope included),
+// the line only records the same body. A wake without such a line counts as is.
+func (a *ctxAcc) pairMail(i int, peer string) {
+	if peer == "unknown" { // anonymous mail: the wake says unknown, the line system
+		peer = "system"
+	}
+	for j := i - 1; j >= 0 && j >= i-ctxPairScan; j-- {
+		m := &a.items[j]
+		if !m.recv || m.peer != peer {
+			continue
+		}
+		a.sub(*m)
+		m.raw, m.tok, m.recv = [ctxCatN]int64{}, [ctxCatN]float64{}, false
+		a.clamp()
+		return
+	}
+}
+
+// ctxWakeMailPeer is the sender handle of the "mail from <handle> (<sent_at>):"
+// envelope line of a mail wake's text, which may open with the batch head and
+// the sender legend. Each RingWake holds one submitted envelope
+// (wsagent/runner_conv_input.go), so the first envelope line is its sender.
+func ctxWakeMailPeer(text string) (string, bool) {
+	const prefix = "mail from "
+	rest, ok := strings.CutPrefix(text, prefix)
+	if !ok {
+		i := strings.Index(text, "\n\n"+prefix)
+		if i < 0 {
+			return "", false
+		}
+		rest = text[i+2+len(prefix):]
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	line = strings.TrimSuffix(line, ":")
+	if open := strings.LastIndex(line, " ("); open >= 0 && strings.HasSuffix(line, ")") {
+		line = line[:open]
+	}
+	return line, line != ""
 }
 
 // settle calibrates the unsettled entries before the turn marker at i.
@@ -205,7 +270,11 @@ func (a *ctxAcc) settle(i int, added int64) {
 	scale := 1.0
 	calibrated := added > 0 && est > 0
 	if calibrated {
-		scale = math.Min(math.Max(float64(added)/est, ctxScaleMin), ctxScaleMax)
+		if scale = float64(added) / est; scale > ctxScaleMax {
+			// Unrecorded context dominates the turn; see ctxScaleMax.
+			scale = 1
+		}
+		scale = math.Max(scale, ctxScaleMin)
 	}
 	for j := lo; j < i; j++ {
 		it := &a.items[j]

@@ -304,7 +304,7 @@ test('board reveal\'s visibilitychange respects the corrected docHidden', () => 
     hidden: false, docHidden() { return context.hidden; }
   };
   vm.createContext(context);
-  vm.runInContext(section(read(__dirname + '/assets/dashboard-board-reveal.js'), '  function boardRevealInit()', '\n  }\n') + '\n  }\nfunction boardRevealSchedule() { scheduled.push(1); }\nfunction boardRevealNow() {}\nboardRevealInit();', Object.assign(context, { scheduled }));
+  vm.runInContext(section(read(__dirname + '/assets/dashboard-board-reveal.js'), '  function boardRevealInit()', '\n  }\n') + '\n  }\nfunction boardRevealSchedule() { scheduled.push(1); }\nfunction boardRevealNow() {}\nfunction boardRevealVisible() {}\nboardRevealInit();', Object.assign(context, { scheduled }));
   listeners.visibilitychange();
   assert.equal(scheduled.length, 1, 'stale doc.hidden, corrected visible: the board reveal runs');
   context.hidden = true; listeners.visibilitychange();

@@ -728,8 +728,8 @@ func TestVoiceCapabilitiesOrderNativeAndOpenRouterSharedKeyRules(t *testing.T) {
 	if strings.Join(resp.Order, ",") != strings.Join(wantOrder, ",") {
 		t.Fatalf("deduped order = %v, want %v", resp.Order, wantOrder)
 	}
-	if resp.Selected == nil || resp.Selected.Backend != "openrouter" || resp.Selected.Model != "openai/whisper-1" {
-		t.Fatalf("order selected = %+v, want openrouter/openai/whisper-1", resp.Selected)
+	if resp.Selected == nil || resp.Selected.Backend != "openrouter" || resp.Selected.Model != "openai/gpt-4o-transcribe" {
+		t.Fatalf("order selected = %+v, want openrouter/openai/gpt-4o-transcribe", resp.Selected)
 	}
 	w = transcribeOR()
 	if w.Code != http.StatusOK || lastAuth != "Bearer "+voiceFixtureORKey {

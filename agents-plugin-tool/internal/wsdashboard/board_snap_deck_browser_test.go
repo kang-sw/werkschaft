@@ -46,3 +46,7 @@ func TestBoardSnapDeckP3Browser(t *testing.T) {
 func TestBoardSnapDeckP4Browser(t *testing.T) {
 	runSnapDeckBrowserSuite(t, "testdata/board-snap-deck-p4.browser.cjs", 120*time.Second)
 }
+
+func TestBoardScrollStabilityBrowser(t *testing.T) {
+	runSnapDeckBrowserSuite(t, "testdata/board-scroll-stability.browser.cjs", 120*time.Second)
+}

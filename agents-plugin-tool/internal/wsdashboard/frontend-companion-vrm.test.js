@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -388,9 +388,9 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   settle(c0, "oo");
   assert.ok(m0.vals.get("oh") > 0.58 && m0.vals.get("blink") === 0, "oo falls back to oh(0.60)+blink(0)");
   settle(c0, "happy");
-  assert.ok(m0.vals.get("joy") > 0.9, "happy maps to joy on VRM 0.x");
+  assert.equal(m0.vals.get("joy"), 1.0, "happy maps to joy on VRM 0.x");
   settle(c0, "cry");
-  assert.ok(m0.vals.get("sorrow") > 0.88 && m0.vals.get("blink") > 0.2, "cry maps to sorrow+blink on VRM 0.x");
+  assert.ok(m0.vals.get("sorrow") === 1.0 &&m0.vals.get("blink") > 0.2, "cry maps to sorrow+blink on VRM 0.x");
   settle(c0, "idle_doze");
   assert.ok(m0.vals.get("blink") > 0.98 && m0.vals.get("fun") > 0.38, "idle_doze maps to blink+fun on VRM 0.x");
   settle(c0, "focused");
@@ -407,11 +407,37 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   cCustom.attach(mCustom.vrm);
   assert.equal(cCustom.surprisedStrategy, "custom:Fcl_ALL_Surprised");
   settle(cCustom, "oo");
-  assert.ok(mCustom.vals.get("Fcl_ALL_Surprised") > 0.9);
+  assert.equal(mCustom.vals.get("Fcl_ALL_Surprised"), 1.0);
   settle(cCustom, "happy");
   assert.ok(Math.abs(mCustom.vals.get("BigSmile") - 0.75) < 0.01);
   settle(cCustom, "cry");
   assert.ok(Math.abs(mCustom.vals.get("sorrow") - 0.8) < 0.01, "preset alias 'sad' resolves to VRM 0.x 'sorrow'");
+
+  // Primary emotional presets peak at full 1.0; subtle caps stay below it.
+  const m1 = makeMgr(["neutral", "blink", "blinkLeft", "happy", "sad", "angry", "relaxed", "surprised"]);
+  m1.vrm.meta.metaVersion = "1";
+  const c1 = new C.VrmExpressionController();
+  c1.attach(m1.vrm);
+  settle(c1, "happy");
+  assert.equal(m1.vals.get("happy"), 1.0, "happy peaks at 1.0");
+  settle(c1, "cry");
+  assert.equal(m1.vals.get("sad"), 1.0, "cry sad peaks at 1.0");
+  settle(c1, "oo");
+  assert.equal(m1.vals.get("surprised"), 1.0, "oo surprised peaks at 1.0");
+  settle(c1, "startled");
+  assert.equal(m1.vals.get("surprised"), 1.0, "startled surprised peaks at 1.0");
+  settle(c1, "wink");
+  assert.equal(m1.vals.get("blinkLeft"), 1.0, "wink eye peaks at 1.0");
+  assert.ok(m1.vals.get("happy") < 1.0, "wink smile side-channel stays subtle");
+  settle(c1, "merong");
+  assert.equal(m1.vals.get("blinkLeft"), 1.0, "merong eye peaks at 1.0");
+  assert.ok(m1.vals.get("happy") < 1.0, "merong smile side-channel stays subtle");
+  settle(c1, "annoyed");
+  assert.ok(m1.vals.get("angry") < 1.0, "annoyed stays a mild cap");
+  settle(c1, "half_lid");
+  assert.ok(m1.vals.get("blink") < 1.0 && m1.vals.get("relaxed") < 1.0, "half_lid stays subtle");
+  settle(c1, "idle_doze");
+  assert.ok(m1.vals.get("relaxed") < 1.0, "drowsy relaxed cap stays subtle");
 });
 
 test("stage drives both a fake adapter and makeVrmRig through rail-docking, narrow hide/pause, context-loss, and disposal", async () => {

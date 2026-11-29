@@ -301,6 +301,7 @@
       }
       stageH = Math.max(FREE_RUNWAY_HEIGHT, Math.ceil(yEnd + hEnd + FREE_BOT_PAD));
     }
+    freeStageWant = stageH;
     var priorH = parseFloat(board.style.minHeight) || 0;
     // Keep the browser from clamping scrollTop while a wheel gesture is active.
     freeStagePending = keepRunway && stageH < priorH;
@@ -417,6 +418,19 @@
       p.col.scrollTop = top + delta;
       if (freeJump) freeJump.top = p.col.scrollTop;
     });
+  }
+  // freePinSync applies the pin's offset compensation immediately (the rAF in
+  // freePinLayout stays as the settle pass) unless the reader's gesture owns scrollTop.
+  function freePinSync() {
+    var p = freePinned();
+    if (!p || p.recheck || (freeJump && freeJump.moving) || !freeJump) return;
+    if (typeof boardGestureActive === "function" && boardGestureActive()) return;
+    var top = p.col.scrollTop;
+    if (Math.abs(top - freeJump.top) > 1) return;
+    var delta = freeOffset(p.node, p.col) - p.offset;
+    if (Math.abs(delta) < FREE_RESIZE_EPS) return;
+    p.col.scrollTop = top + delta;
+    freeJump.top = p.col.scrollTop;
   }
   function freeLayout(opts) {
     opts = opts || {};
@@ -555,6 +569,8 @@
           var curTop = typeof opts.scrollTop === "number" ? opts.scrollTop : col.scrollTop;
           if (curTop > ys[0]) deferTopRebase = true;
         }
+        // Either sign: a live gesture owns scrollTop; the idle flush completes the rebase.
+        if (scrollTick && typeof boardGestureActive === "function" && boardGestureActive()) deferTopRebase = true;
         if (deferTopRebase) {
           freeTopRebasePending = true;
           if (!freeIdleTimer) freeScheduleIdle();
@@ -569,7 +585,9 @@
     } else {
       freeTopRebasePending = false;
     }
-    var stageH = freeUpdateMoreAndStage(board, list, end, ys[end], heights[end], !opts.jump && !!freeIdleTimer);
+    // A jump keeps the old runway until freeLand has read scrollTop and landed, so a
+    // shrink near the runway bottom can never clamp it first (maxScroll uses the want).
+    var stageH = freeUpdateMoreAndStage(board, list, end, ys[end], heights[end], !!opts.jump || !!freeIdleTimer);
 
     // Write style.top only when changed; never mutate width/height.
     for (var wi = start; wi <= end; wi++) {
@@ -603,12 +621,17 @@
       } else {
         targetScroll = ys[aIdx] - topClear;
       }
-      var maxScroll = Math.max(0, stageH - viewH);
+      var maxScroll = Math.max(0, freeStageWant - viewH);
       targetScroll = Math.max(0, Math.min(maxScroll, Math.round(targetScroll)));
       // A centered or clamped jump can leave a preceding card visible. Keep
       // the requested selection at the landing offset until the board moves.
       var pin = opts.pin !== false && !scrubbing ? { node: aNode, card: aNode } : null;
       freeLand(col, targetScroll, opts.smooth && !reducedMotion(), pin);
+      if (freeStagePending) {
+        // The shrink the jump deferred: now (landed) or at idle (smooth in flight).
+        if (freeJump && freeJump.moving) { if (!freeIdleTimer) freeScheduleIdle(col); }
+        else freeUpdateMoreAndStage(board, list, end, ys[end], heights[end], false);
+      }
     } else freePinLayout();
     return true;
   }

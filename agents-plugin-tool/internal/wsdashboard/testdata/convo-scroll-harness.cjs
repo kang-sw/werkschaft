@@ -110,12 +110,27 @@ function createHarness(opts) {
   };
 
   function RO(cb) { L.ro.push(cb); this.observe = (el) => { L.observed.add(el); }; this.unobserve = (el) => { L.observed.delete(el); }; }
-  function MO(cb) { L.mo.push(cb); this.observe = () => {}; }
+  function MO(cb) {
+    const watches = new Map();
+    L.mo.push({ cb, watches });
+    this.observe = (node, options) => watches.set(node, options);
+  }
+  function notifyMutation(target, record) {
+    for (const { cb, watches } of L.mo) {
+      for (let node = target; node; node = node.parentNode) {
+        const options = watches.get(node);
+        if (!options?.[record.type] || (node !== target && !options.subtree)) continue;
+        if (options.attributeFilter && !options.attributeFilter.includes(record.attributeName)) continue;
+        cb([{ ...record, target }]);
+        break;
+      }
+    }
+  }
   const byId = { convo, "convo-bottom-btn": btn, "r-entries": region, "r-convlive": liveRegion };
   const sandbox = {
-    $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => true,
+    $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => !L.hidden,
     ResizeObserver: RO, MutationObserver: MO,
-    window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO },
+    window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO, getComputedStyle: (el) => ({ position: el.position || "static" }) },
     requestAnimationFrame: (fn) => { L.raf.push(fn); return L.raf.length; },
     cancelAnimationFrame: () => {},
     setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
@@ -169,7 +184,12 @@ function createHarness(opts) {
     // A key with focus wherever it is: the controller listens on the window.
     key(key, target) { if (winListeners.keydown) winListeners.keydown({ key, target: target || convo }); },
     pointerup() { if (winListeners.pointerup) winListeners.pointerup({}); },
+    pointermove(buttons) { if (winListeners.pointermove) winListeners.pointermove({ buttons }); },
+    blur() { if (winListeners.blur) winListeners.blur({}); },
+    hide() { L.hidden = true; },
+    show() { L.hidden = false; cs.revealed(); },
     click(el) { convo.dispatch("click", { target: el }); },
+    notifyMutation,
     btnClick() { if (btnListeners.click) btnListeners.click({}); },
     addRow, setH(r, h) { (typeof r === "string" ? rows[r] : r).h = h; clamp(); },
     setClient(px) { L.client = px; clamp(); },
@@ -181,6 +201,16 @@ function createHarness(opts) {
       r.h = height == null ? old.h : height; r.parentNode = entries; entries.children[at] = r;
       old.parentNode = null; rows[key] = r; clamp();
       return r;
+    },
+    // A child that does not scroll with the content: its box stays at the
+    // pane's top (a sticky header, the jump-arrow wrap) or hangs over the
+    // content (absolute). It is first under #convo and takes no flow height.
+    overlay(position, height) {
+      const n = new Node("div", { class: "overlay-" + position });
+      n.position = position; n.parentNode = convo; n.height = () => 0;
+      n.getBoundingClientRect = () => { L.layoutReads++; return { top: TOP + 8, bottom: TOP + 8 + height, height, width: WIDTH }; }; // sticky top: 8px, as .d-jump-wrap
+      convo.children.unshift(n); L.dirty = true;
+      return n;
     },
     summaryOf(key) {
       const s = new Node("summary"); s.h = 0; s.parentNode = rows[key];

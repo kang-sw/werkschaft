@@ -279,7 +279,9 @@
 
   // --- #entry=<key> jump: paginate up to 5 pages, highlight, or show notice --
   var ENTRY_JUMP_MAX_PAGES = 5, ENTRY_FLASH_MS = 1800, ENTRY_NOTICE_MS = 4500;
-  var entryJumpEpoch = 0, entryJumpPending = "", entryNoticeEl = null, entryNoticeTimer = 0;
+  // entryJumpDone is the key already scrolled to: the shell replays a cached
+  // frame's unchanged #entry= hash on every return, and that is not a request.
+  var entryJumpEpoch = 0, entryJumpPending = "", entryJumpDone = "", entryNoticeEl = null, entryNoticeTimer = 0;
   function parseEntryHash(h) {
     var raw = String(h || "");
     if (raw.charAt(0) === "#") raw = raw.slice(1);
@@ -345,7 +347,8 @@
       target.classList.remove("conv-entry-flash");
     }, ENTRY_FLASH_MS);
   }
-  function entryJumpTo(key) {
+  // opts.instant: land at once (a deferred or replayed jump is a restore).
+  function entryJumpTo(key, opts) {
     if (!key || !convo) return Promise.resolve(false);
     if (typeof shHidden !== "undefined" && shHidden) {
       entryJumpPending = key;
@@ -364,7 +367,7 @@
       // so newly paginated replies are already cloned into their turn drawer.
       if (typeof wbOnlyOn === "function" && wbOnlyOn() && typeof wbFoldSync === "function") wbFoldSync();
       var target = entryJumpRevealTarget(box, el, key);
-      ConvoScroll.jump(target);
+      if (ConvoScroll.jump(target, opts && opts.instant ? { instant: true } : undefined) !== false) entryJumpDone = key;
       entryJumpFlash(target);
       return true;
     }
@@ -394,16 +397,19 @@
     }
     return step();
   }
-  function entryJumpFromHash(h) {
+  // opts.replay: the shell re-applying a cached frame's hash on return; an
+  // already-scrolled key is skipped, a new one lands instantly.
+  function entryJumpFromHash(h, opts) {
     var key = parseEntryHash(h !== undefined ? h : location.hash);
-    if (!key) return Promise.resolve(false);
+    if (!key) { entryJumpDone = ""; return Promise.resolve(false); }
+    if (opts && opts.replay) return key === entryJumpDone ? Promise.resolve(false) : entryJumpTo(key, { instant: true });
     return entryJumpTo(key);
   }
   function entryJumpRunPending() {
     if (!entryJumpPending) return;
     var key = entryJumpPending;
     entryJumpPending = "";
-    entryJumpTo(key);
+    entryJumpTo(key, { instant: true });
   }
   if (typeof window !== "undefined") {
     window.wsEntryJumpFromHash = entryJumpFromHash;

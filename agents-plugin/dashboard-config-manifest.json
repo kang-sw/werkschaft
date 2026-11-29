@@ -244,6 +244,14 @@
       "description": "Overrides the transcription model sent to the selected voice backend (for example gpt-transcribe, whisper-large-v3-turbo, or an OpenRouter/local model ID). Empty uses the backend's default model. Only the global value applies."
     },
     {
+      "key": "dashboard.voice_openrouter_model",
+      "type": "string",
+      "pattern": "^([a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127})?$",
+      "default": "",
+      "default_scope": "global",
+      "description": "Transcription model sent to the OpenRouter voice backend as a provider/model slug (for example openai/gpt-4o-transcribe, elevenlabs/scribe-v2, or deepgram/nova-3). Empty uses the built-in default, openai/gpt-4o-transcribe. When set it wins over dashboard.voice_model for OpenRouter; direct providers keep their own model. Only the global value applies."
+    },
+    {
       "key": "dashboard.voice_language",
       "type": "string",
       "pattern": "^([a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*(,[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*){0,7})?$",

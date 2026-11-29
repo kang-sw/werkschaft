@@ -185,11 +185,14 @@
       auReconcileRows();
     }
 
+    function auHidden() {
+      return (typeof docHidden === "function" ? docHidden() : !!(doc && doc.hidden)) || (typeof shHidden !== "undefined" && !!shHidden);
+    }
+
     function auScheduleReconcile() {
       if (auReconcileQueued) return;
       auReconcileQueued = true;
-      var hidden = !!(doc && doc.hidden) || (typeof shHidden !== "undefined" && !!shHidden);
-      if (!hidden && typeof requestAnimationFrame === "function") {
+      if (!auHidden() && typeof requestAnimationFrame === "function") {
         auReconcileRaf = requestAnimationFrame(auFlushScheduledReconcile);
       } else if (typeof setTimeout === "function") {
         auReconcileTimer = setTimeout(auFlushScheduledReconcile, 0);
@@ -198,11 +201,27 @@
       }
     }
 
+    // A returning page can owe hundreds of rows at once. A visible pass builds
+    // at most AU_ROW_BUDGET new nodes; the events left over are placed by the
+    // next frame's pass (rows already built stay where they are).
+    var AU_ROW_BUDGET = 120;
+
+    function auYield() {
+      return new Promise(function (resolve) {
+        var done = false, timer = 0;
+        function go() { if (done) return; done = true; if (timer) clearTimeout(timer); resolve(); }
+        if (typeof setTimeout !== "function") go();
+        else if (!auHidden() && typeof requestAnimationFrame === "function") { requestAnimationFrame(go); timer = setTimeout(go, 64); }
+        else setTimeout(go, 0);
+      });
+    }
+
     function auReconcileRows() {
       auCancelScheduledReconcile();
       var box = auEntriesContainer();
       if (!box) return;
       var convo = auConvo(), tok = typeof ConvoScroll === "object" ? ConvoScroll.captureAnchor() : null, changed = false;
+      var budget = auHidden() ? Infinity : AU_ROW_BUDGET, built = 0, deferred = false;
       var entries = auRenderedEntries(box);
       var callMap = auRenderedCallMap(convo);
       var owners = auRenderedOwners(convo);
@@ -215,14 +234,16 @@
       function node(key, build) {
         var el = existing.get(key);
         if (el) existing.delete(key);
+        else if (built >= budget) { deferred = true; return null; }
         else {
           el = build();
+          built++;
           el.setAttribute("data-au-row-key", key);
         }
         return el;
       }
       function place(parent, el, before) {
-        if (!parent) return;
+        if (!parent || !el) return;
         if (!placements.has(parent)) placements.set(parent, []);
         placements.get(parent).push({ el: el, before: before || null });
       }
@@ -259,9 +280,14 @@
         var row = callMap[call];
         var detail = row.closest(".au-call-details");
         var body = detail ? auDirectItems(detail) : row.parentNode;
-        plan.attached[call].forEach(function (ev) { placeEvent(body, ev, detail ? null : row.nextElementSibling); });
+        // Anchor past rows an earlier pass attached, or each pass re-inserts them.
+        var anchor = detail ? null : row.nextElementSibling;
+        while (anchor && /^event:/.test(anchor.getAttribute("data-au-row-key") || "")) anchor = anchor.nextElementSibling;
+        plan.attached[call].forEach(function (ev) { placeEvent(body, ev, anchor); });
       });
-      plan.turns.forEach(function (items, footer) {
+      // Newest turns first: under a bottom-pinned view they are the visible ones.
+      Array.from(plan.turns).reverse().forEach(function (pair) {
+        var items = pair[1], footer = pair[0];
         var counts = footer.querySelector(".turn-audit-counts");
         if (counts) {
           var label = auTurnLabel(items);
@@ -275,7 +301,7 @@
           if (item.event) placeEvent(body, item.event);
           else {
             var ref = node("turn-ref:" + item.key, function () { return auBuildTurnReference(item); });
-            ref.auSource = item.source;
+            if (ref) ref.auSource = item.source;
             place(body, ref);
           }
         });
@@ -284,6 +310,7 @@
         var ev = item.event, before = entries[item.beforeIndex] && entries[item.beforeIndex].el;
         if (item.sysStart) {
           var start = node("start:" + ev.id, function () { return auBuildSessionStart(ev); });
+          if (!start) return;
           placeEvent(auDirectItems(start), ev);
           place(box, start, before);
         } else placeEvent(box, ev, before);
@@ -311,6 +338,7 @@
       });
       if (tok && changed) ConvoScroll.restoreAnchor(tok);
       if (window.WsAudit.syncSelection) window.WsAudit.syncSelection();
+      if (deferred) auScheduleReconcile();
     }
 
     function auStoreEvents(list) {
@@ -377,7 +405,9 @@
             return { ok: true, page: page, epoch: epoch, capped: !!more, floor: more ? floor : "" };
           }
           before = page.before;
-          return step();
+          // One page per frame: parsing and storing the next page never piles
+          // up behind this one, or behind the conversation's own catch-up.
+          return auYield().then(step);
         });
       }
       return step();
@@ -413,7 +443,7 @@
             var nextAfter = page && page.after;
             if (nextAfter) auLatestAfter = nextAfter;
             if (page && Array.isArray(page.events) && auStoreEvents(page.events)) auScheduleReconcile();
-            if (page && page.events && page.events.length && nextAfter && nextAfter !== cursor) return step();
+            if (page && page.events && page.events.length && nextAfter && nextAfter !== cursor) return auYield().then(step);
             return { ok: true };
           });
         }).catch(function () { return { ok: false }; });

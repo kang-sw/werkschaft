@@ -5,6 +5,7 @@ compile_error!("Werkschaft supports macOS and Windows");
 
 #[cfg(any(windows, test))]
 mod accelerator;
+mod browser;
 mod capture;
 mod chrome;
 mod close;
@@ -12,6 +13,7 @@ mod daemon;
 mod daemon_package;
 mod diagnostics;
 mod downloads;
+mod drag;
 mod endpoint;
 #[cfg(all(test, unix))]
 mod full_stop_e2e;
@@ -36,6 +38,8 @@ mod tray;
 mod updates;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+mod windows_drag;
 #[cfg(windows)]
 mod windows_speech;
 mod zoom;
@@ -90,6 +94,8 @@ fn build_webview(
         .on_page_load(move |window, payload| {
             if main && payload.event() == tauri::webview::PageLoadEvent::Started {
                 speech::teardown(window.app_handle(), "navigation");
+                // The page's cards go with it; no native browser child may outlive them.
+                browser::close_all(window.app_handle());
             }
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 let _ = window.set_zoom(window.state::<Zoom>().current());
@@ -103,6 +109,8 @@ fn build_webview(
                     notice.show_refusal(&window);
                     notify::inject(&window, payload.url());
                     capture::inject(&window, payload.url());
+                    drag::inject(&window, payload.url());
+                    browser::inject(&window, payload.url());
                     speech::inject(&window, payload.url());
                     #[cfg(windows)]
                     strip::inject_theme_bridge(
@@ -133,8 +141,11 @@ fn build_webview(
             NewWindowResponse::Deny
         });
 
+    // With `unstable` a window's webview is a child webview of it on every
+    // platform, so it follows the window's size by `auto_resize`.
     #[cfg(target_os = "macos")]
     let window = builder
+        .auto_resize()
         .user_agent(&format!("{USER_AGENT}{}", app.package_info().version))
         .build()?;
 
@@ -163,13 +174,11 @@ fn build_webview(
             .build()?
     };
 
+    chrome::register(app, &window);
     #[cfg(windows)]
-    {
-        chrome::register(app, &window);
-        if main {
-            if let Err(error) = strip::attach(app, &window, connection.clone()) {
-                eprintln!("Werkschaft: Could not build the title strip ({error}); using the system title bar");
-            }
+    if main {
+        if let Err(error) = strip::attach(app, &window, connection.clone()) {
+            eprintln!("Werkschaft: Could not build the title strip ({error}); using the system title bar");
         }
     }
     let _ = window.set_zoom(app.state::<Zoom>().current());
@@ -235,7 +244,7 @@ fn restore_main(app: &AppHandle, connection: &Arc<Connection>) {
         macos::keep_shown();
         let _ = window.show();
         let _ = window.unminimize();
-        let _ = window.set_focus();
+        chrome::focus(&window);
     } else if !connection.rebuilding.load(Ordering::Acquire) {
         if build_window(app, connection.clone()).is_err() {
             eprintln!("Werkschaft: Could not reopen the dashboard");
@@ -434,14 +443,14 @@ fn main() {
                     Zoom::default()
                 });
             app.manage(zoom);
+            chrome::manage(app.handle());
             #[cfg(windows)]
-            {
-                chrome::manage(app.handle());
-                strip::manage(app.handle());
-            }
+            strip::manage(app.handle());
             install_menu(app.handle())?;
             notify::manage(app.handle(), setup_state.clone());
             capture::manage(app.handle(), setup_state.clone());
+            drag::manage(app.handle(), setup_state.clone());
+            browser::manage(app.handle(), setup_state.clone());
             speech::manage(app.handle(), setup_state.clone());
             let tray_state = setup_state.clone();
             tray::install(app.handle(), move |app| restore_main(app, &tray_state))?;

@@ -49,6 +49,27 @@ func (s *Server) convToolsListed() bool {
 	return s.conversation != "" && s.convHistoryListed
 }
 
+// companionWorkConvCaller reports whether the trusted bound conversation is an
+// open top-level companion-work record (memory-only record read, mirroring
+// daemonControlCallRefusal). It grants conv.sessions metadata access only.
+func (s *Server) companionWorkConvCaller() bool {
+	if s.conversation == "" || s.recordReader == nil {
+		return false
+	}
+	rec, ok := s.recordReader.RecordByReplyID(s.conversation)
+	return ok && rec.Lead && rec.Parent == nil && rec.ClosedAt == "" && isCompanionWorkRecord(rec)
+}
+
+// convToolListedFor reports whether one conv.* tool is advertised on this
+// connection: all five for an opted-in lead, and only conv.sessions for
+// companion-work without conv_history_access.
+func (s *Server) convToolListedFor(name string) bool {
+	if s.convToolsListed() {
+		return true
+	}
+	return name == convSessionsTool && s.conv != nil && s.companionWorkConvCaller()
+}
+
 // convAccessRefusal enforces live call-time authorization against the session's
 // persisted conv_history_access flag. Revoking permission blocks calls
 // immediately even before process stop; enabling before restart allows calls
@@ -63,6 +84,11 @@ func (s *Server) convAccessRefusal(name string) string {
 	if s.conv == nil {
 		return fmt.Sprintf("%s: conversation history host is not available in this session", name)
 	}
+	if name == convSessionsTool && s.companionWorkConvCaller() {
+		// companion-work reads session metadata (no message bodies) without
+		// the conv_history_access opt-in; search/history/read/reveal stay gated.
+		return ""
+	}
 	if !s.conv.ConvHistoryAccess(s.conversation) {
 		return fmt.Sprintf("%s: permission denied: conversation history access is disabled for this session (enable it in the session settings popover)", name)
 	}
@@ -73,15 +99,15 @@ func convTools() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        convSessionsTool,
-			"description": "List and filter past and active dashboard sessions (metadata only, no message bodies). Defaults to the calling session's current workspace; pass workspace: \"all\" for all workspaces.",
+			"description": "List dashboard sessions (metadata only, no message bodies). Defaults to the caller's workspace (companion-work: all); pass workspace: \"all\" for every one. Rows show hosted and, if active and hosted, mailbox (id:<reply-id>) for mailbox.send.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"session_key":      stringProperty(sessionKeyPropertyDescription),
-					"workspace":        stringProperty(`Workspace path to filter by. Defaults to the current workspace; pass "all" to include every workspace.`),
+					"workspace":        stringProperty(`Workspace path filter; "all" for every workspace (default: current).`),
 					"status":           enumStringProperty(`Session status filter: "active", "archived", "closed", or "all" (default "all").`, []string{"active", "archived", "closed", "all"}),
-					"include_children": boolProperty("Include child/worker sessions in addition to top-level leads. Defaults to false."),
-					"query":            stringProperty("Optional case-insensitive substring filter matching session ID, label, workspace, harness, or model."),
+					"include_children": boolProperty("Include child/worker sessions too (default false)."),
+					"query":            stringProperty("Case-insensitive substring of session ID, label, workspace, harness, or model."),
 					"since":            stringProperty("Optional inclusive lower bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
 					"until":            stringProperty("Optional inclusive upper bound on last activity (RFC3339 or YYYY-MM-DD UTC)."),
 					"limit":            integerProperty("Maximum sessions to return. Defaults to 20; max 100."),
@@ -276,7 +302,12 @@ func (s *Server) handleConvSessions(ctx context.Context, id json.RawMessage, arg
 	if offset < 0 {
 		return toolTextResponse(id, "", fmt.Errorf("%s: offset must be 0 or greater", tool))
 	}
+	companion := s.companionWorkConvCaller()
+	if companion && strings.TrimSpace(workspace) == "" {
+		workspace = "all"
+	}
 	res, err := s.conv.ConvSessions(ctx, wsdashboard.ConvSessionsRequest{
+		CallerCompanion: companion,
 		CallerWorkspace: s.resolveConvCallerWorkspace(args, meta),
 		Workspace:       workspace,
 		Status:          status,
@@ -578,6 +609,11 @@ func formatConvSessionsText(res wsdashboard.ConvSessionsResponse) string {
 		}
 		if s.Workspace != "" {
 			fmt.Fprintf(&b, "  ws=%s", s.Workspace)
+		}
+		if s.Mailbox != "" {
+			fmt.Fprintf(&b, "  hosted  mailbox=%s", s.Mailbox)
+		} else if s.Hosted {
+			b.WriteString("  hosted")
 		}
 		b.WriteByte('\n')
 	}

@@ -1,14 +1,19 @@
-// Run by TestFrontendDumpBrowser against a disposable fixture daemon. Clicks Diagnostics ->
-// Frontend dump in headless Chromium and validates the downloaded zip: shell and iframe DOM,
-// early-captured console errors and failed resources, resource timings, redacted storage, and the
-// desktop-webview path (daemon echo, never a blob: URL). SHOTS, when set, receives screenshots.
+// Run by TestFrontendDumpBrowser against a disposable fixture daemon whose Downloads folder is a
+// temp dir (argv[3]). Clicks Diagnostics -> Frontend dump in headless Chromium and validates the
+// zip: shell and iframe DOM, early-captured console errors and failed resources, resource
+// timings, redacted storage. Flows: the daemon disk save (POST ?save=1 -> 200, zip on disk, honest
+// toast, no browser download), and with the save declined (404) the blob download and the
+// desktop-webview daemon echo (never a blob: URL). SHOTS, when set, receives screenshots.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base] = process.argv.slice(2);
+const [base, downloads] = process.argv.slice(2);
+assert.ok(downloads, 'usage: frontend-dump.browser.cjs <base> <downloads dir the daemon saves into>');
+const SAVE_ROUTE = /\/api\/frontend-dump\?save=1/;
+const declineSave = (r) => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' });
 const shots = process.env.SHOTS || '';
 const SECRET = 'TOPSECRETVALUE';
 
@@ -106,12 +111,15 @@ function validate(files, label) {
   const browser = await chromium.launch({ headless: true });
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-fdump-'));
   try {
-    // ---- plain browser tab: blob download, no daemon round trip ----
+    // ---- plain browser tab, daemon disk save: POST ?save=1 writes the zip to Downloads ----
     const errors = [];
     const ctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, locale: 'en-US', acceptDownloads: true });
+    await ctx.addInitScript(() => { const orig = URL.createObjectURL; URL.createObjectURL = function () { window.__blobUsed = true; return orig.apply(this, arguments); }; });
     const page = await ctx.newPage();
-    const posts = [];
+    const posts = [], downloadEvents = [];
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/frontend-dump')) posts.push(r.url()); });
+    page.on('download', (d) => downloadEvents.push(d.url()));
+    assert.ok(!fs.existsSync(downloads) || fs.readdirSync(downloads).length === 0, 'the temp Downloads folder starts empty');
     await prepare(page, errors);
     await openGear(page);
     const jank = page.locator('#jank-open'), btn = page.locator('#fdump-open');
@@ -126,24 +134,59 @@ function validate(files, label) {
     const look = await page.evaluate(() => ['jank-open', 'fdump-open'].map((id) => { const s = getComputedStyle(document.getElementById(id)); return [s.display, s.borderRadius, s.paddingLeft, s.fontSize, s.backgroundColor, s.borderTopWidth].join('|'); }));
     assert.equal(look[0], look[1], 'row styled like the UI stall log row');
     if (shots) await page.screenshot({ path: path.join(shots, 'frontend-dump-menu.png') });
-    const [download] = await Promise.all([page.waitForEvent('download', { timeout: 20000 }), btn.click()]);
-    assert.match(download.suggestedFilename(), /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
-    const file = path.join(tmp, download.suggestedFilename());
-    await download.saveAs(file);
-    await page.waitForFunction(() => /Saved/.test(document.getElementById('fdump-open').innerText), null, { timeout: 5000 });
+    const [saveResp] = await Promise.all([page.waitForResponse((r) => SAVE_ROUTE.test(r.url()) && r.request().method() === 'POST', { timeout: 30000 }), btn.click()]);
+    assert.equal(saveResp.status(), 200, 'the daemon save answered 200');
+    const saved = await saveResp.json();
+    assert.match(saved.name, /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
+    assert.equal(fs.realpathSync(path.dirname(saved.path)), fs.realpathSync(downloads), 'the daemon wrote into the (temp) Downloads folder, got ' + saved.path);
+    const file = saved.path;
+    assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'exactly one zip landed on disk');
+    assert.equal(fs.statSync(file).size, saved.bytes, 'the file on disk is the byte count the daemon reported');
+    // The toast names the real file: "Saved: <path tail>", not the blind "Download started".
+    await page.waitForFunction(() => /^Saved: /.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 5000 });
+    const toast = (await page.locator('#fdump-open .gs').innerText()).replace(/\s+/g, ' ');
+    assert.ok(toast.includes(saved.name), 'the toast names the saved file: ' + toast);
+    assert.doesNotMatch(toast, /Download started|Saved to Downloads|failed/i);
     const after = await page.locator('#gmenu .gmenu').first().boundingBox();
     const rowAfter = await btn.boundingBox();
     console.log('menu height before/after click:', before.height, after.height, 'row:', rowBefore.height, rowAfter.height);
-    assert.ok(Math.abs(before.height - after.height) <= 1 && Math.abs(rowBefore.height - rowAfter.height) <= 1, 'no layout jump between idle and saved states');
+    // The honest "Saved: <path tail>" toast is longer than the idle caption and may wrap to one more
+    // line in the narrow card; it must not grow past that, and the card settles back once it resets.
+    assert.ok(after.height - before.height <= 24 && rowAfter.height - rowBefore.height <= 24, 'at most one extra line while the saved path shows');
+    await page.waitForFunction(() => /^Save a diagnostics zip/.test(document.querySelector('#fdump-open .gs').innerText), null, { timeout: 8000 });
+    const settled = await page.locator('#gmenu .gmenu').first().boundingBox(), rowSettled = await btn.boundingBox();
+    assert.ok(Math.abs(before.height - settled.height) <= 1 && Math.abs(rowBefore.height - rowSettled.height) <= 1, 'no layout jump once the toast resets to idle');
     const files = parseZip(fs.readFileSync(file));
-    validate(files, 'browser');
-    assert.equal(posts.length, 0, 'a browser tab saves from a blob without posting to the daemon');
+    validate(files, 'disk');
+    assert.equal(posts.length, 1, 'one click posts exactly one save request: ' + posts);
+    assert.ok(SAVE_ROUTE.test(posts[0]), 'the one post is the ?save=1 save: ' + posts[0]);
+    assert.deepEqual(downloadEvents, [], 'a daemon save triggers no browser download');
+    assert.equal(await page.evaluate(() => !!window.__blobUsed), false, 'a daemon save never creates a blob URL');
     assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors);
-    console.log('browser zip entries:', Object.keys(files).join(', '), '| bytes:', fs.statSync(file).size);
+    console.log('disk zip entries:', Object.keys(files).join(', '), '| bytes:', fs.statSync(file).size);
     await ctx.close();
 
-    // ---- desktop webview stand-in: blob: is refused there, so the daemon echo carries the zip ----
+    // ---- plain browser tab, save declined (404, a remote viewer): blob download, no echo ----
+    const bctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, locale: 'en-US', acceptDownloads: true });
+    await bctx.route(SAVE_ROUTE, declineSave);
+    const bpage = await bctx.newPage();
+    const bposts = [];
+    bpage.on('request', (r) => { if (r.method() === 'POST' && r.url().includes('/api/frontend-dump')) bposts.push(r.url()); });
+    await prepare(bpage, []);
+    await openGear(bpage);
+    const [download] = await Promise.all([bpage.waitForEvent('download', { timeout: 20000 }), bpage.locator('#fdump-open').click()]);
+    assert.match(download.suggestedFilename(), /^werkschaft-frontend-dump-\d{8}-\d{6}\.zip$/);
+    const bfile = path.join(tmp, download.suggestedFilename());
+    await download.saveAs(bfile);
+    await bpage.waitForFunction(() => /Saved to Downloads/.test(document.getElementById('fdump-open').innerText), null, { timeout: 5000 });
+    validate(parseZip(fs.readFileSync(bfile)), 'browser');
+    assert.ok(bposts.length === 1 && SAVE_ROUTE.test(bposts[0]), 'a declined save falls back to a blob without the echo post: ' + bposts);
+    assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'a declined save writes nothing to Downloads');
+    await bctx.close();
+
+    // ---- desktop webview stand-in, save declined: blob: is refused there, so the daemon echo carries the zip ----
     const dctx = await browser.newContext({ viewport: { width: 1500, height: 900 }, locale: 'en-US', acceptDownloads: true });
+    await dctx.route(SAVE_ROUTE, declineSave);
     await dctx.addInitScript(() => { window.werkschaftDesktop = Object.freeze({ platform: 'darwin' }); const orig = URL.createObjectURL; URL.createObjectURL = function () { window.__blobUsed = true; return orig.apply(this, arguments); }; });
     const dpage = await dctx.newPage();
     const dposts = [];
@@ -159,6 +202,7 @@ function validate(files, label) {
     // The attachment GET is a download navigation Playwright reports as the download itself, not as a request.
     assert.ok(dposts.some((p) => p.startsWith('POST /api/frontend-dump?name=')), 'zip was posted to the daemon slot: ' + dposts);
     validate(parseZip(fs.readFileSync(dfile)), 'desktop');
+    assert.deepEqual(fs.readdirSync(downloads), [saved.name], 'the echo fallback writes nothing to Downloads either');
     await dctx.close();
     console.log('frontend dump browser acceptance: ok');
   } finally {

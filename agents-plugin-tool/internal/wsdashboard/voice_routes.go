@@ -28,6 +28,7 @@ const (
 	VoiceBackendOrderKey        = "dashboard.voice_backend_order"
 	VoiceOpenRouterSharedKeyKey = "dashboard.voice_openrouter_shared_key"
 	VoiceModelKey               = "dashboard.voice_model"
+	VoiceOpenRouterModelKey     = "dashboard.voice_openrouter_model"
 	VoiceLanguageKey            = "dashboard.voice_language"
 
 	// VoiceBackendNative is the backend ID for OS-native desktop STT.
@@ -49,6 +50,7 @@ type VoiceModelCapability struct {
 	ID            string `json:"id"`
 	Streaming     bool   `json:"streaming"`
 	LanguageField string `json:"language_field"`
+	Diarize       bool   `json:"diarize,omitempty"`
 }
 
 // VoiceBackendCapability describes one voice backend in GET /api/voice/capabilities.
@@ -84,6 +86,7 @@ type voiceSettings struct {
 	Backend             string
 	BackendOrder        string
 	Model               string
+	OpenRouterModel     string
 	Language            string
 	OpenRouterSharedKey bool
 	OpenRouterSharedSet bool
@@ -105,6 +108,21 @@ func (s voiceSettings) effectiveOrder() []string {
 		return []string{b}
 	}
 	return []string{VoiceBackendNative}
+}
+
+// modelForBackend resolves the configured (not default) model for one backend.
+// OpenRouter reads dashboard.voice_openrouter_model first, then the legacy
+// dashboard.voice_model only while the legacy backend is OpenRouter itself, so
+// a direct provider's bare model ID never reaches OpenRouter's provider/model
+// slug namespace. Every other backend keeps the legacy-only rule.
+func (s voiceSettings) modelForBackend(backend string) string {
+	if backend == string(wscred.ProviderOpenRouter) && s.OpenRouterModel != "" {
+		return s.OpenRouterModel
+	}
+	if backend != "" && backend == s.Backend {
+		return s.Model
+	}
+	return ""
 }
 
 // effectiveOpenRouterSharedKey reports whether OpenRouter voice transcription
@@ -137,7 +155,7 @@ var voiceExternalSpecs = []voiceProviderSpec{
 			{ID: "gpt-transcribe", Streaming: true, LanguageField: "languages"},
 			{ID: "gpt-4o-transcribe", Streaming: true, LanguageField: "language"},
 			{ID: "gpt-4o-mini-transcribe", Streaming: true, LanguageField: "language"},
-			{ID: "gpt-4o-transcribe-diarize", Streaming: true, LanguageField: "language"},
+			{ID: "gpt-4o-transcribe-diarize", Streaming: true, LanguageField: "language", Diarize: true},
 			{ID: "whisper-1", Streaming: false, LanguageField: "language"},
 		},
 	},
@@ -153,10 +171,8 @@ var voiceExternalSpecs = []voiceProviderSpec{
 	{
 		Provider:     wscred.ProviderOpenRouter,
 		Label:        "OpenRouter",
-		DefaultModel: "openai/whisper-1",
-		Models: []VoiceModelCapability{
-			{ID: "openai/whisper-1", Streaming: false, LanguageField: "language"},
-		},
+		DefaultModel: voiceOpenRouterDefaultModel,
+		Models:       voiceOpenRouterPresets(),
 	},
 }
 
@@ -197,7 +213,7 @@ func (d *Daemon) handleVoice(w http.ResponseWriter, r *http.Request) {
 	}
 	var method string
 	switch action {
-	case "capabilities":
+	case "capabilities", voiceOpenRouterModelsAction:
 		method = http.MethodGet
 	case "transcribe":
 		method = http.MethodPost
@@ -224,11 +240,14 @@ func (d *Daemon) handleVoice(w http.ResponseWriter, r *http.Request) {
 		voiceError(w, http.StatusForbidden, "origin_required")
 		return
 	}
-	if action == "capabilities" {
+	switch action {
+	case "capabilities":
 		d.handleVoiceCapabilities(w, r)
-		return
+	case voiceOpenRouterModelsAction:
+		d.handleVoiceOpenRouterModels(w, r)
+	default:
+		d.handleVoiceTranscribe(w, r)
 	}
-	d.handleVoiceTranscribe(w, r)
 }
 
 func (d *Daemon) readVoiceSettings() voiceSettings {
@@ -249,6 +268,7 @@ func (d *Daemon) readVoiceSettings() voiceSettings {
 		Backend:             strings.TrimSpace(global[VoiceBackendKey]),
 		BackendOrder:        strings.TrimSpace(global[VoiceBackendOrderKey]),
 		Model:               strings.TrimSpace(global[VoiceModelKey]),
+		OpenRouterModel:     strings.TrimSpace(global[VoiceOpenRouterModelKey]),
 		Language:            strings.TrimSpace(global[VoiceLanguageKey]),
 		OpenRouterSharedKey: strings.EqualFold(strings.TrimSpace(rawShared), "true"),
 		OpenRouterSharedSet: sharedSet,
@@ -330,10 +350,7 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 		if !ok || !b.Available {
 			continue
 		}
-		model := ""
-		if b.ID == settings.Backend {
-			model = settings.Model
-		}
+		model := settings.modelForBackend(b.ID)
 		if model == "" && len(b.Models) > 0 {
 			model = b.Models[0].ID
 		}
@@ -344,6 +361,12 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 		}
 		break
 	}
+	legacyModel := settings.Model
+	if settings.Backend == string(wscred.ProviderOpenRouter) && settings.OpenRouterModel != "" {
+		// The client sends legacy_model for the legacy backend; keep the
+		// dedicated OpenRouter key authoritative over the old shared key.
+		legacyModel = settings.OpenRouterModel
+	}
 	writeJSON(w, http.StatusOK, voiceCapabilitiesResponse{
 		Backends:            backends,
 		Order:               order,
@@ -351,7 +374,7 @@ func (d *Daemon) handleVoiceCapabilities(w http.ResponseWriter, _ *http.Request)
 		OpenRouterSharedKey: sharedEffective,
 		Language:            settings.Language,
 		LegacyBackend:       settings.Backend,
-		LegacyModel:         settings.Model,
+		LegacyModel:         legacyModel,
 	})
 }
 
@@ -537,8 +560,8 @@ func (d *Daemon) resolveVoiceTarget(ctx context.Context, backend, model string) 
 	if backend == "" {
 		return resolvedVoiceTarget{}, http.StatusBadRequest, "backend_required"
 	}
-	if model == "" && backend == settings.Backend {
-		model = settings.Model
+	if model == "" {
+		model = settings.modelForBackend(backend)
 	}
 	pid := wscred.ProviderID(backend)
 	for _, spec := range voiceExternalSpecs {

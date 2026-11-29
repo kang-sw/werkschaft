@@ -431,7 +431,9 @@ type Daemon struct {
 	voiceBaseURLs   map[wscred.ProviderID]string
 	voiceHTTPClient *http.Client
 	voiceConfig     func() voiceSettings
-	leadNudges      interface {
+	// voiceORModels is the memory-only OpenRouter STT catalog cache.
+	voiceORModels voiceORModelCache
+	leadNudges    interface {
 		Start()
 		Close()
 	}
@@ -504,6 +506,8 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
+	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its
 	// write (a test seam; nil in production).
 	beforeConfigWrite func(key string)
@@ -533,6 +537,8 @@ type Daemon struct {
 	fsCapOnce   sync.Once
 	fsCapSecret []byte
 	fsNow       func() time.Time
+	// dragTickets holds the explorer's prepared native drags (fs_drag_route.go).
+	dragTickets dragTickets
 	// git reads the git handle of the roots open session pages show
 	// (gitbadge.go); nil when the handle is off.
 	git *gitWatcher

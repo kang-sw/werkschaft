@@ -25,6 +25,9 @@ type Snapshot struct {
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
 	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
+	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
+	// time the owner dismissed the bootstrap prompt for it.
+	BootstrapDismissals map[string]int64
 	// ImportIssues lists legacy paths whose import status was invalid or future
 	// (keyed by dashboard-relative slash path, e.g. "plan-usage-history.json"),
 	// so owners keep schema/error protection without re-reading legacy files.
@@ -157,6 +160,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
 		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
+		BootstrapDismissals:      map[string]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
 	}
 	err := s.read(ctx, func(q querier) error {
@@ -460,6 +464,15 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.OpenRouterBalanceBuckets[b.BucketStart] = b
+			return nil
+		}},
+		{`SELECT repo_key, dismissed_at FROM bootstrap_prompt_dismissals`, func(r scanner) error {
+			var key string
+			var at int64
+			if err := r.Scan(&key, &at); err != nil {
+				return err
+			}
+			snap.BootstrapDismissals[key] = at
 			return nil
 		}},
 	}

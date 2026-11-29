@@ -15,11 +15,11 @@ use objc2_web_kit::{
     WKScriptMessageHandler, WKSecurityOrigin, WKUIDelegate, WKUserContentController, WKWebView,
     WKWebViewConfiguration, WKWindowFeatures,
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use url::Url;
 
 use crate::{
-    capture, close,
+    browser, capture, chrome, close,
     navigation::{self, Destination, Popup},
     notify,
     permissions::{self, MediaCaptureKind},
@@ -46,6 +46,10 @@ pub(super) enum Bridge {
     Recovery,
     Notify,
     Capture,
+    /// The explorer's native drag-out (drag.rs).
+    Drag,
+    /// The isolated browser's children (browser.rs).
+    Browser,
     Speech,
 }
 
@@ -78,7 +82,7 @@ define_class!(
                 return;
             };
             let state = self.ivars();
-            if let Some(window) = state.app.get_webview_window("main") {
+            if let Some(window) = chrome::get(&state.app, close::MAIN_WINDOW) {
                 let text = text.to_string();
                 match state.bridge {
                     Bridge::Update | Bridge::Recovery => {
@@ -86,6 +90,8 @@ define_class!(
                     }
                     Bridge::Notify => notify::receive(window, state.epoch, source, &text),
                     Bridge::Capture => capture::receive(window, state.epoch, source, &text),
+                    Bridge::Drag => crate::drag::receive(window, state.epoch, source, &text),
+                    Bridge::Browser => browser::receive(window, state.epoch, source, &text),
                     Bridge::Speech => speech::receive(window, state.epoch, source, &text),
                 }
             }
@@ -366,7 +372,7 @@ impl NavigationDelegate {
             let target = app.clone();
             let _ = app.run_on_main_thread(move || {
                 if connection.window_epoch() == epoch {
-                    if let Some(window) = target.get_webview_window(close::MAIN_WINDOW) {
+                    if let Some(window) = chrome::get(&target, close::MAIN_WINDOW) {
                         connection.recover(window, reason);
                     }
                 }

@@ -1,0 +1,477 @@
+package wsdashboard
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+func TestBootstrapMarkerMatchesMCP(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "mcp", "bootstrap_alarm.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "templateVersionMarker = regexp.MustCompile(`" + bootstrapMarker.String() + "`)"
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("internal/mcp/bootstrap_alarm.go no longer holds %q: keep wsdashboard's bootstrapMarker equal to it", want)
+	}
+}
+
+func bpWriteFile(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootstrapDetect(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(top string)
+		want  bool
+	}{
+		{"empty repo", func(string) {}, true},
+		{"workflow doc", func(top string) { bpWriteFile(t, filepath.Join(top, "ai-docs", "WORKFLOW.md"), "x") }, false},
+		{"agents without marker", func(top string) { bpWriteFile(t, filepath.Join(top, "AGENTS.md"), "# notes\n") }, true},
+		{"agents with marker", func(top string) {
+			bpWriteFile(t, filepath.Join(top, "AGENTS.md"), "# a\n<!--  Template Version: v0051 -->\n")
+		}, false},
+		{"marker with an unparsable value still counts", func(top string) {
+			bpWriteFile(t, filepath.Join(top, "AGENTS.md"), "<!-- Template Version: vXX -->")
+		}, false},
+		{"unreadable agents is no prompt", func(top string) {
+			if err := os.MkdirAll(filepath.Join(top, "AGENTS.md"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			top := t.TempDir()
+			c.setup(top)
+			var b bootstrapPrompt
+			if got := b.detect(top); got != c.want {
+				t.Fatalf("detect = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// TestBootstrapCheckTouchesTheDiskOnlyWhenItMust pins the Windows file-touch
+// budget: a trusted cache answers without any disk access; WORKFLOW.md is
+// statted first and AGENTS.md read only when it is missing; invalidation,
+// a fresh ask, and the TTL are the only reasons to touch the disk again.
+func TestBootstrapCheckTouchesTheDiskOnlyWhenItMust(t *testing.T) {
+	var stats, reads int
+	workflow := false
+	clock := time.Unix(1000, 0)
+	b := &bootstrapPrompt{
+		exists:   func(string) bool { stats++; return workflow },
+		readHead: func(string) ([]byte, error) { reads++; return []byte("# no marker"), nil },
+		now:      func() time.Time { return clock },
+	}
+	for i := 0; i < 5; i++ {
+		if !b.check("/p", "/p", 0, false) {
+			t.Fatal("an empty repo must read as unbootstrapped")
+		}
+	}
+	if stats != 1 || reads != 1 {
+		t.Fatalf("5 cached checks touched the disk %d stats, %d reads; want 1 and 1", stats, reads)
+	}
+	workflow = true
+	if !b.check("/p", "/p", 0, false) || stats != 1 {
+		t.Fatalf("a cached answer must hold until invalidated (stats=%d)", stats)
+	}
+	b.invalidate("/p")
+	if b.check("/p", "/p", 0, false) || stats != 2 || reads != 1 {
+		t.Fatalf("after invalidate: stats=%d reads=%d; WORKFLOW.md present must not read AGENTS.md", stats, reads)
+	}
+	workflow = false
+	if !b.check("/p", "/p", 0, true) || stats != 3 {
+		t.Fatalf("a fresh ask must re-check (stats=%d)", stats)
+	}
+	b.check("/p", "/p", 0, false)
+	clock = clock.Add(bootstrapCacheTTL + time.Second)
+	b.check("/p", "/p", 0, false)
+	if stats != 4 {
+		t.Fatalf("the TTL backstop must re-check once (stats=%d)", stats)
+	}
+	b.check("/p", "/other", 0, false)
+	if stats != 5 {
+		t.Fatalf("a changed top level must re-check (stats=%d)", stats)
+	}
+}
+
+type bootstrapMetaHost struct {
+	AgentHost
+	meta  AgentSessionMeta
+	found bool
+}
+
+func (h bootstrapMetaHost) SessionMeta(string) (AgentSessionMeta, bool) { return h.meta, h.found }
+
+func TestBootstrapLeadSessionGate(t *testing.T) {
+	now := time.Now()
+	hosted := Registration{ReplyID: "lead", Project: "/p", Hosted: true}
+	lead := AgentSessionMeta{Hosted: true}
+	cases := []struct {
+		name      string
+		s         Session
+		agents    AgentHost
+		cardBound func(string) bool
+		want      bool
+	}{
+		{"active hosted lead", Session{Registration: hosted}, nil, nil, true},
+		{"lead per runner", Session{Registration: hosted}, bootstrapMetaHost{meta: lead, found: true}, nil, true},
+		{"external session", Session{Registration: Registration{ReplyID: "x", Project: "/p"}}, nil, nil, false},
+		{"no project", Session{Registration: Registration{ReplyID: "x", Hosted: true}}, nil, nil, false},
+		{"ended", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, EndedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
+		{"archived", Session{Registration: hosted, Hidden: true}, nil, nil, false},
+		{"stopped", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "crash"}}, nil, nil, false},
+		{"stopped with a stop time", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostStoppedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
+		{"never launched (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, nil, nil, true},
+		{"never launched, lead per runner", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, bootstrapMetaHost{meta: lead, found: true}, nil, true},
+		{"idle-slept (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "stop"}}, nil, nil, true},
+		{"killed (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "killed"}}, nil, nil, true},
+		{"asleep but archived", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}, Hidden: true}, nil, nil, false},
+		{"asleep but ended", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, EndedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
+		{"asleep child", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsChild: true}, found: true}, nil, false},
+		{"child", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsChild: true}, found: true}, nil, false},
+		{"companion", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsCompanion: true}, found: true}, nil, false},
+		{"closed", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, Closed: true}, found: true}, nil, false},
+		{"not a lead per runner", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{}, found: true}, nil, false},
+		{"unknown to the runner", Session{Registration: hosted}, bootstrapMetaHost{found: false}, nil, false},
+		{"card-bound worker", Session{Registration: hosted}, nil, func(string) bool { return true }, false},
+	}
+	for _, c := range cases {
+		if got := bootstrapLeadSession(c.s, c.agents, c.cardBound, now); got != c.want {
+			t.Errorf("%s: gate = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// bootstrapFixture is a page fixture with one active hosted lead whose repo
+// root is a temp dir the stubbed git read reports as its top level.
+type bootstrapFixture struct {
+	*pageFixture
+	top   string
+	state string
+}
+
+func startBootstrapFixture(t *testing.T) *bootstrapFixture {
+	t.Helper()
+	b := &bootstrapFixture{top: t.TempDir(), state: gitOK}
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.noGitBadge = false
+		o.gitRead = func(root string) GitBadge {
+			return GitBadge{State: b.state, Root: root, TopLevel: b.top, Repo: wslive.Repo{Branch: "main"}}
+		}
+		writeTestReg(t, o.Dir, Registration{
+			ReplyID: "leadsession", Project: b.top, Harness: "codex", Hosted: true,
+			RegisteredAt: time.Now().UTC().Format(time.RFC3339), HeartbeatAt: time.Now().UTC().Format(time.RFC3339),
+		})
+	})
+	b.pageFixture = f
+	waitFor(t, "the hosted lead to be indexed", func() bool { _, ok := f.d.Index().Session("leadsession"); return ok })
+	release := f.d.git.watch(b.top)
+	t.Cleanup(release)
+	waitFor(t, "the git badge read", func() bool {
+		badge := f.d.git.badge(b.top)
+		return badge != nil && badge.State != gitPending
+	})
+	return b
+}
+
+func (b *bootstrapFixture) answer(t *testing.T, id, query string) bootstrapAnswer {
+	t.Helper()
+	code, raw := get(t, b.base+"/s/"+id+"/bootstrap-prompt"+query)
+	if code != http.StatusOK {
+		t.Fatalf("GET bootstrap-prompt = %d: %s", code, raw)
+	}
+	var a bootstrapAnswer
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		t.Fatalf("answer %q: %v", raw, err)
+	}
+	return a
+}
+
+func (b *bootstrapFixture) commands(t *testing.T, names ...string) {
+	t.Helper()
+	var cmds []wslive.SlashCommand
+	for _, n := range names {
+		cmds = append(cmds, wslive.SlashCommand{Name: n, Source: "playbook"})
+	}
+	writeSnapshot(t, b.dir, "leadsession", &wslive.Snapshot{SchemaVersion: 1, Adapter: "claude", UpdatedAt: time.Now().UnixMilli(), HeartbeatMs: 30000,
+		Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}, Commands: cmds})
+}
+
+// TestBootstrapPromptDispatchModes: a harness that lists the lead-bootstrap
+// playbook command gets the command; one that lists none (Codex) or lists
+// others gets a plain, non-slash message that names the playbook.
+func TestBootstrapPromptDispatchModes(t *testing.T) {
+	b := startBootstrapFixture(t)
+	a := b.answer(t, "leadsession", "?fresh=1")
+	if !a.Show || a.Mode != "message" || a.Command != "" || strings.HasPrefix(strings.TrimSpace(a.Message), "/") || !strings.Contains(a.Message, `playbook.read(name: "lead-bootstrap")`) {
+		t.Fatalf("no command list (Codex) = %+v, want the plain playbook message", a)
+	}
+	b.commands(t, "compact", "other-playbook")
+	if a := b.answer(t, "leadsession", "?fresh=1"); !a.Show || a.Mode != "message" {
+		t.Fatalf("a list without lead-bootstrap = %+v, want message", a)
+	}
+	b.commands(t, "compact", "lead-bootstrap")
+	if a := b.answer(t, "leadsession", "?fresh=1"); !a.Show || a.Mode != "command" || a.Command != "lead-bootstrap" || a.Message != "" {
+		t.Fatalf("a list with lead-bootstrap = %+v, want the command", a)
+	}
+}
+
+func TestBootstrapPromptVisibilityGate(t *testing.T) {
+	b := startBootstrapFixture(t)
+	if a := b.answer(t, "leadsession", ""); !a.Show {
+		t.Fatalf("an unbootstrapped hosted lead must see the prompt, got %+v", a)
+	}
+	if a := b.answer(t, "boardsession", ""); a.Show {
+		t.Fatalf("an external (non-hosted) session must not see it, got %+v", a)
+	}
+	if a := b.answer(t, "nosuchsession", ""); a.Show {
+		t.Fatalf("an unknown session must not see it, got %+v", a)
+	}
+	b.state = gitNoRepo
+	b.d.git.refresh(b.top)
+	waitFor(t, "the non-git read", func() bool { return b.d.git.badge(b.top).State == gitNoRepo })
+	if a := b.answer(t, "leadsession", ""); a.Show {
+		t.Fatalf("a non-git folder must not see it, got %+v", a)
+	}
+}
+
+// TestBootstrapPromptAutoHides: a bootstrapped repo hides the card, but only
+// after the daemon's cache drops (a git change notification or a fresh ask);
+// until then no file is touched.
+func TestBootstrapPromptAutoHides(t *testing.T) {
+	b := startBootstrapFixture(t)
+	if !b.answer(t, "leadsession", "").Show {
+		t.Fatal("want the prompt before bootstrap")
+	}
+	bpWriteFile(t, filepath.Join(b.top, "ai-docs", "WORKFLOW.md"), "bootstrapped")
+	if !b.answer(t, "leadsession", "").Show {
+		t.Fatal("the cached answer must hold until the cache drops: no disk touch per request")
+	}
+	b.d.bootstrap.invalidate(b.top) // what the git watcher's change notification does
+	if b.answer(t, "leadsession", "").Show {
+		t.Fatal("a bootstrapped repo must hide the prompt after invalidation")
+	}
+	if err := os.Remove(filepath.Join(b.top, "ai-docs", "WORKFLOW.md")); err != nil {
+		t.Fatal(err)
+	}
+	if b.answer(t, "leadsession", "").Show {
+		t.Fatal("still cached as bootstrapped")
+	}
+	if !b.answer(t, "leadsession", "?fresh=1").Show {
+		t.Fatal("a fresh ask must see the missing workflow again")
+	}
+}
+
+// TestBootstrapPromptShowsForWakeableLeads: a hosted lead with no process yet
+// (CreateLead registers it lazily: HostStopped with no exit metadata) or one
+// idle-slept is still a live lead whose first message wakes it, so the card
+// shows and the dismissal is accepted. A stopped, ended, or external session
+// still gets neither. Before its first turn a lead has no command list, so the
+// start is the plain message, which wakes the process like any first message.
+func TestBootstrapPromptShowsForWakeableLeads(t *testing.T) {
+	b := startBootstrapFixture(t)
+	nowRFC := time.Now().UTC().Format(time.RFC3339)
+	zero := 0
+	base := func(id string) Registration {
+		return Registration{ReplyID: id, Project: b.top, Harness: "codex", Hosted: true, HostStopped: true,
+			RegisteredAt: nowRFC, HeartbeatAt: nowRFC}
+	}
+	never := base("neverlaunched")
+	slept := base("idleslept")
+	slept.HostExitReason = "stop"
+	crashed := base("crashedlead")
+	crashed.HostExitReason = "crash"
+	exited := base("exitedlead")
+	exited.HostExitCode = &zero
+	stoppedAt := base("stoppedatlead")
+	stoppedAt.HostStoppedAt = nowRFC
+	ended := base("endedlead")
+	ended.EndedAt = nowRFC
+	external := Registration{ReplyID: "externalwake", Project: b.top, Harness: "codex", RegisteredAt: nowRFC, HeartbeatAt: nowRFC}
+	archived := base("archivedlead")
+	for _, r := range []Registration{never, slept, crashed, exited, stoppedAt, ended, external, archived} {
+		writeTestReg(t, b.dir, r)
+	}
+	if err := WriteSessionHidden(b.dir, "archivedlead", true); err != nil {
+		t.Fatal(err)
+	}
+	b.d.Index().Refresh()
+	for _, id := range []string{"neverlaunched", "idleslept", "crashedlead", "exitedlead", "stoppedatlead", "endedlead", "externalwake", "archivedlead"} {
+		id := id
+		waitFor(t, "session "+id+" to be indexed", func() bool { _, ok := b.d.Index().Session(id); return ok })
+	}
+	for _, id := range []string{"neverlaunched", "idleslept"} {
+		if a := b.answer(t, id, "?fresh=1"); !a.Show || a.Mode != "message" || a.Message != bootstrapFallbackText {
+			t.Fatalf("%s: answer = %+v, want the plain start message", id, a)
+		}
+	}
+	for _, id := range []string{"crashedlead", "exitedlead", "stoppedatlead", "endedlead", "externalwake", "archivedlead"} {
+		if a := b.answer(t, id, "?fresh=1"); a.Show {
+			t.Fatalf("%s: answer = %+v, want hidden", id, a)
+		}
+		if code, _, raw := postJSON(t, b.base+"/s/"+id+"/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusForbidden {
+			t.Fatalf("%s: dismiss = %d, want 403: %s", id, code, raw)
+		}
+	}
+	if len(b.d.bootstrap.dismissed) != 0 {
+		t.Fatalf("a refused dismissal was stored: %v", b.d.bootstrap.dismissed)
+	}
+	if code, _, raw := postJSON(t, b.base+"/s/neverlaunched/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusOK {
+		t.Fatalf("never-launched lead dismiss = %d: %s", code, raw)
+	}
+	if a := b.answer(t, "idleslept", "?fresh=1"); a.Show {
+		t.Fatalf("the repo dismissal must hide the prompt for its other sessions, got %+v", a)
+	}
+}
+
+func TestBootstrapPromptDismissalPersistsPerRepo(t *testing.T) {
+	b := startBootstrapFixture(t)
+	url := b.base + "/s/leadsession/bootstrap-prompt/dismiss"
+	if code, _, _ := postJSON(t, url, "http://evil.example", `{}`); code != http.StatusForbidden {
+		t.Fatalf("cross-origin dismiss = %d, want 403", code)
+	}
+	if b.answer(t, "leadsession", "").Show == false {
+		t.Fatal("a refused dismissal must not hide the prompt")
+	}
+	if code, _, raw := postJSON(t, b.base+"/s/nosuchsession/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusNotFound {
+		t.Fatalf("dismiss of an unknown session = %d: %s", code, raw)
+	}
+	// A session that is no active hosted lead (an external one) cannot persist
+	// a repository-wide dismissal.
+	writeTestReg(t, b.dir, Registration{ReplyID: "externalsess", Project: b.top, Harness: "codex",
+		RegisteredAt: time.Now().UTC().Format(time.RFC3339), HeartbeatAt: time.Now().UTC().Format(time.RFC3339)})
+	b.d.Index().Refresh()
+	waitFor(t, "the external session to be indexed", func() bool { _, ok := b.d.Index().Session("externalsess"); return ok })
+	if code, _, raw := postJSON(t, b.base+"/s/externalsess/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusForbidden {
+		t.Fatalf("dismiss from a non-lead session = %d: %s", code, raw)
+	}
+	if len(b.d.bootstrap.dismissed) != 0 {
+		t.Fatalf("a refused dismissal was stored: %v", b.d.bootstrap.dismissed)
+	}
+	before, _ := os.ReadDir(b.top)
+	if code, _, raw := postJSON(t, url, b.base, `{}`); code != http.StatusOK {
+		t.Fatalf("dismiss = %d: %s", code, raw)
+	}
+	if a := b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("a dismissed repo must not see the prompt, got %+v", a)
+	}
+	if after, _ := os.ReadDir(b.top); len(after) != len(before) {
+		t.Fatalf("dismissal wrote into the repository: %d entries before, %d after", len(before), len(after))
+	}
+	key := canonRepoKey(b.top)
+	if _, ok := b.d.bootstrap.dismissed[key]; !ok {
+		t.Fatalf("dismissals = %v, want key %q", b.d.bootstrap.dismissed, key)
+	}
+	if b.d.meta == nil {
+		t.Skip("daemon runs without the wsmeta store")
+	}
+	snap, err := b.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.BootstrapDismissals[key]; !ok {
+		t.Fatalf("the wsmeta store holds %v, want key %q", snap.BootstrapDismissals, key)
+	}
+	var fresh bootstrapPrompt
+	fresh.load(snap.BootstrapDismissals)
+	if !fresh.isDismissed(key) {
+		t.Fatal("a restarted daemon must load the dismissal")
+	}
+}
+
+func TestBootstrapRepoKeyPrefersGitCommonDir(t *testing.T) {
+	common, top := t.TempDir(), t.TempDir()
+	if got := bootstrapRepoKey(Registration{GitCommonDir: common}, top); got != canonRepoKey(common) {
+		t.Fatalf("key = %q, want the common dir's", got)
+	}
+	if got := bootstrapRepoKey(Registration{}, top); got != canonRepoKey(top) {
+		t.Fatalf("key = %q, want the top level's", got)
+	}
+	if bootstrapRepoKey(Registration{}, "") != "" {
+		t.Fatal("no path must give no key")
+	}
+	rel := bootstrapRepoKey(Registration{GitCommonDir: ".git"}, top)
+	if want := canonRepoKey(filepath.Join(top, ".git")); rel != want {
+		t.Fatalf("relative common dir key = %q, want %q (resolved against the top level)", rel, want)
+	}
+	if got := bootstrapRepoKey(Registration{GitCommonDir: common + string(filepath.Separator) + "." + string(filepath.Separator)}, top); got != canonRepoKey(common) {
+		t.Fatalf("unclean common dir key = %q, want the cleaned %q", got, canonRepoKey(common))
+	}
+	// Without a registered common dir a linked worktree still keys by its main
+	// repository's .git, so sibling worktrees share one dismissal.
+	main := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(main, ".git", "worktrees", "wt"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := t.TempDir()
+	bpWriteFile(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(main, ".git", "worktrees", "wt")+"\n")
+	bpWriteFile(t, filepath.Join(main, ".git", "worktrees", "wt", "commondir"), "../..\n")
+	if got, want := bootstrapRepoKey(Registration{Project: wt}, wt), canonRepoKey(filepath.Join(main, ".git")); got != want {
+		t.Fatalf("worktree key without a common dir = %q, want %q", got, want)
+	}
+	if got, want := bootstrapRepoKey(Registration{Project: main}, main), canonRepoKey(filepath.Join(main, ".git")); got != want {
+		t.Fatalf("main repo key without a common dir = %q, want %q", got, want)
+	}
+}
+
+// TestBootstrapCheckDistrustsAStaleBadgeAndAnInvalidatedInflightRead pins the
+// two cache holes: a badge re-read since the cached check (a bootstrap that
+// left the badge text unchanged) drops the entry without a fresh ask, and a
+// check whose disk read raced an invalidation is not cached.
+func TestBootstrapCheckDistrustsAStaleBadgeAndAnInvalidatedInflightRead(t *testing.T) {
+	var stats int
+	workflow := false
+	b := &bootstrapPrompt{
+		exists:   func(string) bool { stats++; return workflow },
+		readHead: func(string) ([]byte, error) { return []byte("# no marker"), nil },
+		now:      func() time.Time { return time.Unix(1000, 0) },
+	}
+	if !b.check("/p", "/p", 10, false) || !b.check("/p", "/p", 10, false) || stats != 1 {
+		t.Fatalf("an unchanged badge must hit the cache (stats=%d)", stats)
+	}
+	workflow = true // bootstrapped and committed: the badge text did not change
+	if !b.check("/p", "/p", 10, false) || stats != 1 {
+		t.Fatalf("same badge read, no touch (stats=%d)", stats)
+	}
+	if b.check("/p", "/p", 11, false) || stats != 2 {
+		t.Fatalf("an advanced badge read must re-check (stats=%d)", stats)
+	}
+
+	// An invalidation landing while the disk is being read.
+	workflow = false
+	b.invalidate("/q")
+	b.exists = func(string) bool {
+		stats++
+		b.invalidate("/q") // the watcher's change lands mid-check
+		return false
+	}
+	if !b.check("/q", "/q", 1, false) {
+		t.Fatal("the racing check still answers from what it read")
+	}
+	if _, cached := b.checked[gitKey("/q")]; cached {
+		t.Fatal("a check that raced an invalidation must not be cached")
+	}
+	before := stats
+	b.exists = func(string) bool { stats++; return true }
+	if b.check("/q", "/q", 1, false) || stats != before+1 {
+		t.Fatalf("the next request must re-read the disk and see the bootstrap (stats=%d, before=%d)", stats, before)
+	}
+}

@@ -608,6 +608,7 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   };
 
   for (const file of [
+    "dashboard-companion-vrm-variants.js",
     "dashboard-companion-vrm-pose.js",
     "dashboard-companion-vrm-ik.js",
     "dashboard-companion-vrm-clip.js",
@@ -694,6 +695,24 @@ test("I1, I4, M2, M3, M5, P0-2 & P1-2: discard sentinel override, shortcut guard
   assert.equal(byId.get("inspBody")._replaceCalls, inspReplaceBefore);
   assert.equal(slidersAfter[0], slidersBefore[0]);
   assert.equal(slidersAfter[0].value, "22");
+
+  // Expression chip: click adds the expression at full 1.0 (slider mirrors it), click again removes it.
+  const findChips = (n, out = []) => {
+    if (String(n.className || "").split(" ").includes("rs-chip")) out.push(n);
+    for (const c of n.children || []) findChips(c, out);
+    return out;
+  };
+  const chipKf = clip.keyframes[0];
+  const chipBefore = findChips(byId.get("inspBody")).find(c => c.textContent === "happy");
+  assert.ok(chipBefore, "happy expression chip rendered");
+  const sliderCountBefore = findSliders(byId.get("inspBody")).length;
+  chipBefore.click();
+  assert.equal(chipKf.expression.happy, 1.0, "chip click sets expression weight to 1.0");
+  const slidersOn = findSliders(byId.get("inspBody"));
+  assert.equal(slidersOn.length, sliderCountBefore + 1, "expression slider added");
+  assert.equal(Number(slidersOn[slidersOn.length - 1].value), 1.0, "expression slider shows 1.0");
+  findChips(byId.get("inspBody")).find(c => c.textContent === "happy").click();
+  assert.equal(chipKf.expression.happy, undefined, "second click removes the expression");
 
   // M3: Undoing calibration slice must NOT switch selected clip or stop playback!
   S.state.selectedKey = "wave_hi";

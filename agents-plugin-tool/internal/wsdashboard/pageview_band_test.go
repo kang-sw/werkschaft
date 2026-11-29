@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -175,17 +176,21 @@ func TestBandRegionsSitAroundTheMessageBox(t *testing.T) {
 		return page
 	}
 
-	// Check only the rendered DOM (before inline <script> i18n/JS bundles) for pill markup.
+	// Check only the rendered DOM markup: the inline <style> and <script> bundles
+	// (in the head and trailing the body) are removed, since they carry
+	// `[data-region="ctx"]` selectors and i18n strings of their own.
+	inlineBundles := []*regexp.Regexp{regexp.MustCompile(`(?s)<script\b[^>]*>.*?</script>`), regexp.MustCompile(`(?s)<style\b[^>]*>.*?</style>`)}
 	domOnly := func(page string) string {
-		if i := strings.Index(page, "<script>"); i >= 0 {
-			return page[:i]
+		for _, re := range inlineBundles {
+			page = re.ReplaceAllString(page, "")
 		}
 		return page
 	}
 
 	// External session omits #composer-pills while keeping ctx/sline anchors.
 	extPage := render(false, false, false, "", "")
-	composer, ctx, text, sline := strings.Index(extPage, `id="composer"`), strings.Index(extPage, `data-region="ctx"`), strings.Index(extPage, `id="ctext"`), strings.Index(extPage, `data-region="sline"`)
+	extBody := domOnly(extPage)
+	composer, ctx, text, sline := strings.Index(extBody, `id="composer"`), strings.Index(extBody, `data-region="ctx"`), strings.Index(extBody, `id="ctext"`), strings.Index(extBody, `data-region="sline"`)
 	if composer < 0 || !(composer < ctx && ctx < text && text < sline) {
 		t.Fatalf("band regions out of place: composer %d ctx %d textarea %d sline %d", composer, ctx, text, sline)
 	}

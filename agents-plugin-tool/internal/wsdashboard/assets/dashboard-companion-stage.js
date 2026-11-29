@@ -218,6 +218,7 @@
       viewStart: 0,
       lastBusy: 0,
       nextIdle: 45000,
+      userAway: !!C.focus?.away?.(),
       lastVrmRenderAt: -Infinity,
       lastVrmActivityAt: 0,
       vrmIdleMode: false,
@@ -243,6 +244,8 @@
       fxHeight: 24,
       lastCount: null,
       quipCtrl: C.quip?.create?.(dom.node, doc) || null,
+      alertCtrl: C.alertSource?.create?.(dom.node, doc) || null,
+      alertUntil: -Infinity,
       lastQuipPlaying: null,
       lastQuipText: "",
       wasVrmSpeaking: false,
@@ -352,6 +355,7 @@
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
       S.quipCtrl?.hide?.();
+      S.alertCtrl?.hide?.();
       S.lastQuipPlaying = null;
       S.lastQuipText = "";
       if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; }
@@ -506,7 +510,10 @@
       const coActive = !!(breakoutActive || (co && (co.knockActive || co.swapActive || co.dizzyActive || (co.phoneMode && co.phoneMode !== "desk"))));
       const clipOneShot = !!S.rig?.isClipOneShotActive?.();
       const speaking = !!S.rig?.isSpeaking?.();
-      const activeNow = !!S.viewPlaying || S.posture.activity !== "idle" || coActive || clipOneShot || speaking ||
+      // The user away dozes the companion (rule-based, no call) unless an
+      // alert posture waits for them; a dozing busy posture is not activity.
+      const awayDoze = S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error";
+      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking ||
         Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
@@ -526,12 +533,12 @@
       const dt = S.last ? clamp(stamp - S.last, 0, S.vrmIdleMode ? 200 : 50) : 16;
       S.now += dt;
       S.last = stamp;
-      if (S.posture.activity !== "idle") S.nextIdle = S.now + 45000;
+      if (S.posture.activity !== "idle" || S.userAway) S.nextIdle = S.now + 45000;
       else if (S.now >= S.nextIdle) { signals.fire("idle.long"); S.nextIdle = S.now + 45000; }
       const playing = S.runner.tick(S.now, false);
       const beats = S.timing.passive;
       const idleMs = S.now - S.lastBusy;
-      const dozing = S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000;
+      const dozing = awayDoze || S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000;
       const passive = dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
       const next = playing?.beat || passive;
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
@@ -581,6 +588,13 @@
       S.frame = requestAnimationFrame(animate);
     }
 
+    // Away edges from the focus reporter's detector: doze at once, and on the
+    // first input back restart the idle stretch so she wakes, not re-dozes.
+    const stopAway = C.focus?.subscribe?.(away => {
+      S.userAway = !!away;
+      if (!away) { S.lastBusy = S.now; S.nextIdle = S.now + 45000; }
+      if (isVrm() && S.vrmRailVisible && !S.doc.hidden) { markVrmActivity(); schedule(); }
+    }) || null;
     mountedRailObserver = signals.observeRail;
     if (rail) signals.observeRail(rail, S.activeRid, true);
     let packChannel = null;
@@ -597,6 +611,7 @@
       apply,
       reset: signals.reset,
       context: signals.context,
+      receiveSignal: signals.receiveSignal,
       trackFrame: layoutCtrl.trackFrame,
       command: signals.command,
       phoneState: signals.phoneState,
@@ -663,6 +678,7 @@
       dispose() {
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
+        stopAway?.();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
         window.WsCompanionMessenger?.dispose?.();
@@ -681,6 +697,7 @@
         layoutCtrl.dispose();
         loader.dispose();
         S.quipCtrl?.dispose?.();
+        S.alertCtrl?.dispose?.();
         S.node.remove();
         C.focus?.show("", "");
       }

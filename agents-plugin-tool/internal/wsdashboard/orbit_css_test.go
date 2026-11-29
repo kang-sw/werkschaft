@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -30,8 +31,18 @@ func TestRailHarnessIcon(t *testing.T) {
 			t.Errorf("dashboard.css lacks %q", want)
 		}
 	}
-	if strings.Contains(css, ".rail .hi ") || strings.Contains(css, ".rail .hi.") || strings.Contains(css, "stroke-dashoffset") {
+	if strings.Contains(css, ".rail .hi ") || strings.Contains(css, ".rail .hi.") {
 		t.Error("dashboard.css still carries a retired per-site harness icon rule")
+	}
+	// The retired per-site icons animated an SVG stroke-dashoffset; unrelated
+	// widgets (the compact composer's context ring, the tier graph dash) still
+	// use that property legitimately, so only a harness-icon (.hi / .hb) rule
+	// carrying it counts as the retired animation.
+	harnessRule := regexp.MustCompile(`\.(hi|hb)\b`)
+	for _, line := range strings.Split(css, "\n") {
+		if strings.Contains(line, "stroke-dashoffset") && harnessRule.MatchString(line) {
+			t.Errorf("dashboard.css still carries a retired harness icon stroke-dashoffset rule: %s", strings.TrimSpace(line))
+		}
 	}
 	tmpl := mustAsset(t, "dashboard.tmpl")
 	if !strings.Contains(tmpl, `{{if .Approval}} perm{{else if .Working}}{{else if .Failure}} err{{end}}`) ||

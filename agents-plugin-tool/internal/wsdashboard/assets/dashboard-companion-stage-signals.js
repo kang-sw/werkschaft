@@ -14,6 +14,8 @@
   const VRM_IDLE_AFTER_MS = 5000;
   const VRM_SPLITTER_TRIM_PX = 4;
   const railRowSelector = ".rs[data-rid]";
+  // A new-ask source pill stays this long; an approval's stays while pending.
+  const ALERT_LINGER_MS = 9000;
 
   function tOr(key, fallback) {
     if (typeof window.wsT === "function") {
@@ -47,10 +49,14 @@
         }
       }
       let winner = null;
-      function offer(id, kind, priority, order, token) {
+      // An ask.open winner carries its source for the alert pill: the row's
+      // human label and why (approval or a new ask).
+      function offer(id, kind, priority, order, token, row, reason) {
         const active = id === activeRid;
         const rank = priority * 4 + (active ? 2 : 0) + order;
-        if (!winner || rank > winner.rank) winner = { rid: id, kind, token, rank, source: "rail" };
+        if (winner && rank <= winner.rank) return;
+        winner = { rid: id, kind, token, rank, source: "rail" };
+        if (reason) Object.assign(winner, { reason, title: C.alertSource?.rowTitle?.(row, id) ?? id });
       }
       for (const row of nodes) {
         const id = row.dataset.rid;
@@ -65,10 +71,10 @@
         next.set(id, { busy, active, working, top, approval, failure, asks });
         if (baseline) continue;
         if (failure && !previous?.failure) offer(id, "session.error", 70, 0);
-        if (approval && !previous?.approval) offer(id, "ask.open", 65, 1, "perm:" + id);
+        if (approval && !previous?.approval) offer(id, "ask.open", 65, 1, "perm:" + id, row, "approval");
         if (asks && previous?.asks) {
           for (const ask of asks) {
-            if (!previous.asks.has(ask)) offer(id, "ask.open", 65, 0, "ask:" + id + ":" + ask);
+            if (!previous.asks.has(ask)) offer(id, "ask.open", 65, 0, "ask:" + id + ":" + ask, row, "ask");
           }
         }
         if (id !== activeRid && top && previous?.top && previous.busy && previous.active && !busy && !approval && !failure) {
@@ -93,7 +99,9 @@
       if (activity === "idle" && working) return { activity: "tool", rid: "" };
       return { activity, rid: "" };
     }
-    return { read, posture };
+    // pending reports whether the row still waits on an approval.
+    function pending(id) { return !!rows.get(id)?.approval; }
+    return { read, posture, pending };
   }
 
   function signalPairs() {
@@ -111,6 +119,31 @@
         return false;
       },
       clear() { pending.clear(); }
+    };
+  }
+
+  // signalKeyedGate: Brain SSE and the viewed-session relay can both report one
+  // drone/mail event when Brain is the viewed session. The shared
+  // kind:rid:key token fires once. Mail keys are unique ring entries; a relay
+  // subagent.done drops its ":<n>" counter and subagent events only collapse
+  // inside a short window.
+  function signalKeyedGate() {
+    const seen = new Map();
+    return {
+      duplicate(signal, now) {
+        const kind = signal.kind;
+        const mail = kind === "mail.send" || kind === "mail.recv";
+        if (!mail && !kind.startsWith("subagent.")) return false;
+        if (typeof signal.token !== "string" || !signal.token) return false;
+        const token = kind === "subagent.done" && signal.source === "frame" ? signal.token.replace(/:\d+$/, "") : signal.token;
+        const prior = seen.get(token);
+        // Same-source repeats are distinct events (a resumed turn finishing
+        // again); only a cross-source echo collapses. Mail keys are unique.
+        if (prior !== undefined && (mail || prior.source !== signal.source && now - prior.at < 10000)) return true;
+        seen.set(token, { at: now, source: signal.source });
+        if (seen.size > 128) seen.delete(seen.keys().next().value);
+        return false;
+      }
     };
   }
 
@@ -265,10 +298,40 @@
       }
     }
 
+    const keyedGate = signalKeyedGate();
+
     function receiveSignal(signal) {
+      if (typeof signal.kind === "string" && keyedGate.duplicate(signal, performance.now())) return;
+      // The rail names the session behind the `!` even when the frame's
+      // twin signal already startled her.
+      if (signal.source === "rail" && signal.kind === "ask.open" && signal.reason && deps.isVrm() && S.vrmRailVisible &&
+        !S.doc.hidden && S.alertCtrl?.show(signal)) {
+        S.alertUntil = S.now + ALERT_LINGER_MS;
+        alertPill(undefined);
+      }
       if (S.pairs.observe(signal, performance.now())) {
         if (signal.source === "frame") S.runner.preferFrame(signal);
       } else fire(signal.kind, signal);
+      deps.markVrmActivity();
+      deps.schedule();
+    }
+
+    // alertPill keeps the source pill up through its linger window and, for
+    // an approval, for as long as that row still waits; then it hides.
+    function alertPill(quipTop) {
+      const src = S.alertCtrl?.isVisible() ? S.alertCtrl.current() : null;
+      if (!src) return;
+      const waiting = src.reason === "approval" && !!S.railEvents.pending?.(src.rid);
+      if (!waiting && !(S.now < S.alertUntil)) { S.alertCtrl.hide(); return; }
+      S.alertCtrl.position({
+        vw: S.vw,
+        vh: S.vh,
+        projectedBounds: S.rig?.getCharacterBounds?.(),
+        bodyBox: S.bodyBox,
+        position: S.position,
+        vrmHeight: S.vrmHeight,
+        above: quipTop
+      });
     }
 
     function reset(id, switched) {
@@ -283,6 +346,8 @@
         S.quipCtrl?.hide?.();
         S.rig?.stopSpeech?.();
       }
+      // Arriving at the alert's session answers the pill.
+      if (S.alertCtrl?.current()?.rid === S.activeRid) S.alertCtrl.hide();
       S.viewBeat = null;
       S.nextIdle = S.now + 45000;
       S.lastBusy = S.now;
@@ -447,8 +512,9 @@
           }
         }
       }
+      let quipBox = null;
       if (S.quipCtrl?.isVisible()) {
-        S.quipCtrl.position({
+        quipBox = S.quipCtrl.position({
           vw: S.vw,
           vh: S.vh,
           isVrm: true,
@@ -459,6 +525,7 @@
           size: S.size
         });
       }
+      alertPill(quipBox?.placement === "above" ? quipBox.top : undefined);
     }
 
     function look(age, dt, playing) {
@@ -507,5 +574,5 @@
     tOr
   };
   C.stageSignals = { create };
-  Object.assign(C, { phoneSnapNewer, railSignals, signalPairs });
+  Object.assign(C, { phoneSnapNewer, railSignals, signalPairs, signalKeyedGate });
 })(window.WsCompanion);

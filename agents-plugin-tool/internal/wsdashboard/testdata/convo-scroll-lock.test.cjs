@@ -71,6 +71,135 @@ test("a pin queued before the wheel is cancelled by it", () => {
   assert.equal(h.gap > 12, true, "the queued pin did not drag the reader back down");
 });
 
+test("a one-pixel wheel or a key that does not move the pane recovers after live growth", () => {
+  for (const input of [h => h.wheel(-1), h => h.key("ArrowUp", { tagName: "BODY" })]) {
+    const h = createHarness();
+    h.settleAll();
+    input(h);
+    h.frame();
+    assert.equal(h.mode, "reading");
+    const before = h.top;
+    h.stream(100);
+    h.frames(2);
+    assert.equal(h.top, before);
+    assert(h.gap >= 100);
+    assert.equal(h.btnShown, false);
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+    assert.equal(h.btnShown, false);
+  }
+});
+
+test("successive one-pixel wheel moves keep reading once the reader travels past the bottom tolerance", () => {
+  const h = createHarness();
+  h.settleAll();
+  for (let i = 0; i < 2; i++) { h.wheel(-1); h.frames(2); }
+  assert.equal(h.gap, 2);
+  assert.equal(h.btnShown, false);
+  h.wheel(-1);
+  h.frames(2);
+  assert.equal(h.gap, 3);
+  assert.equal(h.btnShown, true);
+  const held = h.top;
+  h.stream(100);
+  h.settleAll();
+  assert.equal(h.mode, "reading");
+  assert.equal(h.top, held);
+  assert.equal(h.btnShown, true);
+});
+
+test("a prepend shifts the starting offset for a pending small wheel move", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-1);
+  h.frames(2);
+  const top = h.top;
+  const tok = h.cs.captureAnchor();
+  h.addRow("old", 70, 0);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.top, top + 70);
+  h.frames(2);
+  h.stream(100);
+  h.frames(2);
+  h.wheel(-1);
+  h.frames(2);
+  assert.equal(h.gap, 102);
+  assert.equal(h.btnShown, false, "the prepend did not count as scrolling up");
+  h.wheel(-1);
+  h.settleAll();
+  assert.equal(h.gap, 103);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.btnShown, true, "the next pixel crossed the shifted threshold");
+});
+
+test("a clamp during pending reading does not count as the reader moving up", () => {
+  for (const clamp of [h => h.clearStream(), h => h.setClient(h.L.client + 40)]) {
+    const h = createHarness();
+    h.stream(200);
+    h.settleAll();
+    h.wheel(-1);
+    h.frame();
+    const before = h.top;
+    clamp(h);
+    assert(h.top < before - 2);
+    assert.equal(h.gap, 0);
+    h.frame();
+    h.stream(100);
+    h.frames(2);
+    assert.equal(h.mode, "reading");
+    assert(h.gap > 2);
+    assert.equal(h.btnShown, false);
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+  }
+});
+
+test("a viewport clamp and live growth before the same scroll event preserve pending reading", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-1);
+  h.frame();
+  const before = h.top;
+  h.setClient(h.L.client + 40);
+  assert(h.top < before - 2);
+  h.stream(100);
+  h.frames(2);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.gap, 100);
+  assert.equal(h.btnShown, false);
+  h.settleAll();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+});
+
+test("release or reveal re-arms pending reading after the quiet timer has given up", () => {
+  const holds = [
+    [h => h.pointerdown(h.rows.e19, 40), h => h.pointerup()],
+    [h => h.hide(), h => h.show()],
+  ];
+  for (const [hold, resume] of holds) {
+    const h = createHarness();
+    h.settleAll();
+    h.wheel(-1);
+    h.frame();
+    h.stream(100);
+    h.frames(2);
+    hold(h);
+    h.settleAll();
+    assert.equal(h.L.timers.length, 0, "the quiet timer ran while the pane was held");
+    assert.equal(h.mode, "reading");
+    assert(h.gap > 2);
+    assert.equal(h.btnShown, false);
+    resume(h);
+    assert.equal(h.mode, "reading", "recovery should run via the re-armed timer");
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+  }
+});
+
 test("touch drag down, ArrowUp, PageUp and Home all leave FOLLOW; typing in a field does not", () => {
   for (const key of ["ArrowUp", "PageUp", "Home"]) {
     for (const target of [null, { tagName: "BODY" }, { tagName: "HTML" }]) {
@@ -133,6 +262,25 @@ test("a shrink clamp's late scroll event does not unstick FOLLOW", () => {
   assert.equal(h.gap, 0);
 });
 
+test("the open observer queues a pin when a disclosure clamps and regrows before scroll dispatch", () => {
+  const h = createHarness();
+  h.stream(100);
+  h.settleAll();
+  const bottom = h.max;
+  h.clearStream();
+  h.stream(100);
+  assert.equal(h.max, bottom);
+  assert.equal(h.gap, 100);
+  h.notifyMutation(h.live, { type: "attributes", attributeName: "class" });
+  assert.equal(h.L.raf.length, 0);
+  h.notifyMutation(h.live, { type: "attributes", attributeName: "open" });
+  assert.equal(h.L.raf.length, 1);
+  h.frame();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+  assert.equal(h.btnShown, false);
+});
+
 test("READING keeps its anchor still when a row above it changes height", () => {
   const h = reading();
   const key = h.viewportKey(), before = h.topOf(key);
@@ -186,12 +334,12 @@ test("a removal-only mutation (no observed node resizes) still compensates in RE
   const key = h.viewportKey(), before = h.topOf(key);
   const gone = h.entries.children[0];
   h.entries.children.splice(0, 1); gone.parentNode = null; // no clamp(), no layout flag: only the mutation tells
-  h.L.mo.forEach((cb) => cb([{ removedNodes: [gone], addedNodes: [] }]));
+  h.notifyMutation(h.entries.parentNode, { type: "childList", removedNodes: [gone] });
   h.frames(2);
   assert.equal(h.topOf(key), before, "the reader's row did not move");
   const f = createHarness(); f.settleAll();
   f.entries.children.splice(0, 1);
-  f.L.mo.forEach((cb) => cb([{ removedNodes: [{}], addedNodes: [] }]));
+  f.notifyMutation(f.entries.parentNode, { type: "childList", removedNodes: [{}] });
   f.frames(2);
   assert.equal(f.gap, 0);
   assert.equal(f.mode, "follow");
@@ -217,6 +365,25 @@ test("history prepended above the reader leaves what they read where it was", ()
   h.cs.restoreAnchor(tok, true);
   assert.equal(h.topOf(key), before);
 });
+
+// A box pinned to the pane's top whatever the scroll (the history .thead, the
+// zero-height .d-jump-wrap that is #convo's first child) never moves when
+// history lands above the reader, so it must never be the reading anchor.
+for (const [position, height] of [["sticky", 30], ["sticky", 0], ["fixed", 30], ["absolute", 30]]) {
+  test(`history prepended above a ${position} ${height}px first child still holds the reader's place`, () => {
+    const h = createHarness();
+    h.overlay(position, height);
+    h.wheel(-300);
+    h.frames(3);
+    assert.equal(h.mode, "reading");
+    const key = h.viewportKey(), before = h.topOf(key);
+    const tok = h.cs.captureAnchor();
+    for (let i = 0; i < 5; i++) h.addRow("old" + i, 70, i);
+    h.cs.restoreAnchor(tok, true);
+    assert.equal(h.topOf(key), before);
+    assert.equal(h.viewportKey(), key);
+  });
+}
 
 test("toggle stationarity: the clicked summary stays put while the block around it resizes", () => {
   const h = reading();
@@ -276,6 +443,47 @@ test("JUMPING: swaps and observers write nothing until scrollend, then READING (
   h.settleAll();
   assert.equal(h.gap <= 2, true, "the jump reached the bottom");
   assert.equal(h.mode, "follow");
+});
+
+test("jump(target, { instant: true }) lands now: no smooth scroll, no JUMPING window", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-300); h.frames(3);
+  assert.equal(h.cs.jump(h.rows.e3, { instant: true }), true);
+  assert.equal(h.L.smooth, null, "the browser is not asked to animate");
+  assert.notEqual(h.mode, "jumping");
+  assert.equal(h.attr === "jumping", false);
+  const w = h.L.controllerWrites;
+  h.frames(3);
+  assert.equal(Math.abs(h.topOf("e3") - (h.L.client - 60) / 2) < 1, true, "e3 is centered immediately");
+  const at = h.topOf("e3");
+  h.L.clock += 3000; h.frames(3);
+  assert.notEqual(h.mode, "follow", "the landed jump is a reading position, not a pin to the bottom");
+  assert.equal(h.topOf("e3"), at, "nothing moves it after the old JUMPING window would have ended");
+  assert.equal(h.L.controllerWrites, w, "no controller write follows the instant jump");
+  // The same call without instant keeps the interactive smooth jump, and a
+  // block string stays accepted.
+  const s = createHarness(); s.settleAll();
+  s.cs.jump(s.rows.e3);
+  assert.equal(s.mode, "jumping");
+  const b = createHarness(); b.settleAll();
+  b.cs.jump(b.rows.e19, "end");
+  assert.equal(b.mode, "jumping");
+});
+
+test("the companion messenger thread never smooth-scrolls its top-to-bottom writes", () => {
+  const css = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.css"), "utf8");
+  const rule = /\.ws-cm-thread\s*\{[^}]*\}/.exec(css);
+  assert.ok(rule, "the thread rule exists");
+  assert.doesNotMatch(rule[0], /scroll-behavior/);
+  assert.doesNotMatch(css, /scroll-behavior\s*:\s*smooth/);
+  const js = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.js"), "utf8");
+  assert.doesNotMatch(js, /behavior:\s*["']smooth["']/);
+});
+
+test("shows run the deferred #entry= jump", () => {
+  const bridge = fs.readFileSync(path.join(assetsDir, "dashboard-shell-bridge.js"), "utf8");
+  assert.match(bridge, /entryJumpRunPending\(\)/);
 });
 
 test("JUMPING: the user taking over (wheel) cancels it into READING; a missing scrollend times out", () => {
@@ -378,10 +586,10 @@ test("the resize observer watches the boxes inside the display:contents regions 
   const seen = h.L.observed;
   assert.equal(seen.has(h.convo) && seen.has(h.entries) && seen.has(h.live), true, "the .centries and .clive boxes are observed");
   const box2 = h.entries.parentNode.appendChild(Object.assign(Object.create(Object.getPrototypeOf(h.entries)), h.entries, { children: [], parentNode: h.entries.parentNode }));
-  h.L.mo.forEach((cb) => cb([])); // the region's childList mutation
+  h.notifyMutation(h.entries.parentNode, { type: "childList" });
   assert.equal(seen.has(box2), true, "a child added by a swap is observed");
   h.entries.parentNode.children.splice(h.entries.parentNode.children.indexOf(box2), 1);
-  h.L.mo.forEach((cb) => cb([]));
+  h.notifyMutation(h.entries.parentNode, { type: "childList" });
   assert.equal(seen.has(box2), false, "a removed child is no longer observed");
 });
 
@@ -400,4 +608,25 @@ test("CSS and template contract for overflow-anchor and floating bottom-center c
   assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-bottom\.is-shown\s*\{[^}]*cubic-bezier\(\.34,\s*1\.56,\s*\.64,\s*1\)/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-bottom/);
   assert.match(tmplSrc, /id="convo-bottom-btn"[^>]*aria-label="\{\{t "js\.convo\.jump\.bottom"\}\}"[^>]*title="\{\{t "js\.convo\.jump\.bottom"\}\}"/);
+});
+
+// shStart on a cached frame whose hash is unchanged: a pushed open (rail link,
+// focus_session, conv.reveal) is a request and must jump even to an
+// already-visited entry; Back/Forward and returns (no push) only replay.
+test("shStart passes replay only for a non-push return to a cached #entry= frame", () => {
+  const host = fs.readFileSync(path.join(assetsDir, "dashboard-shell-host.js"), "utf8");
+  const src = host.slice(host.indexOf("function shStart("), host.indexOf("// shRid marks"));
+  function run(push) {
+    const calls = [];
+    const cached = { loaded: true, f: { rid: "A", path: "/s/A", hash: "#entry=X" },
+      el: { contentWindow: { location: {}, wsEntryJumpFromHash: (h, o) => calls.push([h, !!(o && o.replay)]) } } };
+    const ctx = { window: { WsShell: { cacheLimit: 3, pagePath: () => "/s/B" } }, location: { hash: "" },
+      shFrames: [cached], shIndex: 0, shWant: null, shHistoryIndex: () => 0, shPush() {}, shShow() {} };
+    require("node:vm").createContext(ctx);
+    require("node:vm").runInContext(src + "\nthis.shStart = shStart;", ctx);
+    ctx.shStart({ rid: "A", path: "/s/A", hash: "#entry=X" }, push);
+    return calls;
+  }
+  assert.deepEqual(run(true), [["#entry=X", false]], "a pushed open re-jumps");
+  assert.deepEqual(run(false), [["#entry=X", true]], "a history return replays");
 });

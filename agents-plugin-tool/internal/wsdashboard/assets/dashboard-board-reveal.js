@@ -31,6 +31,17 @@
     if (typeof freeHeightCache !== "undefined") freeHeightCache._skippedHidden = false;
     boardRevealRemeasure(col);
     window.WsBoardAnchor.settle();
+    boardRevealWake();
+  }
+  // boardRevealWake is the show's IO-independent backstop: pauseDocFrames(false)
+  // runs before this pass settles, and a band edge missed across a hide/show
+  // would leave a near topic's parked frames paused (a blank frame). Each topic
+  // the bands last reported near wakes its parked frames; a frame already
+  // awake is skipped inside wakeFrames, so the sweep is a no-op when nothing
+  // was missed.
+  function boardRevealWake() {
+    if (typeof wakeFrames !== "function" || typeof q !== "function") return;
+    q("section.topic[data-topic]").forEach(function (t) { if (t.wbNear === true) wakeFrames(t); });
   }
   // boardRevealSchedule queues one post-layout remeasure+settle, superseding a
   // pending one. freeOnly limits it to boards in free-canvas mode (filter, tab
@@ -49,10 +60,16 @@
       });
     });
   }
+  function boardRevealVisible() {
+    if (!boardRevealHidden()) boardRevealSchedule();
+  }
   function boardRevealInit() {
     // The shell's show/hide and the browser's own visibility both arrive as
     // ws-page-visibility: re-measure and settle on every hidden-to-visible edge.
-    doc.addEventListener("ws-page-visibility", boardRevealNow);
+    // The edge only queues the coalesced pass (boardRevealVisible): a shell
+    // show runs it once, after the attribute writes and the frame work, not
+    // as a forced style recalc inside the event and again in the queued pass.
+    doc.addEventListener("ws-page-visibility", boardRevealVisible);
     doc.addEventListener("visibilitychange", function () { if (!(typeof docHidden === "function" ? docHidden() : doc.hidden)) boardRevealSchedule(); });
     if (window.addEventListener) window.addEventListener("pageshow", function () { boardRevealSchedule(); });
   }

@@ -883,7 +883,7 @@ async function multiSelectChecks() {
     var menu = doc.querySelector('.fmenu');
     if (path === 'file.exe') {
       check(path + ' executable falls back to row menu without auto-opening', [openedCards, previewCards.length, mediaActs.length - actsBefore, !!menu, menu.style.left, menu.style.top], [0, 0, 0, true, '20px', '54px']);
-      check(path + ' retains existing system and copy actions', menu.querySelectorAll('button').map(n => n.textContent), ['js.menu.preview', 'js.preview.openext', 'js.files.menu.reveal', 'js.menu.copyrel', 'js.menu.copyabs']);
+      check(path + ' retains existing system and copy actions', menu.querySelectorAll('button').map(n => n.textContent), ['js.menu.preview', 'js.files.menu.download', 'js.preview.openext', 'js.files.menu.reveal', 'js.files.menu.copyfiles', 'js.menu.copyrel', 'js.menu.copyabs']);
       key(menu, 'Escape');
     } else {
       check(path + ' non-executable binary opens natively without card or menu', [openedCards, previewCards.length, !!menu, mediaActs.length - actsBefore, mediaActs.at(-1)], [0, 0, false, 1, ['fs/act', { path, action: 'open', root: '' }]]);

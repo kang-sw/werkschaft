@@ -455,6 +455,8 @@
       leftHand: lHand,
       rightHand: rHand
     };
+    // Left/center/right working lean (signed dirWeight) + dive-side torso roll.
+    C.vrmVariants?.applyWorkingDirection(targets, params.dirWeight, swapSweep);
 
     // 30-bone finger curls: keys while typing, wrap the phone while holding it,
     // point at the glass on annoyed tap, and tap the screen with the right index.
@@ -546,13 +548,18 @@
   const SWAP_DIVE_END = 0.56;
   const SWAP_TROUGH_DEPTH = 0.48;
   const ZERO_OFFSET = Object.freeze({ dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 });
+  // Without vrm-variants.js the dive falls back to a plain vertical sink.
+  const FLAT_SWAP = Object.freeze({ dx: 0, dz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, wiggle: 0, roll: 0, eye: 0, sweep: 0, nod: 0, tuck: 0, settleYaw: 0, settleRoll: 0 });
   function evalSwapBeat(p) {
     const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH } = p;
     const totalDur = outDur + inDur + settleDur;
     const tSwap = forcedSwapOut ? outDur * 0.72 : (forcedSwapIn ? outDur + inDur * 0.34 : clamp(swapElapsed, 0, totalDur));
     const swapProgress = clamp(tSwap / totalDur, 0, 1);
-    const troughOut = { dx: swapDir * baseScale * 0.24, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: -baseScale * 0.04, rx: 12.0 * DEG, ry: -swapDir * 10.0 * DEG, rz: -swapDir * 8.5 * DEG };
-    const troughIn = { dx: -swapDir * baseScale * 0.21, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: -baseScale * 0.03, rx: 10.0 * DEG, ry: swapDir * 8.5 * DEG, rz: swapDir * 7.5 * DEG };
+    // Direction profile (swapDir -1 left / 0 center / +1 right, vrm-variants.js):
+    // the laptop sinks and heaves back on one side, so its path never jumps;
+    // head/eye/sweep curves run on from the dive into the heave.
+    const P = C.vrmVariants?.swapProfile?.(swapDir) || FLAT_SWAP;
+    const tr = { dx: P.dx * baseScale, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
     if (tSwap < outDur) {
       const u = clamp(tSwap / Math.max(0.05, outDur), 0, 1);
       const ant = u < SWAP_ANTICIPATION_END ? Math.sin((u / SWAP_ANTICIPATION_END) * Math.PI) : 0;
@@ -563,34 +570,36 @@
       const follow = Math.sin(clamp(u / SWAP_DIVE_END, 0, 1) * Math.PI * 0.5);
       return {
         swapStage: "swap-out", swapProgress, immediateOffset: true,
-        duck: -0.08 * ant + e * (1 + 0.03 * wiggle),
+        duck: -0.08 * ant + e * (1 + 0.03 * wiggle + P.tuck),
         reach: easeInOutCubic((u - 0.16) / 0.4),
         targetOffset: {
-          dx: lerp(sp.dx, troughOut.dx, e) + wiggle * baseScale * 0.01,
-          dy: lerp(sp.dy, troughOut.dy, e) + ant * baseVisH * 0.012,
-          dz: lerp(sp.dz, troughOut.dz, e), rx: lerp(sp.rx, troughOut.rx, e), ry: lerp(sp.ry, troughOut.ry, e), rz: lerp(sp.rz, troughOut.rz, e)
+          dx: lerp(sp.dx, tr.dx, e) + wiggle * baseScale * 0.01,
+          dy: lerp(sp.dy, tr.dy, e) + ant * baseVisH * 0.012,
+          dz: lerp(sp.dz, tr.dz, e), rx: lerp(sp.rx, tr.rx, e), ry: lerp(sp.ry, tr.ry, e), rz: lerp(sp.rz, tr.rz, e)
         },
-        swapSweep: swapDir * follow * 0.85,
-        wantHeadYaw: swapDir * (9.5 * follow + 2.5 * wiggle) * DEG, wantHeadPitch: (6.8 + 7.2 * e) * DEG, extraHeadRoll: swapDir * 4.2 * DEG * follow,
-        eyeYaw: swapDir * 14.0 * DEG * follow, eyePitch: -11.5 * DEG, glowMultiplier: lerp(1.0, 0.25, e),
+        swapSweep: P.sweep * follow,
+        wantHeadYaw: P.yaw * follow + P.wiggle * wiggle, wantHeadPitch: (6.8 + 7.2 * e) * DEG + P.nod * e, extraHeadRoll: P.roll * follow,
+        eyeYaw: P.eye * follow, eyePitch: -11.5 * DEG, glowMultiplier: lerp(1.0, 0.25, e),
         exprOverlay: { mode: "swap-out", happy: 0.16 * (1 - e), relaxed: 0.10, surprised: 0.18 * e, allowBlink: true }
       };
     }
     if (tSwap < outDur + inDur) {
       const v = clamp((tSwap - outDur) / inDur, 0, 1);
       const e = easeOutCubic(v);
-      // Heave: overshoots rest late in the rise; its exit slope matches the
-      // settle bounce's entry so the hand-off reads as one spring.
+      // Heave: rises fast while the side slide/tilt lag (a lively arc), then
+      // overshoots rest late; its exit slope matches the settle bounce's entry
+      // so the hand-off reads as one spring.
+      const ex = easeInOutCubic(v);
       const pop = Math.sin(v * Math.PI) * v * v;
       const sweepIn = 1 - e;
       return {
         swapStage: "swap-in", swapProgress, immediateOffset: true,
-        duck: (1 - e) - 0.14 * pop,
+        duck: sweepIn * (1 + P.tuck) - 0.14 * pop,
         reach: 1 - easeOutCubic(v / 0.7),
-        targetOffset: { dx: lerp(troughIn.dx, 0, e), dy: lerp(troughIn.dy, 0, e) + pop * baseVisH * 0.08, dz: lerp(troughIn.dz, 0, e), rx: lerp(troughIn.rx, 0, e), ry: lerp(troughIn.ry, 0, e), rz: lerp(troughIn.rz, 0, e) },
-        swapSweep: -swapDir * sweepIn * 0.72,
-        wantHeadYaw: -swapDir * 7.8 * DEG * sweepIn, wantHeadPitch: (5.8 + 6.4 * sweepIn) * DEG, extraHeadRoll: -swapDir * 3.4 * DEG * sweepIn,
-        eyeYaw: -swapDir * 11.5 * DEG * sweepIn, eyePitch: -9.8 * DEG, glowMultiplier: lerp(0.28, 1.08, e),
+        targetOffset: { dx: lerp(tr.dx, 0, ex), dy: lerp(tr.dy, 0, e) + pop * baseVisH * 0.08, dz: lerp(tr.dz, 0, e), rx: lerp(tr.rx, 0, e), ry: lerp(tr.ry, 0, ex), rz: lerp(tr.rz, 0, ex) },
+        swapSweep: P.sweep * sweepIn,
+        wantHeadYaw: P.yaw * sweepIn, wantHeadPitch: (5.4 + 8.6 * sweepIn) * DEG + P.nod * sweepIn, extraHeadRoll: P.roll * sweepIn,
+        eyeYaw: P.eye * sweepIn, eyePitch: lerp(-11.5, -9.2, e) * DEG, glowMultiplier: lerp(0.25, 1.08, e),
         exprOverlay: { mode: "swap-in", happy: 0.22 + 0.08 * e, relaxed: 0.12, allowBlink: true }
       };
     }
@@ -601,7 +610,7 @@
       swapStage: "swap-settle", swapProgress, immediateOffset: true,
       duck: 0.14 * bounce, reach: 0,
       targetOffset: { dx: 0, dy: -baseVisH * 0.03 * bounce, dz: 0, rx: 0, ry: 0, rz: 0 }, swapSweep: 0,
-      wantHeadYaw: gx * 2.5 * DEG, wantHeadPitch: (5.4 + 3.2 * nodPulse) * DEG, extraHeadRoll: 2.4 * DEG * nodPulse,
+      wantHeadYaw: gx * 2.5 * DEG + P.settleYaw * nodPulse, wantHeadPitch: (5.4 + 3.2 * nodPulse) * DEG, extraHeadRoll: P.settleRoll * nodPulse,
       eyeYaw: gx * 4.5 * DEG, eyePitch: -9.2 * DEG, glowMultiplier: 1.05,
       exprOverlay: { mode: "swap-settle", happy: 0.16 + 0.18 * nodPulse, relaxed: 0.09 + 0.08 * nodPulse, allowBlink: true }
     };
@@ -614,7 +623,7 @@
       return {
         wantHeadYaw: gx * 4 * DEG, wantHeadPitch: -4.2 * DEG * env, extraHeadRoll: 4.0 * DEG * env,
         eyeYaw: gx * 6 * DEG, eyePitch: 4.5 * DEG,
-        exprOverlay: { mode: "wakeup-jolt", surprised: 0.96, blink: 0.0, allowBlink: false },
+        exprOverlay: { mode: "wakeup-jolt", surprised: 1.0, blink: 0.0, allowBlink: false },
         targetActionFxKind: "wakeup-jolt", targetActionFxAlpha: Math.max(0.25, env)
       };
     }
@@ -631,7 +640,7 @@
     return {
       wantHeadYaw: gx * 5 * DEG, wantHeadPitch: -3.0 * DEG * env, extraHeadRoll: -3.2 * DEG * env,
       eyeYaw: gx * 8 * DEG, eyePitch: 3.0 * DEG,
-      exprOverlay: { mode: "knock-startle", surprised: 0.88, blink: 0.0, allowBlink: false },
+      exprOverlay: { mode: "knock-startle", surprised: 1.0, blink: 0.0, allowBlink: false },
       targetActionFxKind: "knock-startle", targetActionFxAlpha: Math.max(0.25, env)
     };
   }
@@ -658,7 +667,7 @@
       return {
         wantHeadYaw: 4.5 * DEG, wantHeadPitch: -1.8 * DEG, extraHeadRoll: 10.5 * DEG,
         eyeYaw: 3.5 * DEG, eyePitch: 2.0 * DEG,
-        exprOverlay: { mode: "phone-facedown-merong", wink: 0.96, happy: 0.72, merong: 0.85, allowBlink: false },
+        exprOverlay: { mode: "phone-facedown-merong", wink: 1.0, happy: 0.72, merong: 0.85, allowBlink: false },
         targetActionFxKind: "phone-facedown-merong", targetActionFxAlpha: 1.0
       };
     }

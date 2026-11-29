@@ -190,7 +190,8 @@
     if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
-    if (location.pathname === "/settings" && location.pathname + location.search + location.hash !== dest.href) {
+    var same = shSettingsEntry && window.WsShell.settingsSame(shSettingsEntry.href, dest.href);
+    if (location.pathname === "/settings" && !window.WsShell.settingsSame(location.pathname + location.search + location.hash, dest.href)) {
       history.replaceState(history.state, "", dest.href);
     }
     if (!shSettingsEntry) {
@@ -206,13 +207,24 @@
       frame.src = dest.src;
       shSettingsDialog.appendChild(frame);
       shSettingsDialog.showModal();
-    } else if (shSettingsEntry.href !== dest.href) {
+    } else if (!same) {
       shSettingsEntry.href = dest.href;
       // A normal iframe navigation creates a joint session-history entry.
       shSettingsEntry.el.contentWindow.location.replace(dest.src);
     }
     railSettingsMark();
     return true;
+  }
+  // shSettingsSection follows the framed Settings page's active section tab:
+  // the entry's href and, on the /settings page itself, the address bar take
+  // ?section= in place (replaceState, so no history entry and no reload).
+  function shSettingsSection(section) {
+    if (!shSettingsEntry || !/^[a-z_]+$/.test(section)) return;
+    var u = new URL(shSettingsEntry.href, location.origin);
+    if (section === "workflow") u.searchParams.delete("section");
+    else u.searchParams.set("section", section);
+    shSettingsEntry.href = u.pathname + u.search + u.hash;
+    if (location.pathname === "/settings") history.replaceState(history.state, "", shSettingsEntry.href);
   }
   function shCloseSettings() {
     if (!shSettingsEntry) return;
@@ -271,6 +283,11 @@
       if (d && d.documentElement) void d.documentElement.offsetHeight;
     } catch (e) { /* unloading or inaccessible */ }
   }
+  // shNative tells the isolated browser's relay that the shell shows or
+  // hides a frame, so the native children laid over it follow.
+  function shNative(ent, shown) {
+    try { if (window.WsNativeBrowser) window.WsNativeBrowser.frameShown(ent.el.contentWindow, shown); } catch (e) { /* unloading */ }
+  }
   function shDrop(ent, leaving) {
     var jTok = typeof WsJank !== "undefined" && WsJank ? WsJank.begin("shell", "shDrop") : null;
     try {
@@ -286,6 +303,9 @@
       } catch (e) { /* only safe or never-shown documents are discarded */ }
       shFrames.splice(shFrames.indexOf(ent), 1);
       if (shWant === ent) shWant = null;
+      // A web card's native browser children are windows of their own: they
+      // close with the frame, not with the document they were laid over.
+      try { if (window.WsNativeBrowser) window.WsNativeBrowser.release(ent.el.contentWindow); } catch (e) { /* unloading */ }
       ent.el.remove();
     } finally {
       if (jTok) WsJank.end(jTok);
@@ -428,7 +448,10 @@
     var cached = window.WsShell.cacheLimit && shFrames.filter(function (x) { return (x.loaded || x.ready) && x.f.rid && x.f.path === f.path; })[0];
     if (cached) {
       if (cached.f.hash !== f.hash) try { cached.el.contentWindow.location.hash = f.hash; } catch (e) {}
-      else if (/^#entry=/.test(f.hash)) try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash); } catch (e) {}
+      else if (/^#entry=/.test(f.hash)) {
+        // Back/Forward and session returns (no push) only restore; a pushed open is a request.
+        try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash, push ? undefined : { replay: true }); } catch (e) {}
+      }
       cached.f = f;
       shWant = cached;
       shShow(cached, from);
@@ -443,7 +466,10 @@
     shWant.from = from;
     el.src = window.WsShell.src(f);
     $("frames").appendChild(el);
-    if (shOn) return; // Keep the previous pixels until the target loads.
+    // A frame staged behind the shown one is hidden to the isolated browser
+    // until shShow reveals it, so a card restored in it opens no native child
+    // over the session the user is looking at.
+    if (shOn) { shNative(shWant, false); return; } // Keep the previous pixels until the target loads.
     shRid(f.rid);
     shHead({ head: null });
     shLayout({ pincol: false, dim: 0 });
@@ -507,8 +533,10 @@
     shClearHandoff();
     ent.el.inert = false;
     ent.el.classList.add("on");
+    shNative(ent, true);
     var wantAck = false;
     if (was) {
+      shNative(was, false);
       var hasSyncHide = false;
       try {
         if (was.el && was.el.contentWindow && typeof was.el.contentWindow.wsHideFrame === "function") {

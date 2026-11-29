@@ -278,3 +278,50 @@ test("a rail gear click opens the settings dialog in the shell and the page with
   assert.equal(frames.length, 2);
   assert.deepEqual(calls.filter(c => c.startsWith("go ")), ["go /settings?scope=global&worktree=wa1&session=live1"]);
 });
+
+test("the open dialog follows the framed section tab and keeps it across layer switches", () => {
+  const {ctx, frames, at, open, shown} = build();
+  const replaced = [];
+  ctx.history.replaceState = (state, title, url) => replaced.push(url);
+  at("live1", "/s/live1");
+  open("/settings?scope=global");
+  const base = "/settings?scope=global&worktree=wa1&session=live1";
+  assert.equal(frames.length, 1);
+
+  // The frame reports its tab: the entry follows, the address bar stays
+  // (this is not the /settings page).
+  ctx.shSettingsSection("voice");
+  assert.equal(ctx.shSettingsEntry.href, base + "&section=voice");
+  ctx.shSettingsSection("not a section");
+  assert.equal(ctx.shSettingsEntry.href, base + "&section=voice");
+  assert.deepEqual(replaced, []);
+
+  // A gear on the open layer, or the frame's own scope button with no section
+  // named, never reloads it off the tab.
+  open(base);
+  assert.equal(frames[0].replaced.length, 0);
+  // A layer switch from the frame carries the tab and reloads.
+  open("/settings?scope=project&target=pa&section=voice");
+  assert.deepEqual(shown(), {path: "/settings", query: "scope=project&target=pa&section=voice&frame=1&modal=1"});
+  // An explicit different section deep-link on the same layer reloads.
+  open("/settings?scope=project&target=pa&section=prompts");
+  assert.equal(frames[0].replaced.length, 2);
+  assert.deepEqual(shown(), {path: "/settings", query: "scope=project&target=pa&section=prompts&frame=1&modal=1"});
+  ctx.shSettingsSection("workflow");
+  assert.equal(ctx.shSettingsEntry.href, "/settings?scope=project&target=pa");
+});
+
+test("on the /settings page the address bar follows the section tab in place", () => {
+  const {ctx, at, open} = build();
+  const replaced = [];
+  ctx.history.replaceState = (state, title, url) => { replaced.push(url); ctx.location.search = url.split("?")[1] ? "?" + url.split("?")[1] : ""; };
+  at("", "/settings");
+  ctx.location.search = "?scope=global";
+  open("/settings?scope=global");
+  assert.deepEqual(replaced, []);
+  ctx.shSettingsSection("tier_routing");
+  assert.deepEqual(replaced, ["/settings?scope=global&section=tier_routing"]);
+  // The same layer with no section does not rewrite the URL back.
+  open("/settings?scope=global");
+  assert.equal(replaced.length, 1);
+});

@@ -303,6 +303,7 @@
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
       S.quipCtrl?.hide?.();
+      S.alertCtrl?.hide?.();
       S.lastQuipPlaying = null;
       S.lastQuipText = "";
       S.rig?.stopSpeech?.();
@@ -438,20 +439,11 @@
         const wideNow = railDocked(window.innerWidth);
         if (wideNow !== S.vrmRailVisible) {
           layout();
-        } else if (S.vrmRailVisible) {
-          const slotEl = S.rail?.querySelector("#rail-companion-slot");
-          const r = slotEl && !slotEl.hidden ? slotEl.getBoundingClientRect() : null;
-          if (r && r.width > 0 && r.height > 0) {
-            const w = Math.max(160, Math.round(r.width));
-            const h = Math.max(140, Math.round(r.height));
-            if (w !== S.lastVrmW || h !== S.lastVrmH ||
-                Math.abs(r.left + w / 2 - S.home.x) > 0.5 || Math.abs(r.bottom - S.home.y) > 0.5) {
-              deps.markVrmActivity();
-              S.lastVrmRenderAt = -Infinity;
-            }
-          }
         }
       }
+      // The slot rect is read once, in the scheduled frame: S.dirty makes
+      // animate() run layout(), which reads it after the switch's style writes
+      // and marks the activity (slotChanged), so a switch burst forces no layout here.
       deps.schedule();
     }
 
@@ -562,6 +554,7 @@
           S.last = 0;
           S.lastVrmRenderAt = -Infinity;
           S.quipCtrl?.hide?.();
+          S.alertCtrl?.hide?.();
           S.lastQuipPlaying = null;
           S.lastQuipText = "";
           S.rig?.stopSpeech?.();

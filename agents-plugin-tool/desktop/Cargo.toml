@@ -20,7 +20,11 @@ semver = "=1.0.28"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.10.9"
-tauri = { version = "=2.12.5", features = ["devtools", "tray-icon"] }
+# `unstable` gives `Window::add_child`: the Windows title strip and the isolated
+# browser's native children (browser.rs) are extra webviews in one window. It
+# also makes a window's content webview a child webview, so every window is
+# built with `auto_resize` and found through chrome.rs, not Tauri's lookup.
+tauri = { version = "=2.12.5", features = ["devtools", "tray-icon", "unstable"] }
 tauri-plugin-dialog = { version = "=2.8.4", default-features = false }
 tauri-plugin-single-instance = { version = "=2.5.5", default-features = false }
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls", "zip"] }
@@ -34,20 +38,23 @@ arboard = { version = "=3.7.0", default-features = false }
 block2 = "=0.6.2"
 mac-notification-sys = "=0.6.15"
 objc2 = "=0.6.5"
+# Only what macos/drag.rs uses (the native drag session); the crate's default
+# features pull in the whole of AppKit.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-avf-audio = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-speech = "=0.3.2"
 objc2-web-kit = "=0.3.2"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-# Several webviews in one window (the title strip) need tauri's `unstable`.
-# Windows only: it also makes a window's content webview a child webview, which
-# macOS neither needs nor gets.
-tauri = { version = "=2.12.5", features = ["unstable"] }
 clipboard-win = "=5.4.3"
 tauri-winrt-notification = "=0.8.1"
 webview2-com = "=0.39.1"
-windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Globalization", "Media_SpeechRecognition", "Win32_System_Com", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# The `windows::core::implement` macro (windows_drag.rs) expands to paths in
+# this crate by name, so it must be a direct dependency; it is the same
+# version `windows` already resolves, not a new package.
+windows-core = "=0.62.2"
+windows = { version = "=0.62.2", features = ["Foundation", "Foundation_Collections", "Globalization", "Media_SpeechRecognition", "Win32_System_Com", "Win32_System_Com_StructuredStorage","Win32_Graphics_Gdi", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

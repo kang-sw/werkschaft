@@ -70,4 +70,3 @@ agents-plugin-tool/internal/wsdashboard/assets/xterm/xterm.js linguist-vendored
 /agents-plugin-tool/internal/wsholder/holder.py ws-size-guard-bytes=120K
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-colead.js ws-size-guard-bytes=52K
 /agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-rig-studio-stage.js ws-size-guard-bytes=50K
-/agents-plugin-tool/internal/wsdashboard/assets/dashboard-companion-vrm-props.js ws-size-guard-bytes=48K

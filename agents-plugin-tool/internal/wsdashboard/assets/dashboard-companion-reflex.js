@@ -22,6 +22,13 @@
   const PHONE_RELEASE_GESTURES = new Set(["phone_putdown", "phone_merong_facedown", "phone_buzz"]);
   const BRAIN_RELEASE_KINDS = new Set(["brain_work_start", "subagent_event", "brain_idle"]);
 
+  const BRAIN_SIGNAL_KINDS = {
+    brain_subagent_spawn: "subagent.spawn",
+    brain_subagent_done: "subagent.done",
+    brain_mail_send: "mail.send",
+    brain_mail_recv: "mail.recv"
+  };
+  let signalHandler = null;
   let reflexActive = false;
   let reflexTimer = 0;
   let puppeteerHoldActive = false;
@@ -158,6 +165,17 @@
     }
     const kind = typeof payload.kind === "string" ? payload.kind.trim().toLowerCase() : "";
     if (!kind) return false;
+    const stageKind = BRAIN_SIGNAL_KINDS[kind];
+    if (stageKind) {
+      // Drone/mail choreography for Brain's own subagents and mail. The token
+      // is the viewed-session relay's kind:rid:key, so the stage fires once
+      // even when Brain is also the session shown in the main pane.
+      const key = typeof payload.key === "string" ? payload.key.trim() : "";
+      const rid = typeof payload.replyId === "string" ? payload.replyId.trim() : "";
+      if (!key || !rid || typeof signalHandler !== "function") return false;
+      signalHandler({ kind: stageKind, token: stageKind + ":" + rid + ":" + key, rid, source: "brain" });
+      return true;
+    }
     if (BRAIN_RELEASE_KINDS.has(kind)) {
       const wasHeld = isPhoneHoldActive();
       clearReflexLease();
@@ -197,6 +215,10 @@
     customTrigger = typeof fn === "function" ? fn : null;
   }
 
+  function setSignalHandler(fn) {
+    signalHandler = typeof fn === "function" ? fn : null;
+  }
+
   function debugState() {
     return {
       reflexActive,
@@ -220,6 +242,7 @@
     resetSeq,
     reset,
     setTriggerHandler,
+    setSignalHandler,
     debugState
   };
 })(window.WsCompanion);

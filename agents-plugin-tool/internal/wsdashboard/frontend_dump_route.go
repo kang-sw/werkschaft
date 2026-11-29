@@ -146,7 +146,8 @@ func readDumpBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 
 // handleFrontendDump serves /api/frontend-dump. POST stores the zip body and
-// answers {id,name,bytes}; GET ?id= returns it as an attachment.
+// answers {id,name,bytes}; POST ?save=1 writes it to Downloads instead
+// (frontend_dump_save.go); GET ?id= returns it as an attachment.
 func (d *Daemon) handleFrontendDump(w http.ResponseWriter, r *http.Request) {
 	local, own := TrustedWrite(r)
 	if !local {
@@ -189,6 +190,10 @@ func (d *Daemon) handleFrontendDump(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Query().Get("name")
 		if !frontendDumpNameRE.MatchString(name) {
 			name = "werkschaft-frontend-dump-" + d.frontendDump.clock().Format(frontendDumpDefaultStamp) + ".zip"
+		}
+		if r.URL.Query().Get("save") == "1" {
+			answerFrontendDumpSave(w, name, body)
+			return
 		}
 		id := d.frontendDump.put(name, body)
 		w.Header().Set("Cache-Control", "no-store")

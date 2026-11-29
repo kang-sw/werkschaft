@@ -108,6 +108,7 @@ var wsSettingsChoiceLabels = {
   }
   if (!account && activeSection === "account") activeSection = "workflow";
   if (!voice && activeSection === "voice") activeSection = "workflow";
+  window.WsShell.settingsSelect(selection, activeSection, send);
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -378,7 +379,7 @@ var wsSettingsChoiceLabels = {
     var active = name === scope, planned = name === "synced";
     var href = scopeHref(name);
     var cls = "prec-node" + (planned ? " synced" : "") + (active ? " active " + name + "-mode" : "");
-    var node = button(cls, scopeName(name), function () { navigate(href); });
+    var node = button(cls, scopeName(name), function () { navigate(scopeHref(name)); });
     node.dataset.settingsScope = name;
     node.setAttribute("aria-current", active ? "page" : "false");
     node.disabled = !href;
@@ -472,7 +473,7 @@ var wsSettingsChoiceLabels = {
   async function request(path, body) {
     var opts = {credentials: "same-origin", cache: "no-store"};
     if (body) Object.assign(opts, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({}, body, {section: undefined}))
     });
     var response = await fetch(path, opts), result;
     try { result = await response.json(); } catch (error) { /* Older daemons send a plain 404. */ }
@@ -513,6 +514,7 @@ var wsSettingsChoiceLabels = {
     if (wasVoice && !goingToVoice && voice) voice.closeEditors();
     if (!wasAuth && goingToAuth && account) { account.refreshStatus(); account.ensureEndpoints(true); }
     activeSection = name;
+    window.WsShell.settingsSelect(selection, name, send);
     if (name !== "agents") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
       item.setAttribute("aria-current", String(item.dataset.settingsSection === name));
@@ -563,8 +565,7 @@ var wsSettingsChoiceLabels = {
     return true;
   }
 
-  // Rows with a surface other than the panel (the deprecated aliases no UI
-  // renders) stay in the catalog for inspection but are not rendered here.
+  // Rows with a non-panel surface (deprecated aliases) stay cataloged, unrendered.
   function sectionEntries(name) {
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
@@ -834,7 +835,7 @@ var wsSettingsChoiceLabels = {
       var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
       if (!Array.isArray(loaded.entries)) throw new Error();
       snapshot = loaded;
-      selection = {scope: loaded.scope, target: loaded.target, context: loaded.context};
+      selection = {scope: loaded.scope, target: loaded.target, context: loaded.context, section: activeSection};
       scope = selection.scope;
     } catch (error) {
       failure = error.code || "config_error";

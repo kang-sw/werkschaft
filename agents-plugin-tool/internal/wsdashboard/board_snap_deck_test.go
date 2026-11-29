@@ -23,6 +23,10 @@ func TestBoardAnchorContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/board-anchor.test.cjs")
 }
 
+func TestBoardScrollStabilityContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/board-scroll-stability.test.cjs")
+}
+
 func TestBoardDialAndPreviewContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/board-dial-and-preview.test.cjs")
 }

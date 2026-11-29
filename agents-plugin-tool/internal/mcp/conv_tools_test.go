@@ -229,6 +229,215 @@ func TestConvToolsLiveRevokeAndEnableBeforeRestart(t *testing.T) {
 	}
 }
 
+var allConvToolNames = []string{convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool}
+
+// companionConvServer builds a server bound to a hosted conversation whose
+// record is the given companion role, with conv_history_access off, plus a
+// minted session key carrying that role for the keyed gates.
+func companionConvServer(t *testing.T, host *fakeConvHost, rec wsagent.Record, role string) (*Server, string) {
+	t.Helper()
+	t.Setenv("WS_CACHE_HOME", t.TempDir())
+	root := t.TempDir()
+	rec.ReplyID = "lead-co"
+	records := newTestRecordReader(rec)
+	s := NewServerWithOptions(ServerOptions{
+		Root:              root,
+		Version:           "test",
+		Conversation:      "lead-co",
+		Conv:              host,
+		RecordReader:      records,
+		ConvHistoryAccess: false,
+	})
+	s.descriptorResolved = true
+	s.descriptor = connectionDescriptor{callFallback: true}
+	return s, mintCompanionTestKey(t, s, root, role)
+}
+
+func TestConvSessionsCompanionWorkNarrowAccess(t *testing.T) {
+	host := &fakeConvHost{sessionsResp: wsdashboard.ConvSessionsResponse{
+		Sessions: []wsdashboard.ConvSessionItem{{SessionID: "lead-a", Status: "active", EntryCount: 3, Hosted: true, Mailbox: "id:lead-a"}},
+		Total:    1,
+		Limit:    20,
+	}}
+	s, key := companionConvServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
+	// No daemonControl host: any tool that needed the 1-click banner would
+	// return a structured "denied" error instead of running.
+	if s.daemonControl != nil {
+		t.Fatal("test server unexpectedly has a confirmation host")
+	}
+
+	// tools/list: only conv.sessions, never the content-reading conv tools.
+	listed := listToolNames(t, s)
+	if !listed[convSessionsTool] {
+		t.Fatalf("companion-work tools/list missing %s", convSessionsTool)
+	}
+	for _, name := range []string{convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
+		if listed[name] {
+			t.Fatalf("companion-work tools/list leaked %s", name)
+		}
+	}
+	entry, ok := s.lookupSession(key)
+	if !ok {
+		t.Fatal("companion-work key not found")
+	}
+	disc := discoveryToolNames(s.callDiscoveryTools(key, entry, true))
+	if !disc[convSessionsTool] {
+		t.Fatalf("call discovery missing %s", convSessionsTool)
+	}
+	for _, name := range []string{convSearchTool, convHistoryTool, convReadTool, convRevealTool} {
+		if disc[name] {
+			t.Fatalf("call discovery leaked %s", name)
+		}
+	}
+	if !s.isDirectTool(connectionDescriptor{directTools: []string{"todo.list"}}, convSessionsTool) || s.isDirectTool(connectionDescriptor{directTools: []string{"todo.list"}}, convSearchTool) {
+		t.Fatal("direct-tool listing must carry conv.sessions only")
+	}
+
+	// conv.sessions runs without approval, defaults workspace to "all", flags
+	// the caller as companion, and shows hosted + mailbox in text output.
+	txt, isErr := invokeCompanionTestTool(t, s, convSessionsTool, map[string]any{"session_key": key})
+	if isErr || !strings.Contains(txt, "lead-a") || !strings.Contains(txt, "hosted  mailbox=id:lead-a") {
+		t.Fatalf("conv.sessions = (%q, isErr=%v)", txt, isErr)
+	}
+	if got := host.lastSessions; got.Workspace != "all" || !got.CallerCompanion {
+		t.Fatalf("request = %+v, want Workspace=all CallerCompanion=true", got)
+	}
+	// An explicit workspace still wins.
+	if _, isErr := invokeCompanionTestTool(t, s, convSessionsTool, map[string]any{"session_key": key, "workspace": "/ws/x"}); isErr {
+		t.Fatal("conv.sessions with explicit workspace failed")
+	}
+	if host.lastSessions.Workspace != "/ws/x" {
+		t.Fatalf("explicit workspace overridden: %q", host.lastSessions.Workspace)
+	}
+	// ...and also through the call envelope.
+	if txt, isErr := invokeCompanionTestTool(t, s, "call", map[string]any{"tool": convSessionsTool, "arguments": map[string]any{"session_key": key}}); isErr || !strings.Contains(txt, "lead-a") {
+		t.Fatalf("call(conv.sessions) = (%q, isErr=%v)", txt, isErr)
+	}
+
+	// The content-reading conv tools stay refused by name, with the same
+	// permission text a non-opted-in lead gets.
+	denied := map[string]map[string]any{
+		convSearchTool:  {"query": "x"},
+		convHistoryTool: {"session_id": "lead-a"},
+		convReadTool:    {"session_id": "lead-a", "entry_id": "e1"},
+		convRevealTool:  {"session_id": "lead-a"},
+	}
+	for name, args := range denied {
+		args["session_key"] = key
+		if txt, isErr := invokeCompanionTestTool(t, s, name, args); !isErr || !strings.Contains(txt, "permission denied") {
+			t.Fatalf("%s for companion-work = (%q, isErr=%v), want permission denied", name, txt, isErr)
+		}
+	}
+	if host.lastSearch.Query != "" || host.lastHistory.SessionID != "" || host.lastRead.SessionID != "" || host.lastReveal.SessionID != "" {
+		t.Fatal("a refused conv tool reached the host")
+	}
+}
+
+func TestConvSessionsNotGrantedToOtherCallers(t *testing.T) {
+	host := &fakeConvHost{sessionsResp: wsdashboard.ConvSessionsResponse{Sessions: []wsdashboard.ConvSessionItem{{SessionID: "s1", Status: "active"}}, Total: 1}}
+	cases := map[string]struct {
+		rec  wsagent.Record
+		role string
+	}{
+		"plain lead without opt-in":    {wsagent.Record{Lead: true}, ""},
+		"companion-body":               {wsagent.Record{Lead: true, CompanionRole: CompanionRoleBody}, CompanionRoleBody},
+		"companion-work worker child":  {wsagent.Record{Lead: false, CompanionRole: CompanionRoleWork}, CompanionRoleWork},
+		"closed companion-work record": {wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork, ClosedAt: "2026-11-29T00:00:00Z"}, CompanionRoleWork},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, _ := companionConvServer(t, host, tc.rec, tc.role)
+			if listToolNames(t, s)[convSessionsTool] {
+				t.Fatal("conv.sessions listed without opt-in")
+			}
+			if txt, isErr := invokeCompanionTestTool(t, s, convSessionsTool, map[string]any{}); !isErr || !strings.Contains(txt, "permission denied") {
+				t.Fatalf("conv.sessions = (%q, isErr=%v), want permission denied", txt, isErr)
+			}
+		})
+	}
+
+	// A non-lead, non-companion worker key stays refused by the keyed gate
+	// even on an opted-in connection.
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-1", Conv: &fakeConvHost{access: map[string]bool{"lead-1": true}}, ConvHistoryAccess: true})
+	s.descriptorResolved = true
+	s.descriptor = connectionDescriptor{callFallback: true}
+	workerKey, err := s.sessions.mint(s.root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := invokeCompanionTestToolRaw(t, s, convSessionsTool, map[string]any{"session_key": workerKey})
+	if resp.Error == nil {
+		t.Fatalf("delegate-scoped key reached conv.sessions: %+v", resp.Result)
+	}
+}
+
+func TestConvSessionsOptedInLeadKeepsAllToolsAndMailboxFields(t *testing.T) {
+	host := &fakeConvHost{
+		access: map[string]bool{"lead-co": true},
+		sessionsResp: wsdashboard.ConvSessionsResponse{
+			Sessions: []wsdashboard.ConvSessionItem{
+				{SessionID: "live1", Status: "active", Hosted: true, Mailbox: "id:live1"},
+				{SessionID: "old1", Status: "closed", Hosted: true},
+				{SessionID: "ext1", Status: "active"},
+			},
+			Total: 3,
+		},
+	}
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-co", Conv: host, RecordReader: newTestRecordReader(wsagent.Record{ReplyID: "lead-co", Lead: true}), ConvHistoryAccess: true})
+	s.descriptorResolved = true
+	s.descriptor = connectionDescriptor{callFallback: true}
+	listed := listToolNames(t, s)
+	for _, name := range allConvToolNames {
+		if !listed[name] {
+			t.Fatalf("opted-in lead missing %s", name)
+		}
+	}
+	txt, isErr := invokeCompanionTestTool(t, s, convSessionsTool, map[string]any{})
+	if isErr || !strings.Contains(txt, "live1  [active]  entries=0  hosted  mailbox=id:live1") {
+		t.Fatalf("text = (%q, isErr=%v)", txt, isErr)
+	}
+	if line := lineWith(txt, "old1"); !strings.HasSuffix(line, "  hosted") || strings.Contains(line, "mailbox") {
+		t.Fatalf("closed hosted line = %q, want hosted without mailbox", line)
+	}
+	if line := lineWith(txt, "ext1"); strings.Contains(line, "hosted") || strings.Contains(line, "mailbox") {
+		t.Fatalf("non-hosted line = %q", line)
+	}
+	if host.lastSessions.CallerCompanion || host.lastSessions.Workspace != "" {
+		t.Fatalf("lead request = %+v, want no companion flag and untouched workspace", host.lastSessions)
+	}
+	js, isErr := invokeCompanionTestTool(t, s, convSessionsTool, map[string]any{"format": "json"})
+	if isErr || !strings.Contains(js, `"mailbox":"id:live1"`) || !strings.Contains(js, `"hosted":true`) {
+		t.Fatalf("json = (%q, isErr=%v)", js, isErr)
+	}
+}
+
+func TestConvSessionsSchemaFitsByteCap(t *testing.T) {
+	s := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-1", Conv: &fakeConvHost{access: map[string]bool{"lead-1": true}}, ConvHistoryAccess: true})
+	found := false
+	for _, tool := range listedToolSizes(t, s) {
+		if tool.name != convSessionsTool {
+			continue
+		}
+		found = true
+		t.Logf("%s: %d B", tool.name, tool.size)
+		if tool.size > toolSchemaByteCap {
+			t.Fatalf("%s listed schema is %d B, over the %d B cap", tool.name, tool.size, toolSchemaByteCap)
+		}
+	}
+	if !found {
+		t.Fatalf("%s not listed for an opted-in lead", convSessionsTool)
+	}
+}
+
+func lineWith(text, needle string) string {
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, needle) {
+			return line
+		}
+	}
+	return ""
+}
+
 func TestConvToolsAllFiveHandlersTextAndJSON(t *testing.T) {
 	host := &fakeConvHost{
 		access: map[string]bool{"lead-all": true},

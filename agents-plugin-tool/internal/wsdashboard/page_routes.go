@@ -79,6 +79,15 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/act" {
 		d.handleFSAct(w, r, replyID)
 		return
+	} else if sub == "fs/clipboard-copy" {
+		d.handleFSClipboardCopy(w, r, replyID)
+		return
+	} else if sub == "fs/drag-prepare" {
+		d.handleFSDragPrepare(w, r, replyID)
+		return
+	} else if sub == "fs/drag-redeem" {
+		d.handleFSDragRedeem(w, r)
+		return
 	} else if sub == "fs/outside" {
 		d.handleFSOutside(w, r, replyID)
 		return
@@ -96,6 +105,9 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if sub == "label" {
 		d.handleSessionLabel(w, r, replyID)
+		return
+	} else if sub == "bootstrap-prompt/dismiss" {
+		d.handleBootstrapDismiss(w, r, replyID)
 		return
 	} else if sub == "whiteboard-only" {
 		d.handleWhiteboardOnly(w, r, replyID)
@@ -202,6 +214,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleWorktrees(w, r, replyID)
 	case sub == "review-ledger":
 		d.handleReviewLedger(w, r, replyID)
+	case sub == "bootstrap-prompt":
+		d.handleBootstrapPrompt(w, r, replyID)
 	case sub == "git/status":
 		d.handleGitStatus(w, r, replyID)
 	case sub == "git/log":

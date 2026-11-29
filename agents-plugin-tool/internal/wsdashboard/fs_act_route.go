@@ -45,17 +45,19 @@ type fsActRequest struct {
 
 // hostFiles is the host the route acts on: its OS, whether it is WSL, the
 // conversion of a path to its Windows spelling there, and the command
-// start. A test replaces it, so no test opens a window.
+// start, and the file clipboard writer (fs/clipboard-copy). A test replaces
+// it, so no test opens a window or writes the clipboard.
 type hostFiles struct {
-	goos    string
-	wsl     bool
-	winPath func(path string) (string, error)
-	start   func(argv []string) error
+	goos      string
+	wsl       bool
+	winPath   func(path string) (string, error)
+	start     func(argv []string) error
+	clipboard func(ctx context.Context, paths []string) error
 }
 
 // defaultHostFiles is the host the daemon runs on.
 func defaultHostFiles() *hostFiles {
-	return &hostFiles{goos: runtime.GOOS, wsl: runningUnderWSL(), winPath: wslWinPath, start: startHostCommand}
+	return &hostFiles{goos: runtime.GOOS, wsl: runningUnderWSL(), winPath: wslWinPath, start: startHostCommand, clipboard: writeFileClipboard}
 }
 
 // runningUnderWSL reports a Linux daemon inside WSL, whose desktop is

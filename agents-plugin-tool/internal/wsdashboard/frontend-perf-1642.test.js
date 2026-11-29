@@ -691,6 +691,7 @@ test('#9a shShow sequences WS handoff via wsHideFrame + hidden-ack, cancels stal
     extractFunction(lcSrc, 'shClearHandoff'),
     extractFunction(lcSrc, 'shFinishHandoff'),
     extractFunction(lcSrc, 'shNudge'),
+    extractFunction(lcSrc, 'shNative'),
     extractFunction(lcSrc, 'shDrop'),
     extractFunction(lcSrc, 'shPrune'),
     extractFunction(lcSrc, 'shShow')

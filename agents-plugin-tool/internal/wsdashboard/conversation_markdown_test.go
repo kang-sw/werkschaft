@@ -305,3 +305,39 @@ func TestReplyRenderIsDeterministic(t *testing.T) {
 		t.Error("identical replies render differently")
 	}
 }
+
+func TestCJKBoldRendersInConversationAndPreview(t *testing.T) {
+	cases := map[string]string{
+		"**[Windows 11.pvm](file:///tmp/Windows%2011.pvm)**만": "<strong>Windows 11.pvm</strong>만",
+		"**`901Gi`**까지":  "<strong><code>901Gi</code></strong>까지",
+		"한글**(괄호)**은":    "한글<strong>(괄호)</strong>은",
+		"한글**`code`**까지": "한글<strong><code>code</code></strong>까지",
+		"日本語**「引用」**です":  "日本語<strong>「引用」</strong>です",
+		"中文**（括号）**的":    "中文<strong>（括号）</strong>的",
+		"***`code`***만":  "<strong><code>code</code></strong>",
+		"*italic(`x`)*만": "<em>italic(<code>x</code>)</em>만",
+	}
+	for src, want := range cases {
+		got := string(renderConversationLogMarkdown(src, nil))
+		if !strings.Contains(got, want) || strings.Contains(got, "**") {
+			t.Errorf("conversation %q\n got %s\nwant %s", src, got, want)
+		}
+		var b strings.Builder
+		if err := getPreviewMarkdown().Convert([]byte(src), &b); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "**") {
+			t.Errorf("preview %q\n got %s\nwant %s", src, b.String(), want)
+		}
+	}
+	for _, src := range []string{"foo_bar_baz", "2 * 3 * 4", `\*\*escaped\*\*`} {
+		for _, got := range []string{string(renderConversationLogMarkdown(src, nil))} {
+			if strings.Contains(got, "<em>") || strings.Contains(got, "<strong>") || strings.ContainsRune(got, '\u200b') {
+				t.Errorf("guard %q rendered emphasis: %s", src, got)
+			}
+		}
+	}
+	if got := string(renderConversationLogMarkdown("`**code**`", nil)); !strings.Contains(got, "<code>**code**</code>") {
+		t.Errorf("code span: %s", got)
+	}
+}
