@@ -495,7 +495,8 @@
         const outDur = forcedSwapOut || forcedSwapIn ? SWAP_OUT_DURATION : swapOutDuration;
         const res = evalSwapBeat({
           forcedSwapOut, forcedSwapIn, outDur, inDur: SWAP_IN_DURATION, settleDur: SWAP_SETTLE_DURATION,
-          swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH
+          swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH,
+          lidDrop: Number.isFinite(pm.frameBottomY) ? lidTopWorldY - pm.frameBottomY + baseVisH * 0.10 : 0
         });
         swapStage = res.swapStage;
         swapProgress = res.swapProgress;
@@ -1021,6 +1022,8 @@
         mood: { ...moodProfile.mood },
         eyeBehavior: { blinkCount: eyeBehavior.state.blinkCount, doubleBlinkCount: eyeBehavior.state.doubleBlinkCount },
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
+        elbowViewportPct: pm.elbowViewportPct === null ? null : Number(pm.elbowViewportPct.toFixed(2)),
+        keyboardBaseViewportPct: pm.keyboardBaseViewportPct === null ? null : Number(pm.keyboardBaseViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
         palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },

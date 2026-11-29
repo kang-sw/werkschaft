@@ -185,7 +185,10 @@ func (d *Daemon) scheduleLeadNudgeLocked(sessionID, text string, now time.Time) 
 		p.text = text
 		return
 	}
-	c.clearLeadNudgeLocked()
+	if c.clearLeadNudgeLocked() {
+		// A message on another session replaces the nudge waiting for this one.
+		c.dropLocked("unfocused")
+	}
 	win := n.window
 	if win <= 0 {
 		win = companionLeadUserCoalesceWindow

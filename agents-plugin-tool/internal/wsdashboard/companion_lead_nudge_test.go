@@ -431,6 +431,29 @@ func TestCompanionLeadNudgeCoalesceBurstGuardCapBusy(t *testing.T) {
 	}
 }
 
+// TestCompanionLeadNudgeReplacedByOtherSessionRecordsDrop: a message on
+// another session replaces the waiting nudge and records the "unfocused"
+// drop; the first message on an idle director records none.
+func TestCompanionLeadNudgeReplacedByOtherSessionRecordsDrop(t *testing.T) {
+	l := newLeadNudgeFixture(t)
+	c := &l.d.director
+	schedule := func(session, text string) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		l.d.scheduleLeadNudgeLocked(session, text, l.advance(0))
+	}
+	schedule("sessionone", "one")
+	if got := l.drops()["unfocused"]; got != 0 {
+		t.Fatalf("first nudge recorded unfocused drops %d, want 0", got)
+	}
+	_, first, _ := l.pending()
+	schedule("sessiontwo", "two")
+	text, seq, ok := l.pending()
+	if !ok || text != "two" || seq == first || l.drops()["unfocused"] != 1 {
+		t.Fatalf("replaced: pending %v %q seq %d (first %d) drops %v", ok, text, seq, first, l.drops())
+	}
+}
+
 // TestCompanionLeadNudgeDropsWhenStale: a turn end after the message (in ring
 // order or on the snapshot), a focus change, or a watermark moved before the
 // flush drops the waiting nudge; a snapshot turn that only rolled over to a
