@@ -661,7 +661,12 @@ func (e noTierSlotError) Error() string {
 }
 
 // harnessSlot is the agents.tier model agent.spawn launches for harness at
-// bare: the harness's own slot, with no cross-harness fallback.
+// bare: the harness's own slot, with no cross-harness fallback. The slot runs
+// on harness whatever backend the stored mapping carries (agent.spawn passes
+// only its model), so the binding names harness as its backend: a stored
+// backend naming another harness, or werk's omitted one (which a model such as
+// anthropic/claude-haiku-4.5 must not turn into claude), cannot make
+// config.resolve_agent or agent.tiers report what the spawn does not launch.
 func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentTier, error) {
 	tiers, err := r.tierBindings(harness, bare)
 	if err != nil {
@@ -671,6 +676,7 @@ func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentT
 	if !ok {
 		return mapping, noTierSlotError{harness, bare}
 	}
+	mapping.Backend = harness
 	return mapping, nil
 }
 

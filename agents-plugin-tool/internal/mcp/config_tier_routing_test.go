@@ -150,8 +150,8 @@ func TestConfigTuneTierRoutingRoundTripAndGlobalScope(t *testing.T) {
 		t.Errorf("echo traces untouched routes:\n%s", text)
 	}
 
-	// Every other scope is refused, and the stored value stays.
-	for i, scope := range []string{"project", "repo", "session"} {
+	// Repo and session scope are refused, and the stored value stays.
+	for i, scope := range []string{"repo", "session"} {
 		for _, reset := range []bool{false, true} {
 			extra := map[string]any{"scope": scope}
 			var v any = value
@@ -176,7 +176,7 @@ func TestConfigTuneTierRoutingRoundTripAndGlobalScope(t *testing.T) {
 
 	// Reset removes the whole key from global.
 	text, isErr = tuneRouting(t, f, 21, nil, map[string]any{"reset": true})
-	if isErr || !strings.Contains(text, wsconfig.ItemAgentTierRouting+": reset [scope:global]") || !strings.Contains(text, "packaged tier routing defaults apply") {
+	if isErr || !strings.Contains(text, wsconfig.ItemAgentTierRouting+": reset [scope:global]") || !strings.Contains(text, "effective: "+wsconfig.ItemAgentTierRouting+" [scope:builtin]") || !strings.Contains(text, "packaged tier routing defaults") {
 		t.Fatalf("reset = error %v: %s", isErr, text)
 	}
 	if got := storedRouting(t, f); got != "" {
@@ -323,7 +323,7 @@ func TestConfigListTierRoutingKnob(t *testing.T) {
 	if knob.Error != "" || knob.ValueSchema == nil || knob.Writer.Tool != "config.tune" || knob.Reset == nil || knob.RepoScope {
 		t.Fatalf("knob = %+v", knob)
 	}
-	if strings.Join(tuningFieldLabels(knob.SelectorFields), ",") == "" || !strings.Contains(knob.Description, "Global-only") {
+	if strings.Join(tuningFieldLabels(knob.SelectorFields), ",") == "" || !strings.Contains(knob.Description, "global (default) or project") {
 		t.Fatalf("selectors/description = %+v", knob)
 	}
 	if strings.Contains(knob.Description, "ai-docs") || strings.Contains(knob.Description, "agents-plugin") {

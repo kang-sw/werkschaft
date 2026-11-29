@@ -76,8 +76,10 @@ func tierRoutingGraphFor(root fs.FS, routing wsconfig.TierRouting, opts wsconfig
 }
 
 // tierRoutingFamily is config.tune's structured family for the one
-// agent.tier_routing key: global-only, validated as a whole graph before any
-// write, with the collisions with legacy aliases echoed after it.
+// agent.tier_routing key: stored in the project or global file, validated as
+// a whole graph (the written value alone, since a project value replaces the
+// global one whole) before any write, with the collisions with legacy aliases
+// echoed after it.
 func (s *Server) tierRoutingFamily() structuredFamily {
 	opts := s.configOptions()
 	return structuredFamily{
@@ -86,9 +88,20 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 		noun:         "routing object",
 		defaultScope: wsconfig.ScopeGlobal,
 		validateName: func(string) error { return nil },
+		effective: func(resolver *wsconfig.Resolver, _ string) (wsconfig.Scope, string, bool, error) {
+			_, scope, _, err := wsconfig.LoadTierRoutingScoped(s.configOptions())
+			if err != nil {
+				return "", "", false, err
+			}
+			if scope == wsconfig.ScopeBuiltin {
+				return scope, "the packaged tier routing defaults", true, nil
+			}
+			path, _ := resolver.StructuredScopePath(scope)
+			return scope, path, true, nil
+		},
 		parse: func(raw json.RawMessage, scope wsconfig.Scope) (any, error) {
-			if scope != wsconfig.ScopeGlobal {
-				return nil, fmt.Errorf("is global-only; got scope %s", scope)
+			if !wsconfig.TierRoutingScope(scope) {
+				return nil, fmt.Errorf("is stored in project or global scope only; got scope %s", scope)
 			}
 			routing, err := wsconfig.ParseTierRouting(raw)
 			if err != nil {
@@ -105,7 +118,7 @@ func (s *Server) tierRoutingFamily() structuredFamily {
 		},
 		note: func(reset bool) string {
 			if reset {
-				return "effective: packaged tier routing defaults apply\n" + s.tierCollisionLines()
+				return s.tierCollisionLines()
 			}
 			return s.tierWriteTraceLines() + s.tierCollisionLines()
 		},
@@ -228,7 +241,7 @@ func tierRoutingTuningKnob(rsrcRoot fs.FS, configOpts wsconfig.Options, harness 
 	knob := tuningKnob{
 		ID:          entry.Key,
 		Kind:        "tier_routing",
-		Description: "How a tier name reaches a harness, model, and effort when agent.spawn launches a child. Every tier name is a node with one default pointer and optional per-size exceptions: a playbook role such as ticket-worker:large points to a group (explore, implement, or review), which points to the bare size, which resolves to that slot on the caller's harness. A pointer target is <node>:<size|*>, <harness>.<size|*>, or a bundle name; * carries the requested size through and a size pins it. The value is one object (value_schema): nodes overrides pointers or defines your own nodes, and bundles defines named harness/model/effort terminals. An override replaces only its own selector of the packaged default. A write is refused, and nothing is stored, when a name is reserved, a target is unknown, a node reaches itself at any size, or a path needs more than 8 hops. An agent.tier_aliases entry keeps exact-name precedence; each overlap is listed as a collision after a write. Reset removes the whole value and the packaged defaults apply again. current lists the stored routing, every node's effective pointers, and the resolution trace of every bundle and route on your harness; a write echoes the traces of the routes it touches. Global-only.",
+		Description: "How a tier name reaches a harness, model, and effort when agent.spawn launches a child. Every tier name is a node with one default pointer and optional per-size exceptions: a playbook role such as ticket-worker:large points to a group (explore, implement, or review), which points to the bare size, which resolves to that slot on the caller's harness. A pointer target is <node>:<size|*>, <harness>.<size|*>, or a bundle name; * carries the requested size through and a size pins it. The value is one object (value_schema): nodes overrides pointers or defines your own nodes, and bundles defines named harness/model/effort terminals. An override replaces only its own selector of the packaged default. A write is refused, and nothing is stored, when a name is reserved, a target is unknown, a node reaches itself at any size, or a path needs more than 8 hops. An agent.tier_aliases entry keeps exact-name precedence; each overlap is listed as a collision after a write. Reset removes the whole value from the selected scope. Scope is global (default) or project: a project value replaces the global one as a whole in that project, with no merging, and resetting it lets the global value (or the packaged defaults) apply again. current lists the routing in effect (scope names the file it comes from; shadowed_global is set when a project value hides a stored global one), every node's effective pointers, and the resolution trace of every bundle and route on your harness; a write echoes the traces of the routes it touches. Never session or repo scoped.",
 		Writer:      tuningWriter{Tool: entry.WriterTool, FixedArguments: map[string]string{"key": entry.Key}},
 		Reset: &tuningWriter{
 			Tool:           entry.ResetTool,
@@ -249,25 +262,27 @@ func tierRoutingTuningKnob(rsrcRoot fs.FS, configOpts wsconfig.Options, harness 
 		return entry, knob
 	}
 	routing := graph.Routing()
-	if routing.Nodes == nil && routing.Bundles == nil {
-		// A stored value that failed to parse leaves the graph's routing empty.
-		if stored, loadErr := wsconfig.LoadTierRouting(configOpts); loadErr == nil {
-			routing = stored
-		}
-	}
-	knob.Current = tierRoutingCurrent{Routing: routing, Nodes: graph.Nodes(), Traces: []string{}}
+	_, scope, shadowed, _ := wsconfig.LoadTierRoutingScoped(configOpts)
+	current := tierRoutingCurrent{Routing: routing, Scope: scope, ShadowedGlobal: shadowed, Nodes: graph.Nodes(), Traces: []string{}}
+	knob.Current = current
 	if err := graph.Err(); err != nil {
 		knob.Error = err.Error()
 	} else {
-		knob.Current = tierRoutingCurrent{Routing: routing, Nodes: graph.Nodes(), Traces: tierRouteTraces(graph, harness, tierListedTokens(graph), nil)}
+		current.Traces = tierRouteTraces(graph, harness, tierListedTokens(graph), nil)
+		knob.Current = current
 	}
 	return entry, knob
 }
 
 // tierRoutingCurrent is config.list's current value for agent.tier_routing.
 type tierRoutingCurrent struct {
-	Routing wsconfig.TierRouting    `json:"routing"`
-	Nodes   []wsconfig.TierNodeInfo `json:"nodes"`
+	Routing wsconfig.TierRouting `json:"routing"`
+	// Scope is the layer Routing comes from: project, global, or builtin (the
+	// packaged defaults only). ShadowedGlobal marks a project value hiding a
+	// stored global one.
+	Scope          wsconfig.Scope          `json:"scope"`
+	ShadowedGlobal bool                    `json:"shadowed_global,omitempty"`
+	Nodes          []wsconfig.TierNodeInfo `json:"nodes"`
 	// Traces resolves every bundle and route for the listing session's
 	// harness, as agent.tiers does; empty while the graph is invalid.
 	Traces []string `json:"traces"`

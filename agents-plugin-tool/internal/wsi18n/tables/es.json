@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Introduce un nombre.",
   "js.settings.tier_routing.name_taken": "{0} ya es un nodo o un paquete.",
   "js.settings.tier_routing.none": "Ninguno: pasa al tamaño base en el arnés del llamador ({0})",
+  "js.settings.tier_routing.project_override": "Este proyecto guarda su propio enrutamiento de niveles, que reemplaza este grafo global donde agent.spawn se ejecuta aquí. Edítalo o restablécelo con config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Proveedor",
   "js.settings.tier_routing.provider.default": "openrouter (predeterminado)",
   "js.settings.tier_routing.read_only": "Edita el enrutamiento de niveles en el ámbito global.",

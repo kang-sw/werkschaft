@@ -1837,6 +1837,61 @@ test("tier routing frame avoids vertical scroll and drawEdges resets svg height 
   assert.equal(frame.scrollHeight, 210, "stale SVG height must not keep frame vertically scrollable");
 });
 
+test("tier routing editor warns when a project-scope graph overrides the global one", async () => {
+  const { doc, win } = createFakeDOM();
+  doc.createElementNS = (_, tag) => doc.createElement(tag);
+  win.window = win;
+  win.wsT = key => key;
+  win.WsSettingsCombobox = { providerOptions: () => [] };
+  const viewData = {
+    harness: "codex",
+    harnesses: ["codex"],
+    sizes: ["small", "medium", "large", "xlarge"],
+    max_hops: 4,
+    revision: "r1",
+    routing: { nodes: {}, bundles: {} },
+    bundles: [],
+    collisions: [],
+    nodes: [{
+      name: "small",
+      kind: "role",
+      size: "small",
+      depth: 1,
+      pointers: { "*": "codex.small" },
+      edges: [{ selector: "*", kind: "harness", to: "codex", depth: 0 }],
+      routes: [{ size: "small", token: "small", hops: [], harness: "codex" }]
+    }]
+  };
+  const ctx = {
+    window: win,
+    document: doc,
+    localStorage: { getItem: () => "", setItem() {} },
+    requestAnimationFrame: () => 1,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    fetch: async () => ({ ok: true, status: 200, json: async () => viewData })
+  };
+  vm.runInNewContext(read("dashboard-settings-tiers.js"), ctx);
+  const mount = async () => {
+    const card = win.WsSettingsTierRouting.render({ entry: { key: "agent.tier_routing" }, label: "Tier routing", description: "", editable: true, lockText: "" });
+    doc.body.appendChild(card);
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    return card;
+  };
+
+  const plain = await mount();
+  assert.ok(plain.querySelector(".tr-frame"), "the graph renders");
+  assert.equal(plain.querySelector(".tr-project-override"), null, "no notice without a project value");
+
+  viewData.project_override = true;
+  const overridden = await mount();
+  const notice = overridden.querySelector(".tr-project-override");
+  assert.ok(notice, "a project value shows the override notice");
+  assert.equal(notice.textContent, "js.settings.tier_routing.project_override");
+  assert.ok(notice.classList.contains("inline-warn"));
+  assert.ok(overridden.querySelector(".tr-frame"), "the global graph stays editable below the notice");
+});
+
 test("companion settings Memory / Soul drawer supports persona/profile edits, scrubber approval queue, episodes FTS5 search & prune, and ZIP sync", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");

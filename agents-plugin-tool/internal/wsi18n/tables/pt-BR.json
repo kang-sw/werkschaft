@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Informe um nome.",
   "js.settings.tier_routing.name_taken": "{0} já é um nó ou pacote.",
   "js.settings.tier_routing.none": "Nenhum: cai para o tamanho simples no harness do chamador ({0})",
+  "js.settings.tier_routing.project_override": "Este projeto armazena seu próprio roteamento de tiers, que substitui este grafo global onde agent.spawn é executado aqui. Edite ou redefina com config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Provedor",
   "js.settings.tier_routing.provider.default": "openrouter (padrão)",
   "js.settings.tier_routing.read_only": "Edite o roteamento de níveis no escopo global.",

@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Enter a name.",
   "js.settings.tier_routing.name_taken": "{0} is already a node or bundle.",
   "js.settings.tier_routing.none": "None: fall through to the bare size on the caller's harness ({0})",
+  "js.settings.tier_routing.project_override": "A project-scope tier routing is stored for this project and replaces this global graph where agent.spawn runs here. Edit or reset it with config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Provider",
   "js.settings.tier_routing.provider.default": "openrouter (default)",
   "js.settings.tier_routing.read_only": "Edit tier routing in the Global scope.",

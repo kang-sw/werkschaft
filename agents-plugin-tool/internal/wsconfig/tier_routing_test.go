@@ -450,10 +450,10 @@ func TestTierRoutingSurvivesAnOlderWriterAndReopens(t *testing.T) {
 	}
 }
 
-func TestLoadTierGraphReadsGlobalOnlyAndKeepsLegacyTokensOnAParseError(t *testing.T) {
+func TestLoadTierGraphProjectReplacesGlobalAndKeepsLegacyTokensOnAParseError(t *testing.T) {
 	home, cache := t.TempDir(), t.TempDir()
 	opts := Options{ConfigHome: home, CacheHome: cache}
-	// A project-file value is never read: the key is global-only.
+	// A project-file value is read: it is the effective graph.
 	project, err := Path(opts)
 	if err != nil {
 		t.Fatal(err)
@@ -468,8 +468,42 @@ func TestLoadTierGraphReadsGlobalOnlyAndKeepsLegacyTokensOnAParseError(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res := mustResolve(t, g, "ticket-reviewer-design:large", "claude"); res.Harness != "claude" {
-		t.Fatalf("project value applied: %+v", res)
+	if res := mustResolve(t, g, "ticket-reviewer-design:large", "claude"); res.Harness != "codex" {
+		t.Fatalf("project value not applied: %+v", res)
+	}
+	if _, scope, shadowed, err := LoadTierRoutingScoped(opts); err != nil || scope != ScopeProject || shadowed {
+		t.Fatalf("project only: scope %s shadowed %v err %v", scope, shadowed, err)
+	}
+
+	// With a global value too, the project one replaces it whole: nothing of
+	// the global graph is merged in, and the global one is reported as shadowed.
+	r := NewResolver(opts, nil, nil, nil)
+	if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(`{"nodes":{"mine":{"*":"claude.*"}}}`), ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	routing, scope, shadowed, err := LoadTierRoutingScoped(opts)
+	if err != nil || scope != ScopeProject || !shadowed {
+		t.Fatalf("both stored: scope %s shadowed %v err %v", scope, shadowed, err)
+	}
+	if _, ok := routing.Nodes["mine"]; ok {
+		t.Fatalf("global node merged into the project graph: %+v", routing)
+	}
+	// The revision the dashboard editor saves against stays the global value's.
+	if global, _, err := LoadTierRoutingRevision(opts); err != nil || global.Nodes["mine"] == nil {
+		t.Fatalf("global revision read = %+v, %v", global, err)
+	}
+	// Dropping the project value lets the global graph apply.
+	if err := r.UnsetStructured(ItemAgentTierRouting, ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	if routing, scope, shadowed, err = LoadTierRoutingScoped(opts); err != nil || scope != ScopeGlobal || shadowed || routing.Nodes["mine"] == nil {
+		t.Fatalf("global only: %+v scope %s shadowed %v err %v", routing, scope, shadowed, err)
+	}
+	if _, scope, _, err := LoadTierRoutingScoped(Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}); err != nil || scope != ScopeBuiltin {
+		t.Fatalf("nothing stored: scope %s err %v", scope, err)
+	}
+	if err := os.Remove(project); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 
 	// A malformed global value refuses role tiers and keeps legacy ones.

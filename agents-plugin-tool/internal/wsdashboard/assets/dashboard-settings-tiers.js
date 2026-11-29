@@ -247,6 +247,11 @@
         notice.setAttribute("role", "alert");
         body.append(notice);
       }
+      if (view.project_override) {
+        const po = el("p", "inline-warn tr-project-override", tr("js.settings.tier_routing.project_override"));
+        po.setAttribute("role", "status");
+        body.append(po);
+      }
       if (view.collisions.length) {
         const warn = el("div", "inline-warn tr-collisions");
         warn.append(el("b", "", tr("js.settings.tier_routing.collisions")), el("span", "", " " + view.collisions.join("; ")));

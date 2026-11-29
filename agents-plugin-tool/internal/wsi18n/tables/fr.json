@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Saisissez un nom.",
   "js.settings.tier_routing.name_taken": "{0} est déjà un nœud ou un bundle.",
   "js.settings.tier_routing.none": "Aucun : retombe sur la taille nue du harnais de l'appelant ({0})",
+  "js.settings.tier_routing.project_override": "Ce projet stocke son propre routage de niveaux, qui remplace ce graphe global là où agent.spawn s'exécute ici. Modifiez-le ou réinitialisez-le avec config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Fournisseur",
   "js.settings.tier_routing.provider.default": "openrouter (par défaut)",
   "js.settings.tier_routing.read_only": "Modifiez le routage des niveaux à la portée globale.",

@@ -13,15 +13,30 @@ import (
 )
 
 // ItemAgentTierRouting is the tier pointer graph: one structured
-// (JSON-object) value in the global config file's structured_overrides
-// member. Its "nodes" map re-points tier nodes; its "bundles" map defines
-// named {harness, model, effort} terminals. Global-only, like
-// agent.tier_aliases, so validation and reset stay atomic across every
-// worktree that references a node. Builtin default: no overrides.
+// (JSON-object) value in a config file's structured_overrides member. Its
+// "nodes" map re-points tier nodes; its "bundles" map defines named
+// {harness, model, effort} terminals. It is stored in the global file or in
+// the project file (TierRoutingScope); a project value replaces the global one
+// as a whole (no node or bundle merge, as every structured value resolves), so
+// each stored value is self-contained and validates and resets on its own.
+// Builtin default: no overrides.
+//
+// The key stays registered global-only (RegisterGlobalOnly): that governs the
+// flat session/project/repo overlay chain, which a structured value never
+// uses, and keeps the key out of the repo scope and out of the dashboard
+// catalog's project layer. Only the structured path (LoadTierRoutingScoped,
+// config.tune) reads and writes the project file.
 const ItemAgentTierRouting = "agent.tier_routing"
 
 func init() {
 	RegisterGlobalOnly(ItemAgentTierRouting)
+}
+
+// TierRoutingScope reports whether agent.tier_routing may be stored in scope:
+// project or global. Session and builtin hold no structured values, and the
+// committed repo scope is not offered for routing.
+func TierRoutingScope(scope Scope) bool {
+	return scope == ScopeProject || scope == ScopeGlobal
 }
 
 // TierRoutingMaxHops bounds one resolution: each pointer, alias, or implicit
@@ -716,15 +731,43 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// LoadTierRouting reads agent.tier_routing from the global config file; a
-// project or repo file never supplies it. Absent is the zero value.
+// LoadTierRouting reads the effective agent.tier_routing for opts: the project
+// file's value when it stores one, else the global file's. The repo file never
+// supplies it. Absent is the zero value.
 func LoadTierRouting(opts Options) (TierRouting, error) {
-	routing, _, err := LoadTierRoutingRevision(opts)
+	routing, _, _, err := LoadTierRoutingScoped(opts)
 	return routing, err
 }
 
-// LoadTierRoutingRevision is LoadTierRouting plus the stored value's
-// revision (TierRoutingRevision) from the same read. The revision is set
+// LoadTierRoutingScoped is LoadTierRouting plus where the value came from:
+// ScopeProject, ScopeGlobal, or ScopeBuiltin when neither file stores one.
+// shadowed is set when the project value wins over a value the global file
+// also stores. A stored value that does not parse is returned as the error,
+// with the scope that stores it.
+func LoadTierRoutingScoped(opts Options) (routing TierRouting, scope Scope, shadowed bool, err error) {
+	global, err := loadGlobalConfig(opts)
+	if err != nil {
+		return TierRouting{}, "", false, err
+	}
+	project, err := loadProjectConfig(opts)
+	if err != nil {
+		return TierRouting{}, "", false, err
+	}
+	_, globalStored := global.StructuredOverrides[ItemAgentTierRouting]
+	if raw, ok := project.StructuredOverrides[ItemAgentTierRouting]; ok {
+		routing, err = ParseTierRouting(raw)
+		return routing, ScopeProject, globalStored, err
+	}
+	if raw, ok := global.StructuredOverrides[ItemAgentTierRouting]; ok {
+		routing, err = ParseTierRouting(raw)
+		return routing, ScopeGlobal, false, err
+	}
+	return TierRouting{}, ScopeBuiltin, false, nil
+}
+
+// LoadTierRoutingRevision reads the global file's stored agent.tier_routing
+// (never the project's) plus its revision (TierRoutingRevision) from the same
+// read: the value the dashboard's graph editor edits. The revision is set
 // whenever the file was read, even when the stored value does not parse.
 func LoadTierRoutingRevision(opts Options) (TierRouting, string, error) {
 	cfg, err := loadGlobalConfig(opts)

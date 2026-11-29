@@ -308,11 +308,16 @@ func TestSetAgentsTierDoesNotOverwriteOtherBackendAliasMappings(t *testing.T) {
 
 func TestSetAgentsTierForHarnessTargetsHarnessAlias(t *testing.T) {
 	cache := filepath.Join(t.TempDir(), "cache")
-	cfg, err := SetAgentsTierForHarness(Options{CacheHome: cache}, "medium", "codex", "gpt-5.4", "claude")
+	// The slot is claude's own, so a backend naming another harness is refused
+	// (tier routing is how a tier reaches another harness).
+	if _, err := SetAgentsTierForHarness(Options{CacheHome: cache}, "medium", "codex", "gpt-5.4", "claude"); err == nil || !strings.Contains(err.Error(), "agent.tier_routing") {
+		t.Fatalf("cross-harness backend accepted: %v", err)
+	}
+	cfg, err := SetAgentsTierForHarness(Options{CacheHome: cache}, "medium", "claude", "claude-sonnet-x", "claude")
 	if err != nil {
 		t.Fatalf("SetAgentsTierForHarness returned error: %v", err)
 	}
-	if mapping := cfg.Agents.ModelAliases["medium"]["claude"]; mapping.Backend != "codex" || mapping.Model != "gpt-5.4" {
+	if mapping := cfg.Agents.ModelAliases["medium"]["claude"]; mapping.Backend != "claude" || mapping.Model != "claude-sonnet-x" {
 		t.Fatalf("claude alias mapping = %#v", mapping)
 	}
 	if mapping := cfg.Agents.ModelAliases["medium"]["default"]; mapping.Backend != "codex" || mapping.Model != "gpt-6.1-terra" || mapping.Effort != "high" {
@@ -323,8 +328,83 @@ func TestSetAgentsTierForHarnessTargetsHarnessAlias(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveAgentForHarness returned error: %v", err)
 	}
-	if backend != "codex" || model != "gpt-5.4" {
+	if backend != "claude" || model != "claude-sonnet-x" {
 		t.Fatalf("claude harness resolution = %q/%q", backend, model)
+	}
+}
+
+// A legacy claude bucket that stores another harness's backend (written before
+// the slot rule) resolves to the harness agent.spawn launches, never the
+// stored backend.
+func TestResolveAgentTierForHarnessReportsTheLaunchedHarness(t *testing.T) {
+	opts := Options{CacheHome: filepath.Join(t.TempDir(), "cache")}
+	path, err := Path(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := `{"schema_version":1,"agents":{"model_aliases":{"large":{"agy":{"backend":"claude","model":"sonnet"},"werk":{"backend":"claude","model":"anthropic/claude-haiku-4.5"}}}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, harness := range []string{"agy", "werk"} {
+		backend, _, _, from, err := ResolveAgentTierForHarness(opts, "large", harness)
+		if err != nil || backend != harness || from != harness {
+			t.Fatalf("%s resolution = %q from %q, %v", harness, backend, from, err)
+		}
+		backend, _, _, err = ResolveAgentForHarnessConfig(opts, "large", "", "", harness)
+		if err != nil || backend != harness {
+			t.Fatalf("%s config resolution = %q, %v", harness, backend, err)
+		}
+	}
+}
+
+// The slot rule: a harness's own bucket refuses another harness's backend, an
+// omitted backend is the harness (werk keeps it omitted, so a vendor-prefixed
+// model is not read as claude), and the default bucket keeps inferring.
+func TestSetAgentsTierForHarnessSlotBackend(t *testing.T) {
+	cases := []struct {
+		harness, backend, model string
+		want                    string
+		wantErr                 bool
+	}{
+		{"agy", "claude", "sonnet", "", true},
+		{"claude", "codex", "gpt-5.4", "", true},
+		{"werk", "claude", "m", "", true},
+		{"agy", "", "agy-model", "agy", false},
+		{"agy", "agy", "agy-model", "agy", false},
+		{"claude", "", "claude-sonnet-x", "claude", false},
+		{"werk", "", "anthropic/claude-haiku-4.5", "", false},
+		{"pi-rpc", "", "m", "pi-rpc", false},
+		{"default", "", "claude-opus-4", "claude", false},
+		{"default", "codex", "claude-opus-4", "codex", false},
+	}
+	for _, tc := range cases {
+		cache := filepath.Join(t.TempDir(), "cache")
+		cfg, err := SetAgentsTierForHarness(Options{CacheHome: cache}, "large", tc.backend, tc.model, tc.harness)
+		if tc.wantErr {
+			if err == nil || !strings.Contains(err.Error(), "agent.tier_routing") {
+				t.Errorf("%s/%s/%s: err = %v, want a tier_routing pointer", tc.harness, tc.backend, tc.model, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s/%s/%s: %v", tc.harness, tc.backend, tc.model, err)
+			continue
+		}
+		if got := cfg.Agents.ModelAliases["large"][tc.harness].Backend; got != tc.want {
+			t.Errorf("%s/%s/%s: stored backend %q, want %q", tc.harness, tc.backend, tc.model, got, tc.want)
+		}
+	}
+	// werk reports werk even though the stored backend stays omitted.
+	opts := Options{CacheHome: filepath.Join(t.TempDir(), "cache")}
+	if _, err := SetAgentsTierForHarness(opts, "small", "", "anthropic/claude-haiku-4.5", "werk"); err != nil {
+		t.Fatal(err)
+	}
+	if backend, model, _, _, err := ResolveAgentTierForHarness(opts, "small", "werk"); err != nil || backend != "werk" || model != "anthropic/claude-haiku-4.5" {
+		t.Fatalf("werk.small = %q/%q, %v", backend, model, err)
 	}
 }
 

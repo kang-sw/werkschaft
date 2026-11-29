@@ -318,7 +318,7 @@ func TestSettingsSnapshotSessionHarnessAndUnconfiguredWerk(t *testing.T) {
 			return wsconfigservice.SessionLayer{}, nil, "", true
 		},
 	}
-	if _, err := wsconfig.SetGlobalAgentsTierForHarness(backend.Options, "small", "default", "default-small", "codex"); err != nil {
+	if _, err := wsconfig.SetGlobalAgentsTierForHarness(backend.Options, "small", "codex", "default-small", "codex"); err != nil {
 		t.Fatal(err)
 	}
 	f := startPageFixture(t, func(o *DaemonOptions) { o.Config = backend })

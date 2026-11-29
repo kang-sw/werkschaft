@@ -30,6 +30,10 @@ type dashboardTierView struct {
 	// refuses a graph built from a copy that has since changed. Empty for a
 	// draft preview.
 	Revision string `json:"revision,omitempty"`
+	// ProjectOverride is set when the project file this daemon reads stores
+	// its own tier routing: that value replaces this global graph where
+	// agent.spawn runs, so the page warns instead of editing it silently.
+	ProjectOverride bool `json:"project_override,omitempty"`
 	// Error is why the value does not parse or validate; a draft with an
 	// error is refused on save. Empty when the graph is usable.
 	Error string `json:"error,omitempty"`
@@ -165,6 +169,9 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	unknown := func(h string) string { return view.AvailabilityUnknown[h] }
 	var routing wsconfig.TierRouting
 	var parseErr error
+	if _, scope, _, err := wsconfig.LoadTierRoutingScoped(opts); err == nil || scope == wsconfig.ScopeProject {
+		view.ProjectOverride = scope == wsconfig.ScopeProject
+	}
 	if draft == nil {
 		routing, view.Revision, parseErr = wsconfig.LoadTierRoutingRevision(opts)
 	} else {

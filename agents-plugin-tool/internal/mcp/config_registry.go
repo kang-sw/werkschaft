@@ -515,17 +515,16 @@ var configRegistry = []configKeyEntry{
 		},
 	},
 	{
-		// One structured (JSON object) value in the global file's
-		// structured_overrides member, written through config.tune's
-		// structured path. Global-only: one graph keeps validation and reset
-		// atomic across every worktree that references a node.
+		// One structured (JSON object) value in the project or global file's
+		// structured_overrides member (config.tune's structured path); the
+		// project value replaces the global one whole.
 		Key:        wsconfig.ItemAgentTierRouting,
 		WriterTool: "config.tune",
 		ResetTool:  "config.tune",
 		SelectorFields: []tuningField{{
 			Name:        "scope",
-			Description: "Storage scope. Only global; omit it.",
-			Enum:        []string{string(wsconfig.ScopeGlobal)},
+			Description: "Storage scope: global (default) or project, whose whole value replaces the global one in this project. Never session or repo.",
+			Enum:        []string{string(wsconfig.ScopeGlobal), string(wsconfig.ScopeProject)},
 		}},
 		ValueFields: []tuningField{{
 			Name:        "value",

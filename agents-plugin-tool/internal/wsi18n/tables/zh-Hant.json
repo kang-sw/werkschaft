@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "請輸入名稱。",
   "js.settings.tier_routing.name_taken": "{0} 已是節點或套組。",
   "js.settings.tier_routing.none": "無：回落到呼叫端 harness（{0}）上的基礎尺寸",
+  "js.settings.tier_routing.project_override": "此專案儲存了自己的層級路由，在這裡執行 agent.spawn 時會取代這張全域圖。可用 config.tune（scope: project）編輯或重設。",
   "js.settings.tier_routing.provider": "供應商",
   "js.settings.tier_routing.provider.default": "openrouter（預設）",
   "js.settings.tier_routing.read_only": "請在全域範圍編輯層級路由。",

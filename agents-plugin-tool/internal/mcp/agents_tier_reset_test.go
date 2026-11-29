@@ -40,7 +40,7 @@ func TestConfigTuneAgentsTierResetAndShadow(t *testing.T) {
 	write := func(id int, scope, harness, model string) map[string]any {
 		t.Helper()
 		return tierTune(t, s, id, map[string]any{"key": "agents.tier", "scope": scope, "harness": harness,
-			"value": map[string]any{"tier": "medium", "backend": "codex", "model": model}})
+			"value": map[string]any{"tier": "medium", "backend": harness, "model": model}})
 	}
 	reset := func(id int, scope, harness string) map[string]any {
 		t.Helper()
