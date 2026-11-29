@@ -1,0 +1,264 @@
+package wsdashboard
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+)
+
+// wireAgySlots attaches a registry with one managed agy slot per id and makes
+// the first id active; the returned map gives each slot's home directory.
+func wireAgySlots(t *testing.T, s *planUsageStore, ids ...string) map[string]string {
+	t.Helper()
+	root := t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(root, wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	dirs := map[string]string{}
+	for _, id := range ids {
+		dir := filepath.Join(root, "agy", id)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: "agy", Label: id, ConfigDir: dir, Managed: true}); err != nil {
+			t.Fatalf("AddSlot(%s): %v", id, err)
+		}
+		dirs[id] = dir
+	}
+	if len(ids) > 0 {
+		if err := reg.SetActive("agy", ids[0]); err != nil {
+			t.Fatalf("SetActive: %v", err)
+		}
+	}
+	s.accountSlots = reg
+	return dirs
+}
+
+func TestAgyProbeEnvSlotOverride(t *testing.T) {
+	base := []string{"PATH=/bin", "HOME=/real", "USERPROFILE=/real", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=0"}
+	count := func(env []string, name string, fold bool) (n int, last string) {
+		for _, e := range env {
+			if envNameMatch(envEntryName(e), name, fold) {
+				n++
+				last = e
+			}
+		}
+		return n, last
+	}
+	t.Run("slot home overrides", func(t *testing.T) {
+		env := agyProbeEnv(base, "/slot/home", false)
+		for name, want := range map[string]string{
+			"HOME":                             "HOME=/slot/home",
+			"USERPROFILE":                      "USERPROFILE=/slot/home",
+			"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1",
+			"AGY_CLI_DISABLE_AUTO_UPDATE":      "AGY_CLI_DISABLE_AUTO_UPDATE=true",
+		} {
+			if n, got := count(env, name, false); n != 1 || got != want {
+				t.Fatalf("%s: n=%d got=%q want %q (env=%v)", name, n, got, want, env)
+			}
+		}
+	})
+	t.Run("empty home leaves default account env untouched", func(t *testing.T) {
+		env := agyProbeEnv(base, "", false)
+		if n, got := count(env, "HOME", false); n != 1 || got != "HOME=/real" {
+			t.Fatalf("HOME changed: %v", env)
+		}
+		if _, got := count(env, "AGY_CLI_FORCE_FILE_TOKEN_STORAGE", false); got != "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=0" {
+			t.Fatalf("file-token env must not be forced for the default account: %v", env)
+		}
+	})
+	t.Run("windows folding replaces odd-case spellings", func(t *testing.T) {
+		env := agyProbeEnv([]string{"Path=C:\\x", "Home=C:\\real", "userprofile=C:\\real"}, `C:\slot`, true)
+		if n, got := count(env, "HOME", true); n != 1 || got != `HOME=C:\slot` {
+			t.Fatalf("HOME not folded: %v", env)
+		}
+		if n, got := count(env, "USERPROFILE", true); n != 1 || got != `USERPROFILE=C:\slot` {
+			t.Fatalf("USERPROFILE not folded: %v", env)
+		}
+	})
+}
+
+func TestPlanUsageAgyProbeRunsWithActiveSlotHome(t *testing.T) {
+	s, countFile, argsFile := fakeAgyEnv(t, "cat <<'EOF'\n"+validAgyFixtureJSON("2026-11-19T17:00:00Z", "2026-11-26T12:00:00Z")+"\nEOF")
+	dirs := wireAgySlots(t, s, "work")
+
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if fakeAgyCallCount(countFile) != 1 {
+		t.Fatalf("probe count = %d, want 1", fakeAgyCallCount(countFile))
+	}
+	raw, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "HOME="+dirs["work"]) {
+		t.Fatalf("probe did not run with the slot HOME %q: %s", dirs["work"], raw)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agySlotID != "work" || len(s.agyGroups) == 0 {
+		t.Fatalf("slot=%q groups=%d, want work with groups", s.agySlotID, len(s.agyGroups))
+	}
+	if s.agyLastSaved != nil {
+		t.Fatalf("a non-default slot's groups must not be persisted")
+	}
+	if got := s.agyStampSlotLocked(); got != "work" {
+		t.Fatalf("history stamp = %q, want work", got)
+	}
+}
+
+func TestPlanUsageAgyDefaultSlotPersistsAndStampsEmpty(t *testing.T) {
+	s, _, _ := fakeAgyEnv(t, "cat <<'EOF'\n"+validAgyFixtureJSON("2026-11-19T17:00:00Z", "2026-11-26T12:00:00Z")+"\nEOF")
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agyLastSaved == nil {
+		t.Fatalf("default account groups must be persisted")
+	}
+	if got := s.agyStampSlotLocked(); got != "" {
+		t.Fatalf("default history stamp = %q, want empty", got)
+	}
+}
+
+func TestSyncAgySlotLockedResets(t *testing.T) {
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.agyGroups = []planUsageEntry{{Group: "gemini"}}
+	if s.syncAgySlotLocked(wscred.DefaultAccountSlotID, "") {
+		t.Fatal("first sync with the default slot must keep the startup cache")
+	}
+	if len(s.agyGroups) != 1 || s.agyGen != 0 {
+		t.Fatalf("startup cache dropped: groups=%d gen=%d", len(s.agyGroups), s.agyGen)
+	}
+	if s.syncAgySlotLocked(wscred.DefaultAccountSlotID, "") {
+		t.Fatal("unchanged key must not reset")
+	}
+
+	cancelled := false
+	s.agyProbeCancel = func() { cancelled = true }
+	s.agyStatus = "usage unavailable"
+	s.agyAuthHold = true
+	s.agyProbing = true
+	s.agyProbed = true
+	s.agyLastProbe = time.Now()
+	if !s.syncAgySlotLocked("work", "/slot/work") {
+		t.Fatal("slot change must reset")
+	}
+	if !cancelled || s.agyProbeCancel != nil {
+		t.Fatalf("in-flight probe not cancelled: cancelled=%v", cancelled)
+	}
+	if s.agyGen != 1 || len(s.agyGroups) != 0 || s.agyStatus != "" || s.agyAuthHold || s.agyProbing || s.agyProbed || !s.agyLastProbe.IsZero() {
+		t.Fatalf("incomplete reset: %+v", s)
+	}
+	if s.syncAgySlotLocked("work", "/slot/work") {
+		t.Fatal("unchanged slot must not reset again")
+	}
+	if !s.syncAgySlotLocked("work", "/slot/moved") {
+		t.Fatal("a changed slot home must reset")
+	}
+	if s.agyGen != 2 {
+		t.Fatalf("gen = %d, want 2", s.agyGen)
+	}
+}
+
+func TestSyncAgySlotLockedFirstNonDefaultResets(t *testing.T) {
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.agyGroups = []planUsageEntry{{Group: "gemini"}}
+	if !s.syncAgySlotLocked("work", "/slot/work") {
+		t.Fatal("first sync landing on a non-default slot must drop the default cache")
+	}
+	if len(s.agyGroups) != 0 {
+		t.Fatal("default account groups leaked into the slot")
+	}
+}
+
+func TestInvalidateSlotsResetsAgyOnSwitch(t *testing.T) {
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	wireAgySlots(t, s, "work", "other")
+	s.seedSlots()
+	s.mu.Lock()
+	s.agyGroups = []planUsageEntry{{Group: "gemini"}}
+	gen := s.agyGen
+	s.mu.Unlock()
+
+	s.invalidateSlots()
+	s.mu.Lock()
+	if s.agyGen != gen || len(s.agyGroups) != 1 {
+		t.Fatalf("invalidate without a switch must keep state: gen=%d groups=%d", s.agyGen, len(s.agyGroups))
+	}
+	s.mu.Unlock()
+
+	if err := s.accountSlots.SetActive("agy", "other"); err != nil {
+		t.Fatal(err)
+	}
+	s.invalidateSlots()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.agySlotID != "other" || s.agyGen != gen+1 || len(s.agyGroups) != 0 {
+		t.Fatalf("switch not applied: slot=%q gen=%d groups=%d", s.agySlotID, s.agyGen, len(s.agyGroups))
+	}
+}
+
+func TestPlanUsageAgyBilledLatchIsPerSlot(t *testing.T) {
+	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	billed := `{"status":"SUCCESS","num_turns":1,"conversation_id":"","command":{"name":"usage","data":{"groups":[]}}}`
+	s, countFile, _ := fakeAgyEnv(t, "cat <<'EOF'\n"+billed+"\nEOF")
+	s.now = func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now }
+	wireAgySlots(t, s, "a", "b")
+
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if fakeAgyCallCount(countFile) != 1 {
+		t.Fatalf("slot a probe count = %d, want 1", fakeAgyCallCount(countFile))
+	}
+	clockMu.Lock()
+	now = now.Add(30 * time.Minute)
+	clockMu.Unlock()
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if fakeAgyCallCount(countFile) != 1 {
+		t.Fatalf("slot a latch did not hold: count=%d", fakeAgyCallCount(countFile))
+	}
+
+	if err := s.accountSlots.SetActive("agy", "b"); err != nil {
+		t.Fatal(err)
+	}
+	s.refresh(context.Background(), true)
+	s.probes.Wait()
+	if fakeAgyCallCount(countFile) != 2 {
+		t.Fatalf("slot b must not inherit slot a's latch: count=%d", fakeAgyCallCount(countFile))
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.agyBilledLatch["a"] || !s.agyBilledLatch["b"] {
+		t.Fatalf("latches = %v, want both slots latched independently", s.agyBilledLatch)
+	}
+}
+
+func TestClassifyActiveSlotsNeverTreatsAgyAsGPT(t *testing.T) {
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, _, gptHarness, gptActive := s.classifyActiveSlotsLocked(map[string]string{"agy": "work"})
+	if gptHarness != "" || gptActive != "" {
+		t.Fatalf("agy classified as gpt slot: %q/%q", gptHarness, gptActive)
+	}
+	_, _, gptHarness, gptActive = s.classifyActiveSlotsLocked(map[string]string{"agy": "work", "codex": "cx"})
+	if gptHarness != "codex" || gptActive != "cx" {
+		t.Fatalf("codex must stay the gpt slot next to agy: %q/%q", gptHarness, gptActive)
+	}
+	if got := s.activeSlotForHarnessLocked("agy"); got != s.agySlotID {
+		t.Fatalf("activeSlotForHarnessLocked(agy) = %q, want agySlotID %q", got, s.agySlotID)
+	}
+}

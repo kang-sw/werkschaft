@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,9 @@ import (
 	"github.com/kang-sw/devenv/internal/wscred"
 )
 
-const defaultSlotSignInTimeout = 5 * time.Minute
+const (
+	defaultSlotSignInTimeout = 5 * time.Minute
+)
 
 // accountSlotSignIn tracks one in-progress harness CLI slot sign-in across
 // HTTP requests (D14 + D18).
@@ -101,23 +104,7 @@ func deriveSlotID(harness, rawID, label string) string {
 }
 
 func replaceEnvVar(env []string, key, value string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
-	replaced := false
-	for _, entry := range env {
-		if strings.HasPrefix(entry, prefix) {
-			if !replaced {
-				out = append(out, prefix+value)
-				replaced = true
-			}
-			continue
-		}
-		out = append(out, entry)
-	}
-	if !replaced {
-		out = append(out, prefix+value)
-	}
-	return out
+	return setEnvVarFold(env, key, value, envFoldDefault())
 }
 
 func (d *Daemon) handleAccountSlotSignIn(w http.ResponseWriter, r *http.Request, action string) {
@@ -158,8 +145,20 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if mode == "" {
 		mode = wscred.SlotLoginModeBrowser
 	}
-	defaultCmd, defaultArgs, envKey, err := wscred.SlotLoginCommandSpec(harness, mode)
-	if err != nil {
+	isAgy := isAgySlotHarness(harness)
+	var (
+		defaultCmd  string
+		defaultArgs []string
+		envKey      string
+		err         error
+	)
+	if isAgy {
+		// AgY's slot login builds its own args/env once the slot dir exists.
+		if mode != wscred.SlotLoginModeBrowser {
+			accountError(w, http.StatusBadRequest, "account_slot_unsupported")
+			return
+		}
+	} else if defaultCmd, defaultArgs, envKey, err = wscred.SlotLoginCommandSpec(harness, mode); err != nil {
 		accountError(w, http.StatusBadRequest, "account_slot_unsupported")
 		return
 	}
@@ -169,6 +168,8 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 		return
 	}
 	label := strings.TrimSpace(body.Label)
+	// An unlabelled AgY slot is named after the signed-in account email.
+	labelFromEmail := isAgy && label == ""
 	if label == "" {
 		label = slotID
 	}
@@ -185,6 +186,12 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	var args []string
 	if d.slotLoginCmd != nil {
 		exe, args, err = d.slotLoginCmd(harness, mode)
+		if err != nil {
+			accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
+			return
+		}
+	} else if isAgy {
+		exe, args, err = d.resolveAgySlotLoginCmd()
 		if err != nil {
 			accountError(w, http.StatusServiceUnavailable, "cli_unavailable")
 			return
@@ -219,6 +226,27 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	}
 	releaseTempDeny := wscred.RegisterTempSlotDir(slotDir)
 
+	var env []string
+	if isAgy {
+		geminiDir := wscred.AgyGeminiDir(slotDir)
+		dirErr := os.MkdirAll(geminiDir, 0o700)
+		if dirErr == nil {
+			dirErr = wscred.RestrictPrivateDir(geminiDir)
+		}
+		if dirErr != nil {
+			s.mu.Unlock()
+			releaseTempDeny()
+			_ = os.RemoveAll(slotDir)
+			accountError(w, http.StatusInternalServerError, "slot_dir_failed")
+			return
+		}
+		agyArgs, contract := wscred.AgySlotLoginSpec(slotDir)
+		args = append(slices.Clone(args), agyArgs...)
+		env = applyEnvContract(os.Environ(), contract.Set, contract.Strip, envFoldDefault())
+	} else {
+		env = replaceEnvVar(os.Environ(), envKey, slotDir)
+	}
+
 	timeout := d.slotSignInTimeout
 	if timeout <= 0 {
 		timeout = defaultSlotSignInTimeout
@@ -243,15 +271,17 @@ func (d *Daemon) handleAccountSlotSignInStart(w http.ResponseWriter, r *http.Req
 	if body.CopyOnly {
 		openFn = nil
 	}
-	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, mode, envKey, slotDir, exe, args, openFn, releaseTempDeny)
+	go d.runSlotSignIn(ctx, attempt, harness, slotID, label, labelFromEmail, mode, env, slotDir, exe, args, openFn, releaseTempDeny)
 	writeJSON(w, http.StatusAccepted, resp)
 }
 
 func (d *Daemon) runSlotSignIn(
 	ctx context.Context,
 	attempt, harness, slotID, label string,
+	labelFromEmail bool,
 	mode wscred.SlotLoginMode,
-	envKey, slotDir, exe string,
+	env []string,
+	slotDir, exe string,
 	args []string,
 	openBrowser func(string) error,
 	releaseTempDeny func(),
@@ -276,7 +306,7 @@ func (d *Daemon) runSlotSignIn(
 	}
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = slotDir
-	cmd.Env = replaceEnvVar(os.Environ(), envKey, slotDir)
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		d.finishSlotSignIn(attempt, "failed", "login_failed")
@@ -400,6 +430,11 @@ func (d *Daemon) runSlotSignIn(
 			return
 		}
 	}
+	if labelFromEmail {
+		if email := wscred.ReadAgySlotEmail(slotDir); email != "" && utf8.RuneCountInString(email) <= 80 {
+			label = email
+		}
+	}
 	if _, err := d.accountSlots.AddSlot(wscred.AccountSlot{
 		ID:        slotID,
 		Harness:   harness,
@@ -511,6 +546,7 @@ func (d *Daemon) handleAccountSlotSignInComplete(w http.ResponseWriter, r *http.
 	}
 	port := s.callbackPort
 	mode := s.state.Mode
+	harness := s.state.Harness
 	stdin := s.stdin
 	s.mu.Unlock()
 
@@ -519,6 +555,10 @@ func (d *Daemon) handleAccountSlotSignInComplete(w http.ResponseWriter, r *http.
 		return
 	}
 	trimmed := strings.TrimSpace(body.Input)
+	if isAgySlotHarness(harness) {
+		d.completeAgySlotSignIn(w, trimmed, stdin)
+		return
+	}
 	lower := strings.ToLower(trimmed)
 	looksURL := strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") || strings.Contains(lower, "://")
 	if looksURL {
@@ -571,6 +611,45 @@ func (d *Daemon) handleAccountSlotSignInComplete(w http.ResponseWriter, r *http.
 	}
 	s.stdinMu.Lock()
 	_, writeErr := io.WriteString(stdin, code+"\n")
+	s.stdinMu.Unlock()
+	if writeErr != nil {
+		accountError(w, http.StatusConflict, "stdin_write_failed")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, s.status())
+}
+
+// completeAgySlotSignIn delivers a pasted AgY authorization code (or the full
+// https callback URL the browser landed on) to the login subprocess's stdin and
+// closes stdin. AgY's redirect is https://antigravity.google/oauth-callback, so
+// no loopback listener exists and the loopback replay path does not apply. The
+// input is never logged, echoed, or stored.
+func (d *Daemon) completeAgySlotSignIn(w http.ResponseWriter, trimmed string, stdin io.WriteCloser) {
+	s := &d.slotSignIn
+	if strings.Contains(trimmed, "://") && !strings.HasPrefix(strings.ToLower(trimmed), "https://") {
+		accountError(w, http.StatusUnprocessableEntity, "invalid_callback_url")
+		return
+	}
+	input, err := wscred.ValidateAuthCodeInput(trimmed)
+	if err != nil {
+		accountError(w, http.StatusUnprocessableEntity, "invalid_auth_code")
+		return
+	}
+	if stdin == nil {
+		accountError(w, http.StatusConflict, "stdin_not_ready")
+		return
+	}
+	s.mu.Lock()
+	if s.stdin != stdin {
+		s.mu.Unlock()
+		accountError(w, http.StatusConflict, "stdin_not_ready")
+		return
+	}
+	s.stdin = nil
+	s.mu.Unlock()
+	s.stdinMu.Lock()
+	_, writeErr := io.WriteString(stdin, input+"\n")
+	_ = stdin.Close()
 	s.stdinMu.Unlock()
 	if writeErr != nil {
 		accountError(w, http.StatusConflict, "stdin_write_failed")

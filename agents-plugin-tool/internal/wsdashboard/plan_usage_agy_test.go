@@ -815,7 +815,7 @@ dd if=/dev/zero bs=1024 count=600 2>/dev/null | tr '\0' 'E' >&2`
 		s.probes.Wait()
 
 		s.mu.Lock()
-		latched := s.agyBilledLatch
+		latched := s.agyBilledLocked()
 		s.mu.Unlock()
 		if !latched {
 			t.Fatal("expected billed latch when stdout has num_turns=1 and stderr overflows 512 KiB")
@@ -846,7 +846,7 @@ dd if=/dev/zero bs=1024 count=600 2>/dev/null | tr '\0' 'E' >&2`
 		s.probes.Wait()
 
 		s.mu.Lock()
-		latched := s.agyBilledLatch
+		latched := s.agyBilledLocked()
 		s.mu.Unlock()
 		if !latched {
 			t.Fatal("expected conservative billed latch when stdout overflows 512 KiB")

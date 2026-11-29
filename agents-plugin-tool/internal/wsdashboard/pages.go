@@ -226,6 +226,7 @@ var usageScriptFiles = []string{
 	"usage.js",
 	"usage-charts.js",
 	"usage-werk.js",
+	"usage-popover-slots.js",
 	"usage-popover.js",
 }
 

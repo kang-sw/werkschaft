@@ -29,7 +29,7 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	// Each agy process writes its own worker log: locate it afresh.
 	c.agyLog = nil
 	if life.WorkerLog {
-		c.agyLog = c.newAgyLog()
+		c.agyLog = c.newAgyLog(rec)
 	}
 	level, source, err := c.r.leadPermission(rec, c.dir)
 	if err != nil {

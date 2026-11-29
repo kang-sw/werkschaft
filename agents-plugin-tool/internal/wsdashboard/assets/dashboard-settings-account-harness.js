@@ -2,11 +2,24 @@
 (function () {
   "use strict";
 
-  const HARNESS_ORDER = ["claude", "codex"];
+  const HARNESS_ORDER = ["claude", "codex", "agy"];
   const HARNESS_META = {
     claude: {title: "Claude Code", monogram: "C", iconClass: "ic-claude"},
-    codex: {title: "Codex CLI", monogram: "X", iconClass: "ic-codex"}
+    codex: {title: "Codex CLI", monogram: "X", iconClass: "ic-codex"},
+    agy: {title: "Antigravity", monogram: "A", iconClass: "ic-agy"}
   };
+  const SLOTS_DESCRIPTION_KEY = {
+    claude: "js.settings.account.claude_slots_description",
+    codex: "js.settings.account.codex_slots_description",
+    agy: "js.settings.account.agy_slots_description"
+  };
+
+  // Default (Keychain) login state of a harness_auth provider: label key, tone.
+  function authPillOf(item) {
+    if (item.auth_required) return {label: "js.settings.account.reauth_required", tone: "fail"};
+    if (item.probed && !item.status) return {label: "js.settings.account.signed_in", tone: "ok"};
+    return {label: "js.settings.account.status_unknown", tone: "unset"};
+  }
 
   function orderedHarnesses(slotsMap) {
     if (!slotsMap || typeof slotsMap !== "object") return [];
@@ -316,9 +329,14 @@
           cbInp.spellcheck = false;
           cbInp.autocomplete = "off";
           cbInp.value = preservedPaste;
+          const isAgy = harness === "agy";
+          if (isAgy) cbInp.placeholder = t("js.settings.account.agy_slot_paste_placeholder");
           const submit = h.ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: slotBusy});
           cbForm.append(
-            h.field(t("js.settings.account.slot_callback_paste_label"), cbInp, h.message(t("js.settings.account.slot_callback_paste_help"))),
+            h.field(
+              t(isAgy ? "js.settings.account.agy_slot_paste_label" : "js.settings.account.slot_callback_paste_label"),
+              cbInp,
+              h.message(t(isAgy ? "js.settings.account.agy_slot_paste_help" : "js.settings.account.slot_callback_paste_help"))),
             append(el("div", "account-actions"), submit));
           cbForm.addEventListener("submit", event => {
             event.preventDefault();
@@ -333,7 +351,65 @@
       return drawer;
     }
 
-    function renderHarnessBlock(harness, list, modes, preservedPaste) {
+    // Pending default-login (harness-auth) attempt of a provider, if any.
+    function authAttemptOf(item) {
+      const harness = item.harness;
+      return pending(harnessAuthSignIn) && harnessAuthSignIn.harness === harness
+        ? harnessAuthSignIn : (pending(item.sign_in) ? item.sign_in : null);
+    }
+
+    function renderAuthDrawer(harness, activeAttempt, preservedAuthPaste) {
+      const drawer = el("div", "acc-drawer account-signin-drawer");
+      if (activeAttempt.browser_error) drawer.append(h.message(t("js.settings.account.signin_browser_fallback"), "warn"));
+      drawer.append(h.message(t("js.settings.account.harness_auth_started")));
+      if (activeAttempt.authorize_url) {
+        drawer.append(buildLinkCopyRow(activeAttempt.authorize_url, t("js.settings.account.signin_url_label")));
+      }
+      if (activeAttempt.stdin_ready || activeAttempt.callback_ready || activeAttempt.authorize_url) {
+        const pForm = el("form", "account-form");
+        pForm.autocomplete = "off";
+        const pInp = el("input", "inp mono acc-inp");
+        pInp.id = "account-harness-auth-paste-" + harness;
+        pInp.dataset.harnessAuthPaste = "1";
+        pInp.dataset.attempt = activeAttempt.attempt || "";
+        pInp.spellcheck = false;
+        pInp.autocomplete = "off";
+        pInp.value = preservedAuthPaste;
+        const submit = h.ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: harnessAuthBusy});
+        pForm.append(
+          h.field(t("js.settings.account.harness_auth_paste_label"), pInp, h.message(t("js.settings.account.harness_auth_paste_help"))),
+          append(el("div", "account-actions"), submit));
+        pForm.addEventListener("submit", event => {
+          event.preventDefault();
+          const val = pInp.value.trim();
+          if (!val || harnessAuthBusy) return;
+          pInp.value = "";
+          changeHarnessAuth("harness-auth/complete", {harness, attempt: activeAttempt.attempt, input: val});
+        });
+        drawer.append(pForm);
+      }
+      return drawer;
+    }
+
+    function harnessAuthNotice(item, activeAttempt) {
+      const lastAttempt = harnessAuthSignIn?.harness === item.harness ? harnessAuthSignIn : item.sign_in;
+      let text = "", tone = "";
+      if (lastAttempt?.state === "failed" && !activeAttempt) {
+        text = h.errorText(lastAttempt.reason, "js.settings.account.slot_login_failed");
+        tone = "fail";
+      } else if (lastAttempt?.state === "cancelled" && !activeAttempt) {
+        text = t("js.settings.account.sign_in_cancelled");
+      }
+      if (harnessAuthError) {
+        text = harnessAuthError;
+        tone = "fail";
+      }
+      return {text, tone};
+    }
+
+    // authItem is the harness_auth provider whose default (Keychain) login is
+    // managed on this harness's implicit default slot, or null.
+    function renderHarnessBlock(harness, list, modes, preservedPaste, authItem, preservedAuthPaste) {
       const meta = HARNESS_META[harness] || {title: harness, monogram: harness.slice(0, 1).toUpperCase(), iconClass: "ic-codex"};
       const activeSlot = list.find(s => s.active) || list[0];
       const activeLabel = activeSlot ? (activeSlot.id === "default" ? t("js.settings.account.slot_default") : (activeSlot.label || activeSlot.id)) : "";
@@ -347,11 +423,17 @@
         title: meta.title,
         subtitle: summary
       });
-      block.subEl.title = t(harness === "claude" ? "js.settings.account.claude_slots_description" : "js.settings.account.codex_slots_description");
+      block.subEl.title = t(SLOTS_DESCRIPTION_KEY[harness] || SLOTS_DESCRIPTION_KEY.codex);
 
       const signActive = pending(slotSignIn) && slotSignIn.harness === harness;
-      const anySignActive = pending(slotSignIn);
-      if (signActive) {
+      const authAttempt = authItem ? authAttemptOf(authItem) : null;
+      const anySignActive = pending(slotSignIn) || !!authAttempt;
+      if (authAttempt) {
+        block.acts.append(h.busyPill(authAttempt.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
+        block.acts.append(h.ab(t("js.settings.account.cancel"),
+          () => changeHarnessAuth("harness-auth/cancel", {harness: authItem.harness, attempt: authAttempt.attempt}),
+          {disabled: harnessAuthBusy || authAttempt.state === "cancelling" || !authAttempt.attempt}));
+      } else if (signActive) {
         block.acts.append(h.busyPill(slotSignIn.state === "cancelling" ? "js.settings.account.cancelling" : "js.settings.account.signing_in"));
         block.acts.append(h.ab(t("js.settings.account.cancel"), () => changeSlot("slots/sign-in/cancel", {attempt: slotSignIn.attempt}), {
           disabled: slotSignIn.state === "cancelling" || !slotSignIn.attempt
@@ -367,9 +449,12 @@
             () => changeSlot("slots/sign-in/start", {harness, mode: "device_auth"}),
             {cls: "pri", disabled: slotBusy || anySignActive || !nav.status?.loopback_peer}));
         }
-        block.acts.append(h.ab(t("js.settings.account.slot_add_existing"),
-          () => showSlotAddEditor(harness),
-          {disabled: slotBusy || anySignActive}));
+        // An Antigravity slot is a managed home created by signing in; it has no importable folder.
+        if (harness !== "agy") {
+          block.acts.append(h.ab(t("js.settings.account.slot_add_existing"),
+            () => showSlotAddEditor(harness),
+            {disabled: slotBusy || anySignActive}));
+        }
       }
 
       if (renameState && renameState.harness === harness && !list.some(s => s.id === renameState.slotId)) {
@@ -407,6 +492,21 @@
         }
 
         const acts = el("div", "acc-row-act");
+        if (slot.id === "default" && authItem) {
+          const pill = authPillOf(authItem);
+          main.append(authItem.probing ? h.busyPill("js.settings.account.checking") : h.pill(t(pill.label), pill.tone, "", pill.tone === "ok"));
+          row.dataset.harnessAuth = authItem.harness;
+          if (!authAttempt) {
+            if (authItem.auth_required || !authItem.probed || authItem.status) {
+              acts.append(h.ab(t(authItem.auth_required ? "js.settings.account.sign_in_again" : "js.settings.account.sign_in"),
+                () => changeHarnessAuth("harness-auth/start", {harness: authItem.harness}),
+                {cls: "pri", icon: "l-external-link", disabled: harnessAuthBusy || anySignActive || !nav.status?.loopback_peer}));
+            }
+            acts.append(h.ab(t("js.settings.account.reverify"),
+              () => changeHarnessAuth("harness-auth/reverify", {harness: authItem.harness}),
+              {disabled: harnessAuthBusy || authItem.probing || !nav.status?.loopback_peer}));
+          }
+        }
         if (slot.id !== "default") {
           if (!isRenaming) {
             const rnBtn = h.ab(t("js.settings.account.slot_rename"), () => openRename(harness, slot), {disabled: slotBusy});
@@ -421,6 +521,9 @@
         block.kids.append(row);
       }
 
+      if (authAttempt && authAttempt.state !== "cancelling") {
+        block.kids.append(renderAuthDrawer(authItem.harness, authAttempt, preservedAuthPaste));
+      }
       if (signActive && slotSignIn.state !== "cancelling") {
         block.kids.append(renderSlotDrawer(harness, preservedPaste));
       }
@@ -429,11 +532,17 @@
       }
 
       let slotNotice = "", slotTone = "";
+      if (authItem) {
+        const an = harnessAuthNotice(authItem, authAttempt);
+        slotNotice = an.text;
+        slotTone = an.tone;
+      }
       if (slotSignIn?.harness === harness && slotSignIn.state === "failed" && !pending(slotSignIn)) {
         slotNotice = h.errorText(slotSignIn.reason, "js.settings.account.slot_login_failed");
         slotTone = "fail";
       } else if (slotSignIn?.harness === harness && slotSignIn.state === "cancelled") {
         slotNotice = t("js.settings.account.sign_in_cancelled");
+        slotTone = "";
       }
       if (slotError && (!slotErrorHarness || slotErrorHarness === harness)) {
         slotNotice = slotError;
@@ -443,26 +552,18 @@
       return block.root;
     }
 
+    // Fallback card for a harness_auth provider whose harness has no slot list.
     function renderSingleAuthBlock(item, preservedAuthPaste) {
       const harness = item.harness;
-      const activeAttempt = pending(harnessAuthSignIn) && harnessAuthSignIn.harness === harness
-        ? harnessAuthSignIn : (pending(item.sign_in) ? item.sign_in : null);
-      const lastAttempt = harnessAuthSignIn?.harness === harness ? harnessAuthSignIn : item.sign_in;
-      let pillLabel = "js.settings.account.status_unknown", pillTone = "unset";
-      if (item.auth_required) {
-        pillLabel = "js.settings.account.reauth_required";
-        pillTone = "fail";
-      } else if (item.probed && !item.status) {
-        pillLabel = "js.settings.account.signed_in";
-        pillTone = "ok";
-      }
+      const activeAttempt = authAttemptOf(item);
+      const pill = authPillOf(item);
       const block = h.providerBlock({
         rowName: "harness-auth-" + harness,
         iconClass: "ic-agy",
         monogram: (item.label || harness || "A").slice(0, 1).toUpperCase(),
         title: item.label || harness,
         tag: t("js.settings.account.single_slot_tag"),
-        subtitle: t(pillLabel)
+        subtitle: t(pill.label)
       });
       block.root.classList.toggle("account-configured", !!item.probed && !item.auth_required && !item.status && !activeAttempt);
 
@@ -484,7 +585,7 @@
 
       const row = el("div", "acc-row");
       const lead = append(el("div", "acc-lead"), h.pill(t("js.settings.account.single_tag"), "on"));
-      const statePill = item.probing ? h.busyPill("js.settings.account.checking") : h.pill(t(pillLabel), pillTone, "", pillTone === "ok");
+      const statePill = item.probing ? h.busyPill("js.settings.account.checking") : h.pill(t(pill.label), pill.tone, "", pill.tone === "ok");
       const main = append(el("div", "acc-row-main"),
         el("span", "acc-row-name", item.label || harness),
         statePill,
@@ -493,61 +594,29 @@
       block.kids.append(row);
 
       if (activeAttempt && activeAttempt.state !== "cancelling") {
-        const drawer = el("div", "acc-drawer account-signin-drawer");
-        if (activeAttempt.browser_error) drawer.append(h.message(t("js.settings.account.signin_browser_fallback"), "warn"));
-        drawer.append(h.message(t("js.settings.account.harness_auth_started")));
-        if (activeAttempt.authorize_url) {
-          drawer.append(buildLinkCopyRow(activeAttempt.authorize_url, t("js.settings.account.signin_url_label")));
-        }
-        if (activeAttempt.stdin_ready || activeAttempt.callback_ready || activeAttempt.authorize_url) {
-          const pForm = el("form", "account-form");
-          pForm.autocomplete = "off";
-          const pInp = el("input", "inp mono acc-inp");
-          pInp.id = "account-harness-auth-paste-" + harness;
-          pInp.dataset.harnessAuthPaste = "1";
-          pInp.dataset.attempt = activeAttempt.attempt || "";
-          pInp.spellcheck = false;
-          pInp.autocomplete = "off";
-          pInp.value = preservedAuthPaste;
-          const submit = h.ab(t("js.settings.account.signin_submit"), null, {cls: "solid", submit: true, disabled: harnessAuthBusy});
-          pForm.append(
-            h.field(t("js.settings.account.harness_auth_paste_label"), pInp, h.message(t("js.settings.account.harness_auth_paste_help"))),
-            append(el("div", "account-actions"), submit));
-          pForm.addEventListener("submit", event => {
-            event.preventDefault();
-            const val = pInp.value.trim();
-            if (!val || harnessAuthBusy) return;
-            pInp.value = "";
-            changeHarnessAuth("harness-auth/complete", {harness, attempt: activeAttempt.attempt, input: val});
-          });
-          drawer.append(pForm);
-        }
-        block.kids.append(drawer);
+        block.kids.append(renderAuthDrawer(harness, activeAttempt, preservedAuthPaste));
       }
-
-      let authNotice = "", authTone = "";
-      if (lastAttempt?.state === "failed" && !activeAttempt) {
-        authNotice = h.errorText(lastAttempt.reason, "js.settings.account.slot_login_failed");
-        authTone = "fail";
-      } else if (lastAttempt?.state === "cancelled" && !activeAttempt) {
-        authNotice = t("js.settings.account.sign_in_cancelled");
-      }
-      if (harnessAuthError) {
-        authNotice = harnessAuthError;
-        authTone = "fail";
-      }
-      h.setNotice(block.noticeSlot, authNotice, authTone);
+      const an = harnessAuthNotice(item, activeAttempt);
+      h.setNotice(block.noticeSlot, an.text, an.tone);
       return block.root;
     }
 
     function render() {
       const slotsMap = nav.status?.slots;
       const modesMap = nav.status?.slot_login_modes || {};
-      const harnesses = orderedHarnesses(slotsMap);
       const singleAuths = Array.isArray(nav.status?.harness_auth)
         ? nav.status.harness_auth.filter(item => item && (item.available || item.probed || item.auth_required || pending(item.sign_in)))
         : [];
-      const anyVisible = harnesses.length > 0 || singleAuths.length > 0;
+      // A harness card owns the default-login status of its harness_auth provider
+      // (Antigravity). Without slot data the provider keeps its standalone card.
+      const authFor = harness => singleAuths.find(item => item.harness === harness) || null;
+      const harnesses = orderedHarnesses(slotsMap).filter(harness => {
+        if (harness !== "agy") return true;
+        const list = Array.isArray(slotsMap[harness]) ? slotsMap[harness] : [];
+        return !!authFor(harness) || list.some(slot => slot && slot.id !== "default");
+      });
+      const standalone = singleAuths.filter(item => !harnesses.includes(item.harness));
+      const anyVisible = harnesses.length > 0 || standalone.length > 0;
       group.root.hidden = !anyVisible;
       if (!anyVisible) {
         group.body.replaceChildren();
@@ -564,9 +633,9 @@
       for (const harness of harnesses) {
         const list = Array.isArray(slotsMap[harness]) ? slotsMap[harness] : [];
         const modes = Array.isArray(modesMap[harness]) && modesMap[harness].length ? modesMap[harness] : ["browser"];
-        nodes.push(renderHarnessBlock(harness, list, modes, preservedPaste));
+        nodes.push(renderHarnessBlock(harness, list, modes, preservedPaste, authFor(harness), preservedAuthPaste));
       }
-      for (const item of singleAuths) {
+      for (const item of standalone) {
         nodes.push(renderSingleAuthBlock(item, preservedAuthPaste));
       }
       group.body.replaceChildren(...nodes);

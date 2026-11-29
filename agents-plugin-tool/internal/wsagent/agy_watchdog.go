@@ -205,10 +205,12 @@ func (c *conv) silenceTimerEnabled() bool {
 
 // newAgyLog is the worker log state of an agy process starting (or
 // rejoined) now: the locator considers only logs modified since then.
-func (c *conv) newAgyLog() *agyStallLog {
+// A named account slot's agy writes under its own gemini dir, so the log
+// directory follows rec's slot (rec may be newer than c.rec at a slot switch).
+func (c *conv) newAgyLog(rec Record) *agyStallLog {
 	dir := c.r.opts.AgyLogDir
 	if dir == "" {
-		dir = agyDefaultLogDir()
+		dir = agyLogDirFor(c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID))
 	}
 	return newAgyStallLog(dir, time.Now())
 }
@@ -219,7 +221,7 @@ func (c *conv) newAgyLog() *agyStallLog {
 // is not confirmation; the session logs one notice for it.
 func (c *conv) headerlessStall() bool {
 	if c.agyLog == nil {
-		c.agyLog = c.newAgyLog()
+		c.agyLog = c.newAgyLog(c.rec)
 	}
 	verdict, reason := c.agyLog.verdict(c.rec.SessionID, c.modelWaitBoundary)
 	switch verdict {

@@ -37,7 +37,7 @@ var (
 // SlotLoginHarnesses returns the harnesses currently enabled for account-slot
 // provisioning and topbar switching.
 func SlotLoginHarnesses() []string {
-	return []string{"codex", "claude"}
+	return []string{"codex", "claude", "agy"}
 }
 
 // SlotLoginModes returns the interactive sign-in modes supported by harness.
@@ -45,7 +45,7 @@ func SlotLoginModes(harness string) []SlotLoginMode {
 	switch harness {
 	case "codex":
 		return []SlotLoginMode{SlotLoginModeBrowser, SlotLoginModeDeviceAuth}
-	case "claude":
+	case "claude", "agy":
 		return []SlotLoginMode{SlotLoginModeBrowser}
 	default:
 		return nil
@@ -178,6 +178,8 @@ func SlotAuthReady(harness, configDir string) bool {
 			return false
 		}
 		return doc.OAuth != nil && (strings.TrimSpace(doc.OAuth.AccessToken) != "" || strings.TrimSpace(doc.OAuth.RefreshToken) != "")
+	case "agy":
+		return agySlotAuthReady(configDir)
 	case "pi-rpc":
 		raw, err := os.ReadFile(filepath.Join(configDir, "auth.json"))
 		if err != nil {

@@ -119,7 +119,7 @@ func CreateManagedSlotDir(cacheHome, harness, slotID string) (string, error) {
 
 // SupportedSlotHarness reports whether harness participates in config-dir account slots.
 func SupportedSlotHarness(harness string) bool {
-	return harness == "codex" || harness == "claude" || harness == "pi-rpc"
+	return harness == "codex" || harness == "claude" || harness == "pi-rpc" || harness == "agy"
 }
 
 // ValidAccountSlotID validates a caller-supplied account slot identifier.
@@ -627,8 +627,8 @@ func (r *AccountSlotRegistry) ActiveSlots() map[string]string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	_ = r.loadLocked(false)
-	out := make(map[string]string, 3)
-	for _, h := range []string{"codex", "claude", "pi-rpc"} {
+	out := make(map[string]string, 4)
+	for _, h := range []string{"codex", "claude", "pi-rpc", "agy"} {
 		out[h] = r.activeIDLocked(h)
 	}
 	return out
