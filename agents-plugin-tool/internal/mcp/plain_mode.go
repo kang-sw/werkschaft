@@ -17,6 +17,23 @@ import (
 // project_mode line, so the field is additive.
 const projectModePlain = "plain"
 
+// projectModePlainLine is the Session State line a plain-folder session
+// carries; the shipped playbooks branch on it.
+const projectModePlainLine = "project_mode: " + projectModePlain + " (this folder is not a Git repository: skip branch, commit, worktree, and review-watermark steps; git.* and worktree.* answer unsupported; `git init` promotes the folder in place)"
+
+// withProjectMode inserts the project_mode line right under the Session State
+// heading for a plain-folder session; a Git session's state is unchanged.
+func withProjectMode(state string, plain bool) string {
+	if !plain {
+		return state
+	}
+	const heading = "## Session State\n"
+	if !strings.HasPrefix(state, heading) {
+		return projectModePlainLine + "\n\n" + state
+	}
+	return heading + projectModePlainLine + "\n" + state[len(heading):]
+}
+
 // rootIsPlain reports whether root resolves as a plain folder, through the
 // cached wsstate resolution (no Git run on a warm hit).
 func (s *Server) rootIsPlain(root string) bool {

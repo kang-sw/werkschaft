@@ -124,6 +124,78 @@ func TestPlainFolderGitOnlyToolsAnswerUnsupported(t *testing.T) {
 	}
 }
 
+// plainGitOnlyPhrases are the Git-only banners and phrasing a plain-folder
+// manual or state must not carry.
+var plainGitOnlyPhrases = []string{"review-watermark:", "gitignored", "(gitignored)"}
+
+// TestPlainFolderWorkflowManualAndStateReportProjectMode pins project_mode:
+// plain in the FRESH-with-root and CONTINUE manuals and in workflow_state
+// (which stays byte-identical to the manual's Session State suffix), the
+// plain manuals guidance, and the absence of every Git-only banner; a Git
+// root carries no project_mode line.
+func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
+	root, server, _ := plainFolderServer(t, 903104)
+	t.Setenv("WS_RSRC_ROOT", filepath.Join("..", "..", "..", "agents-plugin", "rsrc"))
+
+	fresh := callToolWithKey(t, server, 1, freshBootstrapKey, "workflow_manual", map[string]any{"root": root})
+	key, _ := parseLoginResponse(t, callLogin(t, server, 2, root, nil))
+	continued := callToolWithKey(t, server, 3, key, "workflow_manual", nil)
+	for name, resp := range map[string]string{"FRESH": fresh, "CONTINUE": continued} {
+		if !strings.Contains(resp, "## Session State\n"+projectModePlainLine+"\n") {
+			t.Fatalf("plain %s workflow_manual lacks project_mode: plain under Session State: %s", name, resp)
+		}
+		if !strings.Contains(resp, manualsAuthoringGuidancePlain) {
+			t.Fatalf("plain %s workflow_manual lacks the plain manuals guidance: %s", name, resp)
+		}
+		for _, phrase := range plainGitOnlyPhrases {
+			if strings.Contains(resp, phrase) {
+				t.Fatalf("plain %s workflow_manual carries the Git-only %q: %s", name, phrase, resp)
+			}
+		}
+	}
+
+	state := callToolWithKey(t, server, 4, key, "workflow_state", nil)
+	if !strings.HasPrefix(state, "## Session State\n"+projectModePlainLine+"\n") {
+		t.Fatalf("plain workflow_state lacks project_mode: plain: %s", state)
+	}
+	if idx := strings.Index(continued, "## Session State\n"); idx < 0 || strings.TrimRight(continued[idx:], "\n") != strings.TrimRight(state, "\n") {
+		t.Fatalf("plain workflow_state is not the CONTINUE manual's Session State suffix:\nstate:\n%s\nmanual:\n%s", state, continued)
+	}
+
+	initGit(t, root)
+	if resp := callToolWithKey(t, server, 5, key, "workflow_state", nil); strings.Contains(resp, "project_mode:") {
+		t.Fatalf("workflow_state after git init still reports project_mode: %s", resp)
+	}
+	if resp := callToolWithKey(t, server, 6, key, "workflow_manual", nil); strings.Contains(resp, "project_mode:") || !strings.Contains(resp, manualsAuthoringGuidance) {
+		t.Fatalf("workflow_manual after git init = %s", resp)
+	}
+}
+
+func TestWithProjectModeLeavesGitStateUnchanged(t *testing.T) {
+	state := renderSessionState(sessionRecord{})
+	if got := withProjectMode(state, false); got != state {
+		t.Fatalf("withProjectMode(git) changed the state:\n%s", got)
+	}
+	if got := withProjectMode(state, true); !strings.HasPrefix(got, "## Session State\n"+projectModePlainLine+"\n") || !strings.HasSuffix(got, strings.TrimPrefix(state, "## Session State\n")) {
+		t.Fatalf("withProjectMode(plain) = %q", got)
+	}
+}
+
+func TestPlainFolderOversizeNoteChallengeDropsGitignored(t *testing.T) {
+	_, server, key := plainFolderServer(t, 903105)
+	long := strings.Repeat("x", noteOversizeThreshold)
+	for i, layer := range []string{"worktree", "clone"} {
+		resp := callToolWithKey(t, server, 50+i, key, "note.write", map[string]any{
+			"layer":  layer,
+			"reason": "the folder's other sessions need it",
+			"notes":  []any{map[string]any{"key": "plain.big." + layer, "value": long, "priority": 1}},
+		})
+		if !strings.Contains(resp, "Large note") || strings.Contains(resp, "gitignored") {
+			t.Fatalf("oversize note.write layer %s in a plain folder = %s", layer, resp)
+		}
+	}
+}
+
 func TestPlainFolderTicketsAcquireAndReleaseExplainNoIndex(t *testing.T) {
 	_, server, key := plainFolderServer(t, 903101)
 	for i, tool := range []string{"tickets.acquire", "tickets.release"} {

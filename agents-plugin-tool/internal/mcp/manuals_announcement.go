@@ -19,6 +19,14 @@ const manualsAuthoringGuidance = "Shared project procedures (build, deploy, env 
 	"`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)\n" +
 	"out of tracked manuals — write them to a sibling `*.local.md` (gitignored)."
 
+// manualsAuthoringGuidancePlain is manualsAuthoringGuidance for a plain folder
+// (no Git repository): nothing is tracked or gitignored there, so the
+// local/shared split drops the Git-only phrasing.
+const manualsAuthoringGuidancePlain = "Shared project procedures (build, deploy, env setup, …) live here: one markdown\n" +
+	"file per procedure under `ai-docs/manuals/`, each opening with a one-line\n" +
+	"`summary:` frontmatter. Keep machine-local details (credentials, IPs, hostnames)\n" +
+	"out of shared manuals — write them to a sibling `*.local.md`."
+
 // computeManuals computes the always-on ambient "# Manuals" block: the header,
 // the fixed manualsAuthoringGuidance paragraph, then one line per manual under
 // ai-docs/manuals/ (or a "- (none yet)" placeholder when none exist yet). The
@@ -40,6 +48,11 @@ const manualsAuthoringGuidance = "Shared project procedures (build, deploy, env 
 // already marks it machine-local, and nagging a gitignored creds/IP file to add
 // frontmatter would be wrong.
 func computeManuals(root string) string {
+	return computeManualsFor(root, false)
+}
+
+// computeManualsFor is computeManuals with the plain-folder guidance variant.
+func computeManualsFor(root string, plain bool) string {
 	manuals, err := wsdoc.ManualsList(root)
 	if err != nil {
 		return ""
@@ -47,7 +60,11 @@ func computeManuals(root string) string {
 
 	var sb strings.Builder
 	sb.WriteString("# Manuals\n")
-	sb.WriteString(manualsAuthoringGuidance)
+	if plain {
+		sb.WriteString(manualsAuthoringGuidancePlain)
+	} else {
+		sb.WriteString(manualsAuthoringGuidance)
+	}
 	sb.WriteString("\n")
 	if len(manuals) == 0 {
 		sb.WriteString("- (none yet)\n")
