@@ -197,7 +197,9 @@ func TestPiRPCOneShotEnvKeepsHostHomeAndDropsWSVariables(t *testing.T) {
 	env := pirpcOneShotEnv([]string{
 		"PATH=/bin", "PI_CODING_AGENT_DIR=/host/pi", "PI_OTHER=1", "WS_MCP_SESSION_TOKEN=secret", "WS_MCP_HARNESS=x", "HOME=/h",
 	})
-	for _, want := range []string{"PATH=/bin", "HOME=/h", "PI_CODING_AGENT_DIR=" + filepath.Clean("/host/pi"), "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0"} {
+	// The host's value passes through verbatim (no filepath.Clean, which would
+	// rewrite "/host/pi" to "\host\pi" on Windows).
+	for _, want := range []string{"PATH=/bin", "HOME=/h", "PI_CODING_AGENT_DIR=/host/pi", "PI_SKIP_VERSION_CHECK=1", "PI_TELEMETRY=0"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("env %q lacks %s", env, want)
 		}

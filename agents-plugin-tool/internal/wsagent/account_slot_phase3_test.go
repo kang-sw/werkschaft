@@ -450,9 +450,7 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 		if starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
 			t.Fatalf("deferred cold-restart spec = %+v, want slot B fresh session", starts[1])
 		}
-		if rec := runner.conv(id).record(); rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "" {
-			t.Fatalf("record after deferred cold-restart = %+v", rec)
-		}
+		waitSlotRecord(t, runner, id, "slot-b", "record after deferred cold-restart")
 
 		// Now queue back to default and verify /clear in kickInput forces cold-restart.
 		if _, err := runner.QueueConversationAccountSlot(id, wscred.DefaultAccountSlotID); err != nil {
@@ -467,8 +465,6 @@ func TestPhase3Claude2aSuccess2bFallbackAndQueuedColdRestart(t *testing.T) {
 			starts, _, _ := b.snapshot()
 			return len(starts) == 3
 		})
-		if rec := runner.conv(id).record(); wscred.NormalizeAccountSlotID(rec.AccountSlotID) != wscred.DefaultAccountSlotID || rec.PendingAccountSlotID != "" {
-			t.Fatalf("record after /clear = %+v", rec)
-		}
+		waitSlotRecord(t, runner, id, wscred.DefaultAccountSlotID, "record after /clear")
 	})
 }

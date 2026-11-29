@@ -78,10 +78,13 @@ func TestLoginBridgeSourceContract(t *testing.T) {
 	}
 }
 
-// bridgeHarness drives the bridge under node with a fake Pi runtime.
+// bridgeHarness drives the bridge under node with a fake Pi runtime. The
+// bridge path is imported as a file: URL; a bare Windows path (C:\...) is read
+// by the ESM loader as a URL with scheme "c:" and rejected.
 const bridgeHarness = `
+import { pathToFileURL } from "node:url";
 const [, , bridge, scenario] = process.argv;
-const mod = await import(bridge);
+const mod = await import(pathToFileURL(bridge).href);
 const frames = [];
 let handler;
 mod.default({ on: (n, h) => { if (n === "session_start") handler = h; } });
@@ -150,6 +153,8 @@ func runBridgeHarness(t *testing.T, scenario string, env ...string) (exit int, f
 	if err != nil {
 		t.Fatal(err)
 	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +180,7 @@ func runBridgeHarness(t *testing.T, scenario string, env ...string) (exit int, f
 		Frames []string `json:"frames"`
 	}
 	if err := json.Unmarshal([]byte(line), &res); err != nil {
-		t.Fatalf("harness output %q: %v", line, err)
+		t.Fatalf("harness output %q: %v; stderr: %s", line, err, stderr.String())
 	}
 	return res.Exit, res.Frames
 }
