@@ -181,6 +181,9 @@ func (c *conv) seedSpawnRows() {
 	if c.r.opts.spawnListed != nil {
 		c.r.opts.spawnListed(c.rec.ReplyID)
 	}
+	// The rows go in as one batch: collecting them first changes nothing, as
+	// the loop reads no state the events change.
+	var events []wslive.Event
 	// Retained name check: a Pi child row's live agent id carries the pi: prefix in
 	// snapshots older daemons wrote (TestAgentSpawnHostedWorkerRows).
 	for _, st := range SpawnTree(ParentRef{Kind: kind, ReplyID: c.rec.ReplyID}, c.r.Children) {
@@ -202,11 +205,10 @@ func (c *conv) seedSpawnRows() {
 					st.Compactions, st.CompactOrigin = row.Compactions, row.CompactOrigin
 				}
 			}
-			for _, ev := range SpawnAgentEvents(st, rec.WSKey) {
-				c.live.applyQuiet(ev)
-			}
+			events = append(events, SpawnAgentEvents(st, rec.WSKey)...)
 		}
 	}
+	c.live.applyQuietBatch(events)
 }
 
 // wakeSpawnParents never waits on another conversation's loop. A parent
