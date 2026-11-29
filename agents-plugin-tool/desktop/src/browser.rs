@@ -120,6 +120,9 @@ impl<R: Runtime> Job<R> {
         match self {
             Job::Request(_, Request::SetBounds { id, .. }) => batch::Slot::Bounds(id.clone()),
             Job::Request(_, Request::SetVisible { id, visible }) => batch::Slot::Visible(id.clone(), *visible),
+            // An open evicts the least recently used child, and a placement
+            // touches its child: none may move across it, whichever child.
+            Job::Request(_, Request::Open { .. }) => batch::Slot::FenceAll,
             Job::Request(_, request) => batch::Slot::Fence(request.id().to_owned()),
             Job::CloseAll => batch::Slot::FenceAll,
             Job::Seen { .. } | Job::Flags { .. } => batch::Slot::Free,
@@ -396,17 +399,20 @@ impl<R: Runtime> Worker<R> {
                 }
             }
             Job::CloseAll => {
-                let mut window = None;
+                let mut back = None;
                 for (_, child) in self.pool.drain() {
                     if child.shown == Some(true) {
-                        window = Some(child.owner.window.clone());
+                        // Read before the first close of a shown child.
+                        let window = child.owner.window.clone();
+                        let focused = back.as_ref().map_or_else(|| chrome::was_focused(&window), |b: &(_, bool)| b.1);
+                        back = Some((window, focused));
                     }
                     self.retire(child, "closed");
                 }
                 // Input returns to the dashboard once, not once per child, and
                 // only if a shown child could have held it.
-                if let Some(window) = window {
-                    chrome::refocus(&window);
+                if let Some((window, focused)) = back {
+                    chrome::refocus(&window, focused);
                 }
             }
         }
@@ -430,9 +436,10 @@ impl<R: Runtime> Worker<R> {
                 if self.owned(owner, &id).is_some() {
                     if let Some(child) = self.pool.remove(&id) {
                         let was_shown = child.shown == Some(true);
+                        let focused = was_shown && chrome::was_focused(&owner.window);
                         self.retire(child, "closed");
                         if was_shown {
-                            chrome::refocus(&owner.window);
+                            chrome::refocus(&owner.window, focused);
                         }
                     }
                 }
@@ -509,9 +516,10 @@ impl<R: Runtime> Worker<R> {
         );
         if let Some((_, oldest)) = evicted {
             let was_shown = oldest.shown == Some(true);
+            let focused = was_shown && chrome::was_focused(&owner.window);
             self.retire(oldest, "evicted");
             if was_shown {
-                chrome::refocus(&owner.window);
+                chrome::refocus(&owner.window, focused);
             }
         }
         if let Some(child) = self.pool.peek_mut(&id) {
@@ -583,9 +591,12 @@ impl<R: Runtime> Worker<R> {
     fn set_visible(&mut self, owner: &Owner<R>, id: &str, visible: bool) {
         if let Some(child) = self.owned(owner, id) {
             child.visible = visible;
-            // Only a child that was shown and now hides could have held input.
+            // Only a child that was shown and now hides could have held input;
+            // the window's focus is read before the hide.
+            let hiding = child.shown == Some(true) && !child.asked();
+            let focused = hiding && chrome::was_focused(&owner.window);
             if apply_visibility(child, Instant::now()) == Some(false) {
-                chrome::refocus(&owner.window);
+                chrome::refocus(&owner.window, focused);
             }
         }
     }
@@ -730,8 +741,10 @@ fn apply_visibility<R: Runtime>(child: &mut Child<R>, now: Instant) -> Option<bo
         child.idle_since.get_or_insert(now);
     }
     let change = batch::visibility_change(child.shown, want)?;
+    // Recorded only once applied, so a failure is tried again.
+    let applied = if change { child.webview.show() } else { child.webview.hide() };
+    applied.ok()?;
     child.shown = Some(change);
-    let _ = if change { child.webview.show() } else { child.webview.hide() };
     Some(change)
 }
 

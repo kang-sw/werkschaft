@@ -124,8 +124,10 @@ pub fn focus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
 /// window: on macOS that is `makeKeyAndOrderFront` and activating the app,
 /// which steals focus from another app and fights a full-screen Space
 /// transition. A webview's focus is only the window's first responder.
-pub fn refocus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
-    if !refocuses(window.is_focused().ok()) {
+/// `was_focused` is `is_focused` read before the hide or close: afterwards,
+/// Windows reports the loss of focus asynchronously and the read races.
+pub fn refocus<R: tauri::Runtime>(window: &WebviewWindow<R>, was_focused: bool) {
+    if !was_focused {
         return;
     }
     if let Some(webview) = tauri::Manager::get_webview(window, window.label()) {
@@ -133,8 +135,13 @@ pub fn refocus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
     }
 }
 
-/// Whether `refocus` acts, given the window's focus as read (`None` when
-/// unreadable): only for a window known to be focused.
+/// Whether the window is focused now, for `refocus` after a hide or close:
+/// read it before. Only a window known to be focused counts.
+pub fn was_focused<R: tauri::Runtime>(window: &WebviewWindow<R>) -> bool {
+    refocuses(window.is_focused().ok())
+}
+
+/// Whether a focus as read (`None` when unreadable) is a focused window.
 fn refocuses(focused: Option<bool>) -> bool {
     focused.unwrap_or(false)
 }
@@ -216,6 +223,7 @@ mod tests {
         let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
             .build()
             .unwrap();
-        super::refocus(&window);
+        super::refocus(&window, false);
+        super::refocus(&window, super::was_focused(&window));
     }
 }

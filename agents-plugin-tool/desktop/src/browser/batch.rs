@@ -4,8 +4,9 @@
 // applies them, each a main-thread round trip. Drained in one batch, only the
 // latest bounds and the latest visibility of each child are applied.
 //
-// A structural job of a child (open, navigate, history, reload, close) is a
-// fence for that child, and closing them all is one for every child: no
+// A structural job of a child (navigate, history, reload, close) is a fence for
+// that child, and opening one (which may evict another) or closing them all is
+// one for every child: no
 // placement moves across a fence, so a placement meant for one child is never
 // applied to the next one under the same id, nor before the child exists.
 // Other jobs (the engine's own reports) keep their place and fence nothing.
@@ -165,6 +166,16 @@ mod tests {
         // Another child's structural job fences only that child.
         let got = run(&[J::B("a", 1), J::Nav("b"), J::B("a", 2)]);
         assert_eq!(got, [J::Nav("b"), J::B("a", 2)]);
+    }
+
+    // An open evicts the least recently used child and every placement touches
+    // its child, so the order of the two decides who is evicted.
+    #[test]
+    fn a_global_fence_keeps_every_childs_placement_before_it() {
+        let got = run(&[J::V("a", true), J::All, J::B("a", 1)]);
+        assert_eq!(got, [J::V("a", true), J::All, J::B("a", 1)]);
+        let got = run(&[J::B("a", 1), J::V("a", true), J::All, J::B("a", 2), J::V("a", true)]);
+        assert_eq!(got, [J::B("a", 1), J::V("a", true), J::All, J::B("a", 2), J::V("a", true)]);
     }
 
     #[test]

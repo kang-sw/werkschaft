@@ -339,6 +339,12 @@ fn the_browser_never_focuses_the_window() {
 }
 
 #[test]
+fn an_open_is_a_fence_for_every_child() {
+    let source = include_str!("../browser.rs");
+    assert!(source.contains("Request::Open { .. }) => batch::Slot::FenceAll"));
+}
+
+#[test]
 fn a_history_move_is_looked_at_again_only_after_it_settles() {
     let Some((mut worker, _inbox)) = ready() else {
         return;
