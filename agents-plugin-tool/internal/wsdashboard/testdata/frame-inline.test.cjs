@@ -115,18 +115,19 @@ test('frames.js mounts the inlined srcdoc with the sandbox unchanged and never a
 
 // mountSlice's one-time cold wait, run from the real dashboard-frames.js.
 function sliceCtx(wait) {
-  const mounted = [], timers = [];
+  const mounted = [], timers = [], posts = [];
   const context = {
+    frames: [],
     shHidden: false, shStaged: false, mountList: [], mountTask: false, mountTimer: 0, mountGen: 0, frameSizes: new Map(), frameSizeFrame: 0,
     performance: { now: () => 0 }, setTimeout(fn) { timers.push(fn); return timers.length; }, clearTimeout() {}, cancelAnimationFrame() {},
     frameShown: () => true, frameNear: () => true, mountFrame(p) { mounted.push(p); }, frameInlineWait: wait,
-    q: () => [], postDoc() {}, frameReveal() {},
+    q() { return context.frames; }, postDoc(f, m) { posts.push([f, m.wbDoc, m.paused]); }, frameReveal() {},
   };
   vm.createContext(context);
   const src = readAssetSource('wsdashboard', 'dashboard-frames.js');
   const fn = (n) => src.match(new RegExp('\\n  function ' + n + '\\([\\s\\S]*?\\n  \\}\\n'))[0];
   vm.runInContext(fn('mountSlice') + fn('pauseDocFrames'), context);
-  return { context, mounted, timers };
+  return { context, mounted, timers, posts };
 }
 
 test('mountSlice waits once for cold frame assets, then mounts whether the fetch worked or failed', async () => {
@@ -145,8 +146,10 @@ test('mountSlice waits once for cold frame assets, then mounts whether the fetch
 });
 
 test('a hide during the cold wait drops the list and the stale resume starts nothing', async () => {
-  let release;
-  const { context, mounted } = sliceCtx(() => new Promise((res) => { release = res; }));
+  // Only the first ask is cold; with the mountGen guard removed the stale
+  // resume would see a warm cache and mount the show's list ('c') itself.
+  let release, asks = 0;
+  const { context, mounted } = sliceCtx(() => (++asks === 1 ? new Promise((res) => { release = res; }) : null));
   context.mountList = ['a'];
   context.mountSlice();
   context.shHidden = true; context.pauseDocFrames(true);
@@ -155,5 +158,30 @@ test('a hide during the cold wait drops the list and the stale resume starts not
   release();
   await tick();
   assert.deepEqual(mounted, [], 'the stale callback does not run a second slice chain');
+  assert.equal(asks, 1, 'the stale callback never asked again');
   assert.equal(context.mountList.length, 1, 'the new list is untouched by the stale callback');
+  context.mountSlice();
+  assert.deepEqual(mounted, ['c'], "the show's own chain mounts its list exactly once");
+});
+
+test('a show asks every live frame to report its height, even one that missed the pause', () => {
+  const { context, posts } = sliceCtx(() => null);
+  const loading = { id: 'loading' }, paused = { id: 'paused' };
+  context.frames = [loading, paused];
+  context.pauseDocFrames(true);
+  assert.deepEqual(posts.map((p) => p[1] + ':' + p[2]), ['pause:true', 'pause:true'], 'a hide only pauses');
+  posts.length = 0;
+  context.pauseDocFrames(false);
+  assert.deepEqual(posts.map((p) => [p[0].id, p[1]]),
+    [['loading', 'pause'], ['loading', 'size'], ['paused', 'pause'], ['paused', 'size']],
+    'each frame gets pause:false then a size request, paused or not');
+});
+
+test('fetched asset text with replacement patterns is inlined verbatim', async () => {
+  const body = 'var a="$$ $& $` $\' $1";';
+  const { window } = load({ [CSS]: { type: 'text/css', body: 'p::after{content:"$$ $& $`"}' }, [JS]: { type: 'text/javascript', body } });
+  window.wbFrameSrcdoc(SRCDOC); await tick(); await tick();
+  const out = window.wbFrameSrcdoc(SRCDOC);
+  assert.ok(out.includes('<script>' + body + '</script>'), 'script text is not treated as a replacement pattern');
+  assert.ok(out.includes('<style>p::after{content:"$$ $& $`"}</style>'), 'style text is not treated as a replacement pattern');
 });

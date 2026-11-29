@@ -38,7 +38,7 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
   assert.deepEqual(cancelled,[7]); assert.equal(context.mountList.length,0); assert.equal(context.mountTask,false); assert.equal(context.frameSizes.size,0);
   assert.deepEqual(posts.slice(-1),[['NEW','pause',true]],'the surviving frame is told to pause');
   context.shHidden=false; context.pauseDocFrames(false);
-  assert.deepEqual(posts.slice(-1),[['NEW','pause',false]],'and to resume on show'); assert.equal(root.children[0],next,'a show remounts nothing');
+  assert.deepEqual(posts.slice(-2),[['NEW','pause',false],['NEW','size',undefined]],'and to resume and report its height on show'); assert.equal(root.children[0],next,'a show remounts nothing');
   timers.forEach(fn=>fn()); assert.equal(root.children.length,1,'stale fallback cannot revive OLD or hide NEW');
 });
 

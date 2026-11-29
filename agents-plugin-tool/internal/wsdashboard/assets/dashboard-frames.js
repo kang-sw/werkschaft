@@ -265,7 +265,13 @@
       q("iframe.doc-frame").forEach(function (f) { if (f.wbNext) frameReveal(f); });
       frameSizes.clear();
     }
-    q("iframe.doc-frame[data-srcdoc]").forEach(function (f) { postDoc(f, { wbDoc: "pause", paused: paused }); });
+    q("iframe.doc-frame[data-srcdoc]").forEach(function (f) {
+      postDoc(f, { wbDoc: "pause", paused: paused });
+      // A frame still loading at the hide missed the pause, and its first
+      // height report was dropped while hidden; the show asks every frame to
+      // report again whether or not it was paused.
+      if (!paused) postDoc(f, { wbDoc: "size" });
+    });
   }
   // unmountFrame replaces frame f with its placeholder, mountFrame's
   // inverse, and returns it: the same attributes, the sandbox tokens back
