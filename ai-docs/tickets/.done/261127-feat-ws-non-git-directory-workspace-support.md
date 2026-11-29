@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 2bd2aed869dbfd31
 sage-review-completeness-reviewed: 2bd2aed869dbfd31
+completed: 2026-11-29
 ---
 
 # Non-Git Directory First-Class Workspace Support
@@ -340,6 +341,66 @@ primitives explicit and preserving seamless promotion when `.rgit` runs
      negative cases: a corrupt or unsafe Git directory still fails, and
      `git.merge` / worktree acquisition stay Git-only.
 
+### Result (09b7e0b82) - 2026-11-29
+
+- **Landed:** `09b7e0b82` (spine), `e8250333d`, `3b0e77c41`, `e7df4949c`,
+  `878c30419`, `98f603ba3`, `d4b95b05e`.
+- **`wsstate` plain fallback** (`wsstate/plain.go`, `paths.go`):
+  - A folder resolves as plain only on Git's explicit diagnostic: exit 128
+    plus the C-locale `fatal: not a git repository (or any` prefix.
+  - The probe runs only on the Git failure path, so existing Git roots keep
+    their keys and errors byte for byte (T0).
+  - A folder whose own `.git` Git skipped, a dangling gitfile, dubious
+    ownership, a bare repository, or a non-directory all keep the original
+    fail-loud error.
+  - Key: `shortHash(canonicalPath(folder))`, laid out as a main checkout
+    (`(1896)`), so `git init` yields the identical `ProjectKey` /
+    `WorktreeKey`.
+  - Cache (`(1897)`): a `.git` appearing drops the entry, and the entry is
+    re-probed after a 30 s TTL. `ForgetPlainRoot` serves the `.rgit` hook.
+  - `Layout.Plain` is held in memory only (`(1899)`).
+- **MCP setup roots:**
+  - `canonicalSetupRoot` tries the Git top level first and falls back to the
+    plain canonical path only for an absolute root.
+  - It now serves `handleLeadLogin`, FRESH `workflow_manual`, `MintLead` /
+    `LeadRoot`, the runner lead spawn, and `playbook.render`
+    `root_override`.
+  - `canonicalGitRoot` stays strict for `git.merge` and worktree
+    acquisition.
+- **Dashboard:**
+  - A plain folder's bar now carries `.rnew` (`data-root` is the folder,
+    `data-branch` is empty). A repository's bar carries none.
+  - `handleWorkspaceGitInit` calls `wsstate.ForgetPlainRoot` and drops the
+    folder's memoized "no repository" `railFallbacks` entries, so sessions
+    registered while the folder was plain find the new repository (review
+    fix in `d4b95b05e`).
+- **Hosted harness survey (design-review follow-up):**
+  - A read-only survey of Claude, Codex, AgY, Pi, and werk found no git exec
+    and no `.git` writes in `wsagent`. Only the `LeadRoot` gate blocked plain
+    folders.
+  - Codex app-server trust prompting in a plain folder was not exercised and
+    is a manual smoke item.
+- **Verification:**
+  - `wsstate` tests (`plain_test.go`): key stability, symlink
+    normalization, both cache invalidations, and the negative cases.
+  - `TestGitInitPromotionKeepsStateKeys`: keys stay equal across
+    `git init`.
+  - `TestMintLeadAcceptsAPlainFolderButNotABrokenRepository` and
+    `TestDashboardGitInitUnbornRailAndSpawnEligibility`.
+  - `TestPlainFolderRunnerCreatesLeadSession`: the runner with the
+    production `AgentKeyStore` roots the session at the folder, and a broken
+    repository never opens.
+  - `TestPlainFolderPlaybookRenderRootOverrideBindsPlainFolder` and
+    `TestPlainFolderGitOnlyToolsAnswerUnsupported`, which includes
+    `git.merge` and `worktree.acquire`.
+  - `TestRailMarkupHostedSessions` and `TestGitInitRailMarkup`.
+  - `TestGitInitBrowser` passes in light and dark themes, with
+    `WS_PLAYWRIGHT_MODULE` set to the cached Playwright.
+- **Decision:** a subfolder of a broken ancestor repository (an invalid
+  `.git` that Git skips while searching upward) still resolves as plain,
+  because Git itself reports "not a git repository" there. This is an
+  accepted limitation, recorded as a minor review finding.
+
 ### Phase 2: `worktree` / `@worktree` Note & Mailbox Scopes and `note.query()` Symmetry
 
 *Depends on Phase 1 `wsstate` plain-folder resolution.*
@@ -361,6 +422,30 @@ primitives explicit and preserving seamless promotion when `.rgit` runs
      `wsnote.ComputeIn`, `@worktree` mailbox send/recv, and `git.*` /
      `worktree.*` unsupported notices in plain directories.
 
+### Result (71f6574e1) - 2026-11-29
+
+- **Unsupported notice:** one dispatcher gate (`plainGitOnlyRefusal`,
+  `mcp/plain_mode.go`) answers every `git.*` / `worktree.*` call rooted in a
+  plain folder with an explicit notice. The notice names `project_mode: plain`
+  and says `git init` promotes the folder.
+  - The gate runs after argument validation, so a call needs schema-valid
+    arguments to reach it.
+  - A root that fails to resolve falls through to the handler's own error.
+- **Note layers and mailbox:** under `(1898)` the plain worktree and clone
+  layers both resolve through the Phase 1 `wsstate` fallback.
+  - `searchNoteLayers` keeps its fail-loud contract, with no special-case
+    degrade.
+  - Mailbox `@worktree` / `@clone` scopes already go through `wsstate` and
+    needed only test coverage.
+  - In a plain folder, `wsnote.ComputeIn`'s cleanup warning degrades silently.
+- **Verification:** these tests pass:
+  - `TestPlainFolderNoteLayersQueryAndSurviveGitInit`: multi-layer
+    `note.query`, and a clone-layer note still readable after `git init`.
+  - `TestPlainFolderMailboxWorktreeScopeDelivers`.
+  - `TestPlainFolderGitOnlyToolsAnswerUnsupported`: `git.status`, `git.log`,
+    `git.merge`, `worktree.list`, and `worktree.acquire` are refused, and
+    `git.status` works again after `git init`.
+
 ### Phase 3: Plain-FS `tickets.move` / `tickets.close` Fallback and Partial-Overwrite Fix
 
 *Depends on Phase 1 plain-directory detection.*
@@ -380,6 +465,46 @@ primitives explicit and preserving seamless promotion when `.rgit` runs
    - Regression tests proving failed moves never leave partial disk mutations,
      plus plain-directory `tickets.move`, `tickets.close`, `tickets.acquire`,
      and `tickets.release` coverage.
+
+### Result (31f444e2e) - 2026-11-29
+
+- **Landed:** `31f444e2e`, plus a review follow-up in `d4b95b05e` and test
+  updates in `e7df4949c` and `d55014d91`.
+- **Plain move and close:** `TicketsClose` / `TicketsMove` take an explicit
+  `Plain` option, which the MCP handlers resolve through
+  `wsstate.IsPlainFolder`.
+  - In a plain folder they move with `os.Rename` and never call git.
+  - Decision: `Plain` is set by the caller instead of wsdoc detecting it.
+    Existing wsdoc tests run mock runners in non-Git temp dirs and pin exact
+    git call counts, so self-detection would have rerouted them.
+- **Partial-overwrite fix:**
+  - A read-only destination pre-flight refuses an occupied status path
+    before any write.
+  - When a move fails after its writes, an unscoped call restores (and in
+    Git re-stages) the ticket's original bytes.
+  - A scoped call keeps its partial-mutation notice. The notice is also
+    returned when a restore fails, or when the Resolution append fails after
+    the close date was written.
+- **Leases and occupied root:**
+  - `tickets.move` skips `guardOccupiedRoot` in a plain folder.
+  - `tickets.close` drops its merge and review nudges there.
+  - `tickets.acquire` / `tickets.release` answer `status: ok` with an
+    explanation that the folder has no ticket ownership index.
+- **Verification:** these tests pass:
+  - `TestPlainTicketsCloseRenamesWithoutGit`,
+    `TestPlainTicketsMoveRenamesWithoutGit`,
+    `TestPlainTicketsMutationRefusesOccupiedDestinationBeforeWriting`, and
+    `TestPlainTicketsCloseRollsBackWhenRenameFails`. The last one: a
+    read-only `.done`, the original bytes restored, no notice, and no git
+    call.
+  - `wsdoc/tickets_scope_test.go`: rollback and notice coverage for the Git
+    scoped and unscoped paths.
+  - `TestPlainFolderTicketsMoveAndCloseRenameWithoutGit` (MCP) and
+    `TestPlainFolderTicketsAcquireAndReleaseExplainNoIndex`.
+  - `TestTicketsCloseDeliversPartialMutationNoticeOverMCP` and
+    `TestTicketsCloseCLIDeliversPartialMutationNotice`. Both now reach the
+    post-write branch through a read-only `.done`, since the pre-flight
+    refuses an occupied path.
 
 ### Phase 4: `project_mode: plain`, Nudge Suppression, Playbooks, and wsflow Mirroring
 
@@ -449,3 +574,88 @@ needs Phase 1 and item 2. Phases 2 and 3 are independent of each other.*
      `.rgit` test proving a dismissed plain folder stays dismissed after
      `git init`, with the plain row left intact. Run
      `frontend-bootstrap-prompt.test.js` and the `wsi18n` package tests (`i18n_test.go`, `keys_test.go`).
+
+### Result (a1a24dbc5) - 2026-11-29
+
+- **Landed:** `6e4704a5a` (item 1), `2d0017f35` (item 2), and `a1a24dbc5`
+  (item 3), plus a lite-review follow-up in `d4b95b05e`.
+- **`project_mode: plain` (item 1):**
+  - `workflow_manual` (FRESH-with-root and CONTINUE), `workflow_state`, and
+    the hosted session-state render carry a `project_mode: plain` line under
+    `## Session State` for a plain folder.
+  - The line is additive: Git roots render byte-identically to before, and
+    `workflow_state` stays the exact suffix of the CONTINUE manual.
+  - In plain mode these are skipped: the occupied-root banner, the
+    review-watermark checkpoint nudge (also on mode entry and
+    `route.resolve_implement`), and the review-track nudge.
+  - The Manuals guidance and the oversize-note challenge drop their Git-only
+    "gitignored" phrasing. Repo-layer oversize advice keeps "tracked manual",
+    because the ticket scopes the suppression to "gitignored" only.
+  - Decision: `notesCleanupWarning` is left unchanged. Its `git rev-parse`
+    fails in a plain folder and it returns empty, so it degrades silently
+    rather than misleading.
+- **Playbooks and wsflow (item 2):**
+  - `lead-workflow-manual` gets a plain branch:
+    - skip every branch, commit, merge, and worktree step;
+    - report `lead-review` diff mode and `lead-ship` as unsupported, naming
+      `git init` as the promotion path. This is stated once in the
+      always-loaded `### Git` section (skill-authoring non-redundancy).
+  - `lead-delegate`: the executor reports changed paths instead of
+    committing.
+  - `lead-bootstrap`: skips the `.gitignore`, commit, and ticket-index steps.
+  - Decision: `delegate-implementer` also gets a one-paragraph plain
+    carve-out, beyond the three named playbooks. Its unconditional commit
+    step would otherwise hit `git.commit`'s plain refusal mid-run.
+  - The wsflow rsrc mirror, the manifest, and the harness-wording goldens
+    are regenerated.
+- **Bootstrap card (item 3):**
+  - For a `gitNoRepo` badge on a plain folder, `bootstrapTopLevel` returns
+    the canonical folder, `badge.At`, and a namespaced `plain:<ProjectKey>`
+    dismissal key. `gitPending` returns no prompt and `gitFailed` is
+    unchanged.
+  - Decision: a `gitFailed` badge that carries a TopLevel (the existing
+    unborn-HEAD case) still shows the card, as before.
+  - `handleBootstrapDismiss` persists the plain key through wsmeta instead
+    of answering 409.
+  - After a successful `git init`, `carryPlainBootstrapDismissal` inserts
+    the `<root>/.git` key into the store and the in-memory map, keeps the
+    plain row, and invalidates the root's check.
+  - Review follow-up (`d4b95b05e`): `git init` also drops the
+    `railFallbacks` memo, so a session registered while the folder was plain
+    resolves to the carried key.
+  - `js.bootstrap.body` / `js.bootstrap.dismiss` are reworded to
+    project-neutral phrasing in all 11 locales, with no new keys. The JS
+    header and Go doc comments now match.
+- **Verification:**
+  - MCP: `TestPlainFolderWorkflowManualAndStateReportProjectMode`,
+    `TestWithProjectModeLeavesGitStateUnchanged`, and
+    `TestPlainFolderOversizeNoteChallengeDropsGitignored` pass.
+  - wsdashboard, all passing:
+    - `TestBootstrapPromptVisibilityGate`, inverted;
+    - `TestBootstrapPromptShowsInPlainFolder` and
+      `TestBootstrapPromptDismissalPersistsForPlainFolder`;
+    - a plain subtest in `TestBootstrapCheckTouchesTheDiskOnlyWhenItMust`
+      (1 stat and 1 read across 5 answers);
+    - `TestGitInitCarriesPlainBootstrapDismissal`, which fails with the
+      `d4b95b05e` memo fix removed, and
+      `TestGitInitWithoutPlainDismissalAddsNone`.
+  - `node --test frontend-bootstrap-prompt.test.js`: 12/12 pass.
+  - wsi18n and wsmeta packages: ok. wsflow Python tests: 22 ok.
+  - `TestGitInitBrowser` with cached Playwright: PASS in light and dark.
+  - Integrated, at `d55014d91`: `go build ./...` and `go vet ./...` are
+    clean, and `go test` of wsdashboard, wsdoc, mcp, and cmd/ws-mcp passes
+    wsdashboard and wsdoc. The remaining failures are unrelated to this
+    ticket:
+    - already failing on develop: `TestServeStdioConfigShow`,
+      `TestListedToolSchemasFitByteCap`, and
+      `TestConfigCLICommandsReturnConfigView` (a config-tune
+      backend/harness check; config is untouched here);
+    - intermittent: `TestMetaCutoverPinnedOldBinaryAgainstFencedState`
+      (hook-events-log timeout). It passed 4 of 5 isolated runs under load
+      average ~34 and was recorded on another track in 24a24df6.
+  - In the earlier full `go test ./...` run, the remaining failures were
+    either already failing on develop (`TestBuiltinBackendPolicyTable/pi-rpc`,
+    `TestCITestShardSelection`) or failed only under load and pass when run
+    alone (wsagent, wsawake, werk).
+- **Manual smoke (not run):** Codex app-server trust prompting in a plain
+  folder (see the Phase 1 Result).
