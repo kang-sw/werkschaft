@@ -85,8 +85,8 @@ func TestBoardNoticeNewOverdueAndRenewedETABypassCooldown(t *testing.T) {
 	}
 }
 
-// A receipt stamped in the future (clock skew) cannot defer the nudge by more
-// than one cooldown from now.
+// A receipt stamped in the future (clock skew) is not a cooldown: the next
+// board edit nudges at once.
 func TestBoardNoticeOverdueCooldownBoundsFutureReceipt(t *testing.T) {
 	s := &State{}
 	noticeTopic(t, s, "A", StateImplementing, 10, stateNow)
@@ -98,8 +98,5 @@ func TestBoardNoticeOverdueCooldownBoundsFutureReceipt(t *testing.T) {
 	now := stateNow.Add(time.Hour)
 	noticeTopic(t, s, "Note", StateDiscussing, 0, now)
 	p = s.planNotice("lead", dirs, now)
-	noticeReasons(t, p)
-	if want := now.Add(overdueRenudgeCooldown); p.next.After(want) {
-		t.Fatalf("future receipt deferred past %s: next = %s", want, p.next)
-	}
+	noticeReasons(t, p, "overdue")
 }

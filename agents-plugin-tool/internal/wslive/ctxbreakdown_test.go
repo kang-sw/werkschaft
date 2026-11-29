@@ -200,6 +200,16 @@ func TestCtxBreakdownMailAndMailWakeCountOnce(t *testing.T) {
 	if b := c.breakdown(0); b.Mailbox != int64((400+2)/4+(len(envelope("b", body))+2)/4) {
 		t.Fatalf("unmatched wake: mailbox = %d", b.Mailbox)
 	}
+	// Anonymous mail: the wake names "unknown", the line's peer is "system".
+	e := &ctxAcc{}
+	anon := "mail from unknown:\n" + body
+	e.apply([]RingRecord{
+		ctxRec(1, RingEntry{Kind: RingMail, Direction: MailRecv, Peer: "system", BodyBytes: 400}),
+		ctxRec(2, wake("mail", anon)),
+	}, nil)
+	if b := e.breakdown(0); b.Mailbox != int64((len(anon)+2)/4) {
+		t.Fatalf("anonymous mail: mailbox = %d, want %d", b.Mailbox, (len(anon)+2)/4)
+	}
 	// A batch of two from one sender pairs each wake with its own line; the
 	// pair of one delivery stays one after the line was calibrated.
 	d := &ctxAcc{}

@@ -192,13 +192,10 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time) 
 			// Still the same overdue run and ETA: a board edit re-arms the
 			// nudge only once the cooldown since its last receipt has passed,
 			// so a burst of edits cannot produce a burst of identical nudges.
-			// The receipt is already in this in-memory state; no I/O. A future
-			// stored stamp is bounded so it cannot defer the nudge unboundedly.
-			until := prior.sent.Add(overdueRenudgeCooldown)
-			if until.After(now.Add(overdueRenudgeCooldown)) {
-				until = now.Add(overdueRenudgeCooldown)
-			}
-			if until.After(now) {
+			// The receipt is already in this in-memory state; no I/O. A receipt
+			// stamped in the future is clock skew, not a cooldown: it is ignored
+			// so it cannot suppress the nudge until real time catches up.
+			if until := prior.sent.Add(overdueRenudgeCooldown); !prior.sent.After(now) && until.After(now) {
 				p.next = sooner(p.next, until)
 				continue
 			}

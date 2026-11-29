@@ -218,6 +218,9 @@ func (a *ctxAcc) fold(rec RingRecord) {
 // mail wake at i: the wake's text is what the model read (envelope included),
 // the line only records the same body. A wake without such a line counts as is.
 func (a *ctxAcc) pairMail(i int, peer string) {
+	if peer == "unknown" { // anonymous mail: the wake says unknown, the line system
+		peer = "system"
+	}
 	for j := i - 1; j >= 0 && j >= i-ctxPairScan; j-- {
 		m := &a.items[j]
 		if !m.recv || m.peer != peer {
@@ -232,7 +235,8 @@ func (a *ctxAcc) pairMail(i int, peer string) {
 
 // ctxWakeMailPeer is the sender handle of the "mail from <handle> (<sent_at>):"
 // envelope line of a mail wake's text, which may open with the batch head and
-// the sender legend.
+// the sender legend. Each RingWake holds one submitted envelope
+// (wsagent/runner_conv_input.go), so the first envelope line is its sender.
 func ctxWakeMailPeer(text string) (string, bool) {
 	const prefix = "mail from "
 	rest, ok := strings.CutPrefix(text, prefix)
