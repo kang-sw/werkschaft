@@ -228,9 +228,10 @@ test("knock eye-smile uses the eye-only morph without overlapping blink or openi
   assert.ok(weights.get("relaxed") > 0 && weights.get("relaxed") <= 0.15);
   for (const key of ["blink", "happy", "surprised"]) assert.equal(weights.get(key), 0);
 
-  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: 0 });
+  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: NaN });
   ctrl.update(0.016);
-  assert.equal(face.morphTargetInfluences[0], 0, "the eye-only morph clears before the next manager update");
+  assert.ok([...weights.values()].every(Number.isFinite));
+  assert.equal(face.morphTargetInfluences[0], 0, "an invalid eye-smile weight clears the previous morph");
   face.morphTargetInfluences[0] = 0.2;
   ctrl.applyEyeSmile();
   assert.equal(face.morphTargetInfluences[0], 0.2, "another expression can own the morph after the smile");

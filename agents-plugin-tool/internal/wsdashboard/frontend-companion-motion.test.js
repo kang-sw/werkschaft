@@ -272,6 +272,41 @@ test("awake knock turns toward the knock and smiles after a delay while typing c
   assert.equal(right.getCoLeadState().knockActive, false);
   const [, recovered, baseline] = results.get(176);
   assert.ok(Math.abs(recovered.boneTargets.head[1] - baseline.boneTargets.head[1]) < 0.06);
+
+  left.setCoLeadBeat("knock-startle");
+  right.setCoLeadBeat("knock-startle");
+  const preview = { dt, elapsed: 1.77, gazeX: 0 };
+  assert.equal(left.step(preview).eyeYaw, right.step(preview).eyeYaw, "the preview uses fresh gaze, independent of the last knock");
+});
+
+test("awake knock releases phone gaze through pickup and typing while keeping a full grip", () => {
+  const C = loadMotionModules();
+  const co = C.createVrmCoLead({});
+  co.triggerGesture("phone_pickup");
+  co.setCoLeadBeat("phone-pickup");
+  co.setCoLeadBeat("auto");
+  const dt = 0.01;
+  const step = i => co.step({ dt, elapsed: i * dt, expression: "idle" });
+  const idle = step(1);
+  assert.equal(idle.activeSentinel, "phone_hold");
+  assert.equal(idle.phoneGazeW, 1);
+
+  assert.equal(co.triggerKnock({ sleepy: false, dirX: -1 }).kind, "knock_startle");
+  let previous = idle.phoneGazeW;
+  for (let i = 2; i <= 177; i++) {
+    const state = step(i);
+    assert.equal(state.phoneHoldW, 1);
+    assert.equal(state.phonePose, "held");
+    assert.ok(Math.abs(state.phoneGazeW - previous) < 0.15, "phone gaze blends out and back smoothly");
+    if (i === 15 || i === 158) assert.ok(state.phoneGazeW > 0 && state.phoneGazeW < 1);
+    if (i === 36 || i === 106) {
+      assert.equal(state.phoneGazeW, 0);
+      assert.ok(state.eyeYaw < 0, "eyes aim toward the knock");
+    }
+    if (i === 177) assert.equal(state.phoneGazeW, 1);
+    previous = state.phoneGazeW;
+  }
+  assert.equal(co.getCoLeadState().phoneMode, "typing");
 });
 
 test("awake knock keeps a typed phone in hand and accepts missing keyboard coordinates", () => {

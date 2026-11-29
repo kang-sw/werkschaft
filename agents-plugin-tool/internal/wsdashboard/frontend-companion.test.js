@@ -716,7 +716,7 @@ test("companion stage renders clean empty-state with zero errors when companion_
 });
 
 test("stage knocks route position, distinguish actual doze, and keep an away companion awake briefly", async t => {
-  let raf, now = 0, setAway, expression;
+  let raf, now = 0, setAway, expression, overrideBeat = "auto";
   const { body, doc } = makeFakeRailDom();
   const knocks = [], posts = [];
   const catalog = { resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] };
@@ -752,7 +752,7 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   C.makeVrmRig = (_pack, opts) => ({
     ...makeFakeVrmAdapter(opts),
     getCharacterBounds: () => ({ viewportX: 0, viewportY: 0, width: 240, height: 260 }),
-    getCoLeadState: () => ({ activity: "idle", mode: "reading", sleepyWeight: 0.85 }),
+    getCoLeadState: () => ({ activity: "idle", mode: "reading", overrideBeat, sleepyWeight: 0.85 }),
     view(pose, _gesture, expr) {
       expression = expr;
       return { pose, expression: expr, render() {} };
@@ -794,6 +794,10 @@ test("stage knocks route position, distinguish actual doze, and keep an away com
   assert.equal(fx.children.at(-1).textContent, "화들짝!");
   click({ detail: 0 });
   assert.equal(knocks.at(-1).sleepy, false, "the old doze beat cannot retrigger a wake before the next frame");
+  overrideBeat = "sleepy";
+  click({ detail: 0 });
+  assert.equal(knocks.at(-1).sleepy, true, "a newly forced sleepy beat can be woken during the grace period");
+  overrideBeat = "auto";
   for (let i = 0; i < 50; i++) step();
   assert.equal(expression, "idle", "away is temporarily suppressed after waking");
   for (let i = 0; i < 12; i++) step();

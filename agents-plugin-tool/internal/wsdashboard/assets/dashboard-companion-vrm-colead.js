@@ -509,8 +509,7 @@
       else { duckWeight = damp(duckWeight, duckGoal, 16.0, clockDt); reachWeight = damp(reachWeight, reachGoal, 14.0, clockDt); }
       if (Math.abs(duckWeight) < 1e-4) duckWeight = 0;
       if (reachWeight < 1e-4) reachWeight = 0;
-      // Apply a pending laptop look whenever the old one is out of sight; an
-      // active or parked (deferred) swap waits for its own trough.
+      // An active or parked laptop swap waits for its own trough.
       if (laptopSeed !== props.getLaptopSeed() && !swapDeferred && !(swapActive && !swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(laptopSeed);
 
       let targetActionFxKind = "";
@@ -531,17 +530,18 @@
         }
       }
 
+      let knockMix = 0;
       if (inAnyKnock) {
         const res = evalKnockBeat({
           activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle,
           knockElapsed, knockDuration, gx, knockX, knockY
         });
-        const mix = res.mix ?? 1;
-        wantHeadYaw += (res.wantHeadYaw - wantHeadYaw) * mix;
-        wantHeadPitch += (res.wantHeadPitch - wantHeadPitch) * mix;
-        extraHeadRoll += (res.extraHeadRoll - extraHeadRoll) * mix;
-        eyeYaw += (res.eyeYaw - eyeYaw) * mix;
-        eyePitch += (res.eyePitch - eyePitch) * mix;
+        knockMix = res.mix ?? 1;
+        wantHeadYaw += (res.wantHeadYaw - wantHeadYaw) * knockMix;
+        wantHeadPitch += (res.wantHeadPitch - wantHeadPitch) * knockMix;
+        extraHeadRoll += (res.extraHeadRoll - extraHeadRoll) * knockMix;
+        eyeYaw += (res.eyeYaw - eyeYaw) * knockMix;
+        eyePitch += (res.eyePitch - eyePitch) * knockMix;
         exprOverlay = res.exprOverlay;
         targetActionFxKind = res.targetActionFxKind || "";
         targetActionFxAlpha = res.targetActionFxAlpha || 0;
@@ -665,16 +665,16 @@
                 : (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && wantWorking) ? "laptop_work"
                   : (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !wantSleepy && !wantReaction) ? "idle" : "";
 
-      const updatedMetrics = props.getMetrics();
+      const phoneHoldW = phoneHoldWeight * (1 - phoneMerongWeight);
       return {
         beat: activeMode, mode: activeMode, activeSentinel, activity, boneTargets,
-        eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: updatedMetrics.screenGlow,
+        eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: props.getMetrics().screenGlow,
         typing: typingWeight > 0.35, glanceUp: glanceWeight > 0.35,
         swapActive: inSwap, swapProgress, dizzyActive: inAnyDizzy, dizzyFxAlpha, dizzyTime,
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneHoldW: phoneHoldWeight * (1 - phoneMerongWeight), phoneFaceDown: phoneIsFacedownNow, hover: hovered
+        phoneHoldW, phoneGazeW: phoneHoldW * (1 - knockMix), phoneFaceDown: phoneIsFacedownNow, hover: hovered
       };
     }
 
@@ -829,6 +829,7 @@
       else if (key === "dizzy") { dizzyWeight = 1; dizzyFxAlpha = 1; }
       else if (key === "dizzy-shake" || key === "dizzy-recover") dizzyFxAlpha = key === "dizzy-shake" ? 0.30 : 0;
       else if (key === "knock-startle" || key === "wakeup-jolt" || key === "annoyed-tap") {
+        if (key === "knock-startle") knockX = knockY = undefined;
         knockJoltWeight = key === "wakeup-jolt" ? 1 : 0;
         annoyedTapWeight = key === "annoyed-tap" ? 1 : 0;
         actionFxKind = key === "knock-startle" ? "" : key;

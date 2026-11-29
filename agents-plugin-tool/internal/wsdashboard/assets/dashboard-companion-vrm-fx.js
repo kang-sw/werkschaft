@@ -286,7 +286,6 @@
       by = clamp(h * 0.24, 28, h - 32);
       fg = "#fdba74";
       stroke = "rgba(245, 158, 11, 0.82)";
-
     }
 
     if (label) {

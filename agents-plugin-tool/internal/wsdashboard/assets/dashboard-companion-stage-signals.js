@@ -167,8 +167,8 @@
 
     function knockBody(fxX, fxY) {
       const co = S.rig?.getCoLeadState?.();
-      const sleepy = S.now >= S.dozeWakeUntil && (S.dozing || S.beat?.expression === "idle_doze" ||
-        co?.mode === "sleepy" || co?.overrideBeat === "sleepy" || co?.activity === "sleepy");
+      const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
+        S.dozing || S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.activity === "sleepy"));
       const rect = S.hit.getBoundingClientRect?.();
       const dirX = rect?.width > 0 && Number.isFinite(fxX) ? clamp(2 * (fxX - rect.left) / rect.width - 1, -1, 1) : undefined;
       const dirY = rect?.height > 0 && Number.isFinite(fxY) ? clamp(2 * (fxY - rect.top) / rect.height - 1, -1, 1) : undefined;

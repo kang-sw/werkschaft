@@ -308,7 +308,7 @@
         setTarget(kRelaxed, overlay.relaxed ?? 0.44);
       } else if (actionOverride) {
         if (overlay.mode === "knock-startle") {
-          const smile = overlay.eyeSmile;
+          const smile = Number.isFinite(overlay.eyeSmile) ? Math.max(0, Math.min(1, overlay.eyeSmile)) : 0;
           if (this.eyeSmileMorphs.length) {
             this.eyeSmileWeight = smile;
             setTarget(kRelaxed, smile * 0.15);
