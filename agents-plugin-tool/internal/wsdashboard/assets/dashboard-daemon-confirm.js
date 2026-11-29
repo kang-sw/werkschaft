@@ -1,34 +1,195 @@
   // --- top-level shell 1-click daemon confirmation banner --------------------
   // Renders mutating ws/daemon.* confirmation prompts in a dedicated top-level
   // shell slot ([data-daemon-confirm]) that never collides with the OpenAI
-  // account consent banner ([data-openai-consent] / :root[data-account-banner]).
+  // account consent banner ([data-openai-consent] / :root[data-account-banner]);
+  // while an open Companion Messenger or conversation pane is visible the same
+  // card docks there instead (see the inline docking block below).
   // Anti-self-approval: the entire section carries data-ws-dom-exclude="1" and
   // every decision button requires a real browser event (event.isTrusted === true).
   var dcBanner = doc.querySelector("section[data-daemon-confirm]");
   var dcActive = null, dcQueue = [], dcResize = null, dcTimerId = 0;
 
+  // Inline docking: the ONE live card element (dcBanner, so its nonce, timer
+  // and isTrusted handlers never fork) is hosted by the best visible surface:
+  //   messenger - inside an open #companion-messenger, above its composer;
+  //   pane      - a fixed overlay over the visible conversation pane (#convo of
+  //               this document or of the same-origin active session frame);
+  //   shell     - the original top-level slot, so a request is never invisible.
+  // Only the card moves (never the Brain iframe). The observers and listeners
+  // below exist only while a confirmation is active.
+  var dcAnchor = null, dcDock = "", dcPaneHost = null, dcPaneKey = "", dcPaneEls = [];
+  var dcWatching = false, dcMO = null, dcMOTarget = null, dcRO = null;
+
+  function dcMessengerOpen() {
+    var m = doc.getElementById("companion-messenger");
+    if (!m || m.hidden || (m.classList && m.classList.contains("is-closed")) || m.getAttribute("aria-hidden") === "true") return null;
+    var r = m.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? m : null;
+  }
+
+  function dcPaneBox() {
+    var frame = doc.querySelector(".frames .sframe.on"), cands = [{ el: doc.getElementById("convo"), dx: 0, dy: 0, fb: null }];
+    try {
+      var fd = frame && frame.contentDocument;
+      if (fd) {
+        var fr = frame.getBoundingClientRect();
+        cands.push({ el: fd.getElementById("convo"), dx: fr.left, dy: fr.top, fb: fr, comp: fd.querySelector(".composer"), frame: frame });
+      }
+    } catch (e) {}
+    for (var i = 0; i < cands.length; i++) {
+      var c = cands[i];
+      if (!c.el) continue;
+      var r = c.el.getBoundingClientRect();
+      var left = r.left + c.dx, top = r.top + c.dy, right = r.right + c.dx, bottom = r.bottom + c.dy;
+      if (c.fb) {
+        left = Math.max(left, c.fb.left); top = Math.max(top, c.fb.top);
+        right = Math.min(right, c.fb.right); bottom = Math.min(bottom, c.fb.bottom);
+        var cr = c.comp && c.comp.getBoundingClientRect();
+        if (cr && cr.height > 0 && cr.top + c.dy > top + 80) bottom = Math.min(bottom, cr.top + c.dy);
+      }
+      left = Math.max(left, 0); top = Math.max(top, 0);
+      right = Math.min(right, window.innerWidth || right); bottom = Math.min(bottom, window.innerHeight || bottom);
+      if (right - left >= 200 && bottom - top >= 120) {
+        return { left: left, top: top, width: right - left, height: bottom - top, els: c.frame ? [c.el, c.frame] : [c.el] };
+      }
+    }
+    return null;
+  }
+
+  function dcLeaveHome() {
+    if (dcAnchor || !dcBanner.parentNode) return;
+    dcAnchor = doc.createComment("daemon-confirm-slot");
+    dcBanner.parentNode.insertBefore(dcAnchor, dcBanner);
+  }
+
+  function dcGoHome() {
+    if (!dcAnchor) return;
+    if (dcAnchor.parentNode) dcAnchor.parentNode.insertBefore(dcBanner, dcAnchor);
+    if (dcAnchor.parentNode) dcAnchor.parentNode.removeChild(dcAnchor);
+    dcAnchor = null;
+  }
+
+  function dcDropPaneHost() {
+    if (dcRO) dcRO.disconnect();
+    dcPaneEls = [];
+    dcPaneKey = "";
+    if (dcPaneHost && dcPaneHost.parentNode) dcPaneHost.parentNode.removeChild(dcPaneHost);
+    dcPaneHost = null;
+  }
+
+  function dcSyncShellSlot(on) {
+    if (!on) {
+      root.removeAttribute("data-daemon-confirm");
+      if (dcResize) dcResize.disconnect();
+      root.style.removeProperty("--daemon-confirm-height");
+      return;
+    }
+    root.setAttribute("data-daemon-confirm", "");
+    var rect = dcBanner.getBoundingClientRect ? dcBanner.getBoundingClientRect() : null;
+    if (rect && rect.height > 0) root.style.setProperty("--daemon-confirm-height", Math.ceil(rect.height) + "px");
+    if (typeof ResizeObserver === "function") {
+      dcResize = dcResize || new ResizeObserver(function (entries) {
+        var entry = entries && entries[0];
+        if (!entry || dcBanner.hidden || dcDock !== "shell") return;
+        var size = entry.borderBoxSize && entry.borderBoxSize[0] ? entry.borderBoxSize[0].blockSize : entry.contentRect.height;
+        if (size > 0) root.style.setProperty("--daemon-confirm-height", Math.ceil(size) + "px");
+      });
+      dcResize.observe(dcBanner, { box: "border-box" });
+    }
+  }
+
+  // dcPlace is idempotent: it only moves the card when the best host changed.
+  function dcPlace() {
+    if (!dcBanner || !dcActive || dcBanner.hidden) return;
+    var m = dcMessengerOpen(), pane = m ? null : dcPaneBox();
+    var kind = m ? "messenger" : pane ? "pane" : "shell";
+    var keep = doc.activeElement && dcBanner.contains(doc.activeElement) ? doc.activeElement : null;
+    if (kind === "shell") {
+      dcGoHome();
+      dcDropPaneHost();
+    } else if (kind === "messenger") {
+      if (dcBanner.parentNode !== m) {
+        dcLeaveHome();
+        var comp = m.querySelector(".ws-cm-composer");
+        m.insertBefore(dcBanner, comp && comp.parentNode === m ? comp : null);
+      }
+      dcDropPaneHost();
+    } else {
+      if (!dcPaneHost) {
+        dcPaneHost = doc.createElement("div");
+        dcPaneHost.className = "dc-pane-host";
+        doc.body.appendChild(dcPaneHost);
+      }
+      if (dcBanner.parentNode !== dcPaneHost) { dcLeaveHome(); dcPaneHost.appendChild(dcBanner); }
+      var key = [pane.left, pane.top, pane.width, pane.height].map(Math.round).join(",");
+      if (key !== dcPaneKey) {
+        dcPaneKey = key;
+        dcPaneHost.style.left = Math.round(pane.left) + "px";
+        dcPaneHost.style.top = Math.round(pane.top) + "px";
+        dcPaneHost.style.width = Math.round(pane.width) + "px";
+        dcPaneHost.style.height = Math.round(pane.height) + "px";
+      }
+      if (typeof ResizeObserver === "function" && pane.els.join() !== dcPaneEls.join()) {
+        dcPaneEls = pane.els;
+        dcRO = dcRO || new ResizeObserver(dcPlace);
+        dcRO.disconnect();
+        pane.els.forEach(function (el) { dcRO.observe(el); });
+      }
+    }
+    if (kind === "shell") dcBanner.removeAttribute("data-dc-dock");
+    else dcBanner.setAttribute("data-dc-dock", kind);
+    if (kind !== dcDock) {
+      dcDock = kind;
+      dcSyncShellSlot(kind === "shell");
+    }
+    if (keep && doc.activeElement !== keep && keep.focus) keep.focus({ preventScroll: true });
+  }
+
+  function dcObserveMessenger() {
+    if (!dcMO) return;
+    var m = doc.getElementById("companion-messenger");
+    if (m && m === dcMOTarget) return;
+    dcMO.disconnect();
+    dcMOTarget = m;
+    if (m) dcMO.observe(m, { attributes: true, attributeFilter: ["class", "hidden", "aria-hidden"] });
+    else if (doc.body) dcMO.observe(doc.body, { childList: true });
+  }
+
+  function dcOnChange() { dcObserveMessenger(); dcPlace(); }
+
+  function dcWatch(on) {
+    if (!on) {
+      if (!dcWatching) return;
+      dcWatching = false;
+      if (dcMO) dcMO.disconnect();
+      dcMO = null; dcMOTarget = null;
+      if (dcRO) dcRO.disconnect();
+      doc.removeEventListener("ws-shell-route", dcOnChange);
+      doc.removeEventListener("load", dcOnChange, true);
+      window.removeEventListener("resize", dcOnChange);
+      return;
+    }
+    if (dcWatching) return;
+    dcWatching = true;
+    doc.addEventListener("ws-shell-route", dcOnChange);
+    doc.addEventListener("load", dcOnChange, true);
+    window.addEventListener("resize", dcOnChange);
+    if (typeof MutationObserver === "function") { dcMO = new MutationObserver(dcOnChange); dcObserveMessenger(); }
+  }
+
   function setDaemonConfirmHidden(hidden) {
     if (!dcBanner) return;
     dcBanner.hidden = hidden;
     if (hidden) {
-      root.removeAttribute("data-daemon-confirm");
-      if (dcResize) dcResize.disconnect();
-      root.style.removeProperty("--daemon-confirm-height");
+      dcWatch(false);
+      dcGoHome();
+      dcDropPaneHost();
+      dcBanner.removeAttribute("data-dc-dock");
+      dcDock = "";
+      dcSyncShellSlot(false);
     } else {
-      root.setAttribute("data-daemon-confirm", "");
-      var rect = dcBanner.getBoundingClientRect ? dcBanner.getBoundingClientRect() : null;
-      if (rect && rect.height > 0) {
-        root.style.setProperty("--daemon-confirm-height", Math.ceil(rect.height) + "px");
-      }
-      if (typeof ResizeObserver === "function") {
-        dcResize = dcResize || new ResizeObserver(function (entries) {
-          var entry = entries && entries[0];
-          if (!entry || dcBanner.hidden) return;
-          var size = entry.borderBoxSize && entry.borderBoxSize[0] ? entry.borderBoxSize[0].blockSize : entry.contentRect.height;
-          if (size > 0) root.style.setProperty("--daemon-confirm-height", Math.ceil(size) + "px");
-        });
-        dcResize.observe(dcBanner, { box: "border-box" });
-      }
+      dcPlace();
+      dcWatch(true);
     }
   }
 
