@@ -100,6 +100,8 @@ var dashboardScriptFiles = []string{
 	"dashboard-daemon-confirm.js",
 	"dashboard-daemon-bridge.js",
 	"dashboard-daemon-guide.js",
+	"dashboard-daemon-guide-layout.js",
+	"dashboard-daemon-guide-intro.js",
 	"dashboard-daemon-guide-steps.js",
 	"dashboard-rail.js",
 	"dashboard-workspace-admission.js",

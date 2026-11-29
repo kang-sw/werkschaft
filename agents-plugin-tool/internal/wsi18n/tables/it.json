@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "Monitoraggio guida · Interrompi",
   "js.dc.guide.next": "Avanti",
   "js.dc.guide.preparing": "Preparazione del passaggio successivo…",
+  "js.dc.guide.previous": "Indietro",
   "js.dc.guide.step_aria": "Passaggio {0} di {1}",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "Disattivato",

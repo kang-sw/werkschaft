@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "正在監看導覽 · 停止",
   "js.dc.guide.next": "下一步",
   "js.dc.guide.preparing": "正在準備下一步…",
+  "js.dc.guide.previous": "上一步",
   "js.dc.guide.step_aria": "第 {0} 步，共 {1} 步",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "關",

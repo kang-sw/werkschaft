@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "Отслеживание гида · Остановить",
   "js.dc.guide.next": "Далее",
   "js.dc.guide.preparing": "Готовим следующий шаг…",
+  "js.dc.guide.previous": "Назад",
   "js.dc.guide.step_aria": "Шаг {0} из {1}",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "Выкл",

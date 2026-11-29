@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "가이드 모니터링 중 · 중단",
   "js.dc.guide.next": "다음",
   "js.dc.guide.preparing": "다음 단계를 준비하는 중…",
+  "js.dc.guide.previous": "이전",
   "js.dc.guide.step_aria": "{1}단계 중 {0}단계",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "끔",

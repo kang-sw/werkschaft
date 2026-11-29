@@ -2,6 +2,8 @@
    Borderless tonal surfaces; every animation is finite and animates only
    transform and opacity, so a resting HUD paints no frames. */
 .dg-hud {
+  /* left / bottom are overridden inline by the layout module so the bar clears
+     the composer and the spotlight (dashboard-daemon-guide-layout.js). */
   position: fixed;
   left: 50%;
   bottom: 20px;
@@ -67,6 +69,15 @@
 .dg-hud-btn:hover { background: color-mix(in srgb, var(--wb-primary) 24%, var(--wb-card)); }
 .dg-hud-btn:active { transform: scale(.97); }
 .dg-hud-btn:focus-visible, .dg-hud-close:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+/* Previous: a quiet tonal button ahead of the counter, so Next / Finish stay
+   the only filled call to action. */
+.dg-hud-prev {
+  margin-left: -6px;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+}
+.dg-hud-prev:hover { background: var(--wb-muted); color: var(--wb-fg); }
 .dg-hud-finish {
   min-height: 34px;
   padding: 0 18px;

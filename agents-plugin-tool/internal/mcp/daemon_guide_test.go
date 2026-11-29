@@ -149,6 +149,69 @@ func TestDaemonGuideCompanionBodyAuthoritySplit(t *testing.T) {
 	}
 }
 
+// daemon.monitor start accepts optional title and subtitle strings and hands
+// them to the host untouched (the dashboard sanitizes); omitting them is the
+// legacy call, and a non-string is a tool error that never reaches the host.
+func TestDaemonMonitorTitleSubtitleArgs(t *testing.T) {
+	s, bodyKey, _, host := bodyGuideConnection(t, wsagent.BackendClaude)
+	res := callToolOnce(t, s, 1, daemonMonitorTool, map[string]any{"session_key": bodyKey, "action": "start", "title": "Settings tour", "subtitle": "Let's look around"})
+	if toolIsError(t, res) || host.monitorCalls != 1 {
+		t.Fatalf("titled start: %s", res)
+	}
+	if host.lastMonitor.Title != "Settings tour" || host.lastMonitor.Subtitle != "Let's look around" {
+		t.Fatalf("monitor request = %+v", host.lastMonitor)
+	}
+	res = callToolOnce(t, s, 2, daemonMonitorTool, map[string]any{"session_key": bodyKey, "action": "start"})
+	if toolIsError(t, res) || host.monitorCalls != 2 {
+		t.Fatalf("legacy start: %s", res)
+	}
+	if host.lastMonitor.Title != "" || host.lastMonitor.Subtitle != "" {
+		t.Fatalf("legacy request grew a title: %+v", host.lastMonitor)
+	}
+	for i, args := range []map[string]any{
+		{"session_key": bodyKey, "action": "start", "title": 7},
+		{"session_key": bodyKey, "action": "start", "title": "ok", "subtitle": []any{"x"}},
+	} {
+		res = callToolOnce(t, s, 3+i, daemonMonitorTool, args)
+		if !toolIsError(t, res) || host.monitorCalls != 2 {
+			t.Fatalf("non-string args %v accepted (calls=%d): %s", args, host.monitorCalls, res)
+		}
+	}
+}
+
+// daemon.monitor is listed to the companion body (agy gets it as a direct
+// tool), and agy drops any definition over 1,500 B, so it must fit
+// toolSchemaByteCap on both product namespaces with headroom for the agy
+// description prefix. daemon.highlight is far larger (its steps[] schema) and
+// is only measured, not capped here: it predates this limit.
+func TestDaemonMonitorToolFitsByteCap(t *testing.T) {
+	const headroom = 1400
+	for _, ns := range []string{"", "wsflow"} {
+		t.Run("namespace="+ns, func(t *testing.T) {
+			t.Setenv(envNamespace, ns)
+			s, _, _, _ := bodyGuideConnection(t, wsagent.BackendAgy)
+			found := false
+			for _, sz := range listedToolSizes(t, s) {
+				switch {
+				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "monitor"):
+					found = true
+					t.Logf("%s: %d B (cap %d, aim <= %d)", sz.name, sz.size, toolSchemaByteCap, headroom)
+					if sz.size > toolSchemaByteCap {
+						t.Errorf("%s is %d B, over the %d B tool cap", sz.name, sz.size, toolSchemaByteCap)
+					} else if sz.size > headroom {
+						t.Errorf("%s is %d B, over the %d B headroom target", sz.name, sz.size, headroom)
+					}
+				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "highlight"):
+					t.Logf("%s: %d B (measured only)", sz.name, sz.size)
+				}
+			}
+			if !found {
+				t.Fatal("daemon.monitor is not listed to the companion body")
+			}
+		})
+	}
+}
+
 func TestDaemonGuidePhonePostureLocksBody(t *testing.T) {
 	s, bodyKey, entry, _ := bodyGuideConnection(t, wsagent.BackendClaude)
 	s.companion = &fakePostureCompanionHost{posture: wsdashboard.CompanionPosturePhone}

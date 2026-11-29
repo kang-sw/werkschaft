@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "Guide-Überwachung aktiv · Stoppen",
   "js.dc.guide.next": "Weiter",
   "js.dc.guide.preparing": "Nächster Schritt wird vorbereitet…",
+  "js.dc.guide.previous": "Zurück",
   "js.dc.guide.step_aria": "Schritt {0} von {1}",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "Aus",

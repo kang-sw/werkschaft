@@ -19,6 +19,8 @@
   var DG_TEXT_SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, LINK: 1, META: 1, IFRAME: 1, svg: 1, SVG: 1 };
   var DG_TEXT_BUTTON_INPUTS = { button: 1, submit: 1, reset: 1 };
   var DG_RERESOLVE_MS = 1000;
+  var DG_TITLE_MAX = 120;
+  var DG_SUBTITLE_MAX = 200;
   var DG_MONITOR_EVENTS = { tab_switched: 1, section_changed: 1, modal_opened: 1, modal_closed: 1, highlight_clicked: 1, guide_step: 1, guide_finished: 1 };
 
   // Frame side: the shell resolves a daemon.dom ref of this framed page by a
@@ -38,12 +40,13 @@
     var slots = new Map(); // id -> slot, insertion order = show order
     var layer = null, chip = null, raf = 0, rafCount = 0, mutTimer = 0;
     var winHooks = new Map(); // Window -> {off}
-    var monitor = { active: false, ids: [], events: {}, stopped: {}, timer: 0 };
+    var monitor = { active: false, ids: [], events: {}, stopped: {}, info: {}, timer: 0 };
     var monHooks = []; // [{doc, mo, kind, last}]
     var pending = {}, pendingTimers = {};
-    // Optional extension points for the hybrid tutorial script
-    // (dashboard-daemon-guide-steps.js): script, hold, targetClick, offTarget,
-    // escape, cleared. Without a registered hook every call below is a no-op.
+    // Optional extension points for the sibling modules: the hybrid tutorial
+    // script (-steps.js: script, hold, targetClick, offTarget, escape, cleared),
+    // the start title card (-intro.js: monitor) and chip / HUD placement
+    // (-layout.js: layout). Without a registered hook every call is a no-op.
     var hooks = {};
     function hk(name, a, b) {
       var fn = hooks[name];
@@ -521,50 +524,75 @@
       }, DG_EVENT_DEBOUNCE_MS);
     }
 
+    // The compact badge shows only the main title of the first live monitor
+    // that has one (legacy callers send none and keep the stop label).
+    function chipTitle() {
+      for (var i = 0; i < monitor.ids.length; i++) {
+        var id = monitor.ids[i], t = monitor.info[id];
+        if (!monitor.stopped[id] && t && t.title) return t.title;
+      }
+      return "";
+    }
     function renderChip() {
       var live = monitor.ids.filter(function (id) { return !monitor.stopped[id]; });
       if (!live.length) {
         if (chip) { chip.remove(); chip = null; }
         if (!slots.size && layer && !hk("hold")) { layer.remove(); layer = null; }
-        return;
-      }
-      if (!chip) {
-        chip = doc.createElement("button");
-        chip.type = "button";
-        chip.className = "dg-chip";
-        var dot = doc.createElement("span");
-        dot.className = "dg-chip-dot";
-        dot.setAttribute("aria-hidden", "true");
-        var label = doc.createElement("span");
-        label.className = "dg-chip-label";
-        chip.appendChild(dot);
-        chip.appendChild(label);
-        chip.addEventListener("click", function () {
-          // Hide optimistically only for stops that actually went out; an
-          // unsent stop leaves the chip up so the user can click again.
-          monitor.ids.forEach(function (id) {
-            if (monitor.stopped[id]) return;
-            if (sendFrame({ event: "guide-monitor-stop", monitor_id: id })) monitor.stopped[id] = true;
+      } else {
+        if (!chip) {
+          chip = doc.createElement("button");
+          chip.type = "button";
+          chip.className = "dg-chip";
+          var dot = doc.createElement("span");
+          dot.className = "dg-chip-dot";
+          dot.setAttribute("aria-hidden", "true");
+          var label = doc.createElement("span");
+          label.className = "dg-chip-label";
+          var x = doc.createElement("span");
+          x.className = "dg-chip-x";
+          x.setAttribute("aria-hidden", "true");
+          chip.appendChild(dot);
+          chip.appendChild(label);
+          chip.appendChild(x);
+          chip.addEventListener("click", function () {
+            // Hide optimistically only for stops that actually went out; an
+            // unsent stop leaves the chip up so the user can click again.
+            monitor.ids.forEach(function (id) {
+              if (monitor.stopped[id]) return;
+              if (sendFrame({ event: "guide-monitor-stop", monitor_id: id })) monitor.stopped[id] = true;
+            });
+            renderChip();
           });
-          renderChip();
-        });
-        ensureLayer().appendChild(chip);
-        placeLayer();
+          ensureLayer().appendChild(chip);
+          placeLayer();
+        }
+        var title = chipTitle(), stopText = wsT("js.dc.guide.monitor_stop");
+        chip.querySelector(".dg-chip-label").textContent = title || stopText;
+        // The stop mark exists only on a titled chip; the legacy label stays text-exact.
+        var xm = chip.querySelector(".dg-chip-x");
+        xm.hidden = !title;
+        xm.textContent = title ? "×" : "";
+        if (title) { chip.title = stopText; chip.setAttribute("aria-label", title + " \u2014 " + stopText); }
+        else { chip.removeAttribute("title"); chip.removeAttribute("aria-label"); }
       }
-      chip.lastChild.textContent = wsT("js.dc.guide.monitor_stop");
+      hk("layout");
+      hk("monitor", { live: live, info: monitor.info });
     }
 
     function applyMonitor(state) {
       var mons = state && state.active && Array.isArray(state.monitors) ? state.monitors : [];
-      var ids = [], events = {}, maxMs = 0, stopped = {};
+      var ids = [], events = {}, maxMs = 0, stopped = {}, info = {};
       mons.forEach(function (m) {
         if (!m || typeof m.monitor_id !== "string" || !m.monitor_id) return;
         ids.push(m.monitor_id);
+        var title = clampStr(m.title, DG_TITLE_MAX);
+        if (title) info[m.monitor_id] = { title: title, subtitle: clampStr(m.subtitle, DG_SUBTITLE_MAX) };
         if (monitor.stopped[m.monitor_id]) stopped[m.monitor_id] = true;
         (Array.isArray(m.events) ? m.events : []).forEach(function (n) { if (DG_MONITOR_EVENTS[n]) events[n] = 1; });
         maxMs = Math.max(maxMs, Number(m.expires_in_ms) || 0);
       });
       monitor.ids = ids;
+      monitor.info = info;
       monitor.stopped = stopped;
       monitor.active = ids.some(function (id) { return !stopped[id]; });
       monitor.events = monitor.active ? events : {};
@@ -662,6 +690,7 @@
     // ---- wiring ----------------------------------------------------------------
     function onLayout() {
       placeLayer();
+      hk("layout"); // a loaded iframe or a settings toggle moves the composers
       syncMonitorHooks();
       if (!slots.size) return;
       syncHooks();
@@ -683,7 +712,8 @@
     window.WsDaemonGuide = {
       highlight: highlight,
       hooks: hooks,
-      internals: { emit: emit, slots: slots, scopes: scopes, ownLayer: ownLayer, ensureLayer: ensureLayer, placeLayer: placeLayer, syncHooks: syncHooks, clearSlot: clearSlot, renderChip: renderChip },
+      internals: { emit: emit, slots: slots, scopes: scopes, ownLayer: ownLayer, ensureLayer: ensureLayer, placeLayer: placeLayer, syncHooks: syncHooks, clearSlot: clearSlot, renderChip: renderChip,
+        chip: function () { return chip; }, layer: function () { return layer; }, relayout: function () { hk("layout"); } },
       stats: function () {
         return { slots: slots.size, raf_pending: !!raf, raf_count: rafCount, monitor_active: monitor.active, hooks: monHooks.length, windows: winHooks.size };
       }

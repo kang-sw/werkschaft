@@ -730,6 +730,7 @@
   "js.dc.guide.monitor_stop": "ガイド監視中 · 停止",
   "js.dc.guide.next": "次へ",
   "js.dc.guide.preparing": "次のステップを準備中…",
+  "js.dc.guide.previous": "前へ",
   "js.dc.guide.step_aria": "ステップ {0} / {1}",
   "js.dc.guide.step_counter": "{0} / {1}",
   "js.dc.off": "オフ",

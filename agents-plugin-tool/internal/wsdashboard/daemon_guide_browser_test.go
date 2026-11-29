@@ -30,6 +30,13 @@ func TestDaemonGuideStepsBrowser(t *testing.T) {
 	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs")
 }
 
+// TestDaemonGuideIntroBrowser drives the ws/daemon.monitor start title card
+// (single fire, FLIP flight, clean cancel) and the chip / HUD overlap
+// avoidance. Set WS_GUIDE_SHOTS=<dir> to keep its screenshots.
+func TestDaemonGuideIntroBrowser(t *testing.T) {
+	runGuideBrowserScript(t, "testdata/daemon-guide-intro.browser.cjs")
+}
+
 func runGuideBrowserScript(t *testing.T, script string) {
 	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
