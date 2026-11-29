@@ -1,7 +1,7 @@
 // Run by TestSettingsComboboxBrowser against the real settings backend.
-// Verifies the editable comboboxes on agents.tier and agent.tier_routing bundle modal,
+// Verifies the editable comboboxes on agents.tier and agent.tier_routing bundle inspector,
 // lazy cached /support/choices loading, keyboard/mouse UX, dynamic backend switching,
-// read-only parity, top-layer dialog mounting, and dark/light visual captures.
+// read-only parity, body-mounted popup, and dark/light visual captures.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -89,7 +89,19 @@ const CHOICES = {
       await page.goto(base + '/settings');
       await frame().locator('[data-settings-section=agents]').click();
       await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
-      await frame().locator('[data-tier-routing] .tr-node').first().waitFor();
+    }
+
+    async function openBundle() {
+      await frame().locator('[data-settings-section=tier_routing]').click();
+      await frame().locator('[data-tier-routing] [data-id="b:deep-design"]').waitFor();
+      await frame().locator('[data-id="b:deep-design"]').click();
+    }
+
+    async function closeBundle() {
+      await frame().locator('[data-tier-inspector] .close').click();
+      await frame().locator('[data-tier-inspector]').waitFor({ state: 'detached' });
+      await frame().locator('[data-settings-section=agents]').click();
+      await frame().locator('tbody.tier-entry[data-settings-tier=medium]').waitFor();
     }
 
     async function checkNoOverflow() {
@@ -168,7 +180,7 @@ const CHOICES = {
 
     // Verify 4-harness tabs (claude, codex, agy, werk; no default tab) and unconfigured Werk row presentation.
     const tabBuckets = await frame().locator('[data-bucket-key="agents.tier"]').evaluateAll(els => els.map(el => el.getAttribute('data-settings-bucket')));
-    assert.deepEqual(tabBuckets, ['claude', 'codex', 'agy', 'werk'], 'agents.tier exposes 4 harness tabs with no default tab');
+    assert.deepEqual(tabBuckets, ['claude', 'codex', 'agy', 'werk', 'pi-rpc'], 'agents.tier exposes the harness tabs with no default tab');
     const starterTab = await frame().locator('[data-bucket-key="agents.tier"][aria-selected="true"]').getAttribute('data-settings-bucket');
     assert.ok(['claude', 'codex', 'agy', 'werk'].includes(starterTab), 'starter tab is one of the 4 harnesses: ' + starterTab);
     await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="werk"]').click();
@@ -249,6 +261,8 @@ const CHOICES = {
     assert.equal(await popup.count(), 0);
     assert.equal(choicesRequests, 1, 'zero repeated /support/choices requests across interactions');
 
+    // The slot rule refuses another harness's backend: save under the bucket's own
+    await backendInp.fill(starterTab);
     // Save works with custom/selected values
     const saveResp = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
     await mediumRow.locator('.save-btn').click();
@@ -259,7 +273,7 @@ const CHOICES = {
     const werkRow = frame().locator('tbody.tier-entry[data-settings-tier=small]');
     const werkInputs = werkRow.locator('input.scb-inp');
     assert.equal(await werkInputs.nth(1).inputValue(), 'local/desk same');
-    await werkInputs.nth(0).fill('claude');
+    await werkInputs.nth(0).fill('werk');
     await werkInputs.nth(1).fill('sonnet');
     const switched = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
     await werkRow.locator('.save-btn').click();
@@ -267,7 +281,8 @@ const CHOICES = {
     assert.equal(switchedResponse.status(), 200);
     const switchedValue = switchedResponse.request().postDataJSON().value;
     assert.equal(switchedValue.model, 'sonnet');
-    assert.equal(switchedValue.provider, '');
+    // The slot rule keeps a werk slot on werk, so the stored provider is not dropped.
+    assert.equal(switchedValue.backend, 'werk');
 
     // Changing the endpoint list refreshes the already-cached model choices.
     await frame().locator('[data-settings-section=account]').click();
@@ -294,26 +309,26 @@ const CHOICES = {
     await werkInputs.nth(1).press('Escape');
     await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="' + activeBucket + '"]').click();
 
-    // Bundle modal in dark theme: popup mounts inside <dialog> on top of top-layer modal!
-    await frame().locator('[data-id="b:deep-design"]').click();
-    const modal = frame().locator('dialog[data-tier-modal=bundle]');
+    // Bundle inspector in dark theme: the popup mounts on the body, aligned with its input.
+    await openBundle();
+    const modal = frame().locator('[data-tier-inspector]');
     await modal.waitFor();
     const bundleModelInp = modal.locator('.tr-bundle-model');
     const bundleEffortInp = modal.locator('.tr-bundle-effort');
     assert.equal(await bundleModelInp.getAttribute('role'), 'combobox');
     assert.equal(await bundleEffortInp.getAttribute('role'), 'combobox');
     await modal.locator('.scb-btn').first().click();
-    const dlgPopup = modal.locator('.scb-pop');
+    const dlgPopup = frame().locator('.scb-pop');
     await dlgPopup.waitFor({ state: 'visible' });
 
     const topLayer = await frame().locator('body').evaluate(() => {
-      const dlg = document.querySelector('dialog[data-tier-modal=bundle]');
-      const pop = dlg.querySelector('.scb-pop');
+      const dlg = document.querySelector('[data-tier-inspector]');
+      const pop = document.querySelector('.scb-pop');
       const dlgRect = dlg.getBoundingClientRect();
       const popRect = pop.getBoundingClientRect();
       const inpRect = dlg.querySelector('.tr-bundle-model').getBoundingClientRect();
       return {
-        mountedInDialog: pop.parentElement === dlg,
+        mountedInDialog: pop.parentElement === document.body,
         position: getComputedStyle(pop).position,
         alignedWithInput: Math.abs(popRect.left - inpRect.left) <= 2,
         visibleAboveDialogBounds: popRect.width > 0 && popRect.height > 0 && dlgRect.width > 0
@@ -326,20 +341,19 @@ const CHOICES = {
 
     if (shots) await page.screenshot({ path: shot('bundle-modal-model-open-dark.png') });
 
-    // Escape closes ONLY the popup, keeping the dialog open!
+    // Escape closes ONLY the popup, keeping the inspector open!
     await bundleModelInp.press('Escape');
     assert.equal(await dlgPopup.count(), 0);
-    assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, dialog stays open');
+    assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, inspector stays open');
 
     // Switching harness select updates bundle model & effort options
-    await modal.locator('.tr-bundle-harness').selectOption('pi');
+    await modal.locator('.tr-bundle-harness').selectOption('codex');
     await modal.locator('.scb-btn').first().click();
     await dlgPopup.waitFor({ state: 'visible' });
-    assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), CHOICES.harnesses[2].models.map(m => m.id));
+    assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), CHOICES.harnesses[1].models.map(m => m.id));
     await dlgPopup.locator('.scb-opt').first().click();
-    assert.equal(await bundleModelInp.inputValue(), 'anthropic/claude-sonnet-4-5');
-    await modal.locator('.tr-modal-x').click();
-    await modal.waitFor({ state: 'detached' });
+    assert.equal(await bundleModelInp.inputValue(), 'gpt-5.4');
+    await closeBundle();
 
     // 2. Light theme visual captures
     await setTheme('light');
@@ -350,13 +364,13 @@ const CHOICES = {
     if (shots) await page.screenshot({ path: shot('tier-matrix-model-open-light.png') });
     await lightMedium.locator('input.scb-inp').nth(1).press('Escape');
 
-    await frame().locator('[data-id="b:deep-design"]').click();
-    const lightModal = frame().locator('dialog[data-tier-modal=bundle]');
+    await openBundle();
+    const lightModal = frame().locator('[data-tier-inspector]');
     await lightModal.waitFor();
     await lightModal.locator('.scb-btn').first().click();
-    await lightModal.locator('.scb-pop').waitFor({ state: 'visible' });
+    await frame().locator('.scb-pop').waitFor({ state: 'visible' });
     if (shots) await page.screenshot({ path: shot('bundle-modal-model-open-light.png') });
-    await lightModal.locator('.tr-modal-x').click();
+    await closeBundle();
 
     // 3. Builtin (read-only) parity: inputs and chevron buttons disabled, never opens
     await frame().locator('[data-settings-scope=builtin]').click();

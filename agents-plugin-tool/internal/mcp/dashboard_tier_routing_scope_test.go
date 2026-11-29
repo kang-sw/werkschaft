@@ -1,0 +1,125 @@
+package mcp
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+)
+
+func setTierRoutingStored(t *testing.T, opts wsconfig.Options, scope wsconfig.Scope, raw string) {
+	t.Helper()
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(raw), scope); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A project that stores no value inherits the global graph: the view shows the
+// graph agent.spawn runs, flags it as inherited, names the project file's own
+// revision, and lists the four bare sizes with the pointer each applies.
+func TestDashboardTierRoutingProjectViewInheritsTheGlobalGraph(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"nodes":{"review":{"*":"codex.*"}}}`)
+	view, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, nil, "claude", nil)
+	if err != nil || view.Error != "" {
+		t.Fatalf("project view: %v %q", err, view.Error)
+	}
+	if view.Scope != wsconfig.ScopeProject || !view.Inherits || view.Stored != nil || view.ProjectOverride {
+		t.Fatalf("scope=%s inherits=%v stored=%v override=%v", view.Scope, view.Inherits, view.Stored, view.ProjectOverride)
+	}
+	if got := view.Routing.Nodes["review"]["*"]; got != "codex.*" {
+		t.Fatalf("inherited graph pointer = %q", got)
+	}
+	_, projectRevision := mustProjectStored(t, opts)
+	if view.Revision != projectRevision {
+		t.Fatalf("revision %q is not the project file's %q", view.Revision, projectRevision)
+	}
+	if len(view.Bare) != len(wsconfig.TierSizes) {
+		t.Fatalf("bare rows = %+v", view.Bare)
+	}
+	for i, row := range view.Bare {
+		if row.Size != wsconfig.TierSizes[i] || row.Pointer != "" || row.Effective != "" || row.Route.Harness != "claude" || row.Route.Error != "" {
+			t.Errorf("bare row %d = %+v", i, row)
+		}
+	}
+	global, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, nil, "claude", nil)
+	if err != nil || len(global.Bare) != 0 || global.Scope != wsconfig.ScopeGlobal || global.Inherits {
+		t.Fatalf("global view: %+v %v", global, err)
+	}
+}
+
+func mustProjectStored(t *testing.T, opts wsconfig.Options) (wsconfig.TierRoutingStored, string) {
+	t.Helper()
+	got, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, got.Revision
+}
+
+// A stored project value is the whole graph the project edits: the view shows
+// it, not the global one, its bare entries re-point the bare sizes, and a
+// bare size resolves where its pointer sends it.
+func TestDashboardTierRoutingProjectViewShowsStoredBare(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"nodes":{"review":{"*":"codex.*"}}}`)
+	setTierRoutingStored(t, opts, wsconfig.ScopeProject, `{"bare":{"large":"codex.small","*":"codex.*"}}`)
+	view, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, nil, "claude", nil)
+	if err != nil || view.Error != "" {
+		t.Fatalf("project view: %v %q", err, view.Error)
+	}
+	if view.Inherits || view.Stored == nil || !view.ProjectOverride || view.Stored.Bare["large"] != "codex.small" {
+		t.Fatalf("inherits=%v stored=%+v override=%v", view.Inherits, view.Stored, view.ProjectOverride)
+	}
+	if _, ok := view.Routing.Nodes["review"]; ok {
+		t.Fatalf("a project value is not merged with the global graph: %+v", view.Routing)
+	}
+	bySize := map[string]dashboardTierBare{}
+	for _, row := range view.Bare {
+		bySize[row.Size] = row
+	}
+	if row := bySize["large"]; row.Pointer != "codex.small" || row.Effective != "codex.small" || row.Route.Harness != "codex" || row.Route.Error != "" {
+		t.Errorf("large = %+v", row)
+	}
+	// "*" applies to a size with no entry of its own.
+	if row := bySize["small"]; row.Pointer != "" || row.Effective != "codex.*" || row.Route.Harness != "codex" {
+		t.Errorf("small = %+v", row)
+	}
+	// The global view still shows the global value at the global file's revision.
+	global, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, nil, "claude", nil)
+	if err != nil || global.Routing.Nodes["review"]["*"] != "codex.*" || global.Stored == nil || !global.ProjectOverride {
+		t.Fatalf("global view %+v %v", global, err)
+	}
+}
+
+// A draft is judged for the scope it belongs to: a global draft with a bare
+// entry is refused (an older reader rejects it), a project draft with one is
+// previewed, and a JSON null project draft is the cleared, inheriting view.
+func TestDashboardTierRoutingScopedDrafts(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"g":{"harness":"codex","model":"m-g"}}}`)
+	bare := json.RawMessage(`{"bare":{"medium":"claude.large"}}`)
+	view, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, bare, "claude", nil)
+	if err != nil || view.Error == "" {
+		t.Fatalf("global bare draft: %v %q", err, view.Error)
+	}
+	view, err = dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, bare, "claude", nil)
+	if err != nil || view.Error != "" || view.Inherits || len(view.Bare) != 4 {
+		t.Fatalf("project bare draft: %v %q inherits=%v bare=%d", err, view.Error, view.Inherits, len(view.Bare))
+	}
+	for _, row := range view.Bare {
+		if row.Size == "medium" && (row.Pointer != "claude.large" || row.Route.Harness != "claude") {
+			t.Errorf("medium = %+v", row)
+		}
+	}
+	cleared, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, json.RawMessage(`null`), "claude", nil)
+	if err != nil || cleared.Error != "" || !cleared.Inherits || len(cleared.Routing.Bundles) != 1 {
+		t.Fatalf("null project draft: %+v %v", cleared, err)
+	}
+	// A project bare pointer cycle or unknown target is refused with a reason.
+	bad, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, json.RawMessage(`{"bare":{"large":"nosuch.large"}}`), "claude", nil)
+	if err != nil || (bad.Error == "" && bad.Bare[2].Route.Error == "") {
+		t.Fatalf("unknown bare target accepted: %+v %v", bad, err)
+	}
+}

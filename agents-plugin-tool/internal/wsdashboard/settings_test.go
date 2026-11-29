@@ -64,30 +64,88 @@ func TestSettingsModalFlexHeightChainAndNonShrinkingCards(t *testing.T) {
 	}
 }
 
-func TestTierRoutingFrameHasNoVerticalScrollbar(t *testing.T) {
-	css := mustAsset(t, "dashboard-settings-tiers.css")
-	start := strings.Index(css, ".tr-frame {")
+func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
+	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
+	start := strings.Index(css, ".tr-card .gscroll {")
 	if start < 0 {
-		t.Fatal("dashboard-settings-tiers.css missing .tr-frame rule")
+		t.Fatal("dashboard-settings-tiers-graph.css missing .tr-card .gscroll rule")
 	}
 	end := strings.Index(css[start:], "}")
 	if end < 0 {
-		t.Fatal("dashboard-settings-tiers.css has unterminated .tr-frame rule")
+		t.Fatal("dashboard-settings-tiers-graph.css has unterminated .tr-card .gscroll rule")
 	}
 	rule := css[start : start+end+1]
 	for _, want := range []string{"overflow-x: auto;", "overflow-y: hidden;"} {
 		if !strings.Contains(rule, want) {
-			t.Errorf(".tr-frame rule %q lacks %q", rule, want)
+			t.Errorf(".gscroll rule %q lacks %q", rule, want)
 		}
 	}
 	for _, forbid := range []string{"overflow: auto", "overflow-y: auto", "overflow-y: scroll", "max-height"} {
 		if strings.Contains(rule, forbid) {
-			t.Errorf(".tr-frame rule %q must not contain %q", rule, forbid)
+			t.Errorf(".gscroll rule %q must not contain %q", rule, forbid)
 		}
 	}
-	if !strings.Contains(css, ".tr-modal-body { display: flex; flex-direction: column; gap: 10px; padding: 13px 15px; max-height: 64vh; overflow: auto; }") {
-		t.Errorf("dashboard-settings-tiers.css unexpectedly modified .tr-modal-body scroll rule")
+}
+
+// Every selector of both tier routing stylesheets stays under .tr-card (or the
+// drag-state body class) so the editor cannot restyle the settings page, and
+// the inspector docks at 1000px with a bottom sheet below it.
+func TestTierRoutingStylesAreScoped(t *testing.T) {
+	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css"} {
+		for _, selector := range ruleSelectors(mustAsset(t, name)) {
+			if !strings.HasPrefix(selector, ".tr-card") && !strings.HasPrefix(selector, "body.tr-dragging") {
+				t.Errorf("%s has an unscoped selector: %.80s", name, selector)
+			}
+		}
 	}
+	css := mustAsset(t, "dashboard-settings-tiers.css")
+	for _, want := range []string{"@media (min-width: 1000px)", "@media (max-width: 999px)", "prefers-reduced-motion"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("dashboard-settings-tiers.css lacks %q", want)
+		}
+	}
+}
+
+// ruleSelectors lists every comma-separated selector of the style rules in
+// css, at any depth of @media, but not the step names inside @keyframes.
+func ruleSelectors(css string) []string {
+	var out []string
+	var prelude strings.Builder
+	var kinds []string
+	for i := 0; i < len(css); i++ {
+		switch c := css[i]; {
+		case c == '/' && i+1 < len(css) && css[i+1] == '*':
+			end := strings.Index(css[i+2:], "*/")
+			if end < 0 {
+				return out
+			}
+			i += end + 3
+		case c == '{':
+			head := strings.TrimSpace(prelude.String())
+			prelude.Reset()
+			switch {
+			case strings.HasPrefix(head, "@"):
+				kinds = append(kinds, map[bool]string{true: "keyframes", false: "block"}[strings.Contains(head, "keyframes")])
+			case len(kinds) > 0 && kinds[len(kinds)-1] == "keyframes":
+				kinds = append(kinds, "step")
+			default:
+				for _, selector := range strings.Split(head, ",") {
+					out = append(out, strings.TrimSpace(selector))
+				}
+				kinds = append(kinds, "rule")
+			}
+		case c == '}':
+			prelude.Reset()
+			if len(kinds) > 0 {
+				kinds = kinds[:len(kinds)-1]
+			}
+		case c == ';':
+			prelude.Reset()
+		default:
+			prelude.WriteByte(c)
+		}
+	}
+	return out
 }
 
 // The footer link, launcher download destinations, and plugin manifest links

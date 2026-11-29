@@ -481,14 +481,20 @@
     }
 
     // tierRoutingRow is the agent.tier_routing graph editor
-    // (dashboard-settings-tiers.js); a save refreshes this row's entry.
+    // (dashboard-settings-tiers.js). The editor has its own Global/Project
+    // tabs, seeded from the page scope, because the graph is stored in those
+    // two files whichever scope the page lists; only the builtin view (and a
+    // read-only entry) is not editable. A save refreshes this row's entry
+    // when it wrote the scope the page shows.
     function tierRoutingRow(entry, spec) {
       var rows = ctx.rows;
+      var pageScope = getScope();
+      var open = (entry.editable || entry.disabled_reason === "global_only") && pageScope !== "builtin" && ctx.enabledWhenMet(spec);
       return window.WsSettingsTierRouting.render({
-        entry: entry, editable: ctx.editable(entry, spec), label: tr(spec.label), description: tr(spec.description),
+        entry: entry, editable: open, scope: pageScope, label: tr(spec.label), description: tr(spec.description),
         lockText: rows.reasonLabel(entry, spec),
-        onSaved: function (result) {
-          if (!result || !result.entry) return;
+        onSaved: function (result, written) {
+          if (!result || !result.entry || (written && written !== pageScope)) return;
           var snapshot = getSnapshot();
           var affected = new Map((result.affected_entries || [result.entry]).map(item => [rows.entryID(item), item]));
           snapshot.entries = snapshot.entries.map(item => affected.get(rows.entryID(item)) || item);

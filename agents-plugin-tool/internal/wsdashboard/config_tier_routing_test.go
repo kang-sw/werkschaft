@@ -32,10 +32,12 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 		harness string
 	}
 	var calls []call
+	var scopes []wsconfig.Scope
 	backend := &ConfigBackend{Catalog: catalog, Options: wsconfig.Options{
 		CacheHome: filepath.Join(t.TempDir(), "cache"), ConfigHome: filepath.Join(t.TempDir(), "global"),
-	}, TierRouting: func(draft json.RawMessage, harness string) (any, error) {
+	}, TierRouting: func(_ wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error) {
 		calls = append(calls, call{string(draft), harness})
+		scopes = append(scopes, scope)
 		return map[string]any{"harness": harness, "draft": draft != nil}, nil
 	}}
 	d := authFixture(t)
@@ -61,6 +63,25 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 			t.Errorf("preview %s = %d %s", body, got.Code, got.Body)
 		}
 	}
+	// The scope defaults to global; project is served, a JSON null draft
+	// reaches the hook as the cleared draft, and other scopes are refused.
+	if scopes[0] != wsconfig.ScopeGlobal || scopes[1] != wsconfig.ScopeGlobal {
+		t.Errorf("default scopes = %v", scopes)
+	}
+	got = settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?scope=project&harness=claude", "", "")
+	if got.Code != 200 || scopes[len(scopes)-1] != wsconfig.ScopeProject {
+		t.Fatalf("project GET = %d %s, scopes %v", got.Code, got.Body, scopes)
+	}
+	got = settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing/preview", `{"scope":"project","harness":"claude","value":null}`, own)
+	if got.Code != 200 || calls[len(calls)-1].draft != "null" || scopes[len(scopes)-1] != wsconfig.ScopeProject {
+		t.Fatalf("project null preview = %d %s, calls %+v", got.Code, got.Body, calls)
+	}
+	for _, scope := range []string{"repo", "session", "builtin"} {
+		if got := settingsRequest(t, d, http.MethodGet, "/api/config/tier-routing?scope="+scope, "", ""); got.Code == 200 {
+			t.Errorf("scope %s GET = %d %s", scope, got.Code, got.Body)
+		}
+	}
+	calls, scopes = calls[:2], scopes[:2]
 	if got := settingsRequest(t, d, http.MethodPost, "/api/config/tier-routing", preview, own); got.Code != 405 {
 		t.Errorf("POST to the read route = %d", got.Code)
 	}

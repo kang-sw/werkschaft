@@ -31,10 +31,12 @@ type ConfigBackend struct {
 	// LoadAuditLimits reads the audit store knobs once at daemon start,
 	// clamped to a valid set with one warning per change.
 	LoadAuditLimits func() (wsauditstore.Limits, []string, error)
-	// TierRouting describes the agent.tier_routing graph for draft (nil: the
-	// stored value) with traces for the caller harness, from the daemon's
-	// own graph and resolver. Nil on a backend without the graph.
-	TierRouting func(draft json.RawMessage, harness string) (any, error)
+	// TierRouting describes the agent.tier_routing graph of scope (global or
+	// project; opts is the request's resolved options) for draft (nil: the
+	// scope's stored value; JSON null: cleared) with traces for the caller
+	// harness, from the daemon's own graph and resolver. Nil on a backend
+	// without the graph.
+	TierRouting func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error)
 }
 
 type configContext struct {
@@ -481,8 +483,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 }
 
 // tierRoutingRequest is a draft preview: the candidate agent.tier_routing
-// value and the caller harness its traces resolve for.
+// value (JSON null: the scope's stored value cleared, a project then
+// inheriting the global graph) and the caller harness its traces resolve for.
+// The embedded selection names the scope the draft belongs to; it defaults to
+// global, so a preview without one is the earlier global preview.
 type tierRoutingRequest struct {
+	configSelection
 	Harness string          `json:"harness"`
 	Value   json.RawMessage `json:"value"`
 }
@@ -524,8 +530,28 @@ func (d *Daemon) handleTierRouting(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		request.Harness = r.URL.Query().Get("harness")
+		sel, ok := queryConfigSelection(r)
+		if !ok {
+			writeConfigError(w, badConfigRequest)
+			return
+		}
+		request.configSelection = sel
 	}
-	view, err := d.config.TierRouting(request.Value, request.Harness)
+	// A request naming no scope edits the global graph, as before the editor
+	// had a project scope; only these two layers store the value.
+	if request.Scope == "" {
+		request.Scope = wsconfig.ScopeGlobal
+	}
+	if !wsconfig.TierRoutingScope(request.Scope) {
+		writeConfigError(w, configUnsupported)
+		return
+	}
+	resolved, failure := d.resolveConfig(request.configSelection)
+	if failure.status != 0 {
+		writeConfigError(w, failure)
+		return
+	}
+	view, err := d.config.TierRouting(resolved.opts, request.Scope, request.Value, request.Harness)
 	if err != nil {
 		writeConfigError(w, configUnavailable)
 		return

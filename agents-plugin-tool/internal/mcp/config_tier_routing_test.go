@@ -396,10 +396,21 @@ func TestDashboardCatalogTierRoutingMutation(t *testing.T) {
 	op := func(action string, value any) wsconfigservice.Operation {
 		return wsconfigservice.Operation{Key: wsconfig.ItemAgentTierRouting, Selectors: map[string]string{}, Action: action, Value: value}
 	}
-	for _, scope := range []wsconfig.Scope{wsconfig.ScopeProject, wsconfig.ScopeRepo, wsconfig.ScopeSession} {
+	for _, scope := range []wsconfig.Scope{wsconfig.ScopeRepo, wsconfig.ScopeSession, wsconfig.ScopeBuiltin} {
 		if _, err := catalog.Validate(scope, op("set", map[string]any{})); err == nil {
 			t.Errorf("%s scope accepted", scope)
 		}
+	}
+	// The project file stores its own whole graph (with the project-only bare
+	// entries) and a reset removes it; a global write refuses bare entries.
+	if _, err := catalog.Validate(wsconfig.ScopeProject, op("set", map[string]any{"bare": map[string]any{"large": "claude.*"}})); err != nil {
+		t.Errorf("project bare graph refused: %v", err)
+	}
+	if m, err := catalog.Validate(wsconfig.ScopeProject, op("reset", nil)); err != nil || !m.IsStructured {
+		t.Errorf("project reset = %+v %v", m, err)
+	}
+	if _, err := catalog.Validate(wsconfig.ScopeGlobal, op("set", map[string]any{"bare": map[string]any{"large": "claude.*"}})); err == nil {
+		t.Error("global bare graph accepted")
 	}
 	for _, bad := range []any{
 		"text",
