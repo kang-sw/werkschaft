@@ -67,20 +67,24 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 26px;
-  padding: 0 10px;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 5px 10px;
   border: 0;
   border-radius: 7px;
   background: transparent;
   color: inherit;
-  font: 500 12px/1 var(--wb-sans);
+  font: 500 12px/1.3 var(--wb-sans);
   letter-spacing: -.005em;
-  white-space: nowrap;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
   cursor: pointer;
   transition: background-color .14s ease, color .14s ease, box-shadow .14s ease, opacity .14s ease;
 }
 .bpcard button.bp-go {
-  padding: 0 11px;
+  padding-inline: 11px;
   font-weight: 500;
   background: var(--bp-go-bg);
   color: var(--wb-fg);
@@ -103,10 +107,10 @@
 .bpcard button.bp-hide {
   margin-left: auto;
   margin-right: -6px;
-  padding: 0 8px;
+  padding-inline: 8px;
   font-size: 11.5px;
   font-weight: 400;
-  color: color-mix(in srgb, var(--wb-muted-fg) 84%, transparent);
+  color: var(--wb-muted-fg);
 }
 .bpcard button.bp-hide:hover:not(:disabled) {
   background: var(--wb-wash);
@@ -127,8 +131,8 @@
 @media (max-width: 520px) {
   .bpcard { margin: 6px 8px 8px; padding: 10px 12px 9px; }
   .bpcard .bpa { gap: 4px; }
-  .bpcard button { height: auto; min-height: 30px; padding: 5px 11px; white-space: normal; }
-  .bpcard button.bp-hide { margin-left: 0; margin-right: 0; padding: 5px 8px; }
+  .bpcard button { min-height: 30px; padding: 6px 11px; }
+  .bpcard button.bp-hide { margin-left: 0; margin-right: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .bpcard button { transition: none; }
