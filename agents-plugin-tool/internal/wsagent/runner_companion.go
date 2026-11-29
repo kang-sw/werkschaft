@@ -3,13 +3,22 @@ package wsagent
 import (
 	"context"
 	"fmt"
-	"path/filepath"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+// Companion handoff chat-history carry bounds: at most this many of the
+// newest user and reply rows, holding at most this many text bytes, move to
+// the replacement session's ring (SeedCompanionRing).
+const (
+	CompanionCarryEntries = 64
+	CompanionCarryBytes   = 64 << 10
 )
 
 // CompanionHandoffCheckpoint builds a carry-forward checkpoint for companion
@@ -18,12 +27,20 @@ import (
 // the conversation untouched: a cross-harness handoff passes the result to
 // the replacement session's launch prompt and then closes id.
 func (r *Runner) CompanionHandoffCheckpoint(id, residual string) (string, error) {
+	checkpoint, _, err := r.CompanionHandoffCarry(id, residual)
+	return checkpoint, err
+}
+
+// CompanionHandoffCarry is CompanionHandoffCheckpoint plus the chat history
+// to seed into the replacement session's ring (companionCarryHistory), both
+// from one read of id's ring (served from RAM while id is still hosted).
+func (r *Runner) CompanionHandoffCarry(id, residual string) (string, []wslive.RingRecord, error) {
 	rec, ok := r.recordOf(id)
 	if !ok || rec.CompanionRole == "" {
-		return "", fmt.Errorf("%s is not a companion conversation", id)
+		return "", nil, fmt.Errorf("%s is not a companion conversation", id)
 	}
 	var records []wslive.RingRecord
-	if page, err := wslive.ReadRingPage(filepath.Join(wsdashboard.SessionDir(r.opts.Dir, id), "ring"), "", wslive.RingHistoryCap); err == nil {
+	if page, err := wslive.ReadRingPage(wslive.RingDir(wsdashboard.SessionDir(r.opts.Dir, id)), "", wslive.RingHistoryCap); err == nil {
 		records = page.Records
 	}
 	dialog := wscompact.BuildRingDialog(records, "ring")
@@ -35,7 +52,55 @@ func (r *Runner) CompanionHandoffCheckpoint(id, residual string) (string, error)
 		OmitChildren: true,
 		Prose:        prose,
 		Dialog:       dialog.Dialog,
-	}), nil
+	}), companionCarryHistory(records, CompanionCarryEntries, CompanionCarryBytes), nil
+}
+
+// companionCarryHistory picks the newest contiguous run of non-empty user
+// and reply rows from records (oldest first), bounded by maxEntries rows and
+// maxBytes of text. Each row keeps its original ring name, so a chained
+// handoff that carries it again names the same entry and SeedRing skips it.
+// Only the display fields survive: a reply's Source (a harness reply
+// identity the codex and pi-rpc adapters seed duplicate suppression from at
+// reattach) and every other kind (tools, mail, turn summaries, compactions,
+// wakes) stay with the old session.
+func companionCarryHistory(records []wslive.RingRecord, maxEntries, maxBytes int) []wslive.RingRecord {
+	var out []wslive.RingRecord
+	budget := maxBytes
+	for i := len(records) - 1; i >= 0 && len(out) < maxEntries; i-- {
+		rec := records[i]
+		if rec.Kind != wslive.RingUser && rec.Kind != wslive.RingReply {
+			continue
+		}
+		if strings.TrimSpace(rec.Text) == "" {
+			continue
+		}
+		if len(rec.Text) > budget {
+			break
+		}
+		budget -= len(rec.Text)
+		out = append(out, wslive.RingRecord{
+			RingEntry: wslive.RingEntry{Kind: rec.Kind, Origin: rec.Origin, Text: rec.Text, Truncated: rec.Truncated},
+			Name:      rec.Name,
+			At:        rec.At,
+		})
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// SeedCompanionRing writes carry (CompanionHandoffCarry) into companion
+// conversation id's ring as transcript history for its page and Messenger
+// view. It only appends ring entries: nothing is delivered to id's process,
+// whose launch prompt already carries the handoff checkpoint.
+func (r *Runner) SeedCompanionRing(id string, carry []wslive.RingRecord) (int, error) {
+	if len(carry) == 0 {
+		return 0, nil
+	}
+	rec, ok := r.recordOf(id)
+	if !ok || rec.CompanionRole == "" {
+		return 0, fmt.Errorf("%s is not a companion conversation", id)
+	}
+	return wslive.SeedRing(wslive.RingDir(wsdashboard.SessionDir(r.opts.Dir, id)), carry)
 }
 
 // CompanionSessions lists the open companion conversations carrying role,

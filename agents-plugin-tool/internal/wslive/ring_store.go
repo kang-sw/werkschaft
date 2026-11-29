@@ -837,19 +837,23 @@ func (rm *ringMem) insertRecordsLocked(recs []RingRecord) []string {
 }
 
 func (rm *ringMem) appendRecordsLocked(records []RingRecord) ([]string, error) {
-	if len(records) == 0 {
-		return nil, nil
-	}
+	_, evicted, err := rm.appendRecordsNLocked(records)
+	return evicted, err
+}
+
+// appendRecordsNLocked is appendRecordsLocked that also reports how many
+// leading records were committed (to disk and RAM) before any error.
+func (rm *ringMem) appendRecordsNLocked(records []RingRecord) (int, []string, error) {
 	var evicted []string
 	pos := 0
 	for pos < len(records) {
 		if err := rm.ensureWriterLocked(); err != nil {
-			return evicted, err
+			return pos, evicted, err
 		}
 		room := ringSegmentEntries - rm.segEntries
 		if room <= 0 {
 			if err := rm.rotateLocked(true); err != nil {
-				return evicted, err
+				return pos, evicted, err
 			}
 			room = ringSegmentEntries
 		}
@@ -863,7 +867,7 @@ func (rm *ringMem) appendRecordsLocked(records []RingRecord) ([]string, error) {
 		}
 		raw, err := encodeSegmentLines(chunk, prevMax)
 		if err != nil {
-			return evicted, err
+			return pos, evicted, err
 		}
 		n, werr := rm.file.Write(raw)
 		if werr != nil {
@@ -874,7 +878,7 @@ func (rm *ringMem) appendRecordsLocked(records []RingRecord) ([]string, error) {
 			}
 			_ = rm.file.Close()
 			rm.file = nil
-			return evicted, fmt.Errorf("write conversation ring segment: %w", werr)
+			return pos, evicted, fmt.Errorf("write conversation ring segment: %w", werr)
 		}
 		rm.segEntries += len(chunk)
 		rm.segBytes += int64(n)
@@ -892,11 +896,11 @@ func (rm *ringMem) appendRecordsLocked(records []RingRecord) ([]string, error) {
 		pos += len(chunk)
 		if rm.segEntries >= ringSegmentEntries || rm.segBytes >= ringSegmentBytes {
 			if err := rm.rotateLocked(pos < len(records)); err != nil {
-				return evicted, err
+				return pos, evicted, err
 			}
 		}
 	}
-	return evicted, nil
+	return pos, evicted, nil
 }
 
 // writeLegacyRingRaw writes one atomic owner-only per-entry .json file and
