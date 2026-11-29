@@ -277,6 +277,10 @@ var registrationCache struct {
 type registrationCacheEntry struct {
 	info os.FileInfo
 	reg  Registration
+	// dirInfo and dirAt are the session directory's listing stamp and when it
+	// last backed a full stat check; see readRegistrationListed.
+	dirInfo os.FileInfo
+	dirAt   time.Time
 }
 
 // forgetRegistration drops path's parsed row after this process replaced or
@@ -380,7 +384,7 @@ func readRegistrations(dir string, failed func(string, error)) ([]Registration, 
 		if !entry.IsDir() || !ValidReplyID(entry.Name()) {
 			continue
 		}
-		if reg, err := ReadRegistration(dir, entry.Name()); err == nil {
+		if reg, err := readRegistrationListed(dir, entry); err == nil {
 			out = append(out, reg)
 		} else if failed != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errRegistrationMismatch) {
 			failed(entry.Name(), err)
