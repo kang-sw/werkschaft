@@ -48,6 +48,12 @@
     function getSnapshot() { return ctx.getSnapshot ? ctx.getSnapshot() : ctx.snapshot; }
     function getActiveSection() { return ctx.getActiveSection ? ctx.getActiveSection() : ctx.activeSection; }
     function getPreferenceEditor() { return ctx.getPreferenceEditor ? ctx.getPreferenceEditor() : null; }
+    function isCompanionActive() { return ctx.isCompanionSection ? ctx.isCompanionSection(getActiveSection()) : false; }
+    function rowScope() { return isCompanionActive() ? "global" : getScope(); }
+    function rowSelection() {
+      var sel = getSelection();
+      return isCompanionActive() ? {scope: "global", target: "", context: sel.context} : sel;
+    }
     function isTierUnconfigured(entry) {
       if (ctx.tierMatrix) return ctx.tierMatrix.isTierUnconfigured(entry);
       return ctx.isTierUnconfigured ? ctx.isTierUnconfigured(entry) : false;
@@ -57,11 +63,13 @@
       return JSON.stringify([entry.key, entry.selectors.harness || "", entry.selectors.tier || ""]);
     }
 
-    function selected(entry) {
-      var scope = getScope();
-      var layer = entry.layers.find(function (layer) { return layer.scope === scope; });
-      return scope !== "builtin" && layer ? layer.selected : undefined;
+    function selectedInScope(entry, sc) {
+      var layer = entry.layers.find(function (layer) { return layer.scope === sc; });
+      return sc !== "builtin" && layer ? layer.selected : undefined;
     }
+
+    function selected(entry) { return selectedInScope(entry, getScope()); }
+    function selectedGlobal(entry) { return selectedInScope(entry, "global"); }
 
     function bucketName(name) {
       if (name === "*" || name === "all") return tr("js.settings.bucket.common");
@@ -78,14 +86,14 @@
       return scopeLabel + (entry.source_bucket ? " · " + bucketName(entry.source_bucket) : "");
     }
 
-    function shadowed(entry) {
-      var scope = getScope();
+    function shadowed(entry, sc) {
+      var scope = sc || getScope();
       if (entry.source_scope === scope) {
         var bucket = entry.selectors.harness;
         var selectedBucket = bucket === "*" ? (entry.key.startsWith("compaction.") ? "" : "all") : (bucket || "");
-        return selected(entry) !== undefined && selectedBucket !== entry.source_bucket;
+        return selectedInScope(entry, scope) !== undefined && selectedBucket !== entry.source_bucket;
       }
-      return selected(entry) !== undefined || scopes.indexOf(entry.source_scope) > scopes.indexOf(scope);
+      return selectedInScope(entry, scope) !== undefined || scopes.indexOf(entry.source_scope) > scopes.indexOf(scope);
     }
 
     function statusText(code) {
@@ -134,8 +142,8 @@
     }
 
     function buildLayerDrawer(entry, spec, drawerId) {
-      var scope = getScope();
-      var selection = getSelection();
+      var scope = rowScope();
+      var selection = rowSelection();
       var drawer = el("div", "layer-drawer");
       drawer.id = drawerId;
       drawer.setAttribute("role", "region");
@@ -200,9 +208,9 @@
       drawer.append(chain);
       var noteText = draft ? tr("js.settings.proposal.queued") :
         isTierUnconfigured(entry) ? tr("js.settings.tier.unconfigured_hint") :
-        shadowed(entry) ? tr(entry.conditional ? "js.settings.shadow_conditional" : "js.settings.shadow", source(entry)) :
+        shadowed(entry, scope) ? tr(entry.conditional ? "js.settings.shadow_conditional" : "js.settings.shadow", source(entry)) :
         scope === "builtin" ? tr("js.settings.builtin_value", ctx.shownValue(entry.default, entry.key)) :
-        selected(entry) !== undefined ? tr("js.settings.override", ctx.shownValue(selected(entry), entry.key)) :
+        selectedInScope(entry, scope) !== undefined ? tr("js.settings.override", ctx.shownValue(selectedInScope(entry, scope), entry.key)) :
         tr(entry.conditional ? "js.settings.value_conditional" : "js.settings.value_effective", ctx.shownValue(entry.value, entry.key));
       if (entry.layers.some(function (l) { return l.legacy && l.scope === scope; })) {
         noteText = tr("js.settings.legacy_tier");
@@ -225,8 +233,8 @@
     }
 
     function originPillState(entry) {
-      var scope = getScope();
-      var here = selected(entry) !== undefined;
+      var scope = rowScope();
+      var here = selectedInScope(entry, scope) !== undefined;
       var bucketSuffix = entry.selectors.harness && entry.selectors.harness !== "default" ? bucketShort(entry.selectors.harness) : "";
       if (isTierUnconfigured(entry)) {
         return {
@@ -248,8 +256,8 @@
         var target = ctx.scopeName(scope) + (bucketSuffix ? " · " + bucketSuffix : "");
         return {
           text: target,
-          style: shadowed(entry) ? "shadowed" : "here",
-          title: (shadowed(entry) ? tr(entry.conditional ? "js.settings.shadow_conditional" : "js.settings.shadow", source(entry)) : tr("js.settings.override_scope", target)) + " · " + tr("js.settings.layers"),
+          style: shadowed(entry, scope) ? "shadowed" : "here",
+          title: (shadowed(entry, scope) ? tr(entry.conditional ? "js.settings.shadow_conditional" : "js.settings.shadow", source(entry)) : tr("js.settings.override_scope", target)) + " · " + tr("js.settings.layers"),
           lock: false
         };
       }
@@ -259,7 +267,7 @@
       }
       return {
         text: srcLabel,
-        style: shadowed(entry) ? "shadowed" : "",
+        style: shadowed(entry, scope) ? "shadowed" : "",
         title: tr(entry.conditional ? "js.settings.source_conditional" : "js.settings.source", source(entry)) + " · " + tr("js.settings.layers"),
         lock: false
       };
@@ -287,7 +295,7 @@
       pill.dataset.settingsOriginPill = "1";
       node.append(pill);
 
-      var here = selected(entry) !== undefined;
+      var here = selectedInScope(entry, rowScope()) !== undefined;
       node.append(resetIconButton("", tr("js.settings.reset"), reset, !(here && canEdit)));
       return {node: node, drawerId: drawerId, isOpen: isOpen, pill: pill};
     }
@@ -299,7 +307,8 @@
     function makeSubmit(entry, row, status, replace) {
       return async function (action, value) {
         if (row.getAttribute("aria-busy") === "true") return;
-        var selection = getSelection();
+        var companion = isCompanionActive();
+        var selection = rowSelection();
         var snapshot = getSnapshot();
         var hadFocus = row.contains(document.activeElement);
         var id = entryID(entry), operation = {key: entry.key, selectors: entry.selectors, action: action};
@@ -313,14 +322,14 @@
         inputs.forEach(function (node) { node.disabled = true; });
         var queued = false;
         try {
-          var pending = extension.submit && extension.submit(operation, selection);
+          var pending = !companion && extension.submit && extension.submit(operation, selection);
           var result = pending ? await pending :
             await ctx.request("/api/config/" + action, Object.assign({}, selection, {key: operation.key, selectors: operation.selectors, value: operation.value}));
           if (result.entry) {
             var affected = new Map((result.affected_entries || [result.entry]).map(item => [entryID(item), item]));
             snapshot.entries = snapshot.entries.map(item => affected.get(entryID(item)) || item);
             warnings.set(id, result.warnings || []);
-            if ((entry.key === "dashboard.companion_enabled" || entry.key === "dashboard.companion_director") && getActiveSection() === "companion") {
+            if ((entry.key === "dashboard.companion_enabled" || entry.key === "dashboard.companion_director") && companion) {
               ctx.renderCounts();
               ctx.renderContent();
             } else {
@@ -328,7 +337,7 @@
               refreshDependentRows(entry.key);
               ctx.renderCounts();
             }
-            if (extension.onMutate) {
+            if (!companion && extension.onMutate) {
               var section = getActiveSection();
               extension.onMutate({
                 section: section,
@@ -375,10 +384,11 @@
     }
 
     function rowReason(entry, spec) {
-      var scope = getScope();
+      var companion = isCompanionActive();
+      var scope = rowScope();
       if (scope === "builtin") return "builtin_read_only";
       if (spec.control === "profile") return "profile_read_only";
-      if (entry.disabled_reason) return entry.disabled_reason;
+      if (!companion && entry.disabled_reason) return entry.disabled_reason;
       if (!ctx.baseEditable(entry)) return scope === "repo" ? "repo_read_only" : "scope_unsupported";
       if (!ctx.enabledWhenMet(spec)) return (spec.enabled_when && spec.enabled_when.reason) || "dependency_unmet";
       return scope === "repo" ? "repo_read_only" : "scope_unsupported";
@@ -503,12 +513,13 @@
     }
 
     function rowClass(entry, canEdit) {
-      return (selected(entry) !== undefined ? " overridden" : "") + (!canEdit ? " disabled" : "");
+      return (selectedInScope(entry, rowScope()) !== undefined ? " overridden" : "") + (!canEdit ? " disabled" : "");
     }
 
     function renderRow(entry, spec) {
-      var scope = getScope();
-      var selection = getSelection();
+      var companion = isCompanionActive();
+      var scope = rowScope();
+      var selection = rowSelection();
       var activeSection = getActiveSection();
       var canEdit = ctx.editable(entry, spec);
       var row = el("article", "srow krow" + (spec.control === "textarea" ? " srow-multiline" : "") + rowClass(entry, canEdit));
@@ -538,9 +549,9 @@
         meta.append(append(el("div", "bucket-bar"), el("span", "blbl", tr("js.settings.bucket.label")), bucketPicker(entry.key, choices, "seg bucket-seg")));
       }
       meta.append(...renderWarnings(entry));
-      var value = scope === "builtin" ? entry.default : selected(entry);
+      var value = scope === "builtin" ? entry.default : selectedInScope(entry, scope);
       if (value === undefined) value = entry.value;
-      if (extension.value) value = extension.value(entry, selection, value);
+      if (!companion && extension.value) value = extension.value(entry, selection, value);
       if (spec.control === "profile") {
         form.append(el("span", "hint", tr("js.settings.profile_inspection")));
       } else {
@@ -566,7 +577,7 @@
       row.append(meta, rail);
       if (prov.isOpen) syncDrawer(true, prov.drawerId);
 
-      if (extension.renderRow) extension.renderRow({
+      if (!companion && extension.renderRow) extension.renderRow({
         entry: entry, spec: spec, selection: selection, row: row,
         control: form, form: form, submit: submit, editable: canEdit,
         syncDrawer: function () {
@@ -662,11 +673,12 @@
     }
 
     async function submitConfig(entry, action, value) {
-      var selection = getSelection();
+      var companion = isCompanionActive();
+      var selection = rowSelection();
       var snapshot = getSnapshot();
       var operation = { key: entry.key, selectors: entry.selectors || {}, action: action };
       if (action === "set") operation.value = value;
-      var pending = extension.submit && extension.submit(operation, selection);
+      var pending = !companion && extension.submit && extension.submit(operation, selection);
       var result = pending ? await pending :
         await ctx.request("/api/config/" + action, Object.assign({}, selection, {
           key: operation.key, selectors: operation.selectors, value: operation.value
@@ -677,7 +689,7 @@
         warnings.set(entryID(entry), result.warnings || []);
         ctx.renderCounts();
         ctx.renderContent();
-        if (extension.onMutate) {
+        if (!companion && extension.onMutate) {
           var section = getActiveSection();
           extension.onMutate({
             section: section,
@@ -724,6 +736,7 @@
     return {
       entryID: entryID,
       selected: selected,
+      selectedGlobal: selectedGlobal,
       shadowed: shadowed,
       bucketName: bucketName,
       statusText: statusText,

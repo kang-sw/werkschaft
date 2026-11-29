@@ -10,6 +10,7 @@
   var groupMatchesFilter = S.groupMatchesFilter;
   var makeGroup = S.makeGroup;
   var splitTokens = S.splitTokens;
+  var attachHoldConfirm = S.attachHoldConfirm;
 
   var MAX_CUSTOM_SOURCES = 16;
   var AUTHORING_DOCS = [
@@ -137,17 +138,23 @@
     var customSources = splitTokens(effectiveValue(ctx, "dashboard.companion_sources"));
 
     var prov = sourcesEntry && sourcesSpec ? ctx.renderKeyProvenance(sourcesEntry, sourcesSpec) : null;
-    var group = makeGroup(ctx, "sources", "i-fetch",
-      "js.settings.companion.group.sources.title",
-      "js.settings.companion.group.sources.sub",
+    var group = makeGroup(ctx, "sources", "i-plus",
+      "js.settings.companion.group.add_avatar.title",
+      "js.settings.companion.group.add_avatar.sub",
       prov ? prov.node : null);
     if (prov && prov.drawer) group.append(prov.drawer);
 
     var body = ctx.el("div", "cs-group-body");
 
+    // Sub-block 1: Official & Remote Store Sources
+    var storeBlock = ctx.el("div", "cs-sub-block");
+    storeBlock.append(ctx.append(ctx.el("div", "cs-sub-heading"),
+      ctx.el("h4", "", ctx.tr("js.settings.companion.group.sources.title")),
+      ctx.el("span", "", ctx.tr("js.settings.companion.group.sources.sub"))));
+
     // Single calm trust notice
     var trust = ctx.el("div", "cs-trust-notice", ctx.tr("js.settings.companion.sources.trust_notice"));
-    body.append(trust);
+    storeBlock.append(trust);
 
     // Inline add source bar with live origin preview
     var addBox = ctx.el("div", "cs-source-add-box");
@@ -209,7 +216,7 @@
       sfb.setAttribute("role", "status");
       addBox.append(sfb);
     }
-    body.append(addBox);
+    storeBlock.append(addBox);
 
     // Sources list: Official first, then custom URLs
     var list = ctx.el("ul", "cs-source-list");
@@ -218,7 +225,17 @@
     for (var url of customSources) {
       list.append(renderSourceItem(ctx, url, false, canEditSources, sourcesEntry, customSources));
     }
-    body.append(list);
+    storeBlock.append(list);
+    body.append(storeBlock);
+
+    // Sub-block 2: Direct .vrm file dropzone
+    if (window.WsSettingsCompanionPacks && typeof window.WsSettingsCompanionPacks.renderVrmDropzone === "function") {
+      var uploadBlock = ctx.el("div", "cs-sub-block");
+      uploadBlock.append(ctx.append(ctx.el("div", "cs-sub-heading"),
+        ctx.el("h4", "", ctx.tr("js.settings.companion.vrm.sub_heading"))));
+      uploadBlock.append(window.WsSettingsCompanionPacks.renderVrmDropzone(ctx));
+      body.append(uploadBlock);
+    }
 
     group.append(body);
     return group;
@@ -264,29 +281,22 @@
     }
 
     if (!isOfficial && canEditSources && sourcesEntry) {
-      if (state.pendingRemoveSource === source) {
-        var confirmBox = ctx.el("span", "cs-confirm-inline");
-        var yesBtn = ctx.button("cs-btn sm danger-solid", ctx.tr("js.settings.companion.packs.confirm"), async function () {
-          state.pendingRemoveSource = "";
+      var rmLabel = ctx.tr("js.settings.companion.sources.remove");
+      var rmBtn = ctx.button("cs-ibtn danger", "");
+      rmBtn.append(ctx.svgIcon("i-trash"));
+      rmBtn.title = rmLabel;
+      rmBtn.setAttribute("aria-label", source + " " + rmLabel);
+      rmBtn.dataset.companionSourceRemove = source;
+      attachHoldConfirm(ctx, rmBtn, {
+        mode: "radial",
+        onConfirm: async function () {
           var remaining = customSources.filter(function (s) { return s !== source; }).join(" ");
           state.sourceListings.delete(source);
           await ctx.submitConfig(sourcesEntry, remaining ? "set" : "reset", remaining);
           ctx.rerender();
-        });
-        var noBtn = ctx.button("cs-btn sm ghost", ctx.tr("js.settings.companion.packs.cancel"), function () {
-          state.pendingRemoveSource = "";
-          ctx.rerender();
-        });
-        confirmBox.append(ctx.el("span", "", ctx.tr("js.settings.companion.sources.remove_prompt")), yesBtn, noBtn);
-        actions.append(confirmBox);
-      } else {
-        var rmBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.sources.remove"), function () {
-          state.pendingRemoveSource = source;
-          ctx.rerender();
-        });
-        rmBtn.dataset.companionSourceRemove = source;
-        actions.append(rmBtn);
-      }
+        }
+      });
+      actions.append(rmBtn);
     }
 
     head.append(info, actions);
@@ -329,8 +339,7 @@
     var card = ctx.el("div", "cs-catalog-card");
     card.dataset.companionCatalogPack = item.id;
     var head = ctx.append(ctx.el("div", "cs-catalog-card-head"),
-      ctx.el("strong", "", item.name || item.id),
-      ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")));
+      ctx.el("strong", "", item.name || item.id));
     if (item.version) head.append(ctx.el("span", "cs-pill", "v" + item.version));
 
     card.append(head);
@@ -486,8 +495,6 @@
           row.append(lbl);
           if (packItem.error && packItem.error.message) {
             row.append(ctx.el("span", "cs-pill fail", packItem.error.message));
-          } else if (packItem.renderer === "vrm" || packItem.format === "vrm") {
-            row.append(ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")));
           }
           zlist.append(row);
         })(zp);

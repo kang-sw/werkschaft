@@ -9,13 +9,14 @@
   var canEditKey = S.canEditKey;
   var groupMatchesFilter = S.groupMatchesFilter;
   var makeGroup = S.makeGroup;
+  var attachHoldConfirm = S.attachHoldConfirm;
 
   var MEMORY_KEYS = [
     "dashboard.companion_soul",
     "dashboard.companion_soul_dir"
   ];
 
-  function loadSoulState(soulKey, rerender, force) {
+  function loadSoulState(soulKey, rerender, force, onAttentionChange) {
     if (!force && state.memoryKey === soulKey && (state.soulData || state.soulLoading || state.soulError)) return;
     if (state.memoryKey !== soulKey) {
       state.pendingItems = null;
@@ -27,6 +28,7 @@
       state.soulLoading = false;
       if (res.ok && res.data) {
         state.soulData = res.data;
+        if (typeof onAttentionChange === "function") onAttentionChange();
         if (!state.personaDirty || force) {
           state.personaDraft = res.data.persona || "";
           state.personaDirty = false;
@@ -36,7 +38,7 @@
           state.profileDirty = false;
         }
         if (state.memoryTab === "approvals" && state.pendingItems === null && window.WsSettingsCompanionMemoryQueue) {
-          window.WsSettingsCompanionMemoryQueue.loadPendingItems(rerender, true);
+          window.WsSettingsCompanionMemoryQueue.loadPendingItems(rerender, true, onAttentionChange);
         }
       } else {
         state.soulError = extractErrorMessage(res, "load_failed");
@@ -50,11 +52,6 @@
   }
 
   function renderMemoryGroup(ctx) {
-    var visibleKeys = MEMORY_KEYS.filter(function (key) {
-      var entry = ctx.byKey.get(key);
-      var spec = ctx.specFor(key);
-      return entry && spec && ctx.matches(entry, spec);
-    });
     if (!groupMatchesFilter(ctx, MEMORY_KEYS, [
       ctx.tr("js.settings.companion.group.memory.title"),
       ctx.tr("js.settings.companion.group.memory.sub"),
@@ -64,7 +61,7 @@
     var activeSoulVal = String(effectiveValue(ctx, "dashboard.companion_soul") || "");
     var activeDirVal = String(effectiveValue(ctx, "dashboard.companion_soul_dir") || "");
     var soulKey = activeSoulVal + "\n" + activeDirVal;
-    loadSoulState(soulKey, ctx.rerender, false);
+    loadSoulState(soulKey, ctx.rerender, false, ctx.onAttentionChange);
 
     var canManageMemory = ctx.scope === "global" && canEditKey(ctx, "dashboard.companion_soul");
     var pendingCount = state.pendingItems !== null
@@ -82,13 +79,12 @@
       "js.settings.companion.group.memory.sub",
       rightPill);
 
-    if (visibleKeys.length) {
+    // Render only dashboard.companion_soul at top; companion_soul_dir lives exclusively in Sync & Backup tab.
+    var soulEntry = ctx.byKey.get("dashboard.companion_soul");
+    var soulSpec = ctx.specFor("dashboard.companion_soul");
+    if (soulEntry && soulSpec && ctx.matches(soulEntry, soulSpec)) {
       var rowsWrap = ctx.el("div", "cs-core-rows");
-      for (var key of visibleKeys) {
-        var entry = ctx.byKey.get(key);
-        var spec = ctx.specFor(key);
-        rowsWrap.append(ctx.renderRow(entry, spec));
-      }
+      rowsWrap.append(ctx.renderRow(soulEntry, soulSpec));
       group.append(rowsWrap);
     }
 
@@ -105,19 +101,20 @@
     tabBar.setAttribute("role", "tablist");
     var tabs = [
       { id: "soul", label: ctx.tr("js.settings.companion.memory.tab.soul") },
-      { id: "approvals", label: ctx.tr("js.settings.companion.memory.tab.approvals") + (pendingCount > 0 ? " (" + pendingCount + ")" : "") },
+      { id: "approvals", label: ctx.tr("js.settings.companion.memory.tab.approvals"), badge: pendingCount },
       { id: "episodes", label: ctx.tr("js.settings.companion.memory.tab.episodes") },
       { id: "sync", label: ctx.tr("js.settings.companion.memory.tab.sync") }
     ];
     for (var tab of tabs) {
       (function (t) {
-        var btn = ctx.button("cs-mem-tab" + (state.memoryTab === t.id ? " active" : ""), t.label, function () {
+        var btn = ctx.button("cs-mem-tab" + (state.memoryTab === t.id ? " active" : ""), "", function () {
           state.memoryTab = t.id;
-          state.episodesPruneConfirm = false;
-          if (t.id === "approvals" && memQueue) memQueue.loadPendingItems(ctx.rerender, true);
+          if (t.id === "approvals" && memQueue) memQueue.loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
           if (t.id === "episodes" && memQueue) memQueue.loadEpisodes(ctx.rerender, true);
           ctx.rerender();
         });
+        btn.append(ctx.el("span", "", t.label));
+        if (t.badge > 0) btn.append(ctx.el("span", "cs-mem-badge", String(t.badge)));
         btn.setAttribute("role", "tab");
         btn.setAttribute("aria-selected", String(state.memoryTab === t.id));
         btn.dataset.companionMemoryTab = t.id;
@@ -127,8 +124,8 @@
     var refreshBtn = ctx.button("cs-btn sm cs-mem-refresh", ctx.tr("js.settings.companion.memory.refresh"), function () {
       state.memoryFeedback = null;
       state.syncFeedback = null;
-      loadSoulState(soulKey, ctx.rerender, true);
-      if (state.memoryTab === "approvals" && memQueue) memQueue.loadPendingItems(ctx.rerender, true);
+      loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
+      if (state.memoryTab === "approvals" && memQueue) memQueue.loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
       if (state.memoryTab === "episodes" && memQueue) memQueue.loadEpisodes(ctx.rerender, true);
       ctx.rerender();
     });
@@ -157,7 +154,7 @@
     if (state.memoryTab === "soul") {
       body.append(renderMemorySoulTab(ctx, canManageMemory, soulKey));
     } else if (state.memoryTab === "approvals" && memQueue) {
-      memQueue.loadPendingItems(ctx.rerender, false);
+      memQueue.loadPendingItems(ctx.rerender, false, ctx.onAttentionChange);
       body.append(memQueue.renderMemoryApprovalsTab(ctx, canManageMemory, soulKey));
     } else if (state.memoryTab === "episodes" && memQueue) {
       memQueue.loadEpisodes(ctx.rerender, false);
@@ -240,7 +237,7 @@
           if (res.ok) {
             state.personaDirty = false;
             state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.persona_preset_done", title) };
-            loadSoulState(soulKey, ctx.rerender, true);
+            loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
           } else {
             state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
           }
@@ -251,9 +248,9 @@
           ctx.rerender();
         }
       };
-      if (custom && window.WsHoldConfirm) {
-        btn.title = (summary ? summary + " · " : "") + ctx.tr("js.settings.account.hold_hint");
-        window.WsHoldConfirm.attach(btn, { mode: "bar", onConfirm: pick });
+      if (custom) {
+        if (summary) btn.title = summary;
+        attachHoldConfirm(ctx, btn, { mode: "bar", onConfirm: pick });
       } else {
         if (summary) btn.title = summary;
         btn.addEventListener("click", pick);
@@ -335,7 +332,7 @@
               if (res.ok) {
                 state.personaDirty = false;
                 state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.persona_reset_done") };
-                loadSoulState(soulKey, ctx.rerender, true);
+                loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
               } else {
                 state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
               }
@@ -346,14 +343,8 @@
               ctx.rerender();
             }
           };
-          // Reset removes the user's persona.md and preset pick: a destructive
-          // action, so it uses the shared 1.5s hold-to-confirm when available.
-          if (window.WsHoldConfirm) {
-            resetBtn.title = resetLabel + " · " + ctx.tr("js.settings.account.hold_hint");
-            window.WsHoldConfirm.attach(resetBtn, { mode: "bar", onConfirm: doReset });
-          } else {
-            resetBtn.addEventListener("click", doReset);
-          }
+          resetBtn.title = resetLabel;
+          attachHoldConfirm(ctx, resetBtn, { mode: "bar", onConfirm: doReset });
           resetBtn.disabled = !canManageMemory || !!state.soulSavingDoc;
           resetBtn.dataset.companionPersonaReset = "1";
           head.append(resetBtn);
@@ -381,13 +372,13 @@
                 if (res.data.status === "held_pending") {
                   state.memoryFeedback = { kind: "warn", text: ctx.tr("js.settings.companion.memory.held_notice") };
                   if (window.WsSettingsCompanionMemoryQueue) {
-                    window.WsSettingsCompanionMemoryQueue.loadPendingItems(ctx.rerender, true);
+                    window.WsSettingsCompanionMemoryQueue.loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
                   }
                 } else {
                   if (d.target === "persona.md") state.personaDirty = false;
                   else state.profileDirty = false;
                   state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.saved", d.target) };
-                  loadSoulState(soulKey, ctx.rerender, true);
+                  loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
                 }
               } else {
                 state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
@@ -459,6 +450,14 @@
   function renderMemorySyncTab(ctx, canManageMemory, soulKey) {
     var wrap = ctx.el("div", "cs-mem-pane");
     wrap.dataset.companionMemoryPane = "sync";
+
+    var dirEntry = ctx.byKey.get("dashboard.companion_soul_dir");
+    var dirSpec = ctx.specFor("dashboard.companion_soul_dir");
+    if (dirEntry && dirSpec) {
+      var dirCard = ctx.el("div", "cs-mem-card cs-sync-dir-card");
+      dirCard.append(ctx.renderRow(dirEntry, dirSpec));
+      wrap.append(dirCard);
+    }
 
     var infoCard = ctx.el("div", "cs-mem-card");
     var dirVal = (state.soulData && (state.soulData.soulDir || state.soulData.defaultSoulDir)) || "~/.ws/companion-soul";
@@ -546,7 +545,7 @@
             kind: "ok",
             text: ctx.tr("js.settings.companion.memory.imported", res.data.soulId || "default", res.data.mergedEntries || 0)
           };
-          loadSoulState(soulKey, ctx.rerender, true);
+          loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
         } else {
           state.syncFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
         }

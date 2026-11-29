@@ -10,6 +10,7 @@
   var resolveActivePack = S.resolveActivePack;
   var groupMatchesFilter = S.groupMatchesFilter;
   var makeGroup = S.makeGroup;
+  var attachHoldConfirm = S.attachHoldConfirm;
 
   function studioEligibility(pack) {
     if (!pack || pack.renderer !== "vrm") {
@@ -102,140 +103,11 @@
     }
   }
 
-  function renderAvatarGroup(ctx) {
+  function renderVrmDropzone(ctx) {
     var packEntry = ctx.byKey.get("dashboard.companion_pack");
-    var packSpec = ctx.specFor("dashboard.companion_pack");
-    if (!groupMatchesFilter(ctx, ["dashboard.companion_pack"], [
-      ctx.tr("js.settings.companion.group.avatar.title"),
-      ctx.tr("js.settings.companion.vrm.drop_title"),
-      ctx.tr("js.settings.companion.open_studio"),
-      "vrm", "avatar", "pack", "3d", "studio", "rig"
-    ])) return null;
-
     var canManagePacks = ctx.scope === "global" && canEditKey(ctx, "dashboard.companion_pack");
     var canWritePackKey = canEditKey(ctx, "dashboard.companion_pack");
-    var resolved = resolveActivePack(ctx);
-    var active = resolved.active;
-    var hasAnyVrm = resolved.packs.length > 0;
 
-    var packProv = null;
-    if (packEntry && packSpec) {
-      packProv = ctx.renderKeyProvenance(packEntry, packSpec);
-    }
-
-    var group = makeGroup(ctx, "avatar", "i-person",
-      "js.settings.companion.group.avatar.title",
-      "js.settings.companion.group.avatar.sub",
-      packProv ? packProv.node : null);
-
-    if (packProv && packProv.drawer) group.append(packProv.drawer);
-
-    var body = ctx.el("div", "cs-group-body");
-
-    // 1. Active Avatar Hero Card (or clean VRM-empty state with wizard hook)
-    var hero = ctx.el("div", "cs-avatar-hero" + (active ? "" : " is-empty"));
-    hero.dataset.companionAvatarHero = "1";
-    hero.dataset.activeRenderer = active ? "vrm" : "none";
-    if (!active) {
-      hero.dataset.companionVrmEmpty = "1";
-      hero.dataset.companionWizardHook = "vrm-setup";
-    }
-
-    var emblem = ctx.el("div", "cs-avatar-emblem" + (active ? "" : " is-empty"));
-    emblem.append(avatarGlyph());
-
-    var info = ctx.el("div", "cs-avatar-info");
-    var heroRight = ctx.el("div", "cs-avatar-hero-right");
-
-    if (active) {
-      var titleRow = ctx.append(ctx.el("div", "cs-avatar-title-row"),
-        ctx.el("span", "cs-avatar-name", active.name || active.id),
-        ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")));
-      if (resolved.isAuto) {
-        titleRow.append(ctx.el("span", "cs-pill ok", ctx.tr("js.settings.companion.badge.auto")));
-      }
-      var activeVer = packVersion(active);
-      if (activeVer) {
-        titleRow.append(ctx.el("span", "cs-pill", "v" + activeVer));
-      }
-      info.append(titleRow);
-      var originLine = resolved.isAuto
-        ? ctx.tr("js.settings.companion.hero.auto_hint", active.id) + " · " + packOriginText(ctx.tr, active)
-        : packOriginText(ctx.tr, active);
-      info.append(ctx.el("span", "cs-pack-meta", originLine));
-
-      if (active.persona && (active.persona.name || active.persona.voice)) {
-        var persona = ctx.el("div", "cs-avatar-persona");
-        if (active.persona.name) persona.append(ctx.el("span", "cs-avatar-persona-name", active.persona.name));
-        if (active.persona.voice) persona.append(ctx.el("span", "cs-avatar-persona-voice", active.persona.voice));
-        info.append(persona);
-      }
-
-      var studioElig = studioEligibility(active);
-      var studioBtn = ctx.button(
-        "cs-btn sm " + (studioElig.ok ? "soft-pri" : "ghost"),
-        ctx.tr("js.settings.companion.open_studio"),
-        function () {
-          if (!studioElig.ok) return;
-          window.open("/companion/studio?pack=" + encodeURIComponent(active.id), "_blank", "noopener");
-        }
-      );
-      studioBtn.prepend(ctx.svgIcon("l-external-link"));
-      studioBtn.disabled = !studioElig.ok;
-      studioBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_tip" : studioElig.reasonKey);
-      studioBtn.dataset.companionOpenStudio = active.id || "";
-      heroRight.append(studioBtn);
-
-      if (!resolved.isAuto && canWritePackKey && packEntry) {
-        var autoBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.hero.use_auto"), function () {
-          ctx.submitConfig(packEntry, "set", "auto").then(function () {
-            ctx.notifyPacksChanged();
-          });
-        });
-        autoBtn.dataset.companionUseAuto = "1";
-        heroRight.append(autoBtn);
-      }
-    } else {
-      hero.dataset.companionEmptyState = "1";
-      var emptyTitleRow = ctx.append(ctx.el("div", "cs-avatar-title-row"),
-        ctx.el("span", "cs-avatar-name", ctx.tr("js.settings.companion.hero.empty_title")),
-        ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")));
-      info.append(emptyTitleRow, ctx.el("span", "cs-pack-meta", ctx.tr("js.settings.companion.hero.empty_desc")));
-      if (hasAnyVrm && !resolved.isAuto && canWritePackKey && packEntry) {
-        var useAutoBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.hero.use_auto"), function () {
-          ctx.submitConfig(packEntry, "set", "auto").then(function () {
-            ctx.notifyPacksChanged();
-          });
-        });
-        useAutoBtn.dataset.companionUseAuto = "1";
-        heroRight.append(useAutoBtn);
-      }
-    }
-    hero.append(emblem, info, heroRight);
-    body.append(hero);
-
-    // 2. Conditional Official 3D VRM Banner when no VRM pack is installed
-    if (state.catalog && !hasAnyVrm) {
-      var vrmBanner = ctx.el("div", "cs-official-vrm-banner");
-      vrmBanner.dataset.companionOfficialVrmBanner = "1";
-      var copy = ctx.append(ctx.el("div", "cs-official-vrm-copy"),
-        ctx.append(ctx.el("div", "cs-official-vrm-head"),
-          ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")),
-          ctx.el("strong", "", ctx.tr("js.settings.companion.hero.official_vrm_title"))),
-        ctx.el("p", "", ctx.tr("js.settings.companion.hero.official_vrm_desc")));
-      var cta = ctx.button("cs-btn pri sm", ctx.tr("js.settings.companion.hero.official_vrm_cta"), function () {
-        if (window.WsSettingsCompanionSources) {
-          window.WsSettingsCompanionSources.fetchSource(ctx, "official", true);
-        }
-        var sourcesEl = document.querySelector("[data-companion-group='sources']");
-        if (sourcesEl && sourcesEl.scrollIntoView) sourcesEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      });
-      cta.dataset.companionOfficialVrmCta = "1";
-      vrmBanner.append(copy, cta);
-      body.append(vrmBanner);
-    }
-
-    // 3. Borderless tonal .vrm dropzone + styled file picker (no raw file input)
     var dropzone = ctx.el("div", "cs-vrm-dropzone");
     dropzone.dataset.companionVrmDropzone = "1";
 
@@ -301,14 +173,137 @@
       fb.setAttribute("role", "status");
       dropzone.append(fb);
     }
-    body.append(dropzone);
+    return dropzone;
+  }
 
-    // 4. Installed Packs List
-    var subHead = ctx.append(ctx.el("div", "cs-sub-heading"),
-      ctx.el("h4", "", ctx.tr("js.settings.companion.packs.heading")),
-      ctx.el("span", "", state.catalog ? ctx.tr("js.settings.companion.packs.count", resolved.packs.length) : ""));
-    body.append(subHead);
+  function renderAvatarGroup(ctx) {
+    var packEntry = ctx.byKey.get("dashboard.companion_pack");
+    var packSpec = ctx.specFor("dashboard.companion_pack");
+    if (!groupMatchesFilter(ctx, ["dashboard.companion_pack"], [
+      ctx.tr("js.settings.companion.group.avatar.title"),
+      ctx.tr("js.settings.companion.vrm.drop_title"),
+      ctx.tr("js.settings.companion.open_studio"),
+      "vrm", "avatar", "pack", "3d", "studio", "rig"
+    ])) return null;
 
+    var canManagePacks = ctx.scope === "global" && canEditKey(ctx, "dashboard.companion_pack");
+    var canWritePackKey = canEditKey(ctx, "dashboard.companion_pack");
+    var resolved = resolveActivePack(ctx);
+    var active = resolved.active;
+    var hasAnyVrm = resolved.packs.length > 0;
+    var nodes = [];
+
+    // 1. Flat top-level Active Avatar Hero Card (no nested card-in-card wrapper)
+    var hero = ctx.el("section", "cs-avatar-hero" + (active ? "" : " is-empty"));
+    hero.dataset.companionAvatarHero = "1";
+    hero.dataset.activeRenderer = active ? "vrm" : "none";
+    if (!active) {
+      hero.dataset.companionVrmEmpty = "1";
+      hero.dataset.companionWizardHook = "vrm-setup";
+    }
+
+    var emblem = ctx.el("div", "cs-avatar-emblem" + (active ? "" : " is-empty"));
+    emblem.append(avatarGlyph());
+
+    var info = ctx.el("div", "cs-avatar-info");
+    var heroRight = ctx.el("div", "cs-avatar-hero-right");
+
+    if (active) {
+      var titleRow = ctx.append(ctx.el("div", "cs-avatar-title-row"),
+        ctx.el("span", "cs-avatar-name", active.name || active.id));
+      var activeVer = packVersion(active);
+      if (activeVer) titleRow.append(ctx.el("span", "cs-pill", "v" + activeVer));
+      if (resolved.isAuto) titleRow.append(ctx.el("span", "cs-pill ok", ctx.tr("js.settings.companion.badge.auto")));
+      info.append(titleRow);
+      var originLine = resolved.isAuto
+        ? ctx.tr("js.settings.companion.hero.auto_hint", active.id) + " · " + packOriginText(ctx.tr, active)
+        : packOriginText(ctx.tr, active);
+      info.append(ctx.el("span", "cs-pack-meta", originLine));
+
+      if (active.persona && (active.persona.name || active.persona.voice)) {
+        var persona = ctx.el("div", "cs-avatar-persona");
+        if (active.persona.name) persona.append(ctx.el("span", "cs-avatar-persona-name", active.persona.name));
+        if (active.persona.voice) persona.append(ctx.el("span", "cs-avatar-persona-voice", active.persona.voice));
+        info.append(persona);
+      }
+
+      var studioElig = studioEligibility(active);
+      var studioBtn = ctx.button(
+        "cs-btn sm " + (studioElig.ok ? "pri" : "ghost"),
+        ctx.tr("js.settings.companion.open_studio"),
+        function () {
+          if (!studioElig.ok) return;
+          window.open("/companion/studio?pack=" + encodeURIComponent(active.id), "_blank", "noopener");
+        }
+      );
+      studioBtn.prepend(ctx.svgIcon("l-external-link"));
+      studioBtn.disabled = !studioElig.ok;
+      studioBtn.title = ctx.tr(studioElig.ok ? "js.settings.companion.open_studio_tip" : studioElig.reasonKey);
+      studioBtn.dataset.companionOpenStudio = active.id || "";
+      heroRight.append(studioBtn);
+
+      if (!resolved.isAuto && canWritePackKey && packEntry) {
+        var autoBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.hero.use_auto"), function () {
+          ctx.submitConfig(packEntry, "set", "auto").then(function () {
+            ctx.notifyPacksChanged();
+          });
+        });
+        autoBtn.dataset.companionUseAuto = "1";
+        heroRight.append(autoBtn);
+      }
+    } else {
+      hero.dataset.companionEmptyState = "1";
+      var emptyTitleRow = ctx.append(ctx.el("div", "cs-avatar-title-row"),
+        ctx.el("span", "cs-avatar-name", ctx.tr("js.settings.companion.hero.empty_title")));
+      info.append(emptyTitleRow, ctx.el("span", "cs-pack-meta", ctx.tr("js.settings.companion.hero.empty_desc")));
+      if (hasAnyVrm && !resolved.isAuto && canWritePackKey && packEntry) {
+        var useAutoBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.hero.use_auto"), function () {
+          ctx.submitConfig(packEntry, "set", "auto").then(function () {
+            ctx.notifyPacksChanged();
+          });
+        });
+        useAutoBtn.dataset.companionUseAuto = "1";
+        heroRight.append(useAutoBtn);
+      }
+    }
+    hero.append(emblem, info, heroRight);
+    nodes.push(hero);
+
+    // 2. Conditional Official 3D VRM Banner when no VRM pack is installed
+    if (state.catalog && !hasAnyVrm) {
+      var vrmBanner = ctx.el("div", "cs-official-vrm-banner");
+      vrmBanner.dataset.companionOfficialVrmBanner = "1";
+      var copy = ctx.append(ctx.el("div", "cs-official-vrm-copy"),
+        ctx.append(ctx.el("div", "cs-official-vrm-head"),
+          ctx.el("strong", "", ctx.tr("js.settings.companion.hero.official_vrm_title"))),
+        ctx.el("p", "", ctx.tr("js.settings.companion.hero.official_vrm_desc")));
+      var cta = ctx.button("cs-btn pri sm", ctx.tr("js.settings.companion.hero.official_vrm_cta"), function () {
+        if (window.WsSettingsCompanionSources) {
+          window.WsSettingsCompanionSources.fetchSource(ctx, "official", true);
+        }
+        var sourcesEl = document.querySelector("[data-companion-group='sources']");
+        if (sourcesEl && sourcesEl.scrollIntoView) sourcesEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+      cta.dataset.companionOfficialVrmCta = "1";
+      vrmBanner.append(copy, cta);
+      nodes.push(vrmBanner);
+    }
+
+    // 3. Installed Packs List Group
+    var packProv = packEntry && packSpec ? ctx.renderKeyProvenance(packEntry, packSpec) : null;
+    var headRight = ctx.el("div", "cs-group-head-right");
+    if (state.catalog) {
+      headRight.append(ctx.el("span", "cs-pill", ctx.tr("js.settings.companion.packs.count", resolved.packs.length)));
+    }
+    if (packProv) headRight.append(packProv.node);
+
+    var group = makeGroup(ctx, "avatar", "i-person",
+      "js.settings.companion.packs.heading",
+      "js.settings.companion.group.avatar.sub",
+      headRight.children.length ? headRight : null);
+    if (packProv && packProv.drawer) group.append(packProv.drawer);
+
+    var body = ctx.el("div", "cs-group-body");
     if (state.catalogLoading && !state.catalog) {
       body.append(ctx.el("p", "hint", ctx.tr("js.settings.companion.packs.loading")));
     } else if (state.catalogError && !state.catalog) {
@@ -327,7 +322,8 @@
     }
 
     group.append(body);
-    return group;
+    nodes.push(group);
+    return nodes;
   }
 
   function renderInstalledPackRow(ctx, pack, active, packEntry, canWritePackKey, canManagePacks) {
@@ -336,11 +332,9 @@
     li.dataset.companionPackRow = pack.id;
 
     var title = ctx.append(ctx.el("div", "cs-pack-title"),
-      ctx.el("strong", "", pack.name || pack.id),
-      ctx.el("span", "cs-pill vrm", ctx.tr("js.settings.companion.badge.vrm")));
+      ctx.el("strong", "", pack.name || pack.id));
     if (isActive) title.append(ctx.el("span", "cs-pill ok", ctx.tr("js.settings.companion.badge.active")));
     if (pack.origin && pack.origin.official) title.append(ctx.el("span", "cs-pill official", ctx.tr("js.settings.companion.badge.official")));
-    else if (pack.origin && pack.origin.kind === "local") title.append(ctx.el("span", "cs-pill", ctx.tr("js.settings.companion.badge.local")));
 
     var metaParts = [pack.id];
     var ver = packVersion(pack);
@@ -349,19 +343,17 @@
     var main = ctx.append(ctx.el("div", "cs-pack-main"), title, ctx.el("span", "cs-pack-meta", metaParts.join(" · ")));
 
     var actions = ctx.el("div", "cs-pack-actions");
-    var applyBtn = ctx.button(
-      "cs-btn sm " + (isActive ? "ghost" : "soft-pri"),
-      ctx.tr(isActive ? "js.settings.companion.packs.applied" : "js.settings.companion.packs.apply"),
-      function () {
-        if (!packEntry || !canWritePackKey || isActive) return;
+    if (!isActive) {
+      var applyBtn = ctx.button("cs-btn sm soft-pri", ctx.tr("js.settings.companion.packs.apply"), function () {
+        if (!packEntry || !canWritePackKey) return;
         ctx.submitConfig(packEntry, "set", pack.id).then(function () {
           ctx.notifyPacksChanged();
         });
-      }
-    );
-    applyBtn.disabled = isActive || !canWritePackKey;
-    applyBtn.dataset.companionPackApply = pack.id;
-    actions.append(applyBtn);
+      });
+      applyBtn.disabled = !canWritePackKey;
+      applyBtn.dataset.companionPackApply = pack.id;
+      actions.append(applyBtn);
+    }
 
     // Update check / update for remote or official packs
     var originSource = pack.origin && (pack.origin.official ? "official" : (pack.origin.kind !== "local" ? pack.origin.source : ""));
@@ -381,38 +373,31 @@
           : up && up.state === "up-to-date"
             ? ctx.tr("js.settings.companion.packs.up_to_date")
             : ctx.tr("js.settings.companion.packs.check_update");
-        var chkBtn = ctx.button("cs-btn sm ghost", chkLabel, function () {
+        var chkBtn = ctx.button("cs-ibtn" + (up && up.state === "up-to-date" ? " is-ok" : ""), "", function () {
           checkPackUpdate(ctx, pack, originSource);
         });
+        chkBtn.append(ctx.svgIcon("i-refresh"));
+        chkBtn.title = chkLabel;
+        chkBtn.setAttribute("aria-label", chkLabel);
         chkBtn.disabled = !!(up && up.state === "checking");
         chkBtn.dataset.companionPackCheck = pack.id;
         actions.append(chkBtn);
       }
     }
 
-    // Inline 2-step delete (no window.confirm)
+    // Unified hold-to-confirm delete (28px radial icon button, zero window.confirm)
     if (canManagePacks) {
-      if (state.pendingDeletePack === pack.id) {
-        var confirmBox = ctx.el("span", "cs-confirm-inline");
-        confirmBox.dataset.companionPackConfirm = pack.id;
-        var yesBtn = ctx.button("cs-btn sm danger-solid", ctx.tr("js.settings.companion.packs.confirm"), function () {
-          uninstallPack(ctx, pack, isActive, packEntry, canWritePackKey);
-        });
-        yesBtn.dataset.companionPackConfirmYes = pack.id;
-        var noBtn = ctx.button("cs-btn sm ghost", ctx.tr("js.settings.companion.packs.cancel"), function () {
-          state.pendingDeletePack = "";
-          ctx.rerender();
-        });
-        confirmBox.append(ctx.el("span", "", ctx.tr("js.settings.companion.packs.delete_prompt")), yesBtn, noBtn);
-        actions.append(confirmBox);
-      } else {
-        var delBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.packs.delete"), function () {
-          state.pendingDeletePack = pack.id;
-          ctx.rerender();
-        });
-        delBtn.dataset.companionPackDelete = pack.id;
-        actions.append(delBtn);
-      }
+      var delLabel = ctx.tr("js.settings.companion.packs.delete");
+      var delBtn = ctx.button("cs-ibtn danger", "");
+      delBtn.append(ctx.svgIcon("i-trash"));
+      delBtn.title = delLabel;
+      delBtn.setAttribute("aria-label", (pack.name || pack.id) + " " + delLabel);
+      delBtn.dataset.companionPackDelete = pack.id;
+      attachHoldConfirm(ctx, delBtn, {
+        mode: "radial",
+        onConfirm: function () { uninstallPack(ctx, pack, isActive, packEntry, canWritePackKey); }
+      });
+      actions.append(delBtn);
     }
 
     li.append(main, actions);
@@ -441,7 +426,6 @@
   }
 
   async function uninstallPack(ctx, pack, wasActive, packEntry, canWritePackKey) {
-    state.pendingDeletePack = "";
     var res = await fetchJson("/api/companion/packs/" + encodeURIComponent(pack.id) + "/uninstall", { method: "POST" });
     if (!res.ok) {
       state.vrmFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
@@ -466,6 +450,7 @@
 
   window.WsSettingsCompanionPacks = {
     studioEligibility: studioEligibility,
+    renderVrmDropzone: renderVrmDropzone,
     renderAvatarGroup: renderAvatarGroup
   };
 })();

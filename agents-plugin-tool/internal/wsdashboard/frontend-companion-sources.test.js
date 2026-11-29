@@ -35,12 +35,29 @@ function dom() {
           names.forEach(n => n && cur.add(n));
           el.className = [...cur].join(" ");
         },
+        remove(...names) {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          names.forEach(n => cur.delete(n));
+          el.className = [...cur].join(" ");
+        },
+        toggle(name, force) {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          const on = force === undefined ? !cur.has(name) : !!force;
+          if (on) cur.add(name); else cur.delete(name);
+          el.className = [...cur].join(" ");
+          return on;
+        },
         contains(n) { return el.className.split(/\s+/).includes(n); }
       },
+      isConnected: true,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 32, bottom: 32, width: 32, height: 32 }; },
+      closest() { return null; },
       setAttribute(k, v) { this.attrs[k] = String(v); },
       getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
       append(...items) { this.children.push(...items.filter(Boolean)); },
       prepend(...items) { this.children.unshift(...items.filter(Boolean)); },
       replaceChildren(...items) { this.children = items.filter(Boolean); },
@@ -56,11 +73,14 @@ function dom() {
   doc.createElement = element;
   doc.createElementNS = (_ns, tag) => element(tag);
   doc.querySelector = () => null;
+  doc.listeners = {};
+  doc.addEventListener = (type, fn) => { (doc.listeners[type] ||= []).push(fn); };
+  doc.removeEventListener = (type, fn) => { doc.listeners[type] = (doc.listeners[type] || []).filter(f => f !== fn); };
   return doc;
 }
 
 const fire = (target, type, event = {}) => {
-  for (const fn of target.listeners[type] || []) fn({ preventDefault() {}, ...event });
+  for (const fn of target.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...event });
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const byData = (root, prop, val) => root.all().filter(c => val === undefined ? Object.hasOwn(c.dataset, prop) : c.dataset[prop] === val);
@@ -70,6 +90,7 @@ const catalogSpecs = JSON.parse(fs.readFileSync(path.join(__dirname, "assets", "
 const specMap = new Map(catalogSpecs.map(s => [s.key, s]));
 
 function setup({
+  section = "companion_avatars",
   rawSources = "",
   scope = "global",
   editable = true,
@@ -80,6 +101,7 @@ function setup({
   const doc = dom();
   const calls = [], configWrites = [], packsChangedCalls = [], stageActions = [];
   const state = {
+    section,
     rawSources,
     pack,
     editable,
@@ -97,12 +119,35 @@ function setup({
     return { ok: out.status >= 200 && out.status < 300, status: out.status, json: async () => out.body };
   };
 
-  const win = { innerWidth: 1200, innerHeight: 800, localStorage: { removeItem() {} } };
+  const winListeners = {};
+  const win = {
+    innerWidth: 1200, innerHeight: 800, localStorage: { removeItem() {} },
+    listeners: winListeners,
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { winListeners[type] = (winListeners[type] || []).filter(f => f !== fn); }
+  };
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timers.delete(id); };
+  const flushTimers = () => {
+    for (const [id, t] of [...timers.entries()]) {
+      timers.delete(id);
+      t.fn();
+    }
+  };
+  const holdConfirm = btn => {
+    fire(btn, "pointerdown", { button: 0, isPrimary: true, pointerId: 1 });
+    flushTimers();
+    fire(win, "pointerup", { pointerId: 1, clientX: 10, clientY: 10 });
+  };
   const context = vm.createContext({
     window: win, document: doc, URL, URLSearchParams, AbortController, fetch,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
     Option: class { constructor(text, value, _ds, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = !!selected; } }
   });
   for (const file of [
+    "hold-confirm.js",
     "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
@@ -143,6 +188,7 @@ function setup({
 
   function render() {
     root = mod.render({
+      section: state.section,
       entries: makeEntries(),
       scope: state.scope,
       filter: "all",
@@ -170,8 +216,8 @@ function setup({
 
   render();
   return {
-    doc, mod, state, calls, configWrites, packsChangedCalls, stageActions,
-    render,
+    doc, win, mod, state, calls, configWrites, packsChangedCalls, stageActions,
+    render, holdConfirm,
     get root() { return root; }
   };
 }
@@ -213,12 +259,14 @@ test("add and remove sources validate https origins, enforce 16-source limit, an
   assert.equal(t.configWrites.length, writesBefore);
   assert.match(t.root.text(), /js\.settings\.companion\.sources\.invalid_url/);
 
-  // Removing a source requires inline 2-step confirmation.
+  // Removing a source uses WsHoldConfirm (radial): short click does not remove; full hold confirms.
   const rmBtn = byData(t.root, "companionSourceRemove", a)[0];
+  assert.equal(rmBtn.getAttribute("data-hold-mode"), "radial", "source remove uses radial WsHoldConfirm");
+  const writesBeforeRemove = t.configWrites.length;
   rmBtn.click();
-  const confirmYes = t.root.all().find(c => c.tagName === "BUTTON" && c.textContent === "js.settings.companion.packs.confirm");
-  assert.ok(confirmYes, "remove shows inline confirmation");
-  confirmYes.click();
+  await tick();
+  assert.equal(t.configWrites.length, writesBeforeRemove, "short click must not remove source");
+  t.holdConfirm(rmBtn);
   await tick();
   assert.deepEqual(t.configWrites.at(-1), { key: "dashboard.companion_sources", action: "set", value: `${b} https://example.invalid/c.git` });
 
@@ -321,9 +369,14 @@ test("each pack status maps cleanly to its badge or action button and install/un
   assert.equal(t.packsChangedCalls.length, 1);
   assert.equal(byData(t.root, "companionPackRow", "avail").length, 1);
 
-  // Inline 2-step delete uninstalls avail.
-  byData(t.root, "companionPackDelete", "avail")[0].click();
-  byData(t.root, "companionPackConfirmYes", "avail")[0].click();
+  // WsHoldConfirm (radial) uninstalls avail; short click does not fire.
+  const delBtn = byData(t.root, "companionPackDelete", "avail")[0];
+  assert.equal(delBtn.getAttribute("data-hold-mode"), "radial", "pack delete uses radial WsHoldConfirm");
+  const callsBeforeDel = t.calls.length;
+  delBtn.click();
+  await tick();
+  assert.equal(t.calls.length, callsBeforeDel, "short click must not uninstall pack");
+  t.holdConfirm(delBtn);
   await tick(); await tick();
   assert.equal(t.calls.at(-1).url, "/api/companion/packs/avail/uninstall");
   assert.equal(t.packsChangedCalls.length, 2);

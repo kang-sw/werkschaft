@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>컴패니언 설정 IA · Werkschaft</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./mock-api.js"></script>
+  <script defer src="./app.js"></script>
+</head>
+<body class="dash live">
+  <div class="preview-shell">
+    <div class="preview-bar" role="region" aria-label="미리보기 프레임 전환">
+      <div class="preview-meta">
+        <span class="preview-dot" aria-hidden="true"></span>
+        <span>IA Mockup · Companion Left-Rail Split</span>
+      </div>
+      <div class="seg preview-seg" role="group" aria-label="뷰포트 크기 선택">
+        <button type="button" data-viewport-mode="desktop" aria-pressed="true">데스크톱 (1280px)</button>
+        <button type="button" data-viewport-mode="mobile" aria-pressed="false">모바일 (390px)</button>
+      </div>
+    </div>
+
+    <main class="stage" data-settings-view data-viewport="desktop" aria-labelledby="settings-page-title">
+      <header class="shd">
+        <div class="shd-top">
+          <div class="shd-title">
+            <span class="shd-icon" data-header-icon aria-hidden="true"></span>
+            <h1 id="settings-page-title">컴패니언</h1>
+          </div>
+          <div class="scope-target-pill scope-machine" title="이 머신 전체에 적용되는 전역 설정">
+            <svg class="i" viewBox="0 0 16 16" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="8" rx="1.6"></rect>
+              <path d="M5.5 13.5h5M8 10.5v3"></path>
+            </svg>
+            <span>Machine-wide (전역)</span>
+          </div>
+        </div>
+      </header>
+
+      <div class="sbody">
+        <nav class="snav" data-settings-sections aria-label="설정 분류"></nav>
+        <div class="smain">
+          <section class="scontent" data-settings-content aria-live="polite"></section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="cs-toast-host" data-toast-host aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

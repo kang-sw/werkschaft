@@ -61,7 +61,7 @@ async function shot(page, name) {
     await page.locator('.ws-companion-hit:not([hidden])').waitFor();
     await page.waitForTimeout(300);
 
-    // Open Dashboard Settings -> Companion section via the gear button.
+    // Open Dashboard Settings -> Companion section via the gear button, then switch to Avatars & Packs.
     const hit = await page.locator('.ws-companion-hit').boundingBox();
     await page.mouse.move(hit.x + 4, hit.y + hit.height - 6);
     await page.locator('.ws-companion-gear').click();
@@ -69,6 +69,8 @@ async function shot(page, name) {
     const sframe = page.frameLocator('#workflow-settings[open] > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
+    await sframe.locator('[data-settings-section="companion_avatars"]').click();
+    await panel.locator('[data-companion-avatar-hero]').waitFor();
 
     // Pack Sources group: single calm trust notice, Official + configured user source.
     const sourcesGroup = panel.locator('[data-companion-group="sources"]');
@@ -128,14 +130,24 @@ async function shot(page, name) {
     await panel.locator('[data-companion-pack-row="alpha"]').waitFor();
     assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['alpha', 'studio-vrm']);
 
-    // Inline 2-step delete confirmation (no window.confirm): Delete -> Cancel -> Delete -> Confirm.
+    // WsHoldConfirm (radial): short click does not uninstall; full 1.5s hold uninstalls cleanly.
     const alphaRow = panel.locator('[data-companion-pack-row="alpha"]');
-    await alphaRow.locator('[data-companion-pack-delete="alpha"]').click();
-    await alphaRow.locator('[data-companion-pack-confirm="alpha"]').waitFor();
-    await alphaRow.locator('[data-companion-pack-confirm="alpha"] button').nth(1).click();
-    assert.equal(await alphaRow.locator('[data-companion-pack-confirm="alpha"]').count(), 0, 'cancel dismisses inline confirm');
-    await alphaRow.locator('[data-companion-pack-delete="alpha"]').click();
-    await alphaRow.locator('[data-companion-pack-confirm-yes="alpha"]').click();
+    const alphaDel = alphaRow.locator('[data-companion-pack-delete="alpha"]');
+    assert.equal(await alphaDel.getAttribute('data-hold-mode'), 'radial', 'pack delete uses radial WsHoldConfirm');
+    await alphaDel.click();
+    await page.waitForTimeout(150);
+    assert.equal(await alphaRow.count(), 1, 'short click must not uninstall pack');
+    const delBox = await alphaDel.boundingBox();
+    await page.mouse.move(delBox.x + delBox.width / 2, delBox.y + delBox.height / 2);
+    await page.mouse.down();
+    await alphaDel.evaluate(el => new Promise(resolve => {
+      const check = () => {
+        if (el.getAttribute('data-hold-state') === 'ready') resolve();
+        else setTimeout(check, 50);
+      };
+      check();
+    }));
+    await page.mouse.up();
     await alphaRow.waitFor({ state: 'detached' });
     assert.equal(importCalls.at(-1).path, '/api/companion/packs/alpha/uninstall');
     assert.deepEqual(await page.evaluate(() => fetch('/api/companion/packs').then(r => r.json()).then(c => c.packs.map(p => p.id).sort())), ['studio-vrm']);
