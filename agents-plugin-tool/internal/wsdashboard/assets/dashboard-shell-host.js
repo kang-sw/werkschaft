@@ -441,7 +441,10 @@
     var cached = window.WsShell.cacheLimit && shFrames.filter(function (x) { return (x.loaded || x.ready) && x.f.rid && x.f.path === f.path; })[0];
     if (cached) {
       if (cached.f.hash !== f.hash) try { cached.el.contentWindow.location.hash = f.hash; } catch (e) {}
-      else if (/^#entry=/.test(f.hash)) try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash); } catch (e) {}
+      else if (/^#entry=/.test(f.hash)) {
+        // Back/Forward and session returns (no push) only restore; a pushed open is a request.
+        try { if (cached.el.contentWindow.wsEntryJumpFromHash) cached.el.contentWindow.wsEntryJumpFromHash(f.hash, push ? undefined : { replay: true }); } catch (e) {}
+      }
       cached.f = f;
       shWant = cached;
       shShow(cached, from);

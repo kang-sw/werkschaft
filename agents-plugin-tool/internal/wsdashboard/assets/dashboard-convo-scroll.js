@@ -248,9 +248,13 @@
       setMode(READING); anchor = null;
       if (shown() && gap() <= NEAR) toFollow(); else { queueCapture(); queueBtn(); }
     }
-    function jump(target, block) {
+    // opts is a block string or { block, instant }: instant is a restore (a
+    // replayed or deferred session-return jump), which lands now instead of
+    // travelling the pane for seconds.
+    function jump(target, opts) {
       if (!convo || !target || typeof target.scrollIntoView !== "function") return false;
-      var smooth = !(typeof reducedMotion === "function" && reducedMotion());
+      var block = typeof opts === "string" ? opts : opts && opts.block;
+      var smooth = !(opts && opts.instant) && !(typeof reducedMotion === "function" && reducedMotion());
       setMode(smooth ? JUMPING : READING);
       anchor = null;
       target.scrollIntoView({ block: block || "center", behavior: smooth ? "smooth" : "instant" });
