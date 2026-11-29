@@ -49,12 +49,17 @@ var WsFrontendDump = (function () {
       clickDownload(win, ROUTE + "?id=" + encodeURIComponent(j.id), name);
     });
   }
-  // saveOnDisk asks the daemon to write the zip to Downloads. It resolves {path} on success and
-  // null when the daemon declines (remote viewer, unwritable folder, network), so the caller falls back.
+  // saveOnDisk asks the daemon to write the zip to Downloads. It resolves {path} on success and null
+  // when the daemon DECLINES, so the caller falls back to a client download: 404 (a remote viewer),
+  // an answer without a path (an older daemon ignoring ?save=1) or a network error. Any other HTTP
+  // refusal or failure (5xx, 413, 415, 403, 429) is real: it rejects, so the user sees the failure
+  // instead of a blob download that nothing can confirm.
   function saveOnDisk(win, bytes, name) {
     return win.fetch(ROUTE + "?save=1&name=" + encodeURIComponent(name), { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/zip" }, body: bytes }).then(function (r) {
-      return r.ok ? r.json() : null;
-    }).then(function (j) { return j && typeof j.path === "string" && j.path ? { path: j.path } : null; }, function () { return null; });
+      if (r.status === 404) return null;
+      if (!r.ok) throw new Error("daemon " + r.status);
+      return r.json().then(function (j) { return j && typeof j.path === "string" && j.path ? { path: j.path } : null; }, function () { return null; });
+    }, function () { return null; });
   }
   function deliver(win, bytes, name) {
     var res = function (via) { return { name: name, bytes: bytes.length, via: via }; };

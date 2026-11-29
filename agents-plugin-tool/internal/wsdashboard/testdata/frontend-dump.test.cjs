@@ -269,7 +269,7 @@ test('orchestrator: daemon disk save first, blob in browsers and daemon echo in 
   mods.forEach((m) => vm.runInContext(read(m), ctx, { filename: m }));
   vm.runInContext('this.D = WsFrontendDump;', ctx);
   assert.equal(ctx.D.fileName(new Date(2026, 0, 2, 3, 4, 5)), 'werkschaft-frontend-dump-20260102-030405.zip');
-  // save: 'decline' (404 like a remote viewer), 'error' (500), 'reject' (network), 'ok' (daemon wrote a file),
+  // save: 'decline' (404 like a remote viewer), 'error' (500, a real failure that rejects), 'reject' (network), 'ok' (daemon wrote a file),
   // 'legacy' (an answer without a path, which is not proof of a file).
   const run = async (desktop, failBlob, save = 'decline', ua = '') => {
     const clicks = [], posts = [], blobs = [];
@@ -321,15 +321,31 @@ test('orchestrator: daemon disk save first, blob in browsers and daemon echo in 
   assert.equal(disk.blobs.length, 0, 'a daemon-written file never touches blob: URLs');
   assert.equal(disk.posts.length, 1);
   assert.equal(disk.posts[0][2] > 0, true, 'the zip is the body');
-  for (const save of ['error', 'reject']) {
-    const web2 = await run(false, false, save);
-    assert.equal(web2.r.via, 'blob', 'a failed disk save (' + save + ') falls back to the blob download in a browser');
-    const desk2 = await run(false, false, save, 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Werkschaft/1.2.3');
-    assert.equal(desk2.r.via, 'daemon', 'the shell user agent alone selects the daemon echo (' + save + ')');
-    assert.equal(desk2.blobs.length, 0);
+  // A real daemon failure must surface as a failure, never as a blob download that claims "saved".
+  for (const [ua, desktop] of [['', false], ['Mozilla/5.0 (Macintosh) Werkschaft/1.2.3', false], ['', true]]) {
+    for (const status of [500, 413, 415, 403, 429]) {
+      const win = fakeWindow();
+      let clicks = 0, blobs = 0;
+      win.document.createElement = () => ({ style: {}, click() { clicks++; }, remove() {} });
+      win.document.body.appendChild = () => {};
+      win.document.getElementById = () => null;
+      win.URL = { createObjectURL() { blobs++; return 'blob:x'; }, revokeObjectURL() {} };
+      win.Blob = function () {};
+      win.fetch = async () => ({ ok: false, status, json: async () => ({}) });
+      if (desktop) win.werkschaftDesktop = Object.freeze({});
+      if (ua) win.navigator = { userAgent: ua };
+      await assert.rejects(ctx.D.run(win, { healthMs: 0 }), new RegExp('daemon ' + status));
+      assert.equal(clicks + blobs, 0, 'a refused save (' + status + ') must not fall back to a download');
+    }
   }
+  // Declines fall back cleanly: a network error, in a browser and in the desktop shell.
+  const web2 = await run(false, false, 'reject');
+  assert.equal(web2.r.via, 'blob');
+  const desk2 = await run(false, false, 'reject', 'Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Werkschaft/1.2.3');
+  assert.equal(desk2.r.via, 'daemon', 'the shell user agent alone selects the daemon echo');
+  assert.equal(desk2.blobs.length, 0);
   const legacy = await run(false, false, 'legacy');
-  assert.equal(legacy.r.via, 'blob', 'an answer without a path is not a saved file');
+  assert.equal(legacy.r.via, 'blob', 'an old daemon answering 200 without a path is not a saved file: fall back');
   const wv2 = await run(false, false, 'decline');
   assert.equal(wv2.r.via, 'blob');
   const winWin = fakeWindow();

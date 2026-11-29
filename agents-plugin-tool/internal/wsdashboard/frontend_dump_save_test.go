@@ -145,7 +145,7 @@ func TestFrontendDumpSaveReportsRealFailures(t *testing.T) {
 	frontendDumpDownloads = func() (string, error) { return blocker, nil }
 	t.Cleanup(func() { frontendDumpDownloads = old })
 	code, raw := fdumpPost(t, f.base+frontendDumpRoute+"?save=1", f.base, "same-origin", zip)
-	if code != http.StatusInternalServerError || strings.Contains(raw, `"path"`) {
+	if code != http.StatusInternalServerError || strings.Contains(raw, `"path"`) || strings.Contains(raw, blocker) || strings.Contains(raw, "Downloads") {
 		t.Fatalf("unwritable folder = %d %s, want a 500 without a path", code, raw)
 	}
 	frontendDumpDownloads = func() (string, error) { return "", os.ErrNotExist }
@@ -168,5 +168,26 @@ func TestSaveFrontendDumpCreatesFolderAndBoundsSuffixes(t *testing.T) {
 	}
 	if _, err := saveFrontendDump(dir, name, []byte("PK\x03\x04")); err == nil {
 		t.Error("the suffix search must be bounded")
+	}
+}
+
+// A dangling symlink at the dump's name is never written through: O_EXCL refuses to follow it, so the
+// save moves on to the next free name and the link's target stays absent.
+func TestSaveFrontendDumpRefusesDanglingSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privileges on Windows")
+	}
+	dir := t.TempDir()
+	victim := filepath.Join(t.TempDir(), "victim.txt")
+	name := "werkschaft-frontend-dump-20261129-103456.zip"
+	if err := os.Symlink(victim, filepath.Join(dir, name)); err != nil {
+		t.Fatal(err)
+	}
+	path, err := saveFrontendDump(dir, name, []byte("PK\x03\x04data"))
+	if err != nil || filepath.Base(path) != "werkschaft-frontend-dump-20261129-103456 (1).zip" {
+		t.Fatalf("save = %q, %v", path, err)
+	}
+	if _, err := os.Lstat(victim); err == nil {
+		t.Error("the save followed a dangling symlink and created its target")
 	}
 }

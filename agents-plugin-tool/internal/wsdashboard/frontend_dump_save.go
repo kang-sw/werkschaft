@@ -84,7 +84,8 @@ func answerFrontendDumpSave(w http.ResponseWriter, name string, body []byte) {
 	}
 	path, err := saveFrontendDump(dir, name, body)
 	if err != nil {
-		http.Error(w, "could not save the dump: "+err.Error(), http.StatusInternalServerError)
+		// The error text carries absolute paths (the user's home); keep it out of the reply.
+		http.Error(w, "could not save the dump", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
