@@ -258,8 +258,11 @@ func TestCompanionPackSourceRoutesOfficial(t *testing.T) {
 	w := f.post(companionSourcesRoute+"/fetch", companionSourceBody(companionOfficialSource))
 	listing := companionRouteDecode[companionInstallResult](t, w)
 	if w.Code != http.StatusOK || !listing.Listing.Official || listing.Listing.Source != companionOfficialSource ||
-		len(listing.Listing.Packs) != 0 {
+		len(listing.Listing.Packs) != 2 {
 		t.Fatalf("official listing = %d %s", w.Code, w.Body)
+	}
+	if n := srv.requests(); n != 0 {
+		t.Fatalf("the embedded official listing made %d requests, want none", n)
 	}
 
 	// Official marketplace lists VRM packs by url and sha256.

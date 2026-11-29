@@ -19,8 +19,8 @@ import (
 // card on a fresh daemon in headless Chromium: the card opening on the first
 // unfinished Setup step with live marks, the session rail docked open on Home
 // at 1440, 1024, and 1700 (a collapsed preference applies elsewhere and stays
-// stored), Harnesses readiness, the Companion tiers with the empty official
-// catalog, the live tour over the real rail with its title card and
+// stored), Harnesses readiness, the Companion tiers with the official catalog
+// stubbed empty in the browser (the shipped one downloads from GitHub), the live tour over the real rail with its title card and
 // Previous/Next, persisted completion, the Guide chapters with every step's
 // screenshot, and a reload opening on the Guide. WS_ONBOARDING_SHOTS (an
 // absolute directory) keeps the screenshots.
