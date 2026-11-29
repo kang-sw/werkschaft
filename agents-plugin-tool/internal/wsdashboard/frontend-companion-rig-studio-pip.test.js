@@ -1,0 +1,421 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+test("rigStudioStage hides/detaches IK/Pole/Look gizmos when clipEditable=false, keeps prop gizmo active, and restores on editable=true", async () => {
+  let nowMs = 0;
+  const rafQueue = [];
+  let nextRafId = 1;
+  const attachCalls = [];
+  let detachCalls = 0;
+  let raycastHits = [];
+  const gizmoSelections = [];
+
+  class Vector3 {
+    constructor(x = 0, y = 0, z = 0) { this.x = x; this.y = y; this.z = z; }
+    set(x, y, z) { this.x = x; this.y = y; this.z = z; return this; }
+    copy(v) { this.x = v.x; this.y = v.y; this.z = v.z; return this; }
+    project() { return this; }
+  }
+  class Vector2 { set(x, y) { this.x = x; this.y = y; return this; } }
+  class Object3D {
+    constructor(name = "") {
+      this.name = name;
+      this.position = new Vector3();
+      this.rotation = { x: 0, y: 0, z: 0, order: "XYZ", set(x, y, z, o) { this.x = x; this.y = y; this.z = z; if (o) this.order = o; } };
+      this.scale = new Vector3(1, 1, 1);
+      this.children = [];
+      this.visible = true;
+      this.userData = {};
+    }
+    add(...items) { this.children.push(...items); }
+    remove(item) { this.children = this.children.filter(c => c !== item); }
+    traverse(fn) { fn(this); this.children.forEach(c => c.traverse?.(fn)); }
+    updateMatrixWorld() {}
+    getWorldPosition(t) { return t.copy(this.position); }
+  }
+  class Box3 {
+    constructor() { this.min = new Vector3(0, 0, 0); this.max = new Vector3(0, 1.6, 0); }
+    isEmpty() { return false; }
+    union() { return this; }
+  }
+  let createdTransform = null;
+  let createdGizmosGroup = null;
+  const canvasListeners = {};
+  const fakeRuntime = {
+    THREE: {
+      LoopOnce: 2200, LoopRepeat: 2201, Vector3, Vector2, Object3D,
+      Scene: class extends Object3D {
+        add(...items) {
+          super.add(...items);
+          for (const it of items) if (it?.name === "ws-rig-studio-gizmos") createdGizmosGroup = it;
+        }
+      },
+      Group: Object3D, Box3,
+      PerspectiveCamera: class extends Object3D { constructor() { super(); this.fov = 26; this.aspect = 1; } updateProjectionMatrix() {} },
+      WebGLRenderer: class {
+        constructor() { this.shadowMap = {}; }
+        setClearColor() {} setPixelRatio() {} setSize() {} setScissor() {} setScissorTest() {} setViewport() {} clear() {} render() {} dispose() {}
+      },
+      OctahedronGeometry: class { dispose() {} }, BoxGeometry: class { dispose() {} }, SphereGeometry: class { dispose() {} },
+      MeshBasicMaterial: class { dispose() {} },
+      Mesh: class extends Object3D {},
+      Raycaster: class { setFromCamera() {} intersectObjects(list) { return raycastHits.filter(h => list.includes(h.object)); } },
+      AnimationMixer: class { clipAction() { return { setLoop() { return this; }, reset() { return this; }, play() { return this; }, stop() {} }; } update() {} stopAllAction() {} uncacheRoot() {} },
+      SRGBColorSpace: 0, NoToneMapping: 0
+    },
+    OrbitControls: class { constructor() { this.target = new Vector3(); } addEventListener() {} update() {} dispose() {} },
+    TransformControls: class extends Object3D {
+      constructor() { super(); this.object = null; createdTransform = this; }
+      setMode() {} setSize() {} addEventListener() {} dispose() {}
+      attach(obj) { this.object = obj; attachCalls.push(obj?.userData?.gizmo || null); }
+      detach() { this.object = null; detachCalls++; }
+    },
+    GLTFLoader: class {
+      register() {}
+      async parseAsync() {
+        const vrmScene = new Object3D("VRM");
+        const bones = { hips: new Object3D(), chest: new Object3D(), head: new Object3D(), leftUpperArm: new Object3D(), rightUpperArm: new Object3D() };
+        bones.chest.position.set(0, 1.15, 0);
+        bones.head.position.set(0, 1.48, 0);
+        return { scene: vrmScene, userData: { vrm: { meta: { metaVersion: "1" }, scene: vrmScene, humanoid: { getNormalizedBoneNode: n => bones[n] || null }, expressionManager: { expressions: [], setValue() {} }, lookAt: {}, update() {} } } };
+      }
+    },
+    VRMLoaderPlugin: class {}, VRMAnimationLoaderPlugin: class {},
+    VRMUtils: { removeUnnecessaryVertices() {}, combineSkeletons() {}, rotateVRM0() {}, deepDispose() {} },
+    createVRMAnimationClip: () => ({ duration: 0.5 })
+  };
+
+  const context = vm.createContext({
+    window: {
+      devicePixelRatio: 1,
+      WsCompanion: {
+        vrmRuntimeLoader: async () => fakeRuntime,
+        vrmStudio: {
+          createStudioLighting: () => ({ applyTheme() {}, attachPropEnvironment() {}, dispose() {} }),
+          solveBustFraming: () => ({ targetY: 1.35, frameHeight: 0.9, headroomRatio: 0.12, dist: 1.8, limitedBy: "height" })
+        },
+        vrmCoLeadProps: {
+          createCoLeadProps: () => ({
+            layoutProp() {}, setCalibration() {}, getPropObjects: () => [], updateVisuals() {},
+            getPropAnchorWorld: () => ({ x: 0.1, y: 1.1, z: 0.2 }), dispose() {}
+          })
+        },
+        vrmIk: {
+          measureArmChain: () => ({ chainLen: 0.48, chestPos: [0, 1.15, 0], shoulderOffset: [0.16, 0.2, 0] }),
+          chestLocalToWorld: v => v,
+          worldToChestLocal: v => v,
+          resolveTargetAttach: () => null
+        },
+        vrmClip: { applySampleToTargets: () => null }
+      }
+    },
+    document: {
+      hidden: false, addEventListener() {}, removeEventListener() {},
+      createDocumentFragment: () => ({ appendChild() {} }),
+      createElementNS: () => ({ setAttribute() {}, textContent: "" })
+    },
+    performance: { now: () => nowMs },
+    requestAnimationFrame: fn => { const id = nextRafId++; rafQueue.push({ id, fn }); return id; },
+    cancelAnimationFrame: id => { const i = rafQueue.findIndex(r => r.id === id); if (i >= 0) rafQueue.splice(i, 1); },
+    fetch: async () => ({ ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer }),
+    URLSearchParams, console
+  });
+
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-stage.js"), "utf8"), context);
+  const canvasNode = {
+    addEventListener(ev, fn) { (canvasListeners[ev] ||= []).push(fn); },
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 640, height: 480 })
+  };
+  const makeNode = () => ({ addEventListener() {}, removeEventListener() {}, setAttribute() {}, replaceChildren() {}, getBoundingClientRect: () => ({ width: 640, height: 480 }) });
+  const stage = context.window.WsCompanion.rigStudioStage.createStage({
+    canvas: canvasNode, overlaySvg: makeNode(), viewportEl: makeNode(),
+    onGizmoSelect: sel => gizmoSelections.push(sel)
+  });
+
+  await stage.loadVrm("model.vrm", {}, { props: {} });
+  const handles = createdGizmosGroup.children;
+  const ikHandle = handles.find(h => h.userData.gizmo === "ik");
+  const poleHandle = handles.find(h => h.userData.gizmo === "pole");
+  const lookHandle = handles.find(h => h.userData.gizmo === "look");
+  const propHandle = handles.find(h => h.userData.gizmo === "prop");
+
+  // Built-in preview (clipEditable=false): IK/Pole/Look handles are hidden and detached.
+  stage.applyClipSample({ head: { yaw_deg: 0, pitch_deg: 0 }, hands: {} }, null, false);
+  assert.equal(stage.getDebugState().clipEditable, false);
+  assert.equal(ikHandle.visible, false);
+  assert.equal(poleHandle.visible, false);
+  assert.equal(lookHandle.visible, false);
+  assert.equal(createdTransform.object, null);
+  assert.ok(detachCalls >= 1);
+
+  // Raycast click when clipEditable=false must ignore IK handles.
+  raycastHits = [{ object: ikHandle }];
+  for (const fn of canvasListeners.pointerdown || []) fn({ button: 0, clientX: 100, clientY: 100 });
+  assert.equal(gizmoSelections.length, 0, "hidden non-editable IK gizmo must not select on pointerdown");
+
+  // Prop mode remains visible, attached, and selectable even when clipEditable=false.
+  stage.setProp("smartphone");
+  stage.setMode("prop");
+  assert.equal(propHandle.visible, true);
+  assert.equal(createdTransform.object, propHandle);
+  raycastHits = [{ object: propHandle }];
+  for (const fn of canvasListeners.pointerdown || []) fn({ button: 0, clientX: 100, clientY: 100 });
+  assert.deepEqual(JSON.parse(JSON.stringify(gizmoSelections)), [{ mode: "prop", side: "right" }]);
+
+  // Creating an override / selecting custom clip unlocks IK gizmo & attaches TransformControls.
+  stage.setMode("ik");
+  stage.applyClipSample({ head: { yaw_deg: 0, pitch_deg: 0 }, hands: {} }, null, true);
+  assert.equal(stage.getDebugState().clipEditable, true);
+  assert.equal(ikHandle.visible, true);
+  assert.equal(createdTransform.object.userData.gizmo, "ik");
+  assert.ok(attachCalls.includes("ik"));
+
+  stage.dispose();
+});
+
+test("rigStudioPip caches layout rect, hides editor helpers in scissor pass, reacts to slot/theme, and skips when collapsed", () => {
+  const resizeCallbacks = [];
+  let canvasRectReads = 0;
+  let pipRectReads = 0;
+  const rendererCalls = [];
+
+  class PerspectiveCamera {
+    constructor(fov, aspect, near, far) {
+      this.fov = fov; this.aspect = aspect; this.near = near; this.far = far;
+      this.position = { x: 0, y: 0, z: 0, set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+      this.lookTarget = null;
+    }
+    lookAt(x, y, z) { this.lookTarget = [x, y, z]; }
+    updateProjectionMatrix() {}
+  }
+
+  const context = vm.createContext({
+    window: { WsCompanion: { vrmStudio: { solveBustFraming: ({ aspect, fov }) => ({ targetY: 1.32, dist: aspect < 1 ? 2.1 : 1.7, frameHeight: 0.9, headroomRatio: 0.12, aspect, fov }) } } },
+    ResizeObserver: class {
+      constructor(cb) { this.cb = cb; resizeCallbacks.push(this); }
+      observe() {}
+      disconnect() {}
+    },
+    console
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-pip.js"), "utf8"), context);
+
+  const canvas = { getBoundingClientRect: () => { canvasRectReads++; return { left: 100, top: 50, width: 800, height: 600 }; } };
+  const pipViewEl = { getBoundingClientRect: () => { pipRectReads++; return { left: 110, top: 456, width: 168, height: 144 }; } };
+  const pip = context.window.WsCompanion.rigStudioPip.createPipController({ canvas, pipViewEl });
+  const pipCam = pip.init({ PerspectiveCamera });
+  pip.setViewportSize(800, 600);
+  const framing = { topY: 1.7, waistY: 0.9, bustSpan: 0.27, upperWidth: 0.6, frontOffset: 0.1, centerX: 0, headZ: 0 };
+  pip.setSlot(280, framing);
+  pip.setTheme("light");
+  assert.ok(Math.abs(pipCam.aspect - 280 / 240) < 1e-6);
+
+  const renderer = {
+    setScissorTest: v => rendererCalls.push(["scissorTest", v]),
+    setScissor: (x, y, w, h) => rendererCalls.push(["scissor", x, y, w, h]),
+    setViewport: (x, y, w, h) => rendererCalls.push(["viewport", x, y, w, h]),
+    setClearColor: (c, a) => rendererCalls.push(["clearColor", c, a]),
+    clear: (c, d, s) => rendererCalls.push(["clear", c, d, s]),
+    render: (sc, cam) => rendererCalls.push(["render", sc, cam])
+  };
+  const scene = { id: "scene" };
+  const gizmosGroup = { visible: true };
+  const tcRoot = { visible: true };
+
+  // First pass caches rect and renders cleanly without gizmos/tcRoot.
+  assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), true);
+  assert.equal(canvasRectReads, 1);
+  assert.equal(pipRectReads, 1);
+  assert.equal(gizmosGroup.visible, true);
+  assert.equal(tcRoot.visible, true);
+  assert.deepEqual(rendererCalls[0], ["scissorTest", true]);
+  assert.deepEqual(rendererCalls[1], ["scissor", 10, 50, 168, 144]); // 600 - (406 + 144) = 50
+  assert.deepEqual(rendererCalls[3], ["clearColor", 0xe7e7e2, 1]);
+  assert.equal(rendererCalls[5][0], "render");
+  assert.equal(rendererCalls[5][2], pipCam);
+  assert.deepEqual(rendererCalls[rendererCalls.length - 1], ["viewport", 0, 0, 800, 600]);
+
+  // Second pass must NOT re-read getBoundingClientRect.
+  rendererCalls.length = 0;
+  assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), true);
+  assert.equal(canvasRectReads, 1);
+  assert.equal(pipRectReads, 1);
+
+  // Slot change updates pipCamera aspect & marks rect dirty once.
+  pip.setSlot(220, framing);
+  assert.ok(Math.abs(pipCam.aspect - 220 / 240) < 1e-6);
+  pip.renderPass(renderer, scene, gizmosGroup, tcRoot);
+  assert.equal(pipRectReads, 2);
+
+  // Collapsing skips second render pass completely.
+  rendererCalls.length = 0;
+  pip.setCollapsed(true);
+  assert.equal(pip.renderPass(renderer, scene, gizmosGroup, tcRoot), false);
+  assert.equal(rendererCalls.length, 0);
+  pip.dispose();
+});
+
+test("Rig Studio read-only override button, drag playhead snap, PiP collapse toggle, and 11-locale i18n keys", async () => {
+  const docListeners = new Map();
+  function mkEl(tag = "div", id = "") {
+    const listeners = new Map();
+    const el = {
+      tagName: tag.toUpperCase(), id, type: "", className: "", dataset: {}, style: {}, attrs: {},
+      hidden: false, disabled: false, checked: false, value: "", textContent: "", children: [], parentNode: null,
+      offsetLeft: 52, offsetWidth: 400,
+      classList: { _s: new Set(), add(c) { this._s.add(c); }, remove(c) { this._s.delete(c); }, toggle(c, f) { const on = f === undefined ? !this._s.has(c) : !!f; if (on) this._s.add(c); else this._s.delete(c); } },
+      append(...ns) { for (const n of ns) this.appendChild(n); },
+      appendChild(n) { if (n?._isFrag) { n.children.forEach(c => this.appendChild(c)); return n; } n.parentNode = this; this.children.push(n); return n; },
+      replaceChildren(...ns) { this.children = []; ns.forEach(n => this.appendChild(n)); },
+      contains(t) { return t === this || this.children.some(c => c.contains?.(t)); },
+      closest() { return null; },
+      querySelector(sel) {
+        const want = sel.toUpperCase();
+        for (const c of this.children) { if (c.tagName === want) return c; const r = c.querySelector?.(sel); if (r) return r; }
+        return null;
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = n => { for (const c of n.children || []) { if ((sel === "button" && c.tagName === "BUTTON") || (sel === ".rs-tab" && String(c.className).includes("rs-tab"))) out.push(c); walk(c); } };
+        walk(this); return out;
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      getAttribute(k) { return this.attrs[k] ?? null; },
+      addEventListener(ev, fn) { (listeners.get(ev) || listeners.set(ev, []).get(ev)).push(fn); },
+      dispatch(ev, p = {}) { for (const fn of listeners.get(ev) || []) fn({ target: el, preventDefault() {}, stopPropagation() {}, ...p }); },
+      click() { this.dispatch("click"); },
+      getBoundingClientRect: () => ({ left: 52, width: 400, top: 0, height: 40 })
+    };
+    Object.defineProperty(el, "nextSibling", { get() { if (!this.parentNode) return null; const i = this.parentNode.children.indexOf(this); return i >= 0 ? (this.parentNode.children[i + 1] || null) : null; } });
+    return el;
+  }
+
+  const byId = new Map();
+  for (const id of [
+    "studioApp", "packPill", "packDot", "packName", "packMenu", "kitChip", "sumBadge",
+    "btnUndo", "btnRedo", "vrmaFileInput", "btnImport", "btnExport", "btnSave", "saveLbl", "saveCnt",
+    "studioBanner", "studioBannerMsg", "studioBannerReload", "studioBannerDismiss",
+    "studioError", "studioErrorTitle", "studioErrorBody", "studioErrorPacks",
+    "studioWork", "railScroll", "railFootL", "railFootR",
+    "vp", "studioCanvas", "studioOverlay", "vpHint", "btnVpCreateOverride", "vpLoading", "toast",
+    "pipCard", "pipSlotBadge", "btnPipToggle", "pipView",
+    "segModes", "segSlot", "segProp", "segTheme", "btnCamReset",
+    "btnPlay", "btnLoop", "tlTime", "pSpeed", "vSpeed", "pDur", "vDur", "pEase", "vEase",
+    "btnSnap", "track", "ruler", "lane", "playhead",
+    "inspHead", "inspBody", "expoStrip", "tabBadge",
+    "exportScrim", "mdTitle", "mdPre", "mdDownload", "mdCopy", "mdClose",
+    "importScrim", "impFileName", "impPickBtn", "impKeyInp", "impSentinelRow", "impSentinelSwt",
+    "impSentinelChk", "impReplaceRow", "impReplaceSwt", "impReplaceChk", "impErr", "impCancel", "impSubmit"
+  ]) byId.set(id, mkEl("div", id));
+  byId.get("studioError").hidden = true;
+  byId.get("exportScrim").hidden = true;
+  byId.get("importScrim").hidden = true;
+  byId.get("studioBanner").hidden = true;
+  for (const m of ["ik", "pole", "look", "prop"]) { const b = mkEl("button"); b.dataset.mode = m; byId.get("segModes").appendChild(b); }
+  for (const s of ["220", "280", "360"]) { const b = mkEl("button"); b.dataset.slot = s; byId.get("segSlot").appendChild(b); }
+  for (const p of ["none", "laptop", "smartphone"]) { const b = mkEl("button"); b.dataset.prop = p; byId.get("segProp").appendChild(b); }
+  for (const th of ["dark", "light"]) { const b = mkEl("button"); b.dataset.theme = th; byId.get("segTheme").appendChild(b); }
+
+  let capturedStageOpts = null;
+  const stageLog = { editables: [], pipCollapsed: [], slots: [], themes: [] };
+  const windowObj = {
+    WsRigStudioBoot: {},
+    WsCompanion: {
+      rigStudioStage: {
+        createStage(o) {
+          capturedStageOpts = o;
+          return {
+            loadVrm: async () => ({ isVrm0: false, chains: { right: { chainLen: 0.48 } } }),
+            applyClipSample: (_s, _k, editable) => { if (editable !== undefined) stageLog.editables.push(editable); },
+            setClipEditable: flag => stageLog.editables.push(flag),
+            setTheme: th => stageLog.themes.push(th),
+            setSlot: px => stageLog.slots.push(px),
+            setPipCollapsed: f => stageLog.pipCollapsed.push(!!f),
+            setMode() {}, setSide() {}, setProp() {}, setCalibration() {},
+            setPlaying() {}, stopVrma() {}, setVrmaLoop() {}, loadVrmaBuffer: async () => ({ duration_s: 1.0 }),
+            getDebugState: () => ({ ready: true })
+          };
+        }
+      }
+    },
+    addEventListener() {}, removeEventListener() {}
+  };
+  const context = vm.createContext({
+    window: windowObj,
+    document: {
+      documentElement: { dataset: { theme: "dark" } }, activeElement: null,
+      getElementById: id => byId.get(id) || null,
+      createElement: tag => mkEl(tag),
+      createTextNode: txt => ({ nodeType: 3, nodeValue: String(txt), parentNode: null }),
+      createDocumentFragment: () => ({ _isFrag: true, children: [], appendChild(n) { this.children.push(n); } }),
+      querySelector: () => null, querySelectorAll: () => [],
+      addEventListener: (ev, fn) => (docListeners.get(ev) || docListeners.set(ev, []).get(ev)).push(fn)
+    },
+    URLSearchParams, requestAnimationFrame: fn => { fn(); return 1; }, cancelAnimationFrame() {},
+    setTimeout, clearTimeout,
+    fetch: async url => String(url).includes("/pack.json")
+      ? { ok: true, json: async () => ({ id: "demo", model: "model.vrm", sentinels: {}, actions: [], calibration: { props: {} } }) }
+      : { ok: true, json: async () => ({ packs: [{ id: "demo", name: "Demo", renderer: "vrm", rev: "1" }] }) },
+    console
+  });
+  for (const f of [
+    "dashboard-companion-vrm-pose.js", "dashboard-companion-vrm-ik.js", "dashboard-companion-vrm-clip.js",
+    "dashboard-companion-rig-studio-model.js", "dashboard-companion-rig-studio-history.js",
+    "dashboard-companion-rig-studio-timeline.js", "dashboard-companion-rig-studio-inspector.js",
+    "dashboard-companion-rig-studio.js"
+  ]) vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", f), "utf8"), context, { filename: f });
+
+  for (let i = 0; i < 10 && !windowObj.WsCompanion._rigStudio.stage; i++) await new Promise(r => setImmediate(r));
+  const S = windowObj.WsCompanion._rigStudio;
+
+  // Builtin sentinel: viewport hint shows override button & stage gets editable=false.
+  assert.equal(S.getSelectedItem().kind, "builtin");
+  assert.equal(byId.get("btnVpCreateOverride").hidden, false);
+  assert.equal(stageLog.editables[stageLog.editables.length - 1], false);
+
+  // Clicking 1-click viewport override button creates override, hides button, unlocks gizmo (editable=true).
+  byId.get("btnVpCreateOverride").click();
+  assert.equal(S.getSelectedItem().kind, "clip");
+  assert.equal(byId.get("btnVpCreateOverride").hidden, true);
+  assert.equal(stageLog.editables[stageLog.editables.length - 1], true);
+
+  // Gizmo drag while playing and scrubbed away from kf.t pauses playback & snaps playTime to kf.t.
+  S.state.selectedKfIdx = 1; // kf 1 is at t=1.4s
+  S.state.playTime = 0.25;
+  S.setPlaying(true);
+  assert.equal(S.state.playing, true);
+  capturedStageOpts.onGizmoDragState(true);
+  assert.equal(S.state.playing, false, "gizmo drag start must pause playback");
+  assert.equal(S.state.playTime, S.getSelectedItem().clip.keyframes[1].t, "gizmo drag must snap playTime to selected keyframe");
+
+  // PiP collapse toggle updates DOM state, aria-expanded, and stage.setPipCollapsed.
+  byId.get("btnPipToggle").click();
+  assert.equal(S.state.pipCollapsed, true);
+  assert.equal(byId.get("pipView").hidden, true);
+  assert.equal(byId.get("btnPipToggle").getAttribute("aria-expanded"), "false");
+  assert.equal(stageLog.pipCollapsed[stageLog.pipCollapsed.length - 1], true);
+
+  // All 11 locale tables must define the new keys without empty values.
+  const i18nDir = path.join(__dirname, "..", "wsi18n", "tables");
+  const requiredKeys = [
+    "js.companion.rig_studio.hint.readonly_builtin",
+    "js.companion.rig_studio.hint.readonly_vrma",
+    "js.companion.rig_studio.pip_title",
+    "js.companion.rig_studio.pip_collapse",
+    "js.companion.rig_studio.pip_expand",
+    "js.companion.rig_studio.pip_view_aria"
+  ];
+  const localeFiles = fs.readdirSync(i18nDir).filter(n => n.endsWith(".json"));
+  assert.equal(localeFiles.length, 11);
+  for (const lf of localeFiles) {
+    const tbl = JSON.parse(fs.readFileSync(path.join(i18nDir, lf), "utf8"));
+    for (const k of requiredKeys) {
+      assert.equal(typeof tbl[k], "string", `${lf} missing ${k}`);
+      assert.ok(tbl[k].trim().length > 0, `${lf} empty ${k}`);
+    }
+  }
+});

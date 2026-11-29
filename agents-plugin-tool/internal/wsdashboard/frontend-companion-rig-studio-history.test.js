@@ -354,6 +354,8 @@ test("P0-1 & P0-2 & P1-1 & M1: rigStudioStage prevents 2^N rAF explosion, stops 
   assert.equal(stage.getDebugState().rafActive, false);
 
   // M1: Hovering a gizmo axis wakes 1 on-demand frame; empty-canvas pointermove wakes 0 frames.
+  stage.setClipEditable(true);
+  while (rafQueue.length > 0) rafQueue.shift().fn(nowMs);
   tcInstance.axis = null;
   canvas.dispatch("pointermove");
   assert.equal(rafQueue.length, 0, "moving pointer over empty canvas must not wake rAF");

@@ -31,6 +31,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
+	"dashboard-companion-rig-studio-pip.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
 	"dashboard-companion-rig-studio-history.js",

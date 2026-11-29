@@ -301,7 +301,44 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-size: 11.5px; color: var(--wb-muted-fg); padding: 4px 10px; border-radius: 999px;
   background: var(--wb-card); box-shadow: var(--wb-shadow), inset 0 0 0 1px var(--wb-line); white-space: nowrap;
 }
+.rs-hint-btn {
+  height: 24px; padding: 0 10px; border-radius: 999px; pointer-events: auto; white-space: nowrap;
+  background: var(--wb-primary); color: var(--wb-primary-fg); font-size: 11.5px; font-weight: 700;
+  box-shadow: var(--wb-shadow); transition: filter .12s;
+}
+.rs-hint-btn:hover { filter: brightness(1.08); }
 .rs-viewport[data-theme="light"] .rs-hint { color: var(--wb-muted-fg); background: var(--wb-card); }
+
+.rs-pip {
+  position: absolute; left: 10px; bottom: 50px; z-index: 6;
+  border-radius: 10px; overflow: hidden; pointer-events: auto;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line);
+}
+.rs-pip-head {
+  height: 26px; padding: 0 6px 0 8px; display: flex; align-items: center; gap: 5px;
+  background: var(--wb-card); font-size: 11px; font-weight: 650; color: var(--wb-fg);
+}
+.rs-pip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--wb-ok); flex: none; }
+.rs-pip-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 96px; }
+.rs-pip-badge {
+  font-family: var(--wb-mono); font-size: 10px; font-weight: 700; color: var(--wb-muted-fg);
+  padding: 0 5px; height: 16px; border-radius: 999px; background: var(--wb-wash);
+  display: inline-flex; align-items: center; flex: none;
+}
+.rs-pip-toggle {
+  margin-left: auto; width: 18px; height: 18px; border-radius: 5px; flex: none;
+  display: grid; place-items: center; font-size: 13px; line-height: 1; color: var(--wb-muted-fg);
+}
+.rs-pip-toggle:hover { background: var(--wb-muted); color: var(--wb-fg); }
+.rs-pip-view {
+  width: 168px; height: 144px; background: transparent; pointer-events: auto;
+  box-shadow: inset 0 1px 0 var(--wb-line);
+}
+.rs-viewport[data-slot="220"] .rs-pip-view { width: 132px; height: 144px; }
+.rs-viewport[data-slot="280"] .rs-pip-view { width: 168px; height: 144px; }
+.rs-viewport[data-slot="360"] .rs-pip-view { width: 216px; height: 144px; }
+.rs-pip[data-collapsed="true"] { border-radius: 999px; }
+.rs-pip[data-collapsed="true"] .rs-pip-view { display: none; }
 
 .rs-toast {
   position: absolute; left: 50%; bottom: 52px; transform: translate(-50%, 8px); z-index: 20;

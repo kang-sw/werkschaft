@@ -87,6 +87,16 @@
           <button type="button" class="rs-seg-btn" id="btnCamReset" title="{{t "js.companion.rig_studio.reset_camera"}}">↺</button>
         </div>
 
+        <div class="rs-pip" id="pipCard" data-collapsed="false">
+          <div class="rs-pip-head" id="pipHead">
+            <span class="rs-pip-dot" aria-hidden="true"></span>
+            <span class="rs-pip-title">{{t "js.companion.rig_studio.pip_title"}}</span>
+            <span class="rs-pip-badge rs-num" id="pipSlotBadge">280px</span>
+            <button type="button" class="rs-pip-toggle" id="btnPipToggle" aria-expanded="true" aria-label="{{t "js.companion.rig_studio.pip_collapse"}}" title="{{t "js.companion.rig_studio.pip_collapse"}}">−</button>
+          </div>
+          <div class="rs-pip-view" id="pipView" role="img" aria-label="{{t "js.companion.rig_studio.pip_view_aria"}}"></div>
+        </div>
+
         <div class="rs-float rs-f-bl">
           <div class="rs-seg" id="segProp" role="group" aria-label="{{t "js.companion.rig_studio.prop_preview"}}">
             <span class="rs-seg-lbl">{{t "js.companion.rig_studio.prop_label"}}</span>
@@ -104,7 +114,10 @@
           </div>
         </div>
 
-        <div class="rs-float rs-f-hint"><span class="rs-hint" id="vpHint"></span></div>
+        <div class="rs-float rs-f-hint">
+          <span class="rs-hint" id="vpHint"></span>
+          <button type="button" class="rs-hint-btn" id="btnVpCreateOverride" hidden>{{t "js.companion.rig_studio.create_override"}}</button>
+        </div>
         <div class="rs-vp-loading" id="vpLoading">{{t "js.companion.rig_studio.loading_vrm"}}</div>
         <div class="rs-toast" id="toast" role="status" aria-live="polite"></div>
       </div>

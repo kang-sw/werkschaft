@@ -38,11 +38,13 @@
     syncTopBar,
     applyTheme,
     applySlot,
+    applyPipCollapsed,
     applyProp,
     applyMode,
     evaluateCurrentPose,
     renderPackMenu,
     renderRail,
+    createSentinelOverride,
     selectClip,
     setPlaying,
     renderTimeline,
@@ -144,6 +146,20 @@
     syncTopBar();
     evaluateCurrentPose();
     return true;
+  }
+
+  function syncDragPlayheadToKf(item) {
+    if (!item || item.kind !== "clip" || !item.clip) return null;
+    if (state.playing) setPlaying(false);
+    const kf = ensureKf(item);
+    if (!kf) return null;
+    if (Number.isFinite(kf.t) && Math.abs(state.playTime - kf.t) > 1e-4) {
+      const dur = Math.max(0.1, Number(item.clip.duration_s) || 1.4);
+      state.playTime = Math.max(0, Math.min(dur, kf.t));
+      updateTimelineTimeReadout(dur);
+      evaluateCurrentPose();
+    }
+    return kf;
   }
 
   function notifyBroadcast(packId, rev) {
@@ -404,6 +420,7 @@
         canvas: ui.canvas,
         overlaySvg: ui.overlay,
         viewportEl: ui.vp,
+        pipViewEl: ui.pipView,
         getSpeed: () => currentSpeed(),
         onGizmoSelect: ({ mode, side }) => {
           state.mode = mode;
@@ -418,6 +435,7 @@
             } else {
               const item = getSelectedItem();
               if (item && item.kind === "clip" && item.clip) {
+                syncDragPlayheadToKf(item);
                 history.beginTx({ kind: "item", key: item.key });
               }
             }
@@ -441,8 +459,7 @@
             scheduleInspectorSync();
             return;
           }
-          if (!item || item.kind !== "clip" || !item.clip) return;
-          const kf = ensureKf(item);
+          const kf = syncDragPlayheadToKf(item);
           if (!kf) return;
           if (ev.kind === "ik") kf.hands[ev.side].ik = ev.value;
           else if (ev.kind === "pole") kf.hands[ev.side].pole = ev.value;
@@ -475,6 +492,9 @@
         }
       });
       S.stage = stage;
+      stage.setTheme(state.theme);
+      stage.setSlot(state.slotPx);
+      stage.setPipCollapsed?.(state.pipCollapsed);
     }
 
     const modelUrl = "/api/companion/packs/" + encodeURIComponent(target.id) + "/assets/" + encodeURIComponent(state.manifest.model) + "?rev=" + encodeURIComponent(state.rev);
@@ -528,6 +548,10 @@
       if (btn) applyTheme(btn.dataset.theme);
     });
     ui.btnCamReset.addEventListener("click", () => stage?.resetCamera());
+    ui.btnVpCreateOverride?.addEventListener("pointerdown", ev => ev.stopPropagation());
+    ui.btnVpCreateOverride?.addEventListener("click", () => createSentinelOverride?.());
+    ui.pipCard?.addEventListener("pointerdown", ev => ev.stopPropagation());
+    ui.btnPipToggle?.addEventListener("click", () => applyPipCollapsed?.(!state.pipCollapsed));
 
     ui.btnPlay.addEventListener("click", () => {
       const item = getSelectedItem();
@@ -739,6 +763,7 @@
         slotPx: state.slotPx,
         propId: state.propId,
         mode: state.mode,
+        pipCollapsed: state.pipCollapsed,
         stage: stage?.getDebugState?.() || null,
         history: history.getDebugState(),
         errorVisible: !ui.errorSec.hidden
@@ -747,6 +772,7 @@
     selectClip,
     applyTheme,
     applySlot,
+    applyPipCollapsed,
     applyProp,
     applyMode,
     undo: () => applyHistoryStep("undo"),
