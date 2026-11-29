@@ -150,6 +150,53 @@ function loadCompanionWithMessenger(globals = {}) {
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
 }
 
+// Feeds a co-lead exprOverlay into a real VrmExpressionController and returns the settled expression values.
+function settleOverlay(C, overlay) {
+  const vals = new Map();
+  const presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"];
+  const vrm = {
+    meta: { metaVersion: "1" },
+    expressionManager: {
+      presetExpressionMap: Object.fromEntries(presets.map(p => [p, {}])),
+      customExpressionMap: {},
+      expressions: presets.map(expressionName => ({ expressionName })),
+      setValue: (k, v) => vals.set(k, v)
+    }
+  };
+  const ctrl = new C.VrmExpressionController();
+  ctrl.attach(vrm);
+  ctrl.setCoLeadOverlay(overlay);
+  for (let i = 0; i < 40; i++) ctrl.update(0.05);
+  return vals;
+}
+
+test("co-lead action overlays reach full 1.0 through VrmExpressionController", () => {
+  const { C } = loadCompanionWithMessenger();
+  const stepArgs = { dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false };
+
+  let co = C.createVrmCoLead({});
+  co.triggerKnock({ nowMs: 1000, sleepy: false });
+  let st = co.step(stepArgs);
+  assert.equal(st.mode, "knock-startle");
+  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 1.0, "knock-startle surprised");
+
+  co = C.createVrmCoLead({});
+  co.setCoLeadBeat("sleepy");
+  co.triggerKnock({ nowMs: 7000, sleepy: true });
+  st = co.step(stepArgs);
+  assert.equal(st.mode, "wakeup-jolt");
+  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 1.0, "wakeup-jolt surprised");
+
+  co = C.createVrmCoLead({});
+  co.setPhoneState({ state: "laptop_ambient", posture: "laptop", unreadAgent: 0, phoneFaceDown: false });
+  co.triggerGesture("phone_merong_facedown");
+  st = co.step(stepArgs);
+  assert.equal(st.mode, "phone-facedown-merong");
+  const vals = settleOverlay(C, st.exprOverlay);
+  assert.equal(vals.get("blinkLeft"), 1.0, "phone-facedown-merong wink");
+  assert.ok(vals.get("happy") < 1.0, "merong smile stays subtle");
+});
+
 test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
   const { C } = loadCompanionWithMessenger();
   const co = C.createVrmCoLead({});
@@ -161,7 +208,7 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   const st1 = co.step({ dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(st1.mode, "knock-startle");
   assert.equal(st1.actionFxKind, "knock-startle");
-  assert.ok(st1.exprOverlay && st1.exprOverlay.surprised > 0.8);
+  assert.ok(st1.exprOverlay && st1.exprOverlay.surprised === 1.0);
 
   // 2. Two more rapid knocks within 4s window -> 3rd triggers playful annoyed_tap.
   const k2 = co.triggerKnock({ nowMs: 1400, sleepy: false });
@@ -183,7 +230,7 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   const stWake = co.step({ dt: 0.05, elapsed: 7.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(stWake.mode, "wakeup-jolt");
   assert.equal(stWake.actionFxKind, "wakeup-jolt");
-  assert.ok(stWake.exprOverlay && stWake.exprOverlay.surprised > 0.9);
+  assert.ok(stWake.exprOverlay && stWake.exprOverlay.surprised === 1.0);
 
   // Verify drawActionFx renders non-empty canvas operations for all Step 4 cues.
   let fills = 0, strokes = 0, texts = 0;
@@ -248,7 +295,7 @@ test("Step 4 Phase 1: 3D desk smartphone posture choreography (buzz -> pickup ->
   out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(out.mode, "phone-facedown-merong");
   assert.equal(out.actionFxKind, "phone-facedown-merong");
-  assert.ok(out.exprOverlay && out.exprOverlay.wink > 0.9 && out.exprOverlay.merong > 0.8);
+  assert.ok(out.exprOverlay && out.exprOverlay.wink === 1.0 && out.exprOverlay.merong > 0.8);
   for (let i = 0; i < 40; i++) {
     t += 0.05;
     out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });

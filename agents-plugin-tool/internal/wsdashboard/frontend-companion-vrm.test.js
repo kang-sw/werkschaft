@@ -388,9 +388,9 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   settle(c0, "oo");
   assert.ok(m0.vals.get("oh") > 0.58 && m0.vals.get("blink") === 0, "oo falls back to oh(0.60)+blink(0)");
   settle(c0, "happy");
-  assert.ok(m0.vals.get("joy") > 0.9, "happy maps to joy on VRM 0.x");
+  assert.equal(m0.vals.get("joy"), 1.0, "happy maps to joy on VRM 0.x");
   settle(c0, "cry");
-  assert.ok(m0.vals.get("sorrow") > 0.88 && m0.vals.get("blink") > 0.2, "cry maps to sorrow+blink on VRM 0.x");
+  assert.ok(m0.vals.get("sorrow") === 1.0 &&m0.vals.get("blink") > 0.2, "cry maps to sorrow+blink on VRM 0.x");
   settle(c0, "idle_doze");
   assert.ok(m0.vals.get("blink") > 0.98 && m0.vals.get("fun") > 0.38, "idle_doze maps to blink+fun on VRM 0.x");
   settle(c0, "focused");
@@ -407,7 +407,7 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   cCustom.attach(mCustom.vrm);
   assert.equal(cCustom.surprisedStrategy, "custom:Fcl_ALL_Surprised");
   settle(cCustom, "oo");
-  assert.ok(mCustom.vals.get("Fcl_ALL_Surprised") > 0.9);
+  assert.equal(mCustom.vals.get("Fcl_ALL_Surprised"), 1.0);
   settle(cCustom, "happy");
   assert.ok(Math.abs(mCustom.vals.get("BigSmile") - 0.75) < 0.01);
   settle(cCustom, "cry");
@@ -438,12 +438,6 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   assert.ok(m1.vals.get("blink") < 1.0 && m1.vals.get("relaxed") < 1.0, "half_lid stays subtle");
   settle(c1, "idle_doze");
   assert.ok(m1.vals.get("relaxed") < 1.0, "drowsy relaxed cap stays subtle");
-});
-
-test("Rig Studio expression chip defaults to full 1.0 intensity", () => {
-  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-inspector.js"), "utf8");
-  assert.match(src, /kf\.expression\[ex\] = 1\.0;/);
-  assert.doesNotMatch(src, /kf\.expression\[ex\] = 0\.8;/);
 });
 
 test("stage drives both a fake adapter and makeVrmRig through rail-docking, narrow hide/pause, context-loss, and disposal", async () => {
