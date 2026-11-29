@@ -339,7 +339,7 @@ func formatSoulEnvelopeBody(soulID string, sheet CharacteristicSheet, profile st
 // delimiter pair; the result stays within companionOverrideSoulMaxBytes.
 func formatOverrideSoulBody(soulID string, sheet CharacteristicSheet, profile, lang string) string {
 	var b strings.Builder
-	if id := strings.TrimSpace(soulID); id != "" {
+	if id := strings.Join(strings.Fields(soulID), " "); id != "" {
 		b.WriteString("soul_id: " + companionTrimUTF8Bytes(companionQuote(id), 256) + "\n")
 	}
 	b.WriteString(companionPersonaUpdatedLine)

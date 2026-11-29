@@ -280,7 +280,13 @@
       var c = s.charCodeAt(i);
       if (c < 0x80) n += 1;
       else if (c < 0x800) n += 2;
-      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        // Only a real pair is 4 bytes; a lone high surrogate encodes as
+        // U+FFFD (3 bytes) and the next unit is counted on its own.
+        var next = s.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { n += 4; i++; }
+        else n += 3;
+      }
       else n += 3;
     }
     return n;

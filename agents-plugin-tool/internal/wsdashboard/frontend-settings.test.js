@@ -39,6 +39,24 @@ test("persona.md byte meter counts UTF-8 bytes with and without TextEncoder", ()
   }
 });
 
+test("persona.md byte meter matches TextEncoder on lone surrogates in both code paths", () => {
+  const samples = [
+    "abc", "é", "가", "😀",
+    "\uD800", "a\uD800", "\uD800a", "\uD800가", "\uD800\uD800", "\uD800é", "\uD800😀",
+    "\uDC00", "a\uDC00b", "\uDC00\uD800", "가􏿿가", "😀\uD83D"
+  ];
+  const enc = new TextEncoder();
+  for (const withEncoder of [true, false]) {
+    const win = { WsSettingsCompanionShared: { state: {} } };
+    const sandbox = { window: win, TextEncoder: withEncoder ? TextEncoder : undefined };
+    vm.runInNewContext(read("dashboard-settings-companion-soul.js"), sandbox);
+    const soul = win.WsSettingsCompanionSoul;
+    for (const s of samples) {
+      assert.equal(soul.utf8ByteLength(s), enc.encode(s).length, `${withEncoder ? "encoder" : "fallback"}: ${JSON.stringify(s)}`);
+    }
+  }
+});
+
 test("preference names follow the config key grammar and reject duplicates", () => {
   const keys = new Set(["preference.in-use"]);
   for (const name of ["default", "0", "1-a_2", "a_", "a--"]) {
