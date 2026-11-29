@@ -87,6 +87,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-ticketmap-geom.js",
 	"dashboard-ticketmap-graph.js",
 	"dashboard-workpanel.js",
+	"dashboard-frame-inline.js",
 	"dashboard-frames.js",
 	"dashboard-git.js",
 	"dashboard-gitpage.js",

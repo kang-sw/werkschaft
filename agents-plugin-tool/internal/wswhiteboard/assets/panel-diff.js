@@ -267,7 +267,9 @@
       var source = frame.getAttribute('data-srcdoc').replace(/ data-pdg-compare="(?:true|false)"/, '');
       source = source.replace('<html', '<html data-pdg-compare="' + on + '"');
       frame.setAttribute('data-srcdoc', source);
-      if (frame.tagName === 'IFRAME') frame.setAttribute('srcdoc', source);
+      // The host inlines the shared frame assets (dashboard-frame-inline.js);
+      // a page without it sets the document as it is.
+      if (frame.tagName === 'IFRAME') frame.setAttribute('srcdoc', window.wbFrameSrcdoc ? window.wbFrameSrcdoc(source) : source);
     } else {
       body.classList.toggle('pdg-diffview', on);
       if (body.wbPanelDiff) layout(body.wbPanelDiff);
