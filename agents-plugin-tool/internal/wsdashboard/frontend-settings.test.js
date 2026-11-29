@@ -14,7 +14,7 @@ function readLocale(name) {
 }
 
 const origin = "http://localhost:19544";
-const context = vm.createContext({window: {}, URLSearchParams});
+const context = vm.createContext({window: {}, URLSearchParams, URL});
 vm.runInContext(read("shell.js"), context);
 const shell = context.window.WsShell;
 
@@ -211,6 +211,84 @@ test("scope navigation requires an exact target and never chooses a sibling", ()
   assert.equal(shell.settingsScopeHref("global", selection, projectFor), "/settings?scope=global&worktree=stale");
   selection.context = {worktree: "", session: ""};
   assert.equal(shell.settingsScopeHref("repo", selection, projectFor), "");
+});
+
+test("settings entries merge only the compatible active view context", () => {
+  const model = [
+    {project: "pa", worktrees: [{path: "work/a1", id: "wa1"}, {path: "work/a2", id: "wa2"}], sessions: [
+      {rid: "live1", live: true, worktree: "wa1"}, {rid: "gone1", live: false, worktree: "wa1"}, {rid: "live2", live: true, worktree: "wa2"}]},
+    {project: "pb", worktrees: [{path: "work/b1", id: "wb1"}], sessions: [{rid: "liveb", live: true, worktree: "wb1"}]}
+  ];
+  const viewOf = (rid, pathname) => JSON.parse(JSON.stringify(shell.settingsView(model, rid, pathname)));
+  assert.deepEqual(viewOf("", "/"), {project: "", worktree: "", session: ""});
+  assert.deepEqual(viewOf("nope", "/s/nope"), {project: "", worktree: "", session: ""});
+  assert.deepEqual(viewOf("", "/w/work/a1"), {project: "pa", worktree: "wa1", session: ""});
+  assert.deepEqual(viewOf("live1", "/s/live1"), {project: "pa", worktree: "wa1", session: "live1"});
+  assert.deepEqual(viewOf("gone1", "/s/gone1"), {project: "pa", worktree: "wa1", session: ""});
+
+  // Evaluate the shell host's real gear handler against a stubbed view.
+  const src = read("dashboard-shell-host.js");
+  const snippet = src.slice(src.indexOf("function shGearHref"), src.indexOf("function shOpenSettings"));
+  let view;
+  const host = vm.createContext({window: {WsShell: shell}, shSettingsView: () => view});
+  vm.runInContext(snippet, host);
+  const gearHref = (scopeEntry, settingsTarget, settingsWorktree) =>
+    host.shGearHref({dataset: {scopeEntry, settingsTarget, settingsWorktree}});
+  const gears = {
+    global: () => gearHref("global", ""),
+    project: p => gearHref("project", p),
+    repo: w => gearHref("repo", w, w),
+    session: (s, w) => gearHref("session", s, w)
+  };
+  const use = (rid, pathname) => { view = shell.settingsView(model, rid, pathname); };
+
+  use("", "/");
+  assert.equal(gears.global(), "/settings?scope=global");
+  assert.equal(gears.project("pa"), "/settings?scope=project&target=pa");
+  assert.equal(gears.repo("wa1"), "/settings?scope=repo&target=wa1&worktree=wa1");
+
+  use("", "/w/work/a1");
+  assert.equal(gears.global(), "/settings?scope=global&worktree=wa1");
+  assert.equal(gears.project("pa"), "/settings?scope=project&target=pa&worktree=wa1");
+  assert.equal(gears.repo("wa1"), "/settings?scope=repo&target=wa1&worktree=wa1");
+
+  use("live1", "/s/live1");
+  assert.equal(gears.global(), "/settings?scope=global&worktree=wa1&session=live1");
+  assert.equal(gears.project("pa"), "/settings?scope=project&target=pa&worktree=wa1&session=live1");
+  assert.equal(gears.repo("wa1"), "/settings?scope=repo&target=wa1&worktree=wa1&session=live1");
+  assert.equal(gears.session("live1", "wa1"), "/settings?scope=session&target=live1&worktree=wa1&session=live1");
+
+  use("gone1", "/s/gone1");
+  assert.equal(gears.global(), "/settings?scope=global&worktree=wa1");
+  assert.equal(gears.project("pa"), "/settings?scope=project&target=pa&worktree=wa1");
+  assert.equal(gears.repo("wa1"), "/settings?scope=repo&target=wa1&worktree=wa1");
+
+  // A gear of another session, worktree or project never inherits the view's.
+  use("live1", "/s/live1");
+  assert.equal(gears.session("live2", "wa2"), "/settings?scope=session&target=live2&worktree=wa2&session=live2");
+  assert.equal(gears.repo("wa2"), "/settings?scope=repo&target=wa2&worktree=wa2");
+  assert.equal(gears.repo("wb1"), "/settings?scope=repo&target=wb1&worktree=wb1");
+  assert.equal(gears.project("pb"), "/settings?scope=project&target=pb");
+  use("", "/w/work/a1");
+  assert.equal(gears.repo("wa2"), "/settings?scope=repo&target=wa2&worktree=wa2");
+  assert.equal(gears.project("pb"), "/settings?scope=project&target=pb");
+});
+
+test("settings links without a context take the active view and keep their section", () => {
+  const model = [{project: "pa", worktrees: [], sessions: [{rid: "live1", live: true, worktree: "wa1"}]}];
+  const view = shell.settingsView(model, "live1", "/s/live1");
+  const merge = href => shell.settingsMerge(new URL(href, origin), view);
+  assert.equal(merge("/settings").search, "?worktree=wa1&session=live1");
+  assert.equal(merge("/settings?section=companion").search, "?section=companion&worktree=wa1&session=live1");
+  assert.equal(merge("/settings?scope=project&target=pa").search, "?scope=project&target=pa&worktree=wa1&session=live1");
+  assert.equal(merge("/settings?scope=project&target=pb").search, "?scope=project&target=pb");
+  assert.equal(merge("/settings?scope=repo&target=wa1&worktree=wa1").search, "?scope=repo&target=wa1&worktree=wa1");
+  assert.equal(merge("/other?section=x").search, "?section=x");
+  const home = shell.settingsView(model, "", "/");
+  assert.equal(shell.settingsMerge(new URL("/settings?section=voice", origin), home).search, "?section=voice");
+  const host = read("dashboard-shell-host.js"), rail = read("dashboard-rail.js");
+  assert.match(host, /if \(!shSettingsEntry\) url = window\.WsShell\.settingsMerge\(url, shSettingsView\(\)\);/);
+  assert.equal(rail.split("var href = shGearHref(gear);").length, 3);
 });
 
 test("settings distinguishes an older daemon from a missing target and never posts on load", async () => {

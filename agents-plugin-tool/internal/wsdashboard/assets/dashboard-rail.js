@@ -677,8 +677,7 @@
         if (gear && root.hasAttribute("data-can-control")) {
           e.preventDefault();
           e.stopPropagation();
-          var entry = gear.dataset, scope = entry.scopeEntry;
-          var href = window.WsShell.settingsHref(scope, entry.settingsTarget, entry.settingsWorktree, scope === "session" ? entry.settingsTarget : "");
+          var href = shGearHref(gear);
           if (shell) shOpenSettings(new URL(href, location.href), gear);
           else go(href);
           return;
@@ -709,8 +708,7 @@
       if (gear && root.hasAttribute("data-can-control")) {
         e.preventDefault();
         e.stopPropagation();
-        var entry = gear.dataset, scope = entry.scopeEntry;
-        var href = window.WsShell.settingsHref(scope, entry.settingsTarget, entry.settingsWorktree, scope === "session" ? entry.settingsTarget : "");
+        var href = shGearHref(gear);
         if (shell) shOpenSettings(new URL(href, location.href), gear);
         else go(href);
         return;
