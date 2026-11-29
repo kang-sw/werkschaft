@@ -88,6 +88,86 @@
   background: var(--wb-primary);
   color: var(--wb-primary-fg);
 }
-.daemon-confirm-controls .btn.pri:hover:not(:disabled) { filter: brightness(1.06); }
+.daemon-confirm-controls .btn.pri:hover:not(:disabled) { background: var(--wb-primary); filter: brightness(1.06); }
 .daemon-confirm-controls .btn:disabled { opacity: .48; cursor: not-allowed; }
 .daemon-confirm-controls .daemon-confirm-close { padding: 0; width: 28px; font-size: 16px; }
+
+/* Inline docking (dc- classes): the same card is hosted by an open Companion
+   Messenger ([data-dc-dock="messenger"], a flex child above its composer, so it
+   never covers the header or its buttons) or by a fixed overlay over the visible
+   conversation pane (.dc-pane-host / [data-dc-dock="pane"]). The `html:root`
+   prefix outranks the shell's rail-reserve margin rules. Tonal, borderless:
+   --wb-card + a warn wash and accent bar; every token follows the theme. */
+.dc-pane-host {
+  position: fixed;
+  z-index: var(--z-panels, 40);
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  padding: 8px;
+  pointer-events: none;
+  overflow: hidden;
+}
+html:root .daemon-confirm-banner[data-dc-dock] {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  margin: 0;
+  pointer-events: auto;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--wb-warn) 12%, var(--wb-card));
+}
+html:root .daemon-confirm-banner[data-dc-dock="messenger"] {
+  flex: none;
+  max-height: 46%;
+  margin: 0 8px 8px;
+  border-radius: 12px;
+}
+html:root .daemon-confirm-banner[data-dc-dock="pane"] {
+  flex: 0 1 auto;
+  width: 100%;
+  max-width: 560px;
+  max-height: 100%;
+  margin: 0 auto;
+}
+/* Long summaries scroll inside the copy; Approve/Deny/Dismiss stay pinned. */
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-copy {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-hd { min-width: 0; }
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-badge { flex: 0 1 auto; min-width: 0; }
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls {
+  flex: none;
+  flex-wrap: nowrap;
+  margin: 0;
+  gap: 6px;
+}
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.daemon-confirm-banner[data-dc-dock] .daemon-confirm-controls .daemon-confirm-close {
+  flex: 0 0 38px;
+  width: 38px;
+  padding: 0;
+}
+@keyframes dc-dock-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .daemon-confirm-banner[data-dc-dock] { animation: dc-dock-in .18s cubic-bezier(.22, 1, .36, 1); }
+}

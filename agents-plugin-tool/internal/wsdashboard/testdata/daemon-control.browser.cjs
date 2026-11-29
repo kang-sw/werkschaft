@@ -175,6 +175,13 @@ const CHOICES_WITH_DC = {
 
     // 1b. Mutating POST targets ONLY focused page2, coexists without overlap
     // with [data-openai-consent], ignores untrusted clicks, and settles on real Approve.
+    // This part pins the top-level slot: take the conversation pane out of the
+    // picture so the card falls back to the shell slot (the pane and messenger
+    // docks are covered by TestDaemonConfirmInlineBrowser).
+    await page2.evaluate(() => {
+      const convo = document.querySelector('.sframe.on').contentDocument.getElementById('convo');
+      if (convo) convo.style.display = 'none';
+    });
     const approveCall = ctrlJSON('/ctrl/curl', { method: 'POST', path: '/health' });
     const confirm2 = page2.locator('section[data-daemon-confirm]:not([hidden])');
     await confirm2.waitFor();
