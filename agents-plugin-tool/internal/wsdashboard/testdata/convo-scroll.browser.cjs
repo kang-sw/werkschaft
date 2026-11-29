@@ -153,6 +153,37 @@ const cases = {
     assert(Math.abs(after - before) <= 1, `clicked summary stays: ${before} -> ${after}`);
   },
 
+  // Keys and a scrollbar-less upward move while the stream changes layout every
+  // 50ms: clicking text leaves focus on <body>, so #convo never sees the key.
+  async keyboardUnsticksWhileStreaming({ page, frame }) {
+    await frame.evaluate(() => {
+      const box = document.querySelector('#r-convlive .clive') || document.getElementById('r-convlive');
+      let n = 0;
+      window.__stream = setInterval(() => {
+        const p = document.createElement('p'); p.className = 'x-stream'; p.textContent = 'streamed line ' + (n++);
+        box.appendChild(p);
+      }, 50);
+    });
+    for (const key of ['ArrowUp', 'PageUp']) {
+      await frame.locator('#convo').getByText('Conversation paragraph').last().click();
+      assert.equal(await frame.evaluate(() => document.activeElement.tagName), 'BODY', 'clicking text leaves focus on the page body');
+      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
+      await frames(frame, 6);
+      assert((await geometry(frame)).gap <= 1, key + ': following the stream');
+      await page.keyboard.press(key);
+      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'reading', null, { timeout: 1000 });
+      await page.waitForTimeout(500); // ten more layout changes from the stream
+      const held = await geometry(frame);
+      assert(held.gap > 5, `${key}: really scrolled up and the stream did not pull it back: ${JSON.stringify(held)}`);
+      assert.equal(await modeOf(frame), 'reading', key);
+      const again = await (async () => { await page.waitForTimeout(300); return geometry(frame); })();
+      assert(again.top <= held.top + 1, `${key}: stayed up: ${JSON.stringify({ held, again })}`);
+      await frame.locator('#convo-bottom-btn').click();
+      await frame.waitForFunction(() => document.getElementById('convo').getAttribute('data-scroll') === 'follow');
+    }
+    await frame.evaluate(() => clearInterval(window.__stream));
+  },
+
   // Composer growth shrinks #convo's box; the bottom stays pinned with no cut-off frame.
   async composerGrowthKeepsTheBottom({ frame }) {
     const editor = frame.locator('#composer .wsc-editor');
@@ -163,7 +194,7 @@ const cases = {
     await frames(frame, 4);
     const grown = await geometry(frame), p = await probe(frame);
     assert(grown.client < before.client - 40, `the composer really grew: ${JSON.stringify({ before, grown })}`);
-    assert(grown.gap <= 1, `bottom pinned after growth: ${JSON.stringify(grown)}`);
+    assert(grown.gap <= 1, `bottom pinned after growth: ${JSON.stringify({ grown, mode: await modeOf(frame) })}`);
     assert(p.painted <= 1, `no painted frame was cut off (max gap ${p.painted})`);
     assert.equal(await modeOf(frame), 'follow');
     await stage(frame, 'reply');

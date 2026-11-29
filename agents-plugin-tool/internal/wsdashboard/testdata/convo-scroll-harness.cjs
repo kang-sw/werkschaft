@@ -120,7 +120,7 @@ function createHarness(opts) {
     cancelAnimationFrame: () => {},
     setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
     clearTimeout: (id) => { L.timers = L.timers.filter((t) => t.id !== id); },
-    Date: { now: () => L.clock }, Math, Object, Array, isFinite,
+    Date: { now: () => L.clock }, Math, Object, Array, Set, isFinite,
     reducedMotion: () => false,
     entriesBox: () => entries,
     entryKeys: () => { const m = {}; entries.children.forEach((c) => { m[c.attrs["data-entry"]] = c; }); return m; },
@@ -166,6 +166,8 @@ function createHarness(opts) {
     },
     drag(to) { browserSet(to); },
     pointerdown(target, offsetX) { convo.dispatch("pointerdown", { target: target || convo, offsetX: offsetX == null ? 10 : offsetX }); },
+    // A key with focus wherever it is: the controller listens on the window.
+    key(key, target) { if (winListeners.keydown) winListeners.keydown({ key, target: target || convo }); },
     pointerup() { if (winListeners.pointerup) winListeners.pointerup({}); },
     click(el) { convo.dispatch("click", { target: el }); },
     btnClick() { if (btnListeners.click) btnListeners.click({}); },

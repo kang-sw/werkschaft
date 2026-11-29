@@ -13,14 +13,18 @@
   function createConvoScroll() {
     var convo = $("convo"), btn = $("convo-bottom-btn"), hasOwn = Object.prototype.hasOwnProperty;
     var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
-    var NEAR = 2, REARM = 24, EXPECT_MS = 800, MUTATE_MS = 150, ANCHOR_MS = 700;
+    var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700;
     var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo ? convo.scrollTop : 0, canScroll = true;
     var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
-    var pressed = false, onBar = false, touchY = null, mutatedAt = 0, jumpTimer = 0, jumpEnd = 0;
+    var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
     var api = {};
     function now() { return Date.now(); }
     function raf(fn) { return typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : (fn(), 0); }
     function shown() { return !!convo && (paneObserver && hasOwn.call(paneVisible, "convo") ? paneVisible.convo : visible(convo)); }
+    function maxTop() { return Math.max(0, convo.scrollHeight - convo.clientHeight); }
+    // What the last layout looked like: a scroll that follows a change of the
+    // bottom or of #convo's own box is the layout's, not the reader's.
+    function mark() { lastMax = maxTop(); lastClient = convo.clientHeight; }
     function gap() { return convo.scrollHeight - convo.clientHeight - convo.scrollTop; }
     function edge() { return convo.getBoundingClientRect().top + convo.clientTop; }
     function sized(el) { var r = el.getBoundingClientRect(); return r.height || r.width ? r : null; }
@@ -57,6 +61,7 @@
     // --- FOLLOW ---------------------------------------------------------------
     function pin() {
       if (mode !== FOLLOW || !shown() || onBar) return;
+      mark();
       set(convo.scrollHeight, "pin");
     }
     function queuePin() {
@@ -184,7 +189,6 @@
     }
     // A swap or merge is about to change the DOM: remember how to put it back.
     function captureAnchor() {
-      mutatedAt = now();
       if (mode === READING && !anchor) capture();
       return { m: mode };
     }
@@ -264,16 +268,18 @@
     // --- events ---------------------------------------------------------------
     function onScroll() {
       if (!shown()) return;
-      var t = convo.scrollTop, prev = lastTop, g = gap();
+      var t = convo.scrollTop, prev = lastTop, g = gap(), max = maxTop();
       lastTop = t;
       if (mode === JUMPING) { armJump(160); queueBtn(); return; }
       if (own(t)) { queueBtn(); return; }
       if (mode === FOLLOW) {
-        // A shrink clamps scrollTop, and its event arrives after the swap that
-        // caused it: only user input, or a move with no recent layout change,
-        // is a scroll away from the bottom.
-        if (t < prev - 0.5 && g > NEAR) {
-          if (pressed || (now() - mutatedAt > MUTATE_MS && g > REARM)) toReading(); else queuePin();
+        // Up is the reader's, whatever the input (a key with focus on the page,
+        // a scrollbar drag): except what the layout did, which is structural:
+        // a shrink clamped scrollTop onto the moved-up bottom, or #convo's own
+        // box changed size (composer growth, window resize).
+        if (t < prev - 0.5) {
+          if ((max < lastMax && t >= max - NEAR) || convo.clientHeight !== lastClient) queuePin();
+          else if (g > NEAR) toReading();
         }
       } else if (g <= NEAR && t < prev - 0.5) {
         // Upward onto the bottom is a shrink's clamp, not the reader: keep the
@@ -281,12 +287,13 @@
         lastTop = prev; queueComp();
       } else if (g <= NEAR || (g <= REARM && t > prev)) toFollow();
       else queueCapture();
+      mark();
       queueBtn();
     }
     function onResize() {
-      mutatedAt = now();
       if (shown()) {
         canScroll = convo.scrollHeight > convo.clientHeight;
+        mark();
         if (mode === FOLLOW) pin();
         else if (mode === READING) { if (canScroll) compensate(); else toFollow(); }
       }
@@ -306,21 +313,23 @@
     // A ResizeObserver over everything whose height moves the content. The two
     // regions are display:contents (no box, no resize events), so their element
     // children are watched instead, kept in step as swaps replace them.
-    function watch(cb) {
+    function watch(cb, removed) {
       if (!window.ResizeObserver) return null;
-      var obs = new ResizeObserver(cb), seen = [], ids = ["r-entries", "r-convlive"];
-      function sync() {
-        var want = [convo, $("qcbox"), $("apbox")];
+      var obs = new ResizeObserver(cb), seen = new Set(), ids = ["r-entries", "r-convlive"];
+      function sync(records) {
+        var want = new Set([convo, $("qcbox"), $("apbox")]);
         ids.forEach(function (id) {
           var r = $(id);
           if (!r) return;
-          want.push(r);
-          Array.prototype.forEach.call(r.children, function (c) { want.push(c); });
+          want.add(r);
+          Array.prototype.forEach.call(r.children, function (c) { want.add(c); });
         });
-        want = want.filter(Boolean);
-        seen.forEach(function (el) { if (want.indexOf(el) < 0) obs.unobserve(el); });
-        want.forEach(function (el) { if (seen.indexOf(el) < 0) obs.observe(el); });
+        want.delete(null); want.delete(undefined);
+        seen.forEach(function (el) { if (!want.has(el)) obs.unobserve(el); });
+        want.forEach(function (el) { if (!seen.has(el)) obs.observe(el); });
         seen = want;
+        // A removal resizes nothing that is observed: the nodes are gone.
+        if (removed && records && records.some(function (m) { return m.removedNodes && m.removedNodes.length; })) removed();
       }
       sync();
       if (window.MutationObserver) {
@@ -329,12 +338,17 @@
       }
       return obs;
     }
+    function onRemoved() {
+      if (!shown()) return;
+      if (mode === READING) queueComp(); else if (mode === FOLLOW) queuePin();
+    }
     Object.assign(api, {
       watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
       atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
       captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn
     });
     if (!convo) return api;
+    mark();
     var P = { passive: true };
     convo.addEventListener("wheel", function (e) {
       if (mode === JUMPING) endJump();
@@ -349,14 +363,19 @@
       if (y !== null && touchY !== null && y > touchY + 1 && canScroll) toReading(); // finger down: content up
       touchY = y;
     }, P);
-    convo.addEventListener("keydown", function (e) {
-      var k = e && e.key;
-      if (typing(e && e.target)) return;
+    // Focus after a click on text stays on <body>, so a key never reaches
+    // #convo itself: listen on the window and filter by where focus is.
+    function pageKey(t) {
+      return !!t && (t === convo || /^(BODY|HTML)$/.test(t.tagName || "") || !!(convo.contains && convo.contains(t)));
+    }
+    if (window.addEventListener) window.addEventListener("keydown", function (e) {
+      var k = e && e.key, t = e && e.target;
+      if (!pageKey(t) || typing(t) || e.defaultPrevented) return;
       if (k === "ArrowUp" || k === "PageUp" || k === "Home" || (k === " " && e.shiftKey)) {
         if (mode === JUMPING) endJump();
-        if (canScroll) toReading();
+        if (canScroll && shown()) toReading();
       }
-    }, P);
+    }, { passive: true, capture: true });
     convo.addEventListener("pointerdown", function (e) {
       pressed = true;
       if (e && e.target === convo && typeof e.offsetX === "number" && e.offsetX >= convo.clientWidth - 12) {
@@ -376,7 +395,7 @@
       window.addEventListener("pointerup", release, P);
       window.addEventListener("pointercancel", release, P);
     }
-    watch(onResize);
+    watch(onResize, onRemoved);
     if (btn) btn.addEventListener("click", follow);
     if (convo.setAttribute) convo.setAttribute("data-scroll", mode);
     return api;

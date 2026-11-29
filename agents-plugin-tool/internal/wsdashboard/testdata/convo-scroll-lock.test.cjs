@@ -73,12 +73,16 @@ test("a pin queued before the wheel is cancelled by it", () => {
 
 test("touch drag down, ArrowUp, PageUp and Home all leave FOLLOW; typing in a field does not", () => {
   for (const key of ["ArrowUp", "PageUp", "Home"]) {
-    const h = createHarness(); h.settleAll();
-    h.convo.dispatch("keydown", { key, target: h.convo });
-    assert.equal(h.mode, "reading", key);
+    for (const target of [null, { tagName: "BODY" }, { tagName: "HTML" }]) {
+      const h = createHarness(); h.settleAll();
+      h.key(key, target);
+      assert.equal(h.mode, "reading", key + " " + (target ? target.tagName : "#convo"));
+    }
   }
   const typing = createHarness(); typing.settleAll();
-  typing.convo.dispatch("keydown", { key: "ArrowUp", target: { tagName: "TEXTAREA" } });
+  typing.key("ArrowUp", { tagName: "TEXTAREA" });
+  typing.key("PageUp", { tagName: "DIV", isContentEditable: true });
+  typing.key("ArrowUp", { tagName: "DIV" }); // focus somewhere else on the page
   assert.equal(typing.mode, "follow");
   const touch = createHarness(); touch.settleAll();
   touch.convo.dispatch("touchstart", { touches: [{ clientY: 200 }] });
@@ -154,6 +158,43 @@ test("a shrink above that clamps scrollTop is the layout's move, not the reader'
   h.frames(3);
   assert.equal(h.topOf(key), before, "and after the clamp's late scroll event");
   assert.equal(h.mode, "reading");
+});
+
+test("an upward scroll with no input event (scrollbar, key with body focus) leaves FOLLOW even while the stream keeps changing layout", () => {
+  const h = createHarness(); h.settleAll();
+  for (let i = 0; i < 5; i++) { h.stream(12); h.frame(); } // layout changes every frame
+  h.drag(h.top - 40); h.stream(12); h.frame(); // the user's move, not a clamp: the bottom did not move up
+  assert.equal(h.mode, "reading");
+  h.frames(10);
+  assert.equal(h.mode, "reading", "the stream never pulls it back");
+  assert.equal(h.gap > 20, true);
+});
+
+test("a browser-moved scrollTop while #convo's own box resizes (composer growth) is the layout's: FOLLOW stays and re-pins", () => {
+  const h = createHarness(); h.settleAll();
+  h.setClient(h.L.client - 120); // the composer grew
+  h.drag(h.top - 17);            // and the browser nudged scrollTop with it, no input event
+  h.frames(3);
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+});
+
+test("a removal-only mutation (no observed node resizes) still compensates in READING and re-pins in FOLLOW", () => {
+  const h = createHarness(); h.settleAll();
+  h.wheel(-200); h.frames(3);
+  assert.equal(h.mode, "reading");
+  const key = h.viewportKey(), before = h.topOf(key);
+  const gone = h.entries.children[0];
+  h.entries.children.splice(0, 1); gone.parentNode = null; // no clamp(), no layout flag: only the mutation tells
+  h.L.mo.forEach((cb) => cb([{ removedNodes: [gone], addedNodes: [] }]));
+  h.frames(2);
+  assert.equal(h.topOf(key), before, "the reader's row did not move");
+  const f = createHarness(); f.settleAll();
+  f.entries.children.splice(0, 1);
+  f.L.mo.forEach((cb) => cb([{ removedNodes: [{}], addedNodes: [] }]));
+  f.frames(2);
+  assert.equal(f.gap, 0);
+  assert.equal(f.mode, "follow");
 });
 
 test("a node replaced by a same-key node (merge) keeps the reading anchor", () => {
