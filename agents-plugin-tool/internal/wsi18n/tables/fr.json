@@ -1151,8 +1151,6 @@
   "js.lead.handoff.confirm.other": "Passer cette session à un terminal ? Ses {0} tâches de fond en cours se terminent avec le processus.",
   "js.lead.handoff.note": "Termine le processus ici. La page donne ensuite la commande qui reprend la conversation dans un terminal.",
   "js.lead.harness.demoted": "Indisponible dans cette session : {0}.",
-  "js.lead.harness.unreported": "non signalée",
-  "js.lead.harness.unverified": "La version {0} du harness est hors de la plage vérifiée {1} ; les capacités de {2} sont utilisées.",
   "js.lead.iso": "Plugins",
   "js.lead.iso.default": "Par défaut",
   "js.lead.iso.default.hint": "Le ws/wsflow fourni remplace les copies installées ; vos autres plugins restent.",

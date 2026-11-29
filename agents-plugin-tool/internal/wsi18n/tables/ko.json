@@ -1151,8 +1151,6 @@
   "js.lead.handoff.confirm.other": "이 세션을 터미널로 넘길까요? 실행 중인 백그라운드 작업 {0}개가 프로세스와 함께 종료됩니다.",
   "js.lead.handoff.note": "여기서 프로세스를 끝냅니다. 그다음 페이지가 터미널에서 대화를 이어가는 명령을 보여 줍니다.",
   "js.lead.harness.demoted": "이 세션에서는 사용할 수 없음: {0}.",
-  "js.lead.harness.unreported": "보고되지 않음",
-  "js.lead.harness.unverified": "하니스 버전 {0}은(는) 검증된 범위 {1} 밖입니다. {2}의 기능으로 실행합니다.",
   "js.lead.iso": "플러그인",
   "js.lead.iso.default": "기본",
   "js.lead.iso.default.hint": "번들된 ws/wsflow가 설치된 사본을 대체하며, 다른 플러그인은 그대로 유지됩니다.",

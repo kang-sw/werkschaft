@@ -337,8 +337,6 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
 // for the page lifetime, without inserting a persistent element.
 {
   const table = {
-    'js.lead.harness.unverified': 'Harness version {0} is outside the verified range {1}; running on the capabilities of {2}.',
-    'js.lead.harness.unreported': 'unreported',
     'js.lead.harness.demoted': 'Unavailable in this session: {0}.'
   };
   const wsT = (k, ...a) => (table[k] || k).replace(/\{(\d+)\}/g, (m, i) => String(a[Number(i)]));
@@ -360,30 +358,27 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   const a = caps({ version: '2.1.399', unverified: true });
   const b = caps({ unverified: true, demoted: ['compaction', 'rewind'] });
   ctx.harnessDraw(a);
-  assert.deepEqual(calls, [{
-    text: 'Harness version 2.1.399 is outside the verified range 2.1.322–2.1.326; running on the capabilities of 2.1.326.', kind: 'warn'
-  }]);
-  ctx.harnessDraw(a);
-  assert.equal(calls.length, 1, 'unchanged state emits only once');
+  assert.equal(calls.length, 0, 'unverified alone emits no toast');
 
   ctx.harnessDraw(b);
-  assert.deepEqual(calls[1], {
-    text: 'Harness version unreported is outside the verified range 2.1.322–2.1.326; running on the capabilities of 2.1.326. Unavailable in this session: compaction, rewind.',
-    kind: 'warn'
-  }, 'translated lines are joined with a space in one warning toast');
+  assert.deepEqual(calls, [{
+    text: 'Unavailable in this session: compaction, rewind.', kind: 'warn'
+  }], 'demotions still warn even when unverified is set');
+  ctx.harnessDraw(b);
+  assert.equal(calls.length, 1, 'unchanged state emits only once');
   ctx.harnessDraw(a);
-  assert.equal(calls.length, 2, 'A -> B -> A does not repeat A');
+  assert.equal(calls.length, 1, 'A -> B -> A does not repeat');
 
   const demoted = caps({ version: '2.1.326', demoted: ['skill_list'] });
   ctx.harnessDraw(demoted);
-  assert.deepEqual(calls[2], { text: 'Unavailable in this session: skill_list.', kind: 'warn' }, 'demotion alone warns');
+  assert.deepEqual(calls[1], { text: 'Unavailable in this session: skill_list.', kind: 'warn' }, 'demotion alone warns');
   ctx.harnessDraw(caps({ version: '2.1.326' }));
   ctx.harnessDraw({ status: 'running' });
   ctx.harnessDraw({ status: 'closed', capabilities: { unverified: true, demoted: ['closed-only'] } });
   ctx.harnessDraw(a);
   ctx.harnessDraw(b);
   ctx.harnessDraw(demoted);
-  assert.equal(calls.length, 3, 'clearing or closing does not reset page-lifetime deduplication');
+  assert.equal(calls.length, 2, 'clearing or closing does not reset page-lifetime deduplication');
 
   delete window.WsToast;
   const late = caps({ demoted: ['late-toast'] });
@@ -391,8 +386,8 @@ const harnessNames = f => f.harnessGroup.children.map(n => n.attrs['data-harness
   window.WsToast = { show(text, opts) { calls.push({ text, kind: opts.kind }); } };
   ctx.harnessDraw(late);
   ctx.harnessDraw(late);
-  assert.deepEqual(calls[3], { text: 'Unavailable in this session: late-toast.', kind: 'warn' });
-  assert.equal(calls.length, 4, 'an unavailable toast API does not consume the notice key');
+  assert.deepEqual(calls[2], { text: 'Unavailable in this session: late-toast.', kind: 'warn' });
+  assert.equal(calls.length, 3, 'an unavailable toast API does not consume the notice key');
 }
 
 // agy is still a hosted lead harness: picking it shows the Antigravity

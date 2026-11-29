@@ -1151,8 +1151,6 @@
   "js.lead.handoff.confirm.other": "Hand this session to a terminal? Its {0} running background tasks end with the process.",
   "js.lead.handoff.note": "Ends the process here. The page then gives the command that resumes the conversation in a terminal.",
   "js.lead.harness.demoted": "Unavailable in this session: {0}.",
-  "js.lead.harness.unreported": "unreported",
-  "js.lead.harness.unverified": "Harness version {0} is outside the verified range {1}; running on the capabilities of {2}.",
   "js.lead.iso": "Plugins",
   "js.lead.iso.default": "Default",
   "js.lead.iso.default.hint": "The bundled ws/wsflow replace the installed copies; your other plugins stay.",
