@@ -424,70 +424,14 @@
       if (mgr.customExpressionMap) for (const k of Object.keys(mgr.customExpressionMap)) exprAvailable.add(k);
     }
 
-    function computePosedBounds(THREE, loaded, waistY) {
-      const fullBox = new THREE.Box3();
-      const upperBox = new THREE.Box3();
-      const meshBox = new THREE.Box3();
-      let found = false;
-      loaded.scene.traverse(obj => {
-        if (!obj || !obj.isMesh || obj.visible === false || !obj.geometry) return;
-        const box = obj.isSkinnedMesh && typeof obj.computeBoundingBox === "function"
-          ? (obj.computeBoundingBox(), obj.boundingBox)
-          : (!obj.geometry.boundingBox && obj.geometry.computeBoundingBox(), obj.geometry.boundingBox);
-        if (!box || box.isEmpty()) return;
-        meshBox.copy(box).applyMatrix4(obj.matrixWorld);
-        if (!Number.isFinite(meshBox.max.y) || !Number.isFinite(meshBox.min.y)) return;
-        fullBox.union(meshBox);
-        if (meshBox.min.y >= waistY - 0.12) upperBox.union(meshBox);
-        found = true;
-      });
-      return found ? { fullBox, upperBox } : null;
-    }
-
     function computeBustFraming(loaded) {
       const { THREE } = runtime;
       loaded.scene.updateMatrixWorld(true);
-      const h = loaded.humanoid;
-      const headNode = h?.getNormalizedBoneNode("head");
-      const chestNode = h?.getNormalizedBoneNode("upperChest") || h?.getNormalizedBoneNode("chest") || h?.getNormalizedBoneNode("spine");
-      const hipsNode = h?.getNormalizedBoneNode("hips");
-      const lArm = h?.getNormalizedBoneNode("leftUpperArm");
-      const rArm = h?.getNormalizedBoneNode("rightUpperArm");
-      const headPos = new THREE.Vector3(0, 1.45, 0);
-      const chestPos = new THREE.Vector3(0, 1.18, 0);
-      if (headNode) headNode.getWorldPosition(headPos);
-      if (chestNode) chestNode.getWorldPosition(chestPos);
-      const bustSpan = Math.max(0.18, headPos.y - chestPos.y);
-      let waistY = chestPos.y - bustSpan * 1.05;
-      if (hipsNode) {
-        const hp = new THREE.Vector3();
-        hipsNode.getWorldPosition(hp);
-        if (Number.isFinite(hp.y) && hp.y < chestPos.y) waistY = hp.y + (chestPos.y - hp.y) * 0.32;
-      }
-      let shoulderSpan = bustSpan * 1.25;
-      if (lArm && rArm) {
-        const lp = new THREE.Vector3(), rp = new THREE.Vector3();
-        lArm.getWorldPosition(lp); rArm.getWorldPosition(rp);
-        const span = Math.abs(lp.x - rp.x);
-        if (Number.isFinite(span) && span > 0.12) shoulderSpan = span;
-      }
-      const bounds = computePosedBounds(THREE, loaded, waistY);
-      let topY = headPos.y + Math.max(0.18, bustSpan * 0.72);
-      let frontOffset = 0.10;
-      let upperWidth = shoulderSpan * 1.85;
-      if (bounds && !bounds.fullBox.isEmpty()) {
-        topY = Math.max(topY, Math.min(bounds.fullBox.max.y, headPos.y + Math.max(0.75, bustSpan * 3.0)));
-        frontOffset = clamp(bounds.fullBox.max.z - headPos.z, 0.08, 0.42);
-        if (!bounds.upperBox.isEmpty()) {
-          const halfW = Math.max(Math.abs(bounds.upperBox.max.x - headPos.x), Math.abs(bounds.upperBox.min.x - headPos.x));
-          upperWidth = Math.max(upperWidth, Math.min(halfW * 2.12, shoulderSpan * 3.2));
-        }
-      }
-      const fr = C.vrmStudio.solveBustFraming({ topY, waistY, bustSpan, upperWidth, frontOffset, aspect: SLOT_ASPECT, fov: BASE_FOV });
+      const anchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, renderer) || C.vrmStudio.measureBust(THREE, loaded);
+      const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: SLOT_ASPECT, fov: BASE_FOV });
       framing = {
-        headY: headPos.y, chestY: chestPos.y, waistY, topY, centerX: headPos.x, headZ: headPos.z,
-        bustSpan, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: headPos.z + fr.dist, upperWidth, frontOffset, limitedBy: fr.limitedBy
+        ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
+        cameraZ: anchors.headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy
       };
       pip?.updateFraming(framing, slotPx);
       resetCamera();
@@ -508,9 +452,9 @@
       const h = vpHeight;
       const refGuide = computeSlotGuideRect(w, h, 280);
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
-      // Fit the 280px slot guide (12% headroom) with IK gizmos in view.
+      // Fit the 280px slot guide with IK gizmos in view.
       const zoomOut = clamp(h / Math.max(180, refGuide.sh), 1.15, 1.85);
-      camera.fov = BASE_FOV;
+      camera.fov = framing.fov ?? BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
       orbit.target.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ);
       orbitActive = false;
@@ -611,7 +555,9 @@
       collectExpressions(loaded, manifestExprMap);
       calibration = packCalibration && typeof packCalibration === "object" ? packCalibration : { props: {} };
 
-      // Rest pose first for clean arm chains & framing.
+      // Measure the same typing pose as the dashboard, then restore the edit pose.
+      applyNeutralRestPose(C.vrmStudio.typingFramingTargets?.());
+      computeBustFraming(loaded);
       applyNeutralRestPose();
       if (C.vrmIk) {
         armChains = {
@@ -619,7 +565,6 @@
           right: C.vrmIk.measureArmChain(loaded, "right", THREE)
         };
       }
-      computeBustFraming(loaded);
       badge?.attach(loaded, calibration);
       studioLighting?.attachPropEnvironment(badge?.getPropObjects());
       if (currentSample) applyClipSample(currentSample, currentKeyframe);
@@ -686,9 +631,8 @@
       syncGizmoAttachment();
     }
 
-    function applyNeutralRestPose() {
+    function applyNeutralRestPose(base = getNeutralBaseTargets()) {
       if (!vrm?.humanoid) return;
-      const base = getNeutralBaseTargets();
       const conjSign = isVrm0 ? -1 : 1;
       for (let i = 0; i < POSE_BONES.length; i++) {
         const bone = POSE_BONES[i];
@@ -979,13 +923,14 @@
       const ns = "http://www.w3.org/2000/svg";
       if (!ensureOverlayGuide(ns)) return;
 
-      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme;
+      const headroomRatio = framing.headroomRatio;
+      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme + "|" + headroomRatio;
       if (guideKey !== overlayState.guideKey) {
         overlayState.guideKey = guideKey;
         const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
         const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
         const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
-        const headroomY = Math.round(sy + sh * 0.12);
+        const headroomY = Math.round(sy + sh * headroomRatio);
 
         const gr = overlayState.guideRect;
         gr.setAttribute("x", String(sx));
@@ -1005,7 +950,7 @@
         gt.setAttribute("x", String(sx + 6));
         gt.setAttribute("y", String(Math.max(14, sy - 6)));
         gt.setAttribute("fill", stroke);
-        gt.textContent = "SLOT " + slotPx + "px · 12% HEADROOM";
+        gt.textContent = "SLOT " + slotPx + "px · " + Math.round(headroomRatio * 100) + "% HEADROOM";
       }
 
       if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;

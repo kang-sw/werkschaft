@@ -197,6 +197,7 @@
       if (!s) return null;
       script = null;
       clearTimeout(s.prepTimer);
+      cancelFlight();
       dropBubbles();
       if (s.hud) s.hud.el.remove();
       relayout();
@@ -226,6 +227,7 @@
       var s = cur();
       I.emit("guide_step", { highlight_id: script.id, step: script.i + 1, total: script.steps.length, reason: reason });
       script.prep = true;
+      cancelFlight();
       script.busy = true;
       I.clearSlot(script.id, "handoff");
       script.busy = false;
@@ -241,12 +243,78 @@
       if (reason === "next" || multi() || s.nextPrep) { enterPrep(reason); return; }
       I.emit("guide_step", { highlight_id: script.id, step: script.i + 1, total: script.steps.length, reason: reason });
     }
-    // onPrev steps back through the script history, mirroring onNext: the
-    // previous step is shown again at 0ms and the companion hears an advance.
-    function onPrev() {
-      if (!script || script.busy || script.prep || script.i <= 0) return;
-      var from = script.i;
-      var res = showStep(from - 1);
+    // ---- step flight: guide the eye from the old spotlight to the new one -----
+    // The spotlight itself still moves synchronously. On a Next / Previous step
+    // change one transient pointer-events:none ring flies from the previous spot
+    // rect into the new one (WAAPI, transform and opacity only), then a short
+    // focus flare locks onto the target. Rects come from the tracked projection
+    // (slot.last), so no layout is read. A newer step, prep, or teardown cancels
+    // it at once: at most one flight node, nothing left behind, no timers.
+    // Reduced motion or a hidden page skips it.
+    var FLY_MS = 360, FLY_AT = 0.82, FLARE_MS = 220, FLARE_DELAY = 250, NEAR_PX = 8;
+    var EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
+    var PAD = I.pad || 4;
+    var flight = null; // {el, anims, kind}
+    function reduced() {
+      try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (_) { return false; }
+    }
+    function spotBox() {
+      var sl = script && I.slots && I.slots.get(script.id), p = sl && sl.last;
+      if (!p || !p.visible || !sl.spot || sl.spot.hidden) return null;
+      return { x: p.x - PAD, y: p.y - PAD, w: p.width + PAD * 2, h: p.height + PAD * 2 };
+    }
+    function cancelFlight() {
+      var f = flight;
+      if (!f) return;
+      flight = null;
+      f.anims.forEach(function (a) { a.onfinish = null; try { a.cancel(); } catch (_) {} });
+      f.el.remove();
+    }
+    function at(b, s) { return "translate3d(" + b.x + "px," + b.y + "px,0) scale(" + s + ")"; }
+    function part(f, cls, box, frames, opts) {
+      var el = doc.createElement("div");
+      el.className = cls;
+      el.style.width = box.w + "px";
+      el.style.height = box.h + "px";
+      f.el.appendChild(el);
+      var a = el.animate(frames, opts);
+      f.anims.push(a);
+      return a;
+    }
+    function fly(from, to) {
+      cancelFlight();
+      if (!to || reduced() || doc.hidden) return;
+      var root = doc.createElement("div");
+      if (typeof root.animate !== "function") return;
+      root.className = "dg-step-flight";
+      root.setAttribute("aria-hidden", "true");
+      var f = flight = { el: root, anims: [], kind: "land" };
+      I.ensureLayer().appendChild(root);
+      var near = !from || Math.hypot(from.x + from.w / 2 - to.x - to.w / 2, from.y + from.h / 2 - to.y - to.h / 2) < NEAR_PX;
+      try {
+        if (!near) {
+          f.kind = "fly";
+          var sz = (from.w / to.w) + "," + (from.h / to.h);
+          part(f, "dg-step-beam", to, [
+            { transform: at(from, sz), opacity: 0.95, easing: EASE },
+            { transform: at(to, "1,1"), opacity: 1, offset: FLY_AT },
+            { transform: at(to, "1,1"), opacity: 0 }
+          ], { duration: FLY_MS });
+        }
+        var last = part(f, "dg-step-flare", to, [
+          { transform: at(to, 1.22), opacity: 0 },
+          { transform: at(to, 1), opacity: 1, offset: 0.35 },
+          { transform: at(to, 1.06), opacity: 0 }
+        ], { duration: FLARE_MS, delay: near ? 0 : FLARE_DELAY, easing: "ease-out" });
+        last.onfinish = function () { if (flight === f) cancelFlight(); };
+      } catch (_) { cancelFlight(); }
+    }
+
+    // go shows step `to` at 0ms (Next or Previous) and launches the flight from
+    // the spot it leaves; a vanished target ends the script at the old index.
+    function go(to) {
+      var from = script.i, box = spotBox();
+      var res = showStep(to);
       if (res.error) {
         script.i = from;
         finishScript("target_not_found");
@@ -254,22 +322,18 @@
       }
       renderHud();
       announce("advance");
+      fly(box, spotBox());
+    }
+    // onPrev steps back through the script history, mirroring onNext: the
+    // previous step is shown again at 0ms and the companion hears an advance.
+    function onPrev() {
+      if (!script || script.busy || script.prep || script.i <= 0) return;
+      go(script.i - 1);
     }
     function onNext() {
       if (!script || script.prep) return;
       var s = cur();
-      if (multi() && script.i < script.steps.length - 1) {
-        var from = script.i;
-        var res = showStep(script.i + 1);
-        if (res.error) {
-          script.i = from;
-          finishScript("target_not_found");
-          return;
-        }
-        renderHud();
-        announce("advance");
-        return;
-      }
+      if (multi() && script.i < script.steps.length - 1) { go(script.i + 1); return; }
       if (!isFinal(s)) handoff("next");
     }
 
@@ -332,4 +396,5 @@
       announce("off_target");
     };
     G.script = function () { return script ? { id: script.id, step: script.i + 1, total: script.steps.length, prep: script.prep } : null; };
+    G.flight = function () { return flight ? { kind: flight.kind, anims: flight.anims.length } : null; };
   })();

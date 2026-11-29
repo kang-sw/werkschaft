@@ -127,6 +127,35 @@
   color: var(--wb-primary-fg, #fff);
   animation-duration: 3200ms;
 }
+/* Step flight (dashboard-daemon-guide-steps.js): on Next / Previous a ring
+   flies from the previous spotlight rect into the new one, then a short focus
+   flare locks on. Driven by WAAPI on transform and opacity only; the static
+   ring and glow never animate, and the node is gone when the flare ends. */
+.dg-step-flight {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+.dg-step-beam, .dg-step-flare {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-radius: 10px;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.dg-step-beam {
+  transform-origin: 0 0;
+  background: color-mix(in srgb, var(--wb-primary) 14%, transparent);
+  box-shadow: 0 0 0 2px var(--wb-primary), 0 0 22px 5px color-mix(in srgb, var(--wb-primary) 40%, transparent);
+}
+.dg-step-flare {
+  transform-origin: 50% 50%;
+  box-shadow: 0 0 0 2px var(--wb-primary), 0 0 14px 3px color-mix(in srgb, var(--wb-primary) 34%, transparent);
+}
 @keyframes dg-hud-in {
   0% { opacity: 0; transform: translateX(-50%) translateY(8px); }
   100% { opacity: 1; transform: translateX(-50%) translateY(0); }
@@ -146,6 +175,7 @@
   .dg-hud-dot { animation: none; opacity: 1; }
   .dg-bubble-in { animation-name: dg-bubble-fade; }
   .dg-hud-btn { transition: none; }
+  .dg-step-flight { display: none; }
 }
 @keyframes dg-bubble-fade {
   0%, 80% { opacity: 1; }

@@ -395,7 +395,7 @@
     ];
 
     // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
-    const fFlex = 1.12 * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
+    const fFlex = (1.12 + 0.36 * (1 - phoneHoldW)) * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
     const fInward = 0.28 * activePoseBlend + sleepyW * 0.06;
     const fTwist = 0.16 * activePoseBlend;
 
@@ -555,7 +555,7 @@
   // Without vrm-variants.js the dive falls back to a plain vertical sink.
   const FLAT_SWAP = Object.freeze({ dx: 0, dz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, wiggle: 0, roll: 0, eye: 0, sweep: 0, nod: 0, tuck: 0, settleYaw: 0, settleRoll: 0 });
   function evalSwapBeat(p) {
-    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH } = p;
+    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH, lidDrop = 0 } = p;
     const totalDur = outDur + inDur + settleDur;
     const tSwap = forcedSwapOut ? outDur * 0.72 : (forcedSwapIn ? outDur + inDur * 0.34 : clamp(swapElapsed, 0, totalDur));
     const swapProgress = clamp(tSwap / totalDur, 0, 1);
@@ -563,7 +563,7 @@
     // the laptop sinks and heaves back on one side, so its path never jumps;
     // head/eye/sweep curves run on from the dive into the heave.
     const P = C.vrmVariants?.swapProfile?.(swapDir) || FLAT_SWAP;
-    const tr = { dx: P.dx * baseScale, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
+    const tr = { dx: P.dx * baseScale, dy: -Math.max(baseVisH * SWAP_TROUGH_DEPTH, lidDrop), dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
     if (tSwap < outDur) {
       const u = clamp(tSwap / Math.max(0.05, outDur), 0, 1);
       const ant = u < SWAP_ANTICIPATION_END ? Math.sin((u / SWAP_ANTICIPATION_END) * Math.PI) : 0;
@@ -664,6 +664,7 @@
     if (activePhoneStage === "pickup" || activePhoneStage === "typing") {
       return {
         targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
+        // Pickup cues blend into the live screen aim with the grip weight.
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
         exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }

@@ -315,28 +315,39 @@ func summarizeVoiceOpenRouterPricing(pricing map[string]any) string {
 		return keys[i] < keys[j]
 	})
 	parts := make([]string, 0, 3)
-	perMillion := false
+	perMillion, perRequest := 0, 0
 	for _, k := range keys {
 		v := positive[k]
 		switch k {
 		case "prompt":
 			parts = append(parts, "in "+formatVoiceUSD(v*1e6))
-			perMillion = true
+			perMillion++
 		case "completion":
 			parts = append(parts, "out "+formatVoiceUSD(v*1e6))
-			perMillion = true
+			perMillion++
 		case "request":
 			parts = append(parts, formatVoiceUSD(v)+"/req")
+			perRequest++
 		default:
 			parts = append(parts, k+" "+formatVoiceUSD(v*1e6))
-			perMillion = true
+			perMillion++
 		}
 		if len(parts) == 3 {
 			break
 		}
 	}
+	if perMillion > 0 && perRequest > 0 {
+		// Mixed units: each part names its own, so "/1M" never reads as
+		// covering the per-request price.
+		for i, p := range parts {
+			if !strings.HasSuffix(p, "/req") {
+				parts[i] = p + "/1M"
+			}
+		}
+		return strings.Join(parts, " · ")
+	}
 	out := strings.Join(parts, " · ")
-	if perMillion {
+	if perMillion > 0 {
 		out += " /1M"
 	}
 	return out
