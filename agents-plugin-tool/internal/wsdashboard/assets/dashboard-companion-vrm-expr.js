@@ -285,7 +285,7 @@
         setTarget(kRelaxed, overlay.relaxed ?? 0.44);
       } else if (actionOverride) {
         if (overlay.mode === "knock-startle" || overlay.mode === "wakeup-jolt") {
-          const surp = overlay.surprised ?? 0.90;
+          const surp = overlay.surprised ?? 1.0;
           if (kSurprised) setTarget(kSurprised, surp);
           else if (kOh) setTarget(kOh, Math.min(0.75, surp * 0.72));
           setTarget(kBlink, 0);
@@ -307,7 +307,7 @@
           // to bright cheeky grin on models without single-eye wink morphs.
           const winkKey = kBlinkLeft || kBlinkRight;
           if (winkKey) {
-            setTarget(winkKey, overlay.wink ?? 0.96);
+            setTarget(winkKey, overlay.wink ?? 1.0);
             setTarget(kHappy, overlay.happy ?? 0.64);
           } else {
             setTarget(kHappy, Math.max(0.84, overlay.happy ?? 0.84));
@@ -384,29 +384,29 @@
             break;
           case "oo":
             if (kSurprised) {
-              setTarget(kSurprised, 0.95);
+              setTarget(kSurprised, 1.0);
             } else {
               setTarget(kOh, 0.60);
               setTarget(kBlink, 0.0);
             }
             break;
           case "cry":
-            setTarget(kSad, 0.90);
+            setTarget(kSad, 1.0);
             setTarget(kBlink, 0.22);
             break;
           case "happy":
-            setTarget(kHappy, 0.92);
+            setTarget(kHappy, 1.0);
             break;
           case "wink": {
             const winkKey = kBlinkLeft || kBlinkRight;
-            if (winkKey) setTarget(winkKey, 0.95);
+            if (winkKey) setTarget(winkKey, 1.0);
             setTarget(kHappy, winkKey ? 0.62 : 0.86);
             setTarget(kBlink, 0);
             break;
           }
           case "merong": {
             const winkKey = kBlinkLeft || kBlinkRight;
-            if (winkKey) setTarget(winkKey, 0.96);
+            if (winkKey) setTarget(winkKey, 1.0);
             setTarget(kHappy, winkKey ? 0.72 : 0.88);
             const mouthKey = kEe || kAa || kOh;
             if (mouthKey) setTarget(mouthKey, 0.32);
@@ -414,7 +414,7 @@
             break;
           }
           case "startled":
-            if (kSurprised) setTarget(kSurprised, 0.95);
+            if (kSurprised) setTarget(kSurprised, 1.0);
             else setTarget(kOh, 0.65);
             setTarget(kBlink, 0.0);
             break;

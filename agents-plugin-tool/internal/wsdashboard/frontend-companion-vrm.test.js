@@ -412,6 +412,38 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
   assert.ok(Math.abs(mCustom.vals.get("BigSmile") - 0.75) < 0.01);
   settle(cCustom, "cry");
   assert.ok(Math.abs(mCustom.vals.get("sorrow") - 0.8) < 0.01, "preset alias 'sad' resolves to VRM 0.x 'sorrow'");
+
+  // Primary emotional presets peak at full 1.0; subtle caps stay below it.
+  const m1 = makeMgr(["neutral", "blink", "blinkLeft", "happy", "sad", "angry", "relaxed", "surprised"]);
+  m1.vrm.meta.metaVersion = "1";
+  const c1 = new C.VrmExpressionController();
+  c1.attach(m1.vrm);
+  settle(c1, "happy");
+  assert.equal(m1.vals.get("happy"), 1.0, "happy peaks at 1.0");
+  settle(c1, "cry");
+  assert.equal(m1.vals.get("sad"), 1.0, "cry sad peaks at 1.0");
+  settle(c1, "oo");
+  assert.equal(m1.vals.get("surprised"), 1.0, "oo surprised peaks at 1.0");
+  settle(c1, "startled");
+  assert.equal(m1.vals.get("surprised"), 1.0, "startled surprised peaks at 1.0");
+  settle(c1, "wink");
+  assert.equal(m1.vals.get("blinkLeft"), 1.0, "wink eye peaks at 1.0");
+  assert.ok(m1.vals.get("happy") < 1.0, "wink smile side-channel stays subtle");
+  settle(c1, "merong");
+  assert.equal(m1.vals.get("blinkLeft"), 1.0, "merong eye peaks at 1.0");
+  assert.ok(m1.vals.get("happy") < 1.0, "merong smile side-channel stays subtle");
+  settle(c1, "annoyed");
+  assert.ok(m1.vals.get("angry") < 1.0, "annoyed stays a mild cap");
+  settle(c1, "half_lid");
+  assert.ok(m1.vals.get("blink") < 1.0 && m1.vals.get("relaxed") < 1.0, "half_lid stays subtle");
+  settle(c1, "idle_doze");
+  assert.ok(m1.vals.get("relaxed") < 1.0, "drowsy relaxed cap stays subtle");
+});
+
+test("Rig Studio expression chip defaults to full 1.0 intensity", () => {
+  const src = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-rig-studio-inspector.js"), "utf8");
+  assert.match(src, /kf\.expression\[ex\] = 1\.0;/);
+  assert.doesNotMatch(src, /kf\.expression\[ex\] = 0\.8;/);
 });
 
 test("stage drives both a fake adapter and makeVrmRig through rail-docking, narrow hide/pause, context-loss, and disposal", async () => {
