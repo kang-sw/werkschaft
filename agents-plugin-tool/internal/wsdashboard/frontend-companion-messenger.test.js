@@ -1337,6 +1337,27 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   routedClick(doc.body, 182, 821);
   assert.equal(M.isOpen(), false);
   assert.equal(stopped, 7);
+  // Chrome's touch adjustment snaps a tap's click onto a nearby rail
+  // control's center (here .rgit, >6px off the press): judged at its press,
+  // the tap still routes once and the control's own click stays off.
+  const knocksAdjusted = knockCalls.length;
+  for (const [cx, cy, open] of [[176, 829, true], [188, 813, false]]) {
+    touch("pointerdown", 13);
+    touch("pointerup", 13);
+    leave("touch", rowEl);
+    const prevented = rowPrevented;
+    routedClick(rowEl, cx, cy);
+    assert.equal(M.isOpen(), open, `a touch-adjusted click at ${cx},${cy} still toggles the messenger`);
+    assert.equal(rowPrevented, prevented + 1, "the adjusted target's default action is suppressed");
+  }
+  assert.equal(stopped, 9, "each touch-adjusted tap routes exactly once");
+  assert.equal(knockCalls.length, knocksAdjusted + 2, "each touch-adjusted tap knocks");
+  // A mouse release that far from its press is a drag: the row keeps its click.
+  mouse("pointerdown");
+  routedClick(doc.body, 176, 829);
+  assert.equal(stopped, 9, "a mouse release >6px from its press is never claimed");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 2);
 
   // (f) VRM loading / absent (null bounds): stage click outside HUD buttons toggles messenger gracefully.
   currentBounds = null;

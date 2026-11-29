@@ -701,7 +701,7 @@
         syncBodyHit(event.clientX, event.clientY, event.target);
         // A tap on the body itself is armed too: its lift drops the hover, so
         // the click may land on the row beneath instead of the body.
-        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY };
+        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY, lift: isLift(event) };
       }, { ...S.options, capture: true, passive: true });
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
@@ -710,11 +710,14 @@
         const down = bodyDown;
         bodyDown = null;
         if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
-        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
-        if (hitTestVrmPoint(event.clientX, event.clientY) !== "character") return;
+        // Touch adjustment moves a tap's click onto a nearby rail control's
+        // center, so a lift is judged at its press; a mouse >6px is a drag.
+        const x = down.lift ? down.x : event.clientX, y = down.lift ? down.y : event.clientY;
+        if (!down.lift && Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
+        if (hitTestVrmPoint(x, y) !== "character") return;
         event.preventDefault();
         event.stopPropagation();
-        activateBody(event.clientX, event.clientY);
+        activateBody(x, y);
       }, { ...S.options, capture: true });
       // A touch has no hover to leave: release the silhouette on lift so the
       // next swipe over it scrolls #rlist (the tap's click still routes).
