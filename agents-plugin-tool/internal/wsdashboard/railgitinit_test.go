@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -89,6 +90,102 @@ func TestGitInitListedFolderAndUnbornRail(t *testing.T) {
 	}
 	if strings.Contains(section, `class="rgit"`) {
 		t.Fatal("git-init button remains on repository bar")
+	}
+}
+
+// A plain folder that `git init` promotes keeps its state keys byte for byte;
+// only the plain flag flips, at once, with no wait for the plain cache's TTL.
+func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	manager := wsstate.NewManager(wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")})
+	before, _, _, err := manager.Resolve(folder)
+	if err != nil {
+		t.Skipf("folder does not resolve as plain here: %v", err)
+	}
+	if !before.Plain {
+		t.Fatalf("before init: Plain = false, layout %+v", before)
+	}
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	after, _, _, err := manager.Resolve(folder)
+	if err != nil {
+		t.Fatalf("resolve after init: %v", err)
+	}
+	if after.Plain {
+		t.Fatalf("after init: Plain still true, layout %+v", after)
+	}
+	if after.ProjectKey != before.ProjectKey || after.WorktreeKey != before.WorktreeKey {
+		t.Fatalf("keys moved: %q/%q -> %q/%q", before.ProjectKey, before.WorktreeKey, after.ProjectKey, after.WorktreeKey)
+	}
+}
+
+// A dismissed bootstrap prompt stays dismissed once `git init` makes the plain
+// folder a repository: the new <root>/.git key is added, the plain row stays.
+func TestGitInitCarriesPlainBootstrapDismissal(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	if !wsstate.IsPlainFolder(nil, folder) {
+		t.Skip("folder does not resolve as plain here")
+	}
+	plainKey := bootstrapPlainKey(folder)
+	if plainKey == "" {
+		t.Fatal("no plain key for a plain folder")
+	}
+	const at = int64(1234567)
+	if f.d.meta != nil {
+		if err := f.d.meta.PutBootstrapDismissal(context.Background(), plainKey, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.d.bootstrap.load(map[string]int64{plainKey: at})
+	// A session registered while the folder was plain keeps no git common dir
+	// for its lifetime; asking for its repository now memoizes "none", as the
+	// rail and the git-init authorization do before init runs.
+	plainEra := Registration{Project: folder}
+	if root := railRepoRoot(plainEra); root != "" {
+		t.Fatalf("plain folder repository root = %q, want none", root)
+	}
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	gitKey := canonRepoKey(filepath.Join(folder, ".git"))
+	if got, ok := f.d.bootstrap.dismissedAt(gitKey); !ok || got != at {
+		t.Fatalf("git key %q dismissed = %d,%v; want carried at %d", gitKey, got, ok, at)
+	}
+	// That plain-era session now finds the new repository and its key is the
+	// carried one, so its owner's dismissal holds.
+	if key := bootstrapRepoKey(plainEra, folder); key != gitKey || !f.d.bootstrap.isDismissed(key) {
+		t.Fatalf("plain-era session key = %q (dismissed %v), want the carried %q", key, f.d.bootstrap.isDismissed(key), gitKey)
+	}
+	if _, ok := f.d.bootstrap.dismissedAt(plainKey); !ok {
+		t.Fatal("the plain row was dropped")
+	}
+	if f.d.meta == nil {
+		return
+	}
+	snap, err := f.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.BootstrapDismissals[gitKey]; !ok {
+		t.Fatalf("store holds %v, want the carried key %q", snap.BootstrapDismissals, gitKey)
+	}
+	if _, ok := snap.BootstrapDismissals[plainKey]; !ok {
+		t.Fatalf("store lost the plain row: %v", snap.BootstrapDismissals)
+	}
+}
+
+// An undismissed plain folder gets no dismissal from `git init`.
+func TestGitInitWithoutPlainDismissalAddsNone(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	if !wsstate.IsPlainFolder(nil, folder) {
+		t.Skip("folder does not resolve as plain here")
+	}
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	if _, ok := f.d.bootstrap.dismissedAt(canonRepoKey(filepath.Join(folder, ".git"))); ok {
+		t.Fatal("a folder never dismissed gained a dismissal")
 	}
 }
 
@@ -185,7 +282,8 @@ func TestGitInitRailMarkup(t *testing.T) {
 			t.Errorf("plain folder lacks %s: %s", want, folder)
 		}
 	}
-	if strings.Contains(folder, `class="rnew"`) || strings.Contains(railSection(t, string(reg.HTML), "/workspace/repo"), `class="rgit"`) {
+	repo := railSection(t, string(reg.HTML), "/workspace/repo")
+	if !strings.Contains(folder, `class="rnew" data-root="/workspace/notes"`) || strings.Contains(repo, `class="rnew"`) || strings.Contains(repo, `class="rgit"`) {
 		t.Fatal("git init and new-session buttons placed on wrong bars")
 	}
 	view.CanAdd = false

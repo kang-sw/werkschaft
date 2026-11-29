@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const workspaceGitInitRoute = "/rail/workspaces/git-init"
@@ -55,6 +57,42 @@ func gitInitError(lang string, ctx context.Context, out []byte, err error) strin
 		return ctx.Err().Error()
 	}
 	return gitActionErrText(string(out), err)
+}
+
+// carryPlainBootstrapDismissal keeps a dismissed bootstrap prompt dismissed
+// across `git init`: when the folder's plain key is dismissed, the new
+// repository's canonical <root>/.git key is inserted too (store and memory),
+// leaving the plain row in place so a re-run or downgrade stays idempotent.
+// Either way the root's cached check is dropped. A store failure is logged
+// only: the worst case is the card showing once more.
+func (d *Daemon) carryPlainBootstrapDismissal(ctx context.Context, canonical string) {
+	defer d.bootstrap.invalidate(canonical)
+	plainKey := bootstrapPlainKey(canonical)
+	if plainKey == "" {
+		return
+	}
+	at, dismissed := d.bootstrap.dismissedAt(plainKey)
+	if !dismissed {
+		return
+	}
+	gitKey := bootstrapRepoKey(Registration{GitCommonDir: filepath.Join(canonical, ".git")}, canonical)
+	if gitKey == "" {
+		return
+	}
+	if d.meta != nil {
+		if err := d.meta.PutBootstrapDismissal(ctx, gitKey, at); err != nil {
+			fmt.Fprintf(d.log, "dashboard: carry bootstrap dismissal: %v\n", err)
+			return
+		}
+	}
+	d.bootstrap.mu.Lock()
+	if d.bootstrap.dismissed == nil {
+		d.bootstrap.dismissed = map[string]int64{}
+	}
+	if _, kept := d.bootstrap.dismissed[gitKey]; !kept {
+		d.bootstrap.dismissed[gitKey] = at
+	}
+	d.bootstrap.mu.Unlock()
 }
 
 // handleWorkspaceGitInit is an additive, local-only write with the same gate
@@ -109,6 +147,16 @@ func (d *Daemon) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, gitInitError(lang, ctx, out, err), http.StatusBadGateway)
 		return
 	}
+	// The folder's state keys equal the ones a plain folder already had, so
+	// nothing moves; only the remembered "plain" answer must go, so the next
+	// resolution reports Git at once instead of after its TTL.
+	wsstate.ForgetPlainRoot(canonical)
+	// A session registered while the folder was plain has no git common dir
+	// and resolves its repository through the memoized fallback, which still
+	// says "none": drop it so that session finds <folder>/.git, the key the
+	// dismissal is carried to.
+	forgetRailFallbacks(canonical)
+	d.carryPlainBootstrapDismissal(ctx, canonical)
 	d.workspaces.sweep()
 	d.rail.reread(path)
 	d.broker.wake(railListRepoKey)

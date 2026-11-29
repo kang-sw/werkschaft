@@ -1,0 +1,305 @@
+/* Werkschaft landing v2 (Piece 4) — Quiet Architectural Download, Honest Signing Posture & Prerequisites. */
+.dl-head {
+  max-width:1180px; margin:0 auto 24px;
+  display:flex; align-items:center; justify-content:space-between; gap:16px; flex-wrap:wrap;
+}
+.dl-head-l { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+.dl-head .sec-h { margin:0; }
+.dl-meta-line {
+  display:inline-flex; align-items:center; gap:7px;
+  font-family:var(--wb-mono); font-size:11.5px; font-weight:400;
+  color:var(--wb-muted-fg); font-variant-numeric:tabular-nums;
+}
+.dl-meta-ver { color:var(--wb-fg); font-weight:500; }
+.dl-meta-sep { opacity:.45; }
+
+/* OS Switcher Tablist — crisp architectural segmented control */
+.dl-os-tabs {
+  display:inline-flex; align-items:center; gap:2px; padding:3px;
+  border-radius:8px; background:var(--wb-well);
+  border:1px solid var(--bd-dim);
+}
+.dl-os-tab {
+  display:inline-flex; align-items:center; gap:7px;
+  height:30px; padding:0 12px; border-radius:6px;
+  font-size:12.5px; font-weight:500; color:var(--wb-muted-fg);
+  transition:background .15s var(--ease), color .15s;
+}
+.dl-os-tab:hover { color:var(--wb-fg); }
+.dl-os-tab[aria-selected="true"] {
+  background:var(--wb-card); color:var(--wb-fg);
+  box-shadow:0 0 0 1px var(--bd-hi);
+}
+.dl-os-ic { width:13.5px; height:13.5px; flex:none; opacity:.72; }
+.dl-os-tab[aria-selected="true"] .dl-os-ic { opacity:1; }
+.dl-det {
+  font-family:var(--wb-mono); font-size:10px; font-weight:500;
+  color:var(--accent); letter-spacing:.02em;
+}
+.dl-det::before { content:"·"; margin-right:5px; color:var(--wb-muted-fg); opacity:.5; }
+
+/* Main 2-Column Stage */
+.dl-stage { max-width:1180px; margin:0 auto; }
+.dl-grid {
+  display:grid; grid-template-columns:minmax(0, 1.32fr) minmax(0, .94fr);
+  gap:14px; align-items:stretch;
+}
+.dl-card, .dl-trust {
+  background:var(--wb-card); border-radius:10px; padding:22px 24px;
+  border:1px solid var(--bd-dim);
+  display:flex; flex-direction:column; gap:18px; min-width:0;
+}
+
+/* Top Arch + Size Bar */
+.dl-card-top {
+  display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+  padding-bottom:14px; border-bottom:1px solid var(--bd-dim);
+}
+.dl-arch-seg {
+  display:inline-flex; padding:2px; gap:2px; border-radius:7px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+}
+.dl-arch-btn {
+  height:26px; padding:0 10px; border-radius:5px;
+  font-size:12px; font-weight:500; color:var(--wb-muted-fg);
+  transition:background .14s, color .14s;
+}
+.dl-arch-btn:hover { color:var(--wb-fg); }
+.dl-arch-btn[aria-pressed="true"] {
+  background:var(--wb-card); color:var(--wb-fg);
+  box-shadow:0 0 0 1px var(--bd-dim);
+}
+.dl-spec {
+  font-family:var(--wb-mono); font-size:11.5px; color:var(--wb-muted-fg);
+  font-variant-numeric:tabular-nums;
+}
+
+/* Section Micro-Labels — borderless tracked mono eyebrow */
+.dl-block { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.dl-lbl {
+  font-family:var(--wb-mono); font-size:11px; font-weight:500;
+  text-transform:uppercase; letter-spacing:.05em; color:var(--wb-muted-fg);
+}
+.dl-lbl-f { text-transform:none; letter-spacing:0; overflow-wrap:anywhere; }
+
+/* Command & Checksum Recessed Wells */
+.dl-cmd {
+  display:flex; align-items:center; gap:10px;
+  padding:9px 9px 9px 13px; border-radius:8px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+  min-width:0;
+}
+.dl-cmd-code {
+  flex:1; min-width:0; display:flex; align-items:center; gap:8px;
+  overflow-x:auto; scrollbar-width:none;
+  font-family:var(--wb-mono); font-size:12.5px; line-height:1.45;
+  color:var(--wb-fg); white-space:nowrap;
+}
+.dl-cmd-code::-webkit-scrollbar { display:none; }
+.dl-prompt { color:var(--wb-muted-fg); opacity:.55; user-select:none; flex:none; }
+.dl-cmd-text { user-select:all; }
+
+/* Copy Button */
+.dl-copy {
+  flex:none; display:inline-flex; align-items:center; gap:5px;
+  height:26px; padding:0 9px; border-radius:6px;
+  background:var(--wb-card); color:var(--wb-muted-fg);
+  border:1px solid var(--bd-dim);
+  font-size:11.5px; font-weight:500;
+  transition:background .14s, color .14s, border-color .14s;
+}
+.dl-copy:hover { background:var(--wb-hover); color:var(--wb-fg); border-color:var(--bd-hi); }
+.dl-copy.is-copied {
+  color:var(--wb-ok); border-color:color-mix(in srgb, var(--wb-ok) 45%, transparent);
+}
+.dl-copy svg { width:12.5px; height:12.5px; flex:none; }
+
+/* Direct Download Action Row */
+.dl-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.dl-actions .btn-primary { height:38px; padding:0 16px; font-size:13px; }
+.dl-actions .btn-soft { height:38px; padding:0 13px; font-size:13px; }
+.dl-link-mut {
+  display:inline-flex; align-items:center; gap:4px;
+  height:36px; padding:0 10px; border-radius:6px;
+  font-size:12.5px; font-weight:500; color:var(--wb-muted-fg);
+  transition:color .14s, background .14s;
+}
+.dl-link-mut:hover { background:var(--wb-wash); color:var(--wb-fg); }
+
+/* SHA-256 Digest Sub-Row */
+.dl-sha-box { display:flex; flex-direction:column; gap:8px; }
+.dl-digest-row {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:7px 9px 7px 12px; border-radius:7px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+  min-width:0;
+}
+.dl-digest-meta { display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:0; flex:1; }
+.dl-digest-k { font-size:11px; font-weight:500; color:var(--wb-muted-fg); max-width:100%; overflow-wrap:anywhere; }
+.dl-digest-v {
+  max-width:100%;
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:all;
+}
+
+/* Right Column — Honest Trust / Signing Posture Card (flat matte + surgical 1.5px top rule) */
+.dl-trust { gap:14px; justify-content:space-between; }
+.dl-trust-top { display:flex; flex-direction:column; gap:12px; }
+.dl-trust.is-warn { box-shadow:inset 0 1.5px 0 color-mix(in srgb, var(--wb-warn) 55%, transparent); }
+.dl-trust.is-ok { box-shadow:inset 0 1.5px 0 color-mix(in srgb, var(--wb-ok) 55%, transparent); }
+.dl-trust.is-tech { box-shadow:inset 0 1.5px 0 color-mix(in srgb, var(--wb-primary) 55%, transparent); }
+
+/* Borderless Monospace Eyebrow (zero capsule pill) */
+.dl-tbadge {
+  display:inline-flex; align-items:center; gap:7px; align-self:flex-start;
+  font-family:var(--wb-mono); font-size:11px; font-weight:500;
+  letter-spacing:.04em; text-transform:uppercase; color:var(--wb-muted-fg);
+}
+.dl-tdot { width:5.5px; height:5.5px; border-radius:50%; flex:none; }
+.dl-trust.is-warn .dl-tdot { background:var(--wb-warn); }
+.dl-trust.is-ok .dl-tdot { background:var(--wb-ok); }
+.dl-trust.is-tech .dl-tdot { background:var(--wb-primary); }
+
+.dl-trust h3 {
+  font-size:15.5px; font-weight:600; letter-spacing:-.02em; line-height:1.35;
+  color:var(--wb-fg); word-break:keep-all; text-wrap:balance;
+}
+.dl-trust-p {
+  font-size:13px; line-height:1.6; color:var(--wb-muted-fg);
+  word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
+
+/* Trust Key-Value Hairline Rows & macOS GUI Fallback */
+.dl-kv-list {
+  display:flex; flex-direction:column;
+  border-top:1px solid var(--bd-dim);
+}
+.dl-kv {
+  display:flex; align-items:baseline; justify-content:space-between; gap:12px;
+  padding:9px 2px; border-bottom:1px solid var(--bd-dim);
+}
+.dl-kv-k { font-size:12px; font-weight:400; color:var(--wb-muted-fg); flex:none; }
+.dl-kv-v {
+  font-size:12.5px; font-weight:500; color:var(--wb-fg); text-align:right;
+  word-break:keep-all; text-wrap:balance;
+}
+.dl-gui-note {
+  padding:10px 0 0; border-top:1px solid var(--bd-dim);
+  display:flex; flex-direction:column; gap:3px;
+}
+.dl-gui-k { font-size:11.5px; font-weight:500; color:var(--wb-muted-fg); }
+.dl-gui-v {
+  font-size:12.5px; font-weight:500; color:var(--wb-fg);
+  word-break:keep-all; text-wrap:balance;
+}
+.dl-trust-foot { display:flex; align-items:center; justify-content:flex-start; padding-top:4px; }
+.dl-pol-jump {
+  display:inline-flex; align-items:center; gap:5px;
+  height:28px; padding:0 10px; border-radius:6px;
+  background:transparent; border:1px solid var(--bd-dim);
+  color:var(--wb-muted-fg); font-size:12px; font-weight:500;
+  transition:background .14s, color .14s, border-color .14s;
+}
+.dl-pol-jump:hover { background:var(--wb-wash); color:var(--wb-fg); border-color:var(--bd-hi); }
+.dl-pol-jump svg { width:12.5px; height:12.5px; opacity:.72; }
+
+/* Prerequisites / Supported Harnesses Strip — plain typographic rows, zero pill spam */
+.dl-prereq {
+  max-width:1180px; margin:14px auto 0;
+  padding:16px 22px; border-radius:10px;
+  background:var(--wb-card); border:1px solid var(--bd-dim);
+  display:grid; grid-template-columns:minmax(0, 1.25fr) auto minmax(0, 1fr);
+  align-items:center; gap:20px;
+}
+.dl-pre-col { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.dl-pre-head { display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+.dl-pre-note { font-size:12px; color:var(--wb-muted-fg); word-break:keep-all; }
+.dl-pre-div { width:1px; align-self:stretch; background:var(--bd-dim); }
+.dl-items { display:flex; align-items:center; gap:6px 0; flex-wrap:wrap; }
+.dl-item {
+  display:inline-flex; align-items:center; gap:6px;
+  font-size:12.5px; font-weight:500; color:var(--wb-fg); white-space:nowrap;
+}
+.dl-item + .dl-item::before {
+  content:"·"; margin:0 10px; color:var(--bd-hi); font-weight:600;
+}
+.dl-item-mut { color:var(--wb-muted-fg); font-weight:400; }
+.dl-hdot { width:5px; height:5px; border-radius:50%; flex:none; }
+.dl-hdot.is-claude { background:#b36449; }
+.dl-hdot.is-codex { background:var(--wb-ok); }
+.dl-hdot.is-agy { background:var(--wb-primary); }
+.dl-hdot.is-pi { background:var(--accent); }
+.dl-hdot.is-git { background:var(--wb-muted-fg); }
+
+/* Signing & Security Policy Inline Disclosure */
+.dl-policy {
+  max-width:1180px; margin:14px auto 0;
+  border-radius:10px; background:var(--wb-well);
+  border:1px solid var(--bd-dim); overflow:clip;
+}
+.dl-pol-btn {
+  width:100%; padding:13px 20px;
+  display:flex; align-items:center; justify-content:space-between; gap:14px;
+  text-align:left; transition:background .14s;
+}
+.dl-pol-btn:hover { background:var(--wb-wash); }
+.dl-pol-left { display:flex; align-items:center; gap:11px; flex-wrap:wrap; min-width:0; }
+.dl-pol-ic { width:15px; height:15px; color:var(--wb-muted-fg); flex:none; }
+.dl-pol-title { font-size:13px; font-weight:600; color:var(--wb-fg); }
+.dl-pol-summary {
+  display:inline-flex; align-items:center; flex-wrap:wrap; gap:4px 0;
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+}
+.dl-pol-summary span + span::before {
+  content:"·"; margin:0 8px; opacity:.45;
+}
+.dl-pol-toggle {
+  display:inline-flex; align-items:center; gap:5px; flex:none;
+  font-size:12px; font-weight:500; color:var(--wb-muted-fg);
+}
+.dl-pol-chev { width:13px; height:13px; transition:transform .2s var(--ease); }
+.dl-pol-btn[aria-expanded="true"] .dl-pol-chev { transform:rotate(180deg); }
+
+.dl-pol-body { padding:0 20px 20px; border-top:1px solid var(--bd-dim); }
+.dl-pol-body[hidden] { display:none; }
+.dl-pol-more { margin:12px 0 0; display:flex; justify-content:flex-end; }
+.dl-pol-grid {
+  padding-top:16px;
+  display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px;
+}
+.dl-pol-col {
+  background:var(--wb-card); border-radius:8px; padding:16px 18px;
+  border:1px solid var(--bd-dim);
+  display:flex; flex-direction:column; gap:10px;
+}
+.dl-pol-col h4 { font-size:13px; font-weight:600; letter-spacing:-.01em; color:var(--wb-fg); word-break:keep-all; }
+.dl-pol-list { display:flex; flex-direction:column; gap:8px; }
+.dl-pol-list li {
+  position:relative; padding-left:13px;
+  font-size:12.5px; line-height:1.58; color:var(--wb-muted-fg);
+  word-break:keep-all; overflow-wrap:break-word; text-wrap:pretty;
+}
+.dl-pol-list li::before {
+  content:""; position:absolute; left:0; top:.64em;
+  width:4px; height:4px; border-radius:1px; background:var(--bd-hi);
+}
+
+/* Responsive */
+@media (max-width:960px) {
+  .dl-grid { grid-template-columns:1fr; }
+  .dl-prereq { grid-template-columns:1fr; gap:14px; }
+  .dl-pre-div { width:100%; height:1px; }
+  .dl-pol-grid { grid-template-columns:1fr; }
+}
+@media (max-width:600px) {
+  .dl-card, .dl-trust { padding:18px 16px; }
+  .dl-os-tabs { width:100%; justify-content:space-between; }
+  .dl-os-tab { flex:1; justify-content:center; padding:0 8px; font-size:12px; }
+  .dl-det { display:none; }
+  .dl-actions { flex-direction:column; align-items:stretch; }
+  .dl-actions .btn { width:100%; }
+  .dl-kv { flex-direction:column; gap:2px; }
+  .dl-kv-v { text-align:left; }
+  .dl-pol-btn { padding:12px 14px; }
+  .dl-pol-body { padding:0 14px 16px; }
+}

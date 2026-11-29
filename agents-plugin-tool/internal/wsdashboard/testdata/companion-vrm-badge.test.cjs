@@ -342,3 +342,47 @@ test("calibration: pruned defaults, clamped offsets, toggle and reset to auto-ra
   ctl.dispose();
   assert.deepEqual(plain(ctl.getResourceCounts()), { geometries: 0, materials: 0, textures: 0 });
 });
+
+for (const version of ["1", "0"]) {
+  test(`VRM ${version}: desk clearance refit respects manual Y and resets when the avatar rises`, async () => {
+    const THREE = await loadThree();
+    const { B } = loadBadge();
+    const ctl = B.createBadgeController({ THREE });
+    const manualY = { badge: { offset: [0, -0.02, 0] } };
+    const camera = new THREE.PerspectiveCamera(15, 1.2, 0.01, 10);
+    camera.position.set(0, 1.3, 2);
+    camera.updateMatrixWorld();
+    ctl.attach(makeRig(THREE, { version }), manualY);
+    const pin = ctl.getObject();
+    const manual = pin.position.clone();
+    ctl.setCalibration({});
+    const original = pin.position.clone();
+    const lidPct = (pin.getWorldPosition(new THREE.Vector3()).project(camera).y + 1) * 50;
+    ctl.fitDockedClearance(camera, lidPct);
+    assert.ok(pin.position.distanceTo(original) > 0.02);
+    const raised = pin.position.clone();
+    assert.equal(ctl.getDiagnostics().method, "raycast");
+    ctl.setCalibration(manualY);
+    assert.ok(pin.position.distanceTo(manual) < 1e-8);
+    ctl.fitDockedClearance(camera, lidPct);
+    assert.ok(pin.position.distanceTo(manual) < 1e-8);
+    ctl.setCalibration({});
+    ctl.fitDockedClearance(camera, lidPct);
+    assert.ok(pin.position.distanceTo(original) > 0.02);
+    ctl.resetDockedClearance();
+    assert.ok(pin.position.distanceTo(original) < 1e-8);
+
+    camera.setViewOffset(1200, 1000, 0, 180, 1200, 780);
+    assert.notEqual(camera.projectionMatrix.elements[9], 0);
+    const clippedLidPct = (pin.getWorldPosition(new THREE.Vector3()).project(camera).y + 1) * 50;
+    ctl.fitDockedClearance(camera, clippedLidPct);
+    assert.ok(pin.position.distanceTo(raised) < 1e-8, "same fit in an off-axis crop");
+    ctl.resetDockedClearance();
+    for (const invalid of [0, -1, Infinity, NaN]) {
+      camera.projectionMatrix.elements[5] = invalid;
+      ctl.fitDockedClearance(camera, clippedLidPct);
+      assert.ok(pin.position.distanceTo(original) < 1e-8);
+    }
+    ctl.dispose();
+  });
+}

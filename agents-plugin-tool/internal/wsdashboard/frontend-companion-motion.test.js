@@ -224,12 +224,148 @@ test("Phase 3: near-plane corner clipping in projectRootsToViewportRect prevents
   assert.ok(rect.width > 10 && rect.height > 10, "clipped box must preserve non-zero visible area");
 });
 
+test("awake knock turns toward the knock and smiles after a delay while typing continues", () => {
+  const C = loadMotionModules();
+  const left = C.createVrmCoLead({});
+  const right = C.createVrmCoLead({});
+  const control = C.createVrmCoLead({});
+  assert.equal(left.triggerKnock({ sleepy: false, dirX: -1, dirY: -1 }).kind, "knock_startle");
+  assert.equal(right.triggerKnock({ sleepy: false, dirX: 1, dirY: 1 }).kind, "knock_startle");
+
+  const dt = 0.01;
+  const results = new Map();
+  for (let i = 1; i <= 176; i++) {
+    const elapsed = i * dt;
+    const frame = { dt, elapsed, expression: "focused", disableIdleRoam: true };
+    const lhs = left.step(frame);
+    const rhs = right.step(frame);
+    const baseline = control.step(frame);
+    for (const [co, output] of [[left, lhs], [right, rhs]]) {
+      assert.equal(co.getCoLeadState().knockJoltWeight, 0);
+      assert.equal(output.breakoutMode, "docked");
+      assert.equal(output.exprOverlay?.surprised, undefined);
+      assert.equal(output.actionFxKind, "");
+      assert.equal(output.typing, baseline.typing);
+      for (const bone of ["spine", "chest", "leftShoulder", "rightShoulder", "leftUpperArm", "rightLowerArm"]) {
+        assert.deepEqual(output.boneTargets[bone], baseline.boneTargets[bone]);
+      }
+    }
+    results.set(i, [lhs, rhs, baseline]);
+  }
+
+  const [lookingLeft, lookingRight] = results.get(35);
+  const [leftPitch, leftYaw] = lookingLeft.boneTargets.head;
+  const [rightPitch, rightYaw] = lookingRight.boneTargets.head;
+  assert.ok(leftYaw < -0.06 && rightYaw > 0.06);
+  assert.ok(leftPitch < 0 && rightPitch > 0 && rightPitch - leftPitch < 0.2);
+  assert.ok(lookingLeft.eyeYaw < 0 && lookingRight.eyeYaw > 0);
+  assert.ok(lookingLeft.eyePitch > 0 && lookingRight.eyePitch < 0);
+
+  const smile = frame => results.get(frame)[1].exprOverlay?.eyeSmile ?? 0;
+  assert.equal(smile(25), 0);
+  assert.equal(smile(69), 0);
+  assert.ok(smile(77) > 0 && smile(77) < 1);
+  assert.equal(smile(105), 1);
+  assert.ok(smile(133) > 0 && smile(133) < 1);
+  assert.equal(smile(141), 0);
+  assert.equal(smile(176), 0);
+  assert.equal(right.getCoLeadState().knockActive, false);
+  const [, recovered, baseline] = results.get(176);
+  assert.ok(Math.abs(recovered.boneTargets.head[1] - baseline.boneTargets.head[1]) < 0.06);
+
+  left.setCoLeadBeat("knock-startle");
+  right.setCoLeadBeat("knock-startle");
+  const preview = { dt, elapsed: 1.77, gazeX: 0 };
+  assert.equal(left.step(preview).eyeYaw, right.step(preview).eyeYaw, "the preview uses fresh gaze, independent of the last knock");
+});
+
+test("awake knock releases phone gaze through pickup and typing while keeping a full grip", () => {
+  const C = loadMotionModules();
+  const co = C.createVrmCoLead({});
+  co.triggerGesture("phone_pickup");
+  co.setCoLeadBeat("phone-pickup");
+  co.setCoLeadBeat("auto");
+  const dt = 0.01;
+  const step = i => co.step({ dt, elapsed: i * dt, expression: "idle" });
+  const idle = step(1);
+  assert.equal(idle.activeSentinel, "phone_hold");
+  assert.equal(idle.phoneGazeW, 1);
+
+  assert.equal(co.triggerKnock({ sleepy: false, dirX: -1 }).kind, "knock_startle");
+  let previous = idle.phoneGazeW;
+  for (let i = 2; i <= 177; i++) {
+    const state = step(i);
+    assert.equal(state.phoneHoldW, 1);
+    assert.equal(state.phonePose, "held");
+    assert.ok(Math.abs(state.phoneGazeW - previous) < 0.15, "phone gaze blends out and back smoothly");
+    if (i === 15 || i === 158) assert.ok(state.phoneGazeW > 0 && state.phoneGazeW < 1);
+    if (i === 36 || i === 106) {
+      assert.equal(state.phoneGazeW, 0);
+      assert.ok(state.eyeYaw < 0, "eyes aim toward the knock");
+    }
+    if (i === 177) assert.equal(state.phoneGazeW, 1);
+    previous = state.phoneGazeW;
+  }
+  assert.equal(co.getCoLeadState().phoneMode, "typing");
+});
+
+test("awake knock keeps a typed phone in hand and accepts missing keyboard coordinates", () => {
+  const C = loadMotionModules();
+  const co = C.createVrmCoLead({});
+  co.triggerGesture("phone_pickup");
+  const dt = 0.01;
+  const step = (i, gazeX) => co.step({ dt, elapsed: i * dt, expression: "idle", gazeX });
+  assert.equal(step(1, 0).phonePose, "held");
+  for (let i = 2; i <= 60; i++) step(i, 0);
+  assert.equal(co.getCoLeadState().phoneMode, "typing");
+
+  for (const [start, gaze] of [[61, -0.8], [300, NaN]]) {
+    assert.equal(co.triggerKnock({ nowMs: start * 10 }).kind, "knock_startle");
+    let output;
+    for (let i = start; i < start + 105; i++) {
+      output = step(i, gaze);
+      assert.equal(output.phonePose, "held");
+      assert.ok(output.boneTargets.head.every(Number.isFinite));
+      assert.ok(Number.isFinite(output.eyeYaw) && Number.isFinite(output.eyePitch));
+    }
+    if (Number.isFinite(gaze)) assert.ok(output.eyeYaw < 0);
+  }
+});
+
+test("only a dozing knock jolts, clears sleepy posture and starts recoil bleed", () => {
+  const C = loadMotionModules();
+  const co = C.createVrmCoLead({});
+  const dt = 0.05;
+  const frame = { dt, elapsed: 0, expression: "idle_doze" };
+  for (let i = 0; i < 30; i++) co.step(frame);
+  assert.ok(co.getCoLeadState().sleepyWeight > 0.9);
+  assert.equal(co.triggerKnock({ sleepy: true }).kind, "wakeup_jolt");
+  assert.equal(co.getCoLeadState().sleepyWeight, 0);
+
+  const wake = co.step(frame);
+  assert.equal(wake.mode, "wakeup-jolt");
+  assert.equal(wake.exprOverlay.surprised, 1.0);
+  assert.equal(co.getCoLeadState().sleepyWeight, 0);
+  assert.ok(co.getCoLeadState().knockJoltWeight > 0);
+  assert.equal(co.getCoLeadState().breakoutReason, "knock-recoil");
+  assert.equal(wake.breakoutMode, "bleed");
+
+  // Follow-up glass taps happen after the first knock cleared the doze state.
+  assert.equal(co.triggerKnock({ sleepy: false }).kind, "knock_startle");
+  assert.equal(co.getCoLeadState().knockJoltWeight, 0);
+  assert.equal(co.triggerKnock(null).kind, "knock_startle");
+  assert.equal(co.triggerKnock({ sleepy: false }).kind, "annoyed_tap");
+  const annoyed = co.step({ ...frame, expression: "idle" });
+  assert.equal(annoyed.mode, "annoyed-tap");
+  assert.equal(co.getCoLeadState().knockJoltWeight, 0);
+});
+
 test("Phase 3: live bleed/roam choreography, reactive triggers, idle prop-fetch, and 5 interruption guards", () => {
   const C = loadMotionModules();
   const co = C.createVrmCoLead({ idleRoamInterval: 6.0 });
 
-  // 1. Reactive bleed on knock recoil.
-  co.triggerKnock({ nowMs: 1000, sleepy: false });
+  // 1. Reactive bleed when a knock wakes a dozing companion.
+  co.triggerKnock({ nowMs: 1000, sleepy: true });
   let out = co.step({ dt: 0.05, elapsed: 0.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(out.breakoutMode, "bleed", "knock recoil must trigger bleed");
   assert.ok(out.breakout.pad.top <= 48 && out.breakout.pad.right <= 48, "bleed pad must stay <= 48px");

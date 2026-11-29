@@ -6,12 +6,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestBootstrapMarkerMatchesMCP(t *testing.T) {
@@ -111,6 +114,28 @@ func TestBootstrapCheckTouchesTheDiskOnlyWhenItMust(t *testing.T) {
 	if stats != 5 {
 		t.Fatalf("a changed top level must re-check (stats=%d)", stats)
 	}
+
+	// A plain folder pays the same budget through the daemon: no git watcher
+	// notification arrives for it, so only a fresh ask (or the TTL) re-checks.
+	t.Run("plain folder", func(t *testing.T) {
+		pb := startPlainBootstrapFixture(t)
+		var pstats, preads int
+		pb.d.bootstrap.mu.Lock()
+		pb.d.bootstrap.exists = func(string) bool { pstats++; return false }
+		pb.d.bootstrap.readHead = func(string) ([]byte, error) { preads++; return []byte("# no marker"), nil }
+		pb.d.bootstrap.mu.Unlock()
+		for i := 0; i < 5; i++ {
+			if !pb.answer(t, "leadsession", "").Show {
+				t.Fatal("an empty plain folder must see the prompt")
+			}
+		}
+		if pstats != 1 || preads != 1 {
+			t.Fatalf("5 cached plain answers touched the disk %d stats, %d reads; want 1 and 1", pstats, preads)
+		}
+		if !pb.answer(t, "leadsession", "?fresh=1").Show || pstats != 2 || preads != 2 {
+			t.Fatalf("a fresh ask must re-check (stats=%d reads=%d)", pstats, preads)
+		}
+	})
 }
 
 type bootstrapMetaHost struct {
@@ -171,11 +196,39 @@ type bootstrapFixture struct {
 
 func startBootstrapFixture(t *testing.T) *bootstrapFixture {
 	t.Helper()
-	b := &bootstrapFixture{top: t.TempDir(), state: gitOK}
+	return startBootstrapFixtureAt(t, t.TempDir(), gitOK)
+}
+
+// startPlainBootstrapFixture is a fixture whose session folder is a temp dir
+// outside any repository that wsstate resolves as a plain folder, with Git's
+// explicit non-repository badge. It skips where the temp dir sits inside a repo.
+func startPlainBootstrapFixture(t *testing.T) *bootstrapFixture {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	top := wstestutil.CanonicalTempDir(t)
+	if !wsstate.IsPlainFolder(nil, top) {
+		t.Skip("temp dir does not resolve as a plain folder here")
+	}
+	return startBootstrapFixtureAt(t, top, gitNoRepo)
+}
+
+func startBootstrapFixtureAt(t *testing.T, top, state string) *bootstrapFixture {
+	t.Helper()
+	b := &bootstrapFixture{top: top, state: state}
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.noGitBadge = false
 		o.gitRead = func(root string) GitBadge {
-			return GitBadge{State: b.state, Root: root, TopLevel: b.top, Repo: wslive.Repo{Branch: "main"}}
+			// Only a readable repository reports a top level; a failed read here
+			// is a real failure, not an unborn HEAD (which would keep one).
+			top := b.top
+			if b.state != gitOK {
+				top = ""
+			}
+			return GitBadge{State: b.state, Root: root, TopLevel: top, Repo: wslive.Repo{Branch: "main"}}
 		}
 		writeTestReg(t, o.Dir, Registration{
 			ReplyID: "leadsession", Project: b.top, Harness: "codex", Hosted: true,
@@ -246,11 +299,47 @@ func TestBootstrapPromptVisibilityGate(t *testing.T) {
 	if a := b.answer(t, "nosuchsession", ""); a.Show {
 		t.Fatalf("an unknown session must not see it, got %+v", a)
 	}
+	// Git's explicit no-repository badge shows the card exactly where wsstate
+	// also resolves the folder as plain; elsewhere (a temp dir inside a repo)
+	// it shows nothing.
 	b.state = gitNoRepo
 	b.d.git.refresh(b.top)
 	waitFor(t, "the non-git read", func() bool { return b.d.git.badge(b.top).State == gitNoRepo })
-	if a := b.answer(t, "leadsession", ""); a.Show {
-		t.Fatalf("a non-git folder must not see it, got %+v", a)
+	if got, want := b.answer(t, "leadsession", "").Show, wsstate.IsPlainFolder(nil, b.top); got != want {
+		t.Fatalf("no-repository badge: card shown = %v, want %v (plain folder = %v)", got, want, want)
+	}
+	for _, state := range []string{gitPending, gitFailed} {
+		b.state = state
+		b.d.git.refresh(b.top)
+		waitFor(t, state+" read", func() bool { return b.d.git.badge(b.top).State == state })
+		if a := b.answer(t, "leadsession", "?fresh=1"); a.Show {
+			t.Fatalf("a %s badge must not see it, got %+v", state, a)
+		}
+	}
+}
+
+// TestBootstrapPromptShowsInPlainFolder: a plain folder (Git's explicit
+// non-repository badge plus wsstate's plain resolution) sees the card until
+// bootstrapped; gitPending and gitFailed show nothing.
+func TestBootstrapPromptShowsInPlainFolder(t *testing.T) {
+	b := startPlainBootstrapFixture(t)
+	if a := b.answer(t, "leadsession", ""); !a.Show || a.Mode != "message" || a.Message != bootstrapFallbackText {
+		t.Fatalf("a plain folder must see the prompt, got %+v", a)
+	}
+	bpWriteFile(t, filepath.Join(b.top, "ai-docs", "WORKFLOW.md"), "bootstrapped")
+	if a := b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("a bootstrapped plain folder must hide the prompt, got %+v", a)
+	}
+	if err := os.Remove(filepath.Join(b.top, "ai-docs", "WORKFLOW.md")); err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{gitPending, gitFailed} {
+		b.state = state
+		b.d.git.refresh(b.top)
+		waitFor(t, state+" read", func() bool { return b.d.git.badge(b.top).State == state })
+		if a := b.answer(t, "leadsession", "?fresh=1"); a.Show {
+			t.Fatalf("a plain folder with a %s badge must not see it, got %+v", state, a)
+		}
 	}
 }
 
@@ -395,6 +484,51 @@ func TestBootstrapPromptDismissalPersistsPerRepo(t *testing.T) {
 	fresh.load(snap.BootstrapDismissals)
 	if !fresh.isDismissed(key) {
 		t.Fatal("a restarted daemon must load the dismissal")
+	}
+}
+
+// A plain folder dismisses under a namespaced path-hash key that no Git
+// common-dir key can equal, and the dismissal is persisted like a Git one.
+func TestBootstrapPromptDismissalPersistsForPlainFolder(t *testing.T) {
+	b := startPlainBootstrapFixture(t)
+	url := b.base + "/s/leadsession/bootstrap-prompt/dismiss"
+	if !b.answer(t, "leadsession", "").Show {
+		t.Fatal("a plain folder must see the prompt before a dismissal")
+	}
+	before, _ := os.ReadDir(b.top)
+	if code, _, raw := postJSON(t, url, b.base, `{}`); code != http.StatusOK {
+		t.Fatalf("dismiss in a plain folder = %d: %s", code, raw)
+	}
+	if a := b.answer(t, "leadsession", "?fresh=1"); a.Show {
+		t.Fatalf("a dismissed plain folder must not see the prompt, got %+v", a)
+	}
+	if after, _ := os.ReadDir(b.top); len(after) != len(before) {
+		t.Fatalf("dismissal wrote into the folder: %d entries before, %d after", len(before), len(after))
+	}
+	key := bootstrapPlainKey(b.top)
+	if !strings.HasPrefix(key, bootstrapPlainKeyPrefix) || len(key) == len(bootstrapPlainKeyPrefix) {
+		t.Fatalf("plain key = %q, want a %q-namespaced key", key, bootstrapPlainKeyPrefix)
+	}
+	if key == canonRepoKey(b.top) || filepath.IsAbs(key) {
+		t.Fatalf("plain key %q collides with the Git key space", key)
+	}
+	if _, ok := b.d.bootstrap.dismissed[key]; !ok || len(b.d.bootstrap.dismissed) != 1 {
+		t.Fatalf("dismissals = %v, want only %q", b.d.bootstrap.dismissed, key)
+	}
+	if b.d.meta == nil {
+		t.Skip("daemon runs without the wsmeta store")
+	}
+	snap, err := b.d.meta.Load(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := snap.BootstrapDismissals[key]; !ok {
+		t.Fatalf("the wsmeta store holds %v, want key %q", snap.BootstrapDismissals, key)
+	}
+	var fresh bootstrapPrompt
+	fresh.load(snap.BootstrapDismissals)
+	if !fresh.isDismissed(key) {
+		t.Fatal("a restarted daemon must load the plain dismissal")
 	}
 }
 

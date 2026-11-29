@@ -1,0 +1,839 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-variant="a">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werkschaft Dashboard Shell — IDE Workbench Exploration</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Slim Mockup Switcher Bar (Viewport-top preview chrome only) -->
+  <header class="m-bar" role="banner" aria-label="목업 전환 컨트롤">
+    <div class="m-bar-left">
+      <span class="m-badge">MOCKUP</span>
+      <div class="m-tabs" role="tablist" aria-label="쉘 시안 선택">
+        <button type="button" class="m-tab" role="tab" data-set-variant="before" aria-selected="false">현재 (Before)</button>
+        <button type="button" class="m-tab is-on" role="tab" data-set-variant="a" aria-selected="true">A안 · VS Code / Cursor</button>
+        <button type="button" class="m-tab" role="tab" data-set-variant="b" aria-selected="false">B안 · JetBrains New UI</button>
+        <button type="button" class="m-tab" role="tab" data-set-variant="c" aria-selected="false">C안 · Visual Studio / Zed</button>
+      </div>
+    </div>
+    <div class="m-bar-right">
+      <span class="m-desc" id="m-variant-desc">상단 통합 타이틀바 + 하단 상태바(사용량 이동) + 플러시 익스플로러</span>
+      <button type="button" class="m-ctrl" id="m-rail-toggle" aria-pressed="false" title="좌측 세션 레일 접기/펼치기">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5"/></svg>
+        <span data-rail-toggle-lbl>레일 접기</span>
+      </button>
+      <button type="button" class="m-ctrl" id="m-theme-toggle" aria-pressed="false" title="다크 / 라이트 테마 전환">
+        <svg class="ic ic-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 10.2A5.5 5.5 0 0 1 5.8 3.2a5.5 5.5 0 1 0 7 7z"/></svg>
+        <svg class="ic ic-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+        <span id="m-theme-lbl">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Simulated Werkschaft Dashboard Shell -->
+  <div class="ws-app" id="ws-app">
+    <!-- B안 전용: Far-left 42px JetBrains Activity Bar -->
+    <aside class="jb-activity" aria-label="활동 막대">
+      <div class="jb-act-top">
+        <button type="button" class="jb-act-btn" title="홈">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 7.2 8 2.6l5.5 4.6V13a.8.8 0 0 1-.8.8H9.8V9.6H6.2v4.2H3.3a.8.8 0 0 1-.8-.8z"/></svg>
+        </button>
+        <button type="button" class="jb-act-btn is-active" data-action="toggle-rail" aria-pressed="true" title="세션 도구 창 (실시간 4)">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="6" y1="2.5" x2="6" y2="13.5"/><line x1="8.2" y1="5.8" x2="11.8" y2="5.8"/><line x1="8.2" y1="8.5" x2="11.8" y2="8.5"/></svg>
+          <span class="jb-badge live">4</span>
+        </button>
+        <button type="button" class="jb-act-btn" title="팀 시뮬">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="5.5" cy="5.5" r="2.2"/><circle cx="11" cy="6.2" r="1.8"/><path d="M1.8 13c.4-2.2 1.8-3.3 3.7-3.3s3.3 1.1 3.7 3.3"/><path d="M9.6 13c.2-1.5 1.1-2.4 2.3-2.4 1.1 0 1.9.8 2.3 2.4"/></svg>
+        </button>
+        <button type="button" class="jb-act-btn" title="빠른 검색">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.5"/><path d="m10.8 10.8 3 3"/></svg>
+        </button>
+        <button type="button" class="jb-act-btn" title="미등록 워크스페이스 (0)">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M2 4.2a1 1 0 0 1 1-1h3.2l1.2 1.4H13a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"/></svg>
+          <span class="jb-badge muted">0</span>
+        </button>
+      </div>
+      <div class="jb-act-bot">
+        <button type="button" class="jb-act-btn" title="워크플로 설정">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg>
+        </button>
+        <button type="button" class="jb-act-btn" title="유휴 세션 절전">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M12.6 10A5.2 5.2 0 0 1 6 3.4a5.2 5.2 0 1 0 6.6 6.6z"/></svg>
+        </button>
+        <button type="button" class="jb-act-btn" data-action="toggle-theme" title="테마 전환">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4.8"/><path d="M8 3.2v9.6a4.8 4.8 0 0 0 0-9.6z" fill="currentColor" stroke="none"/></svg>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Workbench Frame (Right of Activity Bar in B, full-width in Before/A/C) -->
+    <div class="ws-frame">
+      <!-- Top Shell Bar -->
+      <header class="shell-top" aria-label="세션 상단 바">
+        <!-- C안 전용: Top-left rail header cell aligned with rail column -->
+        <div class="c-rail-hdr">
+          <span class="rhd-title">세션</span>
+          <span class="rhd-sp"></span>
+          <span class="chip-live"><i class="dot"></i>실시간 4</span>
+          <span class="chip-warn">? 2</span>
+          <button type="button" class="ibtn" title="유휴 세션 절전">
+            <svg class="ic" viewBox="0 0 16 16"><path d="M12.6 10A5.2 5.2 0 0 1 6 3.4a5.2 5.2 0 1 0 6.6 6.6z"/></svg>
+          </button>
+          <button type="button" class="ibtn" title="새로고침">
+            <svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></svg>
+          </button>
+          <button type="button" class="ibtn" data-action="toggle-rail" title="레일 접기/펼치기">
+            <svg class="ic" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.2"/><line x1="5.6" y1="2.5" x2="5.6" y2="13.5"/></svg>
+          </button>
+        </div>
+
+        <!-- Main Topbar Content -->
+        <div class="top-main">
+          <!-- Left cluster: Sidebar toggle (A & collapsed C) + Parent + Session Identity + Harness -->
+          <div class="top-left">
+            <button type="button" class="t-tool t-rail-btn" data-action="toggle-rail" title="세션 레일 접기/펼치기">
+              <svg class="ic" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.4"/><line x1="5.6" y1="2.5" x2="5.6" y2="13.5"/></svg>
+            </button>
+
+            <span class="t-vsep vsep-a"></span>
+
+            <!-- Parent link -->
+            <button type="button" class="t-seg tph-parent" id="btn-parent" title="부모 세션으로 이동">
+              <svg class="ic tph-up" viewBox="0 0 16 16"><path d="M8 12.5V4M4.5 7.5 8 4l3.5 3.5"/></svg>
+              <span class="tph-col">
+                <span class="tph-r1">부모 세션</span>
+                <span class="tph-pn" id="top-parent-name">메인</span>
+              </span>
+              <span class="tph-inline-parent">
+                <span class="c-chev">‹</span>
+                <span id="top-parent-inline">메인</span>
+              </span>
+            </button>
+
+            <span class="crumb-sep" id="top-crumb-sep" aria-hidden="true">›</span>
+
+            <!-- Session Identity -->
+            <div class="t-seg tph-id">
+              <span class="tph-col">
+                <span class="tph-r1" id="top-ws-name">devenv</span>
+                <span class="sname">
+                  <span class="ws-inline-prefix">devenv /</span>
+                  <span class="snm" id="top-session-name">기능 2</span>
+                  <button type="button" class="sren" title="세션 이름 변경">
+                    <svg class="ic" viewBox="0 0 16 16"><path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L5.5 12.5l-2.8.8.8-2.8z"/></svg>
+                  </button>
+                  <span class="sseq" id="top-session-seq">#42</span>
+                </span>
+              </span>
+            </div>
+
+            <span class="t-vsep vsep-ac"></span>
+
+            <!-- Harness chip -->
+            <button type="button" class="t-seg tph-hs" title="하네스 프로세스 및 세션 제어">
+              <span class="hb" data-h="agy"></span>
+              <span class="hs-dot"></span>
+              <span class="hs-lbl">agy</span>
+              <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+              <span class="hs-count">8</span>
+            </button>
+
+            <!-- B안 전용: inline branch selector right next to harness -->
+            <button type="button" class="t-seg t-branch-b" title="작업 브랜치 전환">
+              <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+              <span>develop</span>
+              <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+          </div>
+
+          <!-- Center Usage Strip (Visible in Before, B, C; hidden in A where it lives in Bottom Status Bar) -->
+          <div class="top-center">
+            <button type="button" class="usage-toggle" data-usage-trigger="top" aria-expanded="false" aria-controls="usage-popover" title="플랜 사용량 및 계정 슬롯 보기">
+              <span class="u-item">
+                <span class="hb sm" data-h="claude"></span>
+                <span class="u-metric">
+                  <span class="u-main"><span class="u-k">주</span><strong data-u="cl-wk">81%</strong></span>
+                  <span class="u-sub">0%</span>
+                </span>
+              </span>
+              <span class="u-item">
+                <span class="hb sm" data-h="codex"></span>
+                <span class="u-metric">
+                  <span class="u-main"><span class="u-k">주</span><strong data-u="co-wk">0%</strong></span>
+                  <span class="u-sub">-1%</span>
+                </span>
+              </span>
+              <span class="u-item">
+                <span class="hb sm" data-h="agy"></span>
+                <span class="u-lbl">Gemini</span>
+                <span class="u-metric">
+                  <span class="u-main"><span class="u-k">5h</span><strong data-u="ag-gem-5h">3%</strong></span>
+                  <span class="u-sub ok">-13%</span>
+                </span>
+                <span class="u-metric">
+                  <span class="u-main"><span class="u-k">주</span><strong data-u="ag-gem-wk">53%</strong></span>
+                  <span class="u-sub warn">+35%</span>
+                </span>
+              </span>
+              <span class="u-item">
+                <span class="hb sm" data-h="agy"></span>
+                <span class="u-lbl">Claude/GPT</span>
+                <span class="u-metric">
+                  <span class="u-main"><span class="u-k">주</span><strong data-u="ag-cg-wk">35%</strong></span>
+                  <span class="u-sub warn">+5%</span>
+                </span>
+              </span>
+              <span class="u-slot-dot" data-slot-pill-mini>기본</span>
+            </button>
+          </div>
+
+          <!-- Right Actions -->
+          <div class="top-right">
+            <button type="button" class="t-seg t-act t-icon-only" title="새 세션">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+            </button>
+            <button type="button" class="t-seg t-act act-teamsim" title="팀 시뮬">
+              <svg class="ic" viewBox="0 0 16 16"><circle cx="5.2" cy="5.5" r="1.9"/><circle cx="10.8" cy="5.5" r="1.9"/><path d="M2 12.5c.3-1.8 1.5-2.8 3.2-2.8s2.9 1 3.2 2.8M7.6 12.5c.3-1.8 1.5-2.8 3.2-2.8s2.9 1 3.2 2.8"/></svg>
+              <span>팀 시뮬</span>
+            </button>
+            <span class="t-vsep vsep-ac"></span>
+            <button type="button" class="t-seg t-act" title="프로필 / 범위 선택">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg>
+              <span>개인</span>
+              <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+            <button type="button" class="t-seg t-act act-branch" title="브랜치 선택">
+              <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+              <span>develop</span>
+              <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+            </button>
+            <span class="t-vsep vsep-ac"></span>
+            <button type="button" class="t-seg t-act t-icon-only" title="보드 레이아웃">
+              <svg class="ic" viewBox="0 0 16 16"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx=".8"/><rect x="9" y="2.2" width="4.8" height="4.8" rx=".8"/><rect x="2.2" y="9" width="4.8" height="4.8" rx=".8"/><rect x="9" y="9" width="4.8" height="4.8" rx=".8"/></svg>
+            </button>
+            <button type="button" class="t-seg t-act t-icon-only act-search" title="빠른 검색">
+              <svg class="ic" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.3"/><path d="m10.5 10.5 3.2 3.2"/></svg>
+            </button>
+            <button type="button" class="t-seg t-act t-icon-only" title="우측 드로어 토글">
+              <svg class="ic" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.4"/><line x1="10.4" y1="2.5" x2="10.4" y2="13.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Body: Left Rail + Splitter + Inner Session Content -->
+      <div class="ws-body" id="ws-body">
+        <!-- Left Session Rail -->
+        <aside class="rail" id="rail" aria-label="세션 레일">
+          <!-- Rail Header (Before, A, B; hidden in C because C lifts it cleanly into the top 34px bar) -->
+          <div class="rhd">
+            <span class="rhd-title">세션</span>
+            <span class="rhd-sp"></span>
+            <span class="chip-live rhd-live"><i class="dot"></i>실시간 4</span>
+            <span class="chip-warn rhd-warn">? 2</span>
+            <button type="button" class="ibtn rhd-sleep" title="유휴 세션 절전">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M12.6 10A5.2 5.2 0 0 1 6 3.4a5.2 5.2 0 1 0 6.6 6.6z"/></svg>
+            </button>
+            <button type="button" class="ibtn" title="새로고침">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></svg>
+            </button>
+            <button type="button" class="ibtn rhd-collapse" data-action="toggle-rail" title="도구 창 접기">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M10.5 3.5 6 8l4.5 4.5"/></svg>
+            </button>
+          </div>
+
+          <!-- Scrollable Workspace & Session Tree -->
+          <div class="rlist">
+            <!-- Workspace 1: devenv -->
+            <section class="rws" data-ws="devenv">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">devenv</span>
+                <span class="pp">/Users/kang-sw/devenv</span>
+                <span class="ws-counts">
+                  <span class="ct muted"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="2" y="2.5" width="8" height="7" rx="1"/><line x1="2" y1="5" x2="10" y2="5"/></svg>0</span>
+                  <span class="ct">4</span>
+                </span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">develop</span>
+                    <span class="wf">· 루트</span>
+                    <span class="gs">±58</span>
+                  </div>
+                  <div class="rsessions">
+                    <!-- Parent session: 메인 -->
+                    <div class="rs-group">
+                      <button type="button" class="rs" data-session-id="main" data-name="메인" data-seq="#1" data-parent="" data-ws="devenv">
+                        <span class="hb" data-h="agy"></span>
+                        <span class="rs-body">
+                          <span class="rs-line1">
+                            <span class="rs-name">메인</span>
+                            <span class="rs-badge-ic" title="보드 연결됨"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                            <span class="rs-when">1분</span>
+                          </span>
+                          <span class="rs-meta">
+                            <span class="rs-kids-pill">▾ 2 <em>1</em></span>
+                            <span class="rs-sub">'기능 1' 의 '261127-feat-ws-ephemeral...'</span>
+                          </span>
+                        </span>
+                      </button>
+
+                      <!-- Nested children under 메인 -->
+                      <div class="rkids">
+                        <button type="button" class="rs" data-session-id="feat1" data-name="기능 1" data-seq="#41" data-parent="메인" data-ws="devenv">
+                          <span class="hb" data-h="agy"></span>
+                          <span class="rs-body">
+                            <span class="rs-line1">
+                              <span class="rs-name">기능 1</span>
+                              <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                              <span class="rs-when live">지금</span>
+                            </span>
+                          </span>
+                        </button>
+                        <button type="button" class="rs cur" data-session-id="feat2" data-name="기능 2" data-seq="#42" data-parent="메인" data-ws="devenv" aria-current="page">
+                          <span class="hb" data-h="agy"></span>
+                          <span class="rs-body">
+                            <span class="rs-line1">
+                              <span class="rs-name">기능 2</span>
+                              <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                              <span class="rs-when">1분</span>
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Sibling session: 아트 -->
+                    <button type="button" class="rs" data-session-id="art" data-name="아트" data-seq="#39" data-parent="메인" data-ws="devenv">
+                      <span class="hb" data-h="agy"></span>
+                      <span class="rs-body">
+                        <span class="rs-line1">
+                          <span class="rs-name">아트</span>
+                          <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                          <span class="rs-when">1분</span>
+                        </span>
+                        <span class="rs-sub">'기능 1' 리드에게 '261127-feat-ws-ephemeral-ligh...</span>
+                      </span>
+                    </button>
+
+                    <!-- Inline Fold Row (Visible in Before, A, C; moved to B's flush segmented footer in B) -->
+                    <div class="rfold">
+                      <button type="button" class="rfh" data-fold="arch" aria-expanded="false">
+                        <svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.5" y="2" width="9" height="2.4" rx=".6"/><path d="M2.3 4.4v5a.8.8 0 0 0 .8.8h5.8a.8.8 0 0 0 .8-.8v-5"/><line x1="4.6" y1="6.8" x2="7.4" y2="6.8"/></svg>
+                        <span>보관 <strong class="d-n">9</strong></span>
+                      </button>
+                      <button type="button" class="rfh" data-fold="del" aria-expanded="false">
+                        <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3"/><path d="M6 3.5v2.7l1.8 1"/></svg>
+                        <span>삭제됨 <strong class="d-n">21</strong></span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 2: gunpowder-odyssey -->
+            <section class="rws" data-ws="gunpowder-odyssey">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">gunpowder-odyssey</span>
+                <span class="pp">/Users/kang-sw...</span>
+                <span class="ws-counts"><span class="ct muted">0</span><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 3: AI-Projects -->
+            <section class="rws" data-ws="ai-projects">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">AI-Projects</span>
+                <span class="pp">/Users/kang-sw/AI-Projects</span>
+                <span class="ws-counts"><span class="ct muted">0</span><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 4: gotto-hando -->
+            <section class="rws is-col" data-ws="gotto-hando">
+              <button type="button" class="wsbar" aria-expanded="false">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">gotto-hando</span>
+                <span class="pp">/Users/kang-sw/gotto-hando</span>
+                <span class="ws-counts"><span class="ct muted">0</span><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 5: sheetloader -->
+            <section class="rws" data-ws="sheetloader">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">sheetloader</span>
+                <span class="pp">/Users/kang-sw/sheetloader</span>
+                <span class="ws-counts"><span class="ct muted">0</span><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">implement/capture-scale</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <div class="rlist-spacer"></div>
+
+            <!-- Compact 2D Companion Dock Indicator -->
+            <div class="companion-dock" title="2D 컴패니언 독 (대기 중)">
+              <div class="comp-avatar" aria-hidden="true">
+                <svg viewBox="0 0 36 36" width="28" height="28">
+                  <circle cx="18" cy="14" r="7.5" fill="currentColor" opacity=".22"/>
+                  <path d="M10.5 13c0-4.6 3.3-7.8 7.5-7.8s7.5 3.2 7.5 7.8c0 1.4-.3 2.5-.9 3.4-.5-1.5-1.7-2.4-3.1-2.6-.7 1.1-1.9 1.7-3.5 1.7s-2.8-.6-3.5-1.7c-1.4.2-2.6 1.1-3.1 2.6-.6-.9-.9-2-.9-3.4z" fill="currentColor" opacity=".52"/>
+                  <circle cx="15.3" cy="14.6" r="1.1" fill="currentColor" opacity=".85"/>
+                  <circle cx="20.7" cy="14.6" r="1.1" fill="currentColor" opacity=".85"/>
+                  <path d="M12 29c.8-4.5 3-6.6 6-6.6s5.2 2.1 6 6.6" fill="currentColor" opacity=".32"/>
+                </svg>
+                <span class="comp-status-dot"></span>
+              </div>
+              <div class="comp-meta">
+                <span class="comp-name">컴패니언</span>
+                <span class="comp-state">유휴 · 대기 중</span>
+              </div>
+              <span class="comp-pill">2D</span>
+            </div>
+          </div>
+
+          <!-- Rail Lower Footer Zone (Adapts cleanly per variant) -->
+          <div class="rail-footer">
+            <!-- Unregistered Workspaces Row (Before, A, C) -->
+            <button type="button" class="rail-unreg">
+              <span class="unreg-l">
+                <svg class="ic-xs" viewBox="0 0 12 12"><path d="M4.5 3 7.5 6l-3 3"/></svg>
+                <span>미등록 워크스페이스</span>
+              </span>
+              <span class="unreg-c">0</span>
+            </button>
+
+            <!-- Before & C: Workflow Settings + Home -->
+            <div class="rail-actions">
+              <button type="button" class="rail-act-btn">
+                <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg>
+                <span>워크플로 설정</span>
+              </button>
+              <button type="button" class="rail-act-btn">
+                <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 7.2 8 2.6l5.5 4.6V13a.8.8 0 0 1-.8.8H9.8V9.6H6.2v4.2H3.3a.8.8 0 0 1-.8-.8z"/></svg>
+                <span>홈</span>
+              </button>
+            </div>
+
+            <!-- B안 전용: Flush 보관 9 | 삭제됨 21 segmented footer bar -->
+            <div class="jb-rail-foot">
+              <button type="button" class="jb-rf-btn">
+                <svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.5" y="2" width="9" height="2.4" rx=".6"/><path d="M2.3 4.4v5a.8.8 0 0 0 .8.8h5.8a.8.8 0 0 0 .8-.8v-5"/></svg>
+                <span>보관 <strong>9</strong></span>
+              </button>
+              <button type="button" class="jb-rf-btn">
+                <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3"/><path d="M6 3.5v2.7l1.8 1"/></svg>
+                <span>삭제됨 <strong>21</strong></span>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Resizable Vertical Rail Splitter (Active in A, B, C) -->
+        <div class="rail-splitter" id="rail-splitter" role="separator" aria-orientation="vertical" aria-label="세션 레일 너비 조절" tabindex="0"></div>
+
+        <!-- Inner Session Content Backdrop (Faithful Werkschaft Chat + Whiteboard) -->
+        <main class="stage" aria-label="세션 본문">
+          <!-- Column 1: Conversation Stream + Composer -->
+          <section class="pane-chat" aria-label="대화 영역">
+            <div class="chat-card">
+              <!-- Chat Sub-header Tabs -->
+              <div class="ctabs">
+                <div class="ctabs-l">
+                  <button type="button" class="ctab is-on">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><path d="M1.8 2.4h8.4v5.8H4.6L2.4 10V8.2h-.6z"/></svg>
+                    <span>대화</span>
+                  </button>
+                  <button type="button" class="ctab">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><path d="M2.5 1.8h4.5l2.5 2.5v5.9h-7z"/></svg>
+                    <span>파일</span>
+                  </button>
+                  <button type="button" class="ctab icon-only" title="새 탭">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2.2" width="8.4" height="7.6" rx="1.2"/><path d="M6 4.2v3.6M4.2 6h3.6"/></svg>
+                  </button>
+                </div>
+                <div class="ctabs-r">
+                  <span class="meta-pill">사용자 <strong>0</strong></span>
+                  <span class="meta-pill">✉ <strong>18</strong></span>
+                  <span class="meta-pill icon-only" title="최근 기록">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2"/><path d="M6 3.6V6l1.7 1"/></svg>
+                  </span>
+                </div>
+              </div>
+
+              <!-- Conversation Scroll Stream -->
+              <div class="cstream">
+                <!-- Pinned changelog snippet -->
+                <div class="pin-card">
+                  <div class="pin-hd">
+                    <strong>데몬 스왑 변경 로그</strong>
+                    <span class="mono-dim">daemon-swap-changelog</span>
+                    <span class="pin-ctx" id="chat-session-ctx">기능 2 · #42</span>
+                  </div>
+                  <p class="pin-txt"><code>3fd1f2d13</code> (pid=26019, 22:42 KST, T0): <code>route.resolve_implement</code>의 리뷰 경로 선발급 지시 제거 및 <code>worker-stop-protocol.md</code> (ws/wsflow 미러·매니페스트 해시)·<code>path.write</code> 스키마 설명 Decision 13 정합화.</p>
+                </div>
+
+                <!-- Lead Message 1 -->
+                <article class="msg">
+                  <div class="mh">
+                    <span class="m-av"></span>
+                    <strong>리드</strong>
+                    <span class="m-time">22:45</span>
+                  </div>
+                  <div class="mb">
+                    <p>버그 2(<code>261127-bug-ws-route-review-path-decision13-alignment</code>)까지 develop 머지(<code>3fd1f2d13</code>), origin/develop 푸시, 로컬 데몬 스왑(PID 26019), 피어 3명 통보, 화이트보드 dogfood-surprises-261126 마감 및 daemon-swap-changelog 기록을 모두 마쳤습니다.</p>
+                    <p>현재 할당된 작업과 도그푸드 버그 2건이 모두 완료되었으며 루트 develop은 유휴 상태입니다. 다음 작업을 지시해 주시면 바로 이어가겠습니다.</p>
+                  </div>
+                  <div class="m-trace">
+                    <span class="tr-ok">✓</span>
+                    <span>└ 메일 3건 · 14s · 시스템 6 · <em class="tr-tok">+1.9k tok</em></span>
+                    <span class="m-time">22:47 ›</span>
+                  </div>
+                </article>
+
+                <!-- Lead Message 2 -->
+                <article class="msg">
+                  <div class="mh">
+                    <span class="m-av"></span>
+                    <strong>리드</strong>
+                    <span class="m-time">22:47</span>
+                  </div>
+                  <div class="mb">
+                    <p>푸시·데몬 스왑 워커(<code>id:clipcaddiecoliseumendurance</code>)의 최종 turn done 보고 확인했습니다. 다음 작업을 대기합니다. <code>python3 scripts/dev.py rerun daemon --local</code>이 exit 0으로 정상 종료(pid=26019, outcome: replaced)되었음을 확인했습니다.</p>
+                    <p>워커 최종 종료 알림 확인했습니다. 유휴 상태로 다음 지시를 대기합니다.</p>
+                  </div>
+                  <div class="m-trace">
+                    <span class="tr-ok">✓</span>
+                    <span>└ 도구 호출 1회 · 메일 6건 · 29s · 시스템 7 · <em class="tr-tok">+2.0k tok</em></span>
+                    <span class="m-time">22:49 ›</span>
+                  </div>
+                </article>
+
+                <!-- Lead Message 3 -->
+                <article class="msg">
+                  <div class="mh">
+                    <span class="m-av"></span>
+                    <strong>리드</strong>
+                    <span class="m-time">22:49</span>
+                  </div>
+                  <div class="mb">
+                    <p>기능 1의 <code>impl/develop/promote-ephemeral-pool</code> 머지·푸시 윈도우 요청에 clear 회신했습니다. 다음 지시를 대기합니다.</p>
+                    <p>피어 전원 clear 확인되었습니다. 계속 대기합니다.</p>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Composer -->
+              <div class="composer">
+                <div class="comp-hud">
+                  <span class="ctx-pct">51%</span>
+                  <span class="ctx-bar"><i style="width: 51%"></i></span>
+                  <span class="ctx-tok">116,710 / 230K <small>(1.0M)</small></span>
+                </div>
+                <div class="cfield">
+                  <div class="cinput">우리 이쪽에서는 특별히 하고 있는 거 없죠? 지금 혹시 대시보드의 쉘 있잖아요? 세션 페이지 컨텐츠 말고, 세션 레일과 위쪽 헤더에 해당하는 이 부분들…. 이 부분이 약간 불안정하게 느껴져서 좀 더 단단한 느낌이 들게, 구체적으로는 IDE 같은 느낌이 들게 (vs, vscode, etc etc ….) 스타일 전환을 조금 해보고 싶은데. 이걸 바탕으로 뭔가 목업해볼 수 있을까요<span class="caret"></span></div>
+                  <button type="button" class="csend" title="전송">
+                    <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 8 13.5 2.8 10.6 13.5 8 9.2z"/></svg>
+                  </button>
+                </div>
+                <div class="cfoot">
+                  <span class="cf-chip">gemini-4-neon ⌄</span>
+                  <span class="cf-chip">high ⌄</span>
+                  <span class="cf-sp"></span>
+                  <span class="cf-mode"><i class="dot"></i>화이트보드 전용</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Structural Splitter between Chat & Whiteboard (Visible hairline in A, B, C) -->
+          <div class="pane-divider" aria-hidden="true"></div>
+
+          <!-- Column 2: Whiteboard Pane -->
+          <section class="pane-board" aria-label="화이트보드 영역">
+            <div class="wb-toolbar">
+              <div class="wb-tb-row1">
+                <button type="button" class="ibtn" title="닫기">×</button>
+                <span class="wb-tb-icons">
+                  <span class="ibtn">⤢</span>
+                  <span class="ibtn">≡</span>
+                  <span class="ibtn">▦</span>
+                </span>
+                <span class="wb-tb-sp"></span>
+                <span class="wb-pill active">전체 6</span>
+                <span class="wb-pill">? 미결 0</span>
+                <span class="wb-pill">■ 종료 6</span>
+                <span class="wb-pill">카드 0</span>
+                <span class="wb-pill">열린 티켓 0</span>
+              </div>
+              <div class="wb-tb-row2">
+                <span>• 연구 중 0</span>
+                <span>• 논의 중 0</span>
+                <span>• 대기 중 0</span>
+                <span>• 진행 중 0</span>
+                <span>• 확인 대기 0</span>
+              </div>
+            </div>
+
+            <div class="wb-scroll">
+              <div class="wb-eyebrow">데몬 스왑 변경 로그</div>
+              <article class="topic-card">
+                <header class="tbar">
+                  <div class="tbar-l">
+                    <strong class="tname">도그푸드 버그 2건 (스왑 PATH 유실 · path.write 키)</strong>
+                    <span class="tcnt">2</span>
+                  </div>
+                  <div class="tbar-r">
+                    <span class="t-ago">4분 전</span>
+                    <span class="t-ic">⌄</span>
+                    <span class="t-ic">↗</span>
+                    <span class="t-ic">✎</span>
+                  </div>
+                </header>
+                <div class="t-summary">
+                  <span class="role-dot">L</span>
+                  <span class="t-meta">22:45 · 4분 전</span>
+                  <span>— 버그 2 (261127-bug-ws-route-review-path-decision13-alignment, T0) develop 머지(<code>3fd1f2d13</code>)·origin/develop 푸시·로컬 데몬 스왑(PID 26019, 0.53.2-dev) 및 워크트리 해제 완료. 도그푸드 버그 2건 모두 .done/ 마감 및 라이브 반영 완료로 토픽을 닫습니다.</span>
+                </div>
+
+                <div class="t-logbar">
+                  <span>≡ 기록 43</span>
+                  <span class="t-logbar-r">패널 2 · 버전 3 · 로그 40줄</span>
+                </div>
+
+                <div class="t-entries">
+                  <div class="t-older">
+                    <span>… 22개 로그 항목 · 00:32–06:52</span>
+                    <span class="t-link">▲ 위쪽 더 불러오기</span>
+                  </div>
+                  <div class="t-sys">▸ 시스템 이벤트 1개 · 07:02</div>
+                  <div class="t-row">
+                    <span class="badge-l">L</span>
+                    <span class="t-ts">21:18</span>
+                    <span class="t-txt">develop 최신 풀(<code>faab517c0..9d90904c7</code>, v0.53.2 반영) 대조 완료 · runner_conv.go 크기 경고 {{1705}}은 261127-refactor-split-oversized-multi-responsibility-files에 편입되어 superseded 처리.</span>
+                  </div>
+                  <div class="t-row">
+                    <span class="badge-p">P</span>
+                    <span class="t-ts">21:18</span>
+                    <span class="t-txt">(1705) 정책 <span class="code-hl">ws/git.merge</span> 크기 경고·릴리즈: <code>agents-plugin-tool/internal/wsagent/runner_conv.go</code> (2,388줄 ≥ 2,000줄)를 어떻게 처리할까요?</span>
+                    <span class="t-tag">대체됨</span>
+                  </div>
+                  <div class="t-sys">▸ 시스템 이벤트 1개 · 21:18</div>
+                  <div class="t-row">
+                    <span class="badge-o">O</span>
+                    <span class="t-ts">43분 전</span>
+                    <span class="t-txt">(1704) → a</span>
+                  </div>
+                  <div class="t-row">
+                    <span class="badge-p">P</span>
+                    <span class="t-ts">43분 전</span>
+                    <div class="t-txt">
+                      <div>(1704) 정책 <span class="code-hl">ws/path.write</span> 자식 키 거부 건: <code>session_state.go:535–543</code>의 구식 선발급 지시문을 정리하고 Decision 13을 유지할까요? <span class="pill-note">의견 남김</span> <span class="dim">리드 차례</span></div>
+                      <blockquote>"1704=^근데 자식용 경로를 선발급하는 행동 자체가 어딘가에 적혀 있는 거 아닌가요? 금지 구문을 추가했다가 괜히 기존 구문이랑 충돌해도 곤란한데."</blockquote>
+                    </div>
+                  </div>
+                  <div class="t-row">
+                    <span class="badge-l">L</span>
+                    <span class="t-ts">42분 전</span>
+                    <span class="t-txt">{{1704}} 메모 접수 — 저장소 전체(플레이북·스킬·컨벤션·wsflow·Go 코드)에서 <code>path.generate</code> 선발급/전달 지시 유무와 충돌 가능성을 전수 조사 중.</span>
+                  </div>
+
+                  <!-- Nested Audit Panel -->
+                  <div class="audit-panel">
+                    <div class="audit-hd">
+                      <strong>Bug 2 path.generate 선발급 구문 전수 조사 결과 — session_state.go:535-543 충돌 확인</strong>
+                      <span class="audit-sub">39분 전 bug2-audit #p9</span>
+                    </div>
+                    <div class="audit-body">
+                      <p>정확한 지적이셨습니다. 저장소 전체(<code>agents-plugin/</code>, <code>agents-plugin-wsflow/</code>, <code>agents-plugin-tool/</code>, <code>ai-docs/manuals/</code>) 전수 조사 결과, 부모(워커)에게 자식용 findings 경로를 선발급해 넘기라고 지시하는 구문이 Go 코드 1곳(4분기)에 실제로 남아 있었습니다.</p>
+                      <p class="audit-h">1. 유일한 충돌 지점 (진짜 근본 원인)</p>
+                      <ul>
+                        <li><code>agents-plugin-tool/internal/mcp/session_state.go:530–544</code></li>
+                        <li><strong>L535 (partitioned)</strong>: "Dispatch %s reviewers: render each named structured wrapper and supply its rendered path and a generated findings path."</li>
+                        <li><strong>L538 (lite)</strong>: "Render code-review-lite and dispatch one fresh reviewer … with the rendered path and a generated findings path."</li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </article>
+
+              <div class="wb-teaser">
+                <strong>토픽 헤더 보류·응답·미결 분리 &amp; 레일 점</strong>
+                <span class="dim">feature-flag 통합 입력 컴포넌트</span>
+                <span class="wb-teaser-c">+2</span>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <!-- A안 전용: Classic 24px IDE Bottom Status Bar -->
+      <footer class="ide-statusbar" aria-label="하단 상태 바">
+        <div class="sb-left">
+          <button type="button" class="sb-item sb-live">
+            <i class="dot"></i>
+            <span>실시간 4</span>
+          </button>
+          <button type="button" class="sb-item sb-warn" title="승인 대기 2건">
+            <span>? 2</span>
+          </button>
+          <span class="sb-sep"></span>
+          <button type="button" class="sb-item sb-branch" title="현재 워크트리 및 변경 사항">
+            <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="3.2" cy="2.8" r="1.1"/><circle cx="3.2" cy="9.2" r="1.1"/><circle cx="8.8" cy="4.3" r="1.1"/><path d="M3.2 3.9v4.2M8.8 5.4c0 2-1.5 2.5-5.6 2.5"/></svg>
+            <span class="mono">develop</span>
+            <span class="sb-diff">±58</span>
+          </button>
+          <span class="sb-sep"></span>
+          <button type="button" class="sb-item" title="워크플로 설정">
+            <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="6" cy="6" r="1.7"/><path d="M6 1.5v1.1M6 9.4v1.1M1.5 6h1.1M9.4 6h1.1"/></svg>
+            <span>워크플로 설정</span>
+          </button>
+          <button type="button" class="sb-item" title="홈">
+            <svg class="ic-xs" viewBox="0 0 12 12"><path d="M2 5.6 6 2.1l4 3.5V10H7.3V7.2H4.7V10H2z"/></svg>
+            <span>홈</span>
+          </button>
+        </div>
+        <div class="sb-right">
+          <button type="button" class="sb-item usage-toggle sb-usage" data-usage-trigger="bottom" aria-expanded="false" aria-controls="usage-popover" title="클릭하여 사용량 상세 및 계정 슬롯 열기">
+            <span class="sbu-seg"><i class="sbu-dot cl"></i>Cl <strong data-u="cl-wk">81%</strong></span>
+            <span class="sbu-mid">·</span>
+            <span class="sbu-seg"><i class="sbu-dot co"></i>Co <strong data-u="co-wk">0%</strong></span>
+            <span class="sbu-mid">·</span>
+            <span class="sbu-seg"><i class="sbu-dot ag"></i>Ag Gem <strong data-u="ag-gem-5h">3%</strong>/<strong data-u="ag-gem-wk" class="warn">53%</strong></span>
+            <span class="sbu-mid">·</span>
+            <span class="sbu-seg">Ag Cl/GPT <strong data-u="ag-cg-wk">35%</strong></span>
+            <span class="sbu-slot" data-slot-pill-mini>기본</span>
+          </button>
+          <span class="sb-sep"></span>
+          <button type="button" class="sb-item sb-icon" title="유휴 세션 절전">
+            <svg class="ic-xs" viewBox="0 0 12 12"><path d="M9.6 7.6A4 4 0 0 1 4.4 2.4a4 4 0 1 0 5.2 5.2z"/></svg>
+          </button>
+          <button type="button" class="sb-item sb-icon" title="새로고침">
+            <svg class="ic-xs" viewBox="0 0 12 12"><path d="M9.8 6a3.8 3.8 0 1 1-1.1-2.7M9.8 2v2h-2"/></svg>
+          </button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Anchored Usage Breakdown & Account Slot Switcher Popover -->
+  <div class="usage-popover" id="usage-popover" role="dialog" aria-label="플랜 사용량 및 계정 슬롯" hidden>
+    <div class="up-hd">
+      <div class="up-title">
+        <strong>플랜 사용량</strong>
+        <span class="up-sub" id="up-slot-caption">활성 슬롯: 기본 · work</span>
+      </div>
+      <button type="button" class="ibtn" id="up-close" title="닫기">×</button>
+    </div>
+
+    <div class="up-rows">
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="claude"></span>
+          <span class="up-name">Claude</span>
+          <span class="up-val"><strong data-up-val="cl-wk">81%</strong> <em class="up-delta">주간 · 0%</em></span>
+        </div>
+        <div class="up-bar"><i class="cl" data-up-bar="cl-wk" style="width: 81%"></i></div>
+      </div>
+
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="codex"></span>
+          <span class="up-name">Codex</span>
+          <span class="up-val"><strong data-up-val="co-wk">0%</strong> <em class="up-delta">주간 · -1%</em></span>
+        </div>
+        <div class="up-bar"><i class="co" data-up-bar="co-wk" style="width: 2%"></i></div>
+      </div>
+
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="agy"></span>
+          <span class="up-name">Ag · Gemini</span>
+          <span class="up-val">
+            <span class="up-k">5h</span> <strong data-up-val="ag-gem-5h">3%</strong> <em class="up-delta ok">-13%</em>
+            <span class="up-k">주</span> <strong data-up-val="ag-gem-wk">53%</strong> <em class="up-delta warn">+35%</em>
+          </span>
+        </div>
+        <div class="up-bar"><i class="ag warn" data-up-bar="ag-gem-wk" style="width: 53%"></i></div>
+      </div>
+
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="agy"></span>
+          <span class="up-name">Ag · Claude/GPT</span>
+          <span class="up-val"><strong data-up-val="ag-cg-wk">35%</strong> <em class="up-delta warn">주간 · +5%</em></span>
+        </div>
+        <div class="up-bar"><i class="ag" data-up-bar="ag-cg-wk" style="width: 35%"></i></div>
+      </div>
+    </div>
+
+    <!-- Subtle Slot-Switcher Row (honoring 기능 1's upcoming contract) -->
+    <div class="up-slots">
+      <div class="up-slots-hd">
+        <span>계정 슬롯 전환</span>
+        <span class="up-slots-hint">기능 1 슬롯 계약</span>
+      </div>
+      <div class="up-slot-pills" role="radiogroup" aria-label="계정 슬롯 선택">
+        <button type="button" class="slot-pill is-on" data-slot="default" aria-checked="true">
+          <i class="sdot"></i>기본 · work
+        </button>
+        <button type="button" class="slot-pill" data-slot="secondary" aria-checked="false">
+          <i class="sdot"></i>보조 · personal
+        </button>
+        <button type="button" class="slot-pill" data-slot="team" aria-checked="false">
+          <i class="sdot"></i>예비 · team
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

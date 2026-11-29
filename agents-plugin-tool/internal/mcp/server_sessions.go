@@ -9,14 +9,41 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsgit"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
+// canonicalSetupRoot is the root a lead session binds to: root's Git worktree
+// top level, or, only when Git explicitly reports no repository there, the
+// plain folder's canonical path (wsstate.PlainRoot: absolute, symlinks
+// evaluated, cleaned, the steps canonicalGitRoot applies to a top level).
+// Any other Git failure (unsafe ownership, an invalid gitdir, permissions)
+// keeps its fail-loud error, as does the <cwd> sentinel. Git-only primitives
+// (git.merge, worktree acquisition) keep calling canonicalGitRoot.
 func canonicalSetupRoot(runner wsgit.Runner, root string) (string, error) {
 	root = strings.TrimSpace(root)
 	if root == "<cwd>" {
 		return "", fmt.Errorf("root must be an absolute repository path; the MCP server cannot infer the agent's current directory from %q", root)
 	}
-	return canonicalGitRoot(runner, root)
+	canonical, gitErr := canonicalGitRoot(runner, root)
+	// A relative root would resolve against this server's directory, not the
+	// agent's, so only an absolute one may fall back to a plain folder.
+	if gitErr == nil || !filepath.IsAbs(root) {
+		return canonical, gitErr
+	}
+	if plain, err := wsstate.PlainRoot(runnerEnviron(runner), root); err == nil {
+		return plain, nil
+	}
+	return "", gitErr
+}
+
+// runnerEnviron is the environment runner runs git under, for a probe that
+// must see the same GIT_* variables; nil (this process's) when runner does
+// not say.
+func runnerEnviron(runner wsgit.Runner) []string {
+	if r, ok := runner.(wsgit.ExecRunner); ok && r.Environ != nil {
+		return append(r.Environ(), r.Env...)
+	}
+	return nil
 }
 
 // handleLeadLogin implements the session-bootstrap tool (bootstrapToolName): canonicalize root, mint an

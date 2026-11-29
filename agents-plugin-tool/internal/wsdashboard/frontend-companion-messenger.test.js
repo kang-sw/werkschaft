@@ -151,9 +151,8 @@ function loadCompanionWithMessenger(globals = {}) {
 }
 
 // Feeds a co-lead exprOverlay into a real VrmExpressionController and returns the settled expression values.
-function settleOverlay(C, overlay) {
+function settleOverlay(C, overlay, presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"]) {
   const vals = new Map();
-  const presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"];
   const vrm = {
     meta: { metaVersion: "1" },
     expressionManager: {
@@ -178,7 +177,17 @@ test("co-lead action overlays reach full 1.0 through VrmExpressionController", (
   co.triggerKnock({ nowMs: 1000, sleepy: false });
   let st = co.step(stepArgs);
   assert.equal(st.mode, "knock-startle");
-  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 1.0, "knock-startle surprised");
+  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 0);
+  assert.equal(settleOverlay(C, st.exprOverlay).get("relaxed"), 0);
+  for (let i = 1; i <= 20; i++) st = co.step({ ...stepArgs, elapsed: 1.05 + i * 0.05 });
+  const smile = settleOverlay(C, st.exprOverlay);
+  assert.equal(smile.get("relaxed"), 1);
+  assert.equal(smile.get("happy"), 0);
+  assert.equal(smile.get("surprised"), 0);
+  assert.equal(smile.get("blink"), 0);
+  const fallback = settleOverlay(C, st.exprOverlay, ["happy", "blink"]);
+  assert.equal(fallback.get("happy"), 0.65);
+  assert.equal(fallback.get("blink"), 0);
 
   co = C.createVrmCoLead({});
   co.setCoLeadBeat("sleepy");
@@ -197,7 +206,38 @@ test("co-lead action overlays reach full 1.0 through VrmExpressionController", (
   assert.ok(vals.get("happy") < 1.0, "merong smile stays subtle");
 });
 
-test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
+test("knock eye-smile uses the eye-only morph without overlapping blink or opening the mouth", () => {
+  const { C } = loadCompanionWithMessenger();
+  const face = { morphTargetDictionary: { Fcl_EYE_Joy: 0 }, morphTargetInfluences: [0] };
+  const ctrl = new C.VrmExpressionController();
+  const weights = new Map();
+  ctrl.attach({
+    scene: { traverse: visit => visit(face) },
+    expressionManager: {
+      expressions: ["happy", "relaxed", "blink", "surprised"].map(expressionName => ({ expressionName })),
+      setValue: (name, weight) => weights.set(name, weight)
+    }
+  });
+
+  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: 1, autoBlink: 1 });
+  for (let i = 0; i < 40; i++) {
+    ctrl.update(0.016);
+    ctrl.applyEyeSmile();
+  }
+  assert.equal(face.morphTargetInfluences[0], 1);
+  assert.ok(weights.get("relaxed") > 0 && weights.get("relaxed") <= 0.15);
+  for (const key of ["blink", "happy", "surprised"]) assert.equal(weights.get(key), 0);
+
+  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: NaN });
+  ctrl.update(0.016);
+  assert.ok([...weights.values()].every(Number.isFinite));
+  assert.equal(face.morphTargetInfluences[0], 0, "an invalid eye-smile weight clears the previous morph");
+  face.morphTargetInfluences[0] = 0.2;
+  ctrl.applyEyeSmile();
+  assert.equal(face.morphTargetInfluences[0], 0.2, "another expression can own the morph after the smile");
+});
+
+test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
   const { C } = loadCompanionWithMessenger();
   const co = C.createVrmCoLead({});
 
@@ -207,8 +247,9 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   assert.equal(k1.wokeFromSleepy, false);
   const st1 = co.step({ dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(st1.mode, "knock-startle");
-  assert.equal(st1.actionFxKind, "knock-startle");
-  assert.ok(st1.exprOverlay && st1.exprOverlay.surprised === 1.0);
+  assert.equal(st1.actionFxKind, "");
+  assert.equal(st1.exprOverlay.eyeSmile, 0);
+  assert.equal(st1.exprOverlay.surprised, undefined);
 
   // 2. Two more rapid knocks within 4s window -> 3rd triggers playful annoyed_tap.
   const k2 = co.triggerKnock({ nowMs: 1400, sleepy: false });
@@ -232,7 +273,7 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   assert.equal(stWake.actionFxKind, "wakeup-jolt");
   assert.ok(stWake.exprOverlay && stWake.exprOverlay.surprised === 1.0);
 
-  // Verify drawActionFx renders non-empty canvas operations for all Step 4 cues.
+  // The awake knock uses the DOM ripple alone.
   let fills = 0, strokes = 0, texts = 0;
   const fakeCtx = {
     save() {}, restore() {}, translate() {}, rotate() {}, beginPath() {}, closePath() {},
@@ -242,9 +283,12 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
     fillText() { texts++; },
     measureText: txt => ({ width: String(txt || "").length * 7 })
   };
-  for (const kind of ["knock-startle", "wakeup-jolt", "annoyed-tap", "phone-buzz", "phone-facedown-merong"]) {
+  const viewport = { width: 340, height: 240, headX: 170, headY: 96, headRadius: 42, crownY: 42, alpha: 1, time: 0.5 };
+  C.vrmDizzyFx.drawActionFx(fakeCtx, { ...viewport, kind: "knock-startle" });
+  assert.equal(fills + strokes + texts, 0);
+  for (const kind of ["wakeup-jolt", "annoyed-tap", "phone-buzz", "phone-facedown-merong"]) {
     const before = fills + strokes + texts;
-    C.vrmDizzyFx.drawActionFx(fakeCtx, { width: 340, height: 240, headX: 170, headY: 96, headRadius: 42, crownY: 42, kind, alpha: 1, time: 0.5 });
+    C.vrmDizzyFx.drawActionFx(fakeCtx, { ...viewport, kind });
     assert.ok(fills + strokes + texts > before, `drawActionFx(${kind}) must draw visible vector & badge FX`);
   }
   co.dispose();
@@ -1188,7 +1232,7 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   assert.equal(companionRoot.dataset.bodyHit, "1", "a silhouette press refreshes data-body-hit");
   assert.equal(M.isOpen(), true, "a silhouette press must not trigger the outside-close");
   let stopped = 0, rowPrevented = 0;
-  const routedClick = (target, x, y) => dispatchDoc({ type: "click", button: 0, target, clientX: x, clientY: y,
+  const routedClick = (target, x, y, detail) => dispatchDoc({ type: "click", button: 0, detail, target, clientX: x, clientY: y,
     stopPropagation() { stopped++; }, preventDefault() { rowPrevented++; } });
   routedClick(doc.body, 182, 821);
   assert.equal(M.isOpen(), false, "the body-targeted click toggles the messenger closed");
@@ -1337,6 +1381,88 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   routedClick(doc.body, 182, 821);
   assert.equal(M.isOpen(), false);
   assert.equal(stopped, 7);
+  // Chrome's touch adjustment snaps a tap's click onto a nearby rail
+  // control's center (here .rgit, >6px off the press): judged at its press,
+  // the tap still routes once and the control's own click stays off.
+  const knocksAdjusted = knockCalls.length;
+  for (const [cx, cy, open] of [[176, 829, true], [188, 813, false]]) {
+    touch("pointerdown", 13);
+    touch("pointerup", 13);
+    leave("touch", rowEl);
+    const prevented = rowPrevented;
+    routedClick(rowEl, cx, cy);
+    assert.equal(M.isOpen(), open, `a touch-adjusted click at ${cx},${cy} still toggles the messenger`);
+    assert.equal(rowPrevented, prevented + 1, "the adjusted target's default action is suppressed");
+  }
+  assert.equal(stopped, 9, "each touch-adjusted tap routes exactly once");
+  assert.equal(knockCalls.length, knocksAdjusted + 2, "each touch-adjusted tap knocks");
+  // A mouse release that far from its press is a drag: the row keeps its click.
+  mouse("pointerdown");
+  routedClick(doc.body, 176, 829);
+  assert.equal(stopped, 9, "a mouse release >6px from its press is never claimed");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 2);
+  const tap = (type, id, x, y) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target: rowEl, clientX: x, clientY: y });
+  // A press just inside the silhouette's left edge whose click is snapped
+  // 12px out past that edge: the hit test and the knock FX use the press.
+  const [, edgeX] = /translate3d\(([-\d.]+)px/.exec(hitEl.style.transform).map(Number);
+  const pressX = edgeX + 90 + 4;
+  const hitRect = hitEl.getBoundingClientRect;
+  hitEl.getBoundingClientRect = () => ({ left: edgeX, top: 0, right: edgeX + 340, bottom: 960, width: 340, height: 960 });
+  tap("pointerdown", 14, pressX, 821);
+  tap("pointerup", 14, pressX, 821);
+  routedClick(rowEl, pressX - 12, 821);
+  hitEl.getBoundingClientRect = hitRect;
+  assert.equal(M.isOpen(), true, "a click snapped off the silhouette still toggles from its press");
+  assert.equal(stopped, 10);
+  assert.equal(knockCalls.length, knocksAdjusted + 3);
+  const fxLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
+  const ring = fxLayer.all().filter(el => el.className === "ws-knock-ring").pop();
+  assert.equal(ring.style.left, "94px", "the knock FX lands at the press, not the snapped click");
+  assert.equal(ring.style.top, "821px");
+  // The press's own pointer dragging >6px inside the silhouette is a drag,
+  // whether seen on pointermove or only on pointerup; another pointer's move
+  // never disarms it.
+  for (const moves of [[["pointermove", 15, 182, 821], ["pointermove", 15, 190, 815]], [["pointerup", 15, 190, 815]]]) {
+    tap("pointerdown", 15, 182, 821);
+    for (const [type, id, x, y] of moves) tap(type, id, x, y);
+    tap("pointerup", 15, 190, 815);
+    routedClick(rowEl, 190, 815);
+    assert.equal(stopped, 10, "a touch dragged >6px inside the silhouette is never claimed");
+  }
+  tap("pointerdown", 16, 182, 821);
+  tap("pointermove", 99, 190, 815);
+  tap("pointermove", 16, 182, 821);
+  tap("pointerup", 16, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "another pointer's move leaves the press armed");
+  assert.equal(M.isOpen(), false);
+  // A lifted press never claims a keyboard activation (detail 0) of the row,
+  // nor a click that comes late or farther than touch adjustment reaches.
+  tap("pointerdown", 17, 182, 821);
+  tap("pointerup", 17, 182, 821);
+  const keyPrevented = rowPrevented;
+  routedClick(rowEl, 0, 0, 0);
+  assert.equal(stopped, 11, "a keyboard click on the row is never hijacked");
+  assert.equal(rowPrevented, keyPrevented, "the row keeps its keyboard activation");
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "the keyboard click drops the stale press");
+  tap("pointerdown", 18, 182, 821);
+  tap("pointerup", 18, 182, 821);
+  now += 601;
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a click >600ms after the lift is never claimed");
+  tap("pointerdown", 19, 182, 821);
+  tap("pointerup", 19, 182, 821);
+  routedClick(rowEl, 182, 870);
+  assert.equal(stopped, 11, "a click >48px from the press is never claimed");
+  tap("pointerdown", 20, 182, 821);
+  dispatchDoc({ type: "contextmenu", target: rowEl });
+  tap("pointerup", 20, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a long-press context menu disarms the press");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 4);
 
   // (f) VRM loading / absent (null bounds): stage click outside HUD buttons toggles messenger gracefully.
   currentBounds = null;
@@ -1724,4 +1850,14 @@ test("Messenger exposes a refused Brain (401/403) so companion write reports sto
   await settle();
   assert.equal(M.isBrainDenied(), true);
   M.dispose();
+});
+
+test("floating messenger popup keeps a static gradient-rim elevation halo", () => {
+  const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
+  assert.match(css, /\.ws-cm-popup\s*\{[^}]*box-shadow:\s*var\(--ws-cm-elev\)/);
+  const rim = css.match(/\.ws-cm-popup::after\s*\{([^}]*)\}/);
+  assert.ok(rim, "rim pseudo-element exists");
+  assert.match(rim[1], /pointer-events:\s*none/);
+  assert.match(rim[1], /exclude/);
+  assert.doesNotMatch(css, /backdrop-filter/);
 });

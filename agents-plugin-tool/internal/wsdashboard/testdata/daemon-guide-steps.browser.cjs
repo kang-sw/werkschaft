@@ -1,10 +1,15 @@
 // Run by TestDaemonGuideStepsBrowser against an isolated real daemon fixture.
-// argv: <daemonBase> <ctrlBase>
+// argv: <daemonBase> <ctrlBase>; optional WS_GUIDE_SHOTS=<dir> keeps the step
+// flight proof sheet (01-step-flight-sequence.png).
 // Drives the hybrid tutorial (steps[], reflex bubbles, prep pulse, finish CTA,
-// companion aura) through the real overlay in headless Chromium.
+// companion aura, step flight) through the real overlay in headless Chromium.
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [base, ctrl] = process.argv.slice(2);
+const shots = process.env.WS_GUIDE_SHOTS || '';
+if (shots) fs.mkdirSync(shots, { recursive: true });
 
 async function ctrlJSON(path, body) {
   const res = await fetch(ctrl + path, body ? {
@@ -171,10 +176,12 @@ async function stubRoutes(ctx) {
       document.querySelector('.dg-hud-next').click();
       return {
         before, after: spots(), badge: document.querySelector('.dg-hud-badge').textContent,
-        card: document.querySelector('.dg-card-text').textContent, next: document.querySelector('.dg-hud-next').textContent
+        card: document.querySelector('.dg-card-text').textContent, next: document.querySelector('.dg-hud-next').textContent,
+        flights: document.querySelectorAll('.dg-step-flight').length
       };
     });
     assert.notDeepEqual(adv.before, adv.after, 'the spotlight moved synchronously');
+    assert.equal(adv.flights, 1, 'the step change launches one flight alongside the synchronous spotlight');
     assert.equal(adv.badge, '2 / 3');
     assert.equal(adv.card, 'Step two');
     assert.equal(adv.next, 'Continue');
@@ -194,6 +201,157 @@ async function stubRoutes(ctx) {
     for (const s of ['start', 'off_target', 'after_click', 'advance', 'finish']) assert.ok(seq.includes(s), `state ${s} announced: ${seq}`);
     await waitFor('finish aura released', async () => (await aura()) === null, 4000);
     assert.equal(await page.evaluate(() => window.WsDaemonGuide.script()), null);
+
+    // --- 1b. Step flight: a WAAPI ring flies from the old spot into the new one
+    // across the dashboard, then removes itself; rapid clicks never stack.
+    await page.evaluate(() => {
+      const b = document.createElement('button');
+      b.id = 'tfar';
+      b.textContent = 'Far target';
+      b.style.cssText = 'position:fixed;left:1010px;top:120px;width:190px;height:44px;z-index:5';
+      document.body.appendChild(b);
+    });
+    res = await highlight({
+      action: 'show', id: 'fly',
+      steps: [{ selector: '#t3', message: 'From here' }, { selector: '#tfar', message: 'To there' }, { selector: '#t1', message: 'And back' }]
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    await hud.waitFor();
+    await sleep(400);
+    const frames = [];
+    if (shots) frames.push(await page.screenshot());
+    const MID_MS = 50;
+    const fl = await page.evaluate((midMs) => {
+      const box = el => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+      const spot = () => document.querySelector('.dg-spot:not([hidden])');
+      const from = box(spot());
+      document.querySelector('.dg-hud-next').click();
+      const to = box(spot()); // already moved in the same task
+      const root = document.querySelector('.dg-step-flight');
+      const beam = root && root.querySelector('.dg-step-beam');
+      const anims = root ? root.getAnimations({ subtree: true }) : [];
+      anims.forEach(a => a.pause());
+      const props = anims.flatMap(a => a.effect.getKeyframes().flatMap(k => Object.keys(k).filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))));
+      const timing = anims.map(a => { const t = a.effect.getComputedTiming(); return { duration: t.duration, delay: t.delay, iterations: t.iterations }; });
+      const ba = beam && beam.getAnimations()[0];
+      const at = t => { ba.currentTime = t; return box(beam); };
+      const out = {
+        from, to, nodes: document.querySelectorAll('.dg-step-flight').length, anims: anims.length, props, timing,
+        pe: root ? getComputedStyle(root).pointerEvents : '', stats: window.WsDaemonGuide.flight(),
+        start: ba ? at(0) : null, land: ba ? at(ba.effect.getComputedTiming().duration * 0.82 + 2) : null, mid: ba ? at(midMs) : null
+      };
+      return out; // left paused mid-flight for the proof frame
+    }, MID_MS);
+    if (shots) frames.push(await page.screenshot());
+    const near = (a, b, label) => ['x', 'y', 'w', 'h'].forEach(k => assert.ok(Math.abs(a[k] - b[k]) <= 1.5, `${label} ${k}: ${JSON.stringify(a)} vs ${JSON.stringify(b)}`));
+    const cx = r => r.x + r.w / 2, cy = r => r.y + r.h / 2;
+    assert.equal(fl.nodes, 1, 'one flight node');
+    assert.equal(fl.anims, 2, 'beam + landing flare');
+    assert.equal(fl.stats && fl.stats.kind, 'fly');
+    assert.equal(fl.pe, 'none', 'the flight is never a click target');
+    assert.ok(fl.props.length && fl.props.every(p => p === 'transform' || p === 'opacity'), 'WAAPI animates transform/opacity only: ' + fl.props);
+    for (const t of fl.timing) assert.ok(Number.isFinite(t.duration) && t.duration <= 400 && t.iterations === 1 && t.delay + t.duration <= 520, 'finite and brief: ' + JSON.stringify(t));
+    assert.ok(Math.hypot(cx(fl.to) - cx(fl.from), cy(fl.to) - cy(fl.from)) > 500, 'targets far apart');
+    near(fl.start, fl.from, 'flight starts on the previous spot');
+    near(fl.land, fl.to, 'flight lands on the new spot');
+    assert.ok(cx(fl.mid) > cx(fl.from) + 40 && cx(fl.mid) < cx(fl.to) - 40 && cy(fl.mid) < cy(fl.from) - 20 && cy(fl.mid) > cy(fl.to) + 20, 'mid-flight between the rects: ' + JSON.stringify(fl.mid));
+    await page.evaluate(() => document.querySelector('.dg-step-flight').getAnimations({ subtree: true }).forEach(a => a.play()));
+    await page.waitForFunction(() => !document.querySelector('.dg-step-flight') && !window.WsDaemonGuide.flight(), null, { timeout: 3000 });
+    await sleep(120);
+    if (shots) frames.push(await page.screenshot());
+    assert.equal(await badge(), '2 / 3');
+    assert.equal(await page.locator('.dg-spot:not([hidden])').count(), 1);
+
+    // Rapid Previous / Next / Previous: one flight at a time; a teardown in the
+    // same task leaves no node behind.
+    const rapid = await page.evaluate(() => {
+      const n = () => document.querySelectorAll('.dg-step-flight').length;
+      const counts = [];
+      for (const cls of ['.dg-hud-prev', '.dg-hud-next', '.dg-hud-prev', '.dg-hud-next']) { document.querySelector(cls).click(); counts.push(n()); }
+      const badge = document.querySelector('.dg-hud-badge').textContent;
+      window.WsDaemonGuide.highlight({ action: 'clear', id: 'fly' });
+      return { counts, badge, after: n(), stats: window.WsDaemonGuide.flight(), script: window.WsDaemonGuide.script() };
+    });
+    assert.deepEqual(rapid.counts, [1, 1, 1, 1], 'never more than one flight node');
+    assert.equal(rapid.badge, '2 / 3');
+    assert.equal(rapid.after, 0, 'teardown removes the flight immediately');
+    assert.equal(rapid.stats, null);
+    assert.equal(rapid.script, null);
+
+    // Reduced motion: steps still advance, no flight node is spawned.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    res = await highlight({ action: 'show', id: 'fly', steps: [{ selector: '#t3' }, { selector: '#tfar' }] });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const rm = await page.evaluate(() => {
+      document.querySelector('.dg-hud-next').click();
+      return { flights: document.querySelectorAll('.dg-step-flight').length, badge: document.querySelector('.dg-hud-badge').textContent };
+    });
+    assert.deepEqual(rm, { flights: 0, badge: '2 / 2' }, 'reduced motion spawns 0 flight nodes');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await highlight({ action: 'clear_all' });
+    assert.equal(await page.locator('.dg-step-flight, .dg-hud').count(), 0);
+
+    // --- 1c. Entry flight: tour start flies the eye into step 0 (chip or the
+    // top-center fallback), is cancelled cleanly, and is skipped when reduced.
+    const entryFrames = [];
+    const entry = await page.evaluate(() => {
+      window.WsDaemonGuide.highlight({ action: 'show', id: 'entry', steps: [{ target: { kind: 'selector', selector: '#t2' }, message: 'Entry' }, { target: { kind: 'selector', selector: '#t3' } }] });
+      const root = document.querySelector('.dg-step-flight');
+      const anims = root ? root.getAnimations({ subtree: true }) : [];
+      anims.forEach(a => a.pause());
+      const props = anims.flatMap(a => a.effect.getKeyframes().flatMap(k => Object.keys(k).filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))));
+      const beam = root && root.querySelector('.dg-step-beam');
+      const ba = beam && beam.getAnimations()[0];
+      if (ba) ba.currentTime = 90;
+      return { nodes: document.querySelectorAll('.dg-step-flight').length, anims: anims.length, props, kind: window.WsDaemonGuide.flight() && window.WsDaemonGuide.flight().kind,
+        spots: document.querySelectorAll('.dg-spot:not([hidden])').length };
+    });
+    assert.equal(entry.nodes, 1, 'tour start launches one entry flight');
+    assert.equal(entry.spots, 1, 'step 0 shows once alongside the flight');
+    assert.equal(entry.kind, 'fly');
+    assert.equal(entry.anims, 2);
+    assert.ok(entry.props.every(p => p === 'transform' || p === 'opacity'), 'entry animates transform/opacity only: ' + entry.props);
+    if (shots) entryFrames.push(await page.screenshot());
+    await page.evaluate(() => {
+      const root = document.querySelector('.dg-step-flight');
+      const flare = root.querySelector('.dg-step-flare').getAnimations()[0];
+      root.getAnimations({ subtree: true }).forEach(a => { a.currentTime = a === flare ? 90 : 360; });
+    });
+    if (shots) entryFrames.push(await page.screenshot());
+    const cancelled = await page.evaluate(() => {
+      document.querySelector('.dg-hud-next').click(); // replaces the entry flight
+      const mid = document.querySelectorAll('.dg-step-flight').length;
+      document.querySelector('.dg-hud-close').click();
+      return { mid, after: document.querySelectorAll('.dg-step-flight, .dg-hud').length, stats: window.WsDaemonGuide.flight() };
+    });
+    assert.deepEqual(cancelled, { mid: 1, after: 0, stats: null }, 'Next replaces and dismissal removes the entry flight');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const rmEntry = await page.evaluate(() => {
+      window.WsDaemonGuide.highlight({ action: 'show', id: 'entry', steps: [{ target: { kind: 'selector', selector: '#t2' } }] });
+      return { flights: document.querySelectorAll('.dg-step-flight').length, spots: document.querySelectorAll('.dg-spot:not([hidden])').length };
+    });
+    assert.deepEqual(rmEntry, { flights: 0, spots: 1 }, 'reduced motion skips the entry flight but shows step 0');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await highlight({ action: 'clear_all' });
+    if (shots) {
+      const sheet = await browser.newPage({ viewport: { width: 1700, height: 640 } });
+      const cells = entryFrames.map((buf, i) => `<figure><img src="data:image/png;base64,${buf.toString('base64')}"><figcaption>${
+        ['1 · entry beam mid-flight toward step 0', '2 · landing flare on step 0'][i]}</figcaption></figure>`).join('');
+      await sheet.setContent(`<style>body{margin:0;padding:20px;background:#111216;color:#e7e7e4;font:600 18px system-ui;display:flex;gap:20px}
+        figure{margin:0;width:800px}img{width:800px;border-radius:10px;display:block}figcaption{padding-top:10px}</style>${cells}`);
+      await sheet.screenshot({ path: path.join(shots, '01-entry-flight.png'), fullPage: true });
+      await sheet.close();
+    }
+
+    if (shots) {
+      const sheet = await browser.newPage({ viewport: { width: 2480, height: 640 } });
+      const cells = frames.map((buf, i) => `<figure><img src="data:image/png;base64,${buf.toString('base64')}"><figcaption>${
+        ['1 · step 1 — previous target', `2 · mid-flight (paused at ${MID_MS}ms)`, '3 · landed on step 2'][i]}</figcaption></figure>`).join('');
+      await sheet.setContent(`<style>body{margin:0;padding:20px;background:#111216;color:#e7e7e4;font:600 18px system-ui;display:flex;gap:20px}
+        figure{margin:0;width:800px}img{width:800px;border-radius:10px;display:block}figcaption{padding-top:10px}</style>${cells}`);
+      await sheet.screenshot({ path: path.join(shots, '01-step-flight-sequence.png'), fullPage: true });
+      await sheet.close();
+    }
 
     // --- 2. Interaction step: the click returns control with a prep pulse.
     await sleep(900);

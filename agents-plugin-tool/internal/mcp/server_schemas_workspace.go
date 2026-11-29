@@ -121,7 +121,7 @@ func configTools() []map[string]any {
 		},
 		{
 			"name":        "config.tune",
-			"description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness's bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes the committed .ws-workflow/config.json unstaged; commit the reported path next. Lead-only.",
+			"description": "Write one ws config knob by key. Call config.list first for each key's value domain, scopes, and harness variance. value is a string for scalar knobs, {tier, backend, model, effort} for agents.tier (a harness bucket refuses another harness's backend; route cross-harness via agent.tier_routing, whose project-only \"bare\" map re-points bare sizes), and a profile object for worktree.profile.<name>. scope repo writes .ws-workflow/config.json unstaged: add the reported path to your next git.commit. Lead-only.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -129,7 +129,7 @@ func configTools() []map[string]any {
 					"value":       stringOrObjectProperty("New value (see the description)."),
 					"scope":       enumStringProperty("Storage scope; defaults to the key's declared scope.", wsconfig.ScopeSchemaEnum()),
 					"harness":     stringProperty("For keys that vary by harness: claude, codex, pi, agy, or *. Defaults to this session's harness."),
-					"reset":       boolProperty("Drop the override back to the default; agents.tier also takes value {tier}, other keys no value."),
+					"reset":       boolProperty("Drop the override to the default; agents.tier takes value {tier}, other keys none."),
 					"session_key": stringProperty("Your ws session key; required for lead-authority and prompt.* keys and for scope session."),
 				},
 				"required": []string{"key"},

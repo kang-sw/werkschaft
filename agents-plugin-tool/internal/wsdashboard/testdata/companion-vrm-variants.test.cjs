@@ -216,13 +216,49 @@ async function makeRig() {
     for (let i = 0; i < Math.round(seconds * 60); i++) {
       t += 1 / 60;
       const res = co.step({ dt: 1 / 60, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false, ...ctx });
-      frames.push({ beat: res.beat, s: co.getCoLeadState(), phoneX: phone ? phone.position.x : NaN });
+      frames.push({ beat: res.beat, keyboardW: res.keyboardW, s: co.getCoLeadState(), phoneX: phone ? phone.position.x : NaN });
     }
     return frames;
   };
   return { C, co, run, phone };
 }
 const WORKING = { expression: "focused", rawPose: "typing" };
+
+test("desk contact survives pauses and fades through other arm postures", async () => {
+  const { co, run } = await makeRig();
+  const idle = { disableIdleRoam: true };
+  co.setCoLeadBeat("typing");
+  assert.ok(run(1, idle).every(f => f.keyboardW === 1));
+  co.setCoLeadBeat("auto");
+  const reading = run(2.8, idle);
+  assert.ok(reading.some(f => f.beat === "reading"));
+  assert.ok(reading.every(f => f.keyboardW === 1));
+  for (const beat of ["reading-left", "reading-right", "glance-up"]) {
+    co.setCoLeadBeat(beat);
+    assert.ok(run(0.5, idle).every(f => f.keyboardW === 1), beat);
+  }
+  co.setCoLeadBeat("auto");
+  const working = run(6, { ...idle, ...WORKING });
+  assert.ok(working.some(f => f.beat === "working-read"));
+  assert.ok(working.every(f => f.keyboardW === 1));
+
+  for (const beat of ["phone-pickup", "annoyed-tap", "sleepy", "dizzy", "wakeup-jolt", "swap-out", "bleed"]) {
+    co.setCoLeadBeat(beat);
+    const departure = run(0.4, idle);
+    assert.ok(departure[0].keyboardW > 0.8, beat);
+    assert.ok(departure.at(-1).keyboardW < 0.1, beat);
+    co.abortBreakout("test");
+    co.setCoLeadBeat("typing");
+    const returning = run(0.6, idle);
+    assert.ok(returning[0].keyboardW < 0.3, beat);
+    assert.ok(returning.at(-1).keyboardW > 0.99, beat);
+  }
+
+  // Gentle awake knock is a head/eye reaction only: hands stay on the keyboard.
+  co.setCoLeadBeat("knock-startle");
+  assert.ok(run(0.4, idle).every(f => f.keyboardW > 0.99), "knock-startle");
+  co.abortBreakout("test");
+});
 
 test("hero starts centered and keeps center through its first working spell; later edges draw from the bag", async () => {
   const { co, run } = await makeRig();

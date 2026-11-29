@@ -249,6 +249,9 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 	if refusal := s.companionBurstRefusal(params.Name, callerKey, caller, callerFound); refusal != "" {
 		return toolErrorTextResponse(req.ID, refusal)
 	}
+	if refusal := s.plainGitOnlyRefusal(params.Name, params.Arguments, params.Meta); refusal != "" {
+		return toolErrorTextResponse(req.ID, refusal)
+	}
 
 	// Successful board and panel writes wake the served page.
 	if dashboardNudgingTool(params.Name) {

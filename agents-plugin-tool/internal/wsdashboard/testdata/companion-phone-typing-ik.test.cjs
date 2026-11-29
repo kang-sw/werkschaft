@@ -114,7 +114,7 @@ function makeBustVrm(THREE, metaVersion) {
   };
 }
 
-async function mountRig(THREE, vrmObj) {
+async function mountRig(THREE, vrmObj, observeCoLeadStep) {
   let capturedScene = null;
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 2, triangles: 200 } }; }
@@ -144,6 +144,19 @@ async function mountRig(THREE, vrmObj) {
   }
   const C = context.window.WsCompanion;
   C.vrmRuntimeLoader = async () => stubRuntime;
+  if (observeCoLeadStep) {
+    const create = C.createVrmCoLead;
+    C.createVrmCoLead = opts => {
+      const coLead = create(opts);
+      const step = coLead.step;
+      coLead.step = ctx => {
+        const state = step(ctx);
+        observeCoLeadStep(state);
+        return state;
+      };
+      return coLead;
+    };
+  }
   const rig = C.makeVrmRig({ id: `vrm-${vrmObj.meta.metaVersion}`, rev: "r1", renderer: "vrm", modelFile: "avatar.vrm", manifest: {}, expressionMap: {}, animations: {} });
   await rig.mount(makeFakeElement("div", doc), { width: 300, height: 245, dpr: 1 });
   const view = rig.view("stand", "", "idle", []);
@@ -371,4 +384,300 @@ test("phone-typing rig: right index taps in front of the held screen, continuous
     rig.dispose();
   }
   assert.ok(tips["1"].distanceTo(tips["0"]) < 2e-3, `VRM 0.x / 1.0 tips agree (${tips["1"].distanceTo(tips["0"])})`);
+});
+
+test("phone gaze tracks moving screen centers with bounded head angles, parity, and no per-frame allocations", async () => {
+  const THREE = await loadThree();
+  const { C } = loadModules(TAP_MODS);
+  let allocations = 0;
+  class Vector3 extends THREE.Vector3 { constructor(...args) { super(...args); allocations++; } }
+  class Quaternion extends THREE.Quaternion { constructor(...args) { super(...args); allocations++; } }
+  class Euler extends THREE.Euler { constructor(...args) { super(...args); allocations++; } }
+  const aim = C.vrmPhoneTap.createPhoneGaze({ ...THREE, Vector3, Quaternion, Euler });
+  const initialAllocations = allocations;
+  const screen = new THREE.Object3D();
+  screen.rotation.set(0.4, -0.6, 0.7);
+  const read = (out, x = 0, y = 0) => screen.localToWorld(out.set(x, y, 0));
+  const target = new THREE.Object3D();
+  const results = {};
+  class BoneApplier {
+    static type = "bone";
+    rangeMapHorizontalInner = { outputScale: 8 };
+    rangeMapHorizontalOuter = { outputScale: 12 };
+    rangeMapVerticalDown = { outputScale: 10 };
+    rangeMapVerticalUp = { outputScale: 10 };
+  }
+  for (const version of ["0", "1"]) {
+    const vrm = makeBustVrm(THREE, version);
+    const sign = version === "0" ? -1 : 1;
+    const head = vrm.bones.get("head"), neck = vrm.bones.get("neck");
+    const rawEyeParent = new THREE.Group();
+    rawEyeParent.rotation.set(0.26, 0.34, -0.24);
+    head.add(rawEyeParent);
+    const restRawRotation = rawEyeParent.quaternion.clone().invert();
+    const rawEyes = new Map();
+    vrm.humanoid.getRawBoneNode = name => rawEyes.get(name);
+    vrm.lookAt.applier = new BoneApplier();
+    for (const [side, x] of [["leftEye", 0.035], ["rightEye", -0.035]]) {
+      const eye = new THREE.Object3D();
+      eye.position.set(sign * x, 0.055, sign * 0.035);
+      head.add(eye);
+      vrm.bones.set(side, eye);
+      const raw = new THREE.Object3D();
+      raw.position.copy(eye.position).applyQuaternion(restRawRotation);
+      rawEyeParent.add(raw);
+      rawEyes.set(side, raw);
+    }
+    const origin = head.getWorldPosition(new THREE.Vector3());
+    const forward = () => new THREE.Vector3(0, 0, sign).applyQuaternion(head.getWorldQuaternion(new THREE.Quaternion()));
+    const combinedPose = () => new THREE.Euler(0, 0, 0, "YXZ")
+      .setFromQuaternion(neck.quaternion.clone().multiply(head.quaternion));
+    const eyeMid = () => vrm.bones.get("leftEye").getWorldPosition(new THREE.Vector3())
+      .lerp(vrm.bones.get("rightEye").getWorldPosition(new THREE.Vector3()), 0.5);
+    const reset = () => {
+      neck.quaternion.identity();
+      head.rotation.set(sign * 0.08, 0.16, sign * 0.04);
+      target.position.set(0.18, 1.6, 1.5);
+      for (const [side, raw] of rawEyes) {
+        vrm.bones.get(side).quaternion.identity();
+        raw.quaternion.copy(restRawRotation);
+      }
+    };
+
+    reset();
+    const original = [head.quaternion.clone(), neck.quaternion.clone(), target.position.clone()];
+    const unusedScreen = () => assert.fail("zero-weight gaze must leave the original target and pose alone");
+    assert.equal(aim.apply(vrm, unusedScreen, target, 0, 1), false);
+    assert.equal(aim.apply(vrm, () => null, target, 1, 1), false);
+    assert.equal(aim.apply(vrm, v => v.set(NaN, 0, 0), target, 1, 1), false);
+    assert.equal(aim.apply(null, read, target, 1, 1), false);
+    assert.ok(head.quaternion.equals(original[0]) && neck.quaternion.equals(original[1]) && target.position.equals(original[2]));
+
+    results[version] = [];
+    for (const x of [0.12, -0.10]) {
+      reset();
+      screen.position.copy(origin).add(new THREE.Vector3(x, -0.10, 0.28));
+      const middle = target.position.clone().lerp(screen.position, 0.5);
+      assert.equal(aim.apply(vrm, read, target, 0.5, 0), true);
+      assert.ok(target.position.distanceTo(middle) < 1e-9, "the target blends with the previous gaze");
+      reset();
+      const roll = combinedPose().z;
+      assert.equal(aim.apply(vrm, read, target, 1, 0), true);
+      assert.ok(Math.abs(combinedPose().z - roll) < 1e-9, "full hold preserves the FK roll");
+      assert.ok(target.position.equals(screen.position), "full weight aims at the new center in the current frame");
+      const look = forward();
+      const ray = screen.position.clone().sub(eyeMid());
+      const headPitch = Math.asin(-look.y) / DEG;
+      assert.ok(Math.sign(look.x) === Math.sign(x) && headPitch > 0 && headPitch <= 22.01,
+        "the face turns toward the screen without bowing");
+      const eyeShare = look.angleTo(ray) / DEG;
+      assert.ok(eyeShare > 7 && eyeShare < 10.5, `VRM ${version} uses the authored eye range (${eyeShare}°)`);
+      results[version].push(look);
+      aim.convergeEyes(vrm, target, 1.5);
+      for (const raw of rawEyes.values()) {
+        const ray = new THREE.Vector3(0, 0, sign).applyQuaternion(raw.getWorldQuaternion(new THREE.Quaternion()));
+        const toScreen = screen.position.clone().sub(raw.getWorldPosition(new THREE.Vector3()));
+        assert.ok(ray.angleTo(toScreen) < 0.5 * DEG, "each raw eye converges on the screen");
+      }
+    }
+
+    reset();
+    screen.position.copy(origin).add(new THREE.Vector3(0.3, -0.55, -0.12));
+    assert.equal(aim.apply(vrm, read, target, 1, 0.23), true);
+    const look = forward();
+    const yaw = Math.atan2(look.x, look.z) / DEG;
+    assert.ok(yaw > 36 && yaw <= 42.01, "horizontal turning uses the wider range and stops at its cap");
+    assert.ok(Math.asin(-look.y) <= 22.01 * DEG, "a low target cannot pull the face past the pitch cap");
+    vrm.lookAt.applier.rangeMapVerticalDown.outputScale = 35;
+    aim.convergeEyes(vrm, target, 1);
+    const toHead = head.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const raw of rawEyes.values()) {
+      const localEye = new THREE.Vector3(0, 0, sign).applyQuaternion(raw.getWorldQuaternion(new THREE.Quaternion())).applyQuaternion(toHead);
+      assert.ok(Math.abs(Math.asin(-localEye.y) / DEG - 12) < 0.01,
+        "the phone gaze caps look-down even when the model allows more rotation");
+    }
+    delete vrm.humanoid.getRawBoneNode;
+    assert.doesNotThrow(() => aim.convergeEyes(vrm, target, 1));
+    const local = screen.worldToLocal(target.position.clone());
+    assert.ok(Math.abs(local.x) <= 0.0041 && Math.abs(local.y) <= 0.0041 && Math.abs(local.z) < 1e-9);
+    assert.equal(allocations, initialAllocations, "gaze uses only its preallocated scratch objects");
+  }
+  for (const [i, gaze] of results["0"].entries()) assert.ok(gaze.distanceTo(results["1"][i]) < 1e-9);
+});
+
+test("disposing the avatar resets the phone gaze solver before the next VRM", async () => {
+  const THREE = await loadThree();
+  const { C } = loadModules([...TAP_MODS, "vrm-expr", "vrm-avatar"]);
+  const first = makeBustVrm(THREE, "1"), next = makeBustVrm(THREE, "0");
+  const lookTarget = new THREE.Object3D();
+  const state = {
+    vrm: first, lookTarget, runtime: { THREE },
+    coLead: { getPhoneScreenWorld: (out, x = 0, y = 0) => out.set(x, 1.3 + y, 0.25) }
+  };
+  const createPhoneGaze = C.vrmPhoneTap.createPhoneGaze;
+  let instances = 0, eyePasses = 0;
+  C.vrmPhoneTap.createPhoneGaze = runtime => {
+    instances++;
+    const solver = createPhoneGaze(runtime);
+    const converge = solver.convergeEyes;
+    solver.convergeEyes = (...args) => {
+      eyePasses++;
+      return converge(...args);
+    };
+    return solver;
+  };
+  const avatar = C.vrmAvatar.create({ state });
+
+  assert.equal(avatar.aimAtPhone(1), true);
+  avatar.convergePhoneEyes(1);
+  assert.equal(instances, 1);
+  assert.equal(eyePasses, 1);
+
+  avatar.disposeVrmState();
+  state.vrm = next;
+  avatar.convergePhoneEyes(1);
+  assert.equal(eyePasses, 1, "the disposed solver cannot run on the next VRM");
+  assert.equal(avatar.aimAtPhone(1), true);
+  assert.equal(instances, 2, "the next VRM starts with a fresh solver");
+});
+
+test("phone gaze reaches the rendered screen before LookAt in the same frame", async () => {
+  const THREE = await loadThree();
+  for (const version of ["0", "1"]) {
+    const vrm = makeBustVrm(THREE, version);
+    const { lookAt, humanoid } = vrm;
+    humanoid.getRawBoneNode = humanoid.getNormalizedBoneNode;
+    const worldTarget = new THREE.Vector3();
+    let looks = 0;
+    lookAt.autoUpdate = true;
+    lookAt.update = () => {
+      if (!lookAt.autoUpdate) return;
+      worldTarget.setFromMatrixPosition(lookAt.target.matrixWorld);
+      looks++;
+    };
+    vrm.update = () => {
+      vrm.scene.updateMatrixWorld(true);
+      lookAt.update();
+    };
+    const { C, rig, frame, step, scene } = await mountRig(THREE, vrm);
+    step(0.3);
+    const head = vrm.bones.get("head");
+    const headPos = head.getWorldPosition(new THREE.Vector3());
+    assert.ok(lookAt.target.position.distanceTo(headPos) > 1.5, "idle keeps the legacy distant look target");
+
+    for (const beat of ["phone-pickup", "phone-typing"]) {
+      C.setCoLeadBeat(beat);
+      step(0.8);
+      const screen = scene().getObjectByName("ws-colead-phone-screen");
+      assert.ok(screen);
+      const before = screen.getWorldPosition(new THREE.Vector3());
+      const last = looks;
+      vrm.bones.get("leftHand").position.x += version === "0" ? -0.07 : 0.07;
+      frame();
+      const after = screen.getWorldPosition(new THREE.Vector3());
+      assert.equal(looks, last + 1, "one automatic LookAt evaluation in the frame");
+      assert.ok(after.distanceTo(before) > 0.02, "the live prop moved substantially");
+      assert.ok(after.distanceTo(worldTarget) < 0.01, "LookAt saw the flushed current-frame target");
+      const local = screen.worldToLocal(worldTarget.clone());
+      assert.ok(Math.abs(local.x) < 0.005 && Math.abs(local.y) < 0.005 && Math.abs(local.z) < 1e-7);
+    }
+
+    C.setCoLeadBeat("phone-facedown-merong");
+    frame();
+    assert.ok(lookAt.target.position.distanceTo(head.getWorldPosition(headPos)) > 1.5, "zero hold weight restores the original gaze");
+    rig.dispose();
+  }
+});
+
+test("phone LookAt publishes expressions in the same frame on rigs without eye bones", async () => {
+  const THREE = await loadThree();
+  class ExpressionApplier {
+    static type = "expression";
+
+    constructor() {
+      this.rangeMapVerticalDown = { outputScale: 1 };
+      this.results = [];
+      this.pending = 0;
+      this.expressions = { update: () => this.results.push(this.pending) };
+    }
+  }
+
+  for (const version of ["0", "1"]) {
+    const vrm = makeBustVrm(THREE, version);
+    const { lookAt, humanoid } = vrm;
+    humanoid.getRawBoneNode = humanoid.getNormalizedBoneNode;
+    assert.equal(humanoid.getRawBoneNode("leftEye"), null);
+    assert.equal(humanoid.getRawBoneNode("rightEye"), null);
+    const applier = lookAt.applier = new ExpressionApplier();
+    const target = new THREE.Vector3(), headPos = new THREE.Vector3();
+    lookAt.autoUpdate = true;
+    lookAt.update = () => {
+      if (!lookAt.autoUpdate) return;
+      target.setFromMatrixPosition(lookAt.target.matrixWorld);
+      humanoid.getRawBoneNode("head").getWorldPosition(headPos);
+      applier.pending = target.y - headPos.y;
+    };
+    vrm.update = () => {
+      vrm.scene.updateMatrixWorld(true);
+      lookAt.update();
+      applier.expressions.update();
+    };
+
+    const { rig, step, frame, scene } = await mountRig(THREE, vrm);
+    rig.setCoLeadBeat("phone-typing");
+    step(0.8);
+    const before = applier.pending;
+    applier.results.length = 0;
+    vrm.bones.get("leftShoulder").position.y -= 0.06;
+    assert.doesNotThrow(() => frame());
+    finite3(target, "expression LookAt target stays finite");
+    assert.ok(target.distanceTo(scene().getObjectByName("ws-colead-phone-screen").getWorldPosition(new THREE.Vector3())) < 0.003);
+    assert.ok(Number.isFinite(applier.pending) && Math.abs(before - applier.pending) > 0.01);
+    assert.deepEqual(applier.results, [before, applier.pending], "the late LookAt result reaches the expression manager before render");
+    rig.dispose();
+  }
+});
+
+test("auto phone typing blends out of screen gaze on merong while the forced beat clears it immediately", async () => {
+  const THREE = await loadThree();
+  const vrm = makeBustVrm(THREE, "1");
+  const { lookAt, humanoid } = vrm;
+  humanoid.getRawBoneNode = humanoid.getNormalizedBoneNode;
+  lookAt.autoUpdate = true;
+  lookAt.update = () => {};
+  let state;
+  const { rig, step, frame } = await mountRig(THREE, vrm, next => { state = next; });
+  try {
+    assert.equal(rig.triggerGesture("phone_typing"), true);
+    step(1.5, 60);
+    assert.equal(state.mode, "phone-typing");
+    assert.ok(state.phoneHoldW > 0.99);
+    const initialGaze = lookAt.target.position.clone();
+    const head = humanoid.getNormalizedBoneNode("head");
+    const before = head.getWorldQuaternion(new THREE.Quaternion());
+
+    assert.equal(rig.triggerGesture("phone_merong_facedown"), true);
+    let previous = state.phoneHoldW;
+    for (let i = 0; i < 18; i++) {
+      frame(60);
+      assert.equal(state.mode, "phone-facedown-merong");
+      assert.equal(state.phonePose, "held");
+      assert.ok(state.phoneHoldW < previous && previous - state.phoneHoldW < 0.17, "gaze weight decays frame by frame");
+      if (i === 0) {
+        assert.ok(head.getWorldQuaternion(new THREE.Quaternion()).angleTo(before) < 10 * DEG, "head eases out of phone aim");
+        assert.ok(lookAt.target.position.distanceTo(initialGaze) < 0.35, "first frame only partially releases the screen");
+      }
+      previous = state.phoneHoldW;
+    }
+    assert.ok(state.phoneHoldW < 0.07, "gaze has mostly faded after 300 ms");
+
+    rig.setCoLeadBeat("phone-typing");
+    frame(60);
+    assert.equal(state.phoneHoldW, 1);
+    rig.setCoLeadBeat("phone-facedown-merong");
+    frame(60);
+    assert.equal(state.phoneHoldW, 0, "forced merong clears gaze immediately");
+  } finally {
+    rig.dispose();
+  }
 });

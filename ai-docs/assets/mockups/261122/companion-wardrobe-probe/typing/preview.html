@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Typing wardrobe probe</title>
+<style>
+  :root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; color: #f4eee1; background: #171c25 }
+  body { margin: 0 }
+  main { max-width: 980px; margin: auto; padding: clamp(16px, 4vw, 32px) }
+  h1 { margin: 0 0 14px; font-size: clamp(1.35rem, 4vw, 1.9rem); font-weight: 630 }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; margin-bottom: 14px }
+  label { display: flex; gap: 8px; align-items: center; min-height: 40px }
+  select { background: #252d3a; color: inherit; font: inherit; padding: 6px 9px; border: 1px solid #596579; border-radius: 6px }
+  input { accent-color: #9cdbe5 }
+  output { min-width: 3ch; color: #c6d1e3; font-variant-numeric: tabular-nums }
+  :focus-visible { outline: 2px solid #9cdbe5; outline-offset: 3px }
+  .views { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); align-items: start; gap: 16px }
+  figure { margin: 0; min-width: 0; overflow: hidden; border: 1px solid #414d5d; border-radius: 10px; background: #2a3444 }
+  canvas { width: 100%; height: auto; display: block; background: conic-gradient(#273140 25%, #313c4d 0 50%, #273140 0 75%, #313c4d 0) 0 0/24px 24px }
+  figcaption { padding: 9px 12px; font-size: .9rem; color: #e1e5eb }
+  #zoom { image-rendering: pixelated }
+  #legend, #status { margin: 12px 0 }
+  #legend { font-size: .9rem; color: #e1e5eb }
+  .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; margin-right: .3em }
+  .bare { background: #13bee5 }
+  .edit { background: #ff5c31; margin-left: 1em }
+  #status { color: #f9bd9b }
+  [hidden] { display: none }
+  @media (max-width: 650px) { .views { grid-template-columns: 1fr } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Typing wardrobe probe</h1>
+  <div class="controls">
+    <label>Pose <select id="pose"><option value="typing">Typing</option><option value="stand">Stand</option></select></label>
+    <label>Outfit <select id="outfit"><option value="w">W</option><option value="none">None</option></select></label>
+    <label>Hair <select id="hair"><option value="d1">d1</option></select></label>
+    <label>Frame <select id="frame"><option value="auto">Animate · 4 fps</option><option value="f1">Hold f1</option><option value="f2">Hold f2</option></select></label>
+    <output id="frame-now" for="frame">f1</output>
+    <label><input id="diff" type="checkbox"> Silhouette difference</label>
+  </div>
+  <div class="views">
+    <figure>
+      <canvas id="sprite" width="512" height="512" role="img"></canvas>
+      <figcaption>512 × 512 composite</figcaption>
+    </figure>
+    <figure>
+      <canvas id="zoom" width="408" height="308" role="img" aria-label="Enlarged upper body detail"></canvas>
+      <figcaption>Upper body detail</figcaption>
+    </figure>
+  </div>
+  <p id="legend" hidden><span class="dot bare"></span>Base only <span class="dot edit"></span>Dressed edit only</p>
+  <p id="status" role="status">Loading layers…</p>
+</main>
+<script type="application/json" id="wardrobe-data">
+{"canvas":[512,512],"headAnchor":[256,163],"feetPivot":[256,503],"commonLayers":[{"id":"hair-d1-back-fill","group":"hair-d1","file":"../../companion-proportion-live/h32/pack/hair-d1-back-fill.webp","mode":"tint","z":10,"tint":"#ec8468"},{"id":"hair-d1-back-line","group":"hair-d1","file":"../../companion-proportion-live/h32/pack/hair-d1-back-line.webp","mode":"raster","z":11},{"id":"head-egg-fill","group":"head","file":"../../companion-proportion-live/h32/pack/head-egg-fill.webp","mode":"tint","z":60,"tint":"#f4cdb4"},{"id":"head-egg-line","group":"head","file":"../../companion-proportion-live/h32/pack/head-egg-line.webp","mode":"raster","z":61},{"id":"eye-sclera","group":"head","file":"../../companion-proportion-live/h32/pack/eye-sclera.webp","mode":"raster","z":62},{"id":"eye-iris-fill","group":"head","file":"../../companion-proportion-live/h32/pack/eye-iris-fill.webp","mode":"tint","z":63,"tint":"#dfa040","clip":true},{"id":"eye-iris-line","group":"head","file":"../../companion-proportion-live/h32/pack/eye-iris-line.webp","mode":"clip-to-sclera","z":64},{"id":"eye-frame-lower","group":"head","file":"../../companion-proportion-live/h32/pack/eye-frame-lower.webp","mode":"raster","z":65},{"id":"eye-lid-cover-l","group":"head","file":"../../companion-proportion-live/h32/pack/eye-lid-cover-l.webp","mode":"tint","z":66,"tint":"#f4cdb4"},{"id":"eye-lid-cover-r","group":"head","file":"../../companion-proportion-live/h32/pack/eye-lid-cover-r.webp","mode":"tint","z":66,"tint":"#f4cdb4"},{"id":"eye-lid-lash-l","group":"head","file":"../../companion-proportion-live/h32/pack/eye-lid-lash-l.webp","mode":"raster","z":67},{"id":"eye-lid-lash-r","group":"head","file":"../../companion-proportion-live/h32/pack/eye-lid-lash-r.webp","mode":"raster","z":67},{"id":"eye-brow-l","group":"head","file":"../../companion-proportion-live/h32/pack/eye-brow-l.webp","mode":"raster","z":68},{"id":"eye-brow-r","group":"head","file":"../../companion-proportion-live/h32/pack/eye-brow-r.webp","mode":"raster","z":68},{"id":"mouth-idle","group":"head","file":"../../companion-proportion-live/h32/pack/mouth-idle.webp","mode":"raster","z":69},{"id":"hair-d1-front-fill","group":"hair-d1","file":"../../companion-proportion-live/h32/pack/hair-d1-front-fill.webp","mode":"tint","z":80,"tint":"#ec8468"},{"id":"hair-d1-front-line","group":"hair-d1","file":"../../companion-proportion-live/h32/pack/hair-d1-front-line.webp","mode":"raster","z":81},{"id":"hair-d1-acc","group":"hair-d1","file":"../../companion-proportion-live/h32/pack/hair-d1-acc.webp","mode":"raster","z":82}],"poses":{"stand":{"layers":[{"id":"body-stand-base-skin-fill","group":"base","file":"../base/body-stand-base-skin-fill.webp","mode":"tint","z":30,"tint":"#f4cdb4"},{"id":"body-stand-base-suit-fill","group":"base","file":"../base/body-stand-base-suit-fill.webp","mode":"tint","z":31,"tint":"#898994","baseReveal":true},{"id":"body-stand-base-line","group":"base","file":"../base/body-stand-base-line.webp","mode":"raster","z":32,"baseReveal":true},{"id":"body-stand-outfit-w-base-reveal","group":"outfit-w","file":"../outfit-w/body-stand-outfit-w-base-reveal.webp","mode":"base-reveal-mask","z":33},{"id":"body-stand-outfit-w-detail","group":"outfit-w","file":"../outfit-w/body-stand-outfit-w-detail.webp","mode":"raster","z":40},{"id":"body-stand-outfit-w-primary-fill","group":"outfit-w","file":"../outfit-w/body-stand-outfit-w-primary-fill.webp","mode":"tint","z":41,"tint":"#f5e4d0"},{"id":"body-stand-outfit-w-accent-fill","group":"outfit-w","file":"../outfit-w/body-stand-outfit-w-accent-fill.webp","mode":"tint","z":42,"tint":"#ffb321"},{"id":"body-stand-outfit-w-line","group":"outfit-w","file":"../outfit-w/body-stand-outfit-w-line.webp","mode":"raster","z":43},{"id":"outfit-w-silhouette-diff","group":"outfit-w","file":"../outfit-w/silhouette-diff.png","mode":"overlay","z":100}]},"typing":{"fps":4,"frames":["f1","f2"],"sideConvention":"screen","lowerBodyLock":{"startRow":266,"exclude":"standing arm on screen right, above row 330"},"jointSpace":"pixels on the registered canvas","joints":{"shoulder-l":[225,180],"elbow-l":[202,237],"wrist-l":[232,225],"shoulder-r":[290,181],"elbow-r":[312,238],"wrist-r":[285,226],"phone":[258,207]},"layers":[{"id":"body-typing-base-skin-fill","group":"base","file":"base/body-typing-base-skin-fill.webp","mode":"tint","z":30,"tint":"#f4cdb4","slot":"torso"},{"id":"body-typing-base-suit-fill","group":"base","file":"base/body-typing-base-suit-fill.webp","mode":"tint","z":31,"tint":"#898994","slot":"torso","baseReveal":true},{"id":"body-typing-base-line","group":"base","file":"base/body-typing-base-line.webp","mode":"raster","z":32,"slot":"torso","baseReveal":true},{"id":"body-typing-outfit-w-base-reveal","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-base-reveal.webp","mode":"base-reveal-mask","z":33,"slot":"torso"},{"id":"body-typing-outfit-w-torso-detail","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-torso-detail.webp","mode":"raster","z":40,"slot":"torso"},{"id":"body-typing-outfit-w-torso-primary-fill","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-torso-primary-fill.webp","mode":"tint","z":41,"tint":"#f5e4d0","slot":"torso"},{"id":"body-typing-outfit-w-torso-accent-fill","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-torso-accent-fill.webp","mode":"tint","z":42,"tint":"#ffb321","slot":"torso"},{"id":"body-typing-outfit-w-torso-line","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-torso-line.webp","mode":"raster","z":43,"slot":"torso"},{"id":"body-typing-base-arm-l","group":"base","file":"base/body-typing-base-arm-l.webp","mode":"raster","z":45,"slot":"arm-l","joints":["shoulder-l","elbow-l","wrist-l"],"replacedBy":["outfit-w"]},{"id":"body-typing-base-arm-r","group":"base","file":"base/body-typing-base-arm-r.webp","mode":"raster","z":46,"slot":"arm-r","joints":["shoulder-r","elbow-r","wrist-r"],"replacedBy":["outfit-w"]},{"id":"body-typing-outfit-w-sleeve-l","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-sleeve-l.webp","mode":"raster","z":47,"slot":"arm-l","joints":["shoulder-l","elbow-l","wrist-l"]},{"id":"body-typing-outfit-w-sleeve-r","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-sleeve-r.webp","mode":"raster","z":48,"slot":"arm-r","joints":["shoulder-r","elbow-r","wrist-r"]},{"id":"body-typing-outfit-w-cuff-l","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-cuff-l.webp","mode":"raster","z":49,"slot":"arm-l","joints":["wrist-l"]},{"id":"body-typing-outfit-w-cuff-r","group":"outfit-w","file":"outfit-w/body-typing-outfit-w-cuff-r.webp","mode":"raster","z":50,"slot":"arm-r","joints":["wrist-r"]},{"id":"body-typing-base-phone","group":"base","file":"base/body-typing-base-phone.webp","mode":"raster","z":52,"slot":"prop-phone","joints":["phone","wrist-l","wrist-r"]},{"id":"body-typing-base-f1-grip-l","group":"base","file":"base/body-typing-base-f1-grip-l.webp","mode":"raster","z":53,"slot":"grip-l","joints":["wrist-l","phone"],"frames":["f1"]},{"id":"body-typing-base-f2-grip-l","group":"base","file":"base/body-typing-base-f2-grip-l.webp","mode":"raster","z":53,"slot":"grip-l","joints":["wrist-l","phone"],"frames":["f2"]},{"id":"body-typing-base-f1-grip-r","group":"base","file":"base/body-typing-base-f1-grip-r.webp","mode":"raster","z":54,"slot":"grip-r","joints":["wrist-r","phone"],"frames":["f1"]},{"id":"body-typing-base-f2-grip-r","group":"base","file":"base/body-typing-base-f2-grip-r.webp","mode":"raster","z":54,"slot":"grip-r","joints":["wrist-r","phone"],"frames":["f2"]},{"id":"outfit-w-silhouette-diff","group":"outfit-w","file":"outfit-w/silhouette-diff.png","mode":"overlay","z":100}]}}}
+</script>
+<script>
+const manifest = JSON.parse(document.querySelector('#wardrobe-data').textContent);
+const size = manifest.canvas[0];
+const pose = document.querySelector('#pose');
+const outfit = document.querySelector('#outfit');
+const hair = document.querySelector('#hair');
+const playback = document.querySelector('#frame');
+const frameNow = document.querySelector('#frame-now');
+const showDiff = document.querySelector('#diff');
+const sprite = document.querySelector('#sprite');
+const zoom = document.querySelector('#zoom');
+const legend = document.querySelector('#legend');
+const status = document.querySelector('#status');
+const context = sprite.getContext('2d');
+const zoomContext = zoom.getContext('2d');
+const imageCache = new Map();
+const tintCache = new Map();
+let animationFrame = 'f1';
+let renderVersion = 0;
+
+function buffer() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  return canvas.getContext('2d');
+}
+
+function load(file) {
+  if (!imageCache.has(file)) {
+    imageCache.set(file, new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Layer unavailable — ' + file));
+      image.src = file;
+    }));
+  }
+  return imageCache.get(file);
+}
+
+function bitmap(layer, source) {
+  if (layer.mode !== 'tint') return source;
+  if (!tintCache.has(layer.file)) {
+    const tint = buffer();
+    tint.drawImage(source, 0, 0);
+    tint.globalCompositeOperation = 'multiply';
+    tint.fillStyle = layer.tint;
+    tint.fillRect(0, 0, size, size);
+    tint.globalCompositeOperation = 'destination-in';
+    tint.drawImage(source, 0, 0);
+    tintCache.set(layer.file, tint.canvas);
+  }
+  return tintCache.get(layer.file);
+}
+
+async function render() {
+  const version = ++renderVersion;
+  const poseId = pose.value;
+  const outfitId = outfit.value;
+  const hairId = hair.value;
+  const typing = poseId === 'typing';
+  const frameId = typing ? (playback.value === 'auto' ? animationFrame : playback.value) : 'stand';
+  const group = 'outfit-' + outfitId;
+  const groups = new Set(['base', 'head', 'hair-' + hairId, group]);
+  const diffOn = outfitId !== 'none' && showDiff.checked;
+  showDiff.disabled = outfitId === 'none';
+  playback.disabled = !typing;
+  const layers = [...manifest.commonLayers, ...manifest.poses[poseId].layers]
+    .filter(layer => groups.has(layer.group) &&
+      (!layer.frames || layer.frames.includes(frameId)) &&
+      (!layer.replacedBy || !layer.replacedBy.includes(group)) &&
+      (layer.mode !== 'overlay' || diffOn))
+    .sort((a, b) => a.z - b.z);
+  try {
+    const ready = await Promise.all(layers.map(async layer => ({
+      ...layer, image: bitmap(layer, await load(layer.file))
+    })));
+    if (version !== renderVersion) return;
+    const reveal = ready.find(layer => layer.mode === 'base-reveal-mask');
+    const sclera = ready.find(layer => layer.id === 'eye-sclera');
+    context.clearRect(0, 0, size, size);
+    for (const layer of ready) {
+      if (layer.mode === 'base-reveal-mask') continue;
+      if (layer.clip || layer.mode === 'clip-to-sclera' || (layer.baseReveal && reveal)) {
+        const clipped = buffer();
+        clipped.drawImage(layer.image, 0, 0);
+        if (layer.clip || layer.mode === 'clip-to-sclera') {
+          clipped.globalCompositeOperation = 'destination-in';
+          clipped.drawImage(sclera.image, 0, 0);
+        } else {
+          clipped.globalCompositeOperation = 'destination-out';
+          clipped.drawImage(reveal.image, 0, 0);
+        }
+        context.drawImage(clipped.canvas, 0, 0);
+      } else {
+        context.drawImage(layer.image, 0, 0);
+      }
+    }
+    zoomContext.clearRect(0, 0, zoom.width, zoom.height);
+    zoomContext.imageSmoothingEnabled = false;
+    zoomContext.drawImage(sprite, 181, 163, 150, 113, 0, 0, zoom.width, zoom.height);
+    sprite.dataset.frame = frameId;
+    sprite.dataset.outfit = outfitId;
+    sprite.dataset.diff = String(diffOn);
+    sprite.setAttribute('aria-label', (typing ? 'Typing, ' + frameId : 'Standing') +
+      ', outfit ' + (outfitId === 'none' ? 'none' : outfitId.toUpperCase()) + ', hair ' + hairId);
+    frameNow.value = typing ? frameId : '—';
+    legend.hidden = !diffOn;
+    status.hidden = true;
+  } catch (error) {
+    if (version !== renderVersion) return;
+    status.textContent = error.message;
+    status.hidden = false;
+  }
+}
+
+for (const control of [pose, outfit, hair, playback, showDiff]) {
+  control.addEventListener('change', render);
+}
+setInterval(() => {
+  if (pose.value === 'typing' && playback.value === 'auto') {
+    animationFrame = animationFrame === 'f1' ? 'f2' : 'f1';
+    render();
+  }
+}, 1000 / manifest.poses.typing.fps);
+render();
+</script>
+</body>
+</html>

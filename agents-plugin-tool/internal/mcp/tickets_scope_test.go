@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -385,20 +386,33 @@ func TestTicketsQueryPaginationSchemaDocumentsContract(t *testing.T) {
 // caller was told to widen the scope and retry, was not told the file had
 // already changed, and the retry appended a second `## Resolution` section.
 //
-// The failure is induced by occupying the destination status directory with a
-// regular file rather than by a cross-scope `git mv`, so the test does not
-// depend on the host's git version: the real trigger is git < 2.42, where
-// check-rules is absent and the destination pre-flight fails open, which cannot
-// be reproduced on a host whose git has the subcommand.
+// The failure is induced by a read-only destination status directory rather
+// than by a cross-scope `git mv`, so the test does not depend on the host's
+// git version: the real trigger is git < 2.42, where check-rules is absent and
+// the destination pre-flight fails open, which cannot be reproduced on a host
+// whose git has the subcommand. The directory exists, so the read-only
+// destination pre-flight passes and the write lands before `git mv` fails (an
+// occupied status-dir path is refused before any write).
 func TestTicketsCloseDeliversPartialMutationNoticeOverMCP(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory permission bits do not block file creation on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory permission bits")
+	}
 	useLeadProfile(t)
 	root := scopedTicketRepo(t, map[string]string{
 		"ai-docs/tickets/ready/260101-feat-a.md":     "---\ntitle: A\n---\n# A\n",
 		"ai-docs/tickets/todo/260102-feat-shadow.md": "---\ntitle: Shadow\n---\n# Shadow\n",
 	})
-	if err := os.WriteFile(filepath.Join(root, "ai-docs", "tickets", ".done"), []byte("occupied\n"), 0o644); err != nil {
+	doneDir := filepath.Join(root, "ai-docs", "tickets", ".done")
+	if err := os.MkdirAll(doneDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(doneDir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(doneDir, 0o755) })
 
 	text := callScopedTool(t, root, 1, "tickets.close", map[string]any{
 		"stem":       "260101-feat-a",

@@ -121,12 +121,15 @@ function world(names, whole, opts = {}) {
   const body = makeEl('body', {}, [bcol, dock]);
   const server = Object.assign({}, ...names.concat(opts.docked || []).map(n => ({ [n]: 'v1' })), opts.server || {});
   const parsed = new Map();
-  const calls = { fetches: [], timers: [], mounted: [], connected: [] };
+  const calls = { fetches: [], timers: [], mounted: [], connected: [], frames: [], parsed: [] };
+  // opts.raf: frames run by hand (runFrame); opts.parseMs: each parse advances the clock.
+  const clock = { t: 0 };
   const canon = () => ({ topics: Object.fromEntries(nodes.map(n => [n.getAttribute('data-topic'), n.cloneNode(true)])) });
   const ctx = {
     window: null,
     rid: 'sess',
-    location: { pathname: '/s/sess/', search: '' },
+    location: { pathname: '/s/sess/', search: opts.search || '' },
+    performance: { now: () => clock.t },
     doc: {
       activeElement: null,
       documentElement: makeEl('html'),
@@ -137,7 +140,9 @@ function world(names, whole, opts = {}) {
         if (tag !== 'template') return makeEl(tag);
         const tpl = { content: { firstElementChild: null, childNodes: [] } };
         Object.defineProperty(tpl, 'innerHTML', { set(html) {
+          clock.t += opts.parseMs || 0;
           const node = parsed.get(html) || null;
+          if (node) calls.parsed.push(node.getAttribute('data-topic'));
           tpl.content = { firstElementChild: node, childNodes: node ? [node] : [] };
         } });
         return tpl;
@@ -185,6 +190,8 @@ function world(names, whole, opts = {}) {
     encodeURIComponent, URL, Promise, Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat, Error,
   };
   ctx.window = ctx;
+  if (opts.raf) ctx.requestAnimationFrame = fn => { calls.frames.push(fn); return calls.frames.length; };
+  if (opts.store) ctx.sessionStorage = { getItem: k => (k in opts.store ? opts.store[k] : null), setItem: (k, v) => { opts.store[k] = String(v); }, removeItem: k => { delete opts.store[k]; } };
   ctx.wbHistory = { capture: () => [], init: () => {}, restore: () => {} };
   ctx.WsCards = { isDocked: () => false, decorate: () => {} };
   vm.createContext(ctx);
@@ -192,7 +199,11 @@ function world(names, whole, opts = {}) {
   ctx.anchorSized.bounded = true;
   ctx.boardRendered = canon();
   ctx.boardLatest = { hash: 'h', html: canon() };
-  return { ctx, nodes, docked, board, server, calls, runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; } };
+  return {
+    ctx, nodes, docked, board, server, calls, clock,
+    runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; },
+    runFrame() { const f = calls.frames.splice(0); f.forEach(fn => fn()); return f.length; },
+  };
 }
 
 const names = Array.from({ length: 10 }, (_, i) => `t${i}`);
@@ -395,4 +406,178 @@ test('boardJump to a target inside a stub body waits for the fill, then jumps', 
   resolveFill(0);
   await flush();
   assert.deepEqual(events, ['hydrate:item-55', 'hydrate:check-55']);
+});
+
+// --- paced install and anchor-first fetch order ------------------------------
+const many = n => Array.from({ length: n }, (_, i) => `t${i}`);
+const fetched = w => new URL(w.calls.fetches[w.calls.fetches.length - 1], 'http://x').searchParams.getAll('name');
+const stubsLeft = w => w.nodes.filter(stub).length;
+// revOf mounts sec's body (stashed or evicted) and reads its revision.
+const revOf = (w, sec) => {
+  w.ctx.virtualHydrate(sec, { immediate: true });
+  return sec.children[1] && sec.children[1].getAttribute('data-rev');
+};
+
+test('stub fetches go nearest the saved anchor first, wanted and docked ahead', async () => {
+  const store = { 'ws.dashboard.board-card./s/sess/': 't:t12' };
+  const w = world(many(20), 0, { store, docked: ['d0'] });
+  // Before the anchor restores, the saved key orders the fetch.
+  w.ctx.anchorKey = null;
+  w.ctx.boardStubLoadAll();
+  const got = fetched(w);
+  assert.equal(got[0], 'd0', 'a docked stub goes ahead of the board');
+  assert.deepEqual(got.slice(1, 6), ['t12', 't11', 't13', 't10', 't14']);
+  assert.deepEqual(got.slice(-2), ['t1', 't0'], 'the farthest go last');
+  await flush();
+  // No anchor at all: board order from the first topic, as before.
+  const w2 = world(many(12), 0);
+  w2.ctx.anchorKey = null;
+  w2.ctx.boardStubLoadAll();
+  assert.deepEqual(fetched(w2), many(12));
+  // A wanted stub goes first wherever it stands.
+  const w3 = world(many(12), 0, { store: { 'ws.dashboard.board-card./s/sess/': 't:t2' } });
+  w3.ctx.anchorKey = null;
+  w3.ctx.stubSt().want.add('t9');
+  w3.ctx.boardStubLoadAll();
+  assert.deepEqual(fetched(w3).slice(0, 3), ['t9', 't2', 't1']);
+});
+
+test('a frame page with &anchor= keeps the anchor store key of its plain frame URL', () => {
+  const w = world(many(4), 4, { search: '?frame=1&anchor=t2' });
+  assert.equal(w.ctx.ANCHOR_STORE, 'ws.dashboard.board-card./s/sess/?frame=1');
+  assert.equal(world(many(4), 4, { search: '?frame=1' }).ctx.ANCHOR_STORE, 'ws.dashboard.board-card./s/sess/?frame=1');
+});
+
+test('the paced install fills near stubs at once and the rest in budgeted slices, one per frame', async () => {
+  const w = world(many(40), 4, { raf: true, parseMs: 2 });
+  w.ctx.anchorMark(w.nodes[4]); // t4..t6 near: wanted at once
+  w.calls.frames.length = 0;
+  const reconciles = () => w.ctx.virtualStats.fullReconciles;
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.fetches.length, 1, 'one request for every stub');
+  assert.deepEqual(fetched(w).slice(0, 3), ['t4', 't5', 't6'], 'wanted stubs lead the request');
+  const afterAnswer = stubsLeft(w);
+  assert.equal(afterAnswer, 33, 'far stubs queued, near ones filled');
+  for (const n of w.nodes.slice(4, 7)) assert.equal(stub(n) || collapsed(n), false, 'a stub near the anchor fills and mounts with the answer');
+  assert.equal(stub(w.nodes[39]), true, 'the farthest stub waits for its slice');
+  assert.equal(w.calls.frames.length, 1, 'the queue drains on the next frame');
+  const r0 = reconciles();
+  const perSlice = [];
+  while (w.calls.frames.length) {
+    const before = stubsLeft(w);
+    w.runFrame();
+    perSlice.push(before - stubsLeft(w));
+  }
+  assert.equal(stubsLeft(w), 0, 'every stub filled once the queue drains');
+  assert.ok(perSlice.length > 3, `the queue spans frames (${perSlice.join(',')})`);
+  assert.ok(perSlice.every(n => n >= 1 && n <= 3), `each slice stays within the 6 ms budget at 2 ms a parse (${perSlice.join(',')})`);
+  assert.ok(reconciles() - r0 <= 1, `far fills reconcile once at the end, not per slice (${reconciles() - r0})`);
+  assert.equal(w.calls.parsed.length, 36, 'each body parsed once');
+  assert.ok(perSlice.length >= 33 / 3, 'nothing filled twice or skipped');
+  for (const n of w.nodes.slice(4)) assert.equal(w.ctx.WsBoardVirtual.hasStashed(n.getAttribute('data-topic')) || !collapsed(n), true);
+});
+
+test('a queued stub scrolled near or asked for installs at once without waiting for its slice', async () => {
+  const w = world(many(40), 4, { raf: true, parseMs: 2 });
+  w.ctx.anchorMark(w.nodes[1]);
+  w.runTimers();
+  await flush();
+  assert.equal(stub(w.nodes[30]), true, 't30 is queued');
+  w.ctx.anchorMark(w.nodes[30]); // the virtualization hydrates t29..t31: boardStubWant
+  await flush();
+  assert.equal(w.calls.fetches.length, 1, 'a queued body is never fetched again');
+  assert.equal(stub(w.nodes[30]) || collapsed(w.nodes[30]), false, 'the wanted stub fills and mounts');
+  assert.equal(body(w.nodes[30]), true);
+  assert.ok(stubsLeft(w) > 0, 'the rest still waits for slices');
+  // A jump flushes the whole queue: every body is in place when it resolves.
+  const left = stubsLeft(w);
+  assert.equal(await w.ctx.boardStubWait(), left);
+  assert.equal(stubsLeft(w), 0);
+  assert.equal(w.ctx.boardStubWait(), null);
+  w.runFrame(); // the stale frame finds nothing to do
+  assert.equal(w.calls.parsed.length, 36);
+});
+
+test('search flushes queued stubs so their bodies are searchable', async () => {
+  const w = world(many(30), 4, { raf: true, parseMs: 2 });
+  w.ctx.anchorMark(w.nodes[1]);
+  w.runTimers();
+  await flush();
+  assert.ok(stubsLeft(w) > 0);
+  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 0, 'a queued stub has no body to search');
+  const n = await w.ctx.WsBoardVirtual.hydrateLazySearch();
+  assert.ok(n > 0);
+  assert.equal(stubsLeft(w), 0);
+  assert.equal(w.ctx.WsBoardVirtual.searchRoots('t28').length, 1);
+  assert.equal(w.calls.fetches.length, 1);
+});
+
+test('a stream update to a queued stub wins over its stale queued body', async () => {
+  const w = world(many(40), 4, { raf: true, parseMs: 2 });
+  w.ctx.anchorMark(w.nodes[1]);
+  w.runTimers();
+  await flush();
+  assert.equal(stub(w.nodes[30]) && stub(w.nodes[31]) && stub(w.nodes[32]), true);
+  // t30: stashed by the stream (far collapsed card), t31: replaced whole,
+  // t32: a newer stub head (data-th moved on).
+  assert.equal(w.ctx.virtualStashUpdate(w.nodes[30], fullTopic('t30', 'v2')), true);
+  const fresh = fullTopic('t31', 'v2');
+  w.board.replaceChild(fresh, w.nodes[31]);
+  w.nodes[32].setAttribute('data-th', 'v2');
+  while (w.calls.frames.length) w.runFrame();
+  assert.equal(w.ctx.WsBoardVirtual.hasStashed('t31'), false, 'no stale body stashed for the replaced topic');
+  assert.equal(revOf(w, w.nodes[30]), 'v2', 'the stashed stream revision mounts, not the queued v1');
+  assert.equal(revOf(w, fresh), 'v2', 'the replaced topic is left alone');
+  assert.equal(stub(w.nodes[32]), true, 'a newer head waits for the stream');
+  assert.ok(!w.calls.parsed.includes('t31') && !w.calls.parsed.includes('t32'), 'stale bodies are not even parsed');
+  assert.equal(stub(w.nodes[33]), false, 'the others fill');
+});
+
+// --- shell frame src with the saved board anchor -----------------------------
+test('the shell frame src carries the saved board anchor as &anchor=, and nothing without one', () => {
+  const source = readAssetSource('wsdashboard', 'shell.js');
+  const store = {};
+  const memoMap = new Map();
+  const context = vm.createContext({
+    memos: {},
+    encodeURIComponent,
+    window: { sessionStorage: { getItem: k => (k in store ? store[k] : null) } },
+  });
+  vm.runInContext(func(source, 'src') + func(source, 'srcAnchor'), context);
+  const f = { path: '/s/abc', hash: '#entry=e1', rid: 'abc' };
+  const src = () => context.src(f, context.srcAnchor(f));
+  assert.equal(src(), '/s/abc?frame=1#entry=e1', 'no saved anchor: no param');
+  store['ws.dashboard.board-card./s/abc?frame=1'] = 't:topic one/&x';
+  assert.equal(src(), '/s/abc?frame=1&anchor=topic%20one%2F%26x#entry=e1');
+  store['ws.dashboard.board-card./s/abc?frame=1'] = 'c:card';
+  assert.equal(src(), '/s/abc?frame=1#entry=e1', 'a non-topic card sends nothing');
+  store['ws.dashboard.board-card./s/abc?frame=1'] = 't:';
+  assert.equal(src(), '/s/abc?frame=1#entry=e1', 'an empty stem sends nothing');
+  store['ws.dashboard.board-card./s/abc?frame=1'] = 't:bad\nline';
+  assert.equal(src(), '/s/abc?frame=1#entry=e1', 'a control character sends nothing');
+  delete store['ws.dashboard.board-card./s/abc?frame=1'];
+  // The shell memo's key beside the offset stands in when storage has none.
+  context.memos['ws.board-offset'] = { get: k => memoMap.get(k) };
+  memoMap.set('/s/abc', 't:kept\n120');
+  assert.equal(src(), '/s/abc?frame=1&anchor=kept#entry=e1');
+  memoMap.set('/s/abc', 'garbage');
+  assert.equal(src(), '/s/abc?frame=1#entry=e1');
+  assert.equal(context.src({ path: '/', hash: '', rid: '' }, context.srcAnchor({ path: '/', hash: '', rid: '' })), '/?frame=1', 'the index takes no anchor');
+  // shStart builds a new frame's src through it.
+  const host = readAssetSource('wsdashboard', 'dashboard-shell-host.js');
+  const els = [];
+  const ctx2 = vm.createContext({
+    window: { WsShell: { pagePath: () => '/s/abc', cacheLimit: 1, src: context.src, srcAnchor: context.srcAnchor } },
+    location: { hash: '' }, shFrames: [], shOn: null, shWant: null, shIndex: 0, doc: { title: 't', createElement: () => { const el = {}; els.push(el); return el; } },
+    shPush() {}, shHistoryIndex: () => 0, shCompanionTarget() {}, shDrop() {}, shAdd: (el, f) => ({ el, f }),
+    $: () => ({ appendChild() {} }), shNative() {}, shRid() {}, shHead() {}, shLayout() {}, shScroll() {},
+  });
+  vm.runInContext(func(host, 'shStart'), ctx2);
+  memoMap.set('/s/abc', 't:kept\n1');
+  ctx2.shStart({ path: '/s/abc', hash: '', rid: 'abc' }, false);
+  assert.equal(els[0].src, '/s/abc?frame=1&anchor=kept');
+  memoMap.clear();
+  ctx2.shStart({ path: '/s/abc', hash: '', rid: 'abc' }, false);
+  assert.equal(els[1].src, '/s/abc?frame=1');
 });

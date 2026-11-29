@@ -11,7 +11,8 @@ import (
 
 // The framed session page (?frame=1) draws a viewport-first window: the
 // newest frameEntryWindow conversation rows, and the board's first
-// frameBoardWindow topics plus every topic holding an open ask in full. Each
+// frameBoardWindow topics (or those around ?anchor=, boardWindowStart) plus
+// every topic holding an open ask in full. Each
 // further topic stands as a lazy stub, its open tag and head, which the page
 // fills from the shared render (handleBoardTopics); older rows come from the
 // history route as the page scrolls up. A windowed region keeps the shared
@@ -30,8 +31,10 @@ const (
 
 // frameWindowRegions returns regions with the board and the entries
 // windowed, sharing every other region. The shared render is never changed.
-// A region whose markup does not split as expected is served whole.
-func frameWindowRegions(regions regionSet, entries *keyedRows, board *boardTopics) regionSet {
+// A region whose markup does not split as expected is served whole. anchor
+// (the page's ?anchor=, the topic the shell last left the board on) centers
+// the board window on that topic; an empty or unknown one keeps the first.
+func frameWindowRegions(regions regionSet, entries *keyedRows, board *boardTopics, anchor string) regionSet {
 	out := maps.Clone(regions)
 	if r, ok := regions[regionEntries]; ok {
 		if s, ok := windowEntries(entries, frameEntryWindow); ok {
@@ -39,7 +42,7 @@ func frameWindowRegions(regions regionSet, entries *keyedRows, board *boardTopic
 		}
 	}
 	if r, ok := regions[regionBoard]; ok {
-		if s, ok := windowBoard(string(r.HTML), board, frameBoardWindow); ok {
+		if s, ok := windowBoard(string(r.HTML), board, boardWindowStart(board, anchor, frameBoardWindow), frameBoardWindow); ok {
 			out[regionBoard] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
 		}
 	}
@@ -112,10 +115,25 @@ func entryWindowStart(rows *keyedRows, n int) int {
 	return start
 }
 
-// windowBoard replaces each topic past the first n that holds no open ask
-// with its stub. Topics are found in order in raw, so a board whose topics
-// are not its split units verbatim is served whole.
-func windowBoard(raw string, board *boardTopics, n int) (string, bool) {
+// boardWindowStart is the first topic of the n-topic board window: the one
+// that centers anchor's topic, clamped to the board, or 0 when anchor names
+// no topic.
+func boardWindowStart(board *boardTopics, anchor string, n int) int {
+	if board == nil || anchor == "" {
+		return 0
+	}
+	for i, key := range board.order {
+		if key == anchor {
+			return max(0, min(i-n/2, len(board.order)-n))
+		}
+	}
+	return 0
+}
+
+// windowBoard replaces each topic outside [start, start+n) that holds no
+// open ask with its stub. Topics are found in order in raw, so a board whose
+// topics are not its split units verbatim is served whole.
+func windowBoard(raw string, board *boardTopics, start, n int) (string, bool) {
 	if board == nil || len(board.order) <= n {
 		return "", false
 	}
@@ -130,7 +148,7 @@ func windowBoard(raw string, board *boardTopics, n int) (string, bool) {
 		b.WriteString(raw[at : at+j])
 		at += j + len(t)
 		stub, ok := "", false
-		if i >= n {
+		if i < start || i >= start+n {
 			stub, ok = topicStub(t)
 		}
 		if ok {

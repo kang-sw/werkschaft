@@ -211,11 +211,28 @@
       if (S.disposed || S.paused || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
+      const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
+      const held = syncPhone && coState?.phoneHoldW > 0.01;
+      if (held) S.coLead.syncPhoneToHand(S.palmSampler);
+      const look = S.vrm.lookAt;
+      const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
       sampleSpeechDriver(clampedDt);
       exprCtrl.update(clampedDt);
-      S.vrm.update(clampedDt);
-      // Lazy palm probe: sampled only while the phone is held (VRM 0.x/1.0 palm frame).
-      if (S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function") S.coLead.syncPhoneToHand(S.palmSampler);
+      if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
+        // VRM.update transfers the posed normalized bones to the raw rig. LookAt
+        // reads the raw head matrix, so flush it before evaluating the new target.
+        look.autoUpdate = false;
+        try { S.vrm.update(clampedDt); } finally { look.autoUpdate = true; }
+        rawHead.updateWorldMatrix(true, false);
+        S.lookTarget.updateMatrixWorld(true);
+        look.update(clampedDt);
+        avatar.convergePhoneEyes(coState.phoneGazeW);
+        look.applier?.expressions?.update();
+      } else {
+        S.vrm.update(clampedDt);
+      }
+      exprCtrl.applyEyeSmile();
+      if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
       vp.beginFrameScissor(R, bounds);
       S.renderer.render(S.scene, S.camera);

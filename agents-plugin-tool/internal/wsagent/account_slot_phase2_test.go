@@ -288,6 +288,26 @@ func TestWerkLoopTurnPinnedOpenAIAccountAcrossMidTurnSwitch(t *testing.T) {
 	}
 }
 
+// waitSlotRecord waits for the cold-restarted conversation's record to commit
+// want as its active slot with nothing pending. The boundary cold restart
+// starts the fresh process (visible in the backend's start snapshot) before it
+// updates the record, so an immediate read after the start races the commit
+// (it lost on the slower Windows runners).
+func waitSlotRecord(t *testing.T, runner *Runner, id, want, desc string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rec := runner.conv(id).record()
+		if wscred.NormalizeAccountSlotID(rec.AccountSlotID) == want && rec.PendingAccountSlotID == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s = %+v", desc, rec)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 	setup := func(t *testing.T, leadMode string, rejectClear bool) (*Runner, *slotTestBackend, *wscred.AccountSlotRegistry, string, string) {
 		t.Helper()
@@ -321,7 +341,13 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 		p1.events <- Event{TurnEnd: true}
 		waitWSCompact(t, "session id persisted", func() bool {
 			c := runner.conv(id)
-			return c != nil && c.record().SessionID == "sid-initial" && !c.turn
+			if c == nil || c.record().SessionID != "sid-initial" {
+				return false
+			}
+			// turn is owned by the conversation loop; read it there.
+			turn := true
+			c.do(func() { turn = c.turn })
+			return !turn
 		})
 		return runner, b, reg, id, slotBDir
 	}
@@ -377,10 +403,7 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 		if starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
 			t.Fatalf("cold restart spec = %+v, want AccountConfigDir=%q", starts[1], slotBDir)
 		}
-		rec := runner.conv(id).record()
-		if rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "" {
-			t.Fatalf("record after native cold restart = %+v", rec)
-		}
+		waitSlotRecord(t, runner, id, "slot-b", "record after native cold restart")
 	})
 
 	t.Run("manual_clear_intercepts_before_RunCommand_and_cold_restarts", func(t *testing.T) {
@@ -409,10 +432,7 @@ func TestCodexSlotQueuedBoundaryColdRestart(t *testing.T) {
 		if starts[1].AccountConfigDir != slotBDir || starts[1].SessionID != "" {
 			t.Fatalf("clear cold restart spec = %+v, want AccountConfigDir=%q", starts[1], slotBDir)
 		}
-		rec := runner.conv(id).record()
-		if rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "" {
-			t.Fatalf("record after /clear = %+v", rec)
-		}
+		waitSlotRecord(t, runner, id, "slot-b", "record after /clear")
 	})
 
 	t.Run("mid_turn_native_autocompact_defers_until_turn_end", func(t *testing.T) {

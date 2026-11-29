@@ -712,7 +712,7 @@
     window.WsDaemonGuide = {
       highlight: highlight,
       hooks: hooks,
-      internals: { emit: emit, slots: slots, scopes: scopes, ownLayer: ownLayer, ensureLayer: ensureLayer, placeLayer: placeLayer, syncHooks: syncHooks, clearSlot: clearSlot, renderChip: renderChip,
+      internals: { emit: emit, slots: slots, pad: DG_PAD, scopes: scopes, ownLayer: ownLayer, ensureLayer: ensureLayer, placeLayer: placeLayer, syncHooks: syncHooks, clearSlot: clearSlot, renderChip: renderChip,
         chip: function () { return chip; }, layer: function () { return layer; }, relayout: function () { hk("layout"); } },
       stats: function () {
         return { slots: slots.size, raf_pending: !!raf, raf_count: rafCount, monitor_active: monitor.active, hooks: monHooks.length, windows: winHooks.size };

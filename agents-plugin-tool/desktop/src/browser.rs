@@ -23,7 +23,16 @@
 //
 // A new child is built before the least recently used one is closed, so a failed
 // build costs no live page; for the moment of the build four exist.
+//
+// The worker drains what has queued up and applies only each child's latest
+// placement (batch.rs), and shows or hides a child only when that changes.
+// Hiding or closing a child gives keyboard input back to the dashboard webview
+// only while the window is already the key window (`chrome::refocus`): never a
+// window-level focus, which on macOS activates the app and orders the window
+// front, fighting a full-screen Space transition and stealing focus from other
+// apps.
 
+mod batch;
 mod guard;
 mod msg;
 mod platform;
@@ -71,6 +80,9 @@ const SETTLE: Duration = Duration::from_millis(350);
 const IDLE_TTL: Duration = Duration::from_secs(60);
 /// How often the worker looks for children past `IDLE_TTL`.
 const TICK: Duration = Duration::from_secs(5);
+/// The most queued jobs the worker takes in one batch, so the settled history
+/// moves and the idle sweep still run under a flood.
+const BATCH: usize = 256;
 
 pub struct Browser {
     connection: Arc<Connection>,
@@ -100,6 +112,22 @@ enum Job<R: Runtime> {
     Seen { id: String, label: String, change: Change },
     Flags { id: String, label: String, url: Option<String>, back: bool, forward: bool },
     CloseAll,
+}
+
+impl<R: Runtime> Job<R> {
+    /// What the job is to the coalescing of a batch (batch.rs).
+    fn slot(&self) -> batch::Slot {
+        match self {
+            Job::Request(_, Request::SetBounds { id, .. }) => batch::Slot::Bounds(id.clone()),
+            Job::Request(_, Request::SetVisible { id, visible }) => batch::Slot::Visible(id.clone(), *visible),
+            // An open evicts the least recently used child, and a placement
+            // touches its child: none may move across it, whichever child.
+            Job::Request(_, Request::Open { .. }) => batch::Slot::FenceAll,
+            Job::Request(_, request) => batch::Slot::Fence(request.id().to_owned()),
+            Job::CloseAll => batch::Slot::FenceAll,
+            Job::Seen { .. } | Job::Flags { .. } => batch::Slot::Free,
+        }
+    }
 }
 
 enum Change {
@@ -163,6 +191,8 @@ struct Child<R: Runtime> {
     forward: bool,
     rect: Placed,
     visible: bool,
+    /// The visibility last applied to the webview; `None` before the first.
+    shown: Option<bool>,
     /// Since when the child has been off screen; `None` while it is shown.
     idle_since: Option<Instant>,
 }
@@ -325,13 +355,18 @@ impl<R: Runtime> Worker<R> {
     }
 
     /// Runs the jobs in order, waking for a settled history move or the next
-    /// look at the idle children, whichever is first.
+    /// look at the idle children, whichever is first. What queued up meanwhile
+    /// is taken as one batch, its superseded placements dropped.
     fn run(mut self, inbox: Receiver<Job<R>>) {
         let mut sweep_at = Instant::now() + TICK;
         loop {
             let wake = self.due.iter().map(|due| due.0).min().map_or(sweep_at, |at| at.min(sweep_at));
             match inbox.recv_timeout(wake.saturating_duration_since(Instant::now())) {
-                Ok(job) => self.handle(job),
+                Ok(job) => {
+                    for job in batch::coalesce(drain(job, &inbox), Job::slot) {
+                        self.handle(job);
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
@@ -364,14 +399,20 @@ impl<R: Runtime> Worker<R> {
                 }
             }
             Job::CloseAll => {
-                let mut window = None;
+                let mut back = None;
                 for (_, child) in self.pool.drain() {
-                    window = Some(child.owner.window.clone());
+                    if child.shown == Some(true) {
+                        // Read before the first close of a shown child.
+                        let window = child.owner.window.clone();
+                        let focused = back.as_ref().map_or_else(|| chrome::was_focused(&window), |b: &(_, bool)| b.1);
+                        back = Some((window, focused));
+                    }
                     self.retire(child, "closed");
                 }
-                // Input returns to the dashboard once, not once per child.
-                if let Some(window) = window {
-                    chrome::focus(&window);
+                // Input returns to the dashboard once, not once per child, and
+                // only if a shown child could have held it.
+                if let Some((window, focused)) = back {
+                    chrome::refocus(&window, focused);
                 }
             }
         }
@@ -394,8 +435,12 @@ impl<R: Runtime> Worker<R> {
             Request::Close { id } => {
                 if self.owned(owner, &id).is_some() {
                     if let Some(child) = self.pool.remove(&id) {
+                        let was_shown = child.shown == Some(true);
+                        let focused = was_shown && chrome::was_focused(&owner.window);
                         self.retire(child, "closed");
-                        chrome::focus(&owner.window);
+                        if was_shown {
+                            chrome::refocus(&owner.window, focused);
+                        }
                     }
                 }
             }
@@ -465,14 +510,16 @@ impl<R: Runtime> Worker<R> {
                 forward: false,
                 rect,
                 visible,
+                shown: None,
                 idle_since: None,
             },
         );
         if let Some((_, oldest)) = evicted {
-            let was_shown = oldest.asked();
+            let was_shown = oldest.shown == Some(true);
+            let focused = was_shown && chrome::was_focused(&owner.window);
             self.retire(oldest, "evicted");
             if was_shown {
-                chrome::focus(&owner.window);
+                chrome::refocus(&owner.window, focused);
             }
         }
         if let Some(child) = self.pool.peek_mut(&id) {
@@ -544,9 +591,12 @@ impl<R: Runtime> Worker<R> {
     fn set_visible(&mut self, owner: &Owner<R>, id: &str, visible: bool) {
         if let Some(child) = self.owned(owner, id) {
             child.visible = visible;
-            apply_visibility(child, Instant::now());
-            if !visible {
-                chrome::focus(&owner.window);
+            // Only a child that was shown and now hides could have held input;
+            // the window's focus is read before the hide.
+            let hiding = child.shown == Some(true) && !child.asked();
+            let focused = hiding && chrome::was_focused(&owner.window);
+            if apply_visibility(child, Instant::now()) == Some(false) {
+                chrome::refocus(&owner.window, focused);
             }
         }
     }
@@ -667,16 +717,35 @@ fn say<R: Runtime>(owner: &Owner<R>, payload: Value) {
     let _ = owner.window.eval(state_script(&owner.origin, &payload));
 }
 
+/// Takes the jobs queued behind `first`, at most `BATCH` in all, without
+/// waiting for more.
+fn drain<T>(first: T, inbox: &Receiver<T>) -> Vec<T> {
+    let mut jobs = vec![first];
+    while jobs.len() < BATCH {
+        match inbox.try_recv() {
+            Ok(job) => jobs.push(job),
+            Err(_) => break,
+        }
+    }
+    jobs
+}
+
 /// Shows or hides the child as the dashboard asked, and starts or ends its
-/// time off screen.
-fn apply_visibility<R: Runtime>(child: &mut Child<R>, now: Instant) {
-    if child.asked() {
+/// time off screen. The webview is shown or hidden only when that changes:
+/// each call is a round trip to the main thread. Returns what was applied.
+fn apply_visibility<R: Runtime>(child: &mut Child<R>, now: Instant) -> Option<bool> {
+    let want = child.asked();
+    if want {
         child.idle_since = None;
-        let _ = child.webview.show();
     } else {
         child.idle_since.get_or_insert(now);
-        let _ = child.webview.hide();
     }
+    let change = batch::visibility_change(child.shown, want)?;
+    // Recorded only once applied, so a failure is tried again.
+    let applied = if change { child.webview.show() } else { child.webview.hide() };
+    applied.ok()?;
+    child.shown = Some(change);
+    Some(change)
 }
 
 /// Whether the user can see the window: not hidden (tray) and not minimized.
@@ -698,7 +767,17 @@ fn zoom_of<R: Runtime>(window: &WebviewWindow<R>) -> f64 {
         .map_or(1.0, |zoom| zoom.current())
 }
 
-/// Where the dashboard webview starts in its window, in logical pixels.
+/// Where the dashboard webview starts in its window, in logical pixels. On
+/// macOS it fills the window from its top-left, so the two blocking
+/// main-thread round trips of the reads are skipped on every placement.
+#[cfg(target_os = "macos")]
+fn offset_of<R: Runtime>(_window: &WebviewWindow<R>) -> (f64, f64) {
+    (0.0, 0.0)
+}
+
+/// Where the dashboard webview starts in its window, in logical pixels: below
+/// the Windows title strip.
+#[cfg(not(target_os = "macos"))]
 fn offset_of<R: Runtime>(window: &WebviewWindow<R>) -> (f64, f64) {
     let scale = window.scale_factor().unwrap_or(1.0);
     window

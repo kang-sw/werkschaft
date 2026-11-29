@@ -39,10 +39,11 @@ type ChildKeyStore interface {
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
 // session (Profile.Lead); ws-mcp's key store implements it.
 type LeadKeyStore interface {
-	// LeadRoot is root's canonical git root, where a lead key lives; it
-	// fails for a folder outside git.
+	// LeadRoot is root's canonical setup root, where a lead key lives: its
+	// git root, or a plain folder's canonical path when Git explicitly
+	// reports no repository; any other Git failure is an error.
 	LeadRoot(root string) (string, error)
-	// MintLead creates a parent-less lead key at root's canonical git root.
+	// MintLead creates a parent-less lead key at root's canonical setup root.
 	MintLead(root string) (string, error)
 	// EnsureLead keeps the lead key usable for its canonical root, as
 	// KeyStore.Ensure does for a conversation key.
@@ -65,7 +66,8 @@ type CompanionLeadKeyStore interface {
 
 // LeadSession is a terminal lead session as its ws key record describes it.
 type LeadSession struct {
-	// Key is the session's lead key and Root its canonical git root.
+	// Key is the session's lead key and Root its canonical setup root (a git
+	// root or a plain folder).
 	Key, Root string
 	// Harness is the harness that last logged in with the key, Session its
 	// own name for the conversation (a claude session id, a pi session

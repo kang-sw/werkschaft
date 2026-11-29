@@ -1,5 +1,30 @@
 {
   "schema": "ws-companion-marketplace/v1",
   "name": "Werkschaft official packs",
-  "packs": []
+  "owner": {
+    "name": "Werkschaft",
+    "url": "https://github.com/kang-sw/werkschaft"
+  },
+  "packs": [
+    {
+      "id": "hana",
+      "name": "Hana",
+      "version": "1.0.0",
+      "author": "Werkschaft",
+      "format": "vrm",
+      "description": "Official Werkschaft VRM 1.0 companion avatar (Hana).",
+      "url": "https://github.com/kang-sw/werkschaft/releases/download/companion-assets-v1/hana.zip",
+      "sha256": "21e595d4ef07d8223cc95f75c5cfb4d8338c2c2cc1119ca22bd18ed912ef5afb"
+    },
+    {
+      "id": "suho",
+      "name": "Suho",
+      "version": "1.0.0",
+      "author": "Werkschaft",
+      "format": "vrm",
+      "description": "Official Werkschaft VRM 1.0 companion avatar (Suho).",
+      "url": "https://github.com/kang-sw/werkschaft/releases/download/companion-assets-v1/suho.zip",
+      "sha256": "7bc4e7bb5491e0b6a6b093f3545547e107c18016829e3db236d7d89f6f0ebead"
+    }
+  ]
 }

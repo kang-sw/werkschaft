@@ -144,19 +144,78 @@ func (s *scrubber) scrub(text string) string {
 	if text == "" {
 		return text
 	}
-	text = sessionKeyArg.ReplaceAllStringFunc(text, func(m string) string {
-		sub := sessionKeyArg.FindStringSubmatch(m)
-		if strings.EqualFold(sub[2], "id") {
-			return m // already a reply-id handle ("id:<reply-id>")
-		}
-		return sub[1] + replyHandle(sub[2])
-	})
+	if mayHoldSessionKeyArg(text) {
+		text = replaceSessionKeyArgs(text)
+	}
 	for _, key := range s.keys {
 		if strings.Contains(text, key) {
 			text = strings.ReplaceAll(text, key, replyHandle(key))
 		}
 	}
 	return text
+}
+
+// mayHoldSessionKeyArg reports, with no false negative, whether text can hold
+// a sessionKeyArg match: every match starts with "session", an optional "_",
+// and "key", in any ASCII letter case. Under (?i) the regexp also folds 's' to
+// U+017F (ſ) and 'k' to U+212A (Kelvin sign), and the pattern's other letters
+// to nothing outside ASCII (TestSessionKeyArgFolds), so a text holding either
+// rune goes to the regexp too.
+func mayHoldSessionKeyArg(text string) bool {
+	fold := func(s, lower string) bool {
+		if len(s) < len(lower) {
+			return false
+		}
+		for i := range len(lower) {
+			// Every byte of lower is a letter: |0x20 matches its upper case alone.
+			if s[i]|0x20 != lower[i] {
+				return false
+			}
+		}
+		return true
+	}
+	high := false
+	for i := 0; i < len(text); i++ {
+		c := text[i]
+		if c >= utf8.RuneSelf {
+			high = true
+			continue
+		}
+		if c|0x20 != 's' || !fold(text[i:], "session") {
+			continue
+		}
+		j := i + len("session")
+		if j < len(text) && text[j] == '_' {
+			j++
+		}
+		if fold(text[j:], "key") {
+			return true
+		}
+	}
+	return high && (strings.Contains(text, "\u017f") || strings.Contains(text, "\u212a"))
+}
+
+// replaceSessionKeyArgs replaces each sessionKeyArg value with its reply-id
+// handle in one pass, keeping a value that already is one ("id:<reply-id>").
+func replaceSessionKeyArgs(text string) string {
+	matches := sessionKeyArg.FindAllStringSubmatchIndex(text, -1)
+	var b strings.Builder
+	last := 0
+	for _, m := range matches {
+		// m[4]:m[5] is the value; the name and separator before it stay.
+		value := text[m[4]:m[5]]
+		if strings.EqualFold(value, "id") {
+			continue
+		}
+		b.WriteString(text[last:m[4]])
+		b.WriteString(replyHandle(value))
+		last = m[5]
+	}
+	if last == 0 {
+		return text
+	}
+	b.WriteString(text[last:])
+	return b.String()
 }
 
 // ScrubSessionKeys is the live state's key scrub for browser-bound text the

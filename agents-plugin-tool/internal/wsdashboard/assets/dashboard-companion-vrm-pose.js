@@ -376,9 +376,9 @@
       -uYaw + tapL * 0.010 + swapSweep * 0.09,
       -uDrop - breath * 0.008 + swapActiveW * 0.02 + knockJoltW * 0.14
     ];
-    // Phone hold (solved on a generic VRM 1.0 rig): elbow tucked at the side, forearm
-    // raised so the palm (and the phone screen) faces the face at upper-chest height.
-    const lUpperPhone = [-0.58 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
+    // Keep the upper arm at the side and open the elbow to hold the screen
+    // forward and below the chin without bending the wrist farther.
+    const lUpperPhone = [-0.66 + thumbBob * 0.4, 0.85, -1.50 + thumbBob * 0.3];
     const lUpperTap = [-0.46 + tapGlassPulse * 0.35, -0.18, -0.84];
     const lUpper = [
       lerp(lerp(lUpperBase[0], lUpperPhone[0], phoneHoldW), lUpperTap[0], annoyedTapW),
@@ -395,7 +395,7 @@
     ];
 
     // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
-    const fFlex = 1.12 * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
+    const fFlex = (1.12 + 0.36 * (1 - phoneHoldW)) * activePoseBlend + sleepyW * 0.28 - glanceW * 0.10 - dizzyW * 0.16 - swapActiveW * 0.08;
     const fInward = 0.28 * activePoseBlend + sleepyW * 0.06;
     const fTwist = 0.16 * activePoseBlend;
 
@@ -404,7 +404,7 @@
       -(fFlex + tapL * 0.045 + knockJoltW * 0.18),
       -(fInward + tapL * 0.018 - swapSweep * 0.06)
     ];
-    const lLowerPhone = [1.53 + thumbBob, -(2.04 + thumbBob * 0.65), 0.42];
+    const lLowerPhone = [1.53 + thumbBob, -(1.72 + thumbBob * 0.65), 0.72];
     const lLowerTap = [0.22, -(1.56 + tapGlassPulse), -0.12];
     const lLower = [
       lerp(lerp(lLowerBase[0], lLowerPhone[0], phoneHoldW), lLowerTap[0], annoyedTapW),
@@ -555,7 +555,7 @@
   // Without vrm-variants.js the dive falls back to a plain vertical sink.
   const FLAT_SWAP = Object.freeze({ dx: 0, dz: 0, rx: 0, ry: 0, rz: 0, yaw: 0, wiggle: 0, roll: 0, eye: 0, sweep: 0, nod: 0, tuck: 0, settleYaw: 0, settleRoll: 0 });
   function evalSwapBeat(p) {
-    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH } = p;
+    const { forcedSwapOut, forcedSwapIn, outDur, inDur, settleDur, swapElapsed, swapDir, swapStartPose, gx, baseScale, baseVisH, lidDrop = 0 } = p;
     const totalDur = outDur + inDur + settleDur;
     const tSwap = forcedSwapOut ? outDur * 0.72 : (forcedSwapIn ? outDur + inDur * 0.34 : clamp(swapElapsed, 0, totalDur));
     const swapProgress = clamp(tSwap / totalDur, 0, 1);
@@ -563,7 +563,7 @@
     // the laptop sinks and heaves back on one side, so its path never jumps;
     // head/eye/sweep curves run on from the dive into the heave.
     const P = C.vrmVariants?.swapProfile?.(swapDir) || FLAT_SWAP;
-    const tr = { dx: P.dx * baseScale, dy: -baseVisH * SWAP_TROUGH_DEPTH, dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
+    const tr = { dx: P.dx * baseScale, dy: -Math.max(baseVisH * SWAP_TROUGH_DEPTH, lidDrop), dz: P.dz * baseScale, rx: P.rx, ry: P.ry, rz: P.rz };
     if (tSwap < outDur) {
       const u = clamp(tSwap / Math.max(0.05, outDur), 0, 1);
       const ant = u < SWAP_ANTICIPATION_END ? Math.sin((u / SWAP_ANTICIPATION_END) * Math.PI) : 0;
@@ -621,7 +621,7 @@
   }
 
   function evalKnockBeat(p) {
-    const { activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle, knockElapsed, knockDuration, gx } = p;
+    const { activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle, knockElapsed, knockDuration, gx, knockX, knockY } = p;
     if (activeKnockKind === "wakeup-jolt") {
       const env = forcedWakeupJolt ? 1.0 : Math.sin(clamp(knockElapsed / Math.max(0.2, knockDuration), 0, 1) * Math.PI);
       return {
@@ -640,12 +640,14 @@
         targetActionFxKind: "annoyed-tap", targetActionFxAlpha: env
       };
     }
-    const env = forcedKnockStartle ? 1.0 : Math.sin(clamp(knockElapsed / Math.max(0.2, knockDuration), 0, 1) * Math.PI);
+    const t = forcedKnockStartle ? 1.05 : 1.75 * knockElapsed / knockDuration;
+    const mix = easeOutCubic(t / 0.28) * easeInOutCubic((1.75 - t) / 0.35);
+    const eyeSmile = easeInOutCubic((t - 0.7) / 0.14) * easeInOutCubic((1.4 - t) / 0.14);
+    const x = knockX ?? gx * 0.6, y = knockY ?? 0;
     return {
-      wantHeadYaw: gx * 5 * DEG, wantHeadPitch: -3.0 * DEG * env, extraHeadRoll: -3.2 * DEG * env,
-      eyeYaw: gx * 8 * DEG, eyePitch: 3.0 * DEG,
-      exprOverlay: { mode: "knock-startle", surprised: 1.0, blink: 0.0, allowBlink: false },
-      targetActionFxKind: "knock-startle", targetActionFxAlpha: Math.max(0.25, env)
+      mix, wantHeadYaw: x * 13 * DEG, wantHeadPitch: y * 5 * DEG, extraHeadRoll: -x * 2 * DEG,
+      eyeYaw: x * 7 * DEG, eyePitch: -y * 4 * DEG,
+      exprOverlay: { mode: "knock-startle", eyeSmile }
     };
   }
 
@@ -662,6 +664,7 @@
     if (activePhoneStage === "pickup" || activePhoneStage === "typing") {
       return {
         targetOffset: { dx: -baseScale * 0.03, dy: -baseVisH * 0.032, dz: 0, rx: 1.8 * DEG, ry: 0, rz: 0 },
+        // Pickup cues blend into the live screen aim with the grip weight.
         wantHeadYaw: 10.5 * DEG, wantHeadPitch: 6.2 * DEG, extraHeadRoll: 5.4 * DEG,
         eyeYaw: 14.5 * DEG, eyePitch: -8.5 * DEG,
         exprOverlay: { mode: activePhoneStage === "typing" ? "phone-typing" : "phone-pickup", happy: 0.28, relaxed: 0.16, allowBlink: true }

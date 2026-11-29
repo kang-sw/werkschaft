@@ -111,8 +111,9 @@
 
     function applyAsymmetricProjection(rect) {
       if (!S.camera) return null;
-      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, S.camera.near || 0.08, S.camera.far || 25, BASE_FOV);
-      S.camera.fov = BASE_FOV;
+      const fov = S.avatar?.getCameraFraming().fov ?? BASE_FOV;
+      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, S.camera.near || 0.08, S.camera.far || 25, fov);
+      S.camera.fov = fov;
       S.camera.aspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
       if (S.camera.projectionMatrix && typeof S.camera.projectionMatrix.makePerspective === "function") {
         S.camera.projectionMatrix.makePerspective(f.left, f.right, f.top, f.bottom, f.near, f.far);
@@ -127,7 +128,7 @@
 
     function applyCanonicalSlotProjection() {
       if (!S.camera) return;
-      S.camera.fov = BASE_FOV;
+      S.camera.fov = S.avatar?.getCameraFraming().fov ?? BASE_FOV;
       S.camera.aspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
       if (typeof S.camera.updateProjectionMatrix === "function") S.camera.updateProjectionMatrix();
     }
@@ -346,7 +347,7 @@
       if (S.vrm && S.camera && S.projHeadVec && typeof S.projHeadVec.project === "function") {
         const cameraFraming = S.avatar.getCameraFraming();
         const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
-        const bustSpan = Math.max(0.18, cameraFraming.bustSpan || 0.27);
+        const bustSpan = Math.max(0.04, cameraFraming.bustSpan || 0.27);
         S.projHeadVec.set(cameraFraming.centerX || 0, cameraFraming.headY || 1.45, cameraFraming.headZ || 0);
         if (headNode) headNode.getWorldPosition(S.headPosVec ? (S.headPosVec.copy(S.projHeadVec), S.projHeadVec) : S.projHeadVec);
         S.projHeadVec.y += bustSpan * 0.24;
@@ -364,7 +365,7 @@
           const est = Math.abs(headY - topPx);
           if (Number.isFinite(est) && est > 12) headRadius = est;
         }
-        const crownWorldY = Math.max(worldY + bustSpan * 0.58, (cameraFraming.topY || 0) - bustSpan * 0.08);
+        const crownWorldY = Math.max(worldY + bustSpan * 0.58, (cameraFraming.topY || 0) - (cameraFraming.avatarSinkY || 0) - bustSpan * 0.08);
         S.projHeadVec.set(worldX, crownWorldY, worldZ).project(S.camera);
         if (Number.isFinite(S.projHeadVec.y)) {
           crownY = (-S.projHeadVec.y * 0.5 + 0.5) * h;

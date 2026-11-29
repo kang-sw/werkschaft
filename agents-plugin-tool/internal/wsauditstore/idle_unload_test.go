@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,16 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsaudit"
 )
+
+// handleClosed reports whether f's OS handle was released by Close, with the
+// error Stat returned. Unix Stat checks the File first and reports
+// os.ErrClosed; Windows Stat skips that check and calls GetFileType on the
+// handle, which Close has already replaced with InvalidHandle, so it fails with
+// "The handle is invalid" instead. Fd exposes that sentinel directly.
+func handleClosed(f *os.File) (bool, error) {
+	_, err := f.Stat()
+	return errors.Is(err, os.ErrClosed) || runtime.GOOS == "windows" && f.Fd() == ^uintptr(0), err
+}
 
 func isRingLoaded(t *testing.T, s *Store, session string) bool {
 	t.Helper()
@@ -86,8 +97,8 @@ func TestIdleTTLUnloadsIdleUnpinnedRingsOnly(t *testing.T) {
 	if s1Ring.file != nil {
 		t.Fatal("s1 ring still references segment *os.File after idle unload")
 	}
-	if _, err := s1File.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("s1 segment file was not closed on idle unload: Stat err = %v, want os.ErrClosed", err)
+	if closed, err := handleClosed(s1File); !closed {
+		t.Fatalf("s1 segment file was not closed on idle unload: Stat err = %v, want a closed handle", err)
 	}
 	if !isRingLoaded(t, s, "s2") {
 		t.Fatal("s2 was unloaded despite recent Recover activity")
@@ -544,8 +555,8 @@ func TestColdTombstoneRemoveRingLeavesNoOpenHandle(t *testing.T) {
 		if !wasClosed {
 			t.Fatalf("cold-tombstone segment handle %s was never passed to closeFile", f.Name())
 		}
-		if _, err := f.Stat(); !errors.Is(err, os.ErrClosed) {
-			t.Fatalf("cold-tombstone segment handle %s still open: Stat err = %v, want os.ErrClosed", f.Name(), err)
+		if closed, err := handleClosed(f); !closed {
+			t.Fatalf("cold-tombstone segment handle %s still open: Stat err = %v, want a closed handle", f.Name(), err)
 		}
 	}
 	if isRingLoaded(t, s2, "old") {

@@ -35,6 +35,13 @@ class El {
     this.parentNode = null;
     this.offsetWidth = 120;
     this.offsetHeight = 30;
+    this.anims = [];
+  }
+  // A WAAPI stand-in: records frames and options; finish() fires onfinish.
+  animate(frames, opts) {
+    const a = { frames, opts, cancelled: false, onfinish: null, cancel() { this.cancelled = true; }, finish() { if (this.onfinish) this.onfinish(); } };
+    this.anims.push(a);
+    return a;
   }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
   remove() {
@@ -84,11 +91,16 @@ function clock() {
   };
 }
 
+// Tracked target projections (slot.last) the stub core reports per selector.
+const RECTS = { "#one": [100, 100, 150, 32], "#two": [800, 600, 200, 40], "#three": [400, 300, 150, 32], "#twin": [103, 102, 150, 32] };
+
 // rig builds the stubbed guide core and loads dashboard-daemon-guide-steps.js.
-function rig() {
+function rig(opts) {
+  opts = opts || {};
   const clk = clock();
   const states = [];
   const doc = {
+    hidden: !!opts.hidden,
     listeners: {},
     createElement: (t) => new El(t),
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
@@ -109,6 +121,7 @@ function rig() {
     ensureLayer: () => layer,
     placeLayer: () => { layerOps++; },
     syncHooks: () => {},
+    chip: () => (opts.chip ? { hidden: false, getBoundingClientRect: () => opts.chip } : null),
     clearSlot(id, reason) {
       const slot = slots.get(id);
       if (!slot) return 0;
@@ -135,13 +148,16 @@ function rig() {
       shows.push({ id, selector: params.target && params.target.selector, comment: params.comment });
       const slot = slots.get(id) || { id, spot: layer.appendChild(Object.assign(new El("div"), { className: "dg-spot" })), card: layer.appendChild(Object.assign(new El("div"), { className: "dg-card" })) };
       slots.set(id, slot);
+      const r = RECTS[params.target && params.target.selector] || [10, 10, 50, 20];
+      slot.spot.hidden = false;
+      slot.last = { x: r[0], y: r[1], width: r[2], height: r[3], visible: true };
       return { payload: { visible: true } };
     }
   };
   class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
   const ctx = {
     shell: true, daemonBridgeEnabled: true, doc, wsT, CustomEvent,
-    window: { WsDaemonGuide: G, innerWidth: 1000, innerHeight: 800 },
+    window: { WsDaemonGuide: G, innerWidth: 1000, innerHeight: 800, matchMedia: (q) => ({ matches: !!opts.reduced && /prefers-reduced-motion: reduce/.test(q) }) },
     setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout
   };
   vm.runInNewContext(read("dashboard-daemon-guide-steps.js"), ctx, { filename: "dashboard-daemon-guide-steps.js" });
@@ -614,13 +630,189 @@ test("every locale ships the guide HUD labels", () => {
   for (const k of used) assert.ok(en[k], k + " missing from the English table");
 });
 
+// ---- step flight -------------------------------------------------------------
+const flights = (r) => r.layer.all("dg-step-flight");
+const tour3 = (r) => r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }, { target: sel("#two") }, { target: sel("#three") }] });
+const box = (sel) => { const [x, y, w, h] = RECTS[sel]; return { x: x - 4, y: y - 4, w: w + 8, h: h + 8 }; };
+const tx = (b) => "translate3d(" + b.x + "px," + b.y + "px,0)";
+function assertMotionOnly(a) {
+  assert.ok(Number.isFinite(a.opts.duration) && a.opts.duration > 0 && a.opts.duration <= 400, "finite duration " + a.opts.duration);
+  assert.ok(a.opts.iterations === undefined || Number.isFinite(a.opts.iterations), "finite iterations");
+  for (const f of a.frames) for (const k of Object.keys(f)) assert.ok(["transform", "opacity", "offset", "easing"].includes(k), "keyframe animates " + k);
+}
+function assertFlight(r, from, to) {
+  const fl = flights(r);
+  assert.equal(fl.length, 1, "exactly one flight node");
+  assert.equal(fl[0].attrs["aria-hidden"], "true");
+  const beam = fl[0].find("dg-step-beam"), flare = fl[0].find("dg-step-flare");
+  assert.ok(beam && flare, "beam and landing flare");
+  const a = beam.anims[0];
+  assertMotionOnly(a);
+  assert.equal(a.frames[0].transform, tx(from) + " scale(" + from.w / to.w + "," + from.h / to.h + ")", "starts on the previous spot rect");
+  assert.equal(a.frames.at(-1).transform, tx(to) + " scale(1,1)", "lands on the new spot rect");
+  assert.equal(a.frames[0].easing, "cubic-bezier(0.22, 1, 0.36, 1)");
+  assert.equal(a.frames.at(-1).opacity, 0, "hands off to the real spotlight");
+  assert.equal(beam.style.width, to.w + "px");
+  assert.equal(beam.style.height, to.h + "px");
+  const f = flare.anims[0];
+  assertMotionOnly(f);
+  assert.ok(f.opts.delay > 0 && f.opts.delay < a.opts.duration, "the flare settles as the flight lands");
+  assert.ok(f.opts.delay + f.opts.duration <= 520, "the whole transition stays brief");
+  assert.ok(f.frames.every((k) => k.transform.startsWith(tx(to))), "the flare rings the new target");
+  return { root: fl[0], beam: a, flare: f };
+}
+
+test("Next and Previous fly a WAAPI ring from the previous spotlight rect into the new one", () => {
+  const r = rig();
+  tour3(r);
+  const pending = r.clk.pending();
+  hud(r).find("dg-hud-next").click();
+  assert.equal(r.shows.at(-1).selector, "#two", "the spotlight still moves synchronously");
+  const n1 = assertFlight(r, box("#one"), box("#two"));
+  assert.deepEqual({ ...r.G.flight() }, { kind: "fly", anims: 2 });
+  assert.equal(r.clk.pending(), pending, "the flight arms no timer");
+  n1.flare.finish();
+  assert.equal(flights(r).length, 0, "the node is removed when the flare ends");
+  assert.equal(n1.root.parentNode, null);
+  assert.equal(r.G.flight(), null);
+
+  hud(r).find("dg-hud-prev").click();
+  assert.equal(r.shows.at(-1).selector, "#one");
+  const p = assertFlight(r, box("#two"), box("#one"));
+  p.beam.finish(); // the beam ending first leaves the flare running
+  assert.equal(flights(r).length, 1);
+  p.flare.finish();
+  assert.equal(flights(r).length, 0);
+  assert.equal(r.clk.pending(), pending);
+});
+
+test("tour start flies from the monitor chip, else a top-center point, into step 0", () => {
+  const chip = { left: 420, top: 6, width: 160, height: 28 };
+  const r = rig({ chip });
+  tour3(r);
+  const pending = r.clk.pending();
+  const e = assertFlight(r, { x: 420, y: 6, w: 160, h: 28 }, box("#one"));
+  assert.equal(r.shows.length, 1, "step 0 is shown once, no double trigger");
+  assert.equal(r.clk.pending(), pending, "no timer armed");
+  e.flare.finish();
+  assert.equal(flights(r).length, 0);
+
+  const f = rig({ chip: { left: 0, top: 0, width: 0, height: 0 } });
+  tour3(f);
+  assertFlight(f, { x: 488, y: 8, w: 24, h: 24 }, box("#one"));
+  const s = rig();
+  s.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }] });
+  assertFlight(s, { x: 488, y: 8, w: 24, h: 24 }, box("#one"));
+  // an immediate Next or dismissal cancels the entry flight without leaks
+  const n = flights(s)[0];
+  s.G.highlight({ action: "clear_all" });
+  assert.equal(n.parentNode, null);
+  assert.equal(s.layer.children.length, 0);
+  assert.equal(s.G.flight(), null);
+  const t = rig({ chip });
+  tour3(t);
+  const first = flights(t)[0];
+  hud(t).find("dg-hud-next").click();
+  assert.equal(first.parentNode, null);
+  assert.equal(flights(t).length, 1);
+  hud(t).find("dg-hud-close").click();
+  assert.equal(t.layer.children.length, 0);
+  for (const opts of [{ reduced: true, chip }, { hidden: true, chip }]) {
+    const q = rig(opts);
+    tour3(q);
+    assert.equal(flights(q).length, 0);
+    assert.equal(q.shows.at(-1).selector, "#one", "step 0 still shows");
+  }
+});
+
+test("rapid Next / Previous cancels the prior flight and teardown leaves no node", () => {
+  const r = rig();
+  tour3(r);
+  const h = hud(r);
+  h.find("dg-hud-next").click();
+  const a = flights(r)[0];
+  h.find("dg-hud-next").click();
+  assert.equal(flights(r).length, 1, "a newer step replaces the flight");
+  assert.equal(a.parentNode, null, "the old node is gone at once");
+  assert.ok(a.find("dg-step-beam").anims.concat(a.find("dg-step-flare").anims).every((x) => x.cancelled && x.onfinish === null));
+  assertFlight(r, box("#two"), box("#three"));
+  h.find("dg-hud-prev").click();
+  assert.equal(flights(r).length, 1);
+  const last = assertFlight(r, box("#three"), box("#two"));
+  h.find("dg-hud-close").click();
+  assert.equal(flights(r).length, 0, "dismissal removes the flight immediately");
+  assert.equal(last.root.parentNode, null);
+  assert.ok(last.beam.cancelled && last.flare.cancelled);
+  assert.equal(r.G.flight(), null);
+  assert.equal(r.layer.children.length, 0, "zero orphan nodes");
+
+  const c = rig();
+  tour3(c);
+  hud(c).find("dg-hud-next").click();
+  c.G.highlight({ action: "clear_all" });
+  assert.equal(c.layer.children.length, 0, "clear_all drops the flight");
+
+  const f = rig();
+  tour3(f);
+  hud(f).find("dg-hud-next").click();
+  hud(f).find("dg-hud-next").click();
+  hud(f).find("dg-hud-finish").click();
+  assert.equal(f.layer.children.length, 0, "finishing drops the flight");
+
+  const p = rig();
+  p.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }, { target: sel("#two"), interaction: "click", next_prep_message: "…" }] });
+  hud(p).find("dg-hud-next").click();
+  assert.equal(flights(p).length, 1);
+  p.hooks.targetClick(p.slots.get("g"), { clientX: 1, clientY: 1 });
+  assert.equal(flights(p).length, 0, "prep releases the flight with the spotlight");
+
+  const m = rig();
+  tour3(m);
+  hud(m).find("dg-hud-next").click();
+  m.G.failSelector = "#three";
+  hud(m).find("dg-hud-next").click();
+  assert.equal(m.layer.children.length, 0, "a missing target ends the script and the flight");
+});
+
+test("a near-identical rect plays only the landing flare; reduced motion and a hidden page spawn nothing", () => {
+  const r = rig();
+  r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }, { target: sel("#twin") }] });
+  hud(r).find("dg-hud-next").click();
+  const fl = flights(r);
+  assert.equal(fl.length, 1);
+  assert.equal(fl[0].find("dg-step-beam"), null, "no flight under the 8px center delta");
+  const f = fl[0].find("dg-step-flare").anims[0];
+  assertMotionOnly(f);
+  assert.equal(f.opts.delay, 0, "the focus pulse plays at once");
+  assert.equal(r.G.flight().kind, "land");
+
+  for (const opts of [{ reduced: true }, { hidden: true }]) {
+    const q = rig(opts);
+    tour3(q);
+    hud(q).find("dg-hud-next").click();
+    hud(q).find("dg-hud-prev").click();
+    assert.equal(q.shows.at(-1).selector, "#one", "steps still advance");
+    assert.equal(flights(q).length, 0, JSON.stringify(opts) + " spawns 0 flight nodes");
+    assert.equal(q.G.flight(), null);
+  }
+});
+
 test("the new guide assets honor the shared performance and ordering rules", () => {
   const steps = read("dashboard-daemon-guide-steps.js");
   const css = read("dashboard-daemon-guide-steps.css") + read("dashboard-companion-guide.css");
   assert.ok(!/innerHTML|insertAdjacentHTML/.test(steps), "text only");
   assert.ok(!/requestAnimationFrame\(/.test(steps), "no frame loop");
+  assert.ok(!/setInterval/.test(steps), "no polling loop");
   assert.ok(!/infinite/.test(css), "animations are finite");
   assert.ok(/prefers-reduced-motion/.test(css));
+  const stepsCSS = read("dashboard-daemon-guide-steps.css");
+  for (const kf of stepsCSS.matchAll(/@keyframes [\w-]+ \{([\s\S]*?)\n\}/g)) {
+    for (const prop of kf[1].matchAll(/([a-z-]+):/g)) assert.ok(prop[1] === "opacity" || prop[1] === "transform", "keyframe animates " + prop[1]);
+  }
+  const rm = stepsCSS.slice(stepsCSS.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(rm.slice(0, rm.indexOf("\n}\n")), /\.dg-step-flight \{ display: none; \}/, "reduced motion hides the step flight");
+  assert.match(steps, /prefers-reduced-motion: reduce/, "reduced motion skips the flight in JS too");
+  assert.ok(/\.dg-step-flight \{[^}]*pointer-events: none/.test(stepsCSS), "the flight is never a click target");
   const pages = fs.readFileSync(path.join(__dirname, "..", "pages.go"), "utf8");
   assert.ok(pages.indexOf('"dashboard-daemon-guide-steps.js"') > pages.indexOf('"dashboard-daemon-guide.js"'));
   assert.ok(pages.includes('"dashboard-companion-guide.js"') && pages.includes('"dashboard-companion-guide.css"'));

@@ -273,6 +273,24 @@ test('a paste event with the OS clipboard files uploads them; the explorer copy 
   D.clearClip();
 });
 
+test('an upload that finishes after the explorer closed neither toasts nor refreshes', async () => {
+  const h = await explorer({});
+  const D = h.win.WsFilesDnd;
+  D.clearClip();
+  h.row('dir').fire('click', {});
+  h.row('dir').focus();
+  h.doc.fire('paste', { target: h.row('dir'), clipboardData: { items: [item(fileEntry('late.png', 4))] } });
+  await settle();
+  const req = h.nextReq('upload');
+  h.instance.destroy();
+  const toasts = h.toasts.length, requests = h.requests.length;
+  req.resolve({ ok: true, status: 200, text: () => Promise.resolve('{"done":1,"renamed":0}') });
+  await settle();
+  assert.equal(h.toasts.length, toasts, 'no toast after destroy');
+  assert.equal(h.requests.length, requests, 'no refresh after destroy');
+  D.clearClip();
+});
+
 function dragRow(h, name) {
   const dt = { data: {}, effectAllowed: '', setData(t, v) { this.data[t] = v; } };
   h.row(name).fire('dragstart', { dataTransfer: dt });

@@ -43,8 +43,15 @@ if [[ "$1" == list ]]; then
     example/internal/wsledger/child \
     example/internal/wstrackerhost \
     example/internal/wswhiteboard
+elif [[ "$1" == env ]]; then
+  echo
 elif [[ "$2" == -list ]]; then
   printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX "ok $4"
+elif [[ "$2" == -c ]]; then
+  # A fake test binary: print where it runs and what it was passed.
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "bin:${PWD##*/}" "$@"\n' > "$4"
+  chmod +x "$4"
+  printf 'build:%s\n' "${@:5}"
 else
   printf '%s\n' "$@"
 fi
@@ -157,6 +164,26 @@ fi
 		}
 	}
 
+	// A regex over CI_TEST_SHARD_MAX_RUN_BYTES compiles once and runs the
+	// binary from the package directory in batches that each fit the cap,
+	// with build flags kept for the compile and test flags translated.
+	if err := os.MkdirAll(filepath.Join(root, "internal", "wsdashboard"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
+	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
+	wantBatched := []string{
+		"build:-count=1", "build:-timeout", "build:30m", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=30m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
+		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
+		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=30m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(TestD)$",
+	}
+	if !reflect.DeepEqual(got, wantBatched) {
+		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
+	}
+	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "")
+
 	// Self-check verify mode must pass on the synthetic module.
 	if out := run("verify"); len(out) == 0 || !strings.HasPrefix(out[0], "OK:") {
 		t.Fatalf("verify output = %q, want OK summary", out)
@@ -167,27 +194,33 @@ fi
 	if err != nil {
 		t.Fatal(err)
 	}
-	wfText := string(workflow)
-	for _, entry := range []string{
-		`{ os: ubuntu-latest, shard: mcp, args: "mcp" }`,
-		`{ os: ubuntu-latest, shard: wsdashboard-0, args: "wsdashboard 0 2" }`,
-		`{ os: ubuntu-latest, shard: wsdashboard-1, args: "wsdashboard 1 2" }`,
-		`{ os: ubuntu-latest, shard: rest-0, args: "rest 0 3" }`,
-		`{ os: ubuntu-latest, shard: rest-1, args: "rest 1 3" }`,
-		`{ os: ubuntu-latest, shard: rest-2, args: "rest 2 3" }`,
-		`{ os: windows-latest, shard: mcp-0, args: "mcp 0 4" }`,
-		`{ os: windows-latest, shard: mcp-1, args: "mcp 1 4" }`,
-		`{ os: windows-latest, shard: mcp-2, args: "mcp 2 4" }`,
-		`{ os: windows-latest, shard: mcp-3, args: "mcp 3 4" }`,
-		`{ os: windows-latest, shard: wsdashboard-0, args: "wsdashboard 0 2" }`,
-		`{ os: windows-latest, shard: wsdashboard-1, args: "wsdashboard 1 2" }`,
-		`{ os: windows-latest, shard: rest-0, args: "rest 0 3" }`,
-		`{ os: windows-latest, shard: rest-1, args: "rest 1 3" }`,
-		`{ os: windows-latest, shard: rest-2, args: "rest 2 3" }`,
-	} {
-		if !strings.Contains(wfText, entry) {
-			t.Fatalf("ws-mcp-ci.yml missing matrix entry %s", entry)
+	// The test-matrix job selects from a JSON array in full_matrix='[...]'.
+	_, matrixText, ok := strings.Cut(string(workflow), "full_matrix='")
+	if matrixText, _, ok = strings.Cut(matrixText, "'"); !ok {
+		t.Fatal("ws-mcp-ci.yml has no full_matrix='[...]' JSON array")
+	}
+	type matrixEntry struct{ OS, Shard, Args string }
+	var gotMatrix []matrixEntry
+	if err := json.Unmarshal([]byte(matrixText), &gotMatrix); err != nil {
+		t.Fatalf("ws-mcp-ci.yml full_matrix is not JSON: %v\n%s", err, matrixText)
+	}
+	var wantMatrix []matrixEntry
+	for _, runner := range []string{"ubuntu-latest", "windows-latest"} {
+		mcpShards := []string{"mcp"}
+		if runner == "windows-latest" {
+			mcpShards = []string{"mcp 0 4", "mcp 1 4", "mcp 2 4", "mcp 3 4"}
 		}
+		for _, args := range append(mcpShards, "wsdashboard 0 2", "wsdashboard 1 2", "rest 0 3", "rest 1 3", "rest 2 3") {
+			f := strings.Fields(args)
+			shard := f[0]
+			if len(f) == 3 {
+				shard += "-" + f[1]
+			}
+			wantMatrix = append(wantMatrix, matrixEntry{runner, shard, args})
+		}
+	}
+	if !reflect.DeepEqual(gotMatrix, wantMatrix) {
+		t.Fatalf("ws-mcp-ci.yml full_matrix = %+v, want %+v", gotMatrix, wantMatrix)
 	}
 
 	t.Setenv("FAIL_LIST", "1")

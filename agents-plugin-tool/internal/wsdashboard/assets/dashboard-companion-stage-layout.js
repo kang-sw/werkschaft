@@ -94,6 +94,14 @@
     // A touch/pen lift fires pointerup, pointerout and pointerleave before that
     // click, so none of them may disarm the press.
     const isLift = event => !!event?.pointerType && event.pointerType !== "mouse";
+    const stamp = e => e.timeStamp ?? performance.now(), drift = (e, d) => Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    // Touch adjustment moves only the click: the press's own pointer drifting
+    // >6px is a drag. A release refreshes the press's short lifetime.
+    function trackDown(event, up) {
+      const d = bodyDown;
+      if (!d || (d.id != null && event.pointerId !== d.id)) return;
+      if (drift(event, d) > 6) bodyDown = null; else if (up) d.at = stamp(event);
+    }
     function setBodyHit(on, keepDown) {
       if (!on && !keepDown) bodyDown = null;
       const next = on ? "1" : "0";
@@ -580,40 +588,11 @@
       invalidated();
     }
 
-    // Cosmetic glass knock; fxX/fxY undefined (keyboard) centers the FX.
-    function knockBody(fxX, fxY) {
-      const co = S.rig?.getCoLeadState?.();
-      const isSleepy = S.beat?.expression === "idle_doze" || co?.mode === "sleepy" || co?.sleepyWeight > 0.35 ||
-        S.latestPhoneSnap?.state === "laptop_sleepy";
-      const res = S.rig?.triggerKnock?.({ sleepy: isSleepy });
-      const label = res?.wokeFromSleepy
-        ? tOr("js.companion.knock.wakeup", "화들짝!")
-        : res?.kind === "annoyed_tap"
-          ? tOr("js.companion.knock.annoyed", "콕!")
-          : tOr("js.companion.knock.cue", "톡톡");
-      deps.signals.spawnKnockFx(fxX, fxY, label);
-      // The knock write route is loopback-only: a remote viewer (Brain
-      // refused) or a daemon that already answered 401/403/404 skips it.
-      if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
-        fetch("/api/companion/knock", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
-            count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
-          })
-        }).then(r => {
-          if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
-        }).catch(() => {});
-      }
-    }
-
     // A body click both knocks and toggles the messenger, on open and close alike.
     function activateBody(fxX, fxY) {
       controls.close();
       deps.markVrmActivity();
-      knockBody(fxX, fxY);
+      deps.signals.knockBody(fxX, fxY);
       window.WsCompanionMessenger?.toggle?.(S.character);
       deps.schedule();
     }
@@ -682,6 +661,7 @@
         S.cursor.x = event.clientX;
         S.cursor.y = event.clientY;
         trackVrmPointerMove(event);
+        trackDown(event);
         setCompanionHover(isCompanionTarget(event.target) || isPointInCompanionSlot(event.clientX, event.clientY));
         if (deps.isVrm() && S.vrmRailVisible) {
           const area = syncBodyHit(event.clientX, event.clientY, event.target);
@@ -701,7 +681,7 @@
         syncBodyHit(event.clientX, event.clientY, event.target);
         // A tap on the body itself is armed too: its lift drops the hover, so
         // the click may land on the row beneath instead of the body.
-        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY };
+        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY, lift: isLift(event), id: event.pointerId, at: stamp(event) };
       }, { ...S.options, capture: true, passive: true });
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
@@ -709,19 +689,25 @@
       S.doc.addEventListener("click", event => {
         const down = bodyDown;
         bodyDown = null;
-        if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
-        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
-        if (hitTestVrmPoint(event.clientX, event.clientY) !== "character") return;
+        // A keyboard click (detail 0) or a stale press is never the body's.
+        if (!down || event.detail === 0 || stamp(event) - down.at > 600 || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
+        // Touch adjustment snaps a tap's click onto a nearby rail control's
+        // center, so a lift is judged at its press; a mouse >6px is a drag.
+        if (drift(event, down) > (down.lift ? 48 : 6)) return;
+        const x = down.lift ? down.x : event.clientX, y = down.lift ? down.y : event.clientY;
+        if (hitTestVrmPoint(x, y) !== "character") return;
         event.preventDefault();
         event.stopPropagation();
-        activateBody(event.clientX, event.clientY);
+        activateBody(x, y);
       }, { ...S.options, capture: true });
       // A touch has no hover to leave: release the silhouette on lift so the
       // next swipe over it scrolls #rlist (the tap's click still routes).
       S.doc.addEventListener("pointerup", event => {
         finishVrmPointerUp(event);
+        trackDown(event, true);
         if (isLift(event)) setBodyHit(false, true);
       }, { ...S.options, passive: true });
+      S.doc.addEventListener("contextmenu", () => { bodyDown = null; }, S.options);
       S.doc.addEventListener("pointercancel", event => {
         cancelVrmPointer(event);
         if (isLift(event)) setBodyHit(false);
@@ -776,7 +762,7 @@
         const x = event?.clientX, y = event?.clientY;
         // Enter/Space and element.click() report detail 0 and may carry no
         // coordinates: they activate the body without hit-testing.
-        const keyboard = !ptr && (event?.detail === 0 || !Number.isFinite(x) || !Number.isFinite(y) || (x === 0 && y === 0));
+        const keyboard = !ptr && (event?.detail === 0 || !Number.isFinite(x) || !Number.isFinite(y));
         let area = keyboard ? "character" : (ptr ? ptr.downArea : hitTestVrmPoint(x, y));
         if (!keyboard && activeVrmRenderMode() === "roam" && typeof S.rig?.raycastAt === "function") {
           area = S.rig.raycastAt(x, y)?.hit ? "character" : null;

@@ -306,6 +306,21 @@ const noteOversizeThreshold = 300
 // irreducible sub-300-byte pointer passes the threshold naturally instead of
 // needing a keep-the-full-text escape hatch.
 func noteOversizeChallengeFor(layer wsnote.Layer) string {
+	return noteOversizeChallengeForMode(layer, false)
+}
+
+// noteOversizeChallengeForMode is noteOversizeChallengeFor with the plain-folder
+// variant: a folder with no Git repository has nothing to gitignore, so its
+// worktree and clone advice drops the Git-only "gitignored" phrasing.
+func noteOversizeChallengeForMode(layer wsnote.Layer, plain bool) string {
+	if plain {
+		switch layer {
+		case wsnote.LayerWorktree:
+			return "Large note (≥300 bytes; saved). Prefer: move the detail into a local doc (e.g. a sibling *.local.md) and keep a <300-byte relative pointer here, or erase. Not mute."
+		case wsnote.LayerClone:
+			return "Large note (≥300 bytes; saved). Prefer: allocate a doc via path.generate(kind: \"clone\", stem: ...), write the detail there, and keep the returned absolute path (never relative) as a <300-byte pointer here, or erase. Not mute."
+		}
+	}
 	switch layer {
 	case wsnote.LayerRepo:
 		return "Large note (≥300 bytes; saved). Prefer: move the detail into a ticket or a tracked manual and keep a <300-byte relative pointer here, or erase. Not mute."
@@ -387,7 +402,11 @@ func (s *Server) handleNoteWrite(id json.RawMessage, args map[string]any, meta m
 		// three call sites that don't need the layer value).
 		layer, layerErr := noteLayerArg(tool, args)
 		if layerErr == nil {
-			text += "\n" + noteOversizeChallengeFor(layer)
+			plain := false
+			if root, rootErr := s.resolveToolRoot(args, meta); rootErr == nil {
+				plain = s.rootIsPlain(root)
+			}
+			text += "\n" + noteOversizeChallengeForMode(layer, plain)
 		}
 	}
 	return toolTextResponse(id, text, nil)

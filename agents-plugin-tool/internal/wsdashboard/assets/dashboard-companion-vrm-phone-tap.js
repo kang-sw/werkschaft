@@ -15,7 +15,7 @@
   // All scratch is preallocated: apply() allocates nothing per frame.
   const DEG = Math.PI / 180, TAU = Math.PI * 2;
   const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
-  const TAP = Object.freeze({ approach: 46 * DEG, maxBend: 34 * DEG, clear: 0.16, lift: 0.18, tipExt: 0.85, foreTwist: 0.55, rate: 10.4, su: 0.9, sv: 0.57,
+  const TAP = Object.freeze({ approach: 42 * DEG, maxBend: 34 * DEG, clear: 0.11, lift: 0.18, tipExt: 0.85, foreTwist: 0.55, rate: 10.4, su: 0.9, sv: 0.57,
     au: 0.24, av: 0.72, du: 0.14, dv: 0.07, rf: 0.11, keep: 0.42, settle: 6 });
 
   function createPhoneTapArm(THREE) {
@@ -253,5 +253,116 @@
     return { apply, stats, TAP };
   }
 
-  C.vrmPhoneTap = { createPhoneTapArm, TAP };
+  function createPhoneGaze(THREE) {
+    const center = new THREE.Vector3(), scan = new THREE.Vector3();
+    const sight = new THREE.Vector3(), eye = new THREE.Vector3();
+    const parentWorld = new THREE.Quaternion(), pose = new THREE.Quaternion(), aim = new THREE.Quaternion();
+    const neckUndo = new THREE.Quaternion(), rawParent = new THREE.Quaternion();
+    const euler = new THREE.Euler(0, 0, 0, "YXZ");
+    const maxYaw = 42 * DEG, minPitch = -24 * DEG, maxPitchDown = 22 * DEG;
+    const finite = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+    let yaw = 0, pitch = 0;
+    const forwardSign = vrm => vrm.meta?.metaVersion === "0" ? -1 : 1;
+
+    function angles(head, left, right, parent, sign) {
+      if (left && right) left.getWorldPosition(sight).lerp(right.getWorldPosition(eye), 0.5);
+      else (left || right || head).getWorldPosition(sight);
+      parent.getWorldQuaternion(parentWorld);
+      sight.subVectors(center, sight).applyQuaternion(parentWorld.invert());
+      if (!finite(sight) || sight.lengthSq() < 1e-8) return false;
+      yaw = Math.atan2(sign * sight.x, sign * sight.z);
+      pitch = Math.atan2(-sight.y, Math.hypot(sight.x, sight.z));
+      return true;
+    }
+
+    function eyeDownLimit(applier) {
+      // Keep the iris in the eye opening on rigs with generous look-down maps.
+      const degrees = applier?.rangeMapVerticalDown?.outputScale;
+      return clamp(degrees, 0, 12) * DEG;
+    }
+
+    function headPitch(eyeLimit) {
+      return clamp(pitch - Math.min(Math.max(pitch * 0.62, 0), eyeLimit), minPitch, maxPitchDown);
+    }
+
+    function apply(vrm, readScreen, target, hold, elapsed) {
+      if (!(hold > 0) || !target || !readScreen?.(center) || !finite(center)) return false;
+      const humanoid = vrm?.humanoid;
+      const head = humanoid?.getNormalizedBoneNode?.("head");
+      if (!head?.parent) return false;
+      const neck = humanoid.getNormalizedBoneNode("neck");
+      const left = humanoid.getNormalizedBoneNode("leftEye"), right = humanoid.getNormalizedBoneNode("rightEye");
+      const sign = forwardSign(vrm);
+      const neckParent = head.parent === neck ? neck.parent : null;
+      const parent = neckParent || head.parent;
+      const w = Math.min(hold, 1);
+      if (!angles(head, left, right, parent, sign)) return false;
+      const applier = vrm.lookAt?.applier;
+      // Bone maps specify degrees. Expression maps specify blendshape weights.
+      const downLimit = applier?.constructor.type === "bone" ? eyeDownLimit(applier) : NaN;
+      const eyeLimit = Number.isFinite(downLimit) ? downLimit : 8 * DEG;
+      pose.copy(head.quaternion);
+      aim.copy(pose);
+      if (neckParent) aim.premultiply(neck.quaternion);
+      const roll = euler.setFromQuaternion(aim).z;
+      neckUndo.identity();
+      if (neckParent) {
+        const neckYaw = clamp(yaw, -maxYaw, maxYaw) * 0.48;
+        const neckPitch = headPitch(eyeLimit) * 0.22;
+        aim.setFromEuler(euler.set(sign * neckPitch, neckYaw, 0));
+        neck.quaternion.slerp(aim, w);
+        neckUndo.copy(aim).invert();
+      }
+      // The eye midpoint moves around the head pivot as the face tilts.
+      for (let i = 0; i < 4 && angles(head, left, right, parent, sign); i++) {
+        const y = clamp(yaw, -maxYaw, maxYaw);
+        aim.setFromEuler(euler.set(sign * headPitch(eyeLimit), y, roll)).premultiply(neckUndo);
+        head.quaternion.copy(pose).slerp(aim, w);
+      }
+
+      // The reading scan lives in the glass plane and spans a few percent of it.
+      const t = Number.isFinite(elapsed) ? elapsed : 0;
+      if (!readScreen(scan, 0.004 * Math.sin(t * 5.3), 0.004 * Math.sin(t * 2.1)) || !finite(scan)) scan.copy(center);
+      if (w === 1) target.position.copy(scan);
+      else target.position.lerp(scan, w);
+      return true;
+    }
+
+    function convergeEye(humanoid, applier, name, left, point, w, sign) {
+      const eyeNode = humanoid?.getNormalizedBoneNode?.(name), rawEye = humanoid?.getRawBoneNode?.(name);
+      if (!eyeNode?.parent || !rawEye?.parent) return;
+      eyeNode.parent.getWorldQuaternion(parentWorld);
+      sight.subVectors(point, rawEye.getWorldPosition(eye)).applyQuaternion(aim.copy(parentWorld).invert());
+      if (!finite(sight) || sight.lengthSq() < 1e-8) return;
+      const y = Math.atan2(sign * sight.x, sign * sight.z);
+      const p = Math.atan2(-sight.y, Math.hypot(sight.x, sight.z));
+      const horizontal = ((y >= 0) === left ? applier.rangeMapHorizontalOuter : applier.rangeMapHorizontalInner)?.outputScale * DEG;
+      const vertical = p >= 0 ? eyeDownLimit(applier) : applier.rangeMapVerticalUp?.outputScale * DEG;
+      if (!(horizontal >= 0 && vertical >= 0) || !Number.isFinite(horizontal + vertical)) return;
+      aim.setFromEuler(euler.set(sign * clamp(p, -vertical, vertical), clamp(y, -horizontal, horizontal), 0));
+      pose.copy(eyeNode.quaternion).invert();
+      eyeNode.quaternion.slerp(aim, w);
+      // Transfer the normalized eye delta into the raw bone's parent frame.
+      rawEye.parent.getWorldQuaternion(rawParent);
+      parentWorld.premultiply(rawParent.invert());
+      aim.copy(eyeNode.quaternion).multiply(pose);
+      rawEye.quaternion.premultiply(aim.premultiply(parentWorld).multiply(parentWorld.invert()));
+    }
+
+    function convergeEyes(vrm, target, w) {
+      const applier = vrm.lookAt?.applier;
+      if (!(w > 0) || applier?.constructor.type !== "bone") return;
+      w = Math.min(w, 1);
+      const point = target.getWorldPosition(scan);
+      const sign = forwardSign(vrm);
+      // A nearby phone needs separate rays for the two eyes. The native LookAt
+      // drives a shared direction, and still handles the target for all rigs.
+      convergeEye(vrm.humanoid, applier, "leftEye", true, point, w, sign);
+      convergeEye(vrm.humanoid, applier, "rightEye", false, point, w, sign);
+    }
+
+    return { apply, convergeEyes };
+  }
+
+  C.vrmPhoneTap = { createPhoneTapArm, createPhoneGaze, TAP };
 })(window.WsCompanion);

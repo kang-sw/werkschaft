@@ -48,19 +48,10 @@
       if (nextSlotPx !== undefined) slotPx = Number(nextSlotPx) || 280;
       if (!pipCamera || !framing || !C.vrmStudio?.solveBustFraming) return;
       const slotAspect = Math.max(0.45, slotPx / LIVE_SLOT_HEIGHT);
-      const bustSpan = Math.max(0.18, Number(framing.bustSpan) || 0.27);
-      const fr = C.vrmStudio.solveBustFraming({
-        topY: framing.topY,
-        waistY: framing.waistY,
-        bustSpan,
-        upperWidth: Number.isFinite(framing.upperWidth) ? framing.upperWidth : bustSpan * 2.3,
-        frontOffset: Number.isFinite(framing.frontOffset) ? framing.frontOffset : 0.1,
-        aspect: slotAspect,
-        fov: BASE_FOV
-      });
+      const fr = C.vrmStudio.solveBustFraming({ ...framing, aspect: slotAspect, fov: BASE_FOV });
       const cx = framing.centerX || 0;
       const hz = framing.headZ || 0;
-      pipCamera.fov = BASE_FOV;
+      pipCamera.fov = fr.fov ?? BASE_FOV;
       pipCamera.aspect = slotAspect;
       pipCamera.position.set(cx, fr.targetY, hz + fr.dist);
       pipCamera.lookAt(cx, fr.targetY, hz);

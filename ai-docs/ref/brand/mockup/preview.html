@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft — work with slices — Brand Mockup</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, sans-serif; background: #f5f5f5; color: #333; padding: 40px; }
+  h1 { font-size: 1.8rem; margin-bottom: 8px; }
+  h2 { font-size: 1.2rem; margin-top: 48px; margin-bottom: 16px; color: #666; text-transform: uppercase; letter-spacing: 2px; font-weight: 500; }
+  .subtitle { color: #888; margin-bottom: 40px; }
+
+  .panel { border-radius: 16px; padding: 40px; margin-bottom: 24px; display: flex; align-items: center; justify-content: center; }
+  .panel-light { background: #fff; border: 1px solid #e0e0e0; }
+  .panel-dark { background: #1E2235; }
+
+  .mark-row { display: flex; gap: 32px; align-items: flex-end; flex-wrap: wrap; }
+  .mark-row .label { font-size: 0.75rem; color: #999; text-align: center; margin-top: 8px; }
+
+  .lockup-img { max-width: 100%; height: auto; }
+
+  .palette { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 16px; }
+  .swatch { width: 80px; height: 80px; border-radius: 12px; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 8px; font-size: 0.65rem; font-family: monospace; color: #fff; }
+  .swatch.light-text { color: #1E2235; }
+
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 700px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .comparison { margin-top: 48px; }
+  .comparison h3 { font-size: 0.9rem; color: #999; margin-bottom: 12px; }
+  .old-mark { opacity: 0.6; }
+</style>
+</head>
+<body>
+
+<h1>Werkschaft</h1>
+<p class="subtitle">work with slices &middot; Brand identity mockup &middot; 2026-11-15</p>
+
+<!-- Mark -->
+<h2>Mark</h2>
+<div class="panel panel-light">
+  <div class="mark-row">
+    <div>
+      <img src="ws-mark.svg" width="256" height="256" alt="ws mark (256px)">
+      <div class="label">256 px</div>
+    </div>
+    <div>
+      <img src="ws-mark.svg" width="128" height="128" alt="ws mark (128px)">
+      <div class="label">128 px</div>
+    </div>
+    <div>
+      <img src="ws-mark.svg" width="64" height="64" alt="ws mark (64px)">
+      <div class="label">64 px</div>
+    </div>
+    <div>
+      <img src="ws-mark.svg" width="32" height="32" alt="ws mark (32px)">
+      <div class="label">32 px</div>
+    </div>
+    <div>
+      <img src="ws-mark.svg" width="16" height="16" alt="ws mark (16px)">
+      <div class="label">16 px</div>
+    </div>
+  </div>
+</div>
+
+<!-- Lockup with tagline -->
+<h2>Lockup — Werkschaft + tagline</h2>
+<p style="color: #888; margin-bottom: 16px; font-size: 0.85rem;">
+  WERKSCHAFT in tilted monoline strokes (navy/cream). Vermilion detached legs on R, K, A.
+  Mustard small-caps tagline "WORK WITH SLICES" centered below.
+</p>
+<div class="grid-2">
+  <div class="panel panel-light" style="min-height: 200px;">
+    <img src="ws-lockup-light.svg" class="lockup-img" alt="lockup (light)">
+  </div>
+  <div class="panel panel-dark" style="min-height: 200px;">
+    <img src="ws-lockup-dark.svg" class="lockup-img" alt="lockup (dark)">
+  </div>
+</div>
+
+<!-- Palette -->
+<h2>Palette</h2>
+<div class="palette">
+  <div class="swatch" style="background: #1E2235;">
+    <span>#1E2235<br>navy</span>
+  </div>
+  <div class="swatch light-text" style="background: #F2EBDD; border: 1px solid #ddd;">
+    <span>#F2EBDD<br>cream</span>
+  </div>
+  <div class="swatch" style="background: #F3A712;">
+    <span>#F3A712<br>mustard</span>
+  </div>
+  <div class="swatch" style="background: #E4572E;">
+    <span>#E4572E<br>vermilion</span>
+  </div>
+</div>
+
+<!-- Concept note -->
+<h2>Concept</h2>
+<div style="max-width: 640px; line-height: 1.7; color: #555;">
+  <p><strong>Werkschaft</strong> = Werk (work) + -schaft (collective) &rarr; <code>ws</code></p>
+  <p style="margin-top: 12px;">
+    <strong>Mark:</strong> Navy tile with a large <strong>W</strong> and <strong>S</strong>.
+    Cream upstrokes, vermilion detached downstrokes (the "slices").
+    Reads as WS from any distance.
+  </p>
+  <p style="margin-top: 12px;">
+    <strong>Lockup:</strong> WERKSCHAFT wordmark — each letter individually
+    tilted &plusmn;1&ndash;2&deg; for a hand-assembled feel. Vermilion detached legs
+    on R, K, A maintain the sliced-stroke motif from the mark.
+    Mustard small-caps "WORK WITH SLICES" tagline underneath expands the
+    abbreviation and describes the product.
+  </p>
+</div>
+
+<!-- Comparison with previous -->
+<div class="comparison">
+  <h2>Previous (no tagline) for comparison</h2>
+  <div class="grid-2">
+    <div class="panel panel-light" style="min-height: 180px;">
+      <img src="../werkschaft-light.svg" class="lockup-img old-mark" alt="werkschaft lockup (light)">
+    </div>
+    <div class="panel panel-dark" style="min-height: 180px;">
+      <img src="../werkschaft-dark.svg" class="lockup-img old-mark" alt="werkschaft lockup (dark)">
+    </div>
+  </div>
+</div>
+
+<!-- Exploration archive -->
+<div class="comparison">
+  <h2>Earlier explorations (archived)</h2>
+  <p style="color: #aaa; font-size: 0.8rem; margin-bottom: 16px;">
+    Previous "Work with Slices" wordmark variants — kept for reference.
+  </p>
+  <div class="panel panel-light" style="min-height: 160px;">
+    <img src="ws-lockup-light-sticks.svg" class="lockup-img old-mark" alt="sticks variant">
+  </div>
+  <div class="panel panel-light" style="min-height: 160px; margin-top: 12px;">
+    <img src="ws-lockup-light-u.svg" class="lockup-img old-mark" alt="U+I variant">
+  </div>
+</div>
+
+</body>
+</html>

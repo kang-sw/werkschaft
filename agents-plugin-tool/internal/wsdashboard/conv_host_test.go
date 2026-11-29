@@ -21,8 +21,8 @@ func (fakeConvSessionSource) ReadSession(reg Registration) (SessionData, bool, e
 }
 
 type fakeConvAgentHost struct {
-	records map[string]AgentRecordSnapshot
-	revived []string
+	records  map[string]AgentRecordSnapshot
+	revived  []string
 	onRevive func(id string) error
 }
 
@@ -277,10 +277,16 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("AppendRing non-hosted: %v", err)
 	}
-	// Clear from index to simulate a brand-new unindexed session.
-	if err := d.convIdx.DeleteSession(ctx, nonHostedID); err != nil {
-		t.Fatalf("DeleteSession non-hosted: %v", err)
-	}
+	// Commit the append's observer delta first: applied after DeleteSession it
+	// would re-insert the entry under an unindexed row, so the wait below could
+	// see the hit before the backfill marks the session indexed, and 5b's
+	// first touch would then take the unindexed (partial, async) path.
+	d.FlushConvIndexDeltas()
+	// Clear from index to simulate a brand-new unindexed session. The daemon's
+	// delete also resets the first-touch guard: a backfill still in flight from
+	// an earlier search may mark the session indexed from a ring snapshot taken
+	// before the append, and only a first-touch reconcile then repairs it.
+	d.deleteConvIndexSession(nonHostedID)
 	// First ConvSessions sees it as unindexed -> reports indexing: partial and triggers async backfill!
 	partialRes, err := d.ConvSessions(ctx, ConvSessionsRequest{CallerWorkspace: wsA, Query: nonHostedID})
 	if err != nil {
@@ -312,7 +318,7 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 	delete(d.convNonHostedReconciled, nonHostedID)
 	d.convBackfillMu.Unlock()
 	nonHostedRing := wslive.RingDir(SessionDir(dir, nonHostedID))
-	firstTouchName := time.Now().Add(2 * time.Minute).UTC().Format("20060102T150405.000000000Z") + "-11223344.json"
+	firstTouchName := time.Now().Add(2*time.Minute).UTC().Format("20060102T150405.000000000Z") + "-11223344.json"
 	if err := os.WriteFile(filepath.Join(nonHostedRing, firstTouchName), []byte(`{"kind":"user","text":"first_touch_decision_1645_token"}`), 0o600); err != nil {
 		t.Fatalf("write first-touch external ring file: %v", err)
 	}
@@ -321,7 +327,7 @@ func TestDaemonConvHostIncrementalBackfillRevealAndPrune(t *testing.T) {
 		t.Fatalf("first-touch reconcile on indexed non-hosted session failed: %+v (err=%v)", firstTouchRes, err)
 	}
 	// Write a second external file after first touch -> second ConvSearch must NOT re-scan disk on every call.
-	secondWriteName := time.Now().Add(3 * time.Minute).UTC().Format("20060102T150405.000000000Z") + "-22334455.json"
+	secondWriteName := time.Now().Add(3*time.Minute).UTC().Format("20060102T150405.000000000Z") + "-22334455.json"
 	if err := os.WriteFile(filepath.Join(nonHostedRing, secondWriteName), []byte(`{"kind":"user","text":"second_external_until_readsession"}`), 0o600); err != nil {
 		t.Fatalf("write second external ring file: %v", err)
 	}
