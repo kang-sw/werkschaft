@@ -150,6 +150,7 @@
 
     function disposeVrmState() {
       bustAnchors = null;
+      phoneGaze = null;
       vrmaSyncGen++;
       wantedVrmaKey = "";
       wantedVrmaCacheKey = "";
