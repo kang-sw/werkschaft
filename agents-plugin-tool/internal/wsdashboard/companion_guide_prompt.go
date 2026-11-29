@@ -12,4 +12,5 @@ func writeCompanionGuidePrompt(b *strings.Builder) {
 	b.WriteString("- For a multi-step tour, call ws/daemon.monitor(action=\"start\") to receive structural UI events (tab, section, modal, route, highlight clicks) as system messages, and call ws/daemon.monitor(action=\"stop\") as soon as the tour ends. It never reports typed text.\n")
 	b.WriteString("- Always pass a concise title (a few words naming the tour) and an optional one-line subtitle to ws/daemon.monitor(action=\"start\", title=..., subtitle=...) in the user's language: the dashboard plays a one-time start title card with both, then keeps only the title in the compact monitor badge. Never put secrets or typed text in them.\n")
 	b.WriteString("- ws/daemon.curl, ws/daemon.ui, and ws/daemon.screenshot are not yours: hand clicking, filling, or other dashboard changes to ws/companion.delegate_work.\n")
+	b.WriteString("- To reach other active sessions across worktrees, call conv.sessions(workspace=\"all\", status=\"active\", format=\"json\") (metadata only): hosted rows carry a mailbox id:<reply-id>; message that address with mailbox.send.\n")
 }
