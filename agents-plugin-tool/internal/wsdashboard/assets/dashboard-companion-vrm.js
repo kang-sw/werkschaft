@@ -492,8 +492,8 @@
       },
       // QA seam: pin the laptop work side ("left" | "center" | "right"); null resumes the shuffle bag.
       setWorkingDirOverride(v) {
-        pendingWorkingDir = v ?? null;
-        return S.coLead ? (S.coLead.setWorkingDirOverride?.(v) ?? null) : (C.vrmVariants?.normalizeVariant(v) ?? null);
+        pendingWorkingDir = C.vrmVariants?.normalizeVariant?.(v) ?? null;
+        return S.coLead ? (S.coLead.setWorkingDirOverride?.(v) ?? null) : pendingWorkingDir;
       },
       setHover(flag) {
         pendingHover = flag;

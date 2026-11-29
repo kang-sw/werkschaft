@@ -13,6 +13,12 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+// TestCompanionVrmVariantsContracts runs the node contracts for the laptop
+// direction variants (shuffle bag, swap profiles, working deltas, slide limit).
+func TestCompanionVrmVariantsContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/companion-vrm-variants.test.cjs")
+}
+
 // TestCompanionVrmLaptopVariantsBrowser drives the left / center / right laptop
 // pull-out dive, heave, and settled working posture on both VRM 0.x and VRM 1.0
 // in headless Chromium: each direction's laptop lands on its own side, the

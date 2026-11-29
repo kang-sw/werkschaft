@@ -275,6 +275,12 @@ test("working slide: dirDxMax keeps lid and desk phone in view, the phone slides
   const o2 = V.laptopDirOffset(-1, 10, 0.05, o);
   assert.equal(o2, o, "writes into out (no allocation)");
   assert.deepEqual([o.dx, o.ry], [-0.05, -8 * DEG]);
+  // A runtime calibration change refreshes the limit without a relayout.
+  const before = co.getCoLeadState().dirDxMax;
+  co.setCalibration({ props: { laptop: { offset: [2, 0, 0] } } });
+  assert.equal(co.getCoLeadState().dirDxMax, 0, "a lid pushed off-frame leaves no slide room");
+  co.setCalibration({});
+  assert.equal(co.getCoLeadState().dirDxMax, before, "reset calibration restores the limit");
   co.dispose();
 });
 

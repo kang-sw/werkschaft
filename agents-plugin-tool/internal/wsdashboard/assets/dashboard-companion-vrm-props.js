@@ -323,10 +323,20 @@
       };
     }
 
+    // Working-direction slide limit from the last layout: the lid and the desk
+    // phone sliding with it stay in view. Re-run on layout and calibration.
+    function recomputeDirDxMax() {
+      const V = C.vrmVariants, lc = calibration.laptop, pc = calibration.smartphone;
+      dirDxMax = V ? V.laptopDirDxMax(baseVisHalfW, baseScale * lc.scale * V.LID_HALF_W + Math.abs(lc.offset[0]),
+        Math.abs(phoneBasePos.x - basePos.x + pc.offset[0]) + baseScale * pc.scale * V.PHONE_HALF_W) : 0;
+    }
+
     function setCalibration(cal) {
       const propsCal = cal?.props && typeof cal.props === "object" ? cal.props : (cal || {});
       calibration.laptop = normalizeCalEntry(propsCal.laptop);
       calibration.smartphone = normalizeCalEntry(propsCal.smartphone);
+      // Before the first layout the base metrics are placeholders; keep 0.
+      if (lastFraming) recomputeDirDxMax();
       if (laptopGroup) {
         const ls = baseScale * calibration.laptop.scale;
         laptopGroup.scale.set(ls, ls, ls);
@@ -571,10 +581,7 @@
       // the rail, bleed padding included); lifts/buzzes spring it up into view.
       frameBottomY = screenBottomY;
       phoneRestPos = { x: phoneDeskX, y: screenBottomY - lidScale * 0.5, z: phoneDeskZ };
-      // Working-direction slide limit: the lid and the desk phone sliding with it stay in view.
-      const V = C.vrmVariants, lc = calibration.laptop, pc = calibration.smartphone;
-      dirDxMax = V ? V.laptopDirDxMax(visHalfW, lidScale * lc.scale * V.LID_HALF_W + Math.abs(lc.offset[0]),
-        Math.abs(phoneDeskX - centerX + pc.offset[0]) + lidScale * pc.scale * V.PHONE_HALF_W) : 0;
+      recomputeDirDxMax();
 
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
