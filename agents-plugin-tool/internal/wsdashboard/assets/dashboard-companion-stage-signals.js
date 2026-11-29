@@ -192,8 +192,8 @@
           ? tOr("js.companion.knock.annoyed", "콕!")
           : tOr("js.companion.knock.cue", "톡톡");
       spawnKnockFx(rect, fxX, fxY, label, res?.wokeFromSleepy);
-      // The knock write route is loopback-only: a remote viewer (Brain
-      // refused) or a daemon that already answered 401/403/404 skips it.
+      // The knock route admits a local or LAN-token viewer: a viewer the Brain
+      // refused, or a daemon that already answered 401/403/404, skips it.
       if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
         fetch("/api/companion/knock", {
           method: "POST",

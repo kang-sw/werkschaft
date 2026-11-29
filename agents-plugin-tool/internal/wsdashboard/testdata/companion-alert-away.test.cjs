@@ -242,7 +242,7 @@ function fakeFocusEnv(opts = {}) {
     now: () => clock,
     setTimeout(fn, ms) { const id = ++seq; timers.set(id, { fn, at: clock + ms, ms }); return id; },
     clearTimeout(id) { timers.delete(id); },
-    fetch(url, init) { posts.push({ url, body: JSON.parse(init.body) }); return Promise.resolve({ ok: true }); }
+    fetch(url, init) { posts.push({ url, body: JSON.parse(init.body), keepalive: init.keepalive }); return Promise.resolve({ ok: true }); }
   };
   const fire = (bucket, type) => { for (const l of [...(listeners[bucket].get(type) || [])]) l.fn({ type }); };
   return {
@@ -296,6 +296,7 @@ test("focus away detector stamps input in memory and posts each away edge once",
   f.runTimers();
   assert.equal(reporter.away(), true);
   assert.deepEqual(f.posts.at(-1).body, { token: "t1", sessionId: "rid1", pack: "pack1", away: true });
+  assert.equal(f.posts.at(-1).keepalive, true, "an away post survives a suspended phone tab");
   assert.equal(f.posts.length, 2);
   assert.deepEqual(edges, [true]);
   assert.equal(f.timers.size, 0, "no timer runs while away");

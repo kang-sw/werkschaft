@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -74,6 +75,14 @@ func TestCompanionSignalRoutesLANViewer(t *testing.T) {
 					lanCookie(r)
 					r.Header.Set("Sec-Fetch-Site", "cross-site")
 				}, http.StatusNotFound},
+				{"same-site fetch", func(r *http.Request) {
+					lanCookie(r)
+					r.Header.Set("Sec-Fetch-Site", "same-site")
+				}, http.StatusNotFound},
+				{"null origin", func(r *http.Request) {
+					lanCookie(r)
+					r.Header.Set("Origin", "null")
+				}, http.StatusForbidden},
 			}
 			for _, tc := range cases {
 				if code := authServe(d, lanSignalRequest(rt.route, rt.body, tc.mutate)).Code; code != tc.want {
@@ -223,5 +232,88 @@ func TestCompanionLANViewerPresenceAndKnock(t *testing.T) {
 	}
 	if d.CompanionMessengerOpen() {
 		t.Fatal("LAN presence close did not clear")
+	}
+	// navigator.sendBeacon posts text/plain; the body is still decoded as JSON.
+	beacon := func(r *http.Request) {
+		lan(r)
+		r.Header.Set("Content-Type", "text/plain;charset=UTF-8")
+	}
+	if code := authServe(d, lanSignalRequest(companionMessengerPresenceRoute, `{"open":true,"client":"phone"}`, beacon)).Code; code != http.StatusOK || !d.CompanionMessengerOpen() {
+		t.Fatalf("LAN sendBeacon presence: %d open=%v", code, d.CompanionMessengerOpen())
+	}
+}
+
+// TestCompanionLANViewerKnock: an authenticated LAN knock has the loopback
+// effect (the Puppeteer backoff resets), and the method and refusal contract
+// holds.
+func TestCompanionLANViewerKnock(t *testing.T) {
+	d := authFixture(t)
+	d.lan = true
+	token, err := d.lanToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lan := func(r *http.Request) {
+		r.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: token})
+		r.Header.Set("Origin", "http://"+r.Host)
+	}
+	steps := func() int {
+		d.director.mu.Lock()
+		defer d.director.mu.Unlock()
+		return d.director.backoffSteps
+	}
+	d.director.mu.Lock()
+	d.director.backoffSteps = 3
+	d.director.mu.Unlock()
+	w := authServe(d, lanSignalRequest(companionKnockRoute, `{"kind":"wakeup_jolt","count":2}`, lan))
+	if w.Code != http.StatusOK {
+		t.Fatalf("LAN knock: %d %s", w.Code, w.Body.String())
+	}
+	var res struct {
+		OK    bool                `json:"ok"`
+		Event CompanionKnockEvent `json:"event"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK || res.Event.Kind != "wakeup_jolt" || res.Event.Count != 2 {
+		t.Fatalf("LAN knock event: %+v", res)
+	}
+	if steps() != 0 {
+		t.Fatalf("LAN knock kept the backoff: %d", steps())
+	}
+	// GET: 405 with Allow POST for an authenticated viewer; 401 without a token.
+	get := lanSignalRequest(companionKnockRoute, "", lan)
+	get.Method = http.MethodGet
+	if w := authServe(d, get); w.Code != http.StatusMethodNotAllowed || w.Header().Get("Allow") != "POST" {
+		t.Fatalf("LAN GET knock: %d allow=%q", w.Code, w.Header().Get("Allow"))
+	}
+	bare := lanSignalRequest(companionKnockRoute, "", nil)
+	bare.Method = http.MethodGet
+	if w := authServe(d, bare); w.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated LAN GET knock: %d", w.Code)
+	}
+	// Handler-level (guard bypassed): GET without a token or with LAN off is 404.
+	handler := func() int {
+		mux := http.NewServeMux()
+		d.registerCompanionKnockRoute(mux)
+		g := lanSignalRequest(companionKnockRoute, "", nil)
+		g.Method = http.MethodGet
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, g)
+		return rec.Code
+	}
+	if code := handler(); code != http.StatusNotFound {
+		t.Fatalf("unauthenticated handler GET knock: %d", code)
+	}
+	d.lan = false
+	g := lanSignalRequest(companionKnockRoute, "", lan)
+	g.Method = http.MethodGet
+	mux := http.NewServeMux()
+	d.registerCompanionKnockRoute(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, g)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("LAN-off handler GET knock: %d", rec.Code)
 	}
 }
