@@ -590,8 +590,7 @@ test('stream-view owner() scroll listener skips scrollTop reads during user-scro
 });
 
 // ---------------------------------------------------------------------------
-// 5. Part A & Item 10 regressions: shShow early ready reveal, terminal rgb(),
-//    panel-diff layout(), tracker-render measure(), wsAdmissionSync, railGate
+// 5. Part A & Item 10: shShow reveal, rgb(), layout(), measure(), admission, railGate
 // ---------------------------------------------------------------------------
 test('shell reveals frame early on ready+head without waiting for iframe load and stays idempotent on load', () => {
   const sentToA = [], sentToB = [], swaps = [];
@@ -697,16 +696,18 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
   };
   vm.createContext(ctx);
   vm.runInContext(shellSrc, ctx);
+  assert.equal(ctx.window.WsShell.cacheLimit, 1, 'production cacheLimit is 1');
   assert.ok(ctx.window.WsShell.message({ wsShell: 'ready' }), 'shell.js accepts T0 ready message');
+  ctx.window.WsShell.cacheLimit = 5; // >1 exercises multi-frame shStart/shShow reveal
 
-  // Execute the real shell glue + shShellInit from dashboard-lifecycle.js.
+  // Real shell glue + shShellInit.
   const shellGlueMatch = lifecycleSrc.match(/\n  var shFrames = \[\][\s\S]*?\n  \/\/ shFrameInit wires/);
   const shellInitMatch = lifecycleSrc.match(/\n  function shShellInit\(\) \{[\s\S]*?\n  \}\n/);
-  assert.ok(shellGlueMatch && shellInitMatch, 'dashboard-lifecycle.js shell glue and shShellInit present');
+  assert.ok(shellGlueMatch && shellInitMatch, 'shell glue and shShellInit present');
   vm.runInContext(shellGlueMatch[0] + '\n' + shellInitMatch[0] + '\nshShellInit();\n', ctx);
   assert.equal(ctx.shOn.el, frameA, 'initial loaded frame A is active');
 
-  // Open /s/b: frame B is created and staged as shWant while frame A remains visible.
+  // Open /s/b: B staged as shWant while A stays visible.
   ctx.shOpen('/s/b', true);
   assert.equal(ctx.shWant.el, frameB, 'frame B becomes pending destination');
   assert.equal(ctx.shOn.el, frameA, 'frame A stays visible while frame B boots');
@@ -717,7 +718,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
     for (const fn of (winListeners.message || [])) fn({ origin: loc.origin, source, data });
   };
 
-  // Frame B posts ready before head: settings are sent once and headTimer waits, no reveal yet.
+  // B posts ready before head: settings sent once, headTimer waits.
   dispatchMsg(frameB.contentWindow, { wsShell: 'ready' });
   assert.equal(ctx.shWant.ready, true, 'ready message marks entry ready');
   assert.equal(ctx.shWant.loaded, false, 'iframe load has not fired yet');
@@ -726,7 +727,7 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
   assert.equal(frameB.classList.contains('on'), false, 'frame B stays hidden until head arrives');
   assert.equal(timers.size, 1, 'head wait fallback timer armed');
 
-  // Frame B posts head before iframe load: shShow reveals frame B immediately.
+  // B posts head before load: shShow reveals B immediately.
   dispatchMsg(frameB.contentWindow, { wsShell: 'head', html: '<b>B</b>', qs: '', pad: 0, top: 44 });
   assert.equal(timers.size, 0, 'head wait timer cleared on reveal');
   assert.equal(ctx.shOn.el, frameB, 'frame B revealed early on ready+head before iframe load');
@@ -740,14 +741,14 @@ test('shell reveals frame early on ready+head without waiting for iframe load an
   assert.equal(sentToA.filter(m => m.wsShell === 'shown').at(-1).shown, false, 'frame A receives shown:false');
   assert.ok(swaps.some(s => s.name === 'head' && s.html === '<b>B</b>'), 'shell mirrors frame B header');
 
-  // Late iframe load event after early reveal must stay idempotent (no duplicate settings/shown).
+  // Late load after early reveal stays idempotent.
   frameB.dispatch('load');
   assert.equal(ctx.shOn.loaded, true, 'load marks entry loaded');
   assert.equal(sentToB.filter(m => m.wsShell === 'settings').length, 1, 'late load does not re-send settings');
   assert.equal(sentToB.filter(m => m.wsShell === 'shown').length, 1, 'late load does not re-send shown');
   assert.equal(ctx.shOn.el, frameB, 'late load keeps frame B active');
 
-  // Execute real shStaged/shUnstage (dashboard.js) + mountFrame/mountFrames/mountFramesPaced (dashboard-frames.js).
+  // Real shStaged/shUnstage + mountFramesPaced.
   const stageBlock = dashSrc.match(/\n  var shStaged = framed[\s\S]*?\n  \}\n/);
   assert.ok(stageBlock, 'dashboard.js shStaged/shUnstage block present');
   const frameFuncs = ['frameShown', 'mountFrame', 'mountFrames', 'mountFramesPaced', 'mountSlice']
