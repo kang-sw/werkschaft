@@ -20,7 +20,7 @@ function between(src, a, b) {
   return src.slice(s, e);
 }
 if (process.env.GRAFT_OFF) {
-  conv = conv.replace(/graftLiveCalls\((?:old|null|el)[^)]*\)(?!\s*\{)/g, "({ grafted: 0, anyOpen: false })")
+  conv = conv.replace(/graftLiveCalls\((?:old|null|el)[^)]*\)(?!\s*\{)/g, "({ grafted: 0 })")
     .replace("newTurn.parentNode.replaceChild(oldTurn, newTurn);", "void 0;");
 }
 const source =
@@ -110,7 +110,7 @@ const source =
       const fetchDelta = fetches.length - fetchesBefore;
 
       // Direct #r-convlive streaming + r-convlive -> r-entries live-to-completed handoff.
-      const liveHtml = (rev, calls) => `<div class="conv clive"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details><div class="filler" style="height:600px">streaming tail</div></div>`;
+      const liveHtml = (rev, calls, phase = "replying") => `<div class="conv clive" data-phase="${phase}"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}"><summary class="conv-row d-turn-sum" data-conv-turn-summary>${rev}</summary><div class="d-turn-drawer"><ol class="au-calls">${calls.join("")}</ol></div></details><div class="filler" style="height:600px">streaming tail</div></div>`;
       api.mergeEntries(box, src(`<span hidden data-entry="061" data-turn-live-absorbed="1"></span>`));
       api.swapConvLive(convlive, liveHtml("lr0", [li("clive1", "1s")]));
       const liveTurnEl = () => convlive.querySelector("details.d-turn-live");
@@ -136,12 +136,16 @@ const source =
       // A finished whiteboard_update folds the running turn; the reader reopens it.
       await frames();
       const keyAfterOpen = "k:turn-live" in openState;
-      api.swapConvLive(convlive, liveHtml("lr7", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")]));
+      // While a parallel tool still executes (data-phase="tool") the fold waits.
+      api.swapConvLive(convlive, liveHtml("lr7", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "tool"));
+      await frames();
+      const wbDeferred = liveTurnEl().open;
+      api.swapConvLive(convlive, liveHtml("lr7b", [li("clive1", "7s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "replying"));
       await frames();
       const wbFolded = !liveTurnEl().open;
       liveTurnEl().open = true;
       await frames();
-      api.swapConvLive(convlive, liveHtml("lr8", [li("clive1", "8s"), li("wb1", "1s", "mcp__ws__whiteboard_update")]));
+      api.swapConvLive(convlive, liveHtml("lr8", [li("clive1", "8s"), li("wb1", "1s", "mcp__ws__whiteboard_update")], "tool"));
       await frames();
       const reopenKept = liveTurnEl().open && liveCallEl() === liveOrig;
       const liveKeyStored = "k:turn-live" in openState;
@@ -170,7 +174,7 @@ const source =
         liveCallFetches: fetches.filter((u) => u.includes("/events?call=clive1")).length,
         liveFetchDelta: fetches.length - liveFetchesBefore,
         handoffSameNode: handedCall === liveOrig,
-        handoffTurnOpen, handoffKeyStored, keyAfterOpen, wbFolded, reopenKept, liveKeyStored, clickStored, clickKept,
+        handoffTurnOpen, handoffKeyStored, keyAfterOpen, wbDeferred, wbFolded, reopenKept, liveKeyStored, clickStored, clickKept,
         handoffCallOpen: !!(handedCall && handedCall.open),
         handoffHeight,
       };
@@ -191,7 +195,8 @@ const source =
     assert.equal(result.liveCallFetches, 1, "convlive call fetched once");
     assert.equal(result.handoffSameNode, true, "open call node grafted from r-convlive to r-entries");
     assert.equal(result.keyAfterOpen, false, "opening the live turn does not store k:turn-live");
-    assert.equal(result.wbFolded, true, "a finished whiteboard_update folds the live turn");
+    assert.equal(result.wbDeferred, true, "the fold waits while data-phase is tool");
+    assert.equal(result.wbFolded, true, "a finished whiteboard_update folds the live turn once no tool executes");
     assert.equal(result.reopenKept, true, "a reopened live turn stays open across refreshes");
     assert.equal(result.liveKeyStored, false, "k:turn-live is never stored");
     assert.equal(result.handoffTurnOpen, false, "the completed turn lands folded at handoff");

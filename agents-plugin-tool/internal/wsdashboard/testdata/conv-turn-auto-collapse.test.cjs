@@ -16,7 +16,8 @@ const { callLi, harness, flush, bundle, liveRegionHtml, completedTurn } = requir
 const WB = "mcp__ws__whiteboard_update";
 const liveOf = (h) => h.convlive.querySelector("details.d-turn-live");
 const draftSrc = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-drafts.js"), "utf8");
-const draftApi = vm.runInNewContext(
+const navSrc = fs.readFileSync(path.join(__dirname, "..", "assets", "dashboard-conv-navigation.js"), "utf8");
+const draftApi =vm.runInNewContext(
   draftSrc.slice(draftSrc.indexOf("  function draftOpenKeep(k)"), draftSrc.indexOf("  function readDraft()")) +
   ";({ draftOpenKeep, draftOpenOut, draftOpenIn })"
 );
@@ -60,7 +61,7 @@ test("a live turn the reader opened stays open across refreshes without touching
   h.swapLive(liveRegionHtml("r1", [callLi("a")]));
   liveOf(h).open = true;
   for (let i = 2; i <= 5; i++) {
-    h.swapLive(liveRegionHtml("r" + i, [callLi("a"), callLi("b" + i, { running: true })]));
+    h.swapLive(liveRegionHtml("r" + i, [callLi("a"), callLi("b" + i)]));
     assert.equal(liveOf(h).open, true, "refresh " + i);
     assert.equal(liveOf(h).querySelector("[data-conv-turn-summary]").getAttribute("aria-expanded"), "true");
   }
@@ -71,44 +72,74 @@ test("a live turn the reader opened stays open across refreshes without touching
   assert.equal(liveOf(h).open, false, "a fresh live turn starts folded");
 });
 
-test("a finished whiteboard_update folds the live turn once, only when no call is running", () => {
+test("a finished whiteboard_update folds the live turn once, unless a tool is executing", () => {
   const h = harness({});
   h.swapLive(liveRegionHtml("r1", [callLi("a")]));
   liveOf(h).open = true;
 
   // Ordinary calls finishing do not fold it.
-  h.swapLive(liveRegionHtml("r2", [callLi("a"), callLi("b")]));
+  h.swapLive(liveRegionHtml("r2", [callLi("a"), callLi("b")], "tool"));
   assert.equal(liveOf(h).open, true);
 
-  // The whiteboard call is still running: stays open.
-  h.swapLive(liveRegionHtml("r3", [callLi("a"), callLi("b"), callLi("w", { tool: WB, running: true })]));
-  assert.equal(liveOf(h).open, true, "a running whiteboard_update does not fold");
+  // The whiteboard call finished while a parallel sibling still executes
+  // (data-phase="tool"): the fold waits, across several refreshes.
+  h.swapLive(liveRegionHtml("r3", [callLi("a"), callLi("w", { tool: WB })], "tool"));
+  assert.equal(liveOf(h).open, true, "deferred while a tool executes");
+  h.swapLive(liveRegionHtml("r4", [callLi("a"), callLi("w", { tool: WB }), callLi("c")], "tool"));
+  assert.equal(liveOf(h).open, true, "still deferred");
 
-  // It finishes, but another call is still running: stays open.
-  h.swapLive(liveRegionHtml("r4", [callLi("a"), callLi("w", { tool: WB }), callLi("c", { running: true })]));
-  assert.equal(liveOf(h).open, true, "another running call holds the fold");
-
-  // Nothing is running any more: folds, without writing openState.
-  h.swapLive(liveRegionHtml("r5", [callLi("a"), callLi("w", { tool: WB }), callLi("c")]));
-  assert.equal(liveOf(h).open, false, "folded once the last running call finished");
+  // The phase leaves "tool": folds once, without writing openState.
+  h.swapLive(liveRegionHtml("r5", [callLi("a"), callLi("w", { tool: WB }), callLi("c")], "thinking"));
+  assert.equal(liveOf(h).open, false, "folded once no tool executes");
   assert.equal(liveOf(h).querySelector("[data-conv-turn-summary]").getAttribute("aria-expanded"), "false");
   assert.equal("k:turn-live" in h.openState, false);
   assert.equal(Object.keys(h.openState).some((k) => k.startsWith("k:turn-")), false, "no turn key is stored");
 
-  // The reader reopens it: later refreshes leave it open (that call is answered).
+  // The reader reopens it: later refreshes leave it open, even in the tool
+  // phase and after it (that call is answered).
   liveOf(h).open = true;
-  h.swapLive(liveRegionHtml("r6", [callLi("a"), callLi("w", { tool: WB }), callLi("c"), callLi("d")]));
+  h.swapLive(liveRegionHtml("r6", [callLi("a"), callLi("w", { tool: WB }), callLi("c"), callLi("d")], "tool"));
   assert.equal(liveOf(h).open, true, "a reopened live turn is not folded again for the same call");
+  h.swapLive(liveRegionHtml("r6b", [callLi("a"), callLi("w", { tool: WB }), callLi("c"), callLi("d")], "replying"));
+  assert.equal(liveOf(h).open, true, "nor once the phase leaves tool");
 
   // A second whiteboard_update folds it again.
   h.swapLive(liveRegionHtml("r7", [callLi("a"), callLi("w", { tool: WB }), callLi("c"), callLi("w2", { tool: "mcp__ws__whiteboard.update" })]));
   assert.equal(liveOf(h).open, false, "a new finished whiteboard_update folds again");
 });
 
+test("a finished call without duration or tokens never holds the fold back", () => {
+  const h = harness({});
+  h.swapLive(liveRegionHtml("r1", [callLi("a")]));
+  liveOf(h).open = true;
+  // A denied or aborted sibling in the batch renders neither .au-dur nor .au-tok text.
+  const bare = { dur: "", tok: "" };
+  h.swapLive(liveRegionHtml("r2", [callLi("x", { ...bare, fail: true }), callLi("w", { tool: WB }), callLi("y", bare)], "replying"));
+  assert.equal(liveOf(h).open, false, "empty-duration siblings do not suppress the fold");
+  liveOf(h).open = true;
+  h.swapLive(liveRegionHtml("r3", [callLi("x", { ...bare, fail: true }), callLi("w", { tool: WB }), callLi("y", bare), callLi("w2", { tool: WB })]));
+  assert.equal(liveOf(h).open, false, "and the next whiteboard_update still folds");
+});
+
+test("a reader-reopened live turn stays open across a history reset", () => {
+  const h = harness({});
+  h.swapLive(liveRegionHtml("r1", [callLi("a"), callLi("w", { tool: WB })]));
+  assert.equal(liveOf(h).open, false, "the finished whiteboard_update folded it");
+  liveOf(h).open = true; // the reader reopens
+  // The production histReset (entry eviction, a gap, a re-render).
+  const histReset = vm.runInNewContext(
+    navSrc.slice(navSrc.indexOf("  var histBefore = null"), navSrc.indexOf("  function fetchHistoryPage(")) + ";histReset",
+    { liveCallStore: h.api.liveCallStore, emitAuditEvent() {}, Object }
+  );
+  histReset();
+  h.swapLive(liveRegionHtml("r2", [callLi("a"), callLi("w", { tool: WB })]));
+  assert.equal(liveOf(h).open, true, "the answered call is not collapsed again");
+});
+
 test("the live turn folds on handoff in both delivery orders while the inner preview is grafted", async () => {
   // Order A: the completed turn lands while r-convlive still holds the live turn.
   const hA = harness({ c1: bundle("c1", { result: false }) });
-  hA.swapLive(liveRegionHtml("r1", [callLi("c1", { running: true })]));
+  hA.swapLive(liveRegionHtml("r1", [callLi("c1")], "tool"));
   liveOf(hA).open = true;
   const callA = hA.convlive.querySelector('details[data-key="call-c1"]');
   callA.open = true;
@@ -125,7 +156,7 @@ test("the live turn folds on handoff in both delivery orders while the inner pre
 
   // Order B: r-convlive clears first, the completed turn arrives later.
   const hB = harness({ c9: bundle("c9") });
-  hB.swapLive(liveRegionHtml("r1", [callLi("c9", { running: true })]));
+  hB.swapLive(liveRegionHtml("r1", [callLi("c9")], "tool"));
   liveOf(hB).open = true;
   const callB = hB.convlive.querySelector('details[data-key="call-c9"]');
   callB.open = true;

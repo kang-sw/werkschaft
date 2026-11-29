@@ -123,32 +123,27 @@
   }
   // applyHandoffOpen runs when a finished turn replaces the live one. The
   // completed turn starts folded whatever the live turn's fold was and
-  // never writes openState; only the calls inside are carried over.
-  function applyHandoffOpen(n, liveTurn, store) {
-    if (liveTurn && liveTurn.setAttribute && !liveTurn.hasAttribute("data-ws-handed-off")) liveTurn.setAttribute("data-ws-handed-off", "1");
+  // never writes openState; only the calls inside are carried over. The
+  // next live turn starts with no answered whiteboard_update calls.
+  function applyHandoffOpen(store) {
     store.wbSeen = Object.create(null);
   }
-  // A finished whiteboard_update closes the running turn once, when no call
-  // in it is still running. A call counts as running when its summary
-  // carries neither duration nor tokens. wbSeen holds the calls already
-  // answered, so a reader's reopen afterwards stays open.
-  function callRunning(d) {
-    var s = callSummary(d), dur = s && s.querySelector(".au-dur"), tok = s && s.querySelector(".au-tok");
-    return !!s && !(dur && dur.textContent.trim()) && !(tok && tok.textContent.trim());
-  }
+  // A finished whiteboard_update closes the running turn once, while no tool
+  // is executing (the live region's data-phase is not "tool"); while one is,
+  // the call stays unanswered. wbSeen holds the calls already answered, so a
+  // reader's reopen afterwards stays open.
   function wbUpdateCall(d) {
     var t = callSummary(d) && callSummary(d).querySelector(".au-tool");
     return !!t && /whiteboard[_.]update$/.test(t.getAttribute("title") || t.textContent || "");
   }
-  function wbUpdateCollapse(turn, store) {
-    var list = turn.querySelectorAll("details.au-call-details[data-key]"), fresh = [];
+  function wbUpdateCollapse(turn, store, busy) {
+    if (busy) return false;
+    var list = turn.querySelectorAll("details.au-call-details[data-key]"), fresh = 0;
     for (var i = 0; i < list.length; i++) {
-      if (callRunning(list[i])) return false;
       var k = list[i].getAttribute("data-key");
-      if (wbUpdateCall(list[i]) && !store.wbSeen[k]) fresh.push(k);
+      if (wbUpdateCall(list[i]) && !store.wbSeen[k]) { store.wbSeen[k] = true; fresh++; }
     }
-    for (var j = 0; j < fresh.length; j++) store.wbSeen[fresh[j]] = true;
-    return fresh.length > 0;
+    return fresh > 0;
   }
   // syncCallSummary patches the live summary to the fresh one field by
   // field: status class, icon, name, and the duration and token cells. The
@@ -187,7 +182,7 @@
     if ((changed || completed) && (cur.hasAttribute("data-au-out-pending") || cur.hasAttribute("data-au-out-inflight")) && updated) updated.push({ el: cur, completed: !!completed });
   }
   function graftLiveCalls(old, n, updated, extra) {
-    var res = { grafted: 0, anyOpen: false };
+    var res = { grafted: 0 };
     if (!n || !n.querySelectorAll) return res;
     if (old && old.querySelectorAll) {
       var oldItems = childByClass(old, "conv-audit-items"), newItems = childByClass(n, "conv-audit-items");
@@ -205,7 +200,6 @@
       syncCallDetails(cur, f, updated, turnCompleted || !!(f.closest && f.closest(".d-turn:not(.d-turn-live)")));
       f.parentNode.replaceChild(cur, f);
       res.grafted++;
-      if (cur.open) res.anyOpen = true;
     }
     return res;
   }
@@ -216,7 +210,8 @@
     var newTurn = src.querySelector ? src.querySelector("details.d-turn-live") : null;
     if (newTurn) {
       graftLiveCalls(el, newTurn, updated);
-      var collapse = wbUpdateCollapse(newTurn, store);
+      var clive = src.querySelector(".clive");
+      var collapse = wbUpdateCollapse(newTurn, store, !!clive && clive.getAttribute("data-phase") === "tool");
       if (oldTurn && oldTurn.open && !collapse) preserveTurnOpen(newTurn, true);
     } else store.wbSeen = Object.create(null);
     if (oldTurn) {
@@ -256,7 +251,7 @@
               old.getAttribute("data-turn-rev") === n.getAttribute("data-turn-rev")) return;
           var g = graftLiveCalls(old, n, updated, isLiveHandoff ? liveTurn : null);
           if (isTurn && old.open) preserveTurnOpen(n, true);
-          else if (isLiveHandoff && (g.grafted > 0 || (old.hasAttribute && old.hasAttribute("data-turn-live-absorbed")))) applyHandoffOpen(n, liveTurn, store);
+          else if (isLiveHandoff && (g.grafted > 0 || (old.hasAttribute && old.hasAttribute("data-turn-live-absorbed")))) applyHandoffOpen(store);
           box.replaceChild(n, old);
         } else {
           // New entries are usually the newest (live) or the oldest (history),
@@ -269,8 +264,8 @@
             c = prev;
           }
           var nextSib = c ? c.nextSibling : box.firstChild;
-          var gNew = isLiveHandoff ? graftLiveCalls(null, n, updated, liveTurn) : { grafted: 0, anyOpen: false };
-          if (isLiveHandoff && (gNew.grafted > 0 || (typeof convoSwapping === "number" && convoSwapping > 0 && !nextSib))) applyHandoffOpen(n, liveTurn, store);
+          var gNew = isLiveHandoff ? graftLiveCalls(null, n, updated, liveTurn) : { grafted: 0 };
+          if (isLiveHandoff && (gNew.grafted > 0 || (typeof convoSwapping === "number" && convoSwapping > 0 && !nextSib))) applyHandoffOpen(store);
           box.insertBefore(n, nextSib);
         }
         have[k] = n; added.push(n); restoreOpen(n); fmtTimes(n);

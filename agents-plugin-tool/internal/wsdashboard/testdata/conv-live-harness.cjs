@@ -133,11 +133,13 @@ function parse(html) {
   return root.children.slice().map((c) => { c.parentNode = null; return c; });
 }
 
-// running: a call with neither duration nor tokens yet; tool: the call's full name.
-const callLi = (id, { dur = "1s", fail = false, input = "ls", running = false, tool = "Bash" } = {}) =>
+// Every call is a finished one, as the server renders the live turn. An empty
+// dur with an empty tok is a finished call with neither duration nor tokens
+// (denied, aborted, failed); tool: the call's full name.
+const callLi = (id, { dur = "1s", tok = "+1k", fail = false, input = "ls", tool = "Bash" } = {}) =>
   `<li><details class="au-call-details" data-key="call-${id}"><summary class="conv-row au-row ${fail ? "au-fail" : "au-done"}" data-call="${id}">` +
   `<span class="row-icon au-mk">${fail ? "x" : "ok"}</span><span class="row-content trace-content"><span class="au-tool" title="${tool}">${tool.replace(/^mcp__\w+?__/, "")}</span></span>` +
-  `<span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${running ? "" : dur}</span><span class="au-tok">${running ? "" : "+1k"}</span></span></summary>` +
+  `<span class="row-time au-right"><span class="au-att" hidden></span><span class="au-dur">${dur}</span><span class="au-tok">${tok}</span></span></summary>` +
   `${input ? `<pre class="au-call-input">${input}</pre>` : ""}<div class="conv-audit-items"></div></details></li>`;
 
 const turn = (rev, count, calls) =>
@@ -266,8 +268,9 @@ const bundle = (id, { result = true } = {}) => ({
   events: result ? [{ kind: "tool_result", call_id: id, id: "res-" + id, out_bytes: 7 }] : [],
 });
 
-const liveRegionHtml = (rev, calls) =>
-  `<div class="conv clive" data-phase="running"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}">` +
+// phase is the live region's data-phase ("tool" while a tool executes).
+const liveRegionHtml = (rev, calls, phase = "replying") =>
+  `<div class="conv clive" data-phase="${phase}"><details class="toolsline d-turn live d-turn-live" data-conv-turn="1" data-key="turn-live" data-turn-rev="${rev}">` +
   `<summary class="conv-row d-turn-sum" data-conv-turn-summary aria-expanded="false"><span class="d-turn-count">${rev}</span></summary>` +
   `<div class="d-turn-drawer" data-conv-turn-drawer><div class="d-turn-gap"><ol class="au-calls">${calls.join("")}</ol></div></div></details></div>`;
 
