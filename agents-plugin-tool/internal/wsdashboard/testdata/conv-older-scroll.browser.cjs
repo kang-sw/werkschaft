@@ -1,13 +1,15 @@
-// Usage: node conv-older-scroll.browser.cjs <base> [near|edge]
+// Usage: node conv-older-scroll.browser.cjs <base> [near|edge] [floor] [wbonly 0|1]
 // Scrolls a multi-page conversation upward with real wheel input. Each older
 // page is held at the network, then released while the reader's top entry is
 // sampled: it must stay at the same viewport offset (the prepended height is
 // compensated), and one page must not chain into the next while the wheel is
 // still moving. "edge" keeps wheeling until the pane sits at scrollTop 0
-// before the page lands, as trackpad momentum does (261129-1735).
+// before the page lands, as trackpad momentum does (261129-1735). floor is
+// the scrollTop the reader stays above while wheeling on after a page lands.
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [base, scenario = 'near'] = process.argv.slice(2);
+const [base, scenario = 'near', floorArg = '160', wbArg = '0'] = process.argv.slice(2);
+const floor = Number(floorArg), wbOnly = wbArg === '1';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // The first two laid-out entries whose bottom is below the pane's top, with
@@ -46,8 +48,12 @@ const offOf = (key) => {
     await page.goto(base + '/s/leadsess');
     await page.locator('iframe.sframe.on').waitFor({ timeout: 10000 });
     const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
-    await frame.waitForSelector('#convo [data-entry]', { timeout: 10000 });
+    await frame.waitForSelector('#convo [data-entry]', { state: 'attached', timeout: 10000 });
     await sleep(800);
+    if (wbOnly) {
+      assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
+      await frame.waitForFunction(() => document.querySelectorAll('#convo .centries > [data-wb-folded]').length > 32, null, { timeout: 5000 });
+    }
     const box = await frame.locator('#convo').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await frame.evaluate(() => { const c = document.getElementById('convo'); c.scrollTop = c.scrollHeight; });
@@ -71,6 +77,18 @@ const offOf = (key) => {
       assert(before.st < 160, `cycle ${cycle}: page requested away from the top: ${before.st}`);
       if (scenario === 'edge') assert.equal(before.st, 0, `cycle ${cycle}: the pane is not at its top edge`);
       assert(before.seen.length === 2, `cycle ${cycle}: two entries in view: ${JSON.stringify(before)}`);
+      if (wbOnly) {
+        // The scenario holds: the top laid-out row is a cluster header, with
+        // more than 32 hidden rows before the next laid-out one.
+        const run = await frame.evaluate(() => {
+          const kids = Array.from(document.querySelector('#convo .centries').children);
+          const i = kids.findIndex(k => k.getBoundingClientRect().height > 0);
+          let hidden = 0;
+          for (let j = i + 1; j < kids.length && !kids[j].getBoundingClientRect().height; j++) hidden++;
+          return { header: kids[i] && kids[i].classList.contains('wb-turn-cluster'), hidden };
+        });
+        assert(run.header && run.hidden > 32, `cycle ${cycle}: no cluster header over a long hidden run: ${JSON.stringify(run)}`);
+      }
       // 1. The page lands with no input: the reader's row stays put.
       await held.continue();
       held = null;
@@ -82,7 +100,7 @@ const offOf = (key) => {
       const watch = kept.find(k => k.now !== null);
       assert(watch, `cycle ${cycle}: the reader's rows vanished: ${JSON.stringify([before, settled])}`);
       assert(Math.abs(watch.now - watch.was) <= 2, `cycle ${cycle}: the reader's row moved in the viewport: ${JSON.stringify({ kept, before, settled })}`);
-      assert(settled.st > 1000, `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);
+      assert(settled.st > Math.max(floor, 1000), `cycle ${cycle}: scroll rocketed to the top: ${JSON.stringify(settled)}`);
       assert.equal(fetches, cycle, `cycle ${cycle}: pages chained without input: ${fetches} requests ${JSON.stringify(settled)}`);
       drawn = settled.n;
       // 2. The reader's momentum goes on across the new page: no chain of
@@ -90,7 +108,7 @@ const offOf = (key) => {
       for (let i = 0; i < 30; i++) {
         await page.mouse.wheel(0, -20); await sleep(16);
         const s = await frame.evaluate(probe);
-        assert(s.st >= 160 && s.n === drawn, `cycle ${cycle}: runaway after the page: ${JSON.stringify(s)}`);
+        assert(s.st >= floor && s.n === drawn,`cycle ${cycle}: runaway after the page: ${JSON.stringify(s)}`);
       }
       assert.equal(fetches, cycle, `cycle ${cycle}: requests ${fetches}`);
     }

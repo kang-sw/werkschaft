@@ -36,6 +36,7 @@ function createHarness(opts) {
       return off;
     }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    hasAttribute(k) { return k in this.attrs; }
     get nextElementSibling() { const p = this.parentNode, i = p ? p.children.indexOf(this) : -1; return i >= 0 ? p.children[i + 1] || null : null; }
     closest(sel) {
       for (let n = this; n; n = n.parentNode) {
@@ -211,6 +212,23 @@ function createHarness(opts) {
       r.getBoundingClientRect = () => { L.layoutReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
       return r;
     },
+    // Whiteboard-only mode: the row stays in place but is hidden by attr
+    // (data-wb-folded, data-wb-clustered, hidden), display: none. Its layout
+    // reads are counted in L.hiddenReads.
+    hideRow(key, attr) {
+      const r = rows[key];
+      r.attrs[attr] = attr === "hidden" ? "" : "1"; r.h = 0; L.hiddenReads = L.hiddenReads || 0;
+      r.getBoundingClientRect = () => { L.layoutReads++; L.hiddenReads++; return { top: 0, bottom: 0, height: 0, width: 0 }; };
+      clamp();
+      return r;
+    },
+    // An unkeyed box child, as a whiteboard-only cluster header.
+    addHeader(at, height) {
+      const n = new Node("button", { class: "wb-cluster" });
+      n.h = height; n.parentNode = entries; entries.children.splice(at, 0, n); clamp();
+      return n;
+    },
+    remove(n) { const i = entries.children.indexOf(n); if (i >= 0) entries.children.splice(i, 1); n.parentNode = null; clamp(); },
     // A child that does not scroll with the content: its box stays at the
     // pane's top (a sticky header, the jump-arrow wrap) or hangs over the
     // content (absolute). It is first under #convo and takes no flow height.

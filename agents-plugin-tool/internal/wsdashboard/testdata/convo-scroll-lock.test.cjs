@@ -440,6 +440,41 @@ test("a superseded top turn summary just below the pane's edge falls back to the
   assert.equal(h.topOf("e1"), before);
 });
 
+// Whiteboard-only mode keeps every row in place but hides folded replies and
+// clustered turns, so the next laid-out row can sit far below the top one.
+const HIDES = ["data-wb-folded", "data-wb-clustered", "hidden", "data-turn-absorbed"];
+test("whiteboard-only: a superseded top summary over 60 hidden rows falls back past them, reading none of their layout", () => {
+  const h = createHarness({ rows: 90 });
+  for (let i = 1; i <= 60; i++) h.hideRow("e" + i, HIDES[i % HIDES.length]);
+  h.settleAll();
+  for (let cycle = 0; cycle < 2; cycle++) {
+    wheelToTop(h);
+    const top = h.entries.children[0].attrs["data-entry"];
+    const before = h.topOf("e61"), reads = h.L.hiddenReads;
+    assert.equal(landPages(h, "w" + cycle + "p", top), 1, `cycle ${cycle}: one page, not a chain (scrollTop ${h.top})`);
+    assert.equal(h.topOf("e61"), before, `cycle ${cycle}: the first laid-out row stayed put`);
+    assert.equal(h.L.hiddenReads, reads, `cycle ${cycle}: hidden rows were skipped by attribute`);
+    h.frames(5);
+    assert.equal(h.topOf("e61"), before, `cycle ${cycle}: no late drift`);
+  }
+});
+
+test("whiteboard-only: a cluster header at the top over 40 clustered rows, rebuilt by the page, falls back to the next row", () => {
+  const h = createHarness({ rows: 70 });
+  for (let i = 0; i < 40; i++) h.hideRow("e" + i, "data-wb-clustered");
+  const header = h.addHeader(0, 40);
+  h.settleAll();
+  wheelToTop(h);
+  const before = h.topOf("e40");
+  const tok = h.cs.captureAnchor();
+  h.remove(header); // the run grew upward: its old header goes, a new one heads the page
+  for (let i = 0; i < 50; i++) h.addRow("k" + String(i).padStart(2, "0"), 60, i);
+  h.addHeader(0, 40);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.topOf("e40"), before);
+  assert.equal(h.top >= 50 * 60, true, `the page went above the view: ${h.top}`);
+});
+
 test("toggle stationarity: the clicked summary stays put while the block around it resizes", () => {
   const h = reading();
   const key = h.viewportKey(), s = h.summaryOf(key);
