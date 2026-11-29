@@ -289,8 +289,11 @@ test("jump(target, { instant: true }) lands now: no smooth scroll, no JUMPING wi
   const w = h.L.controllerWrites;
   h.frames(3);
   assert.equal(Math.abs(h.topOf("e3") - (h.L.client - 60) / 2) < 1, true, "e3 is centered immediately");
+  const at = h.topOf("e3");
   h.L.clock += 3000; h.frames(3);
-  assert.equal(h.L.controllerWrites >= w, true);
+  assert.notEqual(h.mode, "follow", "the landed jump is a reading position, not a pin to the bottom");
+  assert.equal(h.topOf("e3"), at, "nothing moves it after the old JUMPING window would have ended");
+  assert.equal(h.L.controllerWrites, w, "no controller write follows the instant jump");
   // The same call without instant keeps the interactive smooth jump, and a
   // block string stays accepted.
   const s = createHarness(); s.settleAll();
@@ -311,10 +314,7 @@ test("the companion messenger thread never smooth-scrolls its top-to-bottom writ
   assert.doesNotMatch(js, /behavior:\s*["']smooth["']/);
 });
 
-test("the shell replays a cached frame's #entry= hash as a replay, and shows run the deferred jump", () => {
-  const host = fs.readFileSync(path.join(assetsDir, "dashboard-shell-host.js"), "utf8");
-  const start = host.slice(host.indexOf("function shStart("), host.indexOf("// shRid marks"));
-  assert.match(start, /wsEntryJumpFromHash\(f\.hash, \{ replay: true \}\)/);
+test("shows run the deferred #entry= jump", () => {
   const bridge = fs.readFileSync(path.join(assetsDir, "dashboard-shell-bridge.js"), "utf8");
   assert.match(bridge, /entryJumpRunPending\(\)/);
 });
@@ -441,4 +441,25 @@ test("CSS and template contract for overflow-anchor and floating bottom-center c
   assert.match(convoCss, /\.dgrid\.live\s*>\s*\.d-convo-bottom\.is-shown\s*\{[^}]*cubic-bezier\(\.34,\s*1\.56,\s*\.64,\s*1\)/);
   assert.match(convoCss, /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.d-convo-bottom/);
   assert.match(tmplSrc, /id="convo-bottom-btn"[^>]*aria-label="\{\{t "js\.convo\.jump\.bottom"\}\}"[^>]*title="\{\{t "js\.convo\.jump\.bottom"\}\}"/);
+});
+
+// shStart on a cached frame whose hash is unchanged: a pushed open (rail link,
+// focus_session, conv.reveal) is a request and must jump even to an
+// already-visited entry; Back/Forward and returns (no push) only replay.
+test("shStart passes replay only for a non-push return to a cached #entry= frame", () => {
+  const host = fs.readFileSync(path.join(assetsDir, "dashboard-shell-host.js"), "utf8");
+  const src = host.slice(host.indexOf("function shStart("), host.indexOf("// shRid marks"));
+  function run(push) {
+    const calls = [];
+    const cached = { loaded: true, f: { rid: "A", path: "/s/A", hash: "#entry=X" },
+      el: { contentWindow: { location: {}, wsEntryJumpFromHash: (h, o) => calls.push([h, !!(o && o.replay)]) } } };
+    const ctx = { window: { WsShell: { cacheLimit: 3, pagePath: () => "/s/B" } }, location: { hash: "" },
+      shFrames: [cached], shIndex: 0, shWant: null, shHistoryIndex: () => 0, shPush() {}, shShow() {} };
+    require("node:vm").createContext(ctx);
+    require("node:vm").runInContext(src + "\nthis.shStart = shStart;", ctx);
+    ctx.shStart({ rid: "A", path: "/s/A", hash: "#entry=X" }, push);
+    return calls;
+  }
+  assert.deepEqual(run(true), [["#entry=X", false]], "a pushed open re-jumps");
+  assert.deepEqual(run(false), [["#entry=X", true]], "a history return replays");
 });

@@ -367,8 +367,7 @@
       // so newly paginated replies are already cloned into their turn drawer.
       if (typeof wbOnlyOn === "function" && wbOnlyOn() && typeof wbFoldSync === "function") wbFoldSync();
       var target = entryJumpRevealTarget(box, el, key);
-      entryJumpDone = key;
-      ConvoScroll.jump(target, opts && opts.instant ? { instant: true } : undefined);
+      if (ConvoScroll.jump(target, opts && opts.instant ? { instant: true } : undefined) !== false) entryJumpDone = key;
       entryJumpFlash(target);
       return true;
     }
