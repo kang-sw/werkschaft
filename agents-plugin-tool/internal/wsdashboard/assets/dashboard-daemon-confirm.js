@@ -18,7 +18,7 @@
   // Only the card moves (never the Brain iframe). The observers and listeners
   // below exist only while a confirmation is active.
   var dcAnchor = null, dcDock = "", dcPaneHost = null, dcPaneKey = "", dcPaneEls = [];
-  var dcWatching = false, dcMO = null, dcMOTarget = null, dcMOGrids = [], dcRO = null;
+  var dcWatching = false, dcMO = null, dcMOTarget, dcMOGrids = [], dcRO = null; // dcMOTarget: undefined = never bound (null = bound, no messenger)
 
   function dcMessengerOpen() {
     var m = doc.getElementById("companion-messenger");
@@ -192,7 +192,7 @@
       if (!dcWatching) return;
       dcWatching = false;
       if (dcMO) dcMO.disconnect();
-      dcMO = null; dcMOTarget = null; dcMOGrids = [];
+      dcMO = null; dcMOTarget = undefined; dcMOGrids = [];
       if (dcRO) dcRO.disconnect();
       doc.removeEventListener("ws-shell-route", dcOnChange);
       doc.removeEventListener("load", dcOnLoad, true);

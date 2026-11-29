@@ -234,3 +234,20 @@ test('docked controls stay pinned: copy scrolls, buttons never shrink', () => {
   assert.match(css, /\.daemon-confirm-banner\[data-dc-dock\] \.daemon-confirm-controls \{[^}]*flex: none/);
   assert.match(css, /html:root \.daemon-confirm-banner\[data-dc-dock\] \{[^}]*overflow: hidden;/);
 });
+
+test('cold start without a messenger or #grid still observes, then docks when the messenger mounts', () => {
+  const t = load();
+  t.popup.parentNode.removeChild(t.popup); delete t.reg['companion-messenger'];
+  t.api.show(t.ev);
+  assert.equal(t.where(), 'shell');
+  const tg = t.mo().targets;
+  assert.ok(tg.includes(t.body) && tg.includes(t.root), 'body + root observed even with no messenger and no grid');
+  t.body.append(t.popup); t.reg['companion-messenger'] = t.popup;
+  t.setOpen(true);
+  assert.equal(t.where(), 'messenger', 'mounting and opening mid-confirmation docks inline');
+  assert.ok(t.mo().targets.includes(t.popup));
+  t.api.clear('r1');
+  assert.equal(t.active(), 0);
+  t.api.show({ ...t.ev, request_id: 'r2' });
+  assert.ok(t.mo().targets.includes(t.body), 'a second confirmation re-binds from the reset state');
+});
