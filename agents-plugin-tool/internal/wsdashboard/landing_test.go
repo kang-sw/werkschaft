@@ -163,13 +163,14 @@ func TestLandingGuideAssetsAreComplete(t *testing.T) {
 }
 
 // Chromium acceptance over disposable fixture sessions: the landing's
-// lockup over the illustrated how-to is one page that scrolls in the main
-// panel and fits at 1440 and 700px, showing the lockup and screenshots for
-// each theme (and fetching only those), and a second click (or Enter) on
-// the open session's rail row keeps it open. Home returns to / and the
-// landing, while another row opens as before. With WS_LANDING_SHOTS
-// set (an absolute directory) it also saves full-page screenshots and the
-// add-workspace step close up.
+// lockup over the Home setup and guide card is one page that scrolls in the
+// main panel beside the standing session rail and fits at 1440, 700, and
+// 2560px; the card's Guide chapters hold all eight how-to steps, each with
+// the screenshot for the theme shown (and only those are fetched); and a
+// second click (or Enter) on the open session's rail row keeps it open.
+// Home returns to / and the landing, while another row opens as before.
+// With WS_LANDING_SHOTS set (an absolute directory) it also saves full-page
+// screenshots and the add-workspace step close up.
 func TestLandingGuideBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")

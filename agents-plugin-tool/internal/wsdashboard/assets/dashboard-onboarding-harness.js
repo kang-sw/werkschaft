@@ -1,0 +1,325 @@
+// --- Home onboarding Step 1: harness readiness ---------------------------------
+// Composes GET /support/choices (each harness's available/error/lead) with
+// GET /api/account/status (harness_auth, pi_runtime) into one card per
+// primary harness: Ready, Sign in required, or Not installed. Pi runtime is an
+// optional row. A harness whose default login reports auth_required signs in
+// here through /api/account/harness-auth/start; /api/account/status is polled
+// every 900ms only while that attempt is pending and the card can be seen.
+// The timer is cleared on completion, cancel, chapter change, or unmount, and
+// paused while the tab is hidden or the shell hides this frame; it resumes
+// (with an immediate read) only when an attempt is still pending. Claude Code
+// and Codex deep-link to Account settings. Each readiness change redraws the
+// card's Setup marks (ctx.changed).
+(function () {
+  "use strict";
+  var NS = window.WsOnboarding = window.WsOnboarding || {};
+  var PRIMARY = [
+    { id: "claude", name: "js.onboarding.harness.name.claude", glyph: "C" },
+    { id: "codex", name: "js.onboarding.harness.name.codex", glyph: "X" },
+    { id: "agy", name: "js.onboarding.harness.name.agy", glyph: "A" }
+  ];
+  var CHIP = {
+    ready: "js.onboarding.harness.chip.ready",
+    signin: "js.onboarding.harness.chip.signin",
+    missing: "js.onboarding.harness.chip.missing"
+  };
+  var POLL_MS = 900;
+  var FRESH_MS = 3000;
+  var PENDING = ["starting", "waiting", "cancelling"];
+
+  function list(v) { return Array.isArray(v) ? v : []; }
+  function pending(a) { return !!(a && PENDING.indexOf(a.state) >= 0); }
+  function find(arr, id) {
+    for (var i = 0; i < arr.length; i++) if (arr[i] && arr[i].harness === id) return arr[i];
+    return null;
+  }
+
+  // aggregate is the pure readiness view the wizard and the Home heuristic
+  // share. A harness the choices list leaves out or marks unavailable is not
+  // installed; an available one whose default login needs a new sign-in is
+  // "signin"; anything else available is ready.
+  function aggregate(choices, status) {
+    var hs = list(choices && choices.harnesses), auths = list(status && status.harness_auth);
+    var harnesses = PRIMARY.map(function (p) {
+      var c = find(hs, p.id), a = find(auths, p.id);
+      var state = !c || !c.available ? "missing" : a && a.auth_required ? "signin" : "ready";
+      var attempt = a && a.sign_in && a.sign_in.state && a.sign_in.state !== "idle" ? a.sign_in : null;
+      return {
+        id: p.id, name: p.name, glyph: p.glyph, state: state,
+        error: (c && c.error) || "", lead: !!(c && c.lead),
+        auth: a, canSignIn: !!(a && a.auth_required && a.available !== false), attempt: attempt
+      };
+    });
+    var pi = (status && status.pi_runtime) || null;
+    return {
+      harnesses: harnesses,
+      readyCount: harnesses.filter(function (h) { return h.state === "ready"; }).length,
+      pi: { known: !!pi, installed: !!(pi && pi.installed), version: (pi && pi.version) || "", installing: !!(pi && pi.installing) },
+      choicesOk: !!choices, statusOk: !!status
+    };
+  }
+  function load(api) {
+    return Promise.all([api("/support/choices"), api("/api/account/status")]).then(function (r) {
+      return { choices: r[0].ok ? r[0].data : null, status: r[1].ok ? r[1].data : null };
+    });
+  }
+  function sig(a) {
+    return a ? [a.attempt, a.state, a.authorize_url, !!a.stdin_ready, !!a.callback_ready, a.browser_error].join("|") : "";
+  }
+  function safeUrl(u) { return /^https:\/\//i.test(String(u || "")) ? String(u) : ""; }
+
+  function mount(ctx, host) {
+    var t = ctx.t, el = ctx.el, button = ctx.button;
+    var st = {
+      disposed: false, poll: 0, inflight: false, busy: "", attempt: null, msg: null,
+      raw: ctx.state.harnessRaw || null, data: null, paste: null, pasteFor: ""
+    };
+    if (st.raw) st.data = aggregate(st.raw.choices, st.raw.status);
+    var root = el("div", "wob-step wob-harness");
+    root.setAttribute("data-onboarding-step", "harness");
+    host.appendChild(root);
+
+    function adoptAttempt() {
+      if (st.attempt || !st.data) return;
+      st.data.harnesses.forEach(function (h) {
+        if (!st.attempt && pending(h.attempt)) st.attempt = Object.assign({ harness: h.id }, h.attempt);
+      });
+      if (st.attempt) startPoll();
+    }
+    function apply(raw) {
+      st.raw = ctx.state.harnessRaw = raw;
+      ctx.state.harnessAt = Date.now();
+      st.data = ctx.state.harness = aggregate(raw.choices, raw.status);
+      if (typeof ctx.changed === "function") ctx.changed();
+    }
+    function harnessOf(id) {
+      var hs = st.data ? st.data.harnesses : [];
+      for (var i = 0; i < hs.length; i++) if (hs[i].id === id) return hs[i];
+      return null;
+    }
+    function refresh() {
+      st.busy = "recheck";
+      render();
+      return load(ctx.api).then(function (raw) {
+        if (st.disposed) return;
+        st.busy = "";
+        apply(raw);
+        adoptAttempt();
+        render();
+      });
+    }
+    function seen() { return typeof ctx.seen !== "function" || ctx.seen(); }
+    function startPoll() {
+      if (st.poll || st.disposed || !seen()) return;
+      st.poll = setInterval(tick, POLL_MS);
+    }
+    // onSeen pauses the poll while the card cannot be seen and resumes it,
+    // reading at once, only for an attempt still pending.
+    function onSeen(on) {
+      if (st.disposed) return;
+      if (!on) { stopPoll(); return; }
+      if (st.attempt && pending(st.attempt)) { startPoll(); tick(); }
+    }
+    st.off = typeof ctx.onSeen === "function" ? ctx.onSeen(onSeen) : null;
+    function stopPoll() {
+      if (!st.poll) return;
+      clearInterval(st.poll);
+      st.poll = 0;
+    }
+    function tick() {
+      if (st.inflight || st.disposed || !st.attempt) return;
+      st.inflight = true;
+      ctx.api("/api/account/status").then(function (r) {
+        st.inflight = false;
+        if (st.disposed || !st.attempt) return;
+        if (!r.ok || !r.data) return;
+        apply({ choices: st.raw ? st.raw.choices : null, status: r.data });
+        var h = harnessOf(st.attempt.harness), a = h && h.attempt;
+        if (a && (!a.attempt || !st.attempt.attempt || a.attempt === st.attempt.attempt) && pending(a)) {
+          // Redraw only when the attempt changed, so a pasted code keeps focus.
+          var was = sig(st.attempt);
+          st.attempt = Object.assign({ harness: st.attempt.harness }, a);
+          if (sig(st.attempt) !== was) render();
+          return;
+        }
+        var who = st.attempt.harness;
+        stopPoll();
+        st.attempt = null;
+        if (a && a.state === "succeeded") st.msg = { id: who, kind: "ok", text: t("js.onboarding.harness.signin_done") };
+        else if (a && a.state === "failed") st.msg = { id: who, kind: "err", text: t("js.onboarding.harness.signin_failed", a.reason || a.state) };
+        render();
+      });
+    }
+    function startSignIn(h) {
+      st.busy = "signin:" + h.id;
+      st.msg = null;
+      render();
+      ctx.postJson("/api/account/harness-auth/start", { harness: h.id }).then(function (r) {
+        if (st.disposed) return;
+        st.busy = "";
+        if (!r.ok || !r.data) {
+          st.msg = { id: h.id, kind: "err", text: t("js.onboarding.harness.signin_failed", (r.data && r.data.error) || r.status) };
+          render();
+          return;
+        }
+        st.attempt = { harness: h.id, attempt: r.data.attempt || "", state: r.data.state || "starting" };
+        startPoll();
+        render();
+      });
+    }
+    function cancelSignIn() {
+      var a = st.attempt;
+      stopPoll();
+      st.attempt = null;
+      render();
+      if (a) ctx.postJson("/api/account/harness-auth/cancel", { harness: a.harness, attempt: a.attempt });
+    }
+    function submitCode(value) {
+      var a = st.attempt;
+      if (!a || !value) return;
+      ctx.postJson("/api/account/harness-auth/complete", { harness: a.harness, attempt: a.attempt, input: value }).then(function (r) {
+        if (st.disposed || r.ok) return;
+        st.msg = { id: a.harness, kind: "err", text: t("js.onboarding.harness.signin_failed", (r.data && r.data.error) || r.status) };
+        render();
+      });
+    }
+
+    function chip(state) {
+      var c = el("span", "wob-chip", t(CHIP[state]));
+      c.setAttribute("data-tone", state === "ready" ? "ok" : state === "signin" ? "warn" : "muted");
+      return c;
+    }
+    // attemptPanel keeps one paste input per attempt so a re-render while the
+    // user types keeps the field and its focus.
+    function attemptPanel(h) {
+      var a = st.attempt, box = el("div", "wob-attempt");
+      box.setAttribute("data-onboarding-attempt", h.id);
+      box.setAttribute("role", "status");
+      box.appendChild(el("p", "wob-attempt-text", t("js.onboarding.harness.signin_waiting")));
+      var url = safeUrl(a.authorize_url);
+      if (url) {
+        var link = el("a", "wob-link", t("js.onboarding.harness.signin_url"));
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        box.appendChild(link);
+      }
+      if (a.stdin_ready || a.callback_ready) {
+        if (!st.paste || st.pasteFor !== a.attempt) {
+          st.pasteFor = a.attempt;
+          st.paste = el("form", "wob-paste");
+          var inp = el("input", "wob-input");
+          inp.type = "text";
+          inp.autocomplete = "off";
+          inp.setAttribute("aria-label", t("js.onboarding.harness.signin_paste"));
+          inp.placeholder = t("js.onboarding.harness.signin_paste");
+          st.paste.appendChild(inp);
+          var go = el("button", "wob-btn wob-ghost", t("js.onboarding.harness.signin_submit"));
+          go.type = "submit";
+          st.paste.appendChild(go);
+          st.paste.addEventListener("submit", function (e) { e.preventDefault(); submitCode(String(inp.value || "").trim()); });
+        }
+        box.appendChild(st.paste);
+      }
+      box.appendChild(button("wob-btn wob-ghost wob-cancel", t("js.onboarding.harness.signin_cancel"), cancelSignIn));
+      return box;
+    }
+    function card(h) {
+      var c = el("article", "wob-card");
+      c.setAttribute("data-harness", h.id);
+      c.setAttribute("data-state", h.state);
+      var head = el("div", "wob-card-head");
+      var g = el("span", "wob-glyph", h.glyph);
+      g.setAttribute("aria-hidden", "true");
+      head.appendChild(g);
+      head.appendChild(el("span", "wob-card-name", t(h.name)));
+      head.appendChild(chip(h.state));
+      c.appendChild(head);
+      var note = h.state === "missing" ? t("js.onboarding.harness.missing_hint")
+        : h.state === "signin" ? t(h.canSignIn ? "js.onboarding.harness.signin_here" : "js.onboarding.harness.signin_hint") : "";
+      if (note) c.appendChild(el("p", "wob-card-note", note));
+      var msg = st.msg && st.msg.id === h.id ? st.msg : null;
+      if (msg) {
+        var m = el("p", "wob-feedback", msg.text);
+        m.setAttribute("data-kind", msg.kind);
+        c.appendChild(m);
+      }
+      if (st.attempt && st.attempt.harness === h.id) {
+        c.appendChild(attemptPanel(h));
+        return c;
+      }
+      if (h.state === "ready") return c;
+      var acts = el("div", "wob-card-acts");
+      if (h.state === "signin" && h.canSignIn) {
+        var s = button("wob-btn wob-primary", t("js.onboarding.harness.sign_in"), function () { startSignIn(h); });
+        s.disabled = !!st.busy || !!st.attempt;
+        acts.appendChild(s);
+      } else if (h.state === "signin") {
+        acts.appendChild(button("wob-btn wob-ghost", t("js.onboarding.harness.open_account"), function () { ctx.openSettings("/settings?section=account"); }));
+      }
+      var re = button("wob-btn wob-ghost wob-recheck", t("js.onboarding.harness.recheck"), refresh);
+      re.disabled = st.busy === "recheck";
+      acts.appendChild(re);
+      c.appendChild(acts);
+      return c;
+    }
+    function piRow(pi) {
+      var row = el("div", "wob-pi");
+      row.setAttribute("data-onboarding-pi", pi.installed ? "installed" : "missing");
+      row.appendChild(el("span", "wob-pi-name", t("js.onboarding.harness.pi")));
+      row.appendChild(el("span", "wob-opt", t("js.onboarding.harness.optional")));
+      var c = el("span", "wob-chip", pi.installed ? t("js.onboarding.harness.pi_installed", pi.version || "") : t("js.onboarding.harness.chip.missing"));
+      c.setAttribute("data-tone", pi.installed ? "ok" : "muted");
+      row.appendChild(c);
+      row.appendChild(el("span", "wob-foot-sp"));
+      row.appendChild(button("wob-link", t("js.onboarding.harness.open_account"), function () { ctx.openSettings("/settings?section=account"); }));
+      return row;
+    }
+    function render() {
+      if (st.disposed) return;
+      root.textContent = "";
+      root.appendChild(el("h3", "wob-step-title", t("js.onboarding.harness.title")));
+      root.appendChild(el("p", "wob-step-lead", t("js.onboarding.harness.lead")));
+      if (!st.data) {
+        var wait = el("p", "wob-loading", t("js.onboarding.harness.loading"));
+        wait.setAttribute("role", "status");
+        root.appendChild(wait);
+        return;
+      }
+      if (!st.data.choicesOk) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
+      var cards = el("div", "wob-cards");
+      st.data.harnesses.forEach(function (h) { cards.appendChild(card(h)); });
+      root.appendChild(cards);
+      root.appendChild(piRow(st.data.pi));
+      if (st.data.readyCount === 0) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.none_ready")));
+    }
+
+    // A readiness the card read a moment ago is fresh; an older one is read
+    // again quietly, so a return to this chapter shows a sign-in finished
+    // meanwhile and resumes polling one still pending.
+    var fresh = st.data && Date.now() - (ctx.state.harnessAt || 0) < FRESH_MS;
+    if (st.data) { render(); adoptAttempt(); if (!fresh) refreshQuiet(); } else refresh();
+    function refreshQuiet() {
+      load(ctx.api).then(function (raw) {
+        if (st.disposed) return;
+        apply(raw);
+        adoptAttempt();
+        render();
+      });
+    }
+    return {
+      dispose: function () {
+        st.disposed = true;
+        stopPoll();
+        if (st.off) { st.off(); st.off = null; }
+        root.remove();
+      },
+      refresh: refresh,
+      seen: onSeen,
+      polling: function () { return !!st.poll; },
+      attempt: function () { return st.attempt; }
+    };
+  }
+
+  NS.harness = { mount: mount, aggregate: aggregate, load: load, POLL_MS: POLL_MS };
+})();

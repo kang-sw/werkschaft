@@ -442,13 +442,14 @@ test("VrmExpressionController covers all 7 expressions, VRM 0.x fallbacks, expre
 
 test("stage drives both a fake adapter and makeVrmRig through rail-docking, narrow hide/pause, context-loss, and disposal", async () => {
   async function runStageScenario(useFakeAdapter) {
-    let now = 0, raf = null, rafId = 0, hidden = false;
+    let now = 0, raf = null, rafId = 0, hidden = false, homeRail = false;
     let vpW = 1680, vpH = 960;
     const storage = new Map();
     const docListeners = {}, winListeners = {};
     const doc = {
       get hidden() { return hidden; },
-      documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: () => true },
+      // data-home-rail is Home's docked rail, off until the scenario routes Home.
+      documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: name => name === "data-home-rail" ? homeRail : true },
       body: null,
       getElementById: id => id === "rail" ? railEl : null,
       createElement: tag => makeFakeElement(tag, doc),
@@ -624,6 +625,22 @@ test("stage drives both a fake adapter and makeVrmRig through rail-docking, narr
     const rendersWhileNarrow = fakeThree.stats.renders;
     step();
     assert.equal(fakeThree.stats.renders, rendersWhileNarrow, "narrow viewport must render 0 frames");
+
+    // Home docks the rail open at every width (data-home-rail), so below 1600px
+    // the VRM stands in the rail slot there, and steps down again off Home.
+    homeRail = true;
+    for (const fn of winListeners.resize || []) fn();
+    assert.equal(stage.debugState().vrmRailVisible, true, "Home's docked rail holds the VRM below 1600px");
+    assert.equal(stage.debugState().dock, "rail-slot");
+    assert.equal(slotEl.hidden, false);
+    assert.equal(railEl.dataset.companionDock, "rail-slot");
+    assert.notEqual(raf, null, "the docked VRM renders on Home");
+    step();
+    homeRail = false;
+    for (const fn of winListeners.resize || []) fn();
+    assert.equal(stage.debugState().vrmRailVisible, false);
+    assert.equal(slotEl.hidden, true);
+    assert.equal(raf, null, "leaving Home below 1600px pauses it again");
 
     // Widening back to >= 1600px resumes VRM in the left rail slot seamlessly.
     vpW = 1680;
