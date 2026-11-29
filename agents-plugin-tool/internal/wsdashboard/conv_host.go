@@ -31,6 +31,10 @@ type ConvSessionsRequest struct {
 	UntilMs         int64
 	Limit           int
 	Offset          int
+	// CallerCompanion is set by the MCP layer for a companion-work caller: rows
+	// the index keeps unlisted (companion sessions) are skipped so the Brain
+	// never sees them. In-memory filter only.
+	CallerCompanion bool
 }
 
 // ConvSessionItem is one metadata-only row returned by ConvSessions.
@@ -46,6 +50,11 @@ type ConvSessionItem struct {
 	CreatedAt    string `json:"created_at,omitempty"`
 	LastActiveAt string `json:"last_active_at,omitempty"`
 	EntryCount   int    `json:"entry_count"`
+	// Hosted marks a daemon-hosted session (additive, omitted when false).
+	Hosted bool `json:"hosted,omitempty"`
+	// Mailbox is the mailbox.send address ("id:<reply-id>"), emitted only for
+	// an active, hosted, listed session; never for unlisted/companion rows.
+	Mailbox string `json:"mailbox,omitempty"`
 }
 
 // ConvSessionsResponse is returned by Daemon.ConvSessions.
@@ -568,6 +577,7 @@ type convSessionSnapshot struct {
 	parent       string
 	isChild      bool
 	isHosted     bool
+	unlisted     bool
 	createdAt    string
 	lastActiveAt string
 	sortMS       int64
@@ -599,6 +609,7 @@ func (d *Daemon) collectConvSessions() []convSessionSnapshot {
 			createdAt:    s.RegisteredAt,
 			lastActiveAt: latestTimestamp(s.LastCallAt, s.HeartbeatAt, s.EndedAt, s.RegisteredAt),
 			isHosted:     s.Hosted || s.Agent || hasSnap || d.live.hasOwner(s.ReplyID),
+			unlisted:     s.Unlisted,
 		}
 		if item.workspace == "" && hasSnap {
 			item.workspace = normalizeWorkspace(snap.Root)
@@ -738,6 +749,9 @@ func (d *Daemon) ConvSessions(ctx context.Context, req ConvSessionsRequest) (Con
 	matched := make([]convSessionSnapshot, 0, len(all))
 	ids := make([]string, 0, len(all))
 	for _, s := range all {
+		if req.CallerCompanion && s.unlisted {
+			continue
+		}
 		if !req.IncludeChildren && s.isChild {
 			continue
 		}
@@ -809,7 +823,7 @@ func (d *Daemon) ConvSessions(ctx context.Context, req ConvSessionsRequest) (Con
 	page := matched[offset:end]
 	items := make([]ConvSessionItem, 0, len(page))
 	for _, s := range page {
-		items = append(items, ConvSessionItem{
+		item := ConvSessionItem{
 			SessionID:    s.id,
 			Label:        s.label,
 			Workspace:    s.workspace,
@@ -821,7 +835,12 @@ func (d *Daemon) ConvSessions(ctx context.Context, req ConvSessionsRequest) (Con
 			CreatedAt:    s.createdAt,
 			LastActiveAt: s.lastActiveAt,
 			EntryCount:   stats[s.id].EntryCount,
-		})
+			Hosted:       s.isHosted,
+		}
+		if s.isHosted && s.status == "active" && !s.unlisted {
+			item.Mailbox = "id:" + s.id
+		}
+		items = append(items, item)
 	}
 	return ConvSessionsResponse{
 		Sessions: items,
