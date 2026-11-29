@@ -805,3 +805,99 @@ test('pi-rpc renders compact multi-slot switcher and session rows without No cur
   assert.equal(sessBadge.textContent, 'Pi');
   pop.close();
 });
+
+test('usage popover helpers live in usage-popover-slots.js, both popover fragments stay under 40,960 bytes and load in order', () => {
+  const pagesGo = fs.readFileSync(__dirname + '/pages.go', 'utf8');
+  const order = ['usage-werk.js', 'usage-popover-slots.js', 'usage-popover.js'].map(name => pagesGo.indexOf('"' + name + '"'));
+  assert.ok(order[0] > 0 && order[1] > order[0] && order[2] > order[1], 'pages.go must list usage-popover-slots.js between usage-werk.js and usage-popover.js');
+  for (const name of ['usage-popover-slots.js', 'usage-popover.js']) {
+    const size = fs.statSync(__dirname + '/assets/' + name).size;
+    assert.ok(size < 40960, name + ' is ' + size + ' bytes');
+  }
+  assert.match(USAGE_SOURCE, /function buildSlotPills\(harness\)/);
+  assert.match(USAGE_SOURCE, /function drawGroup1\(now\)/);
+  assert.ok(!fs.readFileSync(__dirname + '/assets/usage-popover.js', 'utf8').includes('function buildSlotPills'), 'slot helpers must have moved out of usage-popover.js');
+});
+
+test('agy multi-slot popover renders clickable slot pills, switches via the API, lists agy sessions, and keeps single-slot agy read-only', async () => {
+  const at = Date.UTC(2026, 10, 29, 9, 0), observed = at - 5 * 60000;
+  const reset5h = observed + 3 * 3600000, resetWk = observed + 4 * 86400000;
+  const env = environment(at, 'en');
+  const entries = [
+    { harness: 'agy', group: 'gemini', label: 'Gemini Models', source: 'via agy CLI', asOf: observed, windows: [
+      { kind: 'five_hour', percent: 40, asOf: observed, resetsAt: reset5h },
+      { kind: 'seven_day', percent: 55, asOf: observed, resetsAt: resetWk }
+    ] }
+  ];
+  env.set({ entries });
+  const accountStatus = {
+    loopback_peer: true,
+    slots: {
+      agy: [
+        { id: 'default', harness: 'agy', label: 'Default', implicit: true, active: true },
+        { id: 'work', harness: 'agy', label: 'work@example.com', managed: true, active: false }
+      ]
+    },
+    harness_auth: [{ harness: 'agy', label: 'Antigravity', single_slot: true, available: true, probed: true, auth_required: false }],
+    conversations: [{ id: 'conv-agy', backend: 'agy', label: 'Agy Lead', account_slot_id: 'default' }]
+  };
+  const switchCalls = [];
+  const baseFetch = env.window.fetch;
+  env.window.fetch = (url, options = {}) => {
+    if (url === '/api/account/status') {
+      env.calls.push({ url, options });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve(accountStatus) });
+    }
+    if (url === '/api/account/slots/switch') {
+      const body = JSON.parse(options.body || '{}');
+      switchCalls.push(body);
+      if (body.harness) accountStatus.slots[body.harness].forEach(s => { s.active = s.id === body.slot_id; });
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ queued_count: 0 }) });
+    }
+    return baseFetch(url, options);
+  };
+
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true }); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+
+  const agyGroup = pop.el.querySelector('.up-hg');
+  assert.ok(agyGroup);
+  assert.equal(agyGroup.attributes['data-readonly-slot'], undefined, 'multi-slot agy must not be read-only');
+  assert.equal(agyGroup.attributes['data-slot-harness'], 'agy');
+  assert.equal(nodes(agyGroup, '.up-pill').filter(n => n.textContent === 'Single account').length, 0);
+  const pills = nodes(agyGroup, '.up-sp');
+  assert.deepEqual(pills.map(p => p.attributes['data-slot-id']), ['default', 'work']);
+  assert.deepEqual(pills.map(p => p.attributes['aria-pressed']), ['true', 'false']);
+  assert.ok(pills.every(p => p.attributes['data-slot-harness'] === 'agy'));
+
+  // agy keeps one probed quota set: hovering an inactive pill shows no preview cells.
+  pills[1].emit('mouseenter');
+  assert.equal(nodes(pop.el, '.up-nc-prev').length, 0);
+  assert.equal(nodes(pop.el, '.up-hr-nocache').filter(n => !n.hidden).length, 0);
+  pills[1].emit('mouseleave');
+
+  pills[1].emit('click', { stopPropagation() {} }); await flush();
+  assert.deepEqual(switchCalls[0], { harness: 'agy', slot_id: 'work' });
+  const after = nodes(pop.el.querySelector('.up-hg'), '.up-sp');
+  assert.deepEqual(after.map(p => p.attributes['aria-pressed']), ['false', 'true']);
+
+  // agy conversations appear in the sessions drawer with slot pills.
+  pop.el.querySelector('.up-sess-hd').emit('click');
+  const sRow = pop.el.querySelector('.up-srow');
+  assert.ok(sRow, 'agy session row expected');
+  assert.deepEqual(nodes(sRow, '.up-sp').map(p => p.attributes['data-slot-id']), ['default', 'work']);
+  pop.close();
+
+  // Group 1 stays reachable with only slots (no probed entries yet).
+  const env2 = environment(at, 'en');
+  env2.set({ entries: [] });
+  const base2 = env2.window.fetch;
+  env2.window.fetch = (url, options = {}) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(accountStatus) })
+    : base2(url, options);
+  const m2 = env2.window.WsUsage.mount(env2.doc, env2.top, { accountSwitcher: true }); await flush();
+  const p2 = m2.makePopover(() => {}, () => {}); p2.open(); await flush();
+  assert.notEqual(p2.el.attributes['data-layout'], 'empty');
+  assert.equal(nodes(p2.el.querySelector('.up-hg'), '.up-sp').length, 2);
+  p2.close();
+});

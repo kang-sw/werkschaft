@@ -1,0 +1,127 @@
+package wsagent
+
+import (
+	"io"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wscred"
+)
+
+func envValues(env []string, name string, fold bool) []string {
+	var out []string
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if k == name || fold && strings.EqualFold(k, name) {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func TestAgyLaunchArgsDefaultVsNamedSlot(t *testing.T) {
+	pre := []string{"node", "agy.js"}
+	home := filepath.Join(t.TempDir(), "slot")
+
+	def := agyLaunchArgs(pre, StartSpec{})
+	if want := []string{"node", "agy.js", "acp", "--process-per-session"}; !slices.Equal(def, want) {
+		t.Fatalf("default args = %v, want %v", def, want)
+	}
+	named := agyLaunchArgs(pre, StartSpec{AccountConfigDir: home})
+	want := []string{"node", "agy.js", "acp", "--process-per-session", "--gemini-dir", filepath.Join(home, ".gemini")}
+	if !slices.Equal(named, want) {
+		t.Fatalf("named slot args = %v, want %v", named, want)
+	}
+	if pre[0] != "node" || len(pre) != 2 {
+		t.Fatalf("resolver args mutated: %v", pre)
+	}
+	// An ephemeral launch stays on its own isolated state dir and default account.
+	eph := agyLaunchArgs(nil, StartSpec{Ephemeral: true, AccountConfigDir: home, ephemeralStateDir: "/state"})
+	if want := []string{"acp", "--gemini-dir", "/state"}; !slices.Equal(eph, want) {
+		t.Fatalf("ephemeral args = %v, want %v", eph, want)
+	}
+}
+
+func TestAgyEnvDefaultVsNamedSlot(t *testing.T) {
+	base := []string{"PATH=/bin", "HOME=/home/u", "USERPROFILE=/home/u", "Agy_Cli_Force_File_Token_Storage=0"}
+
+	def := agyEnv(StartSpec{Env: base})
+	if got := envValues(def, agyFileTokenStorageEnv, true); !slices.Equal(got, []string{"0"}) {
+		t.Fatalf("default env must pass the inherited value untouched, got %v", got)
+	}
+
+	home := filepath.Join(t.TempDir(), "slot")
+	named := agyEnv(StartSpec{Env: base, AccountConfigDir: home})
+	if got := envValues(named, agyFileTokenStorageEnv, false); !slices.Equal(got, []string{"1"}) {
+		t.Fatalf("named slot env %s = %v, want [1]", agyFileTokenStorageEnv, got)
+	}
+	for _, name := range []string{"HOME", "USERPROFILE"} {
+		if got := envValues(named, name, true); !slices.Equal(got, []string{"/home/u"}) {
+			t.Fatalf("hosted ACP session must keep real %s, got %v", name, got)
+		}
+	}
+
+	eph := agyEnv(StartSpec{Env: base, AccountConfigDir: home, Ephemeral: true})
+	if got := envValues(eph, agyFileTokenStorageEnv, true); slices.Contains(got, "1") {
+		t.Fatalf("ephemeral launch must stay on the default account, got %v", got)
+	}
+}
+
+func TestAgyApplySlotEnvWindowsCaseInsensitive(t *testing.T) {
+	env := []string{"Path=C:\\bin", "agy_cli_force_file_token_storage=0", "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=false"}
+	got := agyApplySlotEnv(env, `C:\slots\work`, true)
+	if vals := envValues(got, agyFileTokenStorageEnv, true); !slices.Equal(vals, []string{"1"}) {
+		t.Fatalf("folded replace left %v, want a single 1", vals)
+	}
+	if vals := envValues(got, "Path", false); !slices.Equal(vals, []string{`C:\bin`}) {
+		t.Fatalf("unrelated variable changed: %v", vals)
+	}
+	// Without folding, a differently cased name is a different variable.
+	got = agyApplySlotEnv(env, `/slots/work`, false)
+	if vals := envValues(got, agyFileTokenStorageEnv, true); !slices.Equal(vals, []string{"0", "1"}) {
+		t.Fatalf("case-sensitive replace = %v, want the foreign spelling kept plus one exact 1", vals)
+	}
+	if same := agyApplySlotEnv(env, "", true); !slices.Equal(same, env) {
+		t.Fatalf("empty slot home changed env: %v", same)
+	}
+}
+
+func TestAgyStallLogDirFollowsSlot(t *testing.T) {
+	tmp := t.TempDir()
+	slotHome := filepath.Join(tmp, "slots", "agy", "work")
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(tmp, wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "work", Harness: "agy", Label: "w", ConfigDir: slotHome, Managed: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantSlot := filepath.Join(slotHome, ".gemini", "antigravity-cli", "log")
+	if got := agyLogDirFor(slotHome); got != wantSlot {
+		t.Fatalf("agyLogDirFor(slot) = %q, want %q", got, wantSlot)
+	}
+	if got := agyLogDirFor(""); got != agyDefaultLogDir() {
+		t.Fatalf("agyLogDirFor(\"\") = %q, want default %q", got, agyDefaultLogDir())
+	}
+
+	r := &Runner{opts: Options{AccountSlots: reg, Log: io.Discard}}
+	c := &conv{r: r}
+	log := c.newAgyLog(Record{Backend: "agy", AccountSlotID: "work"})
+	if log.dir != wantSlot {
+		t.Fatalf("slot conversation log dir = %q, want %q", log.dir, wantSlot)
+	}
+	log = c.newAgyLog(Record{Backend: "agy"})
+	if log.dir != agyDefaultLogDir() {
+		t.Fatalf("default conversation log dir = %q, want %q", log.dir, agyDefaultLogDir())
+	}
+	// An unknown slot id falls back to the default dir rather than a stale path.
+	log = c.newAgyLog(Record{Backend: "agy", AccountSlotID: "gone"})
+	if log.dir != agyDefaultLogDir() {
+		t.Fatalf("unknown slot log dir = %q, want default", log.dir)
+	}
+	// An explicit AgyLogDir override wins for every conversation.
+	r.opts.AgyLogDir = filepath.Join(tmp, "override")
+	if log = c.newAgyLog(Record{Backend: "agy", AccountSlotID: "work"}); log.dir != r.opts.AgyLogDir {
+		t.Fatalf("override log dir = %q, want %q", log.dir, r.opts.AgyLogDir)
+	}
+}

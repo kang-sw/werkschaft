@@ -378,7 +378,7 @@ exit 1
 
 	// Step 4: D17 — agyBilledLatch is NEVER cleared by explicit reverify.
 	s.mu.Lock()
-	s.agyBilledLatch = true
+	s.agyBilledLatch = map[string]bool{s.agySlotKeyLocked(): true}
 	s.agyAuthHold = true
 	s.agyStatus = agyStatusSignInRequired
 	s.mu.Unlock()

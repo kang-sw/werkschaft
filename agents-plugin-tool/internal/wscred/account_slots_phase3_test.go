@@ -11,11 +11,8 @@ import (
 
 func TestPhase3ClaudeSlotLoginSpecModesAndPreflight(t *testing.T) {
 	harnesses := SlotLoginHarnesses()
-	if !slices.Contains(harnesses, "codex") || !slices.Contains(harnesses, "claude") {
-		t.Fatalf("SlotLoginHarnesses() = %v, want codex and claude", harnesses)
-	}
-	if slices.Contains(harnesses, "agy") {
-		t.Fatalf("agy must stay single-slot (D15), got SlotLoginHarnesses() = %v", harnesses)
+	if !slices.Equal(harnesses, []string{"codex", "claude", "agy"}) {
+		t.Fatalf("SlotLoginHarnesses() = %v, want codex, claude and agy", harnesses)
 	}
 
 	if got := SlotLoginModes("codex"); !slices.Equal(got, []SlotLoginMode{SlotLoginModeBrowser, SlotLoginModeDeviceAuth}) {
@@ -24,8 +21,12 @@ func TestPhase3ClaudeSlotLoginSpecModesAndPreflight(t *testing.T) {
 	if got := SlotLoginModes("claude"); !slices.Equal(got, []SlotLoginMode{SlotLoginModeBrowser}) {
 		t.Fatalf("SlotLoginModes(claude) = %v", got)
 	}
-	if got := SlotLoginModes("agy"); len(got) != 0 {
-		t.Fatalf("SlotLoginModes(agy) = %v, want empty", got)
+	if got := SlotLoginModes("agy"); !slices.Equal(got, []SlotLoginMode{SlotLoginModeBrowser}) {
+		t.Fatalf("SlotLoginModes(agy) = %v, want browser only", got)
+	}
+	// AgY logs in through AgySlotLoginSpec, not the env-key based command spec.
+	if _, _, _, err := SlotLoginCommandSpec("agy", SlotLoginModeBrowser); !errors.Is(err, ErrSlotLoginUnsupported) {
+		t.Fatalf("SlotLoginCommandSpec(agy) err = %v, want ErrSlotLoginUnsupported", err)
 	}
 
 	cmd, args, envKey, err := SlotLoginCommandSpec("claude", SlotLoginModeBrowser)

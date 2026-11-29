@@ -26,14 +26,20 @@ type harnessAuthProvider struct {
 	state                func() harnessAuthSnapshot
 	resolveCmd           func() (exe string, args []string, env []string, err error)
 	clearHoldAndReverify func() bool
+	// signInBlocked reports that the CLI login would target a different account
+	// than the one this provider currently reports (e.g. a named slot is active).
+	signInBlocked func() bool
 }
 
 // harnessAuthSnapshot is the viewer-facing status of one single-account
 // harness auth provider. Served purely from memory (zero disk/subprocess I/O).
+// SlotID names the account slot the status describes ("default" for the
+// implicit Keychain account), empty for providers without slots.
 type harnessAuthSnapshot struct {
 	Harness      string                  `json:"harness"`
 	Label        string                  `json:"label"`
 	SingleSlot   bool                    `json:"single_slot"`
+	SlotID       string                  `json:"slot_id,omitempty"`
 	Available    bool                    `json:"available"`
 	Probed       bool                    `json:"probed"`
 	Probing      bool                    `json:"probing"`
@@ -178,6 +184,10 @@ func (d *Daemon) handleAccountHarnessAuthStart(w http.ResponseWriter, r *http.Re
 	provider, ok := d.findHarnessAuthProvider(harness)
 	if !ok {
 		accountError(w, http.StatusBadRequest, "harness_auth_unsupported")
+		return
+	}
+	if provider.signInBlocked != nil && provider.signInBlocked() {
+		accountError(w, http.StatusConflict, "harness_auth_slot_active")
 		return
 	}
 

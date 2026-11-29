@@ -94,15 +94,25 @@ type planUsageStore struct {
 	resolveAgy func() (string, []string, error)
 	// harnesses declares which harnesses push usage and keep a separate
 	// five-hour history (DaemonOptions.Harnesses); set before use, read-only.
-	harnesses      HarnessTraitSet
-	agyGroups      []planUsageEntry
-	agyLastSaved   []byte
-	agyLastProbe   time.Time
-	agyProbing     bool
-	agyProbed      bool
-	agyAuthHold    bool
-	agyBilledLatch bool
-	agyStatus      string
+	harnesses    HarnessTraitSet
+	agyGroups    []planUsageEntry
+	agyLastSaved []byte
+	agyLastProbe time.Time
+	agyProbing   bool
+	agyProbed    bool
+	agyAuthHold  bool
+	agyStatus    string
+	// agyBilledLatch is per account slot (key: normalized slot id) so one
+	// slot's billed probe never silences another slot. agySlotID/agySlotDir
+	// track the active slot; agyGen bumps on every slot change so an in-flight
+	// probe for the previous slot is ignored. All guarded by mu.
+	agyBilledLatch map[string]bool
+	agySlotID      string
+	agySlotDir     string
+	agySlotInit    bool
+	agyGen         uint64
+	agyProbeCancel context.CancelFunc
+	agyDefGroups   []planUsageEntry // default account's groups, parked while a named slot is active
 	agyHist        planUsageHistoryMemo
 	agyDebounce    time.Duration
 	agyTimeout     time.Duration
@@ -199,7 +209,7 @@ func (s *planUsageStore) classifyActiveSlotsLocked(active map[string]string) (cl
 			if _, registered := s.harnesses[h]; registered && !s.harnesses.separateFiveHour(h) {
 				continue
 			}
-			if !s.harnesses.pushesClaudeUsage(h) && h != claudeHarness && slices.Contains(wscred.SlotLoginHarnesses(), h) {
+			if !isAgySlotHarness(h) && !s.harnesses.pushesClaudeUsage(h) && h != claudeHarness && slices.Contains(wscred.SlotLoginHarnesses(), h) {
 				gptHarness, gptActive = h, active[h]
 				break
 			}
@@ -216,8 +226,10 @@ func (s *planUsageStore) seedSlots() {
 		return
 	}
 	active := s.accountSlots.ActiveSlots()
+	agyID, agyDir := s.agyActiveSlot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.syncAgySlotLocked(agyID, agyDir)
 	_, claudeActive, _, gptActive := s.classifyActiveSlotsLocked(active)
 	if claudeActive != "" && s.claudeSlotID == "" {
 		s.claudeSlotID = claudeActive
@@ -258,6 +270,9 @@ func (s *planUsageStore) stashSlotSnapshotLocked(k slotKey, entry planUsageEntry
 }
 
 func (s *planUsageStore) activeSlotForHarnessLocked(h string) string {
+	if isAgySlotHarness(h) {
+		return s.agySlotID
+	}
 	if s.harnesses.pushesClaudeUsage(h) {
 		return s.claudeSlotID
 	}
@@ -305,8 +320,10 @@ func (s *planUsageStore) invalidateSlots() {
 		return !managed || known[slotID]
 	}
 
+	agyID, agyDir := s.agyActiveSlot()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.syncAgySlotLocked(agyID, agyDir)
 	claudeHarness, claudeActive, gptHarness, gptActive := s.classifyActiveSlotsLocked(active)
 	s.detected = usageDetectMemo{}
 	s.openRouterLastProbe = time.Time{}

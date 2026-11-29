@@ -621,7 +621,7 @@ func (s *planUsageStore) historyFileViewHas(memo *planUsageHistoryMemo, spec pla
 		raw, _ := json.Marshal(p)
 		return raw, false
 	}
-	viewKey := s.claudeSlotID + "|" + s.gptSlotID + "|" + string(key)
+	viewKey := s.claudeSlotID + "|" + s.gptSlotID + "|" + s.agySlotID + "|" + string(key)
 	if memo.view != nil && memo.viewRev == memo.rev && memo.viewKey == viewKey && now <= memo.viewUntil {
 		return memo.view, memo.viewHas
 	}
@@ -698,6 +698,8 @@ func projectPlanUsageHistoryForSlots(records []planUsageHistoryRecord, entries [
 					continue
 				}
 			} else if r.Sample.SlotID != "" && r.Sample.SlotID != wantSlot {
+				continue
+			} else if r.Sample.SlotID == "" && !unstampedSampleFitsSlot(r.Sample.Harness, wantSlot) {
 				continue
 			}
 		}

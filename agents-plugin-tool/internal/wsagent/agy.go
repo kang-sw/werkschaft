@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,7 +231,7 @@ func agyEnv(spec StartSpec) []string {
 	if spec.Lead != nil && spec.Lead.FrameTrace != "" {
 		env = withGODEBUG(env, agyFrameTraceGODEBUG)
 	}
-	return env
+	return agyApplySlotEnv(env, agySlotHome(spec), runtime.GOOS == "windows")
 }
 
 // agyFrameTraceGODEBUG turns on Go's verbose HTTP/2 frame logging: level 2
@@ -287,14 +288,7 @@ func (b AgyBackend) Start(ctx context.Context, spec StartSpec) (Process, error) 
 	// --process-per-session, which is only needed for client-configured HTTP
 	// MCP servers) under an isolated --gemini-dir so Reset can reuse the
 	// resident process via session/new.
-	args := append(slices.Clone(pre), "acp")
-	if spec.Ephemeral {
-		if spec.ephemeralStateDir != "" {
-			args = append(args, "--gemini-dir", spec.ephemeralStateDir)
-		}
-	} else {
-		args = append(args, "--process-per-session")
-	}
+	args := agyLaunchArgs(pre, spec)
 	// Both roles use the user's agy home and default agent. A rejoin
 	// attaches to the running process; startChild ignores cmd.
 	cmd := exec.Command(command, args...)

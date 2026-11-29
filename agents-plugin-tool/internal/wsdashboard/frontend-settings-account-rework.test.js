@@ -1154,3 +1154,174 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
 
   controller.destroy();
 });
+
+async function mountAgyAccount(statusPayload, onFetch) {
+  const env = makeAccountEnv({
+    onFetch: async (url, opts, body) => {
+      if (url === "/api/account/status") return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(statusPayload)) };
+      const custom = onFetch && await onFetch(url, opts, body);
+      return custom || { ok: true, status: 200, json: async () => ({}) };
+    }
+  });
+  const controller = env.win.WsSettingsAccount.create({
+    el: env.el,
+    button: env.button,
+    append: env.append,
+    svgIcon: env.svgIcon,
+    request: async () => ({ entries: [{ key: "agent.werk_endpoints", value: "{}" }] }),
+    showTiers: () => {},
+    onChange: () => {},
+    endpointSpec: { label: "js.settings.key.agent.werk_endpoints.label", description: "js.settings.key.agent.werk_endpoints.description" },
+    openVoice: () => {},
+    isVoiceOpenRouterShared: () => false
+  });
+  env.doc.body.append(controller.panel);
+  await controller.refreshStatus();
+  return { env, controller };
+}
+
+const agyDefaultSlot = { id: "default", label: "Default", kind: "default", implicit: true, active: true, config_dir: "/home/u/.gemini" };
+const agyWorkSlot = { id: "work", label: "work@example.com", kind: "managed", managed: true, active: false, config_dir: "/slots/agy/work" };
+
+test("Settings merges Antigravity default Keychain status and multi-account slots into one card", async () => {
+  const statusPayload = {
+    loopback_peer: true,
+    openrouter: { configured: false },
+    sign_in: { state: "idle" },
+    local_keys: [],
+    slots: { agy: [agyDefaultSlot] },
+    slot_login_modes: { agy: ["browser"] },
+    harness_auth: [{ harness: "agy", label: "Antigravity", available: true, probed: true, auth_required: false }]
+  };
+  const { env, controller } = await mountAgyAccount(statusPayload);
+
+  // 0 managed slots: one merged card with default auth status, Re-verify and the add-account action.
+  const cards = controller.panel.querySelectorAll('[data-account-row="slots-agy"]');
+  assert.equal(cards.length, 1, "one merged Antigravity card");
+  assert.equal(controller.panel.querySelectorAll('[data-account-row="harness-auth-agy"]').length, 0, "no standalone single-account card once slots exist");
+  const card = cards[0];
+  assert.match(card.textContent, /Antigravity/);
+  assert.match(card.textContent, /Signed in/);
+  const labels = card.querySelectorAll("button").map(b => b.textContent);
+  assert.ok(labels.includes("Sign in (Browser)"), "add-account action present: " + labels.join("|"));
+  assert.ok(labels.includes("Re-verify"), "default Keychain re-verify present");
+  assert.ok(!labels.includes("Add existing folder"), "agy slots are created by sign-in only");
+  assert.ok(!labels.includes("Device login"));
+  const defaultRow = card.querySelector('[data-slot-id="default"]');
+  assert.ok(defaultRow, "default slot row present");
+  assert.equal(defaultRow.dataset.harnessAuth, "agy", "default row owns the auth status when default is active");
+
+  const reverify = card.querySelectorAll("button").find(b => b.textContent === "Re-verify");
+  reverify.click();
+  await new Promise(r => setImmediate(r));
+  const call = env.fetchCalls.find(c => c.url === "/api/account/harness-auth/reverify");
+  assert.ok(call, "Re-verify posts the default harness-auth reverify");
+  assert.deepEqual(call.body, { harness: "agy" });
+  controller.destroy();
+});
+
+test("Settings shows Antigravity auth status and Re-verify on the active named slot row, not the default row", async () => {
+  const statusPayload = {
+    loopback_peer: true, openrouter: { configured: false }, sign_in: { state: "idle" }, local_keys: [],
+    slots: { agy: [{ ...agyDefaultSlot, active: false }, { ...agyWorkSlot, active: true }] },
+    slot_login_modes: { agy: ["browser"] },
+    harness_auth: [{ harness: "agy", label: "Antigravity", slot_id: "work", available: true, probed: true, auth_required: true }]
+  };
+  const { controller } = await mountAgyAccount(statusPayload);
+  try {
+    const card = controller.panel.querySelector('[data-account-row="slots-agy"]');
+    assert.ok(card, "merged Antigravity card");
+    const rows = card.querySelectorAll("[data-slot-id]");
+    assert.deepEqual(rows.map(r => r.dataset.slotId), ["default", "work"]);
+    const btnLabels = row => row.querySelectorAll(".acc-row-act button").map(b => b.textContent);
+    assert.equal(rows[0].dataset.harnessAuth, undefined, "default row must not carry the active slot's auth state");
+    assert.ok(!btnLabels(rows[0]).includes("Re-verify"), "default row has no Re-verify while a named slot is active");
+    assert.ok(!btnLabels(rows[0]).includes("Sign in again"), "default row offers no Keychain sign-in while a named slot is active");
+    assert.equal(rows[1].dataset.harnessAuth, "agy", "active named slot row owns the auth state");
+    assert.ok(btnLabels(rows[1]).includes("Re-verify"), "Re-verify renders on the active named slot row");
+    assert.ok(!btnLabels(rows[1]).includes("Sign in again"), "a named slot is never offered the default Keychain sign-in");
+    assert.ok(!card.querySelectorAll("button").some(b => b.textContent === "Sign in again"), "no default Keychain sign-in anywhere on the card");
+  } finally {
+    controller.destroy();
+  }
+});
+
+test("Settings agy sign-in drawer uses the authorization-code label, hides absent agy, and lists managed slots with rename/remove", async () => {
+  // agy implicit-only without any detected auth stays hidden.
+  const hidden = await mountAgyAccount({
+    loopback_peer: true, openrouter: { configured: false }, sign_in: { state: "idle" }, local_keys: [],
+    slots: { agy: [agyDefaultSlot] }, slot_login_modes: { agy: ["browser"] }, harness_auth: []
+  });
+  assert.equal(hidden.controller.panel.querySelectorAll('[data-account-row="slots-agy"]').length, 0, "agy card hidden when CLI auth is not detected");
+  hidden.controller.destroy();
+
+  const statusPayload = {
+    loopback_peer: true, openrouter: { configured: false }, sign_in: { state: "idle" }, local_keys: [],
+    slots: { agy: [agyDefaultSlot, agyWorkSlot] },
+    slot_login_modes: { agy: ["browser"] },
+    harness_auth: [{ harness: "agy", label: "Antigravity", available: true, probed: false, auth_required: false }]
+  };
+  let signIn = { state: "idle" };
+  const { env, controller } = await mountAgyAccount(statusPayload, async (url, _o, body) => {
+    if (url === "/api/account/slots/sign-in/start") {
+      signIn = { state: "waiting", harness: "agy", mode: "browser", attempt: "att-1", authorize_url: "https://accounts.google.com/o/oauth2/auth?client_id=x", stdin_ready: true };
+      return { ok: true, status: 202, json: async () => signIn };
+    }
+    if (url === "/api/account/slots/sign-in/complete") {
+      signIn = { state: "succeeded", harness: "agy", attempt: body.attempt };
+      return { ok: true, status: 202, json: async () => signIn };
+    }
+    if (url === "/api/account/slots/sign-in/status") return { ok: true, status: 200, json: async () => signIn };
+    return null;
+  });
+
+  try {
+    const card = () => controller.panel.querySelector('[data-account-row="slots-agy"]');
+    assert.ok(card());
+    const rows = card().querySelectorAll("[data-slot-id]");
+    assert.deepEqual(rows.map(r => r.dataset.slotId), ["default", "work"]);
+    assert.ok(!rows[0].querySelectorAll(".acc-row-act button").some(b => b.textContent === "Rename" || /^Remove/.test(b.textContent)), "default slot is not renameable/removable");
+    assert.ok(rows[0].querySelectorAll(".acc-row-act button").some(b => b.textContent === "Re-verify"), "default slot row carries the Keychain re-verify");
+    assert.ok(rows[1].querySelectorAll(".acc-row-act button").some(b => b.textContent === "Rename"));
+
+    card().querySelectorAll("button").find(b => b.textContent === "Sign in (Browser)").click();
+    await new Promise(r => setImmediate(r));
+    const start = env.fetchCalls.find(c => c.url === "/api/account/slots/sign-in/start");
+    assert.ok(start, "start call missing; calls=" + JSON.stringify(env.fetchCalls.map(c => c.url)) + " disabled=" + card().querySelectorAll("button").map(b => b.textContent + ":" + b.disabled).join(","));
+    assert.deepEqual(start.body, { harness: "agy", mode: "browser" });
+
+    const paste = card().querySelector("[data-slot-paste]");
+    assert.ok(paste, "paste input shown while the agy sign-in waits for the code");
+    assert.equal(paste.placeholder, "Paste authorization code or full callback URL");
+    const drawerText = card().textContent;
+    assert.match(drawerText, /Authorization code or full callback URL/);
+    assert.doesNotMatch(drawerText, /127\.0\.0\.1/, "agy help must not mention the loopback callback");
+
+    paste.value = "4/0AeaYSHsecret";
+    paste.closest("form").dispatchEvent({ type: "submit" });
+    await new Promise(r => setImmediate(r));
+    const complete = env.fetchCalls.find(c => c.url === "/api/account/slots/sign-in/complete");
+    assert.deepEqual(complete.body, { attempt: "att-1", input: "4/0AeaYSHsecret" });
+    assert.equal(paste.value, "", "pasted code is cleared from the input after submit");
+  } finally {
+    controller.destroy();
+  }
+});
+
+test("agy slot i18n keys exist with parity in all eleven locales", () => {
+  const keys = [
+    "js.settings.account.agy_slots_description",
+    "js.settings.account.agy_slot_paste_label",
+    "js.settings.account.agy_slot_paste_placeholder",
+    "js.settings.account.agy_slot_paste_help"
+  ];
+  const en = readLocale("en");
+  for (const name of ["de", "en", "es", "fr", "it", "ja", "ko", "pt-BR", "ru", "zh-Hans", "zh-Hant"]) {
+    const table = readLocale(name);
+    for (const key of keys) {
+      assert.ok(typeof table[key] === "string" && table[key].trim(), name + " missing " + key);
+      assert.equal((table[key].match(/\{\d+\}/g) || []).length, (en[key].match(/\{\d+\}/g) || []).length, name + " placeholder parity " + key);
+    }
+  }
+  assert.ok(readAsset("dashboard-settings-account-harness.js").length < 40960);
+});

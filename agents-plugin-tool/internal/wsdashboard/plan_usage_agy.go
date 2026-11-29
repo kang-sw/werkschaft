@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsmeta"
 )
 
@@ -30,7 +31,46 @@ const (
 	agyPrintTimeoutArg       = "20s"
 	agyMaxOutputBytes        = 512 << 10
 	maxJavaScriptDateMillis  = 8.64e15
+	slotHarnessAgy           = "agy"
 )
+
+// isAgySlotHarness reports whether harness is the Antigravity account-slot
+// harness. Common sign-in and plan-usage code routes through it so the harness
+// name stays in this adapter-owned file.
+func isAgySlotHarness(harness string) bool { return harness == slotHarnessAgy }
+
+// unstampedSampleFitsSlot reports whether a history sample without a slot stamp
+// belongs to wantSlot's view. Legacy unstamped samples of the swap-style
+// harnesses belong to whichever slot is active, but the AgY default account is
+// recorded unstamped (old binaries read that file) while each named slot is
+// stamped, so an unstamped AgY sample is the default account's alone.
+func unstampedSampleFitsSlot(harness, wantSlot string) bool {
+	if !isAgySlotHarness(harness) {
+		return true
+	}
+	return wscred.NormalizeAccountSlotID(wantSlot) == wscred.DefaultAccountSlotID
+}
+
+// resolveAgySlotLoginCmd resolves the agy CLI program and its leading args
+// through the daemon's AgY command resolver, falling back to PATH.
+func (d *Daemon) resolveAgySlotLoginCmd() (string, []string, error) {
+	if d.planUsage != nil {
+		d.planUsage.mu.Lock()
+		resolve := d.planUsage.resolveAgy
+		d.planUsage.mu.Unlock()
+		if resolve != nil {
+			prog, pre, err := resolve()
+			if err == nil && strings.TrimSpace(prog) != "" {
+				return prog, pre, nil
+			}
+		}
+	}
+	exe, err := exec.LookPath(slotHarnessAgy)
+	if err != nil {
+		return "", nil, err
+	}
+	return exe, nil, nil
+}
 
 type agyGroupSpec struct {
 	key   string
@@ -145,7 +185,102 @@ func (s *planUsageStore) loadAgyLocked() {
 	}
 }
 
+// agyActiveSlot resolves the active agy account slot from the registry (never
+// call with mu held: the registry has its own lock). id is the normalized slot
+// id; dir is the slot home, or "" for the default (Keychain) account.
+func (s *planUsageStore) agyActiveSlot() (id, dir string) {
+	id = wscred.DefaultAccountSlotID
+	if s == nil || s.accountSlots == nil {
+		return id, ""
+	}
+	active := wscred.NormalizeAccountSlotID(s.accountSlots.ActiveSlots()[slotHarnessAgy])
+	if active == wscred.DefaultAccountSlotID {
+		return id, ""
+	}
+	slot, ok := s.accountSlots.ResolveSlot(slotHarnessAgy, active)
+	if !ok || strings.TrimSpace(slot.ConfigDir) == "" {
+		return id, ""
+	}
+	return active, filepath.Clean(slot.ConfigDir)
+}
+
+// syncAgySlotLocked records the active agy slot and, when it differs from the
+// previous one (id or home), discards every slot-scoped probe result and
+// cancels the in-flight probe so a stale result never lands on the new slot.
+// The very first sync only adopts a default slot, keeping the cache loaded at
+// startup. Reports whether state was reset.
+func (s *planUsageStore) syncAgySlotLocked(id, dir string) bool {
+	if s.agySlotInit && s.agySlotID == id && s.agySlotDir == dir {
+		return false
+	}
+	first := !s.agySlotInit
+	wasDefault := first || s.agySlotID == wscred.DefaultAccountSlotID
+	s.agySlotInit = true
+	s.agySlotID, s.agySlotDir = id, dir
+	if first && id == wscred.DefaultAccountSlotID {
+		return false
+	}
+	if wasDefault {
+		// Park the default account's rows so switching back shows them at once.
+		s.agyDefGroups = s.agyGroups
+	}
+	s.agyGen++
+	if cancel := s.agyProbeCancel; cancel != nil {
+		cancel()
+		s.agyProbeCancel = nil
+	}
+	s.agyGroups = nil
+	if id == wscred.DefaultAccountSlotID {
+		s.agyGroups = s.agyDefGroups
+	}
+	s.agyStatus = ""
+	s.agyAuthHold = false
+	s.agyLastProbe = time.Time{}
+	s.agyProbing = false
+	s.agyProbed = false
+	return true
+}
+
+func (s *planUsageStore) agySlotKeyLocked() string {
+	if s.agySlotID == "" {
+		return wscred.DefaultAccountSlotID
+	}
+	return s.agySlotID
+}
+
+func (s *planUsageStore) agyBilledLocked() bool { return s.agyBilledLatch[s.agySlotKeyLocked()] }
+
+// agyStampSlotLocked is the history SlotID stamp: "" for the default account
+// (byte-identical to pre-slot samples), the slot id otherwise.
+func (s *planUsageStore) agyStampSlotLocked() string {
+	if id := s.agySlotKeyLocked(); id != wscred.DefaultAccountSlotID {
+		return id
+	}
+	return ""
+}
+
+// agyProbeEnv layers the slot overrides on the agy command environment. A slot
+// home doubles as a fake HOME/USERPROFILE: agy -p /usage rejects --gemini-dir,
+// but reads <HOME>/.gemini, and the file token store is forced so the probe
+// never touches the OS keychain. An empty slotHome leaves the env unchanged.
+func agyProbeEnv(base []string, slotHome string, fold bool) []string {
+	env := agyCommandEnv(base)
+	if slotHome == "" {
+		return env
+	}
+	return applyEnvContract(env, map[string]string{
+		"HOME":                             slotHome,
+		"USERPROFILE":                      slotHome,
+		"AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",
+	}, nil, fold)
+}
+
 func (s *planUsageStore) saveAgyLocked() {
+	// Only the default account's groups are persisted: old binaries read this
+	// cache as the single agy account, so a slot's rows must stay in memory.
+	if s.agySlotKeyLocked() != wscred.DefaultAccountSlotID {
+		return
+	}
 	raw, err := json.Marshal(planUsageAgyFile{SchemaVersion: 1, Groups: s.agyGroups})
 	if err != nil || bytes.Equal(raw, s.agyLastSaved) {
 		return
@@ -215,8 +350,12 @@ func (s *planUsageStore) agyEntriesLocked(now int64) []planUsageEntry {
 // popover refresh or agy activity, subject to the process-lifetime latches and
 // ~10-minute debounce. Never blocks the HTTP handler.
 func (s *planUsageStore) refreshAgy() {
+	slotID, slotDir := s.agyActiveSlot()
 	s.mu.Lock()
-	if s.closed || s.resolveAgy == nil || s.agyProbing || s.agyBilledLatch || s.agyAuthHold {
+	if !s.closed {
+		s.syncAgySlotLocked(slotID, slotDir)
+	}
+	if s.closed || s.resolveAgy == nil || s.agyProbing || s.agyBilledLocked() || s.agyAuthHold {
 		s.mu.Unlock()
 		return
 	}
@@ -230,20 +369,25 @@ func (s *planUsageStore) refreshAgy() {
 		parentCtx = context.Background()
 	}
 	s.agyProbing = true
+	gen := s.agyGen
 	s.probes.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer s.probes.Done()
-		s.probeAgy(parentCtx, resolve)
+		s.probeAgy(parentCtx, resolve, gen)
 	}()
 }
 
-func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (string, []string, error)) {
+func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (string, []string, error), gen uint64) {
 	s.agyProbeMu.Lock()
 	defer s.agyProbeMu.Unlock()
 	defer func() {
 		s.mu.Lock()
-		s.agyProbing = false
+		// A slot change bumps agyGen and clears agyProbing for the new slot;
+		// only the probe that still owns the current generation may clear it.
+		if s.agyGen == gen {
+			s.agyProbing = false
+		}
 		onChange := s.onAgyChange
 		s.mu.Unlock()
 		if onChange != nil {
@@ -260,17 +404,21 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 	}
 	// The debounce window starts when the probe is spawned, regardless of outcome.
 	s.mu.Lock()
-	if s.closed || parentCtx.Err() != nil || s.agyBilledLatch || s.agyAuthHold {
+	if s.closed || parentCtx.Err() != nil || s.agyGen != gen || s.agyBilledLocked() || s.agyAuthHold {
 		s.mu.Unlock()
 		return
 	}
 	s.agyLastProbe = s.nowTime()
 	timeout := s.agyProbeTimeout()
 	baseEnv := s.agyEnv
+	slotDir := s.agySlotDir
+	probeCtx, cancel := context.WithCancel(parentCtx)
+	s.agyProbeCancel = cancel
 	s.mu.Unlock()
+	defer cancel()
 
-	stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr := runAgyUsageCommand(parentCtx, prog, pre, baseEnv, timeout)
-	if parentCtx.Err() != nil {
+	stdout, stderr, stdoutOverflow, stderrOverflow, cmdErr := runAgyUsageCommand(probeCtx, prog, pre, agyProbeEnv(baseEnv, slotDir, envFoldDefault()), timeout)
+	if probeCtx.Err() != nil {
 		return
 	}
 	at := s.nowTime().UnixMilli()
@@ -278,9 +426,10 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || parentCtx.Err() != nil {
+	if s.closed || parentCtx.Err() != nil || s.agyGen != gen {
 		return
 	}
+	s.agyProbeCancel = nil
 	s.agyProbed = true
 	switch outcome {
 	case agyOutcomeOK:
@@ -288,16 +437,20 @@ func (s *planUsageStore) probeAgy(parentCtx context.Context, resolve func() (str
 		s.agyStatus = ""
 		s.agyAuthHold = false
 		s.saveAgyLocked()
+		stamp := s.agyStampSlotLocked()
 		var samples []planUsageSample
 		for _, g := range groups {
-			samples = append(samples, usageSamples(g)...)
+			samples = append(samples, usageSamplesWithSlot(g, stamp)...)
 		}
 		s.appendHistoryFileLocked(&s.agyHist, agyHistorySpec, samples, at)
 	case agyOutcomeAuthHold:
 		s.agyAuthHold = true
 		s.agyStatus = agyStatusSignInRequired
 	case agyOutcomeBilledLatch:
-		s.agyBilledLatch = true
+		if s.agyBilledLatch == nil {
+			s.agyBilledLatch = map[string]bool{}
+		}
+		s.agyBilledLatch[s.agySlotKeyLocked()] = true
 		s.agyStatus = "usage unavailable"
 	default:
 		s.agyStatus = "usage unavailable"
@@ -316,11 +469,12 @@ func (s *planUsageStore) agyAuthState() harnessAuthSnapshot {
 		Harness:      "agy",
 		Label:        "Antigravity",
 		SingleSlot:   true,
+		SlotID:       s.agySlotKeyLocked(),
 		Available:    s.resolveAgy != nil,
 		Probed:       s.agyProbed,
 		Probing:      s.agyProbing,
 		AuthRequired: s.agyAuthHold || s.agyStatus == agyStatusSignInRequired,
-		BilledLatch:  s.agyBilledLatch,
+		BilledLatch:  s.agyBilledLocked(),
 		Status:       s.agyStatus,
 	}
 }
@@ -399,7 +553,16 @@ func (s *planUsageStore) harnessAuthProviders() []harnessAuthProvider {
 			return prog, args, agyCommandEnv(baseEnv), nil
 		},
 		clearHoldAndReverify: s.clearAgyAuthHoldAndReverify,
+		signInBlocked:        s.agySignInBlocked,
 	}}
+}
+
+// agySignInBlocked reports that a named slot is active: the CLI login signs in
+// the default Keychain account, which would not be the account being probed.
+func (s *planUsageStore) agySignInBlocked() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.agySlotKeyLocked() != wscred.DefaultAccountSlotID
 }
 
 type agyProbeOutcome int
