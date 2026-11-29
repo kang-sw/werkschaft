@@ -94,6 +94,7 @@
     fetch(url, { method: "POST", credentials: "same-origin", cache: "no-store", body: fd }).then(function (r) {
       return r.text().then(function (s) {
         if (!r.ok) { failed(String(s || "").trim() || "HTTP " + r.status); return; }
+        if (destroyed) return;
         var v = {};
         try { v = JSON.parse(s); } catch (e) { v = {}; }
         writeToast(function (n) { return wsTn("js.files.write.uploaded", n); }, v);

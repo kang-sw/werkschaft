@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -160,6 +161,7 @@ type uploader struct {
 	dest    string
 	tops    map[string]string // a top-level folder's name as sent -> the folder made for it
 	created []string          // every top-level entry made, for the rollback
+	made    []string          // every folder and file this upload created, in order
 	names   []string
 	renamed int
 }
@@ -183,12 +185,21 @@ func (u *uploader) folder(names []string) (string, error) {
 		}
 		u.tops[names[0]] = top
 		u.record(names[0], top)
+		u.made = append(u.made, top)
 	}
-	if len(names) == 1 {
-		return top, nil
+	dir := top
+	for _, n := range names[1:] {
+		dir = filepath.Join(dir, n)
+		err := os.Mkdir(dir, 0o777)
+		if err == nil {
+			u.made = append(u.made, dir)
+			continue
+		}
+		if info, serr := os.Lstat(dir); !errors.Is(err, fs.ErrExist) || serr != nil || !info.IsDir() {
+			return "", err
+		}
 	}
-	dir := filepath.Join(append([]string{top}, names[1:]...)...)
-	return dir, os.MkdirAll(dir, 0o777)
+	return dir, nil
 }
 
 // file creates the file names and fills it with exactly size bytes of body,
@@ -205,6 +216,7 @@ func (u *uploader) file(ctx context.Context, names []string, size int64, body io
 	if err != nil {
 		return err
 	}
+	u.made = append(u.made, path)
 	if len(names) == 1 {
 		u.record(names[0], path)
 	}
@@ -218,10 +230,12 @@ func (u *uploader) file(ctx context.Context, names []string, size int64, body io
 	return err
 }
 
-// rollback removes every top-level entry the upload made.
+// rollback removes what the upload made, in reverse order: a file, then a
+// folder only once empty, so a file another writer put inside a folder it
+// made stays, with the folders holding it (the rule of removePlanned).
 func (u *uploader) rollback() {
-	for i := len(u.created) - 1; i >= 0; i-- {
-		os.RemoveAll(u.created[i])
+	for i := len(u.made) - 1; i >= 0; i-- {
+		os.Remove(u.made[i])
 	}
 }
 
