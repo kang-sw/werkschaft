@@ -121,6 +121,7 @@ function rig(opts) {
     ensureLayer: () => layer,
     placeLayer: () => { layerOps++; },
     syncHooks: () => {},
+    chip: () => (opts.chip ? { hidden: false, getBoundingClientRect: () => opts.chip } : null),
     clearSlot(id, reason) {
       const slot = slots.get(id);
       if (!slot) return 0;
@@ -664,7 +665,6 @@ function assertFlight(r, from, to) {
 test("Next and Previous fly a WAAPI ring from the previous spotlight rect into the new one", () => {
   const r = rig();
   tour3(r);
-  assert.equal(flights(r).length, 0, "the tour start leaves the landing to the intro");
   const pending = r.clk.pending();
   hud(r).find("dg-hud-next").click();
   assert.equal(r.shows.at(-1).selector, "#two", "the spotlight still moves synchronously");
@@ -684,6 +684,45 @@ test("Next and Previous fly a WAAPI ring from the previous spotlight rect into t
   p.flare.finish();
   assert.equal(flights(r).length, 0);
   assert.equal(r.clk.pending(), pending);
+});
+
+test("tour start flies from the monitor chip, else a top-center point, into step 0", () => {
+  const chip = { left: 420, top: 6, width: 160, height: 28 };
+  const r = rig({ chip });
+  tour3(r);
+  const pending = r.clk.pending();
+  const e = assertFlight(r, { x: 420, y: 6, w: 160, h: 28 }, box("#one"));
+  assert.equal(r.shows.length, 1, "step 0 is shown once, no double trigger");
+  assert.equal(r.clk.pending(), pending, "no timer armed");
+  e.flare.finish();
+  assert.equal(flights(r).length, 0);
+
+  const f = rig({ chip: { left: 0, top: 0, width: 0, height: 0 } });
+  tour3(f);
+  assertFlight(f, { x: 488, y: 8, w: 24, h: 24 }, box("#one"));
+  const s = rig();
+  s.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }] });
+  assertFlight(s, { x: 488, y: 8, w: 24, h: 24 }, box("#one"));
+  // an immediate Next or dismissal cancels the entry flight without leaks
+  const n = flights(s)[0];
+  s.G.highlight({ action: "clear_all" });
+  assert.equal(n.parentNode, null);
+  assert.equal(s.layer.children.length, 0);
+  assert.equal(s.G.flight(), null);
+  const t = rig({ chip });
+  tour3(t);
+  const first = flights(t)[0];
+  hud(t).find("dg-hud-next").click();
+  assert.equal(first.parentNode, null);
+  assert.equal(flights(t).length, 1);
+  hud(t).find("dg-hud-close").click();
+  assert.equal(t.layer.children.length, 0);
+  for (const opts of [{ reduced: true, chip }, { hidden: true, chip }]) {
+    const q = rig(opts);
+    tour3(q);
+    assert.equal(flights(q).length, 0);
+    assert.equal(q.shows.at(-1).selector, "#one", "step 0 still shows");
+  }
 });
 
 test("rapid Next / Previous cancels the prior flight and teardown leaves no node", () => {
