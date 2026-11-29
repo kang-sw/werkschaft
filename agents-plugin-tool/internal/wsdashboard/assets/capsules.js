@@ -403,7 +403,7 @@
       if (!focused(field)) {
         // Clearing children under a live unfocused Range collapses it to (editor, 0); a later
         // focus would read that as the caret. The cached selection is authoritative here.
-        var live = window.getSelection();
+        var live = typeof window.getSelection === "function" ? window.getSelection() : null;
         if (live && live.rangeCount && (editor.contains(live.anchorNode) || editor.contains(live.focusNode))) live.removeAllRanges();
       }
       editor.textContent = ""; var at = 0;
