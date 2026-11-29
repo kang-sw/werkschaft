@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pi v1.5.2 네이티브 데스크톱 로그인 UI 목업</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header id="mock-bar" class="mock-bar" aria-label="목업 시나리오 및 테마 제어"></header>
+
+  <main class="dwrap-mock">
+    <div class="settings-head">
+      <div class="settings-crumb">
+        <span>설정</span>
+        <span>/</span>
+        <strong>계정</strong>
+      </div>
+      <span class="acc-pill on">로컬 머신 범위</span>
+    </div>
+
+    <p class="info-note">
+      이 컴퓨터의 하네스·음성·티어·Pi 계정을 관리합니다. 모든 자격 증명은 격리된 로컬 슬롯 디렉터리의 auth.json에만 보관됩니다.
+    </p>
+
+    <div id="main-surface" class="account-panel"></div>
+  </main>
+
+  <div id="modal-backdrop" class="pi-backdrop" hidden></div>
+  <div id="mock-toast" class="mock-toast" role="status" aria-live="polite" hidden></div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

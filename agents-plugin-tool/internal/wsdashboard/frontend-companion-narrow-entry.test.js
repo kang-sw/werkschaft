@@ -157,7 +157,9 @@ test("narrow entry CSS: hidden by default, shown only below 1600px (or a collaps
   assert.match(base[1], /display:\s*none/);
   assert.match(base[1], /border:\s*0/);
   assert.doesNotMatch(base[1], /border:\s*1px/);
-  assert.match(base[1], /background:\s*var\(--wb-muted\)/, "tonal surface, no chrome");
+  assert.match(base[1], /background:\s*var\(--companion-fab-bg\)/, "same translucent Material Blue surface as the rail FAB");
+  assert.match(base[1], /width:\s*44px/);
+  assert.match(base[1], /height:\s*44px/);
   assert.match(css, /@media \(max-width: 1599\.98px\) \{\s*\.ws-companion-narrow-entry \{ display: grid; \}\s*\}/);
   assert.match(css, /:root\[data-rail-collapsed="true"\] \.ws-companion-narrow-entry \{ display: grid; \}/);
   const small = css.match(/@media \(max-width: 1099\.98px\) \{\s*\.ws-companion-narrow-entry \{([^}]*)\}/);

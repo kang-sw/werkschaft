@@ -67,13 +67,17 @@ async function shot(page, name) {
         color: chatStyle.color,
         radius: chatStyle.borderRadius,
         opacity: Number(chatStyle.opacity),
-        clearOfBotBar: !botBar || chatBtn.bottom <= botBar.top + 0.5
+        clearOfBotBar: !!botBar && chatBtn.bottom <= botBar.top + 0.5
       };
     });
-    assert.ok(restPlacement.fabW >= 54 && restPlacement.fabH >= 54 && restPlacement.svgW >= 30 && restPlacement.svgH >= 30,
-      'rest FAB must be scaled ~2.5x (~56px button, ~32px icon): ' + JSON.stringify(restPlacement));
-    assert.equal(restPlacement.bg, 'rgb(26, 115, 232)', 'rest FAB must use Material Blue #1a73e8');
-    assert.equal(restPlacement.color, 'rgb(255, 255, 255)', 'rest FAB icon must be #ffffff');
+    assert.ok(restPlacement.fabW >= 42 && restPlacement.fabW <= 46 && restPlacement.fabH >= 42 && restPlacement.fabH <= 46 && restPlacement.svgW >= 22 && restPlacement.svgW <= 26 && restPlacement.svgH >= 22 && restPlacement.svgH <= 26,
+      'rest FAB must be scaled ~80% (~44px button, ~24px icon): ' + JSON.stringify(restPlacement));
+    const bgAlphaMatch = /^rgba\(26,\s*115,\s*232,\s*([0-9.]+)\)$/.exec(restPlacement.bg);
+    const bgAlpha = bgAlphaMatch ? Number(bgAlphaMatch[1]) : NaN;
+    assert.ok(bgAlpha > 0.5 && bgAlpha < 1,
+      'rest FAB must use translucent Material Blue rgba(26, 115, 232, a) with 0.5 < a < 1: ' + JSON.stringify(restPlacement));
+    assert.ok(/^rgba?\(255,\s*255,\s*255(?:,\s*0\.9\d*)?\)$/.test(restPlacement.color),
+      'rest FAB icon must be crisp white-ish foreground: ' + JSON.stringify(restPlacement));
     assert.equal(restPlacement.opacity, 1, 'rest FAB must be full opacity');
     assert.equal(restPlacement.clearOfBotBar, true, 'rest FAB must not overlap bottom nav bar');
 
@@ -107,14 +111,14 @@ async function shot(page, name) {
         svgH: chatSvg.height,
         fabBg: chatStyle.backgroundColor,
         fabColor: chatStyle.color,
-        clearOfBotBar: !botBar || chatBtn.bottom <= botBar.top + 0.5
+        clearOfBotBar: !!botBar && chatBtn.bottom <= botBar.top + 0.5
       };
     });
     assert.ok(placement.opacity >= 0.45, 'gear revealed on dock hover: ' + placement.opacity);
     assert.ok(placement.sameRow && placement.gearRightOfChat && placement.gripClearOfDock && placement.dockBottomLeft,
       'dock at bottom-left with chatBtn + gear and resize grip clear at bottom-right: ' + JSON.stringify(placement));
-    assert.ok(placement.fabW >= 54 && placement.fabH >= 54 && placement.svgW >= 30 && placement.svgH >= 30 && placement.clearOfBotBar,
-      'scaled Material Blue FAB (~56px, ~32px icon) clear of bottom nav bar: ' + JSON.stringify(placement));
+    assert.ok(placement.fabW >= 42 && placement.fabW <= 46 && placement.fabH >= 42 && placement.fabH <= 46 && placement.svgW >= 22 && placement.svgW <= 26 && placement.svgH >= 22 && placement.svgH <= 26 && placement.clearOfBotBar,
+      'scaled Material Blue FAB (~44px, ~24px icon) clear of bottom nav bar: ' + JSON.stringify(placement));
     await shot(page, 'companion-gear-hover');
 
     // Clicking the gear opens Dashboard Settings on ?section=companion (no legacy floating modal).

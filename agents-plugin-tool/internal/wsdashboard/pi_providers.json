@@ -1,0 +1,342 @@
+{
+ "version": "1.5.2",
+ "providers": [
+  {
+   "id": "amazon-bedrock",
+   "name": "Amazon Bedrock",
+   "api_key": {
+    "name": "AWS credentials or bearer token"
+   }
+  },
+  {
+   "id": "ant-ling",
+   "name": "Ant Ling",
+   "api_key": {
+    "name": "Ant Ling API key"
+   }
+  },
+  {
+   "id": "anthropic",
+   "name": "Anthropic",
+   "oauth": {
+    "name": "Anthropic (Claude Pro/Max)",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "Anthropic API key"
+   }
+  },
+  {
+   "id": "azure",
+   "name": "Azure",
+   "api_key": {
+    "name": "Azure OpenAI API key"
+   }
+  },
+  {
+   "id": "baseten",
+   "name": "Baseten",
+   "api_key": {
+    "name": "Baseten API key"
+   }
+  },
+  {
+   "id": "cerebras",
+   "name": "Cerebras",
+   "api_key": {
+    "name": "Cerebras API key"
+   }
+  },
+  {
+   "id": "cloudflare-ai-gateway",
+   "name": "Cloudflare AI Gateway",
+   "api_key": {
+    "name": "Cloudflare API key"
+   }
+  },
+  {
+   "id": "cloudflare-workers-ai",
+   "name": "Cloudflare Workers AI",
+   "api_key": {
+    "name": "Cloudflare API key"
+   }
+  },
+  {
+   "id": "deepseek",
+   "name": "DeepSeek",
+   "api_key": {
+    "name": "DeepSeek API key"
+   }
+  },
+  {
+   "id": "fireworks",
+   "name": "Fireworks",
+   "api_key": {
+    "name": "Fireworks API key"
+   }
+  },
+  {
+   "id": "github-copilot",
+   "name": "GitHub Copilot",
+   "oauth": {
+    "name": "GitHub Copilot",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "GitHub Copilot token"
+   }
+  },
+  {
+   "id": "google",
+   "name": "Google",
+   "api_key": {
+    "name": "Gemini API key"
+   }
+  },
+  {
+   "id": "google-vertex",
+   "name": "Google Vertex AI",
+   "api_key": {
+    "name": "Google Cloud credentials"
+   }
+  },
+  {
+   "id": "groq",
+   "name": "Groq",
+   "api_key": {
+    "name": "Groq API key"
+   }
+  },
+  {
+   "id": "huggingface",
+   "name": "Hugging Face",
+   "api_key": {
+    "name": "Hugging Face token"
+   }
+  },
+  {
+   "id": "kimi-coding",
+   "name": "Kimi For Coding",
+   "oauth": {
+    "name": "Kimi Code (subscription)",
+    "login_label": "Sign in with Kimi Code",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "Kimi API key"
+   }
+  },
+  {
+   "id": "meta",
+   "name": "Meta",
+   "oauth": {
+    "name": "Meta (Muse subscription)",
+    "login_label": "Sign in with Meta",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "Meta Model API key"
+   }
+  },
+  {
+   "id": "minimax",
+   "name": "MiniMax",
+   "api_key": {
+    "name": "MiniMax API key"
+   }
+  },
+  {
+   "id": "minimax-cn",
+   "name": "MiniMax CN",
+   "api_key": {
+    "name": "MiniMax CN API key"
+   }
+  },
+  {
+   "id": "mistral",
+   "name": "Mistral",
+   "api_key": {
+    "name": "Mistral API key"
+   }
+  },
+  {
+   "id": "moonshotai",
+   "name": "Moonshot AI",
+   "api_key": {
+    "name": "Moonshot AI API key"
+   }
+  },
+  {
+   "id": "moonshotai-cn",
+   "name": "Moonshot AI CN",
+   "api_key": {
+    "name": "Moonshot AI API key"
+   }
+  },
+  {
+   "id": "nvidia",
+   "name": "NVIDIA",
+   "api_key": {
+    "name": "NVIDIA API key"
+   }
+  },
+  {
+   "id": "openai",
+   "name": "OpenAI",
+   "oauth": {
+    "name": "OpenAI (ChatGPT subscription)",
+    "login_label": "Sign in with ChatGPT",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "OpenAI API key"
+   }
+  },
+  {
+   "id": "openai-codex",
+   "name": "OpenAI Codex",
+   "oauth": {
+    "name": "OpenAI (ChatGPT Plus/Pro)",
+    "subscription": true
+   }
+  },
+  {
+   "id": "opencode",
+   "name": "OpenCode Zen",
+   "api_key": {
+    "name": "OpenCode API key"
+   }
+  },
+  {
+   "id": "opencode-go",
+   "name": "OpenCode Go",
+   "api_key": {
+    "name": "OpenCode API key"
+   }
+  },
+  {
+   "id": "openrouter",
+   "name": "OpenRouter",
+   "oauth": {
+    "name": "OpenRouter OAuth",
+    "login_label": "Sign in with OpenRouter"
+   },
+   "api_key": {
+    "name": "OpenRouter API key"
+   }
+  },
+  {
+   "id": "qwen-token-plan",
+   "name": "Qwen Token Plan",
+   "api_key": {
+    "name": "Qwen Token Plan API key"
+   }
+  },
+  {
+   "id": "qwen-token-plan-cn",
+   "name": "Qwen Token Plan CN",
+   "api_key": {
+    "name": "Qwen Token Plan CN API key"
+   }
+  },
+  {
+   "id": "qwen-token-plan-individual",
+   "name": "Qwen Token Plan Individual",
+   "api_key": {
+    "name": "Qwen Token Plan Individual API key"
+   }
+  },
+  {
+   "id": "qwen-token-plan-individual-cn",
+   "name": "Qwen Token Plan Individual CN",
+   "api_key": {
+    "name": "Qwen Token Plan Individual CN API key"
+   }
+  },
+  {
+   "id": "radius",
+   "name": "Radius",
+   "oauth": {
+    "name": "Radius"
+   },
+   "api_key": {
+    "name": "Radius API key"
+   }
+  },
+  {
+   "id": "together",
+   "name": "Together",
+   "api_key": {
+    "name": "Together API key"
+   }
+  },
+  {
+   "id": "typesafe",
+   "name": "TypeSafe",
+   "api_key": {
+    "name": "TypeSafe API key"
+   }
+  },
+  {
+   "id": "vercel-ai-gateway",
+   "name": "Vercel AI Gateway",
+   "api_key": {
+    "name": "Vercel AI Gateway API key"
+   }
+  },
+  {
+   "id": "xai",
+   "name": "xAI",
+   "oauth": {
+    "name": "xAI (Grok/X subscription)",
+    "login_label": "Sign in with SuperGrok or X Premium",
+    "subscription": true
+   },
+   "api_key": {
+    "name": "xAI API key"
+   }
+  },
+  {
+   "id": "xiaomi",
+   "name": "Xiaomi",
+   "api_key": {
+    "name": "Xiaomi API key"
+   }
+  },
+  {
+   "id": "xiaomi-token-plan-ams",
+   "name": "Xiaomi Token Plan AMS",
+   "api_key": {
+    "name": "Xiaomi Token Plan AMS API key"
+   }
+  },
+  {
+   "id": "xiaomi-token-plan-cn",
+   "name": "Xiaomi Token Plan CN",
+   "api_key": {
+    "name": "Xiaomi Token Plan CN API key"
+   }
+  },
+  {
+   "id": "xiaomi-token-plan-sgp",
+   "name": "Xiaomi Token Plan SGP",
+   "api_key": {
+    "name": "Xiaomi Token Plan SGP API key"
+   }
+  },
+  {
+   "id": "zai",
+   "name": "Z.AI",
+   "api_key": {
+    "name": "Z.AI API key"
+   }
+  },
+  {
+   "id": "zai-coding-cn",
+   "name": "Z.AI Coding CN",
+   "api_key": {
+    "name": "Z.AI Coding CN API key"
+   }
+  }
+ ]
+}

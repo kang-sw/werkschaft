@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -231,6 +232,19 @@ type AgentRouteEntry struct {
 // unavailable stays valid in config and reports at resolution.
 // Retained name check: stored tiers can still name Pi (TestRetiredPiTierRedirectsToWerk).
 func TierHarnesses(registries ...map[string]BackendRegistration) []string {
+	out := TierSelectableHarnesses(registries...)
+	// The retired harness is still valid in stored routing graphs.
+	retired := BackendPi
+	if !slices.Contains(out, retired) {
+		out = append(out, retired)
+	}
+	return out
+}
+
+// TierSelectableHarnesses are the harnesses an editor may offer for a new tier
+// route or bundle: TierHarnesses without the retired legacy Pi harness that
+// only stored routing graphs may still name.
+func TierSelectableHarnesses(registries ...map[string]BackendRegistration) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(name string) {
@@ -242,8 +256,6 @@ func TierHarnesses(registries ...map[string]BackendRegistration) []string {
 	for _, name := range BuiltinHarnessNames() {
 		add(name)
 	}
-	// The retired harness is still valid in stored routing graphs.
-	add(BackendPi)
 	for _, reg := range registries {
 		for _, name := range sortedRegistrationNames(reg) {
 			add(name)
