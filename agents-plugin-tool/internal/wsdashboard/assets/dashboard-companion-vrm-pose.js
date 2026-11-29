@@ -283,6 +283,8 @@
     const tapR = (Math.sin(typingPhase + Math.PI * 0.92) * 0.62 + Math.sin(typingPhase * 1.61 + 2.4) * 0.38) * typingW * keyMask;
     const wristL = Math.sin(typingPhase * 1.15 + 0.4) * typingW * keyMask;
     const wristR = Math.sin(typingPhase * 1.15 + 3.4) * typingW * keyMask;
+    // Reading/typing liveliness gate: head sway + nod ride the typing phase, off on glance.
+    const typeLive = typingW * keyMask * (1 - glanceW);
 
     // Cozy forward seated lean while typing; straightens crisply on knock startle, stress tension, or phone lift.
     const leanScale = clamp(1 - glanceW * 0.65 - reactionW * 0.45 - dizzyW * 0.50 - phoneHoldW * 0.55 - knockJoltW * 0.9, 0.10, 1);
@@ -296,13 +298,13 @@
     const softenLean = postureSoftening * 0.012 * (1 - knockJoltW);
     const spinePitch = (0.036 + workingW * 0.014) * leanScale + sleepyW * 0.030 - knockJoltW * 0.055 - tensionStraighten + softenLean + breath * 0.010;
     const chestPitch = (0.028 + workingW * 0.012) * leanScale + sleepyW * 0.022 - knockJoltW * 0.045 - tensionStraighten * 0.7 + softenLean * 0.7 + breath * 0.015;
-    const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008;
+    const upperChestPitch = 0.014 * leanScale - knockJoltW * 0.025 + breath * 0.008 + (tapL + tapR) * 0.004;
 
     // Anime head-tilt on glance-up (+/-7.6 deg), figure-eight sway when dizzy,
     // plus gentle follow-through roll during laptop swaps and empathetic softening.
     const glanceRoll = tiltDir * 0.132 * glanceW;
     const idleRollPhase = Number.isFinite(phases?.idleRoll) ? phases.idleRoll : t * 0.48;
-    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.014 * workingW * (1 - glanceW);
+    const idleRoll = sway * 0.016 * (1 - glanceW) + Math.sin(idleRollPhase) * 0.030 * workingW * (1 - glanceW);
     const sleepyNodPhase = Number.isFinite(phases?.sleepyNod) ? phases.sleepyNod : t * 0.82;
     const sleepyNod = sleepyW * (0.125 + Math.sin(sleepyNodPhase) * 0.035);
     const empathyHeadRoll = postureSoftening * 0.028 * tiltDir * (1 - glanceW - dizzyW - phoneMerongW);
@@ -310,9 +312,11 @@
     const totalPitch = headPitch + headPitchCue + sleepyNod;
     const totalRoll = glanceRoll + extraHeadRoll + empathyHeadRoll;
     const neckPitch = totalPitch * 0.40;
-    const craniumPitch = totalPitch * 0.60;
+    const readNod = Math.sin(typingPhase * 0.37 + 0.5) * 0.02 * typeLive * (1 - dizzyW);
+    const readYaw = Math.sin(idleRollPhase * 1.7 + 0.8) * 0.032 * workingW * typeLive * (1 - dizzyW);
+    const craniumPitch = totalPitch * 0.60 + readNod;
     const neckYaw = headYaw * 0.36;
-    const craniumYaw = headYaw * 0.64 + sway * 0.012 * (1 - glanceW - dizzyW * 0.8);
+    const craniumYaw = headYaw * 0.64 + sway * 0.012 * (1 - glanceW - dizzyW * 0.8) + readYaw;
     const neckRoll = totalRoll * 0.35;
     const craniumRoll = totalRoll * 0.65 + idleRoll * (1 - dizzyW - phoneMerongW * 0.8);
 
@@ -324,15 +328,16 @@
     const swapShLiftL = swapSweep * 0.032;
     const swapShLiftR = -swapSweep * 0.032;
     const joltShLift = knockJoltW * 0.095;
+    const offHandW = phoneHoldW * (1 - phoneTypingW);
     const lSh = [
-      0.012 + tapL * 0.006 + phoneHoldW * 0.028,
+      0.012 + tapL * 0.014 + phoneHoldW * 0.028,
       -shForward + swapSweep * 0.030 - phoneHoldW * 0.048,
-      -shDrop + breath * 0.012 + tapL * 0.007 + dizzyShWave + swapShLiftL + joltShLift + phoneHoldW * 0.072 + annoyedTapW * 0.052
+      -shDrop + breath * 0.018 + tapL * 0.016 + dizzyShWave + swapShLiftL + joltShLift + phoneHoldW * 0.072 + annoyedTapW * 0.052
     ];
     const rSh = [
-      0.012 + tapR * 0.006,
-      shForward + swapSweep * 0.030,
-      shDrop - breath * 0.012 - tapR * 0.007 + dizzyShWave + swapShLiftR - joltShLift
+      0.012 + tapR * 0.014,
+      shForward + swapSweep * 0.030 + offHandW * 0.02,
+      shDrop - breath * 0.018 - tapR * 0.016 - offHandW * 0.025 + dizzyShWave + swapShLiftR - joltShLift
     ];
 
     // Upper arms stay naturally lowered along sides (|z| >= 1.18) while typing,
@@ -365,10 +370,12 @@
 
     // Non-phone arm relaxes softly onto desk/lap while holding phone, and lifts slightly
     // to steady/thumb-type when actively replying on the smartphone.
+    // Resting off-hand (phone_hold, not thumb-typing) floats slightly out/forward of the
+    // torso so loose hoodies/sweaters never swallow the forearm; phone-typing is untouched.
     const rUpperBase = [
       uPitch * (1 - phoneHoldW * 0.45) + tapR * 0.015 - Math.max(0, -swapSweep) * 0.05 - knockJoltW * 0.12,
-      uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09,
-      uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05
+      uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09 + offHandW * 0.10,
+      uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05 - offHandW * 0.20
     ];
     // Right index reaches the held phone screen (solved against the palm grip).
     const rUpperType = [-0.03 - thumbBob * 0.35, 0.53, 1.48];
@@ -443,7 +450,7 @@
     const targets = {
       spine: [spinePitch + duckW * 0.2, sway * 0.009 * (1 - glanceW * 0.5) + dizzySpineYaw + swapTorsoYaw + phoneTorsoYaw, dizzySpineRoll + phoneTorsoRoll],
       chest: [chestPitch + duckW * 0.17, swapTorsoYaw * 0.65 + phoneTorsoYaw * 0.55, dizzySpineRoll * 0.55 + phoneTorsoRoll * 0.5],
-      upperChest: [upperChestPitch + duckW * 0.13, 0, 0],
+      upperChest: [upperChestPitch + duckW * 0.13, (tapL - tapR) * 0.007, breath * 0.004 * typingW],
       neck: [neckPitch + duckW * 0.12, neckYaw, neckRoll],
       head: [craniumPitch + duckW * 0.1, craniumYaw, craniumRoll],
       leftShoulder: lSh,

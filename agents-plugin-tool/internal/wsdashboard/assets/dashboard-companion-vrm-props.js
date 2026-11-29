@@ -574,7 +574,12 @@
       baseVisHalfW = visHalfW;
 
       const phoneDeskX = centerX + Math.min(lidScale * 0.67, Math.max(lidScale * 0.55, visHalfW - lidScale * 0.14));
-      const phoneDeskY = lidTopY - lidScale * 0.03;
+      // Desk phone rests on the laptop's desk plane (hinge/chassis line, a full lid height
+      // below the lid top) instead of hovering at lidTopY. The lid is cropped by the bust
+      // frame, so the contact height is floored to keep the phone body readable at the
+      // bottom edge (tilted body ~72% visible, base at the frame edge like the chassis).
+      const deskPlaneY = centerY - 0.317 * lidScale * Math.cos(LID_TILT_RAD);
+      const phoneDeskY = Math.max(deskPlaneY + 0.11 * lidScale, screenBottomY + 0.075 * lidScale);
       const phoneDeskZ = laptopZ + lidScale * 0.045;
       phoneBasePos = { x: phoneDeskX, y: phoneDeskY, z: phoneDeskZ };
       // At rest the phone parks half a lid below the frame bottom (fully out of
@@ -677,7 +682,11 @@
       syncPhoneRestVisibility(phoneTarget);
       if (phoneShadowMesh?.material) {
         const baseOpacity = phoneShadowMesh.material.userData?.studioOpacity ?? 0.3;
-        phoneShadowMesh.material.opacity = baseOpacity * clamp(1 - palmGrip.weight * 1.6, 0, 1) * Math.max(0, Math.cos(livePhonePose.ry));
+        // Face-down the decal flips to the camera-facing side so the desk contact stays grounded.
+        const cosRy = Math.cos(livePhonePose.ry), flip = cosRy < 0 ? -1 : 1, sp = phoneShadowMesh.position;
+        phoneShadowMesh.rotation.y = flip < 0 ? Math.PI : 0;
+        sp.x = flip * Math.abs(sp.x); sp.z = -flip * Math.abs(sp.z);
+        phoneShadowMesh.material.opacity = baseOpacity * clamp(1 - palmGrip.weight * 1.6, 0, 1) * Math.abs(cosRy);
       }
 
       phoneScreenGlow = damp(phoneScreenGlow, targetPhoneGlow, 10.0, dt);
