@@ -410,8 +410,8 @@
   }
   function activate(c) {
     var s = c.t;
-    // A hidden pane or card (closed drawer) opens no emulator; its observer or sized() starts it once it has a box.
-    if (s.gone || s.term || s.starting || !c.folded && !shows(c)) return;
+    // A closed-drawer card opens no emulator; its observer or sized() starts it once it has a box.
+    if (s.gone || s.term || s.starting || !c.folded && !c.isTab && !shows(c)) return;
     s.starting = true;
     if (s.io) { s.io.disconnect(); s.io = null; }
     emulator().then(function () {

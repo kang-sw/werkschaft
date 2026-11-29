@@ -149,8 +149,10 @@
     if (!t) return true;
     if (t.matches("[data-overview-live], [data-max], [data-has-panel-max]")) return true;
     // Not the free-canvas window (7-17 topics, each frame a ~175 KB parse):
-    // the viewport NEAR band below, plus the anchor card and its neighbors.
-    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t, 1)) return true;
+    // the viewport NEAR band below, plus the anchor card and its two
+    // neighbors each side (a frame mounted later, inside a part
+    // content-visibility already skips, reports no height until seen).
+    if (window.WsBoardVirtual && window.WsBoardVirtual.isNear && window.WsBoardVirtual.isNear(t, 2)) return true;
     bandTopic(t);
     var near = t.wbNear !== undefined ? t.wbNear : topicNear[t.getAttribute("data-topic")] === true;
     return near;
@@ -270,9 +272,9 @@
     }
     q("iframe.doc-frame[data-srcdoc]").forEach(function (f) {
       // A show wakes only the frames in the viewport NEAR band (frameNear):
-      // the rest stay parked paused and unsized until topicBand sees their
+      // the rest stay parked (wbParked), unsized, until topicBand sees their
       // topic come near (wakeFrames).
-      if (!paused && !frameNear(f)) return;
+      if (!paused && !frameNear(f)) { f.wbParked = true; return; }
       f.wbParked = paused;
       postDoc(f, { wbDoc: "pause", paused: paused });
       // A frame still loading at the hide missed the pause, and its first

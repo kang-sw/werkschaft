@@ -146,6 +146,17 @@ test('pauseDocFrames(false) sizes and unpauses only frames in the NEAR band; the
   assert.equal(c.wbParked, true);
 });
 
+test('a never-paused frame not near at the first show is parked, so its topic coming near still sizes it', () => {
+  const ctx = framesCtx();
+  const t = ctx.mkTopic('t', undefined), f = ctx.mkFrame(t, 'f');
+  ctx.frameList = [f];
+  ctx.pauseDocFrames(false);
+  assert.deepEqual(ctx.posts, [], 'no size request while it is far');
+  assert.equal(f.wbParked, true, 'marked for the lazy wake, not forgotten');
+  ctx.topicBand(t, { rect: { width: 1, height: 1 }, visible: true }, true);
+  assert.deepEqual(ctx.posts.map(p => p.join(':')), ['f:pause:false', 'f:size:']);
+});
+
 test('a parked frame wakes when its topic reports visible in the NEAR band, and not for far reports or while hidden', () => {
   const ctx = framesCtx();
   const t = ctx.mkTopic('t', false), f = ctx.mkFrame(t, 'f');
@@ -169,14 +180,14 @@ test('a parked frame wakes when its topic reports visible in the NEAR band, and 
   assert.equal(ctx.posts.length, 2, 'an awake frame is not told twice');
 });
 
-test('frameNear: the free-canvas window is not near; only the band and anchor +-1 are', () => {
+test('frameNear: the free-canvas window is not near; only the band and anchor +-2 are', () => {
   const seen = [];
-  const ctx = framesCtx({ isNear: (t, slots) => { seen.push(slots); return t.name === 'anchorNeighbor' && slots === 1; } });
+  const ctx = framesCtx({ isNear: (t, slots) => { seen.push(slots); return t.name === 'anchorNeighbor' && slots === 2; } });
   const far = ctx.mkTopic('windowOnly', false), near = ctx.mkTopic('banded', true), nb = ctx.mkTopic('anchorNeighbor', false);
   assert.equal(ctx.frameNear(ctx.mkFrame(far, 'x')), false, 'a topic inside the 7-17 topic window but outside the band is not near');
   assert.equal(ctx.frameNear(ctx.mkFrame(near, 'y')), true);
   assert.equal(ctx.frameNear(ctx.mkFrame(nb, 'z')), true, 'the anchor card neighbor stays near');
-  assert.ok(seen.every(s => s === 1), 'frameNear always asks the tight anchor +-1 window');
+  assert.ok(seen.every(s => s === 2), 'frameNear always asks the tight anchor +-2 window, never the free-canvas one');
   const max = ctx.mkTopic('max', false); max.matches = () => true;
   assert.equal(ctx.frameNear(ctx.mkFrame(max, 'm')), true, 'maximized / overview-live topics keep their frames');
 });
@@ -424,7 +435,10 @@ test('terminal activate(c) opens no emulator for a hidden pane or unfolded card,
   const folded = card(true, 0, 0);
   ctx.activate(folded);
   assert.equal(loads, 2, 'a near folded card keeps its last-line preview emulator');
-  return Promise.resolve().then(() => assert.equal(starts, 2));
+  const tab = card(false, 0, 0); tab.isTab = true;
+  ctx.activate(tab);
+  assert.equal(loads, 3, 'a chat tab replays at its first show even while its pane is hidden');
+  return Promise.resolve().then(() => assert.equal(starts, 3));
 });
 
 test('modified assets respect the size limits', () => {
