@@ -28,7 +28,9 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    page.on('pageerror', e=>errors.push(e.message));
    await page.goto(base+'/s/livesession');
    const frame = await (await page.locator('iframe.sframe.on').elementHandle()).contentFrame();
-   await frame.locator('.mailline').first().waitFor();
+   // The first .mailline in the DOM may sit in a collapsed turn drawer (.d-turn, mail folded between
+   // its tool rows), which is not rendered; wait for one a reader can actually see.
+   await frame.locator('.mailline:visible').first().waitFor();
    await frame.evaluate(theme=>document.documentElement.dataset.theme=theme,theme);
    await frame.locator('.boundary-badge.au-sysrow').waitFor({timeout:5000});
    await frame.locator('[data-event-id="grammar-hook"]').first().waitFor({state:'attached',timeout:5000});
@@ -41,7 +43,8 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
    assert(count>0,'real conversation rows rendered');
    assert(await frame.locator('article.wbeffects.wbupdate').count()>0,'expanded whiteboard card');
    assert(await frame.locator('.turnline').count()>0,'turn summary rendered');
-   const traceHeight=await frame.locator('.mailline > summary').first().evaluate(el=>el.getBoundingClientRect().height);
+   // A summary inside a collapsed turn drawer measures 0, so the one-line baseline comes from a rendered one.
+   const traceHeight=await frame.locator('.mailline > summary:visible').first().evaluate(el=>el.getBoundingClientRect().height);
    const traceAccent=await frame.evaluate(()=>{
     const probe=document.createElement('span');
     probe.style.color='var(--conv-trace-accent)';
@@ -62,7 +65,9 @@ const live = JSON.parse(fs.readFileSync(fixture, 'utf8'));
      isMail:!!el.closest('.mail-notification') || !!el.querySelector('.mail-icon')
     }));
     assert.equal(metrics.whiteSpace,'nowrap','collapsed row content stays on one line');
-    assert(metrics.height<=traceHeight+4,`collapsed row stays one trace line (${metrics.height}px vs ${traceHeight}px; ${metrics.classes}; ${metrics.text})`);
+    // A turn summary (.d-turn-sum) is a padded row of its own grammar: one line plus its padding, never two.
+    const slack=metrics.classes.includes('d-turn-sum')?12:4;
+    assert(metrics.height<=traceHeight+slack,`collapsed row stays one trace line (${metrics.height}px vs ${traceHeight}px; ${metrics.classes}; ${metrics.text})`);
     if(metrics.isMail) {
      assert.equal(metrics.iconColor,traceAccent,'mail icon uses the conversation trace accent');
      assert.equal(metrics.contentColor,traceAccent,'trigger mail name uses the conversation trace accent');

@@ -6,7 +6,10 @@ const { readAssetSource } = require('./asset-source.cjs');
 const source = readAssetSource('wsdashboard', 'dashboard.js');
 const start = source.indexOf('  // --- times:');
 const end = source.indexOf('  // fmtTimes formats every time', start);
-const timeBlock = source.slice(start, end);
+// The block formats through wsDtf, which lives in its own sibling file (the
+// shipped page concatenates both into one IIFE), so the sandbox loads it first.
+const timeFormatSource = readAssetSource('wsdashboard', 'dashboard-time-format.js');
+const timeBlock = timeFormatSource + source.slice(start, end);
 
 function loadTimeContext(lang, table) {
   const ctx = {
@@ -104,7 +107,7 @@ test('fmtTime handles data-f="relago", preserves title, and avoids redundant wri
 
 test('session-hover formats every <time> synchronously on mount and SSE refresh without HH:MM:SSZ flash', () => {
   const fmtEnd = source.indexOf('  // A usage limit\'s pace:', start);
-  const fmtBlock = source.slice(start, fmtEnd);
+  const fmtBlock = timeFormatSource + source.slice(start, fmtEnd);
   const railSource = readAssetSource('wsdashboard', 'rail.js');
   const tmplSource = readAssetSource('wsdashboard', 'dashboard.tmpl');
 

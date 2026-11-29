@@ -81,6 +81,10 @@ const [base, updates] = process.argv.slice(2);
     await page.evaluate(() => {
       window.testHidden = true;
       Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.testHidden });
+      // docHidden() (dashboard.js, ee85400c5) counts a document.hidden page as visible while it has
+      // system focus, because a truly hidden tab or minimized window never does. Headless Chromium
+      // always reports focus, so the stand-in for a real hide must drop focus along with visibility.
+      document.hasFocus = () => !window.testHidden;
     });
     let finalAt;
     for (const query of ['?idle=1', '', '?idle=1']) {
