@@ -427,6 +427,9 @@ func (d *Daemon) directorBrainActivityLocked(now time.Time) {
 	if after <= 0 {
 		after = companionIdleAfter
 	}
+	if c.stopped {
+		return
+	}
 	if w.idle != nil {
 		w.idle.Reset(after)
 		return
@@ -474,7 +477,7 @@ func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
 	c := &d.director
 	prio := companionPriorityRank(kind)
 	c.mu.Lock()
-	if c.awayDropLocked(kind) {
+	if c.stopped || c.awayDropLocked(kind) {
 		c.mu.Unlock()
 		return
 	}

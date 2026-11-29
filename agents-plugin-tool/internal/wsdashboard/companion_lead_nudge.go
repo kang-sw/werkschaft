@@ -18,9 +18,11 @@ import (
 // already answered), a focus change, the away gate, or an embodiment lease
 // drops the stale nudge. The nudge bypasses the configured cooldown (high
 // priority) but keeps a 10s burst guard of its own, the single-flight slot,
-// and the rolling hourly cap; its spawned call charges lastCall like any
-// other (recordLocked), so a turn_end shortly after stays inside the regular
-// cooldown and the user never sees two bubbles for one exchange.
+// and the rolling hourly cap; only a call that actually spawns charges
+// lastCall like any other and anchors the burst guard (directorRun), so a
+// turn_end shortly after stays inside the regular cooldown and the user never
+// sees two bubbles for one exchange. Daemon.Close stops the director: the
+// waiting timer stops, and nothing is scheduled or spawned after it.
 //
 // Cost (performance.md): classification, scheduling, and every drop are
 // memory-only. The body-tier callback, which reads config, runs only once
@@ -39,6 +41,7 @@ const (
 
 	companionDropBurstGuard = "burst-guard"
 	companionDropTurnEnded  = "turn-ended"
+	companionDropStopped    = "stopped"
 )
 
 // companionLeadUserMessageText is the lead_user_message trigger line; it
@@ -74,10 +77,13 @@ type companionLeadPending struct {
 // record is one or more <ws:user> envelopes whose body may lead with a
 // <wb:answers> block (wsinbox Entry.bodyText). A block of bare button picks is
 // not prose; an answer or topic note typed with the ^ pen is, and so is
-// anything after the block (typed parts, mentions, picks, images). An exec
-// notice or a scheduled <ws:cron> prompt is the system's, not the user's.
-// Text that does not parse as envelopes (terminal input, legacy text) is
-// prose as written.
+// anything after the block (typed parts, selection memos, picks, images). A
+// quoted excerpt (a <wb:mention>, alone or in a <wb:selection>) is board text
+// the user points at, not their words: it stands in only when the message
+// carries nothing else, so a long quote never crowds the user's memo out of
+// the digest. An exec notice or a scheduled <ws:cron> prompt is the system's,
+// not the user's. Text that does not parse as envelopes (terminal input,
+// legacy text) is prose as written.
 func companionLeadUserProse(text string) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
@@ -86,7 +92,13 @@ func companionLeadUserProse(text string) string {
 	if !ok {
 		return companionCut(text, companionDigestEntryRunes)
 	}
-	var parts []string
+	var own, quoted []string
+	keep := func(to []string, s string) []string {
+		if s = strings.TrimSpace(s); s != "" {
+			return append(to, s)
+		}
+		return to
+	}
 	for _, b := range blocks {
 		body := strings.TrimSpace(b.Text)
 		if body == "" {
@@ -99,27 +111,74 @@ func companionLeadUserProse(text string) string {
 		}
 		lines, rest, ok := wsinbox.ParseAnswerBlock(body)
 		if !ok {
-			parts = append(parts, body)
-			continue
+			lines, rest = nil, body
 		}
 		for _, l := range lines {
-			if note := strings.TrimSpace(l.Note); note != "" {
-				parts = append(parts, note)
-			}
+			own = keep(own, l.Note)
 		}
-		if rest = strings.TrimSpace(rest); rest != "" {
-			parts = append(parts, rest)
+		for _, p := range wsinbox.ParseSelections(rest) {
+			var mentions []wsinbox.Mention
+			var typed string
+			if s := p.Selection; s != nil {
+				mentions, typed = s.Mentions, s.Comment
+			} else {
+				mentions, typed = wsinbox.ParseMentions(p.Text)
+			}
+			for _, m := range mentions {
+				quoted = keep(quoted, m.Text)
+			}
+			own = keep(own, typed)
 		}
 	}
-	return companionCut(strings.Join(parts, " "), companionDigestEntryRunes)
+	if len(own) == 0 {
+		own = quoted
+	}
+	return companionCut(strings.Join(own, " "), companionDigestEntryRunes)
+}
+
+// stop ends the director for Daemon.Close: the waiting lead nudge, the Brain
+// coalesce wait, and both idle timers stop, and none is scheduled again.
+func (c *companionDirector) stop() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopped = true
+	c.clearLeadNudgeLocked()
+	c.clearBrainPendingLocked()
+	for _, w := range []*companionWatch{&c.watch, &c.brainWatch} {
+		if w.idle != nil {
+			w.idle.Stop()
+			w.idle = nil
+		}
+	}
+}
+
+// directorStoppedLocked reports whether the director stopped or the daemon
+// is closing. A unit fixture without a stop channel is never closing.
+func (d *Daemon) directorStoppedLocked() bool {
+	if d.director.stopped {
+		return true
+	}
+	if d.stop == nil {
+		return false
+	}
+	select {
+	case <-d.stop:
+		return true
+	default:
+		return false
+	}
 }
 
 // scheduleLeadNudgeLocked folds one qualifying user message on the focused
 // session into the pending nudge, opening the coalesce window for the first
-// one. The user typing is presence, so the away gate wakes here.
+// one. The user typing is presence, so the away gate wakes here; a stopped
+// director opens no window.
 func (d *Daemon) scheduleLeadNudgeLocked(sessionID, text string, now time.Time) {
 	c := &d.director
 	c.wakeLocked(now)
+	if d.directorStoppedLocked() {
+		return
+	}
 	n := &c.lead
 	if p := n.pending; p != nil && p.sessionID == sessionID {
 		c.dropLocked("coalesced")
@@ -163,13 +222,16 @@ func (c *companionDirector) leadTurnEndedLocked(sessionID string) {
 }
 
 // leadNudgeGateLocked is the memory-only check a pending nudge passes before
-// and again after the body tier resolves: still focused and watched, no turn
-// end since the message, the user not away, no embodiment lease, outside the
-// burst guard, and room in the single-flight slot and the hourly cap. The
-// configured cooldown is not consulted (high priority).
+// and again after the body tier resolves: the director not stopped, still
+// focused and watched, no turn end since the message, the user not away, no
+// embodiment lease, outside the burst guard, and room in the single-flight
+// slot and the hourly cap. The configured cooldown is not consulted (high
+// priority).
 func (d *Daemon) leadNudgeGateLocked(p *companionLeadPending, now time.Time, limit int) string {
 	c := &d.director
 	switch {
+	case d.directorStoppedLocked():
+		return companionDropStopped
 	case c.focusLocked().sessionID != p.sessionID || c.watch.sessionID != p.sessionID:
 		return "unfocused"
 	case c.lead.turnEnds != p.turnEnds:
@@ -197,7 +259,8 @@ func (d *Daemon) leadNudgeGateLocked(p *companionLeadPending, now time.Time, lim
 
 // directorFlushLeadNudge admits the pending nudge when its window ends: the
 // memory gates first (a drop touches no file), then the body tier outside the
-// lock, then admission, which reserves the running slot.
+// lock, then the gates again and admission, which reserves the running slot,
+// under the lock stop takes, so a stopped director never spawns the call.
 func (d *Daemon) directorFlushLeadNudge(seq uint64) {
 	c := &d.director
 	c.mu.Lock()
@@ -245,7 +308,6 @@ func (d *Daemon) directorFlushLeadNudge(seq uint64) {
 		c.mu.Unlock()
 		return
 	}
-	c.lead.lastAt = now
 	call := companionCall{
 		sessionID: p.sessionID, pack: c.focusLocked().pack, kind: companionTriggerLeadUserMessage, harness: harness,
 		// The ring applies a user entry at the turn start that delivers it, or
@@ -256,6 +318,15 @@ func (d *Daemon) directorFlushLeadNudge(seq uint64) {
 	}
 	c.mu.Unlock()
 	go d.directorCall(call)
+}
+
+// leadRecordedLocked anchors the burst guard when a lead_user_message call
+// spawns and records (directorRun); an admitted call that never spawned
+// (a tier lookup drop) leaves it where it was.
+func (c *companionDirector) leadRecordedLocked(kind string, now time.Time) {
+	if kind == companionTriggerLeadUserMessage {
+		c.lead.lastAt = now
+	}
 }
 
 // companionLeadDigest is a lead_user_message digest's extra head lines: the

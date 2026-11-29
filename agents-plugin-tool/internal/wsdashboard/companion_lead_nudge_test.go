@@ -3,11 +3,14 @@ package wsdashboard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -138,13 +141,38 @@ func leadEnvelope(body string) string {
 
 // TestCompanionLeadUserProse: only the user's own words make a nudge. Bare
 // board picks, exec notices, and scheduled prompts are not prose; a ^ note,
-// typed parts after the block, terminal text, and unparsed text are.
+// typed parts after the block, a selection memo, terminal text, and unparsed
+// text are. A quoted mention stands in only for a message with nothing else,
+// so a long quote never crowds the memo out of the cut.
 func TestCompanionLeadUserProse(t *testing.T) {
 	answers := leadEnvelope("<wb:answers>\n03=a\n04..06=ok\n</wb:answers>")
 	exec := `<ws:exec at="2026-11-29T18:00+09:00" id="job1">` + "\nexited 0\n</ws:exec>"
 	cron := `<ws:cron id="c1" name="daily" at="2026-11-29T18:00+09:00">` + "\nrun the report\n</ws:cron>"
 	mention := `<wb:mention topic="ship-gate" id="03">a &lt; b</wb:mention>`
+	// sel is a composer push as the server serializes it (wsinbox.SelectionBlock).
+	sel := func(memo string, quotes ...string) string {
+		var ms []wsinbox.Mention
+		for _, q := range quotes {
+			ms = append(ms, wsinbox.Mention{Topic: "ship-gate", ID: "03", Text: q})
+		}
+		block, err := wsinbox.SelectionBlock(wsinbox.Selection{Mentions: ms, Comment: memo})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return block
+	}
+	longQuote := strings.TrimSpace(strings.Repeat("quoted board text ", 30))
+	oneLine := `<wb:selection><wb:mention topic="t">q</wb:mention><wb:comment>c</wb:comment></wb:selection>`
 	for _, tc := range []struct{ name, text, want string }{
+		{"selection memo", leadEnvelope(sel("is this safe?", "a < b")), "is this safe?"},
+		{"selection after answers", leadEnvelope("<wb:answers>\n03=a\n</wb:answers>\n\n" + sel("and this one", "x")), "and this one"},
+		{"long quote, short memo", leadEnvelope(sel("why so slow?", longQuote, "second quote")), "why so slow?"},
+		{"long quote after answers", leadEnvelope("<wb:answers>\n03=a\n</wb:answers>\n\n" + sel("look here", longQuote)), "look here"},
+		{"selection memo, then typed text", leadEnvelope(sel("memo", "q") + "\n\nalso this"), "memo also this"},
+		{"selection without a memo", leadEnvelope(sel("", "a < b")), "a < b"},
+		{"answer note beside a bare quote", leadEnvelope("<wb:answers>\n03=b^why?\n</wb:answers>\n\n" + sel("", longQuote)), "why?"},
+		{"mention, then typed text", leadEnvelope("<wb:answers>\n03=a\n</wb:answers>\n\n" + mention + "\n\nsee this"), "see this"},
+		{"unserialized selection stays literal", leadEnvelope(oneLine), oneLine},
 		{"empty", "", ""},
 		{"blank", " \n\t ", ""},
 		{"terminal", "fix the build\nplease", "fix the build please"},
@@ -155,7 +183,7 @@ func TestCompanionLeadUserProse(t *testing.T) {
 		{"answers then a typed envelope", answers + "\n\n" + leadEnvelope("and this"), "and this"},
 		{"answer note", leadEnvelope("<wb:answers>\n03=b^why not a?\\nreally\n</wb:answers>"), "why not a? really"},
 		{"topic note", leadEnvelope("<wb:answers>\n03=a\n[ship-gate]^looks risky\n</wb:answers>"), "looks risky"},
-		{"selection mention", leadEnvelope("<wb:answers>\n03=a\n</wb:answers>\n\n" + mention), mention},
+		{"answers and a bare mention", leadEnvelope("<wb:answers>\n03=a\n</wb:answers>\n\n" + mention), "a < b"},
 		{"typed text only", leadEnvelope("hello lead"), "hello lead"},
 		{"exec notice", exec, ""},
 		{"scheduled prompt", cron, ""},
@@ -169,6 +197,9 @@ func TestCompanionLeadUserProse(t *testing.T) {
 	long := strings.Repeat("word ", 100)
 	if got := companionLeadUserProse(long); len([]rune(got)) != companionDigestEntryRunes || !strings.HasSuffix(got, "…") {
 		t.Errorf("long prose not cut to %d runes: %d %q", companionDigestEntryRunes, len([]rune(got)), got)
+	}
+	if got := companionLeadUserProse(leadEnvelope(sel("", longQuote))); len([]rune(got)) != companionDigestEntryRunes || !strings.HasPrefix(got, "quoted board text") {
+		t.Errorf("a bare long quote not cut to %d runes: %d %q", companionDigestEntryRunes, len([]rune(got)), got)
 	}
 }
 
@@ -454,7 +485,8 @@ func TestCompanionLeadNudgeDropsWhenStale(t *testing.T) {
 		t.Fatalf("focus change: pending %v drops %v", ok, l.drops())
 	}
 
-	// The away gate and an embodiment lease are re-checked at the flush.
+	// The away gate is re-checked at the flush (the embodiment lease and the
+	// other memory gates: TestCompanionLeadNudgeMemoryGatesSkipTier).
 	c.reportFocus(l.token, "sessionone", "default", nil)
 	l.add(t, "sessionone", leadTerminal("fifth"))
 	yes := true
@@ -535,5 +567,195 @@ func TestCompanionLeadNudgeThenTurnEndInsideCooldown(t *testing.T) {
 	c.mu.Unlock()
 	if cooldown != 1 || spawns != 1 {
 		t.Fatalf("cooldown drops %d spawns %d, want 1/1", cooldown, spawns)
+	}
+}
+
+// TestCompanionLeadNudgeMemoryGatesSkipTier: every memory gate drops the
+// waiting nudge at its flush without calling the body-tier callback (it reads
+// config); a failing callback drops as tier-error after one call.
+func TestCompanionLeadNudgeMemoryGatesSkipTier(t *testing.T) {
+	l := newLeadNudgeFixture(t)
+	c := &l.d.director
+	var tierCalls atomic.Int32
+	var tierFails atomic.Bool
+	l.d.SetCompanionPuppeteerTier(func() (CompanionPuppeteerTier, error) {
+		tierCalls.Add(1)
+		if tierFails.Load() {
+			return CompanionPuppeteerTier{}, errors.New("no body tier")
+		}
+		return CompanionPuppeteerTier{Harness: "agy", Model: "agy-small"}, nil
+	})
+	locked := func(fn func()) func() {
+		return func() {
+			c.mu.Lock()
+			defer c.mu.Unlock()
+			fn()
+		}
+	}
+	yes := true
+	for _, tc := range []struct {
+		reason      string
+		set, undo   func()
+		wantTierRun int32
+	}{
+		{reason: companionDropTurnEnded, set: locked(func() { c.lead.turnEnds++ })},
+		{reason: companionDropAway,
+			set:  func() { c.reportFocus(l.token, "sessionone", "default", &yes) },
+			undo: func() { c.reportFocus(l.token, "sessionone", "default", nil) }},
+		{reason: companionDropBurstGuard,
+			set:  locked(func() { c.lead.lastAt = c.clock().Add(-companionLeadUserBurstGuard + time.Second) }),
+			undo: locked(func() { c.lead.lastAt = time.Time{} })},
+		{reason: "busy", set: locked(func() { c.running = true }), undo: locked(func() { c.running = false })},
+		{reason: "cap",
+			set: locked(func() {
+				for range agentCompanion().AgentHourlyCap {
+					c.calls = append(c.calls, c.clock())
+				}
+			}),
+			undo: locked(func() { c.calls = nil })},
+		{reason: "tier-error", set: func() { tierFails.Store(true) }, undo: func() { tierFails.Store(false) }, wantTierRun: 1},
+		// Last: the test holds the lease to its end.
+		{reason: "embodiment-lease", set: func() {
+			if _, err := l.d.CompanionPhonePickup("lead-1"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		l.add(t, "sessionone", leadTerminal("ping "+tc.reason))
+		tc.set()
+		before := tierCalls.Load()
+		l.flush(t)
+		if tc.undo != nil {
+			tc.undo()
+		}
+		l.quiet(t, tc.reason)
+		if got := tierCalls.Load() - before; got != tc.wantTierRun {
+			t.Fatalf("%s: the body-tier callback ran %d times, want %d", tc.reason, got, tc.wantTierRun)
+		}
+		if got := l.drops()[tc.reason]; got != 1 {
+			t.Fatalf("%s drops %d, want 1 (%v)", tc.reason, got, l.drops())
+		}
+	}
+	if _, _, _, _, _, spawns, _ := l.state(); spawns != 0 {
+		t.Fatalf("gated nudges spawned %d calls", spawns)
+	}
+}
+
+// TestCompanionLeadNudgeUnspawnedChargesNoBurstGuard: an admitted nudge whose
+// call never spawned (its tier lookup dropped it) charges neither the
+// cooldown nor the burst guard, so the next message still gets its nudge.
+func TestCompanionLeadNudgeUnspawnedChargesNoBurstGuard(t *testing.T) {
+	l := newLeadNudgeFixture(t)
+	c := &l.d.director
+	c.mu.Lock()
+	c.running = true // as admission leaves it
+	c.mu.Unlock()
+	l.d.directorCall(companionCall{sessionID: "sessionone", pack: "default", kind: companionTriggerLeadUserMessage, harness: "werk", userText: "hi"})
+	c.mu.Lock()
+	lastAt, lastCall, running := c.lead.lastAt, c.lastCall, c.running
+	c.mu.Unlock()
+	if !lastAt.IsZero() || !lastCall.IsZero() || running || l.drops()["tier-other-harness"] != 1 {
+		t.Fatalf("unspawned call: lastAt=%v lastCall=%v running=%v drops %v", lastAt, lastCall, running, l.drops())
+	}
+	l.add(t, "sessionone", leadTerminal("hello?"))
+	at := l.advance(0)
+	l.flush(t)
+	l.next(t, "the nudge after an unspawned call")
+	c.mu.Lock()
+	lastAt = c.lead.lastAt
+	c.mu.Unlock()
+	if !lastAt.Equal(at) {
+		t.Fatalf("the spawned nudge anchored the burst guard at %v, want %v", lastAt, at)
+	}
+}
+
+// TestCompanionLeadNudgeStopCancelsWindow: stopping the director inside the
+// coalesce window stops its timer and the idle timer; the window never fires,
+// a late flush finds nothing, and a later message opens no window and re-arms
+// no idle timer.
+func TestCompanionLeadNudgeStopCancelsWindow(t *testing.T) {
+	l := newLeadNudgeFixture(t)
+	c := &l.d.director
+	const window = 50 * time.Millisecond
+	c.mu.Lock()
+	c.lead.window = window
+	c.mu.Unlock()
+	l.add(t, "sessionone", leadTerminal("are you there"))
+	_, seq, ok := l.pending()
+	c.mu.Lock()
+	armed := c.watch.idle != nil
+	c.mu.Unlock()
+	if !ok || !armed {
+		t.Fatalf("before the stop: pending %v idle armed %v", ok, armed)
+	}
+	c.stop()
+	idleOff := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.stopped && c.lead.timer == nil && c.lead.pending == nil && c.watch.idle == nil && c.brainWatch.idle == nil && c.brainCoalesce == nil
+	}
+	if !idleOff() {
+		t.Fatal("stop left a timer or the pending nudge")
+	}
+	time.Sleep(3 * window)
+	l.d.directorFlushLeadNudge(seq) // a flush already past its timer
+	l.add(t, "sessionone", leadTerminal("still there?"))
+	if _, _, ok := l.pending(); ok || !idleOff() {
+		t.Fatalf("a message after the stop opened a window (%v) or re-armed a timer", ok)
+	}
+	time.Sleep(3 * window)
+	l.quiet(t, "stopped director")
+	if _, _, _, _, _, spawns, _ := l.state(); spawns != 0 {
+		t.Fatalf("stopped director spawned %d calls", spawns)
+	}
+}
+
+// TestCompanionLeadNudgeDaemonCloseCancelsWindow: Daemon.Close inside the
+// real coalesce window stops the director, so the waiting nudge never spawns.
+func TestCompanionLeadNudgeDaemonCloseCancelsWindow(t *testing.T) {
+	calls := make(chan CompanionEphemeralRequest, 4)
+	f := startPageFixture(t, func(o *DaemonOptions) {
+		o.CompanionPool = fakeCompanionPool{exec: func(_ context.Context, req CompanionEphemeralRequest) (string, error) {
+			calls <- req
+			return `{"quip":"on it"}`, nil
+		}}
+	})
+	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	setCompanionConfig(f.d, agentCompanion())
+	c := &f.d.director
+	// The ring is pinned by hand, as a hosted slot would, so no slot's own
+	// teardown (an index re-read) races the daemon's.
+	dir := wslive.RingDir(SessionDir(f.dir, "livesession"))
+	unpin := wslive.PinRing(dir)
+	defer func() { _ = unpin() }()
+	token := c.openStream()
+	c.report(token, "livesession", "default")
+	if err := wslive.AppendRing(dir, []wslive.RingEntry{leadTerminal("are you still there?")}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.directorObserveRing("livesession")
+	c.mu.Lock()
+	waiting := c.lead.pending != nil
+	c.mu.Unlock()
+	if !waiting {
+		t.Fatal("no nudge waits in the window")
+	}
+	f.d.Close()
+	c.mu.Lock()
+	stopped, timer, left, idle := c.stopped, c.lead.timer, c.lead.pending, c.watch.idle
+	c.mu.Unlock()
+	if !stopped || timer != nil || left != nil || idle != nil {
+		t.Fatalf("after Close: stopped=%v timer=%v pending=%v idle=%v", stopped, timer != nil, left != nil, idle != nil)
+	}
+	select {
+	case req := <-calls:
+		t.Fatalf("the closed daemon spawned the nudge:\n%s", req.Prompt)
+	case <-time.After(2 * companionLeadUserCoalesceWindow):
+	}
+	c.mu.Lock()
+	spawns := c.spawns
+	c.mu.Unlock()
+	if spawns != 0 {
+		t.Fatalf("spawns %d, want 0", spawns)
 	}
 }

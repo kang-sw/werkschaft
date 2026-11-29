@@ -142,12 +142,11 @@ func (d *Daemon) directorUserRing(replyID string) {
 			}
 		}
 	}
-	now := c.clock()
-	if user {
-		c.userActiveLocked(now)
-	}
-	if prose != "" {
+	// Scheduling wakes the gate, which stamps the activity itself.
+	if now := c.clock(); prose != "" {
 		d.scheduleLeadNudgeLocked(replyID, prose, now)
+	} else if user {
+		c.userActiveLocked(now)
 	}
 }
 

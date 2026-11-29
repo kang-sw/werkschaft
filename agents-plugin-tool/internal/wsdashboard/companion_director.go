@@ -210,9 +210,10 @@ type companionDirector struct {
 	lastCall        time.Time
 	running         bool
 	dropped         map[string]int
-	// lead is the focused lead's pending user-message nudge
-	// (companion_lead_nudge.go).
-	lead companionLeadNudge
+	// lead is the focused lead's pending user-message nudge, and stopped is
+	// set once by stop on Daemon.Close (companion_lead_nudge.go).
+	lead    companionLeadNudge
+	stopped bool
 	// userAway gates non-direct triggers (companion_away.go); backoffSteps
 	// stretches the cooldown after quiet or failed calls.
 	userAway                     bool
@@ -391,6 +392,9 @@ func (d *Daemon) directorActivityLocked(now time.Time) {
 	after := c.idleAfter
 	if after <= 0 {
 		after = companionIdleAfter
+	}
+	if c.stopped {
+		return
 	}
 	if w.idle != nil {
 		w.idle.Reset(after)
@@ -674,7 +678,9 @@ func (d *Daemon) directorRun(call companionCall) (string, bool) {
 	persona, lang := d.resolveAmbientCompanionPersona(pack.persona)
 	digest := companionDigest(call, d.companionRing(call.sessionID), d.companionPhone.LatestSummary())
 	c.mu.Lock()
-	c.recordLocked(c.clock())
+	now := c.clock()
+	c.recordLocked(now)
+	c.leadRecordedLocked(call.kind, now)
 	c.digests++
 	c.spawns++
 	c.mu.Unlock()
