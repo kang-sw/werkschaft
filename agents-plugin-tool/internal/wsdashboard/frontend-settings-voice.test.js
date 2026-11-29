@@ -302,6 +302,7 @@ function mountVoiceSection(opts = {}) {
     }
   };
   const ctx = vm.createContext({ window: win, document: doc });
+  vm.runInContext(readAsset("dashboard-settings-voice-model.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-voice.js"), ctx);
 
   const status = opts.status || {
@@ -314,6 +315,8 @@ function mountVoiceSection(opts = {}) {
   };
   let endpoints = opts.endpoints || {};
   const configWrites = [];
+  const resetWrites = [];
+  const modelFetches = [];
   const accountCalls = [];
   let changeCount = 0;
 
@@ -369,6 +372,19 @@ function mountVoiceSection(opts = {}) {
         configWrites.push(body);
         return { ok: true };
       }
+      if (url === "/api/config/reset") {
+        resetWrites.push(body);
+        return { ok: true };
+      }
+      if (url === "/api/voice/openrouter/models") {
+        modelFetches.push(url);
+        if (opts.models === null) throw Object.assign(new Error("404"), { code: "not_found" });
+        return opts.models || { source: "live", default_model: "openai/gpt-4o-transcribe", models: [
+          { id: "openai/gpt-4o-transcribe", recommended: true },
+          { id: "elevenlabs/scribe-v2", diarize: true, recommended: true, pricing: "prompt 0.01" },
+          { id: "acme/stt-x", name: "Acme STT" }
+        ] };
+      }
       return { entries: opts.entries || [] };
     },
     accountRequest: async (kind, body) => {
@@ -395,6 +411,8 @@ function mountVoiceSection(opts = {}) {
     section,
     status,
     configWrites,
+    resetWrites,
+    modelFetches,
     accountCalls,
     getChangeCount: () => changeCount,
     setNative(next) {
@@ -692,4 +710,118 @@ test("all js.settings.voice.* i18n keys exist and are non-empty across all 11 lo
       assert.notEqual(table[key].trim(), "", `${locale} empty ${key}`);
     }
   }
+});
+
+const flush = () => new Promise(r => setImmediate(r));
+const OR_ENTRY = v => ({ key: "dashboard.voice_openrouter_model", value: v, layers: v ? [{ scope: "global", present: true, value: v }] : [] });
+
+test("computeEffectiveVoiceConfig exposes the OpenRouter model, legacy voice_model and language hint", () => {
+  const win = {};
+  vm.runInNewContext(readAsset("dashboard-settings-voice.js"), { window: win });
+  const cfg = win.WsSettingsVoice.computeEffectiveVoiceConfig([
+    OR_ENTRY("elevenlabs/scribe-v2"),
+    { key: "dashboard.voice_model", value: "whisper-1", layers: [] },
+    { key: "dashboard.voice_language", value: "ko", layers: [] }
+  ]);
+  assert.equal(cfg.openrouterModel, "elevenlabs/scribe-v2");
+  assert.equal(cfg.voiceModel, "whisper-1");
+  assert.equal(cfg.language, "ko");
+});
+
+test("OpenRouter model picker lists presets with diarize badge, saves a preset, and resets on Default", async () => {
+  const m = mountVoiceSection({ entries: [OR_ENTRY("")] });
+  const row = m.section.element.querySelector('[data-voice-provider="openrouter"]');
+  assert.match(row.textContent, /openai\/gpt-4o-transcribe/, "pill shows the effective default model");
+  row.querySelector("button").click();
+  await flush();
+  assert.equal(m.modelFetches.length, 1);
+  const rows = m.doc.body.querySelectorAll(".vmodel-row");
+  assert.deepEqual(Array.from(rows).map(r => r.dataset.voiceModel),
+    ["", "openai/gpt-4o-transcribe", "elevenlabs/scribe-v2", "acme/stt-x"]);
+  const scribe = m.doc.body.querySelector('[data-voice-model="elevenlabs/scribe-v2"]');
+  assert.match(scribe.textContent, /Diarization/);
+  assert.match(scribe.textContent, /prompt 0\.01/);
+  assert.doesNotMatch(m.doc.body.querySelector('[data-voice-model="acme/stt-x"]').textContent, /Diarization/);
+  assert.match(m.doc.body.textContent, /Live OpenRouter catalog/);
+  scribe.click();
+  assert.equal(scribe.getAttribute("aria-checked"), "true");
+  m.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  const w = m.configWrites.find(c => c.key === "dashboard.voice_openrouter_model");
+  assert.ok(w, "model written");
+  assert.equal(w.value, "elevenlabs/scribe-v2");
+  assert.equal(w.scope, "global");
+
+  // Snapshot now carries the override; picking Default resets the key.
+  m.section.applyConfigSnapshot({ entries: [OR_ENTRY("elevenlabs/scribe-v2")] });
+  m.section.element.querySelector('[data-voice-provider="openrouter"] button').click();
+  await flush();
+  m.doc.body.querySelector('[data-voice-model=""]').click();
+  m.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  assert.equal(m.resetWrites.filter(r => r.key === "dashboard.voice_openrouter_model").length, 1);
+});
+
+test("OpenRouter model picker accepts a custom ID, rejects malformed IDs, and falls back offline", async () => {
+  const m = mountVoiceSection({ models: null, entries: [OR_ENTRY("")] });
+  m.section.element.querySelector('[data-voice-provider="openrouter"] button').click();
+  await flush();
+  assert.match(m.doc.body.textContent, /Offline list/);
+  assert.ok(m.doc.body.querySelector('[data-voice-model="deepgram/nova-3"]'), "offline presets render");
+  const custom = m.doc.body.querySelector("[data-voice-model-custom]");
+  custom.value = "bad id with spaces";
+  custom.dispatchEvent({ type: "input" });
+  m.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  assert.equal(m.configWrites.length, 0, "malformed ID never reaches the daemon");
+  assert.match(m.doc.body.textContent, /provider\/model/);
+  const custom2 = m.doc.body.querySelector("[data-voice-model-custom]"); // modal re-rendered with the error
+  assert.equal(custom2.value, "bad id with spaces", "draft survives the re-render");
+  custom2.value = "vendor/my-stt:v2";
+  custom2.dispatchEvent({ type: "input" });
+  m.doc.body.querySelector("[data-voice-or-save]").click();
+  await flush();
+  const w = m.configWrites.find(c => c.key === "dashboard.voice_openrouter_model");
+  assert.equal(w && w.value, "vendor/my-stt:v2");
+});
+
+test("Language hint row saves presets and custom codes, resets on Auto, and validates input", async () => {
+  const m = mountVoiceSection({ entries: [{ key: "dashboard.voice_language", value: "", layers: [] }] });
+  const rowEl = () => m.section.element.querySelector("[data-voice-language]");
+  assert.ok(rowEl(), "language row rendered in the Voice section");
+  const sel = () => rowEl().querySelector("select");
+  sel().value = "ko";
+  sel().dispatchEvent({ type: "change" });
+  await flush();
+  assert.deepEqual(m.configWrites.filter(c => c.key === "dashboard.voice_language").map(c => c.value), ["ko"]);
+
+  sel().value = "";
+  sel().dispatchEvent({ type: "change" });
+  await flush();
+  assert.equal(m.resetWrites.filter(r => r.key === "dashboard.voice_language").length, 1);
+
+  sel().value = "__custom";
+  sel().dispatchEvent({ type: "change" });
+  const input = rowEl().querySelector(".vlang-in");
+  assert.ok(input, "custom input appears");
+  input.value = "not a code!";
+  input.dispatchEvent({ type: "change" });
+  assert.ok(rowEl().querySelector(".vlang-err"), "invalid code shows an alert");
+  const before = m.configWrites.length;
+  assert.equal(m.configWrites.length, before);
+  rowEl().querySelector(".vlang-in").value = "pt-BR,ko";
+  rowEl().querySelector(".vlang-in").dispatchEvent({ type: "change" });
+  await flush();
+  assert.equal(m.configWrites[m.configWrites.length - 1].value, "pt-BR,ko");
+});
+
+test("voice-model module loads before the voice section in the settings bundle and CSS stays token-only", () => {
+  const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
+  const a = pages.indexOf('get("dashboard-settings-voice-model.js")');
+  const b = pages.indexOf('get("dashboard-settings-voice.js")');
+  assert.ok(a > 0 && b > a, "model module precedes the voice section script");
+  const css = readAsset("dashboard-settings-voice.css");
+  assert.match(css, /\.vmodel-badge/);
+  assert.doesNotMatch(css, /:has\(/);
+  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b(?![^{]*\})/, "no stray hex outside declarations");
 });

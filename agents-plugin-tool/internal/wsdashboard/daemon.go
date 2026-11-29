@@ -431,7 +431,9 @@ type Daemon struct {
 	voiceBaseURLs   map[wscred.ProviderID]string
 	voiceHTTPClient *http.Client
 	voiceConfig     func() voiceSettings
-	leadNudges      interface {
+	// voiceORModels is the memory-only OpenRouter STT catalog cache.
+	voiceORModels voiceORModelCache
+	leadNudges    interface {
 		Start()
 		Close()
 	}
