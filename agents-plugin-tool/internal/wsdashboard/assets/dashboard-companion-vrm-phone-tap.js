@@ -259,7 +259,7 @@
     const parentWorld = new THREE.Quaternion(), pose = new THREE.Quaternion(), aim = new THREE.Quaternion();
     const neckUndo = new THREE.Quaternion(), rawParent = new THREE.Quaternion();
     const euler = new THREE.Euler(0, 0, 0, "YXZ");
-    const maxYaw = 42 * DEG, minPitch = -24 * DEG, maxPitchDown = 16 * DEG;
+    const maxYaw = 42 * DEG, minPitch = -24 * DEG, maxPitchDown = 22 * DEG;
     const finite = v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
     let yaw = 0, pitch = 0;
     const forwardSign = vrm => vrm.meta?.metaVersion === "0" ? -1 : 1;
@@ -276,9 +276,9 @@
     }
 
     function eyeDownLimit(applier) {
-      // Close reading uses more vertical eye travel than the default LookAt.
+      // Keep the iris in the eye opening on rigs with generous look-down maps.
       const degrees = applier?.rangeMapVerticalDown?.outputScale;
-      return clamp(degrees * 2.8, 0, 28) * DEG;
+      return clamp(degrees, 0, 12) * DEG;
     }
 
     function headPitch(eyeLimit) {

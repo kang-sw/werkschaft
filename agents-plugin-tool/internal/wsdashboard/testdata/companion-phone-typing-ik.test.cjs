@@ -456,7 +456,7 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
     results[version] = [];
     for (const x of [0.12, -0.10]) {
       reset();
-      screen.position.copy(origin).add(new THREE.Vector3(x, -0.19, 0.28));
+      screen.position.copy(origin).add(new THREE.Vector3(x, -0.10, 0.28));
       const middle = target.position.clone().lerp(screen.position, 0.5);
       assert.equal(aim.apply(vrm, read, target, 0.5, 0), true);
       assert.ok(target.position.distanceTo(middle) < 1e-9, "the target blends with the previous gaze");
@@ -468,10 +468,10 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
       const look = forward();
       const ray = screen.position.clone().sub(eyeMid());
       const headPitch = Math.asin(-look.y) / DEG;
-      assert.ok(Math.sign(look.x) === Math.sign(x) && headPitch > 0 && headPitch <= 16.01,
+      assert.ok(Math.sign(look.x) === Math.sign(x) && headPitch > 0 && headPitch <= 22.01,
         "the face turns toward the screen without bowing");
       const eyeShare = look.angleTo(ray) / DEG;
-      assert.ok(eyeShare > headPitch && eyeShare < 28, `VRM ${version} gives the eyes most of the look-down (${eyeShare}°)`);
+      assert.ok(eyeShare > 7 && eyeShare < 10.5, `VRM ${version} uses the authored eye range (${eyeShare}°)`);
       results[version].push(look);
       aim.convergeEyes(vrm, target, 1.5);
       for (const raw of rawEyes.values()) {
@@ -487,7 +487,15 @@ test("phone gaze tracks moving screen centers with bounded head angles, parity, 
     const look = forward();
     const yaw = Math.atan2(look.x, look.z) / DEG;
     assert.ok(yaw > 36 && yaw <= 42.01, "horizontal turning uses the wider range and stops at its cap");
-    assert.ok(Math.asin(-look.y) <= 16.01 * DEG, "a low target cannot pull the face past the pitch cap");
+    assert.ok(Math.asin(-look.y) <= 22.01 * DEG, "a low target cannot pull the face past the pitch cap");
+    vrm.lookAt.applier.rangeMapVerticalDown.outputScale = 35;
+    aim.convergeEyes(vrm, target, 1);
+    const toHead = head.getWorldQuaternion(new THREE.Quaternion()).invert();
+    for (const raw of rawEyes.values()) {
+      const localEye = new THREE.Vector3(0, 0, sign).applyQuaternion(raw.getWorldQuaternion(new THREE.Quaternion())).applyQuaternion(toHead);
+      assert.ok(Math.abs(Math.asin(-localEye.y) / DEG - 12) < 0.01,
+        "the phone gaze caps look-down even when the model allows more rotation");
+    }
     delete vrm.humanoid.getRawBoneNode;
     assert.doesNotThrow(() => aim.convergeEyes(vrm, target, 1));
     const local = screen.worldToLocal(target.position.clone());
