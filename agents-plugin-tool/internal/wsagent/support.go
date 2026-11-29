@@ -645,7 +645,8 @@ type SupportTier struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// namedTiers resolves every named bundle of the global routing graph.
+// namedTiers resolves every named bundle of the effective routing graph (the
+// project's value when it stores one, else the global one).
 func (s *Support) namedTiers() ([]SupportTier, string) {
 	out := []SupportTier{}
 	caller := AgentCaller{Config: s.opts.Config}

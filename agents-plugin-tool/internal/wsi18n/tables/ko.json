@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "이름을 입력하세요.",
   "js.settings.tier_routing.name_taken": "{0}은(는) 이미 노드 또는 번들입니다.",
   "js.settings.tier_routing.none": "없음: 호출자 하네스({0})의 기본 크기로 넘어갑니다",
+  "js.settings.tier_routing.project_override": "이 프로젝트에는 자체 티어 라우팅이 저장되어 있어, 여기서 agent.spawn이 실행될 때 이 전역 그래프를 대체합니다. config.tune(scope: project)으로 편집하거나 초기화하세요.",
   "js.settings.tier_routing.provider": "프로바이더",
   "js.settings.tier_routing.provider.default": "openrouter (기본값)",
   "js.settings.tier_routing.read_only": "티어 라우팅은 전역 범위에서 편집하세요.",

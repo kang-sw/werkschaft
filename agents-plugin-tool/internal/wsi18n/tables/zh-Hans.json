@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "请输入名称。",
   "js.settings.tier_routing.name_taken": "{0} 已是节点或捆绑包。",
   "js.settings.tier_routing.none": "无：回落到调用方 harness（{0}）上的基础尺寸",
+  "js.settings.tier_routing.project_override": "此项目保存了自己的层级路由，在这里运行 agent.spawn 时会替换这张全局图。可用 config.tune（scope: project）编辑或重置。",
   "js.settings.tier_routing.provider": "提供商",
   "js.settings.tier_routing.provider.default": "openrouter（默认）",
   "js.settings.tier_routing.read_only": "请在全局范围编辑层级路由。",

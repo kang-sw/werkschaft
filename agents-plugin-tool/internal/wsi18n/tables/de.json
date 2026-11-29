@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Name eingeben.",
   "js.settings.tier_routing.name_taken": "{0} ist bereits ein Knoten oder Bundle.",
   "js.settings.tier_routing.none": "Keiner: auf die bloße Größe beim Harness des Aufrufers ({0}) durchfallen",
+  "js.settings.tier_routing.project_override": "Für dieses Projekt ist ein eigenes Tier-Routing gespeichert; es ersetzt hier diesen globalen Graphen, wo agent.spawn läuft. Bearbeiten oder zurücksetzen mit config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Anbieter",
   "js.settings.tier_routing.provider.default": "openrouter (Standard)",
   "js.settings.tier_routing.read_only": "Tier-Routing im globalen Bereich bearbeiten.",

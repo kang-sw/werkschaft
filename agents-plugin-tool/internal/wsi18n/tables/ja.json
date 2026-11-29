@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "名前を入力してください。",
   "js.settings.tier_routing.name_taken": "{0} はすでにノードまたはバンドルとして存在します。",
   "js.settings.tier_routing.none": "なし: 呼び出し元のハーネス（{0}）の基本サイズにフォールスルー",
+  "js.settings.tier_routing.project_override": "このプロジェクトには専用のティアルーティングが保存されており、ここで agent.spawn が動作する際はこのグローバルグラフを置き換えます。config.tune（scope: project）で編集またはリセットできます。",
   "js.settings.tier_routing.provider": "プロバイダー",
   "js.settings.tier_routing.provider.default": "openrouter（デフォルト）",
   "js.settings.tier_routing.read_only": "ティアルーティングはグローバルスコープで編集してください。",

@@ -13,15 +13,30 @@ import (
 )
 
 // ItemAgentTierRouting is the tier pointer graph: one structured
-// (JSON-object) value in the global config file's structured_overrides
-// member. Its "nodes" map re-points tier nodes; its "bundles" map defines
-// named {harness, model, effort} terminals. Global-only, like
-// agent.tier_aliases, so validation and reset stay atomic across every
-// worktree that references a node. Builtin default: no overrides.
+// (JSON-object) value in a config file's structured_overrides member. Its
+// "nodes" map re-points tier nodes; its "bundles" map defines named
+// {harness, model, effort} terminals. It is stored in the global file or in
+// the project file (TierRoutingScope); a project value replaces the global one
+// as a whole (no node or bundle merge, as every structured value resolves), so
+// each stored value is self-contained and validates and resets on its own.
+// Builtin default: no overrides.
+//
+// The key stays registered global-only (RegisterGlobalOnly): that governs the
+// flat session/project/repo overlay chain, which a structured value never
+// uses, and keeps the key out of the repo scope and out of the dashboard
+// catalog's project layer. Only the structured path (LoadTierRoutingScoped,
+// config.tune) reads and writes the project file.
 const ItemAgentTierRouting = "agent.tier_routing"
 
 func init() {
 	RegisterGlobalOnly(ItemAgentTierRouting)
+}
+
+// TierRoutingScope reports whether agent.tier_routing may be stored in scope:
+// project or global. Session and builtin hold no structured values, and the
+// committed repo scope is not offered for routing.
+func TierRoutingScope(scope Scope) bool {
+	return scope == ScopeProject || scope == ScopeGlobal
 }
 
 // TierRoutingMaxHops bounds one resolution: each pointer, alias, or implicit
@@ -70,6 +85,34 @@ type TierBundle struct {
 type TierRouting struct {
 	Nodes   map[string]map[string]string `json:"nodes,omitempty"`
 	Bundles map[string]TierBundle        `json:"bundles,omitempty"`
+	// Bare re-points a bare size (a spawn's "large", never <harness>.<size>) off
+	// the caller's harness: keyed by a canonical size or "*" (every size not
+	// listed), valued <harness>.<size|*> or a bundle name. It cannot name a
+	// node, so it adds no cycle. It is project-scope only (ValidateTierRoutingScope):
+	// an older binary rejects an unknown member of the global value and never
+	// reads the project one.
+	Bare map[string]string `json:"bare,omitempty"`
+}
+
+// ValidateTierRoutingScope refuses a routing value that scope may not store: a
+// non-empty Bare outside project scope.
+func ValidateTierRoutingScope(routing TierRouting, scope Scope) error {
+	if len(routing.Bare) > 0 && scope != ScopeProject {
+		return fmt.Errorf("%s: \"bare\" re-points bare sizes for one project and is stored in project scope only; remove it or write the value with scope project", ItemAgentTierRouting)
+	}
+	return nil
+}
+
+// RoutesBare reports whether Bare re-points token, a bare size in any
+// spelling NormalizedTier accepts.
+func (r TierRouting) RoutesBare(token string) bool {
+	size := NormalizedTier(token)
+	if size == "" || strings.Contains(token, ".") || len(r.Bare) == 0 {
+		return false
+	}
+	_, exact := r.Bare[size]
+	_, wild := r.Bare[tierSelectorAll]
+	return exact || wild
 }
 
 // ParseTierRouting strictly decodes an agent.tier_routing value and checks
@@ -143,6 +186,23 @@ func ParseTierRouting(raw json.RawMessage) (TierRouting, error) {
 			return TierRouting{}, fmt.Errorf("%s: bundle %q effort %q must be a lowercase word", ItemAgentTierRouting, name, bundle.Effort)
 		}
 		normalized.Bundles[name] = bundle
+	}
+	if len(routing.Bare) > 0 {
+		normalized.Bare = map[string]string{}
+	}
+	for selector, target := range routing.Bare {
+		if selector != tierSelectorAll && !isTierSize(selector) {
+			return TierRouting{}, fmt.Errorf("%s: bare selector %q must be * or one of %s", ItemAgentTierRouting, selector, strings.Join(TierSizes, ", "))
+		}
+		target = strings.TrimSpace(target)
+		parsed, err := parseTierTarget(target)
+		if err != nil {
+			return TierRouting{}, fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
+		}
+		if parsed.kind == tierTargetNode {
+			return TierRouting{}, fmt.Errorf("%s: bare selector %q: target %q must be <harness>.<size|*> or a bundle name, not a node", ItemAgentTierRouting, selector, target)
+		}
+		normalized.Bare[selector] = target
 	}
 	return normalized, nil
 }
@@ -229,6 +289,7 @@ type TierGraph struct {
 	routing  TierRouting
 	invalid  error
 	parseErr error
+	bareErr  error // routing.Bare failed validation; a re-pointed bare size refuses with it
 }
 
 type tierNode struct {
@@ -278,6 +339,7 @@ func NewTierGraph(roles []TierRole, routing TierRouting, aliases map[string]stri
 	for name, bundle := range routing.Bundles {
 		g.bundles[name] = bundle
 	}
+	g.bareErr = g.validateBare()
 	if len(errs) > 0 {
 		g.invalid = fmt.Errorf("%s: %s", ItemAgentTierRouting, strings.Join(errs, "; "))
 	} else {
@@ -355,6 +417,9 @@ func (g *TierGraph) validate() error {
 			return fmt.Errorf("%s: bundle %q: %w", ItemAgentTierRouting, name, err)
 		}
 	}
+	if g.bareErr != nil {
+		return g.bareErr
+	}
 	names := sortedKeys(g.nodes)
 	for _, name := range names {
 		node := g.nodes[name]
@@ -390,6 +455,77 @@ func (g *TierGraph) validate() error {
 		}
 	}
 	return nil
+}
+
+// validateBare checks every bare pointer: a known harness or a declared
+// bundle (never a node, so a bare pointer cannot close a cycle).
+func (g *TierGraph) validateBare() error {
+	for _, selector := range sortedKeys(g.routing.Bare) {
+		target, err := parseTierTarget(g.routing.Bare[selector])
+		if err != nil {
+			return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
+		}
+		switch target.kind {
+		case tierTargetHarness:
+			if err := g.validateStoredHarness(target.name); err != nil {
+				return fmt.Errorf("%s: bare selector %q: %w", ItemAgentTierRouting, selector, err)
+			}
+		case tierTargetBundle:
+			if _, ok := g.bundles[target.name]; !ok {
+				return fmt.Errorf("%s: bare selector %q points to unknown bundle %q", ItemAgentTierRouting, selector, target.name)
+			}
+		default:
+			return fmt.Errorf("%s: bare selector %q may not point to a node", ItemAgentTierRouting, selector)
+		}
+	}
+	return nil
+}
+
+// BareTokens lists the bare sizes Bare re-points, in size order: all four
+// under a "*" pointer, else the listed sizes.
+func (g *TierGraph) BareTokens() []string {
+	var out []string
+	_, wild := g.routing.Bare[tierSelectorAll]
+	for _, size := range TierSizes {
+		if _, ok := g.routing.Bare[size]; ok || wild {
+			out = append(out, size)
+		}
+	}
+	return out
+}
+
+// resolveBare follows Bare for a bare size: ok is false when nothing
+// re-points it (the caller falls through to its own harness). A re-pointed size
+// on an invalid Bare refuses rather than launching on the wrong harness.
+func (g *TierGraph) resolveBare(raw, size string) (res TierResolution, ok bool, err error) {
+	pointer, via := g.routing.Bare[size], "exact"
+	if pointer == "" {
+		pointer, via = g.routing.Bare[tierSelectorAll], "default"
+	}
+	if pointer == "" {
+		return res, false, nil
+	}
+	res.Token = raw
+	if g.bareErr != nil {
+		return res, true, g.bareErr
+	}
+	target, perr := parseTierTarget(pointer)
+	if perr != nil {
+		return res, true, fmt.Errorf("%s: bare: %w", ItemAgentTierRouting, perr)
+	}
+	next := size
+	if target.size != "" && target.size != tierSelectorAll {
+		next = target.size
+	}
+	if target.kind == tierTargetBundle {
+		bundle := g.bundles[target.name]
+		res.Hops = []TierHop{{From: raw, To: target.name, Via: via}}
+		res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = target.name, bundle.Harness, bundle.Provider, bundle.Model, bundle.Effort, size
+		return res, true, nil
+	}
+	res.Hops = []TierHop{{From: raw, To: target.name + "." + next, Via: via}}
+	res.Harness, res.Size = target.name, next
+	return res, true, nil
 }
 
 // findCycle runs a depth-first search over node edges of every selector and
@@ -528,6 +664,9 @@ func (g *TierGraph) Resolve(token, callerHarness string) (TierResolution, error)
 		return res, nil
 	}
 	if size := NormalizedTier(raw); size != "" {
+		if routed, ok, err := g.resolveBare(raw, size); ok || err != nil {
+			return routed, err
+		}
 		res.Harness, res.Size, res.CallerFallthrough = callerHarness, size, true
 		res.Hops = []TierHop{{From: raw, To: callerHarness + "." + size, Via: "caller"}}
 		return res, nil
@@ -594,6 +733,24 @@ func (g *TierGraph) walk(name, size, callerHarness string, useAliases bool) (Tie
 		if pointer == "" {
 			if err := hop(here, size, "fallthrough"); err != nil {
 				return res, err
+			}
+			// The fallthrough ends at the bare size, so a project's "bare"
+			// route for that size applies to role tiers as it does to the
+			// bare token itself.
+			if useAliases {
+				routed, ok, err := g.resolveBare(size, size)
+				if err != nil {
+					return res, err
+				}
+				if ok {
+					for _, h := range routed.Hops {
+						if err := hop(h.From, h.To, h.Via); err != nil {
+							return res, err
+						}
+					}
+					res.Bundle, res.Harness, res.Provider, res.Model, res.Effort, res.Size = routed.Bundle, routed.Harness, routed.Provider, routed.Model, routed.Effort, routed.Size
+					return res, nil
+				}
 			}
 			if err := hop(size, callerHarness+"."+size, "caller"); err != nil {
 				return res, err
@@ -716,15 +873,48 @@ func sortedKeys[V any](m map[string]V) []string {
 	return out
 }
 
-// LoadTierRouting reads agent.tier_routing from the global config file; a
-// project or repo file never supplies it. Absent is the zero value.
+// LoadTierRouting reads the effective agent.tier_routing for opts: the project
+// file's value when it stores one, else the global file's. The repo file never
+// supplies it. Absent is the zero value.
 func LoadTierRouting(opts Options) (TierRouting, error) {
-	routing, _, err := LoadTierRoutingRevision(opts)
+	routing, _, _, err := LoadTierRoutingScoped(opts)
 	return routing, err
 }
 
-// LoadTierRoutingRevision is LoadTierRouting plus the stored value's
-// revision (TierRoutingRevision) from the same read. The revision is set
+// LoadTierRoutingScoped is LoadTierRouting plus where the value came from:
+// ScopeProject, ScopeGlobal, or ScopeBuiltin when neither file stores one.
+// shadowed is set when the project value wins over a value the global file
+// also stores. A stored value that does not parse is returned as the error,
+// with the scope that stores it.
+func LoadTierRoutingScoped(opts Options) (routing TierRouting, scope Scope, shadowed bool, err error) {
+	global, err := loadGlobalConfig(opts)
+	if err != nil {
+		return TierRouting{}, "", false, err
+	}
+	project, err := loadProjectConfig(opts)
+	if err != nil {
+		return TierRouting{}, "", false, err
+	}
+	_, globalStored := global.StructuredOverrides[ItemAgentTierRouting]
+	if raw, ok := project.StructuredOverrides[ItemAgentTierRouting]; ok {
+		routing, err = ParseTierRouting(raw)
+		return routing, ScopeProject, globalStored, err
+	}
+	if raw, ok := global.StructuredOverrides[ItemAgentTierRouting]; ok {
+		routing, err = ParseTierRouting(raw)
+		if err == nil {
+			// A hand-edited global "bare" is refused as the older binaries refuse
+			// the unknown member, not applied to every project.
+			err = ValidateTierRoutingScope(routing, ScopeGlobal)
+		}
+		return routing, ScopeGlobal, false, err
+	}
+	return TierRouting{}, ScopeBuiltin, false, nil
+}
+
+// LoadTierRoutingRevision reads the global file's stored agent.tier_routing
+// (never the project's) plus its revision (TierRoutingRevision) from the same
+// read: the value the dashboard's graph editor edits. The revision is set
 // whenever the file was read, even when the stored value does not parse.
 func LoadTierRoutingRevision(opts Options) (TierRouting, string, error) {
 	cfg, err := loadGlobalConfig(opts)
@@ -737,6 +927,9 @@ func LoadTierRoutingRevision(opts Options) (TierRouting, string, error) {
 		return TierRouting{}, revision, nil
 	}
 	routing, err := ParseTierRouting(raw)
+	if err == nil {
+		err = ValidateTierRoutingScope(routing, ScopeGlobal)
+	}
 	return routing, revision, err
 }
 

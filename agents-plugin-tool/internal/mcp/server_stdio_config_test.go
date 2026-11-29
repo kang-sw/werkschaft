@@ -104,13 +104,13 @@ func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
 	}
 
 	out.Reset()
-	configInput := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"medium","backend":"codex","model":"gpt-5.4","effort":"medium"}}}}`
+	configInput := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","value":{"tier":"medium","backend":"claude","model":"gpt-5.4","effort":"medium"}}}}`
 	if err := server.ServeStdio(context.Background(), strings.NewReader(configInput), &out); err != nil {
 		t.Fatalf("ServeStdio config returned error: %v", err)
 	}
 	byID := responseLinesByID(t, strings.Split(strings.TrimSpace(out.String()), "\n"))
 	configText := toolText(t, byID["2"])
-	if !strings.Contains(configText, `"claude":{"backend":"codex","model":"gpt-5.4","effort":"medium"}`) {
+	if !strings.Contains(configText, `"claude":{"backend":"claude","model":"gpt-5.4","effort":"medium"}`) {
 		t.Fatalf("config response missing claude harness mapping: %s", byID["2"])
 	}
 
@@ -126,8 +126,8 @@ func TestServeStdioConfigAgentsTierUsesDetectedHarness(t *testing.T) {
 	if err := json.Unmarshal([]byte(toolText(t, byID["3"])), &resolved); err != nil {
 		t.Fatalf("decode config.resolve_agent response: %v", err)
 	}
-	if resolved.ResolvedFrom != "claude" || resolved.Backend != "codex" || resolved.Model != "gpt-5.4" || resolved.Effort != "medium" {
-		t.Fatalf("resolved = %#v, want resolved_from=claude backend=codex model=gpt-5.4 effort=medium", resolved)
+	if resolved.ResolvedFrom != "claude" || resolved.Backend != "claude" || resolved.Model != "gpt-5.4" || resolved.Effort != "medium" {
+		t.Fatalf("resolved = %#v, want resolved_from=claude backend=claude model=gpt-5.4 effort=medium", resolved)
 	}
 }
 
@@ -379,10 +379,12 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 		name      string
 		harness   string
 		bucketKey string
+		backend   string
 	}{
-		{"mixed-case-claude", "Claude", "claude"},
-		{"upper-case-codex", "CODEX", "codex"},
-		{"mixed-case-default", "Default", "default"},
+		{"mixed-case-claude", "Claude", "claude", "claude"},
+		{"upper-case-codex", "CODEX", "codex", "codex"},
+		// Only the default bucket may still name an arbitrary backend.
+		{"mixed-case-default", "Default", "default", "custom-backend"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -393,7 +395,7 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 			server := NewServer(root, "test")
 			var out bytes.Buffer
 			uniqueModel := "case-test-model-" + tc.bucketKey
-			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":%q,"value":{"tier":"medium","backend":"custom-backend","model":%q}}}}`, tc.harness, uniqueModel)
+			configInput := fmt.Sprintf(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"config.tune","arguments":{"key":"agents.tier","harness":%q,"value":{"tier":"medium","backend":%q,"model":%q}}}}`, tc.harness, tc.backend, uniqueModel)
 			if err := server.ServeStdio(context.Background(), strings.NewReader(configInput+"\n"), &out); err != nil {
 				t.Fatalf("ServeStdio config returned error: %v", err)
 			}
@@ -403,7 +405,7 @@ func TestServeStdioConfigAgentsTierAcceptsHarnessCaseInsensitively(t *testing.T)
 				t.Fatalf("config.tune rejected case-variant harness %q (should accept case-insensitively): %s", tc.harness, resp)
 			}
 			configText := toolText(t, resp)
-			expected := fmt.Sprintf(`"%s":{"backend":"custom-backend","model":%q}`, tc.bucketKey, uniqueModel)
+			expected := fmt.Sprintf(`"%s":{"backend":%q,"model":%q}`, tc.bucketKey, tc.backend, uniqueModel)
 			if !strings.Contains(configText, expected) {
 				t.Fatalf("expected lowercase bucket key %q with stored mapping in response, got: %s", tc.bucketKey, configText)
 			}

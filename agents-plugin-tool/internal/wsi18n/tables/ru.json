@@ -2225,6 +2225,7 @@
   "js.settings.tier_routing.name_required": "Введите имя.",
   "js.settings.tier_routing.name_taken": "{0} уже существует как узел или набор.",
   "js.settings.tier_routing.none": "Нет: переход к базовому размеру на харнессе вызывающего ({0})",
+  "js.settings.tier_routing.project_override": "В этом проекте сохранена собственная маршрутизация тиров: она заменяет этот глобальный граф там, где здесь запускается agent.spawn. Измените или сбросьте её через config.tune (scope: project).",
   "js.settings.tier_routing.provider": "Провайдер",
   "js.settings.tier_routing.provider.default": "openrouter (по умолчанию)",
   "js.settings.tier_routing.read_only": "Маршрутизацию уровней можно менять в глобальной области.",

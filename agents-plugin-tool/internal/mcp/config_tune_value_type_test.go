@@ -113,6 +113,6 @@ func TestConfigTuneRejectsNonStringValueForStringKeys(t *testing.T) {
 		"prompt override cleared: UserPreferenceSection/claude (scope: session)")
 
 	// agents.tier still takes its object value for write and reset.
-	wantOK(call(map[string]any{"key": "agents.tier", "value": map[string]any{"tier": "medium", "backend": "codex", "model": "m"}}), `"model":"m"`)
+	wantOK(call(map[string]any{"key": "agents.tier", "value": map[string]any{"tier": "medium", "model": "m"}}), `"model":"m"`)
 	wantOK(call(map[string]any{"key": "agents.tier", "reset": true, "value": map[string]any{"tier": "medium"}}), `"warnings"`)
 }

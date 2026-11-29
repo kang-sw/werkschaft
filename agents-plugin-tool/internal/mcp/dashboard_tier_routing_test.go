@@ -233,6 +233,40 @@ func TestDashboardTierRoutingViewNamesTheStoredRevision(t *testing.T) {
 	}
 }
 
+// A project-scope routing replaces the global graph where agent.spawn runs, so
+// the view flags it; the editor keeps showing, and saving against, the global
+// value and its revision, and a global-only store never raises the flag.
+func TestDashboardTierRoutingViewFlagsProjectOverride(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"review":{"*":"codex.*"}}}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	view, err := dashboardTierRoutingView(rsrc, opts, nil, "claude", nil)
+	if err != nil || view.ProjectOverride {
+		t.Fatalf("global-only view: override=%v err=%v", view.ProjectOverride, err)
+	}
+	globalRevision := view.Revision
+
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"review":{"*":"claude.*"}}}`), wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	view, err = dashboardTierRoutingView(rsrc, opts, nil, "claude", nil)
+	if err != nil || !view.ProjectOverride {
+		t.Fatalf("project value not flagged: override=%v err=%v", view.ProjectOverride, err)
+	}
+	if got := view.Routing.Nodes["review"]["*"]; got != "codex.*" || view.Revision != globalRevision {
+		t.Fatalf("editor left the global value: pointer %q revision %q (was %q)", got, view.Revision, globalRevision)
+	}
+
+	if err := resolver.UnsetStructured(wsconfig.ItemAgentTierRouting, wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	if view, err = dashboardTierRoutingView(rsrc, opts, nil, "claude", nil); err != nil || view.ProjectOverride {
+		t.Fatalf("flag survived the project reset: override=%v err=%v", view.ProjectOverride, err)
+	}
+}
+
 // With the daemon's own agy registration, an agy route depends on the
 // view's simulated caller: the same route that ends on agy has its binding
 // in an agy preview and shows the cross-harness refusal in a Claude one (on
