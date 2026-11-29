@@ -33,12 +33,15 @@ type companionLaunchSpec struct {
 // session, and startup teardown of any pre-upgrade persistent companion-body
 // sessions.
 type companionRuntime struct {
-	dir     string
-	root    string
-	agents  *wsagent.Runner
-	daemon  func() *wsdashboard.Daemon
-	logw    io.Writer
-	nowFunc func() time.Time
+	dir  string
+	root string
+	// workspace is the dedicated workspace's canonical path, resolved once at
+	// construction (companion_workspace.go); "" with an explicit root.
+	workspace string
+	agents    *wsagent.Runner
+	daemon    func() *wsdashboard.Daemon
+	logw      io.Writer
+	nowFunc   func() time.Time
 
 	// Test seam: overrides harness/tier resolution when non-nil.
 	resolveLaunch func(role string) (companionLaunchSpec, bool)
@@ -80,6 +83,9 @@ func newCompanionRuntime(dir, root string, agents *wsagent.Runner, daemon func()
 		logw:           logw,
 		closedWorkKeys: map[string]struct{}{},
 		stopCh:         make(chan struct{}),
+	}
+	if root == "" {
+		r.workspace = companionCanonicalPath(companionWorkspacePath(dir))
 	}
 	if agents != nil {
 		// Every Brain launch and every per-turn ambient block reads the live

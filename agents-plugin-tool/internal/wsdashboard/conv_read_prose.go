@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -14,87 +15,129 @@ import (
 // argument value cut to convProseParamValueMax bytes (the display ring never
 // stores tool results); a command keeps its command line and drops its
 // output; a mail keeps direction, peer, and title (or first line) and drops
-// its body. It rewrites the already read entries in memory: the index and the
-// ring are never touched.
+// its body. The index applies the rewrite to each full stored entry before it
+// slices an entry (byte_offset, max_bytes) or spends a window's byte budget,
+// so a large tool batch, command, or mail never crowds out the prose around
+// it, and offsets page the rewritten text. Only the read's copy is rewritten:
+// the index and the ring are never touched.
 
 // convProseParamValueMax bounds one tool argument value, in bytes.
 const convProseParamValueMax = 256
 
-// convProseRead applies req's omissions to res and counts the omitted bytes.
-func convProseRead(res ConvReadResponse, req ConvReadRequest) ConvReadResponse {
-	if !req.OmitToolOutput && !req.OmitMailContent {
-		return res
-	}
-	if res.Entry != nil {
-		e, omitted, summarized := convProseEntry(*res.Entry, req.OmitToolOutput, req.OmitMailContent)
-		res.Entry = &e
-		res.OmittedBytes += omitted
-		if summarized {
-			// A summary replaces the whole entry: nothing remains to page.
-			res.ByteOffset, res.NextOffset, res.HasMore = 0, 0, false
-			res.SliceBytes = len(e.Text)
+// convReadIndexed reads one entry (aroundID "") or a window around aroundID
+// from idx, prose-first per req's omissions.
+func convReadIndexed(ctx context.Context, idx *wsconvidx.Store, sessionID, entryID, aroundID string, req ConvReadRequest) (ConvReadResponse, error) {
+	transform, omitted := convProseTransform(req)
+	if aroundID != "" {
+		before := wsconvidx.DefaultWindowBefore
+		if req.HasBefore {
+			before = req.ContextBefore
 		}
-	}
-	if len(res.Entries) > 0 {
-		entries := make([]wsconvidx.EntryRecord, len(res.Entries))
-		total := 0
-		for i, e := range res.Entries {
-			var omitted int
-			entries[i], omitted, _ = convProseEntry(e, req.OmitToolOutput, req.OmitMailContent)
-			res.OmittedBytes += omitted
-			total += len(entries[i].Text)
+		after := wsconvidx.DefaultWindowAfter
+		if req.HasAfter {
+			after = req.ContextAfter
 		}
-		res.Entries = entries
-		res.TotalBytes = total
+		res, err := idx.ReadWindowTransformed(ctx, sessionID, aroundID, before, after, req.MaxBytes, transform)
+		if err != nil {
+			return ConvReadResponse{}, err
+		}
+		return ConvReadResponse{
+			SessionID:     sessionID,
+			Mode:          "window",
+			TargetEntryID: res.TargetEntryID,
+			Entries:       res.Entries,
+			TotalBytes:    res.TotalBytes,
+			WindowClipped: res.WindowClipped,
+			OmittedBytes:  convProseOmitted(omitted, res.Entries...),
+		}, nil
 	}
-	return res
+	res, err := idx.ReadEntryTransformed(ctx, sessionID, entryID, req.ByteOffset, req.MaxBytes, transform)
+	if err != nil {
+		return ConvReadResponse{}, err
+	}
+	entry := res.Entry
+	return ConvReadResponse{
+		SessionID:    sessionID,
+		Mode:         "entry",
+		Entry:        &entry,
+		ByteOffset:   res.ByteOffset,
+		SliceBytes:   res.SliceBytes,
+		NextOffset:   res.NextOffset,
+		HasMore:      res.HasMore,
+		OmittedBytes: convProseOmitted(omitted, entry),
+	}, nil
 }
 
-// convProseEntry renders one entry prose-first and counts the content bytes
-// it left out. summarized reports that the text was replaced by a summary
-// (rather than trimmed in place).
-func convProseEntry(e wsconvidx.EntryRecord, omitTools, omitMail bool) (out wsconvidx.EntryRecord, omitted int, summarized bool) {
-	out = e
+// convProseTransform returns req's per-entry prose rewrite for the index read
+// (nil when the read is verbatim) and the tally of content bytes it omitted,
+// by entry id, which convProseOmitted sums over the entries returned.
+func convProseTransform(req ConvReadRequest) (wsconvidx.EntryTransform, map[string]int) {
+	if !req.OmitToolOutput && !req.OmitMailContent {
+		return nil, nil
+	}
+	tally := map[string]int{}
+	return func(e wsconvidx.EntryRecord) wsconvidx.EntryRecord {
+		out, omitted := convProseEntry(e, req.OmitToolOutput, req.OmitMailContent)
+		tally[e.EntryID] = omitted
+		return out
+	}, tally
+}
+
+// convProseOmitted sums the tallied omitted bytes of the entries a read
+// returned; an entry the window budget dropped was never shown.
+func convProseOmitted(tally map[string]int, entries ...wsconvidx.EntryRecord) int {
+	total := 0
+	for _, e := range entries {
+		total += tally[e.EntryID]
+	}
+	return total
+}
+
+// convProseEntry renders one full stored entry prose-first and counts the
+// content bytes it left out. A summarized command, wake, or mail counts every
+// byte the entry held beyond what it keeps, including any the store had
+// already cut (FullBytes), and its note names that same count.
+func convProseEntry(e wsconvidx.EntryRecord, omitTools, omitMail bool) (wsconvidx.EntryRecord, int) {
+	held := max(e.FullBytes, len(e.Text))
 	switch e.Kind {
 	case wslive.RingTools:
 		if omitTools {
+			out := e
 			out.Text = convProseTools(e.Text)
-			omitted = max(len(e.Text)-len(out.Text), 0)
+			return out, max(len(e.Text)-len(out.Text), 0)
 		}
 	case wslive.RingCommand:
 		if omitTools {
-			out.Text, omitted = convProseHead(e.Text, "command output", "include_tool_output")
-			summarized = true
+			return convProseHead(e, held, "command output", "include_tool_output")
 		}
 	case wslive.RingMail:
 		if omitMail {
+			out := e
 			if out.Title == "" {
 				out.Title = convMailFirstLine(e.Text)
 			}
-			out.Text, omitted = fmt.Sprintf("[mail body omitted: %d bytes; include_mail_content=true shows it]", max(e.FullBytes, len(e.Text))), len(e.Text)
-			summarized = true
+			out.Text = fmt.Sprintf("[mail body omitted: %d bytes; include_mail_content=true shows it]", held)
+			return out, held
 		}
 	case wslive.RingWake:
 		if omitMail {
-			out.Text, omitted = convProseHead(e.Text, "wake text", "include_mail_content")
-			summarized = true
+			return convProseHead(e, held, "wake text", "include_mail_content")
 		}
 	}
-	if summarized && e.FullBytes > len(e.Text) {
-		// The stored slice may already be cut; count what the entry held.
-		omitted += e.FullBytes - len(e.Text)
-	}
-	return out, omitted, summarized
+	return e, 0
 }
 
-// convProseHead keeps text's first line and notes the omitted rest and the
-// argument that shows it; omitted is the rest's length.
-func convProseHead(text, what, flag string) (string, int) {
-	head, rest, found := strings.Cut(text, "\n")
+// convProseHead keeps e's first line and replaces the rest with a note of the
+// bytes omitted (held minus the kept line) and the argument that shows them.
+// An entry with nothing after its first line is kept whole.
+func convProseHead(e wsconvidx.EntryRecord, held int, what, flag string) (wsconvidx.EntryRecord, int) {
+	head, rest, found := strings.Cut(e.Text, "\n")
 	if !found || strings.TrimSpace(rest) == "" {
-		return text, 0
+		return e, 0
 	}
-	return head + fmt.Sprintf("\n[%s omitted: %d bytes; %s=true shows it]", what, len(rest), flag), len(rest)
+	omitted := held - len(head)
+	e.Text = head + fmt.Sprintf("\n[%s omitted: %d bytes; %s=true shows it]", what, omitted, flag)
+	return e, omitted
 }
 
 // convMailFirstLine is a mail body's first line, skipping leading ws note
@@ -115,7 +158,7 @@ func convMailFirstLine(body string) string {
 func convProseTools(text string) string {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
-		if i < 2 && (strings.HasPrefix(line, "tools: ") || strings.Contains(line, "×")) {
+		if i < 2 && convProseToolsSummaryLine(line) {
 			continue
 		}
 		name, args, found := strings.Cut(line, ": ")
@@ -126,6 +169,13 @@ func convProseTools(text string) string {
 		lines[i] = name + ": " + convProseArgs(args)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// convProseToolsSummaryLine reports whether line is a tool batch's header
+// ("tools: 3 calls") or tally ("Read×2, Bash×1") line. A tally carries no
+// "name: " separator, so a call line whose arguments hold a "×" is still cut.
+func convProseToolsSummaryLine(line string) bool {
+	return strings.HasPrefix(line, "tools: ") || (strings.Contains(line, "×") && !strings.Contains(line, ": "))
 }
 
 // convProseArgs cuts each value of a "k: v, k2: v2" argument preview; a

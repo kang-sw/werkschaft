@@ -68,12 +68,18 @@ func companionCanonicalPath(p string) string {
 }
 
 // workspaceRoot is the root a Brain must run in. An explicit root (tests)
-// overrides the dedicated workspace. It touches no filesystem.
+// overrides the dedicated workspace. The workspace is in the canonical
+// spelling launchRoot records, resolved once at construction, so
+// companionRootStale's string check matches a current Brain with no file I/O
+// per call. It never creates the workspace.
 func (r *companionRuntime) workspaceRoot() string {
 	if r.root != "" {
 		return r.root
 	}
-	return companionWorkspacePath(r.dir)
+	if r.workspace != "" {
+		return r.workspace
+	}
+	return companionCanonicalPath(companionWorkspacePath(r.dir))
 }
 
 // launchRoot returns workspaceRoot after creating it, in canonical form (the
@@ -92,33 +98,45 @@ func (r *companionRuntime) launchRoot() string {
 }
 
 // companionRootStale reports whether a Brain recorded at have must be handed
-// off to run in want. A Brain launched in a project root (the pre-global
-// layout) is stale. have equal to want, or an ancestor of want, is current:
-// the runner normalizes a lead root to its enclosing git toplevel, so a state
-// dir inside a git checkout records that checkout, and handing off there would
-// relaunch at the same root forever. Both sides compare canonically (symlinks
-// resolved, see companionCanonicalPath), so a record in either spelling of the
-// same place is current; the plain string check runs first to skip the
-// resolution in the common case.
+// off to run in want. Only two roots are current: want itself, and the git
+// toplevel enclosing want, because the runner normalizes a lead root to its
+// enclosing checkout (a state dir inside one records that checkout, and
+// handing off there would relaunch at the same root forever). Every other
+// root is stale, an ancestor included: a pre-global Brain rooted in $HOME or
+// a project above the cache dir must still migrate. Both sides compare
+// canonically (symlinks resolved, see companionCanonicalPath), so either
+// spelling of the same place is current; the plain string check runs first to
+// skip the resolution in the common case.
 func companionRootStale(have, want string) bool {
 	have, want = strings.TrimSpace(have), strings.TrimSpace(want)
 	if have == "" || want == "" {
 		return false
 	}
-	if dirContains(have, want) {
+	if filepath.Clean(have) == filepath.Clean(want) {
 		return false
 	}
-	return !dirContains(companionCanonicalPath(have), companionCanonicalPath(want))
+	h, w := companionCanonicalPath(have), companionCanonicalPath(want)
+	if h == w {
+		return false
+	}
+	top, ok := companionGitTop(w)
+	return !ok || h != top
 }
 
-// dirContains reports whether want is parent or a descendant of it.
-func dirContains(parent, want string) bool {
-	parent, want = filepath.Clean(parent), filepath.Clean(want)
-	if parent == want {
-		return true
+// companionGitTop is the nearest directory at or above dir holding a .git
+// entry (a directory, or a linked worktree's file): the checkout the runner
+// would normalize a lead root at dir to. ok is false outside any checkout.
+func companionGitTop(dir string) (string, bool) {
+	for d := dir; ; {
+		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
+			return d, true
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return "", false
+		}
+		d = parent
 	}
-	rel, err := filepath.Rel(parent, want)
-	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 var _ wsagent.CompanionLiveSource = (*companionRuntime)(nil)

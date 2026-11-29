@@ -1097,42 +1097,7 @@ func (d *Daemon) ConvRead(ctx context.Context, req ConvReadRequest) (ConvReadRes
 	if entryID == "" && aroundID == "" {
 		return ConvReadResponse{}, errors.New("entry_id or around_entry_id is required")
 	}
-	if aroundID != "" {
-		before := wsconvidx.DefaultWindowBefore
-		if req.HasBefore {
-			before = req.ContextBefore
-		}
-		after := wsconvidx.DefaultWindowAfter
-		if req.HasAfter {
-			after = req.ContextAfter
-		}
-		res, err := d.convIdx.ReadWindow(ctx, sessionID, aroundID, before, after, req.MaxBytes)
-		if err != nil {
-			return ConvReadResponse{}, err
-		}
-		return convProseRead(ConvReadResponse{
-			SessionID:     sessionID,
-			Mode:          "window",
-			TargetEntryID: res.TargetEntryID,
-			Entries:       res.Entries,
-			TotalBytes:    res.TotalBytes,
-			WindowClipped: res.WindowClipped,
-		}, req), nil
-	}
-	res, err := d.convIdx.ReadEntry(ctx, sessionID, entryID, req.ByteOffset, req.MaxBytes)
-	if err != nil {
-		return ConvReadResponse{}, err
-	}
-	entry := res.Entry
-	return convProseRead(ConvReadResponse{
-		SessionID:  sessionID,
-		Mode:       "entry",
-		Entry:      &entry,
-		ByteOffset: res.ByteOffset,
-		SliceBytes: res.SliceBytes,
-		NextOffset: res.NextOffset,
-		HasMore:    res.HasMore,
-	}, req), nil
+	return convReadIndexed(ctx, d.convIdx, sessionID, entryID, aroundID, req)
 }
 
 // ConvRevealSession implements the backend for conv.reveal.

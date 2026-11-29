@@ -283,6 +283,8 @@ type Options struct {
 	TierRoles func() ([]wsconfig.TierRole, error)
 	// heartbeat overrides wslive.HeartbeatInterval for tests.
 	heartbeat time.Duration
+	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.
+	companionLiveDebounce time.Duration
 	// beforeExpiryClose pauses heartbeat expiry before starting its close (tests).
 	beforeExpiryClose func()
 	// beforeExpiryCascade pauses expiry between snapshot and fenced close (tests).

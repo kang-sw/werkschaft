@@ -13,6 +13,8 @@ import (
 
 func (r *Runner) Close() {
 	r.once.Do(func() {
+		// No live-context round may fire into a closing runner.
+		r.stopCompanionLive()
 		r.mu.Lock()
 		r.closing = true
 		stops := make([]func(), 0, len(r.parkStop))

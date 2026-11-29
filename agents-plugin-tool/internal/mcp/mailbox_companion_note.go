@@ -17,15 +17,35 @@ func companionBrainNotePrefix(namespace string) string {
 	return "[" + namespace + companionBrainNoteBody
 }
 
-// hasCompanionBrainNote reports whether content opens with a Companion Brain
-// note from either product (or the caller's own namespace).
+// hasCompanionBrainNote reports whether content's first line is a whole
+// Companion Brain note from either product (or the caller's own namespace):
+// the prefix, an optional harness label, and the full closing tail, the shape
+// the dashboard's note pattern accepts. A line that only starts like the note
+// is message text, never a header to skip or keep.
 func hasCompanionBrainNote(content string, namespaces ...string) bool {
+	line, _, _ := strings.Cut(content, "\n")
 	for _, namespace := range append(namespaces, "ws", "wsflow") {
-		if strings.HasPrefix(content, companionBrainNotePrefix(namespace)) {
+		rest, ok := strings.CutPrefix(line, companionBrainNotePrefix(namespace)+" (")
+		if !ok {
+			continue
+		}
+		if who, ok := strings.CutSuffix(rest, companionBrainNoteTail); ok && companionBrainNoteWho(who) {
 			return true
 		}
 	}
 	return false
+}
+
+// companionBrainNoteWho reports whether who is the note's optional harness
+// label: empty, or a name of letters, digits, '.', '_' or '-' then ", ".
+func companionBrainNoteWho(who string) bool {
+	if who == "" {
+		return true
+	}
+	name, ok := strings.CutSuffix(who, ", ")
+	return ok && name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+		return !(r == '.' || r == '_' || r == '-' || '0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
+	})
 }
 
 // hasSenderNote reports whether content opens with either sender note line

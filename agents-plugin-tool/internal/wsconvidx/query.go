@@ -367,9 +367,20 @@ func (e *AmbiguousPrefixError) Error() string {
 
 func (e *AmbiguousPrefixError) Unwrap() error { return ErrAmbiguousPrefix }
 
+// EntryTransform rewrites one entry's full stored record before a read slices
+// or budgets it (conv.read's prose-first rendering), so offsets, slice sizes,
+// and the window budget all address the rewritten text. It must keep EntryID.
+type EntryTransform func(EntryRecord) EntryRecord
+
 // ReadEntry resolves entryIDOrPrefix (exact or unambiguous prefix) in sessionID
 // and returns a UTF-8 safe slice bounded by maxBytes starting at byteOffset.
 func (s *Store) ReadEntry(ctx context.Context, sessionID, entryIDOrPrefix string, byteOffset, maxBytes int) (ReadResult, error) {
+	return s.ReadEntryTransformed(ctx, sessionID, entryIDOrPrefix, byteOffset, maxBytes, nil)
+}
+
+// ReadEntryTransformed is ReadEntry with transform (nil: none) applied to the
+// full stored entry before it is sliced.
+func (s *Store) ReadEntryTransformed(ctx context.Context, sessionID, entryIDOrPrefix string, byteOffset, maxBytes int, transform EntryTransform) (ReadResult, error) {
 	if sessionID == "" {
 		return ReadResult{}, fmt.Errorf("session_id is required")
 	}
@@ -390,12 +401,21 @@ func (s *Store) ReadEntry(ctx context.Context, sessionID, entryIDOrPrefix string
 	if err != nil {
 		return ReadResult{}, err
 	}
+	if transform != nil {
+		rec = transform(rec)
+	}
 	return sliceEntry(rec, byteOffset, maxBytes), nil
 }
 
 // ReadWindow resolves aroundIDOrPrefix and returns up to contextBefore entries
 // before it and contextAfter entries after it, bounded in aggregate by maxBytes.
 func (s *Store) ReadWindow(ctx context.Context, sessionID, aroundIDOrPrefix string, contextBefore, contextAfter, maxBytes int) (ReadWindowResult, error) {
+	return s.ReadWindowTransformed(ctx, sessionID, aroundIDOrPrefix, contextBefore, contextAfter, maxBytes, nil)
+}
+
+// ReadWindowTransformed is ReadWindow with transform (nil: none) applied to
+// every full stored entry before the aggregate maxBytes budget is spent.
+func (s *Store) ReadWindowTransformed(ctx context.Context, sessionID, aroundIDOrPrefix string, contextBefore, contextAfter, maxBytes int, transform EntryTransform) (ReadWindowResult, error) {
 	if sessionID == "" {
 		return ReadWindowResult{}, fmt.Errorf("session_id is required")
 	}
@@ -476,6 +496,9 @@ func (s *Store) ReadWindow(ctx context.Context, sessionID, aroundIDOrPrefix stri
 		if remaining <= 0 {
 			clipped = true
 			break
+		}
+		if transform != nil {
+			rec = transform(rec)
 		}
 		if len(rec.Text) > remaining {
 			trimmed, _ := clipUTF8(rec.Text, remaining)

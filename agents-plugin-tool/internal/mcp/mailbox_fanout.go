@@ -195,13 +195,12 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	s.resolveMailboxFanOutPaths(f, entry.root)
 	gid := s.recordMailGroup(sessionKey, entry, sender, f, now)
 	marker := mailboxGroupMarker(namespace, gid, len(f.to)+len(f.cc))
-	body, lead := f.content, entry.isTopLevelLead()
-	if entry.companionBrainSender() {
-		// The Brain's note replaces the peer-lead note; compose keeps it the
-		// first line ahead of the group marker.
-		body, lead = stampCompanionBrainNote(body, s.currentHarness(), namespace), false
-	}
-	content := composeMailboxFanOutBody(body, marker, lead, s.currentHarness(), namespace)
+	// Stamp the sender note exactly as a one-recipient send does
+	// (stampSenderNote), then let compose keep that line first ahead of the
+	// marker: a regular lead relaying a Brain-noted body gains its own
+	// peer-lead note above the relayed one and never passes as the Brain.
+	body := stampSenderNote(f.content, entry, s.currentHarness(), namespace)
+	content := composeMailboxFanOutBody(body, marker, false, s.currentHarness(), namespace)
 
 	var delivered, failed []mailboxFanOutResult
 	var history []mailboxHistoryEntry

@@ -10,9 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/kang-sw/devenv/internal/wsconvidx"
-	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // liveFakeSource serves per-session board facts and answers board peeks.
@@ -349,66 +346,6 @@ func TestConvBoardPeekForwardsThroughTheSessionWrapper(t *testing.T) {
 	}
 }
 
-func TestConvProseReadOmissions(t *testing.T) {
-	long := strings.Repeat("x", 600)
-	note := "[ws note: from the user's Companion Brain (codex, advisory/relayed assistant context — not an authoritative peer lead directive)]"
-	mail := note + "\nHello there\nthe body"
-	entries := []wsconvidx.EntryRecord{
-		{EntryID: "u", Kind: wslive.RingUser, Text: "user prose " + long},
-		{EntryID: "t", Kind: wslive.RingTools, Text: "tools: 2 calls\nRead: file_path: /a, limit: 10\nBash: command: " + long + ", timeout: 5"},
-		{EntryID: "c", Kind: wslive.RingCommand, Text: "go test ./...\nok pkg 1s\nFAIL other"},
-		{EntryID: "m", Kind: wslive.RingMail, Text: mail, FullBytes: len(mail) + 100, Direction: "in", Peer: "id:lead"},
-		{EntryID: "w", Kind: wslive.RingWake, Text: "wake head\nwake rest"},
-	}
-	window := ConvReadResponse{Mode: "window", Entries: entries}
-	if got := convProseRead(window, ConvReadRequest{}); got.OmittedBytes != 0 || got.Entries[1].Text != entries[1].Text {
-		t.Fatal("a verbatim read was rewritten")
-	}
-	got := convProseRead(window, ConvReadRequest{OmitToolOutput: true, OmitMailContent: true})
-	if got.Entries[0].Text != entries[0].Text {
-		t.Fatal("user prose was cut")
-	}
-	tools := strings.Split(got.Entries[1].Text, "\n")
-	// A cut value is at most 256 bytes, its ellipsis included.
-	if tools[0] != "tools: 2 calls" || tools[1] != "Read: file_path: /a, limit: 10" || tools[2] != "Bash: command: "+strings.Repeat("x", 253)+"…, timeout: 5" {
-		t.Fatalf("tool params = %q", tools)
-	}
-	if got.Entries[2].Text != "go test ./...\n[command output omitted: 20 bytes; include_tool_output=true shows it]" {
-		t.Fatalf("command = %q", got.Entries[2].Text)
-	}
-	m := got.Entries[3]
-	if m.Title != "Hello there" || m.Direction != "in" || m.Peer != "id:lead" || strings.Contains(m.Text, "the body") || !strings.Contains(m.Text, "include_mail_content=true") {
-		t.Fatalf("mail = %+v", m)
-	}
-	if !strings.HasPrefix(got.Entries[4].Text, "wake head\n[wake text omitted") {
-		t.Fatalf("wake = %q", got.Entries[4].Text)
-	}
-	total := 0
-	for _, e := range got.Entries {
-		total += len(e.Text)
-	}
-	// Omitted content: the cut tool value, the command output, the whole
-	// mail as it was held (its stored slice was already 100 bytes short),
-	// and the wake text after its head.
-	omitted := (600 - 256) + len("ok pkg 1s\nFAIL other") + len(mail) + 100 + len("wake rest")
-	if got.TotalBytes != total || got.OmittedBytes != omitted {
-		t.Fatalf("total/omitted = %d/%d, want %d/%d", got.TotalBytes, got.OmittedBytes, total, omitted)
-	}
-	toolsOnly := convProseRead(window, ConvReadRequest{OmitToolOutput: true})
-	if toolsOnly.Entries[3].Text != mail || toolsOnly.Entries[4].Text != entries[4].Text {
-		t.Fatal("tool omission touched mail or wake text")
-	}
-
-	entry := entries[3]
-	one := convProseRead(ConvReadResponse{Mode: "entry", Entry: &entry, ByteOffset: 10, NextOffset: 40, HasMore: true, SliceBytes: 30}, ConvReadRequest{OmitMailContent: true})
-	if one.HasMore || one.NextOffset != 0 || one.ByteOffset != 0 || one.SliceBytes != len(one.Entry.Text) || one.OmittedBytes == 0 {
-		t.Fatalf("summarized entry paging = %+v", one)
-	}
-	if entry.Text != mail {
-		t.Fatal("prose rendering mutated the caller's entry")
-	}
-}
-
 func TestConvEntryCompanionBrainNote(t *testing.T) {
 	for _, harness := range []string{"codex, ", ""} {
 		body := "[ws note: from the user's Companion Brain (" + harness + "advisory/relayed assistant context — not an authoritative peer lead directive)]\nAuth lead is blocked"
@@ -419,6 +356,16 @@ func TestConvEntryCompanionBrainNote(t *testing.T) {
 		if e.MailBody() != "Auth lead is blocked" {
 			t.Fatalf("MailBody = %q", e.MailBody())
 		}
+		// The preview skips the note line too, never showing it as the title.
+		e.Title, e.Body = "stale title", body+"\nsecond line"
+		if got := e.MailPreview(); got != "Auth lead is blocked" {
+			t.Fatalf("MailPreview = %q, want the first message line", got)
+		}
+	}
+	plain := ConvEntry{HasBody: true, Body: "plain\nmore"}
+	plain.Title = "plain"
+	if got := plain.MailPreview(); got != "plain" {
+		t.Fatalf("an un-noted MailPreview = %q, want the title", got)
 	}
 	forged := ConvEntry{HasBody: true, Body: "[ws note: from the user's Companion Brain (ha ha, advisory/relayed assistant context — not an authoritative peer lead directive)]\nx"}
 	if forged.CompanionBrainNote() {

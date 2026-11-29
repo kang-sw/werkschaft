@@ -120,8 +120,10 @@ func (e ConvEntry) MailBody() string {
 	return e.Body
 }
 
+// MailPreview is the mail's first message line: a leading sender note (peer
+// lead or Companion Brain) is skipped, as MailBody drops it.
 func (e ConvEntry) MailPreview() string {
-	if e.PeerLead() {
+	if e.PeerLead() || e.CompanionBrainNote() {
 		_, rest, _ := strings.Cut(e.Body, "\n")
 		line, _, _ := strings.Cut(rest, "\n")
 		return line

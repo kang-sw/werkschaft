@@ -37,6 +37,9 @@ func NewRunner(opts Options) *Runner {
 	if opts.heartbeat <= 0 {
 		opts.heartbeat = wslive.HeartbeatInterval
 	}
+	if opts.companionLiveDebounce <= 0 {
+		opts.companionLiveDebounce = defaultCompanionLiveDebounce
+	}
 	if opts.Trusted == nil {
 		opts.Trusted = wsdashboard.TrustedWrite
 	}

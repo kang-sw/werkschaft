@@ -26,9 +26,10 @@ type CompanionLiveSource interface {
 	BrainLiveContext() (snap wsdashboard.CompanionLiveSnapshot, ok bool)
 }
 
-// companionLiveDebounce coalesces a burst of live-context changes into one
-// mid-turn delivery (a variable for tests).
-var companionLiveDebounce = 500 * time.Millisecond
+// defaultCompanionLiveDebounce coalesces a burst of live-context changes into
+// one mid-turn delivery; Options.companionLiveDebounce overrides it per runner
+// (tests).
+const defaultCompanionLiveDebounce = 500 * time.Millisecond
 
 const (
 	companionLiveRosterMax = 50
@@ -52,17 +53,20 @@ type companionLiveState struct {
 
 // companionLiveNotifier coalesces NotifyCompanionLiveChanged calls into
 // delivery rounds: one timer is armed at a time, and a change during a round
-// arms the next.
+// arms the next. Runner.Close stops the armed timer and refuses new ones.
 type companionLiveNotifier struct {
 	mu      sync.Mutex
+	timer   *time.Timer
 	armed   bool
 	running bool
 	again   bool
+	closed  bool
 }
 
 // NotifyCompanionLiveChanged tells the runner a Brain's live context may have
 // changed. It never blocks and does no I/O: it arms the coalescing timer, and
-// the round it starts steers each running Brain turn its delta.
+// the round it starts steers each running Brain turn its delta. A closed
+// runner ignores it.
 func (r *Runner) NotifyCompanionLiveChanged() {
 	if r == nil {
 		return
@@ -71,27 +75,57 @@ func (r *Runner) NotifyCompanionLiveChanged() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	switch {
-	case n.armed:
+	case n.closed, n.armed:
 	case n.running:
 		n.again = true
 	default:
-		n.armed = true
-		time.AfterFunc(companionLiveDebounce, r.companionLiveRound)
+		r.armCompanionLiveLocked()
 	}
+}
+
+// armCompanionLiveLocked arms the next delivery round; n.mu is held.
+func (r *Runner) armCompanionLiveLocked() {
+	n := &r.companionLive
+	if n.closed {
+		return
+	}
+	d := r.opts.companionLiveDebounce
+	if d <= 0 {
+		d = defaultCompanionLiveDebounce // a Runner built without NewRunner
+	}
+	n.armed = true
+	n.timer = time.AfterFunc(d, r.companionLiveRound)
 }
 
 func (r *Runner) companionLiveRound() {
 	n := &r.companionLive
 	n.mu.Lock()
-	n.armed, n.running = false, true
+	if n.closed {
+		n.mu.Unlock()
+		return
+	}
+	n.armed, n.running, n.timer = false, true, nil
 	n.mu.Unlock()
 	r.steerCompanionLive()
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.running = false
 	if n.again {
-		n.again, n.armed = false, true
-		time.AfterFunc(companionLiveDebounce, r.companionLiveRound)
+		n.again = false
+		r.armCompanionLiveLocked()
+	}
+}
+
+// stopCompanionLive stops an armed delivery round and refuses new ones; a
+// round already running finishes without arming another.
+func (r *Runner) stopCompanionLive() {
+	n := &r.companionLive
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.closed, n.armed, n.again = true, false, false
+	if n.timer != nil {
+		n.timer.Stop()
+		n.timer = nil
 	}
 }
 

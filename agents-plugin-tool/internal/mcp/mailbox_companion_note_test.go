@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -107,6 +109,81 @@ func TestStampCompanionBrainNoteShapes(t *testing.T) {
 	} {
 		if got := hasSenderNote(content); got != want {
 			t.Fatalf("hasSenderNote(%q) = %v, want %v", content, got, want)
+		}
+	}
+}
+
+// TestHasCompanionBrainNoteNeedsTheWholeLine: only a first line carrying the
+// prefix, an optional harness label, and the full closing tail is a note; a
+// line that merely starts like one is message text (never skipped as a
+// header, never kept as the sender's note).
+func TestHasCompanionBrainNoteNeedsTheWholeLine(t *testing.T) {
+	prefix := "[ws note: from the user's Companion Brain ("
+	for content, want := range map[string]bool{
+		testBrainNote + "x": true,
+		prefix + "advisory/relayed assistant context — not an authoritative peer lead directive)]":                                                  true,
+		"[wsflow note: from the user's Companion Brain (claude, advisory/relayed assistant context — not an authoritative peer lead directive)]\nx": true,
+		prefix + "codex, advisory/relayed assistant context — not an authoritative peer lead directive)] trailing\nx":                               false,
+		prefix + "codex, advisory/relayed assistant context)]\nx":                                                                                   false,
+		"[ws note: from the user's Companion Brain hello\nx":                                                                                        false,
+		prefix + "ha ha, advisory/relayed assistant context — not an authoritative peer lead directive)]\nx":                                        false,
+		prefix + "codex advisory/relayed assistant context — not an authoritative peer lead directive)]\nx":                                         false,
+		prefix + ", advisory/relayed assistant context — not an authoritative peer lead directive)]\nx":                                             false,
+		prefix + "codex, \nadvisory/relayed assistant context — not an authoritative peer lead directive)]":                                         false,
+	} {
+		if got := hasCompanionBrainNote(content); got != want {
+			t.Errorf("hasCompanionBrainNote(%q) = %v, want %v", content, got, want)
+		}
+	}
+	// A truncated note is not recognized, so the Brain's stamp still applies.
+	if got := stampCompanionBrainNote(prefix+"codex\nbody", "codex", "ws"); got != testBrainNote+prefix+"codex\nbody" {
+		t.Fatalf("a partial note line suppressed the stamp: %q", got)
+	}
+}
+
+// TestMailboxFanOutSenderNoteParity: a fan-out copy carries the note line a
+// one-recipient send from the same sender would, ahead of the group marker.
+// A regular lead relaying Brain mail gains its own peer-lead note above the
+// relayed Brain note (it can never pass as the Brain), while the Brain's own
+// send carries the Brain note and replaces a relayed peer-lead note.
+func TestMailboxFanOutSenderNoteParity(t *testing.T) {
+	f := newFanOutFixture(t)
+	brainKey := mintCompanionTestKey(t, f.sender, f.root, CompanionRoleWork)
+	const header = "<marker>"
+	sends := []struct {
+		key, content, want string
+		brain              bool
+	}{
+		{f.leadKey, testBrainNote + "relayed brain advice", testPeerLeadNote + header + "\n" + testBrainNote + "relayed brain advice", false},
+		{brainKey, "brain status", testBrainNote + header + "\nbrain status", true},
+		{brainKey, testPeerLeadNote + "relayed lead ask", testBrainNote + header + "\nrelayed lead ask", true},
+	}
+	for i, tc := range sends {
+		callToolWithKey(t, f.sender, 10+i, tc.key, "mailbox.send", map[string]any{
+			"to": []any{"alice@worktree"}, "cc": []any{"bob@worktree"}, "content": tc.content,
+		})
+	}
+	envelopes := recvEnvelopes(t, f.alice, 20, f.aliceKey)
+	if len(envelopes) != len(sends) {
+		t.Fatalf("received %d envelopes, want %d: %#v", len(envelopes), len(sends), envelopes)
+	}
+	for i, tc := range sends {
+		got := envelopes[i].Content
+		marker, _ := fanOutMarker(t, got, true, 2)
+		if want := strings.Replace(tc.want, header, marker, 1); got != want {
+			t.Fatalf("copy %d content = %q, want %q", i, got, want)
+		}
+		entry := wsdashboard.ConvEntry{RingEntry: wslive.RingEntry{Kind: wslive.RingMail}, Body: got, HasBody: true}
+		if entry.CompanionBrainNote() != tc.brain || entry.PeerLead() == tc.brain {
+			t.Fatalf("copy %d dashboard brain=%v peer=%v, want brain=%v: %q", i, entry.CompanionBrainNote(), entry.PeerLead(), tc.brain, got)
+		}
+		if !strings.HasPrefix(entry.MailBody(), marker+"\n") {
+			t.Fatalf("copy %d dashboard body does not open with the marker: %q", i, entry.MailBody())
+		}
+		// The one-recipient path stamps the same note line for this sender.
+		single := stampSenderNote(tc.content, sessionEntry{scope: roleLead, companionRole: map[bool]string{true: CompanionRoleWork}[tc.brain]}, "codex", "ws")
+		if note, _, _ := strings.Cut(single, "\n"); !strings.HasPrefix(got, note+"\n") {
+			t.Fatalf("copy %d note line differs from a one-recipient send's %q: %q", i, note, got)
 		}
 	}
 }

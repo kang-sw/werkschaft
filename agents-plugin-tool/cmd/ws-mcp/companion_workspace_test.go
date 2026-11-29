@@ -25,11 +25,10 @@ func TestCompanionRootStaleGuards(t *testing.T) {
 		{"already home", want, want, false},
 		{"home with trailing separator", want + string(filepath.Separator), want, false},
 		{"home with surrounding space", " " + want + " ", want, false},
-		// The runner normalizes a lead root to its enclosing git toplevel: a
-		// state dir inside a checkout records that checkout, which must not
-		// be handed off forever.
-		{"enclosing checkout", state, want, false},
-		{"filesystem root", string(filepath.Separator), want, false},
+		// An ancestor outside any checkout (the state dir, $HOME, the
+		// filesystem root) is a pre-global root that must migrate.
+		{"ancestor state dir", state, want, true},
+		{"filesystem root", string(filepath.Separator), want, true},
 		{"project root", filepath.Join(string(filepath.Separator), "src", "proj"), want, true},
 		{"sibling prefix", filepath.Join(state, "companion", "workspace2"), want, true},
 		{"inside the workspace", filepath.Join(want, "sub"), want, true},
@@ -39,13 +38,57 @@ func TestCompanionRootStaleGuards(t *testing.T) {
 			t.Errorf("%s: companionRootStale(%q, %q) = %v, want %v", tc.name, tc.have, tc.want, got, tc.stale)
 		}
 	}
+}
 
-	// A directory whose name opens with ".." is a descendant, not a parent.
-	if !dirContains(state, filepath.Join(state, "..cache")) {
-		t.Fatal(`a "..cache" child must count as contained`)
+// The runner normalizes a lead root to its enclosing git toplevel, so a
+// Brain whose workspace sits inside a checkout records that checkout: that
+// one ancestor is current. Every other ancestor, $HOME above the cache dir
+// included, is stale.
+func TestCompanionRootStaleGitToplevel(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if dirContains(state, filepath.Join(state, "..", "other")) {
-		t.Fatal("a path that leaves the parent must not count as contained")
+	if _, inCheckout := companionGitTop(home); inCheckout {
+		t.Skip("the temp dir sits inside a git checkout")
+	}
+	state := filepath.Join(home, "Library", "Caches", "ws")
+	want := filepath.Join(state, "companion", "workspace")
+	if err := os.MkdirAll(want, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, have := range []string{home, state, filepath.Join(state, "companion")} {
+		if !companionRootStale(have, want) {
+			t.Errorf("an ancestor outside any checkout (%q) was treated as current", have)
+		}
+	}
+
+	if err := os.Mkdir(filepath.Join(state, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if top, ok := companionGitTop(want); !ok || top != state {
+		t.Fatalf("companionGitTop = %q, %v; want %q", top, ok, state)
+	}
+	if companionRootStale(state, want) {
+		t.Fatal("the enclosing checkout the runner records was treated as stale")
+	}
+	for _, have := range []string{home, filepath.Join(state, "companion"), filepath.Join(home, "Library")} {
+		if !companionRootStale(have, want) {
+			t.Errorf("a non-toplevel ancestor (%q) was treated as current", have)
+		}
+	}
+
+	// A linked worktree marks its toplevel with a .git file.
+	linked := filepath.Join(home, "linked")
+	linkedWant := filepath.Join(linked, "cache", "companion", "workspace")
+	if err := os.MkdirAll(linkedWant, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(linked, ".git"), []byte("gitdir: /elsewhere\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if companionRootStale(linked, linkedWant) || !companionRootStale(home, linkedWant) {
+		t.Fatal("a linked worktree's toplevel must be current and its parent stale")
 	}
 }
 
@@ -62,10 +105,17 @@ func TestCompanionRootStaleResolvesSymlinks(t *testing.T) {
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
 	}
-	// The record names the state dir through a symlink; the target is the
-	// resolved path. Same place: not stale.
+	// Without a checkout, the state dir is a stale ancestor in any spelling.
+	if !companionRootStale(link, want) {
+		t.Fatal("a symlinked spelling of a non-checkout ancestor was treated as current")
+	}
+	// The record names the enclosing checkout through a symlink; the target
+	// is the resolved path. Same place: not stale.
+	if err := os.Mkdir(filepath.Join(real, ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if companionRootStale(link, want) {
-		t.Fatal("a symlinked spelling of the enclosing dir was treated as stale")
+		t.Fatal("a symlinked spelling of the enclosing checkout was treated as stale")
 	}
 	if companionRootStale(filepath.Join(link, "companion", "workspace"), want) {
 		t.Fatal("a symlinked spelling of the workspace was treated as stale")
@@ -121,11 +171,15 @@ func TestCompanionWorkspaceRootAndScratchPaths(t *testing.T) {
 	var logw bytes.Buffer
 	rt := newCompanionRuntime(dir, "", nil, nil, &logw)
 	want := filepath.Join(dir, "companion", "workspace")
-	if got := rt.workspaceRoot(); got != want {
-		t.Fatalf("workspaceRoot = %q, want %q", got, want)
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rt.workspaceRoot(); got != filepath.Join(realDir, "companion", "workspace") {
+		t.Fatalf("workspaceRoot = %q, want the canonical spelling under %q", got, realDir)
 	}
 	if _, err := os.Stat(want); !os.IsNotExist(err) {
-		t.Fatalf("workspaceRoot must touch no filesystem: %v", err)
+		t.Fatalf("workspaceRoot must not create the workspace: %v", err)
 	}
 	// launchRoot is the canonical (symlink-resolved) spelling the runner
 	// records; t.TempDir sits under a symlink on macOS (/var -> /private/var).
@@ -138,6 +192,11 @@ func TestCompanionWorkspaceRootAndScratchPaths(t *testing.T) {
 	}
 	if companionRootStale(got, rt.workspaceRoot()) || companionRootStale(want, got) {
 		t.Fatal("the raw and canonical workspace spellings must compare as the same place")
+	}
+	// The cached workspaceRoot is the recorded spelling itself, so the stale
+	// check's string fast path matches a current Brain without resolving.
+	if rt.workspaceRoot() != got {
+		t.Fatalf("workspaceRoot %q differs from the recorded launchRoot %q", rt.workspaceRoot(), got)
 	}
 
 	// An explicit root (tests) overrides the dedicated workspace and is never

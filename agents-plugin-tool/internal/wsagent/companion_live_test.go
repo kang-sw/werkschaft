@@ -410,12 +410,11 @@ func TestCompanionLiveSteerOnlyIntoARunningTurn(t *testing.T) {
 
 // TestCompanionLiveNotifierCoalesces: a burst of changes becomes one round,
 // and a change during a running round arms exactly one more.
-func TestCompanionLiveNotifierCoalesces(t *testing.T) {
-	old := companionLiveDebounce
-	companionLiveDebounce = 20 * time.Millisecond
-	t.Cleanup(func() { companionLiveDebounce = old })
-
-	r := NewRunner(Options{})
+// liveNotifierRig is a runner with the given debounce and one steerable Brain
+// conversation whose loop runs until the test ends.
+func liveNotifierRig(t *testing.T, debounce time.Duration) (*Runner, *fakeLiveSource, *fakeProc) {
+	t.Helper()
+	r := NewRunner(Options{companionLiveDebounce: debounce})
 	src := newLiveSource(liveSnap(wsdashboard.CompanionFocus{View: "home"}))
 	r.SetCompanionPromptSource(src)
 	brain := newBrainConv(r)
@@ -438,12 +437,21 @@ func TestCompanionLiveNotifierCoalesces(t *testing.T) {
 	r.mu.Lock()
 	r.convs["brain"] = brain
 	r.mu.Unlock()
+	return r, src, p
+}
+
+func TestCompanionLiveNotifierCoalesces(t *testing.T) {
+	const debounce = 20 * time.Millisecond
+	r, src, p := liveNotifierRig(t, debounce)
+	if r.opts.companionLiveDebounce != debounce || NewRunner(Options{}).opts.companionLiveDebounce != defaultCompanionLiveDebounce {
+		t.Fatal("the per-runner debounce option is not honored")
+	}
 
 	for range 10 {
 		r.NotifyCompanionLiveChanged()
 	}
 	eventually(t, "the burst's round", func() bool { return src.reads.Load() >= 1 })
-	time.Sleep(4 * companionLiveDebounce)
+	time.Sleep(4 * debounce)
 	if n := src.reads.Load(); n != 1 {
 		t.Fatalf("a burst of 10 notifications ran %d rounds, want 1", n)
 	}
@@ -466,7 +474,7 @@ func TestCompanionLiveNotifierCoalesces(t *testing.T) {
 	src.mu.Unlock()
 	close(hold)
 	eventually(t, "the follow-up round", func() bool { return src.reads.Load() == 3 })
-	time.Sleep(4 * companionLiveDebounce)
+	time.Sleep(4 * debounce)
 	if n := src.reads.Load(); n != 3 {
 		t.Fatalf("notifications during a round ran %d rounds in total, want 3", n)
 	}
@@ -474,4 +482,45 @@ func TestCompanionLiveNotifierCoalesces(t *testing.T) {
 	// A nil runner ignores notifications.
 	var nilRunner *Runner
 	nilRunner.NotifyCompanionLiveChanged()
+}
+
+// TestCompanionLiveNotifierStopsOnClose: Runner.Close stops an armed round
+// before it fires, and a closed runner arms no new one.
+func TestCompanionLiveNotifierStopsOnClose(t *testing.T) {
+	const debounce = 60 * time.Millisecond
+	r, src, p := liveNotifierRig(t, debounce)
+	r.NotifyCompanionLiveChanged()
+	n := &r.companionLive
+	n.mu.Lock()
+	armed := n.armed && n.timer != nil
+	n.mu.Unlock()
+	if !armed {
+		t.Fatal("a notification did not arm the round's timer")
+	}
+	r.Close()
+	n.mu.Lock()
+	stopped := n.closed && !n.armed && n.timer == nil
+	n.mu.Unlock()
+	if !stopped {
+		t.Fatal("Close left the live-context timer armed")
+	}
+	r.NotifyCompanionLiveChanged()
+	n.mu.Lock()
+	rearmed := n.armed || n.timer != nil
+	n.mu.Unlock()
+	if rearmed {
+		t.Fatal("a closed runner armed a new round")
+	}
+	time.Sleep(4 * debounce)
+	if reads := src.reads.Load(); reads != 0 {
+		t.Fatalf("a round ran %d times after Close", reads)
+	}
+	if steers, _ := p.steered(); len(steers) != 0 {
+		t.Fatalf("a closed runner steered %q", steers)
+	}
+	// A round whose timer fired as Close ran returns without steering.
+	r.companionLiveRound()
+	if src.reads.Load() != 0 {
+		t.Fatal("a round after Close read the live context")
+	}
 }

@@ -104,6 +104,46 @@ func TestConvPeekToolsListedForCompanionWorkOnly(t *testing.T) {
 	}
 }
 
+// TestConvToolSchemasFitCapPerNamespace: every conv.* schema stays under the
+// byte cap in both products, since the wsflow namespace renders its own tool
+// wording; the Brain's six tools and an opted-in lead's five are measured.
+func TestConvToolSchemasFitCapPerNamespace(t *testing.T) {
+	for _, namespace := range []string{"ws", "wsflow"} {
+		t.Run(namespace, func(t *testing.T) {
+			t.Setenv(envNamespace, namespace)
+			host := &fakePeekHost{fakeConvHost: &fakeConvHost{}}
+			brain, _ := companionPeekServer(t, host, wsagent.Record{Lead: true, CompanionRole: CompanionRoleWork}, CompanionRoleWork)
+			host.setAccess("lead-op", true)
+			lead := NewServerWithOptions(ServerOptions{Root: t.TempDir(), Version: "test", Conversation: "lead-op", Conv: host, RecordReader: newTestRecordReader(wsagent.Record{ReplyID: "lead-op", Lead: true}), ConvHistoryAccess: true})
+			lead.descriptorResolved = true
+			lead.descriptor = connectionDescriptor{callFallback: true}
+			for _, surface := range []struct {
+				name string
+				srv  *Server
+				want int
+			}{{"companion-work", brain, 6}, {"opted-in lead", lead, len(allConvToolNames)}} {
+				if got := surface.srv.runtimeNamespace(); got != namespace {
+					t.Fatalf("%s: runtime namespace = %q, want %q", surface.name, got, namespace)
+				}
+				measured := 0
+				for _, tool := range listedToolSizes(t, surface.srv) {
+					if !isConvTool(tool.name) {
+						continue
+					}
+					measured++
+					t.Logf("%s %s: %d B", surface.name, tool.name, tool.size)
+					if tool.size >= toolSchemaByteCap {
+						t.Errorf("%s %s: %s listed schema is %d B, at or over the %d B cap", namespace, surface.name, tool.name, tool.size, toolSchemaByteCap)
+					}
+				}
+				if measured != surface.want {
+					t.Fatalf("%s: measured %d conv.* tools, want %d", surface.name, measured, surface.want)
+				}
+			}
+		})
+	}
+}
+
 func TestConvBoardPeekTextJSONAndPayload(t *testing.T) {
 	host := &fakePeekHost{
 		fakeConvHost: &fakeConvHost{},
