@@ -419,6 +419,7 @@ type Daemon struct {
 	piRuntimeState         piRuntimeController
 	piRuntimeInstall       func(context.Context, wspiruntime.ProgressFunc) error
 	piLogin                piLoginController
+	piNative               piNativeController
 	piLoginTimeout         time.Duration
 	piLoginIdleTimeout     time.Duration
 	piLoginDisconnectGrace time.Duration

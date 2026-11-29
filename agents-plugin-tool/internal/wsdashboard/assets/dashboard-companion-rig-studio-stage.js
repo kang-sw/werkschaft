@@ -68,6 +68,7 @@
     let camera = null;
     let orbit = null;
     let transform = null;
+    let tcRoot = null;
     let studioLighting = null;
     let props = null;
     let vrm = null;
@@ -76,6 +77,11 @@
     let activeVrmaAction = null;
     let activeVrmaClip = null;
     let lookTarget = null;
+    const pip = C.rigStudioPip?.createPipController?.({
+      canvas,
+      pipViewEl: opts.pipViewEl || null,
+      onInvalidate: () => markActive()
+    }) || null;
 
     let framing = {
       headY: 1.45, chestY: 1.18, waistY: 0.90, topY: 1.72, centerX: 0, headZ: 0,
@@ -109,6 +115,7 @@
     let vrmLoadToken = 0;
     let vrmaLoadToken = 0;
     let activeVrmaLoop = true;
+    let clipEditable = false;
 
     const gizmos = {
       group: null,
@@ -261,9 +268,15 @@
       transform.setMode("translate");
       transform.setSize(0.68);
       transform.addEventListener("dragging-changed", ev => {
-        gizmoDragging = !!ev.value;
-        if (orbit) orbit.enabled = !gizmoDragging;
-        opts.onGizmoDragState?.(gizmoDragging);
+        const d = !!ev.value;
+        if (!d) gizmoDragging = false;
+        if (orbit) orbit.enabled = !d;
+        opts.onGizmoDragState?.(d);
+        if (d) {
+          syncGizmoPositions();
+          gizmoDragging = true;
+          if (transform.object) transform._positionStart?.copy?.(transform.object.position);
+        }
         requestRender();
       });
       transform.addEventListener("objectChange", () => {
@@ -276,8 +289,12 @@
         requestRender();
       });
       // Three.js r169+ exposes TransformControls.getHelper() for scene attachment.
-      const tcRoot = typeof transform.getHelper === "function" ? transform.getHelper() : transform;
+      tcRoot = typeof transform.getHelper === "function" ? transform.getHelper() : transform;
       scene.add(tcRoot);
+      pip?.init(THREE);
+      pip?.setViewportSize(vpWidth, vpHeight);
+      pip?.setSlot(slotPx, framing);
+      pip?.setTheme(theme);
 
       gizmos.group = new THREE.Group();
       gizmos.group.name = "ws-rig-studio-gizmos";
@@ -343,14 +360,10 @@
       const hits = gizmos.raycaster.intersectObjects(visible, false);
       if (!hits.length) return;
       const meta = hits[0].object.userData;
-      if (meta.gizmo === "ik" || meta.gizmo === "pole") {
+      if (meta.gizmo !== "prop" && (!clipEditable || playingKind === "vrma")) return;
+      if (meta.gizmo === "ik" || meta.gizmo === "pole" || meta.gizmo === "look" || meta.gizmo === "prop") {
         activeMode = meta.gizmo;
-        activeSide = meta.side;
-        syncGizmoAttachment();
-        opts.onGizmoSelect?.({ mode: activeMode, side: activeSide });
-        requestRender();
-      } else if (meta.gizmo === "look" || meta.gizmo === "prop") {
-        activeMode = meta.gizmo;
+        if (meta.side) activeSide = meta.side;
         syncGizmoAttachment();
         opts.onGizmoSelect?.({ mode: activeMode, side: activeSide });
         requestRender();
@@ -371,6 +384,7 @@
       }
       vpWidth = w;
       vpHeight = h;
+      pip?.setViewportSize(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -417,15 +431,11 @@
       let found = false;
       loaded.scene.traverse(obj => {
         if (!obj || !obj.isMesh || obj.visible === false || !obj.geometry) return;
-        if (obj.isSkinnedMesh && typeof obj.computeBoundingBox === "function") {
-          obj.computeBoundingBox();
-          if (!obj.boundingBox || obj.boundingBox.isEmpty()) return;
-          meshBox.copy(obj.boundingBox).applyMatrix4(obj.matrixWorld);
-        } else {
-          if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
-          if (!obj.geometry.boundingBox || obj.geometry.boundingBox.isEmpty()) return;
-          meshBox.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
-        }
+        const box = obj.isSkinnedMesh && typeof obj.computeBoundingBox === "function"
+          ? (obj.computeBoundingBox(), obj.boundingBox)
+          : (!obj.geometry.boundingBox && obj.geometry.computeBoundingBox(), obj.geometry.boundingBox);
+        if (!box || box.isEmpty()) return;
+        meshBox.copy(box).applyMatrix4(obj.matrixWorld);
         if (!Number.isFinite(meshBox.max.y) || !Number.isFinite(meshBox.min.y)) return;
         fullBox.union(meshBox);
         if (meshBox.min.y >= waistY - 0.12) upperBox.union(meshBox);
@@ -477,8 +487,9 @@
       framing = {
         headY: headPos.y, chestY: chestPos.y, waistY, topY, centerX: headPos.x, headZ: headPos.z,
         bustSpan, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: headPos.z + fr.dist, upperWidth, limitedBy: fr.limitedBy
+        cameraZ: headPos.z + fr.dist, upperWidth, frontOffset, limitedBy: fr.limitedBy
       };
+      pip?.updateFraming(framing, slotPx);
       resetCamera();
     }
 
@@ -536,7 +547,6 @@
       }
       if (activePropId === "smartphone") {
         // Bring smartphone into a clear held/inspectable foreground position.
-        const m = props.getMetrics();
         const heldX = framing.centerX - 0.14;
         const heldY = framing.chestY + framing.bustSpan * 0.18;
         const heldZ = framing.headZ + 0.34;
@@ -551,7 +561,6 @@
           targetGlow: 0.08,
           emblemTarget: 0.7
         });
-        void m;
       } else if (activePropId === "laptop") {
         props.updateVisuals({
           dt: 1,
@@ -649,7 +658,7 @@
       mixer.update(0);
       vrm.update(0);
       playingKind = "vrma";
-      markActive();
+      syncGizmoAttachment();
       return { duration_s: Number((clip.duration || 1).toFixed(2)) };
     }
 
@@ -674,7 +683,7 @@
       }
       activeVrmaClip = null;
       playingKind = "clip";
-      markActive();
+      syncGizmoAttachment();
     }
 
     function applyNeutralRestPose() {
@@ -742,9 +751,13 @@
       return rigCtx;
     }
 
-    function applyClipSample(sample, keyframe) {
+    function applyClipSample(sample, keyframe, editable) {
       currentSample = sample || null;
       currentKeyframe = keyframe || null;
+      if (editable !== undefined && !!editable !== clipEditable) {
+        clipEditable = !!editable;
+        if (!gizmoDragging) syncGizmoAttachment(false);
+      }
       if (!vrm || !runtime || !sample || playingKind === "vrma") return;
       // Seed relaxed base into reused poseTargets so untouched bones stay natural without GC churn.
       const base = getNeutralBaseTargets();
@@ -867,7 +880,7 @@
         if (p) gizmos.prop.position.set(p.x, p.y, p.z);
       }
 
-      const showClipGizmos = playingKind !== "vrma";
+      const showClipGizmos = clipEditable && playingKind !== "vrma";
       gizmos.ikLeft.visible = showClipGizmos && activeMode === "ik";
       gizmos.ikRight.visible = showClipGizmos && activeMode === "ik";
       gizmos.poleLeft.visible = showClipGizmos && activeMode === "pole";
@@ -880,7 +893,7 @@
       if (!transform) return;
       syncGizmoPositions();
       let target = null;
-      if (playingKind !== "vrma") {
+      if (clipEditable && playingKind !== "vrma") {
         if (activeMode === "ik") target = activeSide === "left" ? gizmos.ikLeft : gizmos.ikRight;
         else if (activeMode === "pole") target = activeSide === "left" ? gizmos.poleLeft : gizmos.poleRight;
         else if (activeMode === "look") target = gizmos.look;
@@ -998,6 +1011,13 @@
       if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;
 
       const halo = theme === "light" ? "rgba(246,245,241,0.92)" : "rgba(17,18,22,0.88)";
+      const setSlotVis = (s, show) => {
+        const d = show ? "" : "none";
+        s.line.setAttribute("display", d);
+        s.circle.setAttribute("display", d);
+        s.text.setAttribute("display", d);
+        s.active = show;
+      };
       let used = 0;
       for (let i = 0; i < lastTethers.length; i++) {
         const t = lastTethers[i];
@@ -1038,12 +1058,7 @@
         const col = t.slot.startsWith("hand") ? (theme === "light" ? "#0e7a83" : "#5fd0e0") : (theme === "light" ? "#6a4fc4" : "#b7a5f5");
         const label = t.slot + " → " + t.space;
         const key = ax + "," + ay + "," + bx + "," + by + "," + col + "," + halo + "," + label;
-        if (!slot.active) {
-          slot.line.setAttribute("display", "");
-          slot.circle.setAttribute("display", "");
-          slot.text.setAttribute("display", "");
-          slot.active = true;
-        }
+        if (!slot.active) setSlotVis(slot, true);
         if (slot.key !== key) {
           slot.key = key;
           slot.line.setAttribute("x1", ax);
@@ -1063,13 +1078,7 @@
         used++;
       }
       for (let i = used; i < overlayState.tetherNodes.length; i++) {
-        const slot = overlayState.tetherNodes[i];
-        if (slot.active) {
-          slot.line.setAttribute("display", "none");
-          slot.circle.setAttribute("display", "none");
-          slot.text.setAttribute("display", "none");
-          slot.active = false;
-        }
+        if (overlayState.tetherNodes[i].active) setSlotVis(overlayState.tetherNodes[i], false);
       }
       overlayState.visibleTethers = used;
     }
@@ -1123,6 +1132,7 @@
         }
         renderRequested = false;
         renderer.render(scene, camera);
+        pip?.renderPass(renderer, scene, gizmos.group, tcRoot);
         drawOverlay();
         renderCount++;
       } finally {
@@ -1142,14 +1152,22 @@
       setVrmaLoop,
       stopVrma,
       applyClipSample,
+      setClipEditable(flag) {
+        const next = !!flag;
+        if (next === clipEditable) return;
+        clipEditable = next;
+        syncGizmoAttachment();
+      },
       setMode(mode) { activeMode = mode; syncGizmoAttachment(); },
       setSide(side) { activeSide = side === "left" ? "left" : "right"; syncGizmoAttachment(); },
-      setSlot(px) { slotPx = Number(px) || 280; markActive(); },
+      setSlot(px) { slotPx = Number(px) || 280; pip?.setSlot(slotPx, framing); markActive(); },
       setTheme(next) {
         theme = next === "light" ? "light" : "dark";
         studioLighting?.applyTheme(theme);
+        pip?.setTheme(theme);
         markActive();
       },
+      setPipCollapsed(flag) { pip?.setCollapsed(flag); markActive(); },
       setProp(propId) {
         activePropId = propId === "laptop" || propId === "smartphone" ? propId : "none";
         updatePropVisibility();
@@ -1173,7 +1191,7 @@
             activeVrmaAction.play?.();
           }
         }
-        if (wasPlaying !== isPlaying) syncGizmoAttachment(true);
+        if (wasPlaying !== isPlaying && !gizmoDragging) syncGizmoAttachment(true);
         if (isPlaying) requestRender();
       },
       seekVrma(timeSec) {
@@ -1206,6 +1224,9 @@
           playingKind,
           vrmaLoaded: !!activeVrmaClip,
           vrmaLoop: activeVrmaLoop,
+          clipEditable,
+          attachedGizmo: transform?.object?.userData?.gizmo || null,
+          pip: pip?.getDebugState?.() || null,
           tetherCount: lastTethers.length
         };
       },
@@ -1213,6 +1234,7 @@
         disposed = true;
         stopLoop();
         resizeObserver?.disconnect?.();
+        pip?.dispose?.();
         document.removeEventListener("visibilitychange", onVisibilityChange);
         canvas?.removeEventListener("pointerdown", onCanvasPointerDown);
         canvas?.removeEventListener("pointermove", onCanvasPointerMove);

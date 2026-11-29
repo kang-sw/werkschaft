@@ -111,6 +111,7 @@ func (d *Daemon) handleAccountSlotsAdd(w http.ResponseWriter, r *http.Request) {
 		accountSlotError(w, err)
 		return
 	}
+	piSlotProviders.invalidateAll()
 	d.notifyPiRuntimeChanged()
 	d.accountChanged()
 	writeJSON(w, http.StatusOK, slot)
@@ -150,6 +151,7 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 			_ = os.RemoveAll(slot.ConfigDir)
 		}
 	}
+	piSlotProviders.invalidateAll()
 	d.notifyPiRuntimeChanged()
 	d.accountChanged()
 	w.WriteHeader(http.StatusNoContent)

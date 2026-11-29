@@ -351,6 +351,9 @@ function makeAccountEnv(opts = {}) {
   vm.runInContext(readAsset("dashboard-settings-account-shared.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-harness.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-runtime.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-pty.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-picker.js"), ctx);
+  vm.runInContext(readAsset("dashboard-settings-account-pirpc-native.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account-pirpc.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-account.js"), ctx);
   vm.runInContext(readAsset("dashboard-settings-voice.js"), ctx);
@@ -378,6 +381,9 @@ test("split account and voice modules stay well under 1,000 lines and pages.go l
     "dashboard-settings-account-shared.js",
     "dashboard-settings-account-harness.js",
     "dashboard-settings-account-runtime.js",
+    "dashboard-settings-account-pirpc-pty.js",
+    "dashboard-settings-account-pirpc-picker.js",
+    "dashboard-settings-account-pirpc-native.js",
     "dashboard-settings-account-pirpc.js",
     "dashboard-settings-account.js",
     "dashboard-settings-voice.js"
@@ -843,13 +849,13 @@ test("Managed Pi (pi-rpc) group filters pi-rpc out of Group 1, handles runtime i
   await new Promise(r => setImmediate(r));
   assert.equal(statusPayload.slots["pi-rpc"].find(s => s.id === "work-pi").label, "Work Pi Updated");
 
-  // 5. Open Add Account drawer -> launch PTY login modal -> WS hello/out/ping/in/size -> 422 stays open -> 200 closes & invalidates.
+  // 5. Add Account opens the native picker; its Terminal Login (Fallback) footer launches the PTY login modal -> WS hello/out/ping/in/size -> 422 stays open -> 200 closes & invalidates.
   pirpcGrp.querySelector("[data-pi-add-account]").click();
-  const drawer = pirpcGrp.querySelector("[data-pi-add-drawer]");
-  assert.ok(drawer, "expected add-account pre-launch drawer");
-  drawer.querySelector("[data-pi-login-label]").value = "New Pi";
-  drawer.querySelector("[data-pi-login-provider]").value = "openai";
-  drawer.dispatchEvent({ type: "submit" });
+  await new Promise(r => setImmediate(r));
+  const pickerEl = env.doc.body.querySelector("[data-pi-picker]");
+  assert.ok(pickerEl, "expected add-account provider picker");
+  pickerEl.querySelector("[data-pi-picker-label]").value = "New Pi";
+  pickerEl.querySelector("[data-pi-picker-fallback]").click();
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
 
@@ -1034,11 +1040,12 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
   // 2b. SSE refreshStatus updating pi_login BEFORE /login/start resolves (so trailing refreshStatus sees no diff)
   //     must still render: closing the add-account drawer, re-enabling buttons, and showing slotError.
   pirpcGrp.querySelector("[data-pi-add-account]").click();
-  const drawerEl = pirpcGrp.querySelector("[data-pi-add-drawer]");
-  assert.ok(drawerEl, "expected add-account drawer open");
+  await new Promise(r => setImmediate(r));
+  const drawerEl = env.doc.body.querySelector("[data-pi-picker]");
+  assert.ok(drawerEl, "expected add-account picker open");
   let resolveStart = null;
   pendingStart = new Promise(r => { resolveStart = r; });
-  drawerEl.dispatchEvent({ type: "submit" });
+  drawerEl.querySelector("[data-pi-picker-fallback]").click();
   await new Promise(r => setImmediate(r));
   assert.equal(pirpcGrp.querySelector("[data-pi-add-account]").disabled, true, "buttons disabled while slotBusy");
 
@@ -1050,7 +1057,7 @@ test("Managed Pi (pi-rpc) handles immediate terminal login/start responses witho
   pendingStart = null;
   await new Promise(r => setImmediate(r));
   await new Promise(r => setImmediate(r));
-  assert.equal(pirpcGrp.querySelector("[data-pi-add-drawer]"), null, "drawer must close even when SSE preceded /login/start response");
+  assert.equal(env.doc.body.querySelector("[data-pi-picker]"), null, "picker must close when the terminal fallback launches");
   assert.equal(pirpcGrp.querySelector("[data-pi-add-account]").disabled, false, "add button must re-enable after slotBusy clears");
   assert.equal(pirpcGrp.querySelector('[data-pi-slot-login="default"]').disabled, false, "slot login button must re-enable");
   const sseNotice = pirpcGrp.querySelector('[data-account-row="slots-pi-rpc"] .acc-prov-notice');
