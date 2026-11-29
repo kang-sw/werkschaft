@@ -531,6 +531,8 @@
           }
           node.rotation.set(cur[0], cur[1], cur[2], "XYZ");
         }
+        // Phone-typing right arm: world-space quaternion IK over the FK pose.
+        S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
         // Clean gesture extension seam: invokes a registered gesture handler when present.
         const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;

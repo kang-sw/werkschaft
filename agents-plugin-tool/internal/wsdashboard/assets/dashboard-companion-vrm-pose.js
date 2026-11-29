@@ -380,21 +380,12 @@
       lerp(lerp(lUpperBase[2], lUpperPhone[2], phoneHoldW), lUpperTap[2], annoyedTapW)
     ];
 
-    // Non-phone arm relaxes softly onto desk/lap while holding phone, and lifts slightly
-    // to steady/thumb-type when actively replying on the smartphone.
-    // Resting off-hand (phone_hold, not thumb-typing) floats slightly out/forward of the
-    // torso so loose hoodies/sweaters never swallow the forearm; phone-typing is untouched.
-    const rUpperBase = [
+    // Resting off-hand floats out and forward to clear loose sleeves and torso.
+    // Phone-typing taps use the closed-loop quaternion IK post-pass over this FK pose.
+    const rUpper = [
       uPitch * (1 - phoneHoldW * 0.45) + tapR * 0.015 - Math.max(0, -swapSweep) * 0.05 - knockJoltW * 0.12,
       uYaw * (1 - phoneHoldW * 0.35) - tapR * 0.010 + swapSweep * 0.09 + offHandW * 0.10,
       uDrop + breath * 0.008 - swapActiveW * 0.02 - knockJoltW * 0.14 + phoneHoldW * 0.05 - offHandW * 0.20
-    ];
-    // Right index reaches the held phone screen (solved against the palm grip).
-    const rUpperType = [-0.03 - thumbBob * 0.35, 0.53, 1.48];
-    const rUpper = [
-      lerp(rUpperBase[0], rUpperType[0], phoneTypingW * 0.85),
-      lerp(rUpperBase[1], rUpperType[1], phoneTypingW * 0.85),
-      lerp(rUpperBase[2], rUpperType[2], phoneTypingW * 0.85)
     ];
 
     // Forearms flex cleanly forward onto keyboard, or flex up smoothly to hold smartphone.
@@ -415,16 +406,10 @@
       lerp(lerp(lLowerBase[2], lLowerPhone[2], phoneHoldW), lLowerTap[2], annoyedTapW)
     ];
 
-    const rLowerBase = [
+    const rLower = [
       fTwist * (1 - phoneHoldW * 0.4) + tapR * 0.030,
       fFlex * (1 - phoneHoldW * 0.35) + tapR * 0.045 + knockJoltW * 0.18,
       fInward * (1 - phoneHoldW * 0.4) + tapR * 0.018 + swapSweep * 0.06
-    ];
-    const rLowerType = [0.55 - thumbBob * 0.8, 2.52 + thumbBob * 0.9, -0.26];
-    const rLower = [
-      lerp(rLowerBase[0], rLowerType[0], phoneTypingW * 0.85),
-      lerp(rLowerBase[1], rLowerType[1], phoneTypingW * 0.85),
-      lerp(rLowerBase[2], rLowerType[2], phoneTypingW * 0.85)
     ];
 
     // Delicate alternating wrist/hand key-tap articulation or phone thumb-typing micro-motion.
@@ -435,13 +420,7 @@
       lerp(lHandBase[1], lHandPhone[1], phoneHoldW),
       lerp(lHandBase[2], lHandPhone[2], phoneHoldW)
     ];
-    const rHandBase = [0.08 + wristR * 0.055, -(0.05 + tapR * 0.035), -(0.10 + wristR * 0.04)];
-    const rHandType = [-0.19 - thumbBob * 1.6, -0.11 + thumbBob * 0.9, -0.29];
-    const rHand = [
-      lerp(rHandBase[0], rHandType[0], phoneTypingW * 0.85),
-      lerp(rHandBase[1], rHandType[1], phoneTypingW * 0.85),
-      lerp(rHandBase[2], rHandType[2], phoneTypingW * 0.85)
-    ];
+    const rHand = [0.08 + wristR * 0.055, -(0.05 + tapR * 0.035), -(0.10 + wristR * 0.04)];
 
     // Under-desk duck: deep forward pitch spread down the spine chain (pure X,
     // so VRM 0.x conjugation stays flip-free); both arms reach down/forward
@@ -482,7 +461,7 @@
     const forcedPreset = typeof params.fingerPreset === "string" && resolveFingerPreset(params.fingerPreset) ? params.fingerPreset : "";
     const fingerTargets = computeFingerTargets({
       left: { typing: typingW * keyMask, grip: phoneHoldW * (1 - annoyedTapW), point: annoyedTapW, tap: tapL, preset: forcedPreset },
-      right: { typing: typingW * keyMask, grip: 0, point: phoneTypingW * 0.85, tap: tapR, preset: forcedPreset }
+      right: { typing: typingW * keyMask, grip: 0, point: phoneTypingW, tap: tapR, preset: forcedPreset }
     }, params.fingerOut && typeof params.fingerOut === "object" ? params.fingerOut : null);
     for (let i = 0; i < FINGER_BONES.length; i++) {
       targets[FINGER_BONES[i]] = fingerTargets[FINGER_BONES[i]];

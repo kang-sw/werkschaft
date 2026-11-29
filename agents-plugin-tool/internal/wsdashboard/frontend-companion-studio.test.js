@@ -331,7 +331,7 @@ test("Phase 2 rig: finger bones are driven when present and missing finger bones
   rig.dispose();
 });
 
-test("Phase 2 held phone: phone screen normal is flush with the palm normal and invariant across VRM 0.x / 1.0", async () => {
+test("Phase 2 held phone: diagonal palm cradle is invariant across VRM 0.x / 1.0", async () => {
   const THREE = await loadThree();
   const quats = {};
   for (const ver of ["1", "0"]) {
@@ -354,18 +354,19 @@ test("Phase 2 held phone: phone screen normal is flush with the palm normal and 
     S.samplePalmProbe(vrm.humanoid, probe);
     const f = {};
     assert.equal(C.vrmCoLeadPose.computePalmFrame(probe.wrist, probe.index, probe.middle, probe.little, "left", f), true);
-    assert.ok(dot(screenN, f.palmZ) > 0.995, `VRM ${ver}: phone +Z must equal palm normal (dot=${dot(screenN, f.palmZ).toFixed(4)})`);
+    const facing = dot(screenN, f.palmZ);
+    assert.ok(facing > 0.8 && facing < 0.98, `VRM ${ver}: screen tilts toward the palm side (${facing})`);
     const longAxis = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
-    assert.ok(dot(longAxis, f.palmY) > 0.99, `VRM ${ver}: phone long axis runs along palmY`);
-    // Phone sits on the palm side, not inside or behind the hand.
+    assert.ok(dot(longAxis, f.palmX) < -0.8 && dot(longAxis, f.palmY) > 0.15,
+      `VRM ${ver}: handset runs diagonally across the cradle toward the fingers`);
     const pos = phone.getWorldPosition(new THREE.Vector3());
     const off = sub(pos, f.center);
-    assert.ok(dot(off, f.palmZ) > 0, `VRM ${ver}: phone must sit in front of the palm surface`);
+    assert.ok(dot(off, f.palmZ) > 0.7 * f.width, `VRM ${ver}: handset center clears the palm surface`);
     assert.ok(Math.hypot(off.x, off.y, off.z) < 0.12, `VRM ${ver}: phone stays in the hand`);
     quats[ver] = q;
     rig.dispose();
   }
-  assert.ok(Math.abs(quats["1"].dot(quats["0"])) > 0.999, "held phone orientation must be identical on VRM 0.x and VRM 1.0");
+  assert.ok(Math.abs(quats["1"].dot(quats["0"])) > 1 - 1e-8, "held phone orientation must be identical on VRM 0.x and VRM 1.0");
 });
 
 function makeThemeEnv(initialAttr, prefersDark) {

@@ -138,6 +138,14 @@ func TestBootstrapLeadSessionGate(t *testing.T) {
 		{"ended", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, EndedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
 		{"archived", Session{Registration: hosted, Hidden: true}, nil, nil, false},
 		{"stopped", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "crash"}}, nil, nil, false},
+		{"stopped with a stop time", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostStoppedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
+		{"never launched (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, nil, nil, true},
+		{"never launched, lead per runner", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, bootstrapMetaHost{meta: lead, found: true}, nil, true},
+		{"idle-slept (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "stop"}}, nil, nil, true},
+		{"killed (asleep)", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, HostExitReason: "killed"}}, nil, nil, true},
+		{"asleep but archived", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}, Hidden: true}, nil, nil, false},
+		{"asleep but ended", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true, EndedAt: "2026-01-01T00:00:00Z"}}, nil, nil, false},
+		{"asleep child", Session{Registration: Registration{ReplyID: "x", Project: "/p", Hosted: true, HostStopped: true}}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsChild: true}, found: true}, nil, false},
 		{"child", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsChild: true}, found: true}, nil, false},
 		{"companion", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, IsCompanion: true}, found: true}, nil, false},
 		{"closed", Session{Registration: hosted}, bootstrapMetaHost{meta: AgentSessionMeta{Hosted: true, Closed: true}, found: true}, nil, false},
@@ -269,6 +277,68 @@ func TestBootstrapPromptAutoHides(t *testing.T) {
 	}
 	if !b.answer(t, "leadsession", "?fresh=1").Show {
 		t.Fatal("a fresh ask must see the missing workflow again")
+	}
+}
+
+// TestBootstrapPromptShowsForWakeableLeads: a hosted lead with no process yet
+// (CreateLead registers it lazily: HostStopped with no exit metadata) or one
+// idle-slept is still a live lead whose first message wakes it, so the card
+// shows and the dismissal is accepted. A stopped, ended, or external session
+// still gets neither. Before its first turn a lead has no command list, so the
+// start is the plain message, which wakes the process like any first message.
+func TestBootstrapPromptShowsForWakeableLeads(t *testing.T) {
+	b := startBootstrapFixture(t)
+	nowRFC := time.Now().UTC().Format(time.RFC3339)
+	zero := 0
+	base := func(id string) Registration {
+		return Registration{ReplyID: id, Project: b.top, Harness: "codex", Hosted: true, HostStopped: true,
+			RegisteredAt: nowRFC, HeartbeatAt: nowRFC}
+	}
+	never := base("neverlaunched")
+	slept := base("idleslept")
+	slept.HostExitReason = "stop"
+	crashed := base("crashedlead")
+	crashed.HostExitReason = "crash"
+	exited := base("exitedlead")
+	exited.HostExitCode = &zero
+	stoppedAt := base("stoppedatlead")
+	stoppedAt.HostStoppedAt = nowRFC
+	ended := base("endedlead")
+	ended.EndedAt = nowRFC
+	external := Registration{ReplyID: "externalwake", Project: b.top, Harness: "codex", RegisteredAt: nowRFC, HeartbeatAt: nowRFC}
+	archived := base("archivedlead")
+	for _, r := range []Registration{never, slept, crashed, exited, stoppedAt, ended, external, archived} {
+		writeTestReg(t, b.dir, r)
+	}
+	if err := WriteSessionHidden(b.dir, "archivedlead", true); err != nil {
+		t.Fatal(err)
+	}
+	b.d.Index().Refresh()
+	for _, id := range []string{"neverlaunched", "idleslept", "crashedlead", "exitedlead", "stoppedatlead", "endedlead", "externalwake", "archivedlead"} {
+		id := id
+		waitFor(t, "session "+id+" to be indexed", func() bool { _, ok := b.d.Index().Session(id); return ok })
+	}
+	for _, id := range []string{"neverlaunched", "idleslept"} {
+		if a := b.answer(t, id, "?fresh=1"); !a.Show || a.Mode != "message" || a.Message != bootstrapFallbackText {
+			t.Fatalf("%s: answer = %+v, want the plain start message", id, a)
+		}
+	}
+	for _, id := range []string{"crashedlead", "exitedlead", "stoppedatlead", "endedlead", "externalwake", "archivedlead"} {
+		if a := b.answer(t, id, "?fresh=1"); a.Show {
+			t.Fatalf("%s: answer = %+v, want hidden", id, a)
+		}
+		if code, _, raw := postJSON(t, b.base+"/s/"+id+"/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusForbidden {
+			t.Fatalf("%s: dismiss = %d, want 403: %s", id, code, raw)
+		}
+	}
+	if len(b.d.bootstrap.dismissed) != 0 {
+		t.Fatalf("a refused dismissal was stored: %v", b.d.bootstrap.dismissed)
+	}
+	if code, _, raw := postJSON(t, b.base+"/s/neverlaunched/bootstrap-prompt/dismiss", b.base, `{}`); code != http.StatusOK {
+		t.Fatalf("never-launched lead dismiss = %d: %s", code, raw)
+	}
+	if a := b.answer(t, "idleslept", "?fresh=1"); a.Show {
+		t.Fatalf("the repo dismissal must hide the prompt for its other sessions, got %+v", a)
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
-// The unbootstrapped-repository prompt: an active hosted lead session whose
+// The unbootstrapped-repository prompt: a live (running or asleep) hosted lead session whose
 // git repository holds neither ai-docs/WORKFLOW.md nor an AGENTS.md carrying
 // a Template Version marker is offered the lead-bootstrap playbook as an
 // inline card in its conversation.
@@ -223,11 +223,18 @@ func bootstrapRepoKey(reg Registration, top string) string {
 }
 
 // bootstrapLeadSession reports whether s is a session the prompt may show
-// in: an active hosted lead, not a child, companion, closed, archived, or
-// ended session, and not an external (non-hosted) one.
+// in: a live hosted lead, running (active_on) or wakeable (asleep: a lead
+// registered but not yet launched, or idle-slept; its first message starts the
+// process). Not a child, companion, closed, archived, stopped, or ended
+// session, and not an external (non-hosted) one.
 func bootstrapLeadSession(s Session, agents AgentHost, cardBound func(string) bool, now time.Time) bool {
 	reg := s.Registration
-	if !reg.Hosted || reg.Project == "" || DeriveSessionLifecycle(reg, s.Hidden, now) != SessionActiveOn {
+	if !reg.Hosted || reg.Project == "" {
+		return false
+	}
+	switch DeriveSessionLifecycle(reg, s.Hidden, now) {
+	case SessionActiveOn, SessionAsleep:
+	default:
 		return false
 	}
 	if cardBound != nil && cardBound(reg.ReplyID) {
@@ -319,7 +326,7 @@ func (d *Daemon) handleBootstrapDismiss(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if !bootstrapLeadSession(s, d.agents, d.cardBound, d.bootstrap.clock()) {
-		http.Error(w, "only an active hosted lead session can dismiss this", http.StatusForbidden)
+		http.Error(w, "only a live hosted lead session can dismiss this", http.StatusForbidden)
 		return
 	}
 	_, _ = io.Copy(io.Discard, http.MaxBytesReader(w, r.Body, bootstrapDismissLimit))

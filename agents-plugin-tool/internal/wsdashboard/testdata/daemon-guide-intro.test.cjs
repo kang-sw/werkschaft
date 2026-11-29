@@ -265,3 +265,22 @@ test("the chip shows only the title and keeps the legacy label when untitled", (
   assert.match(chipFn, /hk\("monitor"/);
   assert.doesNotMatch(chipFn, /subtitle/, "the compact chip never renders the subtitle");
 });
+
+test("a local play shows the title card without a chip, fades out, and survives monitor pushes", () => {
+  const r = rig();
+  r.dropChip();
+  assert.equal(r.G.intro.play({ title: "Welcome", subtitle: "A quick look" }), true);
+  const c = card(r);
+  assert.ok(c, "the card shows without a monitor chip");
+  assert.equal(c.find("dg-intro-title").textContent, "Welcome");
+  assert.equal(r.G.intro.stats().local, true);
+  r.push([], {});
+  assert.ok(card(r), "an empty monitor push leaves a local card alone");
+  r.clk.advance(340 + 1050 + 260);
+  assert.equal(card(r), null, "the card fades out and is removed");
+  assert.equal(r.clk.pending(), 0, "no timer survives the local card");
+  assert.equal(r.G.intro.play({ title: "" }), false, "an untitled play is a no-op");
+  const reduced = rig({ reduced: true });
+  assert.equal(reduced.G.intro.play({ title: "Welcome" }), false, "reduced motion skips the card");
+  assert.equal(card(reduced), null);
+});

@@ -210,7 +210,13 @@
     const gripPhoneDepth = phoneDims ? (phoneDims.w * 0.5 + PHONE_BEVEL) * Math.sin(GRIP_TILT) +
       (phoneDims.h * 0.5 + PHONE_BEVEL) * tiltCos * Math.sin(GRIP_PITCH) +
       PHONE_BACK_DEPTH * tiltCos * Math.cos(GRIP_PITCH) : 0;
-    const palmGrip = { mode: "none", side: "left", weight: 0, screenFacing: 0, normal: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 }, phoneUpDot: 0 };
+    // origin/axisX/axisY/axisZ: live (post-blend) phone frame; screenDepth/halfW/halfH:
+    // scaled screen plate (models: 0.194 x 0.374 at local z 0.0145) for the tap IK.
+    const palmGrip = {
+      mode: "none", side: "left", weight: 0, screenFacing: 0, normal: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 }, phoneUpDot: 0,
+      origin: { x: 0, y: 0, z: 0 }, axisX: { x: 1, y: 0, z: 0 }, axisY: { x: 0, y: 1, z: 0 }, axisZ: { x: 0, y: 0, z: 1 }, screenDepth: 0, halfW: 0, halfH: 0
+    };
+    const putXYZ = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; };
 
     function canBuild3DProp() {
       return !!(
@@ -349,7 +355,8 @@
         laptopGroup.scale.set(ls, ls, ls);
         applyLaptopTransform();
       }
-      if (phoneGroup) {
+      // The next palm sync applies calibration to the held transform.
+      if (phoneGroup && palmGrip.mode !== "palm") {
         const ps = baseScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         applyPhoneTransform();
@@ -485,7 +492,8 @@
         gripBasis.makeBasis(gripAxisX, gripAxisY, gripAxisZ);
         gripQuat.setFromRotationMatrix(gripBasis).multiply(right ? rightGripRotation : leftGripRotation);
         const scale = palmFrame.length * GRIP_SCALE * calibration.smartphone.scale;
-        phoneGroup.scale.setScalar(lerp(deskScale, scale, holdBlend));
+        const blendedScale = lerp(deskScale, scale, holdBlend);
+        phoneGroup.scale.setScalar(blendedScale);
         const lift = palmFrame.width * GRIP_PALM_DEPTH + gripPhoneDepth * scale;
         const across = palmFrame.length * (right ? -0.312 : 0.312);
         const along = palmFrame.length * -0.166;
@@ -505,6 +513,15 @@
         palmGrip.center.x = cx; palmGrip.center.y = cy; palmGrip.center.z = cz;
         palmGrip.phoneUpDot = gripAxisY.set(0, 1, 0).applyQuaternion(gripQuat).y;
         palmGrip.screenFacing = 0;
+        // The tap solver tracks the rendered screen throughout the hold blend.
+        const pq = phoneGroup.quaternion;
+        putXYZ(palmGrip.origin, phoneGroup.position);
+        putXYZ(palmGrip.axisX, gripAxisX.set(1, 0, 0).applyQuaternion(pq));
+        putXYZ(palmGrip.axisY, gripAxisX.set(0, 1, 0).applyQuaternion(pq));
+        putXYZ(palmGrip.axisZ, gripAxisX.set(0, 0, 1).applyQuaternion(pq));
+        palmGrip.screenDepth = 0.0145 * blendedScale;
+        palmGrip.halfW = 0.097 * blendedScale;
+        palmGrip.halfH = 0.187 * blendedScale;
         if (probe.hasHead) {
           const hx = probe.head.x - cx, hy = probe.head.y - cy, hz = probe.head.z - cz;
           const hl = Math.hypot(hx, hy, hz) || 1;
@@ -601,7 +618,7 @@
         laptopGroup.scale.set(ls, ls, ls);
         applyLaptopTransform();
       }
-      if (phoneGroup) {
+      if (phoneGroup && palmGrip.mode !== "palm") {
         const ps = lidScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         if (!phonePoseInitialized) {

@@ -15,7 +15,20 @@ const MODULES = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-p
 function loadModules(names = MODULES) {
   const win = { WsCompanion: {} };
   const globals = { window: win, performance: { now: () => 0 } };
-  globals.document = { createElement: () => ({ width: 0, height: 0, getContext: () => null }) };
+  globals.document = {
+    createElement: () => ({
+      width: 0, height: 0,
+      getContext(kind) {
+        // Only the 128-pixel contact shadow needs a texture in this fixture.
+        if (kind !== "2d" || this.width !== 128 || this.height !== 128) return null;
+        const gradient = () => ({ addColorStop() {} });
+        return {
+          createLinearGradient: gradient, createRadialGradient: gradient,
+          fillRect() {}, beginPath() {}, fill() {}, quadraticCurveTo() {}
+        };
+      }
+    })
+  };
   globals.Path2D = class { constructor(d) { this.d = d; } };
   const ctx = vm.createContext(globals);
   for (const name of names) {
@@ -27,7 +40,7 @@ function loadModules(names = MODULES) {
 
 const num = a => Array.from(a, v => v + 0);
 
-test("phone_hold off-hand floats outward/forward of the torso; phone-typing arm is untouched", () => {
+test("phone_hold off-hand floats outward/forward of the torso; phone-typing keeps its IK base", () => {
   const P = loadModules(["vrm-variants", "vrm-pose"]).vrmCoLeadPose;
   const at = over => P.computeCoLeadTargets({ elapsed: 1.7, ...over });
   const idle = at({});
@@ -44,18 +57,13 @@ test("phone_hold off-hand floats outward/forward of the torso; phone-typing arm 
     assert.ok(Math.abs(z - prev) < 0.03, `smooth blend at w=${w.toFixed(2)}`);
     prev = z;
   }
-  // phone-typing keeps the pre-change right-arm math: 0.85 * rUpperType + 0.15 * (old tight base).
-  const t = 1.7;
+  // Phone typing starts from the unmodified right-arm FK base before the IK post-pass.
   const typ = at({ phoneHoldWeight: 1, phoneTypingWeight: 1 });
-  const oldBase = [-0.17 * 0.55 + 0, 0.12 * 0.65, 1.22 + Math.sin(t * 1.42) * 0.008 + 0.05];
-  const thumb = Math.sin(t * 10.5) * 0.022;
-  const type = [-0.03 - thumb * 0.35, 0.53, 1.48];
+  const typingBase = [-0.17 * 0.55, 0.12 * 0.65, 1.22 + Math.sin(1.7 * 1.42) * 0.008 + 0.05];
   for (let i = 0; i < 3; i++) {
-    const want = oldBase[i] * 0.15 + type[i] * 0.85;
-    assert.ok(Math.abs(typ.rightUpperArm[i] - want) < 1e-9, `typing arm axis ${i}: ${typ.rightUpperArm[i]} vs ${want}`);
+    assert.ok(Math.abs(typ.rightUpperArm[i] - typingBase[i]) < 1e-9, `typing FK base axis ${i}`);
   }
-  const rest = at({ phoneHoldWeight: 1, phoneTypingWeight: 0 });
-  assert.ok(rest.rightUpperArm[2] < typ.rightUpperArm[2], "resting off-hand hangs lower than the typing reach");
+  assert.ok(hold.rightUpperArm[2] < typ.rightUpperArm[2], "hoodie clearance applies only to the resting off-hand");
 });
 
 test("typing/working shoulders, chest and head are livelier but bounded and smooth", () => {
@@ -88,7 +96,7 @@ test("typing/working shoulders, chest and head are livelier but bounded and smoo
   }
   assert.ok(span(w, "head", 1) > span(idle, "head", 1) * 2, "typing head yaw swings clearly more than idle");
   // Never a visible per-frame pop (<= 0.35 deg per 60 Hz frame on any lively bone axis).
-  for (const [bone, axis] of [["leftShoulder", 0], ["leftShoulder", 2], ["rightShoulder", 2], ["head", 0], ["head", 1], ["head", 2], ["upperChest", 1]]) {
+  for (const [bone, axis] of [["leftShoulder", 0], ["leftShoulder", 2], ["rightShoulder", 0], ["rightShoulder", 2], ["head", 0], ["head", 1], ["head", 2], ["upperChest", 1]]) {
     assert.ok(maxStep(w, bone, axis) < 0.35 * DEG, `${bone}[${axis}] max frame step ${(maxStep(w, bone, axis) / DEG).toFixed(3)} deg`);
   }
   // The head motion fades out on glance-up and never exceeds natural limits (< 6 deg peak yaw/pitch).
@@ -110,19 +118,22 @@ test("desk phone rests on the laptop chassis/desk plane, below the lid and still
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(26, 280 / 240, 0.1, 20);
   camera.position.set(0, 1.38, 1.85);
-  camera.lookAt(0, 1.3, 0);
+  camera.lookAt(0, FRAMING.targetY, 0);
   camera.updateMatrixWorld(true);
   const co = C.createVrmCoLead({ THREE, scene, camera });
   co.layoutProp(FRAMING, camera);
   co.syncInitialSession("sess-hero");
   const [laptop, phone] = co.getPropObjects();
+  const shadow = phone.getObjectByName("ws-colead-contact-shadow");
+  assert.ok(shadow, "desk phone has a contact shadow");
+  const shadowOffset = shadow.position.clone();
   const s = laptop.scale.x; // lidScale * calibration
   const lidTopY = laptop.position.y + 0.316 * s * Math.cos(11 * DEG);
   const hingeY = laptop.position.y - 0.317 * s * Math.cos(11 * DEG);
   // Frame bottom from the camera ray at the laptop plane.
   const dToCam = camera.position.z - laptop.position.z;
   const halfH = dToCam * Math.tan(13 * DEG);
-  const frameBottomY = 1.38 - halfH;
+  const frameBottomY = FRAMING.targetY - halfH;
   let t = 0;
   const settle = beat => {
     co.setCoLeadBeat(beat);
@@ -135,6 +146,12 @@ test("desk phone rests on the laptop chassis/desk plane, below the lid and still
   for (const beat of ["phone-buzz", "phone-facedown-merong"]) {
     const p = settle(beat);
     assert.equal(p.visible, true, `${beat}: desk phone is shown`);
+    const flip = beat === "phone-facedown-merong";
+    assert.equal(shadow.rotation.y, flip ? Math.PI : 0, `${beat}: shadow follows the visible phone face`);
+    const side = flip ? -1 : 1;
+    assert.equal(shadow.position.x, side * shadowOffset.x, `${beat}: shadow x follows the footprint`);
+    assert.equal(shadow.position.z, side * shadowOffset.z, `${beat}: shadow lies past the visible shell`);
+    assert.ok(shadow.material.opacity > 0, `${beat}: contact shadow remains visible`);
     // Not hovering at the lid top (the old lidTopY - 0.03 s): the whole phone sits below the lid top edge.
     const half = 0.2 * s; // phone half-height (body 0.4 * scale)
     assert.ok(p.y + half * Math.cos(32 * DEG) <= lidTopY + 1e-6, `${beat}: phone top ${(p.y + half).toFixed(4)} never above lid top ${lidTopY.toFixed(4)}`);
@@ -206,6 +223,31 @@ test("held handset clears the palm plane and lines both rails up with the grip i
     const deskScale = phone.scale.x;
     const probe = C.vrmStudio.createPalmProbe(THREE, "left");
     assert.ok(C.vrmStudio.samplePalmProbe({ getNormalizedBoneNode: name => bones[name] }, probe));
+    const checkScreenFrame = () => {
+      const frame = props.getMetrics().palmGrip;
+      assert.ok(v().copy(frame.origin).distanceTo(phone.position) < 1e-9);
+      for (const [axis, direction] of [["axisX", v(1, 0, 0)], ["axisY", v(0, 1, 0)], ["axisZ", v(0, 0, 1)]]) {
+        assert.ok(v().copy(frame[axis]).distanceTo(direction.applyQuaternion(phone.quaternion)) < 1e-9, axis);
+      }
+      assert.equal(frame.screenDepth, 0.0145 * phone.scale.x);
+      assert.equal(frame.halfW, 0.097 * phone.scale.x);
+      assert.equal(frame.halfH, 0.187 * phone.scale.x);
+    };
+    props.syncPhoneToHand(probe, 0.5);
+    assert.notEqual(phone.scale.x, deskScale, "partial hold blends the handset scale");
+    checkScreenFrame();
+    props.syncPhoneToHand(probe, 1);
+    checkScreenFrame();
+    const heldScale = phone.scale.x;
+    const heldPosition = phone.position.clone();
+    const heldRotation = phone.quaternion.clone();
+    props.setCalibration({ smartphone: { scale: 1.1 } });
+    assert.equal(phone.scale.x, heldScale, "calibration preserves the active grip until the next palm sync");
+    assert.ok(phone.position.equals(heldPosition) && phone.quaternion.equals(heldRotation));
+    props.syncPhoneToHand(probe, 1);
+    assert.equal(phone.scale.x, heldScale * 1.1, "the next palm sync applies the scale calibration");
+    checkScreenFrame();
+    props.setCalibration({});
     props.syncPhoneToHand(probe, 1);
     phone.updateMatrixWorld(true);
     const palm = {};

@@ -577,6 +577,52 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     assert.equal(narrow720.slotDisplay, 'none');
     assert.equal(narrow720.st.vrm.paused, true);
 
+    // 5b. Home docks the rail open at every width (data-home-rail), and the
+    //     companion keeps its rail slot there: at 1440 and 1024 the VRM shows
+    //     in the docked rail (the narrow chip stands down) with no sideways
+    //     scroll; back on a session page below 1600px it hides again.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('.rail-home').click();
+    for (const width of [1440, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.waitForFunction(() => document.documentElement.hasAttribute('data-home-rail') &&
+        window.WsCompanion?.debugStage?.()?.vrmRailVisible === true, null, { timeout: 8000 });
+      const home = await page.evaluate(() => {
+        const rail = document.getElementById('rail'), slot = document.getElementById('rail-companion-slot');
+        const r = rail.getBoundingClientRect(), s = slot.getBoundingClientRect();
+        const chip = document.getElementById('companion-narrow-entry');
+        return {
+          st: window.WsCompanion.debugStage(),
+          dockAttr: rail.dataset.companionDock || '',
+          slotDisplay: getComputedStyle(slot).display,
+          slotInRail: s.height > 100 && s.left >= r.left - 1 && s.right <= r.right + 1 && Math.abs(s.bottom - r.bottom) <= 2,
+          hitHidden: document.querySelector('.ws-companion-hit')?.hidden,
+          chipDisplay: chip ? getComputedStyle(chip).display : 'none',
+          overflowX: document.documentElement.scrollWidth - window.innerWidth,
+          // the Live tour's own step filter: the steps it would highlight now
+          tour: (() => {
+            const T = window.WsOnboarding?.tour;
+            return T ? T.filterSteps(T.messages((k) => k), [document], 'Done').map((s) => s.target.selector) : null;
+          })()
+        };
+      });
+      assert.equal(home.dockAttr, 'rail-slot', 'Home at ' + width + 'px docks the companion in the rail');
+      assert.equal(home.slotDisplay, 'block', 'Home at ' + width + 'px shows #rail-companion-slot');
+      assert.equal(home.slotInRail, true, 'the slot sits at the foot of the docked Home rail at ' + width + 'px');
+      assert.equal(home.hitHidden, false);
+      assert.equal(home.st.vrm.paused, false, 'the VRM renders on Home at ' + width + 'px');
+      assert.equal(home.chipDisplay, 'none', 'the narrow chip stands down while the rail dock shows at ' + width + 'px');
+      assert.ok(home.overflowX <= 0, 'no sideways scroll on Home at ' + width + 'px (' + home.overflowX + ')');
+      assert.ok(Array.isArray(home.tour) && home.tour.includes('#rail-companion-slot'),
+        'the Live tour highlights the companion slot on Home at ' + width + 'px (' + JSON.stringify(home.tour) + ')');
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.locator('#rail .rs[data-rid="alpha01"] .rl').click();
+    await page.waitForFunction(() => !document.documentElement.hasAttribute('data-home-rail') &&
+      window.WsCompanion?.debugStage?.()?.vrmRailVisible === false, null, { timeout: 8000 });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('rail-companion-slot')).display), 'none',
+      'a session page below 1600px hides the slot again');
+
     // 6. Widen back to 1680x960 -> verify hover gear button reachability, FX badges,
     //    Co-Lead laptop bottom-flush framing, and quick menu clamping (right-click & keyboard).
     await page.setViewportSize({ width: 1680, height: 960 });

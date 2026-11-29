@@ -2,11 +2,14 @@
   "use strict";
 
   // ============================================================================
-  // Laptop Pull-Out & Working-Posture Direction Variants (left / center / right)
+  // Laptop Pull-Out / Stow Direction Variants (left / center / right)
   // ============================================================================
+  // Variants apply ONLY to the swap beat (evalSwapBeat: laptop sinks below the
+  // frame and rises back on the chosen side). Steady working/idle keep zero
+  // direction weight: the WORK/applyWorkingDirection/laptopDirOffset helpers
+  // below are weight-driven and colead.js feeds them 0 outside the swap.
   // Pure, allocation-free helpers shared by dashboard-companion-vrm-pose.js
-  // (evalSwapBeat profiles, settled bone deltas) and dashboard-companion-vrm-
-  // colead.js (direction bag, damped dirWeight, laptop/phone offsets).
+  // and dashboard-companion-vrm-colead.js (direction bag, swapDir).
   //
   // Directions are viewer-relative: "left" is dir -1 (world -X, the character's
   // right hand side), "center" is 0, "right" is +1. A yaw, a laptop slide (dx)

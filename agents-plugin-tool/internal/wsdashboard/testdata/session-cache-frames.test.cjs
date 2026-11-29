@@ -29,7 +29,7 @@ test('hide completes an in-flight docframe replacement, keeps both frames mounte
   };
   vm.createContext(context);
   const board=readAssetSource('wsdashboard','dashboard-board-staging.js'), frames=readAssetSource('wsdashboard','dashboard-frames.js');
-  vm.runInContext(['frameNext','frameReveal'].map(n=>func(board,n)).join('')+['mountFrame','unmountFrame','pauseDocFrames'].map(n=>func(frames,n)).join(''),context);
+  vm.runInContext(['frameNext','frameReveal'].map(n=>func(board,n)).join('')+['boardBands','frameNear','mountFrame','unmountFrame','pauseDocFrames'].map(n=>func(frames,n)).join(''),context);
   assert.ok(!/function suspendDocFrames/.test(frames), 'no all-frame unmount on session hide');
   context.frameNext(next,old); context.shHidden=true; context.pauseDocFrames(true);
   assert.equal(root.children.length,1,'the finished replacement leaves one live frame'); const live=root.children[0];
