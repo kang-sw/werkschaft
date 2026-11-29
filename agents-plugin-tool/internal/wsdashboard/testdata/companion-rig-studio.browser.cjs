@@ -118,6 +118,7 @@ async function saveShot(page, name) {
     await dashPage.locator('.ws-companion-gear').click({ force: true });
     await dashPage.locator('#workflow-settings[open]').waitFor();
     const settingsFrame = dashPage.frameLocator('#workflow-settings[open] > iframe');
+    await settingsFrame.locator('[data-settings-section="companion_avatars"]').click();
     const openStudioBtn = settingsFrame.locator('[data-companion-open-studio]');
     await openStudioBtn.waitFor();
     assert.equal(await openStudioBtn.isDisabled(), false, 'Open Studio button must be enabled for local VRM pack');
