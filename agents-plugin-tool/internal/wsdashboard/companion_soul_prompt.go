@@ -109,12 +109,12 @@ func BuildCompanionWakeEnvelopeText(data CompanionWakeEnvelopeData) string {
 		totalBudget = companionCoreEnvelopeMaxRunes
 	}
 	if data.PersonaOverride.Active {
-		// An override wake carries its frame plus the whole replacement
-		// sheet; RECALL lends SOUL room so the profile survives too. The sum,
-		// and so the total, is unchanged.
-		lend := min(companionOverrideRecallLend, recallBudget/2)
-		soulBudget += lend
-		recallBudget -= lend
+		// An override SOUL replaces the launch sheet, so it carries the
+		// launch-sized sheet and profile.md (each within
+		// CompanionLaunchSheetBudgetBytes) outside TotalRunes, like ACTIONS:
+		// a rich preset's closing boundary lines are never cut, and MOOD and
+		// RECALL keep their usual share.
+		soulBudget = 0
 	}
 
 	const frameTemplate = companionWakeEnvelopePreambleLine +
@@ -127,7 +127,9 @@ func BuildCompanionWakeEnvelopeText(data CompanionWakeEnvelopeData) string {
 	if sum := soulBudget + moodBudget + recallBudget; sum > avail {
 		// Scale section budgets proportionally so total envelope runes stay
 		// strictly within TotalRunes without ever truncating delimiters.
-		soulBudget = max(8, avail*soulBudget/sum)
+		if soulBudget > 0 {
+			soulBudget = max(8, avail*soulBudget/sum)
+		}
 		moodBudget = max(8, avail*moodBudget/sum)
 		recallBudget = max(8, avail-soulBudget-moodBudget)
 		if soulBudget+moodBudget+recallBudget > avail {
@@ -189,8 +191,11 @@ const (
 	companionPersonaUpdatedLine = "persona_updated: the Characteristic Sheet below replaces the one in your launch instructions; embody it from now on.\n"
 	companionSheetOpen          = "<<<CHARACTERISTIC_SHEET>>>\n"
 	companionSheetClose         = "\n<<</CHARACTERISTIC_SHEET>>>"
-	companionOverrideMinSheet   = 32
-	companionOverrideRecallLend = 400
+	companionProfileSep         = "\nprofile:\n"
+	// companionOverrideSoulMaxBytes bounds an override SOUL body: the sheet
+	// and profile.md, each within CompanionLaunchSheetBudgetBytes, plus the
+	// frame lines (soul_id, persona_updated, reply_language, delimiters).
+	companionOverrideSoulMaxBytes = 2*CompanionLaunchSheetBudgetBytes + 1024
 )
 
 // formatActionsEnvelopeBody renders one line per exposed action:
@@ -274,61 +279,41 @@ func formatEquippedEnvelopeBody(props []CompanionEquippedProp) string {
 	return strings.Join(lines, "\n")
 }
 
+// formatSoulEnvelopeBody renders the <<<SOUL>>> body. A routine wake fits
+// soul_id, sheet and profile.md into budget runes; an override ignores budget
+// (see formatOverrideSoulBody).
 func formatSoulEnvelopeBody(soulID string, sheet CharacteristicSheet, profile string, budget int, override CompanionPersonaOverride) string {
+	if override.Active {
+		return formatOverrideSoulBody(soulID, sheet, profile, override.Lang)
+	}
 	profile = strings.TrimSpace(profile)
 	sheetText := FormatCharacteristicSheet(sheet, 0)
 	if sheetText == "" {
-		sheetText = "name: Companion\nvoice: friendly, attentive, concise co-lead companion"
+		sheetText = companionLaunchSheetFallback
 	}
 	header := ""
 	if id := strings.TrimSpace(soulID); id != "" {
 		header = "soul_id: " + companionQuote(id) + "\n"
 	}
 	quotedSheet := companionQuote(sheetText)
-	plain := header + quotedSheet
-
-	// An override wraps the sheet in its own delimiters, which must never be
-	// cut: the sheet text is trimmed instead, and when the budget cannot
-	// hold the frame plus a minimal sheet the override is left out.
-	sheetSuffix := ""
-	if override.Active {
-		prefix := header + companionPersonaUpdatedLine
-		if lang := strings.TrimSpace(override.Lang); lang != "" {
-			prefix += "reply_language: " + companionTrimRunes(companionQuote(strings.Join(strings.Fields(lang), " ")), 64) + "\n"
-		}
-		prefix += companionSheetOpen
-		if budget-utf8.RuneCountInString(prefix)-utf8.RuneCountInString(companionSheetClose) >= companionOverrideMinSheet {
-			header = prefix
-			sheetSuffix = companionSheetClose
-		}
-	}
-	fixed := utf8.RuneCountInString(header) + utf8.RuneCountInString(sheetSuffix)
+	fixed := utf8.RuneCountInString(header)
 	if budget-fixed < 1 {
-		return companionTrimRunes(plain, budget)
+		return companionTrimRunes(header+quotedSheet, budget)
 	}
 	if profile == "" {
-		return header + companionTrimRunes(quotedSheet, budget-fixed) + sheetSuffix
+		return header + companionTrimRunes(quotedSheet, budget-fixed)
 	}
 
 	quotedProfile := companionQuote(profile)
-	const sep = "\nprofile:\n"
+	sep := companionProfileSep
 	rem := budget - fixed - utf8.RuneCountInString(sep)
 	if rem <= 16 {
-		return header + companionTrimRunes(quotedSheet, budget-fixed) + sheetSuffix
+		return header + companionTrimRunes(quotedSheet, budget-fixed)
 	}
 	sheetRunes := utf8.RuneCountInString(quotedSheet)
 	profileRunes := utf8.RuneCountInString(quotedProfile)
 	if sheetRunes+profileRunes <= rem {
-		return header + quotedSheet + sheetSuffix + sep + quotedProfile
-	}
-	if sheetSuffix != "" {
-		// An override sheet replaces the launch sheet, so it keeps priority
-		// and profile.md takes what remains (or is left out when too little).
-		personaShare := min(sheetRunes, rem)
-		if profileShare := rem - personaShare; profileShare > 16 {
-			return header + companionTrimRunes(quotedSheet, personaShare) + sheetSuffix + sep + companionTrimRunes(quotedProfile, profileShare)
-		}
-		return header + companionTrimRunes(quotedSheet, budget-fixed) + sheetSuffix
+		return header + quotedSheet + sep + quotedProfile
 	}
 	// Allocate 60% to persona Characteristic Sheet and 40% to profile.md,
 	// lending unused runes from either side to the other. rem > 16 here, so
@@ -342,7 +327,33 @@ func formatSoulEnvelopeBody(soulID string, sheet CharacteristicSheet, profile st
 		personaShare += profileShare - profileRunes
 		profileShare = profileRunes
 	}
-	return header + companionTrimRunes(quotedSheet, personaShare) + sheetSuffix + sep + companionTrimRunes(quotedProfile, profileShare)
+	return header + companionTrimRunes(quotedSheet, personaShare) + sep + companionTrimRunes(quotedProfile, profileShare)
+}
+
+// formatOverrideSoulBody renders a persona_updated SOUL body. It replaces the
+// launch sheet, so it uses the launch budget, not the compact SOUL rune
+// budget: the sheet is formatCompanionLaunchSheet's (the Body launch prompt's
+// exact text) and profile.md is quoted, comment-neutralized and trimmed to
+// CompanionLaunchSheetBudgetBytes on a rune boundary. Every preset sheet
+// therefore arrives whole, closing boundary lines included, inside an intact
+// delimiter pair; the result stays within companionOverrideSoulMaxBytes.
+func formatOverrideSoulBody(soulID string, sheet CharacteristicSheet, profile, lang string) string {
+	var b strings.Builder
+	if id := strings.TrimSpace(soulID); id != "" {
+		b.WriteString("soul_id: " + companionTrimUTF8Bytes(companionQuote(id), 256) + "\n")
+	}
+	b.WriteString(companionPersonaUpdatedLine)
+	if lang = strings.TrimSpace(lang); lang != "" {
+		b.WriteString("reply_language: " + companionTrimRunes(companionQuote(strings.Join(strings.Fields(lang), " ")), 64) + "\n")
+	}
+	b.WriteString(companionSheetOpen)
+	b.WriteString(formatCompanionLaunchSheet(sheet))
+	b.WriteString(companionSheetClose)
+	if profile = strings.TrimSpace(profile); profile != "" {
+		b.WriteString(companionProfileSep)
+		b.WriteString(companionTrimUTF8Bytes(companionNeutralizeComments(companionQuote(profile)), CompanionLaunchSheetBudgetBytes))
+	}
+	return b.String()
 }
 
 func formatRecallEnvelopeBody(snippets []CompanionRecallSnippet, budget int) string {

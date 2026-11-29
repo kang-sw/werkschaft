@@ -13,9 +13,11 @@ const (
 	CompanionRecallBudgetRunes      = 1200
 	CompanionAmbientPersonaMaxRunes = 1200
 	// CompanionLaunchSheetBudgetBytes caps, in UTF-8 bytes, the Characteristic
-	// Sheet a one-shot launch prompt (Brain head, Body launch) embeds. It is
-	// the quoted sheet's size, so the injected block never exceeds it; the
-	// per-wake envelope and tone reminder keep their compact rune budgets.
+	// Sheet a one-shot launch prompt (Brain head, Body launch) embeds, and the
+	// persona_updated SOUL that replaces it after a mid-session switch (whose
+	// profile.md gets the same cap). It is the quoted sheet's size, so the
+	// injected block never exceeds it; routine wakes and the tone reminder
+	// keep their compact rune budgets.
 	CompanionLaunchSheetBudgetBytes = 8 << 10
 	companionDefaultWakeRecallSnips = 5
 	// companionCoreEnvelopeMaxRunes is the default TotalRunes, which caps the
