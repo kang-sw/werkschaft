@@ -71,6 +71,135 @@ test("a pin queued before the wheel is cancelled by it", () => {
   assert.equal(h.gap > 12, true, "the queued pin did not drag the reader back down");
 });
 
+test("a one-pixel wheel or a key that does not move the pane recovers after live growth", () => {
+  for (const input of [h => h.wheel(-1), h => h.key("ArrowUp", { tagName: "BODY" })]) {
+    const h = createHarness();
+    h.settleAll();
+    input(h);
+    h.frame();
+    assert.equal(h.mode, "reading");
+    const before = h.top;
+    h.stream(100);
+    h.frames(2);
+    assert.equal(h.top, before);
+    assert(h.gap >= 100);
+    assert.equal(h.btnShown, false);
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+    assert.equal(h.btnShown, false);
+  }
+});
+
+test("successive one-pixel wheel moves keep reading once the reader travels past the bottom tolerance", () => {
+  const h = createHarness();
+  h.settleAll();
+  for (let i = 0; i < 2; i++) { h.wheel(-1); h.frames(2); }
+  assert.equal(h.gap, 2);
+  assert.equal(h.btnShown, false);
+  h.wheel(-1);
+  h.frames(2);
+  assert.equal(h.gap, 3);
+  assert.equal(h.btnShown, true);
+  const held = h.top;
+  h.stream(100);
+  h.settleAll();
+  assert.equal(h.mode, "reading");
+  assert.equal(h.top, held);
+  assert.equal(h.btnShown, true);
+});
+
+test("a prepend shifts the starting offset for a pending small wheel move", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-1);
+  h.frames(2);
+  const top = h.top;
+  const tok = h.cs.captureAnchor();
+  h.addRow("old", 70, 0);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.top, top + 70);
+  h.frames(2);
+  h.stream(100);
+  h.frames(2);
+  h.wheel(-1);
+  h.frames(2);
+  assert.equal(h.gap, 102);
+  assert.equal(h.btnShown, false, "the prepend did not count as scrolling up");
+  h.wheel(-1);
+  h.settleAll();
+  assert.equal(h.gap, 103);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.btnShown, true, "the next pixel crossed the shifted threshold");
+});
+
+test("a clamp during pending reading does not count as the reader moving up", () => {
+  for (const clamp of [h => h.clearStream(), h => h.setClient(h.L.client + 40)]) {
+    const h = createHarness();
+    h.stream(200);
+    h.settleAll();
+    h.wheel(-1);
+    h.frame();
+    const before = h.top;
+    clamp(h);
+    assert(h.top < before - 2);
+    assert.equal(h.gap, 0);
+    h.frame();
+    h.stream(100);
+    h.frames(2);
+    assert.equal(h.mode, "reading");
+    assert(h.gap > 2);
+    assert.equal(h.btnShown, false);
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+  }
+});
+
+test("a viewport clamp and live growth before the same scroll event preserve pending reading", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-1);
+  h.frame();
+  const before = h.top;
+  h.setClient(h.L.client + 40);
+  assert(h.top < before - 2);
+  h.stream(100);
+  h.frames(2);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.gap, 100);
+  assert.equal(h.btnShown, false);
+  h.settleAll();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+});
+
+test("release or reveal re-arms pending reading after the quiet timer has given up", () => {
+  const holds = [
+    [h => h.pointerdown(h.rows.e19, 40), h => h.pointerup()],
+    [h => h.hide(), h => h.show()],
+  ];
+  for (const [hold, resume] of holds) {
+    const h = createHarness();
+    h.settleAll();
+    h.wheel(-1);
+    h.frame();
+    h.stream(100);
+    h.frames(2);
+    hold(h);
+    h.settleAll();
+    assert.equal(h.L.timers.length, 0, "the quiet timer ran while the pane was held");
+    assert.equal(h.mode, "reading");
+    assert(h.gap > 2);
+    assert.equal(h.btnShown, false);
+    resume(h);
+    assert.equal(h.mode, "reading", "recovery should run via the re-armed timer");
+    h.settleAll();
+    assert.equal(h.mode, "follow");
+    assert.equal(h.gap, 0);
+  }
+});
+
 test("touch drag down, ArrowUp, PageUp and Home all leave FOLLOW; typing in a field does not", () => {
   for (const key of ["ArrowUp", "PageUp", "Home"]) {
     for (const target of [null, { tagName: "BODY" }, { tagName: "HTML" }]) {
@@ -133,6 +262,25 @@ test("a shrink clamp's late scroll event does not unstick FOLLOW", () => {
   assert.equal(h.gap, 0);
 });
 
+test("the open observer queues a pin when a disclosure clamps and regrows before scroll dispatch", () => {
+  const h = createHarness();
+  h.stream(100);
+  h.settleAll();
+  const bottom = h.max;
+  h.clearStream();
+  h.stream(100);
+  assert.equal(h.max, bottom);
+  assert.equal(h.gap, 100);
+  h.notifyMutation(h.live, { type: "attributes", attributeName: "class" });
+  assert.equal(h.L.raf.length, 0);
+  h.notifyMutation(h.live, { type: "attributes", attributeName: "open" });
+  assert.equal(h.L.raf.length, 1);
+  h.frame();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+  assert.equal(h.btnShown, false);
+});
+
 test("READING keeps its anchor still when a row above it changes height", () => {
   const h = reading();
   const key = h.viewportKey(), before = h.topOf(key);
@@ -186,12 +334,12 @@ test("a removal-only mutation (no observed node resizes) still compensates in RE
   const key = h.viewportKey(), before = h.topOf(key);
   const gone = h.entries.children[0];
   h.entries.children.splice(0, 1); gone.parentNode = null; // no clamp(), no layout flag: only the mutation tells
-  h.L.mo.forEach((cb) => cb([{ removedNodes: [gone], addedNodes: [] }]));
+  h.notifyMutation(h.entries.parentNode, { type: "childList", removedNodes: [gone] });
   h.frames(2);
   assert.equal(h.topOf(key), before, "the reader's row did not move");
   const f = createHarness(); f.settleAll();
   f.entries.children.splice(0, 1);
-  f.L.mo.forEach((cb) => cb([{ removedNodes: [{}], addedNodes: [] }]));
+  f.notifyMutation(f.entries.parentNode, { type: "childList", removedNodes: [{}] });
   f.frames(2);
   assert.equal(f.gap, 0);
   assert.equal(f.mode, "follow");
@@ -419,10 +567,10 @@ test("the resize observer watches the boxes inside the display:contents regions 
   const seen = h.L.observed;
   assert.equal(seen.has(h.convo) && seen.has(h.entries) && seen.has(h.live), true, "the .centries and .clive boxes are observed");
   const box2 = h.entries.parentNode.appendChild(Object.assign(Object.create(Object.getPrototypeOf(h.entries)), h.entries, { children: [], parentNode: h.entries.parentNode }));
-  h.L.mo.forEach((cb) => cb([])); // the region's childList mutation
+  h.notifyMutation(h.entries.parentNode, { type: "childList" });
   assert.equal(seen.has(box2), true, "a child added by a swap is observed");
   h.entries.parentNode.children.splice(h.entries.parentNode.children.indexOf(box2), 1);
-  h.L.mo.forEach((cb) => cb([]));
+  h.notifyMutation(h.entries.parentNode, { type: "childList" });
   assert.equal(seen.has(box2), false, "a removed child is no longer observed");
 });
 

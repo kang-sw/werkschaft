@@ -174,17 +174,21 @@ const entry = async (f, tag) => {
     await checkFollow('live turn clamp followed by regrowth');
 
     // The new stream data must reach the DOM while a one-pixel wheel is still
-    // in the recovery window. The old test waited for FOLLOW before publishing.
+    // in the recovery window. Freeze Date while the real stream and frames run.
     await f.locator('#convo').hover();
+    const jitterAt = Date.now();
+    await page.clock.setFixedTime(jitterAt);
     await page.mouse.wheel(0, -1);
     await mode(f, 'reading');
-    const jitterAt = await f.evaluate(() => performance.now());
     const jitter = await geometry(f);
     assert(jitter.gap >= 0 && jitter.gap <= 2, JSON.stringify(jitter));
     await call('stage=growth');
-    const rendered = await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-growth') && document.getElementById('convo').dataset.scroll);
-    assert.equal(await rendered.jsonValue(), 'reading', 'the update arrived during the quiet window');
-    await f.waitForFunction(t => performance.now() - t > 450, jitterAt);
+    await f.waitForFunction(() => document.getElementById('r-convlive').textContent.includes('TAIL-growth'));
+    await frames(f);
+    const pending = await geometry(f);
+    assert(pending.mode === 'reading' && pending.gap > 2 && !pending.jump, JSON.stringify(pending));
+    await page.clock.setSystemTime(Math.max(Date.now(), jitterAt + 1000));
+    await mode(f, 'follow');
     await checkFollow('live reply arrives during wheel jitter recovery');
     assert.deepEqual(regressions, [], 'live update lost bottom-follow');
 
