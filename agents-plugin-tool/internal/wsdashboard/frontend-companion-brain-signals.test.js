@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function load(names) {
   const win = { WsCompanion: {} };
-  const ctx = vm.createContext({ window: win, setTimeout, clearTimeout });
+  const ctx = vm.createContext({ window: win, setTimeout, clearTimeout, performance });
   for (const name of names) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), ctx);
   }
@@ -79,4 +79,31 @@ test("lifecycle wires the reflex signal handler to the stage receiveSignal", () 
   assert.match(lifecycle, /reflex\?\.setSignalHandler\?\.\(/);
   assert.match(lifecycle, /shCompanion\?\.receiveSignal\?\.\(signal\)/);
   assert.match(stage, /receiveSignal: signals\.receiveSignal/);
+});
+
+test("keyed gate keeps same-source rapid resumed-turn subagent.done but collapses a cross-source echo", () => {
+  const { signalKeyedGate } = load(["stage-signals"]);
+  const gate = signalKeyedGate();
+  const sig = (token, source) => ({ kind: "subagent.done", token, source, rid: "b" });
+  assert.equal(gate.duplicate(sig("subagent.done:b:c", "brain"), 0), false);
+  assert.equal(gate.duplicate(sig("subagent.done:b:c", "brain"), 500), false);
+  assert.equal(gate.duplicate(sig("subagent.done:b:c:1", "frame"), 600), true);
+  assert.equal(gate.duplicate(sig("subagent.done:b:z:1", "frame"), 0), false);
+  assert.equal(gate.duplicate(sig("subagent.done:b:z:2", "frame"), 400), false);
+});
+
+test("receiveSignal fires the runner once per keyed event and wakes the VRM loop", () => {
+  const C = load(["stage-signals"]);
+  const fired = [];
+  let marks = 0, schedules = 0;
+  const S = {
+    guards: {}, state: { routeKind: "session" }, posture: { activity: "idle" }, now: 0, lastBusy: 0,
+    runner: { fire: (kind, now, guards, signal) => fired.push(kind + "|" + signal.source), preferFrame() {} },
+    pairs: { observe: () => false }
+  };
+  const api = C.stageSignals.create(S, { isVrm: () => false, markVrmActivity: () => { marks++; }, schedule: () => { schedules++; } });
+  api.receiveSignal({ kind: "mail.send", token: "mail.send:b:e1", rid: "b", source: "brain" });
+  api.receiveSignal({ kind: "mail.send", token: "mail.send:b:e1", rid: "b", source: "frame" });
+  assert.equal(fired.join(","), "mail.send|brain");
+  assert.ok(marks >= 1 && schedules >= 1);
 });

@@ -151,3 +151,78 @@ func TestCompanionBrainMailAndSubagentSSEWithoutLLM(t *testing.T) {
 		t.Fatalf("keyed SSE = %v", got)
 	}
 }
+
+func TestCompanionBrainSubagentKeyIsRelayCanonicalAndEndUnknownSilent(t *testing.T) {
+	var w companionWatch
+	w.observeBrain(&wslive.Snapshot{})
+	w.observeBrain(&wslive.Snapshot{Agents: []wslive.Agent{{ID: "pi:child1", ReplyID: "child1", Status: wslive.StatusRunning}, {ID: "u", Status: wslive.StatusRunning}}})
+	if len(w.keyed) != 2 || w.keyed[0] != (companionKeyedEvent{companionBrainSubagentSpawn, "child1"}) || w.keyed[1].key != "u" {
+		t.Fatalf("spawn keys = %v", w.keyed)
+	}
+	w.observeBrain(&wslive.Snapshot{Agents: []wslive.Agent{
+		{ID: "pi:child1", ReplyID: "child1", Status: wslive.StatusDone},
+		{ID: "u", Status: wslive.StatusDone, EndUnknown: true},
+	}})
+	if len(w.keyed) != 1 || w.keyed[0] != (companionKeyedEvent{companionBrainSubagentDone, "child1"}) {
+		t.Fatalf("done keys = %v", w.keyed)
+	}
+}
+
+// Mail written without slot.RingAppended (nudge lane, LeadMailbox.Drain +
+// agentChanged) and a multi-entry first append after snapshot seeding.
+func TestCompanionBrainMailViaNotifyAndMultiEntryFirstAppend(t *testing.T) {
+	f := startPageFixture(t, func(*DaemonOptions) {})
+	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
+	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})
+	rail := openSSE(t, f.base+"/rail/events")
+	collect(rail)
+	f.d.SetCompanionBrainReplyID("notifybrain")
+	defer f.d.SetCompanionBrainReplyID("")
+	slot, ok := f.d.OpenHostedSlot(SessionDir(f.dir, "notifybrain"))
+	if !ok {
+		t.Fatal("OpenHostedSlot failed")
+	}
+	defer slot.Close()
+	dir := wslive.RingDir(SessionDir(f.dir, "notifybrain"))
+	if err := wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingMail, Direction: wslive.MailRecv, Title: "history"}}); err != nil {
+		t.Fatal(err)
+	}
+	slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: 1, Lead: wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}}})
+	collect(rail)
+
+	// Two entries in one append, announced only by the nudge lane.
+	if err := wslive.AppendRing(dir, []wslive.RingEntry{
+		{Kind: wslive.RingMail, Direction: wslive.MailSent, Title: "a"},
+		{Kind: wslive.RingMail, Direction: wslive.MailRecv, Title: "b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.NotifySessionChange(f.d.dir, NudgeBody{ReplyID: "notifybrain"})
+	// A drain announced by agentChanged, plus a repeat that must not refire.
+	if err := wslive.AppendRing(dir, []wslive.RingEntry{{Kind: wslive.RingMail, Direction: wslive.MailRecv, Title: "c"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.d.agentChanged("notifybrain", "")
+	f.d.agentChanged("notifybrain", "")
+	f.d.NotifySessionChange(f.d.dir, NudgeBody{ReplyID: "notifybrain"})
+	slot.RingAppended()
+
+	events, _ := collect(rail)
+	var kinds []string
+	for _, ev := range events {
+		if ev.name != companionBrainEvent {
+			continue
+		}
+		var st CompanionBrainStateEvent
+		if err := json.Unmarshal([]byte(ev.data), &st); err != nil {
+			t.Fatal(err)
+		}
+		if strings.HasPrefix(st.Kind, "brain_mail_") {
+			kinds = append(kinds, st.Kind)
+		}
+	}
+	want := []string{companionBrainMailSend, companionBrainMailRecv, companionBrainMailRecv}
+	if !slices.Equal(kinds, want) {
+		t.Fatalf("mail kinds = %v, want %v", kinds, want)
+	}
+}

@@ -159,6 +159,15 @@ const (
 
 type companionKeyedEvent struct{ kind, key string }
 
+// brainAgentKey is the agent's relay-canonical key: the viewed-session relay
+// names a child by replyId when it has one (a pi child's ID is "pi:<replyId>").
+func brainAgentKey(a wslive.Agent) string {
+	if a.ReplyID != "" {
+		return a.ReplyID
+	}
+	return a.ID
+}
+
 func brainAgentEnded(status string) bool {
 	return status == wslive.StatusDone || status == wslive.StatusFailed
 }
@@ -200,17 +209,19 @@ func (w *companionWatch) observeBrain(snap *wslive.Snapshot) []string {
 	subagentChanged := false
 	w.keyed = nil
 	for _, a := range snap.Agents {
-		curAgents[a.ID] = a.Status
+		key := brainAgentKey(a)
+		curAgents[key] = a.Status
 		if seeded {
-			prev, ok := w.agents[a.ID]
+			prev, ok := w.agents[key]
 			if !ok || prev != a.Status {
 				subagentChanged = true
 			}
 			if !ok {
-				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentSpawn, a.ID})
+				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentSpawn, key})
 			}
-			if (!ok || prev == wslive.StatusRunning) && brainAgentEnded(a.Status) {
-				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentDone, a.ID})
+			// An EndUnknown row is not a known finish; the relay skips it too.
+			if (!ok || prev == wslive.StatusRunning) && brainAgentEnded(a.Status) && !a.EndUnknown {
+				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentDone, key})
 			}
 		}
 	}
@@ -244,11 +255,24 @@ func (d *Daemon) directorObserveBrainSnapshot(replyID string, snap *wslive.Snaps
 		return
 	}
 	c := &d.director
+	// Seed the ring cursor from RAM before the first snapshot so the first live
+	// append inspects every record after it, not only the newest one.
+	var seedRing []wslive.RingRecord
+	seedPinned := wslive.RingPinned(wslive.RingDir(SessionDir(d.dir, replyID)))
+	if seedPinned {
+		seedRing = d.companionRing(replyID)
+	}
 	c.mu.Lock()
 	if c.brainWatch.sessionID != replyID {
 		c.resetBrainWatchLocked(replyID)
 	}
 	seeded := c.brainWatch.seeded
+	if !seeded && !c.brainWatch.ringSeeded && seedPinned {
+		c.brainWatch.ringSeeded = true
+		if len(seedRing) > 0 {
+			c.brainWatch.lastRingID = seedRing[len(seedRing)-1].Name
+		}
+	}
 	triggers := c.brainWatch.observeBrain(snap)
 	keyed := c.brainWatch.keyed
 	if isPuppeteerSelfSnapshot(snap) {
@@ -270,6 +294,22 @@ func (d *Daemon) directorObserveBrainSnapshot(replyID string, snap *wslive.Snaps
 // of tab focus, classifying new user/reply/error records while dropping
 // self-originated Puppeteer markers.
 func (d *Daemon) directorObserveBrainRing(replyID string) {
+	d.observeBrainRing(replyID, false)
+}
+
+// directorNotifyBrainRing is the nudge/agent-write hook: mail written without
+// a slot RingAppended (mailbox.send via the nudge lane, LeadMailbox.Drain)
+// still reaches the Brain observer. It is a pure RAM read, only acts for the
+// registered Brain session, and does nothing (not even an idle-timer reset)
+// when no ring record is new; lastRingID dedupes against RingAppended.
+func (d *Daemon) directorNotifyBrainRing(replyID string) {
+	if d == nil || replyID == "" || replyID != d.CompanionBrainReplyID() {
+		return
+	}
+	d.observeBrainRing(replyID, true)
+}
+
+func (d *Daemon) observeBrainRing(replyID string, quiet bool) {
 	if !d.companion.current().config.Enabled {
 		return
 	}
@@ -281,7 +321,11 @@ func (d *Daemon) directorObserveBrainRing(replyID string) {
 	}
 	var newRecords []wslive.RingRecord
 	if len(ring) > 0 {
-		if !c.brainWatch.ringSeeded {
+		if !c.brainWatch.ringSeeded && quiet {
+			// Never seed from the newest record on a notify: it may be old.
+			c.brainWatch.ringSeeded = true
+			c.brainWatch.lastRingID = ring[len(ring)-1].Name
+		} else if !c.brainWatch.ringSeeded {
 			c.brainWatch.ringSeeded = true
 			c.brainWatch.lastRingID = ring[len(ring)-1].Name
 			// RingAppended runs right after one new entry is appended; inspect
@@ -300,6 +344,10 @@ func (d *Daemon) directorObserveBrainRing(replyID string) {
 			}
 			c.brainWatch.lastRingID = ring[len(ring)-1].Name
 		}
+	}
+	if quiet && len(newRecords) == 0 {
+		c.mu.Unlock()
+		return
 	}
 	var triggers []string
 	var keyed []companionKeyedEvent

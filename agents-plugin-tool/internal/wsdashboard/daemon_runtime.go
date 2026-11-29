@@ -72,6 +72,9 @@ func (d *Daemon) agentChanged(replyID, _ string) {
 		return
 	}
 	d.invalidateSnapshot(replyID)
+	// Mail a hosted Brain claims (LeadMailbox.Drain) is appended to the ring
+	// without a slot hand-off; this write hook is where the director sees it.
+	d.directorNotifyBrainRing(replyID)
 	if d.index != nil {
 		// The runner changes live stores, not ws-mcp's record/board/mailbox.
 		d.index.RereadLive(replyID)

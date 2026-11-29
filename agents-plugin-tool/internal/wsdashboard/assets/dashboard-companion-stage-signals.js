@@ -129,8 +129,10 @@
         if (typeof signal.token !== "string" || !signal.token) return false;
         const token = kind === "subagent.done" && signal.source === "frame" ? signal.token.replace(/:\d+$/, "") : signal.token;
         const prior = seen.get(token);
-        if (prior !== undefined && (mail || now - prior < 10000)) return true;
-        seen.set(token, now);
+        // Same-source repeats are distinct events (a resumed turn finishing
+        // again); only a cross-source echo collapses. Mail keys are unique.
+        if (prior !== undefined && (mail || prior.source !== signal.source && now - prior.at < 10000)) return true;
+        seen.set(token, { at: now, source: signal.source });
         if (seen.size > 128) seen.delete(seen.keys().next().value);
         return false;
       }
@@ -295,6 +297,8 @@
       if (S.pairs.observe(signal, performance.now())) {
         if (signal.source === "frame") S.runner.preferFrame(signal);
       } else fire(signal.kind, signal);
+      deps.markVrmActivity();
+      deps.schedule();
     }
 
     function reset(id, switched) {
