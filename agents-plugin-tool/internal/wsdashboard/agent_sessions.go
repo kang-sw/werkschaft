@@ -289,22 +289,17 @@ func (s agentSessions) ReadSession(reg Registration) (SessionData, bool, error) 
 	return s.readSession(reg, nil)
 }
 
-// ReadSessionSweep serves periodic Index.Refresh() sweeps without forcing
-// snapshot cache invalidation and forwards the sweep context to inner sources
-// that support SweepSessionSource.
+// ReadSessionSweep serves periodic Index.Refresh() sweeps and forwards the
+// sweep context to inner sources that support SweepSessionSource.
 func (s agentSessions) ReadSessionSweep(reg Registration, sweep *RefreshSweep) (SessionData, bool, error) {
 	return s.readSession(reg, sweep)
 }
 
 func (s agentSessions) readSession(reg Registration, sweep *RefreshSweep) (SessionData, bool, error) {
-	if sweep == nil {
-		// This is an authoritative explicit read (Nudge/Reread/RefreshSession),
-		// already coalesced under its lane, not a presentation read. Refresh the
-		// daemon's snapshot owner even for leads whose fingerprint uses the inner
-		// source's separate cache: one nudge must not disappear behind either
-		// owner's presentation TTL.
-		s.snaps.Invalidate(s.dir, reg.ReplyID)
-	}
+	// Authoritative and 5-minute safety-sweep reads both invalidate the daemon's
+	// snapshot owner so unnudged external edits are never hidden behind a
+	// prior read's FileCache TTL.
+	s.snaps.Invalidate(s.dir, reg.ReplyID)
 	if s.hosted != nil && s.hosted(reg.ReplyID) {
 		wslive.SyncExternalRing(wslive.RingDir(SessionDir(s.dir, reg.ReplyID)))
 	} else if s.onNonHostedRead != nil {

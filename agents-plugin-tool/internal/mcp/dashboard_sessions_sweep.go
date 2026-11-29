@@ -34,17 +34,15 @@ func (src *DashboardSessionSource) ReadSession(reg wsdashboard.Registration) (ws
 	return src.readSession(reg, nil)
 }
 
-// ReadSessionSweep serves periodic Index.Refresh() safety sweeps without
-// invalidating presentation caches (relying on FileCache TTL + metadata checks)
-// and deduplicates shared per-project ticket directory scans across the sweep.
+// ReadSessionSweep serves periodic Index.Refresh() safety sweeps while
+// preserving per-session cache invalidation and deduplicating shared
+// per-project ticket directory scans across the sweep.
 func (src *DashboardSessionSource) ReadSessionSweep(reg wsdashboard.Registration, sweep *wsdashboard.RefreshSweep) (wsdashboard.SessionData, bool, error) {
 	return src.readSession(reg, sweep)
 }
 
 func (src *DashboardSessionSource) readSession(reg wsdashboard.Registration, sweep *wsdashboard.RefreshSweep) (wsdashboard.SessionData, bool, error) {
-	if sweep == nil {
-		src.invalidateSession(reg)
-	}
+	src.invalidateSession(reg)
 	if src.nonLiveRead != nil {
 		src.nonLiveRead("record")
 		src.nonLiveRead("board")
@@ -134,11 +132,11 @@ func boardPrint(h io.Writer, key string, record sessionRecord, replyID string, r
 func boardPrintWithSweep(h io.Writer, key string, record sessionRecord, replyID string, replies wsmailbox.ReplyStore, repliesOK bool, sweep *wsdashboard.RefreshSweep) {
 	fmt.Fprintf(h, "\x00board\x00%s", boardMemoBase(key, record, "", nil, replyPrint(replies, repliesOK, replyID)))
 	if sweep != nil {
-		printed := sweep.Memo("ticketBoard:"+filepath.Clean(record.Root), func() any {
+		printed := sweep.MemoString("ticketBoard:"+filepath.Clean(record.Root), func() string {
 			var b strings.Builder
 			ticketBoardPrint(&b, record.Root)
 			return b.String()
-		}).(string)
+		})
 		io.WriteString(h, printed)
 		return
 	}

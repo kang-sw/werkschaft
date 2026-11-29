@@ -20,6 +20,7 @@ const (
 	snapshotFlushStream
 	snapshotFlushHeartbeat
 	snapshotFlushForce
+	snapshotFlushClose
 )
 
 // streamSnapshotEvent reports whether ev is a high-frequency streaming delta
@@ -33,11 +34,11 @@ func streamSnapshotEvent(ev wslive.Event) bool {
 		(ev.Kind == wslive.KindAgent && (ev.AgentID == "" || len(ev.Batches) > 0))
 }
 
-func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) {
+func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) bool {
 	if w.batch {
 		// The batch's closing write goes instead (endBatch).
 		w.batchChanged = true
-		return
+		return false
 	}
 	if w.beforeSnapshot != nil {
 		w.beforeSnapshot()
@@ -48,13 +49,20 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) {
 	if w.diskHold {
 		// Pending output-rate evidence waits too: it goes with the first
 		// write after the hold.
-		return
+		return false
 	}
 	disk := snap.ForDisk()
 	disk.UpdatedAt = 0
 	content, err := json.Marshal(disk)
 	if err == nil && w.shouldSkipDiskSnapshot(mode, now, content) {
-		return
+		if w.currentSlot() == nil {
+			if bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil {
+				w.streamPending = false
+			} else if mode == snapshotFlushStream {
+				w.streamPending = true
+			}
+		}
+		return false
 	}
 	var raw []byte
 	if err == nil {
@@ -75,6 +83,7 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) {
 		}
 		raw, err = json.Marshal(disk)
 	}
+	wrote := false
 	if err == nil {
 		err = w.withOwner(func() error {
 			// The extra file goes first: a snapshot that names coverage never
@@ -85,7 +94,8 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) {
 			if err := w.writeSnapshotFile(wslive.SnapshotPath(w.dir), raw, 0o644); err != nil {
 				return err
 			}
-			w.lastSnapshot, w.lastDiskAt = content, now
+			wrote = true
+			w.lastSnapshot, w.lastDiskAt, w.streamPending = content, now, false
 			if w.pendingOutputRate != nil {
 				if err := w.outputRates.Append(w.pendingOutputRate); err != nil {
 					return err
@@ -98,9 +108,13 @@ func (w *liveWriter) flushSnapshot(mode snapshotFlushMode) {
 	if err != nil {
 		fmt.Fprintf(w.log, "agent %s: snapshot write: %v\n", w.st.ReplyID(), err)
 	}
+	return wrote
 }
 
 func (w *liveWriter) shouldSkipDiskSnapshot(mode snapshotFlushMode, now time.Time, content []byte) bool {
+	if mode == snapshotFlushClose {
+		return false
+	}
 	unchanged := bytes.Equal(content, w.lastSnapshot) && w.pendingOutputRate == nil
 	if w.currentSlot() != nil {
 		if mode == snapshotFlushForce {

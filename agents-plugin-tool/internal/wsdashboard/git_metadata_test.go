@@ -335,7 +335,7 @@ func TestGitStampCacheSharesCommonWalkAcrossLinkedWorktreesAndRail(t *testing.T)
 	}
 	t.Setenv("GIT_DIR", "")
 
-	// Advancing past 15s TTL expires the common entry; errors are never cached.
+	// Advancing past TTL expires the common entry; errors are never cached.
 	now = now.Add(gitStampCacheTTL)
 	failNext = true
 	if _, err := cache.probe(mainDir); err == nil {
@@ -358,8 +358,10 @@ func TestGitStampCacheForcedProbeBypassesAndUpdatesGeneration(t *testing.T) {
 	now := time.Unix(1700000000, 0)
 	startedGen0 := make(chan struct{})
 	releaseGen0 := make(chan struct{})
+	joinedGen0 := make(chan struct{})
 	cache := newGitStampCache()
 	cache.now = func() time.Time { return now }
+	cache.onWait = func() { close(joinedGen0) }
 
 	var callCount int
 	var mu sync.Mutex
@@ -390,8 +392,7 @@ func TestGitStampCacheForcedProbeBypassesAndUpdatesGeneration(t *testing.T) {
 		stampCh <- s
 		errCh <- err
 	}()
-	// Let the second caller enter singleflight wait before forcing.
-	time.Sleep(15 * time.Millisecond)
+	<-joinedGen0
 
 	// Forced probe bypasses the in-flight gen-0 call and advances generation.
 	freshStamp, err := cache.probeFresh(mainDir)
@@ -416,5 +417,62 @@ func TestGitStampCacheForcedProbeBypassesAndUpdatesGeneration(t *testing.T) {
 	}
 	if !strings.HasSuffix(cachedStamp, ":fresh-common-gen1") {
 		t.Fatalf("stale gen-0 flight overwrote cache: got %q", cachedStamp)
+	}
+}
+
+func TestGitStampCachePanicUnblocksWaiterAndPrunesExpired(t *testing.T) {
+	mainDir, linkedDir, commonDir := makeLinkedWorktreeFixture(t)
+	now := time.Unix(1700000000, 0)
+	started := make(chan struct{})
+	joined := make(chan struct{})
+	release := make(chan struct{})
+
+	cache := newGitStampCache()
+	cache.now = func() time.Time { return now }
+	cache.onWait = func() { close(joined) }
+	cache.readCommon = func(string) (string, error) {
+		close(started)
+		<-release
+		panic("injected walk panic")
+	}
+
+	panicErr := make(chan any, 1)
+	go func() {
+		defer func() { panicErr <- recover() }()
+		_, _ = cache.probe(mainDir)
+	}()
+	<-started
+
+	waiterErr := make(chan error, 1)
+	go func() {
+		_, err := cache.probe(linkedDir)
+		waiterErr <- err
+	}()
+	<-joined
+	close(release)
+
+	if p := <-panicErr; p == nil {
+		t.Fatal("expected panic to propagate to caller")
+	}
+	if err := <-waiterErr; err == nil {
+		t.Fatal("waiter received nil error on panicked singleflight")
+	}
+
+	// Verify expired entries are pruned when a new entry is inserted.
+	cache.onWait = nil
+	cache.readCommon = commonGitMetadataStamp
+	if _, err := cache.getCommon(commonDir, false); err != nil {
+		t.Fatal(err)
+	}
+	otherCommon := t.TempDir()
+	now = now.Add(gitStampCacheTTL)
+	if _, err := cache.getCommon(otherCommon, false); err != nil {
+		t.Fatal(err)
+	}
+	cache.mu.Lock()
+	remaining := len(cache.entries)
+	cache.mu.Unlock()
+	if remaining != 1 {
+		t.Fatalf("expired entry was not pruned on insert: entries=%d, want 1", remaining)
 	}
 }

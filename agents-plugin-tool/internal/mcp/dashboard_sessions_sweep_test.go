@@ -91,4 +91,51 @@ func TestSweepTicketBoardPrintDeduplicatesPerProjectRoot(t *testing.T) {
 	if got != 2 {
 		t.Fatalf("sweep ticketBoardPrint read_dir = %d across 5 sessions on 1 project root, want 2", got)
 	}
+
+	// Sweep and explicit ReadSession must produce identical fingerprints.
+	sweep := &wsdashboard.RefreshSweep{}
+	for _, reg := range regs {
+		explicitData, ok, err := src.ReadSession(reg)
+		if err != nil || !ok {
+			t.Fatalf("ReadSession(%s): ok=%v err=%v", reg.ReplyID, ok, err)
+		}
+		sweepData, ok, err := src.ReadSessionSweep(reg, sweep)
+		if err != nil || !ok {
+			t.Fatalf("ReadSessionSweep(%s): ok=%v err=%v", reg.ReplyID, ok, err)
+		}
+		if explicitData.NonLiveFingerprint != sweepData.NonLiveFingerprint || explicitData.Fingerprint != sweepData.Fingerprint {
+			t.Fatalf("fingerprint mismatch for %s: explicit=%+v sweep=%+v", reg.ReplyID, explicitData, sweepData)
+		}
+	}
+
+	// A post-sweep ticket change must be detected on the very next safety sweep
+	// even within the FileCache TTL (cache invalidation is preserved on sweeps).
+	if err := os.WriteFile(filepath.Join(f.root, "ai-docs", "tickets", "ready", "261129-feat-added.md"), []byte("# new\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	beforeRev := map[string]uint64{}
+	beforePrint := map[string]string{}
+	for _, reg := range regs {
+		s, ok := idx.Session(reg.ReplyID)
+		if !ok {
+			t.Fatalf("missing session %s before ticket change", reg.ReplyID)
+		}
+		beforeRev[reg.ReplyID] = s.Rev
+		src.mu.Lock()
+		beforePrint[reg.ReplyID] = src.prints[reg.ReplyID]
+		src.mu.Unlock()
+	}
+	idx.Refresh()
+	for _, reg := range regs {
+		s, ok := idx.Session(reg.ReplyID)
+		if !ok {
+			t.Fatalf("missing session %s after ticket change", reg.ReplyID)
+		}
+		src.mu.Lock()
+		afterPrint := src.prints[reg.ReplyID]
+		src.mu.Unlock()
+		if s.Rev <= beforeRev[reg.ReplyID] || afterPrint == beforePrint[reg.ReplyID] {
+			t.Fatalf("session %s did not update after post-sweep ticket change: rev %d->%d print %q->%q", reg.ReplyID, beforeRev[reg.ReplyID], s.Rev, beforePrint[reg.ReplyID], afterPrint)
+		}
+	}
 }

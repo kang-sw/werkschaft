@@ -81,7 +81,7 @@ func TestDashboardDrainingBoardRetainsIndexAndCaches(t *testing.T) {
 	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	idx.RefreshSession(reg.ReplyID)
+	idx.Refresh()
 	if _, ok := idx.Session(reg.ReplyID); ok {
 		t.Fatal("identity mismatch retained stale session")
 	}

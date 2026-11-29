@@ -66,9 +66,8 @@ type LiveSessionSource interface {
 }
 
 // SweepSessionSource is an optional SessionSource used during Index.Refresh()
-// sweeps. Unlike explicit ReadSession calls (Nudge/Reread/RefreshSession),
-// sweep reads skip redundant presentation cache invalidation and share
-// sweep-scoped memos.
+// sweeps so sessions share sweep-scoped memos while keeping each session's
+// cache invalidation on the safety backstop.
 type SweepSessionSource interface {
 	ReadSessionSweep(reg Registration, sweep *RefreshSweep) (SessionData, bool, error)
 }
@@ -77,12 +76,12 @@ type SweepSessionSource interface {
 // Index.Refresh() safety sweep and discarded when the sweep finishes.
 type RefreshSweep struct {
 	mu   sync.Mutex
-	memo map[string]any
+	memo map[string]string
 }
 
-// Memo returns the cached value for key within this sweep, computing it once
-// with build on the first request.
-func (s *RefreshSweep) Memo(key string, build func() any) any {
+// MemoString returns the cached string for key within this sweep, computing it
+// once with build on the first request.
+func (s *RefreshSweep) MemoString(key string, build func() string) string {
 	if s == nil {
 		return build()
 	}
@@ -95,7 +94,7 @@ func (s *RefreshSweep) Memo(key string, build func() any) any {
 	val := build()
 	s.mu.Lock()
 	if s.memo == nil {
-		s.memo = map[string]any{}
+		s.memo = map[string]string{}
 	}
 	if existing, ok := s.memo[key]; ok {
 		s.mu.Unlock()

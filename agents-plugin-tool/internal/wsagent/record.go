@@ -572,6 +572,8 @@ type liveWriter struct {
 	// records that a held change needs the closing write, batchWake that a
 	// held ring append owes file-only readers a wake after it. Loop-owned.
 	batch, batchChanged, batchWake bool
+	// streamPending tracks a file-only streaming delta skipped by throttling.
+	streamPending bool
 	// runningNativeAgents mirrors the count of running host-native subagent
 	// rows (AgentKind == "") currently in st for lock-free reads off the
 	// conversation loop.
@@ -606,8 +608,8 @@ func (w *liveWriter) endBatch(force bool) bool {
 	if !changed && !force {
 		return false
 	}
-	w.writeSnapshot()
-	if changed && w.wake != nil && (wake || w.currentSlot() == nil) {
+	wrote := w.writeSnapshot()
+	if changed && w.wake != nil && (wake || (w.currentSlot() == nil && wrote)) {
 		w.wake()
 	}
 	return true
@@ -917,16 +919,17 @@ func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, 
 		w.publishSnapshot(w.st.Snapshot(w.now().UnixMilli()))
 		return true
 	}
+	wrote := false
 	if kind == wslive.KindTurnEnd {
-		w.forceSnapshot()
+		wrote = w.forceSnapshot()
 	} else if !ringAppended && stream {
-		w.writeStreamSnapshot()
+		wrote = w.writeStreamSnapshot()
 	} else {
-		w.writeSnapshot()
+		wrote = w.writeSnapshot()
 	}
 	// A file-only reader must see the new snapshot before its ring wake;
 	// there is no later Publish wake on that path to correct an early read.
-	if w.wake != nil && (ringAppended || w.currentSlot() == nil) {
+	if w.wake != nil && (ringAppended || (w.currentSlot() == nil && wrote)) {
 		w.wake()
 	}
 	return true
@@ -967,15 +970,22 @@ func (w *liveWriter) holdOutputRate(rate *wslive.OutputRate) {
 	w.pendingOutputRate = &copy
 }
 
-func (w *liveWriter) writeSnapshot() { w.flushSnapshot(snapshotFlushImmediate) }
+func (w *liveWriter) writeSnapshot() bool { return w.flushSnapshot(snapshotFlushImmediate) }
 
-func (w *liveWriter) writeStreamSnapshot() { w.flushSnapshot(snapshotFlushStream) }
+func (w *liveWriter) writeStreamSnapshot() bool { return w.flushSnapshot(snapshotFlushStream) }
 
 // Only file-only writers need a disk heartbeat. Hosted liveness stays in RAM.
-func (w *liveWriter) heartbeatSnapshot() { w.flushSnapshot(snapshotFlushHeartbeat) }
+func (w *liveWriter) heartbeatSnapshot() bool {
+	hadPending := w.streamPending
+	wrote := w.flushSnapshot(snapshotFlushHeartbeat)
+	if wrote && hadPending && w.wake != nil && w.currentSlot() == nil {
+		w.wake()
+	}
+	return wrote
+}
 
-// Turn end and shutdown are recovery boundaries, even inside the disk interval.
-func (w *liveWriter) forceSnapshot() { w.flushSnapshot(snapshotFlushForce) }
+// Turn end is a recovery boundary, even inside the disk interval.
+func (w *liveWriter) forceSnapshot() bool { return w.flushSnapshot(snapshotFlushForce) }
 
 // writeExtra writes the session's extra file (wslive.SnapshotExtra) when its
 // content differs from what the file holds: the coverage mark with a
@@ -1032,12 +1042,15 @@ func (w *liveWriter) closeSlot() {
 	defer func() { _ = w.outputRates.Close() }()
 	slot := w.currentSlot()
 	if slot == nil {
+		if w.streamPending && w.flushSnapshot(snapshotFlushClose) && w.wake != nil {
+			w.wake()
+		}
 		return
 	}
 	if w.owner != nil {
 		w.flushSummaries()
 	}
-	w.forceSnapshot()
+	w.flushSnapshot(snapshotFlushClose)
 	if w.owner != nil {
 		w.summaryStore().SetWake(nil)
 	}

@@ -14,7 +14,7 @@ import (
 )
 
 const gitSafetyInterval = 5 * time.Minute
-const gitStampCacheTTL = 15 * time.Second
+const gitStampCacheTTL = 2 * time.Second
 
 // A suppression hint, never admission authority. The owning reader serializes
 // it; failed probes/reads are not cached. Metadata cannot see every worktree
@@ -267,11 +267,12 @@ type gitStampInFlight struct {
 }
 
 // gitStampCache shares commonGitMetadataStamp walks across linked worktrees
-// and both gitWatcher and railLister for gitStampCacheTTL (15 s). Callers'
+// and both gitWatcher and railLister for gitStampCacheTTL (2 s). Callers'
 // own HEAD/index stay uncached in resolveGitDirs.
 type gitStampCache struct {
 	now        func() time.Time
 	readCommon func(string) (string, error)
+	onWait     func()
 
 	mu       sync.Mutex
 	entries  map[string]gitStampEntry
@@ -307,7 +308,7 @@ func (c *gitStampCache) invalidateCommon(common string) {
 	if c == nil || common == "" {
 		return
 	}
-	key := filepath.Clean(common)
+	key := admissionPathKey(common)
 	c.mu.Lock()
 	c.gen[key]++
 	delete(c.entries, key)
@@ -339,7 +340,7 @@ func (c *gitStampCache) getCommon(common string, fresh bool) (string, error) {
 	if c == nil {
 		return commonGitMetadataStamp(common)
 	}
-	key := filepath.Clean(common)
+	key := admissionPathKey(common)
 	c.mu.Lock()
 	if c.entries == nil {
 		c.entries = map[string]gitStampEntry{}
@@ -360,7 +361,11 @@ func (c *gitStampCache) getCommon(common string, fresh bool) (string, error) {
 		}
 		if flight := c.inflight[key]; flight != nil {
 			done := flight.done
+			onWait := c.onWait
 			c.mu.Unlock()
+			if onWait != nil {
+				onWait()
+			}
 			<-done
 			return flight.stamp, flight.err
 		}
@@ -372,16 +377,42 @@ func (c *gitStampCache) getCommon(common string, fresh bool) (string, error) {
 	c.inflight[key] = flight
 	c.mu.Unlock()
 
-	stamp, err := c.fetchCommon(key)
+	var (
+		stamp string
+		err   error
+		done  bool
+	)
+	defer func() {
+		if done {
+			return
+		}
+		c.mu.Lock()
+		if c.inflight[key] == flight {
+			delete(c.inflight, key)
+		}
+		flight.err = fmt.Errorf("git metadata probe aborted")
+		close(flight.done)
+		c.mu.Unlock()
+	}()
+
+	stamp, err = c.fetchCommon(filepath.Clean(common))
+	now := c.clock()
 
 	c.mu.Lock()
 	if c.inflight[key] == flight {
 		delete(c.inflight, key)
 	}
 	if err == nil && c.gen[key] == flight.gen {
-		c.entries[key] = gitStampEntry{stamp: stamp, at: c.clock()}
+		for k, entry := range c.entries {
+			elapsed := now.Sub(entry.at)
+			if elapsed < 0 || elapsed >= gitStampCacheTTL {
+				delete(c.entries, k)
+			}
+		}
+		c.entries[key] = gitStampEntry{stamp: stamp, at: now}
 	}
 	flight.stamp, flight.err = stamp, err
+	done = true
 	close(flight.done)
 	c.mu.Unlock()
 	return stamp, err
