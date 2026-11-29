@@ -314,3 +314,27 @@ test('macOS restart swaps the bundle and relaunches through the injected hook', 
   assert.equal(relaunched, 1);
   assert.equal(h.record.quits, 1);
 });
+
+// Electron's net.fetch has no opaque-redirect response: with redirect: 'manual'
+// an unfollowed 3xx dies as "Redirect was cancelled". The feed walks GitHub's
+// asset redirects itself, so ShellUpdater keeps Node's fetch (main.cjs passes
+// none) and a net.fetch-shaped fetch would break every redirected asset.
+test('the feed needs Node fetch redirect semantics; ShellUpdater defaults to Node fetch', async (t) => {
+  const key = makeKey();
+  const routes = publish({}, key, '1.3.0');
+  const manifestUrl = f.assetUrl(f.GITHUB, 'v1.3.0', f.MANIFEST), cdn = 'https://objects.githubusercontent.com/m';
+  routes[cdn] = routes[manifestUrl];
+  routes[manifestUrl] = () => new Response(null, { status: 302, headers: { location: cdn } });
+  const nodeLike = fakeFetch(routes);
+  const netLike = async (url, init) => {
+    const response = await nodeLike(url, init);
+    if (init.redirect === 'manual' && response.status >= 300 && response.status < 400) throw new Error('Redirect was cancelled');
+    return response;
+  };
+  const feed = fetch => new f.Feed({ platform: NSIS, fetch, pubkey: key.pubkey, timers: fakeTimers() });
+  assert.equal((await feed(nodeLike).check('stable', '1.2.0')).offer.version, '1.3.0');
+  await assert.rejects(feed(netLike).check('stable', '1.2.0'), /Could not reach the update feed/);
+  const up = new ShellUpdater({ paths: identity.paths(tmp(t)), shellVersion: '1.2.0', platform: 'win32', arch: 'x64',
+    bundleType: 'nsis', env: {}, pubkey: key.pubkey });
+  assert.equal(up.feed.fetch, globalThis.fetch);
+});

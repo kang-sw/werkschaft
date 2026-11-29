@@ -178,6 +178,19 @@ test('cookieDetails: host-only, HttpOnly, strict, with an expiry from maxAge', (
   assert.equal(policy.cookieDetails({ url: PIN, name: 'ws', value: 'v' }).expirationDate, undefined);
 });
 
+// The shell updater's feed walks redirects itself (redirect: 'manual'), which
+// Electron's net.fetch rejects, and RuntimeManager talks to loopback; both keep
+// Node's global fetch, so main.cjs passes neither a fetch option.
+test('main.cjs keeps Node fetch for the shell updater and the runtime manager', () => {
+  const source = require('node:fs').readFileSync(require.resolve('../electron/main.cjs'), 'utf8');
+  for (const ctor of ['new updaterModule.ShellUpdater({', 'new runtimeModule.RuntimeManager({']) {
+    const at = source.indexOf(ctor);
+    assert.ok(at > 0, ctor);
+    assert.doesNotMatch(source.slice(at, source.indexOf('});', at)), /fetch/, `${ctor} must not override fetch`);
+  }
+  assert.doesNotMatch(source, /net\.fetch\s*\(/);
+});
+
 // ---- main.cjs smoke load ----------------------------------------------------
 
 function loadMainWith(electron) {

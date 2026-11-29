@@ -18,8 +18,16 @@ import (
 )
 
 // DefaultPubkey is the built-in runtime update public key (base64 of a
-// minisign public key file). Release builds set it with -ldflags -X.
+// minisign public key file). Release builds set it with
+//
+//	go build -ldflags "-X github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey=<base64>" ./cmd/ws-mcp
+//
+// (DefaultPubkeyLDFlag is that symbol). It must stay a string var whose
+// initializer is a constant, or -X does not apply.
 var DefaultPubkey = ""
+
+// DefaultPubkeyLDFlag is the -X symbol release builds set DefaultPubkey with.
+const DefaultPubkeyLDFlag = "github.com/kang-sw/devenv/internal/wsruntimeupdate.DefaultPubkey"
 
 // PubkeyEnv overrides DefaultPubkey when set.
 const PubkeyEnv = "WS_RUNTIME_UPDATE_PUBKEY"

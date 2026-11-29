@@ -10,7 +10,7 @@ const { fixture } = require('../scripts/daemon-fixture.cjs');
 const identity = require('../electron/identity.cjs');
 const { RuntimeManager, QUARANTINE_CAP } = require('../electron/runtime-manager.cjs');
 const lkg = require('../electron/lkg.cjs');
-const { PLATFORM, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
+const { PLATFORM, BINARY, World, autoClock, stageRuntime } = require('./runtime-harness.cjs');
 
 function setup(t, options = {}) {
   const fx = fixture(t, PLATFORM);
@@ -331,6 +331,39 @@ test('a successful apply resets the quarantine streak', async (t) => {
   assert.equal((await s.manager.applyPending()).ok, false);
   assert.equal(s.manager.startAutoFetch(), true, 'one failure after a success does not hit the cap');
   s.manager.stopAutoFetch();
+});
+
+test('runtime-updates are pruned after a connect, a fetch and an apply, never during a fetch', async (t) => {
+  const s = setup(t);
+  const bundledBinary = fs.readFileSync(path.join(s.fx.bundled.root, BINARY), 'utf8');
+  const lkgSource = s.stage('0.48.0', { binaryText: bundledBinary }); // the bundled (LKG, running) binary
+  const old = s.stage('0.49.0'), mid = s.stage('0.49.1'), top = s.stage('0.49.2');
+  const partial = path.join(s.paths.runtimeUpdates, '0.47.0-0123456789abcdef.partial');
+  fs.mkdirSync(partial);
+  const past = (s.clock.now() - 2 * 3600 * 1000) / 1000;
+  fs.utimesSync(partial, past, past);
+  fs.writeFileSync(path.join(s.paths.runtimeUpdates, '.runtime-fetch.lock'), '');
+  fs.writeFileSync(s.paths.quarantine, JSON.stringify({ schema_version: 1, entries: [] }));
+  const left = () => fs.readdirSync(s.paths.runtimeUpdates).sort();
+  await s.manager.connect();
+  await s.manager._pruning;
+  assert.deepEqual(left(), ['.runtime-fetch.lock', lkgSource.name, mid.name, top.name, 'quarantine.json'].sort());
+  assert.ok(s.logs.includes(`Pruned runtime updates: 0.47.0-0123456789abcdef.partial, ${old.name}`), s.logs.join('\n'));
+  const next = s.stage('0.51.0');
+  let during;
+  s.world.onFetch = () => {
+    during = s.manager.pruneRuntimeUpdates();
+    return { code: 0, stdout: `${JSON.stringify({ status: 'installed', channel: 'stable', version: next.version, dir: next.dir,
+      archive_sha256: next.archive, min_shell_api: 1, mcp_protocol: '2025-03-26', error: null })}\n` };
+  };
+  await s.manager.checkForUpdate();
+  assert.equal(during, null, 'no prune while the fetch child runs');
+  await s.manager._pruning;
+  assert.deepEqual(left(), ['.runtime-fetch.lock', lkgSource.name, next.name, top.name, 'quarantine.json'].sort());
+  assert.equal((await s.manager.applyPending()).ok, true);
+  await s.manager._pruning;
+  assert.ok(fs.existsSync(next.dir), 'the launched origin stays');
+  assert.equal(fs.existsSync(path.join(s.paths.runtimeUpdates, '.runtime-fetch.lock')), true);
 });
 
 test('loginLink drops a consumed login parameter and keeps the path', async (t) => {

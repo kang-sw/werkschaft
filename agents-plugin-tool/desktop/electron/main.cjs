@@ -567,6 +567,11 @@ async function start() {
   }
   const updaterModule = optional('shell-updater');
   if (updaterModule) {
+    // Node's fetch on purpose, not Electron's net.fetch: the feed follows
+    // GitHub's asset redirects itself with redirect: 'manual' (https-only, at
+    // most 5 hops), and net.fetch rejects an unfollowed 3xx ("Redirect was
+    // cancelled") instead of returning it. RuntimeManager's loopback /health
+    // calls stay on Node's fetch too.
     updater = new updaterModule.ShellUpdater({
       paths, shellVersion: app.getVersion(), log, ...packageUpdater(), ask, tell, quit: quitNow,
       // app.relaunch queues the new copy for after quit, so it never meets

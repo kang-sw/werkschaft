@@ -16,6 +16,7 @@ const { NativeLifecycle } = require('./daemon-lifecycle.cjs');
 const { createDiagnostics, report, redact } = require('./diagnostics.cjs');
 const { versionCore, compareCore, sameCore } = require('./daemon-version.cjs');
 const fetcher = require('./runtime-fetch.cjs');
+const pruner = require('./runtime-prune.cjs');
 
 const WATCH_MS = 8000;
 const RECOVERY_WINDOW_MS = 30 * 1000;
@@ -83,6 +84,10 @@ class RuntimeManager extends EventEmitter {
     this._failure = null;
     this._connecting = null;
     this._fetchBinary = null;
+    this._launchedOrigin = null; // the runtime-updates (or bundled) dir the last launch staged from
+    this._runningSha = null;
+    this._fetching = 0;
+    this._pruning = null;
     this._pending = null;
     this._dismissed = null;
     this._applying = false;
@@ -150,7 +155,7 @@ class RuntimeManager extends EventEmitter {
     })();
     this._connecting = attempt;
     const clear = () => { if (this._connecting === attempt) this._connecting = null; };
-    attempt.then(clear, clear);
+    attempt.then(() => { clear(); this.pruneRuntimeUpdates(); }, clear);
     return attempt;
   }
 
@@ -172,7 +177,11 @@ class RuntimeManager extends EventEmitter {
     }
     if (!cookieSet) this.log('Browser cookie unavailable; loading the daemon login gate if needed');
     const launchedCandidate = lc.lastLaunched || null;
-    if (launchedCandidate) this._fetchBinary = launchedCandidate.binary;
+    if (launchedCandidate) {
+      this._fetchBinary = launchedCandidate.binary;
+      this._launchedOrigin = launchedCandidate.origin || null;
+    }
+    this._runningSha = lkg.runningSha(lc.dashboard);
     const source = this._sourceOf(result, lc);
     this._pinned = { daemon, url: daemon.url, origin: daemon.origin, version: daemon.version, source };
     const pin = this.pinned();
@@ -339,10 +348,45 @@ class RuntimeManager extends EventEmitter {
 
   // One `ws-mcp runtime fetch`. Sets the pending update when a newer runtime
   // is staged. Returns the parsed answer (or null).
+  // A fetch never overlaps a prune (which stops at its next removal), and the
+  // fetch's own completion is a safe point to prune at.
   async checkForUpdate() {
     if (this._fetchDisabled || this.development || !this._pinned) return null;
     const binary = this._fetchBinaryPath();
     if (!binary) return null;
+    this._fetching++;
+    try {
+      if (this._pruning) await this._pruning;
+      return await this._fetchUpdate(binary);
+    } finally {
+      this._fetching--;
+      this.pruneRuntimeUpdates();
+    }
+  }
+
+  _busy() { return !!(this._connecting || this._applying || this._fetching); }
+
+  // Removes superseded runtime-updates dirs (runtime-prune.cjs) unless a
+  // fetch, connect or apply is in flight. -> the prune promise, or null.
+  pruneRuntimeUpdates() {
+    if (this.development || !this.paths?.runtimeUpdates || this._pruning || this._busy()) return null;
+    let quarantine = [];
+    try { quarantine = this.quarantine(); } catch {}
+    const options = { runtimeUpdates: this.paths.runtimeUpdates, quarantine, platform: this.platform, now: this.now(),
+      keepDirs: [this._launchedOrigin, this._pending && this._pending.dir],
+      keepSha: [this._runningSha, ...this.lkg.entries().map(entry => entry.binary_sha256)] };
+    const run = pruner.prune(options, { busy: () => this._busy() }).then(outcome => {
+      if (outcome.removed.length) this.log(`Pruned runtime updates: ${outcome.removed.join(', ')}`);
+      for (const failed of outcome.failed) this.log(`Could not prune runtime update ${failed.name}: ${failed.error}`);
+      return outcome;
+    }, error => { this.log(`Could not prune runtime updates: ${error.message}`); return null; })
+      .finally(() => { if (this._pruning === run) this._pruning = null; });
+    this._pruning = run;
+    return run;
+  }
+
+  async _fetchUpdate(binary) {
+    if (!this._pinned) return null;
     const current = this._pinned.version;
     const channel = this.channel();
     const args = fetcher.fetchArgs({ channel, into: this.paths.runtimeUpdates, shellApi: this.apiVersion,
@@ -420,7 +464,9 @@ class RuntimeManager extends EventEmitter {
       const verdict = await this._verify(expected);
       if (verdict === null) {
         this._streak = 0;
-        return finish(true);
+        const done = finish(true);
+        this.pruneRuntimeUpdates();
+        return done;
       }
       failure = Object.assign(new Error(verdict), { attempted: true });
     } else if (result && result.refusal) {

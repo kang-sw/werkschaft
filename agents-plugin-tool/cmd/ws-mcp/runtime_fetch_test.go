@@ -199,3 +199,17 @@ func TestRuntimeFetchCommandTextAndUsage(t *testing.T) {
 		t.Fatalf("help exit %d stderr %q", code, stderr)
 	}
 }
+
+// TestHostedRuntimeUsageListsFetch: a bare or unknown runtime subcommand, and a
+// "runtime fetch" argv that reaches the hosted CLI instead of its own process
+// entry, print the runtime usage naming fetch rather than the top-level line.
+func TestHostedRuntimeUsageListsFetch(t *testing.T) {
+	hello := cliHello(t)
+	for _, args := range [][]string{{"runtime"}, {"runtime", "bogus"}, {"runtime", "fetch", "--into", "x"}} {
+		out, stderr, code := hostedCLIResult(t, hello, args...)
+		if code != 2 || out != "" || !strings.HasPrefix(stderr, "usage: ws-mcp runtime <info|capabilities|fetch>\n") ||
+			!strings.Contains(stderr, "ws-mcp runtime fetch --into <dir>") {
+			t.Fatalf("%v: code %d out %q stderr %q", args, code, out, stderr)
+		}
+	}
+}

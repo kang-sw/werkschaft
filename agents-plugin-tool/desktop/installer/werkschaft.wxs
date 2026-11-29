@@ -1,0 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Werkschaft Windows x64 MSI (WiX Toolset 3). It replaces a Tauri 0.54.x MSI
+  install in place: the same UpgradeCode, so MajorUpgrade removes the old
+  product; the same per-machine directory and executable name
+  (werkschaft-desktop.exe); and the AUTOLAUNCHAPP / LAUNCHAPPARGS properties
+  tauri-plugin-updater 2.14.1 passes (electron/update-install.cjs
+  msiParameters(): /passive /promptrestart AUTOLAUNCHAPP=True LAUNCHAPPARGS="...").
+
+  scripts/package-win.cjs (buildMsi) compiles it with
+    candle -arch x64 -dVersion=<X.Y.Z> -dFullVersion=<app version> -dIconFile=<icon.ico>
+           werkschaft.wxs <generated files.wxs>
+    light -out Werkschaft-win32-x64.msi werkschaft.wixobj files.wixobj
+  The generated fragment holds every shipped file (component group
+  AppFiles, main executable File Id="Path") plus the bundle-type marker
+  `msi` that detectBundleType() reads at resources\bundle-type.
+
+  Never touched: the user data directory
+  %LOCALAPPDATA%\dev.werkschaft.desktop (staged daemons, logs, settings).
+-->
+<?if $(sys.BUILDARCH) != "x64" ?>
+  <?error Build with candle -arch x64 ?>
+<?endif?>
+
+<!--
+  =========================================================================
+  PIN FROM THE REAL v0.54.0 MSI ONCE PUBLISHED (Orca: Property table,
+  UpgradeCode). Derived the way tauri-bundler 2.x derives an unset
+  upgradeCode (tauri-utils WixConfig): UUIDv5(NAMESPACE_DNS,
+  "Werkschaft.exe.app.x64"). A different value installs side by side
+  instead of upgrading.
+  =========================================================================
+-->
+<?define TAURI_MSI_UPGRADE_CODE = "A3D17C99-345E-536B-B6D0-3AAAAA1FB95E" ?>
+<?define ProductName = "Werkschaft" ?>
+<?define Manufacturer = "werkschaft" ?>
+<?define BundleId = "dev.werkschaft.desktop" ?>
+
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="$(var.ProductName)"
+           UpgradeCode="$(var.TAURI_MSI_UPGRADE_CODE)"
+           Language="1033"
+           Manufacturer="$(var.Manufacturer)"
+           Version="$(var.Version)">
+
+    <Package Id="*" Keywords="Installer" InstallerVersion="500" Languages="1033"
+             Compressed="yes" InstallScope="perMachine" Platform="x64" />
+
+    <!-- Tauri: a downgrade (e.g. a canary back to stable) is allowed. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowDowngrades="yes" />
+
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+
+    <Icon Id="ProductIcon" SourceFile="$(var.IconFile)" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
+    <Property Id="ARPNOMODIFY" Value="yes" Secure="yes" />
+    <Property Id="ARPCOMMENTS" Value="$(var.ProductName) $(var.FullVersion)" />
+
+    <!-- The updater's relaunch request. -->
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <Property Id="LAUNCHAPPARGS" Secure="yes" />
+
+    <!-- A previous install directory (Tauri wrote the same value). -->
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="PrevInstallDirReg" Root="HKCU" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
+                      Name="InstallDir" Type="raw" />
+    </Property>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLDIR" Name="$(var.ProductName)" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder" />
+      <Directory Id="DesktopFolder" />
+    </Directory>
+
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="RegistryEntries" Guid="*">
+        <RegistryKey Root="HKCU" Key="Software\$(var.Manufacturer)\$(var.ProductName)">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLDIR]" KeyPath="yes" />
+        </RegistryKey>
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="ProgramMenuFolder">
+      <Component Id="ApplicationShortcut" Guid="*">
+        <Shortcut Id="ApplicationStartMenuShortcut" Name="$(var.ProductName)"
+                  Description="$(var.ProductName)" Target="[!Path]" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="$(var.BundleId)" />
+        </Shortcut>
+        <RemoveFolder Id="ApplicationShortcutCleanup" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
+                       Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="DesktopFolder">
+      <Component Id="ApplicationDesktopShortcut" Guid="*">
+        <Shortcut Id="ApplicationDesktopShortcutLink" Name="$(var.ProductName)"
+                  Description="$(var.ProductName)" Target="[!Path]" WorkingDirectory="INSTALLDIR">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="$(var.BundleId)" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\$(var.Manufacturer)\$(var.ProductName)"
+                       Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="MainProgram" Title="$(var.ProductName)" Level="1" Absent="disallow" ConfigurableDirectory="INSTALLDIR">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="RegistryEntries" />
+      <ComponentRef Id="ApplicationShortcut" />
+      <ComponentRef Id="ApplicationDesktopShortcut" />
+    </Feature>
+
+    <!-- Starts the installed app as the installing user after an updater
+         install (AUTOLAUNCHAPP=True), with LAUNCHAPPARGS as its arguments. -->
+    <CustomAction Id="LaunchApplication" Impersonate="yes" FileKey="Path"
+                  ExeCommand="[LAUNCHAPPARGS]" Return="asyncNoWait" />
+    <InstallExecuteSequence>
+      <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT Installed</Custom>
+    </InstallExecuteSequence>
+
+    <!-- No WixUI dialogs: the updater runs /passive, and a double-clicked
+         MSI shows Windows Installer's basic progress UI. -->
+  </Product>
+</Wix>

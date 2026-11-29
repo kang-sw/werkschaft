@@ -7,7 +7,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test \"test/*.test.cjs\" \"scripts/*.test.js\" \"scripts/*.test.cjs\" \"scripts/test-*.cjs\"",
-    "build:package": "node scripts/package.cjs"
+    "build:package": "node scripts/package.cjs",
+    "build:release": "node scripts/package.cjs --release",
+    "verify:mac-archive": "node scripts/verify-mac-archive.cjs"
   },
   "devDependencies": {
     "electron": "45.3.2"
