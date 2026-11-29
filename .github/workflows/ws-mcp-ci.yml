@@ -146,6 +146,18 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/frontend/package-lock.json
+
+      - name: Verify and build the TypeScript frontend
+        run: |
+          node frontend/build.mjs --install
+          npm run --prefix frontend verify
+
       - name: Generate and verify embedded workflow packages
         run: |
           python scripts/generate-package-assets.py
@@ -155,6 +167,7 @@ jobs:
       - name: Run tests
         env:
           WS_TEST_EMBEDDED_PACKAGES: "1"
+          WS_REQUIRE_FRONTEND_BUILD: "1"
         run: bash scripts/ci-test-shard.sh ${{ matrix.args }}
 
   # Whether the Werkschaft shell changed. A pull request runs on every
@@ -257,10 +270,24 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/frontend/package-lock.json
+
+      - name: Verify and build the TypeScript frontend
+        run: |
+          node frontend/build.mjs --install
+          npm run --prefix frontend verify
+
       - name: Generate embedded workflow packages
         run: python scripts/generate-package-assets.py
 
       - name: Run long tests
+        env:
+          WS_REQUIRE_FRONTEND_BUILD: "1"
         run: bash scripts/ci-test-shard.sh long
 
   long-windows:
@@ -289,8 +316,22 @@ jobs:
           go-version-file: agents-plugin-tool/go.mod
           cache-dependency-path: agents-plugin-tool/go.sum
 
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/frontend/package-lock.json
+
+      - name: Verify and build the TypeScript frontend
+        run: |
+          node frontend/build.mjs --install
+          npm run --prefix frontend verify
+
       - name: Generate embedded workflow packages
         run: python scripts/generate-package-assets.py
 
       - name: Run long tests
+        env:
+          WS_REQUIRE_FRONTEND_BUILD: "1"
         run: bash scripts/ci-test-shard.sh long
