@@ -681,7 +681,7 @@
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
         phonePose: wantPhoneHold ? "held" : (activePhoneStage === "buzz" ? "buzz" : (phoneIsFacedownNow ? "facedown" : "desk")),
-        phoneFaceDown: phoneIsFacedownNow, hover: hovered
+        phoneHoldW: phoneHoldWeight * (1 - phoneMerongWeight), phoneFaceDown: phoneIsFacedownNow, hover: hovered
       };
     }
 
@@ -1035,7 +1035,7 @@
       layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
-      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
+      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld, getPhoneScreenWorld: props.getPhoneScreenWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };

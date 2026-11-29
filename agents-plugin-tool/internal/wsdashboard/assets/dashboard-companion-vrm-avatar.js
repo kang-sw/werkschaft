@@ -139,6 +139,7 @@
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
     const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     const boneRotations = new Map();
+    let phoneGaze = null;
     let bustAnchors = null;
     let cameraFraming = {
       headY: 1.45, chestY: 1.18, waistY: 0.98, topY: 1.72,
@@ -582,6 +583,12 @@
       return coState;
     }
 
+    function aimAtPhone(weight) {
+      if (!S.vrm.lookAt || !S.lookTarget || !C.vrmPhoneTap?.createPhoneGaze) return false;
+      phoneGaze ||= C.vrmPhoneTap.createPhoneGaze(S.runtime.THREE);
+      return phoneGaze.apply(S.vrm, S.coLead.getPhoneScreenWorld, S.lookTarget, weight, S.elapsed);
+    }
+
     return {
       disposeVrmState,
       applyImmediateStandPose,
@@ -595,7 +602,8 @@
       isVrmaOneShotActive,
       syncBoneCacheFromRig,
       setBoneEuler,
-      updatePoseAndLook,
+      updatePoseAndLook, aimAtPhone,
+      convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
       getCameraFraming: () => cameraFraming,
       getBaseTransform: () => ({ pos: vrmBasePos, rot: vrmBaseRot }),
       getDebugFields: () => ({

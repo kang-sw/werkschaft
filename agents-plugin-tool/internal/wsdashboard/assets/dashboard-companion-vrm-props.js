@@ -425,6 +425,11 @@
       return v.set(group.position.x + v.x * baseScale, group.position.y + v.y * baseScale, group.position.z + v.z * baseScale);
     }
 
+    function getPhoneScreenWorld(out, x = 0, y = 0) {
+      if (!phoneScreenMesh || palmGrip.mode === "none") return null;
+      return phoneScreenMesh.localToWorld(out.set(x, y, 0));
+    }
+
     function applyLaptopTransform() {
       if (!laptopGroup) return;
       const cal = calibration.laptop;
@@ -926,7 +931,7 @@
       applyLaptopTransform,
       applyPhoneTransform,
       layoutProp,
-      syncPhoneToHand,
+      syncPhoneToHand, getPhoneScreenWorld,
       updateVisuals,
       getLaptopObject,
       projectLaptopBounds,
