@@ -20,13 +20,47 @@
       draftTimer = null; draftLoaded = false; draftReady = null; draftUnsaved = false;
       draftLegacy = draftCommitted = draftWrite = draftRetained = null; draftWriteKey = "";
       draftDeliveryState = new Map(); draftRetainedImages = [];
+      draftKnownImages = new Map(); draftTombstoned = new Set();
     }
     sessionDispose();
     sessionRun(sessionResetHooks);
     resetSessionDoc();
     resetSessionComposer();
+    resetSessionCommands();
     resetSessionState();
   }
+  // resetSessionCommands ends the old session's `!` commands and user
+  // commands: every tracked submission settles with its poll timer cleared
+  // (a poll in flight finds it settled), and the generations (cexecGen,
+  // ucmdGen) move on, so a send or read in flight never lands in the next
+  // session. The next session's boot reads its own attempt, token and list.
+  function resetSessionCommands() {
+    if (typeof cexecSubs !== "undefined") {
+      cexecGen++;
+      Object.keys(cexecSubs).forEach(function (id) { var sub = cexecSubs[id]; sub.settled = true; clearTimeout(sub.timer); });
+      cexecSubs = Object.create(null);
+      cexecBusy = false; cexecTrack = null; cexecToken = ""; cexecPending = null;
+    }
+    if (typeof ucmdList !== "undefined") {
+      ucmdGen++;
+      if (ucmdOpen) ucmdClosePopover(false);
+      ucmdList = []; ucmdRev = ""; ucmdExpanded = "";
+      ucmdDirty = ucmdDenied = ucmdFetching = ucmdAdding = ucmdAgentSending = false;
+      ucmdBusy = Object.create(null); ucmdDrafts = Object.create(null);
+      if (ucmdAgentSend) ucmdAgentSend.disabled = false;
+      if (ucmdForm) {
+        ucmdForm.querySelectorAll("[data-f]").forEach(function (f) { f.readOnly = false; });
+        if (ucmdFormSave) ucmdFormSave.disabled = false;
+      }
+      ucmdRender();
+    }
+  }
+  // The next session's commands: its recorded attempt, admission token and
+  // user-command list, as a page load reads them.
+  onSessionBoot(function () {
+    if (typeof cexecPrime === "function") cexecPrime();
+    if (typeof ucmdFetch === "function") ucmdFetch();
+  });
   // resetSessionDoc ends what the old session's nodes hold outside the
   // script's variables: its body frames and their pending mounts, sizes and
   // viewport bands, the conversation's scroll follow, and the reveal pass.
@@ -80,6 +114,8 @@
     boardPending = Object.create(null); boardOwn = Object.create(null); boardImmediate = Object.create(null);
     boardPaged = Object.create(null); swapDotPending = Object.create(null);
     boardAfterApply = []; boardChanges = []; boardRelease = boardReturnFresh = false;
+    // Its queued settle went with the layout phases' queue (lpReset).
+    if (typeof anchorPhaseQueued !== "undefined") anchorPhaseQueued = false;
     deferred = headHeld = boardOverviewHeld = boardDragHeld = null;
     openState = {};
     tlHeld = {}; tlPill = 0; tlAsks = -1; tlPerm = 0; tlN = -1; tlBase = null;
@@ -104,7 +140,10 @@
     boardIncarnation = root.getAttribute("data-board-incarnation");
     cardIdentity = worktree ? "wt:" + worktree : rid;
     if (typeof handedPage !== "undefined") handedPage = mode !== "index" && root.hasAttribute("data-handed");
-    if (typeof cexecAttemptKey !== "undefined") cexecAttemptKey = "ws.cexec.attempt." + rid;
+    if (typeof cexecAttemptKey !== "undefined") {
+      cexecAttemptKey = "ws.cexec.attempt." + rid;
+      cexecPending = cexecEnabled ? cexecLoadAttempt() : null;
+    }
     if (typeof ucmdAttemptKey !== "undefined") ucmdAttemptKey = "ws.ucmd.attempt." + rid;
     if (typeof WBONLY_KEY !== "undefined") WBONLY_KEY = "ws.dashboard.whiteboardFirst." + rid;
     // The board's served state is its new record (boardSeed, dashboard-board.js).

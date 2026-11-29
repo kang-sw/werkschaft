@@ -162,13 +162,19 @@
   // with no read. Only a page with none yet (each connection's first frame
   // carries a full tree, sse.go) reads it (fragment_route.go ?regions=tree),
   // again if one arrives meanwhile. The stream's row baseline never reads
-  // the DOM, so nothing is lost.
+  // the DOM, so nothing is lost. Once the tree is due (treeDue: an open or
+  // the idle pass asked for it) an update held meanwhile materializes on
+  // the next frame, and a failed read is tried again, backing off
+  // (treeRetry, 1 s doubling to 30 s): the stub never outlasts the read
+  // that should have replaced it.
   var treeStale = false, treeFilling = false, treeFetch = null, treeHeld = null;
+  var treeDue = false, treeQueued = false, treeRetry = 0, treeRetryTimer = 0;
   function treeLazy() { var t = region("tree"); return t && t.querySelector("[data-lazy-tree]") ? t : null; }
   function treeLazyDrop(el, hash, html) {
     if (treeFilling || !el.querySelector("[data-lazy-tree]")) return false;
     treeStale = true;
     treeHeld = { hash: hash, html: html };
+    if (treeDue && !treeQueued) { treeQueued = true; sessionRaf(function () { treeQueued = false; treeMaterialize(); }); }
     return true;
   }
   // treeFill writes the canonical tree over the stub, whose canonical hash
@@ -181,6 +187,7 @@
     try { t.setAttribute("data-h", ""); swap("tree", hash, html); } finally { treeFilling = false; }
   }
   function treeMaterialize() {
+    treeDue = true;
     if (treeHeld && treeLazy()) { treeFill(treeHeld.hash, treeHeld.html); return null; }
     if (treeFetch || !treeLazy() || !rid || !window.fetch) return treeFetch;
     var live = sessionCurrent(), tries = 0;
@@ -190,14 +197,19 @@
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       }).then(function (a) {
-        if (!live()) return;
+        if (!live() || !treeLazy()) return;
         if (treeHeld) { treeFill(treeHeld.hash, treeHeld.html); return; }
         if (treeStale && ++tries < 3) return read();
         var r = a && a.v === 1 && a.regions && a.regions.tree;
         if (r && typeof r.html === "string") treeFill(r.h, r.html);
       });
     }
-    treeFetch = read().catch(function () { /* the next open reads again */ }).then(function () { if (live()) treeFetch = null; });
+    treeFetch = read().then(function () { if (live()) treeRetry = 0; }, function () {
+      // An open reads again at once; otherwise the retry does, backing off.
+      if (!live() || treeRetryTimer) return;
+      treeRetry = Math.min(treeRetry ? treeRetry * 2 : 1000, 30000);
+      treeRetryTimer = sessionTimeout(function () { treeRetryTimer = 0; treeMaterialize(); }, treeRetry);
+    }).then(function () { if (live()) treeFetch = null; });
     return treeFetch;
   }
   // treeIdle materializes about 2 s after the page shows, when it is idle.
@@ -209,6 +221,9 @@
       if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 2000 }); else run();
     }, 2000);
   }
-  onSessionReset(function () { treeStale = treeFilling = false; treeFetch = treeHeld = null; });
+  onSessionReset(function () {
+    treeStale = treeFilling = treeDue = treeQueued = false; treeFetch = treeHeld = null;
+    treeRetry = treeRetryTimer = 0;
+  });
   onSessionBoot(treeIdle);
   treeIdle();

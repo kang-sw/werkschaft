@@ -7,7 +7,7 @@
 // and the draft stays.
   var cexecEnabled = !!(composer && composer.getAttribute("data-cexec") === "1" && rid && window.fetch);
   var CEXEC_POLL_MAX = 20, CEXEC_POLL_MS = 30000;
-  var cexecSubs = Object.create(null), cexecPending = null, cexecBusy = false, cexecToken = "", cexecTrack = null, cexecAttemptKey = "ws.cexec.attempt." + rid;
+  var cexecSubs = Object.create(null), cexecPending = null, cexecBusy = false, cexecToken = "", cexecTrack = null, cexecAttemptKey = "ws.cexec.attempt." + rid, cexecGen = 0;
   function cexecNewID() {
     var bytes = new Uint8Array(12);
     if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
@@ -115,7 +115,7 @@
       if (!sub.settled) cexecWatch(sub);
     });
   }
-  // Prime the admission token on page load; no command history is restored in the composer.
+  // Prime the admission token (no command history is restored).
   function cexecPrime() {
     if (!cexecEnabled) return;
     cexecList(function () {});
@@ -123,14 +123,12 @@
   // cexecList reads the daemon's private card list once and keeps its admission
   // token; done gets the list, or null when the read was denied or failed.
   function cexecList(done) {
-    // A transport failure, and a body that fails to read or parse after good
-    // headers, both end as null: done always runs, so a caller that waits on it
-    // (a send needing the token) clears its busy state and keeps the draft.
-    // The cause of a failed read (the HTTP status and the server's short
-    // reason, or "network error") is delivered with this read's own result, so a
-    // send that needed the token can tell the user why instead of only that the
-    // dashboard is unreachable, and overlapping reads never share a cause.
-    var why = "";
+    // A transport failure, and a body that fails to read or parse, both end as
+    // null: done always runs (a waiting send clears its busy state and keeps
+    // the draft), with this read's own cause (the HTTP status and the server's
+    // short reason, or "network error") so the user is told why. A read a
+    // session swap overtook (cexecGen) never calls done.
+    var why = "", gen = cexecGen;
     fetch("/s/" + rid + "/composer-exec", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (r.ok) return r.json();
       return r.text().then(function (s) { return s; }, function () { return ""; }).then(function (s) {
@@ -138,6 +136,7 @@
         return null;
       });
     }, function () { why = wsT("js.cexec.neterr"); return null; }).catch(function () { why = why || wsT("js.cexec.badreply"); return null; }).then(function (list) {
+      if (gen !== cexecGen) return;
       if (!list || !Array.isArray(list.cards)) { done(null, why || wsT("js.cexec.badreply")); return; }
       if (typeof list.token === "string" && list.token) cexecToken = list.token;
       done(list, "");
@@ -230,8 +229,9 @@
     if (typeof histSubTags !== "undefined") histSubTags[attempt.id] = attempt.tag || "";
     cexecSaveAttempt(attempt);
     cexecBusy = true;
-    // The draft revision this send acknowledges, tracked from here on.
-    var track = cexecTrack = { text: text, cur: text, intact: true };
+    // The draft revision this send acknowledges; an answer a session swap
+    // overtook (gen) settles nothing.
+    var gen = cexecGen, track = cexecTrack = { text: text, cur: text, intact: true };
     function settled() { cexecPending = null; cexecSaveAttempt(null); if (cexecTrack === track) cexecTrack = null; }
     function post() {
       fetch("/s/" + rid + "/composer-exec", {
@@ -242,6 +242,7 @@
         // A body that cannot be read leaves the status as the answer.
         return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
       }).then(function (x) {
+        if (gen !== cexecGen) return;
         var r = x.r, s = x.s;
         cexecBusy = false;
         if (r.ok) {
@@ -269,6 +270,7 @@
         else noteWarn(wsT("js.send.fail", s.trim() || "HTTP " + r.status));
         if (r.status < 500) settled();
       }, function () {
+        if (gen !== cexecGen) return;
         cexecBusy = false;
         // Outcome unknown: the draft and the recorded attempt stay, so sending
         // the same text again is a retry of the same submission.

@@ -161,7 +161,63 @@ const probe = () => {
     }
     assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
     assert.deepEqual(errors, []);
-    console.log('PASS A -> B -> A swaps in place leak nothing; the shell keeps one session frame');
+
+    // Late answers. The lazy agents region's first read fails: the page reads
+    // it again by itself. An older history page asked for A lands after the
+    // swap to B: B starts its history over (its own page goes out while A's
+    // is still held) and A's page never joins B's conversation.
+    const late = await context.newPage();
+    late.on('pageerror', e => errors.push(e.message));
+    // No stream: its first frame's full tree would fill the region with no read.
+    await late.addInitScript(() => { if (window !== window.top) window.WebSocket = undefined; });
+    let treeReads = 0, heldA = null;
+    const hist = [];
+    await late.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
+    await late.route(/\/fragment\?.*regions=tree/, route => { if (++treeReads === 1) route.fulfill({ status: 503, body: 'down' }); else route.continue(); });
+    await late.route(/\/history\?/, route => {
+      const u = new URL(route.request().url());
+      hist.push(u.pathname + u.search);
+      if (!heldA && u.pathname === '/s/livesession/history') { heldA = route; return; }
+      route.continue();
+    });
+    await late.goto(base + '/__host');
+    await late.evaluate(() => {
+      window.msgs = [];
+      window.addEventListener('message', e => { if (e.data && e.data.wsShell) window.msgs.push(e.data); });
+      const f = document.createElement('iframe');
+      f.id = 'f'; f.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+      f.src = '/s/livesession?frame=1';
+      document.body.append(f);
+    });
+    const lateFrame = async () => (await (await late.locator('#f').elementHandle()).contentFrame());
+    for (let i = 0; i < 200; i++) { try { if (await (await lateFrame()).evaluate(() => document.readyState === 'complete')) break; } catch (e) { /* loading */ } await wait(25); }
+    const lf = await lateFrame();
+    await lf.waitForSelector('#bcol');
+    await late.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
+    let filled = false;
+    for (let i = 0; i < 400 && !filled; i++) { filled = await lf.evaluate(() => !!document.querySelector('#r-tree') && !document.querySelector('#r-tree [data-lazy-tree]')); if (!filled) await wait(25); }
+    assert.ok(treeReads >= 2 && filled, 'a failed agents read is tried again and fills the region (' + treeReads + ' reads)');
+    const toTop = () => lf.evaluate(() => { const c = document.getElementById('convo'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); });
+    await toTop();
+    for (let i = 0; i < 200 && !heldA; i++) await wait(25);
+    assert.ok(heldA, 'A asks for an older page');
+    const n = await late.evaluate(() => window.msgs.length), before = hist.length;
+    await late.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: 'livepeer', path: '/s/livepeer', hash: '', anchor: '' }, location.origin));
+    let swapped = null;
+    for (let i = 0; i < 400 && !swapped; i++) { swapped = await late.evaluate(n => window.msgs.slice(n).find(x => x.wsShell === 'swapped'), n); if (!swapped) await wait(25); }
+    assert.deepEqual(swapped && { ok: swapped.ok, rid: swapped.rid }, { ok: true, rid: 'livepeer' });
+    await wait(600);
+    await toTop();
+    for (let i = 0; i < 200 && !hist.slice(before).some(u => u.startsWith('/s/livepeer/history')); i++) await wait(25);
+    assert.ok(hist.slice(before).some(u => u.startsWith('/s/livepeer/history?n=50')), 'B asks for its own older page while A\'s is in flight: ' + JSON.stringify(hist));
+    await heldA.fulfill({ contentType: 'application/json', body: JSON.stringify({ html: '<div class="centry" data-entry="late-from-a" data-at="1">late page of A</div>', before: 'late-cursor', end: false }) });
+    await wait(600);
+    assert.equal(await lf.evaluate(() => !!document.querySelector('[data-entry="late-from-a"]')), false, 'A\'s late page never joins B\'s conversation');
+    await toTop();
+    await wait(400);
+    assert.ok(!hist.some(u => u.includes('late-cursor')), 'nor does its cursor page B\'s history');
+    assert.deepEqual(errors, []);
+    console.log('PASS A -> B -> A swaps in place leak nothing; the shell keeps one session frame; late answers land nowhere');
   } finally {
     await browser.close();
   }

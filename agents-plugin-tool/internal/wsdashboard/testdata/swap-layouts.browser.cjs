@@ -80,6 +80,10 @@ function forced(events, from, to) {
     const errors = [];
     tab.on('pageerror', e => errors.push(e.message));
     await tab.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
+    // The next session's older history page is its own read, not the swap's:
+    // answered after the window (between swaps), its merge and pin never
+    // land in a count by network timing alone.
+    await tab.route(/\/s\/[^/]+\/history(\?|$)/, async route => { await wait(1200); await route.continue().catch(() => {}); });
     await tab.goto(base + '/__host');
     await tab.evaluate(() => {
       window.msgs = [];

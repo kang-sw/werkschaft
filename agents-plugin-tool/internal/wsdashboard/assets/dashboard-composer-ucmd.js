@@ -18,7 +18,7 @@
   var ucmdAddMode = "agent", ucmdAgentBox = null, ucmdAgentTa = null, ucmdAgentErr = null, ucmdAgentSend = null;
   var ucmdAgentSending = false, ucmdMcpOpen = false;
   var ucmdEmptyEl = null, ucmdListEl = null;
-  var ucmdAttemptKey = "ws.ucmd.attempt." + rid, ucmdGuardMs = 600;
+  var ucmdAttemptKey = "ws.ucmd.attempt." + rid, ucmdGuardMs = 600, ucmdGen = 0;
   var UCMD_HOLD_MS = 1000, ucmdHold = null, ucmdHoldControl = null;
   var UCMD_SUB_HOLDING = {
     run: "js.ucmd.sub.holding.run",
@@ -757,11 +757,13 @@
     if (!ucmdEnabled || ucmdFetching) return;
     ucmdFetching = true;
     ucmdDirty = false;
+    var gen = ucmdGen;
     fetch("/s/" + rid + "/user-commands", { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (r.status === 401 || r.status === 403 || r.status === 404 || r.status === 405) return { denied: true };
       if (!r.ok) return null;
       return r.json();
     }).catch(function () { return null; }).then(function (list) {
+      if (gen !== ucmdGen) return;
       ucmdFetching = false;
       if (list && list.denied) {
         ucmdDenied = true;
@@ -780,6 +782,16 @@
     ucmdRefresh();
   }
 
+  // ucmdSend sends a mutation and answers { r, s } (s is "" for a body that
+  // cannot be read). ucmdGen counts session swaps (resetSession): an answer
+  // or failure for a session a swap since ended never settles, so nothing it
+  // carries lands in the next session's list, attempts or busy marks.
+  function ucmdSend(url, opts) {
+    var gen = ucmdGen, never = function () { return new Promise(function () {}); };
+    return fetch(url, opts).then(function (r) {
+      return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
+    }).then(function (x) { return gen === ucmdGen ? x : never(); }, function (e) { if (gen === ucmdGen) throw e; return never(); });
+  }
   function ucmdParseError(s, status) {
     var body = null;
     try { body = JSON.parse(s); } catch (e) { body = null; }
@@ -809,12 +821,10 @@
       fLabel.readOnly = fCwd.readOnly = fLine.readOnly = fPrompt.readOnly = on;
     }
     setSaving(true);
-    fetch("/s/" + rid + "/user-commands", {
+    ucmdSend("/s/" + rid + "/user-commands", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ label: label, line: line, cwd: cwd, prompt: prompt })
-    }).then(function (r) {
-      return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
     }).then(function (x) {
       setSaving(false);
       var parsed = ucmdParseError(x.s, x.r.status);
@@ -861,12 +871,10 @@
     if (eff.prDirty) patch.prompt = eff.prompt;
     ucmdBusy[key] = "save";
     ucmdRender();
-    fetch("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id), {
+    ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id), {
       method: "PUT", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch)
-    }).then(function (r) {
-      return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
     }).then(function (x) {
       delete ucmdBusy[key];
       var parsed = ucmdParseError(x.s, x.r.status);
@@ -921,12 +929,10 @@
         source: c.source || "agent"
       };
       if (eff.cmdDirty) payload.line = eff.line;
-      fetch("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id) + "/run", {
+      ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id) + "/run", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
-      }).then(function (r) {
-        return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
       }).then(function (x) {
         var r = x.r, s = x.s, parsed = ucmdParseError(s, r.status), body = parsed.body;
         if (r.ok) {
@@ -1022,12 +1028,10 @@
     if (ucmdBusy[key]) return;
     ucmdBusy[key] = true;
     ucmdRender();
-    fetch("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id) + "/remove", {
+    ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id) + "/remove", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ revision: c.revision, source: c.source || "agent" })
-    }).then(function (r) {
-      return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
     }).then(function (x) {
       delete ucmdBusy[key];
       var parsed = ucmdParseError(x.s, x.r.status);

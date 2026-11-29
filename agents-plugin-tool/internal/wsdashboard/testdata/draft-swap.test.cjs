@@ -1,0 +1,179 @@
+// Offline VM contract only: no server, browser, executable probe or child process.
+// The per-session draft block of dashboard-drafts.js in one renderer that
+// swaps sessions in place (A -> B -> C, dashboard-session-swap.js) while a
+// recovery or a save still waits on IndexedDB: what lands late for A or B
+// goes to its own row and legacy draft, and never restores, settles or
+// mixes drafts or deliveries into the session the page shows by then.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const test = require('node:test');
+
+const src = fs.readFileSync(path.join(__dirname, '../assets/dashboard-drafts.js'), 'utf8');
+const start = src.indexOf('  // --- per-session drafts ---');
+const end = src.indexOf('  if (draftStore) {\n    ["input"');
+assert.ok(start >= 0 && end > start, 'the draft block is found');
+const block = src.slice(start, end);
+const railWindow = {};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
+const WsRail = railWindow.WsRail;
+
+// keyedDB is the "drafts" store, one row per session. While gate is set,
+// every transaction's read waits on it (a slow IndexedDB).
+function keyedDB() {
+  const db = { rows: new Map(), gate: null, writes: [] };
+  const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+  db.transaction = () => {
+    let pending = null;
+    const tx = { error: null, abort() { tx.aborted = true; } };
+    tx.objectStore = () => ({
+      get(key) {
+        const req = {};
+        const run = () => setImmediate(() => {
+          req.result = copy(db.rows.get(key));
+          if (req.onsuccess) req.onsuccess();
+          setImmediate(() => {
+            if (tx.aborted) { if (tx.onabort) tx.onabort(); return; }
+            if (pending) {
+              assert.equal(pending.key, key, 'a transaction writes the row it read');
+              db.writes.push(key);
+              if (pending.del) db.rows.delete(key); else db.rows.set(key, pending.value);
+            }
+            if (tx.oncomplete) tx.oncomplete();
+          });
+        });
+        if (db.gate) db.gate.then(run); else run();
+        return req;
+      },
+      put(value, key) { pending = { key, value: copy(value) }; },
+      delete(key) { pending = { key, del: true }; },
+    });
+    return tx;
+  };
+  return db;
+}
+
+// renderer is a framed page showing rid, with the session scope's epoch
+// check (dashboard-session-scope.js). restoreDeliveries puts the restored
+// deliveries back in the outbox, as the composer does.
+function renderer(db, legacy, rid) {
+  const ctx = {
+    Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
+    rid, shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
+    imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restored: [],
+    ctext: { value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; } },
+    cchips: null, ccmd: null, cmdSel: null, boardIncarnation: null, IMG_MAX: 8,
+    marker: n => '[Image #' + n + ']', markerNums: () => ({}), inlineEditor: () => null, region: () => null, attachSrc: ref => ref,
+    splitSelectionText: text => ({ text, cuts: [], groups: [] }), selectionRanges: r => r,
+    liveMention: () => true, grow() {}, paintMentions() {}, renderImgs() {}, setTab() {}, restoreOpen() {},
+    insertMarkers() {}, nextNum: () => ++ctx.imgSeq, wsT: k => k, noteWarn(m) { ctx.warnings.push(m); },
+    restoreDeliveries(list) {
+      list.forEach(m => {
+        ctx.restored.push(ctx.rid + ':' + m.id);
+        ctx.outbox.push({ recoveryID: m.id, recoveryState: m.state, body: m.body, back: m.back, pics: [], acked: false });
+      });
+    },
+    sessionEpoch: 0,
+  };
+  ctx.sessionCurrent = () => { const e = ctx.sessionEpoch; return () => e === ctx.sessionEpoch; };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(block, ctx);
+  ctx.readDraft = () => ({ text: ctx.ctext.value, lost: [], refs: [], open: {}, tab: '' });
+  return ctx;
+}
+// swap ends the session the page shows and binds the next, as resetSession
+// and bindSession (dashboard-session-reset.js) do for the drafts.
+function swap(ctx, rid) {
+  ctx.sessionEpoch++;
+  vm.runInContext('clearTimeout(draftTimer); draftTimer = null; draftLoaded = false; draftReady = null; draftUnsaved = false;' +
+    ' draftLegacy = draftCommitted = draftWrite = draftRetained = null; draftWriteKey = "";' +
+    ' draftDeliveryState = new Map(); draftRetainedImages = []; draftKnownImages = new Map(); draftTombstoned = new Set();', ctx);
+  ctx.ctext.value = '';
+  ctx.outbox = [];
+  ctx.rid = rid;
+}
+const delivery = (id, text) => ({ id, state: 'unknown', body: { text }, back: text, pics: [] });
+const legacyKey = rid => 'ws.dashboard.draft.' + rid;
+const settle = async () => { for (let i = 0; i < 40; i++) await new Promise(r => setImmediate(r)); };
+// held hands out draftDatabase opens that answer only once released.
+function held(db) {
+  const waiting = [];
+  return { open: () => new Promise(r => waiting.push(() => r(db))), release: () => waiting.splice(0).forEach(f => f()) };
+}
+
+test('recoveries a swap overtook never restore into the session shown', async () => {
+  const db = keyedDB(), legacy = new Map();
+  for (const s of ['A', 'B', 'C']) {
+    legacy.set(legacyKey(s), JSON.stringify({ text: 'draft of ' + s }));
+    db.rows.set(s, { deliveries: { [s.toLowerCase() + '1']: delivery(s.toLowerCase() + '1', 'sent from ' + s) } });
+  }
+  const page = renderer(db, legacy, 'A'), slow = held(db);
+  page.draftDatabase = slow.open;
+  page.startDraftRecovery();
+  swap(page, 'B');
+  page.startDraftRecovery();
+  swap(page, 'C');
+  page.draftDatabase = () => Promise.resolve(db);
+  page.startDraftRecovery();
+  await page.draftReady;
+  await settle();
+  assert.equal(page.ctext.value, 'draft of C');
+  assert.deepEqual(page.restored, ['C:c1']);
+  assert.equal(page.draftLoaded, true);
+  assert.equal(page.grid.inert, false);
+  const writes = db.writes.length;
+  slow.release();
+  await settle();
+  assert.equal(page.ctext.value, 'draft of C', 'neither A\'s nor B\'s late recovery restores over C');
+  assert.deepEqual(page.restored, ['C:c1'], 'no delivery restores twice or from another session');
+  assert.deepEqual([...page.draftDeliveryState.keys()], ['c1']);
+  assert.deepEqual(page.outbox.map(m => m.recoveryID), ['c1']);
+  assert.equal(page.grid.inert, false, 'a late recovery never makes C inert again');
+  assert.equal(db.writes.length, writes, 'a late recovery saves nothing');
+  for (const s of ['A', 'B']) assert.equal(JSON.parse(legacy.get(legacyKey(s))).text, 'draft of ' + s, s + '\'s draft is left as it was');
+});
+
+test('a save a swap overtook writes only its own row and settles nothing after', async () => {
+  const db = keyedDB(), legacy = new Map();
+  legacy.set(legacyKey('C'), JSON.stringify({ text: 'draft of C' }));
+  const page = renderer(db, legacy, 'A');
+  page.draftDB = db;
+  page.draftLoaded = true;
+  page.ctext.value = 'typed in A';
+  page.outbox.push({ recoveryID: 'a1', recoveryState: 'unknown', body: { text: 'sent from A' }, back: 'sent from A', pics: [], acked: false });
+  let release;
+  db.gate = new Promise(r => { release = r; });
+  const saving = page.saveDraft();
+  // B opens slowly too; C, shown by the time anything lands, opens at once.
+  const slow = held(db);
+  swap(page, 'B');
+  page.draftDatabase = slow.open;
+  page.startDraftRecovery();
+  swap(page, 'C');
+  db.gate = null;
+  page.draftDatabase = () => Promise.resolve(db);
+  page.startDraftRecovery();
+  await page.draftReady;
+  await settle();
+  assert.equal(page.ctext.value, 'draft of C');
+  release();
+  slow.release();
+  assert.equal(await saving, true, 'the overtaken save still commits');
+  await settle();
+  assert.deepEqual(Object.keys(db.rows.get('A').deliveries), ['a1'], 'A\'s delivery is in A\'s row');
+  assert.equal(db.rows.get('A').active.draft.text, 'typed in A');
+  assert.equal(JSON.parse(legacy.get(legacyKey('A'))).text, 'typed in A', 'A\'s mirror is A\'s legacy draft');
+  assert.equal(db.rows.has('B'), false, 'B\'s row is never written');
+  assert.equal(legacy.has(legacyKey('B')), false, 'nor B\'s legacy draft');
+  assert.equal(db.rows.has('C'), false, 'nor C\'s row with A\'s save');
+  assert.equal(JSON.parse(legacy.get(legacyKey('C'))).text, 'draft of C');
+  assert.equal(page.ctext.value, 'draft of C', 'C\'s composer keeps C\'s draft');
+  assert.deepEqual(page.restored, [], 'no delivery of A or B restores in C');
+  assert.equal(page.draftWrite, null);
+  assert.equal(page.draftUnsaved, false);
+  assert.deepEqual([...page.draftDeliveryState.keys()], [], 'C\'s delivery state is C\'s');
+  assert.deepEqual([...page.draftTombstoned], []);
+});

@@ -39,6 +39,23 @@
   function wsReadPhase(fn) { if (typeof fn === "function") { lpReads.push(fn); lpSchedule(); } }
   function wsWritePhase(fn) { if (typeof fn === "function") { lpWrites.push(fn); lpSchedule(); } }
   // Scripts outside this bundle (the whiteboard's pill and stream view) join
-  // the same phases when they run in a session page.
-  window.wsReadPhase = wsReadPhase;
-  window.wsWritePhase = wsWritePhase;
+  // the same phases when they run in a session page. Their steps are marked
+  // (lpKeep): those scripts outlive a session swap, and a step of theirs
+  // dropped would leave the flag that dedupes it set for good.
+  function lpOuter(queue) {
+    return function (fn) { if (typeof fn !== "function") return; var step = function () { fn(); }; step.lpKeep = 1; queue(step); };
+  }
+  window.wsReadPhase = lpOuter(wsReadPhase);
+  window.wsWritePhase = lpOuter(wsWritePhase);
+  // lpReset drops what the ended session queued at a swap (resetSession):
+  // its steps would act on the next session's nodes.
+  function lpReset() {
+    var keep = function (fn) { return fn.lpKeep === 1; };
+    lpReads = lpReads.filter(keep);
+    lpWrites = lpWrites.filter(keep);
+    if (lpFrame && !lpReads.length && !lpWrites.length) {
+      if (window.requestAnimationFrame) cancelAnimationFrame(lpFrame); else clearTimeout(lpFrame);
+      lpFrame = 0;
+    }
+  }
+  if (typeof onSessionReset === "function") onSessionReset(lpReset);

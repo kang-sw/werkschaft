@@ -28,15 +28,18 @@
     sessionScoped(function () { clearInterval(id); });
     return id;
   }
+  // A one-shot timer or frame leaves the list once it has fired, so a
+  // session that schedules many never grows it.
+  function sessionUnscope(d) { var i = sessionScope.indexOf(d); if (i >= 0) sessionScope.splice(i, 1); }
   function sessionTimeout(fn, ms) {
-    var id = setTimeout(fn, ms);
-    sessionScoped(function () { clearTimeout(id); });
+    var d, id = setTimeout(function () { sessionUnscope(d); fn(); }, ms);
+    d = sessionScoped(function () { clearTimeout(id); });
     return id;
   }
   function sessionRaf(fn) {
     if (typeof requestAnimationFrame !== "function") return sessionTimeout(fn, 16);
-    var id = requestAnimationFrame(fn);
-    sessionScoped(function () { cancelAnimationFrame(id); });
+    var d, id = requestAnimationFrame(function (t) { sessionUnscope(d); fn(t); });
+    d = sessionScoped(function () { cancelAnimationFrame(id); });
     return id;
   }
   // sessionObserve registers an observer (Mutation, Resize, Intersection)

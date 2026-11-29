@@ -76,6 +76,24 @@ test('registrations after a reset belong to the next session', () => {
   assert.equal(timers.size, 0);
 });
 
+test('a fired timeout or frame leaves the list; one pending stays until the reset', () => {
+  const { api, timers } = scope();
+  const ran = [];
+  const fire = id => { const t = timers.get(id); timers.delete(id); t.fn(7); };
+  const a = api.sessionTimeout(() => ran.push('a'), 10);
+  const b = api.sessionRaf(t => ran.push('b' + t));
+  api.sessionTimeout(() => ran.push('c'), 10);
+  assert.equal(api.size(), 3);
+  fire(a);
+  fire(b);
+  assert.deepEqual(ran, ['a', 'b7']);
+  assert.equal(api.size(), 1, 'only the pending timeout is left');
+  for (let i = 0; i < 50; i++) fire(api.sessionTimeout(() => {}, 1));
+  assert.equal(api.size(), 1, 'many fired timers never grow the list');
+  assert.equal(api.sessionDispose(), 1);
+  assert.equal(timers.size, 0);
+});
+
 test('hooks outlive resets, and a check holds only until the next one', () => {
   const { api } = scope();
   const ran = [];

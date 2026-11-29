@@ -362,8 +362,12 @@
       if (head) send("head", head);
       send("layout", layout);
     }
-    // post reads in the read phase (dashboard-layout-phase.js): queued is -1.
-    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = typeof wsReadPhase === "function" ? (wsReadPhase(post), -1) : requestAnimationFrame(post); }
+    // post reads in the read phase (dashboard-layout-phase.js): queued is -1,
+    // and a hide (hideFrameNow) or a session swap that cleared it since
+    // leaves the queued step nothing to do.
+    function phasePost() { if (queued === -1) post(); }
+    if (typeof onSessionReset === "function") onSessionReset(function () { if (queued === -1) queued = null; });
+    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = typeof wsReadPhase === "function" ? (wsReadPhase(phasePost), -1) : requestAnimationFrame(post); }
     function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
     if ((typeof compact === "undefined" || !compact) && typeof ideFrameQueueHead !== "undefined") ideFrameQueueHead = queueHead;
     if (typeof compact === "undefined" || !compact) {
