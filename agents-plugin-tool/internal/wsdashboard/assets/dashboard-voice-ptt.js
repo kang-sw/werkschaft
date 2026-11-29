@@ -380,6 +380,7 @@
       var hadSpan = !!liveSpan;
       clearSpan();
       renderCapsule("idle", "");
+      var endPos = -1;
       if (finalText) {
         // One uniform spacing rule for every start path (Space hold, mic button)
         // and backend: the dictation follows text on its line after exactly one
@@ -391,11 +392,19 @@
         while (ws > 0 && /[ \t ]/.test(val.charAt(ws - 1))) ws--;
         var lead = ws === 0 || val.charAt(ws - 1) === "\n" ? "" : " ";
         applyRangeEdit(ctext, ws, Math.max(ws, caretEnd), lead + finalText);
+        endPos = ws + lead.length + finalText.length;
       }
       if (hadSpan || finalText) {
         reconcileEditorOnce();
       }
       if (ctext && typeof ctext.focus === "function") ctext.focus();
+      // The blurred re-render can leave a stale collapsed DOM caret; pin the caret
+      // right after the dictated text explicitly.
+      if (endPos >= 0 && ctext && typeof ctext.setSelectionRange === "function") {
+        var len = String(ctext.value || "").length;
+        var pos = Math.min(endPos, len);
+        ctext.setSelectionRange(pos, pos);
+      }
     }
 
     function showError(err) {

@@ -385,5 +385,59 @@ vm.runInContext(fn('capsuleTopics'), context);
   assert.deepEqual(urls, ['/s/selected/closed?from=10', '/s/selected/closed?from=20']);
   context.rid = ''; assert.deepEqual(plain(await new Promise(resolve => context.capsuleTopics(resolve))), []);
   assert.equal(urls.length, 2, 'no session issues no topic requests');
+  {
+    // Browser-faithful quirks: clearing children collapses a live Range inside the node to
+    // (node, 0), and focusing a not-yet-active element fires its focus event synchronously.
+    const textSet = Object.getOwnPropertyDescriptor(El.prototype, 'textContent').set;
+    const focusFn = El.prototype.focus;
+    Object.defineProperty(El.prototype, 'textContent', { configurable: true, get: Object.getOwnPropertyDescriptor(El.prototype, 'textContent').get, set(v) {
+      const inside = currentRange && this.nodeType === 1 && (this.contains(currentRange.startContainer) || this.contains(currentRange.endContainer));
+      textSet.call(this, v);
+      if (inside) currentRange = { startContainer: this, startOffset: 0, endContainer: this, endOffset: 0 };
+    } });
+    El.prototype.focus = function () { const was = doc.activeElement === this; focusFn.call(this); if (!was) this.dispatchEvent(new Evt('focus')); };
+    try {
+      vm.runInContext(fs.readFileSync(path.join(root, 'dashboard-voice-ptt.js'), 'utf8'), context);
+      const dom = field => { const r = currentRange; return r ? [r.startContainer, r.startOffset, r.endContainer, r.endOffset] : null; };
+      const blurredLive = value => {
+        const fld = make(value); fld.focus(); fld.setSelectionRange(5, 5);
+        fld.wsc.editor.blur(); // blurred while the DOM Range stays inside the editor
+        assert.ok(dom(fld) && fld.wsc.editor.contains(dom(fld)[0]), 'live unfocused range inside editor');
+        return fld;
+      };
+      // capsules.js alone: blurred setRangeText -> programmatic focus lands after the insert.
+      const a = blurredLive('hello world');
+      a.setRangeText(' foo', 5, 5, 'end');
+      a.focus();
+      assert.deepEqual([a.selectionStart, a.selectionEnd], [9, 9], 'caret after inserted text, not 0');
+      assert.equal(a.value, 'hello foo world');
+      // The selected DOM point maps to the same offset.
+      const d = dom(a); assert.ok(a.wsc.editor.contains(d[0]) && d[0] !== a.wsc.editor || d[1] > 0, 'DOM selection not collapsed at (editor, 0)');
+      // A selection outside the editor survives a blurred render untouched.
+      const outside = doc.body.appendChild(new El('p')); const own = textNode('x'); outside.appendChild(own);
+      const b = make('abc'); currentRange = { startContainer: own, startOffset: 0, endContainer: own, endOffset: 1 };
+      b.setRangeText('Z', 0, 0, 'end');
+      assert.equal(currentRange.startContainer, own, 'outside selection untouched');
+      // A real user focus still reads the caret from the DOM.
+      const c = make('abcdef'); c.focus(); c.wsc.editor.blur();
+      const tn = c.wsc.editor.childNodes[0]; currentRange = { startContainer: tn, startOffset: 3, endContainer: tn, endOffset: 4 };
+      c.wsc.editor.focus();
+      assert.deepEqual([c.selectionStart, c.selectionEnd], [3, 4], 'user focus updates caret from DOM');
+      // dashboard-voice-ptt commitFinal over the same blurred flow.
+      for (const [val, caret, text, want, exp] of [['hello world', 5, 'foo', 9, 'hello foo world'], ['', 0, 'hi', 2, 'hi'], ['ab', 2, ' yo ', 5, 'ab yo']]) {
+        const v = make(val); v.focus(); v.setSelectionRange(caret, caret);
+        const ctl = context.WsVoicePTT.createSpanController({ document: doc, ctext: v });
+        ctl.captureCaret(); v.wsc.editor.blur();
+        ctl.commitFinal(text);
+        assert.equal(v.value, exp); assert.deepEqual([v.selectionStart, v.selectionEnd], [want, want], 'commitFinal caret at end of ' + JSON.stringify(text));
+      }
+      const e0 = make('keep'); e0.focus(); e0.setSelectionRange(2, 2);
+      const ctl0 = context.WsVoicePTT.createSpanController({ document: doc, ctext: e0 }); ctl0.captureCaret(); e0.wsc.editor.blur(); ctl0.commitFinal('  ');
+      assert.equal(e0.value, 'keep'); assert.deepEqual([e0.selectionStart, e0.selectionEnd], [2, 2], 'empty final keeps caret');
+    } finally {
+      Object.defineProperty(El.prototype, 'textContent', { configurable: true, get: Object.getOwnPropertyDescriptor(El.prototype, 'textContent').get, set: textSet });
+      El.prototype.focus = focusFn;
+    }
+  }
   console.log('capsules: token, fuzzy, atomic DOM/caret, IME, drafts, notes, command wire, attachments and closed pagination passed');
 })().catch(e => { console.error(e); process.exitCode = 1; });
