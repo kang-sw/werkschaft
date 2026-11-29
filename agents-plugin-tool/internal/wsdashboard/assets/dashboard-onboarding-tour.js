@@ -10,7 +10,7 @@
 // that asked is still shown, there, or navigated away, and the shell reports
 // the outcome back ("saved"); Finish now and the last inline card are saved
 // by the frame. Either way the step shows the closing card: Start first
-// session or Browse the guide.
+// session.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -314,8 +314,7 @@
         box.appendChild(f);
       }
       box.appendChild(acts([
-        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); }), "data-onboarding-start-session"),
-        tagged(button("wob-btn wob-ghost", t("js.onboarding.done.guide"), function () { ctx.guide(); }), "data-onboarding-guide")
+        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); }), "data-onboarding-start-session")
       ]));
       root.appendChild(box);
     }

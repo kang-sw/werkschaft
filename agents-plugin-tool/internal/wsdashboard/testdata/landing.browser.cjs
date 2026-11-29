@@ -7,9 +7,6 @@ const [base, shots] = process.argv.slice(2);
 const host = new URL(base).hostname;
 const on = '#frames iframe.on';
 const clear = 'rgba(0, 0, 0, 0)';
-// The Home card's Guide chapters, and the landing's eight steps in order.
-const CHAPTERS = ['guide-sessions', 'guide-board', 'guide-files'];
-const STEPS = ['open', 'workspace', 'new', 'ask', 'board', 'answer', 'files', 'settings'];
 
 async function shot(page, name) {
   if (shots) await page.screenshot({ path: path.join(shots, name) });
@@ -23,67 +20,25 @@ async function settle(page) {
   await page.frameLocator(on).locator('body').evaluate(frames);
 }
 
-// shown loads the open chapter's screenshots of the shown theme (the other
-// theme's stay lazy and unfetched) and waits for them.
-async function shown(frame) {
-  await frame.locator('body').evaluate(() => Promise.all([...document.querySelectorAll('.wob-guide .dshot img')]
-    .filter(img => getComputedStyle(img).display !== 'none')
-    .map(img => { img.loading = 'eager'; return img.complete && img.naturalWidth ? null : img.decode().catch(() => {}); })));
-}
-
-// chapter opens a Guide chapter from the card's table of contents.
-async function chapter(frame, id) {
-  await frame.locator('.wob-toc-item[data-chapter="' + id + '"]').click();
-  await frame.locator('.wob-guide[data-onboarding-step="' + id + '"]').waitFor();
-  await shown(frame);
-}
-
-// fullShot saves the whole landing: the viewport grows to the landing's
-// scroll height (its inner scroll otherwise clips it), the open chapter's
-// screenshots load, and the viewport returns.
+// fullShot saves the viewport: the viewport-fitted card needs no taller
+// capture than the window.
 async function fullShot(page, name) {
   if (!shots) return;
-  const size = page.viewportSize();
-  const extra = await page.frameLocator(on).locator('.dlanding').evaluate(el => el.scrollHeight - el.clientHeight);
-  await page.setViewportSize({ width: size.width, height: size.height + extra });
   await settle(page);
-  await shown(page.frameLocator(on));
   await page.screenshot({ path: path.join(shots, name) });
-  await page.setViewportSize(size);
-  await settle(page);
 }
 
 // landing reads the shown frame's landing: which lockup variant shows, the
-// card in place of the landing's own guide, every Guide chapter's steps
-// (title, the screenshots shown, their theme, whether they loaded and fit
-// the card's content column), then, with the first chapter open again, the
-// lockup's and the card's centres against the scroll box's visible area (its
-// client box, the whole main area), their order, whether the page scrolls
-// (down, never across), which guide images the frame fetched, and whether
-// anything paints a background behind them.
+// card in place of the landing's own guide, the lockup's and the card's
+// centres against the scroll box's visible area (its client box, the whole
+// main area), their order, whether the landing scrolls down or across, which
+// and whether anything paints a background
+// behind them.
 async function landing(page) {
   const frame = page.frameLocator(on);
   await frame.locator('.dlanding[data-onboarding="card"] .wob').waitFor();
-  const rows = [];
-  for (const id of CHAPTERS) {
-    await chapter(frame, id);
-    rows.push(...await frame.locator('body').evaluate(() => {
-      const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
-      const col = document.querySelector('.wob-main').getBoundingClientRect();
-      return [...document.querySelectorAll('.wob-guide .wob-gstep')].map(li => {
-        const imgs = [...li.querySelectorAll('.dshot img')].filter(vis);
-        const t = li.querySelector('.wob-gstep-title');
-        return {
-          id: li.dataset.step, title: vis(t) && t.textContent.trim() !== '', shown: imgs.length,
-          themes: imgs.map(img => /-(dark|light)-/.exec(img.currentSrc || img.src)[1]),
-          loaded: imgs.every(img => img.complete && img.naturalWidth > 0),
-          fits: imgs.every(img => img.getBoundingClientRect().right <= col.right + 0.5 && img.getBoundingClientRect().width > 0)
-        };
-      });
-    }));
-  }
-  await chapter(frame, CHAPTERS[0]);
-  const geo = await frame.locator('body').evaluate(() => {
+  await settle(page);
+  return frame.locator('body').evaluate(() => {
     const vis = el => !!el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
     const box = document.querySelector('.dlanding');
     const g = document.querySelector('#grid').getBoundingClientRect();
@@ -91,39 +46,32 @@ async function landing(page) {
     const l = document.querySelector('.dlogo').getBoundingClientRect();
     const card = document.querySelector('.wob');
     const cr = card.getBoundingClientRect();
+    const bb = box.getBoundingClientRect();
     return {
       dark: vis(document.querySelector('.dlogo-d')), light: vis(document.querySelector('.dlogo-l')),
       card: vis(card), guide: vis(document.querySelector('#guide .dguide')),
+      chapters: [...document.querySelectorAll('.wob-toc-item')].map(b => b.dataset.chapter),
       dx: Math.abs((l.left + l.right) / 2 - bx), gx: Math.abs((cr.left + cr.right) / 2 - bx),
-      order: l.bottom <= cr.top, scrolls: box.scrollHeight > box.clientHeight && box.clientHeight <= innerHeight, across: box.scrollWidth > box.clientWidth,
+      order: l.bottom <= cr.top, scrolls: box.scrollHeight > box.clientHeight + 1, across: box.scrollWidth > box.clientWidth,
+      inside: cr.bottom <= bb.bottom + 1 && l.top >= bb.top - 1,
       width: l.width, gridWidth: g.width, cardWidth: cr.width,
-      bg: ['.dlanding', '.dlogo'].map(s => getComputedStyle(document.querySelector(s)).backgroundColor),
-      fetched: performance.getEntriesByType('resource').map(e => new URL(e.name).pathname).filter(p => p.startsWith('/s/guide-'))
+      bg: ['.dlanding', '.dlogo'].map(s => getComputedStyle(document.querySelector(s)).backgroundColor)
     };
   });
-  return { ...geo, rows };
 }
 
-// root: the lockup over the setup and guide card with nothing behind them,
-// both centred across the scroll box's visible area; the card in place of
-// the landing's own guide; its Guide chapters holding all eight steps in
-// order, each titled with one loaded screenshot of the theme shown (the
-// other theme's never fetched) that fits the column; and a page that
-// scrolls down but never across.
-function root(r, what, theme) {
-  assert.equal(r.card, true, what + ': no setup and guide card');
+// root: the lockup over the setup card with nothing behind them, both
+// centred across the scroll box's visible area; the card in place of the
+// landing's own guide, holding the three Setup chapters only; and, from tablet width up, a landing that never scrolls
+// (the card fits it and scrolls its own chapter body), never across.
+function root(r, what, wide = true) {
+  assert.equal(r.card, true, what + ': no setup card');
   assert.equal(r.guide, false, what + ': the landing\'s own guide shows beside the card');
-  assert.deepEqual(r.rows.map(s => s.id), STEPS, what + ': guide steps');
-  assert.deepEqual(r.rows.map(s => s.title), Array(8).fill(true), what + ': untitled step');
-  assert.deepEqual(r.rows.map(s => s.shown), Array(8).fill(1), what + ': screenshots shown per step');
-  assert.deepEqual([...new Set(r.rows.flatMap(s => s.themes))], [theme], what + ': screenshot theme');
-  assert.ok(r.rows.every(s => s.loaded), what + ': a screenshot did not load');
-  assert.ok(r.rows.every(s => s.fits), what + ': a screenshot overflows the column');
-  assert.ok(r.fetched.length > 0 && r.fetched.every(p => p.includes('-' + theme + '-')), what + ': fetched ' + r.fetched.join(' '));
+  assert.deepEqual(r.chapters, ['harness', 'vrm', 'tour'], what + ': chapters');
   assert.ok(r.dx < 2, what + ': lockup off centre horizontally by ' + r.dx);
   assert.ok(r.gx < 2, what + ': card off centre horizontally by ' + r.gx);
   assert.ok(r.order, what + ': the lockup is not above the card');
-  assert.ok(r.scrolls, what + ': the landing does not scroll as a page');
+  if (wide) { assert.ok(!r.scrolls, what + ': the landing scrolls as a page'); assert.ok(r.inside, what + ': the card leaves the landing'); }
   assert.ok(!r.across, what + ': the landing scrolls across');
   assert.ok(r.cardWidth <= 1040.5, what + ': card width ' + r.cardWidth);
   assert.deepEqual(r.bg, [clear, clear], what + ': a background behind the landing');
@@ -184,7 +132,6 @@ async function barShot(scheme, width, name) {
     await page.goto(base + '/');
     const frame = page.frameLocator(on);
     await frame.locator('.dlanding[data-onboarding="card"] .wob').waitFor();
-    await chapter(frame, CHAPTERS[0]);
     await span(page);
     await settle(page);
     await page.screenshot({ path: path.join(shots, name) });
@@ -239,13 +186,12 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await page.goto(base + '/');
     let r = await landing(page);
     assert.deepEqual([r.dark, r.light], [true, false], 'dark theme shows the light-ink lockup');
-    root(r, 'root dark', 'dark');
+    root(r, 'root dark');
     await fullShot(page, 'root-dark-1440.png');
-    if (shots) await page.frameLocator(on).locator('.wob-gstep[data-step="workspace"]').screenshot({ path: path.join(shots, 'step-workspace-dark.png') });
     let s = await span(page);
     await barShot('dark', 1440, 'landing-dark-1440.png');
     spans(s, 'root dark 1440');
-    assert.ok(await wheel(page, 1420), 'root dark 1440: the wheel at the right edge does not scroll the landing');
+    assert.ok(!(await wheel(page, 1420)), 'root dark 1440: the viewport-fitted landing never scrolls');
 
     // Picking a session opens it; picking it again keeps its view open.
     // The explicit Home button shows the landing and clears the row mark.
@@ -261,7 +207,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await page.locator('.rail-home').click();
     await shows(page, '/');
     r = await landing(page);
-    root(r, 'after Home', 'dark');
+    root(r, 'after Home');
     await marked(page, 'livesession', false);
     await settle(page);
     await shot(page, 'after-home.png');
@@ -282,7 +228,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await shows(page, '/s/boardsession');
     await page.goBack();
     await shows(page, '/');
-    root(await landing(page), 'back to the landing', 'dark');
+    root(await landing(page), 'back to the landing');
     await c.close();
 
     // Light: the dark-ink lockup, at the root and after Home.
@@ -290,9 +236,8 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await page.goto(base + '/');
     r = await landing(page);
     assert.deepEqual([r.dark, r.light], [false, true], 'light theme shows the dark-ink lockup');
-    root(r, 'root light', 'light');
+    root(r, 'root light');
     await fullShot(page, 'root-light-1440.png');
-    if (shots) await page.frameLocator(on).locator('.wob-gstep[data-step="workspace"]').screenshot({ path: path.join(shots, 'step-workspace-light.png') });
     await openRail(page);
     await page.locator('#rail .rs[data-rid="livesession"] .rl').click();
     await shows(page, '/s/livesession');
@@ -301,7 +246,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await shows(page, '/s/livesession');
     await page.locator('.rail-home').click();
     await shows(page, '/');
-    root(await landing(page), 'landing light after Home', 'light');
+    root(await landing(page), 'landing light after Home');
     await c.close();
 
     // A picked theme wins over the OS: light picked on a dark OS, and dark
@@ -310,20 +255,20 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     await page.goto(base + '/');
     r = await landing(page);
     assert.deepEqual([r.dark, r.light], [false, true], 'picked light on a dark OS shows the dark-ink lockup');
-    root(r, 'picked light', 'light');
+    root(r, 'picked light');
     await c.close();
     ({ c, page } = await ctx('light', 1440, [['ws_dashboard_theme', 'dark']]));
     await page.goto(base + '/');
     r = await landing(page);
     assert.deepEqual([r.dark, r.light], [true, false], 'picked dark on a light OS shows the light-ink lockup');
-    root(r, 'picked dark', 'dark');
+    root(r, 'picked dark');
     await c.close();
 
     // Narrow: the rail still stands, and the card beside it clips nothing and
     // never scrolls across.
     ({ c, page } = await ctx('dark', 700));
     await page.goto(base + '/');
-    root(await landing(page), 'root dark 700', 'dark');
+    root(await landing(page), 'root dark 700', false);
     await fullShot(page, 'root-dark-700.png');
     s = await span(page);
     await barShot('dark', 700, 'landing-dark-700.png');
@@ -331,7 +276,7 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
     // An earlier /#guide address lands on the same page.
     await page.goto(base + '/#guide');
     await shows(page, '/', '#guide');
-    root(await landing(page), '/#guide', 'dark');
+    root(await landing(page), '/#guide', false);
     await c.close();
 
     // Wide, the rail standing: the scroll box spans the main area to the
@@ -344,14 +289,14 @@ const marked = (page, id, want) => page.waitForFunction(([id, want]) => {
       r = await landing(page);
       s = await span(page);
       await barShot(theme, 2560, 'landing-' + theme + '-2560.png');
-      root(r, 'root ' + theme + ' 2560', theme);
+      root(r, 'root ' + theme + ' 2560');
       spans(s, 'root ' + theme + ' 2560');
-      assert.ok(await wheel(page, 2500), 'root ' + theme + ' 2560: the wheel near the right edge does not scroll the landing');
+      assert.ok(!(await wheel(page, 2500)), 'root ' + theme + ' 2560: the viewport-fitted landing never scrolls');
       await c.close();
     }
 
     assert.deepEqual(errors, []);
-    console.log('PASS: setup and guide card per theme at / and 700px with all eight guide steps, the rail standing on Home and the scroll box spanning the main area to the window edge at 700, 1440 and 2560, only the shown theme fetched; reselect keeps the view open; Home returns to /; other rows open as before');
+    console.log('PASS: viewport-fitted setup card per theme at / and 700px, the rail standing on Home and the scroll box spanning the main area to the window edge at 700, 1440 and 2560; reselect keeps the view open; Home returns to /; other rows open as before');
   } finally {
     await browser.close();
   }

@@ -1,10 +1,9 @@
 "use strict";
-// Behavior tests for the permanent Home setup and guide card
+// Behavior tests for the permanent Home three-step Setup card
 // (dashboard-onboarding*.js): the chapter math, the local-only boot gate and
 // the Home rail mark, the card with its table of contents and live marks,
 // revalidation, the Harnesses chapter with the in-card agy sign-in poll (and
-// its pause while the card cannot be seen), the Companion tiers, the Guide
-// chapters, and teardown. The tour and the shell runner live in
+// its pause while the card cannot be seen), the Companion tiers, and teardown. The tour and the shell runner live in
 // onboarding-tour.test.cjs; the live page runs in onboarding.browser.cjs.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -15,7 +14,7 @@ const { h, page, flush, read, ONBOARDING_FILES } = require("./onboarding-fake-do
 const DONE = "dashboard.onboarding_completed";
 const PACK = "dashboard.companion_pack";
 const ENABLED = "dashboard.companion_enabled";
-const CHAPTER_IDS = ["harness", "vrm", "tour", "guide-sessions", "guide-board", "guide-files"];
+const CHAPTER_IDS = ["harness", "vrm", "tour"];
 const STEPS = ["open", "workspace", "new", "ask", "board", "answer", "files", "settings"];
 
 function routes(over) {
@@ -64,17 +63,17 @@ const badge = (p) => q(p, "[data-onboarding-badge]");
 const reads = (p, url) => p.log.filter((c) => c.url.split("?")[0] === url).length;
 const snap = (extra) => ({ entries: [{ key: DONE, value: false }].filter((e) => !(extra || []).some((x) => x.key === e.key)).concat(extra || []) });
 
-test("chapters, status, and initialChapter pick the first unfinished setup step, then the Guide", () => {
+test("chapters, status, and initialChapter pick the first unfinished setup step, then the first", () => {
   const p = open({ mode: "session", home: false });
   const { chapters, status, initialChapter, forcedQuery } = NS(p);
-  assert.deepEqual(plain(chapters().map((c) => [c.id, c.kind])), CHAPTER_IDS.map((id, i) => [id, i < 3 ? "setup" : "guide"]));
+  assert.deepEqual(plain(chapters().map((c) => [c.id, c.kind])), CHAPTER_IDS.map((id) => [id, "setup"]));
   assert.deepEqual(plain(status({ readyCount: 1, companionOn: true, companionPack: "a" })), { harness: true, vrm: true, tour: false });
   assert.equal(status({ readyCount: 2, companionOn: true }).vrm, false, "an avatar must be picked too");
   assert.equal(status({ readyCount: 0, companionPack: "a" }).vrm, false, "the companion must be on");
   assert.equal(initialChapter({ readyCount: 0 }), 0);
   assert.equal(initialChapter({ readyCount: 1 }), 1);
   assert.equal(initialChapter({ readyCount: 1, companionOn: true, companionPack: "a" }), 2);
-  assert.equal(initialChapter({ completed: true, readyCount: 0 }), 3, "a finished setup opens the Guide");
+  assert.equal(initialChapter({ completed: true, readyCount: 0 }), 0, "a finished setup opens the first step");
   assert.equal(initialChapter({ completed: true, forced: true }), 0, "?onboarding=1 opens Setup");
   assert.equal(forcedQuery("?frame=1&onboarding=1"), true);
   assert.equal(forcedQuery("?onboarding=10"), false);
@@ -118,14 +117,14 @@ test("boot mounts only on a local Home, the shell arms the tour runner, and Home
   assert.equal(open({}).doc.documentElement.hasAttribute("data-home-rail"), false, "an unframed Home keeps its own rail rules");
 });
 
-test("the card draws at once beside the logo with a two-group TOC and opens on the first unfinished step", async () => {
+test("the card draws at once beside the logo with a one-group TOC and opens on the first unfinished step", async () => {
   const p = open();
   const land = q(p, ".dlanding");
   assert.equal(land.getAttribute("data-onboarding"), "card", "the card replaces the guide at once");
   assert.equal(land.children[1].getAttribute("data-onboarding"), "card", "the card sits right under the logo");
   assert.ok(q(p, "#guide .dguide"), "the guide stays in the DOM, hidden by CSS");
   assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
-  assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["setup", 3], ["guide", 3]]);
+  assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["setup", 3]]);
   assert.equal(q(p, ".wob-loading").getAttribute("role"), "status", "the chapter waits for the reads");
   assert.equal(q(p, ".wob-foot").hidden, true);
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|0,3");
@@ -136,10 +135,9 @@ test("the card draws at once beside the logo with a two-group TOC and opens on t
   assert.equal(item(p, "harness").getAttribute("data-status"), "done");
   assert.equal(item(p, "harness").querySelector(".wob-toc-sr").textContent, " js.onboarding.toc.done");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
-  assert.equal(item(p, "guide-board").hasAttribute("data-status"), false, "Guide chapters carry no mark");
   assert.equal(badge(p).getAttribute("data-state"), "progress");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|1,3");
-  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,6");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,3");
   assert.equal(q(p, ".wob-back").hidden, false);
   assert.equal(q(p, ".wob-next").hidden, false);
   assert.equal(q(p, "[data-onboarding-skip]"), null, "there is no Skip");
@@ -166,18 +164,18 @@ test("no ready harness opens on Harnesses with readiness cards; Next always move
   assert.equal(p.doc.activeElement, q(p, ".wob-vrm .wob-step-title"), "the new chapter's title takes focus");
 });
 
-test("a finished setup opens on the Guide; a cached one at once, revalidated on mount", async () => {
+test("a finished setup opens on the first step; a cached one at once, revalidated on mount", async () => {
   const done = open({ routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
   await flush();
-  assert.equal(chapter(done), "guide-sessions");
+  assert.equal(chapter(done), "harness");
   assert.equal(badge(done).getAttribute("data-state"), "done");
   assert.equal(badge(done).textContent, "js.onboarding.badge.done");
   assert.equal(item(done, "tour").getAttribute("data-status"), "done");
   assert.equal(done.storage.get("ws.onboarding.done"), "1");
-  assert.equal(q(done, ".wob-crumb").textContent, "js.onboarding.toc.guide · js.onboarding.step_label|4,6");
+  assert.equal(q(done, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|1,3");
 
   const cached = open({ build: (doc, win) => win.localStorage.setItem("ws.onboarding.done", "1") });
-  assert.equal(chapter(cached), "guide-sessions", "the cache opens the Guide synchronously");
+  assert.equal(chapter(cached), "harness", "the cache opens the first step synchronously");
   assert.equal(q(cached, ".wob-foot").hidden, false);
   assert.ok(reads(cached, "/api/config/snapshot") > 0, "the server value is read on every mount");
   await flush();
@@ -192,16 +190,18 @@ test("a finished setup opens on the Guide; a cached one at once, revalidated on 
 
 test("any chapter opens from the TOC at any time and the user's pick wins over the computed one", async () => {
   const p = open();
-  item(p, "guide-board").click();
-  assert.equal(chapter(p), "guide-board", "a click before the reads settle opens the chapter");
+  item(p, "vrm").click();
+  assert.equal(chapter(p), "vrm", "a click before the reads settle opens the chapter");
   await flush();
-  assert.equal(chapter(p), "guide-board", "the late reads do not move the user");
-  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.guide · js.onboarding.step_label|5,6");
+  assert.equal(chapter(p), "vrm", "the late reads do not move the user");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,3");
   q(p, ".wob-next").click();
-  assert.equal(chapter(p), "guide-files");
+  assert.equal(chapter(p), "tour");
   assert.equal(q(p, ".wob-next").hidden, true, "the last chapter has no Next");
   q(p, ".wob-back").click();
-  assert.equal(chapter(p), "guide-board");
+  assert.equal(chapter(p), "vrm");
+  NS(p).open("guide-sessions");
+  assert.equal(chapter(p), "harness", "a stale Guide chapter id falls back to the first step");
   item(p, "harness").click();
   assert.equal(chapter(p), "harness");
   assert.equal(q(p, ".wob-back").hidden, true);
@@ -603,40 +603,6 @@ test("installed packs offer a quick pick", async () => {
   await flush();
   assert.equal(q(p, ".wob-pack[data-pack=b]").getAttribute("data-active"), "1");
   assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "b" }, { scope: "global", key: ENABLED, value: true }]);
-});
-
-test("the Guide chapters fold every landing step with both screenshots, keeping the guide's numbering", async () => {
-  const p = open({ steps: STEPS.concat(["extra"]), routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
-  await flush();
-  const seen = [];
-  const rows = () => qa(p, ".wob-gstep").map((li) => [li.getAttribute("data-step"), li.querySelector(".wob-gstep-n").textContent]);
-  assert.equal(chapter(p), "guide-sessions");
-  assert.equal(q(p, ".wob-guide .wob-step-title").textContent, "js.onboarding.toc.g_sessions");
-  assert.equal(q(p, ".wob-guide-hint").textContent, "Hint");
-  assert.deepEqual(rows(), [["open", "1"], ["workspace", "2"], ["new", "3"]]);
-  const first = q(p, ".wob-gstep[data-step=open]");
-  assert.equal(first.querySelector(".wob-gstep-title").textContent, "T-open");
-  assert.equal(first.querySelector(".wob-gstep-text").textContent, "P-open");
-  const imgs = first.querySelectorAll("figure.dshot img");
-  assert.deepEqual(imgs.map((i) => i.className), ["dshot-d", "dshot-l"]);
-  assert.deepEqual(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["/s/d-open.webp", "open"], ["/s/l-open.webp", "open"]]);
-  for (const i of imgs) {
-    const order = [...i.attrs.keys()];
-    assert.equal(order[0], "loading", "lazy before anything else, so the hidden theme's copy never loads");
-    assert.ok(order.indexOf("src") > order.indexOf("loading"));
-  }
-  for (const id of ["guide-sessions", "guide-board", "guide-files"]) {
-    item(p, id).click();
-    seen.push(...rows());
-    assert.equal(qa(p, ".wob-guide figure.dshot").length, qa(p, ".wob-gstep").length, id + " keeps a figure per step");
-  }
-  assert.deepEqual(seen.map((r) => r[0]), STEPS.concat(["extra"]), "no step is lost; an unnamed one joins the last chapter");
-  assert.deepEqual(seen.map((r) => r[1]), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
-  assert.equal(qa(p, ".dguide li.dstep").length, 9, "the source article stays intact");
-
-  const bare = open({ steps: [], routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
-  await flush();
-  assert.match(q(bare, ".wob-guide").text(), /guide\.missing/);
 });
 
 test("a failed completion save keeps the setup unfinished", async () => {
