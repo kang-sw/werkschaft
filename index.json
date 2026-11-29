@@ -467,6 +467,9 @@
     },
     "261129-research-companion-puppeteer-control-sheet": {
       "registered_at": "2026-11-29T14:18:16Z"
+    },
+    "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
+      "registered_at": "2026-11-29T22:56:29Z"
     }
   }
 }
