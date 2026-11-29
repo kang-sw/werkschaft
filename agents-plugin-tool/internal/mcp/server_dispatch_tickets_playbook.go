@@ -511,7 +511,9 @@ func (s *Server) handlePlaybookRender(id json.RawMessage, args, meta map[string]
 	var worktreeRoot string
 	if rootOverride != "" {
 		var err error
-		rootOverride, err = canonicalGitRoot(s.gitRunner(), rootOverride)
+		// Plain-aware, as the lead's own root is: a delegate or bootstrap
+		// render binds to a plain folder too.
+		rootOverride, err = canonicalSetupRoot(s.gitRunner(), rootOverride)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}

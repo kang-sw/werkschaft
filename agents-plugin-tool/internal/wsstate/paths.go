@@ -54,6 +54,13 @@ type Layout struct {
 	SessionsDir      string
 	WorktreeLocksDir string
 	TmpDir           string
+
+	// Plain reports, in memory only, that the resolved root is a plain
+	// folder (Git explicitly found no repository) rather than a Git
+	// worktree. It is never persisted: the plain key equals the key the
+	// same folder gets once `git init` runs there, so a stored marker would
+	// go stale under the same key.
+	Plain bool
 }
 
 type ProjectMetadata struct {
@@ -104,7 +111,7 @@ func CacheRoot(opts Options) (string, error) {
 }
 
 func (m Manager) Resolve(repoPath string) (Layout, ProjectMetadata, WorktreeMetadata, error) {
-	root, commonRoot, err := gitIdentity(m.opts.Env, repoPath)
+	root, commonRoot, plain, err := gitIdentity(m.opts.Env, repoPath)
 	if err != nil {
 		return Layout{}, ProjectMetadata{}, WorktreeMetadata{}, err
 	}
@@ -123,6 +130,7 @@ func (m Manager) Resolve(repoPath string) (Layout, ProjectMetadata, WorktreeMeta
 	now := m.now().UTC().Format(time.RFC3339)
 
 	layout := layoutFor(cacheRoot, projectKey, worktreeKey)
+	layout.Plain = plain
 	project := ProjectMetadata{
 		SchemaVersion: schemaVersion,
 		RootPath:      commonRoot,
@@ -280,7 +288,11 @@ func sameDotGit(a, b os.FileInfo) bool {
 	return SameFileMetadata(a, b)
 }
 
-func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot string, err error) {
+// gitIdentity resolves repoPath's worktree top level and common root. When
+// Git explicitly reports no repository, it falls back to the plain-folder
+// identity (plain.go): both roots are the canonical folder and plain is true.
+// Any other Git failure is returned unchanged.
+func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot string, plain bool, err error) {
 	var key string
 	var dotGit os.FileInfo
 	if abs, absErr := filepath.Abs(repoPath); absErr == nil && repoPath != "" {
@@ -288,29 +300,39 @@ func gitIdentity(env []string, repoPath string) (worktreeRoot string, commonRoot
 		key = gitIdentityKey(env, abs)
 		// Stat-ed before git runs, so a change racing the spawn is seen by
 		// the next call's stat.
-		dotGit, _ = Stat(filepath.Join(abs, ".git"))
+		var dotGitErr error
+		dotGit, dotGitErr = Stat(filepath.Join(abs, ".git"))
 		if cached, ok := gitIdentities.Load(key); ok {
 			entry := cached.(gitIdentityEntry)
 			if dotGit != nil && sameDotGit(entry.dotGit, dotGit) {
-				return entry.worktreeRoot, entry.commonRoot, nil
+				return entry.worktreeRoot, entry.commonRoot, false, nil
 			}
 			gitIdentities.Delete(key)
+		}
+		// The same stat revalidates a remembered plain answer: a .git entry
+		// created in the folder (a promotion) drops it at once.
+		if root, ok := cachedPlain(key, errors.Is(dotGitErr, os.ErrNotExist)); ok {
+			return root, root, true, nil
 		}
 	}
 	abs, err := canonicalPath(repoPath)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	worktreeRoot, commonRoot, err = gitIdentityAt(env, abs)
 	if err != nil {
-		return "", "", err
+		// Only on Git's failure path, so a repository pays nothing extra.
+		if root, plainErr := probePlain(env, key, repoPath); plainErr == nil {
+			return root, root, true, nil
+		}
+		return "", "", false, err
 	}
 	// A .git file modified within the racy window could still be rewritten
 	// inside its timestamp granule, so it is not remembered yet.
 	if dotGit != nil && abs == worktreeRoot && (dotGit.IsDir() || time.Since(dotGit.ModTime()) >= readCacheRacyWindow) {
 		gitIdentities.Store(key, gitIdentityEntry{dotGit: dotGit, worktreeRoot: worktreeRoot, commonRoot: commonRoot})
 	}
-	return worktreeRoot, commonRoot, nil
+	return worktreeRoot, commonRoot, false, nil
 }
 
 func gitIdentityAt(env []string, abs string) (worktreeRoot string, commonRoot string, err error) {
