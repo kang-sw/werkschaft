@@ -17,14 +17,11 @@
       if (res.ok && res.data && Array.isArray(res.data.items)) {
         state.pendingItems = res.data.items;
         if (state.soulData) state.soulData.pendingCount = res.data.items.length;
-      } else {
-        state.pendingItems = [];
       }
       if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     }).catch(function () {
       state.pendingLoading = false;
-      state.pendingItems = [];
       if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     });

@@ -392,6 +392,7 @@
       delBtn.append(ctx.svgIcon("i-trash"));
       delBtn.title = delLabel;
       delBtn.setAttribute("aria-label", (pack.name || pack.id) + " " + delLabel);
+      delBtn.disabled = !!state.packBusyId;
       delBtn.dataset.companionPackDelete = pack.id;
       attachHoldConfirm(ctx, delBtn, {
         mode: "radial",
@@ -426,26 +427,34 @@
   }
 
   async function uninstallPack(ctx, pack, wasActive, packEntry, canWritePackKey) {
-    var res = await fetchJson("/api/companion/packs/" + encodeURIComponent(pack.id) + "/uninstall", { method: "POST" });
-    if (!res.ok) {
-      state.vrmFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
-      ctx.rerender();
-      return;
-    }
-    if (res.data && Array.isArray(res.data.packs)) {
-      state.catalog = res.data;
-    } else {
-      var fresh = await fetchJson("/api/companion/packs");
-      if (fresh.ok && fresh.data) state.catalog = fresh.data;
-    }
-    if (wasActive && packEntry && canWritePackKey) {
-      var remaining = (state.catalog && Array.isArray(state.catalog.packs) ? state.catalog.packs : [])
-        .filter(function (p) { return p && p.renderer === "vrm"; });
-      await ctx.submitConfig(packEntry, remaining.length ? "set" : "reset", remaining.length ? "auto" : "");
-    }
-    state.vrmFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.packs.deleted", pack.name || pack.id) };
-    ctx.notifyPacksChanged();
+    if (state.packBusyId) return;
+    state.packBusyId = pack.id;
     ctx.rerender();
+    try {
+      var res = await fetchJson("/api/companion/packs/" + encodeURIComponent(pack.id) + "/uninstall", { method: "POST" });
+      if (!res.ok) {
+        state.vrmFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
+        return;
+      }
+      if (res.data && Array.isArray(res.data.packs)) {
+        state.catalog = res.data;
+      } else {
+        var fresh = await fetchJson("/api/companion/packs");
+        if (fresh.ok && fresh.data) state.catalog = fresh.data;
+      }
+      if (wasActive && packEntry && canWritePackKey) {
+        var remaining = (state.catalog && Array.isArray(state.catalog.packs) ? state.catalog.packs : [])
+          .filter(function (p) { return p && p.renderer === "vrm"; });
+        await ctx.submitConfig(packEntry, remaining.length ? "set" : "reset", remaining.length ? "auto" : "");
+      }
+      state.vrmFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.packs.deleted", pack.name || pack.id) };
+      ctx.notifyPacksChanged();
+    } catch (e) {
+      state.vrmFeedback = { kind: "err", text: (e && e.message) || ctx.tr("js.settings.error.config_error") };
+    } finally {
+      state.packBusyId = "";
+      ctx.rerender();
+    }
   }
 
   window.WsSettingsCompanionPacks = {

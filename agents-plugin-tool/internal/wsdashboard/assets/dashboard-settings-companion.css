@@ -220,15 +220,6 @@
 .cs-btn.danger:hover:not(:disabled) {
   background: color-mix(in srgb, var(--wb-fail) 24%, transparent);
 }
-.cs-btn.danger-solid {
-  background: var(--wb-fail);
-  color: #ffffff;
-}
-.cs-btn.danger-solid:hover:not(:disabled) {
-  background: var(--wb-fail);
-  filter: brightness(1.08);
-}
-:root[data-theme="dark"] .cs-btn.danger-solid { color: #1c0b0c; }
 .cs-btn.sm {
   height: 26px;
   padding: 0 10px;
@@ -332,10 +323,6 @@
   background: var(--wb-muted);
   color: var(--wb-muted-fg);
   white-space: nowrap;
-}
-.cs-pill.vrm {
-  background: color-mix(in srgb, var(--wb-primary) 16%, var(--wb-card));
-  color: var(--wb-primary);
 }
 .cs-pill.ok {
   background: color-mix(in srgb, var(--wb-ok) 16%, var(--wb-card));
@@ -658,18 +645,6 @@
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-}
-.cs-confirm-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 4px 2px 9px;
-  border: 0;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card));
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--wb-fail);
 }
 
 /* Group 3: Pack Sources & Store */

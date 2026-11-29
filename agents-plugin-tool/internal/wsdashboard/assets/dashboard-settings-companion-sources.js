@@ -286,15 +286,11 @@
       rmBtn.append(ctx.svgIcon("i-trash"));
       rmBtn.title = rmLabel;
       rmBtn.setAttribute("aria-label", source + " " + rmLabel);
+      rmBtn.disabled = !!state.sourceBusy;
       rmBtn.dataset.companionSourceRemove = source;
       attachHoldConfirm(ctx, rmBtn, {
         mode: "radial",
-        onConfirm: async function () {
-          var remaining = customSources.filter(function (s) { return s !== source; }).join(" ");
-          state.sourceListings.delete(source);
-          await ctx.submitConfig(sourcesEntry, remaining ? "set" : "reset", remaining);
-          ctx.rerender();
-        }
+        onConfirm: function () { removeSource(ctx, source, sourcesEntry, customSources); }
       });
       actions.append(rmBtn);
     }
@@ -333,6 +329,27 @@
     }
 
     return li;
+  }
+
+  async function removeSource(ctx, source, sourcesEntry, customSources) {
+    if (state.sourceBusy) return;
+    state.sourceBusy = source;
+    state.sourceFeedback = null;
+    ctx.rerender();
+    try {
+      var remaining = customSources.filter(function (s) { return s !== source; }).join(" ");
+      var ok = await ctx.submitConfig(sourcesEntry, remaining ? "set" : "reset", remaining);
+      if (ok === false) {
+        state.sourceFeedback = { kind: "err", text: ctx.tr("js.settings.error.config_error") };
+        return;
+      }
+      state.sourceListings.delete(source);
+    } catch (e) {
+      state.sourceFeedback = { kind: "err", text: (e && e.message) || ctx.tr("js.settings.error.config_error") };
+    } finally {
+      state.sourceBusy = "";
+      ctx.rerender();
+    }
   }
 
   function renderCatalogCard(ctx, source, item, busy, canInstall) {

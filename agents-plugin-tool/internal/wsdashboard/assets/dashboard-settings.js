@@ -33,50 +33,20 @@ var wsSettingsChoiceLabels = {
   function isMachineSection(name) {
     return name === "account" || name === "voice" || isCompanionSection(name);
   }
-  var filterLabels = {
-    all: "js.settings.filter.all",
-    overridden: "js.settings.filter.overridden",
-    shadowed: "js.settings.filter.shadowed",
-    editable: "js.settings.filter.editable"
-  };
-  var scopeLabels = {
-    builtin: "js.settings.scope.builtin",
-    synced: "js.settings.scope.synced",
-    global: "js.settings.scope.global",
-    repo: "js.settings.scope.repo",
-    project: "js.settings.scope.project",
-    session: "js.settings.scope.session"
-  };
+  var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
+  var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
-    workflow: "js.settings.section.workflow",
-    agents: "js.settings.section.agents",
-    tier_routing: "js.settings.section.tier_routing",
-    account: "js.settings.section.account",
-    voice: "js.settings.section.voice",
-    compaction: "js.settings.section.compaction",
-    adapters: "js.settings.section.adapters",
-    companion: "js.settings.section.companion",
-    companion_avatars: "js.settings.section.companion_avatars",
-    companion_soul: "js.settings.section.companion_soul",
-    profiles: "js.settings.section.profiles",
-    prompts: "js.settings.section.prompts",
-    claude: "js.settings.section.claude",
-    agy: "js.settings.section.agy",
-    dashboard: "js.settings.section.dashboard"
+    workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
+    account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
+    adapters: "js.settings.section.adapters", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
+    companion_soul: "js.settings.section.companion_soul", profiles: "js.settings.section.profiles", prompts: "js.settings.section.prompts",
+    claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
-    workflow: "js.settings.section_note.workflow",
-    agents: "js.settings.section_note.agents",
-    tier_routing: "js.settings.section_note.tier_routing",
-    account: "js.settings.section_note.account",
-    voice: "js.settings.section_note.voice",
-    compaction: "js.settings.section_note.compaction",
-    adapters: "js.settings.section_note.adapters",
-    companion: "js.settings.section_note.companion",
-    companion_avatars: "js.settings.section_note.companion_avatars",
-    companion_soul: "js.settings.section_note.companion_soul",
-    profiles: "js.settings.section_note.profiles",
-    prompts: "js.settings.section_note.prompts"
+    workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
+    account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
+    adapters: "js.settings.section_note.adapters", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
+    companion_soul: "js.settings.section_note.companion_soul", profiles: "js.settings.section_note.profiles", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
   var selection = {
@@ -518,14 +488,10 @@ var wsSettingsChoiceLabels = {
     shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy,
     catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
-    getScope: function () { return scope; },
-    getSelection: function () { return selection; },
-    getSnapshot: function () { return snapshot; },
-    getActiveSection: function () { return activeSection; },
-    getAccount: function () { return account; },
-    getPreferenceEditor: function () { return preferenceEditor; },
-    getFocusedTierProvider: function () { return focusedTierProvider; },
-    setFocusedTierProvider: function (v) { focusedTierProvider = v; }
+    getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
+    getActiveSection: () => activeSection, getAccount: () => account,
+    getPreferenceEditor: () => preferenceEditor, getFocusedTierProvider: () => focusedTierProvider,
+    setFocusedTierProvider: v => { focusedTierProvider = v; }
   };
   var rows = window.WsSettingsRows.create(moduleCtx);
   moduleCtx.rows = rows;
@@ -537,32 +503,22 @@ var wsSettingsChoiceLabels = {
   }
 
   function selectSection(name, provider) {
-    if (name === "account" && provider === "voice") {
-      name = "voice";
-      provider = "";
-    }
-    if (name === "account" && !account) return;
-    if (name === "voice" && !voice) return;
-    var wasAccount = activeSection === "account";
-    var wasVoice = activeSection === "voice";
-    var wasAuth = wasAccount || wasVoice;
-    var wasMachine = isMachineSection(activeSection);
-    var goingToAccount = name === "account";
-    var goingToVoice = name === "voice";
-    var goingToAuth = goingToAccount || goingToVoice;
-    var goingToMachine = isMachineSection(name);
+    if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
+    if ((name === "account" && !account) || (name === "voice" && !voice)) return;
+    var wasAccount = activeSection === "account", wasVoice = activeSection === "voice";
+    var wasAuth = wasAccount || wasVoice, wasMachine = isMachineSection(activeSection);
+    var goingToAccount = name === "account", goingToVoice = name === "voice";
+    var goingToAuth = goingToAccount || goingToVoice, goingToMachine = isMachineSection(name);
     if (wasAccount && !goingToAccount && account) account.closeEditors();
     if (wasVoice && !goingToVoice && voice) voice.closeEditors();
-    if (!wasAuth && goingToAuth && account) {
-      account.refreshStatus();
-      account.ensureEndpoints(true);
-    }
+    if (!wasAuth && goingToAuth && account) { account.refreshStatus(); account.ensureEndpoints(true); }
     activeSection = name;
     if (name !== "agents") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
       item.setAttribute("aria-current", String(item.dataset.settingsSection === name));
     });
     if (wasMachine !== goingToMachine) renderHeader();
+    probeCompanionAttention();
     renderContent();
     content.scrollTop = 0;
     if (goingToAccount && provider && account) account.focus(provider);
@@ -628,6 +584,13 @@ var wsSettingsChoiceLabels = {
       var total = sectionEntries(sec).filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
       node.querySelector(".cnt").textContent = total || "";
       node.querySelector(".dot").classList.toggle("none", !total);
+    }
+  }
+
+  function probeCompanionAttention() {
+    var ce = snapshot && snapshot.entries.find(function (e) { return e.key === "dashboard.companion_enabled"; });
+    if (ce && (ce.value === true || ce.value === "true") && window.WsSettingsCompanion && typeof window.WsSettingsCompanion.refreshAttention === "function") {
+      window.WsSettingsCompanion.refreshAttention(renderCompanionSoulCount);
     }
   }
 
@@ -867,9 +830,6 @@ var wsSettingsChoiceLabels = {
       if (activeSection === "account" && requestedProvider) account.focus(requestedProvider);
       if (activeSection === "voice" && voice && requestedProvider) voice.focus(requestedProvider);
     }
-    if (window.WsSettingsCompanion && typeof window.WsSettingsCompanion.refreshAttention === "function") {
-      window.WsSettingsCompanion.refreshAttention(renderCompanionSoulCount);
-    }
     try {
       var loaded = await request("/api/config/snapshot" + (query.size ? "?" + query.toString() : ""));
       if (!Array.isArray(loaded.entries)) throw new Error();
@@ -879,6 +839,7 @@ var wsSettingsChoiceLabels = {
     } catch (error) {
       failure = error.code || "config_error";
     }
+    probeCompanionAttention();
     renderHeader();
     renderCounts();
     renderContent();

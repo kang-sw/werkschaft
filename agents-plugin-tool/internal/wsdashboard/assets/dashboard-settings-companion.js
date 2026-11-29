@@ -21,8 +21,10 @@
     updateStatus: new Map(),   // packId -> { state: "checking"|"up-to-date"|"update"|"error", source, rev, message }
     vrmAutoActivate: true,
     vrmBusy: false,
+    packBusyId: "",
     vrmFeedback: null,    // { kind: "ok"|"err", text }
     sourceInput: "",
+    sourceBusy: "",
     sourceFeedback: null, // { kind: "ok"|"err", text }
     stageFeedback: "",
     advancedOpen: false,
@@ -264,8 +266,12 @@
         if (!state.personaDirty) state.personaDraft = res.data.persona || "";
         if (!state.profileDirty) state.profileDraft = res.data.profile || "";
         if (typeof onUpdate === "function") onUpdate();
+      } else {
+        state.attentionRequested = false;
       }
-    }).catch(function () { /* ignore background badge probe failure */ });
+    }).catch(function () {
+      state.attentionRequested = false;
+    });
   }
 
   window.WsSettingsCompanionShared = {
@@ -335,6 +341,8 @@
       state.sourceListings.clear();
       state.updateStatus.clear();
       state.vrmFeedback = null;
+      state.packBusyId = "";
+      state.sourceBusy = "";
       state.sourceFeedback = null;
       state.stageFeedback = "";
       state.zipFile = null;
