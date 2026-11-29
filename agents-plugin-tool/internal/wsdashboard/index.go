@@ -168,6 +168,9 @@ type Index struct {
 	// loaded is set once a Refresh has read the whole registry (Loaded).
 	loaded atomic.Bool
 
+	// sweepProbe memoizes project-root existence while a Refresh sweep runs.
+	sweepProbe atomic.Pointer[projectProbe]
+
 	// readSem caps concurrent disk reads across lanes, so a bulk sweep cannot
 	// park hundreds of OS threads inside a scanner-blocked file syscall. It is
 	// taken only around a lane's source read, with no lock held but that
@@ -237,6 +240,9 @@ func NewIndex(opts IndexOptions) *Index {
 // nothing serves it, so only a nudge or a resume changes it, and a resume
 // rewrites its registration.
 func (x *Index) Refresh() {
+	probe := &projectProbe{}
+	x.sweepProbe.Store(probe)
+	defer x.sweepProbe.CompareAndSwap(probe, nil)
 	seen := map[string]bool{}
 	regs, err := readRegistrations(x.opts.Dir, func(id string, err error) {
 		// Remember unreadable startup rows too. This uses the listing's
@@ -320,8 +326,7 @@ func (x *Index) endedApplied(reg Registration) bool {
 	if !same {
 		return false
 	}
-	_, err := os.Stat(reg.Project)
-	return !errors.Is(err, os.ErrNotExist)
+	return !x.projectRemoved(reg.Project)
 }
 
 // coldApplied reports whether the sweep may skip re-reading a session whose
@@ -356,8 +361,7 @@ func (x *Index) coldApplied(reg Registration) bool {
 	if held != reg || heldLive || reg.Live(now) {
 		return false
 	}
-	_, err := os.Stat(reg.Project)
-	return !errors.Is(err, os.ErrNotExist)
+	return !x.projectRemoved(reg.Project)
 }
 
 // Nudge schedules a re-read of the one session a nudge names (Reread) and
@@ -654,7 +658,7 @@ func (x *Index) applyRead(replyID string, reg *Registration, full bool, stores L
 	var data SessionData
 	keep := reg != nil
 	if keep {
-		if _, err := os.Stat(reg.Project); errors.Is(err, os.ErrNotExist) {
+		if x.projectRemoved(reg.Project) {
 			keep = false // the project root was removed
 		}
 	}

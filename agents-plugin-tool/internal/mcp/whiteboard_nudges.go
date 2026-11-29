@@ -61,6 +61,11 @@ type nudgeIdentity struct {
 	path string
 	info os.FileInfo
 	key  nudgeKeyIdentity // no legacy board, overrides, or mutable session fields
+	// dirInfo is a split key directory's listing stamp (nil when unlisted,
+	// legacy, or too recent to trust) and verified the wall time a real stat
+	// of the key file last backed this identity; see nudgeFullValidateInterval.
+	dirInfo  os.FileInfo
+	verified time.Time
 }
 
 type nudgeKeyIdentity struct{ Root, Scope, Parent string }
@@ -146,6 +151,9 @@ func (n *WhiteboardNudges) discoveryIdentity(d sessionDirs, key string) (string,
 type nudgeListing struct {
 	split  bool        // sessions/ listed an entry named key, of any type
 	legacy os.DirEntry // keys/ entry of key's legacy file; nil when unlisted
+	// splitEntry is sessions/'s entry for key when it is a real directory (not
+	// a symlink, which still takes the stat path); nil otherwise.
+	splitEntry os.DirEntry
 }
 
 // listedIdentity is discoveryIdentity from the listings when they settle it:
@@ -172,14 +180,51 @@ func nudgeSameIdentity(a, b os.FileInfo) bool {
 	return wsstate.SameFileMetadata(a, b)
 }
 
+// nudgeFullValidateInterval bounds how long a pass trusts a split key
+// directory's listing stamp without one real stat of its key file. Every
+// in-tree writer creates (claim) or renames (atomic replace) the key file in
+// that directory, which moves the directory's mtime; only a foreign in-place
+// edit would not, and this bound lets even that surface within the hour. A poke
+// (discoverTarget, listed == nil) always stats and is unaffected.
+const nudgeFullValidateInterval = time.Hour
+
+// splitDirStamp is the key directory's listing stamp, taken before the key
+// file is stat-ed or read so a change after it can only make the next pass
+// re-check. Free on Windows (the listing holds it); one lstat elsewhere.
+func (l *nudgeListing) splitDirStamp() os.FileInfo {
+	if l == nil || l.splitEntry == nil {
+		return nil
+	}
+	info, err := l.splitEntry.Info()
+	if err != nil {
+		return nil
+	}
+	return info
+}
+
 func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudgeIdentity, listed *nudgeListing) (nudgeKeyIdentity, *nudgeIdentity, bool) {
+	// A split key whose directory still carries the stamp it had when its key
+	// file was last checked needs no stat and no read: a warm pass over
+	// ~1,000 split keys made one key-file stat each under on-access antivirus.
+	dirStamp := listed.splitDirStamp()
+	if dirStamp != nil && prior.info != nil && prior.dirInfo != nil && prior.path == d.partPath(key, partKey) &&
+		time.Since(prior.verified) < nudgeFullValidateInterval && wsstate.SameDirMetadata(prior.dirInfo, dirStamp) {
+		return prior.key, &prior, true
+	}
+	if dirStamp != nil && time.Since(dirStamp.ModTime()) <= nudgeIdentityQuietPeriod {
+		dirStamp = nil // a same-granule change could hide behind an equal stamp
+	}
 	path, info, err := n.listedIdentity(d, key, listed)
 	if err != nil || !info.Mode().IsRegular() {
 		return nudgeKeyIdentity{}, nil, false
 	}
 	// Wall-clock recent/future metadata is uncertain; always reread it.
 	stable := time.Since(info.ModTime()) > nudgeIdentityQuietPeriod
+	if path != d.partPath(key, partKey) {
+		dirStamp = nil // only a split-file identity is gated by its directory
+	}
 	if stable && prior.info != nil && path == prior.path && nudgeSameIdentity(info, prior.info) {
+		prior.dirInfo, prior.verified = dirStamp, time.Now()
 		return prior.key, &prior, true
 	}
 	read := n.read
@@ -209,7 +254,7 @@ func (n *WhiteboardNudges) discoverRecord(d sessionDirs, key string, prior nudge
 	}
 	identity := nudgeKeyIdentity{r.Root, r.Scope, r.Parent}
 	if stable {
-		return identity, &nudgeIdentity{path, after, identity}, true
+		return identity, &nudgeIdentity{path, after, identity, dirStamp, time.Now()}, true
 	}
 	return identity, nil, true
 }
@@ -258,7 +303,11 @@ func (n *WhiteboardNudges) discover() map[nudgeTarget]time.Time {
 			}
 			if sessionKeyFilenamePattern.MatchString(key) {
 				if i == 0 {
-					listing(key).split = true
+					l := listing(key)
+					l.split = true
+					if e.IsDir() {
+						l.splitEntry = e
+					}
 				} else {
 					listing(key).legacy = e
 				}

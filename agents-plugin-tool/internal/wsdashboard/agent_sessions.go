@@ -18,6 +18,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -300,7 +301,7 @@ func (s agentSessions) ReadSession(reg Registration) (SessionData, bool, error) 
 		s.snaps.warmOutputRate(s.dir, reg.ReplyID)
 		return s.inner.ReadSession(reg)
 	}
-	if _, err := os.Stat(SessionDir(s.dir, reg.ReplyID)); err != nil {
+	if _, err := wsstate.Stat(SessionDir(s.dir, reg.ReplyID)); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return SessionData{}, false, nil
 		}
@@ -598,7 +599,7 @@ func (c *SnapshotCache) readLiveStoresClock(h io.Writer, stateDir, replyID strin
 		names func() ([]string, error)
 	}{
 		{"model-evidence", LiveObserved, func() ([]string, error) {
-			entries, err := os.ReadDir(filepath.Join(sessionDir, wslive.ObservedDirName))
+			entries, err := wsstate.ReadDir(filepath.Join(sessionDir, wslive.ObservedDirName))
 			var names []string
 			for _, e := range entries {
 				if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
