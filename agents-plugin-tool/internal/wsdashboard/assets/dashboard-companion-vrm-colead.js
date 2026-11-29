@@ -379,7 +379,9 @@
       if (isWorking && !dirWasWorking && !dirFresh && !inSwap) workingDir = V.variantDir(dirBag.next());
       if (isWorking && !inSwap) dirFresh = false;
       dirWasWorking = isWorking;
-      dirWeight = damp(dirWeight, workingDir * workingWeight, 5.2, dt);
+      // Direction variant is transient only: a bell over workingWeight (0 at idle and at
+      // steady working) so pull-out/stow lean toward workingDir; steady poses stay centered.
+      { const b = Math.sin(Math.PI * clamp(workingWeight, 0, 1)); dirWeight = b < 1e-6 ? 0 : workingDir * b; }
       const dirEff = dirWeight * (1 - swapWeight);
       dizzyWeight = damp(dizzyWeight, inDizzySway ? 1 : 0, inDizzySway ? 7.5 : 9.0, dt);
       phoneHoldWeight = damp(phoneHoldWeight, wantPhoneHold ? 1 : 0, wantPhoneHold ? 8.5 : 9.5, dt);
@@ -821,7 +823,7 @@
       zeroWeights();
       if (key === "glance-up") { glanceTiltDir = 1; glanceWeight = 1; }
       else if (key === "typing") typingWeight = 1;
-      else if (key === "working") { typingWeight = 1; workingWeight = 1; dirWeight = workingDir; }
+      else if (key === "working") { typingWeight = 1; workingWeight = 1; dirWeight = 0; }
       else if (key === "sleepy") sleepyWeight = 1;
       else if (key === "reading-left" || key === "reading-right") typingWeight = 0.85;
       else if (key === "swap-out" || key === "swap-in") swapWeight = 1;
