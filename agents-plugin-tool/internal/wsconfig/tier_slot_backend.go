@@ -38,6 +38,20 @@ func ownSlotBackend(harness, source string) (string, bool) {
 	return own, true
 }
 
+// normalizeOwnSlot heals a stored mapping that predates the write-time rule: a
+// harness-own bucket carrying another harness's backend reads back as the
+// backend the slot actually runs on (what resolveSlotBackend would store for the
+// same model), so raw readers (config.show, config.list, HarnessTiers, the
+// dashboard tier matrix) agree with config.resolve_agent. Matching, omitted and
+// non-own (default, pi) backends are left untouched; nothing else is changed.
+func normalizeOwnSlot(key string, mapping AgentTier) AgentTier {
+	if mapping.Backend == "" || slotBackendMatches(key, mapping.Backend) {
+		return mapping
+	}
+	mapping.Backend, _ = resolveSlotBackend(key, "", mapping.Model)
+	return mapping
+}
+
 // resolveSlotBackend is the backend an agents.tier write stores for the
 // bucket key. An explicit backend naming another harness's slot is refused. An
 // omitted one is the bucket's own harness once a model is set, except werk,

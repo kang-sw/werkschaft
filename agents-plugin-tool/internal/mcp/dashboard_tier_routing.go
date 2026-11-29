@@ -169,13 +169,16 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	unknown := func(h string) string { return view.AvailabilityUnknown[h] }
 	var routing wsconfig.TierRouting
 	var parseErr error
-	if _, scope, _, err := wsconfig.LoadTierRoutingScoped(opts); err == nil || scope == wsconfig.ScopeProject {
-		view.ProjectOverride = scope == wsconfig.ScopeProject
-	}
+	// A stored project value that fails to parse still overrides the global one.
+	_, scope, _, _ := wsconfig.LoadTierRoutingScoped(opts)
+	view.ProjectOverride = scope == wsconfig.ScopeProject
 	if draft == nil {
 		routing, view.Revision, parseErr = wsconfig.LoadTierRoutingRevision(opts)
 	} else {
-		routing, parseErr = wsconfig.ParseTierRouting(draft)
+		// The editor saves the global graph, which may not carry "bare".
+		if routing, parseErr = wsconfig.ParseTierRouting(draft); parseErr == nil {
+			parseErr = wsconfig.ValidateTierRoutingScope(routing, wsconfig.ScopeGlobal)
+		}
 	}
 	if parseErr != nil {
 		view.Error = parseErr.Error()

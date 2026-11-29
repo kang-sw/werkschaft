@@ -766,7 +766,7 @@ var configRegistry = []configKeyEntry{
 			},
 			{
 				Name:        "backend",
-				Description: "Optional backend name. When omitted, ws infers it from the model when possible.",
+				Description: "Optional backend. A harness's own bucket (claude, codex, agy, werk, pi-rpc) binds to that harness and refuses another harness's backend (route cross-harness with agent.tier_routing); only default and pi infer it from the model.",
 			},
 			{
 				Name:        "model",

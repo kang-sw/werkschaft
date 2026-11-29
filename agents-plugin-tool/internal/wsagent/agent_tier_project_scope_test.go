@@ -70,6 +70,60 @@ func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 	}
 }
 
+// A project routing's "bare" map re-points a bare size off the caller's
+// harness on every agent.spawn and agent.tiers path, while an explicit
+// <harness>.<size> stays untouched and removing the project value restores the
+// caller-harness behaviour.
+func TestAgentSpawnAndTiersUseProjectBareRouting(t *testing.T) {
+	h := routingHarness(t)
+	pi := LeadCaller(leadParent.ReplyID, h.root, BackendWerk, h.config.Config)
+	if got := h.spawnBinding(pi, "large"); got.Backend != BackendWerk {
+		t.Fatalf("before routing, werk caller large = %+v", got)
+	}
+
+	setProjectTierRouting(t, h.config.Config, `{"bare":{"large":"codex.large"}}`)
+	if got := h.spawnBinding(pi, "large"); got.Backend != BackendCodex || got.Model != "codex-large" {
+		t.Fatalf("bare large not routed by spawn: %+v", got)
+	}
+	// The role chain ends at the bare size, so role tiers follow it.
+	if got := h.spawnBinding(pi, "ticket-reviewer-design:large"); got.Backend != BackendCodex || got.Model != "codex-large" {
+		t.Fatalf("role tier ignores the bare route: %+v", got)
+	}
+	// An unlisted size and an explicit dotted token are untouched.
+	if got := h.spawnBinding(pi, "small"); got.Backend != BackendWerk {
+		t.Fatalf("unlisted bare small was re-pointed: %+v", got)
+	}
+	if got := h.spawnBinding(pi, "claude.large"); got.Backend != BackendClaude {
+		t.Fatalf("explicit claude.large was re-pointed: %+v", got)
+	}
+
+	tiers, err := h.runner.AgentTiers(pi)
+	if err != nil || tiers.Routing == nil || tiers.Routing.Error != "" {
+		t.Fatalf("AgentTiers = %+v, %v", tiers, err)
+	}
+	if len(tiers.Routing.Bare) != 1 || tiers.Routing.Bare[0].Tier != "large" || tiers.Routing.Bare[0].Harness != BackendCodex || tiers.Routing.Bare[0].Model != "codex-large" {
+		t.Fatalf("routing.bare = %+v", tiers.Routing.Bare)
+	}
+	native := map[string]AgentTierEntry{}
+	for _, e := range tiers.Native {
+		native[e.Tier] = e
+	}
+	if e := native["large"]; e.Model != "codex-large" {
+		t.Fatalf("agent.tiers native large does not follow the bare route: %+v", e)
+	}
+
+	resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)
+	if err := resolver.UnsetStructured(wsconfig.ItemAgentTierRouting, wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.spawnBinding(pi, "large"); got.Backend != BackendWerk {
+		t.Fatalf("bare routing not removed by the project reset: %+v", got)
+	}
+	if tiers, err = h.runner.AgentTiers(pi); err != nil || tiers.Routing == nil || len(tiers.Routing.Bare) != 0 {
+		t.Fatalf("routing.bare after reset = %+v, %v", tiers.Routing, err)
+	}
+}
+
 // The slot binding names the harness agent.spawn launches. werk keeps an
 // omitted stored backend for a vendor-prefixed model (it is not read as
 // claude), and a legacy slot whose stored backend names another harness still

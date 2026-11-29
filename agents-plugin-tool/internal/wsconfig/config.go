@@ -155,6 +155,14 @@ func effectiveAgentConfig(layers ...Config) Config {
 		}
 	}
 	storedAliases := cfg.Agents.ModelAliases
+	// Stored own-bucket leaves that predate the write-time slot-backend rule
+	// read back healed. Leaves seeded from the legacy tiers map are not stored
+	// own-bucket values and keep their backend (see normalizeOwnSlot).
+	for _, byHarness := range storedAliases {
+		for key, mapping := range byHarness {
+			byHarness[key] = normalizeOwnSlot(key, mapping)
+		}
+	}
 	cfg.Agents.ModelAliases = defaultModelAliases(aliasTiers)
 	mergeAgentConfig(&cfg, Config{Agents: AgentsConfig{ModelAliases: storedAliases}})
 	for _, aliases := range cfg.Agents.ModelAliases {

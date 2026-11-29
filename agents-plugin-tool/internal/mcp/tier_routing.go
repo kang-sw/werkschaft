@@ -68,6 +68,16 @@ func (s *Server) renderTierBinding(walkHarness, bareHarness, tier string, config
 	return model, effort, ok
 }
 
+// bareRouted reports whether the project's agent.tier_routing "bare" map
+// re-points tier, a bare size, off the caller's harness: such a size resolves
+// through the graph (routedBinding) like a role tier, not the config fallback
+// chain. A stored value that does not parse leaves bare sizes on the caller's
+// harness, as every legacy token does.
+func bareRouted(tier string, configOpts wsconfig.Options) bool {
+	routing, _, _, err := wsconfig.LoadTierRoutingScoped(configOpts)
+	return err == nil && routing.RoutesBare(strings.ToLower(strings.TrimSpace(tier)))
+}
+
 func isProviderTier(tier string, resolver *wsagent.TierBindingResolver) bool {
 	harness, _, dotted := strings.Cut(strings.ToLower(strings.TrimSpace(tier)), ".")
 	return dotted && resolver.RequiresOwnBinding(harness)
@@ -87,10 +97,11 @@ func (s *Server) renderTierBindingCompat(walkHarness, bareHarness, tier string, 
 	if h, t, dotted := strings.Cut(strings.ToLower(tier), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
 		return "", "", "", false
 	}
-	if size := wsconfig.NormalizedTier(tier); size != "" && resolver.RequiresOwnBinding(bareHarness) {
+	bare := bareRouted(tier, configOpts)
+	if size := wsconfig.NormalizedTier(tier); size != "" && !bare && resolver.RequiresOwnBinding(bareHarness) {
 		tier = bareHarness + "." + size
 	}
-	if !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) {
+	if !bare && !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) {
 		_, model, effort, err := wsconfig.ResolveAgentForHarnessConfig(configOpts, tier, "", "", bareHarness)
 		return model, effort, "", err == nil
 	}
@@ -194,7 +205,7 @@ func (s *Server) routedBinding(tier, harness string, configOpts wsconfig.Options
 // <harness>.<size> that a v0.51.0 spawn also accepts.
 func (s *Server) withRecommendedRenderBindingFor(payload, harness, tier string, configOpts wsconfig.Options) string {
 	resolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
-	if !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) {
+	if !wsconfig.IsRoutedTierToken(tier) && !isProviderTier(tier, resolver) && !resolver.RequiresOwnBinding(harness) && !bareRouted(tier, configOpts) {
 		return withRecommendedRenderBinding(payload, harness, tier, configOpts)
 	}
 	model, effort, compat, ok := s.renderTierBindingCompat(s.playbookHarness(), harness, tier, configOpts, resolver)
@@ -235,10 +246,11 @@ func (s *Server) resolveAgentTier(tier, harness string) (resolveAgentTierResult,
 	if h, t, dotted := strings.Cut(strings.ToLower(strings.TrimSpace(tier)), "."); dotted && wsconfig.NormalizedTier(t) != "" && wsagent.IsRetiredDirectTierHarness(h) {
 		return resolveAgentTierResult{}, fmt.Errorf("tier must be small, medium, large, or xlarge, or a tier agent.spawn accepts: tier %q: harness %q is not registered in this daemon", tier, h)
 	}
-	if size := wsconfig.NormalizedTier(tier); size != "" && resolver.RequiresOwnBinding(harness) {
+	bare := bareRouted(tier, opts)
+	if size := wsconfig.NormalizedTier(tier); size != "" && !bare && resolver.RequiresOwnBinding(harness) {
 		tier = harness + "." + size
 	}
-	if wsconfig.NormalizedTier(tier) != "" {
+	if !bare && wsconfig.NormalizedTier(tier) != "" {
 		backend, model, effort, from, err := wsconfig.ResolveAgentTierForHarness(opts, tier, harness)
 		return resolveAgentTierResult{Backend: backend, Model: model, Effort: effort, ResolvedFrom: from}, err
 	}
