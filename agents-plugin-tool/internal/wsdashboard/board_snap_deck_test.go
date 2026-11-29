@@ -42,3 +42,7 @@ func TestBoardVirtualizeContracts(t *testing.T) {
 func TestTitleClickScrollTopContracts(t *testing.T) {
 	runNodeTestSuite(t, "testdata/title-click-scroll-top.test.cjs")
 }
+
+func TestBoardCvSkipsAsksContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/board-cv-asks.test.cjs")
+}
