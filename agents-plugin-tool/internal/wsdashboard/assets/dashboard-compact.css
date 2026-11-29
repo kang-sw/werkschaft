@@ -100,6 +100,19 @@
   position: relative;
 }
 
+/* Extra Motion ink overlay: the full-page grid stacks it on #convo via
+   grid-area; the compact column flex would collapse it to 0px (and the live
+   .spin is hidden under it), so overlay the whole frame instead. The JS
+   measures ink coordinates relative to the canvas rect, so any inset:0 box
+   stays aligned with the .activity .spin anchor. */
+:root[data-compact="1"] .dgrid.live > .d-conv-motion-overlay {
+  position: absolute;
+  inset: 0;
+  grid-area: auto;
+  z-index: 2;
+  pointer-events: none;
+}
+
 /* Conversation stream */
 :root[data-compact="1"] #convo,
 :root[data-compact="1"] .dgrid.live > .convo {

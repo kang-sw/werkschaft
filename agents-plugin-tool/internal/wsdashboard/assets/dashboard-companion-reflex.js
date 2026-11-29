@@ -64,7 +64,10 @@
     if (typeof customTrigger === "function") return !!customTrigger(name);
     if (typeof C.triggerGesture === "function") {
       const ok = !!C.triggerGesture(name);
-      if (ok) C.wakeStage?.();
+      if (ok) {
+        if (PHONE_HOLD_GESTURES.has(name)) C.phoneWake?.();
+        C.wakeStage?.();
+      }
       return ok;
     }
     return false;
@@ -114,6 +117,7 @@
   function onUserSend() {
     clearPuppeteerHold();
     armReflexLease();
+    C.phoneWake?.();
     invokeGesture("phone_pickup");
     return true;
   }

@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "Could not load companion memory.",
   "js.settings.companion.memory.loading": "Loading companion memory…",
   "js.settings.companion.memory.pending_badge": "{0} pending",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} bytes · Brain launch budget",
+  "js.settings.companion.memory.persona_bytes_over": "Over 8 KiB: only the first {0} bytes reach the Companion Brain launch prompt; the rest is truncated. You can still save up to 256 KiB.",
   "js.settings.companion.memory.persona_hint": "Core identity, voice, and Characteristic Sheet. Until you save your own, it follows the official preset you pick, the active pack's persona, or the official default; your saved persona.md is never overwritten automatically.",
   "js.settings.companion.memory.persona_preset_done": "Switched to the {0} preset.",
   "js.settings.companion.memory.persona_preset_replaces_custom": "Picking a preset replaces your customized persona.md (hold to confirm).",

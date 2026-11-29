@@ -54,7 +54,7 @@ type CompanionPersona struct {
 
 const (
 	companionPersonaNameMax        = 40
-	companionPersonaVoiceMax       = 800
+	companionPersonaVoiceMax       = 2000
 	companionVoiceByLangMaxEntries = 32
 )
 

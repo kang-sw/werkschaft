@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "Impossibile caricare la memoria del compagno.",
   "js.settings.companion.memory.loading": "Caricamento memoria compagno…",
   "js.settings.companion.memory.pending_badge": "{0} in attesa",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} byte · budget di avvio del Brain",
+  "js.settings.companion.memory.persona_bytes_over": "Oltre 8 KiB: solo i primi {0} byte arrivano al prompt di avvio del Companion Brain; il resto viene troncato. Puoi comunque salvare fino a 256 KiB.",
   "js.settings.companion.memory.persona_hint": "Identità, voce e scheda caratteriale. Finché non salvi la tua, segue il modello ufficiale scelto, la persona del pacchetto attivo o il predefinito ufficiale; il tuo persona.md salvato non viene mai sovrascritto automaticamente.",
   "js.settings.companion.memory.persona_preset_done": "Modello «{0}» selezionato.",
   "js.settings.companion.memory.persona_preset_replaces_custom": "Scegliere un modello sostituisce il tuo persona.md personalizzato (tieni premuto per confermare).",

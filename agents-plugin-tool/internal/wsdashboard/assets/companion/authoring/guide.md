@@ -295,9 +295,9 @@ declares.
 | Author and license | 64 characters |
 | Pack description | 280 characters |
 | Persona name | 40 characters |
-| Persona voice | 800 characters |
+| Persona voice | 2000 characters |
 | Persona `voice_by_lang` entries | 32 |
-| Persona `voice_by_lang` overlay | 800 characters |
+| Persona `voice_by_lang` overlay | 2000 characters |
 | Source zip download | 64 MiB |
 | External pack zip download | 40 MiB |
 | Download time | 60 s |

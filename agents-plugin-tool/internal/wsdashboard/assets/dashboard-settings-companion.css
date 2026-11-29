@@ -1019,6 +1019,23 @@
   color: var(--wb-fg);
 }
 .cs-btn.cs-mem-preset.d-hold-ready .cs-mem-preset-sub { color: inherit; }
+.cs-mem-bytes {
+  align-self: flex-end;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--wb-muted-fg);
+}
+.cs-mem-bytes.over { color: var(--wb-warn-ink); font-weight: 700; }
+.cs-mem-bytes-warn {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--wb-warn-ink);
+  background: color-mix(in srgb, var(--wb-warn) 13%, var(--wb-card));
+}
+.cs-mem-bytes-warn[hidden] { display: none; }
 .cs-mem-hint {
   margin: 0;
   font-size: 11.5px;

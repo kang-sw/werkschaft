@@ -43,7 +43,7 @@
       "description": "Optional character voice, read as untrusted quoted text. A persona that is malformed or too long is dropped without failing the pack.",
       "properties": {
         "name": { "type": "string", "maxLength": 40 },
-        "voice": { "type": "string", "maxLength": 800 },
+        "voice": { "type": "string", "maxLength": 2000 },
         "quipLanguage": {
           "type": "string",
           "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$",
@@ -54,7 +54,7 @@
           "description": "Optional per-language voice overlays keyed by a language tag such as ko or pt-BR. The overlay matching the reply language is added after voice. A malformed entry is dropped alone; the persona and the pack still load.",
           "maxProperties": 32,
           "propertyNames": { "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8}){0,4}$" },
-          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 800 }
+          "additionalProperties": { "type": "string", "minLength": 1, "maxLength": 2000 }
         }
       }
     },

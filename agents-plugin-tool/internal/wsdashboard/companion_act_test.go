@@ -325,10 +325,6 @@ func TestCompanionActAllWakeBranchesDeterministic(t *testing.T) {
 
 func TestCompanionKnockRouteGuardrails(t *testing.T) {
 	f := newCompanionRouteFixture(t)
-	token, err := f.d.lanToken()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var wakeCalls atomic.Int32
 	f.d.SetCompanionWake(func(string) { wakeCalls.Add(1) })
 
@@ -352,17 +348,8 @@ func TestCompanionKnockRouteGuardrails(t *testing.T) {
 	if w := send(http.MethodPost, "http://evil.test", f.cookie); w.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin knock: %d, want 403", w.Code)
 	}
-	// Remote / LAN viewer (non-localViewer) -> 404 on both POST and GET (never reveals route via 405).
-	for _, method := range []string{http.MethodPost, http.MethodGet} {
-		r := authRequest(method, companionKnockRoute, `{"kind":"knock_startle","count":1}`)
-		r.Header.Set("Content-Type", "application/json")
-		r.Host, r.RemoteAddr = "192.0.2.1:43210", "192.0.2.2:1234"
-		r.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: token})
-		r.Header.Set("Origin", "http://"+r.Host)
-		if w := authServe(f.d, r); w.Code != http.StatusNotFound {
-			t.Fatalf("LAN viewer %s knock: %d, want 404", method, w.Code)
-		}
-	}
+	// Remote viewers (authenticated LAN, unauthenticated, LAN off) are covered
+	// by companion_viewer_test.go.
 	// Wrong method from local viewer -> 405 with Allow: POST and no-store.
 	if w := send(http.MethodGet, "", f.cookie); w.Code != http.StatusMethodNotAllowed ||
 		w.Header().Get("Allow") != "POST" || w.Header().Get("Cache-Control") != "private, no-store" {

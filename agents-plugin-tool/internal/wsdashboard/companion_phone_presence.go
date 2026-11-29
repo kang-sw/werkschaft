@@ -259,8 +259,8 @@ func (d *Daemon) handleCompanionMessengerPresence(w http.ResponseWriter, r *http
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	local, own := TrustedWrite(r)
-	if !local {
+	ok, own := d.companionSignalViewer(r)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}

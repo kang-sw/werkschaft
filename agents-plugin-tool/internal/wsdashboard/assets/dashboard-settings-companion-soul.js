@@ -266,6 +266,59 @@
     return row;
   }
 
+  // PERSONA_LAUNCH_BUDGET_BYTES mirrors CompanionLaunchSheetBudgetBytes: the
+  // Brain launch prompt embeds at most this many UTF-8 bytes of the sheet.
+  var PERSONA_LAUNCH_BUDGET_BYTES = 8192;
+
+  // utf8ByteLength counts s as UTF-8 bytes (the server's budget unit), with a
+  // manual fallback where TextEncoder is unavailable.
+  function utf8ByteLength(s) {
+    s = String(s == null ? "" : s);
+    if (typeof TextEncoder === "function") return new TextEncoder().encode(s).length;
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        // Only a real pair is 4 bytes; a lone high surrogate encodes as
+        // U+FFFD (3 bytes) and the next unit is counted on its own.
+        var next = s.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) { n += 4; i++; }
+        else n += 3;
+      }
+      else n += 3;
+    }
+    return n;
+  }
+
+  function personaBudgetBytes() {
+    var b = state.soulData && Number(state.soulData.launchSheetBudgetBytes);
+    return b > 0 ? b : PERSONA_LAUNCH_BUDGET_BYTES;
+  }
+
+  // renderPersonaByteMeter returns the persona.md byte meter, its non-blocking
+  // over-budget warning, and an update(value) that refreshes both in place.
+  function renderPersonaByteMeter(ctx) {
+    var meter = ctx.el("div", "cs-mem-bytes mono");
+    meter.dataset.companionPersonaBytes = "1";
+    meter.setAttribute("aria-live", "polite");
+    var warn = ctx.el("p", "cs-mem-bytes-warn");
+    warn.dataset.companionPersonaBytesWarn = "1";
+    var update = function (value) {
+      var budget = personaBudgetBytes();
+      var n = utf8ByteLength(value);
+      var over = n > budget;
+      meter.textContent = ctx.tr("js.settings.companion.memory.persona_bytes",
+        n.toLocaleString(), budget.toLocaleString());
+      meter.classList.toggle("over", over);
+      meter.dataset.bytes = String(n);
+      warn.textContent = over ? ctx.tr("js.settings.companion.memory.persona_bytes_over", budget.toLocaleString()) : "";
+      warn.hidden = !over;
+    };
+    return { meter: meter, warn: warn, update: update };
+  }
+
   function renderMemorySoulTab(ctx, canManageMemory, soulKey) {
     var wrap = ctx.el("div", "cs-mem-pane");
     wrap.dataset.companionMemoryPane = "soul";
@@ -402,8 +455,13 @@
         ta.value = d.getValue();
         ta.disabled = !canManageMemory;
         ta.dataset.companionSoulEditor = d.target;
+        // The byte meter updates on input; load, preset pick, and reset all
+        // rerender, which seeds it from the current value. Over budget only
+        // warns: saving stays allowed up to the server's doc cap.
+        var bytes = isPersona ? renderPersonaByteMeter(ctx) : null;
         ta.addEventListener("input", function () {
           d.setValue(ta.value);
+          if (bytes) bytes.update(ta.value);
           if (personaInherited) saveBtn.disabled = !canManageMemory || !!state.soulSavingDoc;
         });
 
@@ -413,6 +471,10 @@
           if (presetRow) card.append(presetRow);
         }
         card.append(ta);
+        if (bytes) {
+          bytes.update(ta.value);
+          card.append(bytes.meter, bytes.warn);
+        }
         editorsGrid.append(card);
       })(doc);
     }
@@ -589,6 +651,8 @@
 
   window.WsSettingsCompanionSoul = {
     loadSoulState: loadSoulState,
-    renderMemoryGroup: renderMemoryGroup
+    renderMemoryGroup: renderMemoryGroup,
+    utf8ByteLength: utf8ByteLength,
+    PERSONA_LAUNCH_BUDGET_BYTES: PERSONA_LAUNCH_BUDGET_BYTES
   };
 })();

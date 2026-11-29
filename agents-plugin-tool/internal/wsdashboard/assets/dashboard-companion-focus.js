@@ -38,12 +38,15 @@
     function visible() { return doc?.visibilityState === "visible"; }
 
     function post(body) {
-      // A viewer the daemon refused the Brain (remote) reaches only 404s here.
+      // A viewer the daemon refused the Brain reaches only refusals here; a LAN
+      // viewer with the token reports like a local one. keepalive lets the
+      // away edge survive a phone locking or switching apps (small body).
       if (env.skip?.()) return;
       try {
         const request = (env.fetch || fetch)("/api/companion/focus", {
           method: "POST",
           credentials: "same-origin",
+          keepalive: true,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body)
         });

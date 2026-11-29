@@ -11,6 +11,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
 	"github.com/kang-sw/devenv/internal/wsmailbox"
 )
 
@@ -386,7 +387,8 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 // launchWorkLocked launches a new Mobile Full Lead (Brain, companion-work)
 // session on spec. When prevID names an earlier Brain (cross-harness/model/
 // effort handoff or crash recovery), it captures CompanionHandoffCheckpoint
-// from prevID, updates workReplyID/workWSKey, broadcasts the handoff via
+// from prevID, seeds the new session's ring with prevID's bounded recent chat
+// rows (SeedCompanionRing), updates workReplyID/workWSKey, broadcasts the handoff via
 // SetCompanionBrainReplyID, and closes prevID. On a brand-new Brain with no
 // prior Brain checkpoint, it performs a single read-only check of legacy
 // companion-messenger/seg-*.jsonl to preserve recent conversational continuity.
@@ -411,9 +413,13 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	} else {
 		prompt = wsdashboard.BuildCompanionBrainSystemPrompt(wsdashboard.CharacteristicSheet{}, "", legacySeed)
 	}
+	var carry []wslive.RingRecord
 	if prevID != "" {
-		if checkpoint, err := r.agents.CompanionHandoffCheckpoint(prevID, ""); err == nil {
+		// One read of prevID's ring yields both the checkpoint the new
+		// process reads and the chat rows its Messenger view shows.
+		if checkpoint, hist, err := r.agents.CompanionHandoffCarry(prevID, ""); err == nil {
 			prompt += "\n\n" + companionHandoffPreamble + "\n\n" + checkpoint
+			carry = hist
 		} else {
 			fmt.Fprintf(r.logw, "companion runtime: handoff checkpoint from companion-work %s: %v\n", prevID, err)
 		}
@@ -431,6 +437,12 @@ func (r *companionRuntime) launchWorkLocked(d *wsdashboard.Daemon, spec companio
 	rec, ok := r.agents.CompanionRecord(st.ID)
 	if !ok || rec.WSKey == "" {
 		return wsdashboard.CompanionBrainInfo{PersonaName: personaName, Tier: tierLabel, Ready: false}, fmt.Errorf("companion-work session %s has no minted key", st.ID)
+	}
+	// Before the new replyID is published, so the Messenger's first page of
+	// /s/<replyID> already shows the conversation. Transcript only: the
+	// rows reach the ring, never the new process (it has the checkpoint).
+	if _, err := r.agents.SeedCompanionRing(st.ID, carry); err != nil {
+		fmt.Fprintf(r.logw, "companion runtime: carry chat history %s -> %s: %v\n", prevID, st.ID, err)
 	}
 	r.mu.Lock()
 	r.workReplyID = st.ID

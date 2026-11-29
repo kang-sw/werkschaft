@@ -153,6 +153,14 @@ func (d *Daemon) directorUserRing(replyID string) {
 // reawayLocked derives userAway from the live streams: away only when at
 // least one stream lives and every live stream reported away. A stream that
 // never reported counts as active, and no stream at all is not away.
+//
+// Invariant: every authenticated shell browser stream can report. sse.go opens
+// a stream only behind accessGuard (a localhost-authenticated browser or, in
+// LAN mode, one holding the LAN token), and companionSignalViewer admits
+// exactly those viewers on POST /api/companion/focus. A stream that never
+// reports is thus a legacy shell or one not yet reported (a fresh tab), and
+// keeping it active is deliberate: it must not be silenced before its first
+// report. Non-shell or token-rotated streams are outside this guarantee.
 func (c *companionDirector) reawayLocked(now time.Time) {
 	away := len(c.streams) > 0
 	for _, f := range c.streams {
