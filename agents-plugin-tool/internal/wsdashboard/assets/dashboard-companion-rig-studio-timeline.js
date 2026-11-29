@@ -36,7 +36,8 @@
     errorSec: $("studioError"), errorTitle: $("studioErrorTitle"), errorBody: $("studioErrorBody"), errorPacks: $("studioErrorPacks"),
     work: $("studioWork"), railScroll: $("railScroll"), railFootL: $("railFootL"), railFootR: $("railFootR"),
     vp: $("vp"), canvas: $("studioCanvas"), overlay: $("studioOverlay"),
-    vpHint: $("vpHint"), vpLoading: $("vpLoading"), toast: $("toast"),
+    vpHint: $("vpHint"), btnVpCreateOverride: $("btnVpCreateOverride"), vpLoading: $("vpLoading"), toast: $("toast"),
+    pipCard: $("pipCard"), pipSlotBadge: $("pipSlotBadge"), btnPipToggle: $("btnPipToggle"), pipView: $("pipView"),
     segModes: $("segModes"), segSlot: $("segSlot"), segProp: $("segProp"), segTheme: $("segTheme"), btnCamReset: $("btnCamReset"),
     btnPlay: $("btnPlay"), btnLoop: $("btnLoop"), tlTime: $("tlTime"),
     pSpeed: $("pSpeed"), vSpeed: $("vSpeed"), pDur: $("pDur"), vDur: $("vDur"), pEase: $("pEase"), vEase: $("vEase"),
@@ -67,6 +68,7 @@
     slotPx: 280,
     theme: (document.documentElement.dataset.theme === "light" ? "light" : "dark"),
     propId: "none",
+    pipCollapsed: false,
     playing: false,
     playTime: 0,
     speedIdx: 1,
@@ -95,6 +97,9 @@
   let lastTimeCurStr = "";
   let lastTimeDurStr = "";
   let lastPlayheadTransform = "";
+  let lastHintText = null;
+  let lastOverrideHidden = null;
+  let lastOverrideDisabled = null;
 
   function measureTimelineMetrics() {
     if (!ui.lane || !ui.track) return;
@@ -197,6 +202,7 @@
     ui.sumBadge.textContent = tr("js.companion.rig_studio.exposed_summary", preview.exposedCount, MAX_EXPOSED_ACTIONS);
     ui.sumBadge.hidden = !state.packInfo;
     syncUndoButtons();
+    syncViewportHint();
   }
 
   function applyTheme(next) {
@@ -210,8 +216,23 @@
   function applySlot(px) {
     state.slotPx = Number(px) || 280;
     ui.vp.dataset.slot = String(state.slotPx);
+    if (ui.pipSlotBadge) ui.pipSlotBadge.textContent = state.slotPx + "px";
     for (const b of ui.segSlot.querySelectorAll("button")) b.classList.toggle("on", Number(b.dataset.slot) === state.slotPx);
     S.stage?.setSlot(state.slotPx);
+  }
+
+  function applyPipCollapsed(flag) {
+    state.pipCollapsed = !!flag;
+    if (ui.pipCard) ui.pipCard.dataset.collapsed = String(state.pipCollapsed);
+    if (ui.pipView) ui.pipView.hidden = state.pipCollapsed;
+    if (ui.btnPipToggle) {
+      const lbl = tr(state.pipCollapsed ? "js.companion.rig_studio.pip_expand" : "js.companion.rig_studio.pip_collapse");
+      ui.btnPipToggle.textContent = state.pipCollapsed ? "+" : "−";
+      ui.btnPipToggle.setAttribute("aria-expanded", String(!state.pipCollapsed));
+      ui.btnPipToggle.setAttribute("aria-label", lbl);
+      ui.btnPipToggle.title = lbl;
+    }
+    S.stage?.setPipCollapsed?.(state.pipCollapsed);
   }
 
   function applyProp(propId) {
@@ -221,31 +242,71 @@
     if (state.inspectorTab === "rig") S.renderInspector?.();
   }
 
+  const MODE_HINT_KEYS = {
+    ik: "js.companion.rig_studio.hint.ik",
+    pole: "js.companion.rig_studio.hint.pole",
+    look: "js.companion.rig_studio.hint.look",
+    prop: "js.companion.rig_studio.hint.prop"
+  };
+
+  function isSentinel(item) {
+    return !!(item && item.isSentinel);
+  }
+
+  function syncViewportHint() {
+    const item = getSelectedItem();
+    const isReadonlyMode = state.mode !== "prop";
+    const showOverride = !!(isReadonlyMode && item && item.kind === "builtin" && isSentinel(item));
+    let hintText = "";
+    if (isReadonlyMode && item?.kind === "builtin") {
+      hintText = tr("js.companion.rig_studio.hint.readonly_builtin");
+    } else if (isReadonlyMode && item?.kind === "vrma") {
+      hintText = tr("js.companion.rig_studio.hint.readonly_vrma");
+    } else {
+      const key = MODE_HINT_KEYS[state.mode];
+      hintText = key ? tr(key) : "";
+    }
+    if (ui.vpHint && hintText !== lastHintText) {
+      lastHintText = hintText;
+      ui.vpHint.textContent = hintText;
+    }
+    if (ui.btnVpCreateOverride) {
+      const overrideHidden = !showOverride;
+      const overrideDisabled = overrideHidden || !!state.saving;
+      if (overrideHidden !== lastOverrideHidden) {
+        lastOverrideHidden = overrideHidden;
+        ui.btnVpCreateOverride.hidden = overrideHidden;
+      }
+      if (overrideDisabled !== lastOverrideDisabled) {
+        lastOverrideDisabled = overrideDisabled;
+        ui.btnVpCreateOverride.disabled = overrideDisabled;
+      }
+    }
+  }
+
   function applyMode(mode) {
     state.mode = mode;
     for (const b of ui.segModes.querySelectorAll("button")) b.classList.toggle("on", b.dataset.mode === mode);
     S.stage?.setMode(mode);
-    const hints = {
-      ik: tr("js.companion.rig_studio.hint.ik"),
-      pole: tr("js.companion.rig_studio.hint.pole"),
-      look: tr("js.companion.rig_studio.hint.look"),
-      prop: tr("js.companion.rig_studio.hint.prop")
-    };
-    ui.vpHint.textContent = hints[mode] || "";
+    syncViewportHint();
   }
 
   function evaluateCurrentPose() {
+    syncViewportHint();
     const item = getSelectedItem();
     const stage = S.stage;
     if (!item || !stage) return;
-    if (item.kind === "vrma") return;
+    if (item.kind === "vrma") {
+      stage.setClipEditable?.(false);
+      return;
+    }
     if (!item.clip) {
-      stage.applyClipSample(C.vrmClip.sampleClip(makeDefaultClip(item.key), 0), null);
+      stage.applyClipSample(C.vrmClip.sampleClip(makeDefaultClip(item.key), 0), null, false);
       return;
     }
     const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
     const kf = item.clip.keyframes[state.selectedKfIdx] || item.clip.keyframes[0] || null;
-    stage.applyClipSample(sample, state.playing ? null : kf);
+    stage.applyClipSample(sample, state.playing ? null : kf, true);
   }
 
   function renderPackMenu(authorable) {
@@ -347,6 +408,27 @@
     item.rawEntry = null;
     item.clip = null;
     item.vrmaBuffer = null;
+  }
+
+  function createSentinelOverride(targetItem) {
+    const item = targetItem || getSelectedItem();
+    if (!item || !item.isSentinel || item.kind !== "builtin") return false;
+    history.runTx({ kind: "item", key: item.key }, () => {
+      const clip = makeDefaultClip(item.key);
+      item.kind = "clip";
+      item.file = "clips/" + item.key + ".clip.json";
+      item.clip = clip;
+      item.loop = clip.loop;
+      item.duration_s = clip.duration_s;
+      history.syncItemDirty(item);
+    });
+    renderRail();
+    renderTimeline();
+    S.renderInspector?.();
+    S.renderExpoStrip?.();
+    syncTopBar();
+    evaluateCurrentPose();
+    return true;
   }
 
   function createNewActionClip() {
@@ -717,12 +799,15 @@
     syncTopBar,
     applyTheme,
     applySlot,
+    applyPipCollapsed,
     applyProp,
     applyMode,
+    syncViewportHint,
     evaluateCurrentPose,
     renderPackMenu,
     renderRail,
     resetSentinelToBuiltin,
+    createSentinelOverride,
     createNewActionClip,
     selectClip,
     setPlaying,

@@ -66,6 +66,9 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 			return fmt.Errorf("ws session key: %w", err)
 		}
 		c.setStatus(func() { c.rejoinKeyPending = false })
+		// A resume, compaction rotation, or harness switch never launches a
+		// Brain on a persona head older than the active companion persona.
+		rec = c.refreshCompanionPrompt(rec)
 		if life.ComposedLeadInstructions {
 			// Written on every launch, --resume included, so each process
 			// carries the key and the manual in its prompt. Pi leads get

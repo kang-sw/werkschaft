@@ -772,6 +772,13 @@ func TestInMemoryReadinessCacheAndUninstall(t *testing.T) {
 	if _, err := os.Stat(bridgePath); err != nil {
 		t.Fatalf("bridge missing: %v", err)
 	}
+	loginBridge, err := m.LoginBridgePath()
+	if err != nil {
+		t.Fatalf("LoginBridgePath: %v", err)
+	}
+	if _, err := os.Stat(loginBridge); err != nil {
+		t.Fatalf("login bridge missing: %v", err)
+	}
 
 	// Uninstall removes installDir + bridge and resets in-memory cache cleanly.
 	if err := m.Uninstall(context.Background()); err != nil {
@@ -788,6 +795,21 @@ func TestInMemoryReadinessCacheAndUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(bridgePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("bridge file still exists after Uninstall: %v", err)
+	}
+	if _, err := os.Stat(loginBridge); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("login bridge file still exists after Uninstall: %v", err)
+	}
+	m.mu.Lock()
+	memo := m.bridgePath + m.loginBridgePath
+	m.mu.Unlock()
+	if memo != "" {
+		t.Fatalf("bridge path memos not cleared after Uninstall: %q", memo)
+	}
+	// A later request re-extracts the login bridge instead of returning a stale path.
+	if p, err := m.LoginBridgePath(); err != nil {
+		t.Fatalf("LoginBridgePath after Uninstall: %v", err)
+	} else if _, err := os.Stat(p); err != nil {
+		t.Fatalf("login bridge not re-extracted: %v", err)
 	}
 
 	// Explicit Invalidate forces one fresh disk probe.

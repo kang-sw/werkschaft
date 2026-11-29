@@ -16,6 +16,8 @@
     function visible() { return doc?.visibilityState === "visible"; }
 
     function post(body) {
+      // A viewer the daemon refused the Brain (remote) reaches only 404s here.
+      if (env.skip?.()) return;
       try {
         const request = (env.fetch || fetch)("/api/companion/focus", {
           method: "POST",
@@ -46,5 +48,7 @@
   }
 
   C.focusReporter = focusReporter;
-  if (typeof document !== "undefined" && document.addEventListener) C.focus = focusReporter({ document });
+  if (typeof document !== "undefined" && document.addEventListener) {
+    C.focus = focusReporter({ document, skip: () => !!window.WsCompanionMessenger?.isBrainDenied?.() });
+  }
 })(window.WsCompanion);

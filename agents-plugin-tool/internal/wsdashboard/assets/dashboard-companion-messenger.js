@@ -92,6 +92,10 @@
     let brainWrap = null, brainFrame = null, brainFallbackEl = null, brainFallbackMsg = null, brainRetryBtn = null;
     let threadEl = null, typingEl = null, typingLabel = null, composerEl = null;
     let inputEl = null, sendBtn = null;
+    // the shared compact composer instance (null in the plain fallback)
+    let cc = null;
+    // the panel's resize grips (null when the resize module is absent)
+    let resizer = null;
     // WsInput instance owning inputEl (null in the plain-textarea fallback)
     // and per-key rendered thread nodes.
     let inputApi = null;
@@ -258,22 +262,36 @@
       // Composer Footer
       composerEl = doc.createElement("footer");
       composerEl.className = "ws-cm-composer";
-      const well = doc.createElement("div");
-      well.className = "ws-cm-input-well";
-      inputEl = doc.createElement("textarea");
-      inputEl.className = "ws-cm-input";
-      inputEl.rows = 1;
-      inputEl.placeholder = t("js.companion.messenger.placeholder", "Message… (Enter to send)");
-      inputEl.setAttribute("aria-label", inputEl.placeholder);
-      sendBtn = doc.createElement("button");
-      sendBtn.type = "button";
-      sendBtn.className = "ws-cm-send-btn";
+      const ph = t("js.companion.messenger.placeholder", "Message… (Enter to send)");
+      const sendTitle = t("js.companion.messenger.send", "Send message");
+      if (global.WsCompactComposer) {
+        // the shared compact card (also the Tracker chat's): well, send, mic
+        cc = global.WsCompactComposer.create(doc, {
+          rootClass: "ws-cm-cc", placeholder: ph, label: ph, sendLabel: sendTitle,
+          toolbar: { mic: true, harness: false, model: false, effort: false, ctx: false },
+          onSend: () => sendMessage(),
+          onMic: () => inputApi?.voice?.toggle?.()
+        });
+        inputEl = cc.ta; sendBtn = cc.sendBtn;
+        composerEl.append(cc.el);
+      } else {
+        const well = doc.createElement("div");
+        well.className = "ws-cm-input-well";
+        inputEl = doc.createElement("textarea");
+        inputEl.className = "ws-cm-input";
+        inputEl.rows = 1;
+        inputEl.placeholder = ph;
+        inputEl.setAttribute("aria-label", ph);
+        sendBtn = doc.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "ws-cm-send-btn";
+        sendBtn.title = sendTitle;
+        sendBtn.setAttribute("aria-label", sendTitle);
+        sendBtn.append(makeSvg(doc, "send"));
+        well.append(inputEl, sendBtn);
+        composerEl.append(well);
+      }
       sendBtn.disabled = true;
-      sendBtn.title = t("js.companion.messenger.send", "Send message");
-      sendBtn.setAttribute("aria-label", sendBtn.title);
-      sendBtn.append(makeSvg(doc, "send"));
-      well.append(inputEl, sendBtn);
-      composerEl.append(well);
 
       popup.append(caret, header, brainFallbackEl, brainWrap, tier1Strip, threadEl, typingEl, composerEl);
       doc.body.append(popup);
@@ -317,7 +335,12 @@
             autoGrow: true
           },
           onChange: () => { syncInputSize(); },
-          onSubmit: () => { sendMessage(); }
+          onSubmit: () => { sendMessage(); },
+          // voice may bind after mount (script order): reveal the mic then
+          onVoiceReady: voice => {
+            cc?.setMicAvailable(true);
+            voice?.onLive?.(on => cc?.setMicLive(on));
+          }
         });
       } catch (_) {
         return null;
@@ -334,7 +357,8 @@
       const anchorRect = typeof opts?.getAnchorRect === "function" ? opts.getAnchorRect() : null;
       const vw = global.innerWidth || 1280;
       const vh = global.innerHeight || 800;
-      const rect = computePopupRect(anchorRect, { width: vw, height: vh }, { width: POPUP_DEFAULT_W, height: POPUP_DEFAULT_H });
+      const sz = resizer?.size();
+      const rect = computePopupRect(anchorRect, { width: vw, height: vh }, { width: sz?.width || POPUP_DEFAULT_W, height: sz?.height || POPUP_DEFAULT_H });
       popup.style.left = rect.left + "px";
       popup.style.top = rect.top + "px";
       popup.style.width = rect.width + "px";
@@ -623,7 +647,9 @@
         rotationMeta: next.rotationMeta && typeof next.rotationMeta === "object" ? next.rotationMeta : snapshot.rotationMeta
       };
       render();
-      if (openState && (snapshot.unreadClient || 0) > 0) {
+      // The legacy /phone/* routes exist only on a daemon without the Brain
+      // route (404): never call them in Brain, denied, or error states.
+      if (openState && brainLegacy && !brainMode && (snapshot.unreadClient || 0) > 0) {
         markRead();
       }
     }
@@ -683,22 +709,25 @@
     function applyBrainView() {
       if (!popup || !mounted) return;
       const activeBrain = isBrainActive();
+      // A refused or errored Brain shows only the retry panel: the legacy
+      // thread and composer would post to dead loopback-only /phone/* routes.
+      const blocked = !activeBrain && (brainDenied || !!brainError);
       const legacyStatus = activeBrain ? null : statusForSnapshot(snapshot);
       popup.dataset.mode = activeBrain ? "brain" : "legacy";
       if (brainWrap) brainWrap.hidden = !activeBrain;
       if (popoutBtn) popoutBtn.hidden = !activeBrain;
-      if (tier1Btn) tier1Btn.hidden = activeBrain;
-      if (tier1Strip && activeBrain) tier1Strip.hidden = true;
-      if (threadEl) threadEl.hidden = activeBrain;
+      if (tier1Btn) tier1Btn.hidden = activeBrain || blocked;
+      if (tier1Strip && (activeBrain || blocked)) tier1Strip.hidden = true;
+      if (threadEl) threadEl.hidden = activeBrain || blocked;
       if (typingEl) {
-        if (activeBrain) {
+        if (activeBrain || blocked) {
           typingEl.hidden = true;
         } else if (typingLabel && legacyStatus) {
           typingEl.hidden = !legacyStatus.typing;
           typingLabel.textContent = legacyStatus.typing;
         }
       }
-      if (composerEl) composerEl.hidden = activeBrain;
+      if (composerEl) composerEl.hidden = activeBrain || blocked;
       if (brainFallbackEl) {
         brainFallbackEl.hidden = activeBrain || !brainError;
         if (brainFallbackMsg && brainError) brainFallbackMsg.textContent = brainError;
@@ -719,16 +748,37 @@
       }
     }
 
-    async function ensureBrain() {
+    // ensureBrain shares one in-flight handshake; callers may await it.
+    let brainPending = null;
+    let brainDenied = false;
+    // brainLegacy is true only when the daemon genuinely lacks the Brain route
+    // (404); only then may the legacy /api/companion/phone/* routes run.
+    let brainLegacy = false;
+    const BRAIN_UNAVAILABLE = () => t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
+    function ensureBrain() {
+      if (!brainPending) brainPending = fetchBrain().finally(() => { brainPending = null; });
+      return brainPending;
+    }
+
+    async function fetchBrain() {
       const f = fetchImpl();
       if (!f || brainLoading) return;
       brainLoading = true;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
-        if (!res) return;
-        if (res.status === 404) {
+        brainLegacy = !!res && res.status === 404;
+        brainDenied = !!res && (res.status === 401 || res.status === 403);
+        if (brainLegacy) {
           brainMode = false;
           brainError = "";
+          applyBrainView();
+          return;
+        }
+        if (!res || brainDenied) {
+          // An unauthenticated or refused viewer sees the retry panel, never a
+          // silent switch to the loopback-only /api/companion/phone/* routes.
+          brainMode = false;
+          brainError = BRAIN_UNAVAILABLE();
           applyBrainView();
           return;
         }
@@ -744,13 +794,18 @@
           if (openState && !changed) syncBrainVisibility(true);
           return;
         }
-        if (data && (data.ready === false || data.error)) {
-          brainMode = false;
-          brainError = data.error || t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
-          applyBrainView();
-        }
+        // 503 ({ready:false,error}), any other failure, or a body that is not a
+        // ready Brain: the retry panel, never the legacy routes.
+        brainMode = false;
+        brainError = (data && data.error) || BRAIN_UNAVAILABLE();
+        applyBrainView();
       } catch (_) {
-        // Legacy daemons or mocked fetch environments stay cleanly in fallback mode.
+        // A network error is a Brain error, not a legacy daemon.
+        brainLegacy = false;
+        brainDenied = false;
+        brainMode = false;
+        brainError = BRAIN_UNAVAILABLE();
+        applyBrainView();
       } finally {
         brainLoading = false;
       }
@@ -778,17 +833,23 @@
       popup.classList.remove("is-closed");
       popup.setAttribute("aria-hidden", "false");
       opts?.onOpenChange?.(true);
-      ensureBrain();
+      const handshake = ensureBrain();
       if (brainMode && brainFrame) {
         syncBrainVisibility(true);
       } else {
-        if (!fetchedOnce) fetchThread();
-        if ((snapshot.unreadClient || 0) > 0) markRead();
+        // The legacy thread loads only once the handshake proved the daemon
+        // has no Brain route (404): never alongside a Brain, and never after a
+        // refusal, a 503, or a network error.
+        handshake.then(() => {
+          if (!openState || brainMode || !brainLegacy) return;
+          if (!fetchedOnce) fetchThread();
+          if ((snapshot.unreadClient || 0) > 0) markRead();
+        });
       }
       render();
       applyBrainView();
       if (!brainMode && threadEl) threadEl.scrollTop = threadEl.scrollHeight;
-      if (!brainMode) inputEl?.focus?.();
+      if (!brainMode && !brainDenied && !brainError) inputEl?.focus?.();
       return true;
     }
 
@@ -846,12 +907,13 @@
 
       closeBtn.addEventListener("click", () => close(), sig);
       tier1ResetBtn.addEventListener("click", () => resetSummary(), sig);
-      sendBtn.addEventListener("click", () => sendMessage(), sig);
+      if (!cc) sendBtn.addEventListener("click", () => sendMessage(), sig);
 
       // WsInput, when present, owns Enter (send) / Shift+Enter (newline), the
       // IME composition guard and list continuation; its onChange keeps the
       // send button state in sync. The plain textarea gets the same keys.
       inputApi = attachWsInput();
+      if (cc) cc.setMicAvailable(!!inputApi?.voice);
       if (!inputApi) {
         inputEl.addEventListener("input", syncInputSize, sig);
         inputEl.addEventListener("keydown", event => {
@@ -881,7 +943,12 @@
         close();
       }, sig);
 
-      global.addEventListener?.("resize", reposition, sig);
+      // resizable panel: grips update an in-memory size (rAF-coalesced), the
+      // size persists once per drag
+      resizer = global.WsCompanionMessengerResize?.attach(popup, {
+        doc, getSide: () => caret?.dataset.side, onResize: reposition
+      }) || null;
+      global.addEventListener?.("resize", () => { resizer?.refit?.(); reposition(); }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !brainFrame || !brainFrame.contentWindow) return;
         const origin = currentOrigin();
@@ -909,6 +976,8 @@
       cancel = null;
       try { inputApi?.destroy?.(); } catch (_) { /* best effort */ }
       inputApi = null;
+      try { cc?.destroy?.(); resizer?.destroy?.(); } catch (_) { /* best effort */ }
+      cc = resizer = null;
       nodeCache.clear();
       popup?.remove?.();
       popup = caret = statusDot = nameEl = subtitleEl = null;
@@ -920,6 +989,8 @@
       brainInfo = null;
       brainError = "";
       brainLoading = false;
+      brainDenied = false;
+      brainLegacy = false;
       mountedBrainRid = "";
       openState = false;
       mounted = false;
@@ -937,6 +1008,9 @@
       onBrainChanged,
       isOpen() { return openState; },
       isPinned() { return pinned; },
+      // True once the daemon refused this viewer the Brain (401/403): a remote
+      // viewer, whose loopback-only companion write routes answer 404.
+      isBrainDenied() { return brainDenied; },
       getState() { return { open: openState, pinned, tier1Open, brainMode, brainInfo, snapshot }; },
       computePopupRect
     };

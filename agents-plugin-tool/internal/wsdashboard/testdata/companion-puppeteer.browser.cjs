@@ -89,6 +89,31 @@ const [base, brainRid, vrm0ID, vrm1ID] = process.argv.slice(2);
       assert.equal(compactCheck.hasConvo, true);
       assert.equal(compactCheck.hasComposer, true);
 
+      // 1b. The iframe's own composer is the v3 compact card (adoptReal): the
+      // badge rail is out of flow, the card never overflows the panel.
+      await page.waitForTimeout(450); // let the popup open animation settle
+      const cardCheck = await page.evaluate(() => {
+        const doc = document.querySelector('iframe.ws-cm-frame').contentDocument;
+        const c = doc.getElementById('composer');
+        const rail = c.querySelector('.cbadges');
+        return {
+          adopted: c.classList.contains('ccomp-real') && !!c.dataset.ccAdopted,
+          overflow: c.scrollWidth > c.clientWidth + 1,
+          right: Math.round(c.getBoundingClientRect().right),
+          viewW: doc.documentElement.clientWidth,
+          railPos: rail ? getComputedStyle(rail).position : 'absolute',
+          radius: parseFloat(getComputedStyle(c).borderTopLeftRadius)
+        };
+      });
+      assert.equal(cardCheck.adopted, true, 'compact iframe composer is adopted as the v3 card');
+      assert.equal(cardCheck.overflow, false, 'compact composer card must not overflow');
+      assert.ok(cardCheck.right <= cardCheck.viewW - 6, `compact composer card must sit inside the panel (right ${cardCheck.right} of ${cardCheck.viewW})`);
+      assert.equal(cardCheck.railPos, 'absolute', 'badge rail is out of flow');
+      assert.equal(cardCheck.radius, 12, 'card radius');
+      if (process.env.WS_COMPACT_COMPOSER_SHOTS) {
+        await cmFrame.screenshot({ path: process.env.WS_COMPACT_COMPOSER_SHOTS + '/brain-iframe-' + pack.label + '.png' });
+      }
+
       // 2. Trigger 0ms Client Physical Reflex via genuine same-origin postMessage from the compact iframe.
       await inner.locator('body').evaluate((_, rid) => {
         window.parent.postMessage({ wsCompanionCompact: 'user-send', rid }, window.location.origin);

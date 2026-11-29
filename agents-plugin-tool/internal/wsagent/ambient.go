@@ -100,6 +100,11 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 // folding in whiteboardFirstDirective when whiteboardOnly is true.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := c.ambient
+	if tone := c.companionToneReminder(); tone != "" {
+		// A companion-work Brain restates its persona every turn, so the voice
+		// survives long sessions and compaction.
+		ambient = ambientWithDirective(ambient, tone)
+	}
 	if whiteboardOnly {
 		ambient = ambientWithDirective(ambient, whiteboardFirstDirective)
 	}

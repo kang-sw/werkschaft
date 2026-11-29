@@ -102,7 +102,7 @@ func (d *Daemon) populatePiAccountStatus(status *accountStatus) {
 			if status.Slots == nil {
 				status.Slots = map[string][]wscred.AccountSlotView{}
 			}
-			status.Slots[piRPCHarnessName] = d.accountSlots.Slots(piRPCHarnessName)
+			status.Slots[piRPCHarnessName] = d.piSlotsWithProviders()
 		}
 	}
 	if login := d.piLogin.snapshot(); login != nil {
@@ -117,9 +117,11 @@ func (d *Daemon) handleAccountPi(w http.ResponseWriter, r *http.Request, action 
 	var wantMethod string
 	switch action {
 	case "pi/runtime/install", "pi/runtime/uninstall",
-		"pi/login/start", "pi/login/complete", "pi/login/cancel":
+		"pi/login/start", "pi/login/complete", "pi/login/cancel",
+		"pi/native-login/start", "pi/native-login/respond",
+		"pi/native-login/cancel", "pi/native-login/logout":
 		wantMethod = http.MethodPost
-	case "pi/login/status", "pi/login/ws":
+	case "pi/login/status", "pi/login/ws", "pi/providers", "pi/native-login/events":
 		wantMethod = http.MethodGet
 	default:
 		accountError(w, http.StatusNotFound, "not_found")
@@ -152,6 +154,9 @@ func (d *Daemon) handleAccountPi(w http.ResponseWriter, r *http.Request, action 
 		return true
 	}
 	switch action {
+	case "pi/providers", "pi/native-login/start", "pi/native-login/events",
+		"pi/native-login/respond", "pi/native-login/cancel", "pi/native-login/logout":
+		d.handleAccountPiNative(w, r, action)
 	case "pi/runtime/install":
 		d.handleAccountPiRuntimeInstall(w, r)
 	case "pi/runtime/uninstall":
@@ -218,7 +223,7 @@ func (d *Daemon) handleAccountPiRuntimeInstall(w http.ResponseWriter, r *http.Re
 	c.progress = &piRuntimeProgressView{Phase: "verify_manifest"}
 	c.mu.Unlock()
 
-	if d.piLogin.isRunning() {
+	if d.piLoginOrNativeRunning() {
 		c.mu.Lock()
 		cancel()
 		c.cancel = nil
@@ -296,7 +301,7 @@ func (d *Daemon) handleAccountPiRuntimeUninstall(w http.ResponseWriter, r *http.
 	if !piEmptyBody(w, r) {
 		return
 	}
-	if d.piLogin.isRunning() {
+	if d.piLoginOrNativeRunning() {
 		accountError(w, http.StatusConflict, "runtime_busy")
 		return
 	}
@@ -315,7 +320,7 @@ func (d *Daemon) handleAccountPiRuntimeUninstall(w http.ResponseWriter, r *http.
 	c.uninstalling = true
 	c.mu.Unlock()
 
-	if d.piLogin.isRunning() {
+	if d.piLoginOrNativeRunning() {
 		c.mu.Lock()
 		c.uninstalling = false
 		c.mu.Unlock()

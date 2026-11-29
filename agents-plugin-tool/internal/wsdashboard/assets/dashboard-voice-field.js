@@ -18,6 +18,7 @@
     function setLock(field, on) {
       if (!field || field.locked === on) return;
       field.locked = on;
+      (field.liveCbs || []).slice().forEach(function (cb) { try { cb(on); } catch (e) { /* a listener must not break voice */ } });
       var editor = field.el.wsc && field.el.wsc.editor;
       if (on) {
         field.wasDisabled = !!field.el.disabled;
@@ -156,23 +157,38 @@
       });
       return field.span;
     }
+    function startField() {
+      var prev = hub.active;
+      if (prev && prev !== field) {
+        // The previous field's error capsule must go before this field takes over.
+        if (prev.span) prev.span.reset();
+        hub.setLock(prev, false);
+      }
+      hub.active = field;
+      ensureSpan().captureCaret();
+      hub.controller.start().catch(function () {});
+    }
     field.ptt = hub.win.WsVoicePTT.attachSpacebarPTT({
       document: doc, window: hub.win, ctext: el, controller: hub.controller, globalEvents: true,
-      onStartPTT: function () {
-        var prev = hub.active;
-        if (prev && prev !== field) {
-          // The previous field's error capsule must go before this field takes over.
-          if (prev.span) prev.span.reset();
-          hub.setLock(prev, false);
-        }
-        hub.active = field;
-        ensureSpan().captureCaret();
-        hub.controller.start().catch(function () {});
-      },
+      onStartPTT: startField,
       onStopPTT: function () { if (hub.active === field) hub.controller.stop(); }
     });
     hub.fields.push(field);
     return {
+      // toggle is the mic button's click: it starts a take on this field, or
+      // stops the take this field is recording (a click is not a spacebar hold).
+      toggle: function () {
+        if (hub.active === field && live(hub.controller.getState())) hub.controller.stop();
+        else startField();
+      },
+      isLive: function () { return hub.active === field && live(hub.controller.getState()); },
+      // onLive(cb) calls cb(true|false) as this field's take starts and ends; it
+      // returns the unsubscribe.
+      onLive: function (cb) {
+        if (typeof cb !== "function") return function () {};
+        (field.liveCbs = field.liveCbs || []).push(cb);
+        return function () { var i = (field.liveCbs || []).indexOf(cb); if (i >= 0) field.liveCbs.splice(i, 1); };
+      },
       destroy: function () {
         if (hub.active === field) {
           hub.cancelActive();

@@ -60,7 +60,21 @@ const (
 // canonical order.
 var guideMonitorEventNames = []string{"tab_switched", "section_changed", "modal_opened", "modal_closed", "route_changed", "highlight_clicked"}
 
+// guideMonitorScriptEvents are the opt-in hybrid-script events: a script step
+// that hands control back to the model (guide_step) and a script that ended
+// (guide_finished). They are accepted by name but never part of the default
+// set, so an existing start with no events list behaves as before.
+var guideMonitorScriptEvents = []string{"guide_step", "guide_finished"}
+
+// guideScriptReasons is the closed reason allowlist of the script events.
+var guideScriptReasons = map[string]bool{"click": true, "next": true, "finished": true, "dismissed": true, "timeout": true, "target_not_found": true}
+
 func guideMonitorEventAllowed(name string) bool {
+	for _, n := range guideMonitorScriptEvents {
+		if n == name {
+			return true
+		}
+	}
 	for _, n := range guideMonitorEventNames {
 		if n == name {
 			return true
@@ -124,6 +138,8 @@ type guideEvent struct {
 	Section     string
 	Modal       string
 	HighlightID string
+	Step, Total int
+	Reason      string
 }
 
 type guideBatch struct {
@@ -131,6 +147,11 @@ type guideBatch struct {
 	perName map[string]int
 	last    guideEvent
 	count   int
+	// Script progress is sticky: a non-script UI event coalesced after a
+	// guide_step/guide_finished keeps its step, total and reason; a newer script
+	// event replaces them.
+	step, total int
+	reason      string
 }
 
 type guideMonitor struct {
@@ -218,7 +239,7 @@ func (r *guideMonitorRegistry) start(owner string, req DaemonMonitorRequest) (Da
 	for _, raw := range req.Events {
 		name := strings.TrimSpace(raw)
 		if !guideMonitorEventAllowed(name) {
-			return DaemonMonitorStatus{}, guideInvalid("unknown daemon.monitor event %q (allowed: %s)", raw, strings.Join(guideMonitorEventNames, ", "))
+			return DaemonMonitorStatus{}, guideInvalid("unknown daemon.monitor event %q (allowed: %s)", raw, strings.Join(append(append([]string(nil), guideMonitorEventNames...), guideMonitorScriptEvents...), ", "))
 		}
 		if !seen[name] {
 			seen[name] = true
@@ -460,6 +481,9 @@ func (r *guideMonitorRegistry) ingest(ev guideEvent) {
 		b.perName[ev.Name]++
 		b.count++
 		b.last = ev
+		if ev.Step != 0 || ev.Total != 0 || ev.Reason != "" {
+			b.step, b.total, b.reason = ev.Step, ev.Total, ev.Reason
+		}
 	}
 }
 
@@ -490,6 +514,9 @@ type guideDeliveryLine struct {
 	Section          string         `json:"section"`
 	Modal            string         `json:"modal"`
 	HighlightID      string         `json:"highlight_id"`
+	Step             int            `json:"step,omitempty"`
+	Total            int            `json:"total,omitempty"`
+	Reason           string         `json:"reason,omitempty"`
 	CoalescedCount   int            `json:"coalesced_count"`
 	RemainingSec     int            `json:"remaining_sec"`
 	SuppressedCount  int            `json:"suppressed_count,omitempty"`
@@ -548,6 +575,9 @@ func (r *guideMonitorRegistry) flush(m *guideMonitor, b *guideBatch) {
 		Section:        b.last.Section,
 		Modal:          b.last.Modal,
 		HighlightID:    b.last.HighlightID,
+		Step:           b.step,
+		Total:          b.total,
+		Reason:         b.reason,
 		CoalescedCount: b.count,
 		RemainingSec:   m.remainingSec(now),
 	}
@@ -725,6 +755,20 @@ type guideMonitorFrame struct {
 	Section      string `json:"section"`
 	Modal        string `json:"modal"`
 	HighlightID  string `json:"highlight_id"`
+	Step         int    `json:"step"`
+	Total        int    `json:"total"`
+	Reason       string `json:"reason"`
+}
+
+// clampGuideCount bounds a client-reported step index or script length.
+func clampGuideCount(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > daemonHighlightMaxSteps {
+		return daemonHighlightMaxSteps
+	}
+	return n
 }
 
 // handleGuideFrame routes a guide-monitor-* frame from a registered local tab.
@@ -752,13 +796,20 @@ func (s *daemonBridgeStream) handleGuideFrame(frame string) {
 		if name == guideEventRoute || !guideMonitorEventAllowed(name) {
 			return
 		}
-		g.ingest(guideEvent{
+		ev := guideEvent{
 			Name:        name,
 			TabID:       tabID,
 			Route:       sanitizeGuideField(msg.Route, daemonRouteMaxLen),
 			Section:     sanitizeGuideField(msg.Section, guideMonitorFieldMax),
 			Modal:       sanitizeGuideField(msg.Modal, guideMonitorFieldMax),
 			HighlightID: sanitizeGuideField(msg.HighlightID, guideMonitorFieldMax),
-		})
+		}
+		if name == "guide_step" || name == "guide_finished" {
+			ev.Step, ev.Total = clampGuideCount(msg.Step), clampGuideCount(msg.Total)
+			if reason := strings.TrimSpace(msg.Reason); guideScriptReasons[reason] {
+				ev.Reason = reason
+			}
+		}
+		g.ingest(ev)
 	}
 }

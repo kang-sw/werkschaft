@@ -173,6 +173,38 @@ async function saveShot(page, name) {
     assert.equal(stVrm1.stage.isVrm0, false, 'VRM 1.0 fixture must report isVrm0=false');
     assert.equal(stVrm1.errorVisible, false);
 
+    // Built-in sentinel on initial boot: IK gizmo must be hidden/detached & 1-click override button visible.
+    assert.equal(stVrm1.stage.clipEditable, false, 'initial builtin sentinel must set clipEditable=false');
+    assert.equal(stVrm1.stage.attachedGizmo, null, 'builtin sentinel must detach TransformControls in IK mode');
+    assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), true, '1-click override button must be visible on builtin');
+
+    // Prop mode must still keep prop gizmo attached even on builtin sentinel.
+    await studioPage.locator('#segProp button[data-prop="smartphone"]').click();
+    await studioPage.locator('#segModes button[data-mode="prop"]').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.stage?.attachedGizmo === 'prop');
+    await studioPage.locator('#segModes button[data-mode="ik"]').click();
+    await studioPage.locator('#segProp button[data-prop="none"]').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.stage?.attachedGizmo === null);
+
+    // Verify bottom-left PiP card sits cleanly above the prop bar without overlapping, toggles collapse/expand, and updates on slot width.
+    const vpBox = await studioPage.locator('#vp').boundingBox();
+    const pipCardBox = await studioPage.locator('#pipCard').boundingBox();
+    const propBarBox = await studioPage.locator('#segProp').boundingBox();
+    assert.ok(pipCardBox && propBarBox && vpBox, 'viewport, pipCard, and segProp bounding boxes must exist');
+    assert.ok(pipCardBox.x >= vpBox.x && pipCardBox.x < vpBox.x + 40, `pipCard must sit at bottom-left: ${JSON.stringify(pipCardBox)}`);
+    assert.ok(pipCardBox.y + pipCardBox.height <= propBarBox.y + 1, `pipCard must sit cleanly above segProp without overlap: pip=${JSON.stringify(pipCardBox)} prop=${JSON.stringify(propBarBox)}`);
+    assert.ok(stVrm1.stage.pip && stVrm1.stage.pip.enabled && stVrm1.stage.pip.passCount >= 1, `PiP pass must render: ${JSON.stringify(stVrm1.stage.pip)}`);
+
+    await studioPage.locator('#btnPipToggle').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.pipCollapsed === true);
+    assert.equal(await studioPage.locator('#pipView').isVisible(), false, 'pipView must hide when collapsed');
+    await studioPage.locator('#btnPipToggle').click();
+    await studioPage.waitForFunction(() => {
+      const s = window.WsRigStudio?.getState();
+      return s && s.pipCollapsed === false && s.stage?.pip?.enabled === true;
+    });
+    assert.equal(await studioPage.locator('#pipView').isVisible(), true, 'pipView must show when expanded');
+
     // Check rendered WebGL pixels on Studio canvas (must not be blank).
     const studioCanvasPng = await studioPage.locator('#studioCanvas').screenshot({ omitBackground: true });
     const studioPx = countOpaquePngPixels(studioCanvasPng);
@@ -217,15 +249,24 @@ async function saveShot(page, name) {
     await studioPage.locator('#lane .rs-kfc').first().click();
     await studioPage.waitForFunction(() => (window.WsRigStudio?.getState()?.stage?.tetherCount || 0) >= 1);
 
-    // Capture full 220/280/360px x Dark/Light matrix for VRM 1.0.
+    // Capture full 220/280/360px x Dark/Light matrix for VRM 1.0, verifying PiP slot aspect & rect updates.
+    const pipWidths = {};
     for (const th of ['dark', 'light']) {
       await studioPage.locator(`#segTheme button[data-theme="${th}"]`).click();
       for (const sl of ['280', '220', '360']) {
         await studioPage.locator(`#segSlot button[data-slot="${sl}"]`).click();
+        await studioPage.waitForFunction(expectedPx => {
+          const s = window.WsRigStudio?.getState()?.stage?.pip;
+          return s && s.slotPx === Number(expectedPx) && !s.rectDirty && s.rect && s.rect.w > 0;
+        }, sl);
+        const pipInfo = await studioPage.evaluate(() => window.WsRigStudio.getState().stage.pip);
+        pipWidths[sl] = pipInfo.rect.w;
+        assert.ok(Math.abs(pipInfo.camera.aspect - Number(sl) / 240) < 0.01, `PiP camera aspect mismatch for ${sl}px: ${pipInfo.camera.aspect}`);
         await studioPage.waitForTimeout(300);
         await saveShot(studioPage, `vrm1-studio-${th}-${sl}`);
       }
     }
+    assert.ok(pipWidths['220'] < pipWidths['280'] && pipWidths['280'] < pipWidths['360'], `PiP rect width must scale with slotPx: ${JSON.stringify(pipWidths)}`);
     await studioPage.locator('#segSlot button[data-slot="280"]').click();
 
     // Restore Dark theme and Save to Pack -> verify dirtyCount drops to 0.
@@ -253,8 +294,17 @@ async function saveShot(page, name) {
     await saveShot(dashPage, 'vrm1-dashboard-live-clip');
 
     // =========================================================================
-    // 5. Sentinel override (idle) + verify idle cadence stays calm
+    // 5. 1-click viewport override + Sentinel override (idle)
     // =========================================================================
+    await studioPage.locator('.rs-clip-row[data-clip-key="laptop_work"]').click();
+    await studioPage.waitForFunction(() => window.WsRigStudio?.getState()?.selectedKey === 'laptop_work');
+    await studioPage.locator('#btnVpCreateOverride').click();
+    await studioPage.waitForFunction(() => {
+      const s = window.WsRigStudio?.getState();
+      return s && s.selectedKey === 'laptop_work' && s.stage?.clipEditable === true && s.stage?.attachedGizmo === 'ik';
+    });
+    assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), false, '1-click override button must hide after override creation');
+
     await studioPage.locator('.rs-clip-row[data-clip-key="idle"]').click();
     await studioPage.locator('#btnCreateOverride').click();
     const revBeforeSentinel = await studioPage.evaluate(() => window.WsRigStudio.getState().rev);
@@ -287,6 +337,10 @@ async function saveShot(page, name) {
       const s = window.WsRigStudio?.getState();
       return s && s.selectedKey === 'dance_demo' && s.stage && s.stage.vrmaLoaded;
     }, null, { timeout: 15000 });
+    const vrmaState = await studioPage.evaluate(() => window.WsRigStudio.getState());
+    assert.equal(vrmaState.stage.clipEditable, false, 'VRMA clip must be read-only (clipEditable=false)');
+    assert.equal(vrmaState.stage.attachedGizmo, null, 'VRMA clip must detach IK gizmos');
+    assert.equal(await studioPage.locator('#btnVpCreateOverride').isVisible(), false, 'VRMA clip must not show sentinel override button');
 
     // Toggle play/pause on imported VRMA clip and verify frames advance cleanly.
     const framesBeforePlay = await studioPage.evaluate(() => window.WsRigStudio.getState().stage.renderCount);
@@ -305,11 +359,25 @@ async function saveShot(page, name) {
     // 7. Switch to VRM 0.x pack via pack pill, verify VRM 0.x renders in Dark & Light
     // =========================================================================
     await studioPage.locator('#packPill').click();
-    await studioPage.locator(`.rs-pack-menu button[data-pack-id="${vrm0ID}"]`).click();
-    await studioPage.waitForFunction(id => {
-      const s = window.WsRigStudio?.getState();
-      return s && s.packId === id && s.stage && s.stage.ready && s.stage.isVrm0 === true && s.stage.renderCount >= 3;
-    }, vrm0ID, { timeout: 30000 });
+    await Promise.all([
+      studioPage.waitForURL(u => u.searchParams.get('pack') === vrm0ID, { timeout: 15000 }),
+      studioPage.locator(`.rs-pack-menu button[data-pack-id="${vrm0ID}"]`).click()
+    ]);
+    try {
+      await studioPage.waitForFunction(id => {
+        const s = window.WsRigStudio?.getState();
+        return s && s.packId === id && s.stage && s.stage.ready && s.stage.isVrm0 === true && s.stage.renderCount >= 3;
+      }, vrm0ID, { timeout: 30000 });
+    } catch (e) {
+      const diag = await studioPage.evaluate(() => ({
+        url: location.href,
+        state: window.WsRigStudio?.getState?.() || null,
+        banner: document.getElementById('studioBannerMsg')?.textContent || '',
+        errTitle: document.getElementById('studioErrorTitle')?.textContent || ''
+      })).catch(err => ({ evalErr: err.message }));
+      console.error('STEP7_DIAG:', JSON.stringify({ diag, studioErrors }, null, 2));
+      throw e;
+    }
 
     const vrm0CanvasPng = await studioPage.locator('#studioCanvas').screenshot({ omitBackground: true });
     const vrm0Px = countOpaquePngPixels(vrm0CanvasPng);
