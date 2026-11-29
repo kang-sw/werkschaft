@@ -291,6 +291,58 @@ async function stubRoutes(ctx) {
     await highlight({ action: 'clear_all' });
     assert.equal(await page.locator('.dg-step-flight, .dg-hud').count(), 0);
 
+    // --- 1c. Entry flight: tour start flies the eye into step 0 (chip or the
+    // top-center fallback), is cancelled cleanly, and is skipped when reduced.
+    const entryFrames = [];
+    const entry = await page.evaluate(() => {
+      window.WsDaemonGuide.highlight({ action: 'show', id: 'entry', steps: [{ target: { kind: 'selector', selector: '#t2' }, message: 'Entry' }, { target: { kind: 'selector', selector: '#t3' } }] });
+      const root = document.querySelector('.dg-step-flight');
+      const anims = root ? root.getAnimations({ subtree: true }) : [];
+      anims.forEach(a => a.pause());
+      const props = anims.flatMap(a => a.effect.getKeyframes().flatMap(k => Object.keys(k).filter(p => !['offset', 'computedOffset', 'easing', 'composite'].includes(p))));
+      const beam = root && root.querySelector('.dg-step-beam');
+      const ba = beam && beam.getAnimations()[0];
+      if (ba) ba.currentTime = 90;
+      return { nodes: document.querySelectorAll('.dg-step-flight').length, anims: anims.length, props, kind: window.WsDaemonGuide.flight() && window.WsDaemonGuide.flight().kind,
+        spots: document.querySelectorAll('.dg-spot:not([hidden])').length };
+    });
+    assert.equal(entry.nodes, 1, 'tour start launches one entry flight');
+    assert.equal(entry.spots, 1, 'step 0 shows once alongside the flight');
+    assert.equal(entry.kind, 'fly');
+    assert.equal(entry.anims, 2);
+    assert.ok(entry.props.every(p => p === 'transform' || p === 'opacity'), 'entry animates transform/opacity only: ' + entry.props);
+    if (shots) entryFrames.push(await page.screenshot());
+    await page.evaluate(() => {
+      const root = document.querySelector('.dg-step-flight');
+      const flare = root.querySelector('.dg-step-flare').getAnimations()[0];
+      root.getAnimations({ subtree: true }).forEach(a => { a.currentTime = a === flare ? 90 : 360; });
+    });
+    if (shots) entryFrames.push(await page.screenshot());
+    const cancelled = await page.evaluate(() => {
+      document.querySelector('.dg-hud-next').click(); // replaces the entry flight
+      const mid = document.querySelectorAll('.dg-step-flight').length;
+      document.querySelector('.dg-hud-close').click();
+      return { mid, after: document.querySelectorAll('.dg-step-flight, .dg-hud').length, stats: window.WsDaemonGuide.flight() };
+    });
+    assert.deepEqual(cancelled, { mid: 1, after: 0, stats: null }, 'Next replaces and dismissal removes the entry flight');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const rmEntry = await page.evaluate(() => {
+      window.WsDaemonGuide.highlight({ action: 'show', id: 'entry', steps: [{ target: { kind: 'selector', selector: '#t2' } }] });
+      return { flights: document.querySelectorAll('.dg-step-flight').length, spots: document.querySelectorAll('.dg-spot:not([hidden])').length };
+    });
+    assert.deepEqual(rmEntry, { flights: 0, spots: 1 }, 'reduced motion skips the entry flight but shows step 0');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await highlight({ action: 'clear_all' });
+    if (shots) {
+      const sheet = await browser.newPage({ viewport: { width: 1700, height: 640 } });
+      const cells = entryFrames.map((buf, i) => `<figure><img src="data:image/png;base64,${buf.toString('base64')}"><figcaption>${
+        ['1 · entry beam mid-flight toward step 0', '2 · landing flare on step 0'][i]}</figcaption></figure>`).join('');
+      await sheet.setContent(`<style>body{margin:0;padding:20px;background:#111216;color:#e7e7e4;font:600 18px system-ui;display:flex;gap:20px}
+        figure{margin:0;width:800px}img{width:800px;border-radius:10px;display:block}figcaption{padding-top:10px}</style>${cells}`);
+      await sheet.screenshot({ path: path.join(shots, '01-entry-flight.png'), fullPage: true });
+      await sheet.close();
+    }
+
     if (shots) {
       const sheet = await browser.newPage({ viewport: { width: 2480, height: 640 } });
       const cells = frames.map((buf, i) => `<figure><img src="data:image/png;base64,${buf.toString('base64')}"><figcaption>${

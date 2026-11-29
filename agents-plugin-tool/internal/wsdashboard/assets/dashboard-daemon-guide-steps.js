@@ -351,7 +351,19 @@
       }
       renderHud();
       announce("start");
+      fly(entryBox(), spotBox());
       return res;
+    }
+    // entryBox is where the entry flight starts: the monitor chip (the intro card
+    // just landed there) when mounted with a real rect, else a small point at the
+    // top-center of the viewport.
+    function entryBox() {
+      try {
+        var chip = I.chip && I.chip(), r = chip && !chip.hidden && chip.getBoundingClientRect();
+        if (r && r.width > 0 && r.height > 0) return { x: r.left, y: r.top, w: r.width, h: r.height };
+      } catch (_) {}
+      var vw = window.innerWidth || 0;
+      return vw > 0 ? { x: vw / 2 - 12, y: 8, w: 24, h: 24 } : null;
     }
 
     // ---- hooks ---------------------------------------------------------------
