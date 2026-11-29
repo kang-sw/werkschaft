@@ -466,6 +466,7 @@
         pendingAccent = hex;
         return S.coLead ? S.coLead.setLaptopAccent(hex) : (C.vrmCoLeadMath?.normalizeHexColor(hex) || null);
       },
+      setLaptopSeed(seed) { return S.coLead?.setLaptopSeed?.(seed) ?? null; },
       onSessionSwitch(sessionId, meta) {
         const rid = typeof sessionId === "string" ? sessionId.trim() : "";
         if (!rid) return S.coLead ? S.coLead.getCoLeadState() : null;
@@ -668,6 +669,8 @@
   Object.assign(C, {
     makeVrmRig,
     setLaptopAccent(hex) { return activeVrmRig?.setLaptopAccent?.(hex) ?? null; },
+    // QA seam: show a specific deterministic laptop look (chassis/colorway/stickers).
+    setLaptopSeed(seed) { return activeVrmRig?.setLaptopSeed?.(seed) ?? null; },
     onSessionSwitch(sessionId, meta) { return activeVrmRig?.onSessionSwitch?.(sessionId, meta) ?? null; },
     getCoLeadState() { return activeVrmRig?.getCoLeadState?.() ?? null; },
     setCoLeadBeat(beat) { return activeVrmRig?.setCoLeadBeat?.(beat) ?? null; },

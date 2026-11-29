@@ -153,7 +153,7 @@
         const roots = [];
         if (S.vrm?.scene) roots.push(S.vrm.scene);
         const props = S.coLead?.getPropObjects?.();
-        if (Array.isArray(props)) for (const p of props) if (p) roots.push(p);
+        if (Array.isArray(props)) for (const p of props) if (p && p.visible !== false) roots.push(p);
         const union = projectRootsToViewportRect(roots, bounds, S.camera, S.projMeshBox, S.projCornerVec, applyAsymmetricProjection, ROAM_AABB_PADDING);
         const fallback = {
           left: anchorRect.left - ROAM_AABB_PADDING,
