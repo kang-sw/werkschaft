@@ -161,7 +161,7 @@ func (s *Store) runSearchQuery(ctx context.Context, ftsExpr, rawQuery string, p 
 
 	terms := extractHighlightTerms(rawQuery)
 	hits := []SearchHit{}
-	err := s.read(ctx, func(db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		// s.read may retry the closure; drop rows from a failed attempt.
 		hits = hits[:0]
 		rows, err := db.QueryContext(ctx, sqlStr, args...)
@@ -281,7 +281,7 @@ func (s *Store) History(ctx context.Context, p HistoryParams) (HistoryResult, er
 	args = append(args, limit+1)
 
 	var items []HistoryItem
-	err := s.read(ctx, func(db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		// s.read may retry the closure; drop rows from a failed attempt.
 		items = items[:0]
 		rows, err := db.QueryContext(ctx, sqlStr, args...)
@@ -382,7 +382,7 @@ func (s *Store) ReadEntry(ctx context.Context, sessionID, entryIDOrPrefix string
 	maxBytes = clampReadMaxBytes(maxBytes)
 
 	var rec EntryRecord
-	err := s.read(ctx, func(db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var rerr error
 		rec, rerr = resolveEntryLocked(ctx, db, sessionID, strings.TrimSpace(entryIDOrPrefix))
 		return rerr
@@ -418,7 +418,7 @@ func (s *Store) ReadWindow(ctx context.Context, sessionID, aroundIDOrPrefix stri
 
 	var target EntryRecord
 	var beforeList, afterList []EntryRecord
-	err := s.read(ctx, func(db *sql.DB) error {
+	err := s.read(ctx, func(ctx context.Context, db *sql.DB) error {
 		var rerr error
 		target, rerr = resolveEntryLocked(ctx, db, sessionID, strings.TrimSpace(aroundIDOrPrefix))
 		if rerr != nil {

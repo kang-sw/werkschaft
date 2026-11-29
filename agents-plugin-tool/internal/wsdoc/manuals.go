@@ -1,10 +1,16 @@
 package wsdoc
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 )
+
+// errNotManualsDir is ManualsList's error for an ai-docs/manuals that exists
+// but is not a directory.
+var errNotManualsDir = errors.New("not a directory")
 
 // ManualInfo is one entry under ai-docs/manuals/: a flat, one-line-schema doc
 // tier. Unlike MentalModelInfo it carries no domain/sources/spec_refs — the
@@ -26,11 +32,26 @@ type ManualInfo struct {
 // migrates content into this tier.
 func ManualsList(root string) ([]ManualInfo, error) {
 	manualRoot := filepath.Join(root, "ai-docs", "manuals")
-	entries, err := os.ReadDir(manualRoot)
+	// Only a missing path is the empty steady state. os.ReadDir's answer for a
+	// non-directory differs by platform (on Windows a regular file read as a
+	// directory has come back empty, or as not-exist, instead of ENOTDIR), so
+	// the opened handle is checked: a file at ai-docs/manuals is an error.
+	// The handle's Stat adds no path lookup to os.ReadDir's open and read.
+	dir, err := os.Open(manualRoot)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	defer dir.Close()
+	if info, err := dir.Stat(); err != nil {
+		return nil, err
+	} else if !info.IsDir() {
+		return nil, &fs.PathError{Op: "readdir", Path: manualRoot, Err: errNotManualsDir}
+	}
+	entries, err := dir.ReadDir(-1)
+	if err != nil {
 		return nil, err
 	}
 

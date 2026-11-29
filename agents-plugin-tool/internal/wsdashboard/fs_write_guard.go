@@ -170,10 +170,20 @@ func copyCtx(ctx context.Context, out io.Writer, in io.Reader) (int64, error) {
 	}
 }
 
+// samePlanned reports whether got is still the entry want describes.
+//
+// os.SameFile alone is no proof: Linux hands a freed inode number to the
+// next file created, so a file deleted and recreated after the plan shares
+// its device and inode. The entry planned also keeps its size and mtime.
+func samePlanned(got, want fs.FileInfo) bool {
+	return got != nil && want != nil && os.SameFile(got, want) &&
+		got.Size() == want.Size() && got.ModTime().Equal(want.ModTime())
+}
+
 // openPlanned opens from for reading without following a last-element link
 // or blocking on a FIFO (openNoFollow), and refuses the handle unless it is
-// a regular file, the very file planned describes (when given), and no
-// denied file by identity (a hardlink of a credential included).
+// a regular file, the very file planned describes (when given, samePlanned),
+// and no denied file by identity (a hardlink of a credential included).
 func openPlanned(deny *denySet, from string, planned fs.FileInfo) (*os.File, fs.FileInfo, error) {
 	in, err := openNoFollow(from)
 	if err != nil {
@@ -184,7 +194,7 @@ func openPlanned(deny *denySet, from string, planned fs.FileInfo) (*os.File, fs.
 	case err != nil:
 	case !info.Mode().IsRegular():
 		err = errWriteIrregular
-	case planned != nil && !os.SameFile(planned, info):
+	case planned != nil && !samePlanned(info, planned):
 		err = errWriteChanged
 	case deny != nil && deny.opened(info):
 		err = errWriteDenied
@@ -200,16 +210,12 @@ func openPlanned(deny *denySet, from string, planned fs.FileInfo) (*os.File, fs.
 // only what was copied: top itself for a file, else plan's files, then its
 // folders deepest first and top last, each with os.Remove and each only
 // while it is still the entry planned. An entry the source gained after the
-// plan (never copied) stays, and so does every folder holding one.
-//
-// os.SameFile alone is no proof: Linux hands a freed inode number to the
-// next file created, so a file deleted and recreated after the plan shares
-// its device and inode. The entry planned also keeps its size and mtime.
+// plan (never copied) stays, and so does every folder holding one; each
+// entry is checked with samePlanned.
 func removePlanned(top string, info fs.FileInfo, plan *copyPlan) error {
 	same := func(p string, want fs.FileInfo) bool {
 		fi, err := os.Lstat(p)
-		return err == nil && want != nil && os.SameFile(fi, want) &&
-			fi.Size() == want.Size() && fi.ModTime().Equal(want.ModTime())
+		return err == nil && samePlanned(fi, want)
 	}
 	if info == nil {
 		return errWriteKept
