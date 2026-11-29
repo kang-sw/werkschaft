@@ -1,20 +1,139 @@
-/* Unbootstrapped-repository prompt: a non-blocking tonal card in #convo
-   (apcard/qccard language: borderless, surface tone only). */
-.bpcard { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin: 8px 12px 10px; padding: 11px 14px 10px; border-radius: 12px; background: color-mix(in srgb, var(--wb-primary) 11%, var(--wb-card)); color: inherit; font-size: 13px; box-shadow: var(--wb-shadow); }
-.bpcard .bph { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
-.bpcard .bpb { color: var(--wb-muted-fg); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.bpcard .bpa { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 4px; }
-.bpcard button { font: inherit; font-size: 12.5px; font-weight: 700; padding: 5px 14px; border: 0; border-radius: 999px; cursor: pointer; color: inherit; background: transparent; }
-.bpcard button.bp-go { background: var(--wb-primary); color: var(--wb-primary-fg); }
-.bpcard button.bp-later { background: var(--wb-muted); }
-.bpcard button.bp-hide { margin-left: auto; font-weight: 500; font-size: 12px; color: var(--wb-muted-fg); padding: 5px 8px; }
-.bpcard button:hover:not(:disabled) { filter: brightness(1.08); }
-.bpcard button.bp-hide:hover:not(:disabled) { background: var(--wb-muted); filter: none; }
-.bpcard button:disabled { opacity: .5; cursor: default; }
-.bpcard button:focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: 1px; }
+/* Unbootstrapped-repository prompt: quiet inline tonal surface inside #convo.
+   Stays neutral and low-contrast against the conversation backdrop with a
+   whisper-dim hairline, crisp typographic hierarchy, and understated controls. */
+.bpcard {
+  --bp-bg: color-mix(in srgb, var(--wb-card) 48%, var(--wb-bg));
+  --bp-rim: color-mix(in srgb, var(--wb-fg) 6%, transparent);
+  --bp-go-bg: var(--wb-card);
+  --bp-go-bg-hover: color-mix(in srgb, var(--wb-fg) 3.5%, var(--wb-card));
+  --bp-go-rim: color-mix(in srgb, var(--wb-fg) 10%, transparent);
+  --bp-go-rim-hover: color-mix(in srgb, var(--wb-fg) 17%, transparent);
+  --bp-go-shadow: 0 1px 2px rgb(0 0 0 / .05);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 12px 10px;
+  padding: 11px 14px 10px;
+  border-radius: 10px;
+  background: var(--bp-bg);
+  box-shadow: inset 0 0 0 1px var(--bp-rim);
+  color: var(--wb-fg);
+  font-size: 12.5px;
+  word-break: keep-all;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .bpcard {
+    --bp-bg: color-mix(in srgb, var(--wb-fg) 2.5%, var(--wb-card));
+    --bp-rim: color-mix(in srgb, var(--wb-fg) 5.5%, transparent);
+    --bp-go-bg: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-card));
+    --bp-go-bg-hover: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-card));
+    --bp-go-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+    --bp-go-rim-hover: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+    --bp-go-shadow: 0 1px 2px rgb(0 0 0 / .22);
+  }
+}
+:root[data-theme="dark"] .bpcard {
+  --bp-bg: color-mix(in srgb, var(--wb-fg) 2.5%, var(--wb-card));
+  --bp-rim: color-mix(in srgb, var(--wb-fg) 5.5%, transparent);
+  --bp-go-bg: color-mix(in srgb, var(--wb-fg) 9%, var(--wb-card));
+  --bp-go-bg-hover: color-mix(in srgb, var(--wb-fg) 14%, var(--wb-card));
+  --bp-go-rim: color-mix(in srgb, var(--wb-fg) 8%, transparent);
+  --bp-go-rim-hover: color-mix(in srgb, var(--wb-fg) 14%, transparent);
+  --bp-go-shadow: 0 1px 2px rgb(0 0 0 / .22);
+}
+.bpcard .bph {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: -.01em;
+  color: var(--wb-fg);
+  overflow-wrap: anywhere;
+}
+.bpcard .bpb {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  color: var(--wb-muted-fg);
+  overflow-wrap: anywhere;
+}
+.bpcard .bpa {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 9px;
+}
+.bpcard button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: 500 12px/1.3 var(--wb-sans);
+  letter-spacing: -.005em;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease, opacity .14s ease;
+}
+.bpcard button.bp-go {
+  padding-inline: 11px;
+  font-weight: 500;
+  background: var(--bp-go-bg);
+  color: var(--wb-fg);
+  box-shadow: inset 0 0 0 1px var(--bp-go-rim), var(--bp-go-shadow);
+}
+.bpcard button.bp-go:hover:not(:disabled) {
+  background: var(--bp-go-bg-hover);
+  box-shadow: inset 0 0 0 1px var(--bp-go-rim-hover), var(--bp-go-shadow);
+}
+.bpcard button.bp-go:active:not(:disabled) {
+  opacity: .86;
+}
+.bpcard button.bp-later {
+  color: var(--wb-muted-fg);
+}
+.bpcard button.bp-later:hover:not(:disabled) {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+.bpcard button.bp-hide {
+  margin-left: auto;
+  margin-right: -6px;
+  padding-inline: 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--wb-muted-fg);
+}
+.bpcard button.bp-hide:hover:not(:disabled) {
+  background: var(--wb-wash);
+  color: var(--wb-fg);
+}
+.bpcard button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.bpcard button:focus-visible {
+  outline: 1.5px solid color-mix(in srgb, var(--wb-primary) 75%, transparent);
+  outline-offset: 1px;
+}
+:root[data-compact="1"] .bpcard {
+  margin: 6px 8px 8px;
+  padding: 10px 12px 9px;
+}
 @media (max-width: 520px) {
   .bpcard { margin: 6px 8px 8px; padding: 10px 12px 9px; }
-  .bpcard .bpa { flex-direction: column; align-items: stretch; }
-  .bpcard button { padding: 8px 14px; }
-  .bpcard button.bp-hide { margin-left: 0; padding: 8px 14px; }
+  .bpcard .bpa { gap: 4px; }
+  .bpcard button { min-height: 30px; padding: 6px 11px; }
+  .bpcard button.bp-hide { margin-left: 0; margin-right: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bpcard button { transition: none; }
 }
