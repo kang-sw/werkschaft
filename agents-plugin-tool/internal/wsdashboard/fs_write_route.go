@@ -170,7 +170,7 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 		// at the write, may differ, which errs on the safe side. A moved
 		// folder is never walked, so it may not be a folder above a startup
 		// location either.
-		if guard.blocks(filepath.Join(dest, s.name), move && s.dir && !s.link) {
+		if guard.blocks(filepath.Join(dest, s.name), move && s.dir) {
 			http.Error(w, errWritePersist.Error(), http.StatusBadRequest)
 			return
 		}

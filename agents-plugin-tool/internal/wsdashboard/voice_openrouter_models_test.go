@@ -138,6 +138,13 @@ func TestSummarizeVoiceOpenRouterPricingCompactUnits(t *testing.T) {
 		{map[string]any{"prompt": "NaN", "completion": "+Inf"}, ""},
 		{map[string]any{"prompt": 0.0001}, "$0.36/hr"},
 		{map[string]any{"audio": "0.0000025"}, "audio $2.5 /1M"},
+		// Mixed units: each part carries its own.
+		{map[string]any{"prompt": "0.0000025", "completion": "0.00001", "request": "0.005"}, "in $2.5/1M · out $10/1M · $0.005/req"},
+		{map[string]any{"prompt": "0.0000025", "request": "0.005"}, "in $2.5/1M · $0.005/req"},
+		{map[string]any{"request": "0.005"}, "$0.005/req"},
+		// A sole prompt price is per second of audio, shown per hour; with a
+		// request price it is a per-token price like any other.
+		{map[string]any{"prompt": "0.0001"}, "$0.36/hr"},
 	}
 	for _, c := range cases {
 		if got := summarizeVoiceOpenRouterPricing(c.in); got != c.want {
