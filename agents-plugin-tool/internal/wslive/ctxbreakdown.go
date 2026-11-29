@@ -1,0 +1,362 @@
+package wslive
+
+import (
+	"math"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// The active-context token breakdown: an estimate of what fills the current
+// context window (since the last landed compaction), split by source. It is
+// RAM-only and incremental (performance.md): an accumulator per pinned ring
+// is seeded once from the ring records already loaded in RAM
+// (seedCtxBreakdown), folds each appended entry in O(1) through the ring
+// observer, resets on a landed RingCompact, and subtracts an entry the ring
+// evicts. No path here reads the disk.
+//
+// Bytes are the estimate's input: tool call input+output bytes (ToolSummary
+// batches' CallArgs), message text, mail body bytes. A turn entry that
+// carries an exact AddedTokens calibrates the entries since the previous
+// turn: their estimates are scaled to sum to it (within ctxScaleMin..Max, the
+// rest of an out-of-range turn being thinking or other unattributed context).
+// Without AddedTokens an entry counts (bytes+2)/4 tokens.
+
+// Context breakdown categories.
+const (
+	ctxWS = iota
+	ctxFile
+	ctxExec
+	ctxAgent
+	ctxMailbox
+	ctxOther
+	ctxCatN
+)
+
+const (
+	ctxScaleMin = 0.125
+	ctxScaleMax = 8.0
+)
+
+// ContextBreakdown is the estimated token split of the active context window
+// (T0 additive field of UsageContext; absent when there is no byte telemetry,
+// e.g. an external adapter session). Base is the unattributed rest: system
+// prompt, tool schemas, reasoning, images, restored checkpoints.
+type ContextBreakdown struct {
+	// HasData reports that any tracked bytes exist; false means the total is
+	// the only figure.
+	HasData bool  `json:"hasData"`
+	WS      int64 `json:"ws,omitempty"`
+	File    int64 `json:"file,omitempty"`
+	Exec    int64 `json:"exec,omitempty"`
+	Agent   int64 `json:"agent,omitempty"`
+	Mailbox int64 `json:"mailbox,omitempty"`
+	Other   int64 `json:"other,omitempty"`
+	Base    int64 `json:"base,omitempty"`
+}
+
+// ctxItem is one folded entry of the active window.
+type ctxItem struct {
+	name    string
+	turn    bool
+	settled bool
+	raw     [ctxCatN]int64
+	tok     [ctxCatN]float64
+}
+
+type ctxAcc struct {
+	mu    sync.Mutex
+	floor string    // newest landed compaction's name; older entries are ignored
+	items []ctxItem // ascending by name, the active window only
+	raw   [ctxCatN]int64
+	tok   [ctxCatN]float64
+}
+
+var (
+	ctxMu   sync.Mutex
+	ctxAccs = map[string]*ctxAcc{}
+)
+
+func init() { RegisterRingObserver(observeCtxBreakdown) }
+
+func ctxAccFor(dir string, create bool) *ctxAcc {
+	key := normPathKey(dir)
+	ctxMu.Lock()
+	defer ctxMu.Unlock()
+	a := ctxAccs[key]
+	if a == nil && create {
+		a = &ctxAcc{}
+		ctxAccs[key] = a
+	}
+	return a
+}
+
+// seedCtxBreakdown seeds (once per pinned ring load) the accumulator from the
+// records the ring already holds in RAM.
+func seedCtxBreakdown(dir string, records []RingRecord) {
+	a := ctxAccFor(dir, true)
+	a.apply(records, nil)
+}
+
+// dropCtxBreakdown forgets a ring's accumulator when its pin closes.
+func dropCtxBreakdown(dir string) {
+	ctxMu.Lock()
+	delete(ctxAccs, normPathKey(dir))
+	ctxMu.Unlock()
+}
+
+func observeCtxBreakdown(dir string, added []RingRecord, evicted []string) {
+	if a := ctxAccFor(dir, false); a != nil {
+		a.apply(added, evicted)
+	}
+}
+
+// ContextBreakdownFor is the ring's active-window breakdown against the
+// reported context size (nil or non-positive total: the sum itself); nil when
+// the ring is not tracked (not pinned), so no estimate exists.
+func ContextBreakdownFor(dir string, total *int64) *ContextBreakdown {
+	a := ctxAccFor(dir, false)
+	if a == nil {
+		return nil
+	}
+	var t int64
+	if total != nil {
+		t = *total
+	}
+	return a.breakdown(t)
+}
+
+func (a *ctxAcc) apply(added []RingRecord, evicted []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, rec := range added {
+		a.fold(rec)
+	}
+	for _, name := range evicted {
+		a.remove(name)
+	}
+}
+
+func (a *ctxAcc) find(name string) (int, bool) {
+	i := sort.Search(len(a.items), func(i int) bool { return a.items[i].name >= name })
+	return i, i < len(a.items) && a.items[i].name == name
+}
+
+func (a *ctxAcc) fold(rec RingRecord) {
+	e := rec.RingEntry
+	if rec.Name == "" || rec.Name <= a.floor {
+		return
+	}
+	if e.Kind == RingCompact {
+		if !e.CompactFailed {
+			a.reset(rec.Name)
+		}
+		return
+	}
+	it := ctxItem{name: rec.Name, turn: e.Kind == RingTurn}
+	if !it.turn {
+		it.raw = ctxEntryBytes(e)
+		if it.raw == ([ctxCatN]int64{}) {
+			return
+		}
+		for c, b := range it.raw {
+			it.tok[c] = float64((b + 2) / 4)
+		}
+	}
+	i, dup := a.find(rec.Name)
+	if dup {
+		return
+	}
+	a.items = append(a.items, ctxItem{})
+	copy(a.items[i+1:], a.items[i:])
+	a.items[i] = it
+	for c := range it.raw {
+		a.raw[c] += it.raw[c]
+		a.tok[c] += it.tok[c]
+	}
+	if it.turn {
+		a.settle(i, e.AddedTokens)
+	}
+}
+
+// settle calibrates the unsettled entries before the turn marker at i.
+func (a *ctxAcc) settle(i int, added int64) {
+	lo := i
+	for lo > 0 && !a.items[lo-1].turn {
+		lo--
+	}
+	var est float64
+	for j := lo; j < i; j++ {
+		for _, b := range a.items[j].raw {
+			est += float64(b) / 4
+		}
+	}
+	scale := 1.0
+	calibrated := added > 0 && est > 0
+	if calibrated {
+		scale = math.Min(math.Max(float64(added)/est, ctxScaleMin), ctxScaleMax)
+	}
+	for j := lo; j < i; j++ {
+		it := &a.items[j]
+		if it.settled {
+			continue
+		}
+		it.settled = true
+		if !calibrated {
+			continue
+		}
+		for c, b := range it.raw {
+			next := float64(b) / 4 * scale
+			a.tok[c] += next - it.tok[c]
+			it.tok[c] = next
+		}
+	}
+	a.clamp()
+}
+
+func (a *ctxAcc) remove(name string) {
+	i, ok := a.find(name)
+	if !ok {
+		return
+	}
+	a.sub(a.items[i])
+	a.items = append(a.items[:i], a.items[i+1:]...)
+	a.clamp()
+}
+
+func (a *ctxAcc) sub(it ctxItem) {
+	for c := range it.raw {
+		a.raw[c] -= it.raw[c]
+		a.tok[c] -= it.tok[c]
+	}
+}
+
+// reset starts a new window after the landed compaction named name.
+func (a *ctxAcc) reset(name string) {
+	a.floor = name
+	k := sort.Search(len(a.items), func(i int) bool { return a.items[i].name > name })
+	for _, it := range a.items[:k] {
+		a.sub(it)
+	}
+	a.items = append(a.items[:0], a.items[k:]...)
+	a.clamp()
+}
+
+// clamp keeps the sums non-negative and exactly zero for an empty window.
+func (a *ctxAcc) clamp() {
+	for c := range a.raw {
+		if a.raw[c] < 0 || len(a.items) == 0 {
+			a.raw[c] = 0
+		}
+		if a.tok[c] < 1e-6 || len(a.items) == 0 {
+			a.tok[c] = 0
+		}
+	}
+}
+
+// breakdown scales the categorized tokens down to total when they exceed it,
+// else leaves the remainder as Base; total <= 0 means unknown (Base 0).
+func (a *ctxAcc) breakdown(total int64) *ContextBreakdown {
+	a.mu.Lock()
+	var raw int64
+	var tok [ctxCatN]float64
+	var sum float64
+	for c := range a.raw {
+		raw += a.raw[c]
+		tok[c] = a.tok[c]
+		sum += tok[c]
+	}
+	a.mu.Unlock()
+	b := &ContextBreakdown{HasData: raw > 0}
+	if !b.HasData {
+		return b
+	}
+	if total > 0 && sum > float64(total) {
+		f := float64(total) / sum
+		for c := range tok {
+			tok[c] *= f
+		}
+	}
+	var out [ctxCatN]int64
+	var used int64
+	for c := range tok {
+		out[c] = int64(math.Floor(tok[c] + 0.5))
+		used += out[c]
+	}
+	if total > 0 && used > total {
+		// Rounding overshoot: trim the largest slice.
+		big := 0
+		for c := range out {
+			if out[c] > out[big] {
+				big = c
+			}
+		}
+		out[big] -= used - total
+		used = total
+	}
+	b.WS, b.File, b.Exec, b.Agent, b.Mailbox, b.Other = out[ctxWS], out[ctxFile], out[ctxExec], out[ctxAgent], out[ctxMailbox], out[ctxOther]
+	if total > used {
+		b.Base = total - used
+	}
+	return b
+}
+
+// ctxEntryBytes is an entry's estimated bytes per category.
+func ctxEntryBytes(e RingEntry) (raw [ctxCatN]int64) {
+	switch e.Kind {
+	case RingUser, RingReply:
+		raw[ctxAgent] = int64(max(e.BodyBytes, len(e.Text)))
+	case RingMail, RingWake:
+		raw[ctxMailbox] = int64(max(e.BodyBytes, len(e.Text)))
+	case RingTools:
+		s := e.Tools
+		if s == nil {
+			return
+		}
+		var listed int
+		for _, b := range s.Batches {
+			listed += b.InBytes + b.OutBytes
+			for _, c := range b.CallArgs {
+				if cat := ctxToolCategory(c.Name); cat >= 0 {
+					raw[cat] += int64(max(c.InBytes, 0) + max(c.OutBytes, 0))
+				}
+			}
+		}
+		// Batches past the summary's list only count in its totals.
+		raw[ctxOther] += int64(max(s.InBytes+s.OutBytes-listed, 0))
+	}
+	return
+}
+
+var (
+	ctxWSPrefixes   = []string{"mcp__wsflow__", "mcp__ws__", "mcp_wsflow_", "mcp_ws_", "ws/", "ws."}
+	ctxExecTools    = map[string]bool{"bash": true, "bashoutput": true, "shell": true, "local_shell": true, "run_command": true, "exec_command": true, "write_stdin": true, "killshell": true}
+	ctxFileTools    = map[string]bool{"read": true, "read_file": true, "view_file": true, "view_file_outline": true, "view_code_item": true, "notebookread": true, "read_many_files": true}
+	ctxMailboxStart = "mailbox"
+)
+
+// ctxToolCategory is a tool's category, or -1 for a tool whose bytes another
+// category already counts (mailbox tools: the mail entries carry the body).
+// Order matters: mailbox, then exec (before the ws prefix, so the ws exec
+// tools are exec output), then ws, then file, then other.
+func ctxToolCategory(name string) int {
+	base := strings.ToLower(strings.TrimSpace(name))
+	isWS := false
+	for _, p := range ctxWSPrefixes {
+		if strings.HasPrefix(base, p) {
+			base, isWS = strings.TrimPrefix(base, p), true
+			break
+		}
+	}
+	switch {
+	case strings.HasPrefix(base, ctxMailboxStart):
+		return -1
+	case ctxExecTools[base] || strings.HasPrefix(base, "exec_") || strings.HasPrefix(base, "exec."):
+		return ctxExec
+	case isWS:
+		return ctxWS
+	case ctxFileTools[base]:
+		return ctxFile
+	}
+	return ctxOther
+}

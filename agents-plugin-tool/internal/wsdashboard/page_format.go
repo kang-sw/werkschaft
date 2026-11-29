@@ -109,6 +109,8 @@ func pageFuncs(lang string, icons map[string]bool) template.FuncMap {
 		"repoURL": func() string { return "https://github.com/" + releaseRepository },
 		// guideshot is a landing guide step's screenshot (landing_guide.go).
 		"guideshot": func(step, alt string) template.HTML { return guideShotHTML(lang, step, alt) },
+		// ctxBreakdown is the context meter's click-popover source (pageview_ctxbreakdown.go).
+		"ctxBreakdown": func(bar *ContextBar) (template.HTML, error) { return ctxBreakdownHTML(lang, bar) },
 	}
 }
 

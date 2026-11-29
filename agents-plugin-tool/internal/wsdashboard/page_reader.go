@@ -224,7 +224,7 @@ func (r pageReader) readSessionWith(replyID string, prev *sessionReads, ringChan
 		return SessionView{}, refreshInputs{}, nil, false, err
 	}
 	reads := &sessionReads{page: page}
-	in := pageInputs{Session: s, Page: page, Snapshot: r.readSnapshot(replyID), Now: r.clock(), Version: r.version}
+	in := pageInputs{Session: s, Page: page, Snapshot: withCtxBreakdown(r.readSnapshot(replyID), wslive.RingDir(SessionDir(r.dir, replyID))), Now: r.clock(), Version: r.version}
 	if r.cardBound != nil && r.cardBound(replyID) {
 		in.IsChild = true
 	}

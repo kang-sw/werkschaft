@@ -302,6 +302,7 @@ func (rm *ringMem) close() error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.closed = true
+	dropCtxBreakdown(rm.dir)
 	if rm.file != nil {
 		err := rm.file.Close()
 		rm.file = nil
@@ -405,6 +406,7 @@ func (rm *ringMem) ensureLoadedLocked(cutTail bool) error {
 	rm.tornTail = st.tornTail
 	rm.forceRotate = st.forceRotate
 	rm.loaded = true
+	seedCtxBreakdown(rm.dir, rm.records) // RAM only (ctxbreakdown.go)
 	return nil
 }
 

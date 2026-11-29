@@ -288,6 +288,9 @@ type UsageContext struct {
 	// Compaction is the hosted session's resolved ws compaction thresholds;
 	// absent for external terminal and handed-off sessions or when unresolved.
 	Compaction *UsageCompaction `json:"compaction,omitempty"`
+	// Breakdown is the daemon-derived estimate of what fills the active
+	// context window (ctxbreakdown.go); never reported by an adapter (T0).
+	Breakdown *ContextBreakdown `json:"breakdown,omitempty"`
 }
 
 // UsageLimit is one plan usage limit.
