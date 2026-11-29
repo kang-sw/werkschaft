@@ -100,8 +100,7 @@ async function hoverSnapshot(page, hit, point, errors, errorTimeline, iframe) {
   const localPoint = point ? { x: point.x - (frame ? frame.x : 0), y: point.y - (frame ? frame.y : 0) } : null;
   const local = await hit.evaluate((el, localPoint) => {
     const rect = n => { if (!n) return null; const r = n.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; };
-    const describe = n => n ? { tag: n.tagName, id: n.id, classes: n.className,
-      capsule: !!n.closest('.wb-cap'), rect: rect(n) } : null;
+    const describe = n => n ? { tag: n.tagName, id: n.id, classes: n.className, rect: rect(n) } : null;
     const receiver = localPoint ? document.elementFromPoint(localPoint.x, localPoint.y) : null;
     const layer = el.parentElement, tip = layer.wbTip;
     return { performanceMs: performance.now(), marker: rect(el.querySelector('.wb-chg-bar')), hit: rect(el),
@@ -115,7 +114,7 @@ async function hoverSnapshot(page, hit, point, errors, errorTimeline, iframe) {
     const r = receiver && receiver.getBoundingClientRect();
     return { performanceMs: performance.now(), viewport: [innerWidth, innerHeight], scroll: [scrollX, scrollY],
       receiver: receiver ? { tag: receiver.tagName, id: receiver.id, classes: receiver.className,
-        capsule: !!receiver.closest('.wb-cap'), rect: [r.x, r.y, r.width, r.height] } : null };
+        rect: [r.x, r.y, r.width, r.height] } : null };
   }, point);
   return { monotonicNs: process.hrtime.bigint().toString(), point, frame, local, host,
     pageErrors: errors.slice(), errorTimeline: errorTimeline.slice() };

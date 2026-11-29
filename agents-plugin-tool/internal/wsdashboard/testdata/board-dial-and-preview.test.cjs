@@ -631,3 +631,22 @@ test('gal-rail-preview hover, drag-hover, spring WAAPI, Escape, and 0-write unch
   ctrl.dragEnd();
   assert.equal(dom.stats.rafs, 0, 'zero idle rAF in gal-rail-preview');
 });
+
+test('dial resting scrim is a hit-test-free tonal gradient that yields to the bloom', () => {
+  const css = readAssetSource('wsdashboard', 'dashboard-gallery.css');
+  const rule = (sel) => {
+    const at = css.indexOf(sel + ' {');
+    assert.ok(at >= 0, `missing rule ${sel}`);
+    return css.slice(at, css.indexOf('}', at));
+  };
+  const scrim = rule('.d-board-dial::before');
+  assert.match(scrim, /pointer-events:\s*none/, 'scrim passes clicks, scroll and selection through');
+  assert.match(scrim, /z-index:\s*-1/, 'scrim sits behind the dots');
+  assert.match(scrim, /linear-gradient\(to left,/, 'fades inward from the right edge');
+  assert.match(scrim, /color-mix\(in srgb,[^;]*var\(--wb-card\)[^;]*var\(--wb-bg\)/, 'tonal tokens, no hard-coded colours');
+  assert.doesNotMatch(scrim, /border:|box-shadow|will-change/, 'borderless, static, no compositing hints');
+  assert.match(rule('.d-board-dial:is(:hover, :focus-within, [data-scrub])::before'), /opacity:\s*0/, 'yields on hover/focus/scrub');
+  const dial = rule('.d-board-dial');
+  assert.match(dial, /width:\s*18px/);
+  assert.match(dial, /right:\s*-4px/);
+});

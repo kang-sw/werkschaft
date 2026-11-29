@@ -37,10 +37,10 @@ function vars(source, names) {
     return found[0];
   }).join('');
 }
-const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_CAP', 'ANCHOR_BOT_0', 'anchorKey', 'anchorLast', 'anchorCap0', 'anchorProg',
+const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_BOT', 'anchorKey', 'anchorLast', 'anchorCap0', 'anchorProg',
     'FREE_RUNWAY_MID', 'FREE_RUNWAY_HEIGHT', 'FREE_RUNWAY_MARGIN', 'FREE_IDLE_RECENTER_MS', 'FREE_BASE_WINDOW', 'FREE_MAX_WINDOW', 'FREE_VIEWPORT_COVERAGE', 'FREE_CARD_GAP', 'FREE_RESIZE_EPS', 'FREE_FALLBACK_H', 'FREE_BOT_PAD',
     'freeActive', 'freeWinStart', 'freePos', 'freeCardRO', 'freeScrollRaf', 'FREE_PIN_MS', 'freePin']) +
-  funcs(anchorSrc, ['anchorIsBounded', 'anchorScroller', 'anchorCapH', 'anchorToolbarFace', 'anchorRailInset', 'anchorBotReserve', 'anchorCardCap', 'anchorLandingTop',
+  funcs(anchorSrc, ['anchorIsBounded', 'anchorScroller', 'anchorToolbarFace', 'anchorRailInset', 'anchorBotReserve', 'anchorLandingTop',
     'anchorId', 'anchorCards', 'anchorNode', 'anchorCurrent', 'anchorStore', 'anchorMark',
     'freeEnabled', 'freeTopPad', 'freeMeasureHeight', 'freeCachedHeight', 'freeLaidHeight', 'freeSetOffWindow', 'freeClearNode', 'freeCancelTimers', 'freeSuspend', 'freeSuspendForOverview', 'freeResumeFromOverview',
     'freeComputeWindow', 'freeSyncRO', 'freeFindTopVisibleIdx', 'freeApplyOffWindow', 'freeUpdateMoreAndStage', 'freeShiftScroll', 'freeLayout', 'freeOnCardResize', 'freeFlushScrolledOutHeld', 'freeFinishJump', 'freeScrollTick', 'freeIdleRecenter', 'freeScheduleIdle', 'freeOnScroll', 'freeWindowInfo', 'anchorVisibleCards',
@@ -288,7 +288,7 @@ test('WsBoardAnchor.step navigates both ways across an interleaved sequence and 
   assert.equal(w.node('t:C').hasAttribute('data-current'), false);
 });
 
-test('board-usable clears top 2-row rail and bottom 2-row rail; unbounded clears data-board-bounded and free canvas', () => {
+test('board-usable clears the toolbar inset and the bottom reserve; unbounded clears data-board-bounded and free canvas', () => {
   const w = world([T('A'), T('B'), T('C')]);
   w.bcol.overflowY = 'auto';
   w.bcol.style.setProperty('--wb-rail-inset', '34px');
@@ -296,8 +296,8 @@ test('board-usable clears top 2-row rail and bottom 2-row rail; unbounded clears
   w.c.anchorSize([
     { target: w.bcol, contentBoxSize: [{ inlineSize: 900, blockSize: 800 }], contentRect: { width: 900, height: 800 } },
   ]);
-  // topSpace = 34 + capH(2)=44 = 78; bot2 = 47 => usable = 800 - 78 - 47 = 675
-  assert.equal(w.bcol.props.get('--board-usable'), '675px');
+  // topSpace = inset 34; bottom reserve 6 => usable = 800 - 34 - 6 = 760
+  assert.equal(w.bcol.props.get('--board-usable'), '760px');
   assert.equal(w.bcol.props.get('--board-h'), '800px');
   assert.equal(w.bcol.hasAttribute('data-board-bounded'), true);
   assert.equal(w.bcol.hasAttribute('data-board-free'), true);
@@ -323,18 +323,18 @@ test('anchorSelect aligns to rail landing line and shields programmatic jump fro
   w.node('t:B').getBoundingClientRect = () => ({ top: 110, bottom: 148, height: 38, left: 0, right: 800, width: 800 });
   w.node('t:C').getBoundingClientRect = () => ({ top: 900 - w.bcol.st, bottom: 1300 - w.bcol.st, height: 400, left: 0, right: 800, width: 800 });
   w.c.anchorSelect(w.node('t:C'), { smooth: false });
-  // Target top = col.top(100) + inset(34) + capH(2)(44) = 178 => st = 900 - 178 = 722
+  // Target top = col.top(100) + inset(34) = 134 => st = 900 - 134 = 766
   assert.equal(w.cur(), 't:C');
-  assert.equal(w.bcol.st, 722);
+  assert.equal(w.bcol.st, 766);
   // Fire scrollend right away: guard preserves t:C instead of snapping back to short card B
   w.c.anchorScrollEnd({ target: w.bcol });
   assert.equal(w.cur(), 't:C');
 });
 
-test('rail.js jump re-resolves disconnected bcard and routes #bcol clicks through WsBoardAnchor.select', () => {
-  assert.match(railSrc, /resolveTopic\(t\)/);
+test('rail.js has no capsule jump; it rails data-rail items and reads the free-canvas window from WsBoardAnchor.windowInfo', () => {
+  assert.doesNotMatch(railSrc, /resolveTopic|WsBoardAnchor\.select|wb-cap/);
   assert.match(railSrc, /data-rail/);
-  assert.match(railSrc, /window\.WsBoardAnchor\.select/);
+  assert.match(railSrc, /window\.WsBoardAnchor\.windowInfo/);
 });
 
 test('restore: key-only sessionStorage for a topic and an unpinned card; first card when the key is gone', () => {

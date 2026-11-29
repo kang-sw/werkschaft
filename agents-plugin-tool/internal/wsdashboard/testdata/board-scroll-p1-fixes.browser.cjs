@@ -300,8 +300,6 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
       const bcol = document.getElementById('bcol');
       const t4 = document.getElementById('topic-4');
       const head = t4.querySelector(':scope > .tophead');
-      const topStack = document.querySelector('.wb-rail-wrap.up .wb-rail-stack');
-      const caps = Array.from(document.querySelectorAll('.wb-rail-wrap.up .wb-cap')).filter(b => !b.hidden).map(b => b.textContent.trim());
       const oqPill = document.querySelector('.oq-wrap.wb-oq-top .oq-pill');
       const toolbar = document.querySelector('.board-toolbar');
       const face = document.querySelector('.board-toolbar-face');
@@ -316,9 +314,8 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
         scrollTop: bcol.scrollTop,
         scrollHeight: bcol.scrollHeight,
         clientHeight: bcol.clientHeight,
-        topCaps: caps,
-        topStackBottom: topStack.getBoundingClientRect().bottom,
-        topWrapTop: document.querySelector('.wb-rail-wrap.up').getBoundingClientRect().top,
+        capsules: document.querySelectorAll('.wb-rail-wrap, .wb-rail-stack, .wb-cap, .wb-rail-ghost').length,
+        railTop: head.style.getPropertyValue('--wb-rail-top'),
         cardTop: t4.getBoundingClientRect().top,
         headBottom: head.getBoundingClientRect().bottom,
         bcolTop: bcol.getBoundingClientRect().top,
@@ -332,9 +329,11 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     assert.equal(t4TopMetrics.key, 't:topic-4');
     assert.equal(t4TopMetrics.currentAttr, true);
     assert.equal(t4TopMetrics.floating, false, 'toolbar stays non-floating in bounded free-canvas mode');
-    assert.equal(t4TopMetrics.topCaps.length, 2, '2-row top rail bars visible');
-    const topGap = t4TopMetrics.cardTop - t4TopMetrics.topStackBottom;
-    assert.ok(topGap >= -1 && topGap <= 3, `expected <=3px gap below 2-row top rail, got ${topGap.toFixed(2)}px`);
+    assert.equal(t4TopMetrics.capsules, 0, 'no topic quick-link capsules are mounted');
+    const t4Inset = parseFloat(t4TopMetrics.wbRailInset) || 0;
+    assert.equal(parseFloat(t4TopMetrics.railTop), t4Inset, 'sticky .tophead sticks at --wb-rail-top = the toolbar inset');
+    const topGap = t4TopMetrics.cardTop - (t4TopMetrics.bcolTop + (parseFloat(t4TopMetrics.padTop) || 0) + t4Inset);
+    assert.ok(topGap >= -1 && topGap <= 3, `expected the card to land at the sticky head line, got ${topGap.toFixed(2)}px`);
     assert.equal(t4TopMetrics.oqVisible, true, 'top ↑ pill should be visible for unanswered Topic 1 ask');
     assert.ok(t4TopMetrics.oqTop >= t4TopMetrics.headBottom - 0.5, `↑ pill top (${t4TopMetrics.oqTop}) must be below card header bottom (${t4TopMetrics.headBottom})`);
 
@@ -360,71 +359,52 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     await waitFrames(page, 4);
     const t4Bottom = await lastLine.evaluate(el => {
       const col = document.getElementById('bcol').getBoundingClientRect();
-      const rail = document.querySelector('.wb-rail-wrap.dn .wb-rail-stack').getBoundingClientRect();
       const line = el.getBoundingClientRect();
-      return { lineTop: line.top, lineBottom: line.bottom, colTop: col.top, railTop: rail.top };
+      return { lineTop: line.top, lineBottom: line.bottom, colTop: col.top, colBottom: col.bottom };
     });
-    assert.ok(t4Bottom.lineTop >= t4Bottom.colTop && t4Bottom.lineBottom <= t4Bottom.railTop + 0.5,
-      'the last line can scroll fully above the bottom rail: ' + JSON.stringify(t4Bottom));
+    assert.ok(t4Bottom.lineTop >= t4Bottom.colTop && t4Bottom.lineBottom <= t4Bottom.colBottom + 0.5,
+      'the last line can scroll fully into the board column: ' + JSON.stringify(t4Bottom));
 
     if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '02-tall-card-bottom-clearance.png') });
 
-    // Bug 4 (part B): From Topic 1 (with full-span cards, Topic 2 & Topic 3 sit in bottom rail), click bottom .wb-cap for Topic 3 (after folded Topic 2)
+    // Bug 4 (part B): the board's own jump (dial, search, links) lands a card at the sticky head
+    // line even after the toolbar floats; no quick-link capsules are involved.
+    const landing = (id) => page.evaluate((cardId) => {
+      const bcol = document.getElementById('bcol');
+      const card = document.getElementById(cardId) || document.querySelector(`.bcard[data-card="${cardId}"]`);
+      const inset = parseFloat(bcol.style.getPropertyValue('--wb-rail-inset')) || 0;
+      const padTop = parseFloat(getComputedStyle(bcol).paddingTop) || 0;
+      return {
+        key: window.WsBoardAnchor.key(),
+        currentAttr: card.hasAttribute('data-current'),
+        gap: card.getBoundingClientRect().top - (bcol.getBoundingClientRect().top + padTop + inset),
+        scrollTop: bcol.scrollTop,
+      };
+    }, id);
     await page.evaluate(() => {
       window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: false });
     });
     await page.waitForTimeout(120);
     await waitFrames(page, 4);
-
-    // Click bottom or top cap matching Topic 3 (scrolls down if in bottom rail; verify which capsule holds Topic 3)
-    const capState = await page.evaluate(() => {
-      const caps = Array.from(document.querySelectorAll('.wb-cap')).map(b => ({
-        hidden: b.hidden,
-        stackHidden: b.parentElement.hidden,
-        id: b.wbTopic && b.wbTopic.id,
-        text: b.textContent.trim()
-      }));
-      const cap = Array.from(document.querySelectorAll('.wb-cap')).find(b => !b.hidden && b.wbTopic && b.wbTopic.id === 'topic-3');
-      if (cap) cap.click();
-      return { clicked: !!cap, caps };
+    await page.evaluate(() => {
+      window.WsBoardAnchor.select(document.getElementById('topic-3'), { smooth: true });
     });
-    assert.equal(capState.clicked, true, 'Topic 3 must appear in rail capsules from scrollTop=0: ' + JSON.stringify(capState.caps));
     await waitForScrollSettle(page);
-
-    const t3Landed = await page.evaluate(() => {
-      const t3 = document.getElementById('topic-3');
-      const topStack = document.querySelector('.wb-rail-wrap.up .wb-rail-stack');
-      return {
-        key: window.WsBoardAnchor.key(),
-        currentAttr: t3.hasAttribute('data-current'),
-        cardTop: t3.getBoundingClientRect().top,
-        topStackBottom: topStack.getBoundingClientRect().bottom,
-      };
-    });
-    assert.equal(t3Landed.key, 't:topic-3', 'clicking .wb-cap after folded Topic 2 must land on t:topic-3 without snapping back');
+    const t3Landed = await landing('topic-3');
+    assert.equal(t3Landed.key, 't:topic-3', 'jumping to Topic 3 after folded Topic 2 must land without snapping back');
     assert.equal(t3Landed.currentAttr, true);
-    const t3Gap = t3Landed.cardTop - t3Landed.topStackBottom;
-    assert.ok(t3Gap >= -1 && t3Gap <= 3, `Topic 3 .wb-cap jump must compensate toolbar float transition (gap=${t3Gap.toFixed(2)}px)`);
+    assert.ok(t3Landed.gap >= -1 && t3Landed.gap <= 3, `Topic 3 jump must compensate toolbar float transition (gap=${t3Landed.gap.toFixed(2)}px)`);
 
-    if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '03-after-bottom-cap-click.png') });
+    if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '03-after-topic-jump.png') });
 
-    // Now test clicking top .wb-cap for Topic 1
-    const clickedTopic1 = await page.evaluate(() => {
-      const cap = Array.from(document.querySelectorAll('.wb-rail-wrap.up .wb-cap')).find(b => !b.hidden && b.wbTopic && b.wbTopic.id === 'topic-1');
-      if (!cap) return false;
-      cap.click();
-      return true;
+    await page.evaluate(() => {
+      window.WsBoardAnchor.select(document.getElementById('topic-1'), { smooth: true });
     });
-    assert.equal(clickedTopic1, true, 'Topic 1 must appear in top rail capsules when on Topic 3');
     await waitForScrollSettle(page);
-    const t1Landed = await page.evaluate(() => ({
-      key: window.WsBoardAnchor.key(),
-      bcolTop: document.getElementById('bcol').scrollTop,
-      cardTop: document.getElementById('topic-1').getBoundingClientRect().top,
-    }));
-    assert.equal(t1Landed.key, 't:topic-1', 'top .wb-cap click must jump cleanly to t:topic-1');
+    const t1Landed = await landing('topic-1');
+    assert.equal(t1Landed.key, 't:topic-1', 'jumping back must land cleanly on t:topic-1');
 
-    // Also test .bcard cap click (re-resolving and aligning Terminal 1)
+    // Also test a .bcard jump (re-resolving and aligning Terminal 1)
     await page.evaluate(() => {
       const cards = window.WsBoardAnchor.cards();
       const term = document.querySelector('.bcard[data-card="term-1"]');
@@ -434,42 +414,16 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     });
     await page.waitForTimeout(200);
     await waitFrames(page, 4);
-    const clickedTermCap = await page.evaluate(() => {
-      const cap = Array.from(document.querySelectorAll('.wb-cap')).find(b => !b.hidden && b.wbTopic && b.wbTopic.getAttribute('data-card') === 'term-1');
-      if (!cap) return false;
-      cap.click();
-      return true;
+    await page.evaluate(() => {
+      window.WsBoardAnchor.select(document.querySelector('.bcard[data-card="term-1"]'), { smooth: true });
     });
-    assert.equal(clickedTermCap, true, 'Terminal 1 .bcard must appear in .wb-cap when an adjacent neighbor is active');
     await waitForScrollSettle(page);
-    const termLanded = await page.evaluate(() => {
-      const term = document.querySelector('.bcard[data-card="term-1"]');
-      const bcol = document.getElementById('bcol');
-      const upStack = document.querySelector('.wb-rail-wrap.up .wb-rail-stack');
-      const inset = parseFloat(bcol.style.getPropertyValue('--wb-rail-inset')) || 0;
-      const padTop = parseFloat(getComputedStyle(bcol).paddingTop) || 0;
-      const cards = window.WsBoardAnchor.cards();
-      const prevRail = cards.slice(0, cards.indexOf(term)).filter(n => n.hasAttribute('data-topic') || n.hasAttribute('data-rail')).length;
-      const expectedTop = upStack && !upStack.hidden && prevRail
-        ? upStack.getBoundingClientRect().bottom
-        : bcol.getBoundingClientRect().top + padTop + inset;
-      return {
-        key: window.WsBoardAnchor.key(),
-        cardTop: term.getBoundingClientRect().top,
-        expectedTop,
-        scrollTop: bcol.scrollTop,
-        maxScroll: bcol.scrollHeight - bcol.clientHeight,
-        smt: getComputedStyle(term).scrollMarginTop,
-        spt: getComputedStyle(bcol).scrollPaddingTop,
-        runway: bcol.style.getPropertyValue('--board-runway'),
-        usable: bcol.style.getPropertyValue('--board-usable'),
-      };
-    });
-    assert.equal(termLanded.key, 'c:term-1', '.bcard cap click must route through WsBoardAnchor.select');
-    assert.ok(termLanded.scrollTop === 0 || Math.abs(termLanded.cardTop - termLanded.expectedTop) <= 3,
-      `Terminal 1 card top (${termLanded.cardTop}) must align to expected top (${termLanded.expectedTop}): ${JSON.stringify(termLanded)}`);
+    const termLanded = await landing('term-1');
+    assert.equal(termLanded.key, 'c:term-1', '.bcard jump must route through WsBoardAnchor.select');
+    assert.ok(termLanded.scrollTop === 0 || Math.abs(termLanded.gap) <= 3,
+      `Terminal 1 card top must align to the sticky head line: ${JSON.stringify(termLanded)}`);
 
-    if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '04-bcard-cap-click.png') });
+    if (SHOTS_DIR) await page.screenshot({ path: path.join(SHOTS_DIR, '04-bcard-jump.png') });
 
     // Phase 1 invariant: non-current card DOM/size update performs ZERO outer-board geometry reads
     const geomCounts = await page.evaluate(() => {
@@ -563,8 +517,8 @@ test('Chromium integration: all 4 board-scroll Phase 1 fixes + LOOK captures + z
     assert.equal(freeCanvas.t4ContainMax, 'none', 'entry-panel[data-max] lifts containment via data-has-panel-max');
     assert.ok(Math.abs(freeCanvas.epRect.top - 52) <= 1 && Math.abs(freeCanvas.epRect.left - 16) <= 1 &&
       Math.abs(freeCanvas.epRect.width - (freeCanvas.vw - 32)) <= 2 && Math.abs(freeCanvas.epRect.height - (freeCanvas.vh - 64)) <= 2 &&
-      freeCanvas.epRect.height > freeCanvas.usable + 50,
-      `entry-panel[data-max] fills viewport unclipped by #bcol: ${JSON.stringify(freeCanvas.epRect)} vs ${freeCanvas.vw}x${freeCanvas.vh}`);
+      freeCanvas.epRect.height > freeCanvas.usable,
+      `entry-panel[data-max] fills viewport unclipped by #bcol: ${JSON.stringify(freeCanvas.epRect)} usable=${freeCanvas.usable} vs ${freeCanvas.vw}x${freeCanvas.vh}`);
     assert.equal(freeCanvas.webBodyOverflow, 'hidden', 'web .bcard .bc-body preserves overflow: hidden inside #bcol');
     assert.equal(freeCanvas.ovSnap, 'none', 'overview keeps scroll-snap-type: none');
     assert.equal(freeCanvas.ovContain, 'none', 'overview lifts containment');
