@@ -1,0 +1,268 @@
+/* Werkschaft landing v2 — Mechanically Parsed Releases Timeline (Changelog). */
+.cl-hero {
+  position:relative; padding-top:52px; padding-bottom:36px;
+}
+.cl-hero::before {
+  content:""; position:absolute; left:50%; top:-40px;
+  width:min(1120px, 100%); height:350px; transform:translateX(-50%);
+  pointer-events:none; z-index:-1;
+  background:
+    radial-gradient(closest-side at 36% 48%,
+      var(--glow-ember) 0%,
+      color-mix(in srgb, var(--glow-ember) 36%, transparent) 38%,
+      transparent 70%),
+    radial-gradient(closest-side at 64% 52%,
+      var(--glow-amber) 0%,
+      color-mix(in srgb, var(--glow-amber) 36%, transparent) 38%,
+      transparent 70%);
+  opacity:.72;
+}
+.cl-hero-in { max-width:1180px; margin:0 auto; }
+.cl-kicker {
+  font-family:var(--wb-mono); font-size:11px; font-weight:500;
+  letter-spacing:.08em; text-transform:uppercase; color:var(--accent);
+}
+.cl-h1 {
+  margin-top:10px;
+  font-size:clamp(28px, 3.4vw, 38px); font-weight:600;
+  letter-spacing:-.03em; line-height:1.16; color:var(--wb-fg);
+}
+.cl-lead {
+  margin-top:12px; max-width:690px;
+  font-size:15px; line-height:1.65; color:var(--wb-muted-fg);
+}
+.cl-lead code {
+  font-family:var(--wb-mono); font-size:.87em;
+  padding:1px 5px; border-radius:4px;
+  background:var(--wb-well); border:1px solid var(--bd-dim); color:var(--wb-fg);
+}
+.cl-hero-bar {
+  margin-top:20px; display:flex; align-items:center; justify-content:space-between;
+  gap:14px; flex-wrap:wrap;
+}
+.cl-meta {
+  display:flex; align-items:center; flex-wrap:wrap;
+  font-family:var(--wb-mono); font-size:11.5px; color:var(--wb-muted-fg);
+  font-variant-numeric:tabular-nums;
+}
+.cl-meta span + span::before {
+  content:"·"; margin:0 10px; color:var(--bd-hi); font-weight:600;
+}
+.cl-meta strong { color:var(--wb-fg); font-weight:500; }
+.cl-ext { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.cl-ext-link {
+  display:inline-flex; align-items:center; gap:6px; height:29px; padding:0 11px;
+  border-radius:6px; font-family:var(--wb-mono); font-size:11.5px;
+  color:var(--wb-muted-fg); border:1px solid var(--bd-dim);
+  transition:color .14s, border-color .14s, background .14s;
+}
+.cl-ext-link:hover { color:var(--wb-fg); border-color:var(--bd-hi); background:var(--wb-wash); }
+
+/* Sticky Filter Toolbar */
+.cl-bar-wrap {
+  position:sticky; top:var(--nav-h); z-index:45;
+  background:color-mix(in srgb, var(--wb-bg) 90%, transparent);
+  backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px);
+  border-top:1px solid var(--bd-dim); border-bottom:1px solid var(--bd-dim);
+}
+.cl-bar {
+  max-width:1180px; margin:0 auto; padding:11px 0;
+  display:flex; align-items:center; justify-content:space-between;
+  gap:10px 14px; flex-wrap:wrap;
+}
+.cl-cats { display:flex; align-items:center; gap:4px; flex-wrap:wrap; }
+.cl-cat {
+  height:28px; padding:0 11px; border-radius:6px;
+  font-size:12.5px; font-weight:500; color:var(--wb-muted-fg);
+  border:1px solid transparent;
+  transition:background .14s, color .14s, border-color .14s;
+}
+.cl-cat:hover { color:var(--wb-fg); background:var(--wb-wash); }
+.cl-cat[aria-pressed="true"] {
+  color:var(--wb-fg); background:var(--wb-card); border-color:var(--bd-hi);
+}
+.cl-right { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto; }
+.cl-kinds {
+  display:inline-flex; padding:2px; gap:2px; border-radius:7px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+}
+.cl-kind {
+  height:24px; padding:0 9px; border-radius:5px;
+  font-size:11.5px; font-weight:500; color:var(--wb-muted-fg);
+  transition:background .14s, color .14s;
+}
+.cl-kind:hover { color:var(--wb-fg); }
+.cl-kind[aria-pressed="true"] {
+  background:var(--wb-card); color:var(--wb-fg);
+  box-shadow:0 0 0 1px var(--bd-dim);
+}
+.cl-search-box {
+  position:relative; display:inline-flex; align-items:center;
+}
+.cl-search-ic {
+  position:absolute; left:9px; width:13px; height:13px;
+  color:var(--wb-muted-fg); pointer-events:none;
+  fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round;
+}
+.cl-search {
+  width:210px; height:28px; padding:0 26px 0 28px; border-radius:7px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+  color:var(--wb-fg); font:12.5px/1 var(--wb-sans);
+  transition:border-color .15s, width .18s var(--ease);
+}
+.cl-search::placeholder { color:var(--wb-muted-fg); opacity:.78; }
+.cl-search:focus { outline:none; border-color:var(--accent); width:240px; }
+.cl-clear {
+  position:absolute; right:5px; width:18px; height:18px; border-radius:4px;
+  display:inline-flex; align-items:center; justify-content:center;
+  font-size:13px; color:var(--wb-muted-fg);
+}
+.cl-clear:hover { color:var(--wb-fg); background:var(--wb-wash); }
+
+/* Timeline Body */
+.cl-body { padding-top:26px; padding-bottom:84px; }
+.cl-status {
+  max-width:1180px; margin:0 auto 20px;
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  font-family:var(--wb-mono); font-size:11.5px; color:var(--wb-muted-fg);
+}
+.cl-timeline {
+  max-width:1180px; margin:0 auto;
+  display:flex; flex-direction:column; gap:28px;
+}
+.cl-rel {
+  display:grid; grid-template-columns:204px minmax(0, 1fr);
+  gap:28px; align-items:start;
+}
+
+/* Sticky Left Version Rail */
+.cl-rail {
+  position:sticky; top:calc(var(--nav-h) + 66px);
+  padding-right:22px; padding-top:4px;
+  border-right:1px solid var(--bd-dim);
+  display:flex; flex-direction:column; gap:7px;
+}
+.cl-rail::after {
+  content:""; position:absolute; right:-4px; top:11px;
+  width:7px; height:7px; border-radius:50%;
+  background:var(--wb-card); border:1.5px solid var(--bd-hi);
+}
+.cl-rel.is-latest .cl-rail::after {
+  background:var(--ember); border-color:var(--ember);
+  box-shadow:0 0 0 3px var(--glow-ring);
+}
+.cl-tag-row { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.cl-tag {
+  font-family:var(--wb-mono); font-size:16px; font-weight:600;
+  letter-spacing:-.02em; color:var(--wb-fg); font-variant-numeric:tabular-nums;
+  transition:color .14s;
+}
+.cl-tag:hover { color:var(--accent); }
+.cl-badge {
+  font-family:var(--wb-mono); font-size:10px; font-weight:500;
+  letter-spacing:.04em; text-transform:uppercase;
+  padding:2px 6px; border-radius:4px;
+  color:var(--wb-muted-fg); background:var(--wb-well); border:1px solid var(--bd-dim);
+}
+.cl-badge.is-latest {
+  color:var(--accent); border-color:color-mix(in srgb, var(--ember) 40%, var(--bd-dim));
+  background:color-mix(in srgb, var(--ember) 10%, var(--wb-card));
+}
+.cl-badge.is-minor {
+  color:var(--wb-fg); border-color:var(--bd-hi);
+}
+.cl-date {
+  font-family:var(--wb-mono); font-size:12px; color:var(--wb-muted-fg);
+  font-variant-numeric:tabular-nums;
+}
+.cl-hash {
+  display:inline-flex; align-items:center; gap:5px; width:fit-content;
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+  padding:2px 6px; border-radius:4px; background:var(--wb-well);
+  border:1px solid var(--bd-dim); transition:color .14s, border-color .14s;
+}
+.cl-hash:hover { color:var(--wb-fg); border-color:var(--bd-hi); }
+
+/* Right Release Card */
+.cl-card {
+  background:var(--wb-card); border:1px solid var(--bd-dim);
+  border-radius:10px; padding:20px 22px;
+  display:flex; flex-direction:column; gap:16px; min-width:0;
+}
+.cl-card-hd {
+  display:flex; flex-direction:column; gap:8px;
+  padding-bottom:14px; border-bottom:1px solid var(--bd-dim);
+}
+.cl-sum {
+  font-size:14.5px; line-height:1.58; color:var(--wb-fg); font-weight:500;
+}
+.cl-stats {
+  display:flex; align-items:center; flex-wrap:wrap;
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+  font-variant-numeric:tabular-nums;
+}
+.cl-stats span + span::before {
+  content:"·"; margin:0 8px; color:var(--bd-hi); font-weight:600;
+}
+.cl-stats .st-feat { color:var(--accent); }
+.cl-stats .st-ok { color:var(--wb-ok); }
+
+/* Commit Groups */
+.cl-groups { display:flex; flex-direction:column; gap:16px; }
+.cl-grp { display:flex; flex-direction:column; gap:7px; }
+.cl-grp-h {
+  font-family:var(--wb-mono); font-size:10.5px; font-weight:600;
+  letter-spacing:.06em; text-transform:uppercase; color:var(--wb-muted-fg);
+}
+.cl-grp-h.is-feat { color:var(--accent); }
+.cl-commits { display:flex; flex-direction:column; gap:6px; }
+.cl-cm {
+  display:grid; grid-template-columns:minmax(0, 1fr) auto;
+  align-items:baseline; gap:10px;
+  padding:4px 0; font-size:13.5px; line-height:1.52;
+  color:color-mix(in srgb, var(--wb-fg) 86%, var(--wb-muted-fg));
+}
+.cl-cm-main { min-width:0; }
+.cl-scope {
+  display:inline-block; margin-right:7px;
+  font-family:var(--wb-mono); font-size:11px; font-weight:500;
+  padding:1px 6px; border-radius:4px;
+  background:var(--wb-well); border:1px solid var(--bd-dim);
+  color:var(--wb-fg); vertical-align:baseline;
+}
+.cl-subj { word-break:keep-all; overflow-wrap:break-word; }
+.cl-cm-hash {
+  font-family:var(--wb-mono); font-size:11px; color:var(--wb-muted-fg);
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+  padding:1px 5px; border-radius:4px; transition:color .14s, background .14s;
+}
+.cl-cm-hash:hover { color:var(--wb-fg); background:var(--wb-wash); }
+
+/* Empty / Missing Data Fallback */
+.cl-empty {
+  max-width:1180px; margin:16px auto 0; padding:42px 24px;
+  border-radius:10px; background:var(--wb-card); border:1px solid var(--bd-dim);
+  text-align:center; display:flex; flex-direction:column; align-items:center; gap:10px;
+}
+.cl-empty h3 { font-size:15.5px; font-weight:600; color:var(--wb-fg); }
+.cl-empty p { max-width:460px; font-size:13.5px; color:var(--wb-muted-fg); }
+.cl-empty-act { margin-top:6px; display:flex; gap:8px; flex-wrap:wrap; justify-content:center; }
+
+@media (max-width:860px) {
+  .cl-rel { grid-template-columns:1fr; gap:10px; }
+  .cl-rail {
+    position:static; border-right:0; padding:0;
+    flex-direction:row; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  }
+  .cl-rail::after { display:none; }
+  .cl-right { margin-left:0; width:100%; justify-content:space-between; }
+  .cl-search { width:180px; }
+  .cl-search:focus { width:210px; }
+}
+@media (max-width:600px) {
+  .cl-hero { padding-top:34px; padding-bottom:26px; }
+  .cl-body { padding-top:20px; padding-bottom:60px; }
+  .cl-card { padding:16px; }
+  .cl-search-box { flex:1 1 160px; }
+  .cl-search, .cl-search:focus { width:100%; }
+}

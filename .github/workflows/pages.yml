@@ -1,0 +1,74 @@
+name: Werkschaft site (GitHub Pages)
+
+# Publishes the static site under site/ to https://kang-sw.github.io/werkschaft/.
+# Every release tag also redeploys, so site/changelog-data.js is regenerated
+# from the full tag history on each release.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "site/**"
+      - "scripts/build-werkschaft-changelog.mjs"
+      - ".github/workflows/pages.yml"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; a queued run waits rather than cancelling an
+# in-flight deployment.
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build site
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+        with:
+          # The changelog generator reads refs/tags/v* and first-parent ranges.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Regenerate the changelog data
+        run: node scripts/build-werkschaft-changelog.mjs --out site/changelog-data.js
+
+      - name: Syntax-check the site scripts
+        run: |
+          for file in site/*.js; do
+            node --check "$file"
+          done
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload the Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

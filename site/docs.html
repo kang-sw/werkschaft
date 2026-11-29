@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Docs — Werkschaft &amp; wsflow Conceptual Guide</title>
+<meta name="description" content="wsflow and Werkschaft conceptual guide: slices, directory-based tickets, traceable commits, independent review watermarks, and scoped memory.">
+<meta property="og:title" content="Docs — Werkschaft &amp; wsflow Conceptual Guide">
+<meta property="og:description" content="How Werkschaft and wsflow work: slices, directory-based tickets, traceable commits, independent review watermarks, and scoped memory.">
+<meta property="og:type" content="article">
+<meta property="og:url" content="https://kang-sw.github.io/werkschaft/docs.html">
+<link rel="icon" type="image/svg+xml" href="./werkschaft-mark.svg">
+<link rel="stylesheet" href="./styles.css">
+<link rel="stylesheet" href="./docs.css">
+</head>
+<body id="top" data-title-key="docs.title">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.2 19.5c.5.1.7-.2.7-.5v-1.8c-2.8.6-3.4-1.2-3.4-1.2-.5-1.2-1.1-1.5-1.1-1.5-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.4 1.1 3 .8.1-.7.4-1.1.6-1.3-2.2-.3-4.6-1.1-4.6-5 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.7 0 0 .8-.3 2.8 1a9.6 9.6 0 0 1 5 0c1.9-1.3 2.8-1 2.8-1 .5 1.4.2 2.4.1 2.7.6.7 1 1.6 1 2.7 0 3.9-2.4 4.7-4.6 5 .4.3.7.9.7 1.8V21c0 .3.2.6.7.5A10 10 0 0 0 12 2z"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></symbol>
+</svg>
+
+<a class="skip" href="#main" data-i18n="skip">Skip to content</a>
+
+<header class="nav" id="site-nav">
+  <div class="nav-in">
+    <a class="brand nav-brand" href="./index.html" aria-label="Werkschaft">
+      <img class="ci-img ci-dark" src="./werkschaft-dark.svg" alt="WERKSCHAFT" width="124" height="26">
+      <img class="ci-img ci-light" src="./werkschaft-light.svg" alt="" aria-hidden="true" width="124" height="26">
+    </a>
+    <nav class="links" data-i18n-aria="nav.aria" aria-label="Primary">
+      <a href="./index.html" data-i18n="nav.home">Home</a>
+      <a href="./docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
+      <a href="./changelog.html" data-i18n="nav.changelog">Changelog</a>
+    </nav>
+    <div class="nav-act">
+      <div class="seg" role="group" data-i18n-aria="lang.aria" aria-label="Language">
+        <button type="button" data-lang="en" aria-pressed="true">EN</button>
+        <button type="button" data-lang="ko" aria-pressed="false">KO</button>
+      </div>
+      <button type="button" class="seg-btn" id="theme-toggle" data-i18n-aria="theme.aria" aria-label="Switch theme">
+        <svg class="ic" aria-hidden="true"><use href="#i-sun"/></svg><span id="theme-label" data-i18n="theme.light">Light</span>
+      </button>
+      <a class="btn btn-ghost gh" href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">
+        <svg class="ic" aria-hidden="true"><use href="#i-gh"/></svg><span>GitHub</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+  <section class="doc-hero wrap">
+    <div class="doc-hero-in">
+      <p class="doc-kicker" data-i18n="docs.kicker">wsflow · Conceptual Guide</p>
+      <h1 class="doc-h1" data-i18n="docs.h1">Working with Slices</h1>
+      <p class="doc-lead" data-i18n="docs.lead">How Werkschaft structures multi-agent engineering around explicit tickets, isolated Git worktrees, independent review, and layered repository memory.</p>
+      <div class="doc-meta">
+        <span data-i18n="docs.m1">5 core concepts</span>
+        <span data-i18n="docs.m2">Harness-agnostic</span>
+        <span data-i18n="docs.m3">Git-native state</span>
+      </div>
+    </div>
+  </section>
+
+  <nav class="doc-mtoc" data-i18n-aria="docs.toc.aria" aria-label="Documentation chapters">
+    <div class="doc-mtoc-in">
+      <a href="#overview"><span class="toc-n">01</span><span data-i18n="docs.toc.1">Overview</span></a>
+      <a href="#tickets"><span class="toc-n">02</span><span data-i18n="docs.toc.2">Tickets</span></a>
+      <a href="#commits"><span class="toc-n">03</span><span data-i18n="docs.toc.3">Commits &amp; AI Context</span></a>
+      <a href="#review"><span class="toc-n">04</span><span data-i18n="docs.toc.4">Review &amp; Watermark</span></a>
+      <a href="#memory"><span class="toc-n">05</span><span data-i18n="docs.toc.5">Whiteboard &amp; Memory</span></a>
+    </div>
+  </nav>
+
+  <section class="doc-body wrap">
+    <div class="doc-layout">
+      <aside class="doc-aside">
+        <p class="doc-toc-hd" data-i18n="docs.toc.h">On this page</p>
+        <nav class="doc-toc" data-i18n-aria="docs.toc.aria" aria-label="Documentation chapters">
+          <a href="#overview"><span class="toc-n">01</span><span data-i18n="docs.toc.1">Overview</span></a>
+          <a href="#tickets"><span class="toc-n">02</span><span data-i18n="docs.toc.2">Tickets</span></a>
+          <a href="#commits"><span class="toc-n">03</span><span data-i18n="docs.toc.3">Commits &amp; AI Context</span></a>
+          <a href="#review"><span class="toc-n">04</span><span data-i18n="docs.toc.4">Review &amp; Watermark</span></a>
+          <a href="#memory"><span class="toc-n">05</span><span data-i18n="docs.toc.5">Whiteboard &amp; Memory</span></a>
+        </nav>
+        <div class="doc-side-links">
+          <a href="./index.html#download" data-i18n="docs.side.dl">Download v0.53.2 →</a>
+          <a href="./changelog.html" data-i18n="docs.side.cl">Release Changelog →</a>
+        </div>
+      </aside>
+
+      <article class="doc-main">
+        <!-- 01 Overview -->
+        <section class="doc-sec" id="overview" aria-labelledby="doc-h-1">
+          <span class="doc-sec-kicker" data-i18n="docs.s1.k">01 · Overview</span>
+          <h2 id="doc-h-1" data-i18n="docs.s1.h">Why Slice Work Instead of One Endless Chat</h2>
+          <p class="doc-p" data-i18n="docs.s1.p1">Long agent conversations decay: context compacts away decisions, multiple tasks collide in one working tree, and self-reviewing the code you just wrote misses blind spots. wsflow splits delivery into bounded slices with clear authority boundaries.</p>
+
+          <div class="doc-grid2">
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s1.c1.h">Lead Agent</h3>
+              <p class="doc-card-p" data-i18n="docs.s1.c1.p">Converses with the user on the whiteboard, shapes tickets, dispatches workers, handles escalations, and merges verified branches. Edits no product source directly.</p>
+            </div>
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s1.c2.h">Worker &amp; Reviewer</h3>
+              <p class="doc-card-p" data-i18n="docs.s1.c2.p">One worker executes one ticket inside an isolated worktree. Independent reviewers inspect the diff with fresh context before anything reaches the review track.</p>
+            </div>
+          </div>
+
+          <ul class="doc-list">
+            <li><strong data-i18n="docs.s1.b1.k">Canonical loop:</strong> <span data-i18n="docs.s1.b1.v">discuss → ticket → run → review → ship. Every handoff leaves durable state in Git rather than trapped inside a chat transcript.</span></li>
+            <li><strong data-i18n="docs.s1.b2.k">Harness-agnostic:</strong> <span data-i18n="docs.s1.b2.v">Works across Claude Code, Codex, Antigravity (AgY), and Pi-RPC. The workflow lives in the repository and MCP runtime, not a vendor cloud.</span></li>
+          </ul>
+
+          <figure class="doc-fig">
+            <div class="doc-fig-hd">
+              <span class="doc-fig-tag">FIG 01</span>
+              <span class="doc-fig-name" data-i18n="docs.s1.fig.t">The Canonical Slice Loop</span>
+            </div>
+            <div class="doc-svg-wrap">
+              <svg class="doc-svg" viewBox="0 0 740 206" role="img" aria-label="Canonical Slice Loop diagram">
+                <defs>
+                  <marker id="arr-dim" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="var(--bd-hi)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                  <marker id="arr-ac" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M1 1.5L6.5 4L1 6.5" fill="none" stroke="var(--accent)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></marker>
+                </defs>
+                <!-- Lead bracket -->
+                <path class="dg-dash" d="M24 38 V26 H274 V38 M594 38 V26 H716 V38"/>
+                <text class="dg-sm" x="24" y="18" data-i18n="docs.d1.lead">Lead · aligns &amp; merges (edits no source)</text>
+                <!-- 5 stages -->
+                <rect class="dg-box" x="18" y="46" width="120" height="64" rx="8"/>
+                <text class="dg-ac" x="30" y="66">01</text>
+                <text class="dg-t" x="50" y="66">discuss</text>
+                <text class="dg-s" x="30" y="88" data-i18n="docs.d1.s1">Whiteboard</text>
+
+                <rect class="dg-box" x="162" y="46" width="120" height="64" rx="8"/>
+                <text class="dg-ac" x="174" y="66">02</text>
+                <text class="dg-t" x="194" y="66">ticket</text>
+                <text class="dg-s" x="174" y="88" data-i18n="docs.d1.s2">ready/ plan</text>
+
+                <rect class="dg-accent" x="306" y="46" width="124" height="64" rx="8"/>
+                <text class="dg-ac" x="318" y="66">03</text>
+                <text class="dg-t" x="338" y="66">run</text>
+                <text class="dg-s" x="318" y="88" data-i18n="docs.d1.s3">Worktree</text>
+
+                <rect class="dg-accent" x="454" y="46" width="120" height="64" rx="8"/>
+                <text class="dg-ac" x="466" y="66">04</text>
+                <text class="dg-t" x="486" y="66">review</text>
+                <text class="dg-s" x="466" y="88" data-i18n="docs.d1.s4">Fresh check</text>
+
+                <rect class="dg-ok" x="598" y="46" width="124" height="64" rx="8"/>
+                <text class="dg-okt" x="610" y="66">05</text>
+                <text class="dg-t" x="630" y="66">ship</text>
+                <text class="dg-s" x="610" y="88" data-i18n="docs.d1.s5">Merge &amp; stamp</text>
+
+                <!-- Connectors -->
+                <path class="dg-line" marker-end="url(#arr-dim)" d="M138 78 H158"/>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M282 78 H302"/>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M430 78 H450"/>
+                <path class="dg-line" marker-end="url(#arr-dim)" d="M574 78 H594"/>
+
+                <!-- Worker bracket -->
+                <path class="dg-aline" d="M312 118 V130 H568 V118"/>
+                <text class="dg-ac" x="440" y="146" text-anchor="middle" data-i18n="docs.d1.exec">Worker + independent reviewer (isolated worktree)</text>
+
+                <!-- Harness strip -->
+                <rect class="dg-soft" x="18" y="164" width="704" height="30" rx="6"/>
+                <text class="dg-sm" x="370" y="183" text-anchor="middle" data-i18n="docs.d1.mcp">Shared MCP runtime · Claude Code · Codex · AgY · Pi-RPC</text>
+              </svg>
+            </div>
+            <figcaption data-i18n="docs.s1.fig.c">Lead owns alignment and integration while workers execute inside disposable worktrees and fresh reviewers verify before merge.</figcaption>
+          </figure>
+        </section>
+
+        <!-- 02 Tickets -->
+        <section class="doc-sec" id="tickets" aria-labelledby="doc-h-2">
+          <span class="doc-sec-kicker" data-i18n="docs.s2.k">02 · Tickets</span>
+          <h2 id="doc-h-2" data-i18n="docs.s2.h">Directory-Based Plans &amp; Frozen History</h2>
+          <p class="doc-p" data-i18n="docs.s2.p1">Ticket status lives in Git directories under ai-docs/tickets/ instead of an external SaaS board. Moving a ticket is a Git move, so branches, diffs, and history stay in lockstep.</p>
+
+          <div class="doc-grid2">
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s2.c1.h">Research vs Actionable</h3>
+              <p class="doc-card-p" data-i18n="docs.s2.c1.p">Research tickets stay in idea/ or todo/ with freeform topic sections. Actionable tickets carry ## Decisions (including Rejected: alternatives), ## Constraints, and numbered ## Phases.</p>
+            </div>
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s2.c2.h">Sage Review Gate</h3>
+              <p class="doc-card-p" data-i18n="docs.s2.c2.p">Before promoting an actionable ticket to ready/, stated facts are verified against code and independent design + completeness reviewers check coherence and testability before stamping.</p>
+            </div>
+          </div>
+
+          <div class="doc-callout">
+            <span class="doc-callout-t" data-i18n="docs.s2.call.t">Frozen Phase History Rule</span>
+            <p data-i18n="docs.s2.call.p">Once a phase records a ### Result section, its plan text and prior results are never rewritten. Later adjustments append a dated #### Edition (&lt;hash&gt;) - YYYY-MM-DD entry beneath that result.</p>
+          </div>
+
+          <figure class="doc-fig">
+            <div class="doc-fig-hd">
+              <span class="doc-fig-tag">FIG 02</span>
+              <span class="doc-fig-name" data-i18n="docs.s2.fig.t">Ticket Status Machine &amp; Frozen Phase History</span>
+            </div>
+            <div class="doc-svg-wrap">
+              <svg class="doc-svg" viewBox="0 0 740 248" role="img" aria-label="Ticket Status Machine diagram">
+                <!-- Status lane -->
+                <rect class="dg-box" x="18" y="28" width="96" height="54" rx="7"/>
+                <text class="dg-m" x="66" y="51" text-anchor="middle">idea/</text>
+                <text class="dg-s" x="66" y="69" text-anchor="middle" data-i18n="docs.d2.intake">Intake</text>
+
+                <rect class="dg-box" x="142" y="28" width="96" height="54" rx="7"/>
+                <text class="dg-m" x="190" y="51" text-anchor="middle">todo/</text>
+                <text class="dg-s" x="190" y="69" text-anchor="middle" data-i18n="docs.d2.backlog">Backlog</text>
+
+                <rect class="dg-warn" x="266" y="22" width="164" height="66" rx="8"/>
+                <text class="dg-wt" x="348" y="45" text-anchor="middle" data-i18n="docs.d2.gate">Sage Review</text>
+                <text class="dg-sm" x="348" y="66" text-anchor="middle" data-i18n="docs.d2.gatesub">design + completeness</text>
+
+                <rect class="dg-accent" x="458" y="28" width="102" height="54" rx="7"/>
+                <text class="dg-m" x="509" y="51" text-anchor="middle">ready/</text>
+                <text class="dg-s" x="509" y="69" text-anchor="middle" data-i18n="docs.d2.exec">Actionable</text>
+
+                <rect class="dg-ok" x="598" y="14" width="124" height="36" rx="7"/>
+                <text class="dg-okt" x="660" y="36" text-anchor="middle">.done/</text>
+
+                <rect class="dg-soft" x="598" y="60" width="124" height="36" rx="7"/>
+                <text class="dg-sm" x="660" y="82" text-anchor="middle">.dropped/</text>
+
+                <path class="dg-line" marker-end="url(#arr-dim)" d="M114 55 H138"/>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M238 55 H262"/>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M430 55 H454"/>
+                <path class="dg-line" marker-end="url(#arr-dim)" d="M560 48 C576 48 576 32 594 32"/>
+                <path class="dg-dash" marker-end="url(#arr-dim)" d="M560 62 C576 62 576 78 594 78"/>
+
+                <!-- Frozen Phase History lower lane -->
+                <rect class="dg-soft" x="18" y="122" width="704" height="108" rx="9"/>
+                <text class="dg-sm" x="34" y="144" data-i18n="docs.d2.frozen">Frozen once Result exists · append-only edits</text>
+
+                <rect class="dg-card" x="34" y="158" width="180" height="54" rx="7"/>
+                <text class="dg-m" x="48" y="180">### Phase N</text>
+                <text class="dg-s" x="48" y="198" data-i18n="docs.d2.plan">Plan &amp; scope</text>
+
+                <rect class="dg-card" x="252" y="158" width="192" height="54" rx="7"/>
+                <text class="dg-m" x="266" y="180">### Result</text>
+                <text class="dg-ac" x="364" y="180">LOCKED</text>
+                <text class="dg-s" x="266" y="198" data-i18n="docs.d2.res">Immutable log</text>
+
+                <rect class="dg-accent" x="482" y="158" width="224" height="54" rx="7"/>
+                <text class="dg-m" x="496" y="180">#### Edition (77f8b5f)</text>
+                <text class="dg-s" x="496" y="198" data-i18n="docs.d2.ed">Later tweak</text>
+
+                <path class="dg-line" marker-end="url(#arr-dim)" d="M214 185 H248"/>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M444 185 H478"/>
+              </svg>
+            </div>
+            <figcaption data-i18n="docs.s2.fig.c">Directories encode status; Sage Review gates ready/ promotion; completed phases remain immutable with append-only Edition records.</figcaption>
+          </figure>
+        </section>
+
+        <!-- 03 Commits & AI Context -->
+        <section class="doc-sec" id="commits" aria-labelledby="doc-h-3">
+          <span class="doc-sec-kicker" data-i18n="docs.s3.k">03 · Commits &amp; AI Context</span>
+          <h2 id="doc-h-3" data-i18n="docs.s3.h">Git History as Machine-Readable Rationale</h2>
+          <p class="doc-p" data-i18n="docs.s3.p1">A diff shows what changed, never why an approach beat its alternatives. Every wsflow commit pairs concise conventional titles with structured rationale sections that future sessions can query without re-reading closed chats.</p>
+
+          <ul class="doc-list">
+            <li><strong data-i18n="docs.s3.b1.k">## AI Context:</strong> <span data-i18n="docs.s3.b1.v">Records decision rationale, rejected alternatives, user directives, and non-obvious constraints right inside the commit body.</span></li>
+            <li><strong data-i18n="docs.s3.b2.k">## Ticket Updates &amp; &gt; Forward:</strong> <span data-i18n="docs.s3.b2.v">Links commits to their ticket stem and passes phase discoveries forward so later phases inherit gotchas automatically via git log --grep=&lt;stem&gt; and rationale_query.</span></li>
+          </ul>
+
+          <figure class="doc-fig">
+            <div class="doc-fig-hd">
+              <span class="doc-fig-tag">FIG 03</span>
+              <span class="doc-fig-name" data-i18n="docs.s3.fig.t">Anatomy of a Traceable Commit</span>
+            </div>
+            <div class="doc-svg-wrap">
+              <svg class="doc-svg" viewBox="0 0 740 232" role="img" aria-label="Anatomy of a Traceable Commit diagram">
+                <!-- Commit body card -->
+                <rect class="dg-box" x="18" y="16" width="388" height="200" rx="8"/>
+                <rect class="dg-soft" x="28" y="26" width="368" height="30" rx="5"/>
+                <text class="dg-m" x="40" y="45">feat(auth): add headless wscred fallback</text>
+
+                <rect class="dg-accent" x="28" y="66" width="368" height="58" rx="5"/>
+                <text class="dg-ac" x="40" y="84">## AI Context</text>
+                <text class="dg-sm" x="40" y="101">- Owner-only 0600 file when D-Bus is absent</text>
+                <text class="dg-sm" x="40" y="116">- Rejected: plaintext env token export</text>
+
+                <rect class="dg-card" x="28" y="134" width="368" height="72" rx="5"/>
+                <text class="dg-m" x="40" y="152">## Ticket Updates</text>
+                <text class="dg-sm" x="40" y="169">- 261128-feat-oauth-refresh: Phase 2</text>
+                <text class="dg-ac" x="48" y="191">&gt; Forward: assert 0600 umask in CI matrix</text>
+
+                <!-- Callout annotations -->
+                <path class="dg-aline" d="M396 95 H442"/>
+                <circle class="dg-dot-ac" cx="442" cy="95" r="3"/>
+                <rect class="dg-card" x="452" y="70" width="270" height="48" rx="7"/>
+                <text class="dg-s" x="466" y="98" data-i18n="docs.d3.a1">Diff shows what; AI Context preserves why</text>
+
+                <path class="dg-line" d="M396 152 H442"/>
+                <circle class="dg-dot" cx="442" cy="152" r="3"/>
+                <rect class="dg-card" x="452" y="128" width="270" height="40" rx="7"/>
+                <text class="dg-s" x="466" y="152" data-i18n="docs.d3.a2">Queryable via git log --grep &amp; rationale_query</text>
+
+                <path class="dg-aline" d="M396 190 H442"/>
+                <circle class="dg-dot-ac" cx="442" cy="190" r="3"/>
+                <rect class="dg-accent" x="452" y="176" width="270" height="40" rx="7"/>
+                <text class="dg-s" x="466" y="200" data-i18n="docs.d3.a3">Hands discoveries forward to next phase / lead</text>
+              </svg>
+            </div>
+            <figcaption data-i18n="docs.s3.fig.c">Structured commit sections turn Git history into a queryable decision log across phases and agent sessions.</figcaption>
+          </figure>
+        </section>
+
+        <!-- 04 Review, Worktrees & Watermark -->
+        <section class="doc-sec" id="review" aria-labelledby="doc-h-4">
+          <span class="doc-sec-kicker" data-i18n="docs.s4.k">04 · Review, Worktrees &amp; Watermark</span>
+          <h2 id="doc-h-4" data-i18n="docs.s4.h">Isolation, Independent Review, and the Release Gate</h2>
+          <p class="doc-p" data-i18n="docs.s4.p1">Parallel agents never share a dirty working tree. Each task acquires an isolated checkout from the worktree pool, passes fresh independent review, and advances an append-only review watermark on the review track.</p>
+
+          <ul class="doc-list">
+            <li><strong data-i18n="docs.s4.b1.k">Pooled Worktrees:</strong> <span data-i18n="docs.s4.b1.v">worktree.acquire (full or housekeeping) keeps the root checkout permanently clean on develop and serializes merges onto the review track.</span></li>
+            <li><strong data-i18n="docs.s4.b2.k">Independent / Cross-Model Review:</strong> <span data-i18n="docs.s4.b2.v">Fresh reviewers evaluate intent, alignment, and severity (Critical / Important) before merge. Behavior changes without accompanying tests are treated as findings.</span></li>
+            <li><strong data-i18n="docs.s4.b3.k">Append-Only Review Watermark:</strong> <span data-i18n="docs.s4.b3.v">review.marker and review.stamp(base, head, pass | concern | block) record the verified frontier on develop. Blocked ranges keep the frontier pinned until cleared, gating develop → main release promotion.</span></li>
+          </ul>
+
+          <figure class="doc-fig">
+            <div class="doc-fig-hd">
+              <span class="doc-fig-tag">FIG 04</span>
+              <span class="doc-fig-name" data-i18n="docs.s4.fig.t">Review Watermark Frontier &amp; Release Gate</span>
+            </div>
+            <div class="doc-svg-wrap">
+              <svg class="doc-svg" viewBox="0 0 740 236" role="img" aria-label="Review Watermark Frontier and Release Gate diagram">
+                <!-- Worktree arcs -->
+                <path class="dg-dash" d="M126 116 C142 64 218 64 234 116"/>
+                <path class="dg-dash" d="M276 116 C292 64 368 64 384 116"/>
+                <rect class="dg-soft" x="136" y="42" width="88" height="22" rx="4"/>
+                <text class="dg-sm" x="180" y="57" text-anchor="middle">impl/slice-a</text>
+                <rect class="dg-soft" x="286" y="42" width="88" height="22" rx="4"/>
+                <text class="dg-sm" x="330" y="57" text-anchor="middle">impl/slice-b</text>
+                <text class="dg-s" x="24" y="24" data-i18n="docs.d4.wt">Pooled impl/* worktrees merge serially</text>
+
+                <!-- develop rail -->
+                <text class="dg-m" x="24" y="120">develop</text>
+                <path class="dg-line" d="M88 116 H520"/>
+                <circle class="dg-dot" cx="126" cy="116" r="6"/>
+                <circle class="dg-dot-ok" cx="234" cy="116" r="6"/>
+                <circle class="dg-dot-warn" cx="384" cy="116" r="6"/>
+                <circle class="dg-dot-fail" cx="486" cy="116" r="6"/>
+
+                <!-- Stamps below rail -->
+                <rect class="dg-ok" x="198" y="138" width="72" height="24" rx="5"/>
+                <text class="dg-okt" x="234" y="154" text-anchor="middle">pass</text>
+
+                <rect class="dg-warn" x="344" y="138" width="80" height="24" rx="5"/>
+                <text class="dg-wt" x="384" y="154" text-anchor="middle">concern</text>
+
+                <rect class="dg-fail" x="450" y="138" width="72" height="24" rx="5"/>
+                <text class="dg-ft" x="486" y="154" text-anchor="middle">block</text>
+
+                <!-- Frontier pin -->
+                <path class="dg-aline" d="M384 166 V186 H486"/>
+                <circle class="dg-dot-ac" cx="384" cy="186" r="3"/>
+                <text class="dg-ac" x="374" y="190" text-anchor="end">frontier</text>
+                <text class="dg-s" x="435" y="208" text-anchor="middle" data-i18n="docs.d4.pin">Frontier stays pinned until cleared</text>
+
+                <!-- Release gate + main -->
+                <path class="dg-dash" d="M556 32 V214"/>
+                <rect class="dg-accent" x="580" y="76" width="142" height="80" rx="8"/>
+                <text class="dg-ac" x="651" y="100" text-anchor="middle" data-i18n="docs.d4.gate">Release Gate</text>
+                <text class="dg-m" x="651" y="122" text-anchor="middle">develop → main</text>
+                <text class="dg-sm" x="651" y="142" text-anchor="middle" data-i18n="docs.d4.clear">marker == HEAD</text>
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M526 116 H576"/>
+              </svg>
+            </div>
+            <figcaption data-i18n="docs.s4.fig.c">Isolated impl/* branches merge one at a time onto develop; only a clear watermark frontier unlocks promotion to main.</figcaption>
+          </figure>
+        </section>
+
+        <!-- 05 Whiteboard & Layered Memory -->
+        <section class="doc-sec" id="memory" aria-labelledby="doc-h-5">
+          <span class="doc-sec-kicker" data-i18n="docs.s5.k">05 · Whiteboard, Agenda &amp; Layered Notes</span>
+          <h2 id="doc-h-5" data-i18n="docs.s5.h">Shared Decision Surface and Scoped Memory</h2>
+          <p class="doc-p" data-i18n="docs.s5.p1">Not every fact belongs in a ticket or AGENTS.md. Werkschaft separates live alignment (Whiteboard), transient session state (Agenda), and durable operational notes across four explicit scopes.</p>
+
+          <div class="doc-grid2">
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s5.c1.h">Whiteboard</h3>
+              <p class="doc-card-p" data-i18n="docs.s5.c1.p">Live daemon-served workspace shared between user and lead: Topics, interactive Panels (including sandboxed mockups), Log, and numbered decision items (nn) — one decision per item, promoted into tickets once settled.</p>
+            </div>
+            <div class="doc-card">
+              <h3 class="doc-card-h" data-i18n="docs.s5.c2.h">Agenda vs Layered Notes</h3>
+              <p class="doc-card-p" data-i18n="docs.s5.c2.p">Agenda holds transient current-session working memory across compactions. Layered notes store durable non-obvious facts at the narrowest valid scope; workers report discoveries to the lead rather than writing notes directly.</p>
+            </div>
+          </div>
+
+          <figure class="doc-fig">
+            <div class="doc-fig-hd">
+              <span class="doc-fig-tag">FIG 05</span>
+              <span class="doc-fig-name" data-i18n="docs.s5.fig.t">Memory &amp; Scope Concentric Layers</span>
+            </div>
+            <div class="doc-svg-wrap">
+              <svg class="doc-svg" viewBox="0 0 740 250" role="img" aria-label="Memory and Scope Concentric Layers diagram">
+                <!-- Left: Transient alignment -> Tickets -->
+                <rect class="dg-soft" x="18" y="18" width="268" height="214" rx="9"/>
+                <text class="dg-sm" x="34" y="40" data-i18n="docs.d5.live">Live Session State</text>
+
+                <rect class="dg-accent" x="34" y="54" width="236" height="46" rx="7"/>
+                <text class="dg-t" x="48" y="75">Whiteboard</text>
+                <text class="dg-sm" x="48" y="91" data-i18n="docs.d5.wb">Topics · Panels · (nn)</text>
+
+                <rect class="dg-card" x="34" y="110" width="236" height="44" rx="7"/>
+                <text class="dg-t" x="48" y="130">Session Agenda</text>
+                <text class="dg-sm" x="48" y="145" data-i18n="docs.d5.ag">Transient resume state</text>
+
+                <path class="dg-aline" marker-end="url(#arr-ac)" d="M152 154 V174"/>
+                <rect class="dg-ok" x="34" y="178" width="236" height="40" rx="7"/>
+                <text class="dg-okt" x="48" y="196">ai-docs/tickets/</text>
+                <text class="dg-s" x="48" y="211" data-i18n="docs.d5.tk">Confirmed plans in Git</text>
+
+                <!-- Right: Concentric Note Scopes -->
+                <rect class="dg-box" x="316" y="18" width="406" height="190" rx="10"/>
+                <text class="dg-sm" x="332" y="38" data-i18n="docs.d5.scopes">Durable Note Scopes (narrowest wins)</text>
+
+                <text class="dg-m" x="646" y="38">machine</text>
+                <text class="dg-s" x="332" y="54" data-i18n="docs.d5.m">Host defaults</text>
+
+                <rect class="dg-soft" x="340" y="64" width="358" height="132" rx="9"/>
+                <text class="dg-m" x="356" y="83">repo</text>
+                <text class="dg-s" x="396" y="83" data-i18n="docs.d5.r">Git-tracked team facts</text>
+
+                <rect class="dg-card" x="364" y="96" width="310" height="88" rx="8"/>
+                <text class="dg-m" x="380" y="115">clone</text>
+                <text class="dg-s" x="428" y="115" data-i18n="docs.d5.c">Local checkout</text>
+
+                <rect class="dg-accent" x="392" y="128" width="254" height="44" rx="7"/>
+                <text class="dg-ac" x="408" y="148">worktree</text>
+                <text class="dg-s" x="478" y="148" data-i18n="docs.d5.w">Current slice</text>
+                <text class="dg-sm" x="408" y="164">note.write(layer)</text>
+
+                <text class="dg-sm" x="519" y="232" text-anchor="middle" data-i18n="docs.d5.rule">Workers report discoveries to lead; never write notes directly</text>
+              </svg>
+            </div>
+            <figcaption data-i18n="docs.s5.fig.c">Transient alignment settles into tickets, while operational facts live in the narrowest valid scope from worktree out to machine.</figcaption>
+          </figure>
+        </section>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="ft wrap" id="footer" data-i18n-aria="ft.aria" aria-label="Footer">
+  <div class="ft-top">
+    <div class="ft-brand">
+      <a class="ft-id" href="./index.html">
+        <img class="ft-mark" src="./werkschaft-mark.svg" alt="" width="24" height="24">
+        <span class="ft-word">WERKSCHAFT</span>
+      </a>
+      <p class="ft-slogan">Working with Slices</p>
+      <p class="ft-note" data-i18n="ft.note">Opinionated local-first agentic workspace.</p>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c1">Product</h3>
+      <ul class="ft-list">
+        <li><a href="./index.html#stage" data-i18n="ft.c1.ws">Workspace</a></li>
+        <li><a href="./index.html#architecture" data-i18n="nav.arch">Architecture</a></li>
+        <li><a href="./index.html#features" data-i18n="nav.features">Features</a></li>
+        <li><a href="./index.html#download" data-i18n="nav.download">Download</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c2">Open Source</h3>
+      <ul class="ft-list">
+        <li><a href="https://github.com/kang-sw/werkschaft" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft/releases" target="_blank" rel="noopener" data-i18n="ft.c2.rel">Releases</a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft/issues" target="_blank" rel="noopener" data-i18n="ft.c2.iss">Issues</a></li>
+        <li><a href="https://github.com/kang-sw/werkschaft/blob/main/LICENSE" target="_blank" rel="noopener" data-i18n="ft.c2.lic">Apache-2.0 License</a></li>
+      </ul>
+    </div>
+    <div class="ft-col">
+      <h3 class="ft-h" data-i18n="ft.c3">Trust &amp; Architecture</h3>
+      <ul class="ft-list ft-trust">
+        <li data-i18n="ft.c3.t1">Local-first (zero telemetry)</li>
+        <li><a href="./index.html#security" data-i18n="ft.c3.t2">SignPath OSS (Windows)</a></li>
+        <li><a href="./index.html#security" data-i18n="ft.c3.t3">Open-source transparency</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="ft-bot">
+    <p class="ft-copy" data-i18n="ft.copy">© 2026 Werkschaft · Apache-2.0 · Local-first multi-agent workspace</p>
+    <a class="ft-top-link" href="#top" data-i18n="ft.top">Back to top ↑</a>
+  </div>
+</footer>
+
+<script src="./i18n.js"></script>
+<script src="./docs-i18n.js"></script>
+<script src="./docs.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>
