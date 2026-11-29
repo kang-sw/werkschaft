@@ -80,7 +80,7 @@ func (r *Runner) TakeOver(id string) (State, error) {
 	}
 	ls, ok := r.opts.LeadKeys.LeadSession(row.Project, id)
 	if !ok {
-		return State{}, conflict("the session has no lead key at a git worktree left, so it cannot be taken over")
+		return State{}, conflict("the session has no lead key left at its root, so it cannot be taken over")
 	}
 	backend := ls.Harness
 	if backend == "" {
