@@ -169,6 +169,7 @@ type companionWatch struct {
 	asks       map[string]bool
 	commits    map[string]bool // batch keys already counted
 	agents     map[string]string
+	keyed      []companionKeyedEvent // Brain spawn/done events of the last observeBrain
 	phase      string
 	working    bool
 	lastRingID string

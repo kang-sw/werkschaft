@@ -597,6 +597,7 @@
       apply,
       reset: signals.reset,
       context: signals.context,
+      receiveSignal: signals.receiveSignal,
       trackFrame: layoutCtrl.trackFrame,
       command: signals.command,
       phoneState: signals.phoneState,

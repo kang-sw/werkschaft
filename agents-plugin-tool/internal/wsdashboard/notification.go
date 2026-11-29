@@ -31,6 +31,7 @@ func (d *Daemon) NotifySessionChange(stateDir string, body NudgeBody) (int, bool
 		d.mailWake.Nudge()
 	}
 	d.foreign.mailChanged()
+	d.directorNotifyBrainRing(body.ReplyID)
 	if d.index == nil || !d.index.Nudge(body.ReplyID, body.Project) {
 		return 0, true
 	}

@@ -40,6 +40,10 @@ type CompanionBrainStateEvent struct {
 	ReplyID string                `json:"replyId"`
 	Seq     int64                 `json:"seq"`
 	Mood    *CompanionMoodPayload `json:"mood,omitempty"`
+	// Key identifies the subagent id or mail ring entry of a keyed kind
+	// (brain_subagent_*, brain_mail_*); it matches the viewed-session relay's
+	// token key so the client can dedupe the two sources.
+	Key string `json:"key,omitempty"`
 }
 
 type companionBrainStateRecord struct {
@@ -81,7 +85,7 @@ func (h *companionBrainStateHub) since(after int64) (int64, [][]byte, <-chan str
 	return h.seq, out, h.wake
 }
 
-func (h *companionBrainStateHub) publish(epoch, kind, replyID string, mood *CompanionMoodPayload) int64 {
+func (h *companionBrainStateHub) publish(epoch, kind, replyID, key string, mood *CompanionMoodPayload) int64 {
 	h.mu.Lock()
 	h.seq++
 	seq := h.seq
@@ -91,6 +95,7 @@ func (h *companionBrainStateHub) publish(epoch, kind, replyID string, mood *Comp
 		ReplyID: replyID,
 		Seq:     seq,
 		Mood:    mood,
+		Key:     key,
 	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
@@ -163,6 +168,12 @@ func (d *Daemon) CompanionBrainReplyID() string {
 // PublishCompanionBrainState broadcasts an additive T0 "companion-brain-state"
 // event on every open shell rail SSE stream and returns its monotonic seq.
 func (d *Daemon) PublishCompanionBrainState(kind, replyID string) int64 {
+	return d.PublishCompanionBrainStateKeyed(kind, replyID, "")
+}
+
+// PublishCompanionBrainStateKeyed is PublishCompanionBrainState with an
+// additive key (subagent id or mail ring entry name) for the keyed kinds.
+func (d *Daemon) PublishCompanionBrainStateKeyed(kind, replyID, key string) int64 {
 	if d == nil {
 		return 0
 	}
@@ -171,7 +182,7 @@ func (d *Daemon) PublishCompanionBrainState(kind, replyID string) int64 {
 	if kind == "" || replyID == "" {
 		return 0
 	}
-	return d.companionBrainStates.publish(d.companionEpoch(), kind, replyID, d.companionMoodPayload())
+	return d.companionBrainStates.publish(d.companionEpoch(), kind, replyID, strings.TrimSpace(key), d.companionMoodPayload())
 }
 
 func (d *Daemon) registerCompanionBrainRoute(mux *http.ServeMux) {

@@ -318,6 +318,7 @@ func (d *Daemon) handleNudge(w http.ResponseWriter, r *http.Request) {
 	}
 	d.foreign.mailChanged()
 	d.foreignWriter(body.ReplyID)
+	d.directorNotifyBrainRing(body.ReplyID)
 	if d.index == nil || !d.index.Nudge(body.ReplyID, body.Project) {
 		http.Error(w, "unknown session", http.StatusNotFound)
 		return
