@@ -50,6 +50,10 @@ type parsedSnapshot struct {
 	// evidence directory before its slot opened (ObservedFoldSlot); never set
 	// on a file read.
 	folded bool
+	// beat is a hosted copy's document with updatedAt 0 (setLive): a publish
+	// with the same one is a heartbeat and reuses this parse. Nil on a file
+	// read.
+	beat []byte
 }
 
 // loadSnapshot reads and parses a snapshot file; an error when it does not
@@ -173,19 +177,32 @@ func (c *SnapshotCache) setLive(stateDir, replyID string, snap wslive.Snapshot, 
 	if c == nil {
 		return true
 	}
+	// The document is marshaled with updatedAt 0, the one field a heartbeat
+	// moves, and the parse takes snap's back: the same parse as of snap's
+	// own document, since no other field reads updatedAt and the canonical
+	// document drops it. An unchanged document reuses the held parse (only
+	// read by its readers) instead of parsing again.
+	updatedAt := snap.UpdatedAt
+	snap.UpdatedAt = 0
 	raw, err := json.Marshal(snap)
 	if err != nil {
 		return false
 	}
-	p, err := parseSnapshot(raw)
-	if err != nil {
-		return false
+	dir := SessionDir(stateDir, replyID)
+	path := wslive.SnapshotPath(dir)
+	c.liveMu.Lock()
+	p, reuse := c.live[path]
+	c.liveMu.Unlock()
+	if !reuse || !bytes.Equal(p.beat, raw) {
+		if p, err = parseSnapshot(raw); err != nil {
+			return false
+		}
+		p.beat = raw
 	}
+	p.snap.UpdatedAt = updatedAt
 	p.folded = folded
 	p.snap.InProcessLive = snap.InProcessLive
-	dir := SessionDir(stateDir, replyID)
 	c.outputRates.Remember(dir, p.snap.Lead.OutputRate)
-	path := wslive.SnapshotPath(dir)
 	c.liveMu.Lock()
 	defer c.liveMu.Unlock()
 	prev, had := c.live[path]
