@@ -74,6 +74,11 @@ type proxyHost struct {
 	// exec is the daemon's hosted exec jobs, bound after StartDaemon; nil
 	// keeps every connection on the legacy exec path.
 	exec atomic.Pointer[execjob.Hosted]
+	// execReady, when set, is closed once the daemon has settled its hosted
+	// exec (bound, or unavailable): a cutover connection that arrives while the
+	// daemon is still starting waits for it (bounded), so its tool list already
+	// names the exec tools. nil never waits.
+	execReady <-chan struct{}
 	// cron is the daemon's scheduler, bound after StartDaemon; nil leaves
 	// the cron tool refusing as unavailable.
 	cron atomic.Pointer[wscron.Scheduler]
@@ -141,6 +146,45 @@ func (h *proxyHost) userCommandsFor(conversation string) func() mcp.UserCommandH
 			}
 		}
 		return h.userCommandsNow()
+	}
+}
+
+// execReadyWait bounds how long a cutover connection waits for the daemon's
+// hosted exec to settle at its start (it follows the store open and the
+// companion start, which can outlast the user commands' wait).
+var execReadyWait = 10 * time.Second
+
+// execFor returns the hosted exec lookup of one connection. The daemon accepts
+// MCP requests (rejoined workers reconnect) before it has bound its hosted exec;
+// a connection answered then would list no exec tools, and a client that caches
+// its first list keeps that gap for the connection's life. A cutover connection
+// bound to a conversation (the only kind that lists the exec tools, see
+// mcp.Server.execToolsListed) therefore waits, bounded by one deadline per
+// session and only inside its own lookup, never in Accept: the HTTP route builds
+// a session under a daemon-wide lock. Any other connection never waits, nor does
+// one whose hosted exec is already bound (a single atomic load).
+func (h *proxyHost) execFor(cutover bool) func() *execjob.Hosted {
+	deadline := time.Now().Add(execReadyWait)
+	return func() *execjob.Hosted {
+		if p := h.exec.Load(); p != nil || !cutover || h.execReady == nil {
+			return p
+		}
+		select {
+		case <-h.execReady:
+			return h.exec.Load()
+		default:
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return h.exec.Load()
+		}
+		wait := time.NewTimer(left)
+		defer wait.Stop()
+		select {
+		case <-h.execReady:
+		case <-wait.C:
+		}
+		return h.exec.Load()
 	}
 }
 
@@ -212,7 +256,7 @@ func (h *proxyHost) Accept(hello wsdashboard.ProxyHello) (wsdashboard.ProxySessi
 		}
 		// Only a token-resolved hello names its conversation: the binding
 		// that owns hosted exec jobs.
-		opts.Exec = h.exec.Load
+		opts.Exec = h.execFor(hello.ExecCutover != "" && hello.Conversation != "")
 		opts.EphemeralPool = h.ephemeralPool
 		opts.Cron = h.cron.Load
 		opts.UserCommands = h.userCommandsNow
