@@ -18,6 +18,9 @@
     const client = env.client || newClientID(win);
     let open = false;
     let timer = 0;
+    // refused latches once the route answers 401/403/404 (a remote viewer, or
+    // an older daemon): no further reports, so the console stays quiet.
+    let refused = false;
 
     function fetchImpl() {
       if (typeof env.fetch === "function") return env.fetch;
@@ -25,6 +28,7 @@
     }
 
     function post(isOpen, unloading) {
+      if (refused || env.skip?.()) return;
       const body = JSON.stringify({ open: isOpen, client });
       const nav = env.navigator || win?.navigator;
       if (unloading && nav && typeof nav.sendBeacon === "function") {
@@ -42,7 +46,14 @@
           body,
           keepalive: !!unloading
         });
-        if (res && typeof res.catch === "function") res.catch(() => {});
+        if (res && typeof res.then === "function") {
+          res.then(r => {
+            if (r && (r.status === 401 || r.status === 403 || r.status === 404)) {
+              refused = true;
+              stopHeartbeat();
+            }
+          }).catch(() => {});
+        }
       } catch (_) { /* best effort */ }
     }
 
@@ -95,7 +106,8 @@
   C.messengerPresenceReporter = messengerPresence;
   if (typeof window !== "undefined" && window.addEventListener) {
     C.messengerPresence = messengerPresence({
-      isOpen: () => !!window.WsCompanionMessenger?.isOpen?.()
+      isOpen: () => !!window.WsCompanionMessenger?.isOpen?.(),
+      skip: () => !!window.WsCompanionMessenger?.isBrainDenied?.()
     });
   }
 })(window.WsCompanion);

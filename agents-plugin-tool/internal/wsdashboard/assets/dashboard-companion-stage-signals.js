@@ -169,6 +169,11 @@
       S.unreadBadge.hidden = n <= 0;
       S.unreadBadge.textContent = n > 9 ? "9+" : (n > 0 ? String(n) : "");
       S.chatBtn.dataset.unread = n > 0 ? "1" : "0";
+      if (S.narrowBadge) {
+        S.narrowBadge.hidden = n <= 0;
+        S.narrowBadge.textContent = S.unreadBadge.textContent;
+      }
+      if (S.narrowBtn) S.narrowBtn.dataset.unread = S.chatBtn.dataset.unread;
     }
 
     function phoneState(snap) {

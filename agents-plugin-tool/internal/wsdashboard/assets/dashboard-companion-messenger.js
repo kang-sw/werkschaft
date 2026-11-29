@@ -647,7 +647,9 @@
         rotationMeta: next.rotationMeta && typeof next.rotationMeta === "object" ? next.rotationMeta : snapshot.rotationMeta
       };
       render();
-      if (openState && (snapshot.unreadClient || 0) > 0) {
+      // The legacy /phone/* routes exist only on a daemon without the Brain
+      // route (404): never call them in Brain, denied, or error states.
+      if (openState && brainLegacy && !brainMode && (snapshot.unreadClient || 0) > 0) {
         markRead();
       }
     }
@@ -707,22 +709,25 @@
     function applyBrainView() {
       if (!popup || !mounted) return;
       const activeBrain = isBrainActive();
+      // A refused or errored Brain shows only the retry panel: the legacy
+      // thread and composer would post to dead loopback-only /phone/* routes.
+      const blocked = !activeBrain && (brainDenied || !!brainError);
       const legacyStatus = activeBrain ? null : statusForSnapshot(snapshot);
       popup.dataset.mode = activeBrain ? "brain" : "legacy";
       if (brainWrap) brainWrap.hidden = !activeBrain;
       if (popoutBtn) popoutBtn.hidden = !activeBrain;
-      if (tier1Btn) tier1Btn.hidden = activeBrain;
-      if (tier1Strip && activeBrain) tier1Strip.hidden = true;
-      if (threadEl) threadEl.hidden = activeBrain;
+      if (tier1Btn) tier1Btn.hidden = activeBrain || blocked;
+      if (tier1Strip && (activeBrain || blocked)) tier1Strip.hidden = true;
+      if (threadEl) threadEl.hidden = activeBrain || blocked;
       if (typingEl) {
-        if (activeBrain) {
+        if (activeBrain || blocked) {
           typingEl.hidden = true;
         } else if (typingLabel && legacyStatus) {
           typingEl.hidden = !legacyStatus.typing;
           typingLabel.textContent = legacyStatus.typing;
         }
       }
-      if (composerEl) composerEl.hidden = activeBrain;
+      if (composerEl) composerEl.hidden = activeBrain || blocked;
       if (brainFallbackEl) {
         brainFallbackEl.hidden = activeBrain || !brainError;
         if (brainFallbackMsg && brainError) brainFallbackMsg.textContent = brainError;
@@ -743,16 +748,37 @@
       }
     }
 
-    async function ensureBrain() {
+    // ensureBrain shares one in-flight handshake; callers may await it.
+    let brainPending = null;
+    let brainDenied = false;
+    // brainLegacy is true only when the daemon genuinely lacks the Brain route
+    // (404); only then may the legacy /api/companion/phone/* routes run.
+    let brainLegacy = false;
+    const BRAIN_UNAVAILABLE = () => t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
+    function ensureBrain() {
+      if (!brainPending) brainPending = fetchBrain().finally(() => { brainPending = null; });
+      return brainPending;
+    }
+
+    async function fetchBrain() {
       const f = fetchImpl();
       if (!f || brainLoading) return;
       brainLoading = true;
       try {
         const res = await f("/api/companion/brain", { credentials: "same-origin" });
-        if (!res) return;
-        if (res.status === 404) {
+        brainLegacy = !!res && res.status === 404;
+        brainDenied = !!res && (res.status === 401 || res.status === 403);
+        if (brainLegacy) {
           brainMode = false;
           brainError = "";
+          applyBrainView();
+          return;
+        }
+        if (!res || brainDenied) {
+          // An unauthenticated or refused viewer sees the retry panel, never a
+          // silent switch to the loopback-only /api/companion/phone/* routes.
+          brainMode = false;
+          brainError = BRAIN_UNAVAILABLE();
           applyBrainView();
           return;
         }
@@ -768,13 +794,18 @@
           if (openState && !changed) syncBrainVisibility(true);
           return;
         }
-        if (data && (data.ready === false || data.error)) {
-          brainMode = false;
-          brainError = data.error || t("js.companion.messenger.brain_unavailable", "Companion Lead is unavailable — retry to reconnect.");
-          applyBrainView();
-        }
+        // 503 ({ready:false,error}), any other failure, or a body that is not a
+        // ready Brain: the retry panel, never the legacy routes.
+        brainMode = false;
+        brainError = (data && data.error) || BRAIN_UNAVAILABLE();
+        applyBrainView();
       } catch (_) {
-        // Legacy daemons or mocked fetch environments stay cleanly in fallback mode.
+        // A network error is a Brain error, not a legacy daemon.
+        brainLegacy = false;
+        brainDenied = false;
+        brainMode = false;
+        brainError = BRAIN_UNAVAILABLE();
+        applyBrainView();
       } finally {
         brainLoading = false;
       }
@@ -802,17 +833,23 @@
       popup.classList.remove("is-closed");
       popup.setAttribute("aria-hidden", "false");
       opts?.onOpenChange?.(true);
-      ensureBrain();
+      const handshake = ensureBrain();
       if (brainMode && brainFrame) {
         syncBrainVisibility(true);
       } else {
-        if (!fetchedOnce) fetchThread();
-        if ((snapshot.unreadClient || 0) > 0) markRead();
+        // The legacy thread loads only once the handshake proved the daemon
+        // has no Brain route (404): never alongside a Brain, and never after a
+        // refusal, a 503, or a network error.
+        handshake.then(() => {
+          if (!openState || brainMode || !brainLegacy) return;
+          if (!fetchedOnce) fetchThread();
+          if ((snapshot.unreadClient || 0) > 0) markRead();
+        });
       }
       render();
       applyBrainView();
       if (!brainMode && threadEl) threadEl.scrollTop = threadEl.scrollHeight;
-      if (!brainMode) inputEl?.focus?.();
+      if (!brainMode && !brainDenied && !brainError) inputEl?.focus?.();
       return true;
     }
 
@@ -952,6 +989,8 @@
       brainInfo = null;
       brainError = "";
       brainLoading = false;
+      brainDenied = false;
+      brainLegacy = false;
       mountedBrainRid = "";
       openState = false;
       mounted = false;
@@ -969,6 +1008,9 @@
       onBrainChanged,
       isOpen() { return openState; },
       isPinned() { return pinned; },
+      // True once the daemon refused this viewer the Brain (401/403): a remote
+      // viewer, whose loopback-only companion write routes answer 404.
+      isBrainDenied() { return brainDenied; },
       getState() { return { open: openState, pinned, tier1Open, brainMode, brainInfo, snapshot }; },
       computePopupRect
     };
