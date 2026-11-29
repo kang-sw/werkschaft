@@ -5,12 +5,40 @@
   // Reuses C.vrmStudio (bust framing + Dark/Light studio lighting + prop PMREM),
   // C.vrmCoLeadProps (smartphone & laptop props + calibration), C.vrmIk (2-bone
   // IK + Target Attach), and C.vrmClip (clip sampler + pose application).
-  // Runs on demand and pauses rAF after 2 s of idle when not playing.
+  // Renders strictly on demand: 1 frame per edit/resize, continuous rAF only
+  // during playback, active gizmo drag, or active camera orbit/damping.
 
   const DEG = Math.PI / 180;
   const BASE_FOV = 26;
-  const IDLE_PAUSE_MS = 2000;
   const SLOT_ASPECT = 240 / 280;
+  const ORBIT_DAMP_EPS_SQ = 1e-8;
+  const ZERO_EULER = Object.freeze([0, 0, 0]);
+  const NEUTRAL_POSE_ARGS = Object.freeze({
+    elapsed: 0, typingWeight: 0, glanceWeight: 0, sleepyWeight: 0,
+    reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0, headPitchCue: 0
+  });
+  const EXPR_ALIAS_MAP = Object.freeze({
+    happy: Object.freeze(["happy", "joy"]),
+    relaxed: Object.freeze(["relaxed", "fun"]),
+    sad: Object.freeze(["sad", "sorrow"]),
+    angry: Object.freeze(["angry"]),
+    surprised: Object.freeze(["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"]),
+    oo: Object.freeze(["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"]),
+    blink: Object.freeze(["blink"]),
+    half_lid: Object.freeze(["blink"]),
+    wink: Object.freeze(["blinkLeft", "Blink_L", "blinkRight", "Blink_R"]),
+    neutral: Object.freeze(["neutral"])
+  });
+  let cachedNeutralBase = null;
+
+  function getNeutralBaseTargets() {
+    if (!cachedNeutralBase) {
+      cachedNeutralBase = C.vrmCoLeadPose?.computeCoLeadTargets
+        ? C.vrmCoLeadPose.computeCoLeadTargets(NEUTRAL_POSE_ARGS)
+        : {};
+    }
+    return cachedNeutralBase;
+  }
 
   const BASE_BONES = [
     "hips", "spine", "chest", "upperChest", "neck", "head",
@@ -29,7 +57,6 @@
   };
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
-  function conjugateEuler(e, isVrm0) { return isVrm0 ? [-e[0], e[1], -e[2]] : [e[0], e[1], e[2]]; }
 
   function createStage(opts) {
     const canvas = opts.canvas;
@@ -66,8 +93,14 @@
     let isPlaying = false;
     let playingKind = "clip"; // "clip" | "vrma"
     let lastFrameAt = 0;
-    let activeUntil = 0;
     let rafId = 0;
+    let inLoop = false;
+    let renderRequested = false;
+    let orbitActive = false;
+    let orbitDamping = false;
+    let suppressOrbitEvents = false;
+    let vpWidth = 640;
+    let vpHeight = 480;
     let renderCount = 0;
     let disposed = false;
     let gizmoDragging = false;
@@ -91,18 +124,53 @@
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
     const disposables = [];
-    const scratchVec = { a: null, b: null, head: null, elbowL: null, elbowR: null };
-    let lastTethers = [];
+    const scratchVec = { a: null, b: null, head: null };
+    const scratchBone = [0, 0, 0];
+    const scratchHandL = [0, 0, 0];
+    const scratchHandR = [0, 0, 0];
+    const scratchToPt = [0, 0, 0];
+    const scratchSvgA = { x: 0, y: 0 };
+    const scratchSvgB = { x: 0, y: 0 };
+    const rigCtxHeadPos = [0, 1.45, 0];
+    const rigCtx = {
+      vrm: null,
+      THREE: null,
+      camera: null,
+      chains: armChains,
+      headPos: rigCtxHeadPos,
+      getPropAnchorWorld: (propId, anchor) => {
+        if (!props || !runtime) return null;
+        if (propId !== "smartphone" && propId !== "laptop") return null;
+        return props.getPropAnchorWorld(runtime.THREE, propId, anchor);
+      }
+    };
+    const poseTargets = Object.create(null);
+    for (const bone of POSE_BONES) poseTargets[bone] = [0, 0, 0];
+    const tetherPoolData = [];
+    const lastTethers = [];
+    const overlayState = {
+      mounted: false,
+      viewBox: "",
+      guideKey: "",
+      guideRect: null,
+      headroomLine: null,
+      guideText: null,
+      tetherNodes: [],
+      visibleTethers: 0
+    };
 
-    function markActive(ms) {
+    function requestRender() {
       if (disposed) return;
-      const until = performance.now() + (Number.isFinite(ms) ? ms : IDLE_PAUSE_MS);
-      if (until > activeUntil) activeUntil = until;
+      renderRequested = true;
       scheduleLoop();
     }
 
+    function markActive() {
+      requestRender();
+    }
+
     function scheduleLoop() {
-      if (disposed || rafId || (typeof document !== "undefined" && document.hidden)) return;
+      if (disposed || inLoop || rafId || (typeof document !== "undefined" && document.hidden)) return;
       lastFrameAt = performance.now();
       rafId = requestAnimationFrame(loop);
     }
@@ -127,7 +195,6 @@
       disposables.push(geo, mat);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.renderOrder = 20;
-      mesh.frustumCulled = false;
       return mesh;
     }
 
@@ -141,18 +208,18 @@
       const { THREE, OrbitControls, TransformControls } = runtime;
       scene = new THREE.Scene();
       const rect = viewportEl.getBoundingClientRect();
-      const w = Math.max(120, Math.round(rect.width || 640));
-      const h = Math.max(120, Math.round(rect.height || 480));
-      camera = new THREE.PerspectiveCamera(BASE_FOV, w / h, 0.05, 30);
+      vpWidth = Math.max(120, Math.round(rect.width || 640));
+      vpHeight = Math.max(120, Math.round(rect.height || 480));
+      camera = new THREE.PerspectiveCamera(BASE_FOV, vpWidth / vpHeight, 0.05, 30);
       camera.position.set(0, 1.38, 1.9);
 
-      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "default" });
+      renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, powerPreference: "high-performance" });
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.NoToneMapping;
       renderer.shadowMap.enabled = false;
       renderer.setClearColor(0x000000, 0);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h, false);
+      renderer.setSize(vpWidth, vpHeight, false);
 
       studioLighting = C.vrmStudio?.createStudioLighting?.({ THREE, scene, renderer }) || null;
       studioLighting?.applyTheme(theme);
@@ -164,8 +231,6 @@
       scratchVec.a = new THREE.Vector3();
       scratchVec.b = new THREE.Vector3();
       scratchVec.head = new THREE.Vector3();
-      scratchVec.elbowL = new THREE.Vector3();
-      scratchVec.elbowR = new THREE.Vector3();
 
       orbit = new OrbitControls(camera, canvas);
       orbit.enableDamping = true;
@@ -173,7 +238,23 @@
       orbit.minDistance = 0.45;
       orbit.maxDistance = 5.5;
       orbit.target.set(0, 1.36, 0);
-      orbit.addEventListener("change", () => markActive());
+      orbit.addEventListener("start", () => {
+        if (suppressOrbitEvents) return;
+        orbitActive = true;
+        orbitDamping = false;
+        scheduleLoop();
+      });
+      orbit.addEventListener("end", () => {
+        if (suppressOrbitEvents) return;
+        orbitActive = false;
+        orbitDamping = !!orbit?.enableDamping;
+        if (orbitDamping) scheduleLoop();
+      });
+      orbit.addEventListener("change", () => {
+        if (suppressOrbitEvents || inLoop) return;
+        if (!orbitActive && !orbitDamping && orbit?.enableDamping) orbitDamping = true;
+        requestRender();
+      });
 
       transform = new TransformControls(camera, canvas);
       transform.setMode("translate");
@@ -181,12 +262,13 @@
       transform.addEventListener("dragging-changed", ev => {
         gizmoDragging = !!ev.value;
         if (orbit) orbit.enabled = !gizmoDragging;
-        markActive();
+        opts.onGizmoDragState?.(gizmoDragging);
+        requestRender();
       });
       transform.addEventListener("objectChange", () => {
         if (!gizmoDragging) return;
         handleTransformDrag();
-        markActive();
+        requestRender();
       });
       // Three.js r169+ exposes TransformControls.getHelper() for scene attachment.
       const tcRoot = typeof transform.getHelper === "function" ? transform.getHelper() : transform;
@@ -214,18 +296,18 @@
 
       canvas.addEventListener("pointerdown", onCanvasPointerDown);
       if (typeof ResizeObserver === "function") {
-        resizeObserver = new ResizeObserver(() => resize());
+        resizeObserver = new ResizeObserver(entries => resize(entries && entries[0]));
         resizeObserver.observe(viewportEl);
       }
       document.addEventListener("visibilitychange", onVisibilityChange);
       syncGizmoAttachment();
-      markActive();
+      requestRender();
       return runtime;
     }
 
     function onVisibilityChange() {
       if (document.hidden) stopLoop();
-      else markActive();
+      else requestRender();
     }
 
     function onCanvasPointerDown(ev) {
@@ -243,25 +325,34 @@
         activeSide = meta.side;
         syncGizmoAttachment();
         opts.onGizmoSelect?.({ mode: activeMode, side: activeSide });
-        markActive();
+        requestRender();
       } else if (meta.gizmo === "look" || meta.gizmo === "prop") {
         activeMode = meta.gizmo;
         syncGizmoAttachment();
         opts.onGizmoSelect?.({ mode: activeMode, side: activeSide });
-        markActive();
+        requestRender();
       }
     }
 
-    function resize() {
+    function resize(entry) {
       if (!renderer || !camera || !viewportEl) return;
-      const rect = viewportEl.getBoundingClientRect();
-      const w = Math.max(120, Math.round(rect.width || 640));
-      const h = Math.max(120, Math.round(rect.height || 480));
+      const cr = entry?.contentRect;
+      let w, h;
+      if (cr && cr.width > 0 && cr.height > 0) {
+        w = Math.max(120, Math.round(cr.width));
+        h = Math.max(120, Math.round(cr.height));
+      } else {
+        const rect = viewportEl.getBoundingClientRect();
+        w = Math.max(120, Math.round(rect.width || 640));
+        h = Math.max(120, Math.round(rect.height || 480));
+      }
+      vpWidth = w;
+      vpHeight = h;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       renderer.setSize(w, h, false);
-      markActive();
+      requestRender();
     }
 
     function disposeVrmOnly() {
@@ -379,9 +470,8 @@
 
     function resetCamera() {
       if (!camera || !orbit || !viewportEl) return;
-      const rect = viewportEl.getBoundingClientRect();
-      const w = Math.max(120, Math.round(rect.width || 640));
-      const h = Math.max(120, Math.round(rect.height || 480));
+      const w = vpWidth;
+      const h = vpHeight;
       const refGuide = computeSlotGuideRect(w, h, 280);
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
       // Match camera distance to the 280px slot guide height so the avatar's bust
@@ -390,10 +480,13 @@
       camera.fov = BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
       orbit.target.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ);
-      orbit.update();
+      orbitActive = false;
+      orbitDamping = false;
+      suppressOrbitEvents = true;
+      try { orbit.update(); } finally { suppressOrbitEvents = false; }
       camera.updateProjectionMatrix();
       layoutProps();
-      markActive();
+      requestRender();
     }
 
     function layoutProps() {
@@ -479,7 +572,7 @@
       VRMUtils.rotateVRM0(loaded);
 
       disposeVrmOnly();
-      loaded.scene.traverse(o => { o.frustumCulled = false; });
+      loaded.scene.traverse(o => { if (o && o.isSkinnedMesh) o.frustumCulled = false; });
       scene.add(loaded.scene);
       vrm = loaded;
       isVrm0 = String(loaded.meta?.metaVersion ?? "") === "0";
@@ -563,39 +656,24 @@
 
     function applyNeutralRestPose() {
       if (!vrm?.humanoid) return;
-      const base = C.vrmCoLeadPose?.computeCoLeadTargets
-        ? C.vrmCoLeadPose.computeCoLeadTargets({
-          elapsed: 0, typingWeight: 0, glanceWeight: 0, sleepyWeight: 0,
-          reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0, headPitchCue: 0
-        })
-        : {};
-      for (const bone of POSE_BONES) {
+      const base = getNeutralBaseTargets();
+      const conjSign = isVrm0 ? -1 : 1;
+      for (let i = 0; i < POSE_BONES.length; i++) {
+        const bone = POSE_BONES[i];
         const node = vrm.humanoid.getNormalizedBoneNode(bone);
         if (!node) continue;
-        const t = base[bone] || [0, 0, 0];
-        const [x, y, z] = conjugateEuler(t, isVrm0);
-        node.rotation.set(x, y, z, "XYZ");
+        const t = base[bone] || ZERO_EULER;
+        node.rotation.set(conjSign * t[0], t[1], conjSign * t[2], "XYZ");
       }
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
     }
 
     function resolveExprAlias(key) {
-      const map = {
-        happy: ["happy", "joy"],
-        relaxed: ["relaxed", "fun"],
-        sad: ["sad", "sorrow"],
-        angry: ["angry"],
-        surprised: ["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"],
-        oo: ["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"],
-        blink: ["blink"],
-        half_lid: ["blink"],
-        wink: ["blinkLeft", "Blink_L", "blinkRight", "Blink_R"],
-        neutral: ["neutral"]
-      };
       if (exprAvailable.has(key)) return key;
-      const list = map[key] || [];
-      for (const c of list) if (exprAvailable.has(c)) return c;
+      const list = EXPR_ALIAS_MAP[key];
+      if (!list) return null;
+      for (let i = 0; i < list.length; i++) if (exprAvailable.has(list[i])) return list[i];
       return null;
     }
 
@@ -608,8 +686,9 @@
         if (kN) mgr.setValue(kN, 1);
         return;
       }
-      for (const [k, rawVal] of Object.entries(exprObj)) {
-        const val = clamp(Number(rawVal) || 0, 0, 1);
+      for (const k in exprObj) {
+        if (!Object.hasOwn(exprObj, k)) continue;
+        const val = clamp(Number(exprObj[k]) || 0, 0, 1);
         if (val <= 0.001) continue;
         if (k === "half_lid") {
           const kb = resolveExprAlias("blink");
@@ -621,50 +700,50 @@
       }
     }
 
-    function buildRigContext() {
+    function updateRigContext() {
       const headNode = vrm?.humanoid?.getNormalizedBoneNode("head");
-      let headPos = [framing.centerX, framing.headY, framing.headZ];
       if (headNode && scratchVec.head) {
         headNode.getWorldPosition(scratchVec.head);
-        headPos = [scratchVec.head.x, scratchVec.head.y, scratchVec.head.z];
+        rigCtxHeadPos[0] = scratchVec.head.x;
+        rigCtxHeadPos[1] = scratchVec.head.y;
+        rigCtxHeadPos[2] = scratchVec.head.z;
+      } else {
+        rigCtxHeadPos[0] = framing.centerX;
+        rigCtxHeadPos[1] = framing.headY;
+        rigCtxHeadPos[2] = framing.headZ;
       }
-      return {
-        vrm,
-        THREE: runtime?.THREE,
-        camera,
-        chains: armChains,
-        headPos,
-        getPropAnchorWorld: (propId, anchor) => {
-          if (!props || !runtime) return null;
-          if (propId !== "smartphone" && propId !== "laptop") return null;
-          return props.getPropAnchorWorld(runtime.THREE, propId, anchor);
-        }
-      };
+      rigCtx.vrm = vrm;
+      rigCtx.THREE = runtime?.THREE || null;
+      rigCtx.camera = camera;
+      rigCtx.chains = armChains;
+      return rigCtx;
     }
 
     function applyClipSample(sample, keyframe) {
       currentSample = sample || null;
       currentKeyframe = keyframe || null;
       if (!vrm || !runtime || !sample || playingKind === "vrma") return;
-      const targets = Object.create(null);
-      // Seed relaxed base so untouched bones stay natural.
-      const base = C.vrmCoLeadPose?.computeCoLeadTargets
-        ? C.vrmCoLeadPose.computeCoLeadTargets({
-          elapsed: 0, typingWeight: 0, glanceWeight: 0, sleepyWeight: 0,
-          reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0, headPitchCue: 0
-        })
-        : {};
-      for (const bone of POSE_BONES) targets[bone] = (base[bone] || [0, 0, 0]).slice();
+      // Seed relaxed base into reused poseTargets so untouched bones stay natural without GC churn.
+      const base = getNeutralBaseTargets();
+      for (let i = 0; i < POSE_BONES.length; i++) {
+        const bone = POSE_BONES[i];
+        const src = base[bone] || ZERO_EULER;
+        const dst = poseTargets[bone];
+        dst[0] = src[0];
+        dst[1] = src[1];
+        dst[2] = src[2];
+      }
 
-      const rigCtx = buildRigContext();
-      const res = C.vrmClip?.applySampleToTargets?.(sample, targets, 1, rigCtx);
+      const ctx = updateRigContext();
+      const res = C.vrmClip?.applySampleToTargets?.(sample, poseTargets, 1, ctx);
+      const conjSign = isVrm0 ? -1 : 1;
 
-      for (const bone of POSE_BONES) {
+      for (let i = 0; i < POSE_BONES.length; i++) {
+        const bone = POSE_BONES[i];
         const node = vrm.humanoid?.getNormalizedBoneNode(bone);
         if (!node) continue;
-        const t = targets[bone] || [0, 0, 0];
-        const [x, y, z] = conjugateEuler(t, isVrm0);
-        node.rotation.set(x, y, z, "XYZ");
+        const t = poseTargets[bone] || ZERO_EULER;
+        node.rotation.set(conjSign * t[0], t[1], conjSign * t[2], "XYZ");
       }
 
       // Apply gaze / lookAt target.
@@ -673,9 +752,9 @@
         const pitch = res && Number.isFinite(res.eyePitch) ? -res.eyePitch : ((sample.head?.pitch_deg || 0) * DEG * 0.45);
         const dist = 1.4;
         lookTarget.position.set(
-          rigCtx.headPos[0] + Math.sin(yaw) * dist,
-          rigCtx.headPos[1] - Math.sin(pitch) * dist,
-          rigCtx.headPos[2] + Math.cos(yaw) * dist
+          ctx.headPos[0] + Math.sin(yaw) * dist,
+          ctx.headPos[1] - Math.sin(pitch) * dist,
+          ctx.headPos[2] + Math.cos(yaw) * dist
         );
       }
 
@@ -683,32 +762,50 @@
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
 
-      // Compute active Target Attach tether endpoints for SVG overlay.
-      lastTethers = [];
+      // Compute active Target Attach tether endpoints for SVG overlay using pooled entries.
+      lastTethers.length = 0;
       if (sample.target_attach && C.vrmIk) {
-        const slotOrigin = {
-          gaze: rigCtx.headPos,
-          head: rigCtx.headPos,
-          hand_l: boneWorld("leftHand"),
-          hand_r: boneWorld("rightHand")
-        };
-        for (const [slot, spec] of Object.entries(sample.target_attach)) {
-          const resolved = C.vrmIk.resolveTargetAttach(spec, rigCtx);
-          if (resolved && slotOrigin[slot]) {
-            lastTethers.push({ slot, space: resolved.space, from: slotOrigin[slot], to: [resolved.x, resolved.y, resolved.z] });
+        const handL = boneWorldInto("leftHand", scratchHandL);
+        const handR = boneWorldInto("rightHand", scratchHandR);
+        let tIdx = 0;
+        for (const slot in sample.target_attach) {
+          if (!Object.hasOwn(sample.target_attach, slot)) continue;
+          const origin = (slot === "gaze" || slot === "head")
+            ? ctx.headPos
+            : (slot === "hand_l" ? handL : (slot === "hand_r" ? handR : null));
+          if (!origin) continue;
+          const resolved = C.vrmIk.resolveTargetAttach(sample.target_attach[slot], ctx);
+          if (!resolved) continue;
+          let entry = tetherPoolData[tIdx];
+          if (!entry) {
+            entry = { slot: "", space: "", from: [0, 0, 0], to: [0, 0, 0] };
+            tetherPoolData[tIdx] = entry;
           }
+          entry.slot = slot;
+          entry.space = resolved.space;
+          entry.from[0] = origin[0]; entry.from[1] = origin[1]; entry.from[2] = origin[2];
+          entry.to[0] = resolved.x; entry.to[1] = resolved.y; entry.to[2] = resolved.z;
+          lastTethers.push(entry);
+          tIdx++;
         }
       }
 
       if (!gizmoDragging) syncGizmoPositions();
-      markActive();
+      requestRender();
     }
 
-    function boneWorld(name) {
+    function boneWorldInto(name, out) {
       const node = vrm?.humanoid?.getNormalizedBoneNode(name);
       if (!node || !scratchVec.a) return null;
       node.getWorldPosition(scratchVec.a);
-      return [scratchVec.a.x, scratchVec.a.y, scratchVec.a.z];
+      out[0] = scratchVec.a.x;
+      out[1] = scratchVec.a.y;
+      out[2] = scratchVec.a.z;
+      return out;
+    }
+
+    function boneWorld(name) {
+      return boneWorldInto(name, scratchBone);
     }
 
     function syncGizmoPositions() {
@@ -807,113 +904,210 @@
       }
     }
 
-    function projectToSvg(pt, w, h) {
+    function projectToSvg(pt, w, h, out) {
       if (!pt || !camera || !scratchVec.b) return null;
       scratchVec.b.set(pt[0], pt[1], pt[2]).project(camera);
       if (scratchVec.b.z > 1) return null;
-      return { x: (scratchVec.b.x + 1) * 0.5 * w, y: (1 - scratchVec.b.y) * 0.5 * h };
+      out.x = (scratchVec.b.x + 1) * 0.5 * w;
+      out.y = (1 - scratchVec.b.y) * 0.5 * h;
+      return out;
+    }
+
+    function ensureOverlayGuide(ns) {
+      if (overlayState.mounted) return true;
+      if (typeof overlaySvg.appendChild !== "function" || typeof document === "undefined" || typeof document.createElementNS !== "function") {
+        return false;
+      }
+      const mk = (tag, attrs) => {
+        const node = document.createElementNS(ns, tag);
+        for (const k in attrs) if (Object.hasOwn(attrs, k)) node.setAttribute(k, String(attrs[k]));
+        overlaySvg.appendChild(node);
+        return node;
+      };
+      overlayState.guideRect = mk("rect", { rx: 12, fill: "none", "stroke-width": 1.25, "stroke-dasharray": "5 5" });
+      overlayState.headroomLine = mk("line", { "stroke-width": 1, "stroke-dasharray": "3 4" });
+      overlayState.guideText = mk("text", { "font-size": 10, "font-family": "ui-monospace, monospace", "font-weight": 700 });
+      overlayState.mounted = true;
+      return true;
     }
 
     function drawOverlay() {
       if (!overlaySvg || !viewportEl) return;
-      const rect = viewportEl.getBoundingClientRect();
-      const w = Math.max(120, Math.round(rect.width || 640));
-      const h = Math.max(120, Math.round(rect.height || 480));
-      overlaySvg.setAttribute("viewBox", "0 0 " + w + " " + h);
+      const w = vpWidth;
+      const h = vpHeight;
+      const vb = "0 0 " + w + " " + h;
+      if (vb !== overlayState.viewBox) {
+        overlayState.viewBox = vb;
+        overlaySvg.setAttribute("viewBox", vb);
+      }
       const ns = "http://www.w3.org/2000/svg";
-      const frag = document.createDocumentFragment();
-      const mk = (tag, attrs, text) => {
-        const el = document.createElementNS(ns, tag);
-        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
-        if (text) el.textContent = text;
-        return el;
-      };
+      if (!ensureOverlayGuide(ns)) return;
 
-      // Companion slot framing guide (220 / 280 / 360px proportional to studio viewport).
-      const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
-      const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
-      const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
-      const headroomY = Math.round(sy + sh * 0.12);
+      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme;
+      if (guideKey !== overlayState.guideKey) {
+        overlayState.guideKey = guideKey;
+        const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
+        const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
+        const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
+        const headroomY = Math.round(sy + sh * 0.12);
 
-      frag.appendChild(mk("rect", {
-        x: sx, y: sy, width: sw, height: sh, rx: 12,
-        fill: "none", stroke, "stroke-width": 1.25, "stroke-dasharray": "5 5"
-      }));
-      // 12% headroom calibration line
-      frag.appendChild(mk("line", {
-        x1: sx + 8, y1: headroomY, x2: sx + sw - 8, y2: headroomY,
-        stroke: accent, "stroke-width": 1, "stroke-dasharray": "3 4"
-      }));
-      frag.appendChild(mk("text", {
-        x: sx + 6, y: Math.max(14, sy - 6), fill: stroke, "font-size": 10, "font-family": "ui-monospace, monospace", "font-weight": 700
-      }, "SLOT " + slotPx + "px · 12% HEADROOM"));
+        const gr = overlayState.guideRect;
+        gr.setAttribute("x", String(sx));
+        gr.setAttribute("y", String(sy));
+        gr.setAttribute("width", String(sw));
+        gr.setAttribute("height", String(sh));
+        gr.setAttribute("stroke", stroke);
 
-      // Target Attach tether lines
-      for (const t of lastTethers) {
-        const a = projectToSvg(t.from, w, h);
-        // A camera target sits on the camera's own z=0 plane (projection singularity);
-        // place its visual marker cleanly 36% along the ray toward the camera instead.
-        const toPt = t.space === "camera"
-          ? [t.from[0] + (t.to[0] - t.from[0]) * 0.36, t.from[1] + (t.to[1] - t.from[1]) * 0.36 + 0.08, t.from[2] + (t.to[2] - t.from[2]) * 0.36]
-          : t.to;
-        const b = projectToSvg(toPt, w, h);
-        if (!a || !b) continue;
-        const col = t.slot.startsWith("hand") ? (theme === "light" ? "#0e7a83" : "#5fd0e0") : (theme === "light" ? "#6a4fc4" : "#b7a5f5");
-        frag.appendChild(mk("line", {
-          x1: a.x.toFixed(1), y1: a.y.toFixed(1), x2: b.x.toFixed(1), y2: b.y.toFixed(1),
-          stroke: col, "stroke-width": 1.6, "stroke-dasharray": "4 3"
-        }));
-        frag.appendChild(mk("circle", { cx: b.x.toFixed(1), cy: b.y.toFixed(1), r: 4.5, fill: col }));
-        const halo = theme === "light" ? "rgba(246,245,241,0.92)" : "rgba(17,18,22,0.88)";
-        frag.appendChild(mk("text", {
-          x: (b.x + 8).toFixed(1), y: (b.y + 3).toFixed(1), fill: col,
-          stroke: halo, "stroke-width": 3, "stroke-linejoin": "round", "paint-order": "stroke",
-          "font-size": 10, "font-family": "ui-monospace, monospace", "font-weight": 700
-        }, t.slot + " → " + t.space));
+        const hl = overlayState.headroomLine;
+        hl.setAttribute("x1", String(sx + 8));
+        hl.setAttribute("y1", String(headroomY));
+        hl.setAttribute("x2", String(sx + sw - 8));
+        hl.setAttribute("y2", String(headroomY));
+        hl.setAttribute("stroke", accent);
+
+        const gt = overlayState.guideText;
+        gt.setAttribute("x", String(sx + 6));
+        gt.setAttribute("y", String(Math.max(14, sy - 6)));
+        gt.setAttribute("fill", stroke);
+        gt.textContent = "SLOT " + slotPx + "px · 12% HEADROOM";
       }
 
-      overlaySvg.replaceChildren(frag);
+      if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;
+
+      const halo = theme === "light" ? "rgba(246,245,241,0.92)" : "rgba(17,18,22,0.88)";
+      let used = 0;
+      for (let i = 0; i < lastTethers.length; i++) {
+        const t = lastTethers[i];
+        const a = projectToSvg(t.from, w, h, scratchSvgA);
+        let toPt = t.to;
+        if (t.space === "camera") {
+          scratchToPt[0] = t.from[0] + (t.to[0] - t.from[0]) * 0.36;
+          scratchToPt[1] = t.from[1] + (t.to[1] - t.from[1]) * 0.36 + 0.08;
+          scratchToPt[2] = t.from[2] + (t.to[2] - t.from[2]) * 0.36;
+          toPt = scratchToPt;
+        }
+        const b = projectToSvg(toPt, w, h, scratchSvgB);
+        if (!a || !b) continue;
+
+        let slot = overlayState.tetherNodes[used];
+        if (!slot) {
+          const line = document.createElementNS(ns, "line");
+          line.setAttribute("stroke-width", "1.6");
+          line.setAttribute("stroke-dasharray", "4 3");
+          const circle = document.createElementNS(ns, "circle");
+          circle.setAttribute("r", "4.5");
+          const text = document.createElementNS(ns, "text");
+          text.setAttribute("stroke-width", "3");
+          text.setAttribute("stroke-linejoin", "round");
+          text.setAttribute("paint-order", "stroke");
+          text.setAttribute("font-size", "10");
+          text.setAttribute("font-family", "ui-monospace, monospace");
+          text.setAttribute("font-weight", "700");
+          overlaySvg.appendChild(line);
+          overlaySvg.appendChild(circle);
+          overlaySvg.appendChild(text);
+          slot = { line, circle, text, active: true, key: "" };
+          overlayState.tetherNodes[used] = slot;
+        }
+        const ax = a.x.toFixed(1), ay = a.y.toFixed(1);
+        const bx = b.x.toFixed(1), by = b.y.toFixed(1);
+        const tx = (b.x + 8).toFixed(1), ty = (b.y + 3).toFixed(1);
+        const col = t.slot.startsWith("hand") ? (theme === "light" ? "#0e7a83" : "#5fd0e0") : (theme === "light" ? "#6a4fc4" : "#b7a5f5");
+        const label = t.slot + " → " + t.space;
+        const key = ax + "," + ay + "," + bx + "," + by + "," + col + "," + halo + "," + label;
+        if (!slot.active) {
+          slot.line.setAttribute("display", "");
+          slot.circle.setAttribute("display", "");
+          slot.text.setAttribute("display", "");
+          slot.active = true;
+        }
+        if (slot.key !== key) {
+          slot.key = key;
+          slot.line.setAttribute("x1", ax);
+          slot.line.setAttribute("y1", ay);
+          slot.line.setAttribute("x2", bx);
+          slot.line.setAttribute("y2", by);
+          slot.line.setAttribute("stroke", col);
+          slot.circle.setAttribute("cx", bx);
+          slot.circle.setAttribute("cy", by);
+          slot.circle.setAttribute("fill", col);
+          slot.text.setAttribute("x", tx);
+          slot.text.setAttribute("y", ty);
+          slot.text.setAttribute("fill", col);
+          slot.text.setAttribute("stroke", halo);
+          if (slot.text.textContent !== label) slot.text.textContent = label;
+        }
+        used++;
+      }
+      for (let i = used; i < overlayState.tetherNodes.length; i++) {
+        const slot = overlayState.tetherNodes[i];
+        if (slot.active) {
+          slot.line.setAttribute("display", "none");
+          slot.circle.setAttribute("display", "none");
+          slot.text.setAttribute("display", "none");
+          slot.active = false;
+        }
+      }
+      overlayState.visibleTethers = used;
     }
 
     function loop(now) {
       rafId = 0;
       if (disposed || !renderer || !scene || !camera) return;
-      const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
-      lastFrameAt = now;
+      inLoop = true;
+      try {
+        const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameAt) / 1000));
+        lastFrameAt = now;
 
-      if (orbit) orbit.update();
-      if (isPlaying) {
-        if (playingKind === "vrma" && mixer && vrm) {
-          const speed = opts.getSpeed ? opts.getSpeed() : 1;
-          if (activeVrmaAction) {
-            if (activeVrmaAction.paused) activeVrmaAction.paused = false;
-            mixer.update(dt * speed);
-            vrm.update(dt);
-            const dur = Math.max(0.01, Number(activeVrmaClip?.duration) || 1);
-            const curT = Number.isFinite(activeVrmaAction.time) ? activeVrmaAction.time : 0;
-            const notRunning = typeof activeVrmaAction.isRunning === "function" && !activeVrmaAction.isRunning();
-            const finished = !activeVrmaLoop && (notRunning || curT >= dur - 1e-4);
-            const reportedT = finished ? dur : (activeVrmaLoop ? (((curT % dur) + dur) % dur) : clamp(curT, 0, dur));
-            if (finished) {
-              isPlaying = false;
-              activeUntil = 0;
-              syncGizmoAttachment(false);
+        if (orbit && (orbitActive || orbitDamping)) {
+          const cp = camera.position;
+          const tp = orbit.target;
+          const px = cp.x, py = cp.y, pz = cp.z;
+          const tx = tp.x, ty = tp.y, tz = tp.z;
+          orbit.update();
+          if (!orbitActive && orbitDamping) {
+            const dx = cp.x - px, dy = cp.y - py, dz = cp.z - pz;
+            const dtx = tp.x - tx, dty = tp.y - ty, dtz = tp.z - tz;
+            if (dx * dx + dy * dy + dz * dz + dtx * dtx + dty * dty + dtz * dtz < ORBIT_DAMP_EPS_SQ) {
+              orbitDamping = false;
             }
-            opts.onPlayStep?.(reportedT, finished, "vrma");
-          } else {
-            isPlaying = false;
-            activeUntil = 0;
-            opts.onPlayStep?.(0, true, "vrma");
           }
-        } else {
-          opts.onPlayStep?.(dt);
         }
+        if (isPlaying) {
+          if (playingKind === "vrma" && mixer && vrm) {
+            const speed = opts.getSpeed ? opts.getSpeed() : 1;
+            if (activeVrmaAction) {
+              if (activeVrmaAction.paused) activeVrmaAction.paused = false;
+              mixer.update(dt * speed);
+              vrm.update(dt);
+              const dur = Math.max(0.01, Number(activeVrmaClip?.duration) || 1);
+              const curT = Number.isFinite(activeVrmaAction.time) ? activeVrmaAction.time : 0;
+              const notRunning = typeof activeVrmaAction.isRunning === "function" && !activeVrmaAction.isRunning();
+              const finished = !activeVrmaLoop && (notRunning || curT >= dur - 1e-4);
+              const reportedT = finished ? dur : (activeVrmaLoop ? (((curT % dur) + dur) % dur) : clamp(curT, 0, dur));
+              if (finished) {
+                isPlaying = false;
+                syncGizmoAttachment(false);
+              }
+              opts.onPlayStep?.(reportedT, finished, "vrma");
+            } else {
+              isPlaying = false;
+              opts.onPlayStep?.(0, true, "vrma");
+            }
+          } else {
+            opts.onPlayStep?.(dt);
+          }
+        }
+        renderRequested = false;
+        renderer.render(scene, camera);
+        drawOverlay();
+        renderCount++;
+      } finally {
+        inLoop = false;
       }
-      renderer.render(scene, camera);
-      drawOverlay();
-      renderCount++;
 
-      if (isPlaying || now < activeUntil) {
+      if (!rafId && !disposed && !(typeof document !== "undefined" && document.hidden) &&
+          (isPlaying || gizmoDragging || orbitActive || orbitDamping || renderRequested)) {
         rafId = requestAnimationFrame(loop);
       }
     }
@@ -956,8 +1150,8 @@
             activeVrmaAction.play?.();
           }
         }
-        if (wasPlaying !== isPlaying) syncGizmoAttachment(isPlaying);
-        if (isPlaying) markActive();
+        if (wasPlaying !== isPlaying) syncGizmoAttachment(true);
+        if (isPlaying) requestRender();
       },
       seekVrma(timeSec) {
         if (activeVrmaAction && mixer && vrm) {

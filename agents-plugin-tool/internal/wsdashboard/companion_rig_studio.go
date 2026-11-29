@@ -33,6 +33,7 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
+	"dashboard-companion-rig-studio-history.js",
 	"dashboard-companion-rig-studio-timeline.js",
 	"dashboard-companion-rig-studio-inspector.js",
 	"dashboard-companion-rig-studio.js",

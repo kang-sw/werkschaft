@@ -26,6 +26,7 @@
     el,
     ui,
     state,
+    history,
     getSelectedItem,
     customActionsList,
     syncTopBar,
@@ -34,11 +35,65 @@
     renderRail,
     renderTimeline,
     makeSlider,
+    formatVal,
     ensureKf,
     renderInspectorHeader
   } = S;
 
+  const liveSliders = new Map();
+  const registerLive = (key, binding) => liveSliders.set(key, binding);
+
+  function setLiveSlider(key, val) {
+    const b = liveSliders.get(key);
+    if (!b) return;
+    const n = Number(val) || 0;
+    const formatted = formatVal(n, b.step, b.unit);
+    if (b.lastFormatted === formatted) return;
+    b.lastFormatted = formatted;
+    b.inp.value = String(n);
+    b.out.textContent = formatted;
+  }
+
+  function syncInspectorValues() {
+    if (state.inspectorTab !== "rig") return;
+    const item = getSelectedItem();
+    if (item && item.kind === "clip" && item.clip) {
+      const kf = ensureKf(item);
+      if (kf) {
+        if (kf.head) {
+          setLiveSlider("head.yaw_deg", kf.head.yaw_deg || 0);
+          setLiveSlider("head.pitch_deg", kf.head.pitch_deg || 0);
+          setLiveSlider("head.roll_deg", kf.head.roll_deg || 0);
+          setLiveSlider("head.lean_deg", kf.head.lean_deg || 0);
+          setLiveSlider("head.turn_deg", kf.head.turn_deg || 0);
+        }
+        const hand = kf.hands?.[state.handSide];
+        if (hand) {
+          if (Array.isArray(hand.ik)) {
+            for (let i = 0; i < 3; i++) setLiveSlider("ik." + i, hand.ik[i] || 0);
+          }
+          if (Array.isArray(hand.pole)) {
+            for (let i = 0; i < 3; i++) setLiveSlider("pole." + i, hand.pole[i] || 0);
+          }
+        }
+      }
+    }
+    if (state.propId !== "none") {
+      const cal = state.calibration?.props?.[state.propId];
+      if (cal) {
+        if (Array.isArray(cal.offset)) {
+          for (let i = 0; i < 3; i++) setLiveSlider("prop.offset." + i, cal.offset[i] || 0);
+        }
+        if (Array.isArray(cal.rotation_deg)) {
+          for (let i = 0; i < 3; i++) setLiveSlider("prop.rot." + i, cal.rotation_deg[i] || 0);
+        }
+        if (Number.isFinite(cal.scale)) setLiveSlider("prop.scale", cal.scale);
+      }
+    }
+  }
+
   function renderInspector() {
+    liveSliders.clear();
     const item = getSelectedItem();
     renderInspectorHeader(item);
     ui.inspBody.replaceChildren();
@@ -59,13 +114,15 @@
           btn.type = "button";
           btn.id = "btnCreateOverride";
           btn.addEventListener("click", () => {
-            const clip = makeDefaultClip(item.key);
-            item.kind = "clip";
-            item.file = "clips/" + item.key + ".clip.json";
-            item.clip = clip;
-            item.loop = clip.loop;
-            item.duration_s = clip.duration_s;
-            item.dirty = true;
+            history.runTx({ kind: "item", key: item.key }, () => {
+              const clip = makeDefaultClip(item.key);
+              item.kind = "clip";
+              item.file = "clips/" + item.key + ".clip.json";
+              item.clip = clip;
+              item.loop = clip.loop;
+              item.duration_s = clip.duration_s;
+              history.syncItemDirty(item);
+            });
             renderRail(); renderTimeline(); renderInspector(); renderExpoStrip(); syncTopBar(); evaluateCurrentPose();
           });
           return btn;
@@ -88,6 +145,7 @@
 
     const kf = ensureKf(item);
     if (!kf) return;
+    const itemTx = () => ({ kind: "item", key: item.key });
 
     // 1. Keyframe label & easing
     {
@@ -100,17 +158,21 @@
       lblInp.value = kf.label || "";
       lblInp.placeholder = "label";
       lblInp.addEventListener("input", () => {
+        history.touchDebouncedTx({ kind: "item", key: item.key, fieldTag: "kf_label:" + state.selectedKfIdx });
         kf.label = lblInp.value;
-        item.dirty = true;
+        history.syncItemDirty(item);
         renderTimeline(); syncTopBar();
       });
+      lblInp.addEventListener("blur", () => history.flushPendingTx());
       const chips = el("div", "rs-chips");
       for (const ez of EASING_OPTIONS) {
         const c = el("button", "rs-chip" + ((kf.easing || "ease_in_out") === ez ? " on" : ""), ez);
         c.type = "button";
         c.addEventListener("click", () => {
-          kf.easing = ez;
-          item.dirty = true;
+          history.runTx({ kind: "item", key: item.key }, () => {
+            kf.easing = ez;
+            history.syncItemDirty(item);
+          });
           renderInspector(); syncTopBar(); evaluateCurrentPose();
         });
         chips.appendChild(c);
@@ -128,8 +190,8 @@
         ["lean_deg", "Lean", -20, 20], ["turn_deg", "Turn", -30, 30]
       ]) {
         sec.appendChild(makeSlider(lbl, kf.head[k] || 0, lo, hi, 1, "°", v => {
-          kf.head[k] = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-        }));
+          kf.head[k] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        }, { liveKey: "head." + k, registerLive, txSlice: itemTx }));
       }
       ui.inspBody.appendChild(sec);
     }
@@ -157,13 +219,13 @@
       if (!Array.isArray(hand.pole)) hand.pole = [state.handSide === "left" ? 0.3 : -0.3, -0.4, -0.85];
       ["X", "Y", "Z"].forEach((ax, i) => {
         sec.appendChild(makeSlider("IK " + ax, hand.ik[i], -1.2, 1.2, 0.01, "", v => {
-          hand.ik[i] = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-        }));
+          hand.ik[i] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        }, { liveKey: "ik." + i, registerLive, txSlice: itemTx }));
       });
       ["X", "Y", "Z"].forEach((ax, i) => {
         sec.appendChild(makeSlider("Pole " + ax, hand.pole[i], -1, 1, 0.05, "", v => {
-          hand.pole[i] = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-        }));
+          hand.pole[i] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        }, { liveKey: "pole." + i, registerLive, txSlice: itemTx }));
       });
       ui.inspBody.appendChild(sec);
     }
@@ -188,20 +250,22 @@
           sel.appendChild(o);
         }
         sel.addEventListener("change", () => {
-          if (!kf.target_attach) kf.target_attach = {};
-          if (sel.value === "free") {
-            delete kf.target_attach[slot];
-            if (!Object.keys(kf.target_attach).length) delete kf.target_attach;
-          } else {
-            kf.target_attach[slot] = {
-              space: sel.value,
-              weight: Number.isFinite(spec.weight) ? spec.weight : 1,
-              offset: Array.isArray(spec.offset) ? spec.offset.slice(0, 3) : [0, 0, 0]
-            };
-            if (sel.value.startsWith("prop:smartphone")) applyProp("smartphone");
-            else if (sel.value.startsWith("prop:laptop")) applyProp("laptop");
-          }
-          item.dirty = true;
+          history.runTx({ kind: "item", key: item.key }, () => {
+            if (!kf.target_attach) kf.target_attach = {};
+            if (sel.value === "free") {
+              delete kf.target_attach[slot];
+              if (!Object.keys(kf.target_attach).length) delete kf.target_attach;
+            } else {
+              kf.target_attach[slot] = {
+                space: sel.value,
+                weight: Number.isFinite(spec.weight) ? spec.weight : 1,
+                offset: Array.isArray(spec.offset) ? spec.offset.slice(0, 3) : [0, 0, 0]
+              };
+            }
+            history.syncItemDirty(item);
+          });
+          if (sel.value.startsWith("prop:smartphone")) applyProp("smartphone");
+          else if (sel.value.startsWith("prop:laptop")) applyProp("laptop");
           renderInspector(); syncTopBar(); evaluateCurrentPose();
         });
         head.appendChild(sel);
@@ -212,14 +276,14 @@
           const wVal = Number.isFinite(spec.weight) ? spec.weight : 1;
           const off = Array.isArray(spec.offset) ? spec.offset : [0, 0, 0];
           body.appendChild(makeSlider("Weight", wVal, 0, 1, 0.05, "", v => {
-            kf.target_attach[slot].weight = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-          }));
+            kf.target_attach[slot].weight = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          }, { txSlice: itemTx }));
           ["Off X", "Off Y", "Off Z"].forEach((lbl, i) => {
             body.appendChild(makeSlider(lbl, off[i] || 0, -0.5, 0.5, 0.01, "m", v => {
               if (!Array.isArray(kf.target_attach[slot].offset)) kf.target_attach[slot].offset = [0, 0, 0];
               kf.target_attach[slot].offset[i] = v;
-              item.dirty = true; syncTopBar(); evaluateCurrentPose();
-            }));
+              history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+            }, { txSlice: itemTx }));
           });
           card.appendChild(body);
         }
@@ -240,19 +304,21 @@
         const c = el("button", "rs-chip" + (hand.fingers.preset === pn && !hand.fingers.curl ? " on" : ""), pn);
         c.type = "button";
         c.addEventListener("click", () => {
-          hand.fingers = { preset: pn };
-          item.dirty = true;
+          history.runTx({ kind: "item", key: item.key }, () => {
+            hand.fingers = { preset: pn };
+            history.syncItemDirty(item);
+          });
           renderInspector(); syncTopBar(); evaluateCurrentPose();
         });
         chips.appendChild(c);
       }
       sec.appendChild(chips);
       sec.appendChild(makeSlider("ThumbOpp", resolved.thumb_opp, -0.5, 1.5, 0.05, "", v => {
-        hand.fingers.thumb_opp = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-      }));
+        hand.fingers.thumb_opp = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+      }, { txSlice: itemTx }));
       sec.appendChild(makeSlider("Spread", resolved.spread, -0.3, 0.5, 0.02, "", v => {
-        hand.fingers.spread = v; item.dirty = true; syncTopBar(); evaluateCurrentPose();
-      }));
+        hand.fingers.spread = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+      }, { txSlice: itemTx }));
       FINGER_DIGIT_LABELS.forEach((digit, dIdx) => {
         const avg = (resolved.curl[dIdx * 3] + resolved.curl[dIdx * 3 + 1] + resolved.curl[dIdx * 3 + 2]) / 3;
         sec.appendChild(makeSlider(digit, avg, -0.3, 1.6, 0.05, "", v => {
@@ -263,8 +329,8 @@
           nextCurl[dIdx * 3 + 1] = Number(Math.min(1.8, v * 1.05).toFixed(2));
           nextCurl[dIdx * 3 + 2] = Number(Math.min(1.8, v * 0.65).toFixed(2));
           hand.fingers.curl = nextCurl;
-          item.dirty = true; syncTopBar(); evaluateCurrentPose();
-        }));
+          history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        }, { txSlice: itemTx }));
       });
       ui.inspBody.appendChild(sec);
     }
@@ -279,9 +345,11 @@
         const c = el("button", "rs-chip" + (active ? " on" : ""), ex);
         c.type = "button";
         c.addEventListener("click", () => {
-          if (active) delete kf.expression[ex];
-          else if (Object.keys(kf.expression).length < 8) kf.expression[ex] = 0.8;
-          item.dirty = true;
+          history.runTx({ kind: "item", key: item.key }, () => {
+            if (active) delete kf.expression[ex];
+            else if (Object.keys(kf.expression).length < 8) kf.expression[ex] = 0.8;
+            history.syncItemDirty(item);
+          });
           renderInspector(); syncTopBar(); evaluateCurrentPose();
         });
         chips.appendChild(c);
@@ -291,8 +359,8 @@
         sec.appendChild(makeSlider(k, v, 0, 1, 0.05, "", nv => {
           if (nv <= 0.001) delete kf.expression[k];
           else kf.expression[k] = nv;
-          item.dirty = true; syncTopBar(); evaluateCurrentPose();
-        }));
+          history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        }, { txSlice: itemTx }));
       }
       ui.inspBody.appendChild(sec);
     }
@@ -312,19 +380,20 @@
     const cal = state.calibration.props[state.propId];
     if (!Array.isArray(cal.offset)) cal.offset = [0, 0, 0];
     if (!Array.isArray(cal.rotation_deg)) cal.rotation_deg = [0, 0, 0];
+    const calTx = () => ({ kind: "calibration" });
     const onCal = () => {
-      state.calibrationDirty = true;
+      history.syncCalibrationDirty();
       S.stage?.setCalibration(state.calibration);
       syncTopBar();
       evaluateCurrentPose();
     };
     ["Off X", "Off Y", "Off Z"].forEach((lbl, i) => {
-      sec.appendChild(makeSlider(lbl, cal.offset[i] || 0, -0.5, 0.5, 0.01, "m", v => { cal.offset[i] = v; onCal(); }));
+      sec.appendChild(makeSlider(lbl, cal.offset[i] || 0, -0.5, 0.5, 0.01, "m", v => { cal.offset[i] = v; onCal(); }, { liveKey: "prop.offset." + i, registerLive, txSlice: calTx }));
     });
     ["Rot X", "Rot Y", "Rot Z"].forEach((lbl, i) => {
-      sec.appendChild(makeSlider(lbl, cal.rotation_deg[i] || 0, -180, 180, 1, "°", v => { cal.rotation_deg[i] = v; onCal(); }));
+      sec.appendChild(makeSlider(lbl, cal.rotation_deg[i] || 0, -180, 180, 1, "°", v => { cal.rotation_deg[i] = v; onCal(); }, { liveKey: "prop.rot." + i, registerLive, txSlice: calTx }));
     });
-    sec.appendChild(makeSlider("Scale", Number.isFinite(cal.scale) ? cal.scale : 1, 0.25, 4, 0.05, "x", v => { cal.scale = v; onCal(); }));
+    sec.appendChild(makeSlider("Scale", Number.isFinite(cal.scale) ? cal.scale : 1, 0.25, 4, 0.05, "x", v => { cal.scale = v; onCal(); }, { liveKey: "prop.scale", registerLive, txSlice: calTx }));
     ui.inspBody.appendChild(sec);
   }
 
@@ -354,8 +423,10 @@
       chk.id = "agentExposeChk";
       chk.checked = !!item.expose_to_agent;
       chk.addEventListener("change", () => {
-        item.expose_to_agent = chk.checked;
-        item.dirty = true;
+        history.runTx({ kind: "item", key: item.key }, () => {
+          item.expose_to_agent = chk.checked;
+          history.syncItemDirty(item);
+        });
         renderRail(); renderInspector(); renderExpoStrip(); syncTopBar();
       });
       swt.append(chk, el("span", "rs-trk"), el("span", "", tr("js.companion.rig_studio.expose_to_agent")));
@@ -380,12 +451,16 @@
             return;
           }
           kerr.hidden = true;
-          state.items.delete(item.key);
+          const prevKey = item.key;
+          history.beginTx({ kind: "item", key: prevKey });
+          state.items.delete(prevKey);
           item.key = next;
           item.file = "clips/" + next + ".clip.json";
           if (item.clip) item.clip.key = next;
           state.items.set(next, item);
           state.selectedKey = next;
+          history.syncItemDirty(item);
+          history.commitTx({ nextKey: next, selectedKey: next });
           renderRail(); renderInspector(); renderExpoStrip(); syncTopBar();
         });
         kf.append(kinp, kerr);
@@ -406,8 +481,9 @@
       derr.hidden = vDesc.ok;
       if (!vDesc.ok) derr.textContent = tr("js.companion.rig_studio.err.bad_desc");
       ta.addEventListener("input", () => {
+        history.touchDebouncedTx({ kind: "item", key: item.key, fieldTag: "description" });
         item.description = ta.value;
-        item.dirty = true;
+        history.syncItemDirty(item);
         const check = validateDescription(item.description);
         cntEl.textContent = check.runes + " / " + MAX_DESC_RUNES;
         cntEl.classList.toggle("over", !check.ok);
@@ -416,6 +492,7 @@
         renderRail(); renderExpoStrip(); syncTopBar();
         updateCatalogPreviewBox(item.key);
       });
+      ta.addEventListener("blur", () => history.flushPendingTx());
       df.append(fl, ta, derr);
       sec.appendChild(df);
 
@@ -428,8 +505,10 @@
         const c = el("button", "rs-chip" + (cur === pid ? " on" : ""), pid);
         c.type = "button";
         c.addEventListener("click", () => {
-          item.prop = pid === "none" ? "" : pid;
-          item.dirty = true;
+          history.runTx({ kind: "item", key: item.key }, () => {
+            item.prop = pid === "none" ? "" : pid;
+            history.syncItemDirty(item);
+          });
           renderInspector(); syncTopBar();
         });
         pchips.appendChild(c);
@@ -488,6 +567,7 @@
 
   Object.assign(S, {
     renderInspector,
+    syncInspectorValues,
     appendPropCalibrationSection,
     appendWarningsSection,
     renderAgentTab,
