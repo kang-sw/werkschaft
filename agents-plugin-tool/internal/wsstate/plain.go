@@ -145,6 +145,15 @@ func probePlain(env []string, key, path string) (string, error) {
 	return root, nil
 }
 
+// IsPlainFolder reports whether path resolves as a plain folder, through the
+// same cached resolution Manager.Resolve uses (one stat on a warm hit, no Git
+// run). Any resolution error, a Git worktree included, reports false. env is
+// the environment git runs under (nil: this process's).
+func IsPlainFolder(env []string, path string) bool {
+	_, _, plain, err := gitIdentity(env, path)
+	return err == nil && plain
+}
+
 // ForgetPlainRoot drops every remembered plain answer for the folder path
 // names, so the next resolution asks Git again (the hook a `git init` in that
 // folder calls; the .git stat on every hit would notice it too).

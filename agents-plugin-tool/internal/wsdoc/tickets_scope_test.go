@@ -391,13 +391,9 @@ func TestTicketsMoveWrapsRawErrorWhenCheckRulesUnavailable(t *testing.T) {
 	requireContains(t, err.Error(), "git sparse-checkout add")
 }
 
-// blockStatusDir occupies a status directory with a regular file, so
-// atomicGitMove's MkdirAll fails and the mutation reaches its post-write failure
-// branch on every git version. The real trigger for that branch is a cross-scope
-// `git mv` on git < 2.42, where the destination pre-flight fails open — which is
-// unreachable on any host whose git has check-rules, i.e. the host this suite
-// runs on. The failure mode is deliberately not a sparse one: what these tests
-// pin is which failures carry a PartialMutationNotice, not how the error reads.
+// blockStatusDir occupies a status directory with a regular file. The
+// read-only destination pre-flight (destinationDirError) refuses that before
+// any write, so it is the pre-write half of these tests.
 func blockStatusDir(t *testing.T, root, status string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, "ai-docs", "tickets", status), []byte("occupied\n"), 0o644); err != nil {
@@ -405,40 +401,86 @@ func blockStatusDir(t *testing.T, root, status string) {
 	}
 }
 
+// failMoveRunner is execGitRunner with `git mv` failing, so the mutation
+// reaches its post-write failure branch on every git version. The real trigger
+// for that branch is a cross-scope `git mv` on git < 2.42, where the
+// destination pre-flight fails open — which is unreachable on any host whose
+// git has check-rules, i.e. the host this suite runs on. The failure mode is
+// deliberately not a sparse one: what these tests pin is which failures carry
+// a PartialMutationNotice, not how the error reads.
+type failMoveRunner struct{ execGitRunner }
+
+func (r failMoveRunner) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if len(args) > 0 && args[0] == "mv" {
+		return nil, fmt.Errorf("git mv: injected failure")
+	}
+	return r.execGitRunner.RunGit(ctx, root, args...)
+}
+
 // TestGitMoveFailureCarriesNoNoticeWithoutAScope pins the filter-off half of the
 // ticket's byte-identical constraint on the one path this feature added a return
 // value to: with no sparse-checkout at all, a failing git move must return the
 // same empty result it returned before this branch, so no caller renders a
-// `partial-mutation:` line it never rendered before.
+// `partial-mutation:` line it never rendered before. It also pins that such a
+// failure leaves no partial edit: an occupied destination is refused before any
+// write, and a move failing after the writes restores (and re-stages) the
+// ticket's pre-call bytes.
 func TestGitMoveFailureCarriesNoNoticeWithoutAScope(t *testing.T) {
-	f := newGraphFixture(t)
-	f.ticket("todo", "260101-feat-a", "sage-review-design: skipped", "sage-review-completeness: skipped")
-	f.commitBoard()
+	ticketRel := "ai-docs/tickets/todo/260101-feat-a.md"
+	for _, tc := range []struct {
+		name   string
+		runner GitRunner
+		block  bool
+	}{
+		{name: "occupied destination", runner: execGitRunner{}, block: true},
+		{name: "git mv fails after the writes", runner: failMoveRunner{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newGraphFixture(t)
+			// No sage-review fields: the move's settlement really stamps them.
+			f.ticket("todo", "260101-feat-a")
+			f.commitBoard()
+			before := readFileString(t, filepath.Join(f.root, ticketRel))
 
-	blockStatusDir(t, f.root, ".done")
-	result, err := TicketsClose(f.root, execGitRunner{}, TicketCloseOptions{
-		TicketStem: "260101-feat-a", Status: "done", Today: "2026-08-06", Resolution: "Closed for the fixture.",
-	})
-	if err == nil {
-		t.Fatal("TicketsClose succeeded with an occupied destination directory")
-	}
-	if result.PartialMutationNotice != "" {
-		t.Fatalf("unscoped close reported PartialMutationNotice = %q, want empty (filter-off behavior must not change)", result.PartialMutationNotice)
-	}
-	if strings.Contains(err.Error(), "sparse-checkout scope is active") {
-		t.Fatalf("unscoped close error mentions a scope: %v", err)
-	}
+			if tc.block {
+				blockStatusDir(t, f.root, ".done")
+			}
+			result, err := TicketsClose(f.root, tc.runner, TicketCloseOptions{
+				TicketStem: "260101-feat-a", Status: "done", Today: "2026-08-06", Resolution: "Closed for the fixture.",
+			})
+			if err == nil {
+				t.Fatal("TicketsClose succeeded, want the injected failure")
+			}
+			if result.PartialMutationNotice != "" {
+				t.Fatalf("unscoped close reported PartialMutationNotice = %q, want empty (filter-off behavior must not change)", result.PartialMutationNotice)
+			}
+			if strings.Contains(err.Error(), "sparse-checkout scope is active") {
+				t.Fatalf("unscoped close error mentions a scope: %v", err)
+			}
+			if after := readFileString(t, filepath.Join(f.root, ticketRel)); after != before {
+				t.Fatalf("failed close left a partial edit:\n%s", after)
+			}
 
-	blockStatusDir(t, f.root, "ready")
-	moved, err := TicketsMove(f.root, execGitRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
-	if err == nil {
-		t.Fatal("TicketsMove succeeded with an occupied destination directory")
-	}
-	if moved.PartialMutationNotice != "" {
-		t.Fatalf("unscoped move reported PartialMutationNotice = %q, want empty (filter-off behavior must not change)", moved.PartialMutationNotice)
-	}
-	if strings.Contains(err.Error(), "sparse-checkout scope is active") {
-		t.Fatalf("unscoped move error mentions a scope: %v", err)
+			if tc.block {
+				blockStatusDir(t, f.root, "ready")
+			}
+			moved, err := TicketsMove(f.root, tc.runner, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
+			if err == nil {
+				t.Fatal("TicketsMove succeeded, want the injected failure")
+			}
+			if moved.PartialMutationNotice != "" {
+				t.Fatalf("unscoped move reported PartialMutationNotice = %q, want empty (filter-off behavior must not change)", moved.PartialMutationNotice)
+			}
+			if strings.Contains(err.Error(), "sparse-checkout scope is active") {
+				t.Fatalf("unscoped move error mentions a scope: %v", err)
+			}
+			if after := readFileString(t, filepath.Join(f.root, ticketRel)); after != before {
+				t.Fatalf("failed move left a partial edit:\n%s", after)
+			}
+			if staged := strings.TrimSpace(string(gitOutput(t, f.root, "diff", "--cached", "--name-only"))); staged != "" {
+				t.Fatalf("failed mutations left staged changes: %s", staged)
+			}
+		})
 	}
 }
 
@@ -454,13 +496,12 @@ func TestScopedGitMoveFailureNoticeAssertsOnlyThisCallsWrites(t *testing.T) {
 		f.ticket("todo", "260101-feat-a")
 		f.ticket("idea", "260102-feat-hidden")
 		f.scope([]string{"idea"})
-		blockStatusDir(t, f.root, ".done")
 
-		result, err := TicketsClose(f.root, execGitRunner{}, TicketCloseOptions{
+		result, err := TicketsClose(f.root, failMoveRunner{}, TicketCloseOptions{
 			TicketStem: "260101-feat-a", Status: "done", Today: "2026-08-06", Resolution: "Closed for the fixture.",
 		})
 		if err == nil {
-			t.Fatal("TicketsClose succeeded with an occupied destination directory")
+			t.Fatal("TicketsClose succeeded with a failing git mv")
 		}
 		requireContains(t, result.PartialMutationNotice, "the close date was already written to ai-docs/tickets/todo/260101-feat-a.md")
 		requireContains(t, result.PartialMutationNotice, "## Resolution")
@@ -475,11 +516,10 @@ func TestScopedGitMoveFailureNoticeAssertsOnlyThisCallsWrites(t *testing.T) {
 		f.ticket("idea", "260102-feat-hidden")
 		f.scope([]string{"idea"})
 		before := readFileString(t, filepath.Join(f.root, "ai-docs/tickets/todo/260101-feat-a.md"))
-		blockStatusDir(t, f.root, "ready")
 
-		result, err := TicketsMove(f.root, execGitRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
+		result, err := TicketsMove(f.root, failMoveRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
 		if err == nil {
-			t.Fatal("TicketsMove succeeded with an occupied destination directory")
+			t.Fatal("TicketsMove succeeded with a failing git mv")
 		}
 		if after := readFileString(t, filepath.Join(f.root, "ai-docs/tickets/todo/260101-feat-a.md")); after != before {
 			t.Fatalf("fixture: the re-persist was supposed to be content-identical:\n--- before ---\n%s\n--- after ---\n%s", before, after)
@@ -496,11 +536,10 @@ func TestScopedGitMoveFailureNoticeAssertsOnlyThisCallsWrites(t *testing.T) {
 		f.ticket("todo", "260101-feat-a")
 		f.ticket("idea", "260102-feat-hidden")
 		f.scope([]string{"idea"})
-		blockStatusDir(t, f.root, "ready")
 
-		result, err := TicketsMove(f.root, execGitRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
+		result, err := TicketsMove(f.root, failMoveRunner{}, TicketMoveOptions{TicketStem: "260101-feat-a", To: "ready"})
 		if err == nil {
-			t.Fatal("TicketsMove succeeded with an occupied destination directory")
+			t.Fatal("TicketsMove succeeded with a failing git mv")
 		}
 		requireContains(t, result.PartialMutationNotice, "sage review posture:")
 	})

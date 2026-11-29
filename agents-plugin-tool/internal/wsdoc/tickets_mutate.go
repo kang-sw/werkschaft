@@ -25,6 +25,10 @@ type TicketCloseOptions struct {
 	// Env is the environment a sparse-checkout scope's git runs on; nil
 	// means this process's own.
 	Env []string
+	// Plain marks root as a plain folder (Git explicitly reports no
+	// repository; the caller resolves it): the move is a filesystem rename
+	// and runner is never called.
+	Plain bool
 }
 
 type TicketMoveOptions struct {
@@ -33,6 +37,7 @@ type TicketMoveOptions struct {
 	SageReview SageReviewConfig // resolved per-stage sage review config
 	Today      string           // kept for symmetry; unused in the initial implementation
 	Env        []string         // see TicketCloseOptions.Env
+	Plain      bool             // see TicketCloseOptions.Plain
 }
 
 type TicketMutateResult struct {
@@ -128,6 +133,9 @@ func TicketsClose(root string, runner GitRunner, opts TicketCloseOptions) (Ticke
 	if err := scopeDestinationError(scope, newPath); err != nil {
 		return TicketMutateResult{}, err
 	}
+	if err := destinationDirError(root, newPath); err != nil {
+		return TicketMutateResult{}, err
+	}
 
 	absOld := filepath.Join(root, filepath.FromSlash(oldPath))
 	// Captured only under an active scope, which is the only configuration whose
@@ -135,22 +143,29 @@ func TicketsClose(root string, runner GitRunner, opts TicketCloseOptions) (Ticke
 	// where the destination pre-flight fails open). With the filter off this
 	// costs nothing and the error return below stays exactly today's.
 	before := captureTicketBytes(scope, absOld)
+	// Without a scope there is no notice channel, so a move failing after the
+	// writes below restores these bytes instead (rollbackTicketWrites).
+	original := captureUnscopedTicketBytes(scope, absOld)
 	if err := writeFrontmatterField(absOld, map[string]string{dateField: opts.Today}); err != nil {
 		return TicketMutateResult{}, err
 	}
 	if resolution := strings.TrimSpace(opts.Resolution); resolution != "" {
 		if err := appendResolution(absOld, opts.Today, resolution); err != nil {
+			rollbackTicketWrites(root, runner, opts.Plain, oldPath, original)
 			return TicketMutateResult{}, err
 		}
 	}
 
-	if err := scopedGitMove(root, scope, runner, oldPath, newPath); err != nil {
+	if err := moveTicket(root, scope, runner, opts.Plain, oldPath, newPath); err != nil {
 		// A write above landed, so this is a write-then-reject: the caller must
 		// not treat the file as unchanged, and must not blind-retry a
 		// non-idempotent appendResolution. Reported only when the file really
 		// differs, so the notice never claims a change a content-identical
 		// re-write did not make.
 		if ticketBytesChanged(absOld, before) {
+			return TicketMutateResult{PartialMutationNotice: partialCloseNotice(oldPath, opts.Resolution)}, err
+		}
+		if !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
 			return TicketMutateResult{PartialMutationNotice: partialCloseNotice(oldPath, opts.Resolution)}, err
 		}
 		return TicketMutateResult{}, err
@@ -234,6 +249,9 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	if err := scopeDestinationError(scope, newPath); err != nil {
 		return TicketMutateResult{}, err
 	}
+	if err := destinationDirError(root, newPath); err != nil {
+		return TicketMutateResult{}, err
+	}
 
 	absOld := filepath.Join(root, filepath.FromSlash(oldPath))
 	if to == "ready" {
@@ -249,7 +267,11 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 	settlesReview := isUpwardMove(curStatus, to) && (to == "ready" || (designRequired && !completenessRequired))
 	var readySageWarning string
 	var written sageReviewPostures
+	// The only write before the move is the settlement below; see
+	// TicketsClose for why an unscoped move restores it on failure.
+	var original []byte
 	if settlesReview {
+		original = captureUnscopedTicketBytes(scope, absOld)
 		postures, err := prepareSageReviewForUpwardMove(absOld, stem, opts.SageReview)
 		if err != nil {
 			return TicketMutateResult{}, err
@@ -279,7 +301,7 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 		}
 	}
 
-	if err := scopedGitMove(root, scope, runner, oldPath, newPath); err != nil {
+	if err := moveTicket(root, scope, runner, opts.Plain, oldPath, newPath); err != nil {
 		// Two guards, both required. ticketBytesChanged keeps the notice to the
 		// frontmatter this call actually changed: reading the postures back off
 		// disk (the previous shape) reported every ticket that merely *carries*
@@ -288,6 +310,9 @@ func TicketsMove(root string, runner GitRunner, opts TicketMoveOptions) (TicketM
 		// returned, not a re-read, so the text cannot describe a stage this call
 		// never touched.
 		if ticketBytesChanged(absOld, before) {
+			return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
+		}
+		if settlesReview && !rollbackTicketWrites(root, runner, opts.Plain, oldPath, original) {
 			return TicketMutateResult{PartialMutationNotice: sageReviewPostureTip(written)}, err
 		}
 		return TicketMutateResult{}, err
@@ -903,6 +928,81 @@ func scopedGitMove(root string, scope *ticketScope, runner GitRunner, oldPath, n
 		return wrapScopeMoveError(err, newPath)
 	}
 	return err
+}
+
+// moveTicket runs the status move: a filesystem rename in a plain folder
+// (plain: runner is never called), else scopedGitMove.
+func moveTicket(root string, scope *ticketScope, runner GitRunner, plain bool, oldPath, newPath string) error {
+	if plain {
+		return plainMove(root, oldPath, newPath)
+	}
+	return scopedGitMove(root, scope, runner, oldPath, newPath)
+}
+
+// plainMove is the plain-folder move: create the destination status directory
+// when needed, then rename. Like `git mv --force`, it replaces an existing
+// destination file.
+func plainMove(root, oldPath, newPath string) error {
+	absNew := filepath.Join(root, filepath.FromSlash(newPath))
+	if err := os.MkdirAll(filepath.Dir(absNew), 0o755); err != nil {
+		return err
+	}
+	return os.Rename(filepath.Join(root, filepath.FromSlash(oldPath)), absNew)
+}
+
+// destinationDirError is the read-only moveability pre-flight every caller
+// runs before its first source write: the destination's status directory must
+// be a directory or not exist yet (the move creates it). Without it, a status
+// path occupied by a file failed only at the move, after the frontmatter
+// writes had landed.
+func destinationDirError(root, newPath string) error {
+	dir := filepath.Dir(filepath.Join(root, filepath.FromSlash(newPath)))
+	info, err := os.Stat(dir)
+	switch {
+	case err == nil && !info.IsDir():
+		return fmt.Errorf("cannot move the ticket: destination %s exists and is not a directory", filepath.ToSlash(filepath.Dir(newPath)))
+	case err != nil && !os.IsNotExist(err):
+		return fmt.Errorf("cannot move the ticket: inspect destination %s: %w", filepath.ToSlash(filepath.Dir(newPath)), err)
+	}
+	return nil
+}
+
+// captureUnscopedTicketBytes snapshots a ticket file before a mutation's
+// writes when no sparse-checkout scope is active, the configuration whose
+// failed move returns no PartialMutationNotice: rollbackTicketWrites restores
+// the snapshot so the failure leaves no partial edit behind. Under a scope it
+// returns nil (the notice reports the window instead).
+func captureUnscopedTicketBytes(scope *ticketScope, absPath string) []byte {
+	if scope != nil {
+		return nil
+	}
+	raw, err := os.ReadFile(absPath)
+	if err != nil {
+		return nil
+	}
+	return raw
+}
+
+// rollbackTicketWrites restores a ticket's pre-call bytes after its move
+// failed, and in a Git checkout re-stages the restored file (atomicGitMove may
+// already have staged the edit; a failure to re-stage, as with no repository,
+// is ignored). It reports whether the file now holds original; a nil original
+// means there is nothing to restore.
+func rollbackTicketWrites(root string, runner GitRunner, plain bool, oldPath string, original []byte) bool {
+	if original == nil {
+		return true
+	}
+	absOld := filepath.Join(root, filepath.FromSlash(oldPath))
+	if current, err := os.ReadFile(absOld); err == nil && bytes.Equal(current, original) {
+		return true
+	}
+	if err := os.WriteFile(absOld, original, 0o644); err != nil {
+		return false
+	}
+	if !plain && runner != nil {
+		_, _ = runner.RunGit(context.Background(), root, "add", oldPath)
+	}
+	return true
 }
 
 // captureTicketBytes snapshots a ticket file before a mutation helper's own

@@ -206,6 +206,12 @@ func indexVerbResponse(id json.RawMessage, args map[string]any, r indexVerbResul
 	return toolTextResponse(id, b.String(), nil)
 }
 
+// plainNoIndexReport is the guidance tickets.acquire / tickets.release add in
+// a plain folder, where the ownership index (a ref on origin) cannot exist.
+func plainNoIndexReport(tool string) string {
+	return "ticket-index: this folder is not a Git repository (project_mode: plain), so there is no ticket ownership index; " + tool + " records nothing and needs no counterpart call"
+}
+
 // indexAbsentResponse is the plain index-absent answer: no validation, no
 // index text.
 func indexAbsentResponse(id json.RawMessage, args map[string]any) response {
@@ -239,6 +245,9 @@ func (s *Server) handleIndexVerb(id json.RawMessage, args, meta map[string]any, 
 	}
 	cl := s.openTicketIndex(root)
 	if cl == nil {
+		if s.rootIsPlain(root) {
+			return indexVerbResponse(id, args, indexVerbResult{Status: indexAbsentText, Reports: []string{plainNoIndexReport(tool)}})
+		}
 		return indexAbsentResponse(id, args)
 	}
 	stem, _ := args["ticket_stem"].(string)
