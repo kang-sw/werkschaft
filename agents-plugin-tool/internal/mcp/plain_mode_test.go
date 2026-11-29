@@ -163,10 +163,12 @@ func TestPlainFolderWorkflowManualAndStateReportProjectMode(t *testing.T) {
 	}
 
 	initGit(t, root)
-	if resp := callToolWithKey(t, server, 5, key, "workflow_state", nil); strings.Contains(resp, "project_mode:") {
+	// The playbook prose names project_mode too, so a Git root is checked for
+	// the emitted line, not the bare field name.
+	if resp := callToolWithKey(t, server, 5, key, "workflow_state", nil); strings.Contains(resp, projectModePlainLine) {
 		t.Fatalf("workflow_state after git init still reports project_mode: %s", resp)
 	}
-	if resp := callToolWithKey(t, server, 6, key, "workflow_manual", nil); strings.Contains(resp, "project_mode:") || !strings.Contains(resp, manualsAuthoringGuidance) {
+	if resp := callToolWithKey(t, server, 6, key, "workflow_manual", nil); strings.Contains(resp, projectModePlainLine) || !strings.Contains(resp, manualsAuthoringGuidance) {
 		t.Fatalf("workflow_manual after git init = %s", resp)
 	}
 }

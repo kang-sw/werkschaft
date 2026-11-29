@@ -57,3 +57,7 @@ commit message records why the change is shaped the way it is, including the
 alternatives you rejected, so the reasoning is recoverable from the log once the
 surrounding context is gone; the diff already shows what changed, so do not
 narrate it.
+
+In a folder that is not a Git repository there is nothing to commit on: skip
+this section (and the plan commit above) and list the changed paths in your
+report instead.

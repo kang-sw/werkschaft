@@ -28,8 +28,8 @@ without a standalone acknowledgement.
 
 ### Session setup
 
-- One key = one workflow track in one Git worktree. Reuse it for every
-  root-aware call and after compaction.
+- One key = one workflow track in one Git worktree (or one plain folder).
+  Reuse it for every root-aware call and after compaction.
 
 ### User preferences
 
@@ -149,6 +149,14 @@ naming a model.
 
 ### Git
 
+- `project_mode: plain` in this manual or the session state → the folder is
+  not a Git repository: skip every branch, commit, merge, and worktree step
+  (worktree-based and parallel mode included); edits and ticket moves stay on
+  disk uncommitted. `{{.SkillNamespace}}:lead-review` and
+  `{{.SkillNamespace}}:lead-ship` need Git: tell the user they are unsupported
+  here, and that `git init` in the folder enables them while keeping its
+  notes, tickets, and sessions. The rest of this section applies only to a
+  Git repository.
 - An operation has a {{.McpNamespace}} Git primitive → use it. Unsupported
   operation or read-only diagnosis → native Git.
 - Branch integration (impl → parent, epic → review track) is lead-owned,
