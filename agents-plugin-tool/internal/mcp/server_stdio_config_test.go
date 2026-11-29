@@ -12,7 +12,6 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsagent"
 	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestServeStdioConfigShow(t *testing.T) {
@@ -39,7 +38,13 @@ func TestServeStdioConfigShow(t *testing.T) {
 	if err := json.Unmarshal([]byte(showBefore), &before); err != nil {
 		t.Fatalf("config.show json response is not JSON: %v\n%s", err, showBefore)
 	}
-	wantConfigPath := filepath.Join(wstestutil.CanonicalPath(cache), "config.json")
+	// config.list creates no cache home, and wsstate resolves one only once it
+	// exists: a missing home is reported as written, its symlinked or 8.3
+	// short-name ancestors (macOS /var, Windows RUNNER~1) unresolved.
+	wantConfigPath := filepath.Join(cache, "config.json")
+	if resolved, err := filepath.EvalSymlinks(cache); err == nil {
+		wantConfigPath = filepath.Join(resolved, "config.json")
+	}
 	if before.Path != wantConfigPath || before.Config.SchemaVersion != 1 {
 		t.Fatalf("config.show json response mismatch: %s", byID["1"])
 	}
