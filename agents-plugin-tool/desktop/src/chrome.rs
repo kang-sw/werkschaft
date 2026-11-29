@@ -1,25 +1,16 @@
 // The window set the shell knows, and the title strip's hook into titles.
 //
-// On macOS a window is one `WebviewWindow` and Tauri finds it by label. A
-// Windows main window also carries the title strip's webview, and Tauri stops
-// treating a window with two webviews as a webview window: `get_webview_window`
-// and `webview_windows` no longer return it. The shell therefore keeps its own
-// registry of the dashboard windows it builds and every lookup goes through
-// here, so the dashboard webview stays what each caller means by "the window".
+// A window with a second webview stops being a webview window to Tauri:
+// `get_webview_window` and `webview_windows` no longer return it. A Windows
+// main window carries the title strip's webview, and any main window carries
+// the isolated browser's children (browser.rs) while a Web Card shows an
+// external page. The shell therefore keeps its own registry of the dashboard
+// windows it builds and every lookup goes through here, so the dashboard
+// webview stays what each caller means by "the window".
 
 use tauri::WebviewWindow;
 
-#[cfg(target_os = "macos")]
-pub fn get(app: &tauri::AppHandle, label: &str) -> Option<WebviewWindow> {
-    use tauri::Manager;
-    app.get_webview_window(label)
-}
-
-#[cfg(target_os = "macos")]
-pub fn all(app: &tauri::AppHandle) -> Vec<WebviewWindow> {
-    use tauri::Manager;
-    app.webview_windows().into_values().collect()
-}
+pub use registry::{all, get, manage, register};
 
 /// Sets the window title, which the Windows title strip also shows.
 pub fn set_title(window: &WebviewWindow, title: &str) {
@@ -50,32 +41,53 @@ pub(crate) fn queue<R: tauri::Runtime>(
     });
 }
 
-#[cfg(windows)]
-pub use registry::{all, get, register};
-
-#[cfg(windows)]
 mod registry {
     use std::{collections::HashMap, sync::Mutex};
 
-    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tauri::{AppHandle, Manager, Runtime, Wry, WebviewWindow};
 
-    #[derive(Default)]
-    pub struct Windows(Mutex<HashMap<String, WebviewWindow>>);
+    /// The windows by label. Generic only so that a test can use the mock
+    /// runtime; the shell has one, `Windows<Wry>`.
+    pub struct Windows<R: Runtime = Wry>(Mutex<HashMap<String, WebviewWindow<R>>>);
+
+    impl<R: Runtime> Default for Windows<R> {
+        fn default() -> Self {
+            Self(Mutex::default())
+        }
+    }
+
+    impl<R: Runtime> Windows<R> {
+        pub fn add(&self, window: &WebviewWindow<R>) {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(window.label().to_owned(), window.clone());
+        }
+
+        pub fn find(&self, label: &str) -> Option<WebviewWindow<R>> {
+            self.0.lock().unwrap().get(label).cloned()
+        }
+
+        pub fn drop_label(&self, label: &str) {
+            self.0.lock().unwrap().remove(label);
+        }
+
+        pub fn list(&self) -> Vec<WebviewWindow<R>> {
+            self.0.lock().unwrap().values().cloned().collect()
+        }
+    }
 
     /// Adds a window; it leaves the registry when destroyed, before the shell
     /// can rebuild one with the same label.
     pub fn register(app: &AppHandle, window: &WebviewWindow) {
-        let windows = app.state::<Windows>();
-        windows
-            .0
-            .lock()
-            .unwrap()
-            .insert(window.label().to_owned(), window.clone());
+        app.state::<Windows>().add(window);
         let (app, label) = (app.clone(), window.label().to_owned());
         window.on_window_event(move |event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
-                app.state::<Windows>().0.lock().unwrap().remove(&label);
+                app.state::<Windows>().drop_label(&label);
                 if crate::close::checks_draft(&label) {
+                    crate::browser::close_all(&app);
+                    #[cfg(windows)]
                     crate::strip::detach(&app);
                 }
             }
@@ -83,34 +95,36 @@ mod registry {
     }
 
     pub fn get(app: &AppHandle, label: &str) -> Option<WebviewWindow> {
-        app.state::<Windows>().0.lock().unwrap().get(label).cloned()
+        app.state::<Windows>().find(label)
     }
 
     pub fn all(app: &AppHandle) -> Vec<WebviewWindow> {
-        app.state::<Windows>()
-            .0
-            .lock()
-            .unwrap()
-            .values()
-            .cloned()
-            .collect()
+        app.state::<Windows>().list()
     }
 
     pub fn manage(app: &AppHandle) {
-        app.manage(Windows::default());
+        app.manage(Windows::<Wry>::default());
     }
 }
 
-#[cfg(windows)]
-pub use registry::manage;
+/// Gives the webview keyboard focus. With the isolated browser's children in
+/// the window, the dashboard webview is one of several siblings of one native
+/// window, so a window-level focus can land on a child; focusing the webview
+/// itself puts input back where the shell means it.
+pub fn focus<R: tauri::Runtime>(window: &WebviewWindow<R>) {
+    let _ = window.set_focus();
+    if let Some(webview) = tauri::Manager::get_webview(window, window.label()) {
+        let _ = webview.set_focus();
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use std::{sync::mpsc, thread, time::Duration};
 
-    use tauri::{test::mock_app, webview::WebviewWindowBuilder, WebviewUrl};
+    use tauri::{test::mock_app, webview::WebviewWindowBuilder, Manager, WebviewUrl};
 
-    use super::queue;
+    use super::{queue, registry::Windows};
 
     // The shell's `ready` hook runs the first connect, which reads the webview
     // URL. Run on the caller's stack inside `with_webview`, that read waits
@@ -135,5 +149,38 @@ mod tests {
             .expect("the queued action runs");
         assert_ne!(ran_on, caller);
         assert!(url.is_ok());
+    }
+
+    // With the isolated browser's child in the window, Tauri no longer calls
+    // it a webview window, so only the registry still finds the dashboard.
+    #[test]
+    fn the_registry_finds_the_dashboard_window_once_a_child_webview_joins_it() {
+        let app = mock_app();
+        let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::App("index.html".into()))
+            .build()
+            .unwrap();
+        let windows = Windows::<tauri::test::MockRuntime>::default();
+        windows.add(&window);
+        assert!(app.get_webview_window("main").is_some());
+
+        window
+            .as_ref()
+            .window()
+            .add_child(
+                tauri::webview::WebviewBuilder::new(
+                    "ws-browser-1",
+                    WebviewUrl::External("https://example.com/".parse().unwrap()),
+                ),
+                tauri::LogicalPosition::new(0.0, 0.0),
+                tauri::LogicalSize::new(10.0, 10.0),
+            )
+            .unwrap();
+
+        assert!(app.get_webview_window("main").is_none(), "the premise of the registry");
+        let found = windows.find("main").expect("the registry still has it");
+        assert_eq!(found.label(), "main");
+        assert_eq!(windows.list().len(), 1);
+        windows.drop_label("main");
+        assert!(windows.find("main").is_none());
     }
 }

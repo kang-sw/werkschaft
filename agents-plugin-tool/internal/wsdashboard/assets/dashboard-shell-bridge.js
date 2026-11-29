@@ -398,6 +398,7 @@
     // shown:true to an incoming frame so outgoing WS closes first.
     function hideFrameNow() {
       shHidden = true;
+      if (window.WsWebNative) window.WsWebNative.frameHidden(true);
       if (queued) { cancelAnimationFrame(queued); queued = null; }
       syncPageVisibility();
       // Opaque author scripts have no safe general pause API. Retain
@@ -417,6 +418,7 @@
           return;
         }
         shHidden = false;
+        if (window.WsWebNative) window.WsWebNative.frameHidden(false);
         syncPageVisibility();
         shUnstage();
         showRegions();

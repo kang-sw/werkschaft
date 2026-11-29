@@ -455,13 +455,12 @@ impl<R: tauri::Runtime> Controller<R> {
             if connection.window_epoch() != epoch || connection.pinned_url() != pin {
                 return;
             }
-            // The dashboard's webview: on Windows its window also holds the
-            // title strip, so Tauri no longer lists it as a webview window.
-            #[cfg(target_os = "macos")]
-            let window = app.get_webview_window(MAIN_WINDOW);
-            #[cfg(windows)]
-            let window = app.get_webview(MAIN_WINDOW);
-            let Some(window) = window else { return };
+            // The dashboard's webview: its window also holds the title strip
+            // (Windows) or browser children, so Tauri no longer lists it as a
+            // webview window.
+            let Some(window) = app.get_webview(MAIN_WINDOW) else {
+                return;
+            };
             let Some(origin) = window
                 .url()
                 .ok()

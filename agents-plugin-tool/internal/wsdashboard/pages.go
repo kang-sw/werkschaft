@@ -27,7 +27,7 @@ import (
 // (wswhiteboard.RenderRegions); the rest render from the view model
 // (pageview.go).
 
-//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
+//go:embed assets/dashboard.tmpl assets/dashboard-settings-catalog.json assets/dashboard.css assets/dashboard-*.css assets/dashboard.js assets/dashboard-*.js assets/sprite.svg assets/tracker.css assets/tracker-*.css assets/tracker.js assets/tracker-*.js assets/mention.js assets/capsules.js assets/md-parser.js assets/md-editor.js assets/ws-input.js assets/toast.js assets/confirm.js assets/hold-confirm.js assets/rail.js assets/memo.js assets/memo.css assets/usage.js assets/usage-*.js assets/usage.css assets/gallery.js assets/gal-rail-preview.js assets/cards.js assets/cards-*.js assets/preview.js assets/panelcard.js assets/files.js assets/files-*.js assets/terminal.js assets/shell.js assets/webcard.js assets/webcard-native.js assets/webframe.js assets/webinject.js assets/overview.js assets/brand/werkschaft-dark.svg assets/brand/werkschaft-light.svg
 var dashboardFS embed.FS
 
 // These are ordered source fragments, not independently loaded scripts or
@@ -115,6 +115,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-drafts.js",
 	"dashboard-shell-host.js",
 	"dashboard-shell-bridge.js",
+	"dashboard-native-browser.js",
 	"dashboard-lifecycle.js",
 	"dashboard-voice-ptt.js",
 	"dashboard-voice.js",
@@ -171,6 +172,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-conv-motion.css",
 	"dashboard-composer-md.css",
 	"dashboard-board.css",
+	"dashboard-webcard-native.css",
 	"dashboard-layout.css",
 	"dashboard-drawer.css",
 	"dashboard-ticketmap.css",
@@ -542,7 +544,8 @@ type pageAssetsData struct {
 	// window.WsTerm), which only a page that offers terminals carries
 	// (sessionPageData.Terminal).
 	TerminalScript template.JS
-	// WebScript is the web card kind (webcard.js, window.WsWeb), which
+	// WebScript is the web card kind (webcard-native.js, window.WsWebNative,
+	// then webcard.js, window.WsWeb), which
 	// only a page asked for by a browser on this machine carries
 	// (sessionPageData.SysOpen).
 	WebScript template.JS
@@ -715,7 +718,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			PanelScript:       template.JS(get("panelcard.js")),
 			FilesScript:       template.JS(filesJoined),
 			TerminalScript:    template.JS(get("terminal.js")),
-			WebScript:         template.JS(get("webcard.js")),
+			WebScript:         template.JS(get("webcard-native.js") + "\n;\n" + get("webcard.js")),
 			XtermCSS:          xtermStyle(),
 			LucideSprite:      lucide,
 			Logo:              template.HTML(`<span class="dlogo-d">` + strings.TrimSpace(get("brand/werkschaft-dark.svg")) + `</span><span class="dlogo-l">` + strings.TrimSpace(get("brand/werkschaft-light.svg")) + `</span>`),
