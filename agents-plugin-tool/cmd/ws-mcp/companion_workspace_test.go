@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
 func TestCompanionRootStaleGuards(t *testing.T) {
@@ -45,10 +46,7 @@ func TestCompanionRootStaleGuards(t *testing.T) {
 // one ancestor is current. Every other ancestor, $HOME above the cache dir
 // included, is stale.
 func TestCompanionRootStaleGitToplevel(t *testing.T) {
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	home := wstestutil.CanonicalTempDir(t)
 	if _, inCheckout := companionGitTop(home); inCheckout {
 		t.Skip("the temp dir sits inside a git checkout")
 	}
@@ -139,10 +137,7 @@ func TestCompanionCanonicalPath(t *testing.T) {
 	if got, want := companionCanonicalPath(sep+"no-such-ws-root"+sep+"a"+sep+".."+sep+"b"+sep), filepath.Join(sep, "no-such-ws-root", "b"); got != want {
 		t.Fatalf("unresolvable path = %q, want the cleaned %q", got, want)
 	}
-	real, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	real := wstestutil.CanonicalTempDir(t)
 	link := filepath.Join(t.TempDir(), "cache-link")
 	if err := os.Symlink(real, link); err != nil {
 		t.Fatal(err)
