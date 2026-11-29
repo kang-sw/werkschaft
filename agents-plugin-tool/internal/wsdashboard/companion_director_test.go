@@ -668,7 +668,7 @@ func TestCompanionPackForRendererAndPersona(t *testing.T) {
 	if !slices.Equal(allowedVRM["expression"], wantVRMExpr) {
 		t.Fatalf("vrm allowed expressions = %v, want %v", allowedVRM["expression"], wantVRMExpr)
 	}
-	wantVRMGestures := []string{"annoyed_tap", "coffee", "cup_hands", "dangle", "headrub", "knock_startle", "perched", "phone_buzz", "phone_merong_facedown", "phone_pickup", "phone_putdown", "phone_typing", "point", "wakeup_jolt", "wave"}
+	wantVRMGestures := []string{"coffee", "cup_hands", "dangle", "headrub", "perched", "phone_buzz", "phone_merong_facedown", "phone_pickup", "phone_putdown", "phone_typing", "point", "wave"}
 	if !slices.Equal(allowedVRM["gesture"], wantVRMGestures) {
 		t.Fatalf("vrm allowed gestures = %v, want %v", allowedVRM["gesture"], wantVRMGestures)
 	}
@@ -765,11 +765,15 @@ func TestCompanionDirector20ConsecutiveBoundedRotationZeroPollution(t *testing.T
 	baseRing := listDirNames(ringDir)
 
 	const totalReactions = 20
+	active := false
 	for i := 1; i <= totalReactions; i++ {
 		prevSeq, _, _ := f.d.companionCommands.current()
 		clockMu.Lock()
 		now = now.Add(time.Minute)
 		clockMu.Unlock()
+		// The user stays active between reactions, so the quiet backoff
+		// never stretches the 10s cooldown past the one-minute spacing.
+		f.d.director.reportFocus(token, "livesession", "default", &active)
 		slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: int64(2*i + 1), Lead: wslive.Lead{TurnStartedAt: int64(100 + i)}})
 		slot.Publish(wslive.Snapshot{SchemaVersion: 1, UpdatedAt: int64(2*i + 2)})
 

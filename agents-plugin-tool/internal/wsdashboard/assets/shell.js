@@ -88,6 +88,7 @@
     "settings-navigate": { href: "string" },
     key: { key: "string" },
     press: {},
+    activity: {},
     layout: { pincol: "boolean", dim: "number" },
     scroll: { y: "number" },
     hash: { hash: "string" },

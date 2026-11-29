@@ -295,6 +295,7 @@
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
       S.quipCtrl?.hide?.();
+      S.alertCtrl?.hide?.();
       S.lastQuipPlaying = null;
       S.lastQuipText = "";
       S.rig?.stopSpeech?.();
@@ -554,6 +555,7 @@
           S.last = 0;
           S.lastVrmRenderAt = -Infinity;
           S.quipCtrl?.hide?.();
+      S.alertCtrl?.hide?.();
           S.lastQuipPlaying = null;
           S.lastQuipText = "";
           S.rig?.stopSpeech?.();

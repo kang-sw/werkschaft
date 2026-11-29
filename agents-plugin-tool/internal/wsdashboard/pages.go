@@ -141,6 +141,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-reflex.js",
 	"dashboard-companion-guide.js",
 	"dashboard-companion-quip.js",
+	"dashboard-companion-alert.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
 	"dashboard-companion-vrm-motion.js",
