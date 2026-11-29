@@ -33,8 +33,8 @@ const NARROW = { width: 1120, height: 720 };
 
 // The callouts, per language.
 const CALL = {
-  ko: { list: '세션 목록', wsAdd: '워크스페이스 추가', wsPath: '폴더 경로', wsGo: '추가', plus: '새 세션', start: '시작', send: '입력 후 Enter', card: '보드 업데이트', board: '화이트보드', pick: '선택', sendAns: '전송', files: '파일', gear: '설정' },
-  en: { list: 'Sessions', wsAdd: 'Add workspace', wsPath: 'Folder path', wsGo: 'Add', plus: 'New', start: 'Start', send: 'Type, then Enter', card: 'Board update', board: 'Whiteboard', pick: 'Pick', sendAns: 'Send', files: 'Files', gear: 'Settings' }
+  ko: { list: '세션 목록', wsAdd: '워크스페이스 추가', wsPath: '폴더 경로', wsGo: '추가', plus: '새 세션', start: '시작', send: '입력 후 Enter', card: '보드 업데이트', board: '화이트보드', pick: '선택', sendAns: '전송', files: '파일', gear: 'UI 설정' },
+  en: { list: 'Sessions', wsAdd: 'Add workspace', wsPath: 'Folder path', wsGo: 'Add', plus: 'New', start: 'Start', send: 'Type, then Enter', card: 'Board update', board: 'Whiteboard', pick: 'Pick', sendAns: 'Send', files: 'Files', gear: 'UI settings' }
 }[lang];
 
 const on = '#frames iframe.on';

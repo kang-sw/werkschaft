@@ -107,7 +107,7 @@ async function mint(next = '/s/livesession') {
   async function capture(page, theme, state, selector = '.lg-card') {
     if (state === 'A' || state === 'A3') {
       const footer = page.locator('.lg-where');
-      assert.deepEqual(await footer.locator('b').allTextContents(), ['클립보드에 복사', '설정', '연결']);
+      assert.deepEqual(await footer.locator('b').allTextContents(), ['클립보드에 복사', 'UI 설정', '연결']);
       const lines = await footer.evaluate(el => {
         const css = getComputedStyle(el);
         return (el.getBoundingClientRect().height - parseFloat(css.paddingTop) - parseFloat(css.borderTopWidth)) / parseFloat(css.lineHeight);
