@@ -55,6 +55,9 @@ persistOutbox = function (done) { done(true); };
 // interrupt paths read: a recording toast stack, a post whose answer each
 // case sets, and no-op composer helpers.
 const composerToastPrelude = `
+// The outbox arms real 30s wait/linger timers; unref them so a pending timer
+// never keeps node alive once the script's checks have run.
+var setTimeout = (function (real) { return function (fn, ms) { var h = real(fn, ms); if (h && typeof h.unref === "function") h.unref(); return h; }; })(globalThis.setTimeout);
 var bad = [], toasts = [];
 function check(what, got, want) { if (JSON.stringify(got) !== JSON.stringify(want)) bad.push(what + ": got " + JSON.stringify(got) + ", want " + JSON.stringify(want)); }
 var window = { WsToast: { show: function (t, o) { toasts.push([t, (o && o.kind) || "info"]); } } };
