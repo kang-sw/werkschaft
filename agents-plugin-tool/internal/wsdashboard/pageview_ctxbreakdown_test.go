@@ -163,7 +163,7 @@ func TestCtxBreakdownHTML(t *testing.T) {
 	s := string(out)
 	for _, want := range []string{
 		`<template class="ctx-bd-src"`, `<svg class="cbd-donut"`, `cbd-k-ws`, `cbd-k-mailbox`, `cbd-k-base`,
-		`stroke-dasharray=`, `~10.0K`, `50%`, `ws tool outputs`, `Mailbox`, `class="cbd-note"`, `12.0K`,
+		`stroke-dasharray=`, `~10.0K`, `50%`, `ws tool I/O`, `Mailbox`, `class="cbd-note"`, `12.0K`,
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("popover markup missing %q:\n%s", want, s)

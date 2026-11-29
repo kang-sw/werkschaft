@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "アクティブコンテキスト内訳の推定",
   "band.ctx.bd.note": "~ 直近の圧縮以降のアクティブ区間のバイト数を、ターンごとのトークン増分で補正した推定値です。",
   "band.ctx.bd.unavailable": "内訳を表示できません(合計のみ)",
-  "band.ctx.bd.ws": "wsツール出力",
+  "band.ctx.bd.ws": "wsツールI/O",
   "band.ctx.bd.file": "ファイル入力",
   "band.ctx.bd.exec": "Exec/シェル出力",
   "band.ctx.bd.agent": "エージェントのメッセージ",

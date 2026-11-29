@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "作用中上下文構成估算",
   "band.ctx.bd.note": "~ 依上次壓縮以來作用中視窗的位元組數估算,並依每輪 token 增量校準。",
   "band.ctx.bd.unavailable": "無法提供構成明細(僅總量)",
-  "band.ctx.bd.ws": "ws 工具輸出",
+  "band.ctx.bd.ws": "ws 工具 I/O",
   "band.ctx.bd.file": "檔案輸入",
   "band.ctx.bd.exec": "Exec / Shell 輸出",
   "band.ctx.bd.agent": "代理訊息",

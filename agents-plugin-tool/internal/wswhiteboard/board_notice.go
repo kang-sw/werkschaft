@@ -29,6 +29,11 @@ type boardNotice struct {
 	Covered     []noticeCoverage `json:"covered"`
 }
 
+// overdueRenudgeCooldown is the least time between two overdue nudges that
+// cover the same run and ETA entry of a topic after the board changed. A new
+// run, a new ETA entry, or the hourly clock is not held by it.
+const overdueRenudgeCooldown = 10 * time.Minute
+
 type noticePlan struct {
 	receipt        boardNotice
 	topic, message string
@@ -112,6 +117,7 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time) 
 	type coveredReceipt struct {
 		id       int
 		revision string
+		sent     time.Time
 	}
 	covered := map[noticeCoverage]coveredReceipt{}
 	var hourly time.Time
@@ -131,7 +137,7 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time) 
 		id := folderNumber(event.entry.ID, "e")
 		for _, c := range n.Covered {
 			if id > covered[c].id {
-				covered[c] = coveredReceipt{id, n.Revision}
+				covered[c] = coveredReceipt{id, n.Revision, sent}
 			}
 		}
 		if n.HourlyEpoch == epoch && slices.Contains(n.Reasons, "hourly") {
@@ -177,7 +183,22 @@ func (s *State) planNotice(reply string, dirs map[string]string, now time.Time) 
 		overdue = append(overdue, topic)
 		c := noticeCoverage{dirs[topic], run.ID, v.State.Entry}
 		p.receipt.Covered = append(p.receipt.Covered, c)
-		if covered[c].id == 0 || covered[c].revision != p.receipt.Revision {
+		switch prior := covered[c]; {
+		case prior.id == 0:
+			// A new run or ETA entry crossing its deadline is always news.
+			p.next = sooner(p.next, now)
+			trigger = true
+		case prior.revision != p.receipt.Revision:
+			// Still the same overdue run and ETA: a board edit re-arms the
+			// nudge only once the cooldown since its last receipt has passed,
+			// so a burst of edits cannot produce a burst of identical nudges.
+			// The receipt is already in this in-memory state; no I/O. A receipt
+			// stamped in the future is clock skew, not a cooldown: it is ignored
+			// so it cannot suppress the nudge until real time catches up.
+			if until := prior.sent.Add(overdueRenudgeCooldown); !prior.sent.After(now) && until.After(now) {
+				p.next = sooner(p.next, until)
+				continue
+			}
 			p.next = sooner(p.next, now)
 			trigger = true
 		}

@@ -44,8 +44,11 @@ func TestQuietOverdueNoticeNewDeadlineAndBoardChange(t *testing.T) {
 	noticeStamp(t, s, p, stateNow.Add(50*time.Minute))
 	// A lead log changes the board while both deadlines remain overdue.
 	stateApply(t, s, `<wb:topic name="A"><wb:log>Still working</wb:log></wb:topic>`, stateNow.Add(51*time.Minute))
-	p = s.planNotice("lead", dirs, stateNow.Add(52*time.Minute))
-	noticeReasons(t, p, "overdue")
+	// The change re-arms the nudge only after the cooldown since the receipt.
+	noticeReasons(t, s.planNotice("lead", dirs, stateNow.Add(52*time.Minute)))
+	// (The hour mark falls at the cooldown's end, so the hourly reason joins.)
+	p = s.planNotice("lead", dirs, stateNow.Add(50*time.Minute+overdueRenudgeCooldown))
+	noticeReasons(t, p, "overdue", "hourly")
 	if !strings.Contains(p.message, "- A;") || !strings.Contains(p.message, "- B;") {
 		t.Fatalf("updated board omitted overdue topics: %s", p.message)
 	}

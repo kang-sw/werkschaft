@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "Desglose estimado del contexto activo",
   "band.ctx.bd.note": "~ Estimaciones a partir de los bytes de la ventana activa desde la última compactación, calibradas con los deltas de tokens por turno.",
   "band.ctx.bd.unavailable": "Desglose no disponible (solo total)",
-  "band.ctx.bd.ws": "Salidas de herramientas ws",
+  "band.ctx.bd.ws": "E/S de herramientas ws",
   "band.ctx.bd.file": "Entradas de archivos",
   "band.ctx.bd.exec": "Salidas de exec / shell",
   "band.ctx.bd.agent": "Mensajes del agente",

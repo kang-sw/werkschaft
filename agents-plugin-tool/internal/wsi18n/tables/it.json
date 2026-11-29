@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "Ripartizione stimata del contesto attivo",
   "band.ctx.bd.note": "~ Stime dai byte della finestra attiva dall'ultima compattazione, calibrate sui delta di token per turno.",
   "band.ctx.bd.unavailable": "Ripartizione non disponibile (solo totale)",
-  "band.ctx.bd.ws": "Output degli strumenti ws",
+  "band.ctx.bd.ws": "I/O degli strumenti ws",
   "band.ctx.bd.file": "Input da file",
   "band.ctx.bd.exec": "Output exec / shell",
   "band.ctx.bd.agent": "Messaggi dell'agente",

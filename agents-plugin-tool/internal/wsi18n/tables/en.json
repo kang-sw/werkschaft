@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "Estimated active context breakdown",
   "band.ctx.bd.note": "~ Estimates from active-window byte counts since the last compaction, calibrated against per-turn token deltas.",
   "band.ctx.bd.unavailable": "Breakdown unavailable (total only)",
-  "band.ctx.bd.ws": "ws tool outputs",
+  "band.ctx.bd.ws": "ws tool I/O",
   "band.ctx.bd.file": "File inputs",
   "band.ctx.bd.exec": "Exec / shell outputs",
   "band.ctx.bd.agent": "Agent messages",

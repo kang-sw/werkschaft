@@ -29,7 +29,7 @@
   "band.ctx.bd.chart": "Répartition estimée du contexte actif",
   "band.ctx.bd.note": "~ Estimations d'après les octets de la fenêtre active depuis le dernier compactage, calibrées sur les écarts de jetons par tour.",
   "band.ctx.bd.unavailable": "Répartition indisponible (total uniquement)",
-  "band.ctx.bd.ws": "Sorties des outils ws",
+  "band.ctx.bd.ws": "E/S des outils ws",
   "band.ctx.bd.file": "Fichiers lus",
   "band.ctx.bd.exec": "Sorties exec / shell",
   "band.ctx.bd.agent": "Messages de l'agent",

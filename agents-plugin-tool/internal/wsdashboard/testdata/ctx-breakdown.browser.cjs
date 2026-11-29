@@ -72,7 +72,7 @@ const raf = page => page.evaluate(() => new Promise(r => requestAnimationFrame((
       assert.equal(await page.locator('.ctx-bd .cbd-arc').count(), 6, `${label}: 6 slices (no empty other)`);
       assert.equal(await page.locator('.ctx-bd .cbd-row').count(), 6);
       const rows = await page.locator('.ctx-bd .cbd-lbl').allTextContents();
-      assert.deepEqual(rows, ['ws tool outputs', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox', 'Base / unattributed']);
+      assert.deepEqual(rows, ['ws tool I/O', 'File inputs', 'Exec / shell outputs', 'Agent messages', 'Mailbox', 'Base / unattributed']);
       assert.match(await page.locator('.ctx-bd .cbd-tok').first().textContent(), /^~52\.0K$/);
       assert.equal(await page.locator('.ctx-bd .cbd-note:not(.cbd-na)').count(), 1, `${label}: footnote present`);
       assert.ok((await page.locator('.ctx-bd .cbd-grid').textContent()).includes('Hard compact') || (await page.locator('.ctx-bd .cbd-grid').textContent()).length > 20, `${label}: numeric summary present`);
