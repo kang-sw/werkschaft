@@ -65,20 +65,22 @@ const rail = node("rail", {}, [
 const shellSrc = read("shell.js"), hostSrc = read("dashboard-shell-host.js"), railSrc = read("dashboard-rail.js");
 
 function build() {
-  const frames = [], calls = [];
+  const frames = [], calls = [], sent = [], routes = [];
   const dialog = {
     getAttribute: () => "settings", appendChild: f => frames.push(f), showModal: () => calls.push("show"),
     close: () => calls.push("close")
   };
   const ctx = {
     window: {dispatchEvent() {}}, URL, URLSearchParams, Event: class {},
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } },
     rid: "", location: {origin, pathname: "/", search: "", hash: "", href: origin + "/"},
-    shell: true, shFrames: [], shSettingsEntry: null, shSettingsDialog: dialog, railBtn: null,
-    rp: {kind: ""}, root: {getAttribute: () => ""}, history: {state: null, replaceState() {}},
-    railPopBtn: () => null, railPopClose() {}, railSettingsMark() {}, shSend() {},
+    shell: true, shFrames: [], shOn: null, shSettingsEntry: null, shSettingsDialog: dialog, railBtn: null,
+    rp: {kind: ""}, root: {getAttribute: () => ""},
+    history: {state: null, replaceState(state, title, href) { ctx.location.pathname = new URL(href, origin).pathname; }},
+    railPopBtn: () => null, railPopClose() {}, railSettingsMark() {}, shSend(ent, kind) { sent.push([ent, kind]); },
     region: name => (name === "rail" ? rail : null),
     q: (sel, r) => Array.from(r.querySelectorAll(sel)),
-    doc: {activeElement: null, createElement: () => {
+    doc: {activeElement: null, dispatchEvent: e => routes.push([e.type, plain(e.detail)]), createElement: () => {
       const f = {src: "", isConnected: false, replaced: [], addEventListener() {}, getAttribute: () => "", remove() {}};
       f.contentWindow = {location: {replace: url => f.replaced.push(url)}};
       return f;
@@ -101,7 +103,7 @@ function build() {
     const u = new URL(last, origin);
     return {path: u.pathname, query: u.searchParams.toString()};
   };
-  return {ctx, frames, calls, at, open, shown, WsShell: ctx.window.WsShell};
+  return {ctx, frames, calls, sent, routes, at, open, shown, WsShell: ctx.window.WsShell};
 }
 
 test("shSettingsView reads the project, worktree and live session of the rendered rail", () => {
@@ -228,6 +230,37 @@ test("shOpenSettings merges the view only into a new dialog and keeps an open di
   // Not a settings page: not opened.
   open("/s/live1");
   assert.equal(ctx.railOpened, false);
+});
+
+test("closing the dialog tells the shown page, and a /settings load names the Home it reveals", () => {
+  const {ctx, sent, routes, at, open, WsShell} = build();
+  const home = {f: {path: "/"}};
+  ctx.shOn = home;
+  // Opened over a session: the shown page hears the close, the route stays.
+  at("live1", "/s/live1");
+  open("/settings?section=account");
+  ctx.shCloseSettings();
+  assert.deepEqual(sent, [[home, "settings-closed"]]);
+  assert.deepEqual(routes, []);
+  assert.equal(ctx.location.pathname, "/s/live1");
+  assert.ok(WsShell.message({wsShell: "settings-closed"}), "WsShell.message accepts settings-closed");
+
+  // Loaded at /settings (Home framed under the dialog): the close puts / in
+  // the address and names that route, so Home's docked rail applies.
+  sent.length = 0;
+  at("", "/settings");
+  open("/settings?section=companion");
+  ctx.shCloseSettings();
+  assert.equal(ctx.location.pathname, "/");
+  assert.deepEqual(routes, [["ws-shell-route", {rid: "", path: "/"}]]);
+  assert.deepEqual(sent, [[home, "settings-closed"]]);
+
+  // No shown page: nothing to tell.
+  sent.length = 0;
+  ctx.shOn = null;
+  open("/settings?section=voice");
+  ctx.shCloseSettings();
+  assert.deepEqual(sent, []);
 });
 
 test("a rail gear click opens the settings dialog in the shell and the page without it", () => {

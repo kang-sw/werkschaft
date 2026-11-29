@@ -36,13 +36,18 @@ function rail(doc, opts) {
 
 function guideStub(opts) {
   opts = opts || {};
-  const calls = [], plays = [];
+  const calls = [], plays = [], intro = { card: "", cancels: 0 };
   return {
-    calls, plays,
+    calls, plays, intro,
     G: {
       hooks: { script() {} },
       highlight(p) { calls.push(p); return opts.error ? { error: opts.error } : { ok: true }; },
-      intro: { play(info) { plays.push(info); return true; } },
+      // card: "" none, "local" the tour's title card, "live" a monitor's card.
+      intro: {
+        play(info) { plays.push(info); intro.card = "local"; return true; },
+        cancel() { intro.cancels++; intro.card = ""; },
+        stats() { return { active: !!intro.card, local: intro.card === "local" }; }
+      },
       internals: { scopes: () => [{ doc: opts.doc }] }
     }
   };
@@ -185,6 +190,23 @@ test("tour-stop clears the guide, new-session clicks the rail, and a finish afte
   await flush();
   assert.equal(gone.p.log.length, 1, "the finish still persists");
   assert.equal(gone.replies().some((m) => m.state === "saved"), false);
+});
+
+test("tour-stop cancels the title card the tour played, never a live monitor's card, and nothing without a tour", () => {
+  const r = shell();
+  const stop = () => r.p.message({ wsShell: "onboarding", op: "tour-stop", params: {} }, r.frameWin);
+  stop();
+  assert.equal(r.stub.intro.cancels, 0, "no tour, nothing to cancel");
+  r.start();
+  assert.equal(r.stub.intro.card, "local");
+  stop();
+  assert.equal(r.stub.intro.cancels, 1, "the tour's own title card goes with it");
+  assert.equal(r.stub.intro.card, "");
+  r.start();
+  r.stub.intro.card = "live";
+  stop();
+  assert.equal(r.stub.intro.cancels, 1, "a monitor's card that replaced it stays");
+  assert.equal(r.stub.intro.card, "live");
 });
 
 test("a refused save answers saved with ok false and leaves the cache empty", async () => {

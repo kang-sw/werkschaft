@@ -68,7 +68,7 @@
       "type": "boolean",
       "default": false,
       "default_scope": "global",
-      "description": "When true, the dashboard Home no longer opens the first-launch setup wizard (harness check, companion avatar, live tour) on its own and shows a Replay setup button instead. The wizard sets it when it is finished, skipped, or dismissed; set it to false to see the wizard again. Only the global value applies."
+      "description": "When true, the dashboard Home's setup and guide card marks Setup (harness check, companion, live tour) complete and opens on its Guide chapters instead of the first unfinished Setup step. The card itself always stays on Home, with no skip, dismiss, or replay. The card's Live tour chapter sets it when the tour finishes or Finish now is chosen; set it to false to show Setup as unfinished again. Only the global value applies."
     },
     {
       "key": "dashboard.companion_enabled",

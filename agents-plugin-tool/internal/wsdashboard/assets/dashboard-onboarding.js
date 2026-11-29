@@ -10,10 +10,12 @@
 // its first unfinished step, a finished one on the first Guide chapter. The
 // completion is cached in localStorage so a returning Home opens on the Guide
 // at once; the server value is read again on every mount, when the shell
-// shows this frame again ("shown"), and when another page changes the cache
-// (storage). A MutationObserver on #grid remounts whenever the landing
-// renders again. Chapter modules (dashboard-onboarding-{harness,vrm,tour,
-// guide}.js) register on window.WsOnboarding before this file runs. On every
+// shows this frame again ("shown"), when the shell's Settings modal closes
+// ("settings-closed", which reads harness readiness again as well), and when
+// another page changes the cache (storage). A MutationObserver on #grid
+// remounts whenever the landing renders again. Chapter modules
+// (dashboard-onboarding-{harness,vrm,tour,guide}.js) register on
+// window.WsOnboarding before this file runs. On every
 // page this file also keeps data-home-rail on the root while Home shows (the
 // shell's route, a framed Home's own path), which docks the session rail open
 // on Home at every width (dashboard-home-rail.css); in the shell page it
@@ -134,7 +136,9 @@
     this.listeners = [];
     this.watchers = [];
     this.shown = true;
-    this.seen = true;
+    // A Home opened in a background tab starts unseen, so no chapter polls
+    // before the user looks.
+    this.seen = typeof document === "undefined" || document.visibilityState !== "hidden";
     this.checking = false;
     this.stopped = false;
   }
@@ -249,6 +253,26 @@
       self.apply(snap);
     });
   };
+  // settingsClosed reads again what the Settings modal may have changed (the
+  // completion, the companion, a harness sign-in), redraws the marks, and
+  // redraws an open Harness or Companion chapter with it.
+  P.settingsClosed = function () {
+    if (this.stopped || !this.landing) return;
+    var self = this, token = this.token, H = NS.harness;
+    this.snapPromise = null;
+    var harness = H && H.load ? H.load(api) : Promise.resolve(null);
+    return Promise.all([this.snapshot(), harness]).then(function (r) {
+      if (token !== self.token || self.stopped) return;
+      if (r[1] && H.aggregate) {
+        self.state.harnessRaw = r[1];
+        self.state.harnessAt = Date.now();
+        self.state.harness = H.aggregate(r[1].choices, r[1].status);
+      }
+      self.apply(r[0]);
+      var c = self.list[self.index];
+      if (c && (c.id === "harness" || c.id === "vrm")) self.go(self.index, false);
+    });
+  };
   P.message = function (e) {
     if (!e || e.source !== window.parent || e.origin !== location.origin) return;
     var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
@@ -257,6 +281,8 @@
       this.shown = !!m.shown;
       this.visibility();
       if (m.shown) this.revalidate();
+    } else if (m.wsShell === "settings-closed") {
+      this.settingsClosed();
     } else if (m.wsShell === "onboarding-state") {
       this.listeners.slice().forEach(function (fn) { try { fn(m); } catch (_) {} });
     }
@@ -434,6 +460,14 @@
     this.marks();
   };
   P.refresh = function () { this.apply(null); };
+  // fact keeps the facts in step with a config write, which also holds when
+  // the snapshot could not be read (apply has nothing to fold then).
+  P.fact = function (key, value) {
+    var f = this.facts;
+    if (key === ENABLED_KEY) f.companionOn = truthy(value);
+    else if (key === PACK_KEY) f.companionPack = typeof value === "string" ? value : "";
+    else if (key === DONE_KEY) f.completed = truthy(value);
+  };
   P.newSession = function () {
     if (framedInShell()) { this.post("new-session", {}); return; }
     var sels = ["#rail .rnew", "#rail .rail-empty-add", "#rail .radd[data-add=\"ws\"]"];
@@ -461,11 +495,12 @@
       t: t, el: el, button: button, api: api, postJson: postJson, setConfig: setConfig,
       state: this.state,
       config: function (key) { return self.config(key); },
-      // remember keeps the cached snapshot in step with a write, then
-      // redraws the status marks.
+      // remember keeps the cached snapshot (when one was read) and the facts
+      // in step with a write, then redraws the status marks.
       remember: function (key, value) {
         var snap = self.state.snapshot;
         if (snap && Array.isArray(snap.entries)) remember(snap, key, value);
+        self.fact(key, value);
         self.refresh();
       },
       changed: function () { self.refresh(); },

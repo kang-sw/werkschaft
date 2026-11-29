@@ -10,6 +10,9 @@
    as they are and apply again on a session page. The rail button hides,
    since there is nothing on Home for it to open or close. */
 :root[data-shell][data-home-rail] .dwrap > .top .back { visibility: hidden; pointer-events: none; }
+/* With the companion docked in the Home rail, its dock is the messenger
+   entry, so the narrow-viewport chip stands down. */
+:root[data-home-rail] .ws-companion[data-dock="rail-slot"] .ws-companion-narrow-entry { display: none; }
 
 @media (max-width: 1599.98px) {
   :root[data-shell][data-home-rail] { --well-left: var(--rail-w, 280px); }
@@ -19,6 +22,14 @@
     transform: none; visibility: visible; transition: none;
     border-radius: var(--wb-radius) var(--wb-radius) 0 0; box-shadow: var(--wb-shadow); }
   :root[data-shell][data-home-rail] .rscrim { display: none; }
+  /* The companion keeps its rail slot too (the stage docks it on Home at
+     every width, dashboard-companion-stage-layout.js), laid out as from
+     1600px: one card rail, the session panel flat on it, the slot over the
+     list's foot. */
+  :root[data-shell][data-home-rail] #rail[data-companion-dock="rail-slot"] { background: var(--wb-card); overflow: hidden; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] > .r-rail { gap: 0; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-session-panel { background: transparent; border-radius: 0; box-shadow: none; }
+  :root[data-shell][data-home-rail] .rail[data-companion-dock="rail-slot"] .rail-companion-slot { display: block !important; height: var(--companion-slot, 240px); }
   :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *,
   :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::before,
   :root[data-shell][data-home-rail]:not([data-animation-paused]):not(.rpop-open) .rail *::after { animation-play-state: running !important; }

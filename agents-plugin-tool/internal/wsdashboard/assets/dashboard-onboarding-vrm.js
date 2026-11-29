@@ -125,7 +125,12 @@
       ctx.setConfig(ENABLED_KEY, want).then(function (r) {
         if (st.disposed) return;
         st.busy = false;
-        if (r.ok) { st.enabled = want; ctx.remember(ENABLED_KEY, want); ctx.notifyPacks(st.active); }
+        if (r.ok) {
+          st.enabled = want;
+          if (!want) st.ready = ""; // "<Name> is your companion now." no longer holds
+          ctx.remember(ENABLED_KEY, want);
+          ctx.notifyPacks(st.active);
+        }
         else st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
         render();
       });
@@ -408,7 +413,7 @@
       }
       root.setAttribute("data-state", st.packs.length ? "populated" : "empty");
       root.appendChild(choice());
-      if (st.ready) {
+      if (st.enabled && st.ready) {
         var ok = el("p", "wob-ready", t("js.onboarding.vrm.ready", st.ready));
         ok.setAttribute("data-onboarding-ready", "1");
         root.appendChild(ok);

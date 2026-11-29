@@ -51,7 +51,7 @@
   //                                   session is gone (WsTerm.list), for the
   //                                   shell's Holders popup; seq echoes the
   //                                   request's
-  //     onboarding {op, params}       the Home setup wizard asks the shell to
+  //     onboarding {op, params}       Home's setup and guide card asks the shell to
   //                                   start or stop its live tour, or to open
   //                                   the new-session popover
   //   shell to frame
@@ -81,6 +81,8 @@
   //                                   a card on the frame's page (WsTerm.attach)
   //     onboarding-state {state, id}  the wizard's live tour started, moved,
   //                                   finished, ended, or is unavailable
+  //     settings-closed {}            the Settings modal closed: read again
+  //                                   what it may have changed (Home's card)
   // Frontend-only bound, not a persisted setting or manifest key. Zero keeps
   // the fresh-load path for diagnostics; one destination may be loading.
   var CACHE_LIMIT = 5;
@@ -126,7 +128,8 @@
     "term-list": { seq: "number", orphans: "array" },
     "term-attach": { term: "record" },
     onboarding: { op: "string", params: "record" },
-    "onboarding-state": { state: "string", id: "string" }
+    "onboarding-state": { state: "string", id: "string" },
+    "settings-closed": {}
   };
 
   // message returns m when it is a shell message of a known kind whose

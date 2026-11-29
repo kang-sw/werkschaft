@@ -3,7 +3,7 @@
 // card in headless Chromium: the card on Home with its table of contents and
 // live marks, opening on the first unfinished Setup step; the session rail
 // docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
-// which stays stored; Harnesses readiness; the Companion tiers (on/off, the
+// which stays stored, Ctrl+` included; Harnesses readiness; the Companion tiers (on/off, the
 // empty official catalog, the coming-soon placeholder, bring your own); the
 // live tour over the real rail (title card, HUD Previous/Next, finish);
 // persisted completion; the Guide chapters with every step's screenshot; a
@@ -255,6 +255,17 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await toc(home, 'harness').click();
     await home.locator('.wob-card[data-harness="claude"]').waitFor();
     await shot(page, 'v2-step1-narrow-1024.png', home);
+    // Ctrl+` on Home (from the frame, then from the shell) leaves the docked
+    // rail and the stored preference alone: no overlay class, no write.
+    for (const from of ['frame', 'shell']) {
+      if (from === 'shell') await page.locator('.rail-home').focus();
+      await page.keyboard.press('Control+Backquote');
+      await settle(page, home);
+      l = await layout(page, home);
+      docked(l, '1024 Ctrl+` from the ' + from);
+      assert.equal(await page.evaluate(() => document.documentElement.classList.contains('rail-open')), false, '1024 Ctrl+` from the ' + from + ' opens no rail overlay');
+      assert.equal(l.pref, pref, '1024 Ctrl+` from the ' + from + ' keeps the rail preference');
+    }
     await page.setViewportSize({ width: 560, height: 800 });
     await settle(page, home);
     l = await layout(page, home);
@@ -272,6 +283,32 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(l.collapsed, 'true', '1700: the collapsed preference applies');
     docked(l, '1700 collapsed');
     assert.equal(l.pref, '1', '1700: the preference stays stored');
+    await page.locator('.rail-home').focus();
+    await page.keyboard.press('Control+Backquote');
+    await settle(page, home);
+    l = await layout(page, home);
+    assert.equal(l.collapsed, 'true', '1700: Ctrl+` on Home keeps the collapsed state');
+    assert.equal(l.pref, '1', '1700: Ctrl+` on Home keeps the stored preference');
+    docked(l, '1700 collapsed after Ctrl+`');
+
+    // --- Settings loaded at /settings over Home, then closed ------------------------------
+    // Closing names the Home route (the rail docks at 1440), and Home reads the
+    // config again: a completion reset while the modal was open shows at once.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + '/settings?section=dashboard');
+    await page.locator('#workflow-settings[open] iframe').waitFor();
+    home = await homeFrame(page);
+    assert.equal(await page.evaluate(() => document.documentElement.hasAttribute('data-home-rail')), false, '/settings is not Home yet');
+    await home.locator('[data-onboarding-badge][data-state="done"]').waitFor();
+    const reset = await page.evaluate(() => fetch('/api/config/set', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scope: 'global', key: 'dashboard.onboarding_completed', value: false }) }).then(r => r.ok));
+    assert.equal(reset, true, 'the completion reset is saved');
+    await page.evaluate(() => document.getElementById('workflow-settings').dispatchEvent(new Event('cancel', { cancelable: true })));
+    await page.waitForFunction(() => location.pathname === '/' && document.documentElement.hasAttribute('data-home-rail'));
+    await home.locator('[data-onboarding-badge][data-state="progress"]').waitFor();
+    assert.equal(await home.evaluate(() => localStorage.getItem('ws.onboarding.done')), null, 'the completion cache follows the reset');
+    await settle(page, home);
+    docked(await layout(page, home), '1440 after closing /settings');
 
     assert.deepEqual(problems, [], 'zero console errors');
     console.log('onboarding card: ok (' + total + ' tour steps)');

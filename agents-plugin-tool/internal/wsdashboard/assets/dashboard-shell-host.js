@@ -220,8 +220,15 @@
     shSettingsEntry = null;
     shSettingsDialog.close();
     entry.el.remove();
-    if (location.pathname === "/settings") history.replaceState(history.state, "", "/");
+    if (location.pathname === "/settings") {
+      // A /settings load reveals Home: name the route for its listeners
+      // (Home's docked rail) as a navigation would.
+      history.replaceState(history.state, "", "/");
+      doc.dispatchEvent(new CustomEvent("ws-shell-route", { detail: { rid: rid, path: location.pathname } }));
+    }
     railSettingsMark();
+    // The shown page reads again what the settings may have changed.
+    if (shOn) shSend(shOn, "settings-closed");
     shFrames.forEach(function (f) {
       try { f.el.contentWindow.dispatchEvent(new Event("ws-voice-capabilities-refresh")); } catch (x) {}
     });

@@ -240,6 +240,70 @@ test("the shell showing the frame again and a storage change reread the config w
   assert.equal(reads(p, "/api/config/snapshot"), before + 2, "a message from anything but the parent is ignored");
 });
 
+test("the shell closing Settings rereads the config and harnesses and redraws an open Companion chapter", async () => {
+  let snapshot = snap();
+  let packs = [{ id: "a", name: "Aria", renderer: "vrm" }];
+  const parent = parentWin();
+  const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot, "/api/companion/packs": () => ({ packs }) } });
+  await flush();
+  assert.equal(chapter(p), "vrm");
+  assert.equal(q(p, `[data-onboarding-enabled=on]`).getAttribute("aria-checked"), "false");
+  const cfg = reads(p, "/api/config/snapshot"), status = reads(p, "/api/account/status");
+  snapshot = snap([{ key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  p.message({ wsShell: "settings-closed" }, parent);
+  await flush();
+  assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "the config is read again");
+  assert.equal(reads(p, "/api/account/status"), status + 1, "and the harness readiness with it");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.equal(chapter(p), "vrm", "the user stays where they were");
+  assert.equal(q(p, `[data-onboarding-enabled=on]`).getAttribute("aria-checked"), "true", "the open chapter shows the new value");
+  assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
+  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  p.message({ wsShell: "settings-closed" }, {});
+  await flush();
+  assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "only the parent shell is heard");
+});
+
+test("a Home opened in a background tab starts unseen: a sign-in polls only once the tab is shown", async () => {
+  const state = { sign: { state: "idle" } };
+  const p = open({
+    routes: {
+      "/api/account/status": () => ({ harness_auth: [{ harness: "agy", available: true, auth_required: true, sign_in: state.sign }] }),
+      "POST /api/account/harness-auth/start": () => { state.sign = { state: "starting", attempt: "a1" }; return { attempt: "a1", state: "starting" }; }
+    },
+    build: (doc) => { doc.visibilityState = "hidden"; }
+  });
+  await flush();
+  assert.equal(NS(p).controller().seen, false);
+  NS(p).open("harness");
+  q(p, ".wob-card[data-harness=agy] .wob-primary").click();
+  await flush();
+  assert.deepEqual(p.clock.intervals(), [], "no poll while the tab was never shown");
+  p.doc.visibilityState = "visible";
+  p.doc.dispatchEvent({ type: "visibilitychange" });
+  await flush();
+  assert.equal(NS(p).controller().seen, true);
+  assert.deepEqual(p.clock.intervals(), [900], "the pending attempt polls once the tab is shown");
+});
+
+test("a Companion write still checks Companion when the config snapshot could not be read", async () => {
+  const p = open({ routes: {
+    "GET /api/config/snapshot": { status: 500, body: { error: "down" } },
+    "/api/companion/packs": { packs: [{ id: "a", name: "Aria", renderer: "vrm" }] }
+  } });
+  await flush();
+  assert.equal(chapter(p), "vrm");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
+  q(p, "[data-onboarding-enabled=on]").click();
+  await flush();
+  q(p, "[data-onboarding-use=a]").click();
+  await flush();
+  assert.deepEqual(sets(p).slice(-2), [{ scope: "global", key: PACK, value: "a" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done", "the facts follow the write");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+});
+
 function signInRig() {
   const state = { sign: { state: "idle" }, required: true };
   const parent = parentWin();
@@ -458,6 +522,13 @@ test("Official cast installs the first official pack and turns the companion on 
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
   assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
+  q(p, "[data-onboarding-enabled=off]").click();
+  await flush();
+  // (a boolean: a failing assert would otherwise inspect the whole fake tree)
+  assert.equal(!!q(p, "[data-onboarding-ready]"), false, "turning the companion off retracts \"Wren is your companion now\"");
+  q(p, "[data-onboarding-enabled=on]").click();
+  await flush();
+  assert.equal(!!q(p, "[data-onboarding-ready]"), false, "and turning it back on does not bring the stale line back");
 });
 
 test("an official source failure shows its reason and leaves the button usable", async () => {

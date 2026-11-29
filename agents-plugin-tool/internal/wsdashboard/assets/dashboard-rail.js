@@ -56,9 +56,10 @@
   function railWide() { return !!(RAIL_WIDE && RAIL_WIDE.matches); }
   function railShown() { return root.classList.contains("rail-open"); }
   // Ctrl+` toggles rail + memos in overlay mode, memos alone beside a column;
-  // a framed page hands it to the shell, which holds the rail.
+  // a framed page hands it to the shell, which holds the rail. Home docks the
+  // rail open (data-home-rail), so the key leaves ws.dashboard.railCollapsed be.
   function railKey() {
-    if (shSettingsEntry) return;
+    if (shSettingsEntry || root.hasAttribute("data-home-rail")) return;
     if (window.WsOverview && window.WsOverview.holding()) { window.WsOverview.after(railKey); return; }
     if (framed) {
       if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore();

@@ -148,10 +148,15 @@
     if (!out.length) out.push(document);
     return out;
   }
+  // tourStop ends the running tour and the intro card it started, which may
+  // still be on screen; a live monitor's card is not the tour's and stays.
   function tourStop() {
     var r = run, G = window.WsDaemonGuide;
     drop(r);
     if (r && G && typeof G.highlight === "function") { try { G.highlight({ action: "clear", id: TOUR_ID }); } catch (_) {} }
+    if (r && G && G.intro && typeof G.intro.cancel === "function") {
+      try { if (typeof G.intro.stats !== "function" || G.intro.stats().local) G.intro.cancel(); } catch (_) {}
+    }
   }
   function tourStart(src, p) {
     tourStop();

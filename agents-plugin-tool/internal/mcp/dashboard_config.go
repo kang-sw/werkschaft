@@ -71,7 +71,8 @@ const (
 	// The machine-wide mailbox sweep likewise reads only the global value.
 	DashboardMailboxUndeliveredKey = "dashboard.mailbox_undelivered_minutes"
 	// DashboardOnboardingCompletedKey records that the machine's Home setup
-	// wizard was finished, skipped, or dismissed; one daemon serves one Home.
+	// was completed (the permanent setup-and-guide card's live tour finished),
+	// so Home opens on the Guide chapters; one daemon serves one Home.
 	DashboardOnboardingCompletedKey = "dashboard.onboarding_completed"
 )
 

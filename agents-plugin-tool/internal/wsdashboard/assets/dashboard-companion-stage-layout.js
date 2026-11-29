@@ -82,6 +82,14 @@
     let lastHitW = "", lastHitH = "", lastHitTransform = "";
     let lastSlotLeft = "", lastSlotTop = "", lastSlotW = "", lastSlotH = "";
 
+    // railDocked answers whether the rail stands as a column the slot can
+    // live in: from 1600px with the rail expanded, and on Home at every width
+    // (data-home-rail, dashboard-home-rail.css docks the rail open there).
+    function railDocked(vw) {
+      if (S.root?.hasAttribute?.("data-home-rail")) return true;
+      return vw >= RAIL_MIN_WIDTH && (!S.wideMq || S.wideMq.matches) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
+    }
+
     function setOverlayVisible(visible) {
       const hidden = !visible;
       S.stageOverlay.hidden = hidden;
@@ -332,7 +340,7 @@
         syncLaptopHit();
         return;
       }
-      const wide = S.vw >= RAIL_MIN_WIDTH && (!S.wideMq || S.wideMq.matches) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
+      const wide = railDocked(S.vw);
       const railRect = S.rail?.getBoundingClientRect();
       const slotEl = S.rail?.querySelector("#rail-companion-slot");
       const railStyle = S.rail && typeof getComputedStyle === "function" ? getComputedStyle(S.rail) : null;
@@ -427,7 +435,7 @@
     function invalidated() {
       S.dirty = true;
       if (deps.isVrm() && !S.doc.hidden && !S.cancel.signal.aborted) {
-        const wideNow = window.innerWidth >= RAIL_MIN_WIDTH && (!S.wideMq || S.wideMq.matches) && S.root?.getAttribute?.("data-rail-collapsed") !== "true";
+        const wideNow = railDocked(window.innerWidth);
         if (wideNow !== S.vrmRailVisible) {
           layout();
         } else if (S.vrmRailVisible) {
@@ -540,7 +548,7 @@
         S.rail.addEventListener("transitionend", invalidated, S.options);
         observeRailLayout();
       }
-      railChanges.observe(S.root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim"] });
+      railChanges.observe(S.root, { attributes: true, attributeFilter: ["class", "data-rail-collapsed", "data-fdim", "data-home-rail"] });
       window.addEventListener("resize", invalidated, S.options);
       S.wideMq?.addEventListener?.("change", invalidated, S.options);
 
