@@ -105,7 +105,7 @@ def build_local(launcher, scratch: Path) -> Path:
     os_name = launcher.host_os()
     build_env = launcher.local_devenv_build_env(os_name)
     proc = subprocess.run(
-        [go, "build", "-o", str(out), "./cmd/ws-mcp"],
+        [go, "build", "-trimpath", "-o", str(out), "./cmd/ws-mcp"],
         cwd=str(TOOL_DIR),
         env=build_env,
         check=False,
@@ -199,7 +199,21 @@ def build_frontend() -> None:
         raise RuntimeError(f"frontend build exited {proc.returncode}")
 
 
+def prune_go_cache() -> None:
+    """Best-effort, non-fatal Go build cache prune (6h cooldown, 15 GB cap)."""
+    script = Path(__file__).with_name("go-build-cache-prune.py")
+    try:
+        subprocess.run(
+            [sys.executable, str(script), "--cooldown-hours", "6", "--max-gb", "15",
+             "--min-age-hours", "3", "--quiet"],
+            check=False, timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"notice: go cache prune skipped: {exc}")
+
+
 def build(launcher, scratch: Path, local: bool) -> Path:
+    prune_go_cache()
     build_frontend()
     if not local:
         reason = remote_available()
