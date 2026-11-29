@@ -1,7 +1,6 @@
 package wsagent
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -572,8 +571,11 @@ type liveWriter struct {
 	// records that a held change needs the closing write, batchWake that a
 	// held ring append owes file-only readers a wake after it. Loop-owned.
 	batch, batchChanged, batchWake bool
-	// streamPending tracks a file-only streaming delta skipped by throttling.
+	// streamPending tracks a file-only streaming delta skipped by throttling;
+	// streamTimer schedules its trailing flush at the end of the throttle window
+	// (loop-owned).
 	streamPending bool
+	streamTimer   *time.Timer
 	// runningNativeAgents mirrors the count of running host-native subagent
 	// rows (AgentKind == "") currently in st for lock-free reads off the
 	// conversation loop.
@@ -881,60 +883,6 @@ func (w *liveWriter) setHost(h *wslive.Host, quiet bool) bool {
 	return true
 }
 
-// write writes what an applied change of kind brought; a refused one (err)
-// is logged and dropped.
-func (w *liveWriter) write(res wslive.Result, err error, kind string, coalesceTurnEnd bool) bool {
-	return w.writeWithStream(res, err, kind, coalesceTurnEnd, false)
-}
-
-func (w *liveWriter) writeWithStream(res wslive.Result, err error, kind string, coalesceTurnEnd, stream bool) bool {
-	if err != nil {
-		fmt.Fprintf(w.log, "agent %s: drop %s event: %v\n", w.st.ReplyID(), kind, err)
-		return false
-	}
-	w.writeObserved(res.Observed)
-	w.holdOutputRate(res.OutputRate)
-	ringAppended := false
-	if len(res.Ring) > 0 {
-		if err := w.withOwner(func() error {
-			// AppendRing can fail after writing part of a batch. Fence that
-			// line too so replay cannot duplicate its successful entries.
-			w.ringDirty = true
-			return w.appendRing(wslive.RingDir(w.dir), res.Ring)
-		}); err != nil {
-			fmt.Fprintf(w.log, "agent %s: ring write: %v\n", w.st.ReplyID(), err)
-		} else {
-			ringAppended = true
-		}
-	}
-	if !res.Changed && len(res.Ring) == 0 {
-		return false
-	}
-	if w.batch {
-		w.batchChanged = true
-		w.batchWake = w.batchWake || ringAppended
-		return true
-	}
-	if coalesceTurnEnd {
-		w.publishSnapshot(w.st.Snapshot(w.now().UnixMilli()))
-		return true
-	}
-	wrote := false
-	if kind == wslive.KindTurnEnd {
-		wrote = w.forceSnapshot()
-	} else if !ringAppended && stream {
-		wrote = w.writeStreamSnapshot()
-	} else {
-		wrote = w.writeSnapshot()
-	}
-	// A file-only reader must see the new snapshot before its ring wake;
-	// there is no later Publish wake on that path to correct an early read.
-	if w.wake != nil && (ringAppended || (w.currentSlot() == nil && wrote)) {
-		w.wake()
-	}
-	return true
-}
-
 // endAgents marks every running subagent failed: the process that ran them
 // is gone, so no end will come for them.
 //
@@ -947,115 +895,6 @@ func (w *liveWriter) endAgents() {
 			w.apply(wslive.Event{Kind: wslive.KindAgent, AgentID: a.ID, Status: wslive.StatusFailed})
 		}
 	}
-}
-
-// setAdapter changes the snapshot's adapter name ("" for a closed
-// conversation, so the page's composer refuses input) and writes it.
-func (w *liveWriter) setAdapter(name string) {
-	w.st.SetAdapter(name)
-	w.writeSnapshot()
-}
-
-func (w *liveWriter) writeObserved(records []wslive.ObservedRecord) {
-	if err := wslive.AppendObserved(w.dir, records); err != nil {
-		fmt.Fprintf(w.log, "agent %s: model evidence write: %v\n", w.st.ReplyID(), err)
-	}
-}
-
-func (w *liveWriter) holdOutputRate(rate *wslive.OutputRate) {
-	if rate == nil {
-		return
-	}
-	copy := *rate
-	w.pendingOutputRate = &copy
-}
-
-func (w *liveWriter) writeSnapshot() bool { return w.flushSnapshot(snapshotFlushImmediate) }
-
-func (w *liveWriter) writeStreamSnapshot() bool { return w.flushSnapshot(snapshotFlushStream) }
-
-// Only file-only writers need a disk heartbeat. Hosted liveness stays in RAM.
-func (w *liveWriter) heartbeatSnapshot() bool {
-	hadPending := w.streamPending
-	wrote := w.flushSnapshot(snapshotFlushHeartbeat)
-	if wrote && hadPending && w.wake != nil && w.currentSlot() == nil {
-		w.wake()
-	}
-	return wrote
-}
-
-// Turn end is a recovery boundary, even inside the disk interval.
-func (w *liveWriter) forceSnapshot() bool { return w.flushSnapshot(snapshotFlushForce) }
-
-// writeExtra writes the session's extra file (wslive.SnapshotExtra) when its
-// content differs from what the file holds: the coverage mark with a
-// coverage writer's first recovery write, and the scale of the rows snap
-// shows finished when that set or a scale in it changed. Running rows change
-// nothing in it, so a heartbeat or a turn never rewrites the file.
-func (w *liveWriter) writeExtra(snap wslive.Snapshot) error {
-	extra := wslive.SnapshotExtra{Coverage: w.coverage != nil || w.extra.Coverage, Agents: wslive.AgentScales(snap.Agents)}
-	if !extra.Coverage && len(extra.Agents) == 0 && w.extraDisk == nil {
-		return nil
-	}
-	raw, err := json.Marshal(extra)
-	if err != nil || bytes.Equal(raw, w.extraDisk) {
-		return err
-	}
-	if err := w.writeSnapshotFile(wslive.SnapshotExtraPath(w.dir), raw, 0o644); err != nil {
-		return err
-	}
-	w.extra, w.extraDisk = extra, raw
-	return nil
-}
-
-func (w *liveWriter) currentSlot() wsdashboard.HostedSlot {
-	w.slotMu.Lock()
-	slot := w.slot
-	w.slotMu.Unlock()
-	return slot
-}
-
-func (w *liveWriter) setSlot(slot wsdashboard.HostedSlot) {
-	w.slotMu.Lock()
-	w.slot = slot
-	w.slotMu.Unlock()
-}
-
-// publishSnapshot retains the full projection only in the daemon's live slot.
-// Hold the registration/conversation fence, not the slot mutex: Publish owns it.
-func (w *liveWriter) publishSnapshot(snap wslive.Snapshot) {
-	slot := w.currentSlot()
-	if slot == nil {
-		return
-	}
-	if w.owner != nil {
-		release, ok := w.owner()
-		if !ok {
-			return
-		}
-		defer release()
-	}
-	slot.Publish(snap)
-}
-
-func (w *liveWriter) closeSlot() {
-	defer func() { _ = w.outputRates.Close() }()
-	slot := w.currentSlot()
-	if slot == nil {
-		if w.streamPending && w.flushSnapshot(snapshotFlushClose) && w.wake != nil {
-			w.wake()
-		}
-		return
-	}
-	if w.owner != nil {
-		w.flushSummaries()
-	}
-	w.flushSnapshot(snapshotFlushClose)
-	if w.owner != nil {
-		w.summaryStore().SetWake(nil)
-	}
-	w.setSlot(nil)
-	slot.Close()
 }
 
 // registration is the conversation's session-registry entry.
