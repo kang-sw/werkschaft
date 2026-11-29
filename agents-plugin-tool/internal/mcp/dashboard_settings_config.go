@@ -90,9 +90,9 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			// graph config.tune and agent.spawn would refuse. A known harness
 			// that is not installed still validates.
 			rule.Type = "object"
-			rule.Editable = true
+			rule.Editable, rule.ProjectStored = true, true
 			rule.NormalizeObject = func(value any, scope wsconfig.Scope) (json.RawMessage, error) {
-				if _, ok := value.(map[string]any); !ok || scope != wsconfig.ScopeGlobal {
+				if _, ok := value.(map[string]any); !ok || !wsconfig.TierRoutingScope(scope) {
 					return nil, wsconfigservice.ErrInvalid
 				}
 				raw, err := json.Marshal(value)
@@ -223,8 +223,8 @@ func DashboardConfigBackend(packageName string, opts wsconfig.Options, src *Dash
 	}
 	// The graph view reads the backend's options at call time, the same
 	// config the snapshot and writes use.
-	backend.TierRouting = func(draft json.RawMessage, harness string) (any, error) {
-		return dashboardTierRoutingView(rsrc, backend.Options, draft, harness, available, registries...)
+	backend.TierRouting = func(opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string) (any, error) {
+		return dashboardTierRoutingScopedView(rsrc, opts, scope, draft, harness, available, registries...)
 	}
 	return backend, nil
 }

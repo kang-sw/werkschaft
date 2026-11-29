@@ -2,7 +2,7 @@
 // the graph view, previews, and saves are the daemon's own. The new-session
 // popover's /support/choices and /agents routes are answered here (no runner
 // is part of the fixture); its named tiers are the bundles the daemon's
-// graph view lists after the edits, resolved as the daemon reports them.
+// graph view lists, resolved as the daemon reports them.
 // argv: <login link> <shots dir|"">
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -10,6 +10,7 @@ const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const [login, shots] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
+const SIZES = ['small', 'medium', 'large', 'xlarge'];
 
 (async () => {
   if (shots) fs.mkdirSync(shots, { recursive: true });
@@ -20,374 +21,232 @@ const shot = name => shots ? path.join(shots, name) : undefined;
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', e => { if (!/serviceWorker/.test(e.message)) errors.push(e.stack || e.message); });
+    page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|serviceWorker/.test(m.text())) errors.push('console: ' + m.text()); });
     await page.goto(login);
     await page.waitForURL(url => url.pathname === '/settings' && !url.searchParams.has('login'));
     const origin = new URL(page.url()).origin;
     const frame = page.frameLocator('#workflow-settings[open] > iframe');
     const card = frame.locator('[data-tier-routing]');
-    const view = async harness => (await page.request.get(origin + '/api/config/tier-routing?harness=' + (harness || 'claude'))).json();
+    const view = async (scope, harness) => (await page.request.get(`${origin}/api/config/tier-routing?scope=${scope || 'global'}&harness=${harness || 'claude'}`)).json();
     const nodeOf = (v, name) => v.nodes.find(n => n.name === name);
     const routeOf = (v, name, size) => nodeOf(v, name).routes.find(r => r.size === size);
-    const responded = suffix => page.waitForResponse(r => new URL(r.url()).pathname === suffix);
+    const traceOf = (v, name, size) => routeOf(v, name, size).trace;
+    const settle = ms => page.waitForTimeout(ms || 250);
     async function openSettings() {
-      await frame.locator('[data-settings-section=agents]').click();
-      await card.locator('.tr-node').first().waitFor();
-      await page.waitForTimeout(300);
+      await frame.locator('[data-settings-section=tier_routing]').click();
+      await card.locator('.node').first().waitFor();
+      await settle(400);
     }
-    async function openNode(name) {
-      const shown = responded('/api/config/tier-routing/preview');
-      await card.locator(`[data-tier-node="${name}"]`).click();
-      const modal = frame.locator('dialog[data-tier-modal=node]');
-      await modal.waitFor();
-      await shown;
-      await page.waitForTimeout(80);
-      return modal;
+    const badge = () => card.locator('.scope-badge').first().getAttribute('data-state');
+    async function setScope(scope) {
+      await card.locator(`.scope-box button[data-value=${scope}]`).click();
+      await card.locator('.node').first().waitFor();
+      await settle(300);
     }
-    // edit runs fn and waits for the daemon's preview of the draft it makes.
-    async function edit(fn) {
-      const shown = responded('/api/config/tier-routing/preview');
-      await fn();
-      await shown;
-      await page.waitForTimeout(80);
+    // drag moves the pointer from a source's centre to a target's centre in
+    // small steps, as a person would; the 5px threshold is crossed at once.
+    async function drag(from, to, opts = {}) {
+      // Centre the span between both endpoints in the settings scroller, out
+      // from under its sticky header, so both can be reached by the mouse.
+      await from.evaluate((el, toHandle) => {
+        const box = el.closest('.scontent');
+        const a = el.getBoundingClientRect(), b = toHandle.getBoundingClientRect(), c = box.getBoundingClientRect();
+        box.scrollTop += (a.top + b.bottom) / 2 - (c.top + c.height / 2);
+      }, await to.elementHandle());
+      await settle(120);
+      const a = await from.boundingBox(), b = await to.boundingBox();
+      assert.ok(a && b, 'drag endpoints are on screen');
+      await page.mouse.move(a.x + a.width / 2, a.y + a.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(a.x + a.width / 2 + 9, a.y + a.height / 2 + 9, { steps: 3 });
+      await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 14 });
+      if (opts.hold) await opts.hold();
+      if (opts.cancel) { await page.keyboard.press('Escape'); await page.mouse.up(); return; }
+      await page.mouse.up();
+      await settle(300);
     }
-    // save clicks the modal's Save and waits for the write and the reload.
-    async function save(modal, button = '.tr-save') {
+    const toast = () => card.locator('.toast.on');
+    const dirtyOn = () => card.locator('.dock .dirty.on');
+    async function save() {
       const wrote = page.waitForResponse(r => /\/api\/config\/(set|reset)$/.test(new URL(r.url()).pathname));
       const reread = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/tier-routing' && r.request().method() === 'GET');
-      await modal.locator(button).click();
-      assert.equal((await wrote).status(), 200);
+      await card.locator('.tr-save').click();
+      const res = await wrote;
+      assert.equal(res.status(), 200, await res.text());
       await reread;
-      await modal.waitFor({ state: 'detached' });
-      await page.waitForTimeout(150);
+      await settle(300);
     }
-    const traceRow = (modal, size) => modal.locator('.tr-trace-row').nth(['small', 'medium', 'large', 'xlarge'].indexOf(size));
-    const chips = loc => loc.locator('code').allTextContents();
 
     await openSettings();
+    await card.screenshot({ path: shot('global-light.png') });
 
-    // 0. Constrained viewport (1280x800, modal height ~768px): .tr-card must not
-    // collapse or clip vertically, and .scontent must scroll cleanly.
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.waitForTimeout(100);
-    const modalMetrics = await card.evaluate(el => {
-      const scontent = el.closest('.scontent');
-      const trFrame = el.querySelector('.tr-frame');
-      return {
-        cardScrollHeight: el.scrollHeight,
-        cardClientHeight: el.clientHeight,
-        frameHeight: trFrame ? trFrame.getBoundingClientRect().height : 0,
-        frameScrollHeight: trFrame ? trFrame.scrollHeight : 0,
-        frameClientHeight: trFrame ? trFrame.clientHeight : 0,
-        frameOverflowY: trFrame ? getComputedStyle(trFrame).overflowY : '',
-        scontentScrollHeight: scontent ? scontent.scrollHeight : 0,
-        scontentClientHeight: scontent ? scontent.clientHeight : 0
-      };
-    });
-    assert.ok(modalMetrics.cardScrollHeight <= modalMetrics.cardClientHeight + 2, `tr-card clipped at 1280x800: ${JSON.stringify(modalMetrics)}`);
-    assert.ok(modalMetrics.frameHeight >= 120, `tr-frame collapsed at 1280x800: ${JSON.stringify(modalMetrics)}`);
-    assert.strictEqual(modalMetrics.frameOverflowY, 'hidden', `tr-frame overflow-y should be hidden: ${JSON.stringify(modalMetrics)}`);
-    assert.ok(modalMetrics.frameScrollHeight <= modalMetrics.frameClientHeight + 1, `tr-frame vertically scrollable at 1280x800: ${JSON.stringify(modalMetrics)}`);
-    assert.ok(modalMetrics.scontentScrollHeight > modalMetrics.scontentClientHeight, `scontent not scrollable at 1280x800: ${JSON.stringify(modalMetrics)}`);
+    // 1. Layout: the cards are one line each and nothing overflows sideways,
+    // on desktop and a narrow viewport; retired pi stays hidden.
+    for (const [width, height] of [[1440, 1800], [820, 1400], [420, 1400]]) {
+      await page.setViewportSize({ width, height });
+      await settle(300);
+      const metrics = await card.evaluate(el => {
+        const content = el.closest('.scontent') || document.documentElement;
+        const heights = Array.from(el.querySelectorAll('.node')).filter(n => !n.querySelector('.ovs .ov:nth-child(2)')).map(n => Math.round(n.getBoundingClientRect().height));
+        return {
+          overflow: content.scrollWidth - content.clientWidth,
+          docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+          cardOverflow: el.scrollWidth - el.clientWidth,
+          max: Math.max(...heights), count: heights.length
+        };
+      });
+      assert.ok(metrics.count > 5, `nodes render: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.max <= 44, `a one-line card is taller than 44px at ${width}: ${JSON.stringify(metrics)}`);
+      assert.ok(metrics.overflow <= 1 && metrics.docOverflow <= 1 && metrics.cardOverflow <= 1, `horizontal overflow at ${width}: ${JSON.stringify(metrics)}`);
+    }
     await page.setViewportSize({ width: 1440, height: 1800 });
-    await page.waitForTimeout(100);
+    await settle(300);
+    assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'retired pi has no terminal');
+    assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'retired pi is no caller');
+    assert.equal(await card.locator('[data-tier-caller=pi-rpc]').count(), 1, 'pi-rpc stays a caller');
+    assert.equal(await card.locator('[data-id="h:pi-rpc"]').count(), 0, 'pi-rpc is caller-only without a stored route');
+    console.log('layout: one-line cards, no horizontal overflow at 1440/820/420, pi hidden');
 
-    // 1. The graph is the daemon's, global, and shows the caller fallthrough.
-    let v = await view();
-    assert.match(await card.locator('[data-tier-scope=global]').textContent(), /Global/);
-    assert.equal(v.harness, 'claude');
-    assert.equal(await card.locator('.tr-node').count(), v.nodes.length, 'one card per daemon node');
-    const edgeCount = v.nodes.reduce((n, node) => n + node.edges.length, 0);
-    assert.equal(await card.locator('path.tr-edge').count(), edgeCount, 'one path per daemon edge');
-    assert.equal(await card.locator('path.tr-edge.fall').count(), v.nodes.filter(n => n.edges.some(e => e.kind === 'caller')).length);
-    await card.locator('[data-tier-caller-terminal=claude]').waitFor();
-    assert.match(await card.locator('[data-tier-node=implement] [data-tier-fallthrough=claude]').textContent(), /falls through/);
-    assert.equal(routeOf(v, 'implement', 'large').trace, 'implement:large -> large -> claude.large');
-    assert.equal(routeOf(v, 'implement', 'large').caller_fallthrough, true);
-    await card.locator('[data-tier-node=ticket-worker]').hover();
-    const workerRoute = routeOf(v, 'ticket-worker', 'medium');
-    const traceChips = await chips(card.locator('.tr-trace'));
-    assert.deepEqual(traceChips.map(c => c.split(' · ')[0]), [workerRoute.token, ...workerRoute.hops.map(h => h.to)]);
-    assert.match(traceChips.at(-1), /claude\.medium · caller/);
-    assert.match(traceChips.at(-2), /medium · bare size/);
-    // agy cannot spawn in this daemon: the bundle routed to it, the node
-    // whose route ends there, and its trace say so, and carry no binding.
-    assert.equal(v.unavailable.agy, 'harness "agy" is not installed');
-    const triage = routeOf(v, 'ticket-selector', 'small');
-    assert.equal(triage.unavailable, v.unavailable.agy);
-    assert.equal(triage.model, undefined);
-    assert.match(await card.locator('[data-id="b:fast-triage"] [data-tier-unavailable=agy]').textContent(), /"agy" is not installed/);
-    assert.equal(await card.locator('[data-tier-node=ticket-selector]').getAttribute('data-tier-unavailable'), 'agy');
-    assert.equal(await card.locator('[data-tier-node=ticket-worker]').getAttribute('data-tier-unavailable'), null);
-    await card.locator('[data-tier-node=ticket-selector]').hover();
-    assert.match(await card.locator('.tr-trace [data-tier-unavailable=agy]').textContent(), /"agy" is not installed/);
-    await card.screenshot({ path: shot('graph.png') });
-    console.log('graph: daemon nodes and edges drawn; implement falls through to claude.large via the caller');
+    // 2. Scope model: global shows no bare card; project inherits and shows it.
+    let v = await view('global');
+    assert.equal(await badge(), 'global');
+    assert.equal(await card.locator('[data-tier-bare]').count(), 0, 'bare is project-only');
+    assert.equal(await card.locator('[data-tier-reset]').getAttribute('data-tier-reset'), 'global');
+    assert.equal(await card.locator('.node').count(), v.nodes.length, 'one card per daemon node');
+    await setScope('project');
+    assert.equal(await badge(), 'inherit');
+    assert.equal(await card.locator('[data-tier-bare]').count(), 1, 'project scope shows the bare card');
+    assert.equal(await card.locator('[data-bare]').count(), 4, 'four bare rows');
+    assert.match(await card.locator('.prec').textContent(), /Project.*Global.*Package defaults/s);
+    assert.equal(await card.locator('[data-tier-reset=project]').isDisabled(), true, 'nothing to reset while inheriting');
+    const pv = await view('project');
+    assert.equal(pv.scope, 'project');
+    assert.equal(pv.inherits, true);
+    assert.equal((await view('global')).project_override, undefined, 'no shadow notice without a project value');
+    await card.screenshot({ path: shot('project-inherit-light.png') });
+    console.log('scope: global has no bare card; project inherits and shows it with the precedence chain');
 
-    // 2. The caller harness picks the fallthrough terminal.
-    let reread = responded('/api/config/tier-routing');
-    await card.locator('[data-tier-caller=codex]').click();
-    await reread;
-    await card.locator('[data-tier-caller-terminal=codex]').waitFor();
-    assert.match(await card.locator('[data-tier-node=implement] [data-tier-fallthrough]').textContent(), /codex/);
-    await card.locator('[data-tier-node=ticket-worker]').hover();
-    assert.match((await chips(card.locator('.tr-trace'))).at(-1), /codex\.medium · caller/);
-    await card.screenshot({ path: shot('graph-caller-codex.png') });
-    reread = responded('/api/config/tier-routing');
-    await card.locator('[data-tier-caller=claude]').click();
-    await reread;
-    await card.locator('[data-tier-caller-terminal=claude]').waitFor();
-    console.log('caller: codex moves the fallthrough terminal and the trace');
+    // 3. Silent copy-on-first-edit: one drag in the inheriting project
+    // overrides it, undo returns to inheriting, and the second edit saves.
+    const review = card.locator('[data-node=review]');
+    await drag(review, card.locator('[data-drop="harness:claude:*"]'));
+    assert.equal(await badge(), 'override', 'the first edit overrides silently');
+    await dirtyOn().waitFor();
+    await card.locator('.tr-undo').click();
+    await settle(200);
+    assert.equal(await badge(), 'inherit', 'undo of the first edit returns to inheriting');
+    assert.equal(await dirtyOn().count(), 0);
+    await drag(review, card.locator('[data-drop="harness:claude:*"]'));
+    assert.equal(await badge(), 'override');
+    await save();
+    assert.equal(await badge(), 'override');
+    let proj = await view('project');
+    assert.ok(!proj.inherits);
+    assert.ok(proj.stored);
+    assert.match(traceOf(proj, 'review', 'large'), /claude\.\*|claude\.large/);
+    assert.match(traceOf(await view('global'), 'review', 'large'), /codex/, 'the global graph is untouched');
+    console.log('copy-on-edit: silent override, undo, save wrote the project layer only');
 
-    // 3. Pointer edits: passthrough, pinning, and an exception's precedence.
-    let modal = await openNode('ticket-reviewer-design');
-    await modal.screenshot({ path: shot('modal.png') });
-    await page.screenshot({ path: shot('modal-page.png') });
-    const primary = modal.locator('.tr-prow').first();
-    await edit(() => primary.locator('.tr-target').selectOption('harness:codex'));
-    assert.match((await chips(traceRow(modal, 'large'))).at(-1), /^codex\.large$/, 'a * size passes the requested size');
-    await edit(() => primary.locator('.tr-sizemode').selectOption('small'));
-    assert.match((await chips(traceRow(modal, 'large'))).at(-1), /^codex\.small$/, 'a pinned size replaces it');
-    await edit(() => modal.locator('.tr-exc-add').click());
-    const exc = modal.locator('.tr-exc-row').first();
-    await edit(() => exc.locator('.tr-exc-size').selectOption('large'));
-    await edit(() => exc.locator('.tr-target').selectOption('bundle:deep-design'));
-    assert.match((await chips(traceRow(modal, 'large'))).at(-1), /^deep-design$/, 'the exact-size exception wins');
-    assert.match((await chips(traceRow(modal, 'medium'))).at(-1), /^codex\.small$/);
-    await modal.screenshot({ path: shot('modal-edit.png') });
-    await save(modal);
-    v = await view();
-    assert.deepEqual(nodeOf(v, 'ticket-reviewer-design').pointers, { '*': 'codex.small', large: 'deep-design' });
-    assert.equal(routeOf(v, 'ticket-reviewer-design', 'large').trace, 'ticket-reviewer-design:large -> deep-design');
-    assert.equal(routeOf(v, 'ticket-reviewer-design', 'medium').trace, 'ticket-reviewer-design:medium -> codex.small');
-    console.log('edit: passthrough, pinning, and exception precedence saved and resolved by the daemon');
+    // 4. Bare rows: inline selector, drag a port onto a size chip, x reset.
+    const row = size => card.locator(`[data-bare=${size}]`);
+    await row('small').locator('select').selectOption('codex.medium');
+    await settle(300);
+    await drag(row('large').locator('[data-port]'), card.locator('[data-drop="harness:codex:small"]'));
+    assert.equal(await row('large').locator('select').inputValue(), 'codex.small', 'a port drag onto a size chip pins the bare size');
+    assert.equal(await row('small').locator('select').inputValue(), 'codex.medium');
+    await row('small').locator('button.x').click();
+    await settle(200);
+    assert.equal(await row('small').locator('select').inputValue(), '', 'x resets a bare row to the caller default');
+    await save();
+    proj = await view('project');
+    assert.deepEqual(proj.bare.filter(b => b.pointer).map(b => [b.size, b.pointer]), [['large', 'codex.small']]);
+    await card.screenshot({ path: shot('project-bare-light.png') });
+    console.log('bare: inline select, port drag onto a chip, x reset, saved');
 
-    // 4. Removing the exception drops its precedence; reset returns the node
-    // to its packaged default.
-    modal = await openNode('ticket-reviewer-design');
-    await edit(() => modal.locator('.tr-exc-row').first().locator('.tr-exc-remove').click());
-    assert.equal(await modal.locator('.tr-exc-row').count(), 0);
-    assert.match((await chips(traceRow(modal, 'large'))).at(-1), /^codex\.small$/, 'without the exception large follows *');
-    await save(modal, '.tr-reset-node');
-    v = await view();
-    assert.equal(nodeOf(v, 'ticket-reviewer-design').overrides, undefined);
-    assert.deepEqual(nodeOf(v, 'ticket-reviewer-design').pointers, { '*': 'review:*' });
-    console.log('reset: ticket-reviewer-design points to review:* again');
+    // 5. Staged reset to global: undoable, committed by Save.
+    await card.locator('[data-tier-reset=project]').click();
+    await settle(200);
+    assert.equal(await badge(), 'inherit', 'reset stages inheriting');
+    assert.equal(await dirtyOn().count(), 1, 'the reset is an unsaved draft');
+    assert.ok(!(await view('project')).inherits, 'nothing is written before Save');
+    await card.locator('.tr-undo').click();
+    await settle(200);
+    assert.equal(await badge(), 'override', 'undo restores the override');
+    await card.locator('[data-tier-reset=project]').click();
+    await settle(200);
+    await save();
+    assert.equal(await badge(), 'inherit');
+    proj = await view('project');
+    assert.ok(!proj.stored);
+    assert.equal(proj.inherits, true);
+    console.log('reset: staged, undone, then saved by unsetting the project layer');
 
-    // 5. A cycle shows inline and cannot be saved; the stored graph stays.
-    modal = await openNode('review');
-    await edit(() => modal.locator('.tr-prow').first().locator('.tr-target').selectOption('node:ticket-reviewer-design'));
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /pointer cycle/);
-    assert.equal(await modal.locator('.tr-save').isDisabled(), true);
-    await modal.screenshot({ path: shot('modal-cycle.png') });
-    await modal.locator('.tr-modal-x').click();
-    v = await view();
-    assert.equal(nodeOf(v, 'review').pointers['*'], 'codex.*', 'the last saved graph stays in force');
-    console.log('cycle: refused inline, review still points to codex.*');
-
-    // 6. A ninth hop shows inline and cannot be saved.
-    const chain = JSON.parse(JSON.stringify(v.routing));
-    for (let i = 1; i <= 6; i++) chain.nodes['h' + i] = { '*': 'h' + (i + 1) + ':*' };
-    chain.nodes.h7 = {};
-    const seeded = await page.request.post(origin + '/api/config/set', { headers: { Origin: origin }, data: { scope: 'global', key: 'agent.tier_routing', value: chain, revision: v.revision } });
-    assert.equal(seeded.status(), 200, await seeded.text());
-    await page.reload();
-    await openSettings();
-    let shown;
-    await card.locator('.tr-add-node').click();
-    modal = frame.locator('dialog[data-tier-modal=node]');
-    await modal.waitFor();
-    await edit(() => modal.locator('.tr-name-input').fill('h0'));
-    await edit(() => modal.locator('.tr-prow').first().locator('.tr-target').selectOption('node:h1'));
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /more than 8 hops/);
-    assert.equal(await modal.locator('.tr-save').isDisabled(), true);
-    await modal.screenshot({ path: shot('modal-hop-limit.png') });
-    await modal.locator('.tr-modal-x').click();
-    v = await view();
-    assert.equal(nodeOf(v, 'h0'), undefined);
-    console.log('hops: a ninth hop is refused inline and nothing is stored');
-
-    // 7. A referenced bundle cannot be deleted until its references move.
-    shown = responded('/api/config/tier-routing/preview');
-    await card.locator('[data-id="b:fast-triage"]').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await shown;
-    await modal.locator('.tr-delete').click();
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /Still referenced by ticket-selector · \*/);
-    await modal.screenshot({ path: shot('modal-delete-refused.png') });
-    await modal.locator('.tr-modal-x').click();
-    assert.ok((await view()).bundles.some(b => b.name === 'fast-triage'));
-    modal = await openNode('ticket-selector');
-    await save(modal, '.tr-reset-node');
-    shown = responded('/api/config/tier-routing/preview');
-    await card.locator('[data-id="b:fast-triage"]').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await shown;
-    await save(modal, '.tr-delete');
-    v = await view();
-    assert.equal(v.bundles.some(b => b.name === 'fast-triage'), false);
-    // A referenced user node is refused the same way.
-    modal = await openNode('h7');
-    await modal.locator('.tr-delete').click();
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /Still referenced by h6 · \*/);
-    await modal.locator('.tr-modal-x').click();
-    console.log('delete: refused while referenced, done once the reference moved');
-
-    // 8. Both kinds of user node: a bundle and a pointer node.
-    await card.locator('.tr-add-bundle').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await edit(() => modal.locator('.tr-name-input').fill('discussion'));
-    await edit(() => modal.locator('.tr-bundle-harness').selectOption('codex'));
-    await edit(() => modal.locator('.tr-bundle-model').fill('gpt-5.5'));
-    await edit(() => modal.locator('.tr-bundle-effort').fill('high'));
-    await modal.screenshot({ path: shot('modal-new-bundle.png') });
-    await save(modal);
-    await card.locator('.tr-add-node').click();
-    modal = frame.locator('dialog[data-tier-modal=node]');
-    await modal.waitFor();
-    await edit(() => modal.locator('.tr-name-input').fill('lead-review'));
-    await edit(() => modal.locator('.tr-prow').first().locator('.tr-target').selectOption('bundle:discussion'));
-    await save(modal);
-    v = await view();
-    assert.deepEqual(v.bundles.find(b => b.name === 'discussion'), { name: 'discussion', harness: 'codex', model: 'gpt-5.5', effort: 'high', inbound: ['lead-review *'],
-      route: v.bundles.find(b => b.name === 'discussion').route });
-    assert.equal(nodeOf(v, 'lead-review').kind, 'user');
-    assert.equal(routeOf(v, 'lead-review', 'small').trace, 'lead-review:small -> discussion');
-    console.log('create: bundle discussion and node lead-review saved');
-
-    // 8b. An unreferenced user node can be deleted.
-    await card.locator('.tr-add-node').click();
-    modal = frame.locator('dialog[data-tier-modal=node]');
-    await modal.waitFor();
-    await edit(() => modal.locator('.tr-name-input').fill('scratch'));
-    await edit(() => modal.locator('.tr-prow').first().locator('.tr-target').selectOption('harness:codex'));
-    await save(modal);
-    assert.ok(nodeOf(await view(), 'scratch'));
-    modal = await openNode('scratch');
-    await save(modal, '.tr-delete');
-    assert.equal(nodeOf(await view(), 'scratch'), undefined);
-    console.log('delete: an unreferenced user node is removed');
-
-    // 8c. A late preview of an older draft never revives Save for a newer
-    // draft the editor refuses before asking the daemon.
-    const previewPath = '**/api/config/tier-routing/preview';
-    let release;
-    const held = new Promise(resolve => { release = resolve; });
-    let holding = true;
-    await page.route(previewPath, async route => {
-      if (holding) { holding = false; await held; }
-      await route.continue();
-    });
-    await card.locator('.tr-add-bundle').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await modal.locator('.tr-bundle-harness').selectOption('codex');
-    await modal.locator('.tr-bundle-model').fill('gpt-5.5');
-    await modal.locator('.tr-bundle-effort').fill('high');
-    const sent = page.waitForRequest(r => new URL(r.url()).pathname === '/api/config/tier-routing/preview');
-    await modal.locator('.tr-name-input').fill('late');
-    await sent;
-    await modal.locator('.tr-name-input').fill('');
-    await page.waitForTimeout(300);
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /Enter a name/);
-    const late = responded('/api/config/tier-routing/preview');
-    release();
-    await late;
-    await page.waitForTimeout(150);
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /Enter a name/, 'the late response does not clear the refusal');
-    assert.equal(await modal.locator('.tr-save').isDisabled(), true, 'the late response does not enable Save');
-    await page.unroute(previewPath);
-    await modal.locator('.tr-modal-x').click();
-    assert.equal((await view()).bundles.some(b => b.name === 'late'), false);
-    console.log('stale: a late preview of an older draft is dropped');
-
-    // 8d. A save built from a graph another tab has since changed is refused
-    // and nothing is written: this tab opens the delete of an unreferenced
-    // bundle, another tab points a node at it, this tab confirms.
-    const otherTab = async mutate => {
-      const current = await view();
-      const routing = JSON.parse(JSON.stringify(current.routing));
-      mutate(routing);
-      const wrote = await page.request.post(origin + '/api/config/set', { headers: { Origin: origin }, data: { scope: 'global', key: 'agent.tier_routing', value: routing, revision: current.revision } });
-      assert.equal(wrote.status(), 200, await wrote.text());
-    };
-    await otherTab(r => { r.bundles.spare = { harness: 'codex', model: 'gpt-5.5-mini' }; });
-    reread = responded('/api/config/tier-routing');
-    await card.locator('[data-tier-caller=claude]').click();
-    await reread;
-    shown = responded('/api/config/tier-routing/preview');
-    await card.locator('[data-id="b:spare"]').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await shown;
-    await otherTab(r => { r.nodes['uses-spare'] = { '*': 'spare' }; });
-    const refused = page.waitForResponse(r => new URL(r.url()).pathname === '/api/config/set');
-    reread = responded('/api/config/tier-routing');
-    await modal.locator('.tr-delete').click();
-    assert.equal((await refused).status(), 409);
-    await reread;
-    await page.waitForTimeout(150);
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /changed since it was loaded/);
-    assert.equal(await modal.locator('.tr-delete').isDisabled(), true, 'the stale modal cannot write again');
-    v = await view();
-    assert.ok(v.bundles.some(b => b.name === 'spare'), 'the bundle survives the stale delete');
-    assert.deepEqual(nodeOf(v, 'uses-spare').pointers, { '*': 'spare' }, "the other tab's pointer survives");
-    await modal.locator('.tr-modal-x').click();
-    assert.match(await card.locator('.tr-notice').textContent(), /changed since it was loaded/);
-    shown = responded('/api/config/tier-routing/preview');
-    await card.locator('[data-id="b:spare"]').click();
-    modal = frame.locator('dialog[data-tier-modal=bundle]');
-    await modal.waitFor();
-    await shown;
-    await modal.locator('.tr-delete').click();
-    assert.match(await modal.locator('.tr-modal-err').textContent(), /Still referenced by uses-spare · \*/, 'the reloaded graph knows the new reference');
-    await modal.locator('.tr-modal-x').click();
-    await otherTab(r => { delete r.nodes['uses-spare']; delete r.bundles.spare; });
-    console.log('concurrent: a save from a stale graph is refused, reloads, and loses nothing');
-
-    // 8e. Graph reads answer out of order: a slow read for an earlier caller
-    // harness does not undo a later switch.
-    let releaseRead;
-    const heldRead = new Promise(resolve => { releaseRead = resolve; });
-    const claudeRead = url => url.pathname === '/api/config/tier-routing' && url.searchParams.get('harness') === 'claude';
-    await page.route(claudeRead, async route => { await heldRead; await route.continue(); });
-    const slow = page.waitForRequest(r => claudeRead(new URL(r.url())));
-    await card.locator('[data-tier-caller=claude]').click();
-    await slow;
-    reread = page.waitForResponse(r => new URL(r.url()).searchParams.get('harness') === 'codex');
-    await card.locator('[data-tier-caller=codex]').click();
-    await reread;
-    await card.locator('[data-tier-caller-terminal=codex]').waitFor();
-    const lateRead = page.waitForResponse(r => claudeRead(new URL(r.url())));
-    releaseRead();
-    await lateRead;
-    await page.waitForTimeout(200);
-    await page.unroute(claudeRead);
-    assert.equal(await card.locator('[data-tier-caller-terminal=codex]').count(), 1, 'the late claude read is dropped');
-    assert.equal(await card.locator('[data-tier-caller=codex]').getAttribute('aria-pressed'), 'true');
-    await card.locator('[data-tier-node=ticket-worker]').hover();
-    assert.match((await chips(card.locator('.tr-trace'))).at(-1), /codex\.medium · caller/);
-    reread = responded('/api/config/tier-routing');
-    await card.locator('[data-tier-caller=claude]').click();
-    await reread;
-    await card.locator('[data-tier-caller-terminal=claude]').waitFor();
-    console.log('order: a late graph read for an earlier caller is dropped');
-
-    // 9. After a reload the drawn graph and traces match the daemon's.
-    await page.reload();
-    await openSettings();
-    v = await view();
-    assert.equal(await card.locator('.tr-node').count(), v.nodes.length);
-    assert.equal(await card.locator('path.tr-edge').count(), v.nodes.reduce((n, node) => n + node.edges.length, 0));
-    for (const name of ['lead-review', 'ticket-selector', 'ticket-worker-elevated', 'h1']) {
-      await card.locator(`[data-tier-node="${name}"]`).hover();
-      const node = nodeOf(v, name), route = node.routes.find(r => r.size === (node.size || 'large'));
-      assert.deepEqual((await chips(card.locator('.tr-trace'))).map(c => c.split(' · ')[0]), [route.token, ...route.hops.map(h => h.to)], name);
+    // 6. Global graph: card drops onto a harness card and a size chip, with
+    // the cycle refusal and Esc cancellation.
+    await setScope('global');
+    await drag(card.locator('[data-node=explore]'), card.locator('[data-drop="harness:claude:*"]'));
+    await drag(card.locator('[data-node=review]'), card.locator('[data-drop="harness:claude:medium"]'));
+    assert.equal(await badge(), 'global');
+    await dirtyOn().waitFor();
+    await save();
+    v = await view('global');
+    assert.match(traceOf(v, 'explore', 'large'), /claude\.large/);
+    assert.match(traceOf(v, 'review', 'large'), /claude\.medium/, 'a size chip pins the size');
+    // Cycle: two custom groups, then g2 onto g1 after g1 onto g2.
+    for (const name of ['grp-a', 'grp-b']) {
+      await card.locator('.tool-bar button', { hasText: '+ Group' }).click();
+      await card.locator('.grp-form input').fill(name);
+      await card.locator('.grp-form input').press('Enter');
+      await settle(300);
     }
-    await card.screenshot({ path: shot('graph-after-edits.png') });
-    console.log('reload: graph and traces match the daemon resolution');
+    await drag(card.locator('[data-node=grp-a]'), card.locator('[data-drop="node:grp-b"]'));
+    assert.equal(await card.locator('[data-node=grp-a] .port').count() >= 1, true);
+    await drag(card.locator('[data-node=grp-b]'), card.locator('[data-drop="node:grp-a"]'));
+    await toast().waitFor();
+    assert.match(await toast().textContent(), /cycle/i, 'a cycle drop is refused with the reason');
+    await settle(2800);
+    // Esc cancels a drag in flight: nothing changes.
+    const before = await card.locator('.dock .dirty .dinfo').textContent();
+    await drag(card.locator('[data-node=grp-b]'), card.locator('[data-drop="harness:codex:*"]'), { cancel: true });
+    await settle(250);
+    assert.equal(await card.locator('.dock .dirty .dinfo').textContent(), before, 'Esc cancels the drag');
+    await card.locator('.tr-discard').click();
+    await settle(250);
+    console.log('drag: harness card and size chip drops, cycle refused with a toast, Esc cancels');
+
+    // 7. Inspector: docked at desktop width, a bottom sheet when narrow.
+    await card.locator('[data-node=review]').click();
+    await settle(300);
+    const insp = card.locator('[data-tier-inspector]');
+    await settle(500);
+    await insp.waitFor();
+    const docked = await insp.evaluate(el => { const r = el.getBoundingClientRect(); const c = el.closest('.tr-card').getBoundingClientRect(); return { left: r.left - c.left, width: r.width, cw: c.width }; });
+    assert.ok(docked.left > docked.cw * 0.5, `inspector docks right at 1440: ${JSON.stringify(docked)}`);
+    assert.equal(await insp.locator('[data-exception]').count(), 4, 'one exception row per size');
+    await card.screenshot({ path: shot('inspector-docked-light.png') });
+    await page.setViewportSize({ width: 800, height: 1400 });
+    await settle(400);
+    const sheet = await insp.evaluate(el => { const r = el.getBoundingClientRect(); return { top: r.top, h: r.height, vh: innerHeight, pos: getComputedStyle(el).position }; });
+    assert.ok(sheet.pos === 'fixed' || sheet.pos === 'sticky', `inspector is a sheet below 1000px: ${JSON.stringify(sheet)}`);
+    await card.screenshot({ path: shot('inspector-sheet-light.png') });
+    await page.setViewportSize({ width: 1440, height: 1800 });
+    await settle(300);
+    console.log('inspector: docked at 1440, sheet at 800');
+
+    // 8. Dark theme: both scopes render without console errors.
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await settle(300);
+    await card.screenshot({ path: shot('inspector-docked-dark.png') });
+    await setScope('project');
+    await card.screenshot({ path: shot('project-dark.png') });
+    await setScope('global');
+    await page.emulateMedia({ colorScheme: 'light' });
+
+    // 9. After a reload the drawn graph matches the daemon's.
+    await page.reload();
+    await openSettings();
+    v = await view('global');
+    assert.equal(await card.locator('.node').count(), v.nodes.length);
 
     // 10. The new-session picker offers the saved bundles.
     const MODES = ['auto', 'default', 'acceptEdits', 'plan'];
@@ -414,42 +273,22 @@ const shot = name => shots ? path.join(shots, name) : undefined;
     await pop.waitFor();
     const picker = pop.locator('[data-tier-picker]');
     await picker.waitFor();
-    await page.waitForTimeout(200);
+    await settle(200);
     await picker.click();
-    assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), ['', 'deep-design', 'discussion']);
+    const names = ['', ...v.bundles.map(b => b.name)];
+    assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), names);
     await page.keyboard.press('Escape');
-    await pop.screenshot({ path: shot('picker.png') });
-    const modelInput = pop.locator('[data-model-input]');
-    const effortKnob = pop.locator('[data-effort-knob]');
-    const pickTier = async val => {
-      await picker.click();
-      await pop.locator(`.ns-tier .ns-cb-list li[data-val="${val}"]`).dispatchEvent('mousedown');
-    };
-    await pickTier('discussion');
-    assert.equal(await pop.locator('[data-harness=codex]').getAttribute('aria-checked'), 'true');
-    assert.equal(await modelInput.inputValue(), 'gpt-5.5');
-    assert.equal(await effortKnob.getAttribute('aria-valuetext'), 'high');
-    await pop.locator('.pmseg [data-level=read-only]').click();
-    await pickTier('deep-design');
+    const pick = v.bundles.find(b => b.harness === 'claude');
+    await picker.click();
+    await pop.locator(`.ns-tier .ns-cb-list li[data-val="${pick.name}"]`).dispatchEvent('mousedown');
     assert.equal(await pop.locator('[data-harness=claude]').getAttribute('aria-checked'), 'true');
-    assert.equal(await modelInput.inputValue(), 'claude-opus-4-6');
-    assert.equal(await pop.locator('.pmseg [data-level=read-only]').getAttribute('aria-checked'), 'true', 'the permission level stays the user\'s');
-    await pop.screenshot({ path: shot('picker-filled.png') });
-    await modelInput.click();
-    await pop.locator('.ns-mod .ns-cb-list li[data-val="sonnet-4.6"]').dispatchEvent('mousedown');
-    assert.equal(await picker.inputValue(), '', 'a manual model edit returns the picker to manual');
-    await pop.screenshot({ path: shot('picker-manual.png') });
-    await pickTier('deep-design');
+    assert.equal(await pop.locator('[data-model-input]').inputValue(), pick.model);
     await pop.locator('.ns-cta.go').click();
-    await page.waitForTimeout(600);
+    await settle(600);
     assert.equal(posts.length, 1, JSON.stringify(posts));
-    assert.equal(posts[0].path, '/agents/leads/permission');
-    assert.equal(posts[0].body.harness, 'claude');
-    assert.equal(posts[0].body.model, 'claude-opus-4-6');
-    assert.equal(posts[0].body.effort, 'high');
-    assert.equal(posts[0].body.permission_level, 'read-only');
-    assert.equal(JSON.stringify(posts[0].body).includes('discussion') || JSON.stringify(posts[0].body).includes('deep-design'), false, 'the launch carries concrete fields, no tier name');
-    console.log('picker: saved bundles fill harness/model/effort; manual edit returns to manual; launch stays concrete');
+    assert.equal(posts[0].body.model, pick.model);
+    assert.equal(JSON.stringify(posts[0].body).includes(pick.name), false, 'the launch carries concrete fields, no tier name');
+    console.log('picker: saved bundles fill harness/model/effort; launch stays concrete');
 
     assert.deepEqual(errors, []);
     console.log('tier routing UI cases passed');

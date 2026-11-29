@@ -1,9 +1,11 @@
 package mcp
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"path/filepath"
 	"slices"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -16,6 +18,16 @@ import (
 // resolver, so the page lays out and explains what agent.spawn resolves and
 // never re-implements resolution.
 type dashboardTierView struct {
+	// Scope is the layer this view edits: global, or project (the project file
+	// of the request's worktree, named ProjectName).
+	Scope       wsconfig.Scope `json:"scope"`
+	ProjectName string         `json:"project_name,omitempty"`
+	// Stored is the value this scope's own file stores (absent: none stored). A
+	// project with none Inherits the global graph, which Routing then describes.
+	Stored   *wsconfig.TierRouting `json:"stored,omitempty"`
+	Inherits bool                  `json:"inherits,omitempty"`
+	// Bare lists the four bare sizes' pointers and resolutions (project scope).
+	Bare []dashboardTierBare `json:"bare,omitempty"`
 	// Harness is the caller harness the traces resolve for: the slot a node
 	// with no pointer of its own falls through to.
 	Harness   string   `json:"harness"`
@@ -104,6 +116,16 @@ type dashboardTierRoute struct {
 	Error               string             `json:"error,omitempty"`
 }
 
+// dashboardTierBare is one bare size of a project: Pointer is its own entry
+// ("" when only a "*" entry or nothing re-points it), Effective the pointer
+// that applies, and Route where the bare size resolves for the view's caller.
+type dashboardTierBare struct {
+	Size      string             `json:"size"`
+	Pointer   string             `json:"pointer"`
+	Effective string             `json:"effective"`
+	Route     dashboardTierRoute `json:"route"`
+}
+
 type dashboardTierBundle struct {
 	Name string `json:"name"`
 	wsconfig.TierBundle
@@ -124,6 +146,19 @@ type dashboardTierBundle struct {
 // preview alone), and marks every route ending on an unavailable harness,
 // as agent.spawn would refuse it. Nil skips it.
 func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawMessage, harness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
+	return dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, draft, harness, available, registries...)
+}
+
+// dashboardTierRoutingScopedView is dashboardTierRoutingView for the graph the
+// editor edits in scope (global, or project for the project file opts names).
+// A project with no stored value describes the global graph it inherits
+// (Inherits); a draft of JSON null previews exactly that, or the empty graph
+// in global scope. A project view also carries Bare, the four bare sizes'
+// pointers and resolutions.
+func dashboardTierRoutingScopedView(rsrc fs.FS, opts wsconfig.Options, scope wsconfig.Scope, draft json.RawMessage, harness string, available func(caller, harness string) (string, bool), registries ...map[string]wsagent.BackendRegistration) (dashboardTierView, error) {
+	if scope != wsconfig.ScopeProject {
+		scope = wsconfig.ScopeGlobal
+	}
 	roles, err := packagedTierRoles(rsrc)
 	if err != nil {
 		return dashboardTierView{}, err
@@ -141,7 +176,10 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 			harness = shown[0]
 		}
 	}
-	view := dashboardTierView{Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	view := dashboardTierView{Scope: scope, Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	if opts.RepoRoot != "" {
+		view.ProjectName = filepath.Base(opts.RepoRoot)
+	}
 	type availability struct {
 		why   string
 		known bool
@@ -174,15 +212,30 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	var routing wsconfig.TierRouting
 	var parseErr error
 	// A stored project value that fails to parse still overrides the global one.
-	_, scope, _, _ := wsconfig.LoadTierRoutingScoped(opts)
-	view.ProjectOverride = scope == wsconfig.ScopeProject
-	if draft == nil {
-		routing, view.Revision, parseErr = wsconfig.LoadTierRoutingRevision(opts)
-	} else {
-		// The editor saves the global graph, which may not carry "bare".
-		if routing, parseErr = wsconfig.ParseTierRouting(draft); parseErr == nil {
-			parseErr = wsconfig.ValidateTierRoutingScope(routing, wsconfig.ScopeGlobal)
+	_, effective, _, _ := wsconfig.LoadTierRoutingScoped(opts)
+	view.ProjectOverride = effective == wsconfig.ScopeProject
+	null := draft != nil && string(bytes.TrimSpace(draft)) == "null"
+	switch {
+	case draft == nil:
+		var stored wsconfig.TierRoutingStored
+		stored, parseErr = wsconfig.LoadTierRoutingStored(opts, scope)
+		routing, view.Revision = stored.Routing, stored.Revision
+		if stored.Stored {
+			copied := routing
+			view.Stored = &copied
 		}
+	case null:
+		// The scope's value cleared: the global graph (project) or none.
+	default:
+		// A global value may not carry "bare"; a project one may.
+		if routing, parseErr = wsconfig.ParseTierRouting(draft); parseErr == nil {
+			parseErr = wsconfig.ValidateTierRoutingScope(routing, scope)
+		}
+	}
+	if scope == wsconfig.ScopeProject && parseErr == nil && ((draft == nil && view.Stored == nil) || null) {
+		// No project value: agent.spawn routes by the global graph.
+		view.Inherits = true
+		routing, _, parseErr = wsconfig.LoadTierRoutingRevision(opts)
 	}
 	if parseErr != nil {
 		view.Error = parseErr.Error()
@@ -250,6 +303,16 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 			b.Inbound = refs
 		}
 		view.Bundles = append(view.Bundles, b)
+	}
+	if scope == wsconfig.ScopeProject {
+		for _, size := range wsconfig.TierSizes {
+			row := dashboardTierBare{Size: size, Pointer: routing.Bare[size]}
+			if row.Effective = row.Pointer; row.Effective == "" {
+				row.Effective = routing.Bare["*"]
+			}
+			row.Route = dashboardTierResolve(graph, resolver, size, size, harness, check, unknown)
+			view.Bare = append(view.Bare, row)
+		}
 	}
 	return view, nil
 }

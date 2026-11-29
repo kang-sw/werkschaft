@@ -64,29 +64,51 @@ func TestSettingsModalFlexHeightChainAndNonShrinkingCards(t *testing.T) {
 	}
 }
 
-func TestTierRoutingFrameHasNoVerticalScrollbar(t *testing.T) {
-	css := mustAsset(t, "dashboard-settings-tiers.css")
-	start := strings.Index(css, ".tr-frame {")
+func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
+	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
+	start := strings.Index(css, ".tr-card .gscroll {")
 	if start < 0 {
-		t.Fatal("dashboard-settings-tiers.css missing .tr-frame rule")
+		t.Fatal("dashboard-settings-tiers-graph.css missing .tr-card .gscroll rule")
 	}
 	end := strings.Index(css[start:], "}")
 	if end < 0 {
-		t.Fatal("dashboard-settings-tiers.css has unterminated .tr-frame rule")
+		t.Fatal("dashboard-settings-tiers-graph.css has unterminated .tr-card .gscroll rule")
 	}
 	rule := css[start : start+end+1]
 	for _, want := range []string{"overflow-x: auto;", "overflow-y: hidden;"} {
 		if !strings.Contains(rule, want) {
-			t.Errorf(".tr-frame rule %q lacks %q", rule, want)
+			t.Errorf(".gscroll rule %q lacks %q", rule, want)
 		}
 	}
 	for _, forbid := range []string{"overflow: auto", "overflow-y: auto", "overflow-y: scroll", "max-height"} {
 		if strings.Contains(rule, forbid) {
-			t.Errorf(".tr-frame rule %q must not contain %q", rule, forbid)
+			t.Errorf(".gscroll rule %q must not contain %q", rule, forbid)
 		}
 	}
-	if !strings.Contains(css, ".tr-modal-body { display: flex; flex-direction: column; gap: 10px; padding: 13px 15px; max-height: 64vh; overflow: auto; }") {
-		t.Errorf("dashboard-settings-tiers.css unexpectedly modified .tr-modal-body scroll rule")
+}
+
+// Every selector of both tier routing stylesheets stays under .tr-card (or the
+// drag-state body class) so the editor cannot restyle the settings page, and
+// the inspector docks at 1000px with a bottom sheet below it.
+func TestTierRoutingStylesAreScoped(t *testing.T) {
+	for _, name := range []string{"dashboard-settings-tiers.css", "dashboard-settings-tiers-graph.css"} {
+		css := mustAsset(t, name)
+		for _, line := range strings.Split(css, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "/*") || strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "}") ||
+				strings.HasPrefix(trimmed, "from") || strings.HasPrefix(trimmed, "to") || strings.HasPrefix(trimmed, "0%") || strings.HasPrefix(trimmed, "50%") || strings.HasPrefix(trimmed, "100%") {
+				continue
+			}
+			if !strings.HasPrefix(trimmed, ".tr-card") && !strings.HasPrefix(trimmed, "body.tr-dragging") {
+				t.Errorf("%s has an unscoped rule: %.80s", name, trimmed)
+			}
+		}
+	}
+	css := mustAsset(t, "dashboard-settings-tiers.css")
+	for _, want := range []string{"@media (min-width: 1000px)", "@media (max-width: 999px)", "prefers-reduced-motion"} {
+		if !strings.Contains(css, want) {
+			t.Errorf("dashboard-settings-tiers.css lacks %q", want)
+		}
 	}
 }
 

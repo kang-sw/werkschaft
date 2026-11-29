@@ -1,0 +1,118 @@
+// Pure-model checks for the Tier Routing editor: drop validity, cycle and hop
+// refusal, pointer storage, default normalization, and the staged diff count.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'dashboard-settings-tiers-model.js'), 'utf8');
+const sandbox = {};
+sandbox.window = { wsT: (key, ...args) => key + (args.length ? ':' + args.join('|') : '') };
+vm.createContext(sandbox);
+vm.runInContext(source, sandbox, { filename: 'dashboard-settings-tiers-model.js' });
+const M = sandbox.window.WsTierModel;
+// Objects made inside the vm context differ in prototype from this realm's.
+const plain = value => JSON.parse(JSON.stringify(value));
+
+function node(name, edges, extra) {
+  return Object.assign({ name, kind: 'user', edges, inbound: [], depth: 0, defaults: {}, overrides: {} }, extra || {});
+}
+function edge(to, kind, selector) { return { to, kind: kind || 'node', selector: selector || '*' }; }
+
+// a -> b -> c, plus a built-in "review" whose packaged default routes to a harness.
+function view() {
+  const v = {
+    max_hops: 8,
+    nodes: [
+      node('a', [edge('b')], { depth: 2 }),
+      node('b', [edge('c')], { inbound: ['a'], depth: 1 }),
+      node('c', [edge('claude', 'harness')], { inbound: ['b'] }),
+      node('review', [edge('codex', 'harness')], { kind: 'builtin', defaults: { '*': 'codex.*' } })
+    ]
+  };
+  return v;
+}
+
+test('pointers round-trip through decode and encode', () => {
+  for (const p of ['impl:*', 'impl:small', 'claude.large', 'claude.*', 'deep-design']) {
+    assert.equal(M.encode(M.decode(p)), p);
+  }
+  assert.equal(M.decode('').kind, 'none');
+  assert.equal(M.decode('deep-design').kind, 'bundle');
+});
+
+test('node drops refuse a self pointer, a cycle, and a chain beyond the hop limit', () => {
+  const v = view();
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'a' }, 'node:a', 'claude').ok, false);
+  const cycle = M.evalDrop(v, { type: 'node', name: 'c' }, 'node:a', 'claude');
+  assert.equal(cycle.ok, false);
+  assert.match(cycle.reason, /drop\.cycle/);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'harness:codex:*', 'claude').ok, true);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'bundle:deep', 'claude').ptr, 'deep');
+  v.max_hops = 2;
+  const deep = M.evalDrop(v, { type: 'node', name: 'review' }, 'node:a', 'claude');
+  assert.equal(deep.ok, false);
+  assert.match(deep.reason, /drop\.depth/);
+});
+
+test('size drops store a pinned pointer and star drops store the harness wildcard', () => {
+  const v = view();
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'harness:agy:medium', 'claude').ptr, 'agy.medium');
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'harness:agy:*', 'claude').ptr, 'agy.*');
+});
+
+test('a bare size may point at a harness or bundle but never at a node', () => {
+  const v = view();
+  assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'node:a', 'claude').ok, false);
+  assert.equal(M.evalDrop(v, { type: 'bare', name: 'small' }, 'harness:codex:*', 'claude').ok, true);
+});
+
+test('dropping a built-in on the caller is refused while its packaged default stays', () => {
+  const v = view();
+  const refused = M.evalDrop(v, { type: 'node', name: 'review' }, 'caller', 'claude');
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /default_was/);
+  assert.equal(M.evalDrop(v, { type: 'node', name: 'c' }, 'caller', 'claude').ok, true);
+});
+
+test('setPtr never stores an empty pointer', () => {
+  const routing = { nodes: { c: { '*': 'claude.*', small: 'codex.small' } } };
+  M.setPtr(routing, 'c', 'small', '');
+  assert.deepEqual(plain(routing.nodes.c), { '*': 'claude.*' });
+  M.setPtr(routing, 'new', '*', 'agy.*');
+  assert.deepEqual(plain(routing.nodes.new), { '*': 'agy.*' });
+  M.setPtr(routing, 'new', '*', '');
+  assert.deepEqual(plain(routing.nodes.new), {});
+});
+
+test('normalize drops pointers equal to the packaged default and empties to no value', () => {
+  const v = view();
+  const routing = { nodes: { review: { '*': 'codex.*' }, c: { '*': 'agy.*' } } };
+  M.normalize(v, routing);
+  assert.deepEqual(plain(routing), { nodes: { c: { '*': 'agy.*' } } });
+  const none = { nodes: { review: { '*': 'codex.*' } }, bundles: {}, bare: {} };
+  M.normalize(v, none);
+  assert.equal(M.norm(none), null);
+});
+
+test('diffCount counts changed pointers, bundles, bare entries, and a cleared value', () => {
+  const a = { nodes: { x: { '*': 'claude.*' } }, bare: { small: 'codex.small' } };
+  assert.equal(M.diffCount(a, M.clone(a)), 0);
+  const b = M.clone(a);
+  b.nodes.x['*'] = 'agy.*';
+  b.bundles = { deep: { harness: 'claude', model: 'opus' } };
+  delete b.bare.small;
+  assert.equal(M.diffCount(a, b), 3);
+  assert.equal(M.diffCount(a, null), 2);
+  assert.equal(M.diffCount(null, null), 0);
+});
+
+test('edge classes tell caller, exception, bundle, user, and default apart', () => {
+  const n = node('x', [], { overrides: { '*': 'claude.*' } });
+  assert.equal(M.edgeClass(n, edge('', 'caller')), 'fall');
+  assert.equal(M.edgeClass(n, edge('claude', 'harness', 'small')), 'exc');
+  assert.equal(M.edgeClass(n, edge('deep', 'bundle')), 'bundle');
+  assert.equal(M.edgeClass(n, edge('claude', 'harness')), 'user');
+  assert.equal(M.edgeClass(node('y', []), edge('claude', 'harness')), 'default');
+});

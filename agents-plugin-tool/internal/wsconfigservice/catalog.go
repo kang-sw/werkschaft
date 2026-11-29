@@ -38,7 +38,11 @@ type Rule struct {
 	// Editable marks a structured key the settings page edits with its own
 	// control (the agent.tier_routing graph editor) instead of inspecting it
 	// read-only like a profile.
-	Editable             bool
+	Editable bool
+	// ProjectStored marks an Editable structured key that is global-only for the
+	// flat overlay chain yet may also be stored, replaced whole, in the project
+	// file (agent.tier_routing), so the project scope may write and reset it.
+	ProjectStored        bool
 	Structured           bool
 	Compaction           bool
 	Normalize            func(string) (string, error)
@@ -132,13 +136,13 @@ func (r Rule) scopeReason(scope wsconfig.Scope) string {
 	switch {
 	case scope == wsconfig.ScopeBuiltin:
 		return "builtin_read_only"
-	case r.Structured && r.GlobalOnly && scope != wsconfig.ScopeGlobal:
+	case r.Structured && r.GlobalOnly && scope != wsconfig.ScopeGlobal && !r.projectStored(scope):
 		return "global_only"
 	case r.Structured && !r.Editable:
 		return "profile_read_only"
 	case r.ReadOnly:
 		return "setting_read_only"
-	case r.GlobalOnly && scope != wsconfig.ScopeGlobal:
+	case r.GlobalOnly && scope != wsconfig.ScopeGlobal && !r.projectStored(scope):
 		return "global_only"
 	case r.Key == "agents.tier" && scope != wsconfig.ScopeGlobal && scope != wsconfig.ScopeProject:
 		return "tier_scope"
@@ -156,8 +160,12 @@ func (r Rule) scopeMayResolve(scope wsconfig.Scope) bool {
 	case wsconfig.ScopeRepo:
 		return !r.GlobalOnly && !r.NoRepo && r.Key != "agents.tier"
 	case wsconfig.ScopeProject:
-		return !r.GlobalOnly
+		return !r.GlobalOnly || r.projectStored(scope)
 	default:
 		return true
 	}
+}
+
+func (r Rule) projectStored(scope wsconfig.Scope) bool {
+	return r.ProjectStored && r.Structured && r.Editable && scope == wsconfig.ScopeProject
 }
