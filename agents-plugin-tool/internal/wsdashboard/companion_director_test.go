@@ -323,18 +323,14 @@ func TestCompanionFocusRoute(t *testing.T) {
 	if code := authServe(d, get).Code; code != http.StatusMethodNotAllowed {
 		t.Fatalf("GET: %d", code)
 	}
-	// A LAN viewer, even with a valid LAN token, never reaches the route.
+	// A LAN viewer without the LAN token never reaches the route (the access
+	// guard answers 401); one with it is covered by companion_viewer_test.go.
 	d.lan = true
-	lanToken, err := d.lanToken()
-	if err != nil {
-		t.Fatal(err)
-	}
 	lan := authRequest("POST", companionFocusRoute, body(a, "sessionone"))
 	lan.Host, lan.RemoteAddr = "192.0.2.1:43210", "192.0.2.2:1234"
-	lan.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: lanToken})
 	lan.Header.Set("Origin", "http://"+lan.Host)
-	if code := authServe(d, lan).Code; code != http.StatusNotFound {
-		t.Fatalf("LAN report: %d", code)
+	if code := authServe(d, lan).Code; code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated LAN report: %d", code)
 	}
 	focus := func() string {
 		d.director.mu.Lock()

@@ -1129,8 +1129,8 @@ func (d *Daemon) handleCompanionFocus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	local, own := TrustedWrite(r)
-	if !local {
+	ok, own := d.companionSignalViewer(r)
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}

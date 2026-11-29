@@ -18,8 +18,8 @@
     const client = env.client || newClientID(win);
     let open = false;
     let timer = 0;
-    // refused latches once the route answers 401/403/404 (a remote viewer, or
-    // an older daemon): no further reports, so the console stays quiet.
+    // refused latches once the route answers 401/403/404 (a viewer without
+    // access, or an older daemon): no further reports, so the console stays quiet.
     let refused = false;
 
     function fetchImpl() {
