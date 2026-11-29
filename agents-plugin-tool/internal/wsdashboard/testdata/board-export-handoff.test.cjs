@@ -342,6 +342,7 @@ function createHarness(opts = {}) {
       show(msg, o) { toasts.push({ msg, kind: (o && o.kind) || 'info' }); },
     },
     WsCards: {
+      refreshLaunch() {},
       mount(mountEl, mountOpts) {
         const toolbar = doc.createElement('div');
         toolbar.className = 'board-toolbar';

@@ -209,7 +209,8 @@ function mountSettings(entries) {
       pagePath: () => '/settings',
       companionContext: () => ({}),
       message: () => null,
-      settingsScopeHref: name => '/settings?scope=' + name
+      settingsScopeHref: name => '/settings?scope=' + name,
+      settingsSelect: (selection, section) => { selection.section = section; }
     },
     WsSettingsTierRouting: {
       render: () => makeNode('section')
@@ -299,6 +300,8 @@ test('agent.tier_routing_guidance renders as a full-width multiline row and pres
   const setCall = requests.find(r => r.url === '/api/config/set');
   assert.ok(setCall, 'submitting multiline row posts to /api/config/set');
   assert.equal(setCall.body.key, 'agent.tier_routing_guidance');
+  // The daemon rejects unknown fields, so the UI-only selection.section must not reach the wire.
+  assert.ok(!('section' in setCall.body), 'request body omits selection.section');
   assert.equal(setCall.body.value, 'Prefer mockup:large for UI mockups and agy.small for quick lookups.');
 });
 
