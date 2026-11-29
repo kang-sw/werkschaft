@@ -964,10 +964,11 @@ test("Messenger composer with the real WsInput: Enter/Shift+Enter/IME, list cont
 test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape use the body, stale-hover press routes, overlays/scrim/controls/touch never hold body-hit, drag >6px ignored, null bounds toggles, body-hit, focus pill and wheel forwarding without layout reads", async () => {
   let now = 0, raf = null, rafId = 0, fdim = false;
   const docListeners = {};
-  const moCallbacks = [];
+  const moCallbacks = [], rootListeners = {};
   const doc = {
     hidden: false,
-    documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: name => name === "data-fdim" ? fdim : true },
+    documentElement: { dataset: { rid: "s1" }, classList: { contains: () => false }, hasAttribute: name => name === "data-fdim" ? fdim : true,
+      addEventListener(type, fn) { (rootListeners[type] ||= []).push(fn); } },
     body: null,
     getElementById: id => id === "rail" ? railEl : null,
     createElement: tag => makeFakeElement(tag, doc),
@@ -1287,12 +1288,19 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
 
   // (e5) A touch has no hover to leave: lifting clears data-body-hit so a later
   // swipe scrolls the rail, and the tap's click still routes exactly once.
-  const touch = (type, id) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target: rowEl, clientX: 182, clientY: 821 });
+  const touch = (type, id, target = rowEl) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target, clientX: 182, clientY: 821 });
+  // A lift leaves every element (pointerout, then pointerleave up to <html>)
+  // before its click; neither may disarm the tap.
+  const leave = (pointerType, target) => {
+    if (target !== rowEl) companionRoot.dispatchEvent({ type: "pointerout", pointerType, target, relatedTarget: null, clientX: 182, clientY: 821 });
+    for (const fn of rootListeners.pointerleave || []) fn({ type: "pointerleave", pointerType, clientX: 182, clientY: 821 });
+  };
   const knocksTouch = knockCalls.length;
   touch("pointerdown", 9);
   assert.equal(companionRoot.dataset.bodyHit, "1");
   touch("pointerup", 9);
   assert.equal(companionRoot.dataset.bodyHit, "0", "a touch lift clears data-body-hit");
+  leave("touch", rowEl);
   routedClick(rowEl, 182, 821);
   assert.equal(M.isOpen(), true, "the lifted tap's click still toggles the messenger");
   assert.equal(stopped, 4);
@@ -1311,6 +1319,24 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   assert.equal(M.isOpen(), false);
   assert.equal(stopped, 5);
   assert.equal(knockCalls.length, knocksTouch + 2);
+  // A tap that starts on the body itself (a hover was still up) is armed too:
+  // its lift drops the hover, so the click may land on the row beneath.
+  touch("pointerdown", 12, characterBtn);
+  touch("pointerup", 12, characterBtn);
+  leave("touch", characterBtn);
+  routedClick(rowEl, 182, 821);
+  assert.equal(M.isOpen(), true, "a body-started tap whose click lands on the row still toggles");
+  assert.equal(stopped, 6);
+  assert.equal(knockCalls.length, knocksTouch + 3);
+  // A mouse leaving the page disarms its press.
+  mouse("pointerdown");
+  leave("mouse", rowEl);
+  routedClick(doc.body, 182, 821);
+  assert.equal(stopped, 6, "a mouse press disarmed by leaving the page is never claimed");
+  mouse("pointerdown");
+  routedClick(doc.body, 182, 821);
+  assert.equal(M.isOpen(), false);
+  assert.equal(stopped, 7);
 
   // (f) VRM loading / absent (null bounds): stage click outside HUD buttons toggles messenger gracefully.
   currentBounds = null;

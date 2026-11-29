@@ -91,6 +91,9 @@
     // none so .rlist rows beside it stay clickable; only a pointer over the
     // silhouette sets data-body-hit, which lets CSS hand the body the click.
     // keepDown: a touch release clears the hover before its click resolves.
+    // A touch/pen lift fires pointerup, pointerout and pointerleave before that
+    // click, so none of them may disarm the press.
+    const isLift = event => !!event?.pointerType && event.pointerType !== "mouse";
     function setBodyHit(on, keepDown) {
       if (!on && !keepDown) bodyDown = null;
       const next = on ? "1" : "0";
@@ -668,7 +671,7 @@
       }, { ...S.options, passive: true });
       S.node.addEventListener("pointerout", event => {
         if (isCompanionTarget(event.relatedTarget)) return;
-        setBodyHit(false);
+        setBodyHit(false, isLift(event));
         if (!isPointInCompanionSlot(event.clientX, event.clientY)) {
           setCompanionHover(false);
           setHitArea("");
@@ -696,7 +699,9 @@
         bodyDown = null;
         if (event.button !== 0 || !isDockedVrm()) return;
         syncBodyHit(event.clientX, event.clientY, event.target);
-        if (lastBodyHit === "1" && !isCompanionTarget(event.target)) bodyDown = { x: event.clientX, y: event.clientY };
+        // A tap on the body itself is armed too: its lift drops the hover, so
+        // the click may land on the row beneath instead of the body.
+        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY };
       }, { ...S.options, capture: true, passive: true });
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
@@ -715,16 +720,16 @@
       // next swipe over it scrolls #rlist (the tap's click still routes).
       S.doc.addEventListener("pointerup", event => {
         finishVrmPointerUp(event);
-        if (event.pointerType && event.pointerType !== "mouse") setBodyHit(false, true);
+        if (isLift(event)) setBodyHit(false, true);
       }, { ...S.options, passive: true });
       S.doc.addEventListener("pointercancel", event => {
         cancelVrmPointer(event);
-        if (event.pointerType && event.pointerType !== "mouse") setBodyHit(false);
+        if (isLift(event)) setBodyHit(false);
       }, { ...S.options, passive: true });
-      S.doc.documentElement?.addEventListener?.("pointerleave", () => {
+      S.doc.documentElement?.addEventListener?.("pointerleave", event => {
         setCompanionHover(false);
         setHitArea("");
-        setBodyHit(false);
+        setBodyHit(false, isLift(event));
       }, { ...S.options, passive: true });
       // The captured silhouette must not swallow the wheel: scroll the rail list.
       S.character.addEventListener("wheel", event => {
