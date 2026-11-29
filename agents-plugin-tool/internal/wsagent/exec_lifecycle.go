@@ -179,7 +179,10 @@ func (r *Runner) BindExecJobs(src ExecJobs) {
 	r.mu.Unlock()
 	r.execReconsider(all)
 	for id := range all {
-		if c := r.resident(id); c != nil && r.durableProcess(c.record().Backend) {
+		// A durable conversation held its kick until now; any other may hold
+		// a start execNotBound refused (execReconsider above runs the
+		// deferred restart, this the deferred start).
+		if c := r.resident(id); c != nil {
 			c.signalInbox()
 		}
 	}

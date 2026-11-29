@@ -269,6 +269,11 @@ func (c *conv) restartIfDue() bool {
 	if !(c.mcpStale || storeGone || c.mcpRestartDue()) || c.proc == nil || !c.idleNow() {
 		return false
 	}
+	// Held, not dropped: mcpStale and the broken list stay as they are, and
+	// BindExecJobs has every conversation reconsider its restart.
+	if c.execNotBound(c.rec) != nil {
+		return false
+	}
 	if c.mcpStale {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: restart for its stale ws-mcp route\n", c.rec.ReplyID)
 	} else if storeGone {
@@ -295,6 +300,11 @@ func (c *conv) restartIfDue() bool {
 func (c *conv) restartProcess() error {
 	if c.r.durableProcess(c.rec.Backend) && c.r.durableStopping.Load() {
 		return errDurableStopping
+	}
+	// Before the stop: a refused start after it would leave no process to
+	// retry from (restartIfDue needs one).
+	if err := c.execNotBound(c.rec); err != nil {
+		return err
 	}
 	c.stopProcess("")
 	if err := c.startProcess(); err != nil {
