@@ -23,6 +23,7 @@
     d.setAttribute("data-path", r.path);
     d.tabIndex = cur === r.path ? 0 : -1;
     d.title = r.path;
+    d.draggable = !directoriesOnly && !e.gone;
     if (opens(e)) d.setAttribute("aria-expanded", String(r.open));
     if (e.ign) d.classList.add("ign");
     if (directoriesOnly && e.name.charAt(0) === ".") d.classList.add("fdot");
@@ -157,7 +158,25 @@
     });
     row.addEventListener("auxclick", function (ev) { if (ev.button === 1 && opens(e)) { ev.preventDefault(); newTab({ root: rootAbs, dir: p, view: viewMode }, true); } });
     row.addEventListener("contextmenu", function (ev) { ev.preventDefault(); if (column || sels.indexOf(p) < 0) choose(); openMenu({ e: e, path: p, dir: folder }, ev.clientX, ev.clientY); });
+    if (!directoriesOnly && !e.gone) {
+      row.draggable = true;
+      row.addEventListener("dragstart", function (ev) { dragStart(ev, p, e, column); });
+    }
     return row;
+  }
+  // dragStart fills a drag out of the row p (entry e): the whole selection
+  // when p is part of it, else p alone, which a list view then selects. The
+  // column view and the side tree drag the row alone and keep the selection.
+  // The composer takes the paths as @ references; a single file also carries
+  // a DownloadURL, so a drop on the OS file manager saves it (files-dnd.js).
+  function dragStart(ev, p, e, alone) {
+    var D = window.WsFilesDnd;
+    if (!D || !info || directoriesOnly) { ev.preventDefault(); return; }
+    if (!alone && sels.indexOf(p) < 0) { anchor = p; selectPaths([p], p); }
+    var values = alone ? [entrySelection(p)] : selections();
+    var items = values.map(function (s) { return { path: s.session ? s.path : s.absolute, name: e.name, dir: e.dir || e.link }; });
+    var one = values.length === 1 && !e.dir && !e.link;
+    D.start(ev, items, one ? D.downloadURL(window.location.href, routeBase, p, rootAbs) : "");
   }
   function paintFileState(row) {
     var mark = row.querySelector(".fstate");

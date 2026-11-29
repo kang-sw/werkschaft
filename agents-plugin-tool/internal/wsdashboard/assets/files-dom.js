@@ -239,6 +239,10 @@
       moveTo(r.path);
       activate(r);
     });
+    ui.tree.addEventListener("dragstart", function (e) {
+      var d = e.target.closest && e.target.closest(".fr[data-path]"), r = d && rowOf(d.getAttribute("data-path"));
+      if (r && r.e) dragStart(e, r.path, r.e, true);
+    });
     ui.tree.addEventListener("contextmenu", function (e) {
       var d = e.target.closest && e.target.closest(".fr[data-path]");
       if (!d) return;
@@ -325,6 +329,7 @@
     // "/" focuses the search box while the pane shows; a click elsewhere,
     // a scroll, a resize, or leaving the window closes a menu or popover.
     listen(doc, "keydown", function (e) {
+      if (copyShortcut(e)) return;
       if (!e.defaultPrevented && shows(el) && el.contains(e.target) && el.contains(doc.activeElement) && !editable(e.target) && !menu && !pop && ui.path.hidden && !directoriesOnly) {
         if (viewMode !== "column" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
           e.preventDefault(); selectPaths(visiblePaths(), sel); return;

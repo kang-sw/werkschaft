@@ -369,4 +369,31 @@
       ctext.focus();
       addFiles(imageFiles(e.dataTransfer));
     });
+    // EXPLORER-DROP-BEGIN
+    // A drag out of an explorer row carries its paths (files-dnd.js): each
+    // drops as an @ reference at the cursor. Nothing is sent; the user does.
+    var EXPLORER_MIME = "application/x-ws-explorer-paths", EXPLORER_DROP_MAX = 200;
+    var hasExplorer = function (e) { return e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], EXPLORER_MIME) >= 0; };
+    var explorerDropPaths = function (dt) {
+      var list;
+      try { list = JSON.parse(dt.getData(EXPLORER_MIME)); } catch (err) { return []; }
+      if (!Array.isArray(list)) return [];
+      return list.filter(function (p) { return typeof p === "string" && p !== "" && p.length <= 4096 && p.indexOf("\u0000") < 0; }).slice(0, EXPLORER_DROP_MAX);
+    };
+    composer.addEventListener("dragover", function (e) {
+      if (!hasExplorer(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      composer.classList.add("drop");
+    });
+    composer.addEventListener("drop", function (e) {
+      if (!hasExplorer(e)) return;
+      composer.classList.remove("drop");
+      e.preventDefault();
+      var paths = explorerDropPaths(e.dataTransfer);
+      if (!paths.length) return;
+      ctext.focus();
+      paths.forEach(attachExplorerPath);
+    });
+    // EXPLORER-DROP-END
   }
