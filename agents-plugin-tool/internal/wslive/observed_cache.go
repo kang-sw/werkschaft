@@ -30,8 +30,8 @@ const (
 )
 
 // ObservedCache retains immutable decoded evidence and its derived model
-// histories. Evidence files are write-once (AppendObserved links a synced temp
-// file into place and skips an existing name), so every legitimate change
+// histories. Evidence files are write-once (AppendObserved creates each name
+// exclusively and skips an existing valid one), so every legitimate change
 // adds or removes a directory entry and moves the directory's mtime. Loads
 // validate at most once per second per session; Invalidate and Forget bypass
 // that delay.
