@@ -38,13 +38,14 @@ test('scrollState never snapshots #convo: its position belongs to ConvoScroll', 
 });
 
 test('conversation pagination keeps the reading position through ConvoScroll anchors, not pixels', () => {
-  const frames = [], calls = [];
+  const frames = [], calls = [], readPhases = [];
   const convo = { isConnected: true, scrollTop: 80, scrollHeight: 1000 };
   const context = { Map, convo, requestAnimationFrame(fn) { frames.push(fn); return 1; },
+    wsReadPhase(fn) { readPhases.push(fn); },
     window: { addEventListener() {} }, epoch: 1, histEpoch: 1, histBusy: true, histEnd: false, box: {}, opts: {}, prevOldestAt: '',
     ConvoScroll: { captureAnchor() { calls.push('capture'); return { m: 'reading' }; }, restoreAnchor(tok, sync) { calls.push(['restore', tok.m, sync]); } },
     frag: html => html, mergeEntries() { calls.push('merge'); convo.scrollHeight += 1500; return []; },
-    sweepOutImgs() {}, mermaid() {}, emitAuditEvent() {}, nearTop() {}, res: { before: 'e1' }
+    sweepOutImgs() {}, mermaid() {}, emitAuditEvent() {}, nearTop() { calls.push('nearTop'); }, res: { before: 'e1' }
   };
   vm.createContext(context);
   const convCore = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
@@ -53,6 +54,7 @@ test('conversation pagination keeps the reading position through ConvoScroll anc
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
   vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);
   assert.deepEqual(calls, ['capture', 'merge', ['restore', 'reading', true]]);
+  assert.deepEqual(readPhases, [context.nearTop]);
   assert.equal(convo.scrollTop, 80, 'the page itself writes no scrollTop');
   assert.equal(frames.length, 0);
 });
