@@ -278,6 +278,47 @@ test("JUMPING: swaps and observers write nothing until scrollend, then READING (
   assert.equal(h.mode, "follow");
 });
 
+test("jump(target, { instant: true }) lands now: no smooth scroll, no JUMPING window", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-300); h.frames(3);
+  assert.equal(h.cs.jump(h.rows.e3, { instant: true }), true);
+  assert.equal(h.L.smooth, null, "the browser is not asked to animate");
+  assert.notEqual(h.mode, "jumping");
+  assert.equal(h.attr === "jumping", false);
+  const w = h.L.controllerWrites;
+  h.frames(3);
+  assert.equal(Math.abs(h.topOf("e3") - (h.L.client - 60) / 2) < 1, true, "e3 is centered immediately");
+  h.L.clock += 3000; h.frames(3);
+  assert.equal(h.L.controllerWrites >= w, true);
+  // The same call without instant keeps the interactive smooth jump, and a
+  // block string stays accepted.
+  const s = createHarness(); s.settleAll();
+  s.cs.jump(s.rows.e3);
+  assert.equal(s.mode, "jumping");
+  const b = createHarness(); b.settleAll();
+  b.cs.jump(b.rows.e19, "end");
+  assert.equal(b.mode, "jumping");
+});
+
+test("the companion messenger thread never smooth-scrolls its top-to-bottom writes", () => {
+  const css = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.css"), "utf8");
+  const rule = /\.ws-cm-thread\s*\{[^}]*\}/.exec(css);
+  assert.ok(rule, "the thread rule exists");
+  assert.doesNotMatch(rule[0], /scroll-behavior/);
+  assert.doesNotMatch(css, /scroll-behavior\s*:\s*smooth/);
+  const js = fs.readFileSync(path.join(assetsDir, "dashboard-companion-messenger.js"), "utf8");
+  assert.doesNotMatch(js, /behavior:\s*["']smooth["']/);
+});
+
+test("the shell replays a cached frame's #entry= hash as a replay, and shows run the deferred jump", () => {
+  const host = fs.readFileSync(path.join(assetsDir, "dashboard-shell-host.js"), "utf8");
+  const start = host.slice(host.indexOf("function shStart("), host.indexOf("// shRid marks"));
+  assert.match(start, /wsEntryJumpFromHash\(f\.hash, \{ replay: true \}\)/);
+  const bridge = fs.readFileSync(path.join(assetsDir, "dashboard-shell-bridge.js"), "utf8");
+  assert.match(bridge, /entryJumpRunPending\(\)/);
+});
+
 test("JUMPING: the user taking over (wheel) cancels it into READING; a missing scrollend times out", () => {
   const h = createHarness();
   h.settleAll();

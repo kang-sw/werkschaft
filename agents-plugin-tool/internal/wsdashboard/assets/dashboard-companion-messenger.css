@@ -339,7 +339,6 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  scroll-behavior: smooth;
 }
 
 .ws-cm-empty {
