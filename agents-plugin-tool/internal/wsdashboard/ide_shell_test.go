@@ -226,9 +226,13 @@ else {
   var st3 = runPlace({ kind: "usage", inBar: true, vw: 400, vh: 300, w: 390, h: 500, anchor: { top: 277, bottom: 297, left: 360, right: 392 } });
   check("short narrow viewport clamps top, left, and maxHeight", [st3.top, st3.left, st3.maxHeight], ["8px", "8px", "263px"]);
 
-  // Unframed/non-bottom-bar anchor clears maxHeight and uses downward WsRail.popPlace.
+  // Unframed/non-bottom-bar anchor opens downward via WsRail.popPlace. The plan-usage
+  // popover clamps its maxHeight to the larger viewport side (800 - 36 - 4 - 8 = 752);
+  // every other kind still clears it.
   var st4 = runPlace({ kind: "usage", inBar: false, vw: 1200, vh: 800, w: 300, h: 200, anchor: { top: 0, bottom: 36, left: 500, right: 700 } });
-  check("unframed usage anchor clears maxHeight and opens downward", [st4.maxHeight, parseInt(st4.top, 10) >= 36], ["", true]);
+  check("unframed usage anchor clamps maxHeight to viewport space and opens downward", [st4.maxHeight, parseInt(st4.top, 10) >= 36], ["752px", true]);
+  var st5 = runPlace({ kind: "settings", inBar: false, vw: 1200, vh: 800, w: 300, h: 200, anchor: { top: 0, bottom: 36, left: 500, right: 700 } });
+  check("unframed non-usage anchor clears maxHeight and opens downward", [st5.maxHeight, parseInt(st5.top, 10) >= 36], ["", true]);
 }
 
 process.stdout.write(bad.join("\n"));

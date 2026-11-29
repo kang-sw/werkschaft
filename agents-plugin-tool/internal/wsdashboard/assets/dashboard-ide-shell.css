@@ -761,11 +761,13 @@
     pointer-events: none;
   }
 
+  /* A docked rail needs no #railbtn (it lives in .top-left, so the flat `.top .back`
+     rule above would otherwise keep it visible); the collapsed state below keeps it. */
+  :root[data-shell]:not([data-rail-collapsed="true"]) .dwrap > .top .back {
+    display: none;
+  }
   /* Collapsed docked rail state: hide rail & splitter, show #railbtn, drop rail
      grid column while preserving the 8px gap between stage and Band 4 gallery. */
-  :root[data-shell][data-rail-collapsed="true"] .dwrap > .top > .back {
-    display: inline-flex;
-  }
   :root[data-shell][data-rail-collapsed="true"] #rail,
   :root[data-shell][data-rail-collapsed="true"] #rail-splitter,
   :root[data-frame][data-rail-collapsed="true"] .dbody > .rail-ph {

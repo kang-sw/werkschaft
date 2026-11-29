@@ -98,13 +98,18 @@ func selectionProductionRuntime(t *testing.T) string {
 	base := read("dashboard.js")
 	// Follow pages.go's fragment order, including the real initialization
 	// bindings that the former function-only harnesses accidentally omitted.
-	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "convo =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "convoVisible", "atBottom", "pinConvo", "followConvo", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "readAnswers", "openNote", "setCheckNo", "writeAnswers"}, false)
+	source := selectionActualSource(t, base, []string{"doc =", "mode =", "rid =", "shell =", "store =", "openState =", "PEER_KEY =", "SHUT_KEY =", "paneScroll =", "convo =", "ConvoScroll =", "grid ="}, []string{"q", "$", "load", "save", "region", "boardBoxes", "boardQ", "inBoard", "boardRead", "visible", "isPanel", "shutList", "shutHas", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "postDoc", "pickKey", "readAnswers", "openNote", "setCheckNo", "writeAnswers"}, false)
 	// Keep the actual guarded browser storage initialization too.
 	storageInit := regexp.MustCompile(`(?m)^  try \{ store = window\.localStorage;[^\n]*\n`).FindString(base)
 	if storageInit == "" {
 		t.Fatal("missing production storage initialization")
 	}
 	source += storageInit
+	// #convo's scroll position is owned by ConvoScroll (dashboard-convo-scroll.js):
+	// the real controller and its convoVisible/atBottom/pinConvo/followConvo
+	// wrappers load as shipped (with no #convo in the fixture it returns its
+	// inert API, exactly as on a page without a conversation).
+	source += selectionActualSource(t, read("dashboard-convo-scroll.js"), nil, []string{"createConvoScroll", "convoVisible", "atBottom", "pinConvo", "followConvo"}, false)
 	source += selectionActualSource(t, read("dashboard-board.js")+read("dashboard-board-staging.js"), []string{"boardSeen =", "boardOwn =", "boardChanges ="}, []string{"boardFlushViewed"}, false)
 	source += read("dashboard-bundles.js")
 	var composer strings.Builder

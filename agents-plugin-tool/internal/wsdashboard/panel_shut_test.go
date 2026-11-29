@@ -17,7 +17,7 @@ func TestPanelShutPersistence(t *testing.T) {
 	if constants == "" || listener == "" {
 		t.Fatal("dashboard.js holds no panel shut constants or toggle listener")
 	}
-	src := dashboardFuncs(t, "isPanel", "shutId", "shutList", "shutHas", "shutPut", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "boardDraft", "restoreDraft")
+	src := dashboardFuncs(t, "isPanel", "shutId", "shutList", "shutHas", "shutPut", "isPeer", "openKey", "restoreOpenOne", "restoreOpen", "draftOpenKeep", "draftOpenIn", "boardDraft", "restoreDraft")
 	runNode(t, "panel shut persistence", selectionCodecSource(t)+`var bselections = [], boardIncarnation = ""; function marker(n) { return "[Image #" + n + "]"; }`+frameDOM+constants+src+`
 function inlineEditor() { return null; }
 var rid = "session-a", openState = {}, PEER_KEY = "p.", railSets = null;
