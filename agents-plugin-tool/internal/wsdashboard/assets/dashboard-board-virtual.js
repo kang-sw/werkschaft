@@ -6,7 +6,8 @@
   // heights and sticky headers; off-window ordinary topics take
   // data-wb-offwindow="hidden" + body eviction while exempt live cards park at
   // data-wb-offwindow="parked" + inert (never display: none).
-  var ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search;
+  // The shell's &anchor= (window hint, shell.js src) is no part of the key.
+  var ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, "");
   var ANCHOR_BOT = 6, ANCHOR_CARD_GAP_EXTRA = 12;
   var FREE_RUNWAY_MID = 50000;
   var FREE_RUNWAY_HEIGHT = 2 * FREE_RUNWAY_MID;

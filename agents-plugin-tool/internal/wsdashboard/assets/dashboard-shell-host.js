@@ -464,7 +464,7 @@
     if (shWant) shDrop(shWant);
     shWant = shAdd(el, f);
     shWant.from = from;
-    el.src = window.WsShell.src(f);
+    el.src = window.WsShell.src(f, window.WsShell.srcAnchor && window.WsShell.srcAnchor(f));
     $("frames").appendChild(el);
     // A frame staged behind the shown one is hidden to the isolated browser
     // until shShow reveals it, so a card restored in it opens no native child
