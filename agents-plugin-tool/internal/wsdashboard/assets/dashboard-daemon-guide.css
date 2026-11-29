@@ -16,7 +16,6 @@
   box-sizing: border-box;
   border-radius: 10px;
   pointer-events: none;
-  will-change: transform;
   box-shadow: 0 0 0 2px var(--wb-primary), 0 0 0 6px color-mix(in srgb, var(--wb-primary) 22%, transparent);
 }
 .dg-spot[hidden], .dg-card[hidden] { display: none; }
@@ -59,7 +58,6 @@
   font: 500 12.5px/1.45 var(--wb-sans);
   pointer-events: auto;
   cursor: pointer;
-  will-change: transform;
 }
 .dg-card[data-empty] { padding: 4px; }
 .dg-card[data-empty] .dg-card-text { display: none; }
@@ -155,7 +153,6 @@
   color: var(--wb-fg);
   box-shadow: var(--wb-shadow-hi), 0 16px 44px rgb(0 0 0 / 20%), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 34%, var(--wb-line));
   text-align: center;
-  will-change: transform;
 }
 .dg-intro-rule {
   flex: none;

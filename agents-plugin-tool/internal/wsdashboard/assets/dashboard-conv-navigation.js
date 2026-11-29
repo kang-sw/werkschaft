@@ -257,7 +257,8 @@
       if (res.end || !res.before) histEnd = true;
       var nextOldest = firstEntryEl(box), nextOldestAt = nextOldest ? nextOldest.getAttribute("data-at") || "" : "";
       emitAuditEvent("ws-history-page", { prevOldestAt: prevOldestAt, oldestAt: nextOldestAt, end: !!histEnd, empty: !nextOldest });
-      if (!opts.skipNearTop) nearTop();
+      // Next frame's read phase: a read now would force the merge's layout.
+      if (!opts.skipNearTop) wsReadPhase(nearTop);
       return { added: added, end: !!histEnd };
     }, function () {
       // A failed fetch (daemon replaced, network) is retried on the next
@@ -274,7 +275,11 @@
   function loadHistory() { fetchHistoryPage(); }
   // nearTop loads older entries when the conversation is scrolled to (or
   // too short to scroll away from) its top.
-  function nearTop() { if (convo && visible(convo) && convo.scrollTop < 160) loadHistory(); }
+  function nearTop() {
+    // A swap's boot reads in the read phase (dashboard-layout-phase.js).
+    if (typeof swapBoot !== "undefined" && swapBoot) { wsReadPhase(nearTop); return; }
+    if (convo && visible(convo) && convo.scrollTop < 160) loadHistory();
+  }
   if (convo) convo.addEventListener("scroll", nearTop);
 
   // --- #entry=<key> jump: paginate up to 5 pages, highlight, or show notice --
@@ -282,6 +287,16 @@
   // entryJumpDone is the key already scrolled to: the shell replays a cached
   // frame's unchanged #entry= hash on every return, and that is not a request.
   var entryJumpEpoch = 0, entryJumpPending = "", entryJumpDone = "", entryNoticeEl = null, entryNoticeTimer = 0;
+  // A session swap (resetSession) starts the history over, as a load does:
+  // the old session's cursor and end are forgotten, a page or jump in
+  // flight for it is dropped (the epochs), and its notice goes.
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    histReset();
+    entryJumpEpoch++; entryJumpPending = entryJumpDone = "";
+    clearTimeout(entryNoticeTimer); entryNoticeTimer = 0;
+    if (entryNoticeEl && entryNoticeEl.parentNode) entryNoticeEl.parentNode.remove();
+    entryNoticeEl = null;
+  });
   function parseEntryHash(h) {
     var raw = String(h || "");
     if (raw.charAt(0) === "#") raw = raw.slice(1);

@@ -254,6 +254,65 @@
     if (!window.WsShell.cacheLimit || !ent || !ent.loaded || !ent.f.rid) return false;
     try { return !!(ent.el.contentWindow.wsCanCacheSession && ent.el.contentWindow.wsCanCacheSession()); } catch (e) { return false; }
   }
+  // One frame shows every session: a session page that can swap (it said
+  // swap in ready, and wsCanSwapSession holds: no draft) shows the next
+  // session in place (swap, dashboard-session-swap.js) and answers swapped.
+  // No second frame loads, so nothing is handed off (SH_HIDE_ACK_MS),
+  // pruned or dropped; the entry takes the next page's address at once. A
+  // frame that cannot swap loads the page itself in the same frame; one that
+  // never answers, or a safe page that cannot swap at all (an older page,
+  // another page type), is loaded so (shLoadIn, after SH_SWAP_MS for the
+  // first). A diagnostic cache limit above 1 keeps whole frames instead.
+  var SH_SWAP_MS = 4000;
+  function shSwappable(ent, f) {
+    if (ent !== shOn || shWant || !ent.swap || !(ent.loaded || ent.ready) || !f.rid || !ent.f.rid || window.WsShell.cacheLimit > 1) return false;
+    try { return !!(ent.el.contentWindow.wsCanSwapSession && ent.el.contentWindow.wsCanSwapSession()); } catch (e) { return false; }
+  }
+  function shSwap(ent, f, push) {
+    if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
+    if (!push) shIndex = shHistoryIndex();
+    var anchor = (window.WsShell.srcAnchor && window.WsShell.srcAnchor(f)) || "", token = ent.swapToken = (ent.swapToken || 0) + 1;
+    clearTimeout(ent.swapTimer);
+    ent.f = f;
+    ent.swapping = f.rid;
+    delete ent.lateHash;
+    shSend(ent, "swap", { rid: f.rid, path: f.path, hash: f.hash || "", anchor: anchor });
+    ent.swapTimer = setTimeout(function () {
+      if (ent.swapToken === token && shFrames.indexOf(ent) >= 0) shLoadIn(ent, f, false, anchor);
+    }, SH_SWAP_MS);
+    shRid(f.rid);
+  }
+  // shLoadIn loads f in the frame ent, which shows a safe page (no draft).
+  function shLoadIn(ent, f, push, anchor) {
+    if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
+    if (!push) shIndex = shHistoryIndex();
+    try { if (ent.el.contentWindow.wsSaveSessionDraft) ent.el.contentWindow.wsSaveSessionDraft(); } catch (e) { /* unloading */ }
+    if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
+    ent.swapToken = (ent.swapToken || 0) + 1;
+    shSwapLoad(ent);
+    ent.f = f;
+    delete ent.lateHash;
+    // A normal iframe navigation creates a joint session-history entry.
+    var src = window.WsShell.src(f, anchor);
+    try { ent.el.contentWindow.location.replace(src); } catch (e) { ent.el.src = src; }
+    shRid(f.rid);
+  }
+  // shSwapLoad forgets what the frame's page told the shell, before the
+  // frame loads a page of its own (its load and ready show it again).
+  function shSwapLoad(ent) {
+    clearTimeout(ent.swapTimer);
+    ent.swapTimer = null; ent.swapping = null;
+    ent.loaded = ent.ready = ent.settingsSent = ent.shownSent = ent.swap = false;
+  }
+  function shSwapped(ent, m) {
+    if (!ent.swapping || m.rid !== ent.swapping) return;
+    if (!m.ok) { shSwapLoad(ent); return; }
+    clearTimeout(ent.swapTimer);
+    ent.swapTimer = null; ent.swapping = null;
+    if (ent !== shOn) return;
+    shCompanionTarget(ent, true, true);
+    hdNavigated();
+  }
   var shShowGen = 0, shHandoff = null, SH_HIDE_ACK_MS = 80;
   function shClearHandoff() {
     if (!shHandoff) return;
@@ -393,8 +452,10 @@
       return;
     }
     if (!ent) { shStart(f, push); return; }
+    if (shSwappable(ent, f)) { shSwap(ent, f, push); return; }
     if (shCacheable(ent)) {
       try { if (ent.el.contentWindow.wsSaveSessionView) ent.el.contentWindow.wsSaveSessionView(); } catch (e) {}
+      if (ent === shOn && window.WsShell.cacheLimit <= 1) { shLoadIn(ent, f, push); return; }
       // The outgoing page may remain painted during a cold load, but cannot
       // acquire a new unsaved edit after the cache-safety check.
       ent.el.inert = true;

@@ -519,19 +519,38 @@ let found = [], selector = '';
 const slot = { attrs: { 'aria-label': 'Workpanel' }, wait: false,
   classList: { contains() { return slot.wait; }, toggle(k, v) { slot.wait = v; } },
   getAttribute(k) { return slot.attrs[k]; }, setAttribute(k, v) { slot.attrs[k] = v; }, hasAttribute(k) { return k in slot.attrs; } };
-const dctx = vm.createContext({ doc: { querySelector() { return slot; } }, wsT: k => k, q(sel) { selector = sel; return found; } });
+let lazyPerm = null;
+const dctx = vm.createContext({ doc: { querySelector(sel) { return sel.includes('data-lazy-tree') ? lazyPerm : slot; } }, wsT: k => k, q(sel) { selector = sel; return found; } });
 vm.runInContext(drawerWait[0], dctx);
 found = [el(true)]; dctx.drawerWait(); assert.equal(slot.wait, false);
 found = [el(true), el(false)]; dctx.drawerWait(); assert.equal(slot.wait, true);
+// A lazy agents stub's data-perm (frame_window.go lazyTree) stands for the rows it leaves out.
+found = []; lazyPerm = {}; dctx.drawerWait(); assert.equal(slot.wait, true, 'a lazy stub\'s data-perm waits');
+lazyPerm = null; dctx.drawerWait(); assert.equal(slot.wait, false);
 for (const src of ['#r-convlive .permwait', '#r-tree .phase.permission', '#r-tree .brow.perm']) assert(selector.includes(src));
 
 const streamSrc = readAssetSource('wsdashboard', 'dashboard-stream.js');
 const tlPerms = streamSrc.match(/\n  function tlPerms\(\) \{[\s\S]*?\n  \}\n/);
 assert(tlPerms, 'dashboard-stream.js holds tlPerms');
 function pill(agent, inSource) { return { closest(s) { return s === '.ag-source' ? (inSource ? {} : null) : agent; } }; }
-const tctx = vm.createContext({ tlRoot: name => name === 'tree' ? { querySelector: () => ({}) } : null, q: () => [pill({}, false), pill(null, true)] });
+let treeLazyPerm = null, tlRows = [pill({}, false), pill(null, true)];
+const tctx = vm.createContext({ tlRoot: name => name === 'tree' ? { querySelector: sel => sel.includes('data-lazy-tree') ? treeLazyPerm : ({}) } : null, q: () => tlRows });
 vm.runInContext(tlPerms[0], tctx);
 assert.equal(tctx.tlPerms(), 1);
+tlRows = []; treeLazyPerm = {};
+assert.equal(tctx.tlPerms(), 1, 'a lazy stub\'s data-perm counts one lead wait');
+treeLazyPerm = null; tlRows = [pill({}, false), pill(null, true)];
+
+// hudCollectOwnMeta reads a lazy stub's .ag-own-data first (frame_window.go
+// lazyTree), the rows' DOM otherwise.
+const ownAt = hudSrc.indexOf('  function hudCollectOwnMeta(');
+const ownMeta = new Function('q', 'hudParseInt', hudSrc.slice(ownAt, hudSrc.indexOf('\n  }\n', ownAt) + 4) + 'return hudCollectOwnMeta;')(() => [], s => parseInt(s, 10) || 0);
+const ownData = { textContent: JSON.stringify({ own: { n1: { task: 'build', done: 2, failed: 1, tps: 40 }, n2: { done: 3 } } }) };
+const stub = { querySelector: sel => sel === '.ag-source .ag-own-data' ? ownData : null };
+assert.deepEqual(JSON.parse(JSON.stringify(ownMeta(stub))), { n1: { task: 'build', done: 2, failed: 1, outputTps: 40 }, n2: { task: '', done: 3, failed: 0, outputTps: 0 } });
+ownData.textContent = '{';
+assert.deepEqual(JSON.parse(JSON.stringify(ownMeta(stub))), {}, 'malformed own data falls back to the rows');
+assert.deepEqual(JSON.parse(JSON.stringify(ownMeta({ querySelector: () => null }))), {}, 'a canonical tree reads its rows');
 }
 suite(false);
 suite(true);

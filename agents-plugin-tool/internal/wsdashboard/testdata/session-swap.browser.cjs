@@ -1,0 +1,224 @@
+// Run by TestSessionSwapBrowser: one framed session page shows another in
+// place (shell message swap, dashboard-session-swap.js) without leaking what
+// the session it ended registered. A -> B -> A leaves the listeners on live
+// targets, the observed live nodes, the intervals, the element count and the
+// body frames as they were; the per-session state (WsSessionState) starts
+// over; a draft typed in B is saved on the way out and restored on the way
+// back. The real shell then switches sessions in its one frame: never a
+// second iframe.sframe, and the frame's document survives the switch.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const [base] = process.argv.slice(2);
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// probe counts, in a framed page only, what outlives a session.
+const probe = () => {
+  if (window === window.top) return;
+  const L = new Map(), O = new Map(), I = new Set();
+  let nid = 0;
+  const ids = new WeakMap(), idOf = o => { if (o === null || (typeof o !== 'object' && typeof o !== 'function')) return String(o); let v = ids.get(o); if (!v) ids.set(o, v = ++nid); return v; };
+  const cap = o => typeof o === 'boolean' ? o : !!(o && o.capture);
+  const ET = EventTarget.prototype, add = ET.addEventListener, rem = ET.removeEventListener;
+  ET.addEventListener = function (type, fn, o) {
+    if (fn && !(o && o.once)) {
+      const k = idOf(this) + '|' + type + '|' + idOf(fn) + '|' + cap(o);
+      L.set(k, this);
+      if (o && o.signal) o.signal.addEventListener('abort', () => L.delete(k));
+    }
+    return add.call(this, type, fn, o);
+  };
+  ET.removeEventListener = function (type, fn, o) { L.delete(idOf(this) + '|' + type + '|' + idOf(fn) + '|' + cap(o)); return rem.call(this, type, fn, o); };
+  for (const name of ['ResizeObserver', 'MutationObserver', 'IntersectionObserver']) {
+    const C = window[name];
+    if (!C) continue;
+    const P = C.prototype, observe = P.observe, unobserve = P.unobserve, disconnect = P.disconnect;
+    P.observe = function (t, o) { let s = O.get(this); if (!s) O.set(this, s = new Set()); s.add(t); return observe.call(this, t, o); };
+    if (unobserve) P.unobserve = function (t) { const s = O.get(this); if (s) s.delete(t); return unobserve.call(this, t); };
+    P.disconnect = function () { O.delete(this); return disconnect.call(this); };
+  }
+  const si = window.setInterval, ci = window.clearInterval;
+  window.setInterval = function () { const id = si.apply(window, arguments); I.add(id); return id; };
+  window.clearInterval = function (id) { I.delete(id); return ci.call(window, id); };
+  const live = t => t === window || t === document || (t && t.isConnected === true);
+  window.__leak = () => {
+    let listeners = 0, observed = 0;
+    L.forEach(t => { if (live(t)) listeners++; });
+    O.forEach(s => s.forEach(t => { if (live(t)) observed++; }));
+    return { listeners, observed, intervals: I.size, elements: document.getElementsByTagName('*').length, docFrames: document.querySelectorAll('iframe.doc-frame').length };
+  };
+};
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+    await context.addInitScript(probe);
+    const tab = await context.newPage();
+    const errors = [];
+    tab.on('pageerror', e => errors.push(e.message));
+    await tab.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
+    await tab.goto(base + '/__host');
+    await tab.evaluate(() => {
+      window.msgs = [];
+      window.addEventListener('message', e => { if (e.data && e.data.wsShell) window.msgs.push(e.data); });
+      const f = document.createElement('iframe');
+      f.id = 'f'; f.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+      f.src = '/s/livesession?frame=1';
+      document.body.append(f);
+    });
+    const frame = async () => (await (await tab.locator('#f').elementHandle()).contentFrame());
+    for (let i = 0; i < 200; i++) { try { if (await (await frame()).evaluate(() => document.readyState === 'complete')) break; } catch (e) { /* loading */ } await wait(25); }
+    const f = await frame();
+    await f.waitForSelector('#bcol');
+    await tab.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
+    const ready = await tab.evaluate(() => window.msgs.find(m => m.wsShell === 'ready'));
+    assert.equal(ready && ready.swap, 1, 'a swap-capable page says swap in ready');
+    assert.equal(await f.evaluate(() => typeof window.wsCanSwapSession === 'function' && window.wsCanSwapSession()), true);
+    await wait(2000);
+    const snap = () => f.evaluate(() => Object.assign(window.__leak(), { state: window.WsSessionState(), path: location.pathname, title: document.title }));
+    // swap posts the shell's swap message and waits for the frame's swapped.
+    async function swap(id, ok = true) {
+      const n = await tab.evaluate(() => window.msgs.length);
+      await tab.evaluate(id => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, hash: '', anchor: '' }, location.origin), id);
+      let m = null;
+      for (let i = 0; i < 400 && !m; i++) { m = await tab.evaluate(n => window.msgs.slice(n).find(x => x.wsShell === 'swapped'), n); if (!m) await wait(25); }
+      assert.ok(m, 'swapped arrives for ' + id);
+      assert.deepEqual({ ok: m.ok, rid: m.rid }, { ok, rid: id }, 'the swap to ' + id + (ok ? ' lands in place' : ' falls back to a load'));
+      await wait(2000);
+      return ok ? snap() : null;
+    }
+    const identity = await f.evaluate(() => (window.__identity = 'original'));
+    const a1 = await snap();
+    await f.evaluate(() => {
+      // A's per-session state a swap must not carry: a held region, an open key.
+      const d = document.querySelector('details[data-k]') || document.querySelector('details');
+      if (d) { d.open = !d.open; d.dispatchEvent(new Event('toggle')); }
+    });
+    const aOpen = (await snap()).state.open;
+    const b1 = await swap('livepeer');
+    assert.equal(b1.path, '/s/livepeer');
+    assert.equal(b1.state.rid, 'livepeer');
+    assert.equal(b1.state.epoch, 1);
+    assert.deepEqual(b1.state.held, []);
+    assert.deepEqual(b1.state.tl.held, []);
+    assert.equal(await f.evaluate(() => document.documentElement.getAttribute('data-rid')), 'livepeer');
+    // A draft typed in B is saved on the way out and restored on the way back.
+    await f.evaluate(() => { const t = document.getElementById('ctext'); t.value = 'draft for B'; t.dispatchEvent(new Event('input', { bubbles: true })); });
+    await wait(400);
+    assert.equal(await f.evaluate(() => window.wsCanSwapSession()), false, 'a page holding a draft is not offered a swap');
+    const a2 = await swap('livesession');
+    assert.equal(await f.evaluate(() => document.getElementById('ctext').value), '', 'B\'s draft never shows in A');
+    assert.equal(a2.state.rid, 'livesession');
+    const b2 = await swap('livepeer');
+    let restored = '';
+    for (let i = 0; i < 80 && restored !== 'draft for B'; i++) { restored = await f.evaluate(() => document.getElementById('ctext').value); if (restored !== 'draft for B') await wait(25); }
+    assert.equal(restored, 'draft for B', 'B\'s draft comes back with B');
+    await f.evaluate(() => { const t = document.getElementById('ctext'); t.value = ''; t.dispatchEvent(new Event('input', { bubbles: true })); });
+    await wait(400);
+    const a3 = await swap('livesession');
+    assert.equal(await f.evaluate(() => window.__identity), identity, 'every swap kept the frame\'s document');
+    const keys = ['listeners', 'observed', 'intervals', 'elements', 'docFrames'];
+    const pick = s => Object.fromEntries(keys.map(k => [k, s[k]]));
+    console.log('A1 ' + JSON.stringify(pick(a1)) + '\nB1 ' + JSON.stringify(pick(b1)) + '\nA2 ' + JSON.stringify(pick(a2)) + '\nB2 ' + JSON.stringify(pick(b2)) + '\nA3 ' + JSON.stringify(pick(a3)));
+    assert.deepEqual(pick(a3), pick(a2), 'a second A -> B -> A cycle leaks nothing');
+    for (const k of ['listeners', 'observed', 'intervals', 'docFrames']) assert.ok(a2[k] <= a1[k], 'A -> B -> A leaks no ' + k + ' (' + a1[k] + ' -> ' + a2[k] + ')');
+    assert.equal(a2.elements, a1.elements, 'A -> B -> A leaves the element count as it was');
+    assert.deepEqual(a2.state.open.slice().sort(), aOpen.slice().sort(), 'A\'s open state, as A left it, is A\'s again');
+    assert.deepEqual(a3.state.open.slice().sort(), aOpen.slice().sort(), 'and stays A\'s after another visit to B');
+    // A session of another kind (409) loads in the same frame instead.
+    await swap('boardsession', false);
+    const g = await frame();
+    for (let i = 0; i < 200; i++) { try { if (await g.evaluate(() => location.pathname === '/s/boardsession' && document.readyState === 'complete')) break; } catch (e) { /* loading */ } await wait(25); }
+    assert.equal(await g.evaluate(() => location.pathname + '|' + String(window.__identity)), '/s/boardsession|undefined', 'the fallback loaded the page in the same frame');
+    assert.equal(await tab.evaluate(() => document.querySelectorAll('iframe').length), 1);
+    assert.deepEqual(errors, []);
+
+    // The real shell: a session switch swaps in its one frame.
+    const shell = await context.newPage();
+    shell.on('pageerror', e => errors.push(e.message));
+    await shell.goto(base + '/s/livesession');
+    const active = () => shell.evaluate(() => { const f = document.querySelector('#frames > iframe.on'); try { return f && f.contentWindow.location.pathname + '|' + f.contentDocument.readyState + '|' + (typeof f.contentWindow.wsCanSwapSession); } catch (e) { return ''; } });
+    for (let i = 0; i < 400 && await active() !== '/s/livesession|complete|function'; i++) await wait(25);
+    await wait(1500);
+    await shell.evaluate(() => {
+      window.__maxFrames = 0;
+      const count = () => { window.__maxFrames = Math.max(window.__maxFrames, document.querySelectorAll('iframe.sframe').length); };
+      count();
+      new MutationObserver(count).observe(document.getElementById('frames'), { childList: true, subtree: true, attributes: true });
+      document.querySelector('#frames > iframe.on').contentWindow.__identity = 'shell-original';
+    });
+    const go = id => shell.evaluate(id => { const a = document.createElement('a'); a.href = '/s/' + id; document.body.append(a); a.click(); a.remove(); }, id);
+    let seen = false;
+    for (const id of ['livepeer', 'livesession', 'livepeer', 'boardsession', 'livesession']) {
+      await go(id);
+      for (let i = 0; i < 400 && !(await active()).startsWith('/s/' + id + '|complete'); i++) await wait(25);
+      assert.ok((await active()).startsWith('/s/' + id + '|complete'), 'the shell shows ' + id);
+      await wait(800);
+      assert.equal(await shell.evaluate(() => location.pathname), '/s/' + id);
+      assert.equal(await shell.evaluate(() => document.documentElement.getAttribute('data-rid')), id, 'the rail marks ' + id);
+      if (id === 'boardsession') { seen = true; continue; }
+      assert.equal(await shell.evaluate(() => document.querySelector('#frames > iframe.on').contentWindow.__identity), seen ? undefined : 'shell-original', id + (seen ? ' loaded after the fallback' : ' swapped in place, no reload'));
+    }
+    assert.equal(await shell.evaluate(() => window.__maxFrames), 1, 'never two session frames');
+    assert.deepEqual(errors, []);
+
+    // Late answers. The lazy agents region's first read fails: the page reads
+    // it again by itself. An older history page asked for A lands after the
+    // swap to B: B starts its history over (its own page goes out while A's
+    // is still held) and A's page never joins B's conversation.
+    const late = await context.newPage();
+    late.on('pageerror', e => errors.push(e.message));
+    // No stream: its first frame's full tree would fill the region with no read.
+    await late.addInitScript(() => { if (window !== window.top) window.WebSocket = undefined; });
+    let treeReads = 0, heldA = null;
+    const hist = [];
+    await late.route('**/__host', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>host</title><body></body>' }));
+    await late.route(/\/fragment\?.*regions=tree/, route => { if (++treeReads === 1) route.fulfill({ status: 503, body: 'down' }); else route.continue(); });
+    await late.route(/\/history\?/, route => {
+      const u = new URL(route.request().url());
+      hist.push(u.pathname + u.search);
+      if (!heldA && u.pathname === '/s/livesession/history') { heldA = route; return; }
+      route.continue();
+    });
+    await late.goto(base + '/__host');
+    await late.evaluate(() => {
+      window.msgs = [];
+      window.addEventListener('message', e => { if (e.data && e.data.wsShell) window.msgs.push(e.data); });
+      const f = document.createElement('iframe');
+      f.id = 'f'; f.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+      f.src = '/s/livesession?frame=1';
+      document.body.append(f);
+    });
+    const lateFrame = async () => (await (await late.locator('#f').elementHandle()).contentFrame());
+    for (let i = 0; i < 200; i++) { try { if (await (await lateFrame()).evaluate(() => document.readyState === 'complete')) break; } catch (e) { /* loading */ } await wait(25); }
+    const lf = await lateFrame();
+    await lf.waitForSelector('#bcol');
+    await late.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'shown', shown: true }, location.origin));
+    let filled = false;
+    for (let i = 0; i < 400 && !filled; i++) { filled = await lf.evaluate(() => !!document.querySelector('#r-tree') && !document.querySelector('#r-tree [data-lazy-tree]')); if (!filled) await wait(25); }
+    assert.ok(treeReads >= 2 && filled, 'a failed agents read is tried again and fills the region (' + treeReads + ' reads)');
+    const toTop = () => lf.evaluate(() => { const c = document.getElementById('convo'); c.scrollTop = 0; c.dispatchEvent(new Event('scroll')); });
+    await toTop();
+    for (let i = 0; i < 200 && !heldA; i++) await wait(25);
+    assert.ok(heldA, 'A asks for an older page');
+    const n = await late.evaluate(() => window.msgs.length), before = hist.length;
+    await late.evaluate(() => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: 'livepeer', path: '/s/livepeer', hash: '', anchor: '' }, location.origin));
+    let swapped = null;
+    for (let i = 0; i < 400 && !swapped; i++) { swapped = await late.evaluate(n => window.msgs.slice(n).find(x => x.wsShell === 'swapped'), n); if (!swapped) await wait(25); }
+    assert.deepEqual(swapped && { ok: swapped.ok, rid: swapped.rid }, { ok: true, rid: 'livepeer' });
+    await wait(600);
+    await toTop();
+    for (let i = 0; i < 200 && !hist.slice(before).some(u => u.startsWith('/s/livepeer/history')); i++) await wait(25);
+    assert.ok(hist.slice(before).some(u => u.startsWith('/s/livepeer/history?n=50')), 'B asks for its own older page while A\'s is in flight: ' + JSON.stringify(hist));
+    await heldA.fulfill({ contentType: 'application/json', body: JSON.stringify({ html: '<div class="centry" data-entry="late-from-a" data-at="1">late page of A</div>', before: 'late-cursor', end: false }) });
+    await wait(600);
+    assert.equal(await lf.evaluate(() => !!document.querySelector('[data-entry="late-from-a"]')), false, 'A\'s late page never joins B\'s conversation');
+    await toTop();
+    await wait(400);
+    assert.ok(!hist.some(u => u.includes('late-cursor')), 'nor does its cursor page B\'s history');
+    assert.deepEqual(errors, []);
+    console.log('PASS A -> B -> A swaps in place leak nothing; the shell keeps one session frame; late answers land nowhere');
+  } finally {
+    await browser.close();
+  }
+})().catch(e => { console.error(e); process.exitCode = 1; });

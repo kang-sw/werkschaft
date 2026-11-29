@@ -24,6 +24,8 @@ const base = process.env.TREE_ROWS_BASE;
     const parent = '#r-tree details[data-key="agent-parent"]';
     await frame.locator('#sbadge:not([hidden])').waitFor();
     await frame.waitForFunction(() => document.querySelector('#r-tree')?.getAttribute('data-h'));
+    // The lazy agents stub (frame_window.go lazyTree) materializes once idle.
+    await frame.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
     // Wait for this connection's mandatory full, not merely the initial page HTML.
     await assertEventually(() => events.length > 0, 'initial full event');
     assert.equal(events[0].event, 'region');

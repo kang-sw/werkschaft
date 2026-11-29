@@ -106,7 +106,6 @@
   left: 0;
   max-width: min(260px, calc(100vw - 16px));
   pointer-events: none;
-  will-change: transform;
 }
 .dg-bubble-in {
   display: block;
@@ -145,7 +144,6 @@
   border-radius: 10px;
   pointer-events: none;
   opacity: 0;
-  will-change: transform, opacity;
 }
 .dg-step-beam {
   transform-origin: 0 0;

@@ -1,4 +1,4 @@
-// Compact horizontal icon org-chart HUD browser acceptance against roster-hud-v2.
+// Compact horizontal icon org-chart HUD acceptance against roster-hud-v2.
 // env: HUD_BASE, HUD_MOCKUP (path to roster-hud-v2.html), HUD_SHOTS (optional dir).
 const assert = require('node:assert/strict');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
@@ -61,7 +61,7 @@ async function checkKeyedRebuild(frame) {
     const same = node('h3') === h3 && node('h4') === h4 && node('h5') === h5 &&
       node('h3').querySelector('.hud-ring') === ring && spinAnim() === animation;
     const advanced = animation?.currentTime - startTime;
-    // In-place tool -> thinking -> tool preserves exact animation instance, stamp, and delay while transitioning colors over 0.5s.
+    // In-place tool -> thinking -> tool keeps the animation instance, stamp and delay; colors ease over 0.5s.
     const toolRingStyle = getComputedStyle(ring);
     const beforeToolArc = toolRingStyle.getPropertyValue('--d-hud-ring-arc').trim();
     const beforeToolTip = toolRingStyle.getPropertyValue('--d-hud-ring-tip').trim();
@@ -250,8 +250,8 @@ async function checkKeyedRebuild(frame) {
       if (shots) await frame.locator('#agcompact').screenshot({ path: `${shots}/hud-${scheme}.png` });
 
       // Hover-card context row: A normal bar (linked h2), B past the ws soft
-      // threshold (the same linked session after a refresh, updated in place
-      // while hovered), D an unlinked hosted child with the ws thresholds on its row (h5),
+      // threshold (the same linked session refreshed in place while hovered),
+      // D an unlinked hosted child with the ws thresholds on its row (h5),
       // C no scale at all (unlinked h10, tokens only).
       {
         const tip = frame.locator('#hud-tooltip');
@@ -486,7 +486,7 @@ async function checkKeyedRebuild(frame) {
       await ctx.close();
     }
 
-    // 5. Single-agent compact HUD left-side hover expansion, pixel-locked icon, SSE jitter regression, & left click
+    // 5. Single-agent HUD: left hover expansion, pixel-locked icon, SSE jitter, left click
     for (const scheme of ['dark', 'light']) {
       const { ctx, tab, frame, errors } = await openSession(b, 'single', { width: 1280, scheme: scheme === 'dark' ? 'light' : 'dark' });
       await chooseTheme(tab, frame, scheme);
@@ -521,7 +521,7 @@ async function checkKeyedRebuild(frame) {
       };
       if (shots) await tab.screenshot({ path: `${shots}/hud-1agent-rest-${scheme}.png`, clip: shotClip });
 
-      // Hover the compact HUD on its left edge so #agcompact expands leftward without hovering .hud-node directly
+      // Hover the HUD's left edge: #agcompact expands leftward, no .hud-node hovered
       await frame.locator('#agcompact').hover({ position: { x: 4, y: Math.round(rest.compactH / 2) } });
       await frame.waitForTimeout(250);
       const hovered = await frame.evaluate(() => {
@@ -556,7 +556,7 @@ async function checkKeyedRebuild(frame) {
       assert(Math.abs(hovered.nodeH - rest.nodeH) <= 0.5, `node height unchanged (${rest.nodeH} -> ${hovered.nodeH})`);
       if (shots) await tab.screenshot({ path: `${shots}/hud-1agent-hover-${scheme}.png`, clip: shotClip });
 
-      // Hovering directly on .hud-node also keeps node X/W/H and .node-slot pixel-locked
+      // Hovering .hud-node itself also keeps node X/W/H and .node-slot pixel-locked
       await frame.locator('#agcompact .hud-node').hover();
       await frame.waitForTimeout(250);
       const nodeHovered = await frame.evaluate(() => {
@@ -568,7 +568,7 @@ async function checkKeyedRebuild(frame) {
       assert(Math.abs(nodeHovered.nodeX - rest.nodeX) <= 0.5, `node X locked when directly hovered (${rest.nodeX} -> ${nodeHovered.nodeX})`);
       assert(Math.abs(nodeHovered.slotX - rest.slotX) <= 0.5 && Math.abs(nodeHovered.slotY - rest.slotY) <= 0.5, 'node-slot locked when directly hovered');
 
-      // Critical SSE jitter regression test: keep hovering while 5 live SSE tree updates arrive over ~300ms
+      // SSE jitter regression: keep hovering while 5 live tree updates arrive over ~300ms
       await frame.locator('#agcompact').hover({ position: { x: 4, y: Math.round(rest.compactH / 2) } });
       await frame.waitForTimeout(50);
       await frame.evaluate(() => {
@@ -605,7 +605,7 @@ async function checkKeyedRebuild(frame) {
       assert(maxW - minW <= 1, `hover width remains stable across SSE updates (minW=${minW}, maxW=${maxW})`);
       assert(maxNodeDX <= 0.5 && maxNodeDY <= 0.5, `node stays pixel-locked across SSE updates (dx=${maxNodeDX}, dy=${maxNodeDY})`);
 
-      // Click inside the newly expanded LEFT empty space (outside .hud-node) -> opens #agpop
+      // Click the expanded left space (outside .hud-node) -> opens #agpop
       const compactBox = await frame.locator('#agcompact').boundingBox();
       const nodeBox = await frame.locator('#agcompact .hud-node').boundingBox();
       const clickX = (compactBox.x + nodeBox.x) / 2;
@@ -618,7 +618,7 @@ async function checkKeyedRebuild(frame) {
       await ctx.close();
     }
 
-    // 5b. Folded alive-idle direct children: active nodes + single +8 badge, hover tooltip, click -> #agpop
+    // 5b. Folded idle direct children: active nodes + one +8 badge, tooltip, click -> #agpop
     const foldShots = process.env.WS_HUD_FOLD_SHOTS;
     if (foldShots) require('node:fs').mkdirSync(foldShots, { recursive: true });
     for (const scheme of ['dark', 'light']) {
@@ -626,6 +626,8 @@ async function checkKeyedRebuild(frame) {
       await chooseTheme(tab, frame, scheme);
       await tab.mouse.move(1, 1);
       await frame.waitForTimeout(250);
+      // Lazy agents stub: the full list lands once idle.
+      await frame.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
       const foldState = await frame.evaluate(() => {
         const nodes = [...document.querySelectorAll('#agcompact .hud-node')];
         const idleDirect = nodes.filter(n => n.getAttribute('data-state') === 'idle');

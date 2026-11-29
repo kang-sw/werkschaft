@@ -101,6 +101,8 @@
     if (target.closest(OWN)) return;
     var bound, fall = null, can;
     if (home) {
+      // Resolved at the first wheel after a paint, not in the paint's writes.
+      if (!homeScr && homeEl) homeScr = scroller(board) || doc.scrollingElement;
       if (!homeScr) return;
       var panel = target.closest("section.topic[data-topic], .bcard[data-card]");
       bound = panel || homeScr;
@@ -236,7 +238,7 @@
   function onHomeWheel(e) { gateWheel(e, true); }
   function homeWheel(on) {
     var col = on && board ? doc.getElementById("bcol") || board.parentNode : null;
-    if (col) homeScr = scroller(board) || doc.scrollingElement;
+    if (col) homeScr = null;
     if (col === homeEl) return;
     if (homeEl) homeEl.removeEventListener("wheel", onHomeWheel);
     homeEl = col;

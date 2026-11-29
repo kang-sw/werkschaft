@@ -54,7 +54,12 @@ const [base, shots] = process.argv.slice(2);
               const rail = document.querySelector('#rail').getBoundingClientRect();
               const frame = document.querySelector('.sframe.on');
               const grid = frame.contentDocument.querySelector('#grid');
-              window.headerSamples.push({ height: header.height, railTop: rail.top,
+              // One session frame: a switch it cannot swap (another frame
+              // kind) loads in place. Until its render-blocking stylesheet
+              // applies (the grid absent or unstyled) nothing of it paints.
+              const loading = frame.contentDocument.readyState === 'loading' &&
+                (!grid || !getComputedStyle(grid).getPropertyValue('--dgrid-gap'));
+              window.headerSamples.push({ height: header.height, railTop: rail.top, loading,
                 mainTop: grid ? frame.getBoundingClientRect().top + grid.getBoundingClientRect().top : null });
               if (window.headerSampling) requestAnimationFrame(sample);
             }
@@ -80,7 +85,7 @@ const [base, shots] = process.argv.slice(2);
           const samples = await page.evaluate(() => { window.headerSampling = false; return window.headerSamples; });
           const ranges = {};
           for (const key of ['height', 'railTop', 'mainTop']) {
-            const values = samples.map(s => s[key]);
+            const values = samples.filter(s => key !== 'mainTop' || !s.loading).map(s => s[key]);
             assert.ok(values.every(Number.isFinite), `${key} must exist on every frame`);
             ranges[key] = [Math.min(...values), Math.max(...values)];
             if (ranges[key][1] !== ranges[key][0]) failures.push(`${width}/${theme}/${cold ? 'cold' : 'cached'} ${key}: ${ranges[key].join('..')}`);

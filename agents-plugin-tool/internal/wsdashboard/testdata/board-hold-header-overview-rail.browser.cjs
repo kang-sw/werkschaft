@@ -15,7 +15,7 @@ async function settle(target, ms = 120) {
 async function activeFrame(tab, rid) {
   await tab.waitForFunction(rid => {
     const f = document.querySelector('iframe.sframe.on');
-    return !!(f && f.contentDocument?.documentElement.dataset.rid === rid && f.contentWindow?.wbPill && f.contentWindow?.WsOverview);
+    return !!(f && f.contentDocument?.documentElement?.dataset.rid === rid && f.contentWindow?.wbPill && f.contentWindow?.WsOverview);
   }, rid);
   return (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
 }

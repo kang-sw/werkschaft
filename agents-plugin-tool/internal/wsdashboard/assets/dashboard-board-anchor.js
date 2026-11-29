@@ -300,7 +300,22 @@
     if (lastNode && (!lastNode.getAttribute || lastNode.getAttribute("data-anchor-last") !== "1")) lastNode.setAttribute("data-anchor-last", "1");
     anchorLastNode = lastNode;
   }
+  // A swap's boot (dashboard-session-swap.js) settles the board once, as
+  // the first write of the write phase (dashboard-layout-phase.js): the
+  // boot's settles coalesce, and the settle's reads find the layout the
+  // read phase left, its heights the cached ones (freeLaidHeight).
+  var anchorPhaseQueued = false, anchorPhased = false;
   function anchorSettle(before) {
+    if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
+      if (!anchorPhaseQueued) wsWritePhase(function () {
+        anchorPhaseQueued = false;
+        anchorPhased = true;
+        try { anchorSettle(null); } finally { anchorPhased = false; }
+        if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+      });
+      anchorPhaseQueued = true;
+      return;
+    }
     if (freeSuspended && !(doc.documentElement && doc.documentElement.hasAttribute("data-overview"))) {
       freeSuspended = false;
     }
@@ -417,7 +432,8 @@
     col.addEventListener("touchmove", anchorCancelProg, { passive: true });
     col.addEventListener("keydown", anchorOnKey, { passive: true });
     col.addEventListener("scrollend", anchorScrollEnd, { passive: true });
-    col.addEventListener("load", function () { if (freePin) freePinLayout(); }, true);
+    var pinLoad = function () { if (freePin) freePinLayout(); };
+    col.addEventListener("load", pinLoad, true);
     if (doc.addEventListener) doc.addEventListener("scrollend", anchorScrollEnd, { passive: true });
     if (window.ResizeObserver) {
       anchorRO = new ResizeObserver(anchorSize);
@@ -453,11 +469,22 @@
       boardEl.addEventListener("focusout", onBoardExemptEvt, { passive: true });
       boardEl.addEventListener("click", onBoardExemptEvt, { passive: true });
     }
+    // What anchorInit hooks belongs to the session a swap ends
+    // (dashboard-session-scope.js): the swapped-in board hooks it afresh.
+    if (typeof sessionScoped === "function") sessionScoped(function () {
+      [["scroll", freeOnScroll], ["wheel", anchorOnWheel], ["pointerdown", anchorCancelProg], ["touchstart", anchorCancelProg], ["touchmove", anchorCancelProg], ["keydown", anchorOnKey], ["scrollend", anchorScrollEnd]].forEach(function (p) { col.removeEventListener(p[0], p[1], { passive: true }); });
+      col.removeEventListener("load", pinLoad, true);
+      doc.removeEventListener("scrollend", anchorScrollEnd, { passive: true });
+      if (boardEl) ["input", "change", "focusout", "click"].forEach(function (t) { boardEl.removeEventListener(t, onBoardExemptEvt, { passive: true }); });
+      [anchorRO, anchorMO, anchorBoardMO].forEach(function (o) { if (o) o.disconnect(); });
+      anchorRO = anchorMO = anchorBoardMO = null;
+      if (typeof boardGestureDispose === "function") boardGestureDispose();
+    });
     col.wbScrollOwner = true;
     if (doc && doc.addEventListener && typeof boardRevealInit === "function") boardRevealInit();
     anchorApplySizes(col);
     anchorSettle(null);
-    if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+    if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
     if (typeof boardDialInit === "function") boardDialInit();
     window.WsBoardAnchor = {
       restore: anchorRestore,
@@ -478,7 +505,7 @@
       resumeFromOverview: freeResumeFromOverview,
       settle: function (opts) {
         anchorSettle(null);
-        if (!freeActive && !(opts && opts.skipVirtual) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+        if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && !(opts && opts.skipVirtual) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
         if (typeof boardDialSync === "function") boardDialSync();
       },
       reveal: typeof boardRevealSchedule === "function" ? boardRevealSchedule : null,

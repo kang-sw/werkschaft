@@ -21,6 +21,9 @@
     var api = {};
     function now() { return Date.now(); }
     function raf(fn) { return typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : (fn(), 0); }
+    // The layout phases (dashboard-layout-phase.js), or now where there are none.
+    function readPhase(fn) { if (typeof wsReadPhase === "function") wsReadPhase(fn); else fn(); }
+    function writePhase(fn) { if (typeof wsWritePhase === "function") wsWritePhase(fn); else fn(); }
     function shown() { return !!convo && (paneObserver && hasOwn.call(paneVisible, "convo") ? paneVisible.convo : visible(convo)); }
     function maxTop() { return Math.max(0, convo.scrollHeight - convo.clientHeight); }
     // What the last layout looked like: a scroll that follows a change of the
@@ -69,7 +72,9 @@
     }
     function queuePin() {
       if (mode !== FOLLOW || !convo || pinFrame) return;
-      pinFrame = raf(function () { pinFrame = 0; pin(); });
+      // In the read phase where there is one (its write is a scroll offset).
+      if (typeof wsReadPhase === "function") { pinFrame = -1; wsReadPhase(function () { if (pinFrame === -1) { pinFrame = 0; pin(); } }); }
+      else pinFrame = raf(function () { pinFrame = 0; pin(); });
     }
     function toFollow() {
       if (mode === FOLLOW) { pin(); return; }
@@ -417,10 +422,47 @@
       if (!shown()) return;
       if (mode === READING) queueComp(); else if (mode === FOLLOW) queuePin();
     }
+    // reset drops the reading anchor, every queued frame and timer, and a
+    // press in progress, and follows again: a session swap
+    // (dashboard-session-reset.js) starts the next session at its bottom,
+    // as a load does. The listeners stay: #convo itself is kept.
+    function reset() {
+      [pinFrame, compFrame, capFrame, btnFrame].forEach(function (f) { if (f && typeof cancelAnimationFrame === "function") cancelAnimationFrame(f); });
+      pinFrame = compFrame = capFrame = btnFrame = 0;
+      clearTimeout(restTimer); clearTimeout(jumpTimer);
+      restTimer = jumpTimer = 0;
+      anchor = null; anchorUntil = 0; expect = []; pendingReadTop = null;
+      pressed = onBar = false; touchY = null;
+      if (!convo) return;
+      setMode(FOLLOW);
+      // Read with the swap's other reads (dashboard-layout-phase.js), not
+      // between its writes.
+      lastTop = 0;
+      readPhase(function () { lastTop = convo.scrollTop; });
+    }
+    // pinPhased pins as pin does, its reads in the read phase and its write
+    // in the write phase: a swap's boot pins the new conversation without
+    // a layout of its own.
+    function pinPhased() {
+      readPhase(function () {
+        if (mode !== FOLLOW || !shown() || onBar) return;
+        mark();
+        var before = convo.scrollTop, top = lastMax;
+        writePhase(function () {
+          if (mode !== FOLLOW || Math.abs(top - before) < 1) return;
+          convo.scrollTop = top;
+          expect.push({ top: top, at: now() });
+          if (expect.length > 8) expect.shift();
+          lastTop = top;
+          api.last = "pin";
+        });
+      });
+    }
     Object.assign(api, {
       watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
       atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
-      captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn
+      captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn,
+      reset: reset, pinPhased: pinPhased
     });
     if (!convo) return api;
     mark();

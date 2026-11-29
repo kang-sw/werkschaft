@@ -656,3 +656,42 @@ func TestHUDNodeMetadataAndOwnRowInvariance(t *testing.T) {
 		t.Fatalf("non-OwnRow lost fields in hudJSON: %+v", dd1)
 	}
 }
+
+// TestHUDOwnJSON pins the own rows' telemetry the lazy agents stub carries
+// (lazyTree): every own row with any telemetry, nested ones too, keyed by
+// node id; rows that are not own, and own rows with none, left out; none at
+// all is empty. Markup in a caption stays escaped inside its script element.
+func TestHUDOwnJSON(t *testing.T) {
+	if got := hudOwnJSON(HUDView{}); got != "" {
+		t.Errorf("empty view = %q", got)
+	}
+	v := HUDView{Roots: []HUDNode{
+		{ID: "lead", OwnRow: true, Task: "edit </script> files", Done: 3, Failed: 1, OutputTps: 42.5, Children: []HUDNode{
+			{ID: "kid", OwnRow: true, Done: 1},
+			{ID: "idle", OwnRow: true},
+			{ID: "peer", Task: "not own", Done: 9},
+		}},
+	}}
+	got := hudOwnJSON(v)
+	if strings.Contains(got, "</script>") {
+		t.Errorf("caption markup unescaped: %s", got)
+	}
+	var out struct {
+		Own map[string]hudOwn `json:"own"`
+	}
+	if err := json.Unmarshal([]byte(got), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]hudOwn{"lead": {Task: "edit </script> files", Done: 3, Failed: 1, TPS: 42.5}, "kid": {Done: 1}}
+	if len(out.Own) != len(want) {
+		t.Fatalf("own = %v", out.Own)
+	}
+	for id, w := range want {
+		if out.Own[id] != w {
+			t.Errorf("own[%s] = %+v, want %+v", id, out.Own[id], w)
+		}
+	}
+	if got := hudOwnJSON(HUDView{Roots: []HUDNode{{ID: "p", Task: "x", Done: 1}}}); got != "" {
+		t.Errorf("no own rows = %q", got)
+	}
+}

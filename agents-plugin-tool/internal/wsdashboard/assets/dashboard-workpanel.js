@@ -64,7 +64,8 @@
   // (dashboard-board.js) and each gallery change, since a repaint can
   // rebuild the slot.
   function drawerWait() {
-    var wait = q("#r-convlive .permwait, #r-tree .phase.permission, #r-tree .brow.perm").some(function (el) { return !el.closest(".ag-source"); });
+    // A lazy agents stub's data-perm stands for the rows it leaves out.
+    var wait = !!doc.querySelector("#r-tree [data-lazy-tree][data-perm]") || q("#r-convlive .permwait, #r-tree .phase.permission, #r-tree .brow.perm").some(function (el) { return !el.closest(".ag-source"); });
     var slot = doc.querySelector('#bgal .gal-dot.sys[data-sys="workpanel"]');
     if (slot && slot.classList.contains("wait") !== wait) {
       slot.classList.toggle("wait", wait);

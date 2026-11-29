@@ -59,6 +59,8 @@
         if (!keys.has(id) || (detail && keys.get(id) === id)) keys.set(id, detail ? id + ":" + detail : id);
       });
       if (doc.querySelector("#r-convlive .clive[data-phase]")?.dataset.phase === "permission" && !keys.has(rid)) keys.set(rid, rid);
+      // A lazy agents stub (data-perm) stands for the permission rows it leaves out.
+      if (doc.querySelector("#r-tree [data-lazy-tree][data-perm]") && !keys.has(rid)) keys.set(rid, rid);
       return keys;
     }
 

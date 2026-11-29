@@ -487,3 +487,21 @@
       wbObserver.observe(box, { childList: true });
     }
   })();
+  // A swap (dashboard-session-swap.js) brings in a session with its own
+  // whiteboard-first state: the toggle (synced in place, so its click
+  // listener stays) takes it as a page load would, and the fold watch
+  // moves to the new conversation box.
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    if (!wbButton()) return;
+    wbSeq++; wbInFlight = 0; wbConfirmedSeq = wbSeq;
+    wbCancelScheduledFold();
+    wbClusterOpen = Object.create(null);
+    var info = wbServerInfo();
+    wbConfirmed = wbLastServer = info ? info.on : null;
+    wbLastRev = info ? info.rev : 0;
+    var initial = wbLastServer === null ? wbStored() : wbLastServer;
+    if (wbLastServer !== null) wbStore(initial);
+    wbApply(initial, false);
+    var box = entriesBox();
+    if (wbObserver) { wbObserver.disconnect(); if (box) wbObserver.observe(box, { childList: true }); }
+  });

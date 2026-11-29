@@ -201,6 +201,8 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		d.handleFiles(w, r, replyID)
 	case sub == "history":
 		d.handleHistory(w, r, replyID)
+	case sub == "fragment":
+		d.handleSessionFragment(w, r, replyID)
 	case strings.HasPrefix(sub, "audit/"):
 		d.handleAudit(w, r, replyID, strings.TrimPrefix(sub, "audit/"))
 	case sub == "entry":
@@ -251,69 +253,46 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 // page in a frame of its own, or with ?frame=1 that session page as the
 // shell frames it (framedRequest).
 func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, replyID string) {
-	frame := framedRequest(r)
 	lang, pref := requestLang(r)
-	var view SessionView
-	var regions regionSet
-	var ok bool
-	var readErr error
-	if frame {
-		// The frame's read is also its stream's first frame: it renders
-		// through the shared page, held for the stream the frame opens next,
-		// so a page open costs one read pass instead of two.
-		src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), true)
-		page := d.cache.acquire(src.key)
-		pr := d.cache.renderFresh(page, src)
-		readErr, ok = pr.err, pr.ok && pr.view != nil
-		if readErr == nil && ok {
-			view, regions = *pr.view, pr.regions
-			if regions != nil {
-				// Windowed per request on a clone; the shared render and
-				// its hashes stay canonical, whatever ?anchor= names.
-				regions = frameWindowRegions(regions, pr.entries, pr.board, r.URL.Query().Get("anchor"))
-			}
-			d.cache.holdFor(src.key, page, pageHandoffHold)
-		} else {
-			d.cache.release(src.key, page)
-		}
-	} else {
-		reader := d.pagesIn(lang)
-		reader.freshSnapshots = true
-		view, _, _, ok, readErr = reader.readSessionWith(replyID, nil, true, true)
+	if framedRequest(r) {
+		d.serveFramedPage(w, r, replyID, lang)
+		return
 	}
+	reader := d.pagesIn(lang)
+	reader.freshSnapshots = true
+	view, _, _, ok, readErr := reader.readSessionWith(replyID, nil, true, true)
 	if readErr != nil {
 		http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if !ok {
-		if ValidReplyID(replyID) {
-			d.serveFindingSession(w, r, replyID, lang)
-			return
-		}
-		http.Error(w, "unknown session", http.StatusNotFound)
+		d.serveUnknownSession(w, r, replyID, lang)
 		return
 	}
 	view.Lang, view.LangPref, view.Theme = lang, pref, requestTheme(r)
-	if !frame {
-		if d.git != nil && view.Project != "" {
-			view.Git = d.git.badge(view.Project)
-		}
-		d.serveShell(w, r, &view, "/s/"+replyID+"?frame=1")
+	if d.git != nil && view.Project != "" {
+		view.Git = d.git.badge(view.Project)
+	}
+	d.serveShell(w, r, &view, "/s/"+replyID+"?frame=1")
+}
+
+// serveFramedPage serves the session page as the shell frames it
+// (?frame=1): framedPage's read, windowed per request on a clone, so the
+// shared render and its hashes stay canonical, whatever ?anchor= names.
+func (d *Daemon) serveFramedPage(w http.ResponseWriter, r *http.Request, replyID, lang string) {
+	page, pr, status := d.framedPage(r, replyID)
+	switch status {
+	case http.StatusServiceUnavailable:
+		http.Error(w, "session temporarily unavailable", status)
+		return
+	case http.StatusNotFound:
+		d.serveUnknownSession(w, r, replyID, lang)
 		return
 	}
-	// The shared render already set Git and rendered the regions, which
-	// depend on neither Worktrees, Holders nor LangPref.
-	view.Worktrees = d.worktrees != nil
-	view.Holders = d.holdersOffered()
-	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
 	err := errors.New("session regions failed to render")
-	if regions != nil {
+	if pr.regions != nil {
+		page.regions = frameLazyTree(frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor")), pr.view)
 		var html string
-		compact := frame && r.URL.Query().Get("compact") == "1"
-		page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: compact, regions: regions}
-		if d.offersTerminals(r) {
-			page.Terminal, _ = XtermAsset()
-		}
 		if html, err = renderSessionPageData(page); err == nil {
 			admitShellFrame(w, sessionPageCSP(true))
 			writeHTML(w, html)
@@ -322,6 +301,16 @@ func (d *Daemon) handleSessionPage(w http.ResponseWriter, r *http.Request, reply
 	}
 	fmt.Fprintf(d.log, "dashboard: render session %s: %v\n", replyID, err)
 	http.Error(w, "render failed", http.StatusInternalServerError)
+}
+
+// serveUnknownSession answers a page request for a session the daemon does
+// not know: the page that waits for a well-formed id, else not found.
+func (d *Daemon) serveUnknownSession(w http.ResponseWriter, r *http.Request, replyID, lang string) {
+	if ValidReplyID(replyID) {
+		d.serveFindingSession(w, r, replyID, lang)
+		return
+	}
+	http.Error(w, "unknown session", http.StatusNotFound)
 }
 
 // serveShell serves the iframe shell whose first frame loads src: the

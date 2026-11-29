@@ -64,6 +64,9 @@
     if (!boardRevealHidden()) boardRevealSchedule();
   }
   function boardRevealInit() {
+    // Once per page: a swapped-in board (anchorInit again) keeps these.
+    if (boardRevealInit.done) return;
+    boardRevealInit.done = true;
     // The shell's show/hide and the browser's own visibility both arrive as
     // ws-page-visibility: re-measure and settle on every hidden-to-visible edge.
     // The edge only queues the coalesced pass (boardRevealVisible): a shell

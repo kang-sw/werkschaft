@@ -65,6 +65,9 @@ type sessionPageData struct {
 	// dashboard-compact.css hides shell chrome, styles chat bubbles, compacts
 	// #agcompact, and disables shell header/companion relay.
 	Compact bool
+	// Kind is a framed page's frameKind, on <html> as data-kind: a frame
+	// swaps only to a session page of its own kind (fragment_route.go).
+	Kind    string
 	regions regionSet
 }
 

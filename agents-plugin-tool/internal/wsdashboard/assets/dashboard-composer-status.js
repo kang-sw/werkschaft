@@ -234,6 +234,8 @@
   function agOpen(open) {
     if (!agpop) return;
     if (open && typeof hudHideTooltip === "function") hudHideTooltip();
+    // The lazy agents list comes in on the first open (treeMaterialize).
+    if (open && typeof treeMaterialize === "function") treeMaterialize();
     if (agpop.hidden !== !open) agpop.hidden = !open;
     if (agisland) {
       var nextHidden = !open && !agSeen;
@@ -276,7 +278,7 @@
       agidle.addEventListener("click", function () { agOpen(true); });
       agidle.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); agOpen(true); } });
     }
-    agpin.addEventListener("click", function () { agPin(!agPinned()); });
+    agpin.addEventListener("click", function () { agPin(!agPinned()); if (typeof treeMaterialize === "function") treeMaterialize(); });
     $("agclose").addEventListener("click", function () { agPin(false); agOpen(false); sbadge.focus(); });
     agpop.addEventListener("click", function (e) {
       var b = e.target.closest && e.target.closest("[data-full]"), d = b && b.closest("details[data-key]");

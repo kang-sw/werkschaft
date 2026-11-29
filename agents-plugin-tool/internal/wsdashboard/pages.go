@@ -36,6 +36,9 @@ var dashboardFS embed.FS
 // declaration hoisting, initialization order, CSS cascade and asset identity.
 var dashboardScriptFiles = []string{
 	"dashboard.js",
+	"dashboard-session-scope.js",
+	"dashboard-layout-phase.js",
+	"dashboard-ticks.js",
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",
 	"dashboard-jank.js",
@@ -101,6 +104,8 @@ var dashboardScriptFiles = []string{
 	"dashboard-tracker-support.js",
 	"dashboard-selection.js",
 	"dashboard-stream.js",
+	"dashboard-session-swap.js",
+	"dashboard-session-reset.js",
 	"dashboard-daemon-confirm.js",
 	"dashboard-daemon-bridge.js",
 	"dashboard-daemon-guide.js",

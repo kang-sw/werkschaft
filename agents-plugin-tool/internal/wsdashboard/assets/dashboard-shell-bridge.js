@@ -158,6 +158,7 @@
           ent.settingsSent = false;
           ent.shownSent = false;
           if (m.hideAck) ent.hideAck = true;
+          ent.swap = !!m.swap;
           if (ent.lateHash !== undefined) {
             try { ent.el.contentWindow.location.hash = ent.lateHash; } catch (x) { /* unloading */ }
             delete ent.lateHash;
@@ -169,6 +170,7 @@
             if (!shWant) shCompanionTarget(ent, true);
           } else if (ent === shWant) shShow(ent);
           break;
+        case "swapped": shSwapped(ent, m); break;
         case "hidden-ack":
           if (shHandoff && shHandoff.from === ent && m.token === shHandoff.token) shFinishHandoff(m.token);
           break;
@@ -275,6 +277,9 @@
   // the scroll, and hash routes go up as they change, and the shell's
   // messages come down.
   function shFrameInit() {
+    // Once per page: a session swapped in (dashboard-session-swap.js) keeps it.
+    if (shFrameInit.done) return;
+    shFrameInit.done = true;
     var sent = {}, queued = null, head = null, headDirty = true, lastHandlesKey = "";
     function send(kind, m) {
       if (typeof compact !== "undefined" && compact) return;
@@ -348,13 +353,21 @@
       // stay visible under the raised frame instead of going blank.
       var popover = q(".rpop:not([hidden]), .lmenu, #tkdrawer[open]").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover };
-      if (root.hasAttribute("data-lifted") !== popover) {
-        if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
-      }
+      // The reads above run in the read phase, this write in the write phase.
+      (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
+        if (root.hasAttribute("data-lifted") !== popover) {
+          if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
+        }
+      });
       if (head) send("head", head);
       send("layout", layout);
     }
-    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = requestAnimationFrame(post); }
+    // post reads in the read phase (dashboard-layout-phase.js): queued is -1,
+    // and a hide (hideFrameNow) or a session swap that cleared it since
+    // leaves the queued step nothing to do.
+    function phasePost() { if (queued === -1) post(); }
+    if (typeof onSessionReset === "function") onSessionReset(function () { if (queued === -1) queued = null; });
+    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = typeof wsReadPhase === "function" ? (wsReadPhase(phasePost), -1) : requestAnimationFrame(post); }
     function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
     if ((typeof compact === "undefined" || !compact) && typeof ideFrameQueueHead !== "undefined") ideFrameQueueHead = queueHead;
     if (typeof compact === "undefined" || !compact) {
@@ -416,7 +429,7 @@
     function hideFrameNow() {
       shHidden = true;
       if (window.WsWebNative) window.WsWebNative.frameHidden(true);
-      if (queued) { cancelAnimationFrame(queued); queued = null; }
+      if (queued) { if (queued > 0) cancelAnimationFrame(queued); queued = null; }
       syncPageVisibility();
       // Doc frames stay mounted while the shell caches this page (they are
       // torn down with the page when the shell drops it); each is told to pause.
@@ -465,6 +478,7 @@
       else if (m.wsShell === "theme") setTheme(m.theme, true);
       else if (m.wsShell === "rail-open") { if (typeof tkApi !== "undefined" && tkApi && tkApi.closeStore) tkApi.closeStore(); }
       else if (m.wsShell === "sync") { sent = {}; queueHead(); shPost("title", { title: doc.title }); }
+      else if (m.wsShell === "swap") { if (typeof swapSession === "function") swapSession(m, function () { sent = {}; queueHead(); shPost("title", { title: doc.title }); }); }
       else if (m.wsShell === "daemon-bridge-req") { if (typeof handleDaemonFrameBridgeReq === "function") handleDaemonFrameBridgeReq(m); }
       else if (m.wsShell === "term-list-req" || m.wsShell === "term-attach") hdFrameTermReq(m);
     });
@@ -474,7 +488,7 @@
         WsJank.setRelay(function (stall) { shPost("jank-stall", { stall: stall }); });
         WsJank.setMinorRelay(function (minor) { shPost("jank-minor", minor); });
       }
-      shPost("ready", { hideAck: true });
+      shPost("ready", window.wsCanSwapSession ? { hideAck: true, swap: 1 } : { hideAck: true });
       shPost("title", { title: doc.title });
       if (window.scrollY) send("scroll", { y: Math.round(window.scrollY) });
     }

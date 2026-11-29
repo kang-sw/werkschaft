@@ -52,10 +52,14 @@
       request.onsuccess = function () { resolve(request.result); };
     });
   }
-  function draftTransaction(write, update) {
+  // row is the session the caller read when it started (rid then): a page
+  // that swapped sessions (dashboard-session-swap.js) since never reads or
+  // writes the next session's row with it.
+  function draftTransaction(write, update, row) {
+    var key = row || rid;
     return new Promise(function (resolve, reject) {
       var tx = draftDB.transaction("drafts", write ? "readwrite" : "readonly");
-      var store = tx.objectStore("drafts"), request = store.get(rid), result;
+      var store = tx.objectStore("drafts"), request = store.get(key), result;
       request.onsuccess = function () {
         result = request.result || null;
         if (!write) return;
@@ -64,8 +68,8 @@
           var next = update(result);
           if (next === undefined) return;
           result = next;
-          if (result) store.put(result, rid);
-          else store.delete(rid);
+          if (result) store.put(result, key);
+          else store.delete(key);
         } catch (e) { tx.abort(); }
       };
       tx.oncomplete = function () { resolve(result); };
@@ -90,9 +94,9 @@
       reader.readAsDataURL(blob);
     });
   }
-  function saveLegacyDraft(d, projection) {
+  function saveLegacyDraft(d, projection, row) {
     if (projection === draftLegacy) return true;
-    if (draftStore.save(rid, d) === false) return false;
+    if (draftStore.save(row || rid, d) === false) return false;
     draftLegacy = projection;
     return true;
   }
@@ -151,6 +155,7 @@
     if (!draftStore || !draftLoaded || restoring || draftDetached) return Promise.resolve(!draftUnsaved);
     clearTimeout(draftTimer);
     draftTimer = null;
+    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var d = readDraft(), previous = draftLegacy;
     delete d.stamp;
     var projection = draftProjection(d);
@@ -158,7 +163,7 @@
     var images = ctext ? imgs.filter(function (p) { return !p.ref && p.blob; }).map(savedImage) : draftRetainedImages;
     images.forEach(function (p) {
       draftKnow(p.id);
-      draftContentKey(p).then(function (key) { draftKnow(p.id, key); });
+      draftContentKey(p).then(function (key) { if (live()) draftKnow(p.id, key); });
     });
     var deliveries = outbox.filter(function (m) { return !m.acked; }).map(function (m) {
       var body = Object.assign({}, m.body);
@@ -173,14 +178,14 @@
     // A draft with images mirrors only once its record is accepted: a
     // refused merge must leave the committed record's projection in place.
     var mirrorNow = !deliveries.length && !images.length;
-    var textSaved = mirrorNow && saveLegacyDraft(d, projection);
+    var textSaved = mirrorNow && saveLegacyDraft(d, projection, row);
     // A mirror written after its commit carries that write's stamp: its
     // completion can reach this renderer after another window committed and
     // mirrored, and a restore then trusts the row over the stamped mirror.
     // record.projection is the exact mirror string, so pages that compare it
     // with the legacy draft still match.
     var mirror = Object.assign({}, d, { stamp: stamp }), written = mirrorNow ? projection : draftProjection(mirror);
-    function mirrorLegacy() { return mirrorNow ? saveLegacyDraft(d, projection) : saveLegacyDraft(mirror, written); }
+    function mirrorLegacy() { return mirrorNow ? saveLegacyDraft(d, projection, row) : saveLegacyDraft(mirror, written, row); }
     var missingBlob = (d.lost || []).some(function (number) {
       return !images.some(function (image) { return image.n === number; });
     });
@@ -196,7 +201,7 @@
     var key = draftRecoveryKey(record, states);
     var clean = draftRecoveryKey(null, new Map());
     if (key === draftCommitted && !draftWrite) {
-      draftUnsaved = missingBlob || !(textSaved || rich || !hasDraft || saveLegacyDraft(d, projection));
+      draftUnsaved = missingBlob || !(textSaved || rich || !hasDraft || saveLegacyDraft(d, projection, row));
       return Promise.resolve(!draftUnsaved);
     }
     if (draftWrite) {
@@ -210,7 +215,7 @@
     draftUnsaved = true;
     if (!draftDB) {
       // No recovery record can hold the images: keep the text at least.
-      if (!deliveries.length) saveLegacyDraft(d, projection);
+      if (!deliveries.length) saveLegacyDraft(d, projection, row);
       return Promise.resolve(false);
     }
     var before = draftDeliveryState, conflicts = [], pass = null;
@@ -292,7 +297,7 @@
       // stamp marks this write: a second pass applies only to the row as
       // this one left it (an older page's write drops the field).
       return { active: pass.active, deliveries: merged, removed: pass.removed, stamp: stamp };
-    });
+    }, row);
     // The first write starts at once (it may run on pagehide) and carries
     // every ID-less entry over. Then their bytes are read and, while no
     // other write came between, a second pass drops the copies of this
@@ -301,7 +306,10 @@
     // read bytes: that writer has mirrored its own newer projection, which
     // this renderer's late mirror must not overwrite.
     var superseded = false;
+    // A session swap since leaves the write its own row and nothing else:
+    // the tombstones and state it would settle are the next session's.
     var write = first.then(function () {
+      if (!live()) return pass;
       settleTombstones(pass);
       if (!pass.loose.length) return pass;
       return Promise.all([Promise.all(pass.loose.map(draftContentKey)), Promise.all(images.map(draftContentKey))]).then(function (keys) {
@@ -311,13 +319,16 @@
           if (!keys[0].some(Boolean)) return undefined;
           second = mergeImages(existing, keys[0], keys[1]);
           return { active: second.active, deliveries: existing.deliveries, removed: second.removed, stamp: stamp };
-        }).then(function () {
-          if (!second) return pass;
+        }, row).then(function () {
+          if (!second || !live()) return pass;
           settleTombstones(second);
           return second;
         }, function () { return pass; });
       });
     }).then(function (merge) {
+      // Overtaken by a swap, the committed row still gets its mirror (under
+      // row), and nothing of the next session's changes.
+      if (!live()) { if (!merge.full && !superseded) draftStore.save(row, mirrorNow ? d : mirror); return true; }
       if (draftWrite !== write) return true;
       draftWrite = null;
       conflicts.forEach(function (id) {
@@ -330,7 +341,7 @@
       draftUnsaved = missingBlob || !superseded && !mirrorLegacy() && !rich && hasDraft;
       return !draftUnsaved;
     }, function () {
-      if (draftWrite === write) {
+      if (draftWrite === write && live()) {
         draftWrite = null;
         draftDeliveryState = before;
       }
@@ -354,16 +365,21 @@
   }
   function startDraftRecovery() {
     if (!draftStore) return;
-    var legacy = draftStore.load(rid);
+    // A recovery a session swap overtook stops where it is: what it read is
+    // the old session's, and the next session's boot runs its own.
+    var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
+    var legacy = draftStore.load(row);
     draftLegacy = draftProjection(legacy);
     if (grid) grid.inert = true;
     draftReady = draftDatabase().then(function (db) {
+      if (!live()) return null;
       draftDB = db;
-      return db ? draftTransaction(false).catch(function () { draftDB = null; return null; }) : null;
+      return db ? draftTransaction(false, null, row).catch(function () { if (live()) draftDB = null; return null; }) : null;
     }).then(function (record) {
-      var stored = record && record.active && Array.isArray(record.active.images) ? record.active.images : [];
+      var stored = live() && record && record.active && Array.isArray(record.active.images) ? record.active.images : [];
       return Promise.all(stored.map(draftContentKey)).then(function (keys) { return { record: record, keys: keys }; });
     }).then(function (loaded) {
+      if (!live()) return;
       var record = loaded.record, active = record && record.active, removed = new Set(record && Array.isArray(record.removed) ? record.removed : []);
       if (active && Array.isArray(active.images)) {
         // An ID-less entry takes its legacy ID from its bytes; one that
@@ -412,6 +428,7 @@
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
     }).finally(function () {
+      if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
       if (!draftDetached && ctext) saveDraft();

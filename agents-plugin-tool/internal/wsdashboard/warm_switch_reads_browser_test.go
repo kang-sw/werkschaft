@@ -6,12 +6,48 @@ import (
 	"os/exec"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 // TestWarmSwitchReadsBrowser checks in Chromium that the region updates a
 // hidden framed page held apply on its show with one scroll read phase, not
 // one per region.
 func TestWarmSwitchReadsBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/warm-switch-reads.browser.cjs", nil)
+}
+
+// TestSessionSwapBrowser checks in Chromium that a framed session page swaps
+// another session in place (dashboard-session-swap.js) with nothing of the
+// one it ended left behind (A -> B -> A), and that the shell switches
+// sessions in its one frame. livepeer is a second live session of
+// livesession's kind; boardsession, of another kind, loads in the same frame.
+func TestSessionSwapBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+}
+
+// TestSwapForcedLayoutsBrowser checks in Chromium, from a trace, how many
+// layouts a session swap forces: the boot's geometry reads run in one read
+// phase (dashboard-layout-phase.js), not one per write, and the count stays
+// within the script's bound.
+func TestSwapForcedLayoutsBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/swap-layouts.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+}
+
+// addLivePeer adds livepeer, a second live session of livesession's kind.
+func addLivePeer(t *testing.T, f *pageFixture) {
+	t.Helper()
+	now := time.Now()
+	register(t, f.dir, "livepeer", f.project, now)
+	f.src.setPage("livepeer", PageContent{HasBoard: true, Seq: 2, Board: boardRegions(t, "peer board text")})
+	writeSnapshot(t, f.dir, "livepeer", &wslive.Snapshot{SchemaVersion: 1, Adapter: "pi", UpdatedAt: now.UnixMilli(), HeartbeatMs: 30000})
+	f.d.Index().Refresh()
+	waitFor(t, "livepeer in the index", func() bool { _, ok := f.d.Index().Session("livepeer"); return ok })
+}
+
+// runPageBrowser runs a Chromium script against a page fixture.
+func runPageBrowser(t *testing.T, script string, setup func(*pageFixture)) {
+	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -25,11 +61,14 @@ func TestWarmSwitchReadsBrowser(t *testing.T) {
 		o.LAN = false
 		o.bindHost = "127.0.0.1"
 	})
+	if setup != nil {
+		setup(f)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "node", "testdata/warm-switch-reads.browser.cjs", f.base).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "node", script, f.base).CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
-		t.Fatalf("warm switch reads Chromium acceptance: %v", err)
+		t.Fatalf("%s Chromium acceptance: %v", script, err)
 	}
 }

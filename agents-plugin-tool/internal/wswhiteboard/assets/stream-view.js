@@ -73,7 +73,8 @@
       watchNodes.add(node);
       if (!watchFrame) {
         watchFrame = true;
-        win.requestAnimationFrame(function () {
+        // The session page's read phase, where there is one (wsReadPhase).
+        (win.wsReadPhase || function (f) { win.requestAnimationFrame(f); })(function () {
           watchFrame = false;
           var scrollers = new Set(), snap = snapshot();
           watchNodes.forEach(function (n) { if (snap.rendered(n)) scrollers.add(snap.scroller(n)); });

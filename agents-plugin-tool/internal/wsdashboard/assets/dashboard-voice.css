@@ -38,7 +38,7 @@ textarea[data-voice-locked="1"] + .wsc-editor { opacity: .72; pointer-events: no
 .cvox-cap { position: absolute; z-index: 6; left: 8px; top: 4px; display: inline-flex; align-items: flex-start; gap: 6px; max-width: min(360px, calc(100% - 16px)); min-height: 26px; padding: 5px 10px; border: 0; border-radius: 12px; box-sizing: border-box; background: color-mix(in srgb, var(--wb-card) 94%, var(--wb-muted)); color: var(--wb-fg); box-shadow: var(--wb-shadow-hi); font: 500 12px/1.4 var(--wb-sans); pointer-events: auto; }
 .cvox-cap[hidden] { display: none !important; }
 .cvox-cap[data-state="error"] { background: color-mix(in srgb, var(--wb-fail) 12%, var(--wb-card)); }
-.cvox-dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--wb-primary); opacity: .72; will-change: opacity, transform; }
+.cvox-dot { flex: none; width: 8px; height: 8px; margin-top: 4px; border-radius: 50%; background: var(--wb-primary); opacity: .72; }
 .cvox-cap[data-state="recording"] .cvox-dot { background: var(--wb-fail); animation: cvox-pulse 1.5s ease-in-out infinite; }
 .cvox-cap[data-state="transcribing"] .cvox-dot { background: var(--wb-primary); animation: cvox-pulse 1.5s ease-in-out infinite; }
 .cvox-cap[data-state="error"] .cvox-dot { background: var(--wb-fail); opacity: .9; }

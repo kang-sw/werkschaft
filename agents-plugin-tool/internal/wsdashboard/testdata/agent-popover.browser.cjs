@@ -8,7 +8,7 @@ const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
 const base = process.env.AGPOP_BASE, shots = process.env.AGPOP_SHOTS;
 const rows = JSON.parse(process.env.AGPOP_ROWS);
 
-async function open(b, { width, scheme = 'dark', height = 900, ctx }) {
+async function open(b, { width, scheme = 'dark', height = 900, ctx, stub = true }) {
   ctx = ctx || await b.newContext({ viewport: { width, height }, colorScheme: scheme, locale: 'ko-KR' });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
   const tab = await ctx.newPage(), errors = [];
@@ -16,6 +16,10 @@ async function open(b, { width, scheme = 'dark', height = 900, ctx }) {
   await tab.goto(base + '/s/livesession');
   const frame = await (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
   await frame.locator('#sbadge:not([hidden])').waitFor();
+  // First paint serves the agents region as its lazy stub (frame_window.go
+  // lazyTree): the island reads its .ag-source, the list comes on open (a
+  // pinned island opens at once, so it materializes the list on load).
+  if (stub) assert.deepEqual(await frame.evaluate(() => [!!document.querySelector('#r-tree > .ag-source[data-lazy-tree]'), !!document.querySelector('#r-tree .thead')]), [true, false], 'the first paint serves the lazy agents stub');
   await tab.waitForTimeout(500);
   return { ctx, tab, frame, errors };
 }
@@ -65,6 +69,7 @@ const fits = (s, what) => {
       assert.deepEqual(compactHud, { count: 4, hasPath: true }, 'compact HUD renders visible forest, 완료 count, and SVG connectors');
       // Clicking the compact background opens the full popover.
       await frame.click('#agcompact', { position: { x: 2, y: 2 } });
+      await frame.locator('#agpop .thead').waitFor(); // the first open brings the list in
       assert.equal((await state(frame)).open, true);
       assert.equal(await frame.getAttribute('#agcompact', 'aria-expanded'), 'true');
       await frame.click('#agclose');
@@ -72,6 +77,7 @@ const fits = (s, what) => {
       await shot(tab, `closed-${scheme}-1440`);
       // Open: the island expands to full, top-right in the conversation cell.
       await frame.click('#sbadge');
+      await frame.locator('#agpop .thead').waitFor();
       s = await state(frame);
       assert(s.open && s.expanded === 'true', 'badge opens the island');
       fits(s, scheme + ' 1440');
@@ -158,9 +164,10 @@ const fits = (s, what) => {
       s = await state(frame);
       assert(!s.open && s.pinned === 'true', 'Esc collapses a pinned island and keeps the pin: ' + JSON.stringify(s));
       await tab.close();
-      let again = await open(b, { width: 1440, scheme, ctx });
+      let again = await open(b, { width: 1440, scheme, ctx, stub: false });
       s = await state(again.frame);
       assert(s.open && s.pinned === 'true' && s.expanded === 'true', 'pin survives a reload');
+      assert.equal(await again.frame.locator('#agpop .agent:not(.root)').count() > 0, true, 'a pinned reload materializes the list');
       await again.frame.click('#agclose');
       await again.tab.close();
       again = await open(b, { width: 1440, scheme, ctx });

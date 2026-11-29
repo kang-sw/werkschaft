@@ -35,6 +35,14 @@ func TestSessionPageRendersLiveRegions(t *testing.T) {
 		}
 	}
 	assertSettingsOwner(t, body, false)
+	// The framed page names its swap kind (fragment_route.go); a standalone
+	// render, which no frame swaps, does not.
+	if !regexp.MustCompile(` data-frame="1" data-kind="[0-9a-f]{16}"`).MatchString(body) {
+		t.Error("framed page lacks its data-kind")
+	}
+	if alone, err := renderSessionPageData(sessionPageData{SessionView: SessionView{ReplyID: "x"}}); err != nil || strings.Contains(alone[:strings.Index(alone, ">\n<head>")], "data-kind") {
+		t.Errorf("standalone page carries a kind: %v", err)
+	}
 	for _, leak := range []string{"hist-1.json", "hist-gone.json", f.project + "/", `id="wb-now"`} {
 		if strings.Contains(body, leak) {
 			t.Errorf("session page carries %q", leak)

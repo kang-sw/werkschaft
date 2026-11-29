@@ -40,6 +40,16 @@
     return m ? parseInt(m[0], 10) || 0 : 0;
   }
   function hudCollectOwnMeta(tree) {
+    // A lazy stub (frame_window.go lazyTree) carries it as .ag-own-data.
+    var data = tree.querySelector(".ag-source .ag-own-data"), own = null;
+    if (data) { try { own = (JSON.parse(data.textContent || "{}") || {}).own; } catch (e) { own = null; } }
+    if (own && typeof own === "object") {
+      return Object.keys(own).reduce(function (m, id) {
+        var o = own[id] || {};
+        m[id] = { task: String(o.task || ""), done: Number(o.done) || 0, failed: Number(o.failed) || 0, outputTps: Number(o.tps) || 0 };
+        return m;
+      }, {});
+    }
     var meta = {};
     q("details[data-key]", tree).forEach(function (d) {
       var k = d.getAttribute("data-key") || "";

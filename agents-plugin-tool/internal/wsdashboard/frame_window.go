@@ -9,10 +9,11 @@ import (
 	"golang.org/x/net/html"
 )
 
-// The framed session page (?frame=1) draws a viewport-first window: the
-// newest frameEntryWindow conversation rows, and the board's first
-// frameBoardWindow topics (or those around ?anchor=, boardWindowStart) plus
-// every topic holding an open ask in full. Each
+// The framed session page (?frame=1) and its swap fragment (fragment_route.go)
+// draw a viewport-first window: the newest frameEntryFirst conversation rows,
+// and the board's first frameBoardSpan topics (or those within frameBoardNear
+// of ?anchor=, boardWindowStart) plus every topic holding an open ask in
+// full. Each
 // further topic stands as a lazy stub, its open tag and head, which the page
 // fills from the shared render (handleBoardTopics); older rows come from the
 // history route as the page scrolls up. A windowed region keeps the shared
@@ -22,8 +23,14 @@ import (
 // response is windowed; the stream, the history route and every other page
 // keep their regions as rendered.
 const (
-	frameEntryWindow = 24
-	frameBoardWindow = 8
+	// frameEntryFirst rows paint first; the box's data-trimmed lets the
+	// page's nearTop backfill older rows through the history route.
+	frameEntryFirst = 12
+	// frameBoardNear topics either side of the anchor stay whole: the same
+	// band the page's virtualization keeps mounted (WsBoardVirtual.isNear(t,
+	// 2)), so a first paint never fills a topic the viewport already shows.
+	frameBoardNear = 2
+	frameBoardSpan = 2*frameBoardNear + 1
 	// frameStubMinBody is the smallest body worth a stub: below it the
 	// round trip costs about what the bytes save.
 	frameStubMinBody = 1024
@@ -37,12 +44,12 @@ const (
 func frameWindowRegions(regions regionSet, entries *keyedRows, board *boardTopics, anchor string) regionSet {
 	out := maps.Clone(regions)
 	if r, ok := regions[regionEntries]; ok {
-		if s, ok := windowEntries(entries, frameEntryWindow); ok {
+		if s, ok := windowEntries(entries, frameEntryFirst); ok {
 			out[regionEntries] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
 		}
 	}
 	if r, ok := regions[regionBoard]; ok {
-		if s, ok := windowBoard(string(r.HTML), board, boardWindowStart(board, anchor, frameBoardWindow), frameBoardWindow); ok {
+		if s, ok := windowBoard(string(r.HTML), board, boardWindowStart(board, anchor, frameBoardSpan), frameBoardSpan); ok {
 			out[regionBoard] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
 		}
 	}
@@ -162,6 +169,79 @@ func windowBoard(raw string, board *boardTopics, start, n int) (string, bool) {
 		return "", false
 	}
 	b.WriteString(raw[at:])
+	return b.String(), true
+}
+
+// frameLazyTree swaps a framed window's agents region (out, which the
+// window cloned) for its lazy stub, the canonical hash kept, carrying view's
+// own HUD rows (hudOwnJSON). A region lazyTree cannot cut stays whole.
+func frameLazyTree(out regionSet, view *SessionView) regionSet {
+	r, ok := out[regionTree]
+	if !ok {
+		return out
+	}
+	own := ""
+	if view != nil {
+		own = hudOwnJSON(view.Tree.HUD)
+	}
+	if s, ok := lazyTree(r, own); ok {
+		out[regionTree] = renderedRegion{HTML: template.HTML(s), Hash: r.Hash}
+	}
+	return out
+}
+
+// lazyTree is the agents region's first-paint stub: its .ag-source element
+// alone (the HUD data and the compact agents strip, which the island, the
+// subagent badge and the companion read at once), marked data-lazy-tree
+// and, while a row waits on a permission, data-perm. own (hudOwnJSON) rides
+// inside it as .ag-own-data, the own rows' telemetry the HUD otherwise reads
+// from the rows this stub leaves out. The heavy agents list (.thead, .tree)
+// stays on the server until the popover first opens, when the page fetches
+// the canonical region (fragment_route.go ?regions=tree). The caller keeps
+// the canonical hash. A region whose markup does not open with .ag-source,
+// or whose .ag-source does not close, is served whole.
+func lazyTree(r renderedRegion, own string) (string, bool) {
+	s := string(r.HTML)
+	if !strings.HasPrefix(s, `<div class="ag-source"`) {
+		return "", false
+	}
+	z := html.NewTokenizer(strings.NewReader(s))
+	offset, depth, openEnd, end := 0, 0, 0, -1
+	for end < 0 {
+		kind := z.Next()
+		n := len(z.Raw())
+		switch kind {
+		case html.ErrorToken:
+			return "", false
+		case html.StartTagToken:
+			if tag, _ := z.TagName(); string(tag) == "div" {
+				if depth == 0 {
+					openEnd = offset + n
+				}
+				depth++
+			}
+		case html.EndTagToken:
+			if tag, _ := z.TagName(); string(tag) == "div" {
+				depth--
+				if depth == 0 {
+					end = offset + n
+				}
+			}
+		}
+		offset += n
+	}
+	rest := s[end:]
+	mark := ` data-lazy-tree="1"`
+	if strings.Contains(rest, `class="brow live perm"`) || strings.Contains(rest, `class="agent root permission"`) {
+		mark += ` data-perm="1"`
+	}
+	var b strings.Builder
+	b.WriteString(s[:openEnd-1])
+	b.WriteString(mark + ">")
+	if own != "" {
+		b.WriteString(`<script type="application/json" class="ag-own-data">` + own + `</script>`)
+	}
+	b.WriteString(s[openEnd:end])
 	return b.String(), true
 }
 

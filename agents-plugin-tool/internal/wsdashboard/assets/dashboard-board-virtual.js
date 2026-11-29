@@ -745,3 +745,25 @@
     hasStashed: function (k) { var r = virtualStore.get(k); return !!(r && r.stashed); },
     collapsedCount: function () { return virtualStore.size; }
   };
+  // A swap (dashboard-session-swap.js) ends the board this page showed: its
+  // card anchor, free-canvas window and stashed bodies go with it, and the
+  // swapped-in board starts from its own stored card (ANCHOR_STORE, named
+  // by the page's new address).
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    if (typeof freeCancelTimers === "function") freeCancelTimers();
+    [freeStageRaf, freePinRaf].forEach(function (id) { if (id && typeof cancelAnimationFrame === "function") cancelAnimationFrame(id); });
+    clearTimeout(freePinTimer);
+    if (freeCardRO) freeCardRO.disconnect();
+    anchorKey = anchorLast = anchorFaceEl = anchorReplyEl = anchorCache = anchorCap0 = anchorCapR0 = anchorCap1 = anchorLastNode = anchorProg = null;
+    anchorBotNodes = []; anchorUserScroll = 0; anchorProgSeq++;
+    freeActive = freeSuspended = freeStagePending = freeTopRebasePending = freePendingScrollEnd = false;
+    freeWinStart = 0; freeWinEnd = -1; freeAnchorIdx = 0; freeStageRaf = freePinRaf = freePinTimer = 0;
+    freeCardRO = freeJump = freePin = null; freeLastScrollTop = freeLastShift = freeStageWant = 0;
+    freePos = new Map(); freeLaidH = new Map(); freeObserved = new Set(); freeParkedByUs = new WeakSet(); freeDeferredCollapse = new Set();
+    virtualStore = new Map(); virtualNearSet = new Set(); virtualExemptSet = new Set(); virtualExemptDirty = new Set();
+    virtualInitialized = false; virtualLastBounded = null;
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search.replace(/&anchor=[^&]*/, "");
+    freeHeightCache = typeof boardHeightCache === "function" ? boardHeightCache() : new Map();
+  });

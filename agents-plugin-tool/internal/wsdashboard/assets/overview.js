@@ -708,10 +708,20 @@
       previewSyncing = false;
     }
   }
+  var docBound = false;
+  function mountState() {
+    if (o.board && o.board.addEventListener) o.board.addEventListener("pointermove", boardPointerMove, { passive: true });
+    var state = stored();
+    if (state) requestAnimationFrame(function () { if (o.reveal) o.reveal(); enter(state); });
+  }
   window.WsOverview = {
     mount: function (options) {
       o = options;
       doc.addEventListener("click", click, true);
+      // A session swapped in mounts again (bootSession): the document's own
+      // listeners below are added once per page.
+      if (docBound) return mountState();
+      docBound = true;
       // Middle-click toggles Overview in #bcol (suppressing autoscroll on both
       // mousedown and auxclick). Left-click mousedown during Overview prevents
       // focusing dimmed controls before click is captured; preview stays native.
@@ -744,10 +754,8 @@
         if (canMiddleToggle(e.target)) e.preventDefault();
       }, true);
       doc.addEventListener("keydown", key, true);
-      if (o.board && o.board.addEventListener) o.board.addEventListener("pointermove", boardPointerMove, { passive: true });
       if (window.addEventListener) window.addEventListener("resize", syncPreview);
-      var state = stored();
-      if (state) requestAnimationFrame(function () { if (o.reveal) o.reveal(); enter(state); });
+      mountState();
     },
     active: function () { return on; },
     holding: function () { return on || busy; },
