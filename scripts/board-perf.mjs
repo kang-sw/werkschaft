@@ -91,7 +91,7 @@ function buildServer(tree) {
 // startServer runs the serve test and resolves once it prints its URL.
 function startServer(bin, shape) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, WS_BOARD_PERF_SERVE: "1" };
+    const env = { ...process.env, WS_BOARD_PERF_SERVE: "1", WS_TEST_INHERITED_ENV_SCRUBBED: "1" };
     if (shape) env.WS_BOARD_PERF_SHAPE = shape;
     const p = spawn(bin, ["-test.run", "^TestBoardPerfServe$", "-test.timeout", "0"], { env, stdio: ["pipe", "pipe", "inherit"] });
     const waiters = [];

@@ -64,6 +64,10 @@ type AccountSlotView struct {
 	Managed   bool   `json:"managed,omitempty"`
 	Implicit  bool   `json:"implicit,omitempty"`
 	Active    bool   `json:"active"`
+	// PiProviders lists the non-secret provider summary stored for a pi-rpc
+	// slot (additive; filled by the dashboard status builder, never by the
+	// registry, so the registry lock never covers file I/O).
+	PiProviders []PiSlotProvider `json:"pi_providers,omitempty"`
 }
 
 // DefaultAccountSlotsPath returns the account slot registry file path under

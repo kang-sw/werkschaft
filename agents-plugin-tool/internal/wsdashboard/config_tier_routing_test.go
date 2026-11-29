@@ -71,6 +71,12 @@ func TestSettingsTierRoutingRoutes(t *testing.T) {
 	if got.Code != 400 || !strings.Contains(got.Body.String(), "pointer cycle a -\\u003e b -\\u003e a") {
 		t.Fatalf("refused graph save = %d %s", got.Code, got.Body)
 	}
+	// The editor writes the global graph only: a project-scope save is refused
+	// before the graph is parsed (a project value is set with config.tune).
+	got = settingsRequest(t, d, http.MethodPost, "/api/config/set", `{"scope":"project","key":"agent.tier_routing","value":{"nodes":{}}}`, own)
+	if got.Code != 409 || !strings.Contains(got.Body.String(), "scope_unsupported") || strings.Contains(got.Body.String(), "pointer cycle") {
+		t.Fatalf("project-scope graph save = %d %s", got.Code, got.Body)
+	}
 	got = settingsRequest(t, d, http.MethodPost, "/api/config/set", `{"scope":"global","key":"agent.profile.x","value":{}}`, own)
 	if got.Code != 400 || strings.Contains(got.Body.String(), "hidden reason") {
 		t.Fatalf("refused profile save = %d %s", got.Code, got.Body)

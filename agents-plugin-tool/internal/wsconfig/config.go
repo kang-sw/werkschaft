@@ -155,6 +155,14 @@ func effectiveAgentConfig(layers ...Config) Config {
 		}
 	}
 	storedAliases := cfg.Agents.ModelAliases
+	// Stored own-bucket leaves that predate the write-time slot-backend rule
+	// read back healed. Leaves seeded from the legacy tiers map are not stored
+	// own-bucket values and keep their backend (see normalizeOwnSlot).
+	for _, byHarness := range storedAliases {
+		for key, mapping := range byHarness {
+			byHarness[key] = normalizeOwnSlot(key, mapping)
+		}
+	}
 	cfg.Agents.ModelAliases = defaultModelAliases(aliasTiers)
 	mergeAgentConfig(&cfg, Config{Agents: AgentsConfig{ModelAliases: storedAliases}})
 	for _, aliases := range cfg.Agents.ModelAliases {
@@ -395,14 +403,9 @@ func setAgentsTierForHarness(opts Options, global bool, tier, backend, model, ha
 	if err != nil {
 		return Config{}, err
 	}
-	if backend == "" {
-		if key == "pi-rpc" {
-			if hasModelInput {
-				backend = "pi-rpc"
-			}
-		} else {
-			backend = InferBackend(model)
-		}
+	backend, err = resolveSlotBackend(key, backend, model)
+	if err != nil {
+		return Config{}, err
 	}
 	provider = strings.ToLower(strings.TrimSpace(provider))
 	if err := ValidateTierProvider(key, provider); err != nil {
@@ -441,13 +444,11 @@ func setAgentsTierForHarness(opts Options, global bool, tier, backend, model, ha
 		}
 		if model != "" {
 			mapping.Model = model
-			if backend == "" {
-				if key == "pi-rpc" {
-					mapping.Backend = "pi-rpc"
-				} else {
-					mapping.Backend = InferBackend(model)
-				}
-			}
+		}
+		if mapping.Backend != "" && !slotBackendMatches(key, mapping.Backend) {
+			// An effort-only edit copied a legacy seed that names another
+			// harness; the slot runs on its own harness, so store that.
+			mapping.Backend, _ = resolveSlotBackend(key, "", mapping.Model)
 		}
 		if hasEffort {
 			mapping.Effort = effort
@@ -502,7 +503,11 @@ func ResolveAgentForHarnessConfig(opts Options, tier, backend, model, harness st
 				model = strings.TrimSpace(mapping.Model)
 			}
 			if backend == "" {
-				backend = strings.TrimSpace(mapping.Backend)
+				if own, ok := ownSlotBackend(harness, source); ok {
+					backend = own
+				} else {
+					backend = strings.TrimSpace(mapping.Backend)
+				}
 			}
 			if backend == "" {
 				if source == "pi-rpc" {
@@ -544,6 +549,9 @@ func ResolveAgentTierForHarness(opts Options, tier, harness string) (backend, mo
 	backend = strings.TrimSpace(mapping.Backend)
 	model = strings.TrimSpace(mapping.Model)
 	effort = strings.TrimSpace(mapping.Effort)
+	if own, ok := ownSlotBackend(harness, source); ok {
+		backend = own
+	}
 	if backend == "" {
 		if source == "pi-rpc" {
 			backend = "pi-rpc"

@@ -233,6 +233,40 @@ func TestDashboardTierRoutingViewNamesTheStoredRevision(t *testing.T) {
 	}
 }
 
+// A project-scope routing replaces the global graph where agent.spawn runs, so
+// the view flags it; the editor keeps showing, and saving against, the global
+// value and its revision, and a global-only store never raises the flag.
+func TestDashboardTierRoutingViewFlagsProjectOverride(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	resolver := wsconfig.NewResolver(opts, nil, nil, nil)
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"review":{"*":"codex.*"}}}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	view, err := dashboardTierRoutingView(rsrc, opts, nil, "claude", nil)
+	if err != nil || view.ProjectOverride {
+		t.Fatalf("global-only view: override=%v err=%v", view.ProjectOverride, err)
+	}
+	globalRevision := view.Revision
+
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"review":{"*":"claude.*"}}}`), wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	view, err = dashboardTierRoutingView(rsrc, opts, nil, "claude", nil)
+	if err != nil || !view.ProjectOverride {
+		t.Fatalf("project value not flagged: override=%v err=%v", view.ProjectOverride, err)
+	}
+	if got := view.Routing.Nodes["review"]["*"]; got != "codex.*" || view.Revision != globalRevision {
+		t.Fatalf("editor left the global value: pointer %q revision %q (was %q)", got, view.Revision, globalRevision)
+	}
+
+	if err := resolver.UnsetStructured(wsconfig.ItemAgentTierRouting, wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	if view, err = dashboardTierRoutingView(rsrc, opts, nil, "claude", nil); err != nil || view.ProjectOverride {
+		t.Fatalf("flag survived the project reset: override=%v err=%v", view.ProjectOverride, err)
+	}
+}
+
 // With the daemon's own agy registration, an agy route depends on the
 // view's simulated caller: the same route that ends on agy has its binding
 // in an agy preview and shows the cross-harness refusal in a Claude one (on
@@ -385,5 +419,42 @@ func TestDashboardTierRoutingViewWerkTargetsAndBundleProvider(t *testing.T) {
 	rev := tierViewRoute(t, tierViewNode(t, view, "review"), "large")
 	if rev.Harness != "werk" || rev.Trace != "review:large -> werk.large" {
 		t.Fatalf("review:large = %+v", rev)
+	}
+}
+
+// The editor never offers the retired legacy pi harness (caller switcher,
+// target and bundle selects), while a stored pi.* route or bundle still loads,
+// validates, and resolves on werk, and a stale ?harness=pi caller falls back.
+func TestDashboardTierRoutingViewHidesRetiredPiButKeepsStoredPi(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	view, err := dashboardTierRoutingView(rsrc, opts, nil, "pi", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(view.Harnesses, wsagent.BackendPi) || !slices.Contains(view.Harnesses, wsagent.BackendPiRPC) {
+		t.Fatalf("view harnesses = %v, want no pi and pi-rpc", view.Harnesses)
+	}
+	if view.Harness != view.Harnesses[0] || view.Harness == wsagent.BackendPi {
+		t.Fatalf("?harness=pi caller = %q, want first shown harness %q", view.Harness, view.Harnesses[0])
+	}
+	if !slices.Contains(wsagent.TierHarnesses(), wsagent.BackendPi) {
+		t.Fatal("graph validation must still know the stored pi harness")
+	}
+	draft := json.RawMessage(`{"nodes":{"review":{"*":"pi.*"}},"bundles":{"legacy":{"harness":"pi","model":"x/y"}}}`)
+	view, err = dashboardTierRoutingView(rsrc, opts, draft, "pi", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Error != "" {
+		t.Fatalf("stored pi.* draft refused: %s", view.Error)
+	}
+	if slices.Contains(view.Harnesses, wsagent.BackendPi) {
+		t.Fatalf("view harnesses = %v, still lists pi", view.Harnesses)
+	}
+	if r := tierViewRoute(t, tierViewNode(t, view, "review"), "large"); r.Harness != "werk" {
+		t.Fatalf("stored pi.* route resolved to %+v, want werk", r)
+	}
+	if len(view.Bundles) != 1 || view.Bundles[0].Harness != wsagent.BackendPi {
+		t.Fatalf("stored pi bundle = %+v, want preserved harness pi", view.Bundles)
 	}
 }

@@ -44,7 +44,7 @@ func daemonGuideTools() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        daemonHighlightTool,
-			"description": "Draw a non-mutating guide highlight (spotlight, pulse, or ring with an optional short comment) over one element in the targeted local dashboard tab, or clear highlights. Runs immediately without confirmation; changes no product state. Target by daemon.dom ref, CSS selector, or visible text. Default output is one compact line; pass format=json for the structured object.",
+			"description": "Draw a non-mutating guide highlight (spotlight, pulse, or ring with an optional short comment) over one element in the targeted local dashboard tab, or clear highlights. Runs immediately without confirmation; changes no product state. Target by daemon.dom ref, CSS selector, or visible text. Optional hybrid-guide fields run as 0ms client reflexes with no model wait: after_click_message (bubble after the user clicks the target), off_target_message (micro-bubble at the cursor when they click elsewhere), next_prep_message (shown while you prepare the next step), finish_label (final-step Finish button), and steps[] (a static multi-step script the client advances with a Next button; control returns to you only for a click step, a finished script, or a dismissal, via ws/daemon.monitor events guide_step and guide_finished). Default output is one compact line; pass format=json for the structured object.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -65,6 +65,37 @@ func daemonGuideTools() []map[string]any {
 					"comment": stringProperty("For show: optional guide text shown beside the highlight (at most 280 characters; rendered as plain text)."),
 					"style":   enumStringProperty("For show: overlay style, default spotlight.", []string{"spotlight", "pulse", "ring"}),
 					"format":  stringProperty("\"json\" for the structured result; default is one compact text line."),
+
+					"interaction":         enumStringProperty("For show: next shows a Next button (default for steps[]); click waits for the user to click the target, then hands control back to you (default for a single highlight).", []string{"next", "click"}),
+					"next_label":          stringProperty("For show: Next button label (at most 40 characters; localized default)."),
+					"after_click_message": stringProperty("For show: bubble shown at 0ms when the user clicks the highlighted target (at most 280 characters, plain text)."),
+					"off_target_message":  stringProperty("For show: micro-bubble shown at the cursor when the user clicks outside the target and guide controls (at most 280 characters, plain text)."),
+					"next_prep_message":   stringProperty("For show: message with a working pulse while you prepare the next step after a click or Next (at most 280 characters, plain text)."),
+					"finish_label":        stringProperty("For show: label of the prominent Finish button; marks the (last) step as final (at most 40 characters)."),
+					"is_final":            map[string]any{"type": "boolean", "description": "For show: mark this (last) step final, so it shows the Finish button with a localized default label."},
+					"steps": map[string]any{
+						"type":        "array",
+						"description": "For show: static step script (at most 12) in place of target and comment. Top-level interaction, next_label, after_click_message, off_target_message, next_prep_message, and style are defaults for steps that omit them; finish_label and is_final close the last step. Each step: one of target or ref/selector/text, message (alias label), style, interaction, next_label, after_click_message, off_target_message, next_prep_message, and (last step only) finish_label or is_final.",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"target":              map[string]any{"type": "object", "description": "Exactly one of ref, selector, or text (as the top-level target)."},
+								"ref":                 stringProperty("Shorthand for target.ref."),
+								"selector":            stringProperty("Shorthand for target.selector."),
+								"text":                stringProperty("Shorthand for target.text."),
+								"message":             stringProperty("Guide text for this step (at most 280 characters)."),
+								"label":               stringProperty("Alias of message."),
+								"style":               enumStringProperty("Overlay style for this step.", []string{"spotlight", "pulse", "ring"}),
+								"interaction":         enumStringProperty("next (Next button, 0ms) or click (user clicks the target; control returns to you).", []string{"next", "click"}),
+								"next_label":          stringProperty("Next button label."),
+								"after_click_message": stringProperty("Bubble after the target click."),
+								"off_target_message":  stringProperty("Cursor bubble for a click elsewhere."),
+								"next_prep_message":   stringProperty("Working message while you prepare the next step."),
+								"finish_label":        stringProperty("Finish button label (last step only)."),
+								"is_final":            map[string]any{"type": "boolean", "description": "Mark the last step final."},
+							},
+						},
+					},
 				},
 				"required": []string{"action"},
 			},
@@ -79,8 +110,8 @@ func daemonGuideTools() []map[string]any {
 					"action":      enumStringProperty("start (or replace), stop, or status.", []string{"start", "stop", "status"}),
 					"events": map[string]any{
 						"type":        "array",
-						"items":       map[string]any{"type": "string", "enum": []string{"tab_switched", "section_changed", "modal_opened", "modal_closed", "route_changed", "highlight_clicked"}},
-						"description": "For start: event names to receive (default all six).",
+						"items":       map[string]any{"type": "string", "enum": []string{"tab_switched", "section_changed", "modal_opened", "modal_closed", "route_changed", "highlight_clicked", "guide_step", "guide_finished"}},
+						"description": "For start: event names to receive (default the first six; guide_step and guide_finished report a ws/daemon.highlight steps[] script handing control back or ending, and are opt-in).",
 					},
 					"ttl_sec":     map[string]any{"type": "integer", "description": "For start: lifetime in seconds, default 600, clamped to [60, 900]."},
 					"debounce_ms": map[string]any{"type": "integer", "description": "For start: batch window in milliseconds, default 400, clamped to [300, 2000]."},
@@ -148,37 +179,14 @@ func (s *Server) handleDaemonHighlight(ctx context.Context, id json.RawMessage, 
 		*field.dst = v
 	}
 	if raw, present := args["target"]; present && raw != nil {
-		obj, ok := raw.(map[string]any)
-		if !ok {
-			return toolTextResponse(id, "", fmt.Errorf("%s: target must be an object", daemonHighlightTool))
-		}
-		t := &wsdashboard.DaemonHighlightTarget{}
-		for key, val := range obj {
-			switch key {
-			case "ref", "selector", "text":
-				str, ok := val.(string)
-				if !ok {
-					return toolTextResponse(id, "", fmt.Errorf("%s: target.%s must be a string", daemonHighlightTool, key))
-				}
-				switch key {
-				case "ref":
-					t.Ref = str
-				case "selector":
-					t.Selector = str
-				default:
-					t.Text = str
-				}
-			case "generation":
-				n, ok := positiveIntArg(val)
-				if !ok {
-					return toolTextResponse(id, "", fmt.Errorf("%s: target.generation must be a positive integer", daemonHighlightTool))
-				}
-				t.Generation = uint64(n)
-			default:
-				return toolTextResponse(id, "", fmt.Errorf("%s: unknown target field %q (allowed: ref, selector, text, generation)", daemonHighlightTool, key))
-			}
+		t, err := parseHighlightTarget(raw, "target")
+		if err != nil {
+			return toolTextResponse(id, "", err)
 		}
 		req.Target = t
+	}
+	if err := parseHighlightGuideFields(args, &req); err != nil {
+		return toolTextResponse(id, "", err)
 	}
 	resp, err := host.DaemonHighlight(ctx, req)
 	if err != nil {
@@ -212,6 +220,9 @@ func compactHighlightText(r wsdashboard.DaemonHighlightResponse) string {
 			parts = append(parts, "visible")
 		} else {
 			parts = append(parts, "offscreen")
+		}
+		if r.Steps > 0 {
+			parts = append(parts, "steps="+strconv.Itoa(r.Steps))
 		}
 		if r.Rect != nil {
 			parts = append(parts, fmt.Sprintf("rect=%s,%s %sx%s", fmtPx(r.Rect.X), fmtPx(r.Rect.Y), fmtPx(r.Rect.Width), fmtPx(r.Rect.Height)))

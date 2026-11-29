@@ -227,6 +227,7 @@ func (d *Daemon) Close() {
 		d.harnessAuth.stop()
 		d.piRuntimeState.stop()
 		d.piLogin.stop()
+		d.piNative.stop(d)
 		// The composer's runs and background loop end with the stop (a
 		// running launch converts on it); none writes after Close returns.
 		d.composerWait()

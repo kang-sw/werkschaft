@@ -182,6 +182,17 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 		}
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, size = first, wsconfig.NormalizedTier(raw)
+		// A project routing's "bare" map re-points the size like agent.spawn.
+		routed, isRouted, err := r.routeBare(AgentCaller{Config: cfg, Harness: first}, raw)
+		if err != nil {
+			return CompanionTierResolution{}, err
+		}
+		if isRouted {
+			if routed.Bundle != "" {
+				return r.companionBundle(routed, resolver)
+			}
+			harness, size = routed.Harness, routed.Size
+		}
 	default:
 		aliases, err := tierAliases(cfg)
 		if err != nil {
@@ -203,19 +214,7 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 			harness, size = routed.Harness, routed.Size
 			break
 		}
-		harness = TierRuntimeHarness(routed.Harness)
-		if why := r.companionHarnessGap(harness); why != "" {
-			return CompanionTierResolution{}, errors.New(why)
-		}
-		binding, err := resolver.Routed(routed)
-		if err != nil {
-			return CompanionTierResolution{}, err
-		}
-		if why := r.workerProviderGap(harness, binding.Provider); why != "" {
-			return CompanionTierResolution{}, errors.New(why)
-		}
-		return CompanionTierResolution{Harness: harness, Tier: routed.Size, Bundle: routed.Bundle,
-			Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Available: true}, nil
+		return r.companionBundle(routed, resolver)
 	}
 	harness = TierRuntimeHarness(harness)
 	if why := r.companionHarnessGap(harness); why != "" {
@@ -230,6 +229,24 @@ func (r *Runner) companionExplicitTier(cfg wsconfig.Options, raw, first string, 
 	}
 	return CompanionTierResolution{Harness: harness, Tier: size, Model: slot.Model, Effort: slot.Effort,
 		Provider: slot.Provider, Available: true}, nil
+}
+
+// companionBundle is the companion binding of a routing-graph bundle terminal,
+// after the companion harness and provider checks.
+func (r *Runner) companionBundle(routed wsconfig.TierResolution, resolver *TierBindingResolver) (CompanionTierResolution, error) {
+	harness := TierRuntimeHarness(routed.Harness)
+	if why := r.companionHarnessGap(harness); why != "" {
+		return CompanionTierResolution{}, errors.New(why)
+	}
+	binding, err := resolver.Routed(routed)
+	if err != nil {
+		return CompanionTierResolution{}, err
+	}
+	if why := r.workerProviderGap(harness, binding.Provider); why != "" {
+		return CompanionTierResolution{}, errors.New(why)
+	}
+	return CompanionTierResolution{Harness: harness, Tier: routed.Size, Bundle: routed.Bundle,
+		Model: binding.Model, Effort: binding.Effort, Provider: binding.Provider, Available: true}, nil
 }
 
 // CompanionTierOptions lists what the companion tier selectors offer: auto,

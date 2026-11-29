@@ -397,6 +397,24 @@ func TestTierHarnessesLeadWithClaude(t *testing.T) {
 	}
 }
 
+// TestTierSelectableHarnessesOmitRetiredPi pins the editor's choice list: no
+// retired Pi, every built-in and registered extra, while TierHarnesses (graph
+// validation) still names Pi so stored pi.* routes keep loading.
+func TestTierSelectableHarnessesOmitRetiredPi(t *testing.T) {
+	got := TierSelectableHarnesses(map[string]BackendRegistration{"extension": {}})
+	if slices.Contains(got, BackendPi) || !slices.Contains(got, BackendPiRPC) || !slices.Contains(got, "extension") || got[0] != BackendClaude {
+		t.Fatalf("TierSelectableHarnesses = %v, want built-ins and extension without %s", got, BackendPi)
+	}
+	for _, name := range BuiltinHarnessNames() {
+		if !slices.Contains(got, name) {
+			t.Fatalf("TierSelectableHarnesses = %v, lacks built-in %s", got, name)
+		}
+	}
+	if all := TierHarnesses(); !slices.Contains(all, BackendPi) || len(all) != len(TierSelectableHarnesses())+1 {
+		t.Fatalf("TierHarnesses = %v, want selectable plus %s", all, BackendPi)
+	}
+}
+
 // TestRunnerPolicyAccessorsMatchTheRegistryCopy pins the per-name accessors to
 // the full registry copy they stand in for on hot paths.
 func TestRunnerPolicyAccessorsMatchTheRegistryCopy(t *testing.T) {

@@ -30,6 +30,10 @@ type dashboardTierView struct {
 	// refuses a graph built from a copy that has since changed. Empty for a
 	// draft preview.
 	Revision string `json:"revision,omitempty"`
+	// ProjectOverride is set when the project file this daemon reads stores
+	// its own tier routing: that value replaces this global graph where
+	// agent.spawn runs, so the page warns instead of editing it silently.
+	ProjectOverride bool `json:"project_override,omitempty"`
 	// Error is why the value does not parse or validate; a draft with an
 	// error is refused on save. Empty when the graph is usable.
 	Error string `json:"error,omitempty"`
@@ -124,16 +128,20 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	if err != nil {
 		return dashboardTierView{}, err
 	}
+	// harnesses validates the graph, so stored retired-harness routes keep
+	// loading; shown is what the editor offers for new callers, targets, and
+	// bundles.
 	harnesses := wsagent.TierHarnesses()
-	if !slices.Contains(harnesses, harness) {
+	shown := wsagent.TierSelectableHarnesses()
+	if !slices.Contains(shown, harness) {
 		harness = ""
 		// The first harness is the first built-in registration, which the
 		// registration floor keeps first (TestBuiltinBackendRegistrationDefaults).
-		if len(harnesses) > 0 {
-			harness = harnesses[0]
+		if len(shown) > 0 {
+			harness = shown[0]
 		}
 	}
-	view := dashboardTierView{Harness: harness, Harnesses: harnesses, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
+	view := dashboardTierView{Harness: harness, Harnesses: shown, Sizes: wsconfig.TierSizes, MaxHops: wsconfig.TierRoutingMaxHops, Collisions: []string{}, Nodes: []dashboardTierNode{}, Bundles: []dashboardTierBundle{}}
 	type availability struct {
 		why   string
 		known bool
@@ -165,10 +173,16 @@ func dashboardTierRoutingView(rsrc fs.FS, opts wsconfig.Options, draft json.RawM
 	unknown := func(h string) string { return view.AvailabilityUnknown[h] }
 	var routing wsconfig.TierRouting
 	var parseErr error
+	// A stored project value that fails to parse still overrides the global one.
+	_, scope, _, _ := wsconfig.LoadTierRoutingScoped(opts)
+	view.ProjectOverride = scope == wsconfig.ScopeProject
 	if draft == nil {
 		routing, view.Revision, parseErr = wsconfig.LoadTierRoutingRevision(opts)
 	} else {
-		routing, parseErr = wsconfig.ParseTierRouting(draft)
+		// The editor saves the global graph, which may not carry "bare".
+		if routing, parseErr = wsconfig.ParseTierRouting(draft); parseErr == nil {
+			parseErr = wsconfig.ValidateTierRoutingScope(routing, wsconfig.ScopeGlobal)
+		}
 	}
 	if parseErr != nil {
 		view.Error = parseErr.Error()

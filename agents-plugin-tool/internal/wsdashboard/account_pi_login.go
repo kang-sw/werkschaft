@@ -210,11 +210,13 @@ func (d *Daemon) piLoginBusyForSlot(harness, slotID string) bool {
 	}
 	norm := wscred.NormalizeAccountSlotID(slotID)
 	d.piLogin.mu.Lock()
-	defer d.piLogin.mu.Unlock()
-	if d.piLogin.active == nil {
-		return false
+	ptyBusy := d.piLogin.active != nil &&
+		wscred.NormalizeAccountSlotID(d.piLogin.active.slotID) == norm
+	d.piLogin.mu.Unlock()
+	if ptyBusy {
+		return true
 	}
-	return wscred.NormalizeAccountSlotID(d.piLogin.active.slotID) == norm
+	return d.piNative.busyForSlot(norm)
 }
 
 func (d *Daemon) checkPiSlotAuthReady(dir string) bool {
@@ -415,6 +417,16 @@ func (d *Daemon) handleAccountPiLoginStart(w http.ResponseWriter, r *http.Reques
 	}
 	c.starting = true
 	c.mu.Unlock()
+
+	// Native login/logout is the mirror guard: each controller sets its own flag, releases its
+	// lock, then checks the other (never nested), so two concurrent starts cannot both pass.
+	if d.piNative.isRunning() {
+		c.mu.Lock()
+		c.starting = false
+		c.mu.Unlock()
+		accountError(w, http.StatusConflict, "login_in_progress")
+		return
+	}
 
 	releaseStarting := true
 	var releaseTempDeny func()
@@ -809,6 +821,8 @@ func (d *Daemon) finalizePiLoginLocked(att *piLoginAttempt, state, reason string
 			_ = os.RemoveAll(att.dir)
 		}
 	}
+	// The PTY login may have rewritten auth.json: drop the memoized provider list.
+	piSlotProviders.invalidate(att.dir)
 
 	var readyCopy *bool
 	if authReady != nil {

@@ -46,6 +46,9 @@ func InspectTier(files map[Scope]Config, tier, harness string) TierInspection {
 		// tiers rather than falling back to default/codex.
 		for _, scope := range []Scope{ScopeProject, ScopeGlobal} {
 			if own, ok := files[scope].Agents.ModelAliases[tier][harness]; ok {
+				// Only the backend is healed: werk's missing provider stays
+				// visible in the selected leaf so a save can fill it in.
+				own = normalizeOwnSlot(harness, own)
 				effective := own
 				if harness == "werk" && (effective.Backend == "" || effective.Backend == "werk") && effective.Provider == "" {
 					effective.Provider = WerkDefaultProvider
@@ -65,12 +68,20 @@ func InspectTier(files map[Scope]Config, tier, harness string) TierInspection {
 	result.Default, _, _ = resolveAliasMapping(effectiveAgentConfig(), tier, "", harness)
 	result.Value, result.Bucket, _ = resolveAliasMapping(effectiveAgentConfig(global, project), tier, "", harness)
 	scopes := []Scope{ScopeProject, ScopeGlobal}
+	// A legacy-seeded codex bucket is the codex harness's own slot, which
+	// config.resolve_agent already reports on codex; show it that way.
+	result.Value = normalizeOwnSlot(harness, result.Value)
 	seeded := result.Bucket == "default" || result.Bucket == "codex" || result.Bucket == "tiers"
 	for _, scope := range scopes {
 		stored := files[scope]
 		aliases := stored.Agents.ModelAliases[tier]
 		own, selected := aliases[harness]
 		winner, explicit := aliases[result.Bucket]
+		// Stored leaves that predate the own-slot backend rule read back
+		// healed, matching result.Value (effectiveAgentConfig) and
+		// config.resolve_agent; re-saving such a row then just works.
+		own = normalizeOwnSlot(harness, own)
+		winner = normalizeOwnSlot(result.Bucket, winner)
 		switch {
 		case selected:
 			result.Layers[scope] = TierLayer{Value: own, Bucket: harness, Selected: &own}
@@ -78,7 +89,7 @@ func InspectTier(files map[Scope]Config, tier, harness string) TierInspection {
 			result.Layers[scope] = TierLayer{Value: winner, Bucket: result.Bucket}
 		case seeded:
 			if legacy, ok := stored.Agents.Tiers[tier]; ok {
-				result.Layers[scope] = TierLayer{Value: legacy, Bucket: "tiers", Legacy: true}
+				result.Layers[scope] = TierLayer{Value: normalizeOwnSlot(harness, legacy), Bucket: "tiers", Legacy: true}
 			}
 		}
 		if explicit && result.Scope == ScopeBuiltin {

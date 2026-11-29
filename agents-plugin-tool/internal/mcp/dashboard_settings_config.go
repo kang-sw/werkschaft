@@ -103,6 +103,9 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				if err != nil {
 					return nil, err
 				}
+				if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
+					return nil, err
+				}
 				roles, err := packagedTierRoles(rsrc)
 				if err != nil {
 					return nil, err

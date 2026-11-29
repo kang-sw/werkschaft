@@ -113,7 +113,9 @@ type Manager struct {
 	cached     bool
 	status     RuntimeStatus
 	bridgePath string
-	inflight   *inflightInstall
+	// loginBridgePath memoizes the extracted pi_login_bridge.mjs path.
+	loginBridgePath string
+	inflight        *inflightInstall
 
 	execSem       chan struct{}
 	bridgeWriteMu sync.Mutex
@@ -233,6 +235,7 @@ func (m *Manager) Invalidate() {
 	m.cached = false
 	m.status = RuntimeStatus{}
 	m.bridgePath = ""
+	m.loginBridgePath = ""
 	m.mu.Unlock()
 }
 
@@ -645,7 +648,7 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 			BinaryPath: m.BinaryPath(),
 			InstallDir: installDir,
 		}
-		m.bridgePath = ""
+		m.bridgePath, m.loginBridgePath = "", ""
 		m.mu.Unlock()
 		return nil
 	}
@@ -669,7 +672,8 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 	if entries, err := os.ReadDir(root); err == nil {
 		for _, entry := range entries {
 			name := entry.Name()
-			if strings.HasPrefix(name, "bridge-") && strings.HasSuffix(name, ".mjs") {
+			isBridge := strings.HasPrefix(name, "bridge-") || strings.HasPrefix(name, "login-bridge-")
+			if isBridge && strings.HasSuffix(name, ".mjs") {
 				_ = os.Remove(filepath.Join(root, name))
 			}
 		}
@@ -683,7 +687,7 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 		BinaryPath: m.BinaryPath(),
 		InstallDir: installDir,
 	}
-	m.bridgePath = ""
+	m.bridgePath, m.loginBridgePath = "", ""
 	m.mu.Unlock()
 	return nil
 }

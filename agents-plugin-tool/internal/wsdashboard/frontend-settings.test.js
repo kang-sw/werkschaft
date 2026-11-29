@@ -1837,6 +1837,183 @@ test("tier routing frame avoids vertical scroll and drawEdges resets svg height 
   assert.equal(frame.scrollHeight, 210, "stale SVG height must not keep frame vertically scrollable");
 });
 
+test("tier routing editor warns when a project-scope graph overrides the global one", async () => {
+  const { doc, win } = createFakeDOM();
+  doc.createElementNS = (_, tag) => doc.createElement(tag);
+  win.window = win;
+  win.wsT = key => key;
+  win.WsSettingsCombobox = { providerOptions: () => [] };
+  const viewData = {
+    harness: "codex",
+    harnesses: ["codex"],
+    sizes: ["small", "medium", "large", "xlarge"],
+    max_hops: 4,
+    revision: "r1",
+    routing: { nodes: {}, bundles: {} },
+    bundles: [],
+    collisions: [],
+    nodes: [{
+      name: "small",
+      kind: "role",
+      size: "small",
+      depth: 1,
+      pointers: { "*": "codex.small" },
+      edges: [{ selector: "*", kind: "harness", to: "codex", depth: 0 }],
+      routes: [{ size: "small", token: "small", hops: [], harness: "codex" }]
+    }]
+  };
+  const ctx = {
+    window: win,
+    document: doc,
+    localStorage: { getItem: () => "", setItem() {} },
+    requestAnimationFrame: () => 1,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    fetch: async () => ({ ok: true, status: 200, json: async () => viewData })
+  };
+  vm.runInNewContext(read("dashboard-settings-tiers.js"), ctx);
+  const mount = async () => {
+    const card = win.WsSettingsTierRouting.render({ entry: { key: "agent.tier_routing" }, label: "Tier routing", description: "", editable: true, lockText: "" });
+    doc.body.appendChild(card);
+    await new Promise(r => setImmediate(r));
+    await new Promise(r => setImmediate(r));
+    return card;
+  };
+
+  const plain = await mount();
+  assert.ok(plain.querySelector(".tr-frame"), "the graph renders");
+  assert.equal(plain.querySelector(".tr-project-override"), null, "no notice without a project value");
+
+  viewData.project_override = true;
+  const overridden = await mount();
+  const notice = overridden.querySelector(".tr-project-override");
+  assert.ok(notice, "a project value shows the override notice");
+  assert.equal(notice.textContent, "js.settings.tier_routing.project_override");
+  assert.ok(notice.classList.contains("inline-warn"));
+  assert.ok(overridden.querySelector(".tr-frame"), "the global graph stays editable below the notice");
+});
+
+// Retired legacy pi in the tier routing editor: hidden for new choices, kept for stored ones.
+const tierFlush = () => new Promise(resolve => setImmediate(resolve));
+
+function tierViewWith({ edgeTo, bundleHarness }) {
+  const bundles = bundleHarness ? [{ name: "legacy", harness: bundleHarness, provider: "", model: "x/y", effort: "", inbound: [], route: { token: "legacy", harness: bundleHarness } }] : [];
+  return {
+    harness: "claude",
+    harnesses: ["claude", "codex", "agy", "werk", "pi-rpc"],
+    sizes: ["small", "medium", "large", "xlarge"],
+    max_hops: 4,
+    revision: "r1",
+    routing: { nodes: {}, bundles: {} },
+    bundles,
+    collisions: [],
+    nodes: [{
+      name: "small",
+      kind: "role",
+      size: "small",
+      depth: 1,
+      pointers: { "*": edgeTo + ".small" },
+      defaults: {},
+      inbound: [],
+      edges: [{ selector: "*", kind: "harness", to: edgeTo, depth: 0 }],
+      routes: [{ size: "small", token: "small", hops: [], harness: edgeTo }]
+    }]
+  };
+}
+
+async function mountTier(viewData, stored) {
+  const { doc, win } = createFakeDOM();
+  doc.createElementNS = (_, tag) => doc.createElement(tag);
+  win.window = win;
+  win.wsT = (key, ...args) => [key, ...args].join("|");
+  const mkEl = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const node = mkEl(tag);
+    if (tag === "select") {
+      // The fake DOM has no select.options: list every option, through optgroups.
+      Object.defineProperty(node, "options", { get: () => tierWalk(node, n => n !== node && n.tagName && n.tagName.toLowerCase() === "option") });
+    }
+    if (tag === "dialog") { node.showModal = () => {}; node.close = () => {}; }
+    return node;
+  };
+  win.WsSettingsCombobox = {
+    providerOptions: () => [], modelKey: m => m, modelOptions: () => [], effortOptions: () => [],
+    attach: input => ({ node: input, refresh() {} })
+  };
+  const urls = [];
+  const ctx = {
+    window: win,
+    document: doc,
+    localStorage: { getItem: () => stored || "", setItem() {} },
+    setTimeout: () => 1, clearTimeout() {},
+    requestAnimationFrame: () => 1,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    fetch: async url => { urls.push(url); return { ok: true, status: 200, json: async () => viewData }; }
+  };
+  vm.runInNewContext(read("dashboard-settings-tiers.js"), ctx);
+  const card = win.WsSettingsTierRouting.render({ entry: { key: "agent.tier_routing" }, label: "Tier routing", description: "", editable: true, lockText: "" });
+  doc.body.appendChild(card);
+  await tierFlush();
+  await tierFlush();
+  return { card, doc, urls };
+}
+
+const tierValues = select => Array.from(select.options).map(o => o.value);
+const tierWalk = (root, pick, out = []) => {
+  if (pick(root)) out.push(root);
+  (root.children || []).forEach(child => tierWalk(child, pick, out));
+  return out;
+};
+const tierByClass = (root, cls) => tierWalk(root, n => n.classList && n.classList.contains(cls));
+
+test("caller switcher and new bundle/target selects never offer retired pi", async () => {
+  const { card, doc, urls } = await mountTier(tierViewWith({ edgeTo: "claude" }), "pi");
+  assert.ok(urls[0].includes("harness=pi"), "a stale stored pi caller is still only a request");
+  const callers = tierWalk(card, n => n.dataset && n.dataset.tierCaller).map(n => n.dataset.tierCaller);
+  assert.deepEqual(callers, ["claude", "codex", "agy", "werk", "pi-rpc"]);
+  assert.equal(card.querySelector("[data-tier-caller=\"pi\"]"), null);
+  assert.equal(card.querySelector("[data-tier-caller=\"claude\"]").getAttribute("aria-pressed"), "true", "the server-returned harness is the active caller after the stale pi fallback");
+  assert.equal(card.querySelector("[data-tier-caller=\"pi-rpc\"]").getAttribute("aria-pressed"), "false");
+
+  card.querySelector(".tr-add-bundle").click();
+  const sel = tierByClass(doc.body, "tr-bundle-harness")[0];
+  assert.ok(sel, "new bundle dialog renders a harness select");
+  assert.deepEqual(tierValues(sel), ["claude", "codex", "agy", "werk", "pi-rpc"]);
+
+  card.querySelector(".tr-add-node").click();
+  const targets = tierByClass(doc.body, "tr-target");
+  assert.ok(targets.length, "new node dialog renders target selects");
+  targets.forEach(t => assert.ok(!tierValues(t).includes("harness:pi"), "no target select lists pi"));
+  assert.ok(targets.some(t => tierValues(t).includes("harness:pi-rpc")));
+});
+
+test("a stored pi route and bundle keep a labelled retired option and terminal card", async () => {
+  const { card, doc } = await mountTier(tierViewWith({ edgeTo: "pi", bundleHarness: "pi" }), "");
+  const terminal = tierWalk(card, n => n.dataset && n.dataset.id === "h:pi")[0];
+  assert.ok(terminal, "the stored pi edge still renders its terminal card");
+  const cue = tierWalk(terminal, n => n.dataset && n.dataset.tierRetired === "pi");
+  assert.equal(cue.length, 1, "terminal card carries one retired cue");
+  assert.equal(cue[0].textContent, "js.settings.tier_routing.retired_pi");
+  assert.ok(cue[0].classList.contains("tr-badge") && cue[0].classList.contains("fall"));
+
+  card.querySelector(".tr-node").click();
+  const targets = tierByClass(doc.body, "tr-target");
+  const main = targets.find(t => tierValues(t).includes("harness:pi"));
+  assert.ok(main, "the stored pi target is preserved as an option");
+  assert.equal(main.value, "harness:pi", "the stored target never blanks");
+  assert.equal(Array.from(main.options).find(o => o.value === "harness:pi").textContent, "pi (js.settings.tier_routing.retired_pi)");
+});
+
+test("editing a stored pi bundle keeps harness pi selected", async () => {
+  const { card, doc } = await mountTier(tierViewWith({ edgeTo: "claude", bundleHarness: "pi" }), "");
+  const bundleCard = tierWalk(card, n => n.dataset && n.dataset.id === "b:legacy")[0];
+  assert.ok(bundleCard, "the stored bundle renders");
+  bundleCard.click();
+  const sel = tierByClass(doc.body, "tr-bundle-harness")[0];
+  assert.ok(sel);
+  assert.deepEqual(tierValues(sel), ["claude", "codex", "agy", "werk", "pi-rpc", "pi"]);
+  assert.equal(sel.value, "pi", "the harness select does not blank on edit, so saving cannot corrupt it");
+});
+
 test("companion settings Memory / Soul drawer supports persona/profile edits, scrubber approval queue, episodes FTS5 search & prune, and ZIP sync", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
   const rowsSource = read("dashboard-settings-rows.js");

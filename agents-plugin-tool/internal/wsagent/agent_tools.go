@@ -3,6 +3,7 @@ package wsagent
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -204,10 +205,13 @@ type AgentTiers struct {
 // here, why the graph is unusable when it is not (Error), each bundle and
 // node route with its trace, and the legacy aliases that shadow graph names.
 type AgentRouting struct {
-	Supported  bool              `json:"supported"`
-	Error      string            `json:"error,omitempty"`
-	Bundles    []AgentRouteEntry `json:"bundles"`
-	Routes     []AgentRouteEntry `json:"routes"`
+	Supported bool              `json:"supported"`
+	Error     string            `json:"error,omitempty"`
+	Bundles   []AgentRouteEntry `json:"bundles"`
+	Routes    []AgentRouteEntry `json:"routes"`
+	// Bare lists each bare size a project routing's "bare" map re-points, with
+	// the trace and binding agent.spawn launches for it (Native follows it).
+	Bare       []AgentRouteEntry `json:"bare,omitempty"`
 	Collisions []string          `json:"collisions,omitempty"`
 }
 
@@ -228,6 +232,19 @@ type AgentRouteEntry struct {
 // unavailable stays valid in config and reports at resolution.
 // Retained name check: stored tiers can still name Pi (TestRetiredPiTierRedirectsToWerk).
 func TierHarnesses(registries ...map[string]BackendRegistration) []string {
+	out := TierSelectableHarnesses(registries...)
+	// The retired harness is still valid in stored routing graphs.
+	retired := BackendPi
+	if !slices.Contains(out, retired) {
+		out = append(out, retired)
+	}
+	return out
+}
+
+// TierSelectableHarnesses are the harnesses an editor may offer for a new tier
+// route or bundle: TierHarnesses without the retired legacy Pi harness that
+// only stored routing graphs may still name.
+func TierSelectableHarnesses(registries ...map[string]BackendRegistration) []string {
 	seen := map[string]bool{}
 	var out []string
 	add := func(name string) {
@@ -239,8 +256,6 @@ func TierHarnesses(registries ...map[string]BackendRegistration) []string {
 	for _, name := range BuiltinHarnessNames() {
 		add(name)
 	}
-	// The retired harness is still valid in stored routing graphs.
-	add(BackendPi)
 	for _, reg := range registries {
 		for _, name := range sortedRegistrationNames(reg) {
 			add(name)
@@ -478,7 +493,40 @@ func (r *Runner) agentTiers(caller AgentCaller, resolver *TierBindingResolver) (
 		return AgentTiers{}, err
 	}
 	out.Routing = routing
+	out.Native = nativeThroughBare(out.Native, routing)
 	return out, nil
+}
+
+// nativeThroughBare makes the bare sizes agent.spawn accepts follow a project
+// routing's "bare" map: a re-pointed size lists the binding it routes to (and
+// is left out when that route does not resolve), the rest keep the caller
+// harness's own slot.
+func nativeThroughBare(native []AgentTierEntry, routing *AgentRouting) []AgentTierEntry {
+	if routing == nil {
+		return native
+	}
+	routed := map[string]AgentRouteEntry{}
+	for _, route := range routing.Bare {
+		routed[route.Tier] = route
+	}
+	if len(routed) == 0 {
+		return native
+	}
+	own := map[string]AgentTierEntry{}
+	for _, e := range native {
+		own[e.Tier] = e
+	}
+	out := []AgentTierEntry{}
+	for _, size := range wsconfig.TierSizes {
+		if route, ok := routed[size]; ok {
+			if route.Error == "" {
+				out = append(out, AgentTierEntry{Tier: size, Model: route.Model, Effort: route.Effort, Provider: route.Provider})
+			}
+		} else if e, ok := own[size]; ok {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // agentRouting lists the routing graph for caller: each bundle, each role
@@ -533,6 +581,9 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 	for _, name := range names {
 		out.Bundles = append(out.Bundles, entry(name))
 	}
+	for _, token := range graph.BareTokens() {
+		out.Bare = append(out.Bare, entry(token))
+	}
 	for _, token := range graph.RouteTokens() {
 		out.Routes = append(out.Routes, entry(token))
 	}
@@ -569,6 +620,18 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 		}
 	case wsconfig.NormalizedTier(raw) != "":
 		harness, bare = caller.Harness, wsconfig.NormalizedTier(raw)
+		// A project routing's "bare" map can re-point the size off the caller's
+		// harness; the rest of the resolution is the routed tier's.
+		res, routed, rerr := r.routeBare(caller, raw)
+		if rerr != nil {
+			return "", "", mapping, r.tierRefusal(caller, resolver, rerr.Error())
+		}
+		if routed {
+			if res.Bundle != "" {
+				return r.routedBundle(caller, resolver, tier, res)
+			}
+			harness, bare = res.Harness, res.Size
+		}
 	default:
 		aliases, aerr := tierAliases(caller.Config)
 		if aerr != nil {
@@ -588,18 +651,7 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 				return "", "", mapping, r.tierRefusal(caller, resolver, rerr.Error())
 			}
 			if res.Bundle != "" {
-				harness := TierRuntimeHarness(res.Harness)
-				if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
-					return "", "", mapping, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
-				}
-				binding, err := resolver.Routed(res)
-				if err != nil {
-					return "", "", mapping, badRequest("tier %q (%s): %v", tier, res.Trace(), err)
-				}
-				if why := r.workerStartProviderGap(harness, binding.Provider); why != "" {
-					return "", "", mapping, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
-				}
-				return harness, res.Rank(), binding, nil
+				return r.routedBundle(caller, resolver, tier, res)
 			}
 			harness, bare = res.Harness, res.Size
 			break
@@ -626,6 +678,46 @@ func (r *Runner) resolveTier(caller AgentCaller, tier string) (harness, bare str
 		return "", "", mapping, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q: %s", tier, why))
 	}
 	return harness, bare, mapping, nil
+}
+
+// routeBare resolves raw, a bare size, through the project routing's "bare"
+// map for caller. routed is false when nothing re-points the size (the common
+// case: no file beyond the routing value is read) or the stored routing does
+// not parse, which leaves bare sizes on the caller's harness like every legacy
+// token. A re-pointed size whose routing is invalid is an error.
+func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierResolution, routed bool, err error) {
+	routing, lerr := wsconfig.LoadTierRouting(caller.Config)
+	if lerr != nil || !routing.RoutesBare(raw) {
+		return res, false, nil
+	}
+	graph, err := r.tierGraph(caller)
+	if err != nil {
+		return res, false, err
+	}
+	res, err = graph.Resolve(raw, caller.Harness)
+	if err != nil {
+		return res, false, err
+	}
+	return res, !res.CallerFallthrough, nil
+}
+
+// routedBundle is resolveTier's result for a routing-graph bundle terminal:
+// its own model and effort on its harness, after the spawn's availability and
+// provider checks. The returned rank is the resolution's size, or xlarge for a
+// bare bundle name.
+func (r *Runner) routedBundle(caller AgentCaller, resolver *TierBindingResolver, tier string, res wsconfig.TierResolution) (harness, rank string, binding wsconfig.AgentTier, err error) {
+	harness = TierRuntimeHarness(res.Harness)
+	if why := r.spawnableHarness(caller.VerifiedBackend, harness); why != "" {
+		return "", "", binding, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+	}
+	binding, err = resolver.Routed(res)
+	if err != nil {
+		return "", "", binding, badRequest("tier %q (%s): %v", tier, res.Trace(), err)
+	}
+	if why := r.workerStartProviderGap(harness, binding.Provider); why != "" {
+		return "", "", binding, r.tierRefusal(caller, resolver, fmt.Sprintf("tier %q (%s): %s", tier, res.Trace(), why))
+	}
+	return harness, res.Rank(), binding, nil
 }
 
 // Worker discovery also checks provider readiness. Only an actual spawn
@@ -661,7 +753,12 @@ func (e noTierSlotError) Error() string {
 }
 
 // harnessSlot is the agents.tier model agent.spawn launches for harness at
-// bare: the harness's own slot, with no cross-harness fallback.
+// bare: the harness's own slot, with no cross-harness fallback. The slot runs
+// on harness whatever backend the stored mapping carries (agent.spawn passes
+// only its model), so the binding names harness as its backend: a stored
+// backend naming another harness, or werk's omitted one (which a model such as
+// anthropic/claude-haiku-4.5 must not turn into claude), cannot make
+// config.resolve_agent or agent.tiers report what the spawn does not launch.
 func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentTier, error) {
 	tiers, err := r.tierBindings(harness, bare)
 	if err != nil {
@@ -671,6 +768,7 @@ func (r *TierBindingResolver) harnessSlot(harness, bare string) (wsconfig.AgentT
 	if !ok {
 		return mapping, noTierSlotError{harness, bare}
 	}
+	mapping.Backend = harness
 	return mapping, nil
 }
 

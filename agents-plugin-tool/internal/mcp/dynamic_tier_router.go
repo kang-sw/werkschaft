@@ -127,7 +127,7 @@ func (s *Server) resolveDynamicClassifier(classifierToken, callerHarness string,
 	tierResolver := wsagent.NewTierBindingResolver(configOpts, s.agentBackends()...)
 	walkHarness := strings.ToLower(strings.TrimSpace(callerHarness))
 	lookupToken := classifierToken
-	if size := wsconfig.NormalizedTier(classifierToken); size != "" && walkHarness != "" {
+	if size := wsconfig.NormalizedTier(classifierToken); size != "" && walkHarness != "" && !bareRouted(classifierToken, configOpts) {
 		lookupToken = walkHarness + "." + size
 	}
 	res, binding, err := s.routedBinding(lookupToken, walkHarness, configOpts, tierResolver)
@@ -166,7 +166,7 @@ func (s *Server) validateDynamicTierChoice(chosen, callerHarness string, configO
 	if lookupToken == "" || isRetiredDirectTierToken(lookupToken) {
 		return false
 	}
-	if size := wsconfig.NormalizedTier(lookupToken); size != "" && walkHarness != "" {
+	if size := wsconfig.NormalizedTier(lookupToken); size != "" && walkHarness != "" && !bareRouted(lookupToken, configOpts) {
 		lookupToken = walkHarness + "." + size
 	}
 	_, _, err := s.routedBinding(lookupToken, walkHarness, configOpts, tierResolver)

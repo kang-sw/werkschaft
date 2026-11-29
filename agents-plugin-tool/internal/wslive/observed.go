@@ -293,18 +293,16 @@ func overlayObserved(snap *Snapshot, models map[string]*ObservedModel) {
 	}
 }
 
-// AppendObserved installs complete immutable files, with first-write-wins
+// AppendObserved installs immutable per-record files, with first-write-wins
 // identity. A repeated/replayed observation cannot move its original time.
-// A same-directory hard link publishes a synced temp file without replacing
-// another writer's record; a crash leaves at worst an ignored .tmp file.
+// An exclusive create never replaces another writer's record; a crash can
+// leave an empty or torn file, which readers skip and the next append of that
+// record replaces (createObserved).
 func AppendObserved(dir string, records []ObservedRecord) error {
 	if len(records) == 0 {
 		return nil
 	}
 	dir = filepath.Join(dir, ObservedDirName)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
 	written := false
 	// Retention follows a write, never a read: only a new record grows the
 	// directory (observed_prune.go).
@@ -316,42 +314,71 @@ func AppendObserved(dir string, records []ObservedRecord) error {
 	for _, r := range records {
 		sum := sha256.Sum256([]byte(observationKey(r)))
 		path := filepath.Join(dir, hex.EncodeToString(sum[:])+".json")
-		if _, err := wsstate.Stat(path); err == nil {
-			continue
-		}
 		data, err := json.Marshal(r)
 		if err != nil {
 			return err
 		}
-		tmp, err := wsstate.CreateTemp(dir, ".observation-*.tmp")
-		if err != nil {
-			return err
-		}
-		name := tmp.Name()
-		err = tmp.Chmod(0600)
-		if err == nil {
-			_, err = tmp.Write(data)
-		}
-		if err == nil {
-			err = tmp.Sync()
-		}
-		closeErr := tmp.Close()
-		if err == nil {
-			err = closeErr
-		}
-		if err == nil {
-			err = os.Link(name, path)
-			if errors.Is(err, os.ErrExist) {
-				err = nil
-			}
-		}
-		_ = os.Remove(name)
+		created, err := createObserved(dir, path, data)
 		if err != nil {
 			return fmt.Errorf("model evidence: %w", err)
 		}
-		written = true
+		written = written || created
 	}
 	return nil
+}
+
+// createObserved publishes data at path with one exclusive create, write and
+// close: no temp file, link, stat or per-record fsync (performance.md Rule 8:
+// evidence is recoverable metadata and a reader skips an invalid file). It
+// reports whether it created the file. An existing valid file wins unchanged;
+// an existing invalid one (0 bytes or torn JSON left by a crash) is removed and
+// created again once. A failed write removes its partial file. The directory
+// is made only when the create finds it missing.
+func createObserved(dir, path string, data []byte) (bool, error) {
+	madeDir, removedTorn := false, false
+	for attempt := 0; attempt < 4; attempt++ {
+		f, err := wsstate.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		switch {
+		case err == nil:
+			_, err = f.Write(data)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+			if err != nil {
+				_ = os.Remove(path)
+				return false, err
+			}
+			return true, nil
+		case errors.Is(err, os.ErrNotExist) && !madeDir:
+			madeDir = true
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				return false, err
+			}
+		case errors.Is(err, os.ErrExist):
+			_, valid, rerr := readObservedRecord(path, wsstate.Open)
+			if valid {
+				return false, nil
+			}
+			if errors.Is(rerr, os.ErrNotExist) {
+				continue // pruned between create and read
+			}
+			if rerr != nil {
+				// A transient read failure says nothing about the content: never
+				// delete a record that may be valid.
+				return false, rerr
+			}
+			if removedTorn {
+				return false, nil // another writer is mid-write
+			}
+			removedTorn = true
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return false, err
+			}
+		default:
+			return false, err
+		}
+	}
+	return false, nil // contended or pruned repeatedly; the record is another writer's
 }
 
 // ReadObserved reads only bounded metadata records, tolerating missing files,

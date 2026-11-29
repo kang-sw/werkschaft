@@ -28,6 +28,13 @@
   const KIND_KEY = { group: "js.settings.tier_routing.kind.group", role: "js.settings.tier_routing.kind.role", user: "js.settings.tier_routing.kind.user", bundle: "js.settings.tier_routing.kind.bundle" };
   const GROUP_KEY = { nodes: "js.settings.tier_routing.group.nodes", harnesses: "js.settings.tier_routing.group.harnesses", bundles: "js.settings.tier_routing.group.bundles" };
 
+  // The retired legacy Pi harness is never offered for new routes, but a
+  // stored pi.* route or bundle still validates and runs on werk, so editors
+  // keep it as a labelled option only where a stored value already uses it.
+  const RETIRED = "pi";
+  function withRetired(list, keep) { return keep && list.indexOf(RETIRED) < 0 ? list.concat([RETIRED]) : list; }
+  function retiredLabel() { return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")"; }
+
   function el(tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -147,7 +154,7 @@
       seen[id] = true;
       terminals.push(Object.assign({ id: id }, info));
     }
-    view.harnesses.forEach(function (harness) {
+    withRetired(view.harnesses, true).forEach(function (harness) {
       if (view.nodes.some(function (n) { return n.edges.some(function (e) { return e.kind === "harness" && e.to === harness; }); })) {
         addTerminal("h:" + harness, { kind: "harness", name: harness });
       }
@@ -246,6 +253,11 @@
         const notice = el("p", "inline-warn tr-notice", state.notice);
         notice.setAttribute("role", "alert");
         body.append(notice);
+      }
+      if (view.project_override) {
+        const po = el("p", "inline-warn tr-project-override", tr("js.settings.tier_routing.project_override"));
+        po.setAttribute("role", "status");
+        body.append(po);
       }
       if (view.collisions.length) {
         const warn = el("div", "inline-warn tr-collisions");
@@ -378,6 +390,11 @@
         top.append(el("b", "tr-name", term.name), el("span", "tr-badge bundle", tr("js.settings.tier_routing.kind.bundle")));
       } else {
         top.append(el("b", "tr-name", term.name + ".*"));
+        if (term.name === RETIRED) {
+          const retired = el("span", "tr-badge fall", tr("js.settings.tier_routing.retired_pi"));
+          retired.dataset.tierRetired = RETIRED;
+          top.append(retired);
+        }
       }
       top.append(el("span", "tr-count", String(inbound)));
       card.append(top);
@@ -520,7 +537,7 @@
       if (allowNone) sel.append(option("none:", tr("js.settings.tier_routing.none", view.harness)));
       const groups = [
         ["nodes", view.nodes.filter(function (n) { return n.name !== self; }).map(function (n) { return ["node:" + n.name, n.name]; })],
-        ["harnesses", view.harnesses.map(function (h) { return ["harness:" + h, h]; })],
+        ["harnesses", withRetired(view.harnesses, current.kind === "harness" && current.name === RETIRED).map(function (h) { return ["harness:" + h, h === RETIRED ? retiredLabel() : h]; })],
         ["bundles", view.bundles.map(function (b) { return ["bundle:" + b.name, b.name]; })]
       ];
       groups.forEach(function (group) {
@@ -778,7 +795,7 @@
       }
       const cb = typeof window !== "undefined" ? window.WsSettingsCombobox : null;
       const harness = el("select", "sel mono tr-bundle-harness");
-      view.harnesses.forEach(function (h) { harness.append(option(h, h)); });
+      withRetired(view.harnesses, bundle.harness === RETIRED).forEach(function (h) { harness.append(option(h, h === RETIRED ? retiredLabel() : h)); });
       harness.value = bundle.harness;
       let prevHarness = harness.value;
       const provider = el("select", "sel mono tr-bundle-provider");
