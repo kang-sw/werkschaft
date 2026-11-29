@@ -475,6 +475,7 @@
     let model = null;
     let fit = null;
     let cal = normalizeBadgeCalibration(null);
+    let dockLift = 0;
     let diag = { attached: false, enabled: true, method: "none" };
     const scratch = makeScratch(THREE);
 
@@ -488,7 +489,13 @@
       }
       if (!model) model = buildPinModel(THREE, paint || C.vrmPropPaint);
       const t0 = now();
-      const r = placeBadge(THREE, fit, cal, scratch);
+      let r = placeBadge(THREE, fit, cal, scratch);
+      if (dockLift > 0) {
+        const offset = [cal.offset[0], cal.offset[1] + dockLift, cal.offset[2]];
+        const raised = placeBadge(THREE, fit, { ...cal, offset }, scratch);
+        if (raised.kept >= 3) r = raised;
+        else dockLift = 0;
+      }
       const g = model.group;
       g.position.copy(r.position);
       g.quaternion.copy(r.quaternion);
@@ -532,6 +539,7 @@
     function detach() {
       model?.group.removeFromParent();
       fit = null;
+      dockLift = 0;
       diag = { ...diag, attached: false };
     }
 
@@ -551,10 +559,23 @@
       return { ...cal, offset: cal.offset.slice() };
     }
 
+    // Refit once after the avatar is seated. Keep the pin's lower edge above
+    // the lid where the cached torso surface has room for the full pin.
+    function fitDockedClearance(camera, lidPct) {
+      const pin = model?.group;
+      if (!fit || !pin?.parent || !Number.isFinite(lidPct) || cal.offset[1] !== 0) return;
+      const center = pin.getWorldPosition(scratch.center);
+      const lidAtPin = camera.position.y + (lidPct * 0.02 - 1) * (camera.position.z - center.z) / camera.projectionMatrix.elements[5];
+      const next = clamp(dockLift + lidAtPin + RADIUS * cal.scale + 0.014 - center.y, 0, fit.unit * 0.36);
+      if (Math.abs(next - dockLift) < 0.002) return;
+      dockLift = next;
+      apply();
+    }
+
     return {
       attach,
       detach,
-      setCalibration,
+      setCalibration, fitDockedClearance,
       getCalibration: () => ({ ...cal, offset: cal.offset.slice() }),
       getObject: () => (model && model.group.parent ? model.group : null),
       getPropObjects: () => (model && model.group.parent ? [model.group] : []),

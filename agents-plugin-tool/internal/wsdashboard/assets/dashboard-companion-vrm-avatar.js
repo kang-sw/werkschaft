@@ -129,6 +129,38 @@
     return { node, local: new THREE.Vector3(0, y, z), scratch: new THREE.Vector3(), source, samples: ys.length };
   }
 
+  function createKeyboardReach(THREE, humanoid) {
+    const key = new THREE.Vector3(), palmRay = new THREE.Vector3(), elbow = new THREE.Vector3();
+    const axis = new THREE.Vector3(), scale = new THREE.Vector3();
+    const rotation = new THREE.Quaternion();
+    const arms = [];
+    for (const side of ["left", "right"]) {
+      const lower = humanoid?.getNormalizedBoneNode(side + "LowerArm");
+      const tip = humanoid?.getNormalizedBoneNode(side + "MiddleDistal") ||
+        humanoid?.getNormalizedBoneNode(side + "IndexDistal");
+      if (lower?.parent && tip) arms.push({ lower, tip });
+    }
+    return (coLead, sink, weight) => {
+      if (!coLead?.readKeyboardWorld(key)) return;
+      for (let i = 0; i < arms.length; i++) {
+        const { lower, tip } = arms[i];
+        tip.updateWorldMatrix(true, false);
+        elbow.setFromMatrixPosition(lower.matrixWorld);
+        palmRay.setFromMatrixPosition(tip.matrixWorld).sub(elbow);
+        const reach = Math.hypot(palmRay.y, palmRay.z);
+        if (reach < 0.04 || palmRay.z < 0.03) continue;
+        // Rotate the whole forearm and hand together. Preserve the FK tap
+        // height above the keys and keep the wrist's existing articulation.
+        const hover = C.clamp(elbow.y + palmRay.y + sink - key.y, 0.003, 0.014);
+        const lift = C.clamp((key.y + hover - elbow.y) / reach, -1, 1);
+        const pitch = C.clamp(Math.atan2(palmRay.y, palmRay.z) - Math.asin(lift), -0.52, 0.52);
+        lower.parent.matrixWorld.decompose(axis, rotation, scale);
+        axis.set(1, 0, 0).applyQuaternion(rotation.invert());
+        lower.quaternion.premultiply(rotation.setFromAxisAngle(axis, pitch * weight));
+      }
+    };
+  }
+
   function create(deps) {
     const S = deps.state;
     let isVrm0 = false, fingerBoneCount = 0, calibFrames = 0, calibPasses = 0;
@@ -140,6 +172,7 @@
     const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     const boneRotations = new Map();
     let phoneGaze = null;
+    let keyboardReach = null, avatarSinkY = 0;
     let bustAnchors = null;
     let cameraFraming = {
       headY: 1.45, chestY: 1.18, waistY: 0.98, topY: 1.72,
@@ -150,6 +183,8 @@
 
     function disposeVrmState() {
       bustAnchors = null;
+      keyboardReach = null;
+      avatarSinkY = 0;
       vrmaSyncGen++;
       wantedVrmaKey = "";
       wantedVrmaCacheKey = "";
@@ -190,6 +225,7 @@
     function autoFrameBust(loadedVrm) {
       if (!loadedVrm || !S.camera || !S.runtime) return;
       const { THREE } = S.runtime;
+      setBustSink(0);
       loadedVrm.scene.updateMatrixWorld(true);
       if (!bustAnchors) bustAnchors = C.vrmStudio.measureBust(THREE, loadedVrm);
       const { centerX, headZ } = bustAnchors;
@@ -200,7 +236,8 @@
       setBustCamera(fr, centerX, headZ);
       cameraFraming = {
         ...bustAnchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
-        cameraZ: headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy, keyboardCrop: fr.keyboardCrop, silhouetteTopY: bustAnchors.topY
+        cameraZ: headZ + fr.dist, fov: fr.fov, limitedBy: fr.limitedBy, keyboardCrop: fr.keyboardCrop,
+        silhouetteTopY: bustAnchors.topY, avatarSinkY: 0
       };
       cameraFraming.qa = C.vrmStudio.measureFraming(THREE, S.camera, cameraFraming);
       S.coLead?.layoutProp(cameraFraming, S.camera);
@@ -215,6 +252,16 @@
       S.camera.position.set(centerX, framing.targetY, headZ + framing.dist);
       S.camera.lookAt(centerX, framing.targetY, headZ);
       S.camera.updateProjectionMatrix();
+    }
+
+    function setBustSink(next) {
+      const dy = avatarSinkY - next;
+      avatarSinkY = next;
+      cameraFraming.avatarSinkY = next;
+      if (dy === 0) return;
+      vrmBasePos.y += dy;
+      S.vrm.scene.position.y += dy;
+      S.vp.invalidateBounds();
     }
 
     // Pixel-true headroom: once per framing, read the docked slot alpha after render
@@ -263,6 +310,17 @@
     function maybeCalibrateHeadroom(R, bounds) {
       if (calibFrames > 0 && S.vp.getRenderMode() === "docked" && --calibFrames === 0) {
         calibrateHeadroom(R, bounds);
+        // Finish the reference framing before seating the avatar so the
+        // existing camera and laptop projection survive alpha calibration.
+        if (calibFrames === 0 && cameraFraming.keyboardCrop) {
+          setBustSink(C.vrmCoLeadProps.solveBustSink(cameraFraming));
+          if (avatarSinkY > 0) {
+            S.coLead?.layoutProp(cameraFraming, S.camera);
+            if (S.badge?.fitDockedClearance) {
+              S.badge.fitDockedClearance(S.camera, S.coLead?.getCoLeadState().laptopTopViewportPct);
+            }
+          }
+        }
       }
     }
 
@@ -297,6 +355,7 @@
       // Lower the arms and update the skinned mesh before measuring the slot.
       applyImmediateStandPose(loaded, isVrm0);
       bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, S.renderer);
+      if (S.coLead && C.vrmCoLeadProps && typeof THREE.Quaternion === "function") keyboardReach = createKeyboardReach(THREE, loaded.humanoid);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
       // One-time head crown anchor for the above-head pill/quip (O(1) per frame).
@@ -538,6 +597,9 @@
             cur[2] += (tz - cur[2]) * lerpAlpha;
           }
           node.rotation.set(cur[0], cur[1], cur[2], "XYZ");
+        }
+        if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
+          keyboardReach?.(S.coLead, avatarSinkY, coState.keyboardW);
         }
         // Phone-typing right arm: world-space quaternion IK over the FK pose.
         S.coLead?.applyArmIK?.(S.vrm, THREE, dt);

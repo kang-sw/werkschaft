@@ -171,7 +171,7 @@ test("computeHeadCrown: geometric fallback without head weights is finite; no he
   assert.equal(C.vrmAvatar.computeHeadCrown(THREE, null, 0.27), null);
 });
 
-function bustVrm(THREE) {
+function bustVrm(THREE, fullBody) {
   const root = new THREE.Group();
   const bones = new Map();
   const add = (name, parent, x, y, z) => { const n = new THREE.Object3D(); n.name = name; n.position.set(x, y, z); parent.add(n); bones.set(name, n); return n; };
@@ -186,6 +186,7 @@ function bustVrm(THREE) {
   const headMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.2), new THREE.MeshBasicMaterial());
   headMesh.position.set(0, 0.1, 0);
   head.add(headMesh);
+  if (fullBody) hips.add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 0.15)));
   root.updateMatrixWorld(true);
   const presets = { neutral: {}, blink: {}, happy: {}, sad: {}, angry: {}, relaxed: {}, surprised: {} };
   const vals = new Map();
@@ -201,8 +202,8 @@ function bustVrm(THREE) {
   };
 }
 
-async function mountRig(THREE, mountOpts) {
-  const vrmObj = bustVrm(THREE);
+async function mountRig(THREE, mountOpts, fullBody = false) {
+  const vrmObj = bustVrm(THREE, fullBody);
   const cap = { camera: null };
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 1, triangles: 12 } }; }
@@ -307,6 +308,23 @@ test("getHeadAnchor (overlay): docked and roam frusta map the crown to the same 
   const back = rig.getHeadAnchor();
   near(back.viewportX, roam.viewportX, 1e-6, "roam/docked pixel continuity x");
   near(back.viewportY, roam.viewportY, 1e-6, "roam/docked pixel continuity y");
+  rig.dispose();
+});
+
+test("getHeadAnchor follows the seated avatar while the docked camera stays pinned", async () => {
+  const THREE = await loadThree();
+  const { rig, vrmObj, cap } = await mountRig(THREE, { width: 340, height: 240, dpr: 1 }, true);
+  const cameraPos = cap.camera.position.clone();
+  const initialY = vrmObj.scene.position.y;
+  const view = rig.view("stand", null, "idle", []);
+  for (let i = 0; i < 20; i++) view.render(0.016, { x: 0, y: 0 }, null, {});
+  const { framing, headroomCalibPending } = rig.debugState();
+  assert.equal(headroomCalibPending, false);
+  assert.ok(framing.avatarSinkY > 0);
+  near(vrmObj.scene.position.y, initialY - framing.avatarSinkY, 1e-8, "avatar root sits lower");
+  assert.ok(cap.camera.position.equals(cameraPos), "docked camera stays pinned");
+  const cropped = manual(THREE, rig, vrmObj, cap.camera, { left: 0, top: 0, width: 340, height: 240 });
+  near(rig.getHeadAnchor().viewportY, cropped.y, 1e-6, "crown follows the seated avatar");
   rig.dispose();
 });
 

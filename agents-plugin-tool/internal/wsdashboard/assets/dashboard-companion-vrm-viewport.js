@@ -365,7 +365,7 @@
           const est = Math.abs(headY - topPx);
           if (Number.isFinite(est) && est > 12) headRadius = est;
         }
-        const crownWorldY = Math.max(worldY + bustSpan * 0.58, (cameraFraming.topY || 0) - bustSpan * 0.08);
+        const crownWorldY = Math.max(worldY + bustSpan * 0.58, (cameraFraming.topY || 0) - (cameraFraming.avatarSinkY || 0) - bustSpan * 0.08);
         S.projHeadVec.set(worldX, crownWorldY, worldZ).project(S.camera);
         if (Number.isFinite(S.projHeadVec.y)) {
           crownY = (-S.projHeadVec.y * 0.5 + 0.5) * h;

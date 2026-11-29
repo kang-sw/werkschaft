@@ -68,15 +68,24 @@ function layout(THREE, vrm, aspect, renderer) {
   const stage = new THREE.Scene();
   const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene: stage, camera });
   props.buildPropIfNeeded();
-  props.layoutProp({ ...anchors, targetY: framed.targetY }, camera);
+  const framing = { ...anchors, targetY: framed.targetY, cameraZ: camera.position.z };
+  props.layoutProp(framing, camera);
   const metrics = props.getMetrics();
   const keyboard = props.getPropAnchorWorld(THREE, 'laptop', 'keyboard');
   const headroom = C.vrmStudio.measureFraming(THREE, camera, anchors).headroomPct;
   const deck = props.getLaptopObject().getObjectByName('ws-colead-keyboard');
   assert.ok(deck.getWorldPosition(new THREE.Vector3()).distanceTo(keyboard) < 1e-8);
+  const liveKeyboard = new THREE.Vector3();
+  assert.equal(props.readKeyboardWorld(liveKeyboard), liveKeyboard);
+  assert.ok(liveKeyboard.distanceTo(keyboard) < 1e-8);
   const slot = { width: 200 * aspect, height: 200 };
   const laptopBounds = props.projectLaptopBounds(camera, slot, slot, false);
-  const snapshot = { ...metrics, ...anchors, keyboard, headroom, laptopBounds };
+  const avatarSinkY = C.vrmCoLeadProps.solveBustSink(framing);
+  const snapshot = { ...metrics, ...anchors, keyboard, headroom, laptopBounds, avatarSinkY };
+  props.layoutProp({ ...framing, avatarSinkY }, camera);
+  assert.ok(props.readKeyboardWorld(liveKeyboard).distanceTo(keyboard) < 1e-8);
+  assert.deepEqual(props.projectLaptopBounds(camera, slot, slot, false), laptopBounds);
+  snapshot.seatedElbowPct = props.getMetrics().elbowViewportPct;
   assert.equal(stage.children.filter(obj => obj.isMesh).length, 0, "the card border supplies the desk edge");
   props.dispose();
   assert.equal(stage.children.length, 0);
@@ -103,6 +112,10 @@ test('short and tall VRMs scale uniformly around the same physical and projected
       assert.ok(model.lidTopViewportPct >= 10 && model.lidTopViewportPct < model.chinViewportPct - 12);
       assert.ok(Math.abs(model.keyboard.z - model.handZ) < 1e-8);
       assert.ok(model.handY - model.keyboard.y > 0 && model.handY - model.keyboard.y <= 0.01);
+      assert.ok(model.avatarSinkY > 0.04);
+      const elbowGap = model.elbowY - model.avatarSinkY - model.keyboard.y;
+      assert.ok(elbowGap >= -1e-8 && elbowGap < 0.025, String(elbowGap));
+      assert.ok(model.seatedElbowPct > model.elbowViewportPct);
       assert.ok(model.deskPlaneY < model.keyboard.y && model.phoneBasePos.y > model.deskPlaneY);
     }
   }
@@ -176,6 +189,7 @@ test('a single available arm drives framing and missing arms retain safe bust an
   assert.equal(none.armChainLen, null);
   assert.equal(none.elbowViewportPct, null);
   assert.ok(none.headroom >= 10 && none.headroom <= 14);
+  assert.equal(none.avatarSinkY, 0);
   assert.ok(none.lidTopViewportPct >= 10 && none.lidTopViewportPct < none.chinViewportPct);
   assert.ok(none.keyboard.toArray().every(Number.isFinite));
 });

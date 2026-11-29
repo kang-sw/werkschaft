@@ -677,6 +677,7 @@
         beat: activeMode, mode: activeMode, activeSentinel, activity, boneTargets,
         eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: updatedMetrics.screenGlow,
         typing: typingWeight > 0.35, glanceUp: glanceWeight > 0.35,
+        keyboardW: breakoutActive || inSwap ? 0 : typingWeight * (1 - phoneHoldWeight) * (1 - annoyedTapWeight),
         swapActive: inSwap, swapProgress, dizzyActive: inAnyDizzy, dizzyFxAlpha, dizzyTime,
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
@@ -1036,6 +1037,7 @@
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld, getPhoneScreenWorld: props.getPhoneScreenWorld,
+      readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };

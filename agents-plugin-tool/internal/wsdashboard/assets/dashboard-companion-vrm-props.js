@@ -47,6 +47,18 @@
     };
   }
 
+  function solveBustSink(framing) {
+    const prop = solveTypingProp(framing);
+    if (!prop) return 0;
+    const { targetY, cameraZ, headY, headZ, bustSpan, elbowY } = framing;
+    const lidY = prop.y + lidTopOffsetY * prop.scale;
+    const lidDepth = cameraZ - prop.z - lidTopOffsetZ * prop.scale;
+    // Compare the lid and chin on the same camera ray, with room for a sleepy nod.
+    const lidAtFace = targetY + (lidY - targetY) * (cameraZ - headZ - 0.08) / Math.max(0.04, lidDepth);
+    const clearance = headY - lidAtFace - bustSpan * 0.38;
+    return Math.max(0, Math.min(elbowY - prop.keyboardY, clearance, bustSpan * 0.4));
+  }
+
   // The palm frame starts at the knuckle/wrist plane. Give the thenar pad and
   // loose cuffs room below the entire tilted handset, including its camera.
   const GRIP_PALM_DEPTH = 0.774;
@@ -609,7 +621,8 @@
       const aspect = Math.max(0.45, cam.aspect || 1.4);
 
       const hasElbow = Number.isFinite(lastFraming.elbowY);
-      const elbowY = lastFraming.elbowY;
+      const sink = lastFraming.avatarSinkY || 0;
+      const elbowY = lastFraming.elbowY - sink;
       const elbowZ = Number.isFinite(lastFraming.elbowZ) ? lastFraming.elbowZ : headZ;
       const typingProp = solveTypingProp(lastFraming);
       const armLen = Math.max(0.04, lastFraming.armChainLen || bustSpan * 1.9);
@@ -696,16 +709,16 @@
           keyboardBaseViewportPct = (1 - scratchVec.y) * 50;
         }
 
-        const chinEstY = headY - bustSpan * 0.10;
+        const chinEstY = headY - sink - bustSpan * 0.10;
         scratchVec.set(centerX, chinEstY, headZ + 0.08).project(cam);
         chinViewportPct = ndcToBottomPct(scratchVec.y);
 
-        scratchVec.set(centerX, headY, headZ).project(cam);
+        scratchVec.set(centerX, headY - sink, headZ).project(cam);
         headViewportPct = ndcToBottomPct(scratchVec.y);
       } else {
         lidTopViewportPct = clamp(((lidTopWorldY - screenBottomY) / Math.max(0.001, visH)) * 100, 0, 100);
-        chinViewportPct = clamp((((headY - bustSpan * 0.10) - screenBottomY) / Math.max(0.001, visH)) * 100, 0, 100);
-        headViewportPct = clamp(((headY - screenBottomY) / Math.max(0.001, visH)) * 100, 0, 100);
+        chinViewportPct = clamp((((headY - sink - bustSpan * 0.10) - screenBottomY) / Math.max(0.001, visH)) * 100, 0, 100);
+        headViewportPct = clamp(((headY - sink - screenBottomY) / Math.max(0.001, visH)) * 100, 0, 100);
       }
     }
 
@@ -800,6 +813,10 @@
     }
 
     function getLaptopObject() { return laptopGroup; }
+
+    function readKeyboardWorld(out) {
+      return laptopGroup?.visible && laptopModel?.deck ? laptopModel.deck.getWorldPosition(out) : null;
+    }
 
     function projectLaptopBounds(camOverride, scissorRect, anchorRect, overlayMode, scratchBox, scratchVec) {
       const cam = camOverride || camera;
@@ -933,7 +950,7 @@
       layoutProp,
       syncPhoneToHand, getPhoneScreenWorld,
       updateVisuals,
-      getLaptopObject,
+      getLaptopObject, readKeyboardWorld,
       projectLaptopBounds,
       getPropObjects,
       getMetrics,
@@ -962,7 +979,7 @@
       makePhoneBackTexture,
       makeContactShadowTexture,
       makeRoundedRectShape,
-      solveTypingProp,
+      solveTypingProp, solveBustSink,
       createCoLeadProps
     }
   });
