@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ticket Map View — v5 (B+C 위계 포커스 + 키워드 수프 성좌) · v4 · 이전 3종 비교</title>
+<style>
+:root{
+  --bg:#f3f3f0; --fg:#1b1d21; --card:#ffffff; --muted:#e9e8e3; --muted-fg:#5f646b;
+  --primary:#2b62d9; --primary-fg:#fff; --line:color-mix(in srgb,var(--fg) 14%,transparent);
+  --ok:#1d7348; --warn:#a35f00; --fail:#c0262d;
+  --shadow:0 1px 2px rgb(0 0 0/.14),0 2px 6px rgb(0 0 0/.06);
+  --shadow-hi:0 2px 4px rgb(0 0 0/.16),0 10px 28px rgb(0 0 0/.12);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  --bar:44px;
+}
+:root[data-theme="dark"]{
+  --bg:#141518; --fg:#e8e9ec; --card:#1c1e23; --muted:#23262c; --muted-fg:#9aa0a9;
+  --primary:#5b8cf0; --primary-fg:#0e1116; --line:color-mix(in srgb,var(--fg) 13%,transparent);
+  --ok:#4cc38a; --warn:#e0a23a; --fail:#ef6b72;
+  --shadow:0 1px 2px rgb(0 0 0/.5);
+  --shadow-hi:0 2px 4px rgb(0 0 0/.5),0 12px 32px rgb(0 0 0/.45);
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font:13px/1.5 var(--sans);display:flex;flex-direction:column;overflow:hidden}
+.bar{position:sticky;top:0;z-index:10;height:var(--bar);flex:none;display:flex;align-items:center;gap:14px;padding:0 14px;
+  background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.title{font-weight:650;font-size:13.5px;white-space:nowrap;letter-spacing:-.1px}
+.tabs{display:flex;gap:2px;padding:3px;background:var(--muted);border-radius:9px;min-width:0}
+.tab{all:unset;cursor:pointer;display:flex;align-items:center;gap:6px;height:28px;padding:0 11px;border-radius:7px;
+  font-size:12px;color:var(--muted-fg);white-space:nowrap;transition:background .15s,color .15s}
+.tab:hover{color:var(--fg)}
+.tab:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
+.tab[aria-selected="true"]{background:var(--card);color:var(--fg);box-shadow:var(--shadow);font-weight:600}
+.tab kbd{font:600 10px var(--mono);padding:0 5px;border-radius:4px;border:1px solid var(--line);color:var(--muted-fg);line-height:16px}
+.spacer{flex:1}
+.hint{color:var(--muted-fg);font-size:11px;white-space:nowrap}
+.icon{all:unset;cursor:pointer;height:28px;padding:0 10px;border-radius:7px;border:1px solid var(--line);font-size:12px;color:var(--muted-fg)}
+.icon:hover{color:var(--fg)}
+.stage{position:relative;flex:1;min-height:0}
+.view{position:absolute;inset:0;opacity:0;visibility:hidden;transform:translateY(6px);transition:opacity .22s,transform .22s,visibility 0s .22s}
+.view.on{opacity:1;visibility:visible;transform:none;transition:opacity .22s,transform .22s}
+iframe{width:100%;height:100%;border:0;display:block;background:var(--bg)}
+#overview{overflow:auto;padding:22px clamp(14px,3vw,40px) 40px}
+.lead{max-width:1500px;margin:0 auto 18px;display:flex;justify-content:space-between;align-items:end;gap:20px;flex-wrap:wrap}
+.lead h1{font-size:19px;letter-spacing:-.3px}
+.lead p{color:var(--muted-fg);margin-top:2px}
+.grid{max-width:1500px;margin:0 auto;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:18px}
+@media (max-width:1400px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.grid{grid-template-columns:1fr}.hint{display:none}}
+.card{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:var(--shadow);transition:box-shadow .18s,transform .18s}
+.card:hover{box-shadow:var(--shadow-hi);transform:translateY(-2px)}
+.shot{all:unset;cursor:pointer;display:block;aspect-ratio:5/3;overflow:hidden;background:#0e0f12;border-bottom:1px solid var(--line);position:relative}
+.shot img{width:100%;height:100%;object-fit:cover;object-position:top left;display:block}
+.shot:focus-visible{outline:2px solid var(--primary);outline-offset:-2px}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px;flex:1}
+.head{display:flex;align-items:center;gap:9px}
+.letter{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font-weight:700;font-size:13px;background:var(--primary);color:var(--primary-fg)}
+.head h2{font-size:14px;line-height:1.25;letter-spacing:-.2px}
+.head small{display:block;color:var(--muted-fg);font-size:11px;font-weight:400}
+.badge{align-self:flex-start;font:11px var(--mono);color:var(--muted-fg);background:var(--muted);border-radius:6px;padding:2px 8px}
+.pitch{color:var(--fg)}
+ul{list-style:none;padding:0;display:grid;gap:4px;font-size:12px}
+li{padding-left:18px;position:relative}
+li::before{position:absolute;left:0;font-weight:700}
+.pro li::before{content:"＋";color:var(--ok)}
+.con li::before{content:"−";color:var(--warn)}
+.sec{font-size:10.5px;letter-spacing:.6px;text-transform:uppercase;color:var(--muted-fg);font-weight:650;margin-top:2px}
+.actions{margin-top:auto;display:flex;gap:8px;padding-top:6px}
+.btn{all:unset;cursor:pointer;height:32px;padding:0 14px;display:inline-flex;align-items:center;border-radius:8px;font-size:12.5px;font-weight:600;border:1px solid var(--line);color:var(--fg)}
+.btn.p{background:var(--primary);color:var(--primary-fg);border-color:transparent}
+.btn:hover{filter:brightness(1.1)}
+.btn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.foot{max-width:1500px;margin:20px auto 0;color:var(--muted-fg);font-size:11.5px}
+.loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted-fg);pointer-events:none;transition:opacity .2s}
+.loading.done{opacity:0}
+.tab.v5{color:var(--fg)}
+.tab.v5 .star,.tab.v4 .star{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:4px;font:700 10px var(--mono);background:linear-gradient(135deg,var(--primary),#8b6cf0);color:#fff}
+.tab.v4 .star{background:var(--muted);color:var(--muted-fg)}
+.tab .full{display:inline}.tab .short{display:none}
+@media (max-width:1500px){.title{display:none}.hint{display:none}}
+@media (max-width:1440px){.tab .full{display:none}.tab .short{display:inline}}
+.feat{max-width:1500px;margin:0 auto 26px;display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);background:var(--card);border:1px solid color-mix(in srgb,var(--primary) 45%,var(--line));border-radius:14px;overflow:hidden;box-shadow:var(--shadow-hi)}
+@media (max-width:1100px){.feat{grid-template-columns:1fr}}
+.feat .shots{display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto;gap:2px;background:#0e0f12;border-right:1px solid var(--line);align-content:start}
+.feat .shots .shot{aspect-ratio:5/3;border-bottom:0}
+.feat .shot span{position:absolute;left:8px;bottom:8px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:6px;background:rgb(0 0 0/.62);color:#fff}
+.feat .body{padding:18px 20px 20px;gap:11px}
+.feat .letter{width:auto;padding:0 8px;background:linear-gradient(135deg,var(--primary),#8b6cf0);color:#fff}
+.feat h2{font-size:16px}
+.feat .tag{display:inline-block;font:600 10.5px var(--mono);letter-spacing:.4px;text-transform:uppercase;color:var(--primary);margin-bottom:2px}
+.algo{display:grid;gap:5px;font-size:12px;counter-reset:a}
+.algo li{padding-left:22px}
+.algo li::before{counter-increment:a;content:counter(a);font:700 10px var(--mono);color:var(--primary-fg);background:var(--primary);border-radius:4px;width:15px;height:15px;display:grid;place-items:center;top:2px}
+.kpis{display:flex;flex-wrap:wrap;gap:6px}
+.kpis span{font:11px var(--mono);color:var(--muted-fg);background:var(--muted);border-radius:6px;padding:2px 8px}
+.kpis b{color:var(--fg)}
+.card .letter.v4{width:auto;padding:0 7px;background:var(--muted);color:var(--fg)}
+.legacy-h{max-width:1500px;margin:0 auto 12px;font-size:13px;color:var(--muted-fg);font-weight:650;display:flex;align-items:center;gap:10px}
+.legacy-h::after{content:"";flex:1;height:1px;background:var(--line)}
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="title">Ticket Map View</div>
+  <nav class="tabs" role="tablist" aria-label="시안 선택">
+    <button class="tab" role="tab" data-k="0" aria-selected="true">개요 <kbd>0</kbd></button>
+    <button class="tab v5" role="tab" data-k="1" aria-selected="false" title="v5 (B+C 위계 포커스 + 키워드 수프 성좌)"><span class="star">v5</span><span class="full">v5 (B+C 위계 포커스 + 키워드 수프 성좌)</span><span class="short">B+C 위계 포커스 + 키워드 수프</span> <kbd>1</kbd></button>
+    <button class="tab v4" role="tab" data-k="2" aria-selected="false" title="v4 통합 시안: B+C 듀얼 뷰 (자동 클러스터 + 본문 유사도)"><span class="star">v4</span><span class="full">B+C 듀얼 뷰</span><span class="short">듀얼 뷰</span> <kbd>2</kbd></button>
+    <button class="tab" role="tab" data-k="3" aria-selected="false" title="시안 A: 2D 공간 클러스터 보드">시안 A · 클러스터 보드 <kbd>3</kbd></button>
+    <button class="tab" role="tab" data-k="4" aria-selected="false" title="시안 B: 가로형 스윔레인 매트릭스">시안 B · 스윔레인 <kbd>4</kbd></button>
+    <button class="tab" role="tab" data-k="5" aria-selected="false" title="시안 C: 성좌 허브 + 에고 링">시안 C · 성좌 허브 <kbd>5</kbd></button>
+  </nav>
+  <span class="spacer"></span>
+  <span class="hint">단축키 0–5 (iframe 포커스 시 상단 탭 클릭 후 사용)</span>
+  <button class="icon" id="theme" title="이 페이지 테마 전환">◐ 테마</button>
+</header>
+
+<main class="stage">
+  <section class="view on" id="v0"><div id="overview">
+    <div class="lead">
+      <div>
+        <h1>Ticket Map View — v5 추천 시안과 v4 · 이전 3종 비교</h1>
+        <p>v5는 v4 리뷰 피드백을 반영했습니다: B 클릭 포커스는 상위·선행 / 선택 티켓 + 수평 Related / 하위·후행의 3단 위계도(실측 SVG 연결선)로, C 성좌는 줌아웃 시 개별 티켓 박스 없이 클러스터별 키워드 수프로 보여 줍니다. 분류·명명은 여전히 수작업 라벨 0개입니다.</p>
+      </div>
+    </div>
+
+    <article class="feat" data-card="v5">
+      <div class="shots">
+        <button class="shot" data-go="1" aria-label="v5 B 스윔레인 매트릭스 바로 체험"><img src="preview-v5-b.png" alt="v5 B · 제목만 쓰는 요약 카드 매트릭스" width="1600" height="960"><span>B · 제목 요약 카드 매트릭스</span></button>
+        <button class="shot" data-go="1" aria-label="v5 B 위계 포커스 바로 체험"><img src="preview-v5-b-focus.png" alt="v5 B · 3단 위계 클릭 포커스 + 의미론적 유사 그리드" width="1600" height="960"><span>B · 3단 위계 포커스 + 유사도 그리드</span></button>
+        <button class="shot" data-go="1" aria-label="v5 C 키워드 수프 바로 체험"><img src="preview-v5-c-soup.png" alt="v5 C · 키워드 수프 지형 (개별 티켓 박스 0개)" width="1600" height="960"><span>C · 키워드 수프 지형 (줌아웃)</span></button>
+        <button class="shot" data-go="1" aria-label="v5 C 확대 라벨 바로 체험"><img src="preview-v5-c-zoom.png" alt="v5 C · 테두리 없는 라벨 + 화면 안에 고정되는 툴팁" width="1600" height="960"><span>C · 테두리 없는 라벨 + 툴팁 클램프</span></button>
+      </div>
+      <div class="body">
+        <div><span class="tag">★ 추천 · v4 리뷰 반영</span>
+          <div class="head"><span class="letter">v5</span><h2>v5 (B+C 위계 포커스 + 키워드 수프 성좌)<small>Hierarchical 3-Tier Focus ⇄ Keyword-Soup Constellation · zero manual labeling</small></h2></div></div>
+        <div class="kpis"><span>오픈 <b>178</b></span><span>직접 참조 <b>112</b> (done 91 · dropped 21)</span><span>자동 클러스터 <b>12 + Misc</b></span><span>클러스터 키워드 <b>121</b></span><span>Louvain γ <b>1.7</b> · Q <b>0.653</b></span><span>수작업 라벨 <b>0</b></span></div>
+        <p class="pitch"><b>B</b>: 본문 미리보기를 걷어내고 제목을 요약으로 씁니다. 카드를 클릭하면 위에 parent·blocked-by, 가운데 선택 티켓과 오른쪽 수평 Related, 아래 children·blocks가 실측 SVG 화살표로 이어진 위계도가 전체 폭으로 뜨고, 그 아래에 발췌 없는 유사도 % 그리드가 붙습니다. <b>C</b>: 줌아웃하면 티켓 박스 대신 클러스터별 c-TF-IDF 키워드가 실제 티켓 무게중심 위에 지형처럼 놓입니다.</p>
+        <div class="sec">B · 위계 포커스</div>
+        <ul class="pro"><li>Tier 1 상위·선행(↓ parent 파랑 / ↓ blocked-by 주황) → Focal → Tier 3 하위·후행 버스 연결 (자식 8개 이상도 깔끔), 조상 브레드크럼, <code>+N 하위</code> 배지</li><li>오른쪽 인스펙터 기본 닫힘 → 전체 폭 · 어떤 카드든 클릭하면 위계 재구성 · ←/→ 히스토리 · “전문 보기”는 요청 시에만</li></ul>
+        <div class="sec">C · 3단 시맨틱 줌</div>
+        <ul class="pro"><li>&lt;0.85 키워드 수프(티켓 제목 0개, 엣지 .28/.22로 차분하게) → 0.85–1.35 수프가 사라지며 허브 라벨 등장 → ≥1.35 테두리 없는 전체 라벨</li><li>키워드 호버 = 해당 별 하이라이트 · 클릭 = <code>키워드: term (n) ×</code> 필터 + 카메라 이동 · 툴팁은 화면 가장자리에서도 잘리지 않음 · Ego Ring 유지</li></ul>
+        <div class="actions"><button class="btn p" data-go="1">바로 체험하기</button><a class="btn" href="ticket-map-v5-bc.html" target="_blank" rel="noopener">새 탭에서 열기</a><a class="btn" href="ticket-map-v5-bc.html#c" target="_blank" rel="noopener">C 성좌로 열기</a></div>
+      </div>
+    </article>
+
+    <div class="legacy-h">이전 시안 (비교용 · v4 자동 분류 / v1–v3 수작업 도메인 분류)</div>
+    <div class="grid">
+
+      <article class="card" data-card="v4">
+        <button class="shot" data-go="2" aria-label="v4 바로 체험"><img src="preview-v4-b-focus.png" alt="v4 미리보기 (클릭 포커스)" width="1600" height="960"></button>
+        <div class="body">
+          <div class="head"><span class="letter v4">v4</span><h2>B+C 듀얼 뷰 (자동 클러스터 + 본문 유사도)<small>Swimlane Matrix ⇄ Constellation Graph</small></h2></div>
+          <span class="badge">오픈 180 · 참조 111 · 자동 클러스터 12 + Misc</span>
+          <p class="pitch">수작업 라벨 없이 TF-IDF + Louvain으로 클러스터를 도출한 첫 통합 시안. v5의 기반입니다.</p>
+          <div class="sec">강점</div>
+          <ul class="pro"><li>자동 클러스터 스윔레인 + 본문 유사도 % 섹션</li><li>견고한 팬/줌 엔진과 Ego Ring</li></ul>
+          <div class="sec">v5에서 고친 점</div>
+          <ul class="con"><li>카드마다 본문 발췌가 붙어 길고 중복됨</li><li>포커스의 명시적 관계가 버킷 나열이라 위계가 드러나지 않음, 우측 인스펙터와 내용 중복</li><li>성좌 줌아웃에서 테두리 있는 긴 라벨 박스가 산만함, 툴팁이 화면 밖으로 잘림</li></ul>
+          <div class="actions"><button class="btn p" data-go="2">바로 체험하기</button><a class="btn" href="ticket-map-v4-bc.html" target="_blank" rel="noopener">새 탭에서 열기</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-card="1">
+        <button class="shot" data-go="3" aria-label="시안 A 바로 체험"><img src="preview-v1.png" alt="시안 A 미리보기" width="1600" height="960"></button>
+        <div class="body">
+          <div class="head"><span class="letter">A</span><h2>2D 균형 공간 클러스터 보드<small>Balanced Spatial Cluster Board</small></h2></div>
+          <span class="badge">열림 179 · 참조 111 · 링크 461 · 카드 290</span>
+          <p class="pitch">도메인별 클러스터를 2D 캔버스에 배치하고 줌/팬으로 전체 구조와 개별 카드를 오가는 보드형.</p>
+          <div class="sec">강점</div>
+          <ul class="pro"><li>도메인 경계·규모가 한 화면에 드러나 전체 지형 파악이 가장 빠름</li><li>카드 단위 상세가 풍부(상태·엣지·필터·범례·미니맵)</li><li>친숙한 보드 감각 — 화이트보드와 일관</li></ul>
+          <div class="sec">트레이드오프</div>
+          <ul class="con"><li>전체 보기(29%)에서는 카드 텍스트 판독 불가, 줌 필요</li><li>엣지가 많은 클러스터는 선이 밀집</li><li>가장 무거운 파일(≈490 KB)</li></ul>
+          <div class="actions"><button class="btn p" data-go="3">바로 체험하기</button><a class="btn" href="ticket-map-v1.html" target="_blank" rel="noopener">새 탭에서 열기</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-card="2">
+        <button class="shot" data-go="4" aria-label="시안 B 바로 체험"><img src="preview-v2.png" alt="시안 B 미리보기" width="1600" height="960"></button>
+        <div class="body">
+          <div class="head"><span class="letter">B</span><h2>가로형 스윔레인 &amp; 준비도 매트릭스<small>Horizontal Domain Swimlane &amp; Readiness Matrix</small></h2></div>
+          <span class="badge">열림 179 · 참조 111 · 엣지 340 · 차단 14</span>
+          <p class="pitch">행=도메인, 열=Done/Ready/Todo/Idea로 나눈 표형 레이아웃. “지금 무엇을 할 수 있나”에 직접 답함.</p>
+          <div class="sec">강점</div>
+          <ul class="pro"><li>준비도(Ready) 열과 도메인별 진행률·차단 수가 즉시 보임</li><li>정렬된 격자라 텍스트 가독성이 가장 높음</li><li>도메인 포커스·전체 접기 등 실무 탐색에 적합</li></ul>
+          <div class="sec">트레이드오프</div>
+          <ul class="con"><li>도메인 간 관계(크로스 엣지)는 긴 곡선에 의존</li><li>큰 도메인은 세로 스크롤이 길어짐</li><li>공간적 “지도” 느낌은 약함</li></ul>
+          <div class="actions"><button class="btn p" data-go="4">바로 체험하기</button><a class="btn" href="ticket-map-v2-swimlane.html" target="_blank" rel="noopener">새 탭에서 열기</a></div>
+        </div>
+      </article>
+
+      <article class="card" data-card="3">
+        <button class="shot" data-go="5" aria-label="시안 C 바로 체험"><img src="preview-v3.png" alt="시안 C 미리보기" width="1600" height="960"></button>
+        <div class="body">
+          <div class="head"><span class="letter">C</span><h2>성좌 허브 그래프 + 에고 링<small>Constellation Hub Graph · Semantic Zoom · Radial Ego Ring</small></h2></div>
+          <span class="badge">열림 176 · 참조 90 done + 21 dropped · related 394</span>
+          <p class="pitch">허브·병목을 중심으로 한 그래프. 줌 수준에 따라 요약→상세로 바뀌고, 선택 티켓을 중심으로 방사형 이웃을 탐색.</p>
+          <div class="sec">강점</div>
+          <ul class="pro"><li>허브/병목(Top Hubs &amp; Bottlenecks)과 도메인 간 연결이 가장 직관적</li><li>에고 링으로 한 티켓의 의존 관계를 집중 탐색</li><li>시각적 임팩트 — 구조·밀도를 한눈에</li></ul>
+          <div class="sec">트레이드오프</div>
+          <ul class="con"><li>정확한 목록·정렬·상태 일괄 파악에는 불리</li><li>레이아웃이 의미 기반이라 위치 예측성이 낮음</li><li>미참조 이력은 생략(지도에서 제외)</li></ul>
+          <div class="actions"><button class="btn p" data-go="5">바로 체험하기</button><a class="btn" href="ticket-map-v3-constellation.html" target="_blank" rel="noopener">새 탭에서 열기</a></div>
+        </div>
+      </article>
+
+    </div>
+    <p class="foot">Mockup 261119 · 자체 완결형 HTML/CSS/JS, 외부 의존성 없음 · 각 시안은 자체 테마 토글을 가집니다 · v5 데이터: ai-docs/tickets (ready/todo/idea + 직접 참조 .done/.dropped) 2026-11-20 스냅샷.</p>
+  </div></section>
+
+  <section class="view" id="v5"><iframe data-src="ticket-map-v5-bc.html" title="v5 (B+C 위계 포커스 + 키워드 수프 성좌)"></iframe><div class="loading">불러오는 중…</div></section>
+  <section class="view" id="v4"><iframe data-src="ticket-map-v4-bc.html" title="v4 통합 시안: B+C 듀얼 뷰 (자동 클러스터 + 본문 유사도)"></iframe><div class="loading">불러오는 중…</div></section>
+  <section class="view" id="v1"><iframe data-src="ticket-map-v1.html" title="시안 A: 2D 공간 클러스터 보드"></iframe><div class="loading">불러오는 중…</div></section>
+  <section class="view" id="v2"><iframe data-src="ticket-map-v2-swimlane.html" title="시안 B: 가로형 스윔레인 매트릭스"></iframe><div class="loading">불러오는 중…</div></section>
+  <section class="view" id="v3"><iframe data-src="ticket-map-v3-constellation.html" title="시안 C: 성좌 허브 + 에고 링"></iframe><div class="loading">불러오는 중…</div></section>
+</main>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('.tab')];
+  // tab key -> section: 0 overview, 1 v5 (featured), 2 v4, 3/4/5 legacy A/B/C
+  const views = ['v0', 'v5', 'v4', 'v1', 'v2', 'v3'].map(id => document.getElementById(id));
+  const HASH = ['', 'v5', 'v4', 'a', 'b', 'c'];
+  let cur = 0;
+
+  function show(k, push = true) {
+    k = Number(k);
+    if (k === cur && views[k].classList.contains('on')) return;
+    cur = k;
+    views.forEach((v, i) => v.classList.toggle('on', i === k));
+    tabs.forEach((t, i) => t.setAttribute('aria-selected', String(i === k)));
+    if (k > 0) {
+      const f = views[k].querySelector('iframe');
+      if (!f.src) {
+        f.addEventListener('load', () => views[k].querySelector('.loading').classList.add('done'), { once: true });
+        f.src = f.dataset.src;
+      }
+    }
+    if (push) history.replaceState(null, '', k ? '#' + HASH[k] : location.pathname + location.search);
+    // return keyboard focus to the launcher so 0/1/2/3 keep working
+    if (document.activeElement && document.activeElement.tagName === 'IFRAME') document.activeElement.blur();
+    window.focus();
+  }
+
+  tabs.forEach(t => t.addEventListener('click', () => show(t.dataset.k)));
+  document.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => show(b.dataset.go)));
+
+  addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if ('012345'.includes(e.key) && e.key.length === 1) { e.preventDefault(); show(e.key); }
+  });
+
+  const root = document.documentElement;
+  const saved = localStorage.getItem('tmv-index-theme');
+  if (saved) root.dataset.theme = saved;
+  else if (matchMedia('(prefers-color-scheme: light)').matches) root.dataset.theme = 'light';
+  document.getElementById('theme').addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('tmv-index-theme', root.dataset.theme);
+  });
+
+  const h = location.hash.slice(1);
+  if (h && HASH.includes(h)) show(HASH.indexOf(h), false);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,1633 @@
+<style>
+  .gc-ag-card {
+    --gc-ag-op-smug: 1;
+    --gc-ag-op-typing: 0;
+    --gc-ag-op-flustered: 0;
+    --gc-ag-op-gloom: 0;
+    --gc-ag-vis-smug: visible;
+    --gc-ag-vis-typing: hidden;
+    --gc-ag-vis-flustered: hidden;
+    --gc-ag-vis-gloom: hidden;
+    --gc-ag-tail-dur: 2.6s;
+    --gc-ag-head-dur: 2.5s;
+
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 16px;
+    border-radius: 16px;
+    background: #121520;
+    border: 1px solid #262c40;
+    color: #e8ecf5;
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Segoe UI", sans-serif;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .gc-ag-card *,
+  .gc-ag-card *::before,
+  .gc-ag-card *::after {
+    box-sizing: border-box;
+  }
+
+  /* Pure-CSS hidden radio inputs */
+  .gc-ag-radio {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+    width: 0;
+    height: 0;
+    margin: 0;
+  }
+
+  /* Master SVG sprite host (zero layout footprint) */
+  .gc-ag-sprite {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  /* Header & Clickable Mood Tabs */
+  .gc-ag-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 12px;
+    margin-bottom: 12px;
+  }
+
+  .gc-ag-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .gc-ag-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #f4f6fc;
+  }
+
+  .gc-ag-badge {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(23, 153, 156, 0.16);
+    border: 1px solid rgba(40, 184, 186, 0.35);
+    color: #7ee4e6;
+  }
+
+  .gc-ag-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .gc-ag-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1.2;
+    cursor: pointer;
+    user-select: none;
+    background: #1a1f30;
+    border: 1px solid #2b324a;
+    color: #a4aec6;
+    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+  }
+
+  .gc-ag-tab:hover {
+    background: #222940;
+    color: #e4e9f7;
+    border-color: #3d4868;
+  }
+
+  /* CSS custom properties pierce <use> shadow trees cleanly */
+  #gc-ag-m-smug:checked ~ .gc-ag-body-wrap {
+    --gc-ag-op-smug: 1;
+    --gc-ag-op-typing: 0;
+    --gc-ag-op-flustered: 0;
+    --gc-ag-op-gloom: 0;
+    --gc-ag-vis-smug: visible;
+    --gc-ag-vis-typing: hidden;
+    --gc-ag-vis-flustered: hidden;
+    --gc-ag-vis-gloom: hidden;
+    --gc-ag-tail-dur: 2.6s;
+    --gc-ag-head-dur: 2.5s;
+  }
+
+  #gc-ag-m-typing:checked ~ .gc-ag-body-wrap {
+    --gc-ag-op-smug: 0;
+    --gc-ag-op-typing: 1;
+    --gc-ag-op-flustered: 0;
+    --gc-ag-op-gloom: 0;
+    --gc-ag-vis-smug: hidden;
+    --gc-ag-vis-typing: visible;
+    --gc-ag-vis-flustered: hidden;
+    --gc-ag-vis-gloom: hidden;
+    --gc-ag-tail-dur: 1.05s;
+    --gc-ag-head-dur: 0.44s;
+  }
+
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap {
+    --gc-ag-op-smug: 0;
+    --gc-ag-op-typing: 0;
+    --gc-ag-op-flustered: 1;
+    --gc-ag-op-gloom: 0;
+    --gc-ag-vis-smug: hidden;
+    --gc-ag-vis-typing: hidden;
+    --gc-ag-vis-flustered: visible;
+    --gc-ag-vis-gloom: hidden;
+    --gc-ag-tail-dur: 0.52s;
+    --gc-ag-head-dur: 0.34s;
+  }
+
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap {
+    --gc-ag-op-smug: 0;
+    --gc-ag-op-typing: 0;
+    --gc-ag-op-flustered: 0;
+    --gc-ag-op-gloom: 1;
+    --gc-ag-vis-smug: hidden;
+    --gc-ag-vis-typing: hidden;
+    --gc-ag-vis-flustered: hidden;
+    --gc-ag-vis-gloom: visible;
+    --gc-ag-tail-dur: 4.4s;
+    --gc-ag-head-dur: 3.6s;
+  }
+
+  /* Active Tab Styles */
+  #gc-ag-m-smug:checked ~ .gc-ag-header .gc-ag-tab-smug {
+    background: linear-gradient(135deg, rgba(255, 214, 133, 0.22), rgba(23, 153, 156, 0.28));
+    border-color: #ffd685;
+    color: #fff3d1;
+    box-shadow: 0 0 0 1px rgba(255, 214, 133, 0.22);
+  }
+
+  #gc-ag-m-typing:checked ~ .gc-ag-header .gc-ag-tab-typing {
+    background: linear-gradient(135deg, rgba(45, 163, 245, 0.24), rgba(23, 153, 156, 0.28));
+    border-color: #4eb6ff;
+    color: #dff3ff;
+    box-shadow: 0 0 0 1px rgba(78, 182, 255, 0.22);
+  }
+
+  #gc-ag-m-flustered:checked ~ .gc-ag-header .gc-ag-tab-flustered {
+    background: linear-gradient(135deg, rgba(255, 90, 138, 0.26), rgba(255, 210, 63, 0.2));
+    border-color: #ff6e98;
+    color: #ffe3ec;
+    box-shadow: 0 0 0 1px rgba(255, 110, 152, 0.22);
+  }
+
+  #gc-ag-m-gloom:checked ~ .gc-ag-header .gc-ag-tab-gloom {
+    background: linear-gradient(135deg, rgba(91, 126, 201, 0.28), rgba(55, 84, 158, 0.34));
+    border-color: #7c9ce6;
+    color: #dfe9ff;
+    box-shadow: 0 0 0 1px rgba(124, 156, 230, 0.22);
+  }
+
+  /* Live Dark Werkschaft Composer-Perch Stage */
+  .gc-ag-stage {
+    position: relative;
+    border-radius: 12px;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(23, 153, 156, 0.11), transparent 46%),
+      radial-gradient(circle at 82% 24%, rgba(255, 90, 138, 0.08), transparent 42%),
+      #0e111a;
+    border: 1px solid #23293d;
+    padding: 12px 16px 16px;
+    overflow: hidden;
+  }
+
+  .gc-ag-stage-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10.5px;
+    color: #6f7a96;
+    margin-bottom: 4px;
+  }
+
+  .gc-ag-stage-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #17999c;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  /* Perch lane perched right on top of the composer border */
+  .gc-ag-perch-lane {
+    position: relative;
+    height: 112px;
+    width: 100%;
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  .gc-ag-walker {
+    position: absolute;
+    bottom: -5px;
+    left: 16%;
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    will-change: transform;
+  }
+
+  #gc-ag-m-smug:checked ~ .gc-ag-body-wrap .gc-ag-walker {
+    animation: gc-ag-patrol-walk 11s ease-in-out infinite;
+  }
+
+  #gc-ag-m-typing:checked ~ .gc-ag-body-wrap .gc-ag-walker {
+    left: 22%;
+    animation: none;
+  }
+
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap .gc-ag-walker {
+    left: 22%;
+    animation: gc-ag-stage-hop 0.44s ease-in-out infinite;
+  }
+
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap .gc-ag-walker {
+    left: 22%;
+    animation: gc-ag-stage-shiver 0.22s linear infinite;
+  }
+
+  .gc-ag-stage-svg {
+    width: 106px;
+    height: 106px;
+    display: block;
+    overflow: visible;
+    filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.48));
+  }
+
+  /* Cheeky Korean Speech Bubble */
+  .gc-ag-bubble {
+    position: relative;
+    margin-bottom: 50px;
+    max-width: 290px;
+    padding: 7px 12px;
+    border-radius: 12px 12px 12px 4px;
+    background: #1e2436;
+    border: 1.5px solid #354060;
+    color: #f1f4fc;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35);
+    white-space: nowrap;
+  }
+
+  .gc-ag-bubble::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    bottom: 10px;
+    width: 10px;
+    height: 10px;
+    background: #1e2436;
+    border-left: 1.5px solid #354060;
+    border-bottom: 1.5px solid #354060;
+    transform: rotate(45deg);
+  }
+
+  .gc-ag-line { display: none; }
+
+  #gc-ag-m-smug:checked ~ .gc-ag-body-wrap .gc-ag-line-smug,
+  #gc-ag-m-typing:checked ~ .gc-ag-body-wrap .gc-ag-line-typing,
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap .gc-ag-line-flustered,
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap .gc-ag-line-gloom {
+    display: inline;
+  }
+
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap .gc-ag-bubble,
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap .gc-ag-bubble::before {
+    border-color: #ff6e98;
+    background: #281c2b;
+  }
+
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap .gc-ag-bubble,
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap .gc-ag-bubble::before {
+    border-color: #556ca8;
+    background: #171d2e;
+    color: #b9c7e6;
+  }
+
+  /* Dark Werkschaft Chat Composer Bar */
+  .gc-ag-composer {
+    position: relative;
+    z-index: 1;
+    border-radius: 12px;
+    background: #171b28;
+    border: 1.5px solid #303954;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 8px 22px rgba(0, 0, 0, 0.35);
+    padding: 12px 14px 10px;
+  }
+
+  .gc-ag-composer-input {
+    font-size: 12.5px;
+    color: #7c87a4;
+    margin-bottom: 10px;
+    min-height: 20px;
+  }
+
+  .gc-ag-composer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #242b40;
+  }
+
+  .gc-ag-composer-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .gc-ag-composer-chip {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #8f9bb8;
+    background: #202639;
+    border: 1px solid #2e3650;
+    border-radius: 6px;
+    padding: 2px 7px;
+  }
+
+  .gc-ag-composer-send {
+    font-size: 11px;
+    font-weight: 700;
+    color: #0e131d;
+    background: #ffd685;
+    border-radius: 7px;
+    padding: 4px 11px;
+    letter-spacing: -0.01em;
+  }
+
+  /* Compact Size & Theme Inspection Strip (fits cleanly 650–800px with zero clipping) */
+  .gc-ag-strip-wrap {
+    margin-top: 14px;
+  }
+
+  .gc-ag-strip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 11px;
+    color: #8793b0;
+  }
+
+  .gc-ag-strip-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .gc-ag-theme-panel {
+    border-radius: 12px;
+    padding: 10px 12px 11px;
+    border: 1px solid #262e45;
+    min-width: 0;
+  }
+
+  .gc-ag-theme-dark {
+    background: #161925;
+    color: #b7c1da;
+  }
+
+  .gc-ag-theme-light {
+    background: #FAF8F4;
+    border-color: #dfd9cc;
+    color: #4c4640;
+  }
+
+  .gc-ag-theme-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    margin-bottom: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    opacity: 0.85;
+  }
+
+  .gc-ag-chips-layout {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .gc-ag-chips-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex: 1 1 auto;
+  }
+
+  .gc-ag-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .gc-ag-chip-box {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    border-radius: 10px;
+    padding: 3px;
+  }
+
+  .gc-ag-theme-dark .gc-ag-chip-box {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px dashed rgba(255, 255, 255, 0.09);
+  }
+
+  .gc-ag-theme-light .gc-ag-chip-box {
+    background: rgba(42, 30, 36, 0.03);
+    border: 1px dashed rgba(42, 30, 36, 0.12);
+  }
+
+  .gc-ag-chip-cap {
+    font-size: 10px;
+    font-weight: 600;
+    opacity: 0.8;
+    white-space: nowrap;
+  }
+
+  .gc-ag-sz-180 { width: 180px; height: 180px; display: block; overflow: visible; }
+  .gc-ag-sz-96  { width: 96px;  height: 96px;  display: block; overflow: visible; }
+  .gc-ag-sz-64  { width: 64px;  height: 64px;  display: block; overflow: visible; }
+
+  /* ============================================================
+     MODULAR EXPRESSION SLOTS & CONTINUOUS 2D BONE ANIMATIONS
+     ============================================================ */
+  .gc-ag-layer-smug      { opacity: var(--gc-ag-op-smug, 1);      visibility: var(--gc-ag-vis-smug, visible); }
+  .gc-ag-layer-typing    { opacity: var(--gc-ag-op-typing, 0);    visibility: var(--gc-ag-vis-typing, hidden); }
+  .gc-ag-layer-flustered { opacity: var(--gc-ag-op-flustered, 0); visibility: var(--gc-ag-vis-flustered, hidden); }
+  .gc-ag-layer-gloom     { opacity: var(--gc-ag-op-gloom, 0);     visibility: var(--gc-ag-vis-gloom, hidden); }
+
+  /* Bone 0: Root breathing squash & stretch */
+  .gc-ag-root {
+    transform-origin: 170px 324px;
+    animation: gc-ag-breathe 2.6s ease-in-out infinite;
+  }
+
+  /* Mood-specific macro rig dynamics on outer wrapper */
+  #gc-ag-m-typing:checked ~ .gc-ag-body-wrap .gc-ag-svg-mood-wrap {
+    transform-origin: 50% 95%;
+    animation: gc-ag-typing-bob 0.34s ease-in-out infinite;
+  }
+
+  #gc-ag-m-flustered:checked ~ .gc-ag-body-wrap .gc-ag-svg-mood-wrap {
+    transform-origin: 50% 95%;
+    animation: gc-ag-fluster-jolt 0.32s ease-in-out infinite;
+  }
+
+  #gc-ag-m-gloom:checked ~ .gc-ag-body-wrap .gc-ag-svg-mood-wrap {
+    transform-origin: 50% 95%;
+    animation: gc-ag-gloom-shiver 0.22s linear infinite;
+  }
+
+  /* Bone 1 & 2: Independent delayed secondary twin-tail sway */
+  .gc-ag-tail-l {
+    transform-origin: 106px 64px;
+    animation: gc-ag-sway-l var(--gc-ag-tail-dur, 2.6s) ease-in-out infinite;
+  }
+
+  .gc-ag-tail-r {
+    transform-origin: 234px 60px;
+    animation: gc-ag-sway-r var(--gc-ag-tail-dur, 2.6s) ease-in-out -0.48s infinite;
+  }
+
+  /* Bone 3: Body subtle sway */
+  .gc-ag-body {
+    transform-origin: 170px 236px;
+    animation: gc-ag-body-sway 2.6s ease-in-out infinite;
+  }
+
+  /* Bone 4: Head bob & tilt */
+  .gc-ag-head {
+    transform-origin: 170px 162px;
+    animation: gc-ag-head-bob var(--gc-ag-head-dur, 2.5s) ease-in-out infinite;
+  }
+
+  /* Continuous Ocular Animations (clipped iris + pupil + highlight sub-groups) */
+  .gc-ag-iris-smug {
+    animation: gc-ag-eye-roll-smug 6.4s ease-in-out infinite;
+  }
+
+  .gc-ag-lid-smug-l {
+    transform-origin: 136px 109px;
+    animation: gc-ag-eyelid-shut 4.8s ease-in-out infinite;
+  }
+
+  .gc-ag-lid-smug-r {
+    transform-origin: 204px 100px;
+    animation: gc-ag-eyelid-shut 4.8s ease-in-out infinite;
+  }
+
+  .gc-ag-brows-smug-anim {
+    transform-origin: 170px 95px;
+    animation: gc-ag-brow-cock 6.4s ease-in-out infinite;
+  }
+
+  .gc-ag-iris-typing {
+    animation: gc-ag-eye-scan 0.9s ease-in-out infinite;
+  }
+
+  .gc-ag-iris-flustered {
+    animation: gc-ag-pupil-tremble 0.16s linear infinite;
+  }
+
+  .gc-ag-mouth-flustered-anim {
+    transform-origin: 170px 147px;
+    animation: gc-ag-mouth-panic 0.24s ease-in-out infinite;
+  }
+
+  .gc-ag-iris-gloom {
+    animation: gc-ag-eye-droop 3.8s ease-in-out infinite;
+  }
+
+  .gc-ag-sweat-anim {
+    transform-origin: 170px 144px;
+    animation: gc-ag-sweat-pulse 1.3s ease-in-out infinite;
+  }
+
+  /* Pose-specific limb & prop animations */
+  .gc-ag-hand-tap-l {
+    transform-origin: 146px 212px;
+    animation: gc-ag-tap-l 0.17s ease-in-out infinite;
+  }
+
+  .gc-ag-hand-tap-r {
+    transform-origin: 194px 212px;
+    animation: gc-ag-tap-r 0.17s ease-in-out -0.085s infinite;
+  }
+
+  .gc-ag-type-fx {
+    transform-origin: 170px 220px;
+    animation: gc-ag-fx-jitter 0.16s steps(2, end) infinite;
+  }
+
+  .gc-ag-fluster-hands {
+    transform-origin: 170px 194px;
+    animation: gc-ag-hand-tremble 0.14s linear infinite;
+  }
+
+  .gc-ag-shock-fx {
+    transform-origin: 170px 42px;
+    animation: gc-ag-shock-pulse 0.44s ease-in-out infinite;
+  }
+
+  .gc-ag-smug-fx {
+    transform-origin: 64px 52px;
+    animation: gc-ag-smug-pop 2.2s ease-in-out infinite;
+  }
+
+  .gc-ag-gloom-spin {
+    transform-origin: 294px 36px;
+    animation: gc-ag-cloud-spin 1.9s linear infinite;
+  }
+
+  /* Keyframes */
+  @keyframes gc-ag-patrol-walk {
+    0%   { transform: translateX(0px) translateY(0px); }
+    10%  { transform: translateX(34px) translateY(-2.5px); }
+    20%  { transform: translateX(68px) translateY(0px); }
+    30%  { transform: translateX(102px) translateY(-2.5px); }
+    40%  { transform: translateX(136px) translateY(0px); }
+    50%  { transform: translateX(152px) translateY(-1.5px); }
+    60%  { transform: translateX(116px) translateY(-2.5px); }
+    70%  { transform: translateX(78px) translateY(0px); }
+    80%  { transform: translateX(40px) translateY(-2.5px); }
+    90%  { transform: translateX(10px) translateY(0px); }
+    100% { transform: translateX(0px) translateY(0px); }
+  }
+
+  @keyframes gc-ag-stage-hop {
+    0%, 100% { transform: translateY(0px); }
+    45%      { transform: translateY(-4px); }
+  }
+
+  @keyframes gc-ag-stage-shiver {
+    0%, 100% { transform: translateX(0px); }
+    25%      { transform: translateX(-1.3px); }
+    75%      { transform: translateX(1.3px); }
+  }
+
+  @keyframes gc-ag-breathe {
+    0%, 100% { transform: scaleX(1) scaleY(1); }
+    50%      { transform: scaleX(1.015) scaleY(0.985); }
+  }
+
+  @keyframes gc-ag-typing-bob {
+    0%, 100% { transform: translateY(0px) scaleY(1); }
+    50%      { transform: translateY(1.8px) scaleY(0.984); }
+  }
+
+  @keyframes gc-ag-fluster-jolt {
+    0%, 100% { transform: translateY(0px) scaleX(1) scaleY(1); }
+    40%      { transform: translateY(-3px) scaleX(0.985) scaleY(1.02); }
+    75%      { transform: translateY(0.5px) scaleX(1.014) scaleY(0.986); }
+  }
+
+  @keyframes gc-ag-gloom-shiver {
+    0%, 100% { transform: translateX(0px) translateY(2px) scaleY(0.975); }
+    33%      { transform: translateX(-1.3px) translateY(2.4px) scaleY(0.972); }
+    66%      { transform: translateX(1.3px) translateY(1.8px) scaleY(0.976); }
+  }
+
+  @keyframes gc-ag-sway-l {
+    0%, 100% { transform: rotate(0deg); }
+    35%      { transform: rotate(4.2deg); }
+    70%      { transform: rotate(-2.8deg); }
+  }
+
+  @keyframes gc-ag-sway-r {
+    0%, 100% { transform: rotate(0deg); }
+    35%      { transform: rotate(-4.5deg); }
+    70%      { transform: rotate(2.6deg); }
+  }
+
+  @keyframes gc-ag-head-bob {
+    0%, 100% { transform: translateY(0px) rotate(-1.2deg); }
+    50%      { transform: translateY(2.2px) rotate(1.3deg); }
+  }
+
+  @keyframes gc-ag-body-sway {
+    0%, 100% { transform: rotate(0deg); }
+    50%      { transform: rotate(0.7deg); }
+  }
+
+  /* Continuous smug eye-rolling / cheeky glancing side-to-side */
+  @keyframes gc-ag-eye-roll-smug {
+    0%, 24%  { transform: translate(3.5px, 0.5px); }
+    34%      { transform: translate(0px, -2.8px); }
+    46%, 64% { transform: translate(-5.5px, 0.5px); }
+    74%      { transform: translate(-1px, -2.5px); }
+    84%, 100%{ transform: translate(3.5px, 0.5px); }
+  }
+
+  /* Smooth continuous eyelid shutter (scaleY transform, not opacity frame pop!) */
+  @keyframes gc-ag-eyelid-shut {
+    0%, 87%, 95%, 100% { transform: scaleY(0); }
+    90.5%, 92%         { transform: scaleY(1); }
+  }
+
+  @keyframes gc-ag-brow-cock {
+    0%, 40%, 100% { transform: translateY(0px) rotate(0deg); }
+    55%, 70%      { transform: translateY(-1.5px) rotate(-1.8deg); }
+  }
+
+  /* Continuous rapid left-right code scanning in typing mode */
+  @keyframes gc-ag-eye-scan {
+    0%   { transform: translate(-4px, 0.5px); }
+    35%  { transform: translate(4.5px, 0.5px); }
+    50%  { transform: translate(4.5px, -0.5px); }
+    85%  { transform: translate(-4px, -0.5px); }
+    100% { transform: translate(-4px, 0.5px); }
+  }
+
+  /* Continuous trembling pinpoint pupils in flustered mode */
+  @keyframes gc-ag-pupil-tremble {
+    0%   { transform: translate(0px, 0px); }
+    25%  { transform: translate(-1.3px, 0.9px); }
+    50%  { transform: translate(1.3px, -0.8px); }
+    75%  { transform: translate(-0.8px, -1.1px); }
+    100% { transform: translate(0.9px, 0.7px); }
+  }
+
+  @keyframes gc-ag-mouth-panic {
+    0%, 100% { transform: scaleX(1) scaleY(1); }
+    50%      { transform: scaleX(1.06) scaleY(0.92); }
+  }
+
+  /* Slow lifeless ocular droop/drift in gloom mode */
+  @keyframes gc-ag-eye-droop {
+    0%, 100% { transform: translate(0px, 0px); }
+    45%      { transform: translate(-2.2px, 1.4px); }
+    75%      { transform: translate(1.8px, 1.8px); }
+  }
+
+  @keyframes gc-ag-sweat-pulse {
+    0%, 100% { transform: translateY(0px); }
+    60%      { transform: translateY(2.2px); }
+  }
+
+  @keyframes gc-ag-tap-l {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    50%      { transform: translateY(-5px) rotate(-5deg); }
+  }
+
+  @keyframes gc-ag-tap-r {
+    0%, 100% { transform: translateY(0px) rotate(0deg); }
+    50%      { transform: translateY(-5px) rotate(5deg); }
+  }
+
+  @keyframes gc-ag-fx-jitter {
+    0%   { transform: translate(0px, 0px); opacity: 0.95; }
+    50%  { transform: translate(1.2px, -1.2px); opacity: 0.65; }
+    100% { transform: translate(-1px, 0.8px); opacity: 0.95; }
+  }
+
+  @keyframes gc-ag-hand-tremble {
+    0%, 100% { transform: translate(0px, 0px); }
+    25%      { transform: translate(-1.8px, -1px); }
+    50%      { transform: translate(1.8px, 1px); }
+    75%      { transform: translate(-1.2px, 1.2px); }
+  }
+
+  @keyframes gc-ag-shock-pulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.08); }
+  }
+
+  @keyframes gc-ag-smug-pop {
+    0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.96; }
+    50%      { transform: scale(1.07) rotate(-3deg); opacity: 1; }
+  }
+
+  @keyframes gc-ag-cloud-spin {
+    0%   { transform: rotate(0deg) scale(1); }
+    50%  { transform: rotate(180deg) scale(1.05); }
+    100% { transform: rotate(360deg) scale(1); }
+  }
+
+  @media (max-width: 680px) {
+    .gc-ag-strip-grid {
+      grid-template-columns: 1fr;
+    }
+    .gc-ag-bubble {
+      white-space: normal;
+      max-width: 195px;
+    }
+  }
+</style>
+
+<div class="gc-ag-card">
+  <!-- Pure CSS Mood State Radios -->
+  <input class="gc-ag-radio" type="radio" name="gc-ag-mood" id="gc-ag-m-smug" checked>
+  <input class="gc-ag-radio" type="radio" name="gc-ag-mood" id="gc-ag-m-typing">
+  <input class="gc-ag-radio" type="radio" name="gc-ag-mood" id="gc-ag-m-flustered">
+  <input class="gc-ag-radio" type="radio" name="gc-ag-mood" id="gc-ag-m-gloom">
+
+  <!-- Shared Master SVG Rig Definition (<use> source) -->
+  <svg class="gc-ag-sprite" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340" aria-hidden="true">
+    <defs>
+      <!-- Twin-tail Golden Blonde -> Coral -> Hot-Pink Gradients -->
+      <linearGradient id="gc-ag-grad-tail-l" x1="56%" y1="16%" x2="36%" y2="96%">
+        <stop offset="0%" stop-color="#ffd685"/>
+        <stop offset="54%" stop-color="#ffd17d"/>
+        <stop offset="76%" stop-color="#ff9385"/>
+        <stop offset="100%" stop-color="#ff5a8a"/>
+      </linearGradient>
+      <linearGradient id="gc-ag-grad-tail-l-sh" x1="54%" y1="14%" x2="35%" y2="96%">
+        <stop offset="0%" stop-color="#f0af58"/>
+        <stop offset="54%" stop-color="#eca652"/>
+        <stop offset="78%" stop-color="#eb737b"/>
+        <stop offset="100%" stop-color="#d93f70"/>
+      </linearGradient>
+      <linearGradient id="gc-ag-grad-tail-r" x1="44%" y1="16%" x2="64%" y2="96%">
+        <stop offset="0%" stop-color="#ffd685"/>
+        <stop offset="54%" stop-color="#ffd17d"/>
+        <stop offset="76%" stop-color="#ff9385"/>
+        <stop offset="100%" stop-color="#ff5a8a"/>
+      </linearGradient>
+      <linearGradient id="gc-ag-grad-tail-r-sh" x1="46%" y1="14%" x2="65%" y2="96%">
+        <stop offset="0%" stop-color="#f0af58"/>
+        <stop offset="54%" stop-color="#eca652"/>
+        <stop offset="78%" stop-color="#eb737b"/>
+        <stop offset="100%" stop-color="#d93f70"/>
+      </linearGradient>
+      <!-- Gloom Vertical Dread Wash -->
+      <linearGradient id="gc-ag-grad-dread" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#3f62ba" stop-opacity="0.74"/>
+        <stop offset="58%" stop-color="#5c82d6" stop-opacity="0.48"/>
+        <stop offset="100%" stop-color="#6b90de" stop-opacity="0"/>
+      </linearGradient>
+      <!-- Bright Cheeky Blue Cel Iris Gradient -->
+      <linearGradient id="gc-ag-grad-iris" x1="0%" y1="0%" x2="0%" y2="100%">
+        <stop offset="0%" stop-color="#0d4da4"/>
+        <stop offset="44%" stop-color="#1e88e6"/>
+        <stop offset="78%" stop-color="#33a9f8"/>
+        <stop offset="100%" stop-color="#78dbff"/>
+      </linearGradient>
+
+      <!-- Sclera & Face Clip Paths (enable true continuous iris/pupil sliding & rolling!) -->
+      <clipPath id="gc-ag-clip-face">
+        <path d="M105,94 C101,130 118,162 170,164 C222,162 239,130 235,94 C232,56 206,44 170,44 C134,44 108,56 105,94 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-smug-l">
+        <path d="M115,112 L158,115 C159,129 149,139 136,139 C123,139 114,128 115,112 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-smug-r">
+        <path d="M180,111 L227,100 C229,119 219,134 203,135 C189,136 180,126 180,111 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-type-l">
+        <path d="M118,111 C132,111 151,116 158,128 C156,141 146,147 134,146 C120,145 114,129 118,111 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-type-r">
+        <path d="M222,111 C208,111 189,116 182,128 C184,141 194,147 206,146 C220,145 226,129 222,111 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-flus-l">
+        <circle cx="137" cy="124" r="20"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-flus-r">
+        <circle cx="203" cy="124" r="20"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-gloom-l">
+        <path d="M116,122 L159,122 C158,135 149,140 137,140 C125,140 117,134 116,122 Z"/>
+      </clipPath>
+      <clipPath id="gc-ag-clip-eye-gloom-r">
+        <path d="M181,122 L224,122 C223,134 215,140 203,140 C191,140 182,135 181,122 Z"/>
+      </clipPath>
+
+      <!-- ============================================================
+           MASTER 2D-RIGGED GEM-CHAN CHIBI (1.8-HEAD GREMLIN)
+           Modular Bone Hierarchy + Swappable Facial Expression Slots
+           ============================================================ -->
+      <g id="gc-ag-rig" stroke-linecap="round" stroke-linejoin="round">
+        <g class="gc-ag-root">
+
+          <!-- ========== BONE 1: LEFT TWIN-TAIL (independent sway) ========== -->
+          <g class="gc-ag-tail-l">
+            <path d="M101,66 C76,77 56,110 44,139 C38,154 43,166 53,162 C61,159 64,145 71,132 Z"
+                  fill="#ffd685" stroke="#2a1e24" stroke-width="5.3"/>
+            <path d="M110,58 C90,49 70,63 66,90 C62,116 41,145 36,172 C33,185 43,192 52,184 C57,179 59,171 62,167 C58,186 60,204 54,209 C66,213 79,203 81,185 C86,191 94,191 98,184 C91,176 89,160 95,141 C102,120 113,95 115,74 Z"
+                  fill="url(#gc-ag-grad-tail-l)" stroke="#2a1e24" stroke-width="5.3"/>
+            <path d="M106,74 C101,105 86,133 78,160 C74,176 81,188 93,185 C88,176 86,160 93,141 C100,120 111,96 113,74 Z"
+                  fill="url(#gc-ag-grad-tail-l-sh)" stroke="none"/>
+            <path d="M79,98 C70,120 60,147 58,169" fill="none" stroke="#2a1e24" stroke-width="3.2"/>
+            <path d="M94,110 C88,131 80,153 79,177" fill="none" stroke="#2a1e24" stroke-width="2.8"/>
+            <path d="M80,71 C74,80 72,94 73,102" fill="none" stroke="#fff9ec" stroke-width="4.4"/>
+          </g>
+
+          <!-- ========== BONE 2: RIGHT TWIN-TAIL (delayed independent sway) ========== -->
+          <g class="gc-ag-tail-r">
+            <path d="M239,62 C264,73 284,106 296,135 C302,150 297,162 287,158 C279,155 276,141 269,128 Z"
+                  fill="#ffd685" stroke="#2a1e24" stroke-width="5.3"/>
+            <path d="M230,54 C250,45 270,59 274,86 C278,112 299,141 304,168 C307,181 297,188 288,180 C283,175 281,167 278,163 C282,182 280,200 286,205 C274,209 261,199 259,181 C254,187 246,187 242,180 C249,172 251,156 245,137 C238,116 227,91 225,70 Z"
+                  fill="url(#gc-ag-grad-tail-r)" stroke="#2a1e24" stroke-width="5.3"/>
+            <path d="M234,70 C239,101 254,129 262,156 C266,172 259,184 247,181 C252,172 254,156 247,137 C240,116 229,92 227,70 Z"
+                  fill="url(#gc-ag-grad-tail-r-sh)" stroke="none"/>
+            <path d="M261,94 C270,116 280,143 282,165" fill="none" stroke="#2a1e24" stroke-width="3.2"/>
+            <path d="M246,106 C252,127 260,149 261,173" fill="none" stroke="#2a1e24" stroke-width="2.8"/>
+            <path d="M260,67 C266,76 268,90 267,98" fill="none" stroke="#fff9ec" stroke-width="4.4"/>
+          </g>
+
+          <!-- Back hair neck curtain -->
+          <path d="M108,120 C104,152 114,174 130,178 L210,178 C226,174 236,152 232,120 Z"
+                fill="#e8a450" stroke="#2a1e24" stroke-width="5"/>
+
+          <!-- ========== BONE 3: BODY (LEGS, BLOUSE, SKIRT, POSE ARMS) ========== -->
+          <g class="gc-ag-body">
+
+            <!-- LEGS (COMPACT CHIBI WIDE POWER STANCE) -->
+            <!-- Left Leg -->
+            <path d="M131,234 C127,253 116,270 113,288 L138,290 C143,272 154,255 160,237 Z"
+                  fill="#54403d" stroke="#2a1e24" stroke-width="5.2"/>
+            <path d="M148,238 C143,255 134,271 130,287 L138,288 C143,272 153,255 158,238 Z"
+                  fill="#3f2f2d"/>
+            <path d="M111,283 C109,291 109,299 111,307 L139,307 C141,299 141,291 139,284 C130,286 120,286 111,283 Z"
+                  fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+            <path d="M114,295 C122,297 130,297 137,294" fill="none" stroke="#dad6e2" stroke-width="3"/>
+            <path d="M106,302 C100,307 99,317 101,323 C111,327 137,327 145,321 C147,315 145,306 139,301 C130,305 115,305 106,302 Z"
+                  fill="#29262c" stroke="#2a1e24" stroke-width="5.2"/>
+            <path d="M101,318 C112,322 136,322 145,317 L145,322 C136,327 112,327 101,323 Z"
+                  fill="#17151a" stroke="#2a1e24" stroke-width="2.6"/>
+            <path d="M109,309 C119,311 131,311 140,308" fill="none" stroke="#4a4650" stroke-width="2.8"/>
+            <ellipse cx="114" cy="312" rx="4.8" ry="2.3" transform="rotate(-16 114 312)" fill="#ffffff"/>
+            <circle cx="109" cy="316.5" r="1.7" fill="#ffffff"/>
+
+            <!-- Right Leg -->
+            <path d="M209,234 C213,253 224,270 227,288 L202,290 C197,272 186,255 180,237 Z"
+                  fill="#54403d" stroke="#2a1e24" stroke-width="5.2"/>
+            <path d="M192,238 C197,255 206,271 210,287 L202,288 C197,272 187,255 182,238 Z"
+                  fill="#3f2f2d"/>
+            <path d="M229,283 C231,291 231,299 229,307 L201,307 C199,299 199,291 201,284 C210,286 220,286 229,283 Z"
+                  fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+            <path d="M226,295 C218,297 210,297 203,294" fill="none" stroke="#dad6e2" stroke-width="3"/>
+            <path d="M234,302 C240,307 241,317 239,323 C229,327 203,327 195,321 C193,315 195,306 201,301 C210,305 225,305 234,302 Z"
+                  fill="#29262c" stroke="#2a1e24" stroke-width="5.2"/>
+            <path d="M239,318 C228,322 204,322 195,317 L195,322 C204,327 228,327 239,323 Z"
+                  fill="#17151a" stroke="#2a1e24" stroke-width="2.6"/>
+            <path d="M231,309 C221,311 209,311 200,308" fill="none" stroke="#4a4650" stroke-width="2.8"/>
+            <ellipse cx="208" cy="312" rx="4.8" ry="2.3" transform="rotate(-14 208 312)" fill="#ffffff"/>
+            <circle cx="203" cy="316.5" r="1.7" fill="#ffffff"/>
+
+            <!-- Under-skirt shadow arch -->
+            <path d="M104,237 C130,252 210,252 236,237 C226,250 199,256 170,256 C141,256 114,250 104,237 Z"
+                  fill="#1b1824"/>
+
+            <!-- POSE ARMS: GLOOM (drooped sleeves behind skirt) -->
+            <g class="gc-ag-layer-gloom">
+              <path d="M137,169 C121,175 113,198 112,222 L126,224 C128,206 134,193 142,185 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+              <path d="M113,220 C112,227 116,232 121,231 C125,230 126,226 125,221 Z"
+                    fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+              <path d="M203,169 C219,175 227,198 228,222 L214,224 C212,206 206,193 198,185 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+              <path d="M227,220 C228,227 224,232 219,231 C215,230 214,226 215,221 Z"
+                    fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+            </g>
+
+            <!-- POSE ARMS: SMUG (Concept 3 akimbo hands on hips!) -->
+            <g class="gc-ag-layer-smug">
+              <path d="M139,166 C118,168 100,179 101,195 C102,207 117,211 132,206 L138,192 C130,193 124,191 123,187 C126,182 133,179 141,177 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M105,196 C110,203 120,206 131,202" fill="none" stroke="#e2dfec" stroke-width="3.2"/>
+              <path d="M124,192 L129,206" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <circle cx="119" cy="199" r="2.3" fill="#2a1e24"/>
+              <path d="M131,194 C139,193 145,198 143,205 C139,208 131,208 127,204 Z"
+                    fill="#fff1e6" stroke="#2a1e24" stroke-width="4.4"/>
+
+              <path d="M201,166 C222,168 240,179 239,195 C238,207 223,211 208,206 L202,192 C210,193 216,191 217,187 C214,182 207,179 199,177 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M235,196 C230,203 220,206 209,202" fill="none" stroke="#e2dfec" stroke-width="3.2"/>
+              <path d="M216,192 L211,206" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <circle cx="221" cy="199" r="2.3" fill="#2a1e24"/>
+              <path d="M209,194 C201,193 195,198 197,205 C201,208 209,208 213,204 Z"
+                    fill="#fff1e6" stroke="#2a1e24" stroke-width="4.4"/>
+            </g>
+
+            <!-- WHITE COLLARED BLOUSE TORSO -->
+            <path d="M140,163 L200,163 L206,203 L134,203 Z"
+                  fill="#ffffff" stroke="#2a1e24" stroke-width="5.2"/>
+            <path d="M141,165 L150,165 L147,200 L137,200 Z" fill="#e6e3ef"/>
+            <path d="M199,165 L190,165 L193,200 L203,200 Z" fill="#e6e3ef"/>
+            <line x1="170" y1="170" x2="170" y2="199" stroke="#2a1e24" stroke-width="2.4"/>
+            <circle cx="170" cy="185" r="2.3" fill="#2a1e24"/>
+            <circle cx="170" cy="193.5" r="2.3" fill="#2a1e24"/>
+
+            <!-- NAVY SUSPENDER STRAPS -->
+            <path d="M147,162 C145,174 143,187 142,200 L151,200 C152,187 154,174 156,162 Z"
+                  fill="#2b3456" stroke="#2a1e24" stroke-width="4.4"/>
+            <path d="M193,162 C195,174 197,187 198,200 L189,200 C188,187 186,174 184,162 Z"
+                  fill="#2b3456" stroke="#2a1e24" stroke-width="4.4"/>
+
+            <!-- SHIRT COLLAR & NECK -->
+            <path d="M159,156 L181,156 L179,166 L161,166 Z" fill="#f5d2be"/>
+            <path d="M153,159 L170,171 L151,174 Z" fill="#ffffff" stroke="#2a1e24" stroke-width="4.2"/>
+            <path d="M187,159 L170,171 L189,174 Z" fill="#ffffff" stroke="#2a1e24" stroke-width="4.2"/>
+
+            <!-- PLUMP TEAL NECK BOW -->
+            <g>
+              <path d="M167,173 L158,191 L168,188 L170,175 Z" fill="#0e7075" stroke="#2a1e24" stroke-width="3.6"/>
+              <path d="M173,173 L182,191 L172,188 L170,175 Z" fill="#0e7075" stroke="#2a1e24" stroke-width="3.6"/>
+              <path d="M168,171 C157,164 149,171 153,180 C156,185 165,180 168,175 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="3.8"/>
+              <path d="M172,171 C183,164 191,171 187,180 C184,185 175,180 172,175 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="3.8"/>
+              <ellipse cx="170" cy="173" rx="4.8" ry="4.2" fill="#22adb0" stroke="#2a1e24" stroke-width="3.4"/>
+            </g>
+
+            <!-- NAVY PLEATED SUSPENDER SKIRT -->
+            <g>
+              <path d="M134,197 L206,197 C219,211 235,224 244,237 C222,249 195,253 170,253 C145,253 118,249 96,237 C105,224 121,211 134,197 Z"
+                    fill="#2b3456" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M134,205 L99,236 C109,242 118,245 127,247 L146,205 Z" fill="#1e2642"/>
+              <path d="M206,205 L241,236 C231,242 222,245 213,247 L194,205 Z" fill="#1e2642"/>
+              <!-- White & Coral-Red Hem Stripes -->
+              <path d="M104,232 C123,243 147,247 170,247 C193,247 217,243 236,232"
+                    fill="none" stroke="#ffffff" stroke-width="4.4"/>
+              <path d="M101,236.5 C121,247.5 146,251.2 170,251.2 C194,251.2 219,247.5 239,236.5"
+                    fill="none" stroke="#ef5975" stroke-width="3.6"/>
+              <!-- Crisp Pleat Lines -->
+              <path d="M148,205 L124,247" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <path d="M161,206 L152,251" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <path d="M179,206 L188,251" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <path d="M192,205 L216,247" fill="none" stroke="#2a1e24" stroke-width="3.4"/>
+              <!-- Outer hem re-stroke -->
+              <path d="M96,237 C118,249 145,253 170,253 C195,253 222,249 244,237"
+                    fill="none" stroke="#2a1e24" stroke-width="5"/>
+              <!-- Waistband & Gold Suspender Buttons -->
+              <path d="M133,196 C154,200 186,200 207,196 L209,206 C186,210 154,210 131,206 Z"
+                    fill="#2b3456" stroke="#2a1e24" stroke-width="4.4"/>
+              <circle cx="146" cy="201" r="6.5" fill="#f6c445" stroke="#2a1e24" stroke-width="3.6"/>
+              <circle cx="144.2" cy="199.2" r="1.8" fill="#fff6c7"/>
+              <circle cx="194" cy="201" r="6.5" fill="#f6c445" stroke="#2a1e24" stroke-width="3.6"/>
+              <circle cx="192.2" cy="199.2" r="1.8" fill="#fff6c7"/>
+            </g>
+
+            <!-- POSE 2: TYPING ARMS + MINI LAPTOP + DARK-SAFE MOTION LINES -->
+            <g class="gc-ag-layer-typing">
+              <path d="M139,168 C120,174 113,194 121,209 L141,208 C138,198 140,188 146,182 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+              <path d="M201,168 C220,174 227,194 219,209 L199,208 C202,198 200,188 194,182 Z"
+                    fill="#ffffff" stroke="#2a1e24" stroke-width="5"/>
+              <!-- Rapidly alternating curled typing hands -->
+              <g class="gc-ag-hand-tap-l">
+                <path d="M128,205 C131,197 144,196 151,201 C156,205 156,215 148,216 C142,217 131,215 128,205 Z"
+                      fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+                <path d="M139,206 L140,214 M146,206 L147,214" stroke="#2a1e24" stroke-width="2.6"/>
+              </g>
+              <g class="gc-ag-hand-tap-r">
+                <path d="M212,205 C209,197 196,196 189,201 C184,205 184,215 192,216 C198,217 209,215 212,205 Z"
+                      fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+                <path d="M201,206 L200,214 M194,206 L193,214" stroke="#2a1e24" stroke-width="2.6"/>
+              </g>
+              <!-- Mini Sleek Grey Laptop with Blue Triangle Emblem -->
+              <g>
+                <path d="M221,239 L243,239 L237,255 L217,255 Z"
+                      fill="#757d8f" stroke="#2a1e24" stroke-width="4.4"/>
+                <path d="M111,212 L229,212 L221,255 L119,255 Z"
+                      fill="#8d95a8" stroke="#2a1e24" stroke-width="5"/>
+                <line x1="116" y1="217" x2="224" y2="217" stroke="#b3bbcd" stroke-width="2.6"/>
+                <path d="M121,248 L219,248 L220,253 L120,253 Z" fill="#6c7487"/>
+                <polygon points="159,225 181,225 170,243" fill="#2da3f5" stroke="#ffffff" stroke-width="2.2"/>
+                <polygon points="165,229 175,229 170,237" fill="#d9f3ff"/>
+              </g>
+              <!-- Rapid Comic Vibration Arcs (with subtle light halo for dark-theme legibility) -->
+              <g class="gc-ag-type-fx" fill="none">
+                <g stroke="#f4f7ff" stroke-opacity="0.45" stroke-width="5.6">
+                  <path d="M104,193 C98,199 98,209 103,215"/>
+                  <path d="M96,198 C91,203 91,211 95,216"/>
+                  <path d="M236,193 C242,199 242,209 237,215"/>
+                  <path d="M244,198 C249,203 249,211 245,216"/>
+                </g>
+                <g stroke="#2a1e24" stroke-width="3">
+                  <path d="M104,193 C98,199 98,209 103,215"/>
+                  <path d="M96,198 C91,203 91,211 95,216"/>
+                  <path d="M236,193 C242,199 242,209 237,215"/>
+                  <path d="M244,198 C249,203 249,211 245,216"/>
+                </g>
+              </g>
+            </g>
+
+            <!-- POSE 3: FLUSTERED TREMBLING RAISED HANDS (Concept 4 bottom-left) -->
+            <g class="gc-ag-layer-flustered">
+              <g class="gc-ag-fluster-hands">
+                <path d="M139,168 C124,174 119,193 126,205 L145,200 C142,192 142,183 145,177 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="4.8"/>
+                <path d="M137,197 C134,188 141,180 149,183 C155,185 155,194 149,198 C145,201 139,201 137,197 Z"
+                      fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+                <path d="M144,187 C146,189 146,192 144,194" fill="none" stroke="#2a1e24" stroke-width="2.4"/>
+
+                <path d="M201,168 C216,174 221,193 214,205 L195,200 C198,192 198,183 195,177 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="4.8"/>
+                <path d="M203,197 C206,188 199,180 191,183 C185,185 185,194 191,198 C195,201 201,201 203,197 Z"
+                      fill="#fff1e6" stroke="#2a1e24" stroke-width="4.2"/>
+                <path d="M196,187 C194,189 194,192 196,194" fill="none" stroke="#2a1e24" stroke-width="2.4"/>
+              </g>
+            </g>
+
+          </g><!-- /.gc-ag-body -->
+
+          <!-- ========== BONE 4: HEAD (BIGGER RIBBONS, WIDE FACE, 5 MODULAR EXPRESSION SLOTS) ========== -->
+          <g class="gc-ag-head">
+
+            <!-- HIGH PERKY TEAL TWIN-TAIL RIBBONS (Concept 3 proportions) -->
+            <!-- Left Ribbon -->
+            <g>
+              <path d="M100,66 L78,89 L94,99 L111,75 Z"
+                    fill="#0e7075" stroke="#2a1e24" stroke-width="5"/>
+              <path d="M111,54 C107,31 114,17 127,21 C139,25 144,40 132,53 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M119,31 C121,38 123,44 122,50" fill="none" stroke="#0e7075" stroke-width="3.4"/>
+              <path d="M106,59 C86,55 75,69 86,84 C94,93 108,84 115,69 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M91,71 C98,71 105,70 110,66" fill="none" stroke="#0e7075" stroke-width="3.2"/>
+              <ellipse cx="112" cy="58" rx="8.8" ry="7" transform="rotate(-38 112 58)"
+                       fill="#24b3b6" stroke="#2a1e24" stroke-width="4.5"/>
+            </g>
+
+            <!-- Right Ribbon (perky asymmetric height) -->
+            <g>
+              <path d="M240,62 L262,85 L246,96 L229,72 Z"
+                    fill="#0e7075" stroke="#2a1e24" stroke-width="5"/>
+              <path d="M229,50 C233,26 226,12 212,16 C200,20 196,36 208,49 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M221,27 C219,34 217,40 218,46" fill="none" stroke="#0e7075" stroke-width="3.4"/>
+              <path d="M234,55 C255,51 266,65 255,81 C247,90 233,81 226,66 Z"
+                    fill="#17999c" stroke="#2a1e24" stroke-width="5.2"/>
+              <path d="M249,68 C242,68 235,67 230,63" fill="none" stroke="#0e7075" stroke-width="3.2"/>
+              <ellipse cx="228" cy="54" rx="8.8" ry="7" transform="rotate(38 228 54)"
+                       fill="#24b3b6" stroke="#2a1e24" stroke-width="4.5"/>
+            </g>
+
+            <!-- WIDE SQUISHY 1.8-HEAD CHIBI FACE BASE -->
+            <path d="M105,94 C101,130 118,162 170,164 C222,162 239,130 235,94 C232,56 206,44 170,44 C134,44 108,56 105,94 Z"
+                  fill="#fff1e6" stroke="#2a1e24" stroke-width="5.3"/>
+            <!-- Subtle forehead cel shadow under bangs -->
+            <path d="M106,86 C132,100 208,100 234,86 L234,104 C204,114 136,114 106,104 Z"
+                  fill="#f5d2be" opacity="0.62" clip-path="url(#gc-ag-clip-face)"/>
+
+            <!-- ==========================================================
+                 MODULAR SLOT 1: BLUSH & DREAD SHADOW (gc-ag-slot-blush)
+                 ========================================================== -->
+            <g class="gc-ag-slot-blush">
+              <!-- Smug blush: soft pink oval + 3 diagonal hatch strokes -->
+              <g class="gc-ag-layer-smug">
+                <ellipse cx="127" cy="144" rx="11.5" ry="5.5" fill="#ff9eb0" opacity="0.48"/>
+                <g stroke="#f0758c" stroke-width="2.4">
+                  <line x1="119" y1="147" x2="122" y2="141"/>
+                  <line x1="125" y1="147" x2="128" y2="141"/>
+                  <line x1="131" y1="147" x2="134" y2="141"/>
+                </g>
+                <ellipse cx="213" cy="139" rx="11.5" ry="5.5" fill="#ff9eb0" opacity="0.48"/>
+                <g stroke="#f0758c" stroke-width="2.4">
+                  <line x1="205" y1="142" x2="208" y2="136"/>
+                  <line x1="211" y1="142" x2="214" y2="136"/>
+                  <line x1="217" y1="142" x2="220" y2="136"/>
+                </g>
+              </g>
+
+              <!-- Typing blush: neat subtle focused cheek lines -->
+              <g class="gc-ag-layer-typing" stroke="#f0758c" stroke-width="2.2">
+                <line x1="122" y1="149" x2="125" y2="144"/>
+                <line x1="128" y1="149" x2="131" y2="144"/>
+                <line x1="209" y1="149" x2="212" y2="144"/>
+                <line x1="215" y1="149" x2="218" y2="144"/>
+              </g>
+
+              <!-- Flustered heavy red blush across cheeks & nose bridge -->
+              <g class="gc-ag-layer-flustered">
+                <ellipse cx="170" cy="138" rx="50" ry="13.5" fill="#ff7892" opacity="0.36"/>
+                <g stroke="#f05575" stroke-width="2.7" opacity="0.88">
+                  <line x1="143" y1="146" x2="152" y2="129"/>
+                  <line x1="152" y1="147" x2="161" y2="128"/>
+                  <line x1="161" y1="148" x2="170" y2="128"/>
+                  <line x1="170" y1="148" x2="179" y2="128"/>
+                  <line x1="179" y1="147" x2="188" y2="128"/>
+                  <line x1="188" y1="146" x2="197" y2="129"/>
+                </g>
+              </g>
+
+              <!-- Gloom blue vertical dread shadow wash + stripes -->
+              <g class="gc-ag-layer-gloom" clip-path="url(#gc-ag-clip-face)">
+                <rect x="102" y="64" width="136" height="78" fill="url(#gc-ag-grad-dread)"/>
+                <g stroke="#34529c" stroke-width="2.5" opacity="0.75">
+                  <line x1="120" y1="84" x2="120" y2="128"/>
+                  <line x1="129" y1="84" x2="129" y2="134"/>
+                  <line x1="138" y1="84" x2="138" y2="131"/>
+                  <line x1="148" y1="84" x2="148" y2="137"/>
+                  <line x1="158" y1="84" x2="158" y2="142"/>
+                  <line x1="170" y1="84" x2="170" y2="144"/>
+                  <line x1="182" y1="84" x2="182" y2="142"/>
+                  <line x1="192" y1="84" x2="192" y2="137"/>
+                  <line x1="202" y1="84" x2="202" y2="131"/>
+                  <line x1="211" y1="84" x2="211" y2="134"/>
+                  <line x1="220" y1="84" x2="220" y2="128"/>
+                </g>
+              </g>
+            </g><!-- /.gc-ag-slot-blush -->
+
+            <!-- ==========================================================
+                 MODULAR SLOT 2: EYES WITH CONTINUOUS OCULAR ANIMATION
+                 ========================================================== -->
+            <g class="gc-ag-slot-eyes">
+
+              <!-- MOOD 1 EYES: SMUG MESUGAKI (continuous eye-rolling + smooth scaleY blink!) -->
+              <g class="gc-ag-layer-smug">
+                <!-- Left Smug Eye -->
+                <path d="M115,112 L158,115 C159,129 149,139 136,139 C123,139 114,128 115,112 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="3.8"/>
+                <g clip-path="url(#gc-ag-clip-eye-smug-l)">
+                  <!-- Animated iris/pupil/highlight sub-group (눈동자 굴리기) -->
+                  <g class="gc-ag-iris-smug">
+                    <ellipse cx="140" cy="124" rx="12.5" ry="14" fill="url(#gc-ag-grad-iris)" stroke="#2a1e24" stroke-width="2.4"/>
+                    <ellipse cx="140.5" cy="124.5" rx="5.4" ry="6.4" fill="#10254b"/>
+                    <ellipse cx="140.5" cy="132.5" rx="6.8" ry="3.4" fill="#7ee2ff" opacity="0.88"/>
+                    <circle cx="134.5" cy="120" r="3.5" fill="#ffffff"/>
+                    <circle cx="145.5" cy="128.5" r="1.7" fill="#ffffff"/>
+                  </g>
+                  <!-- Continuous scaleY upper eyelid shutter -->
+                  <g class="gc-ag-lid-smug-l">
+                    <rect x="111" y="109" width="52" height="33" fill="#fff1e6"/>
+                    <path d="M113,139 Q136,143 159,137" fill="none" stroke="#2a1e24" stroke-width="4.8"/>
+                  </g>
+                </g>
+                <path d="M109,111 L159,114" fill="none" stroke="#2a1e24" stroke-width="6.4"/>
+                <path d="M109,111 L118,119" fill="none" stroke="#2a1e24" stroke-width="4.4"/>
+
+                <!-- Right Smug Eye (asymmetric cocked smug arch) -->
+                <path d="M180,111 L227,100 C229,119 219,134 203,135 C189,136 180,126 180,111 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="3.8"/>
+                <g clip-path="url(#gc-ag-clip-eye-smug-r)">
+                  <g class="gc-ag-iris-smug">
+                    <ellipse cx="203" cy="118" rx="13" ry="15" fill="url(#gc-ag-grad-iris)" stroke="#2a1e24" stroke-width="2.4"/>
+                    <ellipse cx="203.5" cy="118.5" rx="5.6" ry="6.8" fill="#10254b"/>
+                    <ellipse cx="203.5" cy="127.5" rx="7.2" ry="3.6" fill="#7ee2ff" opacity="0.88"/>
+                    <circle cx="197" cy="114" r="3.8" fill="#ffffff"/>
+                    <circle cx="209" cy="122.5" r="1.8" fill="#ffffff"/>
+                  </g>
+                  <g class="gc-ag-lid-smug-r">
+                    <rect x="176" y="98" width="56" height="40" fill="#fff1e6"/>
+                    <path d="M178,134 Q204,137 229,129" fill="none" stroke="#2a1e24" stroke-width="4.8"/>
+                  </g>
+                </g>
+                <path d="M179,110 L232,97" fill="none" stroke="#2a1e24" stroke-width="6.6"/>
+                <path d="M232,97 L224,108" fill="none" stroke="#2a1e24" stroke-width="4.4"/>
+              </g>
+
+              <!-- MOOD 2 EYES: TYPING FOCUS (Concept 4 top-right + rapid code-scanning iris!) -->
+              <g class="gc-ag-layer-typing">
+                <path d="M118,111 C132,111 151,116 158,128 C156,141 146,147 134,146 C120,145 114,129 118,111 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="3.8"/>
+                <g clip-path="url(#gc-ag-clip-eye-type-l)">
+                  <g class="gc-ag-iris-typing">
+                    <circle cx="139" cy="134" r="9.6" fill="url(#gc-ag-grad-iris)" stroke="#2a1e24" stroke-width="2.2"/>
+                    <circle cx="139" cy="135" r="4.8" fill="#10254b"/>
+                    <circle cx="135" cy="130" r="2.7" fill="#ffffff"/>
+                  </g>
+                </g>
+                <path d="M114,109 C132,109 152,115 160,127" fill="none" stroke="#2a1e24" stroke-width="5.8"/>
+
+                <path d="M222,111 C208,111 189,116 182,128 C184,141 194,147 206,146 C220,145 226,129 222,111 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="3.8"/>
+                <g clip-path="url(#gc-ag-clip-eye-type-r)">
+                  <g class="gc-ag-iris-typing">
+                    <circle cx="201" cy="134" r="9.6" fill="url(#gc-ag-grad-iris)" stroke="#2a1e24" stroke-width="2.2"/>
+                    <circle cx="201" cy="135" r="4.8" fill="#10254b"/>
+                    <circle cx="197" cy="130" r="2.7" fill="#ffffff"/>
+                  </g>
+                </g>
+                <path d="M226,109 C208,109 188,115 180,127" fill="none" stroke="#2a1e24" stroke-width="5.8"/>
+              </g>
+
+              <!-- MOOD 3 EYES: FLUSTERED !? (Concept 4 bottom-left + trembling pinpoint pupils!) -->
+              <g class="gc-ag-layer-flustered">
+                <circle cx="137" cy="124" r="21" fill="#ffffff" stroke="#2a1e24" stroke-width="4.4"/>
+                <g clip-path="url(#gc-ag-clip-eye-flus-l)">
+                  <g class="gc-ag-iris-flustered">
+                    <circle cx="144" cy="123" r="5.6" fill="#1f8be8" stroke="#2a1e24" stroke-width="1.8"/>
+                    <circle cx="142.8" cy="121.4" r="1.9" fill="#ffffff"/>
+                  </g>
+                </g>
+
+                <circle cx="203" cy="124" r="21" fill="#ffffff" stroke="#2a1e24" stroke-width="4.4"/>
+                <g clip-path="url(#gc-ag-clip-eye-flus-r)">
+                  <g class="gc-ag-iris-flustered">
+                    <circle cx="196" cy="123" r="5.6" fill="#1f8be8" stroke="#2a1e24" stroke-width="1.8"/>
+                    <circle cx="194.8" cy="121.4" r="1.9" fill="#ffffff"/>
+                  </g>
+                </g>
+              </g>
+
+              <!-- MOOD 4 EYES: GLOOM 🌀 (Concept 4 bottom-right + slow lifeless pupil drift!) -->
+              <g class="gc-ag-layer-gloom">
+                <path d="M116,122 L159,122 C158,135 149,140 137,140 C125,140 117,134 116,122 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="4.2"/>
+                <g clip-path="url(#gc-ag-clip-eye-gloom-l)">
+                  <g class="gc-ag-iris-gloom">
+                    <circle cx="138" cy="128.5" r="2.6" fill="#2a1e24"/>
+                  </g>
+                </g>
+                <path d="M113,122 L161,122" fill="none" stroke="#2a1e24" stroke-width="5.2"/>
+
+                <path d="M181,122 L224,122 C223,134 215,140 203,140 C191,140 182,135 181,122 Z"
+                      fill="#ffffff" stroke="#2a1e24" stroke-width="4.2"/>
+                <g clip-path="url(#gc-ag-clip-eye-gloom-r)">
+                  <g class="gc-ag-iris-gloom">
+                    <circle cx="202" cy="128.5" r="2.6" fill="#2a1e24"/>
+                  </g>
+                </g>
+                <path d="M179,122 L227,122" fill="none" stroke="#2a1e24" stroke-width="5.2"/>
+              </g>
+
+            </g><!-- /.gc-ag-slot-eyes -->
+
+            <!-- ==========================================================
+                 MODULAR SLOT 3: MOUTH & SWEATDROPS (gc-ag-slot-mouth)
+                 ========================================================== -->
+            <g class="gc-ag-slot-mouth">
+              <!-- Smug cheeky smirk + tiny fang -->
+              <g class="gc-ag-layer-smug">
+                <path d="M160,146 C169,145 178,142 184,136 C186,144 181,153 172,153 C165,153 161,150 160,146 Z"
+                      fill="#ee7b8a" stroke="#2a1e24" stroke-width="3.6"/>
+                <polygon points="175,141 181,138 179,147" fill="#ffffff" stroke="#2a1e24" stroke-width="1.8"/>
+              </g>
+
+              <!-- Typing tiny determined ^ mouth -->
+              <g class="gc-ag-layer-typing">
+                <path d="M167,151 L170,147.5 L173,151" fill="none" stroke="#2a1e24" stroke-width="3.2"/>
+              </g>
+
+              <!-- Flustered wavy panic mouth + cheek sweatdrops -->
+              <g class="gc-ag-layer-flustered">
+                <g class="gc-ag-mouth-flustered-anim">
+                  <path d="M154,149 C154,141 163,140 170,142 C177,140 186,141 186,149 C186,157 177,158 170,155 C163,158 154,157 154,149 Z"
+                        fill="#f06c7e" stroke="#2a1e24" stroke-width="3.6"/>
+                  <path d="M160,151 C166,148 174,148 180,151 C176,155 164,155 160,151 Z" fill="#ff9ca9"/>
+                </g>
+                <g class="gc-ag-sweat-anim">
+                  <path d="M123,142 C120,147 120,153 123,153 C126,153 126,147 123,142 Z"
+                        fill="#e8f7ff" stroke="#2a1e24" stroke-width="2.5"/>
+                  <path d="M217,142 C214,147 214,153 217,153 C220,153 220,147 217,142 Z"
+                        fill="#e8f7ff" stroke="#2a1e24" stroke-width="2.5"/>
+                </g>
+              </g>
+
+              <!-- Gloom wavy grimace + cheek sweatdrops -->
+              <g class="gc-ag-layer-gloom">
+                <path d="M158,152 Q162.5,147 166.5,152 Q170,156 173.5,152 Q177.5,147 182,152"
+                      fill="none" stroke="#2a1e24" stroke-width="3.6"/>
+                <g class="gc-ag-sweat-anim">
+                  <path d="M125,143 C122,148 122,154 125,154 C128,154 128,148 125,143 Z"
+                        fill="#e8f7ff" stroke="#2a1e24" stroke-width="2.6"/>
+                  <path d="M215,143 C212,148 212,154 215,154 C218,154 218,148 215,143 Z"
+                        fill="#e8f7ff" stroke="#2a1e24" stroke-width="2.6"/>
+                </g>
+              </g>
+            </g><!-- /.gc-ag-slot-mouth -->
+
+            <!-- GOLDEN-BLONDE CROWN HAIR & LIFTED CHIBI BANGS (Concept 3 silhouette) -->
+            <g>
+              <path d="M170,38
+                       C202,37 230,51 240,77
+                       C249,101 249,131 237,156
+                       C230,168 219,172 211,168
+                       C221,159 227,148 226,134
+                       C229,118 228,101 222,88
+                       C219,100 213,108 206,110
+                       C208,99 206,89 200,82
+                       C196,95 188,105 179,107
+                       C181,98 179,89 174,83
+                       C170,98 161,109 152,111
+                       C154,100 153,90 148,83
+                       C142,95 134,104 126,107
+                       C128,97 125,89 119,85
+                       C112,101 111,118 114,134
+                       C113,148 119,159 129,168
+                       C121,172 110,168 103,156
+                       C91,131 91,101 100,77
+                       C110,51 138,37 170,38 Z"
+                    fill="#ffd685" stroke="#2a1e24" stroke-width="5.3"/>
+
+              <!-- Crisp 2-tone cel hair shadows -->
+              <path d="M103,82 C96,108 98,135 109,158 C113,165 120,167 124,166 C115,156 111,144 112,131 C110,115 112,98 118,86 C112,83 107,82 103,82 Z"
+                    fill="#f0af58"/>
+              <path d="M237,82 C244,108 242,135 231,158 C227,165 220,167 216,166 C225,156 229,144 228,131 C230,115 228,98 222,86 C228,83 233,82 237,82 Z"
+                    fill="#f0af58"/>
+              <path d="M147,91 C148,99 151,105 154,108 C161,104 167,96 170,88 C165,96 159,101 153,103 Z" fill="#f0af58"/>
+              <path d="M175,90 C177,98 178,103 180,105 C187,102 193,94 196,86 C191,94 185,98 180,100 Z" fill="#f0af58"/>
+
+              <!-- Crown arch & bang strand lines -->
+              <path d="M142,46 C158,42 182,42 198,46" fill="none" stroke="#e5a24a" stroke-width="3.2"/>
+              <path d="M142,62 C138,74 133,86 130,96" fill="none" stroke="#2a1e24" stroke-width="2.6"/>
+              <path d="M190,60 C196,72 201,84 204,94" fill="none" stroke="#2a1e24" stroke-width="2.6"/>
+
+              <!-- Crisp White Specular Bang Shine Blobs -->
+              <ellipse cx="143" cy="67" rx="4.4" ry="8.2" transform="rotate(14 143 67)" fill="#fffaf0"/>
+              <ellipse cx="157" cy="64" rx="4.8" ry="9.5" transform="rotate(6 157 64)" fill="#fffaf0"/>
+              <ellipse cx="171" cy="64" rx="4.4" ry="8.6" transform="rotate(-4 171 64)" fill="#fffaf0"/>
+              <ellipse cx="184" cy="68" rx="3.7" ry="6.8" transform="rotate(-14 184 68)" fill="#fffaf0"/>
+              <ellipse cx="129" cy="75" rx="3.1" ry="5.6" transform="rotate(24 129 75)" fill="#fffaf0"/>
+            </g>
+
+            <!-- ==========================================================
+                 MODULAR SLOT 4: EYEBROWS (gc-ag-slot-brows, above bangs)
+                 ========================================================== -->
+            <g class="gc-ag-slot-brows" fill="none" stroke="#2a1e24">
+              <!-- Smug asymmetric cocked brows -->
+              <g class="gc-ag-layer-smug">
+                <g class="gc-ag-brows-smug-anim" stroke-width="3.5">
+                  <path d="M123,100 C134,95 148,99 158,108"/>
+                  <path d="M180,104 C189,90 205,84 218,89"/>
+                </g>
+              </g>
+              <!-- Typing sharp determined V-brows -->
+              <g class="gc-ag-layer-typing" stroke-width="3.7">
+                <path d="M130,95 L157,112"/>
+                <path d="M210,95 L183,112"/>
+              </g>
+              <!-- Flustered worried upturned brows -->
+              <g class="gc-ag-layer-flustered" stroke-width="3.1">
+                <path d="M132,94 Q142,88 152,93"/>
+                <path d="M188,93 Q198,88 208,94"/>
+              </g>
+              <!-- Gloom subtle depressed brows -->
+              <g class="gc-ag-layer-gloom" stroke-width="2.8" opacity="0.65">
+                <path d="M127,103 L152,107"/>
+                <path d="M213,103 L188,107"/>
+              </g>
+            </g><!-- /.gc-ag-slot-brows -->
+
+            <!-- SIGNATURE HAIR ACCESSORIES -->
+            <!-- Right-bang (viewer's left) dark 'x' hairclip -->
+            <g transform="translate(119, 82) rotate(-8)">
+              <line x1="-8.5" y1="-8.5" x2="8.5" y2="8.5" stroke="#2a1e24" stroke-width="5.8"/>
+              <line x1="8.5" y1="-8.5" x2="-8.5" y2="8.5" stroke="#2a1e24" stroke-width="5.8"/>
+            </g>
+            <!-- Left-bang (viewer's right) pink & blue 4-point sparkle hairpins -->
+            <g>
+              <path d="M208,54 L213.5,64.5 L224,69 L213.5,74 L208,84.5 L202.5,74 L192,69 L202.5,64.5 Z"
+                    fill="#ff5a8a" stroke="#2a1e24" stroke-width="3.5"/>
+              <path d="M223,76 L226.8,83.8 L234.5,87.5 L226.8,91.2 L223,99 L219.2,91.2 L211.5,87.5 L219.2,83.8 Z"
+                    fill="#2da3f5" stroke="#2a1e24" stroke-width="3.1"/>
+            </g>
+
+          </g><!-- /.gc-ag-head -->
+
+          <!-- ==========================================================
+               MODULAR SLOT 5: FLOATING COMIC MOOD FX (gc-ag-slot-fx)
+               ========================================================== -->
+          <g class="gc-ag-slot-fx">
+            <!-- Smug: 3 golden-yellow radiating trapezoid accent bars -->
+            <g class="gc-ag-layer-smug">
+              <g class="gc-ag-smug-fx" fill="#ffb81c">
+                <polygon points="58,23 69,19 74,40 65,43"/>
+                <polygon points="40,37 49,29 61,47 54,53"/>
+                <polygon points="32,57 36,47 54,55 51,63"/>
+              </g>
+            </g>
+
+            <!-- Flustered: jagged yellow shock crown + 3 red exclamation bars -->
+            <g class="gc-ag-layer-flustered">
+              <g class="gc-ag-shock-fx">
+                <path d="M36,44 L32,23 L48,32 L59,17 L64,34 L78,31 L65,46 L49,48 Z"
+                      fill="#ffd23f" stroke="#2a1e24" stroke-width="3.8"/>
+                <g fill="#dc3545">
+                  <polygon points="268,20 278,18 274,39 266,38"/>
+                  <polygon points="288,26 298,30 284,46 278,41"/>
+                  <polygon points="300,44 305,53 288,57 285,50"/>
+                </g>
+              </g>
+            </g>
+
+            <!-- Gloom: spinning black scribble cloud (with dual-theme contrast halo!) -->
+            <g class="gc-ag-layer-gloom">
+              <!-- Subtle pale sticker aura so ink scribble pops crisply on BOTH dark & light chips -->
+              <circle cx="294" cy="36" r="24" fill="#d8e2f5" opacity="0.28"/>
+              <path d="M277,57 C271,63 275,67 268,71" fill="none" stroke="#dce5f8" stroke-opacity="0.55" stroke-width="5.2"/>
+              <path d="M277,57 C271,63 275,67 268,71" fill="none" stroke="#2a1e24" stroke-width="2.8"/>
+              <g class="gc-ag-gloom-spin" fill="none">
+                <!-- Soft light outer stroke behind tangled ink scribble -->
+                <path d="M294,17 C310,15 319,32 309,46 C296,58 273,51 274,34 C275,17 298,12 311,24 C320,35 307,55 290,53 C275,51 271,33 282,23 C295,14 315,26 310,40 C305,53 284,49 281,36 C279,25 296,20 303,29 C308,37 298,46 290,41 C284,37 288,27 296,29 C302,31 301,38 294,39"
+                      stroke="#dce5f8" stroke-opacity="0.65" stroke-width="5.2"/>
+                <path d="M294,17 C310,15 319,32 309,46 C296,58 273,51 274,34 C275,17 298,12 311,24 C320,35 307,55 290,53 C275,51 271,33 282,23 C295,14 315,26 310,40 C305,53 284,49 281,36 C279,25 296,20 303,29 C308,37 298,46 290,41 C284,37 288,27 296,29 C302,31 301,38 294,39"
+                      stroke="#2a1e24" stroke-width="2.8"/>
+                <path d="M277,29 C286,17 309,19 315,34 C319,45 304,56 288,51 C276,47 277,28 292,21 C305,16 316,31 305,45 C295,54 279,43 284,31"
+                      stroke="#2a1e24" stroke-width="2.4"/>
+                <path d="M281,44 C290,22 308,18 302,48 C297,56 276,34 298,24 C314,22 292,50 282,36"
+                      stroke="#2a1e24" stroke-width="2.1"/>
+              </g>
+            </g>
+          </g><!-- /.gc-ag-slot-fx -->
+
+        </g><!-- /.gc-ag-root -->
+      </g><!-- /#gc-ag-rig -->
+    </defs>
+  </svg>
+
+  <!-- Compact Header + 4 Clickable Mood Tabs -->
+  <div class="gc-ag-header">
+    <div class="gc-ag-title-wrap">
+      <h3 class="gc-ag-title">AGY Large — SVG 리깅 시안</h3>
+      <span class="gc-ag-badge">1.8-Head · Thick Cel · Modular Ocular Rig</span>
+    </div>
+    <div class="gc-ag-tabs" role="tablist" aria-label="Gem-chan moods">
+      <label class="gc-ag-tab gc-ag-tab-smug" for="gc-ag-m-smug">1. 메스가키 대기·배회</label>
+      <label class="gc-ag-tab gc-ag-tab-typing" for="gc-ag-m-typing">2. 폭풍 타타타</label>
+      <label class="gc-ag-tab gc-ag-tab-flustered" for="gc-ag-m-flustered">3. 당황 !?</label>
+      <label class="gc-ag-tab gc-ag-tab-gloom" for="gc-ag-m-gloom">4. 멘붕 🌀</label>
+    </div>
+  </div>
+
+  <!-- Body Wrapper (inherits CSS custom properties into every <use> shadow tree) -->
+  <div class="gc-ag-body-wrap">
+
+    <!-- Live Dark Werkschaft Composer-Perch Stage -->
+    <div class="gc-ag-stage">
+      <div class="gc-ag-stage-meta">
+        <span><span class="gc-ag-stage-dot"></span>Werkschaft Live Composer Perch · ~104px Rig</span>
+        <span>Pure CSS :checked · Continuous Ocular Motion</span>
+      </div>
+
+      <div class="gc-ag-perch-lane">
+        <div class="gc-ag-walker">
+          <div class="gc-ag-svg-mood-wrap">
+            <svg class="gc-ag-stage-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340" role="img" aria-label="Gem-chan live composer rig">
+              <use href="#gc-ag-rig"/>
+            </svg>
+          </div>
+          <div class="gc-ag-bubble">
+            <span class="gc-ag-line gc-ag-line-smug">허접~♥ 아직도 그 버그 못 고쳤어? 내가 봐줄까?</span>
+            <span class="gc-ag-line gc-ag-line-typing">타타타타타!! 리팩토링은 이렇게 하는 거라고!</span>
+            <span class="gc-ag-line gc-ag-line-flustered">히익!? 방금 테스트 깨진 거 나 아닌데—?!</span>
+            <span class="gc-ag-line gc-ag-line-gloom">으으… 타입 에러가 42개로 불어났어… 끝이야…</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Dark Werkschaft Chat Composer Bar -->
+      <div class="gc-ag-composer">
+        <div class="gc-ag-composer-input">Werkschaft 에이전트에게 지시할 내용을 입력하세요...</div>
+        <div class="gc-ag-composer-bar">
+          <div class="gc-ag-composer-chips">
+            <span class="gc-ag-composer-chip">ws · develop</span>
+            <span class="gc-ag-composer-chip">AGY Large</span>
+            <span class="gc-ag-composer-chip">companion: gem-chan</span>
+          </div>
+          <span class="gc-ag-composer-send">전송 ↵</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Size & Theme Inspection Strip (<use> instances, fits cleanly 650–800px) -->
+    <div class="gc-ag-strip-wrap">
+      <div class="gc-ag-strip-head">
+        <span>크기 · 테마 검수 스트립 (&lt;use&gt; 단일 마스터 리그 연동)</span>
+        <span>180px detail · 96px composer · 64px mini</span>
+      </div>
+
+      <div class="gc-ag-strip-grid">
+        <!-- Dark Surface Panel (#161925) -->
+        <div class="gc-ag-theme-panel gc-ag-theme-dark">
+          <div class="gc-ag-theme-label">
+            <span>Dark Surface</span>
+            <span>#161925</span>
+          </div>
+          <div class="gc-ag-chips-layout">
+            <div class="gc-ag-chip">
+              <div class="gc-ag-chip-box">
+                <div class="gc-ag-svg-mood-wrap">
+                  <svg class="gc-ag-sz-180" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                </div>
+              </div>
+              <span class="gc-ag-chip-cap">180px detail</span>
+            </div>
+            <div class="gc-ag-chips-stack">
+              <div class="gc-ag-chip">
+                <div class="gc-ag-chip-box">
+                  <div class="gc-ag-svg-mood-wrap">
+                    <svg class="gc-ag-sz-96" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                  </div>
+                </div>
+                <span class="gc-ag-chip-cap">96px composer</span>
+              </div>
+              <div class="gc-ag-chip">
+                <div class="gc-ag-chip-box">
+                  <div class="gc-ag-svg-mood-wrap">
+                    <svg class="gc-ag-sz-64" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                  </div>
+                </div>
+                <span class="gc-ag-chip-cap">64px mini</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Light Surface Panel (#FAF8F4) -->
+        <div class="gc-ag-theme-panel gc-ag-theme-light">
+          <div class="gc-ag-theme-label">
+            <span>Light Surface</span>
+            <span>#FAF8F4</span>
+          </div>
+          <div class="gc-ag-chips-layout">
+            <div class="gc-ag-chip">
+              <div class="gc-ag-chip-box">
+                <div class="gc-ag-svg-mood-wrap">
+                  <svg class="gc-ag-sz-180" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                </div>
+              </div>
+              <span class="gc-ag-chip-cap">180px detail</span>
+            </div>
+            <div class="gc-ag-chips-stack">
+              <div class="gc-ag-chip">
+                <div class="gc-ag-chip-box">
+                  <div class="gc-ag-svg-mood-wrap">
+                    <svg class="gc-ag-sz-96" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                  </div>
+                </div>
+                <span class="gc-ag-chip-cap">96px composer</span>
+              </div>
+              <div class="gc-ag-chip">
+                <div class="gc-ag-chip-box">
+                  <div class="gc-ag-svg-mood-wrap">
+                    <svg class="gc-ag-sz-64" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 340"><use href="#gc-ag-rig"/></svg>
+                  </div>
+                </div>
+                <span class="gc-ag-chip-cap">64px mini</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /.gc-ag-body-wrap -->
+</div>

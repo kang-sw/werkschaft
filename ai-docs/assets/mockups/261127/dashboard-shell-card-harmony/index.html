@@ -1,0 +1,675 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark" data-variant="d" data-companion="on" data-rail-collapsed="false">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Werkschaft Dashboard — Shell ↔ Card Harmony (Before / D / E / F)</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <!-- Slim Top Preview Switcher Bar -->
+  <header class="m-bar" role="banner" aria-label="목업 비교 전환 바">
+    <div class="m-bar-left">
+      <span class="m-badge">HARMONY</span>
+      <div class="m-tabs" role="tablist" aria-label="쉘-카드 조화 시안 선택">
+        <button type="button" class="m-tab" role="tab" data-set-variant="before" aria-selected="false">현재 (Before)</button>
+        <button type="button" class="m-tab is-on" role="tab" data-set-variant="d" aria-selected="true">D: 심리스 + 스테이지 웰</button>
+        <button type="button" class="m-tab" role="tab" data-set-variant="e" aria-selected="false">E: 일체형 타이틀바 + 아일랜드</button>
+        <button type="button" class="m-tab" role="tab" data-set-variant="f" aria-selected="false">F: IDE 쉘 + 카드 조율</button>
+      </div>
+    </div>
+    <div class="m-bar-right">
+      <span class="m-desc" id="m-variant-desc">단일 무경계 외곽 쉘(#111216) → 라운드 스테이지 웰(12px) → 기존 카드(12px) 3단 동심원 조화</span>
+      <button type="button" class="m-ctrl is-on" id="m-comp-toggle" aria-pressed="true" title="좌측 레일 2D 컴패니언 독 표시 전환">
+        <span class="m-dot"></span>
+        <span id="m-comp-lbl">컴패니언 ON</span>
+      </button>
+      <button type="button" class="m-ctrl" id="m-rail-toggle" aria-pressed="false" title="좌측 세션 레일 접기/펼치기">
+        <svg class="ic" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><line x1="5.5" y1="2.5" x2="5.5" y2="13.5"/></svg>
+        <span data-rail-toggle-lbl>레일 접기</span>
+      </button>
+      <button type="button" class="m-ctrl" id="m-theme-toggle" aria-pressed="false" title="다크 / 라이트 테마 전환">
+        <svg class="ic ic-moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M12.8 10.2A5.5 5.5 0 0 1 5.8 3.2a5.5 5.5 0 1 0 7 7z"/></svg>
+        <svg class="ic ic-sun" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1"/></svg>
+        <span id="m-theme-lbl">Dark</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Simulated Werkschaft Dashboard Shell -->
+  <div class="ws-app" id="ws-app">
+    <!-- Top Header / Titlebar -->
+    <header class="shell-top" aria-label="대시보드 상단 바">
+      <div class="top-left">
+        <button type="button" class="t-tool t-rail-btn" data-action="toggle-rail" title="세션 레일 접기/펼치기">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.4"/><line x1="5.6" y1="2.5" x2="5.6" y2="13.5"/></svg>
+        </button>
+
+        <span class="t-vsep vsep-f"></span>
+
+        <!-- Parent Session Jump -->
+        <button type="button" class="t-seg tph-parent" id="btn-parent" title="부모 세션으로 이동">
+          <svg class="ic tph-up" viewBox="0 0 16 16"><path d="M8 12.5V4M4.5 7.5 8 4l3.5 3.5"/></svg>
+          <span class="tph-col">
+            <span class="tph-r1">부모 세션</span>
+            <span class="tph-pn" id="top-parent-name">메인</span>
+          </span>
+          <span class="tph-inline-parent">
+            <span id="top-parent-inline">메인</span>
+          </span>
+        </button>
+
+        <span class="crumb-sep" id="top-crumb-sep" aria-hidden="true">›</span>
+
+        <!-- Session Identity -->
+        <div class="t-seg tph-id">
+          <span class="tph-col">
+            <span class="tph-r1" id="top-ws-name">devenv</span>
+            <span class="sname">
+              <span class="ws-inline-prefix">devenv /</span>
+              <span class="snm" id="top-session-name">기능 2</span>
+              <button type="button" class="sren" title="세션 이름 변경">
+                <svg class="ic" viewBox="0 0 16 16"><path d="M11.4 2.6a1.4 1.4 0 0 1 2 2L5.5 12.5l-2.8.8.8-2.8z"/></svg>
+              </button>
+              <span class="sseq" id="top-session-seq">#42</span>
+            </span>
+          </span>
+        </div>
+
+        <span class="t-vsep vsep-df"></span>
+
+        <!-- Harness Chip -->
+        <button type="button" class="t-seg tph-hs" title="하네스 프로세스 및 세션 제어">
+          <span class="hb" data-h="agy"></span>
+          <span class="hs-dot"></span>
+          <span class="hs-lbl">agy</span>
+          <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+          <span class="hs-count">8</span>
+        </button>
+      </div>
+
+      <!-- Center: Feat 1 Lead's .usage-toggle Contract (Consistent across Before / D / E / F) -->
+      <div class="top-center">
+        <button type="button" class="usage-toggle" id="usage-trigger" aria-expanded="false" aria-controls="usage-popover" title="플랜 사용량 및 원클릭 계정 슬롯 전환">
+          <span class="u-item">
+            <span class="hb sm" data-h="claude"></span>
+            <span class="u-lbl">Claude</span>
+            <span class="u-metric">
+              <span class="u-main"><span class="u-k">주</span><strong data-u="cl-wk">81%</strong></span>
+              <span class="u-sub">0%</span>
+            </span>
+          </span>
+          <span class="u-div" aria-hidden="true"></span>
+          <span class="u-item">
+            <span class="hb sm" data-h="codex"></span>
+            <span class="u-lbl">Codex</span>
+            <span class="u-metric">
+              <span class="u-main"><span class="u-k">주</span><strong data-u="co-wk">14%</strong></span>
+              <span class="u-sub ok">-4%</span>
+            </span>
+          </span>
+          <span class="u-div" aria-hidden="true"></span>
+          <span class="u-item">
+            <span class="hb sm" data-h="werk"></span>
+            <span class="u-lbl">Werk</span>
+            <span class="u-metric">
+              <span class="u-main"><span class="u-k">5h</span><strong data-u="wk-5h">12%</strong></span>
+              <span class="u-sub ok">-8%</span>
+            </span>
+            <span class="u-metric">
+              <span class="u-main"><span class="u-k">주</span><strong data-u="wk-wk">46%</strong></span>
+              <span class="u-sub warn">+11%</span>
+            </span>
+          </span>
+          <span class="u-slot-chip" id="top-slot-chip">work</span>
+        </button>
+      </div>
+
+      <!-- Right Actions -->
+      <div class="top-right">
+        <button type="button" class="t-seg t-act t-icon-only" title="새 세션">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>
+        </button>
+        <button type="button" class="t-seg t-act act-teamsim" title="팀 시뮬">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="5.2" cy="5.5" r="1.9"/><circle cx="10.8" cy="5.5" r="1.9"/><path d="M2 12.5c.3-1.8 1.5-2.8 3.2-2.8s2.9 1 3.2 2.8M7.6 12.5c.3-1.8 1.5-2.8 3.2-2.8s2.9 1 3.2 2.8"/></svg>
+          <span>팀 시뮬</span>
+        </button>
+        <span class="t-vsep vsep-f"></span>
+        <button type="button" class="t-seg t-act" title="프로필 선택">
+          <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h7"/></svg>
+          <span>개인</span>
+          <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+        <button type="button" class="t-seg t-act act-branch" title="브랜치 선택">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+          <span>develop</span>
+          <svg class="ic-sm" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+        </button>
+        <span class="t-vsep vsep-f"></span>
+        <button type="button" class="t-seg t-act t-icon-only" title="보드 레이아웃">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="2.2" y="2.2" width="4.8" height="4.8" rx=".8"/><rect x="9" y="2.2" width="4.8" height="4.8" rx=".8"/><rect x="2.2" y="9" width="4.8" height="4.8" rx=".8"/><rect x="9" y="9" width="4.8" height="4.8" rx=".8"/></svg>
+        </button>
+        <button type="button" class="t-seg t-act t-icon-only" title="빠른 검색">
+          <svg class="ic" viewBox="0 0 16 16"><circle cx="7.2" cy="7.2" r="4.3"/><path d="m10.5 10.5 3.2 3.2"/></svg>
+        </button>
+        <button type="button" class="t-seg t-act t-icon-only" title="우측 드로어 토글">
+          <svg class="ic" viewBox="0 0 16 16"><rect x="1.8" y="2.5" width="12.4" height="11" rx="1.4"/><line x1="10.4" y1="2.5" x2="10.4" y2="13.5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workbench Body: Left Rail + Splitter + Stage Well (D) / Islands (E) / Harmonized Board (F) -->
+    <div class="ws-body" id="ws-body">
+      <!-- Left Session Rail -->
+      <aside class="rail" id="rail" aria-label="세션 레일">
+        <div class="rhd">
+          <span class="rhd-title">세션</span>
+          <span class="rhd-sp"></span>
+          <span class="chip-live"><i class="dot"></i>실시간 4</span>
+          <span class="chip-warn">? 1</span>
+          <button type="button" class="ibtn" title="유휴 세션 절전">
+            <svg class="ic" viewBox="0 0 16 16"><path d="M12.6 10A5.2 5.2 0 0 1 6 3.4a5.2 5.2 0 1 0 6.6 6.6z"/></svg>
+          </button>
+          <button type="button" class="ibtn" title="새로고침">
+            <svg class="ic" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.4-3.5M13 2.5v2.7h-2.7"/></svg>
+          </button>
+        </div>
+
+        <!-- Scroll Region + Bottom-Anchored Companion Slot (Art Lead 23:18 KST Blueprint) -->
+        <div class="rail-scroll-wrap">
+          <div class="rlist" id="rlist">
+            <!-- Workspace 1: devenv -->
+            <section class="rws" data-ws="devenv">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">devenv</span>
+                <span class="pp">/Users/kang-sw/devenv</span>
+                <span class="ws-counts"><span class="ct">4</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">develop</span>
+                    <span class="wf">· 루트</span>
+                    <span class="gs">±58</span>
+                  </div>
+                  <div class="rsessions">
+                    <div class="rs-group">
+                      <button type="button" class="rs" data-session-id="main" data-name="메인" data-seq="#1" data-parent="" data-ws="devenv">
+                        <span class="hb" data-h="agy"></span>
+                        <span class="rs-body">
+                          <span class="rs-line1">
+                            <span class="rs-name">메인</span>
+                            <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                            <span class="rs-when">1분</span>
+                          </span>
+                          <span class="rs-meta">
+                            <span class="rs-kids-pill">▾ 2 <em>1</em></span>
+                            <span class="rs-sub">3435b461d 데몬 스왑 완료 · ALL CLEAR</span>
+                          </span>
+                        </span>
+                      </button>
+
+                      <div class="rkids">
+                        <button type="button" class="rs" data-session-id="feat1" data-name="기능 1" data-seq="#41" data-parent="메인" data-ws="devenv">
+                          <span class="hb" data-h="agy"></span>
+                          <span class="rs-body">
+                            <span class="rs-line1">
+                              <span class="rs-name">기능 1</span>
+                              <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                              <span class="rs-when live">지금</span>
+                            </span>
+                          </span>
+                        </button>
+                        <button type="button" class="rs cur" data-session-id="feat2" data-name="기능 2" data-seq="#42" data-parent="메인" data-ws="devenv" aria-current="page">
+                          <span class="hb" data-h="agy"></span>
+                          <span class="rs-body">
+                            <span class="rs-line1">
+                              <span class="rs-name">기능 2</span>
+                              <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                              <span class="rs-when live">지금</span>
+                            </span>
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <button type="button" class="rs" data-session-id="art" data-name="아트" data-seq="#39" data-parent="메인" data-ws="devenv">
+                      <span class="hb" data-h="agy"></span>
+                      <span class="rs-body">
+                        <span class="rs-line1">
+                          <span class="rs-name">아트</span>
+                          <span class="rs-badge-ic"><svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2" width="8.4" height="8" rx="1.2"/><line x1="4.8" y1="2" x2="4.8" y2="10"/></svg></span>
+                          <span class="rs-when">2분</span>
+                        </span>
+                        <span class="rs-sub">좌측 레일 컴패니언 독 배치 블루프린트 공유</span>
+                      </span>
+                    </button>
+
+                    <div class="rfold">
+                      <button type="button" class="rfh" aria-expanded="false">보관 <strong>9</strong></button>
+                      <button type="button" class="rfh" aria-expanded="false">삭제됨 <strong>21</strong></button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 2: gunpowder-odyssey -->
+            <section class="rws" data-ws="gunpowder-odyssey">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">gunpowder-odyssey</span>
+                <span class="pp">/Users/kang-sw...</span>
+                <span class="ws-counts"><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 3: AI-Projects -->
+            <section class="rws" data-ws="ai-projects">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">AI-Projects</span>
+                <span class="pp">/Users/kang-sw/AI-Projects</span>
+                <span class="ws-counts"><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 4: gotto-hando -->
+            <section class="rws is-col" data-ws="gotto-hando">
+              <button type="button" class="wsbar" aria-expanded="false">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">gotto-hando</span>
+                <span class="pp">/Users/kang-sw/gotto-hando</span>
+                <span class="ws-counts"><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">main</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <!-- Workspace 5: sheetloader (Verifies scroll clearance above companion dock) -->
+            <section class="rws" data-ws="sheetloader">
+              <button type="button" class="wsbar" aria-expanded="true">
+                <svg class="ic-chev" viewBox="0 0 12 12"><path d="M3 4.5 6 7.5l3-3"/></svg>
+                <svg class="ic wsi" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><line x1="2" y1="6" x2="14" y2="6"/></svg>
+                <span class="nm">sheetloader</span>
+                <span class="pp">/Users/kang-sw/sheetloader</span>
+                <span class="ws-counts"><span class="ct muted">0</span></span>
+              </button>
+              <div class="wsbody">
+                <div class="rwt empty">
+                  <div class="wthd">
+                    <svg class="ic" viewBox="0 0 16 16"><circle cx="4.5" cy="3.8" r="1.5"/><circle cx="4.5" cy="12.2" r="1.5"/><circle cx="11.5" cy="5.8" r="1.5"/><path d="M4.5 5.3v5.4M11.5 7.3c0 2.6-2 3.2-7 3.2"/></svg>
+                    <span class="br">implement/capture-scale</span>
+                    <span class="wf">· 루트</span>
+                  </div>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <!-- Art Lead's Left-Rail Companion Dock (Directly above 미등록 워크스페이스 (2) & Rail Footer) -->
+          <div class="companion-dock" id="companion-dock" aria-label="좌측 레일 2D 컴패니언 독">
+            <div class="comp-stage">
+              <div class="comp-figure" aria-hidden="true">
+                <svg class="comp-svg" viewBox="0 0 64 56" width="54" height="48">
+                  <!-- Soft floor shadow -->
+                  <ellipse cx="32" cy="51" rx="16" ry="3" fill="currentColor" opacity=".16"/>
+                  <!-- Desk edge cue -->
+                  <line x1="10" y1="51" x2="54" y2="51" stroke="currentColor" stroke-opacity=".18" stroke-width="1.2" stroke-linecap="round"/>
+                  <!-- Breathing character group -->
+                  <g class="comp-body-anim">
+                    <!-- Cloak / torso -->
+                    <path d="M22 49c1.2-9.5 4.2-13.5 10-13.5s8.8 4 10 13.5z" fill="#3b7be8" opacity=".88"/>
+                    <path d="M27.5 36.2 32 41.5l4.5-5.3" fill="none" stroke="#d2dcf6" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                    <!-- Head -->
+                    <circle cx="32" cy="23.5" r="11.5" fill="#f2d5bf"/>
+                    <!-- Hair silhouette (warm coral-brown inspired by live companion) -->
+                    <path d="M19.5 23c0-8.2 5.3-13.5 12.5-13.5S44.5 14.8 44.5 23c0 3-.8 5.2-2.1 6.8-.8-3.8-2.8-6-5.2-6.8-1.4 2.1-3.4 3.2-5.2 3.2s-3.8-1.1-5.2-3.2c-2.4.8-4.4 3-5.2 6.8-1.3-1.6-2.1-3.8-2.1-6.8z" fill="#d4846a"/>
+                    <!-- Side twin tufts -->
+                    <path d="M19.8 25c-2.6 2-3.2 5.4-1.5 8.5 1.8-.8 3-2.5 3.3-5.2z" fill="#c47258"/>
+                    <path d="M44.2 25c2.6 2 3.2 5.4 1.5 8.5-1.8-.8-3-2.5-3.3-5.2z" fill="#c47258"/>
+                    <!-- Eyes -->
+                    <circle cx="28" cy="25.2" r="1.5" fill="#23252c"/>
+                    <circle cx="36" cy="25.2" r="1.5" fill="#23252c"/>
+                    <circle cx="28.5" cy="24.7" r=".45" fill="#fff"/>
+                    <circle cx="36.5" cy="24.7" r=".45" fill="#fff"/>
+                    <!-- Soft smile -->
+                    <path d="M30.4 28.8c.9.9 2.3.9 3.2 0" fill="none" stroke="#8a5444" stroke-width="1.2" stroke-linecap="round"/>
+                  </g>
+                </svg>
+              </div>
+              <div class="comp-info">
+                <div class="comp-speech">"쉘 조화 비교 중..."</div>
+                <div class="comp-meta-row">
+                  <span class="comp-tag"><i class="dot"></i>대기 중 · 2D</span>
+                  <span class="comp-slot-note">좌측 레일 독</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Rail Footer: 미등록 워크스페이스 (2) + 워크플로 설정 / 홈 -->
+        <div class="rail-footer">
+          <button type="button" class="rail-unreg" id="btn-unreg" aria-expanded="false">
+            <span class="unreg-l">
+              <svg class="ic-chev" viewBox="0 0 12 12"><path d="M4.5 3 7.5 6l-3 3"/></svg>
+              <span>미등록 워크스페이스</span>
+            </span>
+            <span class="unreg-c">(2)</span>
+          </button>
+          <div class="unreg-list" id="unreg-list" hidden>
+            <div class="unreg-item"><span class="mono">sandbox-proto</span><span class="dim">2일 전</span></div>
+            <div class="unreg-item"><span class="mono">notes-archive</span><span class="dim">5일 전</span></div>
+          </div>
+          <div class="rail-actions">
+            <button type="button" class="rail-act-btn">
+              <svg class="ic" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2"/><path d="M8 2v1.4M8 12.6V14M2 8h1.4M12.6 8H14M3.8 3.8l1 1M11.2 11.2l1 1M12.2 3.8l-1 1M4.8 11.2l-1 1"/></svg>
+              <span>워크플로 설정</span>
+            </button>
+            <button type="button" class="rail-act-btn">
+              <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 7.2 8 2.6l5.5 4.6V13a.8.8 0 0 1-.8.8H9.8V9.6H6.2v4.2H3.3a.8.8 0 0 1-.8-.8z"/></svg>
+              <span>홈</span>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Draggable Rail Splitter (220px–360px across D, E, F) -->
+      <div class="rail-splitter" id="rail-splitter" role="separator" aria-orientation="vertical" aria-label="세션 레일 너비 조절" tabindex="0"></div>
+
+      <!-- Stage Well Wrapper (Rounded Inset Well in D; Transparent Stage in Before/E/F) -->
+      <div class="stage-well">
+        <main class="stage" aria-label="세션 본문 (대화 + 화이트보드)">
+          <!-- Left Column: Live Chat Stream Card -->
+          <section class="pane-chat" aria-label="대화 영역">
+            <div class="chat-card">
+              <div class="ctabs">
+                <div class="ctabs-l">
+                  <button type="button" class="ctab is-on">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><path d="M1.8 2.4h8.4v5.8H4.6L2.4 10V8.2h-.6z"/></svg>
+                    <span>대화</span>
+                  </button>
+                  <button type="button" class="ctab">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><path d="M2.5 1.8h4.5l2.5 2.5v5.9h-7z"/></svg>
+                    <span>파일</span>
+                  </button>
+                  <button type="button" class="ctab icon-only" title="새 탭">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><rect x="1.8" y="2.2" width="8.4" height="7.6" rx="1.2"/><path d="M6 4.2v3.6M4.2 6h3.6"/></svg>
+                  </button>
+                </div>
+                <div class="ctabs-r">
+                  <span class="meta-pill">사용자 <strong>0</strong></span>
+                  <span class="meta-pill">✉ <strong>18</strong></span>
+                  <span class="meta-pill icon-only" title="최근 기록">
+                    <svg class="ic-xs" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2"/><path d="M6 3.6V6l1.7 1"/></svg>
+                  </span>
+                </div>
+              </div>
+
+              <div class="cstream">
+                <div class="pin-card">
+                  <div class="pin-hd">
+                    <strong>쉘 ↔ 카드 조화 검토</strong>
+                    <span class="mono-dim">dashboard-shell-card-harmony</span>
+                    <span class="pin-ctx" id="chat-session-ctx">기능 2 · #42</span>
+                  </div>
+                  <p class="pin-txt">오너 피드백 반영: IDE 쉘 자체는 단단하지만 <code>0px</code> 직각 외곽과 <code>12px</code> 머티리얼 카드가 맞닿을 때 이질감이 생김. <strong>D(심리스 웰) · E(아일랜드) · F(카드 조율)</strong> 3방향으로 조화 해법을 비교합니다.</p>
+                </div>
+
+                <article class="msg">
+                  <div class="mh">
+                    <span class="m-av"></span>
+                    <strong>리드</strong>
+                    <span class="m-time">23:28</span>
+                  </div>
+                  <div class="mb">
+                    <p>정확한 포인트입니다. 1차 목업(<code>p12</code>)에서 A/B/C 모두 쉘 자체는 견고해졌지만, 내부 화이트보드·대화창이 <strong>12px 머티리얼 토널 카드</strong> 패러다임이기 때문에 외곽 0px 그리드와 시각 문법이 충돌했습니다.</p>
+                    <p>우측 화이트보드 <code>(1710)</code> 정책 항목으로 4가지 방향을 정리해 두었으며, <code>d</code>안(D/E/F 조화 비교 목업)을 선택해 주셔서 아트 리드의 <strong>좌측 레일 컴패니언 독</strong> 및 기능 1 리드의 <strong>상단 사용량·슬롯 팝오버</strong> 계약까지 한 번에 통합해 준비했습니다.</p>
+                  </div>
+                  <div class="m-trace">
+                    <span class="tr-ok">✓</span>
+                    <span>└ 도구 호출 2회 · 메일 4건 · 18s · 시스템 5 · <em class="tr-tok">+2.4k tok</em></span>
+                    <span class="m-time">23:31 ›</span>
+                  </div>
+                </article>
+
+                <article class="msg">
+                  <div class="mh">
+                    <span class="m-av"></span>
+                    <strong>리드</strong>
+                    <span class="m-time">23:59</span>
+                  </div>
+                  <div class="mb">
+                    <p><code>D</code>(심리스 쉘 + 12px 스테이지 웰), <code>E</code>(일체형 타이틀바 + 동위 아일랜드), <code>F</code>(0px IDE 쉘 + 8px 1px-림 카드 조율)를 상단 전환 바로 즉시 비교해 보실 수 있습니다.</p>
+                    <p>좌측 레일 하단 <code>컴패니언 ON/OFF</code>와 <code>Dark / Light</code> 토글로 두 테마의 경계감도 함께 확인해 주세요.</p>
+                  </div>
+                </article>
+              </div>
+
+              <!-- Composer -->
+              <div class="composer">
+                <div class="comp-hud">
+                  <span class="ctx-pct">51%</span>
+                  <span class="ctx-bar"><i style="width: 51%"></i></span>
+                  <span class="ctx-tok">116,710 / 230K <small>(1.0M)</small></span>
+                </div>
+                <div class="cfield">
+                  <div class="cinput">D/E/F 중에서 실제 Werkschaft 화이트보드 카드랑 가장 자연스럽게 붙는 쪽으로 방향을 확정하고 싶은데, 좌측 컴패니언 독까지 켠 상태로 다크·라이트 둘 다 비교해볼게요.<span class="caret"></span></div>
+                  <button type="button" class="csend" title="전송">
+                    <svg class="ic" viewBox="0 0 16 16"><path d="M2.5 8 13.5 2.8 10.6 13.5 8 9.2z"/></svg>
+                  </button>
+                </div>
+                <div class="cfoot">
+                  <span class="cf-chip">gemini-4-neon ⌄</span>
+                  <span class="cf-chip">high ⌄</span>
+                  <span class="cf-sp"></span>
+                  <span class="cf-mode"><i class="dot"></i>화이트보드 전용</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Right Column: Whiteboard Cards (Topic Header Card + Open Policy (1710) Card + Summary Panel Card) -->
+          <section class="pane-board" aria-label="화이트보드 영역">
+            <!-- Card 1: Whiteboard Topic Header & Filter Card -->
+            <div class="wb-card wb-topic-header">
+              <div class="tbar">
+                <div class="tbar-l">
+                  <strong class="tname">대시보드 쉘 ↔ 카드 조화 방향 결정</strong>
+                  <span class="tcnt">3</span>
+                </div>
+                <div class="tbar-r">
+                  <span class="t-chip open">? 미결 1</span>
+                  <span class="t-chip">전체 6</span>
+                  <span class="t-chip">종료 5</span>
+                  <span class="t-chip">논의 중 1</span>
+                </div>
+              </div>
+              <div class="wb-subbar">
+                <span>• 연구 중 0</span>
+                <span class="is-lit">• 논의 중 1</span>
+                <span>• 대기 중 0</span>
+                <span>• 진행 중 1</span>
+                <span>• 확인 대기 0</span>
+              </div>
+            </div>
+
+            <!-- Scrollable Board Cards -->
+            <div class="wb-scroll">
+              <!-- Card 2: Open Policy Item Card (1710) -->
+              <article class="wb-card policy-card">
+                <header class="card-hd pcard-hd">
+                  <span class="badge-p">P</span>
+                  <strong class="card-hd-title">(1710) IDE 쉘과 내부 카드 UI의 이질감 해소 방향</strong>
+                  <span class="pill-open">미결 · 오너 차례</span>
+                  <span class="card-hd-ts">방금 전</span>
+                </header>
+                <div class="pcard-body">
+                  <p class="pcard-q">A/B/C IDE 쉘의 견고함은 유지하되, Werkschaft의 12px 머티리얼 토널 카드(화이트보드·대화창)와 충돌하지 않도록 어떤 조화 방향을 채택할까요?</p>
+                  <div class="pcard-opts" role="radiogroup" aria-label="1710 정책 선택지">
+                    <button type="button" class="popt" data-opt="a">
+                      <span class="popt-k">a</span>
+                      <span class="popt-txt"><strong>A/B/C 중 1안 그대로 채택</strong> — 0px 직각 IDE 쉘 + 기존 12px 카드 유지 (가장 적은 변경)</span>
+                    </button>
+                    <button type="button" class="popt" data-opt="b">
+                      <span class="popt-k">b</span>
+                      <span class="popt-txt"><strong>전면 플랫 IDE 전환</strong> — 내부 대화창·화이트보드까지 0px 분할 패널로 재작성</span>
+                    </button>
+                    <button type="button" class="popt" data-opt="c">
+                      <span class="popt-k">c</span>
+                      <span class="popt-txt"><strong>현행 쉘 부분 보정</strong> — 상단 매달린 탭만 정리하고 플로팅 레일 구조 유지</span>
+                    </button>
+                    <button type="button" class="popt is-rec is-picked" data-opt="d">
+                      <span class="popt-k">d</span>
+                      <span class="popt-txt"><strong>D(심리스 웰) · E(아일랜드) · F(카드 조율) 3안 비교 목업 선행</strong> — 쉘과 카드의 시각 문법을 정면으로 조율한 뒤 최종안 확정 <span class="rec-tag">추천</span></span>
+                    </button>
+                  </div>
+                  <div class="pcard-foot">
+                    <span class="dim">피어 계약 통합: 아트(좌측 레일 컴패니언 독) · 기능 1(상단 사용량/슬롯 팝오버)</span>
+                    <span class="pcard-sel" id="policy-picked-lbl">선택됨: d (추천)</span>
+                  </div>
+                </div>
+              </article>
+
+              <!-- Card 3: Summary Panel Card -->
+              <article class="wb-card summary-card">
+                <header class="card-hd scard-hd">
+                  <span class="badge-l">L</span>
+                  <strong class="card-hd-title">쉘 ↔ 카드 조화 3축 비교 요약</strong>
+                  <span class="card-hd-meta">패널 p13 · 실시간 비교</span>
+                </header>
+                <div class="scard-body">
+                  <div class="cmp-grid">
+                    <div class="cmp-row cmp-head">
+                      <span>시안</span>
+                      <span>외곽 쉘 문법</span>
+                      <span>내부 카드 처리</span>
+                      <span>조화 핵심</span>
+                    </div>
+                    <div class="cmp-row" data-hl-variant="d">
+                      <span class="cmp-k">D</span>
+                      <span>단일 무경계 프레임 (#111216)</span>
+                      <span>기존 12px 카드 무변경</span>
+                      <span>12px 스테이지 웰 완충층</span>
+                    </div>
+                    <div class="cmp-row" data-hl-variant="e">
+                      <span class="cmp-k">E</span>
+                      <span>플러시 타이틀바 + 12px 레일 아일랜드</span>
+                      <span>기존 12px 카드와 동일 Y 정렬</span>
+                      <span>Material 토널 아일랜드 통일</span>
+                    </div>
+                    <div class="cmp-row" data-hl-variant="f">
+                      <span class="cmp-k">F</span>
+                      <span>0px 직각 IDE 쉘 + 1px 분할선</span>
+                      <span>8px 곡률 + 1px 림 + 32px 헤더</span>
+                      <span>카드 외피를 워크벤치에 정합</span>
+                    </div>
+                  </div>
+                  <div class="scard-note">
+                    <span class="badge-o">O</span>
+                    <span>현재 활성 시안 행이 자동 강조됩니다. 상단 바에서 <strong>D / E / F</strong>와 <strong>컴패니언 ON/OFF</strong>를 전환하며 외곽 경계와 카드 밀도를 바로 대조하세요.</span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+  </div>
+
+  <!-- Anchored Usage + 1-Click Account Slot Switcher Popover (Feat 1 Contract) -->
+  <div class="usage-popover" id="usage-popover" role="dialog" aria-label="플랜 사용량 및 계정 슬롯" hidden>
+    <div class="up-hd">
+      <div class="up-title">
+        <strong>플랜 사용량 &amp; 계정 슬롯</strong>
+        <span class="up-sub" id="up-slot-caption">활성 슬롯: 기본 · work</span>
+      </div>
+      <button type="button" class="ibtn" id="up-close" title="닫기">×</button>
+    </div>
+
+    <div class="up-rows">
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="claude"></span>
+          <span class="up-name">Claude</span>
+          <span class="up-val"><strong data-up-val="cl-wk">81%</strong> <em class="up-delta">주간 · 0%</em></span>
+        </div>
+        <div class="up-bar"><i class="cl" data-up-bar="cl-wk" style="width: 81%"></i></div>
+      </div>
+
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="codex"></span>
+          <span class="up-name">Codex / OpenAI</span>
+          <span class="up-val"><strong data-up-val="co-wk">14%</strong> <em class="up-delta ok">주간 · -4%</em></span>
+        </div>
+        <div class="up-bar"><i class="co" data-up-bar="co-wk" style="width: 14%"></i></div>
+      </div>
+
+      <div class="up-row">
+        <div class="up-rtop">
+          <span class="hb sm" data-h="werk"></span>
+          <span class="up-name">Werk (OpenAI)</span>
+          <span class="up-val">
+            <span class="up-k">5h</span> <strong data-up-val="wk-5h">12%</strong> <em class="up-delta ok">-8%</em>
+            <span class="up-k">주</span> <strong data-up-val="wk-wk">46%</strong> <em class="up-delta warn">+11%</em>
+          </span>
+        </div>
+        <div class="up-bar"><i class="wk" data-up-bar="wk-wk" style="width: 46%"></i></div>
+      </div>
+    </div>
+
+    <div class="up-slots">
+      <div class="up-slots-hd">
+        <span>원클릭 계정 슬롯 전환</span>
+        <span class="up-slots-hint">기능 1 계약</span>
+      </div>
+      <div class="up-slot-pills" role="radiogroup" aria-label="계정 슬롯 선택">
+        <button type="button" class="slot-pill is-on" data-slot="default" aria-checked="true">
+          <i class="sdot"></i>기본 · work
+        </button>
+        <button type="button" class="slot-pill" data-slot="secondary" aria-checked="false">
+          <i class="sdot"></i>보조 · personal
+        </button>
+        <button type="button" class="slot-pill" data-slot="team" aria-checked="false">
+          <i class="sdot"></i>예비 · team
+        </button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

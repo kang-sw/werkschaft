@@ -1,0 +1,777 @@
+<style>
+  .gc-co-card {
+    --gc-co-smug: inline;
+    --gc-co-typing: none;
+    --gc-co-flustered: none;
+    --gc-co-gloom: none;
+    --gc-co-root-motion: gc-co-breathe 3.7s ease-in-out infinite;
+    --gc-co-head-motion: gc-co-nod 3.7s ease-in-out infinite;
+    --gc-co-left-motion: gc-co-sway-left 3.2s ease-in-out infinite;
+    --gc-co-right-motion: gc-co-sway-right 3.2s -.68s ease-in-out infinite;
+    --gc-co-left-step: gc-co-step-left 1.05s ease-in-out infinite;
+    --gc-co-right-step: gc-co-step-right 1.05s -.525s ease-in-out infinite;
+    --gc-co-travel: gc-co-perch-walk 17s ease-in-out infinite;
+    position: relative;
+    container-type: inline-size;
+    max-width: 780px;
+    margin: 0 auto;
+    border: 1px solid #ded9d2;
+    border-radius: 20px;
+    background: #fffdf9;
+    color: #242332;
+    font: 14px/1.4 system-ui, sans-serif;
+    color-scheme: light;
+  }
+  .gc-co-card *, .gc-co-card *::before, .gc-co-card *::after { box-sizing: border-box; }
+  .gc-co-card:has(#gc-co-mood-typing:checked) {
+    --gc-co-smug: none;
+    --gc-co-typing: inline;
+    --gc-co-root-motion: gc-co-work .55s ease-in-out infinite;
+    --gc-co-head-motion: gc-co-focus .55s -.07s ease-in-out infinite;
+    --gc-co-left-motion: gc-co-sway-left 1.18s ease-in-out infinite;
+    --gc-co-right-motion: gc-co-sway-right 1.18s -.3s ease-in-out infinite;
+    --gc-co-left-step: none;
+    --gc-co-right-step: none;
+    --gc-co-travel: none;
+  }
+  .gc-co-card:has(#gc-co-mood-flustered:checked) {
+    --gc-co-smug: none;
+    --gc-co-flustered: inline;
+    --gc-co-root-motion: gc-co-startle .42s ease-out both, gc-co-quake .24s .42s ease-in-out infinite;
+    --gc-co-head-motion: gc-co-wince .25s ease-in-out infinite;
+    --gc-co-left-motion: gc-co-sway-left .72s ease-in-out infinite;
+    --gc-co-right-motion: gc-co-sway-right .72s -.18s ease-in-out infinite;
+    --gc-co-left-step: none;
+    --gc-co-right-step: none;
+    --gc-co-travel: none;
+  }
+  .gc-co-card:has(#gc-co-mood-gloom:checked) {
+    --gc-co-smug: none;
+    --gc-co-gloom: inline;
+    --gc-co-root-motion: gc-co-shiver .81s ease-in-out infinite;
+    --gc-co-head-motion: gc-co-sink 3s ease-in-out infinite;
+    --gc-co-left-motion: gc-co-sway-left 2.6s ease-in-out infinite;
+    --gc-co-right-motion: gc-co-sway-right 2.6s -.57s ease-in-out infinite;
+    --gc-co-left-step: none;
+    --gc-co-right-step: none;
+    --gc-co-travel: none;
+  }
+  .gc-co-radio {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .gc-co-header { padding: 15px 16px 12px; }
+  .gc-co-title { margin: 0 0 10px; font-size: 17px; font-weight: 750; letter-spacing: -.02em; }
+  .gc-co-tabs { display: flex; flex-wrap: wrap; gap: 5px; }
+  .gc-co-tab {
+    cursor: pointer;
+    background: #f3efea;
+    color: #534a49;
+    border: 1px solid #e9e2db;
+    border-radius: 8px;
+    padding: 5px 9px;
+    font-size: 11px;
+    font-weight: 680;
+    white-space: nowrap;
+  }
+  .gc-co-tab:hover { background: #e9e1db; }
+  #gc-co-mood-smug:checked ~ .gc-co-header [for="gc-co-mood-smug"],
+  #gc-co-mood-typing:checked ~ .gc-co-header [for="gc-co-mood-typing"],
+  #gc-co-mood-flustered:checked ~ .gc-co-header [for="gc-co-mood-flustered"],
+  #gc-co-mood-gloom:checked ~ .gc-co-header [for="gc-co-mood-gloom"] {
+    color: #fff8ee;
+    background: #373246;
+    border-color: #373246;
+  }
+  #gc-co-mood-smug:focus-visible ~ .gc-co-header [for="gc-co-mood-smug"],
+  #gc-co-mood-typing:focus-visible ~ .gc-co-header [for="gc-co-mood-typing"],
+  #gc-co-mood-flustered:focus-visible ~ .gc-co-header [for="gc-co-mood-flustered"],
+  #gc-co-mood-gloom:focus-visible ~ .gc-co-header [for="gc-co-mood-gloom"] {
+    outline: 2px solid #127b80;
+    outline-offset: 2px;
+  }
+  .gc-co-stage {
+    position: relative;
+    height: 170px;
+    overflow: hidden;
+    margin: 0 12px;
+    border: 1px solid #292d40;
+    border-radius: 13px;
+    background: #161925;
+  }
+  .gc-co-stage-name {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: #b7bbca;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: .035em;
+  }
+  .gc-co-stage-name::before {
+    content: "";
+    display: block;
+    width: 6px;
+    height: 6px;
+    border: 1px solid #a7e1dc;
+    border-radius: 50%;
+    background: #5bacac;
+  }
+  .gc-co-composer {
+    position: absolute;
+    inset: auto 12px 12px;
+    height: 43px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 7px 0 10px;
+    background: #222637;
+    border: 1px solid #50566e;
+    border-radius: 9px;
+    color: #a3a8bb;
+    font-size: 10px;
+  }
+  .gc-co-composer-plus { font-size: 16px; line-height: 1; color: #c2c6d5; }
+  .gc-co-composer-send {
+    display: grid;
+    width: 24px;
+    height: 24px;
+    place-items: center;
+    margin-left: auto;
+    border-radius: 6px;
+    background: #343a50;
+    color: #c9cee3;
+    font-size: 15px;
+  }
+  .gc-co-patrol {
+    position: absolute;
+    z-index: 1;
+    bottom: 52px;
+    left: max(19px, calc(50% - 62px));
+    width: 116px;
+    height: 112px;
+    animation: var(--gc-co-travel);
+  }
+  .gc-co-perch-pet { display: block; width: 116px; height: 112px; overflow: visible; }
+  .gc-co-speech {
+    position: absolute;
+    top: 41px;
+    left: 105px;
+    width: max-content;
+    max-width: min(160px, calc(50cqw - 94px));
+    padding: 5px 8px;
+    border: 1px solid #f3d9a9;
+    border-radius: 8px;
+    background: #fff0ce;
+    color: #3c2c32;
+    font-size: 10px;
+    font-weight: 750;
+    line-height: 1.35;
+  }
+  .gc-co-speech::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: 9px;
+    width: 7px;
+    height: 7px;
+    transform: rotate(45deg);
+    border: solid #f3d9a9;
+    border-width: 0 0 1px 1px;
+    background: inherit;
+  }
+  .gc-co-previews {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(159px, .53fr) minmax(108px, .36fr);
+    gap: 9px;
+    padding: 13px 12px 12px;
+  }
+  .gc-co-sample { display: grid; grid-template-rows: auto 188px; gap: 5px; min-width: 0; margin: 0; }
+  .gc-co-size { font-size: 10px; line-height: 1.1; color: #5c5458; font-weight: 720; white-space: nowrap; }
+  .gc-co-chips { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; }
+  .gc-co-chip {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid #e9e1d8;
+    border-radius: 9px;
+  }
+  .gc-co-dark { background: #161925; border-color: #252a3b; }
+  .gc-co-light { background: #FAF8F4; }
+  .gc-co-thumb { display: block; width: 100%; height: var(--gc-co-sprite-size); overflow: visible; }
+  .gc-co-detail { --gc-co-sprite-size: 180px; }
+  .gc-co-medium { --gc-co-sprite-size: 96px; }
+  .gc-co-mini { --gc-co-sprite-size: 64px; }
+  .gc-co-library { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+  .gc-co-smug { display: var(--gc-co-smug); }
+  .gc-co-typing { display: var(--gc-co-typing); }
+  .gc-co-flustered { display: var(--gc-co-flustered); }
+  .gc-co-gloom { display: var(--gc-co-gloom); }
+  .gc-co-ink {
+    stroke: #2a1e24;
+    stroke-width: 4.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    paint-order: fill stroke;
+  }
+  .gc-co-detail-line { stroke-width: 2.3; }
+  .gc-co-fine-line { stroke-width: 1.55; }
+  .gc-co-root, .gc-co-tail-l, .gc-co-tail-r, .gc-co-head, .gc-co-body,
+  .gc-co-leg-l, .gc-co-leg-r, .gc-co-tap-l, .gc-co-tap-r, .gc-co-panic-l, .gc-co-panic-r,
+  .gc-co-gaze-smug, .gc-co-gaze-type, .gc-co-gaze-panic, .gc-co-eyelids, .gc-co-blink-seam,
+  .gc-co-drops, .gc-co-scribble, .gc-co-rays { transform-box: view-box; }
+  .gc-co-root { transform-origin: 150px 316px; animation: var(--gc-co-root-motion); }
+  .gc-co-body { transform-origin: 151px 221px; }
+  .gc-co-head { transform-origin: 152px 163px; animation: var(--gc-co-head-motion); }
+  .gc-co-tail-l { transform-origin: 83px 59px; animation: var(--gc-co-left-motion); }
+  .gc-co-tail-r { transform-origin: 223px 53px; animation: var(--gc-co-right-motion); }
+  .gc-co-leg-l { transform-origin: 130px 240px; animation: var(--gc-co-left-step); }
+  .gc-co-leg-r { transform-origin: 173px 239px; animation: var(--gc-co-right-step); }
+  .gc-co-gaze-smug { transform-origin: 155px 121px; animation: gc-co-glance 6.8s ease-in-out infinite; }
+  .gc-co-gaze-type { transform-origin: 151px 126px; animation: gc-co-scan 1.24s ease-in-out infinite; }
+  .gc-co-gaze-panic { transform-origin: 151px 117px; animation: gc-co-pupil-jitter .41s linear infinite; }
+  .gc-co-eyelids, .gc-co-blink-seam { transform-origin: var(--gc-co-lid-anchor); }
+  .gc-co-eyelids { animation: gc-co-blink 5.7s ease-in-out infinite; }
+  .gc-co-blink-seam { opacity: 0; animation: gc-co-closed 5.7s ease-in-out infinite; }
+  .gc-co-tap-l { transform-origin: 101px 201px; animation: gc-co-tap .235s ease-in-out infinite; }
+  .gc-co-tap-r { transform-origin: 200px 200px; animation: gc-co-tap .235s -.115s ease-in-out infinite reverse; }
+  .gc-co-panic-l { transform-origin: 103px 197px; animation: gc-co-hand-shake .24s ease-in-out infinite; }
+  .gc-co-panic-r { transform-origin: 200px 197px; animation: gc-co-hand-shake .24s -.1s ease-in-out infinite reverse; }
+  .gc-co-drops { transform-origin: 150px 138px; animation: gc-co-sweat .9s ease-in-out infinite; }
+  .gc-co-scribble { transform-origin: 262px 33px; animation: gc-co-stress-spin 2.35s linear infinite; }
+  .gc-co-rays { transform-origin: 150px 87px; animation: gc-co-flash 1.25s ease-in-out infinite; }
+
+  @keyframes gc-co-perch-walk {
+    0%, 100% { transform: translateX(clamp(-180px, -24cqw, -58px)); }
+    50% { transform: translateX(clamp(34px, 16cqw, 135px)); }
+  }
+  @keyframes gc-co-breathe {
+    0%, 100% { transform: scale(1, 1); }
+    28% { transform: translateY(-.65px) scale(.988, 1.013); }
+    64% { transform: scale(1.012, .993); }
+  }
+  @keyframes gc-co-step-left { 0%, 100% { transform: rotate(-3deg); } 52% { transform: translateY(-3.2px) rotate(4.5deg); } }
+  @keyframes gc-co-step-right { 0%, 100% { transform: rotate(3deg); } 52% { transform: translateY(-3.2px) rotate(-4.5deg); } }
+  @keyframes gc-co-nod { 0%, 100% { transform: rotate(-1.25deg); } 55% { transform: translateY(1px) rotate(1.75deg); } }
+  @keyframes gc-co-work { 0%, 100% { transform: scale(1.005,.985); } 50% { transform: scale(.999,.995); } }
+  @keyframes gc-co-focus { 0%, 100% { transform: translateY(4px) rotate(-1.2deg); } 50% { transform: translateY(5.7px) rotate(.7deg); } }
+  @keyframes gc-co-startle { 0% { transform: scale(.97,1.02); } 37% { transform: translateY(-5px) scale(.98,1.045); } 100% { transform: none; } }
+  @keyframes gc-co-quake { 0%, 100% { transform: translateX(-1.15px); } 50% { transform: translateX(1.15px); } }
+  @keyframes gc-co-wince { 0%, 100% { transform: rotate(-.6deg); } 50% { transform: rotate(.6deg); } }
+  @keyframes gc-co-shiver {
+    0%, 52%, 100% { transform: translate(0, 1px) scale(1.008, .98); }
+    16%, 72% { transform: translate(-1.7px, 1px) scale(1.008, .981); }
+    34%, 88% { transform: translate(1.65px, 1px) scale(1.008, .98); }
+  }
+  @keyframes gc-co-sink { 0%, 100% { transform: translateY(3px) rotate(-1.5deg); } 54% { transform: translateY(5.5px) rotate(1deg); } }
+  @keyframes gc-co-sway-left { 0%, 100% { transform: rotate(-2.65deg); } 50% { transform: rotate(3deg) translateX(.9px); } }
+  @keyframes gc-co-sway-right { 0%, 100% { transform: rotate(2.6deg); } 50% { transform: rotate(-3.15deg) translateX(-.9px); } }
+  @keyframes gc-co-glance {
+    0%, 15%, 82%, 100% { transform: translate(5px, -.9px); }
+    29% { transform: translate(-3.5px, -3.5px); }
+    44% { transform: translate(-8.5px, .8px); }
+    57% { transform: translate(-4px, 2px); }
+    70% { transform: translate(2px, -.6px); }
+  }
+  @keyframes gc-co-scan {
+    0%, 100% { transform: translate(-5.6px, .3px); }
+    27% { transform: translate(.3px, -1.3px); }
+    53%, 64% { transform: translate(5.8px, .4px); }
+    82% { transform: translate(-4px, 2.1px); }
+  }
+  @keyframes gc-co-pupil-jitter {
+    0%, 100% { transform: translate(-.9px, .4px); }
+    21% { transform: translate(1.4px, -.7px); }
+    48% { transform: translate(-1.35px, -.55px); }
+    75% { transform: translate(1px, .85px); }
+  }
+  @keyframes gc-co-blink {
+    0%, 29%, 35%, 69%, 75%, 100% {
+      transform: skewY(var(--gc-co-lid-slant)) scaleY(1) skewY(calc(0deg - var(--gc-co-lid-slant)));
+    }
+    31.7%, 32.3%, 71.7%, 72.3% {
+      transform: skewY(var(--gc-co-lid-slant)) scaleY(.035) skewY(calc(0deg - var(--gc-co-lid-slant)));
+    }
+  }
+  @keyframes gc-co-closed {
+    0%, 30.6%, 33.9%, 70.6%, 73.9%, 100% { opacity: 0; }
+    31.7%, 32.3%, 71.7%, 72.3% { opacity: 1; }
+  }
+  @keyframes gc-co-tap { 0%, 100% { transform: translateY(-2px) rotate(-5deg); } 55% { transform: translateY(3px) rotate(6deg); } }
+  @keyframes gc-co-hand-shake { 0%, 100% { transform: translate(-1px, -1px) rotate(-5deg); } 50% { transform: translate(1px, 1px) rotate(4deg); } }
+  @keyframes gc-co-sweat { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(2.7px); } }
+  @keyframes gc-co-stress-spin { to { transform: rotate(360deg); } }
+  @keyframes gc-co-flash { 0%, 100% { transform: scale(.97); opacity: .89; } 38% { transform: scale(1.035); opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .gc-co-card *, .gc-co-card *::before, .gc-co-card *::after { animation: none !important; }
+  }
+  @container (max-width: 520px) {
+    .gc-co-patrol { animation: none; }
+    .gc-co-previews { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .gc-co-detail { grid-row: span 2; }
+    .gc-co-medium { grid-template-rows: auto 105px; }
+    .gc-co-mini { grid-template-rows: auto 72px; }
+  }
+</style>
+
+<section class="gc-co-card" aria-label="Gem-chan SVG 리깅 시안">
+  <input class="gc-co-radio" type="radio" id="gc-co-mood-smug" name="gc-co-mood" checked>
+  <input class="gc-co-radio" type="radio" id="gc-co-mood-typing" name="gc-co-mood">
+  <input class="gc-co-radio" type="radio" id="gc-co-mood-flustered" name="gc-co-mood">
+  <input class="gc-co-radio" type="radio" id="gc-co-mood-gloom" name="gc-co-mood">
+  <header class="gc-co-header">
+    <h2 class="gc-co-title">Codex Large — SVG 리깅 시안</h2>
+    <div class="gc-co-tabs" role="group" aria-label="젬짱의 표정">
+      <label class="gc-co-tab" for="gc-co-mood-smug">1. 메스가키 대기·배회</label>
+      <label class="gc-co-tab" for="gc-co-mood-typing">2. 폭풍 타타타</label>
+      <label class="gc-co-tab" for="gc-co-mood-flustered">3. 당황 !?</label>
+      <label class="gc-co-tab" for="gc-co-mood-gloom">4. 멘붕 🌀</label>
+    </div>
+  </header>
+
+  <svg class="gc-co-library" aria-hidden="true">
+    <defs>
+      <linearGradient id="gc-co-coral" x1="0" y1="0" x2=".33" y2="1">
+        <stop stop-color="#ff9c83"/>
+        <stop offset=".51" stop-color="#ff6585"/>
+        <stop offset="1" stop-color="#ff5a8a"/>
+      </linearGradient>
+      <linearGradient id="gc-co-dread" x1="0" y1="0" x2="0" y2="1">
+        <stop offset=".18" stop-color="#344689"/>
+        <stop offset=".65" stop-color="#8797dc"/>
+        <stop offset="1" stop-color="#a5b3f1" stop-opacity="0"/>
+      </linearGradient>
+
+      <path id="gc-co-face-shape" d="M89 91 C94 62 125 49 158 49 C196 48 220 65 224 94 L222 134 C221 151 205 162 184 168 L164 174 C158 176 153 175 149 173 C121 174 95 168 87 152 C82 142 83 111 89 91Z"/>
+      <path id="gc-co-smug-white-l" d="M94 113 Q115 115 143 110 C146 123 139 134 124 136 C110 138 100 132 94 113Z"/>
+      <path id="gc-co-smug-white-r" d="M158 107 Q177 103 207 93 C208 113 200 125 183 127 C172 129 162 123 158 107Z"/>
+      <path id="gc-co-type-white-l" d="M91 109 C107 99 131 108 143 118 C142 134 132 141 118 140 C103 138 92 127 91 109Z"/>
+      <path id="gc-co-type-white-r" d="M159 116 C169 103 192 97 210 103 C213 122 205 135 191 139 C177 142 162 134 159 116Z"/>
+      <clipPath id="gc-co-face-clip"><use href="#gc-co-face-shape"/></clipPath>
+      <clipPath id="gc-co-smug-clip-l"><use href="#gc-co-smug-white-l"/></clipPath>
+      <clipPath id="gc-co-smug-clip-r"><use href="#gc-co-smug-white-r"/></clipPath>
+      <clipPath id="gc-co-type-clip-l"><use href="#gc-co-type-white-l"/></clipPath>
+      <clipPath id="gc-co-type-clip-r"><use href="#gc-co-type-white-r"/></clipPath>
+
+      <g id="gc-co-bright-iris">
+        <path d="M-13 -3 C-13 -12 -9 -18 0 -18 C9 -18 13 -11 13 -3 C13 10 7 17 0 17 C-7 17 -13 9 -13 -3Z" fill="#21549b" stroke="#172c57" stroke-width="1.5"/>
+        <path d="M-11 6 Q-7 -1 1 -1 Q8 -1 11 5 Q8 15 0 15 Q-7 15 -11 6Z" fill="#59c4f4"/>
+        <ellipse cx=".4" cy="-3.6" rx="4.4" ry="7" fill="#182c56"/>
+        <ellipse cx="-2.7" cy="-6.5" rx="2.75" ry="5.55" fill="#fff" transform="rotate(-15)"/>
+        <circle cx="6.6" cy="8.6" r="1.35" fill="#d8f8ff"/>
+      </g>
+      <g id="gc-co-focus-iris">
+        <ellipse rx="12" ry="15.2" fill="#213259" stroke="#243451" stroke-width="1.4"/>
+        <path d="M-10 6 C-8 0 7 0 10 6 Q7 13 0 13 Q-7 13 -10 6Z" fill="#42b4ed"/>
+        <ellipse cy="-1.2" rx="5" ry="7" fill="#152039"/>
+        <ellipse cx="-3.9" cy="-3.2" rx="2.25" ry="3.35" fill="#fff"/>
+        <circle cx="5.6" cy="5.5" r="1.2" fill="#d7f6ff"/>
+      </g>
+      <g id="gc-co-panic-iris">
+        <circle r="5.8" fill="#47bdff" stroke="#202e52" stroke-width="1.8"/>
+        <circle r="1.95" fill="#182744"/>
+        <circle cx="-1.8" cy="-2" r="1.25" fill="#fff"/>
+      </g>
+      <g id="gc-co-drop">
+        <path d="M0 0 C-1.8 4 -6.6 8 -6.4 12.7 C-6 19.5 4 20.3 5.4 13.1 C6.1 9.5 2.6 3.9 0 0Z" fill="#eaf9ff" stroke="#2a1e24" stroke-width="2.4" stroke-linejoin="round"/>
+        <path d="M-4.85 12 Q-4.1 16 .3 16.7 Q3.4 16.45 4.2 13.3 Q1.45 15 -4.85 12Z" fill="#7dd5f3"/>
+        <path d="M-.7 6.8 Q-2.35 8.5 -2.35 10" fill="none" stroke="#fff" stroke-width="1.25" stroke-linecap="round"/>
+      </g>
+
+      <g id="gc-co-figure">
+        <g class="gc-co-root gc-co-ink">
+          <!-- Rear hair bones carry their own bow and move from the tie points. -->
+          <g class="gc-co-tail-l">
+            <path fill="#ffd685" stroke="none" d="M88 47 C61 26 46 52 37 77 C32 92 23 105 14 118 C4 134 8 148 20 152 C12 136 26 122 37 114 C33 132 21 148 17 167 C13 184 20 195 32 199 C27 192 27 183 31 177 C30 198 41 215 56 216 C61 216 66 214 69 210 C56 210 55 191 60 183 C64 196 75 202 89 196 C78 193 74 188 76 177 C83 183 93 181 100 173 C88 174 83 165 84 155 C91 135 108 118 105 88 C104 69 101 53 88 47Z"/>
+            <path fill="#f0af58" stroke="none" d="M88 48 C71 37 59 47 52 58 C75 44 80 59 81 78 C82 98 71 119 57 134 C48 144 39 155 40 171 C48 155 58 154 64 152 C58 162 54 171 56 185 C64 177 72 159 84 155 C91 135 108 118 105 88 C104 69 101 53 88 48Z"/>
+            <path fill="url(#gc-co-coral)" stroke="none" d="M21 155 C16 167 12 186 32 199 C25 187 30 180 33 174 C32 198 41 215 56 216 Q63 216 69 210 C56 210 55 191 60 183 C64 196 75 202 89 196 C78 193 74 188 76 177 C84 183 93 181 100 173 C86 174 84 164 84 155 C80 163 76 168 72 172 C66 165 69 153 76 144 C62 154 58 167 56 181 C48 177 45 160 51 148 C42 151 35 159 31 174 C27 169 29 157 33 147 Q27 150 21 155Z"/>
+            <path fill="#d83f73" stroke="none" d="M74 175 Q78 180 89 179 L100 173 C86 174 84 164 84 155 Q81 166 74 175ZM63 187 Q72 195 89 196 Q72 202 63 187Z"/>
+            <path fill="none" d="M88 47 C61 26 46 52 37 77 C32 92 23 105 14 118 C4 134 8 148 20 152 C12 136 26 122 37 114 C33 132 21 148 17 167 C13 184 20 195 32 199 C27 192 27 183 31 177 C30 198 41 215 56 216 C61 216 66 214 69 210 C56 210 55 191 60 183 C64 196 75 202 89 196 C78 193 74 188 76 177 C83 183 93 181 100 173 C88 174 83 165 84 155 C91 135 108 118 105 88 C104 69 101 53 88 47Z"/>
+            <path class="gc-co-detail-line" fill="none" stroke="#8c4c34" d="M37 114 Q56 99 60 82 M36 137 Q45 129 51 118"/>
+            <path fill="#fff5db" stroke="none" d="M48 67 C51 59 58 53 63 54 C67 56 61 61 56 66 C51 72 47 72 48 67Z"/>
+            <path fill="#0e7075" d="M76 62 Q64 70 56 89 L73 101 L89 77Z"/>
+            <path fill="#17999c" d="M85 51 C76 37 78 19 88 13 C99 12 112 25 113 40 L96 55Z"/>
+            <path fill="#0e7075" stroke="none" d="M91 51 Q85 39 90 31 Q95 29 99 46Z"/>
+            <path fill="#17999c" d="M86 52 C70 44 60 47 50 54 C48 57 54 70 68 79 Q74 81 80 71 L94 57Z"/>
+            <path fill="#0e7075" stroke="none" d="M57 65 Q69 67 81 57 L86 59 L74 73 Q72 77 68 76Z"/>
+            <path fill="#17999c" class="gc-co-detail-line" d="M88 45 Q95 44 100 50 L99 58 Q92 64 85 58 Q80 51 88 45Z"/>
+          </g>
+
+          <g class="gc-co-tail-r">
+            <path fill="#ffd685" stroke="none" d="M217 44 C232 27 246 31 256 45 C270 63 270 83 282 102 C298 120 301 137 288 146 C291 136 281 120 270 112 C272 130 279 141 286 154 C298 174 295 188 281 198 C285 188 284 179 278 172 C279 192 267 214 250 215 Q241 215 235 209 C249 208 250 192 246 181 C242 194 229 201 215 196 C226 190 231 185 228 175 C221 182 211 181 204 173 C215 173 218 165 216 155 C205 129 198 111 199 82 C200 65 206 50 217 44Z"/>
+            <path fill="#f0af58" stroke="none" d="M213 50 C229 34 249 37 259 56 C247 47 237 51 236 66 C233 99 241 123 253 143 C259 151 265 162 260 173 Q246 152 232 151 Q230 143 218 139 C206 127 197 105 199 82 C201 68 205 55 213 50Z"/>
+            <path fill="url(#gc-co-coral)" stroke="none" d="M287 155 C297 177 295 188 281 198 C285 188 284 179 278 172 C279 192 267 214 250 215 Q241 215 235 209 C249 208 250 192 246 181 C242 194 229 201 215 196 C226 190 231 185 228 175 C221 182 211 181 204 173 C215 173 218 165 216 155 C220 163 224 169 230 170 Q236 162 230 146 C246 156 248 170 252 181 C260 179 264 162 257 147 C268 151 272 162 277 170 Q281 161 276 150 Q281 151 287 155Z"/>
+            <path fill="#d83f73" stroke="none" d="M217 157 Q216 171 204 173 Q217 183 229 174 Q221 170 217 157ZM246 184 Q249 203 235 209 Q242 215 250 215 L254 214 Q246 210 249 202 Q251 192 246 184Z"/>
+            <path fill="none" d="M217 44 C232 27 246 31 256 45 C270 63 270 83 282 102 C298 120 301 137 288 146 C291 136 281 120 270 112 C272 130 279 141 286 154 C298 174 295 188 281 198 C285 188 284 179 278 172 C279 192 267 214 250 215 Q241 215 235 209 C249 208 250 192 246 181 C242 194 229 201 215 196 C226 190 231 185 228 175 C221 182 211 181 204 173 C215 173 218 165 216 155 C205 129 198 111 199 82 C200 65 206 50 217 44Z"/>
+            <path class="gc-co-detail-line" fill="none" stroke="#8c4c34" d="M270 112 Q255 98 250 80 M268 136 Q260 128 255 116"/>
+            <path fill="#fff5db" stroke="none" d="M242 47 C238 43 240 40 244 41 C249 42 256 48 256 52 C255 56 249 53 242 47Z"/>
+            <path fill="#0e7075" d="M223 59 Q245 67 249 84 L233 96 L218 72Z"/>
+            <path fill="#17999c" d="M206 46 C198 43 193 38 196 27 C200 15 210 6 216 8 C230 12 231 33 223 48Z"/>
+            <path fill="#0e7075" stroke="none" d="M211 48 Q219 39 216 28 Q213 24 210 30 Q208 34 209 39Z"/>
+            <path fill="#17999c" d="M219 47 Q237 36 257 53 C257 61 250 70 240 75 C233 77 224 62 216 55Z"/>
+            <path fill="#0e7075" stroke="none" d="M251 65 Q245 68 231 54 L222 50 L220 54 Q236 74 239 72Z"/>
+            <path fill="#17999c" class="gc-co-detail-line" d="M216 40 Q222 39 228 46 Q226 52 221 57 Q214 57 211 51 Q208 45 216 40Z"/>
+          </g>
+
+          <g class="gc-co-body">
+            <!-- Each leg includes the sock cuff and shoe to keep the ankle seams registered. -->
+            <g class="gc-co-leg-l">
+              <path fill="#5a4249" d="M109 237 L143 246 Q140 263 131 273 Q124 287 123 298 L98 296 Q95 283 103 268 Q107 256 109 237Z"/>
+              <path fill="#3d303c" stroke="none" d="M108 243 L135 249 Q126 267 117 276 Q108 284 107 296 L98 296 Q95 283 103 268Z"/>
+              <path fill="#fffaf3" d="M98 288 Q108 292 124 290 L124 295 L121 302 L124 306 Q113 312 97 306 L95 301 L97 296Z"/>
+              <path fill="#dfd5dc" stroke="none" d="M97 295 Q109 300 123 293 Q121 300 121 303 L97 305 L95 301Z"/>
+              <path class="gc-co-fine-line" fill="none" stroke="#866e78" d="M102 297 Q108 299 113 298"/>
+              <path fill="#211f28" d="M95 304 C98 298 109 297 116 301 L123 307 L124 317 Q118 322 96 320 Q89 319 89 315 L90 311Z"/>
+              <path fill="#373543" stroke="none" d="M91 313 C100 319 115 316 123 313 L124 317 Q116 321 97 320 Q90 319 89 317Z"/>
+              <path class="gc-co-detail-line" fill="none" d="M90 313 C97 318 115 317 123 312 M95 308 Q107 304 118 307"/>
+              <path fill="#fffaff" stroke="none" d="M97 309 C99 306 104 305 105 307 C106 309 102 311 99 311 Q97 311 97 309Z"/>
+            </g>
+            <g class="gc-co-leg-r">
+              <path fill="#5a4249" d="M162 246 L193 239 Q196 258 201 268 Q208 283 208 296 L181 298 Q179 285 172 274 Q166 262 162 246Z"/>
+              <path fill="#3d303c" stroke="none" d="M162 246 L193 239 Q191 248 187 255 L178 258 Q181 271 188 279 Q193 286 193 296 L181 298 Q179 285 172 274Z"/>
+              <path fill="#fffaf3" d="M179 291 Q195 294 207 288 L209 294 L208 299 L212 305 Q204 311 183 308 L181 303 L182 298Z"/>
+              <path fill="#dfd5dc" stroke="none" d="M182 297 Q195 299 208 294 Q208 301 212 305 L189 308 L182 305Z"/>
+              <path class="gc-co-fine-line" fill="none" stroke="#866e78" d="M193 298 Q199 299 205 296"/>
+              <path fill="#211f28" d="M182 307 Q191 297 202 299 Q208 301 212 306 Q217 311 218 317 L217 320 Q201 324 184 321 L181 318Z"/>
+              <path fill="#373543" stroke="none" d="M182 314 Q201 319 216 313 L218 318 L216 320 Q200 324 184 321 L181 318Z"/>
+              <path class="gc-co-detail-line" fill="none" d="M182 314 Q200 320 216 313 M186 307 Q198 303 211 307"/>
+              <path fill="#fffaff" stroke="none" d="M188 309 C190 306 196 305 197 307 C198 309 193 311 190 311 Q188 311 188 309Z"/>
+            </g>
+
+            <path fill="#211d31" d="M101 245 Q147 234 194 239 L211 253 Q203 265 179 263 Q152 270 128 264 Q110 263 94 255Z"/>
+            <path fill="#fffaf4" d="M124 168 Q136 164 145 162 L169 162 Q184 166 191 174 L193 199 L183 224 Q159 231 121 221 L113 192Z"/>
+            <path fill="#e7dce1" stroke="none" d="M123 168 Q132 165 145 162 L173 164 Q183 167 187 171 L178 190 L156 182 L136 190 L127 208 L120 216 L113 192Z"/>
+            <path fill="#f1b09e" class="gc-co-detail-line" d="M143 159 L170 159 L169 172 L155 182 L141 174Z"/>
+            <path class="gc-co-detail-line" fill="none" stroke="#99828a" d="M154 188 L151 217 M132 193 Q128 205 127 211 M182 188 Q178 202 180 211"/>
+            <path fill="#2b3456" d="M126 172 Q130 168 137 167 C130 181 122 202 121 219 L111 219 C113 197 120 181 126 172Z"/>
+            <path fill="#2b3456" d="M174 168 Q179 169 185 173 C185 190 190 208 194 220 L183 222 Q176 201 174 168Z"/>
+            <path fill="#4a5276" stroke="none" d="M126 174 Q130 171 133 171 Q121 195 119 211 L115 211 Q119 189 126 174Z M177 171 L180 173 Q182 192 189 213 L185 215 Q178 194 177 171Z"/>
+
+            <!-- Skirt folds and piping share a single silhouette. -->
+            <path fill="#2b3456" stroke="none" d="M115 216 C138 211 169 211 189 219 C195 228 207 236 216 247 Q208 255 193 257 L190 254 Q182 259 163 260 L157 257 Q146 261 128 258 L123 254 Q112 256 100 249 L98 246 L91 242 Q102 229 115 216Z"/>
+            <path fill="#414b71" stroke="none" d="M141 219 L132 253 Q143 257 155 254 L160 221Z M178 221 L194 251 Q203 249 211 245 L187 220Z M111 223 Q102 232 94 241 L105 247 L122 221Z"/>
+            <path fill="#222943" stroke="none" d="M127 220 L109 251 L123 255 L137 219Z M160 220 L157 257 L169 259 L171 223Z M186 220 L191 237 L207 252 L216 247Z"/>
+            <path fill="none" stroke="#fff6ee" stroke-width="3.45" d="M96 239 Q108 250 124 249 Q139 255 157 253 Q178 254 190 250 Q204 249 212 243"/>
+            <path fill="none" stroke="#f46c83" stroke-width="2.25" d="M95 242 Q110 252 124 252 Q141 258 157 256 Q177 257 191 253 Q205 251 214 246"/>
+            <path fill="none" d="M115 216 C138 211 169 211 189 219 C195 228 207 236 216 247 Q208 255 193 257 L190 254 Q182 259 163 260 L157 257 Q146 261 128 258 L123 254 Q112 256 100 249 L98 246 L91 242 Q102 229 115 216Z"/>
+            <path fill="none" class="gc-co-detail-line" d="M126 220 L100 249 M139 220 L123 254 M157 220 L157 257 M174 220 L190 254"/>
+            <path fill="#343e63" d="M112 214 Q146 206 190 216 L194 225 Q150 215 109 223Z"/>
+            <circle cx="122" cy="214" r="6.15" fill="#ecac58" class="gc-co-detail-line"/>
+            <circle cx="182" cy="215" r="6.15" fill="#ecac58" class="gc-co-detail-line"/>
+            <path fill="#fff4cb" stroke="none" d="M118 212 Q119 209 122 210 Q125 211 121 214 Q118 215 118 212Z M179 213 Q180 210 183 211 Q186 212 182 215 Q179 216 179 213Z"/>
+
+            <path fill="#fffaf4" class="gc-co-detail-line" d="M140 169 L154 179 L148 190 L132 180 L135 171Z M169 168 L156 179 L162 189 L176 179 L173 170Z"/>
+            <path fill="#0e7075" class="gc-co-detail-line" d="M152 182 L139 204 L149 208 L157 190 L161 207 L171 203 L160 182Z"/>
+            <path fill="#17999c" d="M151 180 Q142 179 134 187 Q135 195 142 198 Q149 197 156 187 Q161 196 168 197 Q173 194 176 188 Q168 180 160 180Z" class="gc-co-detail-line"/>
+            <path fill="none" stroke="#0e7075" class="gc-co-detail-line" d="M146 187 L150 184 M163 184 L168 188"/>
+            <path fill="#26a9aa" class="gc-co-detail-line" d="M152 180 Q157 178 161 181 L160 188 Q157 191 153 188Z"/>
+            <circle cx="153.5" cy="207" r="1.55" fill="#453441" stroke="none"/>
+
+            <!-- Pose slots. Typing's foreground hand/laptop group follows the head in paint order. -->
+            <g class="gc-co-smug">
+              <path fill="#fffaf4" d="M125 174 Q116 169 108 175 Q92 183 87 195 Q87 207 99 216 L115 216 L118 204 L104 196 Q110 191 115 191"/>
+              <path fill="#e7dce1" stroke="none" d="M105 194 Q99 194 95 202 Q97 211 104 214 L114 214 L116 205 L104 196Z"/>
+              <path fill="none" stroke="#ad9399" class="gc-co-detail-line" d="M96 189 Q103 188 108 192"/>
+              <path fill="#fffaf4" class="gc-co-detail-line" d="M99 211 Q101 203 110 201 L115 203 L113 217 Q106 220 99 215Z"/>
+              <path fill="#ffe0cd" d="M112 208 Q117 205 123 207 L126 213 Q123 219 120 220 Q116 224 111 219 Q107 214 112 208Z" class="gc-co-detail-line" transform="translate(-6 2)"/>
+              <path fill="#fffaf4" d="M186 174 Q194 171 206 181 Q217 188 219 197 Q217 211 205 217 L189 216 L187 204 L201 195 Q192 191 189 191"/>
+              <path fill="#e7dce1" stroke="none" d="M201 194 Q206 194 211 201 Q210 210 203 215 L190 215 L189 205Z"/>
+              <path fill="none" stroke="#ad9399" class="gc-co-detail-line" d="M211 191 Q205 189 200 194"/>
+              <path fill="#fffaf4" class="gc-co-detail-line" d="M205 211 Q204 204 195 201 L190 204 L192 216 Q198 220 206 215Z"/>
+              <path fill="#ffe0cd" class="gc-co-detail-line" d="M192 208 Q188 205 182 208 L179 214 Q181 219 186 221 Q190 224 194 219 Q198 215 192 208Z" transform="translate(6 2)"/>
+              <circle cx="104" cy="208" r="1.55" fill="#453441" stroke="none"/>
+              <circle cx="201" cy="208" r="1.55" fill="#453441" stroke="none"/>
+            </g>
+
+            <g class="gc-co-typing">
+              <path fill="#fffaf4" d="M124 173 Q110 168 98 182 Q89 192 94 205 Q102 219 120 215 L131 200 Q123 186 124 173Z M183 173 Q195 167 206 181 Q217 193 212 205 Q202 218 188 213 L175 199 Q182 185 183 173Z"/>
+              <path fill="#e7dce1" stroke="none" d="M100 190 Q100 205 110 206 L124 201 L119 214 Q103 218 95 204 Q94 197 100 190Z M207 190 Q208 204 194 207 L183 201 L188 212 Q203 218 211 205 Q213 197 207 190Z"/>
+            </g>
+
+            <g class="gc-co-flustered">
+              <path fill="#fffaf4" d="M123 173 Q111 169 101 179 Q91 186 91 199 Q93 210 104 213 Q120 211 122 198 L118 187 M184 174 Q198 170 206 179 Q216 187 216 200 Q213 211 202 214 Q188 211 185 200 L190 187"/>
+              <path fill="#e7dce1" stroke="none" d="M94 199 Q97 194 104 192 Q107 203 114 207 Q112 210 105 211 Q97 209 94 199Z M213 199 Q210 194 202 191 Q199 203 192 207 Q195 211 202 211 Q209 208 213 199Z"/>
+            </g>
+
+            <g class="gc-co-gloom">
+              <path fill="#fffaf4" d="M127 174 C117 169 105 176 101 188 Q97 204 102 222 L115 223 Q121 204 121 191 M183 174 C194 169 206 177 209 190 Q211 208 205 224 L190 224 Q186 204 188 191"/>
+              <path fill="#e7dce1" stroke="none" d="M104 192 Q106 205 111 208 L113 221 L103 220 Q100 210 102 199Z M205 190 Q202 204 195 209 L193 223 L204 223 Q210 207 205 190Z"/>
+              <path fill="#ffe0cd" class="gc-co-detail-line" d="M102 220 Q108 224 115 220 L114 228 Q114 233 108 234 Q99 232 101 227Z M190 222 Q199 224 206 221 L204 230 Q201 236 194 233 Q191 231 190 222Z"/>
+              <path class="gc-co-detail-line" fill="none" d="M102 215 Q108 218 116 215 M190 216 Q197 219 207 215"/>
+            </g>
+          </g>
+          <g class="gc-co-head">
+            <path fill="#f0af58" d="M83 77 Q112 40 151 39 Q205 37 224 72 C244 98 240 134 236 147 C234 158 224 165 218 168 Q222 172 229 171 Q218 184 201 177 Q192 185 179 179 L134 167 Q118 184 98 176 C80 173 71 163 73 149 Q62 147 62 130 Q66 102 83 77Z"/>
+            <path fill="#d58752" stroke="none" d="M74 126 Q84 162 108 171 Q102 177 98 176 Q81 174 75 160 Q70 149 74 126Z M214 158 Q226 150 235 140 Q233 160 218 168 Q222 172 229 171 Q218 184 203 177 Q211 167 214 158Z"/>
+
+            <use href="#gc-co-face-shape" fill="#ffe3d2" stroke="none"/>
+            <g clip-path="url(#gc-co-face-clip)" stroke="none">
+              <path fill="#f5baa7" d="M82 103 L91 78 L117 57 L190 41 L223 72 L230 100 L211 105 Q191 96 174 85 Q155 113 139 107 L135 96 Q121 102 111 109 L98 105 Q93 116 94 134 Q97 153 107 161 L89 157Z"/>
+              <path fill="#ffd1be" d="M90 144 Q108 158 130 163 Q149 169 170 166 Q205 161 220 141 L222 154 Q202 167 184 173 L154 176 L123 175 L97 164Z"/>
+              <g class="gc-co-gloom">
+                <path fill="url(#gc-co-dread)" d="M83 67 H225 V144 Q206 148 188 146 Q164 142 150 147 Q128 145 105 150 L83 145Z"/>
+                <path d="M90 78 V115 M96 76 V122 M102 65 V115 M108 60 V127 M114 60 V118 M120 58 V134 M127 55 V127 M134 55 V138 M141 54 V127 M148 56 V139 M155 54 V128 M162 55 V142 M169 54 V132 M176 54 V139 M183 55 V130 M190 55 V136 M197 59 V122 M204 66 V128 M211 71 V117 M217 79 V120" fill="none" stroke="#38488e" stroke-width="1.65" opacity=".9"/>
+              </g>
+            </g>
+            <use href="#gc-co-face-shape" fill="none"/>
+
+            <!-- Expression slots keep the cheek, brow, eye, mouth, and FX layers independently swappable. -->
+            <g class="gc-co-cheeks">
+              <g class="gc-co-smug" stroke="none">
+                <path fill="#ffc0b7" d="M93 140 Q104 132 122 136 Q129 139 126 147 Q116 156 101 154 Q96 152 93 140Z M186 132 Q200 123 216 124 L215 137 Q202 146 186 142 Q183 139 186 132Z"/>
+                <path fill="none" stroke="#ed7e86" stroke-width="2.1" d="M103 147 L106 141 M110 148 L113 140 M117 147 L120 140 M192 138 L195 132 M199 137 L202 130 M206 134 L209 128"/>
+              </g>
+              <g class="gc-co-typing" stroke="none">
+                <path fill="#ffc0b7" d="M96 140 Q108 134 123 138 L126 147 Q111 154 98 151Z M183 140 Q198 135 212 132 L215 141 Q202 151 187 150Z"/>
+                <path fill="none" stroke="#e88189" stroke-width="1.65" d="M102 146 L104 141 M109 147 L111 141 M116 147 L118 142 M190 146 L192 141 M197 144 L199 139 M204 142 L206 137"/>
+              </g>
+              <g class="gc-co-flustered" stroke="none">
+                <path fill="#ffabac" d="M89 124 Q109 108 135 109 Q158 114 177 108 Q203 106 219 117 L221 137 Q210 151 181 153 Q149 156 125 156 Q101 156 89 143Z"/>
+                <path fill="none" stroke="#ed6b77" stroke-width="2" d="M96 138 L116 121 M101 146 L127 122 M109 150 L143 117 M122 152 L155 118 M135 149 L168 115 M153 145 L180 116 M167 147 L191 119 M181 145 L205 118 M195 143 L213 126 M205 141 L217 130"/>
+              </g>
+            </g>
+
+            <g class="gc-co-brows" fill="none" stroke-width="2.45">
+              <g class="gc-co-smug">
+                <path d="M98 97 Q104 91 112 96 L132 104 M163 97 Q183 80 192 82 Q199 82 203 86"/>
+                <path d="M126 106 L136 107 M161 101 L171 96" stroke="#bc6f56" stroke-width="1.65"/>
+              </g>
+              <path class="gc-co-typing" d="M96 94 Q110 94 139 111 M165 108 Q187 91 204 90"/>
+              <path class="gc-co-flustered" d="M97 100 Q107 90 120 93 M182 91 Q194 86 206 95"/>
+              <path class="gc-co-gloom" d="M100 104 L132 103 M172 101 Q187 100 205 99" stroke="#52385b" stroke-width="1.55"/>
+            </g>
+
+            <g class="gc-co-eyes">
+              <g class="gc-co-smug">
+                <g style="--gc-co-lid-anchor: 118px 114px; --gc-co-lid-slant: -4deg">
+                  <g class="gc-co-eyelids">
+                    <use href="#gc-co-smug-white-l" fill="#fffcfa" class="gc-co-detail-line"/>
+                    <g clip-path="url(#gc-co-smug-clip-l)" stroke="none">
+                      <path fill="#e6e4f1" d="M90 112 Q117 111 147 109 L146 120 Q123 115 93 122Z"/>
+                      <g class="gc-co-gaze-smug"><use href="#gc-co-bright-iris" x="128" y="118.9"/></g>
+                    </g>
+                    <path d="M92 110 Q117 113 141 107 Q145 108 146 112 Q125 116 102 117 Q97 118 92 110Z" fill="#2a1e24" stroke="none"/>
+                  </g>
+                  <path class="gc-co-blink-seam" d="M96 114 Q115 119 143 110" fill="none" stroke-width="3.5"/>
+                </g>
+                <g style="--gc-co-lid-anchor: 184px 104px; --gc-co-lid-slant: -15deg">
+                  <g class="gc-co-eyelids">
+                    <use href="#gc-co-smug-white-r" fill="#fffcfa" class="gc-co-detail-line"/>
+                    <g clip-path="url(#gc-co-smug-clip-r)" stroke="none">
+                      <path fill="#e6e4f1" d="M156 107 Q179 97 211 91 L209 105 Q185 104 159 115Z"/>
+                      <g class="gc-co-gaze-smug"><use href="#gc-co-bright-iris" x="186.5" y="110.4"/></g>
+                    </g>
+                    <path d="M156 105 Q183 98 210 89 Q212 92 208 98 Q185 104 160 110 Q157 110 156 105Z" fill="#2a1e24" stroke="none"/>
+                  </g>
+                  <path class="gc-co-blink-seam" d="M161 107 Q184 112 206 95" fill="none" stroke-width="3.5"/>
+                </g>
+              </g>
+
+              <g class="gc-co-typing">
+                <use href="#gc-co-type-white-l" fill="#fffdf8" class="gc-co-detail-line"/>
+                <use href="#gc-co-type-white-r" fill="#fffdf8" class="gc-co-detail-line"/>
+                <g clip-path="url(#gc-co-type-clip-l)" stroke="none">
+                  <path fill="#e5e5f0" d="M89 108 Q114 101 144 116 L145 123 Q120 110 89 115Z"/>
+                  <g class="gc-co-gaze-type"><use href="#gc-co-focus-iris" x="122" y="124"/></g>
+                </g>
+                <g clip-path="url(#gc-co-type-clip-r)" stroke="none">
+                  <path fill="#e5e5f0" d="M159 114 Q179 95 212 102 L214 110 Q183 103 158 123Z"/>
+                  <g class="gc-co-gaze-type"><use href="#gc-co-focus-iris" x="183" y="122.5"/></g>
+                </g>
+                <path d="M88 109 Q107 95 140 113 L145 120 Q112 104 94 113 Q91 113 88 109Z M156 118 Q171 96 207 99 L213 104 L212 110 Q193 98 163 117Z" fill="#2a1e24" stroke="none"/>
+              </g>
+
+              <g class="gc-co-flustered">
+                <path fill="#fffdf9" stroke-width="3.3" d="M89 118 C90 102 102 95 116 97 C132 99 143 111 143 124 C143 139 130 146 115 144 C100 143 87 135 89 118Z M159 117 C161 102 171 92 187 92 C202 92 215 101 216 116 C217 132 205 141 189 141 C172 141 157 133 159 117Z"/>
+                <path fill="#ece9f3" stroke="none" d="M90 121 Q102 138 125 138 Q136 135 142 129 Q138 145 115 143 Q92 141 90 121Z M160 120 Q172 134 193 135 Q203 134 215 124 Q212 140 190 140 Q166 140 160 120Z"/>
+                <path fill="none" stroke-width="2.45" d="M91 111 L86 107 M212 105 L218 101"/>
+                <g class="gc-co-gaze-panic"><use href="#gc-co-panic-iris" x="126" y="117"/><use href="#gc-co-panic-iris" x="175" y="113.5"/></g>
+              </g>
+
+              <g class="gc-co-gloom">
+                <path fill="#fffcfa" stroke-width="2.7" d="M91 115 Q113 116 139 113 C138 128 131 137 115 136 Q97 136 91 115Z M160 112 Q181 113 211 110 C207 126 200 134 185 134 Q164 134 160 112Z"/>
+                <path fill="#e7e5f3" stroke="none" d="M93 117 L138 115 Q137 119 136 121 Q114 119 95 123Z M161 114 L209 112 L207 119 Q185 116 163 120Z"/>
+                <path fill="#2a1e24" stroke="none" d="M123 115 L132 114 C132 120 130 123 127 122 Q123 121 123 115Z M188 113 L197 112 Q198 119 193 120 Q189 121 188 113Z"/>
+                <path fill="none" stroke-width="3.8" d="M90 115 Q110 117 140 113 M160 112 Q184 114 212 110"/>
+              </g>
+            </g>
+
+            <g class="gc-co-mouths">
+              <g class="gc-co-smug">
+                <path fill="#713444" stroke-width="2.75" d="M130 151 Q147 153 167 138 Q170 151 162 157 Q151 165 133 152Z"/>
+                <path fill="#f68e97" stroke="none" d="M139 155 Q147 150 160 150 L167 148 Q164 157 155 157 Q146 160 139 155Z"/>
+                <path fill="#fffaf0" stroke-width="1.35" d="M157 145 L165 140 L164 150Z"/>
+                <path fill="none" stroke="#df9e92" stroke-width="1.3" d="M149 164 Q153 165 158 163"/>
+              </g>
+              <path class="gc-co-typing" d="M146 154 L151 150 Q152 150 155 153 L157 154" fill="none" stroke-width="2.3"/>
+              <g class="gc-co-flustered">
+                <path d="M134 158 C134 151 138 144 143 145 Q147 145 150 148 Q154 151 157 147 C164 141 168 147 170 152 Q175 164 166 164 Q161 164 155 162 Q151 161 146 164 Q134 169 134 158Z" fill="#984e57" stroke-width="2.75"/>
+                <path fill="#ff999b" stroke="none" d="M136 158 Q141 151 149 153 Q154 155 158 152 Q165 150 169 155 Q172 164 166 163 L155 161 Q151 160 143 164 Q137 166 136 158Z"/>
+              </g>
+              <g class="gc-co-gloom">
+                <path fill="#e98f93" stroke-width="1.6" d="M147 155 Q150 151 154 154 Q157 157 162 155 L162 159 Q157 157 153 160 L149 158Z"/>
+                <path d="M140 158 L145 153 Q147 151 151 155 Q153 157 156 154 Q158 152 162 157 L165 158" fill="none" stroke-width="2.35"/>
+              </g>
+            </g>
+
+            <!-- Forelocks overlap the brow and outer sclera exactly once. -->
+            <path fill="#ffd685" stroke="none" d="M71 143 C61 132 62 111 66 94 C72 59 94 35 119 27 Q139 20 151 26 C170 18 195 26 211 37 C231 52 241 78 241 109 Q245 132 231 150 Q230 167 217 174 Q210 180 196 178 Q208 172 211 155 Q203 158 194 154 Q210 145 213 124 C214 108 210 98 203 92 C186 85 179 77 174 68 C176 85 168 100 156 107 Q155 101 153 96 L151 111 C132 110 121 96 117 80 Q116 94 120 101 Q107 98 101 86 C96 96 94 108 95 124 Q96 142 110 151 C101 153 91 149 86 141 Q88 151 96 159 Q87 160 79 154 Q80 169 93 176 C76 174 68 162 72 144Z"/>
+            <path fill="#f0af58" stroke="none" d="M71 143 C62 136 62 111 70 91 Q74 79 82 68 Q72 94 74 116 Q76 130 84 134 Q77 118 86 99 Q93 88 101 86 C96 96 94 108 95 124 Q96 142 110 151 Q95 153 86 141 Q86 148 96 159 Q86 160 78 153 Q80 168 93 176 Q78 174 72 161 Q70 153 72 144Z"/>
+            <path fill="#f0af58" stroke="none" d="M118 51 Q114 66 117 80 Q116 94 120 101 Q108 98 102 87 Q110 77 118 51Z M119 74 Q131 102 151 105 L151 111 C132 110 120 96 117 80Z M163 43 Q175 52 174 68 Q177 85 156 107 L153 96 L151 111 L147 110 Q148 99 153 88 Q162 73 163 43Z"/>
+            <path fill="#f0af58" stroke="none" d="M177 50 Q187 76 204 85 Q219 94 221 117 Q222 138 208 153 L194 154 Q210 145 213 124 C214 108 210 98 203 92 C186 85 179 77 174 68Z M231 80 Q244 101 241 121 Q240 138 231 150 Q230 165 217 174 Q208 180 196 178 Q208 172 211 155 Q225 149 230 130 Q235 110 231 80Z"/>
+            <path fill="none" stroke="#2a1e24" d="M71 143 C61 132 62 111 66 94 C72 59 94 35 119 27 Q139 20 151 26 C170 18 195 26 211 37 C231 52 241 78 241 109 Q245 132 231 150 Q230 167 217 174 Q210 180 196 178"/>
+            <path fill="none" stroke="#2a1e24" d="M196 178 Q208 172 211 155 Q203 158 194 154 M110 151 C101 153 91 149 86 141 Q88 151 96 159 Q87 160 79 154 Q80 169 93 176 C76 174 68 162 72 144"/>
+            <path fill="none" stroke="#884a31" class="gc-co-detail-line" d="M194 154 Q209 145 213 124 C215 109 210 99 203 92 C188 86 178 77 174 68 M174 68 C177 87 168 101 156 107 Q155 101 153 96 L151 111 C132 110 121 96 117 80 Q116 93 120 101 Q106 97 101 86 M110 151 Q94 142 95 124 Q93 103 101 86 M174 68 Q173 54 164 44 M101 86 Q103 66 116 53"/>
+            <path class="gc-co-fine-line" fill="none" stroke="#a36339" d="M77 135 Q70 115 81 96 M220 151 Q225 141 226 130 M229 95 Q227 78 220 67"/>
+            <path fill="#a96339" stroke="none" d="M92 65 C105 44 130 33 144 34 Q148 35 150 38 C131 36 108 49 92 65Z M155 37 Q167 29 180 35 Q192 40 201 52 Q179 37 155 37Z"/>
+            <path fill="#fff9e9" stroke="none" d="M98 63 C101 56 108 51 112 52 C116 54 112 61 107 66 C102 72 95 70 98 63Z M115 64 C117 60 121 56 124 57 C128 60 124 68 119 70 C115 72 113 69 115 64Z M128 66 C130 57 135 50 140 51 C147 53 143 68 137 73 C133 77 127 75 128 66Z M146 64 C147 57 151 53 155 55 C160 58 156 71 152 73 C147 76 144 72 146 64Z M161 62 C160 57 163 54 166 55 C171 57 172 66 168 69 Q163 71 161 62Z"/>
+            <path fill="none" stroke="#2a1e24" stroke-width="5.5" d="M84 77 L98 91 M99 76 L83 93"/>
+            <path fill="none" stroke="#50323b" stroke-width="1.15" d="M84 76 L89 81 M97 77 L93 81"/>
+            <path fill="#ff618e" stroke-width="2.6" d="M197 52 Q201 61 212 63 Q203 67 202 78 Q197 69 187 67 Q196 62 197 52Z"/>
+            <path fill="#ffe0dd" stroke="none" d="M197 57 Q198 63 192 66 L196 66 L200 63Z"/>
+            <path fill="#42bdf4" stroke="#213451" stroke-width="2.5" d="M209 72 Q214 79 222 79 Q215 83 214 91 Q209 85 202 85 Q208 81 209 72Z"/>
+            <path fill="#d4f8ff" stroke="none" d="M210 76 Q210 81 206 83 L210 82 L212 80Z"/>
+
+            <g class="gc-co-face-fx">
+              <g class="gc-co-flustered gc-co-drops">
+                <use href="#gc-co-drop" transform="translate(111 145) rotate(8) scale(.78)"/>
+                <use href="#gc-co-drop" transform="translate(194 142) rotate(-10) scale(.79)"/>
+                <use href="#gc-co-drop" transform="translate(233 92) rotate(-31) scale(.8)"/>
+              </g>
+              <g class="gc-co-gloom gc-co-drops">
+                <use href="#gc-co-drop" transform="translate(112 141) rotate(6) scale(.73)"/>
+                <use href="#gc-co-drop" transform="translate(194 140) rotate(-14) scale(.76)"/>
+              </g>
+            </g>
+          </g>
+          <g class="gc-co-typing">
+            <g transform="translate(-2 -7)">
+              <g class="gc-co-tap-l">
+                <path fill="#fffaf4" class="gc-co-detail-line" d="M102 195 Q114 190 123 199 L121 210 Q114 215 104 210 Q98 206 102 195Z"/>
+                <path fill="#ffe3d2" d="M117 196 C124 189 135 191 141 196 Q147 201 147 207 Q146 211 142 210 L138 207 Q135 212 131 207 Q128 211 124 207 Q122 209 118 206 Q113 202 117 196Z" class="gc-co-detail-line"/>
+                <path fill="none" stroke="#8a5551" class="gc-co-fine-line" d="M126 199 Q130 201 131 207 M134 198 Q138 201 139 207"/>
+              </g>
+            </g>
+            <g transform="translate(2 -7)">
+              <g class="gc-co-tap-r">
+                <path fill="#fffaf4" class="gc-co-detail-line" d="M199 195 Q187 190 179 198 L180 209 Q188 214 197 210 Q204 206 199 195Z"/>
+                <path fill="#ffe3d2" d="M184 196 C179 190 169 190 161 195 Q153 199 152 206 Q151 211 156 210 L160 206 Q163 211 168 207 Q171 210 175 206 Q179 208 183 205 Q187 202 184 196Z" class="gc-co-detail-line"/>
+                <path fill="none" stroke="#8a5551" class="gc-co-fine-line" d="M175 198 Q170 201 169 207 M167 197 Q162 200 160 206"/>
+              </g>
+            </g>
+            <path fill="#c4c5d0" d="M174 239 L202 205 L224 205 L224 217 L204 239Z" class="gc-co-detail-line"/>
+            <path fill="none" class="gc-co-detail-line" d="M205 231 L223 210 M209 217 L215 212"/>
+            <path fill="#9296a8" d="M82 207 Q82 204 88 204 L209 204 Q215 204 213 209 L205 237 Q204 241 199 241 L97 242 Q92 242 91 238Z"/>
+            <path fill="#777b90" stroke="none" d="M87 214 L95 236 Q97 239 101 239 L198 238 Q202 238 203 235 L208 218 Q183 228 151 227 Q119 226 87 214Z"/>
+            <path fill="none" stroke="#dadddf" class="gc-co-fine-line" d="M88 208 L207 208"/>
+            <path fill="#66c9ff" stroke="#2c467a" stroke-width="1.4" d="M138 214 L161 214 L150 230Z"/>
+            <path fill="none" stroke="#f7fdff" stroke-width="1.3" d="M141 216 L158 216 L150 227Z"/>
+            <g class="gc-co-rays" fill="none" stroke-width="2.45">
+              <path d="M82 180 Q74 184 72 192 M76 176 Q67 180 65 189 M218 179 Q227 182 231 191 M224 174 Q235 179 238 188" stroke="#d75262"/>
+              <path d="M78 199 Q71 204 70 210 M231 198 Q239 202 242 208" stroke="#ffd56e"/>
+            </g>
+          </g>
+
+          <g class="gc-co-flustered">
+            <g class="gc-co-panic-l">
+              <path fill="#fffaf4" class="gc-co-detail-line" d="M101 193 Q107 187 116 190 Q122 196 118 203 Q111 207 102 203Z"/>
+              <path fill="#ffe1ce" class="gc-co-detail-line" d="M100 194 C95 192 93 187 94 181 Q94 175 99 175 L102 177 Q100 171 104 169 Q110 168 111 173 Q114 170 116 173 Q118 175 118 180 Q122 176 125 179 Q128 184 121 190 L116 195 Q108 200 100 194Z"/>
+              <path fill="none" stroke="#98605b" class="gc-co-fine-line" d="M100 179 Q106 179 106 185 M109 174 Q114 176 113 181 M99 185 L103 189"/>
+            </g>
+            <g class="gc-co-panic-r">
+              <path fill="#fffaf4" class="gc-co-detail-line" d="M205 192 Q199 187 190 190 Q185 195 188 203 Q196 207 204 204Z"/>
+              <path fill="#ffe1ce" class="gc-co-detail-line" d="M207 193 C212 190 214 184 212 179 Q210 174 206 176 L204 178 Q205 171 201 169 Q196 167 194 174 Q191 170 188 173 Q186 175 186 180 Q182 176 179 180 Q177 184 184 190 L189 195 Q198 199 207 193Z"/>
+              <path fill="none" stroke="#98605b" class="gc-co-fine-line" d="M207 180 Q201 178 200 185 M196 174 Q191 175 191 181 M207 186 L203 190"/>
+            </g>
+          </g>
+
+          <g class="gc-co-comic-fx">
+            <g class="gc-co-smug gc-co-rays gc-co-detail-line" fill="#ffc653">
+              <path d="M46 32 L53 28 L63 48 L57 51Z M26 44 L32 37 L49 54 L44 59Z M20 61 L19 69 L41 68 L42 62Z" stroke-width="2.4"/>
+              <path d="M48 32 L52 31 M28 44 L31 41 M23 63 L23 66" fill="none" stroke="#fff1a6" stroke-width="1.45"/>
+            </g>
+            <g class="gc-co-flustered gc-co-rays" stroke-width="2.9">
+              <path fill="#ffd764" d="M41 27 Q51 35 58 35 L66 27 Q67 37 75 46 Q63 45 57 51 L56 62 Q47 54 35 58 Q41 51 41 44 L30 38 Q38 37 41 27Z"/>
+              <path fill="#fff5be" stroke="none" d="M42 34 Q49 41 56 39 L52 45 L57 51 Q48 47 41 51 L45 44 L38 40Z"/>
+              <path fill="#f36b72" d="M246 12 L252 14 L247 29 L243 28Z M265 18 L270 23 L256 34 L252 30Z M277 31 L280 38 L263 43 L261 38Z"/>
+              <path fill="none" stroke="#f18477" stroke-width="2.3" d="M92 166 Q85 169 82 177 M89 162 Q81 164 78 170 M216 166 Q224 168 228 176 M220 162 Q229 164 232 172"/>
+            </g>
+            <g class="gc-co-gloom">
+              <path d="M248 52 Q240 54 243 59 Q246 62 239 63 L236 66" fill="none" stroke="#bd98a9" stroke-width="3.5"/>
+              <path d="M248 52 Q240 54 243 59 Q246 62 239 63 L236 66" fill="none" stroke="#2a1e24" stroke-width="2"/>
+              <g class="gc-co-scribble">
+                <path d="M248 20 C250 12 265 12 274 19 Q282 22 283 31 Q289 39 278 43 Q270 54 259 49 Q247 53 242 43 Q232 36 240 28 Q238 23 248 20Z" fill="#f8dfe7" stroke="#ecbac9" stroke-width="2.5"/>
+                <path d="M253 35 C231 29 242 17 255 19 C271 20 277 35 267 44 C257 54 242 46 249 31 C255 17 277 21 281 33 C287 47 255 49 253 41 C250 33 268 25 279 30 C289 35 273 49 259 45 C247 42 241 36 249 26 C259 11 278 15 274 28 C270 42 248 44 242 37 C233 25 258 24 270 32 C281 44 251 46 255 34 Q258 26 267 31 Q274 40 260 40"
+                  fill="none" stroke-width="2.35"/>
+              </g>
+            </g>
+          </g>
+        </g>
+      </g>
+    </defs>
+  </svg>
+
+  <div class="gc-co-stage" aria-label="Werkschaft 채팅창 미리보기">
+    <span class="gc-co-stage-name">Werkschaft</span>
+    <div class="gc-co-composer" aria-hidden="true">
+      <span class="gc-co-composer-plus">+</span>
+      <span>Werkschaft에 메시지 보내기</span>
+      <span class="gc-co-composer-send">↑</span>
+    </div>
+    <div class="gc-co-patrol">
+      <svg class="gc-co-perch-pet" viewBox="-2 -2 306 327" role="img" aria-label="채팅창 위의 젬짱">
+        <use href="#gc-co-figure"/>
+      </svg>
+      <div class="gc-co-speech">
+        <span class="gc-co-smug">에~ 아직도 안 끝났어?</span>
+        <span class="gc-co-typing">잠깐, 나 지금 각성했어!</span>
+        <span class="gc-co-flustered">엑?! 그, 그걸 봤어?</span>
+        <span class="gc-co-gloom">…아무것도 기억 안 나.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="gc-co-previews" aria-label="크기와 테마 비교">
+    <figure class="gc-co-sample gc-co-detail">
+      <figcaption class="gc-co-size">180px · 디테일</figcaption>
+      <div class="gc-co-chips">
+        <div class="gc-co-chip gc-co-dark">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="180픽셀 다크 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+        <div class="gc-co-chip gc-co-light">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="180픽셀 라이트 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+      </div>
+    </figure>
+    <figure class="gc-co-sample gc-co-medium">
+      <figcaption class="gc-co-size">96px · 컴포저</figcaption>
+      <div class="gc-co-chips">
+        <div class="gc-co-chip gc-co-dark">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="96픽셀 다크 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+        <div class="gc-co-chip gc-co-light">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="96픽셀 라이트 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+      </div>
+    </figure>
+    <figure class="gc-co-sample gc-co-mini">
+      <figcaption class="gc-co-size">64px · 미니</figcaption>
+      <div class="gc-co-chips">
+        <div class="gc-co-chip gc-co-dark">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="64픽셀 다크 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+        <div class="gc-co-chip gc-co-light">
+          <svg class="gc-co-thumb" viewBox="-2 -2 306 327" role="img" aria-label="64픽셀 라이트 배경"><use href="#gc-co-figure"/></svg>
+        </div>
+      </div>
+    </figure>
+  </div>
+</section>

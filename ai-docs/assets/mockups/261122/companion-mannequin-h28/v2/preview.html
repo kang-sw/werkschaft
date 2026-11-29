@@ -1,0 +1,406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Standing mannequin · h28</title>
+<style>
+  :root { color-scheme:dark; font:16px/1.45 system-ui,sans-serif; color:#f5f4f0; background:#191d24 }
+  body { margin:0 }
+  main { width:min(740px,calc(100% - 32px)); margin:28px auto }
+  h1 { margin:0 0 14px; font-size:clamp(1.4rem,4vw,1.8rem); font-weight:650; letter-spacing:-.02em }
+  .controls { display:flex; flex-wrap:wrap; gap:8px 22px; align-items:center; margin-bottom:14px }
+  label { display:flex; align-items:center; gap:8px; min-height:39px }
+  select { padding:6px 10px; font:inherit; color:inherit; background:#272e38; border:1px solid #606a79; border-radius:6px }
+  input { accent-color:#66cfdf; width:16px; height:16px }
+  :focus-visible { outline:2px solid #75dbe7; outline-offset:3px }
+  label:has(input:disabled) { opacity:.55 }
+  figure { display:grid; place-items:center; overflow:hidden; margin:0; border:1px solid #505965; border-radius:12px; background:#313842 }
+  canvas { display:block; width:min(100%,512px); height:auto; background:conic-gradient(#333c47 25%,#3d4754 0 50%,#333c47 0 75%,#3d4754 0) 0 0/24px 24px }
+  #legend, #status { margin:11px 0 0; font-size:.9rem }
+  #legend { color:#dce0e5 }
+  #status { color:#ffc8a0 }
+  .swatch { display:inline-block; width:.7rem; height:.7rem; margin-right:.3rem; border-radius:50% }
+  .base { background:#13bee5 }
+  .edit { margin-left:1rem; background:#ff754e }
+  [hidden] { display:none }
+</style>
+</head>
+<body>
+<main>
+  <h1>Standing mannequin · h28</h1>
+  <div class="controls">
+    <label>Skin tint <select id="skin"></select></label>
+    <label>Outfit <select id="outfit">
+      <option value="none">None</option>
+      <option value="w">W</option>
+    </select></label>
+    <label><input id="difference" type="checkbox" disabled> Silhouette difference</label>
+  </div>
+  <figure>
+    <canvas id="sprite" width="512" height="512" role="img" aria-label="Standing mannequin"></canvas>
+  </figure>
+  <p id="legend" hidden><span class="swatch base"></span>Base only <span class="swatch edit"></span>Dressed edit only</p>
+  <p id="status" role="status">Loading layers…</p>
+</main>
+<script type="application/json" id="manifest">
+{
+  "pose": "stand",
+  "canvas": [
+    512,
+    512
+  ],
+  "headAnchor": [
+    255,
+    184
+  ],
+  "feetPivot": [
+    256,
+    503
+  ],
+  "measuredHeads": 2.92,
+  "defaultTint": "white",
+  "skinTints": {
+    "white": {
+      "label": "White",
+      "color": "#ffffff"
+    },
+    "h28": {
+      "label": "h28 reference",
+      "color": "#fed4b9"
+    },
+    "warm": {
+      "label": "Warm",
+      "color": "#d39871"
+    },
+    "deep": {
+      "label": "Deep",
+      "color": "#87513c"
+    }
+  },
+  "guides": {
+    "base": "base/registered-guide.png",
+    "outfitEditInput": "../base/tinted-edit-input.png",
+    "outfitEdit": "../outfit-w/registered-edit.png"
+  },
+  "layers": [
+    {
+      "id": "hair-d1-back-fill",
+      "group": "hair-d1",
+      "file": "../../companion-proportion-live/h28/pack/hair-d1-back-fill.webp",
+      "mode": "tint",
+      "z": 10,
+      "tint": "#ec8468"
+    },
+    {
+      "id": "hair-d1-back-line",
+      "group": "hair-d1",
+      "file": "../../companion-proportion-live/h28/pack/hair-d1-back-line.webp",
+      "mode": "raster",
+      "z": 11
+    },
+    {
+      "id": "body-stand-base-skin-fill",
+      "group": "base",
+      "file": "base/body-stand-base-skin-fill.webp",
+      "mode": "tint",
+      "z": 30,
+      "tint": "#ffffff",
+      "tintChannel": "skin"
+    },
+    {
+      "id": "body-stand-base-shade",
+      "group": "base",
+      "file": "base/body-stand-base-shade.webp",
+      "mode": "multiply",
+      "z": 31
+    },
+    {
+      "id": "body-stand-base-line",
+      "group": "base",
+      "file": "base/body-stand-base-line.webp",
+      "mode": "raster",
+      "z": 32
+    },
+    {
+      "id": "body-stand-outfit-w-detail",
+      "group": "outfit-w",
+      "file": "../outfit-w/body-stand-outfit-w-detail.webp",
+      "mode": "raster",
+      "z": 40
+    },
+    {
+      "id": "body-stand-outfit-w-primary-fill",
+      "group": "outfit-w",
+      "file": "../outfit-w/body-stand-outfit-w-primary-fill.webp",
+      "mode": "tint",
+      "z": 41,
+      "tint": "#f5e4d0"
+    },
+    {
+      "id": "body-stand-outfit-w-accent-fill",
+      "group": "outfit-w",
+      "file": "../outfit-w/body-stand-outfit-w-accent-fill.webp",
+      "mode": "tint",
+      "z": 42,
+      "tint": "#ffb321"
+    },
+    {
+      "id": "body-stand-outfit-w-line",
+      "group": "outfit-w",
+      "file": "../outfit-w/body-stand-outfit-w-line.webp",
+      "mode": "raster",
+      "z": 43
+    },
+    {
+      "id": "head-egg-fill",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/head-egg-fill.webp",
+      "mode": "tint",
+      "z": 60,
+      "tint": "#ffffff",
+      "tintChannel": "skin"
+    },
+    {
+      "id": "head-egg-line",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/head-egg-line.webp",
+      "mode": "raster",
+      "z": 61
+    },
+    {
+      "id": "eye-sclera",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-sclera.webp",
+      "mode": "raster",
+      "z": 62
+    },
+    {
+      "id": "eye-iris-fill",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-iris-fill.webp",
+      "mode": "tint",
+      "z": 63,
+      "tint": "#dfa040",
+      "clip": true
+    },
+    {
+      "id": "eye-iris-line",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-iris-line.webp",
+      "mode": "clip-to-sclera",
+      "z": 64
+    },
+    {
+      "id": "eye-frame-lower",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-frame-lower.webp",
+      "mode": "raster",
+      "z": 65
+    },
+    {
+      "id": "eye-lid-cover-l",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-lid-cover-l.webp",
+      "mode": "tint",
+      "z": 66,
+      "tint": "#ffffff",
+      "tintChannel": "skin"
+    },
+    {
+      "id": "eye-lid-cover-r",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-lid-cover-r.webp",
+      "mode": "tint",
+      "z": 66,
+      "tint": "#ffffff",
+      "tintChannel": "skin"
+    },
+    {
+      "id": "eye-lid-lash-l",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-lid-lash-l.webp",
+      "mode": "raster",
+      "z": 67
+    },
+    {
+      "id": "eye-lid-lash-r",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-lid-lash-r.webp",
+      "mode": "raster",
+      "z": 67
+    },
+    {
+      "id": "eye-brow-l",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-brow-l.webp",
+      "mode": "raster",
+      "z": 68
+    },
+    {
+      "id": "eye-brow-r",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/eye-brow-r.webp",
+      "mode": "raster",
+      "z": 68
+    },
+    {
+      "id": "mouth-idle",
+      "group": "head",
+      "file": "../../companion-proportion-live/h28/pack/mouth-idle.webp",
+      "mode": "raster",
+      "z": 69
+    },
+    {
+      "id": "hair-d1-front-fill",
+      "group": "hair-d1",
+      "file": "../../companion-proportion-live/h28/pack/hair-d1-front-fill.webp",
+      "mode": "tint",
+      "z": 80,
+      "tint": "#ec8468"
+    },
+    {
+      "id": "hair-d1-front-line",
+      "group": "hair-d1",
+      "file": "../../companion-proportion-live/h28/pack/hair-d1-front-line.webp",
+      "mode": "raster",
+      "z": 81
+    },
+    {
+      "id": "hair-d1-acc",
+      "group": "hair-d1",
+      "file": "../../companion-proportion-live/h28/pack/hair-d1-acc.webp",
+      "mode": "raster",
+      "z": 82
+    },
+    {
+      "id": "outfit-w-silhouette-diff",
+      "group": "outfit-w",
+      "file": "shots/outfit-w-silhouette-diff.png",
+      "mode": "overlay",
+      "z": 100
+    }
+  ]
+}
+</script>
+<script>
+const manifest = JSON.parse(document.querySelector('#manifest').textContent);
+const skin = document.querySelector('#skin');
+const outfit = document.querySelector('#outfit');
+const difference = document.querySelector('#difference');
+const canvas = document.querySelector('#sprite');
+const frame = canvas.getContext('2d');
+const legend = document.querySelector('#legend');
+const status = document.querySelector('#status');
+const sources = new Map();
+const tinted = new Map();
+let version = 0;
+
+for (const [key, palette] of Object.entries(manifest.skinTints)) {
+  skin.add(new Option(palette.label, key));
+}
+skin.value = manifest.defaultTint;
+const query = new URLSearchParams(location.search);
+if (Object.hasOwn(manifest.skinTints, query.get('skin'))) skin.value = query.get('skin');
+if (query.get('outfit') === 'w') outfit.value = 'w';
+difference.checked = query.get('diff') === '1' && outfit.value === 'w';
+
+function buffer() {
+  const surface = document.createElement('canvas');
+  surface.width = canvas.width;
+  surface.height = canvas.height;
+  return surface.getContext('2d');
+}
+
+function load(path) {
+  if (!sources.has(path)) {
+    sources.set(path, new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Layer unavailable · ' + path));
+      image.src = path;
+    }));
+  }
+  return sources.get(path);
+}
+
+function bitmap(layer, image, skinColor) {
+  if (layer.mode !== 'tint') return image;
+  const color = layer.tintChannel === 'skin' ? skinColor : layer.tint;
+  if (color === '#ffffff') return image;
+  const key = layer.id + color;
+  if (tinted.has(key)) return tinted.get(key);
+
+  const ctx = buffer();
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.drawImage(image, 0, 0);
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(image, 0, 0);
+  tinted.set(key, ctx.canvas);
+  return ctx.canvas;
+}
+
+function applyShade(body, shade) {
+  // Black times opacity scales the fill's color. Source-atop preserves its alpha.
+  body.globalCompositeOperation = 'source-atop';
+  body.drawImage(shade, 0, 0);
+  body.globalCompositeOperation = 'source-over';
+}
+
+async function render() {
+  const request = ++version;
+  const paletteKey = skin.value;
+  const palette = manifest.skinTints[paletteKey];
+  const dressed = outfit.value === 'w';
+  difference.disabled = !dressed;
+  if (!dressed) difference.checked = false;
+  const showDifference = difference.checked;
+  const visible = manifest.layers.filter(layer => {
+    if (layer.mode === 'overlay') return dressed && showDifference;
+    return layer.group !== 'outfit-w' || dressed;
+  });
+  canvas.dataset.state = 'loading';
+  try {
+    const ready = await Promise.all(visible.map(async layer => ({
+      ...layer, image:bitmap(layer, await load(layer.file), palette.color),
+    })));
+    if (request !== version) return;
+    const body = buffer();
+    const sclera = ready.find(layer => layer.id === 'eye-sclera');
+    frame.clearRect(0, 0, canvas.width, canvas.height);
+    for (const layer of ready) {
+      if (layer.group === 'base') {
+        if (layer.mode === 'multiply') applyShade(body, layer.image);
+        else body.drawImage(layer.image, 0, 0);
+        if (layer.id === 'body-stand-base-line') frame.drawImage(body.canvas, 0, 0);
+      } else if (layer.clip || layer.mode === 'clip-to-sclera') {
+        const clipped = buffer();
+        clipped.drawImage(layer.image, 0, 0);
+        clipped.globalCompositeOperation = 'destination-in';
+        clipped.drawImage(sclera.image, 0, 0);
+        frame.drawImage(clipped.canvas, 0, 0);
+      } else {
+        frame.drawImage(layer.image, 0, 0);
+      }
+    }
+    canvas.setAttribute('aria-label',
+      'Standing mannequin, ' + palette.label + ' tint, outfit ' + (dressed ? 'W' : 'off') +
+      (showDifference ? ', with silhouette difference' : ''));
+    legend.hidden = !showDifference;
+    status.hidden = true;
+    canvas.dataset.state = [paletteKey, outfit.value, showDifference ? 'diff' : 'clean'].join('-');
+  } catch (error) {
+    if (request !== version) return;
+    status.textContent = error.message;
+    status.hidden = false;
+    canvas.dataset.state = 'error';
+  }
+}
+
+for (const control of [skin, outfit, difference]) control.addEventListener('change', render);
+render();
+</script>
+</body>
+</html>

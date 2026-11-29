@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Werkschaft · 플랜 사용량 · Group ② 내장 Werk 런타임 · API — 시각화 시안 A–F</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<!-- Mockup control strip (outside the popover) -->
+<div class="m-bar" role="toolbar" aria-label="목업 컨트롤">
+  <div class="m-row">
+    <span class="m-badge">MOCKUP</span>
+    <div class="m-group"><span class="m-lbl">시안</span>
+      <div class="m-seg" id="m-var">
+        <button class="m-opt is-on" data-v="F" title="동적 Y축 모델 소진 곡선 — 누적 리본 / 일별 워터폴 (v2)">F · 동적 Y축 ★</button>
+        <button class="m-opt" data-v="A" title="주가/잔고 소진 곡선 (Balance Burn-Down + Runway)">A · 소진 곡선</button>
+        <button class="m-opt" data-v="B" title="일별 소모 누적 막대 + 모델 도넛 연동">B · 막대+도넛</button>
+        <button class="m-opt" data-v="C" title="타임라인 스크럽 시계열 파이 차트">C · 시계열 파이</button>
+        <button class="m-opt" data-v="D" title="연료 탱크 게이지 & 모델 비례 바">D · 연료 탱크</button>
+        <button class="m-opt" data-v="E" title="컴팩트 하이브리드 (소진 곡선 + 모델 도넛)">E · 컴팩트</button>
+        <button class="m-opt" data-v="ALL" title="다섯 시안을 한 화면에서 비교">한눈에 비교</button>
+      </div></div>
+    <div class="m-group"><span class="m-lbl">시나리오</span>
+      <div class="m-seg" id="m-scn">
+        <button class="m-opt is-on" data-v="normal">정상 잔고 ($42.80)</button>
+        <button class="m-opt" data-v="low">잔고 부족 경고 ($4.20)</button>
+        <button class="m-opt" data-v="big">충전 직후 + 대량 사용 ($86.40)</button>
+      </div></div>
+  </div>
+  <div class="m-row">
+    <div class="m-group"><span class="m-lbl">팝업 폭</span>
+      <div class="m-seg" id="m-w">
+        <button class="m-opt is-on" data-v="680">680px</button>
+        <button class="m-opt" data-v="480">480px</button>
+      </div></div>
+    <div class="m-group"><span class="m-lbl">컨텍스트</span>
+      <div class="m-seg"><button class="m-opt is-on" id="m-g1" aria-pressed="true">Group ① 컨텍스트 표시</button></div></div>
+    <div class="m-group"><span class="m-lbl">테마</span>
+      <div class="m-seg" id="m-theme">
+        <button class="m-opt is-on" data-v="dark">다크</button>
+        <button class="m-opt" data-v="light">라이트</button>
+      </div></div>
+  </div>
+  <div class="m-row m-info" id="m-info" aria-label="데이터 출처 표시"></div>
+</div>
+
+<main class="m-stage" id="m-stage">
+  <div class="stage-well"><div class="m-host" id="host"></div></div>
+</main>
+
+<script src="./app.js"></script>
+</body>
+</html>

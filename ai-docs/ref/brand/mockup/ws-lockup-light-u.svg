@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="20 56 1400 272" width="700" height="136">
+  <title>ws – work with slices (U+I variant)</title>
+
+  <!-- Mark (same) -->
+  <g transform="translate(56 72) scale(0.46875)">
+    <rect width="512" height="512" rx="96" fill="#1E2235"/>
+    <g fill="none" stroke-linecap="butt">
+      <g stroke-width="42">
+        <path d="M52 155 L97 340" stroke="#E4572E" transform="rotate(-0.7, 75, 248)"/>
+        <path d="M104 365 L148 212" stroke="#F2EBDD" transform="rotate(0.5, 126, 289)"/>
+        <path d="M156 238 L186 342" stroke="#E4572E" transform="rotate(0.9, 171, 290)"/>
+        <path d="M194 365 L238 155" stroke="#F2EBDD" transform="rotate(-0.4, 216, 260)"/>
+      </g>
+      <path d="M260 272 L276 322 L292 285 L308 322 L324 272"
+            stroke="#F3A712" stroke-width="14" transform="rotate(1.2, 292, 297)"/>
+      <g stroke-width="42">
+        <path d="M450 190 A50 50 0 1 0 370 230" stroke="#F2EBDD" transform="rotate(-0.5, 410, 210)"/>
+        <path d="M385 242 L425 268" stroke="#E4572E" transform="rotate(0.8, 405, 255)"/>
+        <path d="M450 285 A50 50 0 1 1 370 330" stroke="#F2EBDD" transform="rotate(0.4, 410, 308)"/>
+      </g>
+    </g>
+  </g>
+
+  <!--
+    U+I variant wordmark.
+    Every letterform is built from only two primitives:
+      U-piece = semicircular/elliptical arc
+      I-piece = straight bar
+    Each piece slightly tilted for hand-assembled feel.
+  -->
+  <g fill="none" stroke="#1E2235" stroke-width="14"
+     stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="2">
+
+    <!-- W = U + U (two arcs dipping to baseline) -->
+    <g transform="translate(360 142)">
+      <path d="M0 0 A24 100 0 0 1 48 0"  transform="rotate(0.8, 24, 50)"/>
+      <path d="M48 0 A24 100 0 0 1 96 0"  transform="rotate(-0.5, 72, 50)"/>
+    </g>
+
+    <!-- O = U(top) + U(bottom) -->
+    <g transform="translate(490 141)">
+      <path d="M0 50 A25 50 0 0 0 50 50"  transform="rotate(1.2, 25, 25)"/>
+      <path d="M50 50 A25 50 0 0 0 0 50"  transform="rotate(-0.7, 25, 75)"/>
+    </g>
+
+    <!-- R = I(stem) + U(bowl) + I(leg, vermilion) -->
+    <g transform="translate(574 143)">
+      <path d="M0 0 L0 105"               transform="rotate(0.4, 0, 52)"/>
+      <path d="M0 0 A20 25 0 0 1 0 50"    transform="rotate(0.3, 10, 25)"/>
+      <path d="M15 50 L42 105" stroke="#E4572E" transform="rotate(-0.6, 28, 77)"/>
+    </g>
+
+    <!-- K = I(stem) + I(upper) + I(lower, vermilion) -->
+    <g transform="translate(650 140)">
+      <path d="M0 0 L0 105"               transform="rotate(-0.3, 0, 52)"/>
+      <path d="M50 0 L0 50"               transform="rotate(0.6, 25, 25)"/>
+      <path d="M0 50 L50 105" stroke="#E4572E" transform="rotate(-0.4, 25, 77)"/>
+    </g>
+  </g>
+
+  <!-- "with" = U+I in mustard -->
+  <g fill="none" stroke="#F3A712" stroke-width="8" stroke-linecap="butt">
+    <!-- w = U + U (smaller) -->
+    <g transform="translate(748 142)">
+      <path d="M0 50 A11 50 0 0 1 22 50"  transform="rotate(1.0, 11, 75)"/>
+      <path d="M22 50 A11 50 0 0 1 44 50" transform="rotate(-0.8, 33, 75)"/>
+    </g>
+    <!-- i = I + dot -->
+    <g transform="translate(806 142)">
+      <path d="M4 58 L4 104"              transform="rotate(-1.2, 4, 80)"/>
+      <circle cx="4" cy="50" r="3.5" fill="#F3A712" stroke="none"/>
+    </g>
+    <!-- t = I + I -->
+    <g transform="translate(826 142)">
+      <path d="M10 42 L10 104"            transform="rotate(0.7, 10, 73)"/>
+      <path d="M-1 58 L21 58"/>
+    </g>
+    <!-- h = I + U + I -->
+    <g transform="translate(858 142)">
+      <path d="M0 40 L0 104"              transform="rotate(-0.5, 0, 72)"/>
+      <path d="M0 68 A14 14 0 0 1 28 68"  transform="rotate(0.8, 14, 60)"/>
+      <path d="M28 68 L28 104"            transform="rotate(0.6, 28, 86)"/>
+    </g>
+  </g>
+
+  <!-- SLICES = U+I -->
+  <g fill="none" stroke="#1E2235" stroke-width="14"
+     stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="2">
+
+    <!-- S = U(top) + I(bridge) + U(bottom) -->
+    <g transform="translate(930 143)">
+      <path d="M48 12 A22 22 0 1 0 28 48" transform="rotate(1.0, 38, 30)"/>
+      <path d="M30 48 L26 54"/>
+      <path d="M28 52 A22 22 0 1 1 8 88"  transform="rotate(-0.6, 18, 70)"/>
+    </g>
+
+    <!-- L = I + I -->
+    <g transform="translate(1010 140)">
+      <path d="M0 0 L0 105"               transform="rotate(-0.5, 0, 52)"/>
+      <path d="M0 100 L38 100"            transform="rotate(0.8, 19, 100)"/>
+    </g>
+
+    <!-- I = I -->
+    <g transform="translate(1078 145)">
+      <path d="M0 0 L0 100"               transform="rotate(0.9, 0, 50)"/>
+    </g>
+
+    <!-- C = U (single arc opening right) -->
+    <g transform="translate(1108 139) rotate(-1.0, 28, 50)">
+      <path d="M56 12 A28 44 0 1 0 56 88"/>
+    </g>
+
+    <!-- E = I(stem) + I + I + I -->
+    <g transform="translate(1194 143)">
+      <path d="M0 0 L0 105"               transform="rotate(0.3, 0, 52)"/>
+      <path d="M0 0 L56 0"                transform="rotate(-0.8, 28, 0)"/>
+      <path d="M0 50 L48 50"              transform="rotate(0.5, 24, 50)"/>
+      <path d="M0 100 L56 100"            transform="rotate(-0.4, 28, 100)"/>
+    </g>
+
+    <!-- S -->
+    <g transform="translate(1284 141)">
+      <path d="M48 12 A22 22 0 1 0 28 48" transform="rotate(-0.8, 38, 30)"/>
+      <path d="M30 48 L26 54"/>
+      <path d="M28 52 A22 22 0 1 1 8 88"  transform="rotate(0.7, 18, 70)"/>
+    </g>
+  </g>
+</svg>

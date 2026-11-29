@@ -1,0 +1,522 @@
+<!--
+  Gem-chan 2D rig — Claude Large SVG craft entry (whiteboard src fragment, no script).
+  Bone tree (rig coords: 0..240 x, ground y=236, centre x=120):
+    gc-cl-root           translate = patrol / jitter / shiver, scale = squash & stretch   (origin 120,236)
+      #gc-cl-rig         step bob (smug)                         <- cloned by the inspection strip via <use>
+        gc-cl-headback   back hair + twin-tails, shares head anim  (origin 120,146)
+          gc-cl-tail-l / gc-cl-tail-r   delayed secondary sway   (origins 72,44 / 168,44)
+        gc-cl-leg-l / gc-cl-leg-r       patrol steps             (hips 109,197 / 131,197)
+        gc-cl-body       chest breath                             (origin 120,198)
+          gc-cl-arm-l / gc-cl-arm-r     per-mood poses + props (laptop, fists)
+        gc-cl-head       face, expression sets, bangs, ribbons, clips (origin 120,146)
+          gc-cl-eye-l / gc-cl-eye-r     eyelid blink (scaleY from lower lid) + .gc-cl-shut closed-lash layer
+            iris stack: sclera clip › gc-cl-gaze (translate: patrol glance / code scan / drift)
+                        › gc-cl-sac-l|r (transform: eye-roll / micro-tremor) › iris, pupil, catchlights
+          slots: shade, blush, eyes, mouth (gc-cl-mouth), brows (gc-cl-brow-l|r), facefx — parts live in <defs> as #gc-cl-e-*
+        gc-cl-fx         per-mood comic effects
+      gc-cl-bub          speech bubble (rides the root, not cloned)
+  Moods: radio inputs + :checked sibling selectors toggle .gc-cl-x-{s,t,f,g} sets and per-mood keyframes.
+-->
+<div class="gc-cl-wrap">
+<style>
+.gc-cl-wrap{font:13px/1.45 system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR","Segoe UI",sans-serif;color:#e7e7e4;max-width:800px;position:relative}
+.gc-cl-wrap *{box-sizing:border-box}
+.gc-cl-r{position:absolute;opacity:0;width:1px;height:1px;margin:0;pointer-events:none}
+.gc-cl-card{background:#1e2024;border:1px solid #2b2d32;border-radius:14px;padding:12px 14px 14px;box-shadow:0 2px 4px rgb(0 0 0/.4),0 8px 22px rgb(0 0 0/.3)}
+.gc-cl-hd{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 12px;margin-bottom:10px}
+.gc-cl-ttl{font-weight:800;font-size:14px;letter-spacing:-.01em;white-space:nowrap}
+.gc-cl-ttl small{font-weight:600;font-size:11px;color:#a2a6ad;margin-left:6px}
+.gc-cl-tabs{display:flex;flex-wrap:wrap;gap:3px;padding:3px;background:#141518;border:1px solid #2b2d32;border-radius:999px}
+.gc-cl-tab{cursor:pointer;padding:5px 11px;border-radius:999px;font-weight:700;font-size:12px;color:#a2a6ad;white-space:nowrap;user-select:none;transition:background .15s,color .15s}
+.gc-cl-tab:hover{color:#e7e7e4;background:#2b2d32}
+#gc-cl-m-s:checked~.gc-cl-card .gc-cl-tab-s,#gc-cl-m-t:checked~.gc-cl-card .gc-cl-tab-t,#gc-cl-m-f:checked~.gc-cl-card .gc-cl-tab-f,#gc-cl-m-g:checked~.gc-cl-card .gc-cl-tab-g{background:#7aa2ff;color:#0c1424}
+#gc-cl-m-s:focus-visible~.gc-cl-card .gc-cl-tab-s,#gc-cl-m-t:focus-visible~.gc-cl-card .gc-cl-tab-t,#gc-cl-m-f:focus-visible~.gc-cl-card .gc-cl-tab-f,#gc-cl-m-g:focus-visible~.gc-cl-card .gc-cl-tab-g{outline:2px solid #ffd685;outline-offset:1px}
+.gc-cl-stage{border:1px solid #2b2d32;border-radius:12px;overflow:hidden;background:#141518}
+.gc-cl-stage svg,.gc-cl-chip svg{display:block}
+.gc-cl-stage svg{width:100%;height:auto}
+.gc-cl-wrap text{font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif}
+.gc-cl-strip{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;margin-top:10px}
+.gc-cl-col{display:flex;flex-direction:column;gap:8px}
+.gc-cl-chip{border-radius:10px;padding:4px 6px 4px;display:flex;flex-direction:column;align-items:center;font-size:10.5px;font-weight:700;letter-spacing:.01em;line-height:1.2}
+.gc-cl-dk{background:#161925;border:1px solid #272b3b;color:#8f95a3}
+.gc-cl-lt{background:#FAF8F4;border:1px solid #e2ddd2;color:#6a6258}
+.gc-cl-note{flex:1 1 120px;min-width:120px;align-self:stretch;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;font-size:11px;color:#a2a6ad;padding:0 2px 2px}
+.gc-cl-note b{color:#e7e7e4;font-size:11.5px}
+.gc-cl-note i{font-style:normal;color:#7aa2ff}
+
+/* ---------- mood state ----------
+   Mood lives in inherited custom properties on .gc-cl-card, so the <use> clones in the
+   strip (whose shadow trees cannot see the :checked sibling) still inherit the mood. */
+.gc-cl-card{--gc-cl-ds:inline;--gc-cl-dt:none;--gc-cl-df:none;--gc-cl-dg:none;
+ --gc-cl-a-root:gc-cl-patrol 22s ease-in-out infinite,gc-cl-breathe 2.4s ease-in-out infinite;
+ --gc-cl-a-rig:gc-cl-bob .34s ease-in-out infinite alternate;
+ --gc-cl-a-hb:gc-cl-hIdle 4.8s ease-in-out infinite;
+ --gc-cl-a-tl:gc-cl-swayL 4.8s ease-in-out -4.35s infinite;
+ --gc-cl-a-tr:gc-cl-swayR 4.8s ease-in-out -4.05s infinite;
+ --gc-cl-a-body:gc-cl-chest 2.4s ease-in-out infinite;
+ --gc-cl-a-ll:gc-cl-step .68s ease-in-out infinite;
+ --gc-cl-a-lr:gc-cl-step .68s ease-in-out -.34s infinite;
+ --gc-cl-a-eye:gc-cl-blink 4.6s ease-in-out infinite;--gc-cl-a-shut:gc-cl-shut 4.6s ease-in-out infinite;
+ --gc-cl-a-gaze:gc-cl-glance 22s ease-in-out infinite;
+ --gc-cl-a-sacl:gc-cl-roll 6.4s ease-in-out infinite;--gc-cl-a-sacr:gc-cl-roll 6.4s ease-in-out infinite;
+ --gc-cl-a-brl:none;--gc-cl-a-brr:gc-cl-browUp 6.4s ease-in-out infinite;
+ --gc-cl-a-mouth:gc-cl-smirk 3.2s ease-in-out infinite;
+ --gc-cl-a-al:gc-cl-armS 2.4s ease-in-out infinite;
+ --gc-cl-a-ar:gc-cl-armS 2.4s ease-in-out -1.2s infinite}
+#gc-cl-m-t:checked~.gc-cl-card{--gc-cl-ds:none;--gc-cl-dt:inline;
+ --gc-cl-a-root:gc-cl-breathe .8s ease-in-out infinite;--gc-cl-a-rig:none;
+ --gc-cl-a-hb:gc-cl-hType .3s ease-in-out infinite alternate;
+ --gc-cl-a-tl:gc-cl-swayL 1.2s ease-in-out -1.05s infinite;--gc-cl-a-tr:gc-cl-swayR 1.2s ease-in-out -.95s infinite;
+ --gc-cl-a-body:gc-cl-chest 1.2s ease-in-out infinite;--gc-cl-a-ll:none;--gc-cl-a-lr:none;
+ --gc-cl-a-eye:gc-cl-blink 3.4s ease-in-out infinite;--gc-cl-a-shut:gc-cl-shut 3.4s ease-in-out infinite;
+ --gc-cl-a-gaze:gc-cl-scan .8s ease-in-out infinite;--gc-cl-a-sacl:none;--gc-cl-a-sacr:none;
+ --gc-cl-a-brl:gc-cl-furrowL .6s ease-in-out infinite alternate;--gc-cl-a-brr:gc-cl-furrowR .6s ease-in-out infinite alternate;
+ --gc-cl-a-mouth:gc-cl-mumble .26s ease-in-out infinite alternate;
+ --gc-cl-a-al:gc-cl-tap .13s ease-in-out infinite alternate;--gc-cl-a-ar:gc-cl-tap .13s ease-in-out -.065s infinite alternate}
+#gc-cl-m-f:checked~.gc-cl-card{--gc-cl-ds:none;--gc-cl-df:inline;
+ --gc-cl-a-root:gc-cl-jit .12s linear infinite,gc-cl-breathe .5s ease-in-out infinite;--gc-cl-a-rig:none;
+ --gc-cl-a-hb:gc-cl-hFl 1.4s ease-in-out infinite;
+ --gc-cl-a-tl:gc-cl-swayL .7s ease-in-out -.6s infinite;--gc-cl-a-tr:gc-cl-swayR .7s ease-in-out -.55s infinite;
+ --gc-cl-a-body:gc-cl-chest .5s ease-in-out infinite;--gc-cl-a-ll:none;--gc-cl-a-lr:none;
+ --gc-cl-a-eye:none;--gc-cl-a-shut:none;--gc-cl-a-gaze:gc-cl-dart 1.3s ease-in-out infinite;
+ --gc-cl-a-sacl:gc-cl-trem .1s linear infinite alternate;--gc-cl-a-sacr:gc-cl-trem .1s linear -.037s infinite alternate;
+ --gc-cl-a-brl:gc-cl-trem .12s linear infinite alternate;--gc-cl-a-brr:gc-cl-trem .12s linear -.05s infinite alternate;
+ --gc-cl-a-mouth:gc-cl-wobble .16s ease-in-out infinite alternate;
+ --gc-cl-a-al:gc-cl-shake .09s linear infinite alternate;--gc-cl-a-ar:gc-cl-shake .09s linear -.045s infinite alternate}
+#gc-cl-m-g:checked~.gc-cl-card{--gc-cl-ds:none;--gc-cl-dg:inline;
+ --gc-cl-a-root:gc-cl-shiver 1.8s linear infinite,gc-cl-slump 3.6s ease-in-out infinite;--gc-cl-a-rig:none;
+ --gc-cl-a-hb:gc-cl-hGl 3.6s ease-in-out infinite;
+ --gc-cl-a-tl:gc-cl-droopL 3.6s ease-in-out -3.1s infinite;--gc-cl-a-tr:gc-cl-droopR 3.6s ease-in-out -2.9s infinite;
+ --gc-cl-a-body:gc-cl-chest 3.6s ease-in-out infinite;--gc-cl-a-ll:none;--gc-cl-a-lr:none;
+ --gc-cl-a-eye:gc-cl-blinkSlow 5.2s ease-in-out infinite;--gc-cl-a-shut:gc-cl-shutSlow 5.2s ease-in-out infinite;
+ --gc-cl-a-gaze:gc-cl-drift 4.4s ease-in-out infinite;--gc-cl-a-sacl:none;--gc-cl-a-sacr:none;
+ --gc-cl-a-brl:none;--gc-cl-a-brr:none;--gc-cl-a-mouth:gc-cl-wavy 1.2s ease-in-out infinite;
+ --gc-cl-a-al:gc-cl-limp 3.6s ease-in-out infinite;--gc-cl-a-ar:gc-cl-limp 3.6s ease-in-out -.3s infinite}
+.gc-cl-x-s{display:var(--gc-cl-ds)}.gc-cl-x-t{display:var(--gc-cl-dt)}.gc-cl-x-f{display:var(--gc-cl-df)}.gc-cl-x-g{display:var(--gc-cl-dg)}
+
+/* ---------- bones: explicit pivots in rig user space ---------- */
+.gc-cl-root,.gc-cl-rig,.gc-cl-hb,.gc-cl-tail-l,.gc-cl-tail-r,.gc-cl-body,.gc-cl-leg-l,.gc-cl-leg-r,.gc-cl-eye-l,.gc-cl-eye-r,.gc-cl-arm-l,.gc-cl-arm-r,.gc-cl-gaze,.gc-cl-sac-l,.gc-cl-sac-r,.gc-cl-brow-l,.gc-cl-brow-r,.gc-cl-mouth,.gc-cl-bubx,.gc-cl-bub,.gc-cl-scrib{transform-box:view-box}
+.gc-cl-root{transform-origin:120px 236px;animation:var(--gc-cl-a-root)}
+.gc-cl-rig{transform-origin:120px 236px;animation:var(--gc-cl-a-rig)}
+.gc-cl-hb{transform-origin:120px 146px;animation:var(--gc-cl-a-hb)}
+.gc-cl-tail-l{transform-origin:72px 44px;animation:var(--gc-cl-a-tl)}
+.gc-cl-tail-r{transform-origin:168px 44px;animation:var(--gc-cl-a-tr)}
+.gc-cl-body{transform-origin:120px 198px;animation:var(--gc-cl-a-body)}
+.gc-cl-leg-l{transform-origin:109px 197px;animation:var(--gc-cl-a-ll)}
+.gc-cl-leg-r{transform-origin:131px 197px;animation:var(--gc-cl-a-lr)}
+.gc-cl-eye-l{transform-origin:92px 120px;animation:var(--gc-cl-a-eye)}
+.gc-cl-eye-r{transform-origin:148px 120px;animation:var(--gc-cl-a-eye)}
+.gc-cl-shut{opacity:0;animation:var(--gc-cl-a-shut)}
+.gc-cl-gaze{animation:var(--gc-cl-a-gaze)}
+.gc-cl-sac-l{animation:var(--gc-cl-a-sacl)}
+.gc-cl-sac-r{animation:var(--gc-cl-a-sacr)}
+.gc-cl-brow-l{transform-origin:92px 100px;animation:var(--gc-cl-a-brl)}
+.gc-cl-brow-r{transform-origin:148px 100px;animation:var(--gc-cl-a-brr)}
+.gc-cl-mouth{transform-origin:123px 131px;animation:var(--gc-cl-a-mouth)}
+.gc-cl-arm-l{transform-origin:98px 154px;animation:var(--gc-cl-a-al)}
+.gc-cl-arm-r{transform-origin:142px 154px;animation:var(--gc-cl-a-ar)}
+.gc-cl-bub{transform-origin:200px 70px;animation:gc-cl-float 3s ease-in-out infinite}
+.gc-cl-bubx{transform-origin:196px 72px;animation:gc-cl-pop .42s cubic-bezier(.3,1.6,.5,1) both}
+.gc-cl-bars{transform-origin:18px 22px;animation:gc-cl-pulse 1.3s ease-in-out infinite}
+.gc-cl-zip{animation:gc-cl-flick .36s steps(2,jump-none) infinite}
+.gc-cl-vein{transform-origin:172px 86px;animation:gc-cl-pulse .5s ease-in-out infinite}
+.gc-cl-burst{transform-origin:22px 6px;animation:gc-cl-boom .6s ease-out infinite alternate}
+.gc-cl-zing{transform-origin:206px 4px;animation:gc-cl-boom .45s ease-out -.2s infinite alternate}
+.gc-cl-scrib{transform-origin:0 0;animation:gc-cl-spin 2.2s linear infinite}
+.gc-cl-drip{animation:gc-cl-drip 2.4s ease-in infinite}
+
+@keyframes gc-cl-patrol{0%{translate:0 0}15.6%,23.6%{translate:260px 0}65.6%,73.6%{translate:-440px 0}100%{translate:0 0}}
+@keyframes gc-cl-glance{0%,17%{translate:0 0}19.5%,67%{translate:-13px 0}69.5%,100%{translate:0 0}}
+@keyframes gc-cl-breathe{0%,100%{scale:1 1}50%{scale:.985 1.022}}
+@keyframes gc-cl-bob{from{translate:0 0}to{translate:0 -1.6px}}
+@keyframes gc-cl-step{0%,100%{transform:rotate(-5deg)}25%{transform:rotate(0deg) translateY(-2.5px)}50%{transform:rotate(5deg)}75%{transform:rotate(0deg)}}
+@keyframes gc-cl-blink{0%,55%,60.5%,91%,100%{transform:scaleY(1)}57.8%,93.5%{transform:scaleY(.06)}}
+@keyframes gc-cl-shut{0%,56.4%,59.4%,92.4%,95%,100%{opacity:0}57.8%,93.5%{opacity:1}}
+@keyframes gc-cl-blinkSlow{0%,68%,94%,100%{transform:scaleY(1)}76%,86%{transform:scaleY(.06)}}
+@keyframes gc-cl-shutSlow{0%,73%,89%,100%{opacity:0}76%,86%{opacity:1}}
+@keyframes gc-cl-roll{0%,56%{transform:translate(0,0)}62%{transform:translate(-1.5px,-4px)}68%{transform:translate(-4.5px,-6.5px)}74%{transform:translate(-7.5px,-4px)}80%{transform:translate(-5px,-.5px)}88%,100%{transform:translate(0,0)}}
+@keyframes gc-cl-browUp{0%,58%,90%,100%{transform:translate(0,0) rotate(0)}66%,80%{transform:translate(0,-3.4px) rotate(-8deg)}}
+@keyframes gc-cl-smirk{0%,100%{transform:scale(1) rotate(0)}50%{transform:scale(1.08,.92) rotate(-4deg)}}
+@keyframes gc-cl-scan{0%{translate:-3.8px -.6px}74%{translate:3.4px .2px}82%{translate:3.4px .8px}100%{translate:-3.8px -.6px}}
+@keyframes gc-cl-furrowL{from{transform:translateY(0) rotate(0)}to{transform:translateY(1.4px) rotate(5deg)}}
+@keyframes gc-cl-furrowR{from{transform:translateY(0) rotate(0)}to{transform:translateY(1.4px) rotate(-5deg)}}
+@keyframes gc-cl-mumble{from{transform:scaleX(1)}to{transform:scaleX(.68) translateY(.5px)}}
+@keyframes gc-cl-trem{from{transform:translate(-1.3px,.6px)}to{transform:translate(1.2px,-.8px)}}
+@keyframes gc-cl-dart{0%,100%{translate:0 0}25%{translate:-2.6px .4px}50%{translate:1.8px -1.4px}75%{translate:2.6px 1px}}
+@keyframes gc-cl-wobble{from{transform:scale(1,1)}to{transform:scale(1.06,.88)}}
+@keyframes gc-cl-drift{0%,100%{translate:-2.4px .4px}50%{translate:2.2px 1.4px}}
+@keyframes gc-cl-wavy{0%,100%{transform:translateX(-.9px) scaleX(1)}50%{transform:translateX(.9px) scaleX(1.1)}}
+@keyframes gc-cl-hIdle{0%,100%{transform:rotate(-2.6deg)}50%{transform:rotate(2.8deg) translateY(.8px)}}
+@keyframes gc-cl-swayL{0%,100%{transform:rotate(3.5deg)}50%{transform:rotate(-3deg)}}
+@keyframes gc-cl-swayR{0%,100%{transform:rotate(3deg)}50%{transform:rotate(-3.5deg)}}
+@keyframes gc-cl-chest{0%,100%{transform:scale(1,1)}50%{transform:scale(1.012,1.018)}}
+@keyframes gc-cl-armS{0%,100%{transform:rotate(0)}50%{transform:rotate(-2.5deg)}}
+@keyframes gc-cl-pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.12);opacity:.75}}
+@keyframes gc-cl-float{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+@keyframes gc-cl-pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes gc-cl-hType{from{transform:translateY(3px) rotate(-1.2deg)}to{transform:translateY(4.6px) rotate(1deg)}}
+@keyframes gc-cl-tap{from{transform:translateY(0)}to{transform:translateY(-3.6px)}}
+@keyframes gc-cl-flick{0%{opacity:1}100%{opacity:.25}}
+@keyframes gc-cl-jit{0%{translate:-1px 0}33%{translate:1.2px -.6px}66%{translate:-.4px .6px}100%{translate:-1px 0}}
+@keyframes gc-cl-hFl{0%,100%{transform:rotate(-3deg) translateY(-2px)}50%{transform:rotate(2deg) translateY(-3px)}}
+@keyframes gc-cl-shake{from{transform:translate(-.9px,.4px)}to{transform:translate(.9px,-.6px)}}
+@keyframes gc-cl-boom{from{transform:scale(.86) rotate(-6deg)}to{transform:scale(1.1) rotate(4deg)}}
+@keyframes gc-cl-shiver{0%,52%,72%,100%{translate:0 0}54%,58%,62%,66%{translate:-1.3px 0}56%,60%,64%,68%{translate:1.3px 0}}
+@keyframes gc-cl-slump{0%,100%{scale:1.012 .975}50%{scale:1.02 .962}}
+@keyframes gc-cl-hGl{0%,100%{transform:translateY(3px) rotate(-5deg)}50%{transform:translateY(4px) rotate(-3.5deg)}}
+@keyframes gc-cl-droopL{0%,100%{transform:rotate(-7deg)}50%{transform:rotate(-5deg)}}
+@keyframes gc-cl-droopR{0%,100%{transform:rotate(7deg)}50%{transform:rotate(5deg)}}
+@keyframes gc-cl-limp{0%,100%{transform:rotate(2deg)}50%{transform:rotate(-1.5deg)}}
+@keyframes gc-cl-spin{to{transform:rotate(360deg)}}
+@keyframes gc-cl-drip{0%{transform:translateY(-3px);opacity:0}20%{opacity:1}80%{opacity:1}100%{transform:translateY(9px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.gc-cl-wrap svg *{animation:none!important}}
+</style>
+
+<input type="radio" class="gc-cl-r" name="gc-cl-mood" id="gc-cl-m-s" checked>
+<input type="radio" class="gc-cl-r" name="gc-cl-mood" id="gc-cl-m-t">
+<input type="radio" class="gc-cl-r" name="gc-cl-mood" id="gc-cl-m-f">
+<input type="radio" class="gc-cl-r" name="gc-cl-mood" id="gc-cl-m-g">
+
+<div class="gc-cl-card">
+<div class="gc-cl-hd">
+  <div class="gc-cl-ttl">Claude Large — SVG 리깅 시안<small>Gem-chan · 1.8등신 · CSS-only rig</small></div>
+  <div class="gc-cl-tabs">
+    <label class="gc-cl-tab gc-cl-tab-s" for="gc-cl-m-s">1. 메스가키 대기·배회</label>
+    <label class="gc-cl-tab gc-cl-tab-t" for="gc-cl-m-t">2. 폭풍 타타타</label>
+    <label class="gc-cl-tab gc-cl-tab-f" for="gc-cl-m-f">3. 당황 !?</label>
+    <label class="gc-cl-tab gc-cl-tab-g" for="gc-cl-m-g">4. 멘붕 🌀</label>
+  </div>
+</div>
+
+<div class="gc-cl-stage">
+<svg viewBox="0 0 1400 362" role="img" aria-label="Gem-chan perched on the Werkschaft composer">
+<defs>
+  <linearGradient id="gc-cl-g-tip" gradientUnits="userSpaceOnUse" x1="0" y1="94" x2="0" y2="184">
+    <stop offset="0" stop-color="#ffd685"/><stop offset=".34" stop-color="#ffd685"/><stop offset=".58" stop-color="#ffa48a"/><stop offset=".8" stop-color="#ff5a8a"/><stop offset="1" stop-color="#f4467c"/>
+  </linearGradient>
+  <linearGradient id="gc-cl-g-tips" gradientUnits="userSpaceOnUse" x1="0" y1="94" x2="0" y2="184">
+    <stop offset="0" stop-color="#f0af58"/><stop offset=".34" stop-color="#f0af58"/><stop offset=".58" stop-color="#f27f72"/><stop offset=".8" stop-color="#e8437a"/><stop offset="1" stop-color="#d4346c"/>
+  </linearGradient>
+  <linearGradient id="gc-cl-g-iris" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#16388c"/><stop offset=".48" stop-color="#2a76dc"/><stop offset="1" stop-color="#66c6ff"/>
+  </linearGradient>
+  <linearGradient id="gc-cl-g-dread" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#3446c4" stop-opacity=".92"/><stop offset=".62" stop-color="#5a6ee0" stop-opacity=".5"/><stop offset="1" stop-color="#7d8cf0" stop-opacity="0"/>
+  </linearGradient>
+  <linearGradient id="gc-cl-g-fade" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#fff"/><stop offset="1" stop-color="#000"/>
+  </linearGradient>
+  <mask id="gc-cl-mk-fade" maskUnits="userSpaceOnUse" x="60" y="50" width="120" height="80"><rect x="60" y="56" width="120" height="66" fill="url(#gc-cl-g-fade)"/></mask>
+  <pattern id="gc-cl-p-dread" width="4.6" height="8" patternUnits="userSpaceOnUse"><rect width="1.5" height="8" fill="#1f2c96"/></pattern>
+  <pattern id="gc-cl-p-hatch" width="3.4" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(16)"><rect width="1.2" height="8" fill="#e0304f"/></pattern>
+
+  <path id="gc-cl-d-face" d="M70 78C70 70 76 64 84 62L156 62C164 64 170 70 170 78C171 106 166 124 150 136C140 142 130 144 120 144C110 144 100 142 90 136C74 124 69 106 70 78Z"/>
+  <path id="gc-cl-d-bangs" d="M58 140C50 116 47 84 58 60C70 36 94 25 120 25C146 25 170 36 182 60C193 84 190 116 182 140C166 130 154 114 164 94C162 99 159 102 156 104C153 96 151 89 148 84C146 91 143 96 138 101C136 93 133 85 130 80C129 90 125 99 118 107C115 98 111 89 108 82C106 90 102 96 96 102C94 96 91 90 88 86C87 93 85 99 80 104C78 100 76 97 74 94C84 114 74 130 58 140Z"/>
+  <path id="gc-cl-d-tail" d="M76 42C58 28 30 36 22 60C16 76 22 90 16 106C10 122 4 134 10 150C14 160 6 168 2 172C8 176 14 174 18 170C18 178 22 184 30 186C30 180 32 176 36 174C40 182 48 184 54 182C50 176 52 170 50 164C56 166 60 162 60 156C54 150 54 140 56 128C58 112 62 92 70 70C74 60 78 52 76 42Z"/>
+  <path id="gc-cl-d-skirt" d="M92 168L148 168L166 196Q161 200 156 197Q151 201 145 198Q139 202 133 198Q126.5 202 120 198Q113.5 202 107 198Q101 202 95 198Q89 201 84 197Q79 200 74 196Z"/>
+  <path id="gc-cl-d-ews" d="M79 105L105 108.5C106 116 101 121 93 121C85 121 79 116 79 105Z"/>
+  <path id="gc-cl-d-ewt" d="M80 106Q92 101 105 108C106 117 100 123 92 123C84 123 79 117 80 106Z"/>
+  <path id="gc-cl-d-ewg" d="M80 111L104 111C104 118 99 122 92 122C85 122 80 118 80 111Z"/>
+  <clipPath id="gc-cl-cp-face"><use href="#gc-cl-d-face"/></clipPath>
+  <clipPath id="gc-cl-cp-skirt"><use href="#gc-cl-d-skirt"/></clipPath>
+  <clipPath id="gc-cl-cp-sl"><use href="#gc-cl-d-ews"/></clipPath>
+  <clipPath id="gc-cl-cp-sr"><use href="#gc-cl-d-ews" transform="matrix(-1 0 0 1 240 0)"/></clipPath>
+  <clipPath id="gc-cl-cp-tl"><use href="#gc-cl-d-ewt"/></clipPath>
+  <clipPath id="gc-cl-cp-tr"><use href="#gc-cl-d-ewt" transform="matrix(-1 0 0 1 240 0)"/></clipPath>
+  <clipPath id="gc-cl-cp-gl"><use href="#gc-cl-d-ewg"/></clipPath>
+  <clipPath id="gc-cl-cp-gr"><use href="#gc-cl-d-ewg" transform="matrix(-1 0 0 1 240 0)"/></clipPath>
+
+  <!-- twin-tail art (left; right tail mirrors it) -->
+  <g id="gc-cl-tailart">
+    <use href="#gc-cl-d-tail" fill="url(#gc-cl-g-tip)" stroke="none"/>
+    <path fill="url(#gc-cl-g-tips)" stroke="none" d="M70 70C60 92 52 116 50 136C48 150 48 164 50 176L54 182C50 176 52 170 50 164C56 166 60 162 60 156C54 150 54 140 56 128C58 112 62 92 70 70Z"/>
+    <path fill="url(#gc-cl-g-tips)" stroke="none" d="M38 56C28 80 34 104 28 124C24 140 26 156 24 174C32 158 36 142 37 124C38 102 34 80 38 56Z"/>
+    <path fill="url(#gc-cl-g-tips)" stroke="none" d="M20 66C14 80 18 92 14 104C20 94 22 80 20 66ZM12 136C9 146 12 154 8 164C14 156 15 146 12 136Z"/>
+    <path fill="none" stroke="#a8652f" stroke-opacity=".5" stroke-width="1.3" d="M48 52C40 80 46 108 40 134C36 152 40 168 38 180M30 96C26 116 30 132 24 156M58 90C52 110 50 132 48 154"/>
+    <ellipse fill="#fffbf0" stroke="none" cx="38" cy="51" rx="2.3" ry="6.5" transform="rotate(-58 38 51)"/>
+    <ellipse fill="#fffbf0" stroke="none" cx="25" cy="70" rx="1.4" ry="3" transform="rotate(-30 25 70)"/>
+    <use href="#gc-cl-d-tail" fill="none" stroke-width="3.2"/>
+  </g>
+  <!-- ribbon bow, knot at 0,0 -->
+  <g id="gc-cl-bowart">
+    <path fill="#0e7075" d="M-1 4C-4 11-9 15-12 21L-6.5 19.5L-4 24.5C-1 17 2 11 3 5Z"/>
+    <path fill="#17999c" d="M3-4C10-17 25-17 25-4C25 7 12 9 3 4Z"/>
+    <path fill="#17999c" d="M-3-4C-10-17-25-17-25-4C-25 7-12 9-3 4Z"/>
+    <path fill="#0e7075" stroke="none" d="M4-1C10-6 18-7 22-3C17-1 10 1 4 2ZM-4-1C-10-6-18-7-22-3C-17-1-10 1-4 2Z"/>
+    <path fill="none" stroke="#6fd6cf" stroke-width="1.5" d="M8-9C12-12 17-12 20-9M-8-9C-12-12-17-12-20-9"/>
+    <rect fill="#17999c" x="-5.5" y="-6.5" width="11" height="12" rx="3.6"/>
+    <path fill="none" stroke="#0e7075" stroke-width="1.2" d="M-2-3.5L-2 2.5M2-3.5L2 2.5"/>
+  </g>
+  <!-- leg (left; right mirrors) -->
+  <g id="gc-cl-legart">
+    <path fill="#54403f" d="M101 196L117 196C116 206 112 214 110.5 224L97.5 224C98 214 100 206 101 196Z"/>
+    <path fill="#3b2c2f" stroke="none" d="M110 197L116 197C115 206 111.5 214 110 223.5L106.5 223.5C108 214 111 206 110 197Z"/>
+    <path fill="none" stroke="#86706c" stroke-width="1.2" d="M102.5 200C102 208 100.5 214 100 220"/>
+    <path fill="#fffdf8" stroke-width="2.4" d="M96.5 214Q104 216.5 111.5 214L111 226L96 226Z"/>
+    <path fill="none" stroke="#c9c2cc" stroke-width="1.1" d="M98 218.5Q104 220 110 218.5"/>
+    <path fill="#1f1a21" stroke-width="2.8" d="M112 226C112 222 106 220.5 100 221C93 222 87 225 87 230C87 233 89 235.5 92 235.5L111 235.5C113 235.5 113 232 112 226Z"/>
+    <path fill="#0c090e" stroke="none" d="M88 231.5L112.4 231.5L112 234.6L90.5 234.6Q88.4 234 88 231.5Z"/>
+    <path fill="none" stroke="#4c4550" stroke-width="1.3" d="M98.5 225Q104 222.5 110 223.4"/>
+    <ellipse fill="#fff" stroke="none" opacity=".9" cx="94.5" cy="226" rx="3.6" ry="1.6" transform="rotate(-18 94.5 226)"/>
+    <circle fill="#9a93a0" stroke="none" cx="106" cy="224.6" r="1"/>
+  </g>
+  <!-- scribble cloud (gloom) -->
+  <path id="gc-cl-d-scrib" d="M-14 0C-14-10 6-13 11-4C15 4-2 11-9 4C-15-2 0-15 9-8C17-1 8 11-2 9C-13 6-10-9 1-11C13-12 15 5 4 7C-7 9-12-4-4-7C4-9 11 0 2 3C-6 5-9-3-2-4M-11 3C-16-6-6-14 3-12C12-10 13 2 6 6"/>
+  <!-- ===== expression library: swappable parts (eyes = sclera › clip › gaze › saccade › iris, then lids) ===== -->
+  <clipPath id="gc-cl-cp-fl"><circle cx="92" cy="112" r="12.6"/></clipPath><clipPath id="gc-cl-cp-fr"><circle cx="148" cy="112" r="12.6"/></clipPath>
+  <g id="gc-cl-e-eyeL-s"><use href="#gc-cl-d-ews" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-sl)"><path fill="#dbe3f5" stroke="none" d="M78 104L106 108L106 111.6L78 107.6Z"/><g class="gc-cl-gaze"><g class="gc-cl-sac-l"><ellipse cx="99" cy="114" rx="7" ry="8.6" fill="url(#gc-cl-g-iris)" stroke-width="1.4"/><ellipse cx="100" cy="114.6" rx="3.1" ry="4.6" fill="#0d1f4d" stroke="none"/><circle cx="102" cy="110.6" r="2.4" fill="#fff" stroke="none"/><circle cx="97.4" cy="118.2" r="1.1" fill="#fff" stroke="none"/></g></g></g><path fill="none" stroke-width="1.3" d="M83 119.4Q92 123 101.5 119.4"/><path fill="none" stroke-width="3.6" d="M74.5 101L79 105L106.4 109"/></g>
+  <g id="gc-cl-e-eyeR-s"><use href="#gc-cl-d-ews" transform="matrix(-1 0 0 1 240 0)" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-sr)"><path fill="#dbe3f5" stroke="none" d="M162 104L134 108L134 111.6L162 107.6Z"/><g class="gc-cl-gaze"><g class="gc-cl-sac-r"><ellipse cx="155" cy="114" rx="7" ry="8.6" fill="url(#gc-cl-g-iris)" stroke-width="1.4"/><ellipse cx="156" cy="114.6" rx="3.1" ry="4.6" fill="#0d1f4d" stroke="none"/><circle cx="158" cy="110.6" r="2.4" fill="#fff" stroke="none"/><circle cx="153.4" cy="118.2" r="1.1" fill="#fff" stroke="none"/></g></g></g><path fill="none" stroke-width="1.3" d="M157 119.4Q148 123 138.5 119.4"/><path fill="none" stroke-width="3.6" d="M165.5 101L161 105L133.6 109"/></g>
+  <g id="gc-cl-e-eyeL-t"><use href="#gc-cl-d-ewt" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-tl)"><path fill="#dbe3f5" stroke="none" d="M78 103Q92 99 106 107L106 110.5Q92 102.5 78 106.5Z"/><g class="gc-cl-gaze"><g class="gc-cl-sac-l"><circle cx="93" cy="116.4" r="6.4" fill="url(#gc-cl-g-iris)" stroke-width="1.3"/><circle cx="93" cy="116.8" r="2.8" fill="#0d1f4d" stroke="none"/><circle cx="95.6" cy="113.6" r="1.9" fill="#fff" stroke="none"/><circle cx="91" cy="119.6" r=".9" fill="#fff" stroke="none"/></g></g></g><path fill="none" stroke-width="1.3" d="M84 121.4Q92 124.6 100 121.4"/><path fill="none" stroke-width="3.6" d="M77.5 104Q92 99.5 106 108"/></g>
+  <g id="gc-cl-e-eyeR-t"><use href="#gc-cl-d-ewt" transform="matrix(-1 0 0 1 240 0)" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-tr)"><path fill="#dbe3f5" stroke="none" d="M162 103Q148 99 134 107L134 110.5Q148 102.5 162 106.5Z"/><g class="gc-cl-gaze"><g class="gc-cl-sac-r"><circle cx="147" cy="116.4" r="6.4" fill="url(#gc-cl-g-iris)" stroke-width="1.3"/><circle cx="147" cy="116.8" r="2.8" fill="#0d1f4d" stroke="none"/><circle cx="149.6" cy="113.6" r="1.9" fill="#fff" stroke="none"/><circle cx="145" cy="119.6" r=".9" fill="#fff" stroke="none"/></g></g></g><path fill="none" stroke-width="1.3" d="M156 121.4Q148 124.6 140 121.4"/><path fill="none" stroke-width="3.6" d="M162.5 104Q148 99.5 134 108"/></g>
+  <g id="gc-cl-e-eyeL-f"><circle cx="92" cy="112" r="12.6" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-fl)"><g class="gc-cl-gaze"><g class="gc-cl-sac-l"><circle cx="93" cy="113" r="3.9" fill="#2a76dc" stroke="none"/><circle cx="93" cy="113" r="1.7" fill="#0d1f4d" stroke="none"/><circle cx="94.6" cy="111.6" r=".9" fill="#fff" stroke="none"/></g></g></g><circle cx="92" cy="112" r="12.6" fill="none" stroke-width="2.8"/></g>
+  <g id="gc-cl-e-eyeR-f"><circle cx="148" cy="112" r="12.6" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-fr)"><g class="gc-cl-gaze"><g class="gc-cl-sac-r"><circle cx="147" cy="113" r="3.9" fill="#2a76dc" stroke="none"/><circle cx="147" cy="113" r="1.7" fill="#0d1f4d" stroke="none"/><circle cx="148.6" cy="111.6" r=".9" fill="#fff" stroke="none"/></g></g></g><circle cx="148" cy="112" r="12.6" fill="none" stroke-width="2.8"/></g>
+  <g id="gc-cl-e-eyeL-g"><use href="#gc-cl-d-ewg" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-gl)"><g class="gc-cl-gaze"><g class="gc-cl-sac-l"><circle cx="92" cy="116.6" r="3.7" fill="#1c2f6e" stroke="none"/><circle cx="93" cy="115.4" r=".9" fill="#fff" stroke="none"/></g></g></g><use href="#gc-cl-d-ewg" fill="none" stroke-width="1.3"/><path fill="none" stroke-width="3.6" d="M77 111L106.5 111"/><path fill="none" stroke="#3a3f8f" stroke-width="1.2" opacity=".7" d="M84 125.5Q92 128 100 125.5"/></g>
+  <g id="gc-cl-e-eyeR-g"><use href="#gc-cl-d-ewg" transform="matrix(-1 0 0 1 240 0)" fill="#fff" stroke="none"/><g clip-path="url(#gc-cl-cp-gr)"><g class="gc-cl-gaze"><g class="gc-cl-sac-r"><circle cx="148" cy="116.6" r="3.7" fill="#1c2f6e" stroke="none"/><circle cx="149" cy="115.4" r=".9" fill="#fff" stroke="none"/></g></g></g><use href="#gc-cl-d-ewg" transform="matrix(-1 0 0 1 240 0)" fill="none" stroke-width="1.3"/><path fill="none" stroke-width="3.6" d="M163 111L133.5 111"/><path fill="none" stroke="#3a3f8f" stroke-width="1.2" opacity=".7" d="M156 125.5Q148 128 140 125.5"/></g>
+  <g id="gc-cl-e-mouth-s"><path fill="#9c2a3d" stroke-width="2" d="M114 128C119 130 127 129 133 124.6C132.4 131 127.4 136 121.4 135.4C117.4 134.8 114.8 131.6 114 128Z"/><path fill="#ff8aa0" stroke="none" d="M117.6 133C120.6 130.6 126.4 130.4 129.6 131.6C127.4 135 121 135.8 117.6 133Z"/><path fill="#fff" stroke-width="1" d="M117.4 128.9L119.2 132.4L121.2 129.5Z"/></g>
+  <g id="gc-cl-e-mouth-t"><path fill="none" stroke-width="2" d="M116.2 133.6Q120 130.6 123.8 133.6"/></g>
+  <g id="gc-cl-e-mouth-f"><path fill="#c8384f" stroke-width="2.2" d="M110 130Q113 126.6 116 130Q119 126.6 122 130Q125 126.6 128 130Q131 126.6 134 130C135 136.4 129 141 122 141C115 141 109 136.4 110 130Z"/><path fill="#ff8fa3" stroke="none" d="M114.4 137.8C118 134.6 126 134.6 129.6 137.8C126 140.4 118 140.4 114.4 137.8Z"/></g>
+  <g id="gc-cl-e-mouth-g"><path fill="none" stroke-width="2" d="M111.5 134Q113.75 131 116 134T120.5 134T125 134T129.5 134"/></g>
+  <g id="gc-cl-e-blush-s"><g stroke="none"><ellipse cx="84" cy="126.5" rx="8" ry="4" fill="#ffa3b8" opacity=".6"/><ellipse cx="156" cy="126.5" rx="8" ry="4" fill="#ffa3b8" opacity=".6"/></g><path fill="none" stroke="#f06a8c" stroke-width="1.3" d="M79 128.5l2.4-4M83 128.5l2.4-4M87 128.5l2.4-4M151 128.5l2.4-4M155 128.5l2.4-4M159 128.5l2.4-4"/></g>
+  <g id="gc-cl-e-blush-t" stroke="none"><ellipse cx="83" cy="127.5" rx="6.5" ry="3.2" fill="#ffa3b8" opacity=".5"/><ellipse cx="157" cy="127.5" rx="6.5" ry="3.2" fill="#ffa3b8" opacity=".5"/></g>
+  <g id="gc-cl-e-blush-f" clip-path="url(#gc-cl-cp-face)" stroke="none"><ellipse cx="120" cy="125" rx="46" ry="9" fill="#ff6f8c" opacity=".5"/><ellipse cx="120" cy="125" rx="44" ry="8" fill="url(#gc-cl-p-hatch)" opacity=".85"/></g>
+  <g id="gc-cl-e-shade-g" clip-path="url(#gc-cl-cp-face)" stroke="none"><rect x="64" y="56" width="112" height="76" fill="url(#gc-cl-g-dread)"/><rect x="64" y="56" width="112" height="66" fill="url(#gc-cl-p-dread)" opacity=".6" mask="url(#gc-cl-mk-fade)"/></g>
+  <path id="gc-cl-e-browL-s" fill="none" stroke="#5a3524" stroke-width="1.8" d="M80 98Q91 96.4 103 101.6"/>
+  <path id="gc-cl-e-browR-s" fill="none" stroke="#5a3524" stroke-width="1.8" d="M137 101.6Q149 96.4 160 98"/>
+  <path id="gc-cl-e-browL-t" fill="none" stroke-width="2.6" d="M82 98.5L103.5 104"/>
+  <path id="gc-cl-e-browR-t" fill="none" stroke-width="2.6" d="M158 98.5L136.5 104"/>
+  <path id="gc-cl-e-browL-f" fill="none" stroke-width="2.2" d="M81 100L102 95"/>
+  <path id="gc-cl-e-browR-f" fill="none" stroke-width="2.2" d="M159 100L138 95"/>
+  <path id="gc-cl-e-browL-g" fill="none" stroke-width="1.8" d="M82 102.6L102 104.6"/>
+  <path id="gc-cl-e-browR-g" fill="none" stroke-width="1.8" d="M158 102.6L138 104.6"/>
+  <path id="gc-cl-e-ffx-t" class="gc-cl-vein" fill="none" stroke="#e0304f" stroke-width="2" d="M166 82Q170 82 170 78M174 78Q174 82 178 82M178 90Q174 90 174 94M170 94Q170 90 166 90"/>
+  <g id="gc-cl-e-ffx-f" fill="#bfe6ff" stroke-width="1.5"><path d="M72 122C75 127 76.6 130 76.6 132A4.6 4.6 0 0 1 67.4 132C67.4 130 69 127 72 122Z"/><path d="M170 116C172.4 120 173.6 122.4 173.6 124A3.6 3.6 0 0 1 166.4 124C166.4 122.4 167.6 120 170 116Z"/></g>
+  <g id="gc-cl-e-ffx-g"><g class="gc-cl-drip"><path fill="#bfe6ff" stroke-width="1.6" d="M172 92C175.6 98 177.4 101.6 177.4 104A5.4 5.4 0 0 1 166.6 104C166.6 101.6 168.4 98 172 92Z"/><path fill="none" stroke="#fff" stroke-width="1.4" d="M169.8 102.4Q169.8 104.6 171.4 105.6"/></g><path fill="#bfe6ff" stroke-width="1.4" d="M68 112C70 115.4 71 117.4 71 118.8A3 3 0 0 1 65 118.8C65 117.4 66 115.4 68 112Z"/></g>
+  <path id="gc-cl-e-fx-s" class="gc-cl-bars" fill="none" stroke="#ffb020" stroke-width="6.4" d="M8 34L-5 30M16 18L5 8M30 9L26-4"/>
+  <path id="gc-cl-e-fx-t" class="gc-cl-zip" fill="none" stroke-width="2.2" d="M74 174Q68 181 74 188M66 170Q58 181 66 192M166 174Q172 181 166 188M174 170Q182 181 174 192M96 176l-3-5M104 174l0-6M112 176l3-5M128 176l-3-5M136 174l0-6M144 176l3-5"/>
+  <g id="gc-cl-e-fx-f"><path class="gc-cl-burst" fill="#ffd23f" stroke-width="2.4" d="M22-14L27-3L40-8L33 3L44 10L31 12L34 25L23 17L14 27L13 14L0 14L9 5L2-6L15-3Z"/><path class="gc-cl-zing" fill="none" stroke="#e0384f" stroke-width="5" d="M196-12L192 3M210-8L201 7M222 3L208 11"/></g>
+  <g id="gc-cl-e-fx-g"><g transform="translate(140 -12) scale(1.7)"><g class="gc-cl-scrib"><use href="#gc-cl-d-scrib" fill="none" stroke-width="1.15"/></g></g><path fill="none" stroke-width="1.7" d="M146 7C141 10 150 13 145 17C140 21 149 22 145 27"/></g>
+</defs>
+
+<!-- stage backdrop: faint chat + composer -->
+<rect width="1400" height="362" fill="#141518"/>
+<g opacity=".55">
+  <rect x="34" y="22" width="520" height="92" rx="18" fill="#1b1d21" stroke="#2a2c33" stroke-width="2"/>
+  <circle cx="68" cy="52" r="13" fill="#2b2d32"/>
+  <rect x="92" y="44" width="120" height="14" rx="7" fill="#3a3d45"/>
+  <rect x="62" y="74" width="440" height="11" rx="5.5" fill="#2b2d32"/>
+  <rect x="62" y="92" width="300" height="11" rx="5.5" fill="#2b2d32"/>
+  <rect x="880" y="126" width="486" height="60" rx="18" fill="#1d2a47" stroke="#2c3b61" stroke-width="2"/>
+  <rect x="906" y="144" width="380" height="11" rx="5.5" fill="#3a4c78"/>
+  <rect x="906" y="162" width="220" height="11" rx="5.5" fill="#3a4c78"/>
+</g>
+<text x="1366" y="40" text-anchor="end" font-size="17" font-weight="700" fill="#4a4e58" letter-spacing="1">COMPOSER PERCH · LIVE</text>
+<g>
+  <rect x="22" y="276" width="1356" height="76" rx="22" fill="#1e2024" stroke="#3a3f4b" stroke-width="2.5"/>
+  <path d="M46 277.5L1354 277.5" stroke="#7aa2ff" stroke-opacity=".22" stroke-width="2"/>
+  <circle cx="66" cy="314" r="19" fill="#2b2d32"/>
+  <path d="M66 305v18M57 314h18" stroke="#a2a6ad" stroke-width="3" stroke-linecap="round"/>
+  <text x="102" y="322" font-size="24" fill="#6f747d">Werkschaft에게 메시지 보내기…   ( / 명령 · @ 멘션 )</text>
+  <rect x="1060" y="297" width="214" height="34" rx="17" fill="#2b2d32"/>
+  <circle cx="1082" cy="314" r="6" fill="#6cc39a"/>
+  <text x="1096" y="321" font-size="18" font-weight="600" fill="#a2a6ad">opus · ctx 41%</text>
+  <circle cx="1324" cy="314" r="22" fill="#7aa2ff"/>
+  <path d="M1324 325V304M1315 312L1324 303L1333 312" fill="none" stroke="#0c1424" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+
+<!-- ===== character ===== -->
+<g transform="translate(580 40)">
+<g class="gc-cl-root">
+<g id="gc-cl-rig" class="gc-cl-rig" stroke="#2a1e24" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round">
+  <ellipse cx="120" cy="237" rx="36" ry="3.6" fill="#000" stroke="none" opacity=".28"/>
+
+  <!-- head-back bone: back hair + twin tails -->
+  <g class="gc-cl-hb gc-cl-headback">
+    <g class="gc-cl-tail-l"><use href="#gc-cl-tailart"/></g>
+    <g class="gc-cl-tail-r"><use href="#gc-cl-tailart" transform="matrix(-1 0 0 1 240 0)"/></g>
+    <path fill="#f0af58" stroke-width="3" d="M60 154C48 128 44 76 66 44C82 28 102 22 120 22C138 22 158 28 174 44C196 76 192 128 180 154C176 150 172 150 170 156C166 150 162 148 158 150L82 150C78 148 74 150 70 156C68 150 64 150 60 154Z"/>
+  </g>
+
+  <!-- legs -->
+  <g class="gc-cl-leg-l"><use href="#gc-cl-legart"/></g>
+  <g class="gc-cl-leg-r"><use href="#gc-cl-legart" transform="matrix(-1 0 0 1 240 0)"/></g>
+
+  <!-- body bone -->
+  <g class="gc-cl-body">
+    <path fill="#fff0e4" d="M113 134L127 134L127 151L113 151Z"/>
+    <path fill="#f2c4b4" stroke="none" d="M114.3 135L125.7 135L125.7 143Q120 146.5 114.3 143Z"/>
+    <path fill="#231b26" d="M80 192L160 192L156 203L84 203Z"/>
+    <path fill="#fbf8f4" stroke-width="2.8" d="M94 150C90 156 89 164 91 175L149 175C151 164 150 156 146 150C138 145 102 145 94 150Z"/>
+    <path fill="#ddd6e6" stroke="none" d="M93.4 153C90.6 160 90.4 168 91.4 174L97 174C95.4 166 95.6 159 98.4 152ZM146.6 153C149.4 160 149.6 168 148.6 174L143 174C144.6 166 144.4 159 141.6 152Z"/>
+    <path fill="none" stroke-width="1.2" d="M120 156L120 170"/>
+    <circle cx="120" cy="161" r="1.3" fill="#2a1e24" stroke="none"/><circle cx="120" cy="167" r="1.3" fill="#2a1e24" stroke="none"/>
+    <!-- skirt -->
+    <use href="#gc-cl-d-skirt" fill="#2b3456" stroke="none"/>
+    <g clip-path="url(#gc-cl-cp-skirt)" stroke="none">
+      <path fill="#1f2644" d="M105 175L112.5 175L107 199L95 199ZM120 175L127.5 175L133 199L120 199ZM135 175L142 175L157 199L145 199ZM92 168L98 175L84 199L72 197Z"/>
+      <path fill="#3a4672" d="M112.5 175L120 175L120 199L107 199Z"/>
+      <path fill="#fff" d="M60 189.4H180V191.4H60Z"/>
+      <path fill="#ef4d6a" d="M60 192.6H180V194.6H60Z"/>
+    </g>
+    <path fill="none" stroke-width="1.3" d="M98 175L84 197M105 175L95 198M112.5 175L107 198M120 175L120 198M127.5 175L133 198M135 175L145 198M142 175L156 197"/>
+    <use href="#gc-cl-d-skirt" fill="none" stroke-width="2.8"/>
+    <path fill="#232b4a" d="M91 168L149 168L150 175.5L90 175.5Z"/>
+    <!-- suspenders + buttons -->
+    <path fill="#1d2442" stroke-width="1.6" d="M101.5 147.5L106.5 147.5L103.5 171L98.5 171ZM138.5 147.5L133.5 147.5L136.5 171L141.5 171Z"/>
+    <circle cx="101" cy="171.6" r="3.3" fill="#f2b632" stroke-width="1.6"/><circle cx="139" cy="171.6" r="3.3" fill="#f2b632" stroke-width="1.6"/>
+    <circle cx="100" cy="170.6" r="1" fill="#fff6cf" stroke="none"/><circle cx="138" cy="170.6" r="1" fill="#fff6cf" stroke="none"/>
+    <!-- collar + neck bow -->
+    <path fill="#fbf8f4" stroke-width="2" d="M120 151L109 145C105 147 104 150 104 154L113 158ZM120 151L131 145C135 147 136 150 136 154L127 158Z"/>
+    <path fill="#17999c" stroke-width="1.8" d="M118.6 153L113.4 166L116.6 164.6L118 167.4L121.2 154ZM121.4 153L126.6 166L123.4 164.6L122 167.4L118.8 154Z"/>
+    <path fill="#17999c" stroke-width="1.8" d="M120 152C114 146 106 147 106.5 152.5C107 158 114 157.5 120 152ZM120 152C126 146 134 147 133.5 152.5C133 158 126 157.5 120 152Z"/>
+    <path fill="none" stroke="#0e7075" stroke-width="1.2" d="M109.5 152.5C112.5 151.6 115.6 151.8 118 152.3M130.5 152.5C127.5 151.6 124.4 151.8 122 152.3"/>
+    <rect x="117" y="149.3" width="6" height="5.6" rx="2" fill="#13878a" stroke-width="1.6"/>
+
+    <!-- typing prop: mini laptop -->
+    <g class="gc-cl-x gc-cl-x-t">
+      <path fill="#8f96a1" stroke-width="2.8" d="M84 188L156 188L153 226L87 226Z"/>
+      <path fill="#a9afb9" stroke="none" d="M88 191.5L152 191.5L151.4 199L88.6 199Z"/>
+      <path fill="#d8f2ff" stroke="#38b6ff" stroke-width="2" d="M113 202L127 202L120 214Z"/>
+      <path fill="#6f7680" stroke-width="2.8" d="M78 226L162 226L165 234.5L75 234.5Z"/>
+      <path fill="none" stroke="#9aa1ab" stroke-width="1.4" d="M80 229L160 229"/>
+    </g>
+
+    <!-- arms per mood (capsule sleeves: outline stroke + fill stroke) -->
+    <g class="gc-cl-x gc-cl-x-s">
+      <g class="gc-cl-arm-l">
+        <path fill="none" stroke-width="14.6" d="M98 154L80 167L92 177"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M98 154L80 167L92 177"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M93 160.5L82.5 168.5"/>
+        <path fill="#fbf8f4" stroke-width="2.2" d="M84.8 170.4L89.6 178.6L93.6 176.2L88.8 168Z"/>
+        <circle cx="88.4" cy="174.3" r=".9" fill="#2a1e24" stroke="none"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M91 172.5C95 171 98.5 174 98 178C97.5 181 93 181.5 91 179.5Z"/>
+      </g>
+      <g class="gc-cl-arm-r">
+        <path fill="none" stroke-width="14.6" d="M142 154L160 167L148 177"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M142 154L160 167L148 177"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M147 160.5L157.5 168.5"/>
+        <path fill="#fbf8f4" stroke-width="2.2" d="M155.2 170.4L150.4 178.6L146.4 176.2L151.2 168Z"/>
+        <circle cx="151.6" cy="174.3" r=".9" fill="#2a1e24" stroke="none"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M149 172.5C145 171 141.5 174 142 178C142.5 181 147 181.5 149 179.5Z"/>
+      </g>
+    </g>
+    <g class="gc-cl-x gc-cl-x-t">
+      <g class="gc-cl-arm-l">
+        <path fill="none" stroke-width="14.6" d="M99 154L92 172L103 185"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M99 154L92 172L103 185"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M94.6 162L91.6 171"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M98 185C99 181 106 180 109 183C111 185.5 110 190 107 190.5L99.5 190.5C97.5 190 97 187 98 185Z"/>
+        <path fill="none" stroke-width="1.2" d="M102 187.5L102 190.5M105 187.5L105 190.5"/>
+      </g>
+      <g class="gc-cl-arm-r">
+        <path fill="none" stroke-width="14.6" d="M141 154L148 172L137 185"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M141 154L148 172L137 185"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M145.4 162L148.4 171"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M142 185C141 181 134 180 131 183C129 185.5 130 190 133 190.5L140.5 190.5C142.5 190 143 187 142 185Z"/>
+        <path fill="none" stroke-width="1.2" d="M138 187.5L138 190.5M135 187.5L135 190.5"/>
+      </g>
+    </g>
+    <g class="gc-cl-x gc-cl-x-f">
+      <g class="gc-cl-arm-l">
+        <path fill="none" stroke-width="14.6" d="M98 155L88 171L100 161"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M98 155L88 171L100 161"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M97 160C97 155 102 152.5 106 154.5C109 156 109.5 161 107 163.5C104.5 166 98.5 165.5 97 160Z"/>
+        <path fill="none" stroke-width="1.2" d="M103 155.8Q106 157 106 159.5M101 157.3Q103.5 158.5 103.4 161"/>
+      </g>
+      <g class="gc-cl-arm-r">
+        <path fill="none" stroke-width="14.6" d="M142 155L152 171L140 161"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M142 155L152 171L140 161"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M143 160C143 155 138 152.5 134 154.5C131 156 130.5 161 133 163.5C135.5 166 141.5 165.5 143 160Z"/>
+        <path fill="none" stroke-width="1.2" d="M137 155.8Q134 157 134 159.5M139 157.3Q136.5 158.5 136.6 161"/>
+      </g>
+    </g>
+    <g class="gc-cl-x gc-cl-x-g">
+      <g class="gc-cl-arm-l">
+        <path fill="none" stroke-width="14.6" d="M97 154L91 168L90 179"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M97 154L91 168L90 179"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M93.4 158L89.6 167"/>
+        <path fill="#fbf8f4" stroke-width="2.2" d="M85 176L95 176L95 181L85 181Z"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M86 181C85 186 88 189 90.5 189C93 189 95 186 94 181Z"/>
+      </g>
+      <g class="gc-cl-arm-r">
+        <path fill="none" stroke-width="14.6" d="M143 154L149 168L150 179"/><path fill="none" stroke="#fbf8f4" stroke-width="9.8" d="M143 154L149 168L150 179"/>
+        <path fill="none" stroke="#ddd6e6" stroke-width="2.6" d="M146.6 158L150.4 167"/>
+        <path fill="#fbf8f4" stroke-width="2.2" d="M145 176L155 176L155 181L145 181Z"/>
+        <path fill="#fff0e4" stroke-width="2.2" d="M146 181C145 186 147 189 149.5 189C152 189 155 186 154 181Z"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- head bone -->
+  <g class="gc-cl-hb gc-cl-head">
+    <use href="#gc-cl-d-face" fill="#fff1e6" stroke-width="2.8"/>
+    <g clip-path="url(#gc-cl-cp-face)"><use href="#gc-cl-d-bangs" transform="translate(0 5.5)" fill="#f8d0c0" stroke="none"/></g>
+
+    <!-- ===== expression slots (Concept 4 comic face kit) =====
+         Each slot swaps one part from the <defs> expression library per mood; to add a variant,
+         define <g id="gc-cl-e-…"> and add one <use class="gc-cl-x gc-cl-x-?"> line to the slot. -->
+    <g class="gc-cl-slot gc-cl-slot-shade"><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-shade-g"/></g>
+    <g class="gc-cl-slot gc-cl-slot-blush"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-blush-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-blush-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-blush-f"/></g>
+    <g class="gc-cl-slot gc-cl-slot-eyes">
+      <g class="gc-cl-eye-l"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-eyeL-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-eyeL-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-eyeL-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-eyeL-g"/></g>
+      <g class="gc-cl-eye-r"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-eyeR-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-eyeR-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-eyeR-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-eyeR-g"/></g>
+      <path class="gc-cl-shut" fill="none" stroke-width="3" d="M79 119.5Q92 124 105 119.5M161 119.5Q148 124 135 119.5"/>
+    </g>
+    <g class="gc-cl-slot gc-cl-slot-mouth"><g class="gc-cl-mouth"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-mouth-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-mouth-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-mouth-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-mouth-g"/></g></g>
+    <!-- bangs (front hair) -->
+    <use href="#gc-cl-d-bangs" fill="#ffd685" stroke="none"/>
+    <path fill="#f0af58" stroke="none" d="M74 94C84 114 74 130 58 140C61 124 63 108 68 90ZM164 94C154 114 166 130 182 140C179 124 177 108 172 90Z"/>
+    <path fill="#f0af58" stroke="none" d="M58 62C68 42 92 30 120 30C148 30 172 42 182 62C170 50 146 40 120 40C94 40 70 50 58 62Z" opacity=".55"/>
+    <path fill="none" stroke="#c98a3e" stroke-width="1.5" d="M148 84Q146 70 141 60M130 80Q129 66 125 55M108 82Q109 68 112 56M88 86Q91 72 97 62M156 98Q156 88 153 80M118 102Q120 90 119 80M96 98Q97 90 100 84M66 88Q64 104 62 122M174 88Q176 104 178 122"/>
+    <g fill="#fffcf2" stroke="none">
+      <ellipse cx="101" cy="45" rx="2.6" ry="6.6" transform="rotate(-24 101 45)"/>
+      <ellipse cx="111" cy="41" rx="2.4" ry="6" transform="rotate(-10 111 41)"/>
+      <ellipse cx="130" cy="41" rx="2.4" ry="6" transform="rotate(10 130 41)"/>
+      <ellipse cx="140" cy="45" rx="2.6" ry="6.6" transform="rotate(24 140 45)"/>
+      <circle cx="91" cy="51" r="1.6"/><circle cx="150" cy="51" r="1.6"/>
+    </g>
+    <use href="#gc-cl-d-bangs" fill="none" stroke-width="3.2"/>
+    <path fill="none" stroke-width="2.2" d="M118 26C113 16 120 9 128 13"/>
+
+    <!-- ribbons + clips -->
+    <use href="#gc-cl-bowart" transform="translate(65 45) rotate(-38)"/>
+    <use href="#gc-cl-bowart" transform="matrix(-1 0 0 1 240 0) translate(65 45) rotate(-38)"/>
+    <path fill="none" stroke-width="4.4" d="M82 56L94 68M94 56L82 68"/>
+    <path fill="#ff5a8a" stroke-width="1.8" d="M150 45Q152 52.5 159.5 55Q152 57.5 150 65Q148 57.5 140.5 55Q148 52.5 150 45Z"/>
+    <path fill="#3d9cf0" stroke-width="1.6" d="M162 62Q163.4 67.2 168.6 68.6Q163.4 70 162 75.2Q160.6 70 155.4 68.6Q160.6 67.2 162 62Z"/>
+
+    <!-- expression slots over the bangs -->
+    <g class="gc-cl-slot gc-cl-slot-brows">
+      <g class="gc-cl-brow-l"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-browL-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-browL-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-browL-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-browL-g"/></g>
+      <g class="gc-cl-brow-r"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-browR-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-browR-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-browR-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-browR-g"/></g>
+    </g>
+    <g class="gc-cl-slot gc-cl-slot-facefx"><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-ffx-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-ffx-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-ffx-g"/></g>
+  </g>
+
+  <!-- fx bone: comic FX slot -->
+  <g class="gc-cl-fx gc-cl-slot gc-cl-slot-fx"><use class="gc-cl-x gc-cl-x-s" href="#gc-cl-e-fx-s"/><use class="gc-cl-x gc-cl-x-t" href="#gc-cl-e-fx-t"/><use class="gc-cl-x gc-cl-x-f" href="#gc-cl-e-fx-f"/><use class="gc-cl-x gc-cl-x-g" href="#gc-cl-e-fx-g"/></g>
+</g>
+
+<!-- speech bubble rides the root -->
+<g class="gc-cl-bub" stroke="#2a1e24" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
+  <rect x="214" y="6" width="310" height="78" rx="24" fill="#fffdf8"/>
+  <path fill="#fffdf8" d="M218 44Q206 62 192 72Q210 70 218 66"/>
+  <g stroke="none" font-size="22" font-weight="800" fill="#2a1e24">
+    <g class="gc-cl-x gc-cl-x-s"><g class="gc-cl-bubx"><text x="234" y="38">허접~<tspan fill="#ff5a8a">♡</tspan> 아직도 그거 해?</text><text x="234" y="68" font-size="19" font-weight="600" fill="#5c4a54">구경만 해 줄게, 메롱~</text></g></g>
+    <g class="gc-cl-x gc-cl-x-t"><g class="gc-cl-bubx"><text x="234" y="38">타타타타탓<tspan fill="#17999c">—!!</tspan></text><text x="234" y="68" font-size="19" font-weight="600" fill="#5c4a54">비켜 봐, 내가 칠 거야!</text></g></g>
+    <g class="gc-cl-x gc-cl-x-f"><g class="gc-cl-bubx"><text x="234" y="38">에, 에엣<tspan fill="#e0384f">!?</tspan> 잠깐만!!</text><text x="234" y="68" font-size="19" font-weight="600" fill="#5c4a54">빌드 깨진 건 내 탓 아냐!</text></g></g>
+    <g class="gc-cl-x gc-cl-x-g"><g class="gc-cl-bubx"><text x="234" y="38" fill="#3446c4">멘붕……</text><text x="234" y="68" font-size="19" font-weight="600" fill="#5c4a54">컨텍스트 다 날아갔어…</text></g></g>
+  </g>
+</g>
+</g>
+</g>
+</svg>
+</div>
+
+<div class="gc-cl-strip">
+  <div class="gc-cl-chip gc-cl-dk"><svg viewBox="0 0 260 270" width="173" height="180" role="img" aria-label="180px dark"><use href="#gc-cl-rig" x="10" y="30"/></svg>180px · detail · dark</div>
+  <div class="gc-cl-chip gc-cl-lt"><svg viewBox="0 0 260 270" width="173" height="180" role="img" aria-label="180px light"><use href="#gc-cl-rig" x="10" y="30"/></svg>180px · detail · light</div>
+  <div class="gc-cl-col">
+    <div class="gc-cl-chip gc-cl-dk"><svg viewBox="0 0 260 270" width="92" height="96" role="img" aria-label="96px dark"><use href="#gc-cl-rig" x="10" y="30"/></svg>96 · composer</div>
+    <div class="gc-cl-chip gc-cl-lt"><svg viewBox="0 0 260 270" width="92" height="96" role="img" aria-label="96px light"><use href="#gc-cl-rig" x="10" y="30"/></svg>96 · composer</div>
+  </div>
+  <div class="gc-cl-col">
+    <div class="gc-cl-chip gc-cl-dk"><svg viewBox="0 0 260 270" width="62" height="64" role="img" aria-label="64px dark"><use href="#gc-cl-rig" x="10" y="30"/></svg>64 · mini</div>
+    <div class="gc-cl-chip gc-cl-lt"><svg viewBox="0 0 260 270" width="62" height="64" role="img" aria-label="64px light"><use href="#gc-cl-rig" x="10" y="30"/></svg>64 · mini</div>
+  </div>
+  <div class="gc-cl-note"><b>검수 스트립</b><span>단일 리그를 <i>&lt;use&gt;</i>로 복제 — 무드·본 애니메이션이 그대로 따라옵니다.</span><span>본: root › headback·tails › legs › body·arms › head·eyes › fx</span></div>
+</div>
+</div>
+</div>

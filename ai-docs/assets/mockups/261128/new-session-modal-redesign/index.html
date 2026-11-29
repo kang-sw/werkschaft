@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>새 세션 모달 — 박스 레이아웃 와이어프레임</title>
+<style>
+:root {
+  --wb-bg:#141518; --wb-card:#1e2024; --wb-muted:#2b2d32; --hover:#25272c; --well:#16181c;
+  --wb-fg:#e7e7e4; --wb-muted-fg:#a2a6ad; --wb-primary:#7aa2ff; --wb-on-primary:#10203f;
+  --wb-line:color-mix(in srgb,#e7e7e4 16%,transparent); --wb-wash:color-mix(in srgb,#e7e7e4 6%,transparent);
+  --warn:#e0a85a; --zone:#c58bff;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+* { box-sizing:border-box; }
+html,body { margin:0; background:var(--wb-bg); color:var(--wb-fg); font:13px/1.45 -apple-system,"Apple SD Gothic Neo","Noto Sans KR",system-ui,sans-serif; }
+body { padding:10px; }
+.pv { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; padding:8px 10px; margin-bottom:10px; background:var(--wb-card); border-radius:10px; }
+.pv .g { display:flex; align-items:center; gap:6px; color:var(--wb-muted-fg); font-size:12px; }
+.seg { display:inline-flex; background:var(--well); border-radius:999px; padding:2px; gap:2px; max-width:100%; flex-wrap:wrap; }
+.seg button { border:0; background:transparent; color:var(--wb-muted-fg); font:inherit; padding:4px 11px; border-radius:999px; cursor:pointer; }
+.seg button:hover:not(:disabled) { background:var(--wb-wash); color:var(--wb-fg); }
+.seg button[aria-checked="true"] { background:var(--wb-muted); color:var(--wb-fg); box-shadow:0 0 0 1.5px color-mix(in srgb,var(--wb-primary) 55%,transparent); }
+.seg button:disabled { opacity:.4; cursor:default; }
+.seg.sm button { padding:3px 9px; font-size:12px; }
+.chk { display:flex; align-items:center; gap:5px; cursor:pointer; user-select:none; }
+
+/* stage + modal */
+.stage { background:color-mix(in srgb,#000 35%,var(--wb-bg)); border-radius:12px; padding:14px; display:flex; justify-content:center; }
+.modal { width:100%; background:var(--wb-card); border-radius:14px; padding:16px; box-shadow:0 12px 36px rgba(0,0,0,.5); position:relative; max-width:880px; }
+.stage.narrow .modal { max-width:400px; }
+
+/* zones */
+.zone { position:relative; border-radius:10px; padding:12px 10px 8px; }
+.zone.hd { padding-top:10px; }
+.boxes .zone { outline:1.5px dashed color-mix(in srgb,var(--zone) 55%,transparent); outline-offset:3px; }
+.boxes .zone::before { content:attr(data-z); position:absolute; top:-9px; right:8px; z-index:2; font:600 10px/1 var(--mono); color:var(--zone); background:var(--wb-card); padding:2px 5px; border-radius:4px; }
+.zone + .zone, .cols, .zone + .cols, .cols + .zone { margin-top:10px; }
+.cols, .col { gap:10px !important; }
+
+/* header */
+.hd { display:flex; align-items:flex-start; gap:10px; }
+.hd h1 { margin:0; font-size:17px; font-weight:800; }
+.loc { display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; margin-top:5px; color:var(--wb-muted-fg); font-size:12px; }
+.loc b { color:var(--wb-fg); }
+.loc code { font:12px var(--mono); background:var(--well); padding:1px 7px; border-radius:6px; overflow-wrap:anywhere; }
+.x { margin-left:auto; flex:none; width:28px; height:28px; border:0; border-radius:50%; background:transparent; color:var(--wb-muted-fg); font-size:18px; line-height:1; cursor:pointer; }
+.x:hover { background:var(--wb-wash); color:var(--wb-fg); }
+
+/* CTA */
+.cta { display:flex; align-items:center; gap:10px; width:100%; border:0; border-radius:12px; padding:13px 16px; background:var(--wb-primary); color:var(--wb-on-primary); font:inherit; cursor:pointer; box-shadow:0 2px 10px color-mix(in srgb,var(--wb-primary) 30%,transparent); }
+.cta:hover { filter:brightness(1.07); }
+.cta .big { font-size:16px; font-weight:800; }
+.cta .sum { margin-left:auto; font:12px var(--mono); background:rgba(16,32,63,.18); padding:3px 9px; border-radius:999px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.cta.full { background:#e0675a; color:#2a0c08; }
+.ctahint { margin:6px 2px 0; font-size:11.5px; color:var(--wb-muted-fg); }
+
+/* labels, fields */
+.lbl { display:flex; align-items:baseline; gap:8px; font-weight:700; font-size:12.5px; margin-bottom:6px; }
+.lbl .v { margin-left:auto; font:11.5px var(--mono); color:var(--wb-primary); font-weight:500; }
+.lbl .rst { border:0; background:transparent; color:var(--wb-muted-fg); font-size:11px; cursor:pointer; text-decoration:underline; padding:0; }
+.note { margin:6px 0 0; font-size:11.5px; color:var(--wb-muted-fg); }
+.note[hidden],.warn[hidden],[hidden] { display:none !important; }
+.warn { margin:8px 0 0; padding:8px 10px; border-radius:10px; font-size:12px; background:color-mix(in srgb,var(--warn) 14%,var(--wb-card)); color:color-mix(in srgb,var(--warn) 85%,var(--wb-fg)); }
+.well { background:var(--well); border-radius:10px; padding:8px 10px; }
+
+/* combobox */
+.cb { position:relative; }
+.cb .in { display:flex; align-items:center; background:var(--well); border-radius:10px; box-shadow:inset 0 0 0 1px transparent; }
+.cb .in:focus-within { box-shadow:inset 0 0 0 1.5px var(--wb-primary); }
+.cb input { flex:1; min-width:0; border:0; background:transparent; color:var(--wb-fg); font:13px var(--mono); padding:8px 10px; outline:none; }
+.cb .tg { border:0; background:transparent; color:var(--wb-muted-fg); padding:0 10px; align-self:stretch; cursor:pointer; font-size:11px; }
+.cb ul { position:absolute; z-index:20; left:0; right:0; top:calc(100% + 4px); margin:0; padding:4px; list-style:none; max-height:190px; overflow:auto; background:var(--wb-muted); border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.55), 0 0 0 1px var(--wb-line); }
+.cb li { padding:6px 9px; border-radius:7px; cursor:pointer; font:12.5px var(--mono); display:flex; gap:8px; }
+.cb li.hi, .cb li:hover { background:var(--wb-wash); }
+.cb li[aria-selected="true"] { color:var(--wb-primary); }
+.cb li small { margin-left:auto; color:var(--wb-muted-fg); font:11px/1.6 -apple-system,system-ui,sans-serif; }
+.cb li.none { color:var(--wb-muted-fg); cursor:default; font-family:inherit; }
+.cb li i { color:var(--wb-muted-fg); }
+.cb.dis input { color:var(--wb-muted-fg); }
+
+/* harness seg */
+.hs { display:flex; flex-wrap:wrap; gap:2px; }
+
+/* effort knob (tracker chat's .knob/.ktrack/.kdot/.kthumb, ported as-is) */
+.knob { padding:4px 9px 0; outline:none; touch-action:none; cursor:pointer; border-radius:8px; }
+.knob:focus-visible { box-shadow:0 0 0 1.5px var(--wb-primary); }
+.knob[data-off] { opacity:.4; pointer-events:none; }
+.ktrack { position:relative; height:18px; margin:0 2px; }
+.ktrack::before { content:""; position:absolute; left:0; right:0; top:8px; height:2px; border-radius:1px; background:var(--wb-line); }
+.kdot { position:absolute; top:4px; width:10px; height:10px; margin-left:-5px; border-radius:50%; background:var(--wb-card); box-shadow:inset 0 0 0 1.5px var(--wb-muted-fg); }
+.kdot.on { box-shadow:inset 0 0 0 1.5px var(--wb-primary); }
+.kthumb { position:absolute; top:1px; width:16px; height:16px; margin-left:-8px; border-radius:50%; background:var(--wb-primary); box-shadow:0 0 0 3px color-mix(in srgb,var(--wb-primary) 22%,transparent); transition:left .08s; pointer-events:none; }
+.kends { position:relative; height:16px; margin:3px 2px 0; font:11px var(--mono); color:var(--wb-muted-fg); }
+.kends span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
+.kends span:first-child { transform:none; } .kends span:last-child { transform:translateX(-100%); }
+.kends span.on { color:var(--wb-primary); }
+
+/* tier popup uses .cb */
+.cols { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
+.wide .cols { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+.cols > .zone { margin-top:0 !important; }
+.cols .col { display:flex; flex-direction:column; gap:16px; min-width:0; }
+.col > .zone { margin-top:0 !important; }
+
+/* lower priority */
+.low { opacity:.92; }
+.low .lbl { color:var(--wb-muted-fg); font-weight:600; }
+.pmrow { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:flex-start; }
+.pmrow .grp { min-width:0; }
+.pmrow .seg { max-width:100%; }
+.hdsep { height:1px; background:var(--wb-wash); margin:0; }
+details.adv { margin-top:6px; font-size:12px; color:var(--wb-muted-fg); }
+details.adv summary { cursor:pointer; padding:2px 0; }
+details.adv .seg { margin-top:6px; }
+.sub { font-weight:400; color:var(--wb-muted-fg); }
+.legend { margin:10px 2px 0; font-size:11.5px; color:var(--wb-muted-fg); }
+.mono { font-family:var(--mono); }
+</style>
+</head>
+<body>
+
+<div class="pv" id="pv">
+  <div class="g">뷰포트
+    <div class="seg sm" role="radiogroup" id="pvView">
+      <button role="radio" data-v="wide" aria-checked="true">넓은 창 (2컬럼)</button>
+      <button role="radio" data-v="narrow" aria-checked="false">좁은 창 (1컬럼)</button>
+    </div>
+  </div>
+  <label class="chk g"><input type="checkbox" id="pvBoxes" checked> 레이아웃 박스 표시</label>
+  <div class="g">공통 권한 수준
+    <div class="seg sm" role="radiogroup" id="pvLevel">
+      <button role="radio" data-v="0" aria-checked="true">미지원</button>
+      <button role="radio" data-v="1" aria-checked="false">지원</button>
+    </div>
+  </div>
+</div>
+
+<div class="stage wide boxes" id="stage">
+<div class="modal" role="dialog" aria-label="새 세션">
+
+  <!-- A. header -->
+  <div class="zone hd" data-z="A · 헤더">
+    <div style="min-width:0">
+      <h1>새 세션</h1>
+      <div class="loc"><span>devenv</span><span>·</span><b>develop</b><code>/Users/kang-sw/devenv</code></div>
+    </div>
+    <button class="x" aria-label="닫기" title="닫기 (바깥 클릭·Esc도 닫힘)">×</button>
+  </div>
+
+  <!-- B. CTA -->
+  <div class="zone" data-z="B · 시작하기 CTA">
+    <button class="cta" id="cta"><span class="big" id="ctaLbl">시작하기</span><span class="sum" id="ctaSum"></span></button>
+    <p class="ctahint" id="ctaHint" hidden></p>
+  </div>
+
+  <!-- C. tier -->
+  <div class="zone" data-z="C · 이름 있는 티어 (전체 너비)">
+    <div class="lbl">이름 있는 티어<span class="v" id="tierState"></span></div>
+    <div class="cb" id="tier">
+      <div class="in"><input id="tierIn" autocomplete="off" spellcheck="false" placeholder="수동 (항목별로 선택)" role="combobox" aria-expanded="false" aria-label="이름 있는 티어"><button class="tg" tabindex="-1" aria-hidden="true">▾</button></div>
+      <ul role="listbox" hidden></ul>
+    </div>
+    <p class="note" id="tierNote" hidden></p>
+  </div>
+
+  <div class="cols">
+    <!-- left column -->
+    <div class="col">
+      <div class="zone" data-z="D · 하네스">
+        <div class="lbl">하네스</div>
+        <div class="seg hs" role="radiogroup" id="hs" aria-label="하네스"></div>
+        <p class="warn" id="agyWarn" role="note" hidden>ws 같은 서드파티 앱으로 agy를 사용하면 Antigravity 계정이 정지될 수 있습니다. Google 약관은 다른 소프트웨어를 통한 Antigravity 사용을 지원하지 않습니다.</p>
+      </div>
+
+      <div class="zone low" data-z="G · 권한 (하위 우선순위)">
+        <div class="lbl" id="permLbl">권한</div>
+        <div id="permLevelBox">
+          <div class="seg sm" role="radiogroup" id="permLevel" aria-label="공통 권한 수준"></div>
+          <p class="note" id="permWhat"></p>
+          <p class="note mono" id="permMap"></p>
+        </div>
+        <div id="permNativeBox">
+          <div class="seg sm" role="radiogroup" id="permNative" aria-label="권한 모드"></div>
+          <p class="note" id="permNativeNote"></p>
+        </div>
+        <details class="adv" id="permAdv" hidden>
+          <summary>고급: 네이티브 권한 모드 <span id="permOwn" class="sub"></span></summary>
+          <div class="seg sm" id="permAdvSeg" role="radiogroup" aria-label="네이티브 권한 모드"></div>
+        </details>
+        <p class="note" id="permOff" hidden></p>
+      </div>
+    </div>
+
+    <!-- right column (wide) -->
+    <div class="col">
+      <div class="zone" data-z="E · 모델">
+        <div class="lbl">모델<span class="v" id="modelV"></span></div>
+        <div class="cb" id="model">
+          <div class="in"><input id="modelIn" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="false" aria-label="모델"><button class="tg" tabindex="-1" aria-hidden="true">▾</button></div>
+          <ul role="listbox" hidden></ul>
+        </div>
+        <p class="note" id="modelNote" hidden></p>
+      </div>
+
+      <div class="zone" data-z="F · 노력 수준 (가로 드래그)">
+        <div class="lbl">노력 수준<span class="v" id="effV"></span><button class="rst" id="effRst" hidden>기본값 사용</button></div>
+        <div class="knob" id="knob" role="slider" tabindex="0" aria-label="노력 수준"></div>
+        <p class="note" id="effNote" hidden></p>
+      </div>
+
+      <div class="zone low" data-z="H · 플러그인 (하위 우선순위)">
+        <div class="lbl">플러그인</div>
+        <div class="seg sm" role="radiogroup" id="iso" aria-label="플러그인">
+          <button role="radio" data-v="default" aria-checked="true">기본</button>
+          <button role="radio" data-v="isolated" aria-checked="false">격리</button>
+        </div>
+        <p class="note" id="isoNote"></p>
+      </div>
+    </div>
+  </div>
+
+  <p class="legend" id="legend"></p>
+</div>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, txt) { var e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; }
+
+  // ---- fixtures (shapes mirror /support/choices: harnesses[].models/efforts/permission_modes, tiers[]) ----
+  var LEVELS = ["read-only", "workdir-write", "full"];
+  var LEVEL_LABEL = { "": "기본(기존 동작)", "read-only": "읽기 전용", "workdir-write": "작업 폴더 쓰기", full: "전체" };
+  var LEVEL_WHAT = { "": "지금과 같은 동작으로 시작합니다. 권한 수준을 보내지 않습니다.", "read-only": "살펴보기만 하고 수정하지 않도록 요청합니다.", "workdir-write": "작업 폴더 안에서의 수정을 요청합니다.", full: "공통 제한을 모두 해제합니다. 시작 전에 확인합니다." };
+  var NATIVE = { claude: { "read-only": "plan", "workdir-write": "acceptEdits", full: "bypassPermissions" }, codex: { "read-only": "read-only", "workdir-write": "workspace-write", full: "danger-full-access" } };
+  var MODE_NOTE = { auto: "분류기가 위험하다고 본 호출만 묻습니다.", "default": "권한이 필요한 도구 호출마다 묻습니다.", acceptEdits: "파일 편집은 묻지 않고, 셸 명령 등은 묻습니다.", plan: "읽기와 계획만 합니다.", dontAsk: "이미 허용되지 않은 것은 묻지 않고 거부합니다.", bypassPermissions: "아무것도 묻지 않습니다." };
+  var H = {
+    claude: { label: "Claude", models: [["claude-opus-5-5", "Opus 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-haiku-5-5", "Haiku 5.5"]], efforts: ["low", "medium", "high", "xhigh", "max"], modes: ["auto", "default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"], dmode: "auto" },
+    agy:    { label: "agy", models: [["gemini-4-neon", ""], ["gemini-4-flash", ""], ["gemini-4-pro", ""]], efforts: ["low", "medium", "high"], modes: ["bypass"], dmode: "bypass" },
+    codex:  { label: "codex", models: [["gpt-5.5-codex", ""], ["gpt-5.5-codex-mini", ""]], efforts: ["low", "medium", "high", "xhigh"], modes: ["read-only", "workspace-write", "danger-full-access"], dmode: "workspace-write" },
+    werk:   { label: "werk", models: [["anthropic/claude-sonnet-5-5", "openrouter"], ["google/gemini-4-pro", "openrouter"], ["openai gpt-5.5", "openai"]], efforts: [], modes: [], dmode: "", modelRequired: true }
+  };
+  var ORDER = ["claude", "agy", "codex", "werk"];
+  var TIERS = [
+    { name: "deep", harness: "claude", model: "claude-opus-5-5", effort: "max" },
+    { name: "work", harness: "claude", model: "claude-sonnet-5-5", effort: "high" },
+    { name: "quick", harness: "claude", model: "claude-haiku-5-5", effort: "low" },
+    { name: "agy-lead", harness: "agy", model: "gemini-4-neon", effort: "high" },
+    { name: "codex-review", harness: "codex", model: "gpt-5.5-codex", effort: "xhigh" },
+    { name: "werk-cheap", harness: "werk", model: "google/gemini-4-pro", effort: "" }
+  ];
+
+  var S = { harness: "agy", model: "gemini-4-neon", effort: "high", level: "", mode: "bypass", iso: "default", tier: "agy-lead", levelSupport: false };
+  var picks = {};
+
+  function eff() { return H[S.harness].efforts; }
+  function tierObj() { return TIERS.filter(function (t) { return t.name === S.tier; })[0]; }
+
+  // ---- preview toggles ----
+  var stage = $("stage");
+  function seg(root, cb) {
+    root.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-v]"); if (!b || b.disabled) return;
+      cb(b.getAttribute("data-v"));
+    });
+  }
+  function setChecked(root, v) { [].forEach.call(root.querySelectorAll("button[data-v]"), function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-v") === v)); }); }
+  seg($("pvView"), function (v) { stage.classList.toggle("wide", v === "wide"); stage.classList.toggle("narrow", v === "narrow"); setChecked($("pvView"), v); });
+  $("pvBoxes").addEventListener("change", function (e) { stage.classList.toggle("boxes", e.target.checked); });
+  seg($("pvLevel"), function (v) { S.levelSupport = v === "1"; if (!S.levelSupport) S.level = ""; setChecked($("pvLevel"), v); draw(); });
+
+  // ---- generic combobox (editable, filterable) ----
+  function combo(root, o) {
+    var input = root.querySelector("input"), ul = root.querySelector("ul"), hi = -1, items = [], open = false;
+    function list() {
+      var q = input.dataset.filter === "1" ? input.value.trim().toLowerCase() : "";
+      items = o.items().filter(function (it) { return !q || (it.val + " " + it.label + " " + (it.sub || "")).toLowerCase().indexOf(q) >= 0; });
+      ul.textContent = "";
+      if (!items.length) { var n = el("li", "none", o.empty || "일치하는 항목 없음"); ul.appendChild(n); }
+      items.forEach(function (it, i) {
+        var li = el("li"); li.setAttribute("role", "option");
+        li.setAttribute("aria-selected", String(it.val === o.current()));
+        if (it.manual) { var i2 = el("i", null, it.label); li.appendChild(i2); } else li.appendChild(el("span", null, it.label));
+        if (it.sub) li.appendChild(el("small", null, it.sub));
+        if (i === hi) li.classList.add("hi");
+        li.addEventListener("mousedown", function (e) { e.preventDefault(); choose(it); });
+        ul.appendChild(li);
+      });
+    }
+    function show(v) { open = v; ul.hidden = !v; input.setAttribute("aria-expanded", String(v)); if (v) list(); }
+    function choose(it) { show(false); input.dataset.filter = "0"; o.pick(it); input.blur(); }
+    input.addEventListener("focus", function () { if (!input.disabled) { input.dataset.filter = "0"; if (o.selectOnFocus) input.select(); show(true); } });
+    input.addEventListener("blur", function () { show(false); if (o.free) o.free(input.value); o.sync(); });
+    input.addEventListener("input", function () { input.dataset.filter = "1"; hi = -1; if (o.free) o.free(input.value, true); show(true); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!open) show(true); if (items.length) { hi = hi < 0 ? (e.key === "ArrowDown" ? 0 : items.length - 1) : (hi + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length; list(); var h = ul.querySelector(".hi"); if (h) h.scrollIntoView({ block: "nearest" }); } }
+      else if (e.key === "Enter") { e.preventDefault(); if (open && hi >= 0 && items[hi]) choose(items[hi]); else input.blur(); }
+      else if (e.key === "Escape") { e.stopPropagation(); show(false); o.sync(); input.blur(); }
+    });
+    root.querySelector(".tg").addEventListener("mousedown", function (e) { e.preventDefault(); if (input.disabled) return; if (open) show(false); else { input.focus(); } });
+    return { sync: function () { if (document.activeElement !== input) input.value = o.value(); } };
+  }
+
+  var tierC = combo($("tier"), {
+    items: function () {
+      var a = [{ val: "", label: "수동 (항목별로 선택)", manual: true }];
+      TIERS.forEach(function (t) { a.push({ val: t.name, label: t.name, sub: t.harness + " · " + (t.model || "기본") + (t.effort ? " · " + t.effort : "") }); });
+      return a;
+    },
+    current: function () { return S.tier; },
+    value: function () { return S.tier || ""; },
+    pick: function (it) { if (!it.val) { S.tier = ""; } else applyTier(TIERS.filter(function (t) { return t.name === it.val; })[0]); draw(); },
+    sync: function () { draw(); },
+    selectOnFocus: true
+  });
+  var modelC = combo($("model"), {
+    items: function () {
+      var a = H[S.harness].models.map(function (m) { return { val: m[0], label: m[0], sub: m[1] }; });
+      if (!H[S.harness].modelRequired) a.unshift({ val: "", label: "기본값 (하네스 자체 설정)", manual: true });
+      return a;
+    },
+    current: function () { return S.model; },
+    value: function () { return S.model; },
+    pick: function (it) { setModel(it.val); },
+    free: function (v) { setModel(v.trim()); },
+    sync: function () { draw(); }
+  });
+
+  function setModel(v) { if (v === S.model) return; S.model = v; S.tier = ""; drawLight(); }
+
+  function applyTier(t) {
+    if (t.harness !== S.harness) { picks[S.harness] = { model: S.model, effort: S.effort, mode: S.mode }; S.harness = t.harness; S.level = S.levelSupport ? S.level : ""; S.mode = (picks[t.harness] || {}).mode || H[t.harness].dmode; }
+    S.model = t.model; S.effort = t.effort; S.tier = t.name;
+  }
+
+  // ---- harness ----
+  function drawHarness() {
+    var root = $("hs"); root.textContent = "";
+    ORDER.forEach(function (k) {
+      var b = el("button", null, H[k].label); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(S.harness === k));
+      b.addEventListener("click", function () {
+        if (S.harness === k) return;
+        picks[S.harness] = { model: S.model, effort: S.effort, mode: S.mode };
+        S.harness = k; S.tier = ""; S.level = "";
+        var p = picks[k] || {};
+        S.model = p.model != null ? p.model : (H[k].models[0] ? H[k].models[0][0] : "");
+        S.effort = p.effort != null ? p.effort : (H[k].efforts.indexOf("high") >= 0 ? "high" : "");
+        S.mode = p.mode != null ? p.mode : H[k].dmode;
+        draw();
+      });
+      root.appendChild(b);
+    });
+    $("agyWarn").hidden = S.harness !== "agy";
+  }
+
+  // ---- effort knob (same mechanics as supKnob in dashboard-selection.js) ----
+  var knob = $("knob");
+  function pct(i, n) { return n < 2 ? 50 : i / (n - 1) * 100; }
+  function drawKnob(previewIdx) {
+    var levels = eff(), at = previewIdx != null ? previewIdx : levels.indexOf(S.effort);
+    knob.textContent = "";
+    var off = !levels.length;
+    knob.toggleAttribute("data-off", off);
+    knob.setAttribute("aria-valuemin", "0"); knob.setAttribute("aria-valuemax", String(Math.max(0, levels.length - 1)));
+    knob.setAttribute("aria-valuenow", String(Math.max(at, 0))); knob.setAttribute("aria-valuetext", levels[at] || "기본값");
+    if (off) { knob.appendChild(el("div", "ktrack")); }
+    else {
+      var tr = el("div", "ktrack");
+      levels.forEach(function (lv, i) { var d = el("span", "kdot" + (i === at ? " on" : "")); d.style.left = pct(i, levels.length) + "%"; d.title = lv; tr.appendChild(d); });
+      if (at >= 0) { var th = el("span", "kthumb"); th.style.left = pct(at, levels.length) + "%"; tr.appendChild(th); }
+      knob.appendChild(tr);
+      var ends = el("div", "kends");
+      levels.forEach(function (lv, i) { var s = el("span", i === at ? "on" : "", lv); s.style.left = pct(i, levels.length) + "%"; ends.appendChild(s); });
+      knob.appendChild(ends);
+    }
+    var cur = at >= 0 ? levels[at] : "";
+    $("effV").textContent = off ? "" : (cur || "기본값");
+    $("effRst").hidden = off || !S.effort;
+    $("effNote").hidden = !off && !!cur;
+    $("effNote").textContent = off ? S.harness + "는 노력 수준을 지원하지 않습니다." : "";
+    if (!off && !cur) { $("effNote").hidden = false; $("effNote").textContent = "하네스 자체 설정을 따릅니다. 막대를 눌러 고르세요."; }
+  }
+  var drag = null;
+  function idxAt(x) {
+    var tr = knob.querySelector(".ktrack"), r = tr.getBoundingClientRect(), n = eff().length;
+    return Math.round(Math.max(0, Math.min(1, (x - r.left) / (r.width || 1))) * (n - 1));
+  }
+  function setEffort(i) { var v = eff()[i]; if (v !== S.effort) { S.effort = v; S.tier = ""; } drawLight(); }
+  knob.addEventListener("pointerdown", function (e) {
+    if (e.button || !eff().length) return;
+    drag = { i: idxAt(e.clientX) };
+    try { knob.setPointerCapture(e.pointerId); } catch (x) {}
+    drawKnob(drag.i); e.preventDefault(); knob.focus({ preventScroll: true });
+  });
+  knob.addEventListener("pointermove", function (e) { if (!drag) return; var i = idxAt(e.clientX); if (i !== drag.i) { drag.i = i; drawKnob(i); } });
+  knob.addEventListener("pointerup", function () { if (!drag) return; var i = drag.i; drag = null; setEffort(i); });
+  knob.addEventListener("pointercancel", function () { drag = null; drawKnob(); });
+  knob.addEventListener("keydown", function (e) {
+    var n = eff().length, cur = eff().indexOf(S.effort), i = cur;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") i = Math.min(n - 1, cur + 1);
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") i = cur < 0 ? 0 : Math.max(0, cur - 1);
+    else if (e.key === "Home") i = 0; else if (e.key === "End") i = n - 1; else return;
+    e.preventDefault(); if (i !== cur) setEffort(i);
+  });
+  $("effRst").addEventListener("click", function () { S.effort = ""; S.tier = ""; drawLight(); });
+
+  // ---- permission ----
+  function segFill(root, items, cur, onPick, disabled) {
+    root.textContent = "";
+    items.forEach(function (it) {
+      var b = el("button", null, it.label); b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(it.val === cur)); b.disabled = !!disabled;
+      b.addEventListener("click", function () { onPick(it.val); });
+      root.appendChild(b);
+    });
+  }
+  function drawPerm() {
+    var h = H[S.harness], modes = h.modes, hasNative = modes.length > 0;
+    var levelOn = S.levelSupport && (hasNative || S.harness === "werk" || true);
+    // werk has no native modes but a common level may still apply; mock: levels supported for all but werk's native
+    $("permLbl").textContent = levelOn ? "권한 수준" : "권한 모드";
+    $("permLevelBox").hidden = !levelOn;
+    $("permNativeBox").hidden = levelOn || !hasNative;
+    $("permAdv").hidden = !(levelOn && hasNative);
+    $("permOff").hidden = true;
+    if (levelOn) {
+      segFill($("permLevel"), [""].concat(LEVELS).map(function (l) { return { val: l, label: LEVEL_LABEL[l] }; }), S.level, function (v) { S.level = v; drawLight(); });
+      $("permWhat").textContent = LEVEL_WHAT[S.level];
+      var mapped = S.level && NATIVE[S.harness] ? NATIVE[S.harness][S.level] || "" : "";
+      $("permMap").hidden = !hasNative;
+      $("permMap").textContent = hasNative ? (S.level ? (mapped ? "→ " + mapped + " 모드로 실행" : "→ 이 하네스는 네이티브 매핑이 없습니다") : "→ " + (S.mode || "기본") + " 모드 · 아래 고급에서 바꿀 수 있습니다") : "";
+      $("permOwn").textContent = S.level && mapped ? "· 권한 수준이 결정" : "";
+      segFill($("permAdvSeg"), modes.map(function (m) { return { val: m, label: m }; }), S.level && mapped ? mapped : S.mode, function (v) { S.mode = v; S.level = ""; drawLight(); }, !!(S.level && mapped));
+    } else {
+      if (hasNative) {
+        segFill($("permNative"), modes.map(function (m) { return { val: m, label: m }; }), S.mode, function (v) { S.mode = v; drawLight(); });
+        var n = MODE_NOTE[S.mode] && S.harness === "claude" ? MODE_NOTE[S.mode] : S.mode;
+        $("permNativeNote").textContent = (n || "") + " 이 데몬은 공통 권한 수준을 지원하지 않아 네이티브 모드로 시작합니다.";
+        var bp = S.harness === "claude" && S.mode === "bypassPermissions"; $("permNativeNote").style.color = bp ? "var(--warn)" : "";
+      } else {
+        $("permOff").hidden = false;
+        $("permOff").textContent = "이 데몬은 " + h.label + "의 공통 권한 수준을 지원하지 않습니다. 기존 설정으로 시작합니다.";
+      }
+    }
+  }
+
+  // ---- misc draws ----
+  function summary() {
+    var parts = [S.harness, S.model || "기본", S.effort || (eff().length ? "기본" : null)].filter(function (x) { return x != null; });
+    return parts.join(" · ");
+  }
+  function drawCta() {
+    var full = S.levelSupport && S.level === "full";
+    var cta = $("cta"); cta.classList.toggle("full", full);
+    $("ctaSum").textContent = summary();
+    $("ctaLbl").textContent = "시작하기";
+    cta.disabled = false;
+    var hint = $("ctaHint"), msg = "";
+    if (full) msg = "‘전체’ 권한 — 시작 전에 확인 창이 한 번 뜹니다.";
+    else if (S.harness === "werk" && !S.model) msg = "werk는 모델을 골라야 시작할 수 있습니다.";
+    else if (S.harness === "claude" && !S.levelSupport && S.mode === "bypassPermissions") msg = "bypassPermissions: 아무것도 묻지 않고 실행합니다.";
+    hint.hidden = !msg; hint.textContent = msg;
+    cta.style.opacity = (S.harness === "werk" && !S.model) ? ".5" : "";
+  }
+  function drawTier() {
+    var t = tierObj();
+    $("tierState").textContent = S.tier ? "티어: " + S.tier : "수동";
+    var n = $("tierNote");
+    n.hidden = !S.tier;
+    n.textContent = S.tier && t ? "채움: " + t.harness + " · " + (t.model || "기본") + (t.effort ? " · " + t.effort + "  — 항목을 수정하면 수동으로 돌아갑니다." : " — 항목을 수정하면 수동으로 돌아갑니다.") : "";
+    tierC.sync();
+  }
+  function drawModel() {
+    var h = H[S.harness];
+    $("modelIn").placeholder = h.modelRequired ? "모델 입력 또는 선택 (필수)" : "기본값 — 입력하거나 목록에서 선택";
+    modelC.sync();
+    var known = h.models.some(function (m) { return m[0] === S.model; });
+    $("modelV").textContent = S.model && !known ? "직접 입력" : "";
+    var mn = $("modelNote"); mn.hidden = !(S.model && !known); mn.textContent = "목록에 없는 모델입니다. 그대로 전달됩니다.";
+  }
+  function drawIso() {
+    setChecked($("iso"), S.iso);
+    $("isoNote").textContent = S.iso === "isolated" ? "번들된 ws/wsflow만 로드되며, 권한·훅·메모리·MCP 설정은 유지됩니다." : "번들된 ws/wsflow가 설치된 사본을 대체하며, 다른 플러그인은 그대로 유지됩니다.";
+  }
+  seg($("iso"), function (v) { S.iso = v; drawIso(); });
+  function drawLegend() {
+    $("legend").textContent = "· 티어 선택 → 하네스/모델/노력 채움 · 하네스/모델/노력을 직접 바꾸면 수동으로 복귀 · 권한·플러그인은 티어와 무관 · 닫기: × / 바깥 클릭 / Esc";
+  }
+  function drawLight() { drawTier(); drawModel(); drawKnob(); drawPerm(); drawCta(); }
+  function draw() { drawHarness(); drawIso(); drawLegend(); drawLight(); }
+
+  $("cta").addEventListener("click", function () { var o = $("cta"); var t = $("ctaLbl"); t.textContent = "시작하는 중…"; setTimeout(function () { t.textContent = "시작하기"; }, 900); });
+  draw();
+})();
+</script>
+</body>
+</html>
