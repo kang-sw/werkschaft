@@ -20,6 +20,7 @@
   var MARGIN = 12;
   var DEFAULTS = { width: 360, height: 540 };
   var MIN_W = 320, MAX_W = 760, MIN_H = 340, MAX_H_FRAC = 0.85;
+  var SHEET_MAX = 640;
 
   function label(key, fallback) {
     if (typeof global.wsT === "function") {
@@ -66,19 +67,26 @@
     var viewport = function () { return { width: win.innerWidth || 1280, height: win.innerHeight || 800 }; };
     var stored = null;
     try { stored = storage ? readStored(storage) : null; } catch (_) { stored = null; }
-    var size = clampSize((stored || DEFAULTS).width, (stored || DEFAULTS).height, viewport());
-    var drag = null, queued = false, disposed = false, grips = [], off = [];
+    // preferred is what the user last chose; size is that, clamped to the current
+    // viewport, so a window that grows back restores the preferred size
+    var preferred = { width: (stored || DEFAULTS).width, height: (stored || DEFAULTS).height };
+    var size = clampSize(preferred.width, preferred.height, viewport());
+    var drag = null, queued = false, disposed = false, grips = [], off = [], guard = null;
 
+    // phone-width viewports show the popup as a fixed sheet (CSS): no resizing
+    function sheet() { return (win.innerWidth || 1280) <= SHEET_MAX; }
     function persist() {
-      try { if (storage) storage.setItem(KEY, JSON.stringify({ width: size.width, height: size.height })); } catch (_) { /* storage may be unavailable */ }
+      try { if (storage) storage.setItem(KEY, JSON.stringify({ width: preferred.width, height: preferred.height })); } catch (_) { /* storage may be unavailable */ }
     }
-    function apply(w, h) {
+    function fit(w, h, user) {
       var next = clampSize(w, h, viewport());
+      if (user) preferred = { width: next.width, height: next.height };
       if (next.width === size.width && next.height === size.height) return false;
       size = next;
       if (o.onResize) o.onResize(size);
       return true;
     }
+    function apply(w, h) { return fit(w, h, true); }
     // reset puts the grip's axis (the corner: both) back to the default size; a
     // fully default size is not kept in storage, so it follows future defaults
     function reset(edge) {
@@ -110,12 +118,46 @@
       var d = drag;
       if (!d) return;
       drag = null;
+      guardOff();
       if (commit) frame0(d);
       popup.classList.remove("ws-cm-resizing");
       if (d.g) {
         try { if (d.id != null && (!d.g.hasPointerCapture || d.g.hasPointerCapture(d.id)) && d.g.releasePointerCapture) d.g.releasePointerCapture(d.id); } catch (_) { /* already released */ }
       }
       if (commit && (size.width !== d.w0 || size.height !== d.h0)) persist();
+    }
+    // While a drag runs, the grip's own pointer events are not the only way out:
+    // a lost capture, a blurred window, Escape, or the popup closing underneath
+    // must still clear ws-cm-resizing, or the Brain frame would stay shielded.
+    function guardOn() {
+      guardOff();
+      var mine = function (e) { return drag && (e.pointerId == null || drag.id == null || e.pointerId === drag.id); };
+      var onUp = function (e) { if (mine(e)) release(true); };
+      var onCancel = function (e) { if (mine(e)) release(false); };
+      var onBlur = function () { release(false); };
+      var onKey = function (e) { if (e.key === "Escape") release(false); };
+      var closed = function () { return popup.hidden || popup.classList.contains("is-closed"); };
+      var mo = null;
+      if (win.MutationObserver) {
+        mo = new win.MutationObserver(function () { if (closed()) release(false); });
+        mo.observe(popup, { attributes: true, attributeFilter: ["class", "hidden"] });
+      }
+      doc.addEventListener("pointerup", onUp, true);
+      doc.addEventListener("pointercancel", onCancel, true);
+      doc.addEventListener("keydown", onKey, true);
+      win.addEventListener("blur", onBlur);
+      guard = function () {
+        doc.removeEventListener("pointerup", onUp, true);
+        doc.removeEventListener("pointercancel", onCancel, true);
+        doc.removeEventListener("keydown", onKey, true);
+        win.removeEventListener("blur", onBlur);
+        if (mo) mo.disconnect();
+      };
+    }
+    function guardOff() {
+      var g = guard;
+      guard = null;
+      if (g) g();
     }
     function frame0(d) {
       var dx = d.x - d.x0, dy = d.y - d.y0;
@@ -132,11 +174,13 @@
       g.setAttribute("aria-label", label(key, fallback));
       function down(e) {
         if (e.button != null && e.button !== 0) return;
+        if (sheet()) return;
         e.preventDefault();
         if (drag) release(false);
         drag = { edge: edge, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, w0: size.width, h0: size.height, id: e.pointerId, g: g };
         if (g.setPointerCapture && e.pointerId != null) { try { g.setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ } }
         popup.classList.add("ws-cm-resizing");
+        guardOn();
       }
       function mine(e) { return drag && drag.edge === edge && (e.pointerId == null || drag.id == null || e.pointerId === drag.id); }
       function move(e) {
@@ -147,8 +191,9 @@
       function up(e) { if (mine(e)) release(true); }
       function cancel(e) { if (mine(e)) release(false); }
       function lost(e) { if (mine(e)) release(false); }
-      function dbl(e) { e.preventDefault(); reset(edge); }
+      function dbl(e) { if (sheet()) return; e.preventDefault(); reset(edge); }
       function key_(e) {
+        if (sheet()) return;
         if (e.key === "Home") { e.preventDefault(); reset(edge); return; }
         var dx = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
         var dy = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
@@ -185,7 +230,7 @@
     return {
       size: function () { return size; },
       // refit re-clamps after a viewport change (no persistence)
-      refit: function () { apply(size.width, size.height); },
+      refit: function () { fit(preferred.width, preferred.height, false); },
       destroy: function () {
         release(false);
         disposed = true;

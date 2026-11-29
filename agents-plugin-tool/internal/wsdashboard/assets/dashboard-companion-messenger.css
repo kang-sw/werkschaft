@@ -916,6 +916,7 @@
    outer corner. They sit inside the popup's clip, over its own edge, above the
    Brain frame. Borderless: a quiet tonal pill appears on hover/focus/drag. */
 .ws-cm-grip {
+  --ws-cm-grip-ink: color-mix(in srgb, var(--wb-fg) 36%, transparent);
   position: absolute;
   z-index: 5;
   touch-action: none;
@@ -926,15 +927,15 @@
   content: "";
   position: absolute;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--wb-fg) 34%, transparent);
+  background: var(--ws-cm-grip-ink);
   opacity: 0;
   transition: opacity .14s ease;
 }
 
 .ws-cm-grip[data-edge="top"] {
   top: 0;
-  left: 20px;
-  right: 20px;
+  left: 12px;
+  right: 12px;
   height: 10px;
   cursor: ns-resize;
 }
@@ -947,8 +948,8 @@
 }
 
 .ws-cm-grip[data-edge="side"] {
-  top: 20px;
-  bottom: 20px;
+  top: 12px;
+  bottom: 12px;
   right: 0;
   width: 10px;
   cursor: ew-resize;
@@ -961,22 +962,24 @@
   height: 36px;
 }
 
+/* The corner hit box stays 12x12: the header's close button starts 15px below
+   the top edge, so the grip never overlaps it (left-dock layout, >=1600px). */
 .ws-cm-grip[data-edge="corner"] {
   top: 0;
   right: 0;
-  width: 20px;
-  height: 20px;
+  width: 12px;
+  height: 12px;
   cursor: nesw-resize;
 }
 
 .ws-cm-grip[data-edge="corner"]::after {
-  top: 5px;
-  right: 5px;
-  width: 9px;
-  height: 9px;
+  top: 2px;
+  right: 2px;
+  width: 8px;
+  height: 8px;
   border-radius: 2px 6px 2px 2px;
   background: none;
-  box-shadow: inset -2px 2px 0 color-mix(in srgb, var(--wb-fg) 40%, transparent);
+  box-shadow: inset -2px 2px 0 var(--ws-cm-grip-ink);
 }
 
 .ws-cm-caret[data-side="left"] ~ .ws-cm-grip[data-edge="side"],
@@ -1001,10 +1004,10 @@
 }
 
 .ws-cm-caret[data-side="right"] ~ .ws-cm-grip[data-edge="corner"]::after {
-  left: 5px;
+  left: 2px;
   right: auto;
   border-radius: 6px 2px 2px 2px;
-  box-shadow: inset 2px 2px 0 color-mix(in srgb, var(--wb-fg) 40%, transparent);
+  box-shadow: inset 2px 2px 0 var(--ws-cm-grip-ink);
 }
 
 .ws-cm-grip:hover::after,
@@ -1013,8 +1016,35 @@
   opacity: 1;
 }
 
-.ws-cm-grip:focus-visible::after {
-  background-color: var(--wb-primary);
+/* The keyboard focus ring swaps the ink only: the corner glyph is an inset
+   shadow on a transparent box, so it must never gain a background. */
+.ws-cm-grip:focus-visible {
+  --ws-cm-grip-ink: var(--wb-primary);
+}
+
+/* Phone-width viewports (<= 640px): the popup is a full-width bottom sheet.
+   !important beats the inline geometry reposition() writes; the sheet stops
+   below the top-right launcher chip; the caret and grips have no meaning. */
+@media (max-width: 640px) {
+  .ws-cm-popup {
+    left: 8px !important;
+    right: 8px !important;
+    top: auto !important;
+    bottom: calc(8px + env(safe-area-inset-bottom)) !important;
+    width: auto !important;
+    height: min(720px, calc(100vh - 112px)) !important;
+    height: min(720px, calc(100dvh - 112px)) !important;
+    max-width: none;
+    max-height: none;
+    transform-origin: center bottom;
+  }
+  .ws-cm-popup.is-closed {
+    transform: translateY(12px) scale(.98);
+  }
+  .ws-cm-caret,
+  .ws-cm-grip {
+    display: none;
+  }
 }
 
 /* While a drag runs the popup stops transitioning and the Brain frame stops

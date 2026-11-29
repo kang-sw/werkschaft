@@ -99,7 +99,7 @@ const SIZE_KEY = 'ws.companion.messenger.size';
       });
       return {
         rowsHit, atTop: convo.scrollTop === 0,
-        rowOverflow: rows.filter(row => !/\bmsg\b/.test(row.className)).map(row => ({ c: row.className, r: Math.round(row.getBoundingClientRect().right), sw: row.scrollWidth, cw: row.clientWidth }))
+        rowOverflow: rows.map(row => ({ c: row.className, r: Math.round(row.getBoundingClientRect().right), sw: row.scrollWidth, cw: row.clientWidth }))
           .filter(x => x.r > convo.getBoundingClientRect().right + 1 || x.sw > x.cw + 1),
         effortClipped: (e => e.scrollWidth > e.clientWidth + 1)(comp.querySelector('.fpill[data-pop="effort"] .pv')),
         modelW: comp.querySelector('.fpill[data-pop="model"]').getBoundingClientRect().width,
@@ -151,7 +151,8 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     const center = async edge => { const b = await grip(edge).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; };
     // The popup sits beside the narrow entry with its caret on the right, so the
     // outer side is its left edge: callers pass a logical dx (positive grows).
-    const sgn = (await page.evaluate(() => document.querySelector('#companion-messenger .ws-cm-caret').dataset.side)) === 'right' ? -1 : 1;
+    const caretSide = () => page.evaluate(() => document.querySelector('#companion-messenger .ws-cm-caret').dataset.side);
+    let sgn = (await caretSide()) === 'right' ? -1 : 1;
     const drag = async (edge, gx, dy, mid) => {
       const dx = edge === 'top' ? 0 : gx * sgn;
       const c = await center(edge);
@@ -231,14 +232,16 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     // a smaller viewport clamps what was stored, without rewriting it
     const before = await stored();
     await drag('corner', 400, -400);
-    await page.setViewportSize({ width: 500, height: 600 });
+    await page.setViewportSize({ width: 700, height: 600 });
     await page.waitForTimeout(250);
-    b = await insideViewport('500x600');
-    assert.ok(b.width <= 476 + 1 && b.height <= 510 + 1, '500x600 clamps the popup to the viewport ' + JSON.stringify(b));
-    await assertFrame('500x600');
-    await shot('messenger-500x600');
+    b = await insideViewport('700x600');
+    assert.ok(b.width <= 676 + 1 && b.height <= 510 + 1, '700x600 clamps the popup to the viewport ' + JSON.stringify(b));
+    await assertFrame('700x600');
+    await shot('messenger-700x600');
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.waitForTimeout(250);
+    b = await popBox();
+    assert.ok(b.width > 676 + 1, 'the preferred size returns when the viewport grows back: ' + JSON.stringify(b));
 
     // double click on the corner grip resets to the default size
     await grip('corner').dblclick();
@@ -256,16 +259,109 @@ const SIZE_KEY = 'ws.companion.messenger.size';
     b = await popBox();
     near(b.width, 376, 1, 'ArrowRight widens by one step');
     near(b.height, 556, 1, 'ArrowUp heightens by one step');
+    // the focus ring tints the corner glyph; it is never a solid filled square
+    await page.waitForTimeout(250); // let the .14s indicator fade finish
+    const ring = await grip('corner').evaluate(el => {
+      const cs = getComputedStyle(el, '::after');
+      return { focusVisible: el.matches(':focus-visible'), bg: cs.backgroundColor, shadow: cs.boxShadow, opacity: cs.opacity, w: cs.width };
+    });
+    assert.equal(ring.focusVisible, true, 'the corner grip shows its keyboard focus ring');
+    assert.equal(ring.bg, 'rgba(0, 0, 0, 0)', 'focused corner keeps a transparent fill, not a solid square: ' + JSON.stringify(ring));
+    assert.notEqual(ring.shadow, 'none', 'the focused corner glyph is drawn with its inset shadow');
+    assert.equal(ring.opacity, '1', 'the focus indicator is visible');
+    await shot('messenger-corner-focus');
     await page.keyboard.press('Home');
     b = await popBox();
     near(b.width, 360, 1, 'Home resets from the keyboard');
 
-    // phone-wide sheet: the ring stays inside at 390 wide too
+    // a drag that loses its pointer (window blur) never leaves the shield behind
+    const c0 = await center('corner');
+    await page.mouse.move(c0.x, c0.y);
+    await page.mouse.down();
+    await page.mouse.move(c0.x - sgn * 20, c0.y - 20, { steps: 3 });
+    assert.equal(await frameEvents(), 'none', 'shielded mid-drag');
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    assert.equal(await frameEvents(), 'auto', 'a window blur ends the drag and drops the shield');
+    assert.equal(await page.evaluate(() => document.querySelector('#companion-messenger').classList.contains('ws-cm-resizing')), false, 'ws-cm-resizing is cleared');
+    await page.mouse.up();
+    await grip('corner').dblclick();
+    await page.waitForTimeout(80);
+
+    // phone-wide sheet (<= 640px): a full-width bottom sheet, no caret, no grips,
+    // clear of the top-right launcher chip, whatever size was persisted
+    await drag('corner', 80, -60);
+    near((await popBox()).width, 440, 2, 'a desktop size is persisted before the sheet check');
+    const assertSheet = async (label) => {
+      const s = await page.evaluate(() => {
+        const pop = document.querySelector('#companion-messenger'), bb = pop.getBoundingClientRect();
+        const vis = sel => [...pop.querySelectorAll(sel)].some(el => getComputedStyle(el).display !== 'none');
+        const fab = document.querySelector('#companion-narrow-entry').getBoundingClientRect();
+        return { l: bb.left, t: bb.top, r: bb.right, b: bb.bottom, h: bb.height, caret: vis('.ws-cm-caret'), grips: vis('.ws-cm-grip'),
+          fab: { l: fab.left, r: fab.right, t: fab.top, b: fab.bottom }, vw: innerWidth, vh: innerHeight };
+      });
+      near(s.l, 8, 1, label + ': sheet left margin'); near(s.vw - s.r, 8, 1, label + ': sheet right margin');
+      near(s.vh - s.b, 8, 1, label + ': the sheet sits on the bottom edge (no dead void below)');
+      near(s.h, Math.min(720, s.vh - 112), 1, label + ': sheet height');
+      assert.equal(s.caret, false, label + ': no desktop caret');
+      assert.equal(s.grips, false, label + ': no resize grips');
+      assert.ok(s.t >= s.fab.b - 1 || s.r <= s.fab.l || s.l >= s.fab.r, label + ': the sheet does not cover the launcher chip ' + JSON.stringify(s));
+      return s;
+    };
+    await page.setViewportSize({ width: 500, height: 600 });
+    await page.waitForTimeout(300);
+    await assertSheet('500x600');
+    await assertFrame('500x600');
+    await shot('messenger-500x600');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(300);
     await insideViewport('390x844');
+    await assertSheet('390x844');
     await assertFrame('390');
     await shot('messenger-390x844');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.waitForTimeout(300);
+    b = await popBox();
+    near(b.width, 440, 2, 'leaving the sheet restores the desktop size');
+    await grip('corner').dblclick();
+
+    // left-dock anchor (>= 1600px, caret on the left): the corner grip stays
+    // clear of the header's close button; edge and corner drags and Close work
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.evaluate(() => {
+      const s = document.querySelector('#rail-companion-slot');
+      s.hidden = false;
+      Object.assign(s.style, { position: 'fixed', left: '8px', bottom: '8px', width: '60px', height: '60px', display: 'block' });
+    });
+    await page.locator('#companion-messenger [data-action="close-messenger"]').click();
+    await page.waitForFunction(() => document.querySelector('#companion-messenger').classList.contains('is-closed'));
+    await page.evaluate(() => document.querySelector('#companion-narrow-entry').click());
+    await page.locator('#companion-messenger:not(.is-closed)').waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(await caretSide(), 'left', 'the rail dock anchors the popup with a left caret');
+    sgn = 1;
+    const dockRects = await page.evaluate(() => {
+      const pop = document.querySelector('#companion-messenger');
+      const r = el => { const b = el.getBoundingClientRect(); return { l: b.left, t: b.top, r: b.right, b: b.bottom }; };
+      const corner = pop.querySelector('.ws-cm-grip[data-edge="corner"]');
+      const c = r(corner), cx = (c.l + c.r) / 2, cy = (c.t + c.b) / 2;
+      return { corner: c, topHit: document.elementFromPoint(cx, cy) === corner,
+        btns: [...pop.querySelectorAll('.ws-cm-header button, .ws-cm-header .ws-cm-ibtn')].filter(el => el.getBoundingClientRect().width > 0).map(el => ({ n: el.dataset.action || el.className, ...r(el) })) };
+    });
+    assert.ok(dockRects.topHit, 'the corner grip owns its own hit point');
+    for (const bt of dockRects.btns) {
+      const w = Math.min(dockRects.corner.r, bt.r) - Math.max(dockRects.corner.l, bt.l), h = Math.min(dockRects.corner.b, bt.b) - Math.max(dockRects.corner.t, bt.t);
+      assert.ok(w <= 0 || h <= 0, 'the corner grip never overlaps header button ' + bt.n + ' ' + JSON.stringify({ corner: dockRects.corner, bt }));
+    }
+    const dockBefore = await popBox();
+    await drag('side', 60, 0);
+    near((await popBox()).width, dockBefore.width + 60, 2, 'left dock: the right edge grows the width');
+    await drag('corner', 40, -50);
+    b = await popBox();
+    near(b.width, dockBefore.width + 100, 2, 'left dock: the corner grows the width');
+    near(b.height, dockBefore.height + 50, 2, 'left dock: the corner grows the height');
+    await shot('messenger-1680-leftdock');
+    await page.locator('#companion-messenger [data-action="close-messenger"]').click();
+    await page.waitForFunction(() => document.querySelector('#companion-messenger').classList.contains('is-closed'));
 
     assert.deepEqual(blocked, [], 'no external requests left the daemon');
     assert.deepEqual(errors, [], 'zero page errors');

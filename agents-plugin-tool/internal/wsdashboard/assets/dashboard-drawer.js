@@ -12,7 +12,8 @@
   // viewport bottom without one), as the tracker's store sheets do. While it
   // shows, the fold button (#drfold, built below) replaces the handle at the
   // top and closes it.
-  var drawer = $("drawer"), drclip = $("drclip"), drsheet = $("drsheet");
+  // The compact Messenger frame has no drawer: nothing below mounts or listens.
+  var drawer = compact ? null : $("drawer"), drclip = $("drclip"), drsheet = $("drsheet");
   var drheader = doc.querySelector(".dwrap > .top"), drin = drawer && drawer.querySelector(".dr-in");
   var DR_SEARCH = "ws.dashboard.drawer.search";
   var drRoomW = -1, drOpen = false, drTop = 0;
@@ -98,7 +99,7 @@
     if (open && (!shandle || (mode && mode !== "search"))) return;
     var kb = open && doc.activeElement === shandle;
     if (open && !drOpen) drAnnounce();
-    if (!open && drsheet.contains(doc.activeElement) && shandle) shandle.focus();
+    if (!open && drsheet && drsheet.contains(doc.activeElement) && shandle) shandle.focus();
     drOpen = open;
     save(DR_SEARCH, open ? "1" : null);
     drApply(true);

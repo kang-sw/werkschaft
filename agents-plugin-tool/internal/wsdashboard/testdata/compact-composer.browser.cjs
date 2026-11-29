@@ -173,7 +173,8 @@ async function run(theme) {
       await page.setViewportSize({ width: 420, height: 520 });
       await page.waitForTimeout(120);
       const vbox = await pop.boundingBox();
-      assert.ok(vbox.width <= 420 - 24 + 0.5 && vbox.height <= 520 - 24 + 0.5, `refit inside the viewport, got ${vbox.width}x${vbox.height}`);
+      // <= 640px wide the popup is the bottom sheet: 8px side margins, 112px of room above
+      assert.ok(vbox.width <= 420 - 16 + 0.5 && vbox.height <= 520 - 112 + 0.5, `refit inside the viewport, got ${vbox.width}x${vbox.height}`);
       assert.equal(await page.evaluate(() => window.__writes.length), 1, 'refit never persists');
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForTimeout(120);

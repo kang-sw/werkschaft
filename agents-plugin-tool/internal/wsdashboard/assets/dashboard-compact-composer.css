@@ -157,8 +157,8 @@
 /* the long model name gives way first; the short effort pill keeps its label */
 :root[data-compact="1"] .composer .fpill-wrap:has(> .fpill[data-pop="effort"]) { flex: none; }
 :root[data-compact="1"] .composer[data-cc-tier="narrow"] > .cfoot { gap: 2px; }
-:root[data-compact="1"] .composer[data-cc-tier="narrow"] .fpill { padding: 0 4px; }
 :root[data-compact="1"] .composer .fpill { height: 22px; min-width: 0; max-width: 100%; font-size: 11px; padding: 0 6px; border: 0; background: transparent; }
+:root[data-compact="1"] .composer[data-cc-tier="narrow"] .fpill { padding: 0 4px; }
 :root[data-compact="1"] .composer .fpill .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
 :root[data-compact="1"] .composer .sb-ctx { cursor: help; gap: 4px; min-width: 0; flex: none; }
 :root[data-compact="1"] .composer .sb-ctx > :is(.sb-bar-wrap, .sb-tok, .sb-cache) { display: none; }

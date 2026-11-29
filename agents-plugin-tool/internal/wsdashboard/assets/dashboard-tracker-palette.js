@@ -301,6 +301,7 @@
   // opens it at mount: the shortcut is never dropped while the page loads.
   var tkWantSearch = false;
   function tkSearch() {
+    if (compact) return;
     if (tkApi) tkApi.openSearch();
     else tkWantSearch = true;
   }
