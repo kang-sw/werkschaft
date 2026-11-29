@@ -44,7 +44,7 @@ const shipped = vars(anchorSrc, ['ANCHOR_STORE', 'ANCHOR_BOT', 'anchorKey', 'anc
     'anchorId', 'anchorCards', 'anchorNode', 'anchorCurrent', 'anchorStore', 'anchorMark',
     'freeEnabled', 'freeTopPad', 'freeMeasureHeight', 'freeCachedHeight', 'freeLaidHeight', 'freeSetOffWindow', 'freeClearNode', 'freeCancelTimers', 'freeSuspend', 'freeSuspendForOverview', 'freeResumeFromOverview',
     'freeComputeWindow', 'freeSyncRO', 'freeFindTopVisibleIdx', 'freeApplyOffWindow', 'freeUpdateMoreAndStage', 'freeShiftScroll', 'freeLayout', 'freeOnCardResize', 'freeFlushScrolledOutHeld', 'freeFinishJump', 'freeScrollTick', 'freeIdleRecenter', 'freeScheduleIdle', 'freeOnScroll', 'freeWindowInfo', 'anchorVisibleCards',
-    'freeReleasePin', 'freePinned', 'freeStartPinWindow', 'freeOffset', 'freeLand', 'freeLandTarget', 'freePinLayout',
+    'freeReleasePin', 'freePinned', 'freeStartPinWindow', 'freeOffset', 'freeLand', 'freeLandTarget', 'freePinLayout', 'freePinSync', 'anchorRestore',
     'anchorAlign', 'anchorWaitFrames', 'anchorSelect', 'anchorStep', 'anchorFallback',
     'anchorSlotCaps', 'anchorSettle', 'anchorOwner', 'anchorView', 'anchorExposed', 'anchorSetVar', 'anchorApplySizes', 'anchorObserveAux', 'anchorRealign',
     'anchorSize', 'anchorCancelProg', 'anchorOnWheel', 'anchorOnKey', 'anchorScrollEnd', 'anchorInit']) +

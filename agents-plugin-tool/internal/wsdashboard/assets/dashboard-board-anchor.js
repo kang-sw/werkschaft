@@ -387,9 +387,24 @@
     return r.height > 0 && Math.min(v.bottom, r.bottom) - Math.max(v.top, r.top) >= 1 && Math.min(v.right, r.right) - Math.max(v.left, r.left) >= 1;
   }
 
+  // restore re-measures after a pane/tab/gallery reveal. In free-canvas it keeps the
+  // reader's offset inside the current card: no recenter, no pin, no scrollTop write
+  // unless a hide reset the scroller (then the last known offset returns).
+  function anchorRestore() {
+    var n = anchorCurrent(), col = $("bcol");
+    if (!n) return;
+    if (col && freeActive && freePos.has(n) && !(n.hasAttribute && n.hasAttribute("data-wb-offwindow"))) {
+      var top = col.scrollTop > 0 || !freeLastScrollTop ? col.scrollTop : freeLastScrollTop;
+      anchorSelect(n, { keep: true, pin: false, jumpOffset: freePos.get(n) - top });
+      return;
+    }
+    anchorSelect(n, { keep: true });
+  }
+
   function anchorInit() {
     var col = $("bcol");
     if (!col || !region("board")) return;
+    if (typeof boardGestureInit === "function") boardGestureInit(col);
     var colCs = getComputedStyle(col);
     anchorSized.padTop = parseFloat(colCs.paddingTop) || 0;
     anchorSized.bounded = /auto|scroll/.test(colCs.overflowY);
@@ -445,7 +460,8 @@
     if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
     if (typeof boardDialInit === "function") boardDialInit();
     window.WsBoardAnchor = {
-      restore: function () { var n = anchorCurrent(); if (n) anchorSelect(n, { keep: true }); },
+      restore: anchorRestore,
+      disposeGesture: typeof boardGestureDispose === "function" ? boardGestureDispose : null,
       select: anchorSelect,
       land: freeLandTarget,
       pinning: function () { return !!freePinned(); },

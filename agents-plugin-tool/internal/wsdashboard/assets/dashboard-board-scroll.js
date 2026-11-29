@@ -47,8 +47,10 @@
       if (y0 !== undefined) {
         var shift = freeTopPad(board) - y0;
         if (Math.abs(shift) >= FREE_RESIZE_EPS) {
-          if (shift < 0 && freeIdleTimer) {
+          if ((shift < 0 && freeIdleTimer) || (typeof boardGestureActive === "function" && boardGestureActive())) {
+            // A live gesture owns scrollTop; the idle flush completes the rebase.
             freeTopRebasePending = true;
+            if (!freeIdleTimer) freeScheduleIdle();
           } else {
             for (var si = freeWinStart; si <= freeWinEnd; si++) {
               var ns = list[si], ys = freePos.get(ns);
@@ -87,6 +89,8 @@
         }
       }
     }
+    // Pinned: compensate now, in this callback, so no frame paints the unshifted card.
+    freePinSync();
     freePinLayout();
   }
   function freeFlushScrolledOutHeld() {
@@ -150,6 +154,8 @@
   }
   function freeIdleRecenter() {
     freeIdleTimer = 0;
+    // Momentum pauses look idle: wait for the gesture to settle, then flush.
+    if (typeof boardGestureHold === "function" && boardGestureHold("idle", freeIdleRecenter)) return;
     try {
       if (!freeActive || freeSuspended) return;
       if (typeof dialScrubbing !== "undefined" && dialScrubbing) return;
