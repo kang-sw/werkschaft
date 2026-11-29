@@ -91,12 +91,18 @@ func TestPersonaPresetCatalogCoversEveryLocale(t *testing.T) {
 	if !ids[CompanionPersonaPresetDefault] {
 		t.Fatal("the catalog has no default preset")
 	}
-	// Every file decodes into the catalog, default first, then by ID.
+	// Every file decodes into the catalog in the curated order, then any
+	// extra preset by ID.
 	views := CompanionPersonaPresetViews()
 	if len(views) != len(names) || views[0].ID != CompanionPersonaPresetDefault {
 		t.Fatalf("catalog = %+v, want %d presets with default first", views, len(names))
 	}
-	for i := 2; i < len(views); i++ {
+	for i, want := range companionPersonaPresetOrder {
+		if i >= len(views) || views[i].ID != want {
+			t.Fatalf("catalog slot %d = %+v, want %q", i, views, want)
+		}
+	}
+	for i := len(companionPersonaPresetOrder) + 1; i < len(views); i++ {
 		if views[i-1].ID >= views[i].ID {
 			t.Fatalf("catalog order: %q before %q", views[i-1].ID, views[i].ID)
 		}
@@ -449,12 +455,13 @@ func TestPersonaPresetPickStoreAndLiveBody(t *testing.T) {
 
 // TestPersonaPresetSheetsFitBudget renders every embedded preset in every
 // dashboard locale (and with no locale) and requires the whole sheet, with
-// its locale overlay, to fit the launch budget and the live-override frame
-// untrimmed.
+// its locale overlay, to fit the byte launch budget untrimmed. The compact
+// per-wake live override carries the whole sheet when it fits its rune
+// budget, and otherwise a trimmed sheet inside an intact frame.
 func TestPersonaPresetSheetsFitBudget(t *testing.T) {
 	presets := companionPersonaPresets()
 	views := CompanionPersonaPresetViews()
-	for _, want := range []string{CompanionPersonaPresetDefault, "cheeky-imp", "crisp-partner"} {
+	for _, want := range companionPersonaPresetOrder {
 		found := false
 		for _, v := range views {
 			if v.ID == want {
@@ -480,24 +487,29 @@ func TestPersonaPresetSheetsFitBudget(t *testing.T) {
 				t.Errorf("%s/%s: sheet voice lacks the locale overlay", preset.ID, loc)
 			}
 			full := FormatCharacteristicSheet(sheet, 0)
-			n := utf8.RuneCountInString(full)
-			if n > CompanionLaunchSheetBudgetRunes {
-				t.Errorf("%s/%q: sheet is %d runes, over the %d-rune budget", preset.ID, loc, n, CompanionLaunchSheetBudgetRunes)
+			if n := len(full); n > CompanionLaunchSheetBudgetBytes {
+				t.Errorf("%s/%q: sheet is %d bytes, over the %d-byte launch budget", preset.ID, loc, n, CompanionLaunchSheetBudgetBytes)
 			}
-			if got := FormatCharacteristicSheet(sheet, CompanionLaunchSheetBudgetRunes); got != full {
+			if got := formatCompanionLaunchSheet(sheet); got != companionQuote(full) {
 				t.Errorf("%s/%q: the launch budget trims the sheet", preset.ID, loc)
 			}
+			// The compact override keeps the whole sheet when it fits (a
+			// rich preset may not: then a trimmed sheet in an intact frame).
+			fits := utf8.RuneCountInString(full) <= CompanionSoulBudgetRunes*2/3
 			body := formatSoulEnvelopeBody("default", sheet, "", CompanionSoulBudgetRunes,
 				CompanionPersonaOverride{Active: true, Lang: loc})
-			if !strings.Contains(body, companionSheetOpen+companionQuote(full)+companionSheetClose) {
+			if fits && !strings.Contains(body, companionSheetOpen+companionQuote(full)+companionSheetClose) {
 				t.Errorf("%s/%q: the live override does not carry the whole sheet:\n%s", preset.ID, loc, body)
+			}
+			if !strings.Contains(body, companionSheetOpen) || !strings.HasSuffix(body, companionSheetClose) {
+				t.Errorf("%s/%q: the live override frame is broken:\n%s", preset.ID, loc, body)
 			}
 			if !utf8.ValidString(body) || utf8.RuneCountInString(body) > CompanionSoulBudgetRunes {
 				t.Errorf("%s/%q: override body is %d runes", preset.ID, loc, utf8.RuneCountInString(body))
 			}
-			// A full wake envelope with a sizable profile.md and recall still
-			// carries the whole override sheet, keeps some profile, and stays
-			// inside the envelope cap.
+			// A full wake envelope with a sizable profile.md and recall keeps
+			// the override frame whole and stays inside the envelope cap; a
+			// sheet that fits also rides whole beside some profile.
 			env := BuildCompanionWakeEnvelopeText(CompanionWakeEnvelopeData{
 				SoulID:          "default",
 				Sheet:           sheet,
@@ -506,16 +518,20 @@ func TestPersonaPresetSheetsFitBudget(t *testing.T) {
 				Mood:            CompanionMoodBaseline(),
 				Recalled:        []CompanionRecallSnippet{{Source: "episode", Content: strings.Repeat("Earlier SQLite FTS5 work. ", 60)}},
 			})
-			if !strings.Contains(env, companionSheetOpen+companionQuote(full)+companionSheetClose) {
+			if fits && !strings.Contains(env, companionSheetOpen+companionQuote(full)+companionSheetClose) {
 				t.Errorf("%s/%q: a wake with a profile trims the override sheet", preset.ID, loc)
 			}
-			if !strings.Contains(env, "\nprofile:\nPrefers terse") {
+			if fits && !strings.Contains(env, "\nprofile:\nPrefers terse") {
 				t.Errorf("%s/%q: a wake with an override drops the profile", preset.ID, loc)
 			}
-			if n := utf8.RuneCountInString(env); n > CompanionEnvelopeMaxRunes {
+			if !strings.Contains(env, companionSheetOpen) || !strings.Contains(env, companionSheetClose) || !utf8.ValidString(env) {
+				t.Errorf("%s/%q: a wake mangled the override frame", preset.ID, loc)
+			}
+			n := utf8.RuneCountInString(env)
+			if n > CompanionEnvelopeMaxRunes {
 				t.Errorf("%s/%q: envelope is %d runes, over %d", preset.ID, loc, n, CompanionEnvelopeMaxRunes)
 			}
-			t.Logf("%s/%q: %d runes", preset.ID, loc, n)
+			t.Logf("%s/%q: sheet %d runes / %d bytes, envelope %d runes", preset.ID, loc, utf8.RuneCountInString(full), len(full), n)
 		}
 	}
 }

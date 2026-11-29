@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"strings"
+	"unicode/utf8"
 )
 
 // Default rune budgets for the Tier-1 per-wake <<<SOUL>>>/<<<MOOD>>>/<<<RECALL>>>
@@ -10,8 +11,12 @@ const (
 	CompanionSoulBudgetRunes        = 1800
 	CompanionMoodBudgetRunes        = 320
 	CompanionRecallBudgetRunes      = 1200
-	CompanionLaunchSheetBudgetRunes = 1800
 	CompanionAmbientPersonaMaxRunes = 1200
+	// CompanionLaunchSheetBudgetBytes caps, in UTF-8 bytes, the Characteristic
+	// Sheet a one-shot launch prompt (Brain head, Body launch) embeds. It is
+	// the quoted sheet's size, so the injected block never exceeds it; the
+	// per-wake envelope and tone reminder keep their compact rune budgets.
+	CompanionLaunchSheetBudgetBytes = 8 << 10
 	companionDefaultWakeRecallSnips = 5
 	// companionCoreEnvelopeMaxRunes is the default TotalRunes, which caps the
 	// SOUL, MOOD and RECALL blocks only.
@@ -419,6 +424,38 @@ func FormatCharacteristicSheet(sheet CharacteristicSheet, maxRunes int) string {
 		out = companionTrimRunes(out, maxRunes)
 	}
 	return out
+}
+
+// companionLaunchSheetFallback stands in for an empty sheet in a launch prompt.
+const companionLaunchSheetFallback = "name: Companion\nvoice: friendly, attentive, concise co-lead companion"
+
+// formatCompanionLaunchSheet renders sheet for a launch prompt's
+// <<<CHARACTERISTIC_SHEET>>> block: quoted and comment-neutralized first (both
+// can grow the text), then trimmed to CompanionLaunchSheetBudgetBytes.
+func formatCompanionLaunchSheet(sheet CharacteristicSheet) string {
+	formatted := FormatCharacteristicSheet(sheet, 0)
+	if formatted == "" {
+		formatted = companionLaunchSheetFallback
+	}
+	return companionTrimUTF8Bytes(companionNeutralizeComments(companionQuote(formatted)), CompanionLaunchSheetBudgetBytes)
+}
+
+// companionTrimUTF8Bytes returns s unchanged when it fits maxBytes, else cuts
+// it on a rune boundary and appends "…" so the result stays within maxBytes
+// (zero or negative disables trimming).
+func companionTrimUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	const ellipsis = "…"
+	cut := maxBytes - len(ellipsis)
+	if cut < 0 {
+		return ""
+	}
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + ellipsis
 }
 
 // FormatAmbientPersonaFromSheet builds a *CompanionPersona from a Soul's

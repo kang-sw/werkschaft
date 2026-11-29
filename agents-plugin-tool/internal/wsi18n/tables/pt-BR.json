@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "Não foi possível carregar a memória do companheiro.",
   "js.settings.companion.memory.loading": "Carregando memória do companheiro…",
   "js.settings.companion.memory.pending_badge": "{0} pendentes",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} bytes · orçamento de inicialização do Brain",
+  "js.settings.companion.memory.persona_bytes_over": "Acima de 8 KiB: só os primeiros {0} bytes chegam ao prompt de inicialização do Companion Brain; o resto é truncado. Você ainda pode salvar até 256 KiB.",
   "js.settings.companion.memory.persona_hint": "Identidade central, voz e ficha de personagem. Até você salvar a sua, segue a predefinição oficial escolhida, a persona do pacote ativo ou o padrão oficial; seu persona.md salvo nunca é sobrescrito automaticamente.",
   "js.settings.companion.memory.persona_preset_done": "Predefinição \"{0}\" selecionada.",
   "js.settings.companion.memory.persona_preset_replaces_custom": "Escolher uma predefinição substitui seu persona.md personalizado (segure para confirmar).",

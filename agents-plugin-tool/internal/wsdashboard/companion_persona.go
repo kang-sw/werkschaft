@@ -82,7 +82,8 @@ var (
 
 // decodeCompanionPersonaPresets reads every embedded preset, skipping a file
 // that does not decode, lacks a voice, or whose id differs from its file stem
-// (tests reject such a file). The result is the default first, then by ID; a
+// (tests reject such a file). The result follows companionPersonaPresetOrder
+// (default first), then any extra preset by ID; a
 // missing default degrades to a minimal sheet rather than failing a wake.
 func decodeCompanionPersonaPresets(fsys fs.FS) []companionOfficialPersona {
 	names, _ := fs.Glob(fsys, "assets/companion/personas/*.json")
@@ -110,12 +111,36 @@ func decodeCompanionPersonaPresets(fsys fs.FS) []companionOfficialPersona {
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
-		if (out[i].ID == CompanionPersonaPresetDefault) != (out[j].ID == CompanionPersonaPresetDefault) {
-			return out[i].ID == CompanionPersonaPresetDefault
+		ri, rj := companionPersonaPresetRank(out[i].ID), companionPersonaPresetRank(out[j].ID)
+		if ri != rj {
+			return ri < rj
 		}
 		return out[i].ID < out[j].ID
 	})
 	return out
+}
+
+// companionPersonaPresetOrder is the deliberate Settings picker order, from
+// the plain default through progressively stronger characters. The default
+// must stay first: officialCompanionPersona returns index 0.
+var companionPersonaPresetOrder = []string{
+	CompanionPersonaPresetDefault,
+	"crisp-partner",
+	"chill-buddy",
+	"cheeky-imp",
+	"loyal-marine",
+	"lethargic",
+}
+
+// companionPersonaPresetRank places a known preset at its curated slot and any
+// other embedded preset after them all (ties then sort by ID).
+func companionPersonaPresetRank(id string) int {
+	for i, known := range companionPersonaPresetOrder {
+		if id == known {
+			return i
+		}
+	}
+	return len(companionPersonaPresetOrder)
 }
 
 // companionPersonaPresets returns the embedded preset catalog, decoded once.

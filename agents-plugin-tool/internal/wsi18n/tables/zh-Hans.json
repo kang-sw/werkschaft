@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "无法加载伴侣记忆。",
   "js.settings.companion.memory.loading": "正在加载伴侣记忆…",
   "js.settings.companion.memory.pending_badge": "{0} 项待审",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} 字节 · Brain 启动预算",
+  "js.settings.companion.memory.persona_bytes_over": "超过 8 KiB：Companion Brain 启动提示词只会带上前 {0} 字节，其余部分会被截断。仍可保存最多 256 KiB。",
   "js.settings.companion.memory.persona_hint": "核心身份、语调与角色设定。在你保存自己的版本之前，它会沿用你选择的官方预设、当前外观包的人设或官方默认；你保存的 persona.md 永远不会被自动覆盖。",
   "js.settings.companion.memory.persona_preset_done": "已切换到“{0}”预设。",
   "js.settings.companion.memory.persona_preset_replaces_custom": "选择预设会替换你自定义的 persona.md（长按确认）。",

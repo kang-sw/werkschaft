@@ -132,6 +132,9 @@ type companionSoulResponse struct {
 	// ActivePresetID is the Soul's picked preset when it names a known
 	// preset, else CompanionPersonaPresetDefault.
 	ActivePresetID string `json:"activePresetId"`
+	// LaunchSheetBudgetBytes is the UTF-8 byte cap of the Characteristic Sheet
+	// a launch prompt embeds; the persona.md editor meters against it.
+	LaunchSheetBudgetBytes int `json:"launchSheetBudgetBytes"`
 }
 
 func (d *Daemon) handleCompanionSoulGet(w http.ResponseWriter, r *http.Request) {
@@ -164,8 +167,9 @@ func (d *Daemon) handleCompanionSoulGet(w http.ResponseWriter, r *http.Request) 
 	}
 	resp := companionSoulResponse{
 		SoulSnapshot:   snap,
-		Presets:        CompanionPersonaPresetViews(),
-		ActivePresetID: CompanionPersonaPresetDefault,
+		Presets:                CompanionPersonaPresetViews(),
+		ActivePresetID:         CompanionPersonaPresetDefault,
+		LaunchSheetBudgetBytes: CompanionLaunchSheetBudgetBytes,
 	}
 	if _, ok := companionPersonaPreset(snap.PersonaPreset); ok {
 		resp.ActivePresetID = snap.PersonaPreset

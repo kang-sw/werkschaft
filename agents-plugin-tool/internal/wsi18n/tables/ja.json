@@ -1959,6 +1959,8 @@
   "js.settings.companion.memory.load_failed": "コンパニオンメモリを読み込めませんでした。",
   "js.settings.companion.memory.loading": "コンパニオンメモリを読み込み中…",
   "js.settings.companion.memory.pending_badge": "保留 {0}件",
+  "js.settings.companion.memory.persona_bytes": "{0} / {1} バイト · Brain 起動時の上限",
+  "js.settings.companion.memory.persona_bytes_over": "8 KiB 超過：Companion Brain の起動プロンプトには先頭 {0} バイトだけが入り、残りは切り捨てられます。保存は 256 KiB までそのまま可能です。",
   "js.settings.companion.memory.persona_hint": "核となるアイデンティティ、口調、キャラクターシート。自分で保存するまでは、選んだ公式プリセット、アクティブなパックのペルソナ、または公式デフォルトに従い、保存した persona.md が自動で上書きされることはありません。",
   "js.settings.companion.memory.persona_preset_done": "プリセット「{0}」に切り替えました。",
   "js.settings.companion.memory.persona_preset_replaces_custom": "プリセットを選ぶと、カスタマイズした persona.md が置き換わります（長押しで確定）。",
