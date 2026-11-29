@@ -1,6 +1,10 @@
 package wsdashboard
 
-import "time"
+import (
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wslive"
+)
 
 // Puppeteer user-inactivity gate and quiet backoff. Everything here is
 // in-memory state under companionDirector.mu: no file I/O, no timers. The
@@ -28,25 +32,100 @@ var companionClickOnlyGestures = map[string]bool{"knock_startle": true, "wakeup_
 // reportFocus records a live stream's visible session, pack, and optional
 // away edge. A nil away is an active stream (a legacy shell that never sends
 // the field keeps the gate open: T0). An explicit away=false is fresh user
-// interaction, as is moving an already-reported stream to another session.
-// False when the token names no live stream.
+// interaction, as is every active report naming a session, the first one
+// included: the shell posts only on a change (a session shown, switched, or
+// a tab made visible), never per tick. False when the token names no live
+// stream.
 func (c *companionDirector) reportFocus(token, sessionID, pack string, away *bool) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	prior, ok := c.streams[token]
-	if !ok {
+	if _, ok := c.streams[token]; !ok {
 		return false
 	}
 	now := c.clock()
 	isAway := away != nil && *away
 	c.seq++
 	c.streams[token] = companionFocus{seq: c.seq, sessionID: sessionID, pack: pack, away: isAway}
-	if (away != nil && !*away) || (!isAway && prior.seq > 0 && sessionID != "" && sessionID != prior.sessionID) {
+	if !isAway && (away != nil || sessionID != "") {
 		c.userActiveLocked(now)
 	}
 	c.refocusLocked()
 	c.reawayLocked(now)
 	return true
+}
+
+// streamOpenedLocked re-derives away after a stream joins. The new stream has
+// not reported, so it counts as active: a second tab (or a legacy shell that
+// never reports away) opened while every other tab is away wakes the gate,
+// and that wake is user activity that resets the backoff.
+func (c *companionDirector) streamOpenedLocked(now time.Time) {
+	was := c.userAway
+	c.reawayLocked(now)
+	if was && !c.userAway {
+		c.userActiveLocked(now)
+	}
+}
+
+// userActive is userActiveLocked under the lock, for a direct user signal
+// outside the director (a knock on the companion).
+func (c *companionDirector) userActive() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.userActiveLocked(c.clock())
+}
+
+// companionUserRingTail bounds the newest ring records a focused session's
+// append inspects for a user message; one append batch carries a few at most.
+const companionUserRingTail = 4
+
+// directorUserRing stamps user activity when the focused hosted session's
+// ring gained a user message, typed in its terminal or sent from the
+// whiteboard (a mail is never a user entry). Lock order: the pinned ring is
+// read from daemon RAM before c.mu is taken, as directorObserveBrainRing
+// does; an unpinned ring is skipped, so this path never touches the disk.
+// The focused watch's ring cursor (unused by its other triggers) dedupes, so
+// a user message counts once however many appends follow it, and the first
+// append after a refocus inspects only the newest record.
+func (d *Daemon) directorUserRing(replyID string) {
+	c := &d.director
+	c.mu.Lock()
+	focused := c.focusLocked().sessionID == replyID
+	c.mu.Unlock()
+	if !focused {
+		return
+	}
+	dir := wslive.RingDir(SessionDir(d.dir, replyID))
+	if !wslive.RingPinned(dir) {
+		return
+	}
+	page, err := wslive.ReadRingPage(dir, "", companionUserRingTail)
+	if err != nil || len(page.Records) == 0 {
+		return
+	}
+	recs := page.Records
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.focusLocked().sessionID != replyID {
+		return
+	}
+	if c.watch.sessionID != replyID {
+		c.resetWatchLocked(replyID)
+	}
+	w := &c.watch
+	if !w.ringSeeded {
+		w.ringSeeded = true
+		recs = recs[len(recs)-1:]
+	}
+	seen, user := w.lastRingID, false
+	for _, rec := range recs {
+		if rec.Name > seen {
+			w.lastRingID = rec.Name
+			user = user || rec.Kind == wslive.RingUser
+		}
+	}
+	if user {
+		c.userActiveLocked(c.clock())
+	}
 }
 
 // reawayLocked derives userAway from the live streams: away only when at

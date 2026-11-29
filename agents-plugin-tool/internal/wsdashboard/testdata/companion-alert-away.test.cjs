@@ -394,6 +394,56 @@ test("focus away detector reports the home page, starts away when hidden and sta
   quiet.dispose();
 });
 
+test("focus away detector hears the shell relays when the document doubles as the window", () => {
+  const { C } = companion();
+  const f = fakeFocusEnv();
+  delete f.env.window;
+  const reporter = C.focusReporter(f.env);
+  for (const type of ["ws-shell-focus", "ws-shell-activity"]) {
+    assert.equal(f.listeners.doc.get(type)?.length, 1, `${type} listens on the document`);
+  }
+  reporter.config({ enabled: true, director: "agent" });
+  reporter.token("t5");
+  f.at(1000);
+  f.runTimers();
+  assert.equal(reporter.away(), true);
+  f.at(1200);
+  f.relay("ws-shell-activity");
+  assert.equal(reporter.away(), false, "a relayed activity wakes a document-only detector");
+  reporter.dispose();
+  assert.equal(f.count("doc"), 0, "dispose removes the relays with the inputs");
+});
+
+test("the modal settings frame's presses relay as companion activity on the shell document", () => {
+  const listener = read("dashboard-shell-bridge.js").match(/\n    window\.addEventListener\("message", function \(e\) \{[\s\S]*?\n    \}\);\n/);
+  assert.ok(listener, "the shell message listener is found");
+  const events = [], calls = [], settingsWin = {};
+  let handler = null;
+  const context = vm.createContext({
+    window: { WsShell: { message: m => m }, addEventListener(type, fn) { if (type === "message") handler = fn; } },
+    location: { origin: "http://localhost" },
+    CustomEvent: class { constructor(type) { this.type = type; } },
+    doc: { dispatchEvent(ev) { events.push(ev.type); } },
+    shSettingsEntry: { el: { contentWindow: settingsWin } },
+    shCloseSettings() { calls.push("close"); },
+    shOpenSettings() { calls.push("open"); },
+    shCompanion: null,
+    shEnt: () => null
+  });
+  vm.runInContext(listener[0], context);
+  const send = (source, data, origin = "http://localhost") => handler({ origin, source, data });
+  send(settingsWin, { wsShell: "press" });
+  send(settingsWin, { wsShell: "activity" });
+  send(settingsWin, { wsShell: "key", key: "esc" });
+  assert.deepEqual(events, ["ws-shell-activity", "ws-shell-activity", "ws-shell-activity"]);
+  assert.deepEqual(calls, [], "presence relays change no settings state");
+  send(settingsWin, { wsShell: "settings-close" });
+  assert.deepEqual(calls, ["close"], "settings-close still closes the dialog");
+  send(settingsWin, { wsShell: "press" }, "http://elsewhere");
+  send({}, { wsShell: "press" });
+  assert.equal(events.length, 3, "a close, a foreign origin and an unknown frame relay nothing");
+});
+
 test("the stage dozes on away edges and unsubscribes on dispose", () => {
   const src = read("dashboard-companion-stage.js");
   assert.match(src, /C\.focus\?\.subscribe\?\.\(/);

@@ -12,7 +12,14 @@ import (
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
+
+// TestCompanionAlertAwayNodeSuite runs the rail alert pill, permission
+// posture, and browser away-detector Node suite under go test.
+func TestCompanionAlertAwayNodeSuite(t *testing.T) {
+	runNodeTestSuite(t, "testdata/companion-alert-away.test.cjs")
+}
 
 // awayFixture is an agent-mode daemon on a fixed, settable clock whose fake
 // pool hands each prompt to calls and answers with reply (or fails with err).
@@ -352,5 +359,182 @@ func TestCompanionClickOnlyGesturesNeverDirected(t *testing.T) {
 	}
 	if cmd, ok := parseCompanionReply(`{"gesture":"knock_startle","quip":"hi"}`, allowed); ok && cmd.Gesture == "knock_startle" {
 		t.Fatal("a reply naming knock_startle kept the gesture")
+	}
+	catalog.Actions = append(catalog.Actions, CompanionAction{Key: "knock_startle", Description: "glass knock"})
+	prompt := companionPromptWithCatalog(companionTriggerTurnEnd, nil, "en", allowed, catalog, "digest")
+	_, custom, ok := strings.Cut(prompt, "Custom actions")
+	if !ok {
+		t.Fatalf("no custom actions section:\n%s", prompt)
+	}
+	custom, _, _ = strings.Cut(custom, "<<<PERSONA")
+	for id := range companionClickOnlyGestures {
+		if strings.Contains(custom, id) {
+			t.Fatalf("the custom actions list offers click-only %q:\n%s", id, custom)
+		}
+	}
+	if !strings.Contains(custom, "bow_deep") {
+		t.Fatalf("the custom actions list lost bow_deep:\n%s", custom)
+	}
+}
+
+// TestCompanionOpenStreamWakesAwayGate: a shell stream opened while every
+// other stream is away has not reported, so it counts as active; the gate
+// wakes and the backoff resets. Opening one with nobody away is not activity.
+func TestCompanionOpenStreamWakesAwayGate(t *testing.T) {
+	f := newAwayFixture(t)
+	c := &f.d.director
+	token := c.openStream()
+	yes := true
+	c.reportFocus(token, "sessionone", "default", &yes)
+	c.mu.Lock()
+	c.backoffSteps = 4
+	c.mu.Unlock()
+	if away, _, _, _, _, _, _ := f.state(); !away {
+		t.Fatal("the only shell reported away but the gate is open")
+	}
+	at := f.advance(time.Minute)
+	other := c.openStream()
+	if away, _, activeAt, steps, _, _, _ := f.state(); away || !activeAt.Equal(at) || steps != 0 {
+		t.Fatalf("a new shell left away=%v active=%v steps=%d", away, activeAt, steps)
+	}
+	c.mu.Lock()
+	c.backoffSteps = 2
+	c.mu.Unlock()
+	f.advance(time.Minute)
+	third := c.openStream()
+	if away, _, activeAt, steps, _, _, _ := f.state(); away || !activeAt.Equal(at) || steps != 2 {
+		t.Fatalf("a shell opened with nobody away counted as activity: away=%v active=%v steps=%d", away, activeAt, steps)
+	}
+	c.closeStream(other)
+	c.closeStream(third)
+	if away, _, _, _, _, _, _ := f.state(); !away {
+		t.Fatal("closing the never-reporting shells left the gate open")
+	}
+}
+
+// companionQuietCall admits and charges one call at at against a 30s base
+// cooldown and returns the admission verdict and the backoff steps after it.
+func companionQuietCall(c *companionDirector, at time.Time) (string, int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	r := c.admitLocked(at, 30*time.Second, 120)
+	if r == "" {
+		c.recordLocked(at)
+		c.running = false
+	}
+	return r, c.backoffSteps
+}
+
+// awayRing pins the session rings and returns an appender that also runs the
+// daemon's ring-append hook, as a hosted slot does.
+func (f *awayFixture) awayRing(t *testing.T, sessions ...string) func(session, kind string) {
+	t.Helper()
+	for _, s := range sessions {
+		unpin := wslive.PinRing(wslive.RingDir(SessionDir(f.d.dir, s)))
+		t.Cleanup(func() { _ = unpin() })
+	}
+	return func(session, kind string) {
+		t.Helper()
+		f.advance(time.Second)
+		entry := wslive.RingEntry{Kind: kind, Text: "words"}
+		if kind == wslive.RingUser {
+			entry.Origin = wslive.OriginTerminal
+		}
+		if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.d.dir, session)), []wslive.RingEntry{entry}); err != nil {
+			t.Fatal(err)
+		}
+		f.d.directorObserveRing(session)
+	}
+}
+
+// TestCompanionUserSignalsHoldBackoffAtZero: the daemon-visible user signals
+// (the first active focus report, a user message landing in the focused
+// session's ring, a knock) each count as interaction, so calls never back
+// off while they keep coming. A later append behind the same message, or a
+// user message in an unfocused session, is not interaction.
+func TestCompanionUserSignalsHoldBackoffAtZero(t *testing.T) {
+	f := newAwayFixture(t)
+	c := &f.d.director
+	ring := f.awayRing(t, "sessionone", "sessiontwo")
+	call := func(what string, want int) {
+		t.Helper()
+		if r, steps := companionQuietCall(c, f.advance(time.Hour)); r != "" || steps != want {
+			t.Fatalf("%s: admit %q steps %d, want %d", what, r, steps, want)
+		}
+	}
+	steps := func() int {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return c.backoffSteps
+	}
+
+	call("first call", 0)
+	token := c.openStream()
+	f.advance(time.Second)
+	c.report(token, "sessionone", "default") // the first, legacy (no away field) report
+	call("after the first active focus report", 0)
+	ring("sessionone", wslive.RingUser)
+	call("after a focused user message", 0)
+	ring("sessionone", wslive.RingReply) // the counted message still sits in the tail
+	ring("sessiontwo", wslive.RingUser)
+	call("after only a reply and an unfocused user message", 1)
+	ring("sessionone", wslive.RingUser)
+	if got := steps(); got != 0 {
+		t.Fatalf("a focused user message kept %d steps", got)
+	}
+	call("after a second focused user message", 0)
+	call("a quiet call", 1)
+
+	f.advance(time.Second)
+	r := authRequest("POST", companionKnockRoute, `{"kind":"knock_startle","count":1}`)
+	r.AddCookie(authCookie(t, f.d))
+	r.Header.Set("Origin", companionTestOrigin)
+	r.Header.Set("Content-Type", "application/json")
+	if code := authServe(f.d, r).Code; code != http.StatusOK {
+		t.Fatalf("knock: %d", code)
+	}
+	if got := steps(); got != 0 {
+		t.Fatalf("a knock kept %d steps", got)
+	}
+	call("after a knock", 0)
+}
+
+// TestCompanionQuietTicksStillEscalate: with a shell reported once and the
+// focused session's ring moving only with agent output, every call is quiet:
+// the cooldown doubles 30s through 960s and holds at the 1800s cap.
+func TestCompanionQuietTicksStillEscalate(t *testing.T) {
+	f := newAwayFixture(t)
+	c := &f.d.director
+	ring := f.awayRing(t, "sessionone")
+	token := c.openStream()
+	c.report(token, "sessionone", "default")
+	ring("sessionone", wslive.RingUser)
+	at := f.advance(time.Second)
+	if r, steps := companionQuietCall(c, at); r != "" || steps != 0 {
+		t.Fatalf("first call: %q steps %d", r, steps)
+	}
+	for i, gap := range []time.Duration{30, 60, 120, 240, 480, 960, 1800, 1800} {
+		gap *= time.Second
+		ring("sessionone", wslive.RingReply)
+		ring("sessionone", wslive.RingTurn)
+		c.mu.Lock()
+		got := c.effectiveCooldownLocked(30 * time.Second)
+		c.mu.Unlock()
+		if got != gap {
+			t.Fatalf("tick %d: cooldown %v, want %v", i, got, gap)
+		}
+		if r, _ := companionQuietCall(c, at.Add(gap-time.Nanosecond)); r != "cooldown" {
+			t.Fatalf("tick %d: inside %v: %q", i, gap, r)
+		}
+		at = at.Add(gap)
+		f.mu.Lock()
+		f.now = at
+		f.mu.Unlock()
+		if r, _ := companionQuietCall(c, at); r != "" {
+			t.Fatalf("tick %d: at %v: %q", i, gap, r)
+		}
+	}
+	if _, _, _, steps, _, _, _ := f.state(); steps != companionMaxBackoffSteps {
+		t.Fatalf("steps = %d, want the cap %d", steps, companionMaxBackoffSteps)
 	}
 }

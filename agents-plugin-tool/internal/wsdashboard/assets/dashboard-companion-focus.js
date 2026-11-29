@@ -99,7 +99,9 @@
 
     doc?.addEventListener?.("visibilitychange", onVisibility);
     for (const kind of INPUTS) win?.addEventListener?.(kind, input, capture);
-    if (win !== doc) for (const kind of RELAYS) doc?.addEventListener?.(kind, input);
+    // Relays are document events with their own names, never INPUTS, so they
+    // listen on the document even when it doubles as the window.
+    for (const kind of RELAYS) doc?.addEventListener?.(kind, input);
     if (doc && !visible()) away = true;
     arm();
 
@@ -119,7 +121,7 @@
         if (timer !== null) { clearT(timer); timer = null; }
         doc?.removeEventListener?.("visibilitychange", onVisibility);
         for (const kind of INPUTS) win?.removeEventListener?.(kind, input, capture);
-        if (win !== doc) for (const kind of RELAYS) doc?.removeEventListener?.(kind, input);
+        for (const kind of RELAYS) doc?.removeEventListener?.(kind, input);
         subs.clear();
       }
     };

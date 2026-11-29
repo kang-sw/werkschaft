@@ -127,6 +127,9 @@
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
+        // The modal settings frame swallows its own input, so its presses and
+        // keys still count as presence for the companion away detector.
+        if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-navigate") {
           var dest;

@@ -236,6 +236,7 @@ func (c *companionDirector) openStream() string {
 		c.streams = map[string]companionFocus{}
 	}
 	c.streams[token] = companionFocus{}
+	c.streamOpenedLocked(c.clock())
 	return token
 }
 
@@ -355,6 +356,7 @@ func (d *Daemon) directorObserveRing(replyID string) {
 	if !d.directorActive() {
 		return
 	}
+	d.directorUserRing(replyID)
 	c := &d.director
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -986,7 +988,7 @@ func companionPromptWithCatalog(kind string, persona *CompanionPersona, lang str
 	if catalog != nil && len(catalog.Actions) > 0 {
 		b.WriteString("\nCustom actions (usable as gesture IDs):\n")
 		for _, act := range catalog.Actions {
-			if act.Key == "" {
+			if act.Key == "" || companionClickOnlyGestures[act.Key] {
 				continue
 			}
 			desc := companionCut(companionQuote(act.Description), 80)
