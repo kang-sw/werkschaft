@@ -333,6 +333,22 @@
     ui.railFootR.textContent = tr("js.companion.rig_studio.rail_foot_exposed", exposedN);
   }
 
+  function resetSentinelToBuiltin(item) {
+    if (!item) return;
+    item.saved = false;
+    item.kind = "builtin";
+    item.file = "";
+    item.description = "";
+    item.expression = "";
+    item.prop = "";
+    item.expose_to_agent = false;
+    item.loop = !!SENTINEL_DEFAULTS[item.key]?.loop;
+    item.duration_s = 1.4;
+    item.rawEntry = null;
+    item.clip = null;
+    item.vrmaBuffer = null;
+  }
+
   function createNewActionClip() {
     let idx = customActionsList().length + 1;
     let key = "custom_action_" + idx;
@@ -355,9 +371,14 @@
       dirty: true
     };
     history.beginTx({ kind: "item", key });
-    state.items.set(key, item);
-    history.syncItemDirty(item);
-    history.commitTx({ nextKey: key, selectedKey: key, selectedKfIdx: 0 });
+    try {
+      state.items.set(key, item);
+      history.syncItemDirty(item);
+      history.commitTx({ nextKey: key, selectedKey: key, selectedKfIdx: 0 });
+    } catch (err) {
+      history.cancelTx();
+      throw err;
+    }
     selectClip(key);
     showToast(tr("js.companion.rig_studio.toast.new_clip", key));
   }
@@ -657,14 +678,19 @@
       disc.addEventListener("click", () => {
         const key = item.key;
         history.beginTx({ kind: "item", key });
-        if (item.isSentinel) {
-          item.kind = "builtin"; item.clip = null;
-          history.syncItemDirty(item);
-        } else {
-          state.items.delete(key);
-          state.selectedKey = "idle";
+        try {
+          if (item.isSentinel) {
+            resetSentinelToBuiltin(item);
+            history.syncItemDirty(item);
+          } else {
+            state.items.delete(key);
+            state.selectedKey = "idle";
+          }
+          history.commitTx({ nextKey: key, selectedKey: state.selectedKey, selectedKfIdx: 0 });
+        } catch (err) {
+          history.cancelTx();
+          throw err;
         }
-        history.commitTx({ nextKey: key, selectedKey: state.selectedKey, selectedKfIdx: 0 });
         renderRail(); renderTimeline(); S.renderInspector?.(); S.renderExpoStrip?.(); syncTopBar(); evaluateCurrentPose();
       });
       ui.inspHead.appendChild(disc);
@@ -696,6 +722,7 @@
     evaluateCurrentPose,
     renderPackMenu,
     renderRail,
+    resetSentinelToBuiltin,
     createNewActionClip,
     selectClip,
     setPlaying,

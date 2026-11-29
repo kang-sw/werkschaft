@@ -146,6 +146,12 @@
     const kf = ensureKf(item);
     if (!kf) return;
     const itemTx = () => ({ kind: "item", key: item.key });
+    const markItemEdited = () => {
+      const was = item.dirty;
+      history.syncItemDirty(item);
+      if (item.dirty !== was) syncTopBar();
+      evaluateCurrentPose();
+    };
 
     // 1. Keyframe label & easing
     {
@@ -190,7 +196,7 @@
         ["lean_deg", "Lean", -20, 20], ["turn_deg", "Turn", -30, 30]
       ]) {
         sec.appendChild(makeSlider(lbl, kf.head[k] || 0, lo, hi, 1, "°", v => {
-          kf.head[k] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          kf.head[k] = v; markItemEdited();
         }, { liveKey: "head." + k, registerLive, txSlice: itemTx }));
       }
       ui.inspBody.appendChild(sec);
@@ -219,12 +225,12 @@
       if (!Array.isArray(hand.pole)) hand.pole = [state.handSide === "left" ? 0.3 : -0.3, -0.4, -0.85];
       ["X", "Y", "Z"].forEach((ax, i) => {
         sec.appendChild(makeSlider("IK " + ax, hand.ik[i], -1.2, 1.2, 0.01, "", v => {
-          hand.ik[i] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          hand.ik[i] = v; markItemEdited();
         }, { liveKey: "ik." + i, registerLive, txSlice: itemTx }));
       });
       ["X", "Y", "Z"].forEach((ax, i) => {
         sec.appendChild(makeSlider("Pole " + ax, hand.pole[i], -1, 1, 0.05, "", v => {
-          hand.pole[i] = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          hand.pole[i] = v; markItemEdited();
         }, { liveKey: "pole." + i, registerLive, txSlice: itemTx }));
       });
       ui.inspBody.appendChild(sec);
@@ -276,13 +282,13 @@
           const wVal = Number.isFinite(spec.weight) ? spec.weight : 1;
           const off = Array.isArray(spec.offset) ? spec.offset : [0, 0, 0];
           body.appendChild(makeSlider("Weight", wVal, 0, 1, 0.05, "", v => {
-            kf.target_attach[slot].weight = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+            kf.target_attach[slot].weight = v; markItemEdited();
           }, { txSlice: itemTx }));
           ["Off X", "Off Y", "Off Z"].forEach((lbl, i) => {
             body.appendChild(makeSlider(lbl, off[i] || 0, -0.5, 0.5, 0.01, "m", v => {
               if (!Array.isArray(kf.target_attach[slot].offset)) kf.target_attach[slot].offset = [0, 0, 0];
               kf.target_attach[slot].offset[i] = v;
-              history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+              markItemEdited();
             }, { txSlice: itemTx }));
           });
           card.appendChild(body);
@@ -314,10 +320,10 @@
       }
       sec.appendChild(chips);
       sec.appendChild(makeSlider("ThumbOpp", resolved.thumb_opp, -0.5, 1.5, 0.05, "", v => {
-        hand.fingers.thumb_opp = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        hand.fingers.thumb_opp = v; markItemEdited();
       }, { txSlice: itemTx }));
       sec.appendChild(makeSlider("Spread", resolved.spread, -0.3, 0.5, 0.02, "", v => {
-        hand.fingers.spread = v; history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+        hand.fingers.spread = v; markItemEdited();
       }, { txSlice: itemTx }));
       FINGER_DIGIT_LABELS.forEach((digit, dIdx) => {
         const avg = (resolved.curl[dIdx * 3] + resolved.curl[dIdx * 3 + 1] + resolved.curl[dIdx * 3 + 2]) / 3;
@@ -329,7 +335,7 @@
           nextCurl[dIdx * 3 + 1] = Number(Math.min(1.8, v * 1.05).toFixed(2));
           nextCurl[dIdx * 3 + 2] = Number(Math.min(1.8, v * 0.65).toFixed(2));
           hand.fingers.curl = nextCurl;
-          history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          markItemEdited();
         }, { txSlice: itemTx }));
       });
       ui.inspBody.appendChild(sec);
@@ -359,7 +365,7 @@
         sec.appendChild(makeSlider(k, v, 0, 1, 0.05, "", nv => {
           if (nv <= 0.001) delete kf.expression[k];
           else kf.expression[k] = nv;
-          history.syncItemDirty(item); syncTopBar(); evaluateCurrentPose();
+          markItemEdited();
         }, { txSlice: itemTx }));
       }
       ui.inspBody.appendChild(sec);
@@ -382,9 +388,10 @@
     if (!Array.isArray(cal.rotation_deg)) cal.rotation_deg = [0, 0, 0];
     const calTx = () => ({ kind: "calibration" });
     const onCal = () => {
+      const wasDirty = state.calibrationDirty;
       history.syncCalibrationDirty();
       S.stage?.setCalibration(state.calibration);
-      syncTopBar();
+      if (state.calibrationDirty !== wasDirty) syncTopBar();
       evaluateCurrentPose();
     };
     ["Off X", "Off Y", "Off Z"].forEach((lbl, i) => {
@@ -453,14 +460,19 @@
           kerr.hidden = true;
           const prevKey = item.key;
           history.beginTx({ kind: "item", key: prevKey });
-          state.items.delete(prevKey);
-          item.key = next;
-          item.file = "clips/" + next + ".clip.json";
-          if (item.clip) item.clip.key = next;
-          state.items.set(next, item);
-          state.selectedKey = next;
-          history.syncItemDirty(item);
-          history.commitTx({ nextKey: next, selectedKey: next });
+          try {
+            state.items.delete(prevKey);
+            item.key = next;
+            item.file = "clips/" + next + ".clip.json";
+            if (item.clip) item.clip.key = next;
+            state.items.set(next, item);
+            state.selectedKey = next;
+            history.syncItemDirty(item);
+            history.commitTx({ nextKey: next, selectedKey: next });
+          } catch (err) {
+            history.cancelTx();
+            throw err;
+          }
           renderRail(); renderInspector(); renderExpoStrip(); syncTopBar();
         });
         kf.append(kinp, kerr);

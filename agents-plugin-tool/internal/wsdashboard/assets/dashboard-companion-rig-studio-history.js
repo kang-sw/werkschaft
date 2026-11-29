@@ -35,6 +35,150 @@
     };
   }
 
+  function num(v, fb) {
+    return Number.isFinite(v) ? v : fb;
+  }
+
+  function canonicalizeVec3(arr, def) {
+    return [
+      num(arr?.[0], def[0]),
+      num(arr?.[1], def[1]),
+      num(arr?.[2], def[2])
+    ];
+  }
+
+  function canonicalizePlainObj(obj) {
+    if (!obj || typeof obj !== "object") return obj;
+    if (Array.isArray(obj)) return obj.map(canonicalizePlainObj);
+    const out = {};
+    for (const k of Object.keys(obj).sort()) {
+      if (obj[k] !== undefined) out[k] = canonicalizePlainObj(obj[k]);
+    }
+    return out;
+  }
+
+  function canonicalizeHand(hand, side) {
+    const defIk = side === "left" ? [0.38, -0.42, 0.28] : [-0.38, -0.42, 0.28];
+    const defPole = side === "left" ? [0.3, -0.4, -0.85] : [-0.3, -0.4, -0.85];
+    const src = hand && typeof hand === "object" ? hand : {};
+    const out = {};
+    for (const k of Object.keys(src).sort()) {
+      if (k !== "ik" && k !== "pole" && k !== "fingers" && src[k] !== undefined) {
+        out[k] = canonicalizePlainObj(src[k]);
+      }
+    }
+    out.ik = Array.isArray(src.ik) ? canonicalizeVec3(src.ik, defIk) : defIk;
+    out.pole = Array.isArray(src.pole) ? canonicalizeVec3(src.pole, defPole) : defPole;
+    out.fingers = src.fingers && typeof src.fingers === "object"
+      ? canonicalizePlainObj(src.fingers)
+      : { preset: "relaxed" };
+    return out;
+  }
+
+  function canonicalizeKeyframe(kf) {
+    if (!kf || typeof kf !== "object") return null;
+    const out = {};
+    for (const k of Object.keys(kf).sort()) {
+      if (k !== "head" && k !== "hands" && k !== "expression" && k !== "target_attach" && kf[k] !== undefined) {
+        out[k] = canonicalizePlainObj(kf[k]);
+      }
+    }
+    const h = kf.head && typeof kf.head === "object" ? kf.head : {};
+    const head = {};
+    for (const k of Object.keys(h).sort()) {
+      if (k !== "yaw_deg" && k !== "pitch_deg" && k !== "roll_deg" && k !== "lean_deg" && k !== "turn_deg" && h[k] !== undefined) {
+        head[k] = canonicalizePlainObj(h[k]);
+      }
+    }
+    head.lean_deg = num(h.lean_deg, 0);
+    head.pitch_deg = num(h.pitch_deg, 0);
+    head.roll_deg = num(h.roll_deg, 0);
+    head.turn_deg = num(h.turn_deg, 0);
+    head.yaw_deg = num(h.yaw_deg, 0);
+    out.head = head;
+
+    const hands = {};
+    const srcHands = kf.hands && typeof kf.hands === "object" ? kf.hands : {};
+    for (const k of Object.keys(srcHands).sort()) {
+      if (k !== "left" && k !== "right" && srcHands[k] !== undefined) {
+        hands[k] = canonicalizePlainObj(srcHands[k]);
+      }
+    }
+    hands.left = canonicalizeHand(srcHands.left, "left");
+    hands.right = canonicalizeHand(srcHands.right, "right");
+    out.hands = hands;
+
+    const expr = {};
+    if (kf.expression && typeof kf.expression === "object") {
+      for (const k of Object.keys(kf.expression).sort()) {
+        const v = Number(kf.expression[k]);
+        if (Number.isFinite(v) && v > 0.001) expr[k] = v;
+      }
+    }
+    out.expression = expr;
+
+    if (kf.target_attach && typeof kf.target_attach === "object") {
+      const ta = {};
+      for (const k of Object.keys(kf.target_attach).sort()) {
+        const spec = kf.target_attach[k];
+        if (spec && spec.space && spec.space !== "free") ta[k] = canonicalizePlainObj(spec);
+      }
+      if (Object.keys(ta).length) out.target_attach = ta;
+    }
+    return out;
+  }
+
+  function canonicalizeClip(clip) {
+    if (!clip || typeof clip !== "object") return null;
+    const out = {};
+    for (const k of Object.keys(clip).sort()) {
+      if (k !== "keyframes" && clip[k] !== undefined) out[k] = canonicalizePlainObj(clip[k]);
+    }
+    if (Array.isArray(clip.keyframes)) {
+      out.keyframes = clip.keyframes.map(canonicalizeKeyframe);
+    }
+    return out;
+  }
+
+  function isDefaultPropCal(p) {
+    if (!p || typeof p !== "object") return true;
+    for (const k of Object.keys(p)) {
+      if (k !== "offset" && k !== "rotation_deg" && k !== "scale" && p[k] !== undefined) return false;
+    }
+    const off = canonicalizeVec3(p.offset, [0, 0, 0]);
+    const rot = canonicalizeVec3(p.rotation_deg, [0, 0, 0]);
+    const sc = num(p.scale, 1);
+    return off[0] === 0 && off[1] === 0 && off[2] === 0 &&
+      rot[0] === 0 && rot[1] === 0 && rot[2] === 0 && sc === 1;
+  }
+
+  function canonicalizeCalibration(cal) {
+    const src = cal && typeof cal === "object" ? cal : {};
+    const out = {};
+    for (const k of Object.keys(src).sort()) {
+      if (k !== "props" && src[k] !== undefined) out[k] = canonicalizePlainObj(src[k]);
+    }
+    const props = {};
+    if (src.props && typeof src.props === "object") {
+      for (const pid of Object.keys(src.props).sort()) {
+        const p = src.props[pid];
+        if (isDefaultPropCal(p)) continue;
+        const cp = {};
+        for (const k of Object.keys(p).sort()) {
+          if (k !== "offset" && k !== "rotation_deg" && k !== "scale" && p[k] !== undefined) {
+            cp[k] = canonicalizePlainObj(p[k]);
+          }
+        }
+        cp.offset = canonicalizeVec3(p.offset, [0, 0, 0]);
+        cp.rotation_deg = canonicalizeVec3(p.rotation_deg, [0, 0, 0]);
+        cp.scale = num(p.scale, 1);
+        props[pid] = cp;
+      }
+    }
+    out.props = props;
+    return out;
+  }
+
   function serializeItem(item) {
     if (!item || typeof item !== "object") return "null";
     return JSON.stringify({
@@ -49,8 +193,7 @@
       expose_to_agent: !!item.expose_to_agent,
       loop: !!item.loop,
       duration_s: Number.isFinite(item.duration_s) ? item.duration_s : null,
-      rawEntry: item.rawEntry || null,
-      clip: item.clip || null
+      clip: canonicalizeClip(item.clip)
     });
   }
 
@@ -59,7 +202,7 @@
   }
 
   function serializeCalibration(cal) {
-    return JSON.stringify(cal && typeof cal === "object" ? cal : { props: {} });
+    return JSON.stringify(canonicalizeCalibration(cal));
   }
 
   function createHistoryManager(opts) {
@@ -90,10 +233,28 @@
       });
     }
 
+    function fenceSavedItemHistory(key) {
+      if (!key) return;
+      const isUnsafeAcrossSave = e => {
+        if (e.kind !== "item") return false;
+        if (e.beforeKey !== key && e.afterKey !== key) return false;
+        if (!e.beforeSnap || !e.afterSnap) return true;
+        if (e.beforeKey !== e.afterKey) return true;
+        if (e.beforeSnap.kind === "builtin" || e.afterSnap.kind === "builtin") return true;
+        return false;
+      };
+      for (let i = undoStack.length - 1; i >= 0; i--) if (isUnsafeAcrossSave(undoStack[i])) undoStack.splice(i, 1);
+      for (let i = redoStack.length - 1; i >= 0; i--) if (isUnsafeAcrossSave(redoStack[i])) redoStack.splice(i, 1);
+    }
+
     function recordSavedItem(item) {
       if (!item || !item.key) return;
       savedItems.set(item.key, serializeItem(item));
       item.dirty = false;
+      if (item.saved) {
+        fenceSavedItemHistory(item.key);
+        notify();
+      }
     }
 
     function removeSavedItem(key) {
@@ -118,11 +279,21 @@
 
     function syncItemDirty(item) {
       if (!item) return false;
+      // Avoid synchronous JSON.stringify on every pointermove during active
+      // gesture drags (gizmo/slider); exact savedJson equality is reconciled on commitTx.
+      if (activeTx && !activeTx.debounced && activeTx.kind === "item" && activeTx.key === item.key) {
+        item.dirty = true;
+        return true;
+      }
       item.dirty = isItemDirty(item);
       return item.dirty;
     }
 
     function syncCalibrationDirty() {
+      if (activeTx && !activeTx.debounced && activeTx.kind === "calibration") {
+        setCalibrationDirty?.(true);
+        return true;
+      }
       const d = isCalibrationDirty(getCalibration());
       setCalibrationDirty?.(d);
       return d;
@@ -208,11 +379,9 @@
 
     function beginTx(meta) {
       if (!meta || (meta.kind !== "item" && meta.kind !== "calibration")) return false;
-      if (activeTx && activeTx.debounced) {
-        commitTx();
-      } else if (activeTx) {
-        return false;
-      }
+      // Finalize any prior pending transaction (debounced or leaked gesture) so a
+      // detached slider or thrown handler can never permanently lock out history.
+      if (activeTx) commitTx();
       const key = meta.kind === "item" ? String(meta.key || "") : "";
       const cur = snapshotCurrentSlice(meta.kind, key);
       const sel = getSelection();
@@ -294,6 +463,19 @@
       }
 
       const items = getItems();
+      const liveTarget = targetKey ? items.get(targetKey) : null;
+      const liveOther = otherKey && otherKey !== targetKey ? items.get(otherKey) : null;
+
+      // Never locally delete, rename, or revert to builtin an item already persisted on the server.
+      if (liveOther && liveOther.saved) {
+        syncItemDirty(liveOther);
+        return { kind: "item", key: otherKey, selection: targetSel };
+      }
+      if (liveTarget && liveTarget.saved && (!targetSnap || targetSnap.kind === "builtin")) {
+        syncItemDirty(liveTarget);
+        return { kind: "item", key: targetKey, selection: targetSel };
+      }
+
       if (otherKey && otherKey !== targetKey) {
         items.delete(otherKey);
       }
@@ -301,6 +483,12 @@
         if (targetKey) items.delete(targetKey);
       } else {
         const restored = cloneItemSlice(targetSnap);
+        if (liveTarget && liveTarget.saved) {
+          restored.saved = true;
+          restored.rawEntry = liveTarget.rawEntry ? cloneJson(liveTarget.rawEntry) : null;
+          restored.file = liveTarget.file || restored.file;
+          if (!restored.vrmaBuffer && liveTarget.vrmaBuffer) restored.vrmaBuffer = liveTarget.vrmaBuffer;
+        }
         syncItemDirty(restored);
         items.set(targetKey, restored);
       }
@@ -383,6 +571,7 @@
       canUndo: () => undoStack.length > 0 || !!(activeTx && activeTx.debounced),
       canRedo: () => redoStack.length > 0,
       isTxActive: () => !!activeTx,
+      isGestureTxActive: () => !!(activeTx && !activeTx.debounced),
       getDebugState: () => ({
         undoCount: undoStack.length,
         redoCount: redoStack.length,

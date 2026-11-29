@@ -104,6 +104,7 @@
     let renderCount = 0;
     let disposed = false;
     let gizmoDragging = false;
+    let lastHoverAxis = null;
     let resizeObserver = null;
     let vrmLoadToken = 0;
     let vrmaLoadToken = 0;
@@ -270,6 +271,10 @@
         handleTransformDrag();
         requestRender();
       });
+      transform.addEventListener("change", () => {
+        if (gizmoDragging || inLoop || !transform?.object) return;
+        requestRender();
+      });
       // Three.js r169+ exposes TransformControls.getHelper() for scene attachment.
       const tcRoot = typeof transform.getHelper === "function" ? transform.getHelper() : transform;
       scene.add(tcRoot);
@@ -295,6 +300,8 @@
       scene.add(gizmos.group);
 
       canvas.addEventListener("pointerdown", onCanvasPointerDown);
+      canvas.addEventListener("pointermove", onCanvasPointerMove);
+      canvas.addEventListener("pointerleave", onCanvasPointerLeave);
       if (typeof ResizeObserver === "function") {
         resizeObserver = new ResizeObserver(entries => resize(entries && entries[0]));
         resizeObserver.observe(viewportEl);
@@ -308,6 +315,22 @@
     function onVisibilityChange() {
       if (document.hidden) stopLoop();
       else requestRender();
+    }
+
+    function onCanvasPointerMove() {
+      if (!transform || !transform.object || gizmoDragging || isPlaying) return;
+      const ax = transform.axis || null;
+      if (ax !== lastHoverAxis) {
+        lastHoverAxis = ax;
+        requestRender();
+      }
+    }
+
+    function onCanvasPointerLeave() {
+      if (lastHoverAxis !== null) {
+        lastHoverAxis = null;
+        requestRender();
+      }
     }
 
     function onCanvasPointerDown(ev) {
@@ -1192,6 +1215,8 @@
         resizeObserver?.disconnect?.();
         document.removeEventListener("visibilitychange", onVisibilityChange);
         canvas?.removeEventListener("pointerdown", onCanvasPointerDown);
+        canvas?.removeEventListener("pointermove", onCanvasPointerMove);
+        canvas?.removeEventListener("pointerleave", onCanvasPointerLeave);
         disposeVrmOnly();
         props?.dispose?.();
         studioLighting?.dispose?.();

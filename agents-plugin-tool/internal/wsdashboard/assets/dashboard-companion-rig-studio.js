@@ -48,6 +48,7 @@
     renderTimeline,
     updateTimelineTimeReadout,
     ensureKf,
+    resetSentinelToBuiltin,
     renderInspector,
     syncInspectorValues,
     renderExpoStrip
@@ -70,12 +71,33 @@
     if (!target || typeof target !== "object") return false;
     if (target.isContentEditable) return true;
     const tag = String(target.tagName || "").toUpperCase();
-    if (tag === "TEXTAREA") return true;
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
     if (tag === "INPUT") {
       const type = String(target.type || "text").toLowerCase();
       return type !== "range" && type !== "checkbox" && type !== "radio" && type !== "button" && type !== "submit";
     }
     return false;
+  }
+
+  function inferItemPropId(item, kfIdx) {
+    if (item?.prop === "laptop" || item?.prop === "smartphone") return item.prop;
+    if (item?.clip?.prop?.id === "laptop" || item?.clip?.prop?.id === "smartphone") return item.clip.prop.id;
+    const kf = item?.clip?.keyframes?.[kfIdx] || item?.clip?.keyframes?.[0];
+    const ta = kf?.target_attach;
+    if (ta && typeof ta === "object") {
+      for (const spec of Object.values(ta)) {
+        const sp = String(spec?.space || "");
+        if (sp.startsWith("prop:smartphone")) return "smartphone";
+        if (sp.startsWith("prop:laptop")) return "laptop";
+      }
+    }
+    return "";
+  }
+
+  function syncStageProp(propId) {
+    state.propId = propId === "laptop" || propId === "smartphone" ? propId : "none";
+    for (const b of ui.segProp.querySelectorAll("button")) b.classList.toggle("on", b.dataset.prop === state.propId);
+    stage?.setProp(state.propId);
   }
 
   function applyHistoryStep(dir) {
@@ -85,6 +107,10 @@
     if (!res) return false;
     if (res.kind === "calibration") {
       stage?.setCalibration(state.calibration);
+      if (state.inspectorTab === "rig") renderInspector();
+      syncTopBar();
+      evaluateCurrentPose();
+      return true;
     }
     const wantKey = res.selection?.selectedKey || res.key || state.selectedKey || "idle";
     if (wantKey && state.items.has(wantKey)) state.selectedKey = wantKey;
@@ -94,7 +120,11 @@
     if (prevKey !== state.selectedKey) {
       setPlaying(false);
       if (item?.kind !== "vrma") stage?.stopVrma();
-      else if (item.vrmaBuffer) stage?.loadVrmaBuffer(item.vrmaBuffer, !!item.loop);
+      else if (item.vrmaBuffer && stage) {
+        Promise.resolve(stage.loadVrmaBuffer(item.vrmaBuffer, !!item.loop)).catch(err => {
+          showBanner(err?.message || tr("js.companion.rig_studio.err.load_clip", item.key), { error: true });
+        });
+      }
     }
     if (item?.kind === "clip" && item.clip?.keyframes?.length) {
       const wantKf = Number.isInteger(res.selection?.selectedKfIdx) ? res.selection.selectedKfIdx : state.selectedKfIdx;
@@ -104,6 +134,8 @@
     } else {
       state.selectedKfIdx = 0;
     }
+    const wantProp = inferItemPropId(item, state.selectedKfIdx);
+    syncStageProp(wantProp || state.propId);
     if (item?.kind === "vrma") stage?.setVrmaLoop?.(!!item.loop);
     renderRail();
     renderTimeline();
@@ -210,7 +242,8 @@
       if (data?.pack) state.packInfo = data.pack;
       history.pruneKey(item.key);
       if (item.isSentinel) {
-        item.saved = false; item.dirty = false; item.kind = "builtin"; item.clip = null; item.vrmaBuffer = null;
+        resetSentinelToBuiltin(item);
+        item.dirty = false;
         history.recordSavedItem(item);
       } else {
         state.items.delete(item.key);
@@ -400,9 +433,10 @@
             if (!state.calibration.props) state.calibration.props = {};
             if (!state.calibration.props[ev.propId]) state.calibration.props[ev.propId] = { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 };
             state.calibration.props[ev.propId].offset = ev.offset;
+            const wasDirty = state.calibrationDirty;
             history.syncCalibrationDirty();
             stage.setCalibration(state.calibration);
-            syncTopBar();
+            if (state.calibrationDirty !== wasDirty) syncTopBar();
             evaluateCurrentPose();
             scheduleInspectorSync();
             return;
@@ -413,8 +447,9 @@
           if (ev.kind === "ik") kf.hands[ev.side].ik = ev.value;
           else if (ev.kind === "pole") kf.hands[ev.side].pole = ev.value;
           else if (ev.kind === "look") { kf.head.yaw_deg = ev.value.yaw_deg; kf.head.pitch_deg = ev.value.pitch_deg; }
+          const wasDirty = item.dirty;
           history.syncItemDirty(item);
-          syncTopBar();
+          if (item.dirty !== wasDirty) syncTopBar();
           evaluateCurrentPose();
           scheduleInspectorSync();
         },
@@ -549,15 +584,20 @@
       const sample = C.vrmClip.sampleClip(item.clip, state.playTime, { loop: !!item.loop });
       let res = null;
       history.beginTx({ kind: "item", key: item.key });
-      res = addKeyframeSnapshot(item.clip, state.playTime, sample);
-      if (!res.ok) {
+      try {
+        res = addKeyframeSnapshot(item.clip, state.playTime, sample);
+        if (!res.ok) {
+          history.cancelTx();
+          showToast(tr("js.companion.rig_studio.err.max_kf"));
+          return;
+        }
+        state.selectedKfIdx = res.index;
+        history.syncItemDirty(item);
+        history.commitTx({ nextKey: item.key, selectedKey: item.key, selectedKfIdx: res.index });
+      } catch (err) {
         history.cancelTx();
-        showToast(tr("js.companion.rig_studio.err.max_kf"));
-        return;
+        throw err;
       }
-      state.selectedKfIdx = res.index;
-      history.syncItemDirty(item);
-      history.commitTx({ nextKey: item.key, selectedKey: item.key, selectedKfIdx: res.index });
       renderTimeline(); renderInspector(); syncTopBar(); evaluateCurrentPose();
     });
 
@@ -596,6 +636,7 @@
     document.addEventListener("keydown", ev => {
       if (state.saving || !state.packInfo || !ui.errorSec.hidden) return;
       if (!ui.exportScrim.hidden || !ui.importScrim.hidden) return;
+      if (history.isGestureTxActive?.()) return;
       if (ev.altKey) return;
       const mod = ev.metaKey || ev.ctrlKey;
       if (!mod) return;
