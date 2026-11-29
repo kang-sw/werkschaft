@@ -443,6 +443,7 @@ test("rigStudioStage guards VRMA async race, advances VRMA playhead, auto-stops 
         vrmRuntimeLoader: async () => fakeRuntime,
         vrmStudio: {
           createStudioLighting: () => ({ applyTheme() {}, attachPropEnvironment() {}, dispose() {} }),
+          measureBust: () => ({ headY: 1.45, headZ: 0, chestY: 1.18, centerX: 0, bustSpan: 0.27 }),
           solveBustFraming: () => ({ targetY: 1.35, frameHeight: 0.9, headroomRatio: 0.12, dist: 1.8, limitedBy: "height" })
         }
       }

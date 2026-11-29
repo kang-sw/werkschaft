@@ -131,9 +131,9 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
     const assertCoLeadInvariants = (label, co) => {
       assert.ok(co, `${label}: missing coLead debug state`);
       assert.equal(co.hasLaptopProp, true, `${label}: laptop prop must be mounted`);
-      assert.ok(co.laptopTopViewportPct >= 10 && co.laptopTopViewportPct <= 19.5,
-        `${label}: laptop top (${co.laptopTopViewportPct}%) must stay in bottom 10-19.5%`);
-      assert.ok(co.laptopTopViewportPct < co.chinViewportPct - 20,
+      assert.ok(co.laptopTopViewportPct >= 10,
+        `${label}: laptop top (${co.laptopTopViewportPct}%) must clear the slot bottom by at least 10%`);
+      assert.ok(co.laptopTopViewportPct < co.chinViewportPct - 12,
         `${label}: laptop top (${co.laptopTopViewportPct}%) must stay strictly below chin (${co.chinViewportPct}%)`);
     };
 

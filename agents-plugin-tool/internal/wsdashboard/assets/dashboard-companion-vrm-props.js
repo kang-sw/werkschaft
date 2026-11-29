@@ -12,6 +12,41 @@
   const DEG = Math.PI / 180;
   const DEFAULT_ACCENT = "#7aa2ff";
   const LID_TILT_RAD = 11 * DEG;
+  const LAPTOP_WORLD_SCALE = 0.30;
+  const KEYBOARD_Y = -0.32;
+  const KEYBOARD_Z = -0.22;
+  const lidCos = Math.cos(LID_TILT_RAD), lidSin = Math.sin(LID_TILT_RAD);
+  const keyboardOffsetY = KEYBOARD_Y * lidCos - KEYBOARD_Z * lidSin;
+  const keyboardOffsetZ = KEYBOARD_Y * lidSin + KEYBOARD_Z * lidCos;
+  const lidTopOffsetY = 0.316 * lidCos + 0.013 * lidSin;
+  const lidTopOffsetZ = 0.316 * lidSin + 0.013 * lidCos;
+  const deckTop = 0.0065;
+  const deckUnderside = 0.0335;
+  const deckFront = 0.218;
+
+  function solveTypingProp(framing) {
+    const { headY, chestY, bustSpan, elbowY } = framing;
+    if (framing.bustOnly || !Number.isFinite(elbowY) || !Number.isFinite(headY) ||
+        !Number.isFinite(chestY) || !Number.isFinite(bustSpan)) return null;
+    const elbowZ = Number.isFinite(framing.elbowZ) ? framing.elbowZ :
+      Number.isFinite(framing.headZ) ? framing.headZ : 0;
+    const reach = Number.isFinite(framing.armChainLen) && framing.armChainLen > 0 ? framing.armChainLen : bustSpan * 1.9;
+    const armLen = Math.max(0.04, reach);
+    const handY = Number.isFinite(framing.handY) ? framing.handY : elbowY - armLen * 0.18;
+    const handZ = Number.isFinite(framing.handZ) ? framing.handZ : elbowZ + armLen * 0.5;
+    const keyboardY = elbowY + clamp(handY - elbowY, -armLen * 0.48, armLen * 0.12) - armLen * 0.026;
+    const keyboardZ = elbowZ + clamp(handZ - elbowZ, -armLen * 0.12, armLen * 0.78);
+    const scale = LAPTOP_WORLD_SCALE;
+    return {
+      scale, keyboardY, keyboardZ,
+      y: keyboardY - keyboardOffsetY * scale,
+      z: keyboardZ - keyboardOffsetZ * scale,
+      deckY: keyboardY - deckTop * scale,
+      bottomY: keyboardY - deckUnderside * scale,
+      frontZ: keyboardZ + deckFront * scale
+    };
+  }
+
   // The palm frame starts at the knuckle/wrist plane. Give the thenar pad and
   // loose cuffs room below the entire tilted handset, including its camera.
   const GRIP_PALM_DEPTH = 0.774;
@@ -134,6 +169,7 @@
 
     let laptopGroup = null;
     let lidMesh = null;
+    let deskPlaneY = null;
     let phoneGroup = null;
     let phoneScreenMesh = null;
     let phoneBuzzGlowMesh = null;
@@ -155,7 +191,7 @@
 
     let lastFraming = null;
     let basePos = { x: 0, y: 0, z: 0 };
-    let baseScale = 0.4;
+    const baseScale = LAPTOP_WORLD_SCALE;
     let baseVisH = 0.85;
     let baseVisHalfW = 0.45;
     let phoneBasePos = { x: 0.25, y: 0, z: 0 };
@@ -172,6 +208,8 @@
     let lidTopWorldY = 0;
     let lidTopWorldZ = 0;
     let lidTopViewportPct = 0;
+    let elbowViewportPct = null;
+    let keyboardBaseViewportPct = null;
     let chinViewportPct = 0;
     let headViewportPct = 0;
     let screenGlow = 0.13;
@@ -379,7 +417,7 @@
         if (anchor === "screen") v.set(0, 0, 0.016);
         else v.set(0, 0, 0);
       } else {
-        if (anchor === "keyboard") v.set(0, -0.32, -0.22);
+        if (anchor === "keyboard") v.set(0, KEYBOARD_Y, KEYBOARD_Z);
         else v.set(0, 0, -0.02);
       }
       group.updateMatrixWorld?.(true);
@@ -434,7 +472,7 @@
 
       // Co-lead laptop: three lid slabs (children[0..2]) + chassis groups; the
       // seeded look picks the visible one and paints the shared lid canvas.
-      laptopModel = M.buildLaptopModel(THREE, kit);
+      laptopModel = M.buildLaptopModel(THREE, kit, LID_TILT_RAD, KEYBOARD_Y, KEYBOARD_Z);
       laptopGroup = laptopModel.group;
       lidMesh = laptopModel.lid;
       laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
@@ -492,7 +530,7 @@
         gripBasis.makeBasis(gripAxisX, gripAxisY, gripAxisZ);
         gripQuat.setFromRotationMatrix(gripBasis).multiply(right ? rightGripRotation : leftGripRotation);
         const scale = palmFrame.length * GRIP_SCALE * calibration.smartphone.scale;
-        const blendedScale = lerp(deskScale, scale, holdBlend);
+        const blendedScale = (1 - holdBlend) * deskScale + holdBlend * scale;
         phoneGroup.scale.setScalar(blendedScale);
         const lift = palmFrame.width * GRIP_PALM_DEPTH + gripPhoneDepth * scale;
         const across = palmFrame.length * (right ? -0.312 : 0.312);
@@ -555,56 +593,46 @@
 
       const headY = Number.isFinite(lastFraming.headY) ? lastFraming.headY : 1.45;
       const chestY = Number.isFinite(lastFraming.chestY) ? lastFraming.chestY : 1.18;
-      const bustSpan = Math.max(0.18, Number.isFinite(lastFraming.bustSpan) ? lastFraming.bustSpan : (headY - chestY));
+      const bustSpan = Math.max(0.04, Number.isFinite(lastFraming.bustSpan) ? lastFraming.bustSpan : (headY - chestY));
       const targetY = Number.isFinite(lastFraming.targetY) ? lastFraming.targetY : 1.38;
-      const headZ = Number.isFinite(lastFraming.headZ) ? lastFraming.headZ : 0;
-      const centerX = Number.isFinite(lastFraming.centerX) ? lastFraming.centerX : 0;
+      const headZ = lastFraming.headZ || 0;
+      const centerX = lastFraming.centerX || 0;
       const camZ = Number.isFinite(cam.position?.z) ? cam.position.z : (lastFraming.cameraZ || 1.85);
       const camY = Number.isFinite(cam.position?.y) ? cam.position.y : targetY;
-      const camDist = Math.max(0.35, camZ - headZ);
+      const camDist = Math.max(0.04, camZ - headZ);
+      const tanHalf = Math.tan((cam.fov || 26) * DEG * 0.5);
+      const aspect = Math.max(0.45, cam.aspect || 1.4);
 
-      const laptopZ = headZ + clamp(bustSpan * 1.56, 0.38, Math.min(0.58, camDist * 0.42));
-      const dToCam = Math.max(0.22, camZ - laptopZ);
-      const fovRad = ((cam.fov || 26) * DEG);
-      const aspect = Math.max(0.5, cam.aspect || 1.4);
-      const visHalfH = dToCam * Math.tan(fovRad * 0.5);
+      const hasElbow = Number.isFinite(lastFraming.elbowY);
+      const elbowY = lastFraming.elbowY;
+      const elbowZ = Number.isFinite(lastFraming.elbowZ) ? lastFraming.elbowZ : headZ;
+      const typingProp = solveTypingProp(lastFraming);
+      const armLen = Math.max(0.04, lastFraming.armChainLen || bustSpan * 1.9);
+      const laptopZ = typingProp?.z ?? headZ + Math.min(armLen * 0.77, camDist * 0.42);
+      const dToCam = Math.max(0.04, camZ - laptopZ);
+      const visHalfH = dToCam * tanHalf;
       const visHalfW = visHalfH * aspect;
+      const lidScale = baseScale;
       const visH = visHalfH * 2;
-
-      const fracFromCam = dToCam / camDist;
-      const rayY = camY + (targetY - camY) * fracFromCam;
+      const rayY = camY + (targetY - camY) * (dToCam / camDist);
       const screenBottomY = rayY - visHalfH;
 
-      const desiredTopY = screenBottomY + visH * 0.172;
-      // Calibrated framing (12% headroom) leaves the chest bone low in the slot on
-      // short avatars, so only clamp at chest level; the chin guard dominates.
-      const maxSafeTopY = Math.min(
-        chestY + bustSpan * 0.06,
-        headY - bustSpan * 0.92
-      );
-      const lidTopY = Math.min(desiredTopY, maxSafeTopY);
-
-      const lidScale = clamp(visHalfW * 1.08, 0.24, Math.max(0.32, bustSpan * 1.95));
-      const halfLidH = 0.316 * lidScale;
-      const halfLidD = 0.013 * lidScale;
-      const topOffsetY = halfLidH * Math.cos(LID_TILT_RAD) + halfLidD * Math.sin(LID_TILT_RAD);
-      const topOffsetZ = halfLidH * Math.sin(LID_TILT_RAD) + halfLidD * Math.cos(LID_TILT_RAD);
-      const centerY = lidTopY - topOffsetY;
-
+      const lidTopY = typingProp
+        ? typingProp.y + lidTopOffsetY * lidScale
+        : Math.min(chestY, screenBottomY + visH * 0.172);
       lidTopWorldY = lidTopY;
-      lidTopWorldZ = laptopZ + topOffsetZ;
-      basePos = { x: centerX, y: centerY, z: laptopZ };
-      baseScale = lidScale;
+      lidTopWorldZ = laptopZ + lidTopOffsetZ * lidScale;
+      basePos = { x: centerX, y: lidTopY - lidTopOffsetY * lidScale, z: laptopZ };
       baseVisH = visH;
       baseVisHalfW = visHalfW;
 
+      deskPlaneY = typingProp ? typingProp.bottomY : null;
       const phoneDeskX = centerX + Math.min(lidScale * 0.67, Math.max(lidScale * 0.55, visHalfW - lidScale * 0.14));
-      // Desk phone rests on the laptop's desk plane (hinge/chassis line, a full lid height
-      // below the lid top) instead of hovering at lidTopY. The lid is cropped by the bust
-      // frame, so the contact height is floored to keep the phone body readable at the
-      // bottom edge (tilted body ~72% visible, base at the frame edge like the chassis).
-      const deskPlaneY = centerY - 0.317 * lidScale * Math.cos(LID_TILT_RAD);
-      const phoneDeskY = Math.max(deskPlaneY + 0.11 * lidScale, screenBottomY + 0.075 * lidScale);
+      // The full deck supplies the desk plane. On bust rigs keep the tilted
+      // phone above the viewport bottom where it can be seen.
+      const phoneDeskY = deskPlaneY === null
+        ? Math.max(basePos.y - 0.317 * lidScale * lidCos + 0.11 * lidScale, screenBottomY + 0.075 * lidScale)
+        : deskPlaneY + lidScale * 0.17;
       const phoneDeskZ = laptopZ + lidScale * 0.045;
       phoneBasePos = { x: phoneDeskX, y: phoneDeskY, z: phoneDeskZ };
       // At rest the phone parks half a lid below the frame bottom (fully out of
@@ -643,11 +671,25 @@
         screenLight.distance = Math.max(1.4, bustSpan * 6.5);
       }
 
+      // Elbow is measured from the top; the existing lid and chin metrics use the bottom.
+      elbowViewportPct = hasElbow
+        ? 50 + (rayY - elbowY) * 50 / (Math.max(0.04, camZ - elbowZ) * tanHalf)
+        : null;
+      keyboardBaseViewportPct = null;
       if (scratchVec && typeof cam.updateMatrixWorld === "function" && typeof scratchVec.project === "function") {
         cam.updateMatrixWorld(true);
         const ndcToBottomPct = ndcY => clamp((ndcY + 1) * 50, -50, 150);
         scratchVec.set(centerX, lidTopWorldY, lidTopWorldZ).project(cam);
         lidTopViewportPct = ndcToBottomPct(scratchVec.y);
+        if (hasElbow) {
+          scratchVec.set(centerX, elbowY, elbowZ).project(cam);
+          elbowViewportPct = (1 - scratchVec.y) * 50;
+        }
+
+        if (typingProp) {
+          scratchVec.set(centerX, typingProp.deckY, typingProp.frontZ).project(cam);
+          keyboardBaseViewportPct = (1 - scratchVec.y) * 50;
+        }
 
         const chinEstY = headY - bustSpan * 0.10;
         scratchVec.set(centerX, chinEstY, headZ + 0.08).project(cam);
@@ -772,6 +814,7 @@
         if (lidMesh && chassis && typeof box.expandByObject === "function") {
           box.setFromObject(lidMesh);
           box.expandByObject(chassis);
+          if (laptopModel.deck) box.expandByObject(laptopModel.deck);
         } else {
           box.setFromObject(laptopGroup);
         }
@@ -827,8 +870,11 @@
       m.phoneRestPos = phoneRestPos;
       m.dirDxMax = dirDxMax;
       m.frameBottomY = frameBottomY;
+      m.deskPlaneY = deskPlaneY;
       m.lidTopWorldY = lidTopWorldY;
       m.lidTopViewportPct = lidTopViewportPct;
+      m.elbowViewportPct = elbowViewportPct;
+      m.keyboardBaseViewportPct = keyboardBaseViewportPct;
       m.chinViewportPct = chinViewportPct;
       m.headViewportPct = headViewportPct;
       m.screenGlow = screenGlow;
@@ -847,6 +893,7 @@
       if (laptopGroup && scene) scene.remove(laptopGroup);
       if (phoneGroup && scene) scene.remove(phoneGroup);
       if (screenLight && scene) scene.remove(screenLight);
+      deskPlaneY = null;
       if (laptopGroup) delete laptopGroup.userData.onStudioTheme;
       if (phoneGroup) delete phoneGroup.userData.onStudioTheme;
       for (const g of geometries) { try { g.dispose?.(); } catch (_) { /* ignore */ } }
@@ -910,6 +957,7 @@
       makePhoneBackTexture,
       makeContactShadowTexture,
       makeRoundedRectShape,
+      solveTypingProp,
       createCoLeadProps
     }
   });
