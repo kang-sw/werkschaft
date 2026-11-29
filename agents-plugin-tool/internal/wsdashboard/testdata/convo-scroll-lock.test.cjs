@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
+const { createHarness } = require("./convo-scroll-harness.cjs");
 
 const assetsDir = path.join(__dirname, "..", "assets");
 const dashSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
@@ -12,318 +12,344 @@ const layoutCss = fs.readFileSync(path.join(assetsDir, "dashboard-layout.css"), 
 const convoCss = fs.readFileSync(path.join(assetsDir, "dashboard-composer.css"), "utf8");
 const tmplSrc = fs.readFileSync(path.join(assetsDir, "dashboard.tmpl"), "utf8");
 
-function extractScrollSection(src) {
-  const start = src.indexOf("  var scrollSnap = null;");
-  const end = src.indexOf("\n  // --- layout and tabs", start);
-  assert.ok(start >= 0 && end > start, "dashboard.js scroll section not found");
-  return src.slice(start, end);
+// A reading position in the middle of the content, controller already READING.
+function reading(opts) {
+  const h = createHarness(opts);
+  h.wheel(-300);
+  h.frames(3);
+  assert.equal(h.mode, "reading");
+  return h;
 }
 
-function createHarness(opts) {
-  const options = opts || {};
-  const rafQueue = [];
-  let layoutReads = 0;
-  let btnWrites = 0;
-  let resizeCb = null;
-
-  function makeEmitter() {
-    const map = new Map();
-    return {
-      listeners: map,
-      addEventListener(type, fn, opts) {
-        if (!map.has(type)) map.set(type, []);
-        map.get(type).push({ fn, opts });
-      },
-      dispatch(type, event) {
-        const list = map.get(type) || [];
-        for (const item of list) item.fn(event || {});
-      },
-    };
+test("FOLLOW pins in the ResizeObserver callback: streaming growth never shows a cut-off frame", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.mode, "follow");
+  assert.equal(h.attr, "follow");
+  for (let i = 0; i < 12; i++) {
+    h.stream(37);
+    h.frame();
+    assert.equal(h.gap, 0, "bottom is pinned within the same frame the content grew");
   }
-
-  const winEmitter = makeEmitter();
-  const convoEmitter = makeEmitter();
-  const btnEmitter = makeEmitter();
-
-  let _scrollTop = options.scrollTop ?? 900;
-  let _scrollHeight = options.scrollHeight ?? 1200;
-  let _clientHeight = options.clientHeight ?? 300;
-  const convo = {
-    isConnected: true,
-    wbScrollOwner: false,
-    addEventListener: convoEmitter.addEventListener,
-    dispatch: convoEmitter.dispatch,
-    get scrollTop() { return _scrollTop; },
-    set scrollTop(v) {
-      const max = Math.max(0, _scrollHeight - _clientHeight);
-      const clamped = Math.max(0, Math.min(max, v));
-      const changed = clamped !== _scrollTop;
-      _scrollTop = clamped;
-      if (changed && options.syncScrollOnWrite) convoEmitter.dispatch("scroll");
-    },
-    get scrollHeight() { layoutReads++; return _scrollHeight; },
-    set scrollHeight(v) { _scrollHeight = v; },
-    get clientHeight() { layoutReads++; return _clientHeight; },
-    set clientHeight(v) { _clientHeight = v; },
-    setRawScrollTop(v) { _scrollTop = v; },
-  };
-
-  const btnClasses = new Set();
-  const btnAttrs = { "aria-hidden": "true" };
-  let btnTabIndex = -1;
-  const convoBottomBtn = {
-    addEventListener: btnEmitter.addEventListener,
-    dispatch: btnEmitter.dispatch,
-    classList: {
-      toggle(cls, force) {
-        btnWrites++;
-        if (force) btnClasses.add(cls);
-        else btnClasses.delete(cls);
-      },
-      contains(cls) { return btnClasses.has(cls); },
-    },
-    setAttribute(k, v) { btnWrites++; btnAttrs[k] = String(v); },
-    getAttribute(k) { return btnAttrs[k]; },
-    get tabIndex() { return btnTabIndex; },
-    set tabIndex(v) { btnWrites++; btnTabIndex = v; },
-  };
-
-  const elements = {
-    convo,
-    "convo-bottom-btn": convoBottomBtn,
-  };
-
-  function FakeResizeObserver(cb) {
-    resizeCb = cb;
-    return { observe() {} };
-  }
-  const sandbox = {
-    PANES: ["convo"],
-    paneObserver: null,
-    paneVisible: { convo: true },
-    visible: (el) => el === convo,
-    $: (id) => elements[id] || null,
-    doc: { scrollingElement: null },
-    ResizeObserver: FakeResizeObserver,
-    window: {
-      addEventListener: winEmitter.addEventListener,
-      wbHistory: null,
-      ResizeObserver: FakeResizeObserver,
-    },
-    requestAnimationFrame(fn) {
-      rafQueue.push(fn);
-      return rafQueue.length;
-    },
-    Date,
-    Math,
-    Map,
-    Object,
-  };
-  sandbox.globalThis = sandbox;
-
-  const section = extractScrollSection(dashSrc);
-  const exportsTrailer = `
-    ;globalThis.__api = {
-      get stick() { return stick; },
-      set stick(v) { stick = v; },
-      get convoSwapping() { return convoSwapping; },
-      set convoSwapping(v) { convoSwapping = v; },
-      get scrollSnap() { return scrollSnap; },
-      get pinConvoProgrammatic() { return pinConvoProgrammatic; },
-      scrollState,
-      restoreScroll,
-      setConvoScrollTop,
-      pinConvo,
-      queuePinConvo,
-      followConvo,
-      syncConvoBottom,
-      queueSyncConvoBottom,
-      atBottom,
-      pinned,
-    };
-  `;
-  vm.runInNewContext(section + exportsTrailer, sandbox, { filename: "dashboard-scroll.js" });
-
-  function flushRaf() {
-    let guard = 0;
-    while (rafQueue.length && guard++ < 20) {
-      const batch = rafQueue.splice(0, rafQueue.length);
-      for (const fn of batch) fn();
-    }
-  }
-
-  return {
-    api: sandbox.__api,
-    convo,
-    btn: convoBottomBtn,
-    win: winEmitter,
-    flushRaf,
-    triggerResize() { if (resizeCb) resizeCb(); },
-    get layoutReads() { return layoutReads; },
-    resetLayoutReads() { layoutReads = 0; },
-    get btnWrites() { return btnWrites; },
-    resetBtnWrites() { btnWrites = 0; },
-  };
-}
-
-test("stick=false stays false across convlive shrink/clamp swaps and restoreScroll preserves reading position", () => {
-  const h = createHarness({ scrollTop: 900, scrollHeight: 1200, clientHeight: 300 });
-  assert.equal(h.api.stick, true);
-
-  // User scrolls up to read earlier messages.
-  h.convo.dispatch("wheel", { deltaY: -120 });
-  h.convo.setRawScrollTop(300);
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-
-  assert.equal(h.api.stick, false);
-  assert.equal(h.btn.classList.contains("is-shown"), true);
-  assert.equal(h.btn.getAttribute("aria-hidden"), "false");
-  assert.equal(h.btn.tabIndex, 0);
-
-  // Swap shrinks #r-convlive (streaming turn clears before committed entry renders).
-  const snap = h.api.scrollState();
-  h.api.convoSwapping++;
-  h.convo.scrollHeight = 500;
-  // Browser clamps scrollTop to 200 (temporary bottom!) and fires scroll both sync and async.
-  h.convo.setRawScrollTop(200);
-  h.convo.dispatch("scroll");
-  h.api.convoSwapping--;
-  // Async scroll event delivered after swap finishes with no downward user gesture.
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-
-  assert.equal(h.api.stick, false, "shrink/clamp swap must never flip stick from false to true");
-
-  // Committed entry arrives, growing scrollHeight back to 1400, and restoreScroll restores 300.
-  h.convo.scrollHeight = 1400;
-  h.api.restoreScroll(snap);
-  h.flushRaf();
-  // Async scroll event from restoreScroll's programmatic write.
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-
-  assert.equal(h.convo.scrollTop, 300, "restoreScroll must preserve user's reading scrollTop");
-  assert.equal(h.api.stick, false, "programmatic restoreScroll must not re-arm stick");
-  assert.equal(h.btn.classList.contains("is-shown"), true);
-
-  // ResizeObserver clamp at temporary bottom must also never flip stick to true.
-  h.convo.scrollHeight = 500;
-  h.convo.setRawScrollTop(200);
-  h.triggerResize();
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-  assert.equal(h.api.stick, false, "resize clamp must not flip stick from false to true");
+  assert.equal(h.mode, "follow", "own pins and their async scroll events never leave FOLLOW");
+  assert.equal(h.btnShown, false);
 });
 
-test("user scroll input invalidates scrollSnap in the same rAF frame without layout reads", () => {
-  const h = createHarness({ scrollTop: 800, scrollHeight: 1400, clientHeight: 300 });
-  h.api.stick = false;
-
-  // Unrelated region swap captures scrollState and queues restoreScroll for this frame.
-  const snap = h.api.scrollState();
-  assert.ok(h.api.scrollSnap !== null);
-  h.api.restoreScroll(snap);
-
-  // User scrolls up in the same animation frame before rAF runs.
-  h.resetLayoutReads();
-  h.win.dispatch("wheel", { deltaY: -100 });
-  h.convo.dispatch("wheel", { deltaY: -100 });
-  assert.equal(h.layoutReads, 0, "passive input listeners must not trigger layout reads");
-  assert.equal(h.api.scrollSnap, null, "scrollSnap must be cleared immediately on user input");
-
-  h.convo.setRawScrollTop(250);
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-
-  assert.equal(h.convo.scrollTop, 250, "restoreScroll must not drag #convo back down to 800");
-  assert.equal(h.api.stick, false);
-});
-
-test("genuine user scroll gestures to bottom re-arm stick=true and hide capsule", () => {
-  const h = createHarness({ scrollTop: 900, scrollHeight: 1200, clientHeight: 300 });
-
-  function scrollUp() {
-    h.convo.dispatch("wheel", { deltaY: -120 });
-    h.convo.setRawScrollTop(200);
-    h.convo.dispatch("scroll");
-    h.flushRaf();
-    assert.equal(h.api.stick, false);
-    assert.equal(h.btn.classList.contains("is-shown"), true);
+test("composer growth in FOLLOW keeps the bottom pinned with zero cut-off", () => {
+  const h = createHarness();
+  h.settleAll();
+  for (const px of [260, 210, 150, 90, 300]) {
+    h.setClient(px); // qcbox/apbox grew or shrank: #convo's box changed
+    h.frame();
+    assert.equal(h.gap, 0, "client " + px + " keeps the last pixel visible");
   }
-
-  // 1. Mouse wheel down to bottom.
-  scrollUp();
-  h.convo.dispatch("wheel", { deltaY: 120 });
-  h.convo.setRawScrollTop(900);
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-  assert.equal(h.api.stick, true);
-  assert.equal(h.btn.classList.contains("is-shown"), false);
-
-  // 2. Scrollbar pointer drag to bottom.
-  scrollUp();
-  h.convo.dispatch("pointerdown");
-  h.convo.setRawScrollTop(900);
-  h.convo.dispatch("scroll");
-  h.win.dispatch("pointerup");
-  h.flushRaf();
-  assert.equal(h.api.stick, true);
-  assert.equal(h.btn.classList.contains("is-shown"), false);
-
-  // 3. Keyboard End key to bottom.
-  scrollUp();
-  h.convo.dispatch("keydown", { key: "End" });
-  h.convo.setRawScrollTop(900);
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-  assert.equal(h.api.stick, true);
-  assert.equal(h.btn.classList.contains("is-shown"), false);
+  assert.equal(h.mode, "follow");
 });
 
-test("jump-to-bottom capsule visibility toggles cleanly, avoids redundant writes, and click follows bottom", () => {
-  const h = createHarness({ scrollTop: 0, scrollHeight: 300, clientHeight: 300 });
+test("an upward wheel leaves FOLLOW at once, even a slow -10px one, and the stream cannot pull it back", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.stream(40); h.frame();
+  h.convo.dispatch("wheel", { deltaY: -10, target: h.convo }); // before any scroll event exists
+  assert.equal(h.mode, "reading", "the intent alone is enough");
+  h.drag(h.top - 10);
+  const held = h.top;
+  for (let i = 0; i < 10; i++) { h.stream(55); h.frame(); }
+  assert.equal(h.mode, "reading");
+  assert.equal(h.top, held, "growth below the reader moves nothing");
+  assert.equal(h.btnShown, true, "the jump capsule is offered");
+});
 
-  // No overflow: even when stick=false, capsule stays hidden.
-  h.api.stick = false;
-  h.api.syncConvoBottom();
-  assert.equal(h.btn.classList.contains("is-shown"), false);
+test("a pin queued before the wheel is cancelled by it", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.cs.queuePin(); // a swap queued its pin frame
+  h.wheel(-12);
+  h.stream(100);
+  h.frames(3);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.gap > 12, true, "the queued pin did not drag the reader back down");
+});
 
-  // Add overflow, still within 24px bottom threshold: stays hidden (no jitter).
-  h.convo.scrollHeight = 1200;
-  h.convo.setRawScrollTop(880); // 1200 - 300 - 880 = 20 <= 24
-  h.api.syncConvoBottom();
-  assert.equal(h.btn.classList.contains("is-shown"), false);
+test("touch drag down, ArrowUp, PageUp and Home all leave FOLLOW; typing in a field does not", () => {
+  for (const key of ["ArrowUp", "PageUp", "Home"]) {
+    const h = createHarness(); h.settleAll();
+    h.convo.dispatch("keydown", { key, target: h.convo });
+    assert.equal(h.mode, "reading", key);
+  }
+  const typing = createHarness(); typing.settleAll();
+  typing.convo.dispatch("keydown", { key: "ArrowUp", target: { tagName: "TEXTAREA" } });
+  assert.equal(typing.mode, "follow");
+  const touch = createHarness(); touch.settleAll();
+  touch.convo.dispatch("touchstart", { touches: [{ clientY: 200 }] });
+  touch.convo.dispatch("touchmove", { touches: [{ clientY: 230 }] });
+  assert.equal(touch.mode, "reading");
+});
 
-  // Scroll above threshold: capsule pops in.
-  h.resetBtnWrites();
-  h.convo.setRawScrollTop(400);
-  h.api.syncConvoBottom();
-  assert.equal(h.btn.classList.contains("is-shown"), true);
-  assert.equal(h.btn.getAttribute("aria-hidden"), "false");
-  assert.equal(h.btn.tabIndex, 0);
-  const writesAfterShow = h.btnWrites;
-  assert.ok(writesAfterShow > 0);
+test("a click or press inside the conversation during a stream stays in FOLLOW", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.pointerdown(h.rows.e19, 40);
+  h.stream(50); h.frame();
+  h.pointerup();
+  h.click(h.rows.e19);
+  for (let i = 0; i < 5; i++) { h.stream(30); h.frame(); }
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+});
 
-  // Repeated syncs while state is unchanged perform zero redundant DOM writes.
-  h.api.syncConvoBottom();
-  h.api.syncConvoBottom();
-  h.convo.dispatch("scroll");
-  h.flushRaf();
-  assert.equal(h.btnWrites, writesAfterShow, "unchanged visibility must not write DOM");
+test("a scrollbar press leaves FOLLOW; released at the bottom it follows again", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.pointerdown(h.convo, h.convo.clientWidth - 4);
+  assert.equal(h.mode, "reading");
+  h.stream(200); h.frame();
+  assert.equal(h.gap, 200, "no pin while the thumb is held");
+  h.drag(h.max);
+  h.pointerup();
+  assert.equal(h.mode, "follow", "release at the bottom re-arms");
+  h.stream(80); h.frame();
+  assert.equal(h.gap, 0);
+});
 
-  // Clicking capsule calls followConvo(), jumps to bottom, sets stick=true, and hides immediately.
-  h.btn.dispatch("click");
-  assert.equal(h.api.stick, true);
-  assert.equal(h.convo.scrollTop, 900);
-  assert.equal(h.btn.classList.contains("is-shown"), false);
-  assert.equal(h.btn.getAttribute("aria-hidden"), "true");
-  assert.equal(h.btn.tabIndex, -1);
+test("a shrink clamp's late scroll event does not unstick FOLLOW", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.stream(300); h.frame();
+  h.clearStream(); // the swap that removes the live block clamps scrollTop
+  h.frames(3); // the clamp's async scroll event arrives after the swap
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+  // Same through a captured swap with entries replaced and shrunk.
+  const tok = h.cs.captureAnchor();
+  h.replaceRow("e19", 5);
+  h.cs.restoreAnchor(tok);
+  h.frames(3);
+  assert.equal(h.mode, "follow");
+  assert.equal(h.gap, 0);
+});
 
-  // While pinned (stick=true), syncConvoBottom short-circuits without layout reads.
-  h.resetLayoutReads();
-  h.api.syncConvoBottom();
-  assert.equal(h.layoutReads, 0, "pinned syncConvoBottom must not read layout");
+test("READING keeps its anchor still when a row above it changes height", () => {
+  const h = reading();
+  const key = h.viewportKey(), before = h.topOf(key);
+  h.setH("e0", 60 + 140); // a turn summary above grew
+  h.frame();
+  assert.equal(h.topOf(key), before, "the row at the viewport top did not move");
+  h.setH("e1", 20); // and one shrank
+  h.frame();
+  assert.equal(h.topOf(key), before);
+  assert.equal(h.mode, "reading");
+});
+
+test("a shrink above that clamps scrollTop is the layout's move, not the reader's: the anchor still holds", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.wheel(-100); h.frames(3); // 100px above the bottom: a shrink of 900 must clamp
+  assert.equal(h.mode, "reading");
+  const key = h.viewportKey(), before = h.topOf(key);
+  h.setH("e0", 60 + 900); h.frame();
+  assert.equal(h.topOf(key), before, "expand above");
+  h.setH("e0", 60); h.frame(); // content shrinks under the reader, the browser clamps first
+  assert.equal(h.topOf(key), before, "collapse above, through a clamp");
+  h.frames(3);
+  assert.equal(h.topOf(key), before, "and after the clamp's late scroll event");
+  assert.equal(h.mode, "reading");
+});
+
+test("a node replaced by a same-key node (merge) keeps the reading anchor", () => {
+  const h = reading();
+  const key = h.viewportKey(), before = h.topOf(key);
+  const tok = h.cs.captureAnchor();
+  h.replaceRow("e1", 200);
+  h.replaceRow(key, h.rows[key].h);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.topOf(key), before, "re-found by data-entry key after replacement");
+  h.frames(3);
+  assert.equal(h.topOf(key), before);
+});
+
+test("history prepended above the reader leaves what they read where it was", () => {
+  const h = reading();
+  const key = h.viewportKey(), before = h.topOf(key);
+  const tok = h.cs.captureAnchor();
+  for (let i = 0; i < 5; i++) h.addRow("old" + i, 70, i);
+  h.cs.restoreAnchor(tok, true);
+  assert.equal(h.topOf(key), before);
+});
+
+test("toggle stationarity: the clicked summary stays put while the block around it resizes", () => {
+  const h = reading();
+  const key = h.viewportKey(), s = h.summaryOf(key);
+  const before = s.getBoundingClientRect().top;
+  h.click(s); // capture phase, before the toggle
+  h.setH("e0", 60 + 180); // the toggle re-rendered a block above
+  h.frame();
+  assert.equal(s.getBoundingClientRect().top, before);
+  assert.equal(h.mode, "reading");
+});
+
+test("a late async scroll event from our own anchor write does not change the mode", () => {
+  const h = reading();
+  h.setH("e0", 300);
+  h.frame();
+  h.frames(3);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.L.controllerWrites > 0, true, "the compensation was written");
+});
+
+test("an unrelated swap during READING writes nothing", () => {
+  const h = reading();
+  h.frames(3);
+  const w = h.L.controllerWrites, top = h.top;
+  for (let i = 0; i < 6; i++) {
+    const tok = h.cs.captureAnchor();
+    h.stream(10);
+    h.cs.restoreAnchor(tok);
+    h.frame();
+  }
+  assert.equal(h.top, top);
+  assert.equal(h.L.controllerWrites, w, "no scrollTop write-back for a swap that moved nothing above");
+});
+
+test("JUMPING: swaps and observers write nothing until scrollend, then READING (FOLLOW at the bottom)", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.cs.jump(h.rows.e3), true);
+  assert.equal(h.mode, "jumping");
+  assert.equal(h.attr, "jumping");
+  const w = h.L.controllerWrites;
+  for (let i = 0; i < 3; i++) {
+    const tok = h.cs.captureAnchor();
+    h.stream(25); h.setH("e0", 100 + i * 10);
+    h.cs.restoreAnchor(tok, true);
+    h.cs.pin(); h.cs.queuePin();
+    h.frame();
+    assert.equal(h.mode, "jumping");
+  }
+  assert.equal(h.L.controllerWrites, w, "the smooth scroll is not fought");
+  h.settleAll();
+  assert.equal(h.mode, "reading");
+  assert.equal(h.L.controllerWrites, w);
+  // A jump that lands on the bottom re-arms FOLLOW.
+  h.cs.jump(h.rows.e19, "end");
+  h.settleAll();
+  assert.equal(h.gap <= 2, true, "the jump reached the bottom");
+  assert.equal(h.mode, "follow");
+});
+
+test("JUMPING: the user taking over (wheel) cancels it into READING; a missing scrollend times out", () => {
+  const h = createHarness();
+  h.settleAll();
+  h.cs.jump(h.rows.e2);
+  h.frames(2);
+  h.wheel(25);
+  assert.equal(h.mode, "reading");
+  const t = createHarness();
+  t.settleAll();
+  t.cs.jump(t.rows.e2);
+  t.frames(1);
+  t.L.smooth = null; // the browser drops it without a scrollend
+  t.L.clock += 3000;
+  t.frames(3);
+  assert.notEqual(t.mode, "jumping");
+});
+
+test("re-reaching the bottom re-arms FOLLOW and hides the capsule: wheel, settle, drag, End, button, send", () => {
+  const h = reading();
+  assert.equal(h.btnShown, true);
+  h.wheel(100000); // wheel down to the end
+  h.frames(2);
+  assert.equal(h.mode, "follow");
+  assert.equal(h.btnShown, false);
+
+  const slow = createHarness(); slow.settleAll();
+  slow.wheel(-10); slow.frame();
+  assert.equal(slow.mode, "reading");
+  slow.wheel(10); slow.frames(2);
+  assert.equal(slow.mode, "follow", "never stuck in READING at the bottom with the capsule hidden");
+  assert.equal(slow.btnShown, false);
+
+  const near = reading();
+  near.drag(near.max - 20); near.frame(); // within 24px but still going up in effect
+  near.wheel(14); near.frames(2);
+  assert.equal(near.mode, "follow", "moving down inside the re-arm band follows");
+
+  const end = reading();
+  end.drag(end.max); end.frames(2);
+  assert.equal(end.mode, "follow");
+
+  const click = reading();
+  click.btnClick();
+  assert.equal(click.mode, "follow");
+  assert.equal(click.gap, 0);
+  assert.equal(click.btnShown, false);
+
+  const send = reading();
+  send.cs.follow();
+  assert.equal(send.mode, "follow");
+  assert.equal(send.gap, 0);
+});
+
+test("capsule: shown only while reading with overflow and distance, and with no redundant writes", () => {
+  const h = createHarness({ rows: 3, rowH: 60 }); // no overflow
+  h.settleAll();
+  h.wheel(-5); h.frames(2);
+  assert.equal(h.btnShown, false, "nothing to scroll: no capsule");
+  const r = reading();
+  assert.equal(r.btnShown, true);
+  r.resetBtnWrites();
+  r.cs.syncBtn(); r.cs.syncBtn(); r.frames(3);
+  assert.equal(r.btnWrites, 0, "an unchanged state writes no DOM");
+  const f = createHarness(); f.settleAll();
+  f.L.layoutReads = 0;
+  assert.equal(f.cs.following(), true);
+  f.cs.syncBtn();
+  assert.equal(f.L.layoutReads, 0, "following() and a FOLLOW capsule sync read no layout");
+});
+
+test("the pane being hidden and shown again re-places the reader by anchor, not by a stale pixel", () => {
+  const h = reading();
+  const key = h.viewportKey(), before = h.topOf(key);
+  h.setH("e0", 260);
+  h.cs.revealed();
+  assert.equal(h.topOf(key), before);
+  const f = createHarness(); f.settleAll();
+  f.stream(90);
+  f.cs.revealed();
+  assert.equal(f.gap, 0);
+});
+
+test("place() lands an entry at a saved viewport offset and reads from there", () => {
+  const h = createHarness();
+  h.settleAll();
+  assert.equal(h.cs.place(h.rows.e7, 12), true);
+  assert.equal(h.mode, "reading");
+  assert.equal(h.topOf("e7"), 12);
+  h.setH("e2", 150);
+  h.frame();
+  assert.equal(h.topOf("e7"), 12);
+});
+
+test("the resize observer watches the boxes inside the display:contents regions and follows swaps", () => {
+  assert.match(fs.readFileSync(path.join(assetsDir, "dashboard.css"), "utf8"), /\.r-entries, \.r-convlive \{ display: contents; \}/,
+    "the regions have no box of their own: observing only them would never fire");
+  const h = createHarness();
+  const seen = h.L.observed;
+  assert.equal(seen.has(h.convo) && seen.has(h.entries) && seen.has(h.live), true, "the .centries and .clive boxes are observed");
+  const box2 = h.entries.parentNode.appendChild(Object.assign(Object.create(Object.getPrototypeOf(h.entries)), h.entries, { children: [], parentNode: h.entries.parentNode }));
+  h.L.mo.forEach((cb) => cb([])); // the region's childList mutation
+  assert.equal(seen.has(box2), true, "a child added by a swap is observed");
+  h.entries.parentNode.children.splice(h.entries.parentNode.children.indexOf(box2), 1);
+  h.L.mo.forEach((cb) => cb([]));
+  assert.equal(seen.has(box2), false, "a removed child is no longer observed");
+});
+
+test("#convo is out of scrollState/restoreScroll: its position has one owner", () => {
+  assert.match(dashSrc, /id !== "convo" && el && !el\.wbScrollOwner/);
+  assert.match(dashSrc, /var ConvoScroll = createConvoScroll\(\);/);
+  const restore = dashSrc.slice(dashSrc.indexOf("function restoreScroll("), dashSrc.indexOf('["wheel", "touchstart"'));
+  assert.doesNotMatch(restore, /convo|stick|pinConvo/, "restoreScroll never special-cases #convo");
+  assert.doesNotMatch(dashSrc, /pinConvoProgrammatic|setConvoScrollTop/);
 });
 
 test("CSS and template contract for overflow-anchor and floating bottom-center capsule", () => {

@@ -134,10 +134,16 @@ function scrollFixture(storage = {}, pathname = '/s/a', hash = '') {
     boardBoxes: () => [nodes.bcol], boardLivePanels: () => [panel], boardScroller: () => nodes.bcol, boardWithSnap: fn => fn(),
     boardPanelKey: n => n.id, topicKey: n => n.key, q: () => [topic],
     paneScroll: {}, stick: true, doc, $: id => nodes[id], visible: el => !!el?.shown,
-    requestAnimationFrame(cb) { frames.push(cb); }, pinConvo() { if (c.stick) nodes.convo.scrollTop = 999; },
+    requestAnimationFrame(cb) { frames.push(cb); },
     sessionStorage: {getItem(k) { return storage[k] ?? null; }, setItem(k, v) { storage[k] = v; }}, addEventListener() {}
   });
   c.window = c;
+  // The controller as the session view uses it: place() puts an entry at a
+  // viewport offset and leaves FOLLOW; follow() returns to the bottom.
+  c.ConvoScroll = {
+    place(n, offset) { c.stick = false; nodes.convo.scrollTop += n.getBoundingClientRect().top - 102 - offset; },
+    follow() { c.stick = true; nodes.convo.scrollTop = 999; }
+  };
   c.wbHistory = {keeping: el => !!el.owned,
     keep: () => ({scroller: nodes.bcol, viewport: () => ({top: 101})}),
     place(ref, options) {

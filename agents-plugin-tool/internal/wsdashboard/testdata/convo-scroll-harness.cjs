@@ -1,0 +1,195 @@
+"use strict";
+// A fake layout engine for dashboard-convo-scroll.js, faithful where the
+// controller's correctness depends on the browser:
+//   - scroll events are asynchronous: queued by every scrollTop change (ours,
+//     the user's, or a clamp after a shrink) and delivered at the start of the
+//     next frame, before rAF callbacks;
+//   - frame order is scroll events -> rAF -> layout -> ResizeObserver callbacks;
+//   - heights are computed from a tree, so rows above the viewport can change
+//     and a node can be replaced by a same-key node (a merge).
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const SRC = fs.readFileSync(process.env.CONVO_SCROLL_SRC || path.join(__dirname, "..", "assets", "dashboard-convo-scroll.js"), "utf8");
+const TOP = 100, WIDTH = 400;
+
+function createHarness(opts) {
+  const o = Object.assign({ rows: 20, rowH: 60, client: 300, atBottom: true }, opts || {});
+  const L = { clock: 1000, st: 0, client: o.client, events: [], raf: [], timers: [], ro: [], dirty: false,
+    smooth: null, endPending: false, observed: new Set(), mo: [], layoutReads: 0, controllerWrites: 0, lastWriteReason: "" };
+  const winListeners = {};
+
+  class Node {
+    constructor(tag, attrs) {
+      this.tagName = tag.toUpperCase(); this.attrs = Object.assign({}, attrs || {});
+      this.children = []; this.parentNode = null; this.h = 0; this.open = false; this.listeners = {};
+    }
+    appendChild(c) { c.parentNode = this; this.children.push(c); L.dirty = true; return c; }
+    get isConnected() { let n = this; while (n.parentNode) n = n.parentNode; return n === convo; }
+    height() { return this.children.length ? this.children.reduce((s, c) => s + c.height(), 0) : this.h; }
+    offset() { // distance from the top of the scrollable content
+      let off = 0;
+      for (let n = this; n.parentNode; n = n.parentNode) {
+        for (const sib of n.parentNode.children) { if (sib === n) break; off += sib.height(); }
+      }
+      return off;
+    }
+    getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
+    closest(sel) {
+      for (let n = this; n; n = n.parentNode) {
+        if (sel === "[data-entry]" && "data-entry" in n.attrs) return n;
+        if (sel === "summary" && n.tagName === "SUMMARY") return n;
+      }
+      return null;
+    }
+    getBoundingClientRect() {
+      L.layoutReads++;
+      if (!this.isConnected || this.contents) return { top: 0, bottom: 0, height: 0, width: 0 };
+      const top = TOP - L.st + this.offset(), height = this.height();
+      return { top, bottom: top + height, height, width: WIDTH };
+    }
+    scrollIntoView(opts) {
+      const want = this.offset() - (L.client - this.height()) / 2;
+      if (opts && opts.behavior === "smooth") L.smooth = { to: Math.max(0, Math.min(maxTop(), want)) };
+      else browserSet(want);
+    }
+  }
+  const convo = new Node("div", { id: "convo" });
+  Object.defineProperties(convo, {
+    scrollTop: {
+      get() { return L.st; },
+      set(v) { L.controllerWrites++; browserSet(v); }
+    },
+    scrollHeight: { get() { L.layoutReads++; return convo.height(); } },
+    clientHeight: { get() { L.layoutReads++; return L.client; } },
+  });
+  convo.clientTop = 0; convo.clientWidth = WIDTH;
+  convo.setAttribute = (k, v) => { convo.attrs[k] = String(v); };
+  convo.addEventListener = (type, fn) => { (convo.listeners[type] = convo.listeners[type] || []).push(fn); };
+  convo.dispatch = (type, ev) => (convo.listeners[type] || []).forEach((fn) => fn(ev || {}));
+  convo.getBoundingClientRect = () => { L.layoutReads++; return { top: TOP, bottom: TOP + L.client, height: L.client, width: WIDTH }; };
+
+  function maxTop() { return Math.max(0, convo.height() - L.client); }
+  // The browser's own write: clamped, and its scroll event is queued.
+  function browserSet(v) {
+    const next = Math.max(0, Math.min(maxTop(), v));
+    if (next === L.st) return false;
+    L.st = next; L.events.push(1);
+    return true;
+  }
+  function clamp() { L.dirty = true; if (L.st > maxTop()) { L.st = maxTop(); L.events.push(1); } }
+
+  // As in the page: the two regions are display:contents (no box of their own)
+  // around the .centries / .clive boxes that hold the content.
+  const region = convo.appendChild(new Node("div", { id: "r-entries" }));
+  const liveRegion = convo.appendChild(new Node("div", { id: "r-convlive" }));
+  region.contents = liveRegion.contents = true;
+  const entries = region.appendChild(new Node("div", { class: "centries" }));
+  const live = liveRegion.appendChild(new Node("div", { class: "clive" }));
+  live.h = 0;
+  const rows = {};
+  function addRow(key, height, at) {
+    const r = new Node("div", { "data-entry": key });
+    r.h = height; rows[key] = r;
+    entries.appendChild(r);
+    if (typeof at === "number") { entries.children.pop(); entries.children.splice(at, 0, r); }
+    return r;
+  }
+  for (let i = 0; i < o.rows; i++) addRow("e" + i, o.rowH);
+  if (o.atBottom) L.st = maxTop();
+
+  const btnClasses = new Set(), btnAttrs = { "aria-hidden": "true" };
+  let btnWrites = 0, btnTab = -1;
+  const btnListeners = {};
+  const btn = {
+    addEventListener: (t, fn) => { btnListeners[t] = fn; },
+    classList: { toggle(c, on) { btnWrites++; if (on) btnClasses.add(c); else btnClasses.delete(c); }, contains: (c) => btnClasses.has(c) },
+    setAttribute(k, v) { btnWrites++; btnAttrs[k] = String(v); },
+    get tabIndex() { return btnTab; }, set tabIndex(v) { btnWrites++; btnTab = v; },
+  };
+
+  function RO(cb) { L.ro.push(cb); this.observe = (el) => { L.observed.add(el); }; this.unobserve = (el) => { L.observed.delete(el); }; }
+  function MO(cb) { L.mo.push(cb); this.observe = () => {}; }
+  const byId = { convo, "convo-bottom-btn": btn, "r-entries": region, "r-convlive": liveRegion };
+  const sandbox = {
+    $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => true,
+    ResizeObserver: RO, MutationObserver: MO,
+    window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO },
+    requestAnimationFrame: (fn) => { L.raf.push(fn); return L.raf.length; },
+    cancelAnimationFrame: () => {},
+    setTimeout: (fn, ms) => { L.timers.push({ fn, at: L.clock + ms, id: L.timers.length + 1 }); return L.timers.length; },
+    clearTimeout: (id) => { L.timers = L.timers.filter((t) => t.id !== id); },
+    Date: { now: () => L.clock }, Math, Object, Array, isFinite,
+    reducedMotion: () => false,
+    entriesBox: () => entries,
+    entryKeys: () => { const m = {}; entries.children.forEach((c) => { m[c.attrs["data-entry"]] = c; }); return m; },
+  };
+  vm.runInNewContext(SRC + "\nvar ConvoScroll = createConvoScroll();", sandbox, { filename: "dashboard-convo-scroll.js" });
+  const cs = sandbox.ConvoScroll;
+
+  // One browser frame.
+  function frame() {
+    L.clock += 16;
+    if (L.smooth) {
+      const d = L.smooth.to - L.st;
+      if (Math.abs(d) < 1) { browserSet(L.smooth.to); L.smooth = null; L.endPending = true; }
+      else browserSet(L.st + (d > 0 ? Math.max(1, d / 4) : Math.min(-1, d / 4)));
+    }
+    const due = L.timers.filter((t) => t.at <= L.clock);
+    L.timers = L.timers.filter((t) => t.at > L.clock);
+    due.forEach((t) => t.fn());
+    const n = L.events.length; L.events = [];
+    for (let i = 0; i < n; i++) convo.dispatch("scroll");
+    if (L.endPending) { L.endPending = false; convo.dispatch("scrollend"); }
+    L.raf.splice(0).forEach((fn) => fn(L.clock));
+    if (L.dirty) { L.dirty = false; L.ro.forEach((cb) => cb([])); }
+  }
+  const frames = (n) => { for (let i = 0; i < (n || 1); i++) frame(); };
+  const settleAll = () => frames(40);
+
+  return {
+    L, cs, convo, entries, live, rows, btn, frame, frames, settleAll,
+    get mode() { return cs.mode(); },
+    get attr() { return convo.attrs["data-scroll"]; },
+    get top() { return L.st; },
+    get max() { return maxTop(); },
+    get gap() { return maxTop() - L.st; },
+    get btnShown() { return btnClasses.has("is-shown"); },
+    get btnWrites() { return btnWrites; },
+    resetBtnWrites() { btnWrites = 0; },
+    // The user: input event first, then the browser's scroll it causes.
+    wheel(dy) {
+      L.smooth = null;
+      convo.dispatch("wheel", { deltaY: dy, target: convo });
+      browserSet(L.st + dy);
+    },
+    drag(to) { browserSet(to); },
+    pointerdown(target, offsetX) { convo.dispatch("pointerdown", { target: target || convo, offsetX: offsetX == null ? 10 : offsetX }); },
+    pointerup() { if (winListeners.pointerup) winListeners.pointerup({}); },
+    click(el) { convo.dispatch("click", { target: el }); },
+    btnClick() { if (btnListeners.click) btnListeners.click({}); },
+    addRow, setH(r, h) { (typeof r === "string" ? rows[r] : r).h = h; clamp(); },
+    setClient(px) { L.client = px; clamp(); },
+    stream(px) { live.h += px; L.dirty = true; },
+    clearStream() { live.h = 0; clamp(); },
+    // A merge: the node is replaced by a new one with the same key.
+    replaceRow(key, height) {
+      const old = rows[key], at = entries.children.indexOf(old), r = new Node("div", { "data-entry": key });
+      r.h = height == null ? old.h : height; r.parentNode = entries; entries.children[at] = r;
+      old.parentNode = null; rows[key] = r; clamp();
+      return r;
+    },
+    summaryOf(key) {
+      const s = new Node("summary"); s.h = 0; s.parentNode = rows[key];
+      s.getBoundingClientRect = () => { const rc = rows[key].getBoundingClientRect(); return { top: rc.top, bottom: rc.top + 20, height: 20, width: WIDTH }; };
+      return s;
+    },
+    topOf(key) { return rows[key].getBoundingClientRect().top - TOP; },
+    viewportKey() { // the entry at the viewport's top edge
+      return Object.keys(rows).find((k) => { const r = rows[k].getBoundingClientRect(); return r.bottom > TOP; });
+    },
+  };
+}
+
+module.exports = { createHarness, TOP };

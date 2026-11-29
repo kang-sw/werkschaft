@@ -377,21 +377,21 @@ test('#4 dashboard-board.css keeps Overview tiles under content-visibility: auto
   );
 });
 
-test('#5 pinned() returns cached stick with zero layout reads and queuePinConvo guards async scroll race', () => {
-  const dashSrc = readAsset(DASH_ASSETS, 'dashboard.js');
-  const start = dashSrc.indexOf('var convo = $("convo"), stick = true');
-  const end = dashSrc.indexOf('// --- layout and tabs', start);
-  assert.ok(start > 0 && end > start, 'locate convo pin block in dashboard.js');
-  const block = dashSrc.slice(start, end);
+test('#5 pinned() reads the mode with zero layout reads; queuePinConvo coalesces; own scroll events never unpin', () => {
+  const src = readAsset(DASH_ASSETS, 'dashboard-convo-scroll.js');
+  assert.ok(src.includes('function createConvoScroll('), 'locate controller factory');
 
   let layoutReads = 0;
   let scrollTop = 400;
   let scrollHeight = 500;
   const clientHeight = 100;
   const convo = makeEl('div', { id: 'convo' });
+  convo.getBoundingClientRect = () => ({ top: 0, bottom: clientHeight, height: clientHeight, width: 300 });
+  convo.clientTop = 0;
+  convo.children = [];
   Object.defineProperty(convo, 'scrollTop', {
     get() { return scrollTop; },
-    set(v) { scrollTop = v; }
+    set(v) { scrollTop = Math.max(0, Math.min(v, scrollHeight - clientHeight)); }
   });
   Object.defineProperty(convo, 'scrollHeight', {
     get() { layoutReads++; return scrollHeight; }
@@ -408,11 +408,17 @@ test('#5 pinned() returns cached stick with zero layout reads and queuePinConvo 
     paneVisible: {},
     visible: () => true,
     window: {},
-    requestAnimationFrame(cb) { rafQueue.push(cb); return ++rafId; }
+    Date,
+    Object,
+    Math,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame(cb) { rafQueue.push(cb); return ++rafId; },
+    cancelAnimationFrame(id) { rafQueue.length = 0; }
   };
-  vm.runInNewContext(block, ctx);
+  vm.runInNewContext(src + '\nvar ConvoScroll = createConvoScroll();', ctx);
 
-  // pinned() reads cached stick without forcing scrollHeight/clientHeight layout reads.
+  // pinned() reads the mode without forcing scrollHeight/clientHeight layout reads.
   layoutReads = 0;
   assert.equal(ctx.pinned(), true);
   assert.equal(layoutReads, 0, 'pinned() must not read scrollHeight or clientHeight');
@@ -423,30 +429,34 @@ test('#5 pinned() returns cached stick with zero layout reads and queuePinConvo 
   ctx.queuePinConvo();
   assert.equal(rafQueue.length, 1);
   rafQueue.shift()();
-  assert.equal(scrollTop, 900);
+  assert.equal(scrollTop, 800);
 
-  // Concurrent swap grows scrollHeight and queues a second pin before browser fires async scroll from first pin.
+  // The async scroll event of our own write is recognized by value and must not unpin,
+  // even when another swap grows the content before the event is delivered.
   scrollHeight = 1400;
   ctx.queuePinConvo();
   convo.dispatchEvent({ type: 'scroll' });
-  assert.equal(ctx.pinned(), true, 'stale programmatic scroll event during pending rAF must not unpin stick');
+  assert.equal(ctx.pinned(), true, 'stale programmatic scroll event during pending rAF must not unpin');
   rafQueue.shift()();
-  assert.equal(scrollTop, 1400);
-
-  // User wheel + scroll upward clears programmatic flag and unpins stick.
-  convo.dispatchEvent({ type: 'wheel' });
-  scrollTop = 200;
+  assert.equal(scrollTop, 1300);
   convo.dispatchEvent({ type: 'scroll' });
-  assert.equal(ctx.pinned(), false, 'user scroll away from bottom must unpin stick');
+  assert.equal(ctx.pinned(), true);
 
-  // User scrolls back to bottom: stick re-arms.
+  // A user wheel upward leaves FOLLOW immediately, before any scroll event.
+  convo.dispatchEvent({ type: 'wheel', deltaY: -10, target: convo });
+  assert.equal(ctx.pinned(), false, 'upward wheel must unstick at once');
+  scrollTop = 1290;
+  convo.dispatchEvent({ type: 'scroll' });
+  assert.equal(ctx.pinned(), false, 'scroll after wheel keeps reading');
+
+  // Reaching the bottom again re-arms FOLLOW.
   scrollTop = 1300;
   convo.dispatchEvent({ type: 'scroll' });
   assert.equal(ctx.pinned(), true);
 
   // Callers in dashboard-board.js and dashboard-leads.js defer via queuePinConvo.
   const boardSrc = readAsset(DASH_ASSETS, 'dashboard-board.js');
-  assert.match(boardSrc, /if \(pin\) \(typeof queuePinConvo === "function" \? queuePinConvo\(\) : pinConvo\(\)\);/);
+  assert.match(boardSrc, /if \(ctok\) ConvoScroll\.restoreAnchor\(ctok\);/);
   const leadsSrc = readAsset(DASH_ASSETS, 'dashboard-leads.js');
   assert.equal((leadsSrc.match(/queuePinConvo/g) || []).length >= 3, true);
 });

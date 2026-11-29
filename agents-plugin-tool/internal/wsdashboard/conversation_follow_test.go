@@ -20,7 +20,10 @@ func oneLineDashboardFunc(t *testing.T, src, name string) string {
 // follow: a valid send from an upward-scrolled conversation moves to the
 // bottom, the next live-region update stays there, and a later user scroll
 // cancels follow. Empty and invalid sends do not arm it. The button and Enter
-// paths are also pinned to the shared send function.
+// paths are also pinned to the shared send function. The controller itself is
+// replaced here by a two-state stand-in, since this case owns the send wiring
+// (sendMessage -> followConvo -> ConvoScroll.follow); the controller's own
+// states are covered by testdata/convo-scroll-lock.test.cjs.
 func TestConversationSendRearmsBottomFollow(t *testing.T) {
 	src := mustAsset(t, "dashboard.js")
 	if !strings.Contains(src, `if (csend) csend.addEventListener("click", function () { sendMessage(); ctext.focus(); });`) {
@@ -30,12 +33,9 @@ func TestConversationSendRearmsBottomFollow(t *testing.T) {
 		!strings.Contains(src, `if (isSend) { e.preventDefault(); sendMessage(); return; }`) {
 		t.Fatal("Enter no longer routes through sendMessage")
 	}
+	scrollSrc := mustAsset(t, "dashboard-convo-scroll.js")
 	fns := strings.Join([]string{
-		composerFunc(t, src, "convoVisible"),
-		oneLineDashboardFunc(t, src, "atBottom"),
-		oneLineDashboardFunc(t, src, "pinned"),
-		composerFunc(t, src, "pinConvo"),
-		oneLineDashboardFunc(t, src, "followConvo"),
+		oneLineDashboardFunc(t, scrollSrc, "followConvo"),
 		composerFunc(t, src, "submitCommand"),
 		composerFunc(t, src, "sendCommand"),
 		composerSendSource(t, src),
@@ -43,12 +43,16 @@ func TestConversationSendRearmsBottomFollow(t *testing.T) {
 	runNode(t, "conversation send follow", selectionCodecSource(t)+composerToastPrelude+`var sending = false;
 function noteWarn(t) { toasts.push([t, "warn"]); }
 var convo = { scrollTop: 700, clientHeight: 100, scrollHeight: 1000 };
-var paneObserver = null, paneVisible = {};
-function visible(el) { return el === convo; }
+var stick = true;
+var ConvoScroll = {
+  follow: function () { stick = true; convo.scrollTop = convo.scrollHeight; },
+  pin: function () { if (stick) convo.scrollTop = convo.scrollHeight; },
+  following: function () { return stick; }
+};
 `+fns+`
 function clearCommand() { cmdSel = null; }
-function incomingReply(height) { var pin = pinned(); convo.scrollHeight = height; if (pin) pinConvo(); }
-function userScroll(top) { convo.scrollTop = top; stick = atBottom(); }
+function incomingReply(height) { var pin = ConvoScroll.following(); convo.scrollHeight = height; if (pin) ConvoScroll.pin(); }
+function userScroll(top) { convo.scrollTop = top; stick = convo.scrollHeight - convo.clientHeight - top <= 24; }
 function state() { return [convo.scrollTop, stick]; }
 
 // A button send starts from above the bottom and follows its reply.
