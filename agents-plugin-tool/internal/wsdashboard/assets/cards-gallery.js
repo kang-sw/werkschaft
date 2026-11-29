@@ -392,11 +392,15 @@
     if (launchUI && pos === n) launchUI.refresh();
     G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + si - pos, dir); });
     var activeDot = dotEls[dotKey(pos)];
-    if (rail && !galEl.hidden && activeDot && dotsEl.scrollHeight > dotsEl.clientHeight) {
-      var listBox = dotsEl.getBoundingClientRect(), dotBox = activeDot.getBoundingClientRect();
-      if (dotBox.top < listBox.top) dotsEl.scrollTop += dotBox.top - listBox.top;
-      else if (dotBox.bottom > listBox.bottom) dotsEl.scrollTop += dotBox.bottom - listBox.bottom;
-    }
+    // The active dot scrolls into the list in the page's read phase
+    // (dashboard-layout-phase.js), where it has one, not between writes.
+    (window.wsReadPhase || function (f) { f(); })(function () {
+      if (rail && !galEl.hidden && activeDot && dotsEl.scrollHeight > dotsEl.clientHeight) {
+        var listBox = dotsEl.getBoundingClientRect(), dotBox = activeDot.getBoundingClientRect();
+        if (dotBox.top < listBox.top) dotsEl.scrollTop += dotBox.top - listBox.top;
+        else if (dotBox.bottom > listBox.bottom) dotsEl.scrollTop += dotBox.bottom - listBox.bottom;
+      }
+    });
     away(rail && narrow && pos >= 0);
     homeWheel(rail && narrow);
     if (window.WsGalPreview && window.WsGalPreview.sync) window.WsGalPreview.sync();

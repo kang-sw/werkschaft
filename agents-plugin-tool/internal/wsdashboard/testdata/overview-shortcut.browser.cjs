@@ -26,7 +26,7 @@ const [base, shots] = process.argv.slice(2);
     async function active(rid) {
       await tab.waitForFunction(rid => {
         const f = document.querySelector('iframe.sframe.on');
-        return f && f.contentDocument?.documentElement.dataset.rid === rid && !!f.contentWindow.WsOverview && !!f.contentDocument.querySelector('.board-overview');
+        return f && f.contentDocument?.documentElement?.dataset.rid === rid && !!f.contentWindow.WsOverview && !!f.contentDocument.querySelector('.board-overview');
       }, rid);
       return (await tab.locator('iframe.sframe.on').elementHandle()).contentFrame();
     }

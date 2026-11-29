@@ -534,25 +534,28 @@
   function tabShown(t) { return paneShown(PANE[t]) || (t === "convo" && (paneShown("files") || paneShown("cterm-panes"))); }
   function tabDot(t) { var b = doc.querySelector('#tabbar [data-tab="' + t + '"]'); return b && b.querySelector(".tdot"); }
   function ctabDot() { return doc.querySelector('#ctabs [data-ctab="convo"] .tdot'); }
-  var bootingPanes = false;
+  // swapBoot: a swap boots the page (dashboard-session-swap.js); its geometry
+  // reads wait for the read phase (dashboard-layout-phase.js).
+  var bootingPanes = false, swapBoot = false;
   function revealPanes() {
     if (typeof bootingPanes !== "undefined" && bootingPanes) return;
     syncFilePreview();
+    // Every pane's visibility is read (into paneVisible) before any write
+    // acts on it: one layout, not one per pane a write before it dirtied.
+    var prev = {}, fs = visible(fpane), ts = visible($("cterm-panes"));
+    PANES.forEach(function (id) { prev[id] = paneVisible[id]; paneVisible[id] = visible($(id)); });
+    paneVisible.files = fs;
+    paneVisible["cterm-panes"] = ts;
     PANES.forEach(function (id) {
-      var el = $(id), was = paneVisible[id], shown = visible(el);
-      paneVisible[id] = shown;
+      var el = $(id), was = prev[id], shown = paneVisible[id];
       if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was) window.WsBoardAnchor.restore(); } // resize: no snap
       else if (el === convo) { if (shown && !was) ConvoScroll.revealed(); }
       else if (shown && Object.prototype.hasOwnProperty.call(paneScroll, id)) el.scrollTop = paneScroll[id];
     });
     if (typeof boardRevealSchedule === "function") boardRevealSchedule(true); // a tab/view switch re-lays out #bcol
-    pinConvo();
+    if (typeof swapBoot !== "undefined" && swapBoot) ConvoScroll.pinPhased(); else pinConvo();
     if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
     nearTop(); // a conversation shown too short to scroll still loads older entries
-    var fs = visible(fpane);
-    paneVisible.files = fs;
-    var ts = visible($("cterm-panes"));
-    paneVisible["cterm-panes"] = ts;
     Object.keys(PANE).forEach(function (t) { var d = tabDot(t); if (d && tabShown(t)) d.classList.remove("on"); });
     var cv = typeof convoVisible === "function" ? convoVisible() : (typeof paneVisible.convo === "boolean" ? paneVisible.convo : visible(convo));
     if (cv && ctabDot()) ctabDot().classList.remove("on");

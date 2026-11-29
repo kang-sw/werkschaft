@@ -37,6 +37,7 @@ var dashboardFS embed.FS
 var dashboardScriptFiles = []string{
 	"dashboard.js",
 	"dashboard-session-scope.js",
+	"dashboard-layout-phase.js",
 	"dashboard-ticks.js",
 	"dashboard-time-format.js",
 	"dashboard-convo-scroll.js",

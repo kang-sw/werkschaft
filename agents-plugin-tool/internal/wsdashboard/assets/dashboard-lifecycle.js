@@ -39,7 +39,7 @@
     syncBadge();
     fmtTimes(doc);
     mermaid();
-    pinConvo();
+    if (swapBoot) ConvoScroll.pinPhased(); else pinConvo();
     restoreSessionView();
     if (typeof entryJumpFromHash === "function") entryJumpFromHash();
     nearTop();

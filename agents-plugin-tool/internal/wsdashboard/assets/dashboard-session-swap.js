@@ -117,8 +117,13 @@
     // The counts a page load moves out of the entries region (syncChead).
     if (typeof syncChead === "function") syncChead();
     bindSession(boot);
-    bootSession();
-    sessionRun(sessionBootHooks);
+    swapBoot = true;
+    try {
+      bootSession();
+      sessionRun(sessionBootHooks);
+    } finally {
+      swapBoot = false;
+    }
     if (window.wbHistory && window.wbHistory.sweep) window.wbHistory.sweep();
     connect();
   }

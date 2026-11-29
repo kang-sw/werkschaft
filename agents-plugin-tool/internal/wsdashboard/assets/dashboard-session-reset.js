@@ -53,7 +53,7 @@
   // (saved under it already): its text, command, images and their object
   // URLs, its board picks and its delivered rows.
   function resetSessionComposer() {
-    if (typeof ctext !== "undefined" && ctext) ctext.value = "";
+    if (typeof ctext !== "undefined" && ctext && ctext.value) ctext.value = "";
     if (typeof cmdSel !== "undefined" && cmdSel && typeof clearCommand === "function") clearCommand();
     if (typeof imgs !== "undefined") {
       imgs.slice().forEach(function (it) { if (typeof release === "function") release(it); });

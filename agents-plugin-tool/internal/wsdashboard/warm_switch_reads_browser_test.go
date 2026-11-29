@@ -26,6 +26,14 @@ func TestSessionSwapBrowser(t *testing.T) {
 	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
 }
 
+// TestSwapForcedLayoutsBrowser checks in Chromium, from a trace, how many
+// layouts a session swap forces: the boot's geometry reads run in one read
+// phase (dashboard-layout-phase.js), not one per write, and the count stays
+// within the script's bound.
+func TestSwapForcedLayoutsBrowser(t *testing.T) {
+	runPageBrowser(t, "testdata/swap-layouts.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
+}
+
 // addLivePeer adds livepeer, a second live session of livesession's kind.
 func addLivePeer(t *testing.T, f *pageFixture) {
 	t.Helper()

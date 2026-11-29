@@ -353,13 +353,17 @@
       // stay visible under the raised frame instead of going blank.
       var popover = q(".rpop:not([hidden]), .lmenu, #tkdrawer[open]").some(function (el) { return !(el.classList && el.classList.contains("shp")) && el.getClientRects().length > 0; });
       var layout = { pincol: root.hasAttribute("data-pincol"), dim: dim(), popover: popover };
-      if (root.hasAttribute("data-lifted") !== popover) {
-        if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
-      }
+      // The reads above run in the read phase, this write in the write phase.
+      (typeof wsWritePhase === "function" ? wsWritePhase : function (f) { f(); })(function () {
+        if (root.hasAttribute("data-lifted") !== popover) {
+          if (popover) root.setAttribute("data-lifted", ""); else root.removeAttribute("data-lifted");
+        }
+      });
       if (head) send("head", head);
       send("layout", layout);
     }
-    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = requestAnimationFrame(post); }
+    // post reads in the read phase (dashboard-layout-phase.js): queued is -1.
+    function queue() { if ((typeof compact === "undefined" || !compact) && !shHidden && !queued) queued = typeof wsReadPhase === "function" ? (wsReadPhase(post), -1) : requestAnimationFrame(post); }
     function queueHead() { if (typeof compact !== "undefined" && compact) return; headDirty = true; queue(); }
     if ((typeof compact === "undefined" || !compact) && typeof ideFrameQueueHead !== "undefined") ideFrameQueueHead = queueHead;
     if (typeof compact === "undefined" || !compact) {
@@ -421,7 +425,7 @@
     function hideFrameNow() {
       shHidden = true;
       if (window.WsWebNative) window.WsWebNative.frameHidden(true);
-      if (queued) { cancelAnimationFrame(queued); queued = null; }
+      if (queued) { if (queued > 0) cancelAnimationFrame(queued); queued = null; }
       syncPageVisibility();
       // Doc frames stay mounted while the shell caches this page (they are
       // torn down with the page when the shell drops it); each is told to pause.

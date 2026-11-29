@@ -274,7 +274,11 @@
   function loadHistory() { fetchHistoryPage(); }
   // nearTop loads older entries when the conversation is scrolled to (or
   // too short to scroll away from) its top.
-  function nearTop() { if (convo && visible(convo) && convo.scrollTop < 160) loadHistory(); }
+  function nearTop() {
+    // A swap's boot reads in the read phase (dashboard-layout-phase.js).
+    if (typeof swapBoot !== "undefined" && swapBoot) { wsReadPhase(nearTop); return; }
+    if (convo && visible(convo) && convo.scrollTop < 160) loadHistory();
+  }
   if (convo) convo.addEventListener("scroll", nearTop);
 
   // --- #entry=<key> jump: paginate up to 5 pages, highlight, or show notice --

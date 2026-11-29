@@ -371,7 +371,7 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .board-state-seg:not([data-zero]) .board-state-count { color: color-mix(in srgb, var(--state-color) 85%, var(--wb-fg)); }
 .board-state-seg:not([data-zero]):not([aria-checked="true"]):hover::before { background: light-dark(color-mix(in srgb, var(--state-color) 16%, #e7e6e1), color-mix(in srgb, var(--state-color) 16%, #292c32)); }
 .board-state-seg[data-zero]:not([aria-checked="true"]):hover::before { background: light-dark(#dfded9, #222429); }
-.board-state-seg[aria-checked="true"] { z-index: 2; filter: drop-shadow(0 0 3.5px light-dark(color-mix(in srgb, var(--neon-color) 36%, transparent), color-mix(in srgb, var(--neon-color) 72%, transparent))) drop-shadow(0 0 1px light-dark(color-mix(in srgb, var(--neon-color) 35%, transparent), var(--neon-color))); }
+.board-state-seg[aria-checked="true"] { z-index: 2; filter: drop-shadow(0 0 3.5px light-dark(color-mix(in srgb, var(--neon-color) 36%, transparent), color-mix(in srgb, var(--neon-color) 72%, transparent))); }
 .board-state-seg[aria-checked="true"] > * { opacity: 1; }
 .board-state-seg[aria-checked="true"]::before { background: var(--neon-color); }
 .board-state-seg[aria-checked="true"]::after { content: ""; position: absolute; inset: 0; z-index: 0; pointer-events: none; background: light-dark(color-mix(in srgb, var(--neon-color) 14%, #ffffff), color-mix(in srgb, var(--neon-color) 26%, #202329)); clip-path: polygon(2.8px 1.5px, calc(100% - 7.8px) 1.5px, calc(100% - 1.8px) 50%, calc(100% - 7.8px) calc(100% - 1.5px), 2.8px calc(100% - 1.5px), 8.8px 50%); }

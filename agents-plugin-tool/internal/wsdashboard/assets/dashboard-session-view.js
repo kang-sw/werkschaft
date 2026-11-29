@@ -115,7 +115,9 @@
     var reload = sessionBoardReloadPending(), cancelled = false;
     function cancel() { cancelled = true; }
     ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) { doc.addEventListener(type, cancel, { capture: true, passive: true }); });
-    requestAnimationFrame(function () {
+    // A swap's boot restores in the read phase (dashboard-layout-phase.js):
+    // what it writes is scroll offsets, which leave the layout as it is.
+    (typeof swapBoot !== "undefined" && swapBoot ? wsReadPhase : requestAnimationFrame)(function () {
       ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) { doc.removeEventListener(type, cancel, true); });
       if (!cancelled) {
         Object.keys(saved.panes).forEach(function (id) { if (id !== "convo" && PANES.indexOf(id) >= 0 && Number.isFinite(saved.panes[id])) paneScroll[id] = saved.panes[id]; });

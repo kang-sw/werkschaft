@@ -467,9 +467,10 @@
     }
     for (var mi = start; mi <= end; mi++) mountSlot(mi);
 
-    // On active scroll ticks use laid/cached/fallback heights instead of synchronous
-    // offsetHeight reflows; freeCardRO reconciles real heights on the next frame.
-    var measureFn = scrollTick ? freeLaidHeight : freeMeasureHeight;
+    // On active scroll ticks, and in a swap's settle (anchorPhased), use
+    // laid/cached/fallback heights instead of synchronous offsetHeight
+    // reflows; freeCardRO reconciles real heights on the next frame.
+    var measureFn = scrollTick || (typeof anchorPhased !== "undefined" && anchorPhased) ? freeLaidHeight : freeMeasureHeight;
     var heights = Object.create(null);
     for (var hi = start; hi <= end; hi++) heights[hi] = measureFn(list[hi]);
     var need = Math.max(1, viewH) * FREE_VIEWPORT_COVERAGE;

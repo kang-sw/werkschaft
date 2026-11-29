@@ -1,6 +1,6 @@
 :root {
   --companion-drop: drop-shadow(0 6px 14px rgb(0 0 0 / .18)) drop-shadow(0 1px 3px rgb(0 0 0 / .12));
-  --companion-fab-bg: rgb(26 115 232 / .72);
+  --companion-fab-bg: rgb(26 115 232 / .88);
   --companion-fab-bg-hover: rgb(26 115 232 / .96);
   --companion-fab-bg-active: #1557b0;
   --companion-fab-fg: rgb(255 255 255 / .95);
@@ -10,7 +10,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
-    --companion-fab-bg: rgb(26 115 232 / .72);
+    --companion-fab-bg: rgb(26 115 232 / .88);
     --companion-fab-bg-hover: rgb(26 115 232 / .96);
     --companion-fab-bg-active: #1557b0;
     --companion-fab-fg: rgb(255 255 255 / .95);
@@ -20,7 +20,7 @@
 }
 :root[data-theme="dark"] {
   --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
-  --companion-fab-bg: rgb(26 115 232 / .72);
+  --companion-fab-bg: rgb(26 115 232 / .88);
   --companion-fab-bg-hover: rgb(26 115 232 / .96);
   --companion-fab-bg-active: #1557b0;
   --companion-fab-fg: rgb(255 255 255 / .95);
@@ -174,8 +174,6 @@
   border: 0;
   border-radius: 50%;
   background: var(--companion-fab-bg);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
   color: var(--companion-fab-fg);
   box-shadow: var(--companion-fab-shadow);
   cursor: pointer;

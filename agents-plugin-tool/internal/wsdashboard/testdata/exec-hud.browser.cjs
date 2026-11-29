@@ -21,7 +21,7 @@ const note = (k, v) => { report.push(k + ' = ' + v); console.log('MEASURE ' + k 
 async function openPage(browser, { lang, scheme, width = 1280, reduced = false, filterExecEvent = false, list404 = false }) {
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, locale: lang === 'ko' ? 'ko-KR' : 'en-US', colorScheme: scheme, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
   await ctx.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
-  // The HUD's one-second clock callback (it re-fits the strip), kept so a test can run one fitting pass in one task.
+  // The HUD's one-second clock callback (it re-fits the strip), kept to run one fitting pass in one task.
   await ctx.addInitScript(() => {
     const si = window.setInterval;
     window.__xhTicks = [];
@@ -40,7 +40,7 @@ async function openPage(browser, { lang, scheme, width = 1280, reduced = false, 
       ws.onMessage(m => server.send(m));
     });
   }
-  // The list read answers 404, as it does to a LAN viewer (the route is localhost-only).
+  // The list read answers 404, as to a LAN viewer (localhost-only route).
   if (list404) await page.route(/\/exec\/jobs$/, r => r.fulfill({ status: 404, contentType: 'text/plain', body: 'not found' }));
   await page.goto(base + '/s/livesession');
   let view = null;
@@ -53,6 +53,8 @@ async function openPage(browser, { lang, scheme, width = 1280, reduced = false, 
     console.log('PAGE URL', page.url(), 'FRAME', view.url(), 'BODY', (await view.evaluate(() => document.body.innerText.slice(0, 300)).catch(x => 'ERR ' + x.message)), 'ERRORS', JSON.stringify(errors.slice(-5)));
     throw e;
   }
+  // Lazy agents stub: its idle fill would redo the faked badges.
+  await view.waitForFunction(() => !document.querySelector('#r-tree [data-lazy-tree]'));
   return { ctx, page, view, errors, requests };
 }
 const chips = view => view.evaluate(() => [...document.querySelectorAll('.xgroup .xchip:not(.xagg), .xgroup .xmore')].filter(n => n.getClientRects().length).map(n => ({ id: n.getAttribute('data-xid'), kind: n.getAttribute('data-xkind'), text: n.textContent, st: n.getAttribute('data-st') })));
@@ -134,10 +136,9 @@ async function run(browser, { lang, scheme, full }) {
   assert.ok(c.some(x => x.kind === 'more' && /^\+\d+/.test(x.text)), 'a +N chip folds the rest: ' + JSON.stringify(c));
   await snap(page, view, tag + '-03-many');
 
-  // One fitting pass is one read phase: the layouts it forces are counted around a single run of the
-  // strip's clock callback (ai-docs/manuals/performance.md, Frontend Minimal Updates 4 and 6). It may
-  // cost one layout for the measurement and one for the flush that closes the probe, not one per
-  // measured element (the pass used to flush after each of +N, the aggregate and its compact fallback).
+  // One fitting pass is one read phase (ai-docs/manuals/performance.md, Frontend Minimal Updates 4 and 6):
+  // one run of the strip's clock callback forces at most a measurement layout and a closing flush, not one
+  // per measured element (+N, the aggregate and its compact fallback).
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Performance.enable');
   const layoutCount = async () => (await cdp.send('Performance.getMetrics')).metrics.find(m => m.name === 'LayoutCount').value;
@@ -258,8 +259,8 @@ async function run(browser, { lang, scheme, full }) {
   assert.equal(await view3.locator('.xchip[data-xid="exec_bad"]').count(), 0, 'a dismissed failure stays dismissed across a reload');
   const v = view3;
 
-  // 4b. foreground sync-agent filter: normally-completed sync agent jobs stay out of the strip, quiet "ended N", and peek;
-  // running sync agent, failed/attention sync agent, ended async agent, and ended user `!` jobs remain visible/counted.
+  // 4b. foreground sync-agent filter: normally-completed sync agent jobs stay out of the strip, quiet "ended N" and peek;
+  // running or failed/attention sync agents, ended async agents and ended user `!` jobs stay visible/counted.
   const tf = Date.now();
   await setJobs(v, [
     J('exec_sync_ok_only', 'echo ok', { state: 'exited', exit_code: 0, started_at: tf - 5000, ended_at: tf - 1000 }),

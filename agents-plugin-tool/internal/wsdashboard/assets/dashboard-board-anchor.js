@@ -300,7 +300,22 @@
     if (lastNode && (!lastNode.getAttribute || lastNode.getAttribute("data-anchor-last") !== "1")) lastNode.setAttribute("data-anchor-last", "1");
     anchorLastNode = lastNode;
   }
+  // A swap's boot (dashboard-session-swap.js) settles the board once, as
+  // the first write of the write phase (dashboard-layout-phase.js): the
+  // boot's settles coalesce, and the settle's reads find the layout the
+  // read phase left, its heights the cached ones (freeLaidHeight).
+  var anchorPhaseQueued = false, anchorPhased = false;
   function anchorSettle(before) {
+    if (typeof swapBoot !== "undefined" && swapBoot && typeof wsWritePhase === "function") {
+      if (!anchorPhaseQueued) wsWritePhase(function () {
+        anchorPhaseQueued = false;
+        anchorPhased = true;
+        try { anchorSettle(null); } finally { anchorPhased = false; }
+        if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+      });
+      anchorPhaseQueued = true;
+      return;
+    }
     if (freeSuspended && !(doc.documentElement && doc.documentElement.hasAttribute("data-overview"))) {
       freeSuspended = false;
     }
@@ -469,7 +484,7 @@
     if (doc && doc.addEventListener && typeof boardRevealInit === "function") boardRevealInit();
     anchorApplySizes(col);
     anchorSettle(null);
-    if (!freeActive && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+    if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
     if (typeof boardDialInit === "function") boardDialInit();
     window.WsBoardAnchor = {
       restore: anchorRestore,
@@ -490,7 +505,7 @@
       resumeFromOverview: freeResumeFromOverview,
       settle: function (opts) {
         anchorSettle(null);
-        if (!freeActive && !(opts && opts.skipVirtual) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
+        if (!freeActive && !(typeof anchorPhaseQueued !== "undefined" && anchorPhaseQueued) && !(opts && opts.skipVirtual) && typeof virtualReconcile === "function") virtualReconcile({ full: true });
         if (typeof boardDialSync === "function") boardDialSync();
       },
       reveal: typeof boardRevealSchedule === "function" ? boardRevealSchedule : null,
