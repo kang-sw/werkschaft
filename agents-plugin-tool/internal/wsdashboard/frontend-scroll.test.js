@@ -4,15 +4,15 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const source = fs.readFileSync(__dirname + '/assets/dashboard.js', 'utf8');
 
-test('scroll restoration coalesces read phase, keeps owners and pinned conversation, and yields to input', () => {
+test('scroll restoration coalesces read phase, keeps owners, and yields to input', () => {
   const frames = [], events = {}, order = [];
   const pane = (name, value) => ({ isConnected: true, get scrollTop() { order.push('read:' + name); return value; }, set scrollTop(v) { order.push('write:' + name); value = v; } });
-  const a = pane('a', 30), b = pane('b', 40), owned = pane('owned', 50), convo = pane('convo', 60);
+  const a = pane('a', 30), b = pane('b', 40), owned = pane('owned', 50);
   owned.wbScrollOwner = true;
-  const context = { Map, convo, stick: true, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }, window: { addEventListener(type, fn) { events[type] = fn; } } };
+  const context = { Map, requestAnimationFrame(fn) { frames.push(fn); return frames.length; }, window: { addEventListener(type, fn) { events[type] = fn; } } };
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('  var scrollRestore ='), source.indexOf('  // The conversation stays')) + '\nthis.restore = restoreScroll;', context);
-  context.restore([[a, 10], [b, 20], [owned, 0], [convo, 0]]);
+  vm.runInContext(source.slice(source.indexOf('  var scrollRestore ='), source.indexOf('  // #convo\'s scroll position has one owner')) + '\nthis.restore = restoreScroll;', context);
+  context.restore([[a, 10], [b, 20], [owned, 0]]);
   context.restore([[a, 99]]);
   assert.equal(frames.length, 1);
   assert.deepEqual(order, []);
@@ -24,21 +24,35 @@ test('scroll restoration coalesces read phase, keeps owners and pinned conversat
   assert.deepEqual(order, []);
 });
 
-test('conversation pagination supersedes an older queued WS scroll restoration', () => {
-  const frames = [], convo = { isConnected: true, scrollTop: 80, scrollHeight: 1000 };
-  const context = { Map, convo, stick: false, requestAnimationFrame(fn) { frames.push(fn); return 1; },
+test('scrollState never snapshots #convo: its position belongs to ConvoScroll', () => {
+  const read = [];
+  const pane = (name, value) => ({ id: name, isConnected: true, get scrollTop() { read.push(name); return value; } });
+  const tree = pane('r-tree', 5), convo = pane('convo', 60);
+  const context = { Map, PANES: ['bcol', 'r-tree', 'convo'], paneVisible: { 'r-tree': true, convo: true }, paneObserver: {}, doc: { scrollingElement: null },
+    $: id => ({ 'r-tree': tree, convo })[id] || null, requestAnimationFrame() { return 1; }, window: { addEventListener() {} } };
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf('  var scrollSnap = null;'), source.indexOf('  var scrollRestore =')) + '\nthis.state = scrollState;', context);
+  const state = context.state();
+  assert.deepEqual(Array.from(state, p => p[0].id), ['r-tree']);
+  assert.deepEqual(read, ['r-tree'], '#convo is not even read');
+});
+
+test('conversation pagination keeps the reading position through ConvoScroll anchors, not pixels', () => {
+  const frames = [], calls = [];
+  const convo = { isConnected: true, scrollTop: 80, scrollHeight: 1000 };
+  const context = { Map, convo, requestAnimationFrame(fn) { frames.push(fn); return 1; },
     window: { addEventListener() {} }, epoch: 1, histEpoch: 1, histBusy: true, histEnd: false, box: {}, opts: {}, prevOldestAt: '',
-    frag: html => html, mergeEntries() { convo.scrollHeight += 1500; return []; },
+    ConvoScroll: { captureAnchor() { calls.push('capture'); return { m: 'reading' }; }, restoreAnchor(tok, sync) { calls.push(['restore', tok.m, sync]); } },
+    frag: html => html, mergeEntries() { calls.push('merge'); convo.scrollHeight += 1500; return []; },
     sweepOutImgs() {}, mermaid() {}, emitAuditEvent() {}, nearTop() {}, res: { before: 'e1' }
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(source.indexOf('  var scrollRestore ='), source.indexOf('  // The conversation stays')) + '\nrestoreScroll([[convo, 80]]);', context);
   const convCore = fs.readFileSync(__dirname + '/assets/dashboard-conversation.js', 'utf8');
   const conversation = fs.readFileSync(__dirname + '/assets/dashboard-conv-navigation.js', 'utf8');
   const pagination = conversation.split('}).then(function (res) {')[1].split('    }, function () {')[0];
   const firstEntry = convCore.slice(convCore.indexOf('  function firstEntryEl('), convCore.indexOf('  function lastEntryEl('));
   vm.runInContext(firstEntry + '\n(function(){' + pagination + '})()', context);
-  assert.equal(convo.scrollTop, 1580);
-  frames.shift()();
-  assert.equal(convo.scrollTop, 1580);
+  assert.deepEqual(calls, ['capture', 'merge', ['restore', 'reading', true]]);
+  assert.equal(convo.scrollTop, 80, 'the page itself writes no scrollTop');
+  assert.equal(frames.length, 0);
 });

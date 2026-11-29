@@ -2,9 +2,7 @@ package mcp
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"path"
 	"strconv"
 	"strings"
@@ -14,13 +12,34 @@ import (
 )
 
 // git.merge's source-file size warning knobs: built-in keys outside any
-// manifest namespace, validated like the worktree nudge knobs.
+// manifest namespace, validated like the worktree nudge knobs. The limits are
+// byte counts (owner decision (1720)=a: 40 KiB soft, 80 KiB hard); the
+// *_lines keys are their deprecated predecessors, still declared so older
+// config.tune calls and stored values stay valid, but never read.
 var (
+	gitMergeSizeSoftBytesKey = declaredConfigKey{
+		Key:          wsconfig.ItemGitMergeSizeSoftBytes,
+		Type:         declaredTypeInteger,
+		Minimum:      int64Ptr(0),
+		Description:  "Soft byte limit for git.merge's advisory size warning: a merged impl/* or goal/* branch that pushes a source file from under this many bytes to at least this many gets a warning in the merge result. 0 disables the soft rule.",
+		DefaultScope: wsconfig.ScopeProject,
+		Default:      "40960",
+		DefaultValue: int64(defaultMergeSizeSoftBytes),
+	}
+	gitMergeSizeHardBytesKey = declaredConfigKey{
+		Key:          wsconfig.ItemGitMergeSizeHardBytes,
+		Type:         declaredTypeInteger,
+		Minimum:      int64Ptr(0),
+		Description:  "Hard byte limit for git.merge's advisory size warning: a merged impl/* or goal/* branch that edited a source file which is at least this many bytes after the merge gets a warning in the merge result. 0 disables the hard rule.",
+		DefaultScope: wsconfig.ScopeProject,
+		Default:      "81920",
+		DefaultValue: int64(defaultMergeSizeHardBytes),
+	}
 	gitMergeSizeSoftLinesKey = declaredConfigKey{
 		Key:          wsconfig.ItemGitMergeSizeSoftLines,
 		Type:         declaredTypeInteger,
 		Minimum:      int64Ptr(0),
-		Description:  "Soft line limit for git.merge's advisory size warning: a merged impl/* or goal/* branch that pushes a source file from at most this many lines to more than this many gets a warning in the merge result. 0 disables the soft rule.",
+		Description:  "Deprecated and ignored: git.merge's size warning is byte-based now (git.merge_size_soft_bytes). Kept so older configs and config.tune calls stay valid; older ws versions still read it as their soft line limit.",
 		DefaultScope: wsconfig.ScopeProject,
 		Default:      "1000",
 		DefaultValue: int64(1000),
@@ -29,7 +48,7 @@ var (
 		Key:          wsconfig.ItemGitMergeSizeHardLines,
 		Type:         declaredTypeInteger,
 		Minimum:      int64Ptr(0),
-		Description:  "Hard line limit for git.merge's advisory size warning: a merged impl/* or goal/* branch that edited a source file which has at least this many lines after the merge gets a warning in the merge result. 0 disables the hard rule.",
+		Description:  "Deprecated and ignored: git.merge's size warning is byte-based now (git.merge_size_hard_bytes). Kept so older configs and config.tune calls stay valid; older ws versions still read it as their hard line limit.",
 		DefaultScope: wsconfig.ScopeProject,
 		Default:      "2000",
 		DefaultValue: int64(2000),
@@ -44,13 +63,17 @@ var (
 	}
 )
 
-const defaultMergeSizeExtensions = "go js mjs cjs ts tsx jsx py rs java kt c cc cpp h hpp cs swift rb php css scss html vue svelte sh"
+const (
+	defaultMergeSizeSoftBytes  = 40 * 1024
+	defaultMergeSizeHardBytes  = 80 * 1024
+	defaultMergeSizeExtensions = "go js mjs cjs ts tsx jsx py rs java kt c cc cpp h hpp cs swift rb php css scss html vue svelte sh"
+)
 
 // gitMergeSizeKeys lists the size knobs for every built-in registration site.
-var gitMergeSizeKeys = []declaredConfigKey{gitMergeSizeSoftLinesKey, gitMergeSizeHardLinesKey, gitMergeSizeExtensionsKey}
+var gitMergeSizeKeys = []declaredConfigKey{gitMergeSizeSoftBytesKey, gitMergeSizeHardBytesKey, gitMergeSizeExtensionsKey, gitMergeSizeSoftLinesKey, gitMergeSizeHardLinesKey}
 
-// mergeSizeGuard is the resolved size-warning configuration. The zero value
-// disables every rule.
+// mergeSizeGuard is the resolved size-warning configuration, in bytes. The
+// zero value disables every rule.
 type mergeSizeGuard struct {
 	Soft, Hard int64
 	Extensions map[string]struct{}
@@ -67,11 +90,12 @@ func newMergeSizeGuard(soft, hard int64, extensions string) mergeSizeGuard {
 }
 
 func defaultMergeSizeGuard() mergeSizeGuard {
-	return newMergeSizeGuard(gitMergeSizeSoftLinesKey.DefaultValue.(int64), gitMergeSizeHardLinesKey.DefaultValue.(int64), defaultMergeSizeExtensions)
+	return newMergeSizeGuard(defaultMergeSizeSoftBytes, defaultMergeSizeHardBytes, defaultMergeSizeExtensions)
 }
 
 // resolveMergeSizeGuard reads the size knobs through the layered config; a
 // value that does not parse (hand-edited config) falls back to its default.
+// The deprecated *_lines keys are not consulted.
 func resolveMergeSizeGuard(resolver *wsconfig.Resolver, sessionKey string) mergeSizeGuard {
 	readInt := func(k declaredConfigKey) int64 {
 		def := k.DefaultValue.(int64)
@@ -89,7 +113,7 @@ func resolveMergeSizeGuard(resolver *wsconfig.Resolver, sessionKey string) merge
 	if rv, err := resolver.Get(sessionKey, gitMergeSizeExtensionsKey.Key); err == nil {
 		extensions = rv.Value
 	}
-	return newMergeSizeGuard(readInt(gitMergeSizeSoftLinesKey), readInt(gitMergeSizeHardLinesKey), extensions)
+	return newMergeSizeGuard(readInt(gitMergeSizeSoftBytesKey), readInt(gitMergeSizeHardBytesKey), extensions)
 }
 
 func (g mergeSizeGuard) covers(file string) bool {
@@ -101,15 +125,12 @@ func (g mergeSizeGuard) covers(file string) bool {
 	return ok
 }
 
-// mergeSizeGrepChunk bounds the paths passed to one git invocation so a large
-// merge stays under the platform's argument-length limit.
-const mergeSizeGrepChunk = 400
-
 // mergeSizeWarnings computes the advisory size diagnostics for a landed merge
 // commit whose second parent is sourceOID and whose pre-merge target was
-// targetOID. Files are those the source edited since the merge base. It never
+// targetOID. Files are those the source edited since the merge base; sizes
+// are blob sizes read from git objects, never the working tree. It never
 // fails the merge: a Git failure returns one advisory diagnostic saying the
-// check could not run, and a file whose counts cannot be read is skipped.
+// check could not run, and a file whose size cannot be read is skipped.
 func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, guard mergeSizeGuard, targetOID, sourceOID, mergeCommit string) []implMergeDiagnostic {
 	if (guard.Soft <= 0 && guard.Hard <= 0) || len(guard.Extensions) == 0 {
 		return nil
@@ -140,7 +161,100 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 	if err != nil {
 		return failed("diff", err)
 	}
-	// newPath -> path at the merge base ("" when the branch added the file).
+	edited, order := mergeSizeEditedFiles(diff, guard)
+	if len(order) == 0 {
+		return nil
+	}
+
+	attrs, err := mergeSizeAttributes(run, top, mergeCommit, order)
+	if err != nil {
+		return failed("check-attr", err)
+	}
+	rules := map[string]sizeRule{}
+	var checked, lineFiles []string
+	for _, file := range order {
+		rule := resolveSizeRule(attrs[file])
+		if rule.kind == ruleSkip {
+			continue
+		}
+		rules[file] = rule
+		checked = append(checked, file)
+		if rule.kind == ruleLines {
+			lineFiles = append(lineFiles, file)
+		}
+	}
+	if len(checked) == 0 {
+		return nil
+	}
+	merged, err := mergeSizeBlobSizes(run, top, mergeCommit, checked)
+	if err != nil {
+		return failed("ls-tree merged tree", err)
+	}
+	baseSizes, err := mergeSizeBlobSizes(run, top, base, basePathsOf(edited, checked))
+	if err != nil {
+		return failed("ls-tree merge base", err)
+	}
+	var mergedLines, baseLines map[string]int64
+	if len(lineFiles) > 0 {
+		// A legacy line limit (ws-size-guard=<N>) still counts lines, for those
+		// paths only.
+		if mergedLines, err = mergeSizeLineCounts(run, top, mergeCommit, lineFiles); err != nil {
+			return failed("grep merged tree", err)
+		}
+		if baseLines, err = mergeSizeLineCounts(run, top, base, basePathsOf(edited, lineFiles)); err != nil {
+			return failed("grep merge base", err)
+		}
+	}
+
+	var out []implMergeDiagnostic
+	for _, file := range checked {
+		size, ok := merged[file]
+		if !ok {
+			// Absent from the merged tree or not a regular blob: nothing to warn.
+			continue
+		}
+		var before int64
+		if old := edited[file]; old != "" {
+			before = baseSizes[old]
+		}
+		rule := rules[file]
+		switch rule.kind {
+		case ruleDefault:
+			if guard.Hard > 0 && size >= guard.Hard {
+				out = append(out, mergeSizeDiagnostic("size_hard_limit", file, size,
+					fmt.Sprintf("Edited %s at %s, at or over the %s hard limit; splitting it is recommended.", file, formatSizeBytes(size), formatSizeLimit(guard.Hard))))
+			} else if guard.Soft > 0 && before < guard.Soft && size >= guard.Soft {
+				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
+					fmt.Sprintf("This change pushed %s past the %s soft limit (now %s); splitting it is recommended.", file, formatSizeLimit(guard.Soft), formatSizeBytes(size))))
+			}
+		case ruleBytes:
+			if before < rule.limit && size >= rule.limit {
+				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
+					fmt.Sprintf("This change pushed %s past its %s limit of %s (now %s); splitting it is recommended.", file, rule.attr, formatSizeLimit(rule.limit), formatSizeBytes(size))))
+			}
+		case ruleLines:
+			lines, ok := mergedLines[file]
+			if !ok {
+				continue
+			}
+			var linesBefore int64
+			if old := edited[file]; old != "" {
+				linesBefore = baseLines[old]
+			}
+			if linesBefore <= rule.limit && lines > rule.limit {
+				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, size,
+					fmt.Sprintf("This change pushed %s past %d lines, its legacy ws-size-guard line limit (now %d lines, %s); splitting it is recommended.", file, rule.limit, lines, formatSizeBytes(size))))
+			}
+		}
+	}
+	return out
+}
+
+// mergeSizeEditedFiles parses `diff --name-status -z` output into the covered
+// files the branch added, modified, or renamed with a content change:
+// newPath -> path at the merge base ("" when the branch added the file), plus
+// the paths in diff order.
+func mergeSizeEditedFiles(diff string, guard mergeSizeGuard) (map[string]string, []string) {
 	edited := map[string]string{}
 	var order []string
 	fields := strings.Split(diff, "\x00")
@@ -159,7 +273,7 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 			oldPath, newPath := fields[i+1], fields[i+2]
 			i += 3
 			// R100 is a move with no content change: not an edit, so neither
-			// rule applies (the soft rule could not fire on equal counts).
+			// rule applies (the soft rule could not fire on equal sizes).
 			if status != "R100" && guard.covers(newPath) {
 				edited[newPath] = oldPath
 				order = append(order, newPath)
@@ -181,65 +295,15 @@ func mergeSizeWarnings(ctx context.Context, root string, runner wsgit.Runner, gu
 		}
 		order = append(order, file)
 	}
-	if len(order) == 0 {
-		return nil
-	}
+	return edited, order
+}
 
-	merged, err := mergeSizeLineCounts(run, top, mergeCommit, order)
-	if err != nil {
-		return failed("grep merged tree", err)
-	}
-	var basePaths []string
-	for _, file := range order {
+// basePathsOf maps files to their merge-base paths, dropping added files.
+func basePathsOf(edited map[string]string, files []string) []string {
+	var out []string
+	for _, file := range files {
 		if old := edited[file]; old != "" {
-			basePaths = append(basePaths, old)
-		}
-	}
-	baseCounts, err := mergeSizeLineCounts(run, top, base, basePaths)
-	if err != nil {
-		return failed("grep merge base", err)
-	}
-	attrs, err := mergeSizeAttributes(run, top, mergeCommit, order)
-	if err != nil {
-		return failed("check-attr", err)
-	}
-
-	var out []implMergeDiagnostic
-	for _, file := range order {
-		lines, ok := merged[file]
-		if !ok {
-			// Absent from the merged tree, binary, or empty: nothing to warn.
-			continue
-		}
-		var before int64
-		if old := edited[file]; old != "" {
-			before = baseCounts[old]
-		}
-		a := attrs[file]
-		if isSetAttr(a["linguist-generated"]) || isSetAttr(a["linguist-vendored"]) {
-			continue
-		}
-		switch guardValue := a["ws-size-guard"]; guardValue {
-		case "unset":
-			continue
-		case "", "unspecified", "set":
-			if guard.Hard > 0 && lines >= guard.Hard {
-				out = append(out, mergeSizeDiagnostic("size_hard_limit", file, lines,
-					fmt.Sprintf("Edited %s at %d lines (>= %d); splitting it is recommended.", file, lines, guard.Hard)))
-			} else if guard.Soft > 0 && before <= guard.Soft && lines > guard.Soft {
-				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, lines,
-					fmt.Sprintf("This change pushed %s past %d lines (now %d); splitting it is recommended.", file, guard.Soft, lines)))
-			}
-		default:
-			limit, perr := strconv.ParseInt(strings.TrimSpace(guardValue), 10, 64)
-			if perr != nil || limit < 0 {
-				// A malformed per-path limit cannot be honoured; do not guess.
-				continue
-			}
-			if before <= limit && lines > limit {
-				out = append(out, mergeSizeDiagnostic("size_soft_limit", file, lines,
-					fmt.Sprintf("This change pushed %s past %d lines, its ws-size-guard limit (now %d); splitting it is recommended.", file, limit, lines)))
-			}
+			out = append(out, old)
 		}
 	}
 	return out
@@ -257,11 +321,7 @@ func validNameStatus(status string) bool {
 	return true
 }
 
-func isSetAttr(value string) bool {
-	return value == "set" || value == "true"
-}
-
-func mergeSizeDiagnostic(code, file string, lines int64, reason string) implMergeDiagnostic {
+func mergeSizeDiagnostic(code, file string, size int64, reason string) implMergeDiagnostic {
 	pattern := gitattributesPattern(file)
 	return implMergeDiagnostic{
 		Code:           code,
@@ -270,115 +330,15 @@ func mergeSizeDiagnostic(code, file string, lines int64, reason string) implMerg
 		Resolution: fmt.Sprintf("Do not split this file on your own. Ask the user to choose: "+
 			"(1) refactor/split now (if refactoring this project is permitted), "+
 			"(2) ignore this warning for now (make no .gitattributes change), "+
-			"(3) raise this path's limit in .gitattributes (`%s ws-size-guard=%d`, warn again only past that size), or "+
-			"(4) silence warnings for this path in .gitattributes (`%s -ws-size-guard`).",
-			pattern, mergeSizeMargin(lines), pattern),
+			"(3) raise this path's limit in .gitattributes (`%s ws-size-guard-bytes=%dK`, warn again only past that size), or "+
+			"(4) silence warnings for this path in .gitattributes (`%s -ws-size-guard-bytes`).",
+			pattern, mergeSizeMarginKiB(size), pattern),
 	}
 }
 
-// mergeSizeMargin is the suggested per-path limit for a declined split: the
-// current size plus 20%, rounded up to a multiple of 100.
-func mergeSizeMargin(lines int64) int64 {
-	limit := lines + (lines+4)/5
-	return (limit + 99) / 100 * 100
-}
-
-// gitattributesPattern renders a repository-relative path as a .gitattributes
-// pattern matching exactly that path: anchored with a leading slash (a
-// slash-less pattern would match at any depth), glob metacharacters escaped,
-// and C-style quoted when it holds whitespace, a quote, or a control byte.
-func gitattributesPattern(file string) string {
-	var b strings.Builder
-	b.WriteByte('/')
-	for _, r := range file {
-		switch r {
-		case '*', '?', '[', '\\':
-			b.WriteByte('\\')
-		}
-		b.WriteRune(r)
-	}
-	pattern := b.String()
-	if !strings.ContainsAny(pattern, " \t\"") && !strings.ContainsFunc(pattern, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-		return pattern
-	}
-	var q strings.Builder
-	q.WriteByte('"')
-	for _, r := range pattern {
-		switch {
-		case r == '"' || r == '\\':
-			q.WriteByte('\\')
-			q.WriteRune(r)
-		case r == '\t':
-			q.WriteString(`\t`)
-		case r == '\n':
-			q.WriteString(`\n`)
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&q, `\%03o`, r)
-		default:
-			q.WriteRune(r)
-		}
-	}
-	q.WriteByte('"')
-	return q.String()
-}
-
-// mergeSizeLineCounts counts the lines of each path in rev with one git grep
-// per chunk. Binary and empty files are absent from the result.
-func mergeSizeLineCounts(run func(string, ...string) (string, error), top, rev string, paths []string) (map[string]int64, error) {
-	counts := map[string]int64{}
-	prefix := rev + ":"
-	for start := 0; start < len(paths); start += mergeSizeGrepChunk {
-		end := min(start+mergeSizeGrepChunk, len(paths))
-		args := append([]string{"--literal-pathspecs", "grep", "--no-color", "-c", "-I", "-z", "-e", "", rev, "--"}, paths[start:end]...)
-		out, err := run(top, args...)
-		if err != nil {
-			// git grep exits 1 when nothing matched (every path binary or empty).
-			var exitErr *exec.ExitError
-			if out == "" && errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				continue
-			}
-			return nil, err
-		}
-		for _, line := range strings.Split(out, "\n") {
-			name, count, ok := strings.Cut(line, "\x00")
-			if !ok || !strings.HasPrefix(name, prefix) {
-				continue
-			}
-			n, perr := strconv.ParseInt(strings.TrimSpace(count), 10, 64)
-			if perr != nil {
-				continue
-			}
-			counts[strings.TrimPrefix(name, prefix)] = n
-		}
-	}
-	return counts, nil
-}
-
-// mergeSizeAttributes reads the exclusion attributes of each path from the
-// merged tree. A git older than 2.40 refuses --source; the warning is
-// advisory, so it then falls back to the working tree, which the merge just
-// checked out.
-func mergeSizeAttributes(run func(string, ...string) (string, error), top, rev string, paths []string) (map[string]map[string]string, error) {
-	attrs := map[string]map[string]string{}
-	names := []string{"linguist-generated", "linguist-vendored", "ws-size-guard"}
-	for start := 0; start < len(paths); start += mergeSizeGrepChunk {
-		end := min(start+mergeSizeGrepChunk, len(paths))
-		tail := append(append(append([]string{}, names...), "--"), paths[start:end]...)
-		out, err := run(top, append([]string{"check-attr", "-z", "--source", rev}, tail...)...)
-		if err != nil {
-			out, err = run(top, append([]string{"check-attr", "-z"}, tail...)...)
-			if err != nil {
-				return nil, err
-			}
-		}
-		fields := strings.Split(out, "\x00")
-		for i := 0; i+2 < len(fields); i += 3 {
-			file, name, value := fields[i], fields[i+1], fields[i+2]
-			if attrs[file] == nil {
-				attrs[file] = map[string]string{}
-			}
-			attrs[file][name] = value
-		}
-	}
-	return attrs, nil
+// mergeSizeMarginKiB is the suggested per-path limit for a declined split, in
+// KiB: the current size plus 20%, rounded up to a whole KiB.
+func mergeSizeMarginKiB(size int64) int64 {
+	limit := size + (size+4)/5
+	return (limit + 1023) / 1024
 }

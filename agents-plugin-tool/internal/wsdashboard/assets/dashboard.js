@@ -333,7 +333,7 @@
   // The board frames' paced mount list and the viewport bands' state
   // (mountFramesPaced, frameNear: the lazy frames block), set here, before
   // the page load's first mount pass runs.
-  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "400% 0px", topicNear = {}, topicRO = null;
+  var mountList = [], mountTask = false, NEAR = "100% 0px", FAR = "800% 0px", topicNear = {}, topicRO = null;
   // boardBoxes are the elements holding the board's topics: the board
   // region and the docking gallery (cards.js #bgal), whose docked topics
   // are the board's as much as the region's. boardQ queries both; inBoard
@@ -388,6 +388,8 @@
   function openKey(d) {
     // The rail's ended folds keep their state in storage (rail.js marks).
     if (d.classList.contains("rended")) return null;
+    // The running turn's fold is transient (every live turn shares one key).
+    if (d.classList.contains("d-turn-live")) return null;
     // Whole HISTORY is no longer a disclosure. Ignore only its obsolete
     // key; item/panel/version/system/run/topic folds keep their own owners.
     if ((d.getAttribute("data-key") || "").indexOf("history:") === 0) return null;
@@ -493,7 +495,7 @@
     var s = [];
     PANES.forEach(function (id) {
       var el = $(id);
-      if (el && !el.wbScrollOwner && (paneObserver ? paneVisible[id] : visible(el))) s.push([el, el.scrollTop]);
+      if (id !== "convo" && el && !el.wbScrollOwner && (paneObserver ? paneVisible[id] : visible(el))) s.push([el, el.scrollTop]);
     });
     if (doc.scrollingElement && !doc.scrollingElement.wbScrollOwner) s.push([doc.scrollingElement, doc.scrollingElement.scrollTop]);
     scrollSnap = s;
@@ -510,178 +512,21 @@
       scrollRestoreFrame = 0;
       var kept = window.wbHistory && window.wbHistory.keeping, writes = [];
       scrollRestore.forEach(function (top, el) {
-        if (el.isConnected !== false && !(el === convo && stick) && !el.wbScrollOwner && !(kept && kept(el)) && el.scrollTop !== top) writes.push([el, top]);
+        if (el.isConnected !== false && !el.wbScrollOwner && !(kept && kept(el)) && el.scrollTop !== top) writes.push([el, top]);
       });
       scrollRestore.clear();
-      writes.forEach(function (p) {
-        if (p[0] === convo) setConvoScrollTop(p[1]);
-        else p[0].scrollTop = p[1];
-      });
+      writes.forEach(function (p) { p[0].scrollTop = p[1]; });
     });
   }
   ["wheel", "touchstart", "pointerdown", "keydown"].forEach(function (type) {
     window.addEventListener(type, function () { scrollRestore.clear(); scrollSnap = null; }, { capture: true, passive: true });
   });
 
-  // The conversation stays at the bottom while the user has it there. Its
-  // two regions (entries, convlive) scroll together inside #convo, which
-  // owns the scroll and the pin.
-  var convo = $("convo"), stick = true, pinConvoFrame = 0, pinConvoProgrammatic = false;
-  var convoSwapping = 0, convoPointerDown = false, convoUserScrollDownUntil = 0, convoTouchY = null;
-  var convoBottomBtn = $("convo-bottom-btn"), convoBottomShown = false, convoBottomFrame = 0;
-  function convoVisible() {
-    if (!convo) return false;
-    return paneObserver && Object.prototype.hasOwnProperty.call(paneVisible, "convo") ? paneVisible.convo : visible(convo);
-  }
-  function atBottom() { return convo.scrollTop + convo.clientHeight >= convo.scrollHeight - 24; }
-  // Return cached bottom-pin state instead of reading scrollHeight/clientHeight
-  // synchronously inside post-mutation swap/leadDraw paths (avoids forced reflow).
-  function pinned() { return stick; }
-  function setConvoScrollTop(top) {
-    if (!convo || convo.scrollTop === top) return;
-    pinConvoProgrammatic = true;
-    var prev = convo.scrollTop;
-    convo.scrollTop = top;
-    if (convo.scrollTop === prev) pinConvoProgrammatic = false;
-  }
-  function pinConvo() {
-    if (!stick || !convoVisible()) return;
-    var target = convo.scrollHeight;
-    if (convo.scrollTop !== target) {
-      pinConvoProgrammatic = true;
-      var prev = convo.scrollTop;
-      convo.scrollTop = target;
-      if (convo.scrollTop === prev) pinConvoProgrammatic = false;
-    }
-  }
-  function queuePinConvo() {
-    if (!stick || !convo || pinConvoFrame) return;
-    if (typeof requestAnimationFrame !== "function") { pinConvo(); return; }
-    pinConvoFrame = requestAnimationFrame(function () {
-      pinConvoFrame = 0;
-      pinConvo();
-    });
-  }
-  function setConvoBottomShown(show) {
-    show = !!show;
-    if (show === convoBottomShown) return;
-    convoBottomShown = show;
-    if (!convoBottomBtn) return;
-    convoBottomBtn.classList.toggle("is-shown", show);
-    convoBottomBtn.setAttribute("aria-hidden", show ? "false" : "true");
-    convoBottomBtn.tabIndex = show ? 0 : -1;
-  }
-  function syncConvoBottom() {
-    if (!convoBottomBtn || !convo) return;
-    if (stick || !convoVisible()) { setConvoBottomShown(false); return; }
-    setConvoBottomShown(convo.scrollHeight - convo.clientHeight > 24 && !atBottom());
-  }
-  function queueSyncConvoBottom() {
-    if (!convoBottomBtn || !convo || convoBottomFrame) return;
-    if (typeof requestAnimationFrame !== "function") { syncConvoBottom(); return; }
-    convoBottomFrame = requestAnimationFrame(function () {
-      convoBottomFrame = 0;
-      syncConvoBottom();
-    });
-  }
-  // An accepted message starts a new reply, so sending re-arms bottom follow
-  // even when the user had scrolled up. A later user scroll still cancels it.
-  function followConvo() { stick = true; pinConvo(); if (typeof syncConvoBottom === "function") syncConvoBottom(); }
-  function convoUserScrollDownActive() {
-    return convoPointerDown || (convoUserScrollDownUntil > 0 && Date.now() <= convoUserScrollDownUntil);
-  }
-  if (convo) {
-    function invalidateConvoScrollSnap() {
-      if (typeof scrollRestore !== "undefined" && scrollRestore) scrollRestore.delete(convo);
-      scrollSnap = null;
-    }
-    function noteConvoUserScrollDown() { convoUserScrollDownUntil = Date.now() + 800; }
-    function clearConvoUserScrollDown() { convoUserScrollDownUntil = 0; }
-    convo.addEventListener("wheel", function (e) {
-      pinConvoProgrammatic = false;
-      invalidateConvoScrollSnap();
-      if (e && typeof e.deltaY === "number") {
-        if (e.deltaY < 0) clearConvoUserScrollDown();
-        else if (e.deltaY > 0) noteConvoUserScrollDown();
-      } else {
-        noteConvoUserScrollDown();
-      }
-    }, { passive: true });
-    convo.addEventListener("touchstart", function (e) {
-      pinConvoProgrammatic = false;
-      invalidateConvoScrollSnap();
-      convoTouchY = e && e.touches && e.touches.length ? e.touches[0].clientY : null;
-      if (convoTouchY === null) noteConvoUserScrollDown();
-    }, { passive: true });
-    convo.addEventListener("touchmove", function (e) {
-      pinConvoProgrammatic = false;
-      invalidateConvoScrollSnap();
-      if (e && e.touches && e.touches.length && convoTouchY !== null) {
-        var y = e.touches[0].clientY;
-        if (y < convoTouchY) noteConvoUserScrollDown();
-        else if (y > convoTouchY) clearConvoUserScrollDown();
-        convoTouchY = y;
-      } else {
-        noteConvoUserScrollDown();
-      }
-    }, { passive: true });
-    convo.addEventListener("pointerdown", function () {
-      pinConvoProgrammatic = false;
-      invalidateConvoScrollSnap();
-      convoPointerDown = true;
-    }, { passive: true });
-    function endConvoPointer() {
-      if (!convoPointerDown) return;
-      convoPointerDown = false;
-      noteConvoUserScrollDown();
-    }
-    if (window.addEventListener) {
-      window.addEventListener("pointerup", endConvoPointer, { passive: true });
-      window.addEventListener("pointercancel", endConvoPointer, { passive: true });
-    }
-    convo.addEventListener("keydown", function (e) {
-      var k = e && e.key;
-      if (k === "ArrowDown" || k === "PageDown" || k === "End" || (k === " " && !e.shiftKey)) {
-        pinConvoProgrammatic = false;
-        invalidateConvoScrollSnap();
-        noteConvoUserScrollDown();
-      } else if (k === "ArrowUp" || k === "PageUp" || k === "Home" || (k === " " && e.shiftKey)) {
-        pinConvoProgrammatic = false;
-        invalidateConvoScrollSnap();
-        clearConvoUserScrollDown();
-      }
-    }, { passive: true });
-    convo.addEventListener("scroll", function () {
-      if (pinConvoProgrammatic) {
-        pinConvoProgrammatic = false;
-        queueSyncConvoBottom();
-        return;
-      }
-      if (!convoVisible()) return;
-      if (convoSwapping > 0) {
-        queueSyncConvoBottom();
-        return;
-      }
-      var bottom = atBottom();
-      if (stick) {
-        if (!bottom) stick = false;
-      } else if (bottom && convoUserScrollDownActive()) {
-        stick = true;
-      }
-      queueSyncConvoBottom();
-    }, { passive: true });
-    // A resize (another pane grew, the window changed, the tab came back)
-    // keeps a pinned conversation at the bottom.
-    if (window.ResizeObserver) new ResizeObserver(function () {
-      queuePinConvo();
-      queueSyncConvoBottom();
-    }).observe(convo);
-  }
-  if (convoBottomBtn) {
-    convoBottomBtn.addEventListener("click", function () {
-      followConvo();
-    });
-  }
+  // #convo's scroll position has one owner, ConvoScroll (dashboard-convo-scroll.js):
+  // it follows the bottom, holds a reading anchor, or runs a smooth jump. Its
+  // pixel offset is never snapshotted and written back by scrollState.
+  var convo = $("convo"), convoSwapping = 0;
+  var ConvoScroll = createConvoScroll();
 
   // --- layout and tabs (live or saved session conversation) ----------------
   // A saved-history page shares tab/scroll handling, not live controls.
@@ -724,14 +569,12 @@
     if (typeof bootingPanes !== "undefined" && bootingPanes) return;
     syncFilePreview();
     PANES.forEach(function (id) {
-      var el = $(id);
+      var el = $(id), was = paneVisible[id];
       var shown = visible(el);
       paneVisible[id] = shown;
       if (shown && el.wbScrollOwner && window.WsBoardAnchor) window.WsBoardAnchor.restore();
-      else if (shown && Object.prototype.hasOwnProperty.call(paneScroll, id)) {
-        if (el === convo) setConvoScrollTop(paneScroll[id]);
-        else el.scrollTop = paneScroll[id];
-      }
+      else if (el === convo) { if (shown && !was) ConvoScroll.revealed(); } // anchor, not pixels: a resize leaves it alone
+      else if (shown && Object.prototype.hasOwnProperty.call(paneScroll, id)) el.scrollTop = paneScroll[id];
     });
     if (typeof boardRevealSchedule === "function") boardRevealSchedule(true); // a tab/view switch re-lays out #bcol
     pinConvo();

@@ -90,6 +90,14 @@
       S.grip.hidden = hidden;
     }
 
+    // The narrow-viewport messenger trigger's rect while CSS shows it (below
+    // 1600px), otherwise null so the rail slot or character anchors the popup.
+    function narrowEntryRect() {
+      if (typeof S.narrowBtn?.getBoundingClientRect !== "function") return null;
+      const r = S.narrowBtn.getBoundingClientRect();
+      return r && r.width > 0 && r.height > 0 ? r : null;
+    }
+
     function syncSlotVars(left, top, width, height) {
       const lStr = left + "px", tStr = top + "px", wStr = width + "px", hStr = height + "px";
       if (lStr !== lastSlotLeft) { S.node.style.setProperty("--companion-slot-left", lStr); lastSlotLeft = lStr; }
@@ -650,7 +658,9 @@
             ? tOr("js.companion.knock.annoyed", "콕!")
             : tOr("js.companion.knock.cue", "톡톡");
         deps.signals.spawnKnockFx(event?.clientX, event?.clientY, label);
-        if (typeof fetch === "function") {
+        // The knock write route is loopback-only: a remote viewer (Brain
+        // refused) or a daemon that already answered 401/403/404 skips it.
+        if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
           fetch("/api/companion/knock", {
             method: "POST",
             credentials: "same-origin",
@@ -659,6 +669,8 @@
               kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
               count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
             })
+          }).then(r => {
+            if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
           }).catch(() => {});
         }
         deps.schedule();
@@ -673,11 +685,15 @@
               const r = slotEl.getBoundingClientRect();
               if (r && r.width > 0 && r.height > 0) return r;
             }
+            const narrow = narrowEntryRect();
+            if (narrow) return narrow;
             return typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
           },
-          getChatButton() { return S.chatBtn; },
+          getChatButton() { return narrowEntryRect() ? S.narrowBtn : S.chatBtn; },
           isToggleTarget(target, event) {
             if (target && (target === S.laptopHit || S.laptopHit.contains(target))) return true;
+            // Either chat trigger handles its own click; pointerdown must not close first.
+            if (target && [S.chatBtn, S.narrowBtn].some(btn => btn && (btn === target || btn.contains?.(target)))) return true;
             if (!deps.isVrm() || !S.vrmRailVisible || S.hit.hidden) return false;
             if (!isCharacterSurfaceTarget(target)) return false;
             const x = event?.clientX, y = event?.clientY;
@@ -690,6 +706,8 @@
             const flag = isOpen ? "true" : "false";
             S.chatBtn.setAttribute("aria-expanded", flag);
             S.chatBtn.setAttribute("aria-pressed", flag);
+            S.narrowBtn?.setAttribute("aria-expanded", flag);
+            S.narrowBtn?.setAttribute("aria-pressed", flag);
             S.laptopHit.setAttribute("aria-expanded", flag);
             S.laptopHit.setAttribute("aria-pressed", flag);
             if (deps.isVrm() && S.vrmRailVisible) {

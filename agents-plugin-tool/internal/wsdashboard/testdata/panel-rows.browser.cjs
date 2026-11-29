@@ -204,8 +204,8 @@ for (const address of [base, updates]) {
     assert((await frame.locator('#p-todo').textContent()).includes('hidden task'), 'hidden deltas accumulated across card kinds');
     assert(await step.evaluate(n => n.open), 'hidden replacement retains user-open fold');
     assert.equal(await other.evaluate(n => n.open), false, 'hidden replacement retains user-closed fold');
-    // A hidden cached frame suspends its running child documents (see
-    // suspendDocFrames) and remounts them on show; take the frame baseline again.
+    // A hidden cached frame keeps its child documents mounted (pauseDocFrames
+    // only pauses them); take the frame baseline again after the resume.
     await frame.evaluate(() => new Promise(resolve => setTimeout(resolve, 1500)));
     await frame.evaluate(() => {
       panelRefs.frames = Array.from(document.querySelectorAll('iframe.doc-frame'));

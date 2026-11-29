@@ -35,7 +35,11 @@ var dashboardFS embed.FS
 // declaration hoisting, initialization order, CSS cascade and asset identity.
 var dashboardScriptFiles = []string{
 	"dashboard.js",
+	"dashboard-convo-scroll.js",
 	"dashboard-jank.js",
+	"dashboard-frontend-dump-zip.js",
+	"dashboard-frontend-dump-collect.js",
+	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
 	"dashboard-board-mount.js",
@@ -71,6 +75,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-composer-ucmd.js",
 	"dashboard-composer-restore.js",
 	"dashboard-composer-status.js",
+	"dashboard-ctx-breakdown.js",
 	"dashboard-exec-hud.js",
 	"dashboard-exec-hud-peek.js",
 	"dashboard-bg-exec-monitor.js",
@@ -82,16 +87,20 @@ var dashboardScriptFiles = []string{
 	"dashboard-ticketmap-geom.js",
 	"dashboard-ticketmap-graph.js",
 	"dashboard-workpanel.js",
+	"dashboard-frame-inline.js",
 	"dashboard-frames.js",
 	"dashboard-git.js",
 	"dashboard-gitpage.js",
 	"dashboard-gitpage-wt.js",
 	"dashboard-tracker.js",
+	"dashboard-tracker-palette.js",
+	"dashboard-tracker-support.js",
 	"dashboard-selection.js",
 	"dashboard-stream.js",
 	"dashboard-daemon-confirm.js",
 	"dashboard-daemon-bridge.js",
 	"dashboard-daemon-guide.js",
+	"dashboard-daemon-guide-steps.js",
 	"dashboard-rail.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
@@ -106,6 +115,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-companion-relay.js",
 	"dashboard-audit-window.js",
 	"dashboard-audit.js",
+	"dashboard-audit-plan.js",
 	"dashboard-audit-rows.js",
 	"dashboard-ide-shell.js",
 	"dashboard-notifications.js",
@@ -127,6 +137,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-scenarios.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
+	"dashboard-companion-guide.js",
 	"dashboard-companion-quip.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
@@ -142,6 +153,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-avatar.js",
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
+	"dashboard-companion-messenger-resize.js",
 	"dashboard-companion-messenger.js",
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-stage-signals.js",
@@ -153,6 +165,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion.css",
 	"dashboard-companion-quip.css",
 	"dashboard-companion-messenger.css",
+	"dashboard-companion-guide.css",
 }
 
 var dashboardStyleFiles = []string{
@@ -174,6 +187,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-menus.css",
 	"dashboard-rail.css",
 	"dashboard-rail-popovers.css",
+	"dashboard-ctx-breakdown.css",
 	"dashboard-rail-leads.css",
 	"dashboard-gallery.css",
 	"dashboard-new-session.css",
@@ -181,6 +195,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-account-consent.css",
 	"dashboard-daemon-confirm.css",
 	"dashboard-daemon-guide.css",
+	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
 	"dashboard-holders.css",
 	"dashboard-audit.css",
@@ -192,6 +207,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-voice.css",
 	"dashboard-jank.css",
 	"dashboard-compact.css",
+	"dashboard-compact-composer.css",
 }
 
 var trackerStyleFiles = []string{
@@ -469,21 +485,25 @@ type pageAssetsData struct {
 	FrameTermFile       string
 	FrameWebFile        string
 	FrameSelectFile     string
-	FrameI18nFiles      map[string]string
-	SettingsCSS         template.CSS
-	SettingsScript      template.JS
-	SettingsCatalog     template.JS
-	SettingsCSSFile     string
-	SettingsScriptFile  string
-	SettingsI18nFiles   map[string]string
-	Sprite              template.HTML
-	WhiteboardCSS       template.CSS
-	WhiteboardSprite    template.HTML
-	FormScript          template.JS
-	AnswersScript       template.JS
-	MermaidInit         template.JS
-	MermaidFile         string
-	ViewerScript        template.JS
+	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
+	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
+	CaptureScript      template.JS
+	FrameCaptureFile   string
+	FrameI18nFiles     map[string]string
+	SettingsCSS        template.CSS
+	SettingsScript     template.JS
+	SettingsCatalog    template.JS
+	SettingsCSSFile    string
+	SettingsScriptFile string
+	SettingsI18nFiles  map[string]string
+	Sprite             template.HTML
+	WhiteboardCSS      template.CSS
+	WhiteboardSprite   template.HTML
+	FormScript         template.JS
+	AnswersScript      template.JS
+	MermaidInit        template.JS
+	MermaidFile        string
+	ViewerScript       template.JS
 	// SelectAllScript is shared with standalone whiteboards, separate from
 	// the assembled dashboard script and loaded once in every page kind.
 	SelectAllScript template.JS
@@ -640,7 +660,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}
@@ -689,6 +709,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TrackerCSS:        template.CSS(get("tracker.css")),
 			TrackerScript:     template.JS(trackerJoined),
 			MentionScript:     template.JS(mentionJoined),
+			CaptureScript:     template.JS(get("dashboard-frontend-capture.js")),
 			ToastScript:       template.JS(get("toast.js")),
 			ConfirmScript:     template.JS(get("confirm.js")),
 			HoldConfirmScript: template.JS(get("hold-confirm.js")),

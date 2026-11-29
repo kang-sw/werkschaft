@@ -1,16 +1,31 @@
 :root {
   --companion-drop: drop-shadow(0 6px 14px rgb(0 0 0 / .18)) drop-shadow(0 1px 3px rgb(0 0 0 / .12));
-  --companion-fab-shadow: 0 4px 12px rgb(26 115 232 / .34), 0 2px 5px rgb(0 0 0 / .2);
+  --companion-fab-bg: rgb(26 115 232 / .72);
+  --companion-fab-bg-hover: rgb(26 115 232 / .96);
+  --companion-fab-bg-active: #1557b0;
+  --companion-fab-fg: rgb(255 255 255 / .95);
+  --companion-fab-ring: #42a5f5;
+  --companion-fab-shadow: 0 2px 8px rgb(26 115 232 / .24), 0 1px 3px rgb(0 0 0 / .14);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
-    --companion-fab-shadow: 0 6px 16px rgb(0 0 0 / .52), 0 2px 6px rgb(26 115 232 / .36);
+    --companion-fab-bg: rgb(26 115 232 / .72);
+    --companion-fab-bg-hover: rgb(26 115 232 / .96);
+    --companion-fab-bg-active: #1557b0;
+    --companion-fab-fg: rgb(255 255 255 / .95);
+    --companion-fab-ring: #42a5f5;
+    --companion-fab-shadow: 0 3px 10px rgb(0 0 0 / .38), 0 1px 4px rgb(26 115 232 / .24);
   }
 }
 :root[data-theme="dark"] {
   --companion-drop: drop-shadow(0 8px 18px rgb(0 0 0 / .52)) drop-shadow(0 2px 5px rgb(0 0 0 / .38));
-  --companion-fab-shadow: 0 6px 16px rgb(0 0 0 / .52), 0 2px 6px rgb(26 115 232 / .36);
+  --companion-fab-bg: rgb(26 115 232 / .72);
+  --companion-fab-bg-hover: rgb(26 115 232 / .96);
+  --companion-fab-bg-active: #1557b0;
+  --companion-fab-fg: rgb(255 255 255 / .95);
+  --companion-fab-ring: #42a5f5;
+  --companion-fab-shadow: 0 3px 10px rgb(0 0 0 / .38), 0 1px 4px rgb(26 115 232 / .24);
 }
 .ws-companion {
   position: fixed;
@@ -127,20 +142,22 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: #1a73e8;
-  color: #ffffff;
+  background: var(--companion-fab-bg);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--companion-fab-fg);
   box-shadow: var(--companion-fab-shadow);
   opacity: 1;
   cursor: pointer;
   pointer-events: auto;
-  transition: background-color .15s ease, transform .15s ease, box-shadow .15s ease;
+  transition: background-color .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
 }
-.ws-companion-chat-btn svg { width: 32px; height: 32px; pointer-events: none; }
+.ws-companion-chat-btn svg { width: 24px; height: 24px; pointer-events: none; }
 .ws-companion-dock:is(:hover, :focus-within) .ws-companion-chat-btn {
   opacity: 1;
   color: #ffffff;
@@ -148,33 +165,109 @@
 .ws-companion-dock .ws-companion-chat-btn:is(:hover, :focus-visible) {
   opacity: 1;
   color: #ffffff;
-  background: #2b7de9;
+  background: var(--companion-fab-bg-hover);
   transform: translateY(-1px);
 }
 .ws-companion-dock .ws-companion-chat-btn:active {
   opacity: 1;
   color: #ffffff;
-  background: #1557b0;
+  background: var(--companion-fab-bg-active);
   transform: translateY(0) scale(0.96);
 }
 .ws-companion-dock .ws-companion-chat-btn[aria-expanded="true"] {
   opacity: 1;
   color: #ffffff;
-  background: #1557b0;
-  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px rgb(66 165 245 / .45), var(--companion-fab-shadow);
+  background: var(--companion-fab-bg-active);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px color-mix(in srgb, var(--companion-fab-ring) 45%, transparent), var(--companion-fab-shadow);
 }
-.ws-companion-chat-btn:focus-visible { outline: 2px solid #42a5f5; outline-offset: 2px; }
+.ws-companion-chat-btn:focus-visible { outline: 2px solid var(--companion-fab-ring); outline-offset: 2px; }
+/* Narrow-viewport messenger entry: the rail companion slot is hidden below
+   1600px (and while the rail is collapsed), so this chip stands in. It is the
+   same 44px translucent Material Blue FAB as the rail launcher, riding the
+   bottom-right above the 28px status footer, clear of the composer controls
+   that fill the bottom-left. */
+.ws-companion-narrow-entry {
+  position: absolute;
+  right: max(12px, env(safe-area-inset-right));
+  bottom: calc(40px + env(safe-area-inset-bottom));
+  z-index: 4;
+  display: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--companion-fab-bg);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  color: var(--companion-fab-fg);
+  box-shadow: var(--companion-fab-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+@media (max-width: 1599.98px) {
+  .ws-companion-narrow-entry { display: grid; }
+}
+/* Below 1100px the session grid is one column: the composer spans the full
+   width right above the bottom bar, so the bottom-right corner belongs to its
+   send button. The chip rides the top-right instead, just under the 36px
+   topbar, and the messenger popover opens beside/below it. */
+@media (max-width: 1099.98px) {
+  .ws-companion-narrow-entry {
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
+:root[data-rail-collapsed="true"] .ws-companion-narrow-entry { display: grid; }
+.ws-companion-narrow-entry svg { width: 24px; height: 24px; pointer-events: none; }
+.ws-companion-narrow-entry:is(:hover, :focus-visible),
+.ws-companion-narrow-entry[data-unread="1"] {
+  color: #ffffff;
+}
+.ws-companion-narrow-entry:is(:hover, :focus-visible) {
+  background: var(--companion-fab-bg-hover);
+  transform: translateY(-1px);
+}
+.ws-companion-narrow-entry:active {
+  color: #ffffff;
+  background: var(--companion-fab-bg-active);
+  transform: translateY(0) scale(0.96);
+}
+.ws-companion-narrow-entry[aria-expanded="true"] {
+  color: #ffffff;
+  background: var(--companion-fab-bg-active);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px color-mix(in srgb, var(--companion-fab-ring) 45%, transparent), var(--companion-fab-shadow);
+}
+.ws-companion-narrow-entry:focus-visible { outline: 2px solid var(--companion-fab-ring); outline-offset: 2px; }
+:root[data-shell][data-fdim] .ws-companion-narrow-entry { pointer-events: none !important; }
+/* A smaller badge, nudged off the corner, so it does not crowd the 44px chip's icon. */
+.ws-companion-narrow-entry .ws-companion-unread {
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
+  box-sizing: border-box;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion-narrow-entry { transition: none; }
+  .ws-companion-narrow-entry:is(:hover, :focus-visible, :active) { transform: none; }
+}
 .ws-companion-unread {
   position: absolute;
-  top: 0;
-  right: 0;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  top: -1px;
+  right: -1px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--wb-fail, #c0262d);
   color: #fff;
-  font: 800 11px/18px var(--wb-sans, system-ui, sans-serif);
+  font: 800 10px/16px var(--wb-sans, system-ui, sans-serif);
   text-align: center;
   box-shadow: 0 0 0 2px var(--wb-card);
   pointer-events: none;

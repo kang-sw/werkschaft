@@ -27,17 +27,17 @@ var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writ
   vm.runInContext(contract, context);
 });
 
-test('rail ghosts preserve scroll-only transitions with transform/opacity keyframes', () => {
+test('rail has no ghosts: nothing animates and no element is created', () => {
   const contract = read(wb + 'rail_motion_test.go');
-  const setup = contract.split('script := railPrelude + `')[1].split('` + string(data) + `')[0].replace('anims.push(this);', 'anims.push(this); keyframes.push(k);');
+  const setup = contract.split('script := railPrelude + `')[1].split('` + string(data) + `')[0];
   const assertions = contract.split('` + string(data) + `')[1].split('`')[0];
   const context = { process: { stdout: { write(value) { assert.equal(value, ''); } } } };
   vm.createContext(context);
-  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\nvar keyframes=[];\n' + setup + read(wb + 'assets/rail.js') + assertions, context);
-  assert.ok(context.keyframes.length > 0);
-  for (const frames of context.keyframes) for (const frame of frames) {
-    assert.ok(Object.keys(frame).every(key => ['transform', 'opacity', 'offset'].includes(key)), JSON.stringify(frame));
-  }
+  const rail = read(wb + 'assets/rail.js');
+  assert.ok(!/\.animate\(|wb-rail-ghost|createElement/.test(rail), 'rail.js has no animation or element creation');
+  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\n' + setup + rail + assertions, context);
+  assert.equal(context.anims, 0);
+  assert.equal(context.created, 0);
 });
 
 test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', () => {
@@ -66,8 +66,8 @@ test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', 
 
 test('pane scroll bookkeeping uses observer visibility instead of geometry probes', () => {
   const frames = [], handlers = {}, order = []; let observer;
-  const pane = { id: 'convo', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
-  const context = { PANES: ['convo'], window: { ResizeObserver: true },
+  const pane = { id: 'r-tree', scrollTop: 80, addEventListener(type, fn) { handlers[type] = fn; }, getClientRects() { throw Error('visibility geometry forbidden'); } };
+  const context = { PANES: ['r-tree'], window: { ResizeObserver: true },
     ResizeObserver: class { constructor(fn) { observer = fn; } observe() {} },
     $(id) { return pane; }, doc: {}, visible() { throw Error('live visibility probe forbidden'); },
     requestAnimationFrame(fn) { frames.push(fn); return frames.length; }
@@ -76,11 +76,11 @@ test('pane scroll bookkeeping uses observer visibility instead of geometry probe
   vm.runInContext(section(read(__dirname + '/assets/dashboard.js'), '  var paneScroll =', '  // Restore after'), context);
   observer([{ target: pane, contentRect: { width: 300, height: 200 } }]);
   handlers.scroll(); handlers.scroll(); assert.equal(frames.length, 1); frames.shift()();
-  assert.equal(context.paneScroll.convo, 80);
+  assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState()[0][1], 80);
   observer([{ target: pane, contentRect: { width: 0, height: 0 } }]);
   pane.scrollTop = 0; handlers.scroll(); frames.shift()();
-  assert.equal(context.paneScroll.convo, 80);
+  assert.equal(context.paneScroll['r-tree'], 80);
   assert.equal(context.scrollState().length, 0);
 });
 

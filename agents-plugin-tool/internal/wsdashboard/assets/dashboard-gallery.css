@@ -229,9 +229,14 @@
    so #bcol keeps its base 4px right padding and cards keep their own margins.
    On hover, focus-within, or pointer scrub, the capsule blooms leftward to 28px
    while staying pinned at right: -4px. Hide states toggle visibility on #bdial
-   and display on .d-board-dial-tip without shifting board layout. */
+   and display on .d-board-dial-tip without shifting board layout.
+   At rest a static tonal scrim (::before, behind the dots, never hit-tested)
+   fades inward from the right edge so the dots read over any card surface;
+   it yields to the bloom on hover, focus-within and scrub. */
 .d-board-dial { position: relative; right: -4px; z-index: 4; display: flex; flex-direction: column; align-items: center; justify-content: center; width: 18px; height: 292px; max-height: calc(100% - 16px); border-radius: 9px; background: transparent; box-sizing: border-box; cursor: ns-resize; touch-action: none; -webkit-user-select: none; user-select: none; transition: width .16s cubic-bezier(.22, 1, .36, 1), border-radius .16s ease, background-color .16s ease, box-shadow .16s ease; }
 .d-board-dial[hidden] { display: none !important; }
+.d-board-dial::before { content: ""; position: absolute; inset: 0 0 0 -12px; z-index: -1; pointer-events: none; border-radius: 9px; background: linear-gradient(to left, color-mix(in srgb, color-mix(in srgb, var(--wb-card) 70%, var(--wb-bg)) 64%, transparent), transparent); -webkit-mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); mask-image: linear-gradient(to bottom, transparent, #000 16%, #000 84%, transparent); transition: opacity .16s ease; }
+.d-board-dial:is(:hover, :focus-within, [data-scrub])::before { opacity: 0; }
 .d-board-dial:hover,
 .d-board-dial:focus-within,
 .d-board-dial[data-scrub] { width: 28px; border-radius: 13px; background: color-mix(in srgb, var(--wb-card) 94%, var(--wb-bg)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 13%, transparent), var(--wb-shadow-hi); }
@@ -337,6 +342,7 @@
 .gal-pop-spring-bar { height: 100%; width: 100%; background: var(--wb-primary); transform-origin: left center; transform: scaleX(0); will-change: transform; }
 @media (prefers-reduced-motion: reduce) {
   .d-board-dial,
+  .d-board-dial::before,
   .d-board-dial-ic,
   .d-board-dial-reticle::before,
   .d-board-dial-reticle::after { transition: none; }

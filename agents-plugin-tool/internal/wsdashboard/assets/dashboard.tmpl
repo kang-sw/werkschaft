@@ -1,6 +1,6 @@
-{{define "session"}}<!DOCTYPE html>
+{{define "capture"}}{{if .Frame}}<script src="/s/{{.Assets.FrameCaptureFile}}"></script>{{else}}<script>{{.Assets.CaptureScript}}</script>{{end}}{{end}}{{define "session"}}<!DOCTYPE html>
 <html data-mode="{{.Mode}}" data-rid="{{.ReplyID}}"{{if .HasBoard}} data-board-incarnation="{{.BoardIncarnation}}"{{end}}{{with .Worktree}} data-worktree="{{.}}"{{end}} data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}{{if .Hosted}} data-hosted="1"{{end}}{{if .IsChild}} data-child="1"{{end}}{{if .CanEditSettings}} data-can-edit-settings="1"{{end}}{{if .HandedOff}} data-handed="1"{{end}}{{with .Terminal}} data-term="{{.}}"{{end}}{{if .Frame}} data-frame="1"{{end}}{{if .Compact}} data-compact="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{firstPaint}}{{pwa .Theme}}
 <title>{{if .Worktree}}{{.Workspace}} · {{.WorktreeBranch}} - Werkschaft (alpha){{else}}{{template "stitle" .}}{{end}}</title>
 {{if .Frame}}<link rel="stylesheet" href="/s/{{.Assets.FrameWhiteboardFile}}">{{if .Terminal}}
 <link rel="stylesheet" href="/s/{{.Assets.FrameXtermFile}}">{{end}}
@@ -81,7 +81,7 @@ in the head, and the inline script right after the rail applies the marks
 until then. */}}
 {{define "shell"}}<!DOCTYPE html>
 <html data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script>{{.Assets.CaptureScript}}</script>{{firstPaint}}{{pwa .Theme}}
 <title>{{.Title}}</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
 <style>{{.Assets.CSS}}</style>
@@ -354,7 +354,7 @@ drive the subagent badge beside it. */}}
 {{/* The status band (pageview_band.go): ctx is the context bar above the
 message box, scaled to ws compaction thresholds when present; sline stays an
 empty region while .fpills outside it owns the slim Model/Effort strip. */}}
-{{define "r-ctx"}}{{with .Band.Context}}<div class="sb sb-top"><div class="sb-ctx{{with .Level}} {{.}}{{end}}" tabindex="0" role="meter" aria-label="{{if .Known}}{{t "band.ctx.title" .Percent .FullTokens}}{{else}}{{t "band.ctx.unknown" .FullTokens}}{{end}}" aria-valuemin="0" aria-valuemax="100"{{if .Known}} aria-valuenow="{{.Fill}}"{{end}}><span class="sb-pct">{{if .Known}}{{.Percent}}%{{else}}?{{end}}</span><div class="sb-bar-wrap">{{if .FloatIcon}}<span class="sb-float{{if .FloatAtHard}} at-hard{{end}}" style="{{if not .FloatAtHard}}left:{{.FloatLeft}}%;{{end}}--fc:{{.FloatColor}}" title="{{ctxBoundaryTitle .FloatIcon .FloatTitleArg}}"><svg class="li" aria-hidden="true"><use href="#l-{{.FloatIcon}}"/></svg></span>{{end}}<div class="sb-bar" aria-hidden="true"><i class="fill" style="width: {{.FillWidth}}%"></i>{{with .SoftPct}}<u class="m-soft" style="left: {{.}}%"></u>{{end}}{{range .MilestonePcts}}<u class="m-tick" style="left: {{.}}%"></u>{{end}}</div></div><span class="sb-tok">{{.Tokens}}{{with .Native}}<span class="sb-native"> ({{.}})</span>{{end}}</span>{{with .Cache}}<span class="sb-cache" title="{{t "band.cache.title"}}">{{t "band.cache" .}}</span>{{end}}</div><div class="ctx-tip" role="tooltip"><div class="ctx-tip-grid"><span>{{t "band.ctx.tip.current"}}</span><span>{{if .Known}}{{.TipCurrent}}{{else}}{{t "band.ctx.tip.unknown"}}{{end}}</span>{{with .TipSoft}}<span>{{t "band.ctx.tip.soft"}}</span><span>{{.}}</span>{{end}}{{with .TipM1}}<span>{{t "band.ctx.tip.m1"}}</span><span>{{.}}</span>{{end}}{{with .TipM2}}<span>{{t "band.ctx.tip.m2"}}</span><span>{{.}}</span>{{end}}{{with .TipHard}}<span>{{t "band.ctx.tip.hard"}}</span><span>{{.}}</span>{{end}}{{with .TipNative}}<span>{{t "band.ctx.tip.native"}}</span><span>{{.}}</span>{{end}}{{with .Cache}}<span>{{t "band.cache.title"}}</span><span>{{.}}</span>{{end}}</div></div></div>{{end}}{{end}}
+{{define "r-ctx"}}{{with .Band.Context}}<div class="sb sb-top"><div class="sb-ctx{{with .Level}} {{.}}{{end}}" tabindex="0" role="meter" aria-label="{{if .Known}}{{t "band.ctx.title" .Percent .FullTokens}}{{else}}{{t "band.ctx.unknown" .FullTokens}}{{end}}" aria-valuemin="0" aria-valuemax="100"{{if .Known}} aria-valuenow="{{.Fill}}"{{end}}><span class="sb-pct">{{if .Known}}{{.Percent}}%{{else}}?{{end}}</span><div class="sb-bar-wrap">{{if .FloatIcon}}<span class="sb-float{{if .FloatAtHard}} at-hard{{end}}" style="{{if not .FloatAtHard}}left:{{.FloatLeft}}%;{{end}}--fc:{{.FloatColor}}" title="{{ctxBoundaryTitle .FloatIcon .FloatTitleArg}}"><svg class="li" aria-hidden="true"><use href="#l-{{.FloatIcon}}"/></svg></span>{{end}}<div class="sb-bar" aria-hidden="true"><i class="fill" style="width: {{.FillWidth}}%"></i>{{with .SoftPct}}<u class="m-soft" style="left: {{.}}%"></u>{{end}}{{range .MilestonePcts}}<u class="m-tick" style="left: {{.}}%"></u>{{end}}</div></div><span class="sb-tok">{{.Tokens}}{{with .Native}}<span class="sb-native"> ({{.}})</span>{{end}}</span>{{with .Cache}}<span class="sb-cache" title="{{t "band.cache.title"}}">{{t "band.cache" .}}</span>{{end}}</div><div class="ctx-tip" role="tooltip"><div class="ctx-tip-grid"><span>{{t "band.ctx.tip.current"}}</span><span>{{if .Known}}{{.TipCurrent}}{{else}}{{t "band.ctx.tip.unknown"}}{{end}}</span>{{with .TipSoft}}<span>{{t "band.ctx.tip.soft"}}</span><span>{{.}}</span>{{end}}{{with .TipM1}}<span>{{t "band.ctx.tip.m1"}}</span><span>{{.}}</span>{{end}}{{with .TipM2}}<span>{{t "band.ctx.tip.m2"}}</span><span>{{.}}</span>{{end}}{{with .TipHard}}<span>{{t "band.ctx.tip.hard"}}</span><span>{{.}}</span>{{end}}{{with .TipNative}}<span>{{t "band.ctx.tip.native"}}</span><span>{{.}}</span>{{end}}{{with .Cache}}<span>{{t "band.cache.title"}}</span><span>{{.}}</span>{{end}}</div></div>{{ctxBreakdown .}}</div>{{end}}{{end}}
 
 {{/* composerpills: slim 2-control strip (Model + Effort only, decision (38))
 rendered outside SSE-swapped r-sline so popovers and focus survive swaps. */}}
@@ -461,7 +461,7 @@ line, the head's failure chip, and a rail row's error ring title. */}}
 
 {{define "index"}}<!DOCTYPE html>
 <html data-mode="index" data-rid="" data-assets="{{.Assets.ID}}" data-wb-titlehost data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .Local}} data-sysopen="1" data-can-control="1"{{end}}{{if .Frame}} data-frame="1"{{end}}>
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}{{pwa .Theme}}
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "capture" .}}{{firstPaint}}{{pwa .Theme}}
 <title>Werkschaft (alpha)</title>
 <style>{{.Assets.WhiteboardCSS}}</style>
 <style>{{.Assets.CSS}}</style>
@@ -683,7 +683,7 @@ once in a few seconds per tab; a refused mint shows the note. */}}
 {{define "config-settings"}}<!DOCTYPE html>
 <html data-mode="settings" data-frame="1" data-lang="{{lang}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{with .XtermFile}} data-term="{{.}}"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{firstPaint}}
-<title>{{t "js.settings.title"}} · Werkschaft</title>
+<title>{{t "js.settings.title"}}</title>
 <link rel="stylesheet" href="/s/{{.Assets.FrameWhiteboardFile}}">
 <link rel="stylesheet" href="/s/{{.Assets.FrameCSSFile}}">
 <link rel="stylesheet" href="/s/{{.Assets.SettingsCSSFile}}">

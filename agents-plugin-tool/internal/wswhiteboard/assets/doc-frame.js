@@ -218,9 +218,20 @@
       post({ wbDoc: "find-scroll", seq: seq, top: r.top, height: r.height });
     }
   }
+  // The host pauses its frames while the session page hides in the shell's
+  // cache (they stay mounted): the same data-animation-paused the page sets,
+  // which the clock (ago.js) honours. A frame resumed reports its height again.
+  function pauseFrame(paused) {
+    var root = d.documentElement;
+    if (root.hasAttribute("data-animation-paused") === paused) return;
+    root.toggleAttribute("data-animation-paused", paused);
+    d.dispatchEvent(new CustomEvent("ws-page-visibility"));
+    if (!paused) { last = -1; size(); }
+  }
   window.addEventListener("message", function (e) {
     if (e.source !== window.parent || !e.data || e.data.docKey !== docKey) return;
-    if (e.data.wbDoc === "size") { last = -1; size(); askRelays(); }
+    if (e.data.wbDoc === "pause") pauseFrame(e.data.paused === true);
+    else if (e.data.wbDoc === "size") { last = -1; size(); askRelays(); }
     else if (e.data.wbDoc === "theme") theme(e.data.theme);
     else if (e.data.wbDoc === "img") relayed(e.data);
     else if (e.data.wbDoc === "unsel" && window.getSelection) window.getSelection().removeAllRanges();

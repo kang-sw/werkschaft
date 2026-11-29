@@ -178,12 +178,44 @@ func (d *Daemon) registerCompanionBrainRoute(mux *http.ServeMux) {
 	mux.HandleFunc(companionBrainRoute, d.handleCompanionBrain)
 }
 
+// companionBrainViewer decides who may open the Brain handshake. A browser on
+// this machine passes as before (localBrowseViewer; local is true). In LAN mode
+// a remote browser also passes when it proves the LAN access token itself
+// (the query token or the cookie), without a cross-site fetch or foreign
+// Origin; the access guard has already demanded the same token, so this is
+// defense in depth for a handler reached without it. A loopback request that
+// fails localBrowseViewer stays refused, and an unauthenticated LAN request
+// never passes.
+func (d *Daemon) companionBrainViewer(r *http.Request) (local, ok bool) {
+	if localBrowseViewer(r) {
+		return true, true
+	}
+	if localViewer(r) || !d.lan || crossSiteFetch(r) {
+		return false, false
+	}
+	if r.Header.Get("Origin") != "" && !sameOrigin(r) {
+		return false, false
+	}
+	token, err := d.lanToken()
+	if err != nil {
+		return false, false
+	}
+	if tokenMatches(r.URL.Query().Get(lanTokenParam), token) {
+		return false, true
+	}
+	if c, err := r.Cookie(lanTokenCookie); err == nil && tokenMatches(c.Value, token) {
+		return false, true
+	}
+	return false, false
+}
+
 func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	if !configRouteMethod(w, r, http.MethodGet) {
 		return
 	}
-	if !localBrowseViewer(r) {
+	local, ok := d.companionBrainViewer(r)
+	if !ok {
 		writeConfigError(w, configForbidden)
 		return
 	}
@@ -195,6 +227,11 @@ func (d *Daemon) handleCompanionBrain(w http.ResponseWriter, r *http.Request) {
 	info, err := (*fn)()
 	if info.Epoch == "" {
 		info.Epoch = d.companionEpoch()
+	}
+	if !local {
+		// The messenger never reads the ws session key; a remote viewer does
+		// not receive the credential of the hosted lead.
+		info.WSKey = ""
 	}
 	if err != nil {
 		info.Ready = false

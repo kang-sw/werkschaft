@@ -591,8 +591,8 @@
     // Phase E: synchronous jump positioning (center short/medium, top-align tall).
     if (opts.jump) {
       // Match the rail's stick line when a tall card lands at the top.
-      var topClear = anchorRailInset(col) + anchorCardCap(list[aIdx], list);
-      var botClear = anchorBotReserve(Math.min(2, Math.max(0, list.length - 1 - aIdx)));
+      var topClear = anchorRailInset(col);
+      var botClear = anchorBotReserve();
       var usableH = Math.max(120, viewH - topClear - botClear);
       var targetH = heights[aIdx];
       var targetScroll;

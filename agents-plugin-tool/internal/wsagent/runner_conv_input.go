@@ -339,6 +339,11 @@ func (c *conv) canKick() bool {
 	if durable && (c.r.durableStopping.Load() || !c.r.startupReady() || c.r.exec.deferred.Load() && !c.r.exec.bound.Load()) {
 		return false
 	}
+	// A processless cutover session waits for BindExecJobs, which signals
+	// every inbox: its start would be refused (errExecNotBound).
+	if c.proc == nil && c.execNotBound(c.rec) != nil {
+		return false
+	}
 	return !c.closed && !c.hidden && !c.quitting && !c.turn && !c.replaying &&
 		(len(c.steered) == 0 || durable && c.rec.DurableTurn != nil) && c.leverC == nil &&
 		!(c.r.opts.Holders != nil && !c.r.scanDone())
@@ -481,7 +486,7 @@ func (c *conv) kickInput() {
 			return
 		}
 		if err := c.startProcess(); err != nil {
-			if errors.Is(err, errDurableStopping) {
+			if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
 				return
 			}
 			var refused *admissionRefusal
@@ -659,6 +664,10 @@ func (c *conv) kickInput() {
 		// Re-ensure a process when the pre-drain boundary command peek was
 		// superseded by a concurrent cancel or non-boundary input.
 		if err := c.startProcess(); err != nil {
+			if errors.Is(err, errExecNotBound) {
+				// Held: BindExecJobs signals the inbox and the kick retries.
+				return
+			}
 			var refused *admissionRefusal
 			if errors.As(err, &refused) {
 				c.refuseStart(refused)

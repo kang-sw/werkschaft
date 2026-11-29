@@ -115,6 +115,27 @@
       event.stopPropagation();
       handlers.onChatClick(chatBtn);
     }, options);
+    // Below 1600px the rail companion slot (and with it the dock) is gone; this
+    // compact trigger is the messenger entry there. CSS shows it only on narrow
+    // viewports, and the stage exists only while dashboard.companion_enabled.
+    const narrowBtn = doc.createElement("button");
+    narrowBtn.type = "button";
+    narrowBtn.id = "companion-narrow-entry";
+    narrowBtn.className = "ws-companion-narrow-entry";
+    narrowBtn.title = chatBtn.title;
+    narrowBtn.setAttribute("aria-label", chatBtn.title);
+    narrowBtn.setAttribute("aria-expanded", "false");
+    narrowBtn.setAttribute("aria-pressed", "false");
+    narrowBtn.setAttribute("aria-controls", "companion-messenger");
+    narrowBtn.append(chatIcon(doc));
+    const narrowBadge = doc.createElement("span");
+    narrowBadge.className = "ws-companion-unread";
+    narrowBadge.hidden = true;
+    narrowBtn.append(narrowBadge);
+    narrowBtn.addEventListener("click", event => {
+      event.stopPropagation();
+      handlers.onChatClick(narrowBtn);
+    }, options);
     const laptopHit = doc.createElement("button");
     laptopHit.type = "button";
     laptopHit.className = "ws-companion-laptop-hit";
@@ -142,9 +163,9 @@
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", character.title);
     menu.hidden = true;
-    node.append(stageOverlay, hit, dock, grip, menu);
+    node.append(stageOverlay, hit, dock, narrowBtn, grip, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, chatBtn, unreadBadge, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, chatBtn, unreadBadge, narrowBtn, narrowBadge, laptopHit, knockFxLayer, menu };
   }
 
   function mount(config, mute, openSettings) {

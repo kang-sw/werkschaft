@@ -93,8 +93,7 @@ frame();
 check("no host offset", hostWrites(), []);
 check("first head at the line", board.querySelector(".tophead").props["--wb-rail-top"], "0px");
 check("the bar inside the head carries none", board.querySelector(".tbar").props["--wb-rail-top"], undefined);
-// Scroll into topic c: two capsules above (4 + 2 * 20 = 44), the current
-// bar 30 tall, two topics below the bottom line.
+// Scroll into topic c: its head (30 tall) is the current one.
 board.scrollTop = 1250;
 `
 	// The rail schedules its run on scroll, which the stub does not fire;
@@ -102,15 +101,16 @@ board.scrollTop = 1250;
 	script += `
 writes = []; ro(); frame();
 check("no host offset after scroll", hostWrites(), []);
-check("every head sticks under two capsules", board.querySelectorAll("section.topic > .tophead").map(function (b) { return b.props["--wb-rail-top"]; }), ["44px", "44px", "44px", "44px", "44px", "44px"]);
-check("pill top clears the stack and the head", oqTop.props["--wb-rail-h"], "74px");
-check("pill bottom clears two capsules", oqBot.props["--wb-rail-bot"], (14 + 2 * 17 + 3 + 4) + "px");
+check("every head sticks at the line", board.querySelectorAll("section.topic > .tophead").map(function (b) { return b.props["--wb-rail-top"]; }), ["0px", "0px", "0px", "0px", "0px", "0px"]);
+check("the current head is stuck", board.querySelectorAll("section.topic > .tophead").map(function (b) { return !!b.cls["wb-stuck"]; }), [false, false, true, false, false, false]);
+check("pill top clears the head", oqTop.props["--wb-rail-h"], "30px");
+check("pill bottom adds no capsule clearance", oqBot.props["--wb-rail-bot"], "0px");
 writes = []; ro(); frame();
 check("an unchanged draw writes nothing", writes.filter(function (w) { return /^--wb-rail/.test(w[1]); }), []);
 // A collapsed topic (no height) is no rail item, so the draw stays the
 // same, but its head is still the board's and gets the offset.
 var g = topic("g", 3600); g.h = 0; writes = []; ro(); frame();
-check("a new head gets the current offset", g.children[0].props["--wb-rail-top"], "44px");
+check("a new head gets the current offset", g.children[0].props["--wb-rail-top"], "0px");
 check("only the new head is written", writes.filter(function (w) { return /^--wb-rail/.test(w[1]); }).map(function (w) { return w[0]; }), ["head-g"]);
 // A note rides in its head, so it takes no offset of its own; the current
 // head's whole height (a summary line under the bar) is what the pill
@@ -118,7 +118,7 @@ check("only the new head is written", writes.filter(function (w) { return /^--wb
 var tc = board.querySelectorAll("section.topic")[2], nc = tc.children[0].appendChild(new E("textarea", "note tnote", { "data-topic": "c" })); nc.name = "note-c";
 tc.children[0].h = 52; writes = []; ro(); frame();
 check("a note gets no offset", nc.props["--wb-rail-note"], undefined);
-check("a taller head moves the pill", oqTop.props["--wb-rail-h"], "96px");
+check("a taller head moves the pill", oqTop.props["--wb-rail-h"], "52px");
 check("only the pill is written", writes.filter(function (w) { return /^--wb-rail/.test(w[1]); }).map(function (w) { return w[0]; }), ["oq-top"]);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()
@@ -149,12 +149,12 @@ document.scrollingElement = board;
 board.scrollTop = 1250;
 ` + string(data) + `
 frame();
-check("head clears compact face and capsules",board.querySelector(".tophead").props["--wb-rail-top"],"78px");
-check("pill clears compact face, capsules and head",oqTop.props["--wb-rail-h"],"108px");
+check("head clears compact face",board.querySelector(".tophead").props["--wb-rail-top"],"34px");
+check("pill clears compact face and head",oqTop.props["--wb-rail-h"],"64px");
 railInset = "66px"; ro(); frame();
-check("late wrapped face height is read live",board.querySelector(".tophead").props["--wb-rail-top"],"110px");
+check("late wrapped face height is read live",board.querySelector(".tophead").props["--wb-rail-top"],"66px");
 railInset = ""; ro(); frame();
-check("missing inset retains standalone geometry",board.querySelector(".tophead").props["--wb-rail-top"],"44px");
+check("missing inset retains standalone geometry",board.querySelector(".tophead").props["--wb-rail-top"],"0px");
 check("host receives no inherited rail offsets",hostWrites(),[]);
 process.stdout.write(bad.join("\n"));`
 			out, err := nodeScript(node, script).CombinedOutput()
@@ -168,10 +168,12 @@ process.stdout.write(bad.join("\n"));`
 	}
 }
 
-// TestRailRefreshUpdatesCapsuleAskCount pins that wbRail.refresh() invalidates
-// the draw key so an off-screen topic's sticky jump capsule .cp count and
-// hidden state update even when scroll position and slot membership are unchanged.
-func TestRailRefreshUpdatesCapsuleAskCount(t *testing.T) {
+// TestRailRefreshRepublishesOffsets pins that wbRail.refresh() invalidates the
+// draw key, so a head that changed height under an unchanged scroll position
+// (a note opened, a summary line wrapping) moves the open-question pill's
+// clearance on the next frame, and that off() stops the rail and drops the
+// stuck shadow.
+func TestRailRefreshRepublishesOffsets(t *testing.T) {
 	data, err := assetFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -181,24 +183,19 @@ func TestRailRefreshUpdatesCapsuleAskCount(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	script := railPrelude + `
-var tb = board.querySelectorAll("section.topic")[1].querySelector(".tbar");
-var chip = tb.appendChild(new E("button", "chip policy"));
-var num = chip.appendChild(new E("span", "n"));
-num.textContent = "3";
 board.scrollTop = 1250;
 ` + string(data) + `
 frame();
-var cap = board.querySelector(".wb-rail-wrap.up .wb-cap.near .cp");
-check("initial off-screen capsule shows open count", [cap.hidden, cap.textContent], [false, "3"]);
-num.textContent = "1";
+var head = board.querySelectorAll("section.topic")[2].children[0];
+check("initial pill clearance is the head", oqTop.props["--wb-rail-h"], "30px");
+head.h = 44;
 window.wbRail.refresh();
 frame();
-check("refresh updates off-screen capsule open count without scroll", [cap.hidden, cap.textContent], [false, "1"]);
-chip.hidden = true;
-num.textContent = "0";
-window.wbRail.refresh();
-frame();
-check("refresh hides capsule open badge when chip hides", [cap.hidden, cap.textContent], [true, ""]);
+check("refresh republishes the pill clearance without a scroll", oqTop.props["--wb-rail-h"], "44px");
+check("the current head is stuck before off", !!head.cls["wb-stuck"], true);
+window.wbRail.off();
+check("off drops the stuck shadow", !!head.cls["wb-stuck"], false);
+check("off clears refresh", window.wbRail.refresh, null);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()
 	if err != nil {

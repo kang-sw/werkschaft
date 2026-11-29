@@ -965,7 +965,8 @@ postCompact:
 	if c.compactResume && c.compactNote != "" {
 		if c.proc == nil && c.rec.PendingCompaction != nil && (c.rec.Lead || c.rec.SessionID != "") {
 			if err := c.startProcess(); err != nil {
-				if errors.Is(err, errDurableStopping) {
+				if errors.Is(err, errDurableStopping) || errors.Is(err, errExecNotBound) {
+					// Held with the resume intact: BindExecJobs signals the inbox.
 					return true
 				}
 				c.compactResume, c.compactResumeInternal = false, false

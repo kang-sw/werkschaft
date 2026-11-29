@@ -519,6 +519,7 @@ test('P0-2: wbUpdateBeginBatch/EndBatch and swap("board") coalesce syncWbUpdateI
     outboxSync() {},
     syncSpinnerPhases() {},
     restoreScroll() {},
+    ConvoScroll: { captureAnchor: () => ({}), restoreAnchor() {} },
     anchorSettle() {},
     TL_REGIONS: {},
     tlHeld: {},
@@ -661,7 +662,7 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
 
   const paneShownFn = extractFn(dashSrc, 'paneShown');
   const tabShownFn = extractFn(dashSrc, 'tabShown');
-  const convoVisFn = extractFn(dashSrc, 'convoVisible');
+  const convoVisFn = extractFn(readAssetSource('wsdashboard', 'dashboard-convo-scroll.js'), 'convoVisible');
   const queueDotFns = boardSrc.match(/\n  var swapDotFrame[\s\S]*?\n  function queueSwapDot\([\s\S]*?\n  \}\n/)[0];
   const swapFn = extractFn(boardSrc, 'swap');
 
@@ -724,6 +725,7 @@ test('P1-4: swap() runs zero synchronous getClientRects() and defers unread dot 
     outboxSync() {},
     syncSpinnerPhases() {},
     restoreScroll() {},
+    ConvoScroll: { captureAnchor: () => ({}), restoreAnchor() {}, shown: () => !!ctx.paneVisible.convo },
     anchorSettle() {},
     TL_REGIONS: {},
     tlHeld: {},

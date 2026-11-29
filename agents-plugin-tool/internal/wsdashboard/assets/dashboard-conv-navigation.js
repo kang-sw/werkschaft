@@ -223,7 +223,7 @@
   // holds.
   var histBefore = null, histEnd = false, histBusy = false, histEpoch = 0, histPromise = null;
   function histReset() {
-    var s = liveCallStore(); s.map = Object.create(null); s.order = []; s.turnOpen = false;
+    var s = liveCallStore(); s.map = Object.create(null); s.order = [];
     histBefore = null; histEnd = false; histBusy = false; histPromise = null; histEpoch++; emitAuditEvent("ws-history-reset", {});
   }
   function fetchHistoryPage(opts) {
@@ -246,17 +246,12 @@
       if (epoch !== histEpoch) return { aborted: true, end: !!histEnd };
       histBusy = false;
       histPromise = null;
-      var h = convo.scrollHeight, top = convo.scrollTop;
+      // Keep what the user was reading in place: the prepended height goes
+      // above the reading anchor, which the controller moves back under it.
+      var tok = ConvoScroll.captureAnchor();
       var added = mergeEntries(box, frag(res.html || ""));
       added.forEach(sweepOutImgs);
-      // Pagination supersedes any WS restoration queued before this fetch
-      // completed; its compensated reading position is now authoritative.
-      scrollRestore.delete(convo);
-      // Keep what the user was reading in place: the prepended height goes
-      // above the scroll offset.
-      var nextTop = top + (convo.scrollHeight - h);
-      if (typeof setConvoScrollTop === "function") setConvoScrollTop(nextTop);
-      else convo.scrollTop = nextTop;
+      ConvoScroll.restoreAnchor(tok, true);
       mermaid(added);
       if (res.before) histBefore = res.before;
       if (res.end || !res.before) histEnd = true;
@@ -369,11 +364,7 @@
       // so newly paginated replies are already cloned into their turn drawer.
       if (typeof wbOnlyOn === "function" && wbOnlyOn() && typeof wbFoldSync === "function") wbFoldSync();
       var target = entryJumpRevealTarget(box, el, key);
-      stick = false;
-      if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
-      if (typeof target.scrollIntoView === "function") {
-        target.scrollIntoView({ block: "center", behavior: typeof reducedMotion === "function" && reducedMotion() ? "instant" : "smooth" });
-      }
+      ConvoScroll.jump(target);
       entryJumpFlash(target);
       return true;
     }
@@ -449,9 +440,7 @@
     btn.innerHTML = '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7"/></svg>';
     btn.addEventListener("click", function () {
       if (!userJumpCur || !userJumpCur.el || userJumpCur.el.isConnected === false) return;
-      stick = false;
-      if (typeof queueSyncConvoBottom === "function") queueSyncConvoBottom();
-      userJumpCur.el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "instant" : "smooth" });
+      ConvoScroll.jump(userJumpCur.el);
     });
     wrap.appendChild(btn);
     convo.insertBefore(wrap, convo.firstChild);
@@ -485,12 +474,17 @@
   if (convo) {
     convo.addEventListener("scroll", scheduleUserJump, { passive: true });
     window.addEventListener("resize", scheduleUserJump);
-    if (window.ResizeObserver) new ResizeObserver(scheduleUserJump).observe(convo);
+    // Layout changes arrive from the observer; a mutation only matters when it
+    // adds or removes a user message (streaming text nodes do not), so the
+    // rect reads of updateUserJump run once per layout or scroll, not per patch.
+    ConvoScroll.watch(scheduleUserJump);
     if (window.MutationObserver) {
+      var touchesUser = function (n) { return n.nodeType === 1 && (n.matches(".msg.user") || !!n.querySelector(".msg.user")); };
       new MutationObserver(function (recs) {
         if (recs.some(function (r) {
           var n = r.target;
-          return !(n && n.closest && n.closest(".d-jump-wrap"));
+          if (n && n.closest && n.closest(".d-jump-wrap")) return false;
+          return Array.prototype.some.call(r.addedNodes, touchesUser) || Array.prototype.some.call(r.removedNodes, touchesUser);
         })) scheduleUserJump();
       }).observe(convo, { childList: true, subtree: true });
     }

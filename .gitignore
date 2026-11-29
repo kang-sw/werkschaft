@@ -25,6 +25,9 @@ agents-plugin-pi/node_modules/
 agents-plugin-tool/dist/
 agents-plugin-tool/internal/wspackage/generated/*
 !agents-plugin-tool/internal/wspackage/generated/PLACEHOLDER
+agents-plugin-tool/frontend/node_modules/
+agents-plugin-tool/internal/wsdashboard/assets/generated/*
+!agents-plugin-tool/internal/wsdashboard/assets/generated/PLACEHOLDER
 ai-docs/presentation/
 ai-docs/assets/mockups/**/*.png
 ai-docs/assets/mockups/**/*.jpg

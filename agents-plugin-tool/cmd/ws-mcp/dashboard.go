@@ -193,7 +193,8 @@ func dashboardCommand(args []string) {
 	}
 	nudges := mcp.NewWhiteboardNudges(dir, agents, logw, boards)
 	userCmdsReady := make(chan struct{})
-	host := &proxyHost{userCmdsReady: userCmdsReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
+	execReady := make(chan struct{})
+	host := &proxyHost{userCmdsReady: userCmdsReady, execReady: execReady, credentials: credentials, notes: sessions.Notes, dir: dir, port: *port, lan: *lan, buildTime: *buildTime, contentHash: contentHash, logw: logw, configPath: filepath.Clean(configPath), agents: agents, ephemeralPool: ephemeralPool, boards: boards, mailLabels: labels.label}
 	companion := newCompanionRuntime(dir, "", agents, host.live.Load, logw)
 	companionRT.Store(companion)
 	boards.SetChanged(func(root, key string) {
@@ -258,7 +259,7 @@ func dashboardCommand(args []string) {
 			wsagent.ClearPiRPCChoices("")
 			support.InvalidateChoices("")
 		},
-		LeadNudges:        nudges,
+		LeadNudges:     nudges,
 		Tracker:        &dashboardTracker{h: tracker, err: trackerErr, unregistered: func() { support.CloseUnregistered() }},
 		Holders:        holders,
 		Support:        support,
@@ -375,6 +376,9 @@ func dashboardCommand(args []string) {
 	// a conversation the runner does not know yet would be dropped.
 	hostedExec := openHostedExec(dir, holders, agents, execLink, logw, execJobsChanged)
 	host.exec.Store(hostedExec)
+	// Settled either way (nil when unavailable): a cutover connection that
+	// arrived during the start lists its exec tools now, or learns there are none.
+	close(execReady)
 	if hostedExec != nil {
 		// The dashboard's `!` commands run on the same jobs and runner.
 		daemon.SetComposerExec(composerExec{hosted: hostedExec, runner: agents})
@@ -723,9 +727,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		ExpandCommand: func(backend, dir, key, name string) (string, error) {
 			return renderLeadPlaybook(hostedRender(backends[backend], boards, runner), dir, key, name)
 		},
-		Log:            logw,
-		TrackerChanged: trackerChanged,
-		AgyActivity:    agyActivity,
+		Log:                 logw,
+		TrackerChanged:      trackerChanged,
+		AgyActivity:         agyActivity,
 		QuotaResetAt:        quotaResetAt,
 		WhiteboardRevision:  boards.Revision,
 		OnHired:             onHired,

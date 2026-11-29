@@ -621,15 +621,15 @@ test('5. Standalone / non-free-canvas (?document=1) fallback: scrolls page/board
   assert.deepEqual(sc.scrollCalls, [{ top: 1236, behavior: 'smooth' }]);
   assert.equal(sc.scrollTop, 1236);
 
-  // Card in [data-rail] adds rail pill clearance (24px) unless [data-anchor-cap="0"].
+  // A [data-rail] card sticks at the same line as a topic: no capsule stack adds clearance.
   const bcard = makeBcard(makeEl, 'rail-card', {
     rail: true,
     rect: () => ({ left: 0, top: 200, right: 600, bottom: 560, width: 600, height: 360 }),
   });
   board.appendChild(bcard.card);
   clickTitle(bcard.bcTitle);
-  // 1236 + (200 - (0 + 0 + 24 + 24)) = 1388
-  assert.deepEqual(sc.scrollCalls[1], { top: 1388, behavior: 'smooth' });
+  // 1236 + (200 - (0 + 0 + 24)) = 1412
+  assert.deepEqual(sc.scrollCalls[1], { top: 1412, behavior: 'smooth' });
 
   // data-anchor-cap="0" resets scroller to 0 with reduced-motion -> behavior: 'auto'.
   state.reduced = true;
@@ -815,7 +815,7 @@ test('7. Free-canvas E2E with real dashboard-board-anchor.js: already-anchored s
   while (rafs.length) rafs.shift()();
   const topAfterReduced = ctx.WsBoardAnchor.windowInfo().posOf(tall.sec);
   const railInset = parseFloat(bcol.style.getPropertyValue('--wb-rail-inset')) || 0;
-  const topClear = railInset + 44; // live --wb-rail-inset + 2-slot rail cap (44)
+  const topClear = railInset; // live --wb-rail-inset: heads stick at the inset, no capsule stack
   assert.equal(bcol.scrollTop, Math.max(0, Math.round(topAfterReduced - topClear)), 'reduced-motion click aligns already-anchored card top below topClear');
 
   // Smooth animation: pointerdown runs anchorCancelProg, click launches smooth jump back to card top.

@@ -1,5 +1,4 @@
   // Main Board card anchor: card order cache, selection, settlement, init.
-  function anchorCapH(n) { return n ? ANCHOR_PAD + n * (ANCHOR_CAP + ANCHOR_GAP) : 0; }
   function anchorToolbarFace() {
     var bar = window.WsCards && window.WsCards.toolbar && window.WsCards.toolbar();
     return bar && (bar.firstElementChild || bar) || null;
@@ -11,20 +10,8 @@
     }
     return anchorSized.bar ? anchorSized.bar + 6 : anchorSized.inset;
   }
-  function anchorBotReserve(n) {
-    var base = n === 0 ? ANCHOR_BOT_0 : n === 1 ? ANCHOR_BOT_1 : ANCHOR_BOT_2;
-    return base + (anchorSized.reply ? anchorSized.reply + 14 : 0);
-  }
-  function anchorCardCap(n, list) {
-    if (!n || !(n.hasAttribute("data-topic") || n.hasAttribute("data-rail"))) return 0;
-    if (!list || (anchorCache && list === anchorCache.list)) {
-      anchorCards();
-      var idx = anchorCache.indexByNode.get(n);
-      if (idx !== undefined) return anchorCapH(Math.min(2, anchorCache.railBefore[idx]));
-    }
-    var cards = list || anchorCards(), at = cards.indexOf(n), prev = 0;
-    for (var i = 0; i < at; i++) if (cards[i].hasAttribute("data-topic") || cards[i].hasAttribute("data-rail")) prev++;
-    return anchorCapH(Math.min(2, prev));
+  function anchorBotReserve() {
+    return ANCHOR_BOT + (anchorSized.reply ? anchorSized.reply + 14 : 0);
   }
   function anchorIsBounded(col) {
     if (anchorSized.bounded) return true;
@@ -38,7 +25,7 @@
   }
   function anchorLandingTop(col, colRect, n, list) {
     var top = colRect ? colRect.top + (col.clientTop || 0) : 0;
-    return top + anchorSized.padTop + anchorRailInset(col) + anchorCardCap(n, list);
+    return top + anchorSized.padTop + anchorRailInset(col);
   }
   function anchorId(n) {
     var k = n && n.nodeType === 1 ? topicKey(n) : null;
@@ -370,7 +357,7 @@
           card: null,
           free: true,
           top: c.top + (col.clientTop || 0) + anchorSized.padTop + anchorRailInset(col),
-          bottom: Math.min(c.bottom - anchorBotReserve(0), window.innerHeight || Infinity),
+          bottom: Math.min(c.bottom - anchorBotReserve(), window.innerHeight || Infinity),
           left: c.left,
           right: c.right
         };

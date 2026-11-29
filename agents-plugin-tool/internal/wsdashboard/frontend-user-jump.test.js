@@ -11,7 +11,7 @@ const jumpSection = conversationSource.slice(
 );
 
 function makeJumpContext(opts = {}) {
-  const listeners = {}, frames = [], scrolled = [];
+  const listeners = {}, frames = [], scrolled = [], jumped = [];
   class El {
     constructor(tag) {
       this.tag = tag;
@@ -39,7 +39,7 @@ function makeJumpContext(opts = {}) {
 
   const context = {
     convo,
-    stick: true,
+    ConvoScroll: { jump: el => { jumped.push(el.id); }, watch() {} },
     visible: () => isVisible,
     reducedMotion: () => true,
     wsT: k => k,
@@ -49,7 +49,7 @@ function makeJumpContext(opts = {}) {
   };
   vm.createContext(context);
   vm.runInContext(
-    jumpSection + '\nthis.userJumpTarget = userJumpTarget; this.updateUserJump = updateUserJump; this.getBtn = () => userJumpBtn; this.getStick = () => stick;',
+    jumpSection + '\nthis.userJumpTarget = userJumpTarget; this.updateUserJump = updateUserJump; this.getBtn = () => userJumpBtn; ',
     context
   );
   function flush() { while (frames.length) frames.shift()(); }
@@ -64,7 +64,7 @@ function makeJumpContext(opts = {}) {
       scrollIntoView: arg => scrolled.push([id, { block: arg.block, behavior: arg.behavior }])
     };
   }
-  return { context, flush, setMsgs, setConvoRect, setVisible, msg, scrolled, listeners };
+  return { context, flush, setMsgs, setConvoRect, setVisible, msg, scrolled, jumped, listeners };
 }
 
 test('userJumpTarget selects latest off-screen own message, direction, and hides when latest is visible', () => {
@@ -114,10 +114,10 @@ test('chat jump button updates direction/visibility and scrolls to target on cli
   assert.equal(btn.getAttribute('data-dir'), 'up');
   assert.equal(btn.title, 'js.convo.jump.up');
 
-  // Clicking scrolls to u2 and releases bottom stick.
+  // Clicking hands u2 to ConvoScroll, the one owner of #convo's scroll and mode.
   btn.listeners.click[0]();
-  assert.deepEqual(h.scrolled, [['u2', { block: 'center', behavior: 'instant' }]]);
-  assert.equal(h.context.getStick(), false);
+  assert.deepEqual(h.jumped, ['u2']);
+  assert.deepEqual(h.scrolled, []);
 
   // When latest own message is below viewport -> points down.
   const u3 = h.msg('u3', 680);

@@ -325,6 +325,8 @@ type Daemon struct {
 	boardExportMu       sync.Mutex
 	boardExportNow      func() time.Time
 	boardExportMaxBytes int64
+	// frontendDump holds the latest browser-built diagnostics zip in memory.
+	frontendDump frontendDumpSlot
 	// companionCommands broadcasts agent-director commands to rail streams.
 	companionCommands companionCommandHub
 	// companionEpochOnce mints companionEpochID once per daemon process so open
@@ -404,13 +406,13 @@ type Daemon struct {
 	userCmds atomic.Pointer[UserCommandService]
 	// credentials is DaemonOptions.Credentials (or a test's
 	// credentialSource), nil without one.
-	credentials       credentialStore
-	accountSlots      *wscred.AccountSlotRegistry
-	accountSignIn     accountSignIn
-	slotSignIn        accountSlotSignIn
-	slotAuthPreflight  func(harness, configDir string) error
-	slotLoginCmd       func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
-	slotSignInTimeout  time.Duration
+	credentials            credentialStore
+	accountSlots           *wscred.AccountSlotRegistry
+	accountSignIn          accountSignIn
+	slotSignIn             accountSlotSignIn
+	slotAuthPreflight      func(harness, configDir string) error
+	slotLoginCmd           func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
+	slotSignInTimeout      time.Duration
 	harnessAuth            harnessAuthManager
 	harnessAuthCmd         func(harness string) (string, []string, error)
 	harnessAuthTimeout     time.Duration
@@ -429,7 +431,7 @@ type Daemon struct {
 	voiceBaseURLs   map[wscred.ProviderID]string
 	voiceHTTPClient *http.Client
 	voiceConfig     func() voiceSettings
-	leadNudges    interface {
+	leadNudges      interface {
 		Start()
 		Close()
 	}

@@ -157,11 +157,12 @@ test("settings panel includes all active companion keys and skips deprecated row
   const legacyModal = catalog.filter(spec => spec.surface === "companion-modal");
   assert.deepEqual(legacyModal, [], "retired companion-modal surface has no remaining rows");
   // Retired keys (0.51.0 companion_mode alias, agent.tier_aliases, and the six
-  // retired 2D wardrobe keys) stay declared for backward compatibility, but no
+  // retired 2D wardrobe keys, and git.merge's line-count size limits replaced by
+  // the byte keys) stay declared for backward compatibility, but no
   // panel row renders them and their legacy overrides do not increment tab counts.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
-    "agent.tier_aliases", "dashboard.companion_mode",
+    "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines", "dashboard.companion_mode",
     "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
     "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"
   ]);

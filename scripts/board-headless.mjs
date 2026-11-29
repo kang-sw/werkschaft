@@ -662,7 +662,6 @@ const HISTORY_PAGE = () => {
       face: rect(document.querySelector('.board-toolbar-face')), toolbar: rect(document.querySelector('.board-toolbar')),
       floating: document.querySelector('.board-toolbar')?.hasAttribute('data-floating'),
       railInset: column ? getComputedStyle(column).getPropertyValue('--wb-rail-inset') : null, padding: getComputedStyle(s).scrollPaddingTop,
-      capsules: [...document.querySelectorAll('.wb-cap')].filter((n) => !n.hidden && n.getClientRects().length).map((n) => ({ cls: n.className, rect: rect(n) })),
       keeping: !!keep, targetOffsetObserved: node && node.getBoundingClientRect().top - bh.viewTop(s), scrollTop: s.scrollTop };
   };
   // The clip lands 100px below the view top, but never so low that HISTORY's

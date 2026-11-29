@@ -50,9 +50,38 @@ const [base, emptyBase] = process.argv.slice(2);
       assert.deepEqual(await current().locator('#grid').evaluate(e => [...e.children].map(c => c.className)), ['dlanding']);
       assert.equal(await current().locator('[data-region="sessions"], #finding, #composer').count(), 0);
     }
+    // Bottom-left footer: Home / Werkschaft settings / UI settings all show a
+    // label (#gear included under data-can-control) without wrapping, clipping
+    // or horizontal overflow.
+    async function assertFooterLabels(labels) {
+      assert.equal(await page.locator('html').evaluate(e => e.hasAttribute('data-can-control')), true, 'fixture grants data-can-control');
+      const buttons = page.locator('#slot-bot-left > .bot-btn');
+      assert.equal(await buttons.count(), 3);
+      assert.deepEqual(await buttons.locator('.bot-lbl').allTextContents(), labels);
+      assert.deepEqual(await buttons.evaluateAll(els => els.map(e => e.getAttribute('aria-label'))), labels);
+      assert.equal(await page.locator('#gear .bot-lbl').isVisible(), true, '#gear label is visible under data-can-control');
+      const m = await page.locator('#slot-bot-left').evaluate(left => ({
+        overflow: left.scrollWidth > left.clientWidth,
+        pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+        parts: [...left.querySelectorAll('.bot-btn')].map(b => {
+          const l = b.querySelector('.bot-lbl'), br = b.getBoundingClientRect(), lr = l.getBoundingClientRect(), pr = left.getBoundingClientRect();
+          const lh = parseFloat(getComputedStyle(l).lineHeight) || lr.height;
+          return { clipped: b.scrollWidth > b.clientWidth, wrapped: lr.height > lh * 1.5, inside: br.left >= pr.left - .5 && br.right <= pr.right + .5, w: br.width };
+        })
+      }));
+      assert.equal(m.overflow, false, 'bottom-left footer does not overflow horizontally');
+      assert.equal(m.pageOverflow, false, 'page has no horizontal overflow');
+      for (const [i, part] of m.parts.entries()) {
+        assert.equal(part.clipped, false, `footer button ${i} label is not clipped`);
+        assert.equal(part.wrapped, false, `footer button ${i} label does not wrap`);
+        assert.equal(part.inside, true, `footer button ${i} sits inside #slot-bot-left`);
+        assert.ok(part.w > 30, `footer button ${i} shows icon plus label`);
+      }
+    }
     await page.goto(base + '/');
     await rootIsEmpty();
     await page.locator('.usage-number').first().waitFor();
+    await assertFooterLabels(['Home', 'Werkschaft settings', 'UI settings']);
     assert.equal(await gear.count(), 1);
     assert.equal(await current().locator('#gear, #gmenu, #p-settings').count(), 0);
     await gear.focus(); await page.keyboard.press('Enter');
@@ -114,7 +143,13 @@ const [base, emptyBase] = process.argv.slice(2);
     await page.waitForFunction(() => document.querySelector('.sframe.on')?.contentDocument?.getElementById('ctext')?.value === 'Preserve this stored draft');
     await current().locator(editor).fill('');
     await openSettings();
-    assert.equal(await gear.getAttribute('aria-label'), '설정');
+    assert.equal(await gear.getAttribute('aria-label'), 'UI 설정');
+    assert.equal(await page.locator('#gmenu .sphd').evaluate(e => e.firstChild.textContent.trim()), 'UI 설정');
+    assert.equal(await page.locator('#gmenu .settings-page-link').count(), 1);
+    assert.equal((await page.locator('#gmenu .settings-page-link').textContent()).trim(), 'Werkschaft 설정');
+    await page.keyboard.press('Escape');
+    await assertFooterLabels(['홈', 'Werkschaft 설정', 'UI 설정']);
+    await openSettings();
     assert.equal(await page.locator('#glang').inputValue(), 'ko');
     assert.equal(await page.locator('#gmenu [data-input="mod"]').getAttribute('aria-pressed'), 'true');
     assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
@@ -148,6 +183,97 @@ const [base, emptyBase] = process.argv.slice(2);
     assert.equal(await page.locator('.lanbox').count(), 0);
     assert.equal(await page.locator('.usage-column').count(), 0);
     await page.keyboard.press('Escape');
+    // Footer matrix: three labels never clip at any width in any locale, and the
+    // in-page .rfoot (unframed pages) wraps instead of truncating at 220-360px.
+    const L = { en: ['Home', 'Werkschaft settings', 'UI settings'], ko: ['홈', 'Werkschaft 설정', 'UI 설정'], de: ['Startseite', 'Werkschaft-Einstellungen', 'UI-Einstellungen'] };
+    L.fr = ['Accueil', 'Paramètres de Werkschaft', "Paramètres de l'UI"];
+    for (const lang of ['en', 'ko', 'de', 'fr']) {
+      await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
+      const mp = await context.newPage();
+      await mp.setViewportSize({ width: 1700, height: 800 });
+      await mp.goto(base + '/');
+      await mp.locator('#slot-bot-left .bot-lbl').first().waitFor({ state: 'attached' });
+      // The real (wide) usage pill, not the empty placeholder, must be loaded.
+      await mp.locator('.usage-number').first().waitFor({ state: 'attached' });
+      assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
+      const labels = await mp.locator('#slot-bot-left .bot-btn').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
+      assert.equal(labels.length, 3);
+      assert.deepEqual(labels, L[lang]);
+      for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
+        await mp.setViewportSize({ width: w, height: 800 });
+        await mp.evaluate(show => {
+          const a = document.querySelector('#shell-bottom .talert');
+          a.textContent = show ? 'Quota nearly exhausted for the current plan window' : '';
+          a.hidden = !show;
+        }, talert);
+        await mp.waitForTimeout(250);
+        const m = await mp.evaluate(() => {
+          const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
+          const btns = [...left.querySelectorAll('.bot-btn')].map(b => {
+            const r = b.getBoundingClientRect(), l = b.querySelector('.bot-lbl'), lv = getComputedStyle(l).display !== 'none';
+            return { visible: lv, clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
+          });
+          const tog = document.querySelector('#shell-bottom .usage-toggle'), tr = tog && tog.getBoundingClientRect();
+          const right = document.getElementById('slot-bot-right'), rr = right.getBoundingClientRect();
+          const inside = r => r.width > 0 && r.left >= rr.left - .5 && r.right <= rr.right + .5;
+          const rightKids = [...right.children].filter(e => getComputedStyle(e).display !== 'none').map(e => ({ cls: e.className, ok: inside(e.getBoundingClientRect()) }));
+          const al = document.querySelector('#shell-bottom .talert');
+          return { btns, rightKids, togInRight: !!(tog && right.contains(tog) && inside(tr)), alertShown: getComputedStyle(al).display !== 'none', rightWidth: rr.width, leftOverflow: left.scrollWidth > left.clientWidth + 1, barOverflow: bar.scrollWidth > bar.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, barInside: bb.left >= -.5 && bb.right <= innerWidth + .5, toggleOverlap: !!(tr && tr.width > 0 && tr.left < lb.right - .5) };
+        });
+        const tag = `${lang}@${w}${talert ? '+talert' : ''}`;
+        assert.equal(m.alertShown, talert, `${tag}: #talert visibility is as set`);
+        assert.equal(m.leftOverflow || m.barOverflow || m.pageOverflow, false, `${tag}: no horizontal overflow`);
+        assert.equal(m.toggleOverlap, false, `${tag}: usage pill does not overlap the footer buttons`);
+        assert.equal(m.togInRight, true, `${tag}: usage toggle has width and sits inside #slot-bot-right (${m.rightWidth}px)`);
+        for (const k of m.rightKids) assert.equal(k.ok, true, `${tag}: #slot-bot-right child ${k.cls} is not clipped`);
+        for (const [i, b] of m.btns.entries()) {
+          assert.equal(b.clipped, false, `${tag}: footer button ${i} is not clipped`);
+          assert.equal(b.visible, w > 600, `${tag}: footer button ${i} label ${w > 600 ? 'shows' : 'collapses to its icon'}`);
+        }
+      }
+      await mp.setViewportSize({ width: 1700, height: 800 });
+      for (const w of [220, 280, 360]) {
+        const r = await mp.evaluate(({ w, labels }) => {
+          const aside = document.createElement('aside');
+          aside.className = 'rail'; aside.setAttribute('data-test-rfoot', '');
+          aside.style.cssText = `position:fixed;left:0;top:80px;width:${w}px;height:auto;display:flex;flex-direction:column;transform:none;z-index:99`;
+          const mk = (cls, label, icon) => `<button type="button" class="btn gear ${cls}" aria-label="${label}">${icon}</button>`;
+          const gear = document.querySelector('#gear svg').outerHTML, house = '<svg class="i li" aria-hidden="true"><use href="#l-house"/></svg>';
+          aside.innerHTML = `<div class="rfoot">${mk('settings-toggle', labels[2], gear)}${mk('r-config-global', labels[1], gear)}${mk('rail-home', labels[0], house)}</div>`;
+          document.body.appendChild(aside);
+          const foot = aside.querySelector('.rfoot'), probe = document.createElement('span');
+          probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font:700 12px system-ui,sans-serif';
+          document.body.appendChild(probe);
+          const out = [...foot.children].map(b => {
+            probe.textContent = b.getAttribute('aria-label');
+            const cs = getComputedStyle(b);
+            const need = probe.getBoundingClientRect().width + 14 + parseFloat(cs.columnGap || 6) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
+            return { need: Math.ceil(need), width: b.getBoundingClientRect().width, shown: cs.display !== 'none', clipped: b.scrollWidth > b.clientWidth };
+          });
+          const res = { out, footOverflow: foot.scrollWidth > foot.clientWidth + 1, railWidth: aside.getBoundingClientRect().width };
+          aside.remove(); probe.remove();
+          return res;
+        }, { w, labels: L[lang] });
+        assert.equal(r.footOverflow, false, `${lang}: .rfoot at ${w}px does not overflow`);
+        for (const b of r.out) assert.ok(b.shown && !b.clipped && b.width >= b.need - 1, `${lang}: .rfoot label fits at ${w}px (${JSON.stringify(b)})`);
+      }
+      await mp.close();
+    }
+    await context.addCookies([{ name: 'ws_dashboard_lang', value: 'ko', url: base }]);
+    // /settings: the title is the unified label, never "... · Werkschaft".
+    const settingsPage = await context.newPage();
+    await settingsPage.goto(base + '/settings');
+    await settingsPage.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => /\/settings\?/.test(f.src) && f.contentDocument?.getElementById('settings-title')));
+    const settingsFrame = settingsPage.frames().find(f => f !== settingsPage.mainFrame() && /\/settings\?/.test(f.url()));
+    assert.ok(settingsFrame, '/settings loads its framed page');
+    assert.equal(await settingsFrame.locator('#settings-title').textContent(), 'Werkschaft 설정');
+    const frameTitle = await settingsFrame.title();
+    assert.equal(frameTitle, 'Werkschaft 설정');
+    assert.equal((frameTitle.match(/Werkschaft/g) || []).length, 1, '/settings <title> names Werkschaft once');
+    // The shell host keeps its own tab title; the framed settings title must
+    // never be spliced into it as "Werkschaft 설정 · Werkschaft".
+    assert.equal(await settingsPage.title(), 'Werkschaft (alpha)', 'host tab title is exactly the shell title');
+    await settingsPage.close();
     assert.deepEqual(context.serviceWorkers(), []);
     assert.deepEqual(errors, []);
     console.log('Settings/root: keyboard, focus, dismissal, frame preferences, cookies/reload, stored draft, empty selection, narrow geometry, usage interaction and no-session reachability passed.');

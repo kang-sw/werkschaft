@@ -1,0 +1,131 @@
+/* Frontend capture: tiny bounded in-memory ring of console warnings/errors, script/resource errors,
+   unhandled rejections, CSP violations and page lifecycle events. Loaded first in every page head
+   (inline in the shell, an immutable external file in session frames). No I/O, no timers; the ring
+   is read only by the Frontend dump (dashboard-frontend-dump.js). */
+(function () {
+  "use strict";
+  var w = window;
+  if (!w || w.WsFrontendLog) return;
+  var CAP = 500, ARG_MAX = 400, ENTRY_MAX = 1500, STACK_MAX = 800;
+  var ring = new Array(CAP), head = 0, count = 0, seq = 0, dropped = 0;
+  var startedAt = Date.now();
+
+  function clip(s, n) { s = String(s); return s.length > n ? s.slice(0, n) + "…(+" + (s.length - n) + ")" : s; }
+  function tagOf(n) {
+    try { return n.nodeName.toLowerCase() + (n.id ? "#" + n.id : "") + (typeof n.className === "string" && n.className ? "." + n.className.trim().split(/\s+/).slice(0, 3).join(".") : ""); } catch (e) { return "node"; }
+  }
+  // brief(v): bounded structural summary; never walks more than a few dozen values.
+  function brief(v, depth) {
+    try {
+      if (v === null || v === undefined) return String(v);
+      var t = typeof v;
+      if (t === "string") return clip(v, ARG_MAX);
+      if (t === "number" || t === "boolean" || t === "bigint") return String(v);
+      if (t === "function") return "[function " + (v.name || "anonymous") + "]";
+      if (t === "symbol") return String(v);
+      if (v instanceof Error) return clip(v.name + ": " + v.message + (v.stack ? "\n" + clip(v.stack, STACK_MAX) : ""), ARG_MAX + STACK_MAX);
+      if (typeof v.nodeType === "number" && v.nodeName) return "<" + tagOf(v) + ">";
+      if (depth <= 0) return Array.isArray(v) ? "[Array(" + v.length + ")]" : "[Object]";
+      if (Array.isArray(v)) {
+        var a = [];
+        for (var i = 0; i < v.length && i < 6; i++) a.push(brief(v[i], depth - 1));
+        return "[" + a.join(", ") + (v.length > 6 ? ", …" + (v.length - 6) : "") + "]";
+      }
+      var ks = Object.keys(v), o = [];
+      for (var j = 0; j < ks.length && j < 8; j++) o.push(ks[j] + ": " + brief(v[ks[j]], depth - 1));
+      return "{" + o.join(", ") + (ks.length > 8 ? ", …" + (ks.length - 8) : "") + "}";
+    } catch (e) { return "[unserializable]"; }
+  }
+  function push(kind, data) {
+    var e = data || {};
+    e.seq = ++seq;
+    e.kind = kind;
+    e.t = Date.now();
+    try { e.perf = Math.round(w.performance.now()); } catch (x) { /* no performance clock */ }
+    ring[head] = e;
+    head = (head + 1) % CAP;
+    if (count < CAP) count++; else dropped++;
+  }
+  function targetInfo(t) {
+    var src = "";
+    try { src = t.currentSrc || t.src || t.href || t.data || ""; } catch (e) { /* detached */ }
+    return { tag: tagOf(t), url: clip(src, 600) };
+  }
+
+  var rawConsole = {};
+  ["error", "warn"].forEach(function (lvl) {
+    var c = w.console;
+    if (!c || typeof c[lvl] !== "function") return;
+    rawConsole[lvl] = c[lvl];
+    c[lvl] = function () {
+      try {
+        var parts = [];
+        for (var i = 0; i < arguments.length && i < 6; i++) parts.push(brief(arguments[i], 2));
+        push("console." + lvl, { msg: clip(parts.join(" "), ENTRY_MAX) });
+      } catch (e) { /* capture never breaks logging */ }
+      return rawConsole[lvl].apply(this, arguments);
+    };
+  });
+
+  w.addEventListener("error", function (ev) {
+    try {
+      var t = ev && ev.target;
+      if (t && t !== w && t.nodeType === 1) { push("resource-error", targetInfo(t)); return; }
+      push("error", {
+        msg: clip(ev && ev.message || "", ENTRY_MAX), file: clip(ev && ev.filename || "", 300),
+        line: ev && ev.lineno || 0, col: ev && ev.colno || 0,
+        stack: ev && ev.error && ev.error.stack ? clip(ev.error.stack, STACK_MAX) : ""
+      });
+    } catch (e) { /* ignore */ }
+  }, true);
+  w.addEventListener("unhandledrejection", function (ev) {
+    try { push("unhandledrejection", { msg: brief(ev && ev.reason, 2) }); } catch (e) { /* ignore */ }
+  });
+  document.addEventListener("securitypolicyviolation", function (ev) {
+    try {
+      push("csp", { directive: ev.violatedDirective || "", blocked: clip(ev.blockedURI || "", 300), file: clip(ev.sourceFile || "", 300), line: ev.lineNumber || 0 });
+    } catch (e) { /* ignore */ }
+  }, true);
+
+  // Canvas contexts are remembered weakly so the dump can ask isContextLost() later; the wrapper
+  // only records the first context per canvas and always returns the native result.
+  var ctxOf = typeof WeakMap === "function" ? new WeakMap() : null;
+  try {
+    var proto = w.HTMLCanvasElement && w.HTMLCanvasElement.prototype, nativeGet = proto && proto.getContext;
+    if (ctxOf && nativeGet) {
+      proto.getContext = function (type) {
+        var c = nativeGet.apply(this, arguments);
+        try { if (c && !ctxOf.has(this)) ctxOf.set(this, { type: String(type), ctx: c }); } catch (e) { /* ignore */ }
+        return c;
+      };
+    }
+  } catch (e) { /* canvas unavailable */ }
+  ["webglcontextlost", "webglcontextrestored", "webglcontextcreationerror"].forEach(function (n) {
+    w.addEventListener(n, function (ev) { try { push("webgl", { name: n, target: ev && ev.target ? tagOf(ev.target) : "", info: clip(ev && ev.statusMessage || "", 200) }); } catch (e) { /* ignore */ } }, true);
+  });
+
+  function life(name) { try { push("lifecycle", { name: name, vis: document.visibilityState, focus: document.hasFocus() }); } catch (e) { /* ignore */ } }
+  ["pageshow", "pagehide", "freeze", "resume", "online", "offline", "load"].forEach(function (n) { w.addEventListener(n, function (ev) { life(ev && ev.persisted ? n + "(persisted)" : n); }, true); });
+  document.addEventListener("visibilitychange", function () { life("visibilitychange"); });
+  document.addEventListener("DOMContentLoaded", function () { life("DOMContentLoaded"); });
+  life("install");
+
+  w.WsFrontendLog = {
+    cap: CAP,
+    snapshot: function () {
+      var out = [], from = count < CAP ? 0 : head;
+      for (var i = 0; i < count; i++) out.push(ring[(from + i) % CAP]);
+      return { cap: CAP, installedAt: startedAt, total: seq, dropped: dropped, entries: out };
+    },
+    // contextOf(canvas): {type, lost} for a canvas whose context was created after install, else null.
+    contextOf: function (cv) {
+      try {
+        var r = ctxOf && ctxOf.get(cv);
+        if (!r) return null;
+        var lost = typeof r.ctx.isContextLost === "function" ? !!r.ctx.isContextLost() : null;
+        return { type: r.type, lost: lost };
+      } catch (e) { return null; }
+    },
+    clear: function () { ring = new Array(CAP); head = 0; count = 0; dropped = 0; }
+  };
+})();

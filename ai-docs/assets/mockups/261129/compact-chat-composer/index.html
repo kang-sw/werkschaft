@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>컴팩트 채팅 컴포저 v3 (Variant A · Seam Straddle) · Werkschaft</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="wb-topbar">
+    <div class="wb-topbar-inner">
+      <div class="wb-title-block">
+        <div class="wb-title-row">
+          <h1 class="wb-title">컴팩트 채팅 컴포저 v3</h1>
+          <span class="wb-pill-tag">Variant A · Seam Straddle</span>
+        </div>
+        <div class="wb-sub">플로팅 라운드 카드 + 상단 경계(seam) 배지 레일 · 컴패니언(리사이즈 320–560px) · 트래커(420px) · 카드(320px)</div>
+      </div>
+
+      <div class="ctrl-groups">
+        <div class="ctrl-group">
+          <span class="ctrl-label">테마</span>
+          <div class="seg-track" role="group" aria-label="테마 선택">
+            <button type="button" class="seg-btn" data-theme-btn="dark" aria-pressed="true">다크</button>
+            <button type="button" class="seg-btn" data-theme-btn="light" aria-pressed="false">라이트</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">호스트</span>
+          <div class="seg-track" role="group" aria-label="호스트 컨테이너 선택">
+            <button type="button" class="seg-btn" data-host-btn="companion" aria-pressed="true">컴패니언 (360)</button>
+            <button type="button" class="seg-btn" data-host-btn="tracker" aria-pressed="false">트래커 (420)</button>
+            <button type="button" class="seg-btn" data-host-btn="card" aria-pressed="false">카드 (320)</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">상태</span>
+          <div class="seg-track" role="group" aria-label="컴포저 상태 선택">
+            <button type="button" class="seg-btn" data-mode-btn="idle" aria-pressed="true">대기 (Idle)</button>
+            <button type="button" class="seg-btn" data-mode-btn="running" aria-pressed="false">실행 중 (Running)</button>
+            <button type="button" class="seg-btn" data-mode-btn="multiline" aria-pressed="false">멀티라인 + 첨부</button>
+            <button type="button" class="seg-btn" data-mode-btn="popover" aria-pressed="false">팝오버</button>
+          </div>
+        </div>
+
+        <div class="ctrl-group">
+          <span class="ctrl-label">모델 프리셋</span>
+          <div class="seg-track" role="group" aria-label="모델 프리셋 선택">
+            <button type="button" class="seg-btn" data-model-preset="sonnet" aria-pressed="true">sonnet</button>
+            <button type="button" class="seg-btn" data-model-preset="openrouter/anthropic/claude-sonnet-4-6" aria-pressed="false">…/claude-sonnet-4-6</button>
+            <button type="button" class="seg-btn" data-model-preset="openrouter/google/gemini-3-pro-preview" aria-pressed="false">…/gemini-3-pro-preview</button>
+            <button type="button" class="seg-btn" data-model-preset="openai/gpt-5.4-codex" aria-pressed="false">gpt-5.4-codex</button>
+          </div>
+        </div>
+
+        <button type="button" id="toggle-before" class="toggle-btn" aria-pressed="false">
+          <span class="toggle-dot" aria-hidden="true"></span>
+          <span>Before 비교</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wb-main">
+    <section class="metrics-strip" aria-label="v3 개선 요약">
+      <div class="metric-card">
+        <div class="metric-head">
+          <span>Variant A v3 · 플로팅 카드</span>
+          <span class="metric-badge best">Adopted</span>
+        </div>
+        <div class="metric-val tnum">~175px → <span id="metric-composer-h">76px</span> <small>(-57%)</small></div>
+        <div class="metric-desc">메인 컴포저와 동일한 플로팅 라운드 카드 + 24px 마이크로 바(좌: <code>🎤 → 하네스 → 모델 → 강도</code> / 우: <code>컨텍스트 링</code>)</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-head">
+          <span>경계 스트래들 배지 레일</span>
+          <span class="metric-badge good">Image #2 일치</span>
+        </div>
+        <div class="metric-val tnum"><span id="metric-strip-h">0px</span> <small>flow height 0px · seam overlay</small></div>
+        <div class="metric-desc"><code>■ 중단</code>(좌)과 SVG <code>서브에이전트 · &gt;_</code> 칩(우)이 컴포저 카드 상단 경계(seam)에 걸쳐 배치, 유휴 시 <code>0</code>개</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-head">
+          <span>우측 상단 서브에이전트 오버레이</span>
+          <span class="metric-badge good">보존</span>
+        </div>
+        <div class="metric-val tnum">[Ag] [+5] <small>클릭 미리보기</small></div>
+        <div class="metric-desc">실행 시 채팅 영역 우측 상단에 <code>dashboard-conversation.css</code> 스타일 계층 배지 + 미니 트리 팝오버</div>
+      </div>
+      <div class="metric-card">
+        <div class="metric-head">
+          <span>접미사 보존 말줄임 + 강도 축약</span>
+          <span class="metric-badge good">라이브 반응</span>
+        </div>
+        <div class="metric-val tnum" id="metric-trunc-readout">sonnet · high</div>
+        <div class="metric-desc"><code>420px: high</code> → <code>360px: hi</code> → <code>320px: H</code> 자동 축약, 컴패니언 드래그 리사이즈(<code>320–560px</code>)로 즉시 확인</div>
+      </div>
+    </section>
+
+    <section class="stage-grid" aria-label="호스트 프리뷰">
+      <!-- ==================== Optional Before Panel ==================== -->
+      <div class="variant-col" id="before-col" hidden>
+        <div class="variant-caption">
+          <div class="variant-name-wrap">
+            <span class="variant-tag before">Before</span>
+            <span class="variant-title">기존 라이브 UI 문제</span>
+          </div>
+          <span class="height-pill bad tnum">~175px + 60px 여백</span>
+        </div>
+
+        <div class="host-frame before-frame" data-host="companion">
+          <header class="host-header" data-hd="companion">
+            <div class="cm-avatar">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+              <span class="cm-status-dot"></span>
+            </div>
+            <div class="cm-head-meta">
+              <div class="cm-name-row">
+                <strong class="cm-name">Companion</strong>
+                <span class="cm-role-pill">Co-Lead</span>
+              </div>
+              <div class="cm-subtitle">claude · sonnet · high</div>
+            </div>
+            <div class="cm-head-actions">
+              <button type="button" class="cm-ibtn" title="새 탭으로 열기" aria-label="새 탭으로 열기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>
+              <button type="button" class="cm-ibtn" title="닫기" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </div>
+          </header>
+          <header class="tracker-header" data-hd="tracker" hidden>
+            <span class="tk-badge">261129-feat</span>
+            <div class="tk-meta">
+              <span class="tk-title">컴팩트 채팅 컴포저 통합</span>
+              <span class="tk-sub">지원 에이전트 · sonnet · high</span>
+            </div>
+            <button type="button" class="cm-ibtn" title="닫기" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+          </header>
+          <header class="card-header" data-hd="card" hidden>
+            <span class="card-dot"></span>
+            <span class="card-title">카드 에이전트 · 빠른 검증</span>
+            <span class="card-chip">sonnet</span>
+          </header>
+
+          <div class="chat-stage">
+            <div class="chat-scroll">
+              <span class="chat-day tnum">오늘 오전 06:42</span>
+              <div class="msg-row user">
+                <div class="msg-bub">컴패니언 창 아래 빈 여백이랑 배지 겹치는 것 좀 확인해 줘.</div>
+              </div>
+              <div class="tool-pill">
+                <span class="tp-name">read_file</span>
+                <span class="tp-arg">dashboard-compact.css</span>
+                <span class="tp-time tnum">0.2s</span>
+              </div>
+              <div class="msg-row ai">
+                <div class="msg-head">
+                  <span class="msg-avatar">C</span>
+                  <b>Co-Lead</b>
+                  <span class="tnum">06:43</span>
+                </div>
+                <div class="msg-bub">원인 3가지를 찾았어요. 아래 영역에 <code>~60px</code> 빈 여백과 <code>🤖 0</code> 배지가 토큰 수치 위를 가리고 있습니다.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="before-void">
+            <div class="before-inflow-jump" aria-hidden="true">
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M8 3v10"/><path d="m4 9 4 4 4-4"/></svg>
+            </div>
+            <span class="before-void-tag tnum">~60px 빈 여백 (in-flow 버튼 + .clive 패딩)</span>
+          </div>
+
+          <div class="before-composer">
+            <span class="collision-callout">토큰 수치와 배지 충돌!</span>
+            <div class="before-cbadges">
+              <span class="before-noise-badge">🤖 0</span>
+              <span class="before-noise-badge">&gt;_ 0</span>
+            </div>
+            <div class="before-ctx-row">
+              <span class="before-pct tnum">19%</span>
+              <span class="before-bar"></span>
+              <span class="before-tok tnum">42,642 / 200,000</span>
+            </div>
+            <div class="before-input-row">
+              <div class="before-textarea">Enter로 전송, Shift+Enter로 줄바꿈, /로 명령어, @로 파일 멘션…</div>
+              <div class="before-send">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+              </div>
+            </div>
+            <div class="before-cfoot">
+              <span class="before-foot-chip">🎙 마이크</span>
+              <span class="before-foot-chip">sonnet ▾</span>
+              <span class="before-foot-chip">high ▾</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== Variant A v2 (Adopted) ==================== -->
+      <div class="variant-col variant-primary-col">
+        <div class="variant-caption">
+          <div class="variant-name-wrap">
+            <span class="variant-tag rec">Variant A v3 · 채택</span>
+            <span class="variant-title" id="host-caption-title">컴패니언 패널 (드래그 리사이즈)</span>
+          </div>
+          <div class="caption-pills">
+            <span class="size-pill tnum" id="size-readout">360 × 556px</span>
+            <button type="button" class="reset-size-btn" id="reset-size-btn" title="컴패니언 기본 크기(360×556)로 복원" hidden>↺ 360</button>
+            <span class="height-pill tnum" id="height-a">74px</span>
+          </div>
+        </div>
+
+        <div class="companion-dock-stage" id="dock-stage">
+          <div class="host-frame" id="main-host-frame" data-host="companion" data-compact-tier="medium">
+            <!-- Interactive Resize Handles (active in Companion host) -->
+            <div class="resize-grip resize-grip-l" data-resize-dir="l" title="좌측 가장자리 드래그로 너비 조절 (320–560px)" aria-label="너비 리사이즈 핸들"></div>
+            <div class="resize-grip resize-grip-t" data-resize-dir="t" title="상단 가장자리 드래그로 높이 조절 (360–680px)" aria-label="높이 리사이즈 핸들"></div>
+            <div class="resize-grip resize-grip-tl" data-resize-dir="tl" title="모서리 드래그로 크기 조절 (320–560 × 360–680px)" aria-label="대각선 리사이즈 핸들">
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <path d="M2 7V2h5"/>
+                <path d="M5 10V5h5" opacity=".55"/>
+              </svg>
+            </div>
+            <div class="resize-live-badge tnum" id="resize-live-badge" hidden>360 × 556</div>
+
+            <!-- Host Headers -->
+            <header class="host-header" data-hd="companion">
+              <div class="cm-avatar">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2"/><path d="M20 14h2"/><path d="M15 13v2"/><path d="M9 13v2"/></svg>
+                <span class="cm-status-dot"></span>
+              </div>
+              <div class="cm-head-meta">
+                <div class="cm-name-row">
+                  <strong class="cm-name">Companion</strong>
+                  <span class="cm-role-pill">Co-Lead</span>
+                </div>
+                <div class="cm-subtitle">claude · sonnet · high</div>
+              </div>
+              <div class="cm-head-actions">
+                <button type="button" class="cm-ibtn" title="새 탭으로 열기" aria-label="새 탭으로 열기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg></button>
+                <button type="button" class="cm-ibtn" title="고정" aria-label="고정"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg></button>
+                <button type="button" class="cm-ibtn" title="설정" aria-label="설정"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
+                <button type="button" class="cm-ibtn" title="닫기" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+              </div>
+            </header>
+
+            <header class="tracker-header" data-hd="tracker" hidden>
+              <span class="tk-badge">261129-feat</span>
+              <div class="tk-meta">
+                <span class="tk-title">컴팩트 채팅 컴포저 v2 통합</span>
+                <span class="tk-sub">지원 에이전트 · sonnet · high</span>
+              </div>
+              <button type="button" class="cm-ibtn" title="닫기" aria-label="닫기"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+            </header>
+
+            <header class="card-header" data-hd="card" hidden>
+              <span class="card-dot"></span>
+              <span class="card-title">카드 에이전트 · 빠른 검증</span>
+              <span class="card-chip">sonnet</span>
+            </header>
+
+            <!-- Shared Chat Stage -->
+            <div class="chat-stage">
+              <!-- Top-Right Subagent Hierarchy Overlay Badge ([Ag] [+5]) -->
+              <div class="ag-overlay" id="ag-overlay" hidden>
+                <button type="button" class="agisland-pill" id="ag-pill-btn" aria-expanded="false" aria-label="서브에이전트 계층 보기 (Ag +5)" title="클릭하여 서브에이전트 계층 미리보기">
+                  <span class="hud-node" data-state="tool">
+                    <span class="hud-ring" aria-hidden="true"></span>
+                    <span class="hud-emblem" data-h="agy">Ag</span>
+                  </span>
+                  <span class="hud-folded tnum">+5</span>
+                </button>
+
+                <div class="ag-mini-pop" id="ag-mini-pop" role="dialog" aria-label="서브에이전트 계층 미리보기" hidden>
+                  <div class="ag-pop-head">
+                    <span class="ag-pop-title">실행 중인 에이전트 계층</span>
+                    <span class="ag-pop-count tnum">총 6개 · 활성 2</span>
+                  </div>
+                  <div class="ag-tree-list">
+                    <div class="ag-tree-row is-root">
+                      <span class="hud-node mini" data-state="tool">
+                        <span class="hud-ring" aria-hidden="true"></span>
+                        <span class="hud-emblem" data-h="agy">Ag</span>
+                      </span>
+                      <span class="ag-row-name">lead-worker</span>
+                      <span class="ag-row-state tool">tool</span>
+                    </div>
+                    <div class="ag-tree-row is-child">
+                      <span class="ag-branch" aria-hidden="true"></span>
+                      <span class="hud-node mini" data-state="thinking">
+                        <span class="hud-ring" aria-hidden="true"></span>
+                        <span class="hud-emblem" data-h="claude">Cl</span>
+                      </span>
+                      <span class="ag-row-name">ui-reviewer-a</span>
+                      <span class="ag-row-state thinking">thinking</span>
+                    </div>
+                    <div class="ag-tree-row is-child">
+                      <span class="ag-branch" aria-hidden="true"></span>
+                      <span class="hud-node mini" data-state="tool">
+                        <span class="hud-ring" aria-hidden="true"></span>
+                        <span class="hud-emblem" data-h="codex">Co</span>
+                      </span>
+                      <span class="ag-row-name">css-verifier</span>
+                      <span class="ag-row-state tool">exec</span>
+                    </div>
+                    <div class="ag-tree-row is-child">
+                      <span class="ag-branch" aria-hidden="true"></span>
+                      <span class="hud-node mini" data-state="holding">
+                        <span class="hud-ring" aria-hidden="true"></span>
+                        <span class="hud-emblem" data-h="agy">Ag</span>
+                      </span>
+                      <span class="ag-row-name">a11y-audit</span>
+                      <span class="ag-row-state holding">waiting</span>
+                    </div>
+                    <div class="ag-tree-row is-child">
+                      <span class="ag-branch" aria-hidden="true"></span>
+                      <span class="hud-node mini" data-state="idle">
+                        <span class="hud-ring" aria-hidden="true"></span>
+                        <span class="hud-emblem" data-h="claude">Cl</span>
+                      </span>
+                      <span class="ag-row-name">snapshot-runner (+2)</span>
+                      <span class="ag-row-state idle">done</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="chat-scroll">
+                <span class="chat-day tnum">오늘 오전 06:42</span>
+                <div class="msg-row user">
+                  <div class="msg-bub">컴패니언과 트래커 지원 패널이 같은 컴팩트 컴포저를 쓰도록 정리해 주세요.</div>
+                </div>
+                <div class="tool-pill">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                  <span class="tp-name">read_file</span>
+                  <span class="tp-arg">dashboard-compact.css</span>
+                  <span class="tp-time tnum">0.2s</span>
+                </div>
+                <div class="msg-row ai">
+                  <div class="msg-head">
+                    <span class="msg-avatar">C</span>
+                    <b>Co-Lead</b>
+                    <span class="tnum">06:43</span>
+                  </div>
+                  <div class="msg-bub">네, Variant A 플로팅 카드와 상단 경계(seam) 배지 레일로 통일했습니다. 실행 배지(<code>■ 중단</code>, 서브에이전트, <code>&gt;_</code>)가 카드 상단 테두리에 걸치며, 유휴 시에는 깔끔한 <code>0</code>개 상태가 됩니다.</div>
+                </div>
+                <div class="msg-row user">
+                  <div class="msg-bub">긴 OpenRouter 모델명과 리사이즈 반응도 잘 동작하나요?</div>
+                </div>
+                <div class="msg-row ai">
+                  <div class="msg-head">
+                    <span class="msg-avatar">C</span>
+                    <b>Co-Lead</b>
+                    <span class="tnum">06:45</span>
+                  </div>
+                  <div class="msg-bub">네! <code>…claude-sonnet-4-6</code>처럼 끝부분을 보존하는 말줄임과 폭별 추론 강도 축약(<code>high→hi→H</code>)이 실시간으로 반응합니다.</div>
+                </div>
+
+                <!-- Live streaming area: collapses cleanly to 0px when idle -->
+                <div class="clive-fixed" hidden>
+                  <div class="stream-status">
+                    <span class="pulse-dot" aria-hidden="true"></span>
+                    <span>응답 생성 중 · 도구 1건 실행</span>
+                  </div>
+                  <div class="msg-row ai">
+                    <div class="msg-head">
+                      <span class="msg-avatar">C</span>
+                      <b>Co-Lead</b>
+                      <span class="tnum">지금</span>
+                    </div>
+                    <div class="msg-bub">서브에이전트 검증 결과를 취합하고 있습니다.<span class="typing-caret" aria-hidden="true"></span></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Scroll-to-Bottom Floating Pill (0px flex height) -->
+              <button type="button" class="jump-bottom-pill" title="맨 아래로 이동" aria-label="맨 아래로 이동">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v10"/><path d="m4 9 4 4 4-4"/></svg>
+              </button>
+            </div>
+
+            <!-- Variant A v3 Floating Composer Card with Seam-Straddling Badges -->
+            <div class="composer-shell composer-a" id="composer-a">
+              <!-- Seam-straddling badge rail (out-of-flow, centered on top border of composer card) -->
+              <div class="cbadges" id="cbadges" hidden>
+                <button type="button" class="ibadge" id="mid-stop-btn" title="실행 중단 (대기 상태로 전환)">
+                  <span class="istop" aria-hidden="true"></span>
+                  <span>중단</span>
+                </button>
+                <div class="sbwrap">
+                  <button type="button" class="sbadge tnum" id="mid-subagent-btn" title="실행 중인 서브에이전트 2개 · 계층 열기" aria-label="실행 중인 서브에이전트 2개">
+                    <span class="spin" aria-hidden="true"></span>
+                    <svg class="i" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5.6" width="10" height="7.4" rx="2"/><path d="M8 5.6V3.4M1.6 8.6v2M14.4 8.6v2M6.2 11h3.6"/><circle cx="8" cy="2.6" r="0.8" fill="currentColor" stroke="none"/><circle cx="6" cy="8.6" r="0.7" fill="currentColor" stroke="none"/><circle cx="10" cy="8.6" r="0.7" fill="currentColor" stroke="none"/></svg>
+                    <span class="slabel">2</span>
+                    <span class="sword">실행 중</span>
+                  </button>
+                  <div class="xchip tnum" id="mid-exec-chip" data-st="running" title="백그라운드 실행 작업: set (3:19)">
+                    <span class="xnode" aria-hidden="true">
+                      <span class="xring"></span>
+                      <span class="xemb">
+                        <svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 5 6.8 8 3.5 11"/><path d="M8.5 11.5h4"/></svg>
+                      </span>
+                    </span>
+                    <span class="xlab x-compact">1</span>
+                    <span class="xlab x-wide">set</span>
+                    <span class="xel x-wide">3:19</span>
+                  </div>
+                </div>
+              </div>
+              <!-- Context Ring Popover (shown in popover mode) -->
+              <div class="c-popover ctx-popover" role="dialog" aria-label="컨텍스트 상세" hidden>
+                <div class="pop-head">
+                  <span class="pop-title">컨텍스트 사용량</span>
+                  <span class="pop-pct-chip tnum">19%</span>
+                </div>
+                <div class="pop-bar-track">
+                  <div class="pop-bar-fill" style="width: 19%"></div>
+                  <div class="pop-bar-mark" title="자동 컴팩션 80%"></div>
+                </div>
+                <div class="pop-kv">
+                  <span class="k">사용 토큰</span>
+                  <span class="v tnum" data-ctx="tok">42,642 / 200,000 tok</span>
+                  <span class="k">캐시 적중</span>
+                  <span class="v tnum" data-ctx="cache">84% (35,819 tok)</span>
+                  <span class="k">자동 컴팩션</span>
+                  <span class="v tnum">80% (160,000 tok)</span>
+                </div>
+                <div class="pop-presets">
+                  <span class="pop-presets-lbl">링 색상 미리보기</span>
+                  <button type="button" class="pop-preset-btn is-on" data-preset="19">19%</button>
+                  <button type="button" class="pop-preset-btn" data-preset="64">64%</button>
+                  <button type="button" class="pop-preset-btn" data-preset="86">86%</button>
+                </div>
+              </div>
+
+              <!-- Harness · Model · Effort Picker Popover -->
+              <div class="c-popover model-popover" role="dialog" aria-label="하네스, 모델 및 추론 강도 선택" hidden>
+                <div class="pop-sec-lbl">하네스 (Harness)</div>
+                <div class="harness-seg">
+                  <button type="button" class="harness-seg-btn" data-pick-harness="claude" aria-selected="true">
+                    <span class="harness-emblem mini" data-h="claude">Cl</span>
+                    <span>Claude</span>
+                  </button>
+                  <button type="button" class="harness-seg-btn" data-pick-harness="codex" aria-selected="false">
+                    <span class="harness-emblem mini" data-h="codex">Co</span>
+                    <span>Codex</span>
+                  </button>
+                  <button type="button" class="harness-seg-btn" data-pick-harness="agy" aria-selected="false">
+                    <span class="harness-emblem mini" data-h="agy">Ag</span>
+                    <span>Agy</span>
+                  </button>
+                  <button type="button" class="harness-seg-btn" data-pick-harness="openrouter" aria-selected="false">
+                    <span class="harness-emblem mini" data-h="openrouter">Or</span>
+                    <span>OpenR</span>
+                  </button>
+                </div>
+
+                <div class="pop-sec-lbl">모델 선택</div>
+                <div class="pop-list">
+                  <button type="button" class="pop-opt" data-pick-model="sonnet" aria-selected="true">
+                    <span class="pop-opt-name">sonnet</span>
+                    <span class="pop-opt-sub">Claude Sonnet 4.6</span>
+                  </button>
+                  <button type="button" class="pop-opt" data-pick-model="opus" aria-selected="false">
+                    <span class="pop-opt-name">opus</span>
+                    <span class="pop-opt-sub">Claude Opus 4.6</span>
+                  </button>
+                  <button type="button" class="pop-opt" data-pick-model="openrouter/anthropic/claude-sonnet-4-6" aria-selected="false">
+                    <span class="pop-opt-name">openrouter/anthropic/claude-sonnet-4-6</span>
+                    <span class="pop-opt-sub">OR</span>
+                  </button>
+                  <button type="button" class="pop-opt" data-pick-model="openrouter/google/gemini-3-pro-preview" aria-selected="false">
+                    <span class="pop-opt-name">openrouter/google/gemini-3-pro-preview</span>
+                    <span class="pop-opt-sub">OR</span>
+                  </button>
+                  <button type="button" class="pop-opt" data-pick-model="openai/gpt-5.4-codex" aria-selected="false">
+                    <span class="pop-opt-name">openai/gpt-5.4-codex</span>
+                    <span class="pop-opt-sub">Codex</span>
+                  </button>
+                </div>
+
+                <div class="pop-sec-lbl">추론 강도 (Effort)</div>
+                <div class="effort-seg">
+                  <button type="button" class="effort-seg-btn" data-pick-effort="low" aria-selected="false">low</button>
+                  <button type="button" class="effort-seg-btn" data-pick-effort="medium" aria-selected="false">medium</button>
+                  <button type="button" class="effort-seg-btn" data-pick-effort="high" aria-selected="true">high</button>
+                  <button type="button" class="effort-seg-btn" data-pick-effort="xhigh" aria-selected="false">xhigh</button>
+                </div>
+              </div>
+
+              <!-- Tier 1: Input Row (.crow matching dashboard.tmpl: cfield + tonal csend paper-plane) -->
+              <div class="attach-strip" hidden>
+                <span class="cmd-capsule">
+                  <span>/lead-run</span>
+                  <button type="button" class="cmd-x" data-remove-cmd aria-label="명령 제거">×</button>
+                </span>
+                <span class="img-chip">
+                  <span class="img-thumb" aria-hidden="true">IMG</span>
+                  <span>screenshot-360.png</span>
+                  <button type="button" class="cmd-x" data-remove-img aria-label="이미지 제거">×</button>
+                </span>
+              </div>
+              <div class="ca-input-row crow">
+                <div class="ca-well">
+                  <textarea id="ta-a" class="c-textarea" rows="1" placeholder="메시지 입력…"></textarea>
+                </div>
+                <button type="button" class="send-btn" title="전송" aria-label="전송">
+                  <svg class="ico-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8L13.5 2.8 10.6 13.4 7.6 9.1z"/><path d="M7.6 9.1l5.9-6.3"/></svg>
+                </button>
+              </div>
+
+              <!-- Tier 2: Single 24px Micro-Bar -->
+              <!-- Exact order left: Mic -> Harness -> Model -> Effort | right: Context Token Meter -->
+              <div class="ca-micro" id="ca-micro">
+                <div class="ca-micro-left" id="ca-micro-left">
+                  <button type="button" class="mic-btn" id="mic-btn" title="음성 입력" aria-label="음성 입력">
+                    <svg width="13.5" height="13.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.6" y="2.2" width="4.8" height="7.4" rx="2.4"/><path d="M3.4 7.6a4.6 4.6 0 0 0 9.2 0M8 12.2v2M5.8 14.2h4.4"/></svg>
+                  </button>
+
+                  <button type="button" class="harness-btn" id="harness-btn" data-pop-trigger="harness" title="하네스 선택: Claude" aria-label="하네스 선택: Claude" aria-expanded="false">
+                    <span class="harness-emblem" data-h="claude">Cl</span>
+                  </button>
+
+                  <button type="button" class="model-pill" id="model-pill" data-pop-trigger="model" title="sonnet · high" aria-expanded="false">
+                    <span class="mp-name" id="mp-name" dir="ltr">sonnet</span>
+                    <span class="mp-sep" aria-hidden="true">·</span>
+                    <span class="mp-effort" id="mp-effort">high</span>
+                  </button>
+                </div>
+
+                <div class="ca-micro-right">
+                  <div class="ctx-meter-wrap">
+                    <button type="button" class="ctx-ring-btn size-a" id="ctx-ring-btn" title="컨텍스트 19% (42,642 / 200,000 tok · 캐시 84%) — 클릭 시 19%/64%/86% 전환" aria-label="컨텍스트 사용량 19%, 클릭하여 전환">
+                      <svg class="ctx-ring-svg" viewBox="0 0 24 24" aria-hidden="true">
+                        <circle class="ctx-ring-track" cx="12" cy="12" r="8.5"></circle>
+                        <circle class="ctx-ring-arc" cx="12" cy="12" r="8.5"></circle>
+                      </svg>
+                      <span class="ctx-pct-label tnum" id="ctx-pct-label">19%</span>
+                    </button>
+                    <div class="ctx-tooltip tnum" id="ctx-tooltip" role="tooltip" hidden>
+                      <span class="ctx-tip-pct">19%</span>
+                      <span class="ctx-tip-tok">42,642 / 200,000 tok</span>
+                      <span class="ctx-tip-cache">캐시 84%</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tradeoff-panel" aria-label="v3 설계 결정 요약">
+      <div class="tradeoff-col">
+        <h3><span class="variant-tag rec">Variant A v3 · 채택</span> 플로팅 카드 + 경계 스트래들 규칙</h3>
+        <ul>
+          <li><strong>상단 경계 스트래들(<code>.cbadges</code>):</strong> <code>■ 중단</code>(좌)과 SVG <code>서브에이전트 · &gt;_</code> 칩(우)을 플로팅 컴포저 카드 상단 테두리에 <code>translateY(-50%)</code>로 걸쳐 배치해 별도 스트립 없이 메인 대화 패널과 100% 일관된 UX를 유지합니다.</li>
+          <li><strong>하단 마이크로 바 &amp; 톤 버튼:</strong> 좌측은 <code>🎤 → 하네스 → 모델(접미사 보존) → 추론 강도</code> 순서를 유지하고, 입력창 우측에는 <code>#i-send</code> 종이비행기 톤 버튼을 배치해 실행 중에도 메시지 큐잉/개입이 직관적입니다.</li>
+          <li><strong>우측 컨텍스트 미터:</strong> <code>18px</code> 원형 링과 공간 허용 시 <code>%</code>를 표시하고 클릭 시 <code>19% → 64% → 86%</code>를 순환합니다.</li>
+        </ul>
+      </div>
+      <div class="tradeoff-col">
+        <h3><span class="variant-tag">아카이브</span> Variant B (1행 인라인) 보류 사유</h3>
+        <ul>
+          <li><strong>입력창 폭 확보 우선:</strong> Variant B(~48px)는 <code>320px</code> 카드에서 모델명 + 하네스 + 컨텍스트 미터가 한 줄에 들어오면 입력창 가용 폭이 <code>~120px</code> 이하로 줄어 한국어 조합·줄바꿈이 불편합니다.</li>
+          <li><strong>Before 대비 절감:</strong> Variant A v3는 기존 <code>~175px + 60px 여백</code> 대비 <code>~76px</code> 플로팅 카드로 컴포저 영역을 <code>57%</code> 축소하면서 실행 중 <code>0px</code> 플로우 높이를 유지합니다.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>

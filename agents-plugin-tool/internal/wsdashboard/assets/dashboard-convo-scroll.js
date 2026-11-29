@@ -1,0 +1,410 @@
+  // --- #convo scroll controller ----------------------------------------------
+  // One owner of #convo's scroll position, in three explicit modes:
+  //   FOLLOW  pinned to the bottom, re-pinned in a ResizeObserver callback
+  //           (after layout, before paint) so growth never shows a cut-off frame;
+  //   READING anchored by identity: a visible element plus its offset from the
+  //           viewport top, so content that changes above it never moves it;
+  //   JUMPING a smooth programmatic scroll: swaps and observers write nothing
+  //           until scrollend, an idle fallback, or the user takes over.
+  // Upward intent (wheel, touch, key, scrollbar) leaves FOLLOW at once; reaching
+  // the bottom re-arms it. Every own write goes through set(), which records the
+  // expected offset: the asynchronous scroll event it causes is recognized by
+  // value, so no input event can clear it and drop FOLLOW by mistake.
+  function createConvoScroll() {
+    var convo = $("convo"), btn = $("convo-bottom-btn"), hasOwn = Object.prototype.hasOwnProperty;
+    var FOLLOW = "follow", READING = "reading", JUMPING = "jumping";
+    var NEAR = 2, REARM = 24, EXPECT_MS = 800, ANCHOR_MS = 700;
+    var mode = FOLLOW, anchor = null, anchorUntil = 0, expect = [], lastTop = convo ? convo.scrollTop : 0, canScroll = true;
+    var pinFrame = 0, compFrame = 0, capFrame = 0, btnFrame = 0, btnShown = false;
+    var pressed = false, onBar = false, touchY = null, jumpTimer = 0, jumpEnd = 0, lastMax = 0, lastClient = 0;
+    var api = {};
+    function now() { return Date.now(); }
+    function raf(fn) { return typeof requestAnimationFrame === "function" ? requestAnimationFrame(fn) : (fn(), 0); }
+    function shown() { return !!convo && (paneObserver && hasOwn.call(paneVisible, "convo") ? paneVisible.convo : visible(convo)); }
+    function maxTop() { return Math.max(0, convo.scrollHeight - convo.clientHeight); }
+    // What the last layout looked like: a scroll that follows a change of the
+    // bottom or of #convo's own box is the layout's, not the reader's.
+    function mark() { lastMax = maxTop(); lastClient = convo.clientHeight; }
+    function gap() { return convo.scrollHeight - convo.clientHeight - convo.scrollTop; }
+    function edge() { return convo.getBoundingClientRect().top + convo.clientTop; }
+    function sized(el) { var r = el.getBoundingClientRect(); return r.height || r.width ? r : null; }
+    function live(el) { return !!el && el.isConnected !== false; }
+    function setMode(m) {
+      if (m === mode) return;
+      mode = m;
+      if (convo.setAttribute) convo.setAttribute("data-scroll", m);
+    }
+    // The only writer. The offset the browser settled on is what its scroll
+    // event will report, so that is what is recorded, with a time limit.
+    function set(top, why) {
+      if (!convo || mode === JUMPING) return false;
+      var before = convo.scrollTop;
+      convo.scrollTop = top;
+      var after = convo.scrollTop;
+      if (after === before) return false;
+      expect.push({ top: after, at: now() });
+      if (expect.length > 8) expect.shift();
+      lastTop = after;
+      api.last = why;
+      return true;
+    }
+    function own(t) {
+      var t0 = now(), hit = false;
+      expect = expect.filter(function (e) {
+        if (t0 - e.at > EXPECT_MS) return false;
+        if (Math.abs(e.top - t) <= 1) hit = true;
+        return true;
+      });
+      if (hit) expect = []; // one event reports every write before it
+      return hit;
+    }
+    // --- FOLLOW ---------------------------------------------------------------
+    function pin() {
+      if (mode !== FOLLOW || !shown() || onBar) return;
+      mark();
+      set(convo.scrollHeight, "pin");
+    }
+    function queuePin() {
+      if (mode !== FOLLOW || !convo || pinFrame) return;
+      pinFrame = raf(function () { pinFrame = 0; pin(); });
+    }
+    function toFollow() {
+      if (mode === FOLLOW) { pin(); return; }
+      if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
+      setMode(FOLLOW); anchor = null; anchorUntil = 0;
+      pin(); queueBtn();
+    }
+    function toReading() {
+      if (mode === READING) return;
+      if (mode === JUMPING) endJump();
+      if (mode === READING) return;
+      if (pinFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(pinFrame);
+      pinFrame = 0;
+      setMode(READING); queueCapture(); queueBtn();
+    }
+    function settle() {
+      if (!shown()) return;
+      if (mode === READING && gap() <= NEAR) toFollow();
+      else if (mode === FOLLOW) pin();
+    }
+    // --- READING: identity anchor ---------------------------------------------
+    // First child whose bottom is below y; sized children are monotonic, and an
+    // unsized one (hidden) is skipped, so this is a binary search.
+    function below(kids, y) {
+      var lo = 0, hi = kids.length - 1, found = null;
+      while (lo <= hi) {
+        var mid = (lo + hi) >> 1, k = mid, r = null;
+        while (k <= hi && !(r = sized(kids[k]))) k++;
+        if (k > hi) { hi = mid - 1; continue; }
+        if (r.bottom > y) { found = kids[k]; hi = mid - 1; } else lo = k + 1;
+      }
+      return found;
+    }
+    // #r-entries and #r-convlive are display:contents: no box, so the content
+    // boxes are their children, and those stand in for them under #convo.
+    function region(n) { return n === $("r-entries") || n === $("r-convlive"); }
+    function kidsOf(node) {
+      if (node !== convo) return node.children;
+      var out = [];
+      Array.prototype.forEach.call(convo.children, function (c) {
+        if (region(c)) Array.prototype.push.apply(out, c.children); else out.push(c);
+      });
+      return out;
+    }
+    function pick(y) {
+      var node = convo, hit = null;
+      for (var depth = 0; depth < 6; depth++) {
+        var next = below(kidsOf(node), y);
+        if (!next) break;
+        hit = next;
+        if (next.getBoundingClientRect().top >= y) break;
+        node = next;
+      }
+      return hit;
+    }
+    // The element, its entry row (re-found by key when a merge replaces the
+    // node) and its region, deepest first: the first one still laid out wins.
+    function refs(el, y) {
+      var list = [], row = el.closest ? el.closest("[data-entry]") : null, top = el;
+      while (top.parentNode && top.parentNode !== convo && !region(top.parentNode)) top = top.parentNode;
+      [el, row, top].forEach(function (n) {
+        if (n && n !== convo && !list.some(function (r) { return r.el === n; })) {
+          list.push({ el: n, key: n === row ? n.getAttribute("data-entry") : "", off: n.getBoundingClientRect().top - y });
+        }
+      });
+      return list;
+    }
+    function capture(from) {
+      if (!convo || !shown()) return null;
+      var y = edge(), el = from || pick(y);
+      anchor = el ? { top: convo.scrollTop, refs: refs(el, y) } : null;
+      anchorUntil = from ? now() + ANCHOR_MS : 0;
+      return anchor;
+    }
+    function find(a) {
+      for (var i = 0; i < a.refs.length; i++) {
+        var r = a.refs[i], el = r.el;
+        if (r.key && !live(el)) {
+          var box = entriesBox(), keys = box && entryKeys(box);
+          el = r.el = keys && keys[r.key] || null;
+        }
+        if (live(el) && isFinite(r.off) && sized(el)) return r;
+      }
+      return null;
+    }
+    function rebase(a, y) {
+      a.top = convo.scrollTop;
+      a.refs.forEach(function (r) {
+        var rc = live(r.el) && sized(r.el);
+        r.off = rc ? rc.top - y : NaN;
+      });
+    }
+    // Move scrollTop by how far the anchor drifted from where the user left it
+    // (abs: from its recorded offset, for a pane that was hidden and shown).
+    function compensate(abs) {
+      var a = anchor;
+      if (!a || mode !== READING || !shown()) return;
+      var r = find(a);
+      if (!r) { anchor = null; queueCapture(); return; }
+      var y = edge(), st = convo.scrollTop;
+      // A shrink clamps scrollTop to the new bottom before this runs; a reader
+      // never lands exactly on the bottom by scrolling up, so that drop is the
+      // layout's, and the position the reader left is the one that counts.
+      var read = !abs && st < lastTop - 0.5 && gap() <= 0.5 ? lastTop : st;
+      var d = r.el.getBoundingClientRect().top - y - (abs ? r.off : r.off - (read - a.top));
+      if (Math.abs(d) < 1) { lastTop = st; return; }
+      set(st + d, "anchor");
+      rebase(a, y);
+    }
+    function queueComp() {
+      if (compFrame || mode !== READING) return;
+      compFrame = raf(function () { compFrame = 0; compensate(); });
+    }
+    function queueCapture() {
+      if (capFrame) return;
+      capFrame = raf(function () {
+        capFrame = 0;
+        if (mode === READING && now() >= anchorUntil) capture();
+      });
+    }
+    // A swap or merge is about to change the DOM: remember how to put it back.
+    function captureAnchor() {
+      if (mode === READING && !anchor) capture();
+      return { m: mode };
+    }
+    function restoreAnchor(tok, sync) {
+      if (!tok || !convo) return;
+      if (mode === FOLLOW) queuePin();
+      else if (mode === READING) { if (sync) compensate(); else queueComp(); }
+      queueBtn();
+    }
+    // Put el at offset off from the viewport top, as a reading position.
+    function place(el, off) {
+      if (!convo || !el || !shown()) return false;
+      if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
+      setMode(READING);
+      var y = edge();
+      anchor = { top: convo.scrollTop, refs: refs(el, y) };
+      anchor.refs[0].off = off;
+      compensate(true);
+      lastTop = convo.scrollTop;
+      queueBtn();
+      return true;
+    }
+    // The pane was hidden and shown: its offset was lost, its anchor was not.
+    function revealed() {
+      if (!shown()) return;
+      if (mode === FOLLOW) pin();
+      else if (mode === READING && anchor) compensate(true);
+      lastTop = convo.scrollTop;
+      queueBtn();
+    }
+    // --- JUMPING --------------------------------------------------------------
+    function armJump(ms) {
+      clearTimeout(jumpTimer);
+      jumpTimer = setTimeout(endJump, Math.max(0, Math.min(ms, jumpEnd - now())));
+    }
+    function endJump() {
+      clearTimeout(jumpTimer); jumpTimer = 0;
+      if (mode !== JUMPING) return;
+      setMode(READING); anchor = null;
+      if (shown() && gap() <= NEAR) toFollow(); else { queueCapture(); queueBtn(); }
+    }
+    function jump(target, block) {
+      if (!convo || !target || typeof target.scrollIntoView !== "function") return false;
+      var smooth = !(typeof reducedMotion === "function" && reducedMotion());
+      setMode(smooth ? JUMPING : READING);
+      anchor = null;
+      target.scrollIntoView({ block: block || "center", behavior: smooth ? "smooth" : "instant" });
+      if (smooth) { jumpEnd = now() + 2500; armJump(500); } else queueCapture();
+      queueBtn();
+      return true;
+    }
+    // Sending, or the jump-to-bottom button: follow again, now.
+    function follow() {
+      if (mode === JUMPING) { clearTimeout(jumpTimer); jumpTimer = 0; }
+      setMode(FOLLOW); anchor = null; anchorUntil = 0;
+      pin(); syncBtn();
+    }
+    // --- jump-to-bottom capsule ----------------------------------------------
+    function setBtn(show) {
+      show = !!show;
+      if (show === btnShown) return;
+      btnShown = show;
+      if (!btn) return;
+      btn.classList.toggle("is-shown", show);
+      btn.setAttribute("aria-hidden", show ? "false" : "true");
+      btn.tabIndex = show ? 0 : -1;
+    }
+    function syncBtn() {
+      if (!btn || !convo) return;
+      if (mode === FOLLOW || !shown()) { setBtn(false); return; }
+      setBtn(convo.scrollHeight - convo.clientHeight > REARM && gap() > NEAR);
+    }
+    function queueBtn() {
+      if (!btn || !convo || btnFrame) return;
+      btnFrame = raf(function () { btnFrame = 0; syncBtn(); });
+    }
+    // --- events ---------------------------------------------------------------
+    function onScroll() {
+      if (!shown()) return;
+      var t = convo.scrollTop, prev = lastTop, g = gap(), max = maxTop();
+      lastTop = t;
+      if (mode === JUMPING) { armJump(160); queueBtn(); return; }
+      if (own(t)) { queueBtn(); return; }
+      if (mode === FOLLOW) {
+        // Up is the reader's, whatever the input (a key with focus on the page,
+        // a scrollbar drag): except what the layout did, which is structural:
+        // a shrink clamped scrollTop onto the moved-up bottom, or #convo's own
+        // box changed size (composer growth, window resize).
+        if (t < prev - 0.5) {
+          if ((max < lastMax && t >= max - NEAR) || convo.clientHeight !== lastClient) queuePin();
+          else if (g > NEAR) toReading();
+        }
+      } else if (g <= NEAR && t < prev - 0.5) {
+        // Upward onto the bottom is a shrink's clamp, not the reader: keep the
+        // position they left and let the anchor put it back.
+        lastTop = prev; queueComp();
+      } else if (g <= NEAR || (g <= REARM && t > prev)) toFollow();
+      else queueCapture();
+      mark();
+      queueBtn();
+    }
+    function onResize() {
+      if (shown()) {
+        canScroll = convo.scrollHeight > convo.clientHeight;
+        mark();
+        if (mode === FOLLOW) pin();
+        else if (mode === READING) { if (canScroll) compensate(); else toFollow(); }
+      }
+      queueBtn();
+    }
+    // An inner scroller that can still go up takes the wheel itself.
+    function inner(t) {
+      for (var n = t; n && n !== convo; n = n.parentNode) if (n.scrollHeight > n.clientHeight && n.scrollTop > 0) return true;
+      return false;
+    }
+    function typing(t) { return !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || "")); }
+    function release() {
+      if (!pressed) return;
+      pressed = false; onBar = false;
+      settle();
+    }
+    // A ResizeObserver over everything whose height moves the content. The two
+    // regions are display:contents (no box, no resize events), so their element
+    // children are watched instead, kept in step as swaps replace them.
+    function watch(cb, removed) {
+      if (!window.ResizeObserver) return null;
+      var obs = new ResizeObserver(cb), seen = new Set(), ids = ["r-entries", "r-convlive"];
+      function sync(records) {
+        var want = new Set([convo, $("qcbox"), $("apbox")]);
+        ids.forEach(function (id) {
+          var r = $(id);
+          if (!r) return;
+          want.add(r);
+          Array.prototype.forEach.call(r.children, function (c) { want.add(c); });
+        });
+        want.delete(null); want.delete(undefined);
+        seen.forEach(function (el) { if (!want.has(el)) obs.unobserve(el); });
+        want.forEach(function (el) { if (!seen.has(el)) obs.observe(el); });
+        seen = want;
+        // A removal resizes nothing that is observed: the nodes are gone.
+        if (removed && records && records.some(function (m) { return m.removedNodes && m.removedNodes.length; })) removed();
+      }
+      sync();
+      if (window.MutationObserver) {
+        var mo = new MutationObserver(sync);
+        ids.forEach(function (id) { var r = $(id); if (r) mo.observe(r, { childList: true }); });
+      }
+      return obs;
+    }
+    function onRemoved() {
+      if (!shown()) return;
+      if (mode === READING) queueComp(); else if (mode === FOLLOW) queuePin();
+    }
+    Object.assign(api, {
+      watch: watch, mode: function () { return mode; }, following: function () { return mode === FOLLOW; }, shown: shown,
+      atBottom: function () { return gap() <= REARM; }, set: set, pin: pin, queuePin: queuePin, follow: follow, jump: jump,
+      captureAnchor: captureAnchor, restoreAnchor: restoreAnchor, place: place, revealed: revealed, syncBtn: syncBtn, queueBtn: queueBtn
+    });
+    if (!convo) return api;
+    mark();
+    var P = { passive: true };
+    convo.addEventListener("wheel", function (e) {
+      if (mode === JUMPING) endJump();
+      if (e && e.deltaY < 0 && canScroll && !inner(e.target)) toReading();
+    }, P);
+    convo.addEventListener("touchstart", function (e) {
+      if (mode === JUMPING) endJump();
+      touchY = e && e.touches && e.touches.length ? e.touches[0].clientY : null;
+    }, P);
+    convo.addEventListener("touchmove", function (e) {
+      var y = e && e.touches && e.touches.length ? e.touches[0].clientY : null;
+      if (y !== null && touchY !== null && y > touchY + 1 && canScroll) toReading(); // finger down: content up
+      touchY = y;
+    }, P);
+    // Focus after a click on text stays on <body>, so a key never reaches
+    // #convo itself: listen on the window and filter by where focus is.
+    function pageKey(t) {
+      return !!t && (t === convo || /^(BODY|HTML)$/.test(t.tagName || "") || !!(convo.contains && convo.contains(t)));
+    }
+    if (window.addEventListener) window.addEventListener("keydown", function (e) {
+      var k = e && e.key, t = e && e.target;
+      if (!pageKey(t) || typing(t) || e.defaultPrevented) return;
+      if (k === "ArrowUp" || k === "PageUp" || k === "Home" || (k === " " && e.shiftKey)) {
+        if (mode === JUMPING) endJump();
+        if (canScroll && shown()) toReading();
+      }
+    }, { passive: true, capture: true });
+    convo.addEventListener("pointerdown", function (e) {
+      pressed = true;
+      if (e && e.target === convo && typeof e.offsetX === "number" && e.offsetX >= convo.clientWidth - 12) {
+        onBar = true;
+        if (mode === JUMPING) endJump();
+        toReading(); // the scrollbar: its drag is the user's, not ours to pin
+      }
+    }, P);
+    // A click on a summary toggles its block; keep that row where it was.
+    convo.addEventListener("click", function (e) {
+      var s = mode === READING && e && e.target && e.target.closest && e.target.closest("summary");
+      if (s) capture(s);
+    }, true);
+    convo.addEventListener("scroll", onScroll, P);
+    convo.addEventListener("scrollend", function () { if (mode === JUMPING) endJump(); }, P);
+    if (window.addEventListener) {
+      window.addEventListener("pointerup", release, P);
+      window.addEventListener("pointercancel", release, P);
+    }
+    watch(onResize, onRemoved);
+    if (btn) btn.addEventListener("click", follow);
+    if (convo.setAttribute) convo.setAttribute("data-scroll", mode);
+    return api;
+  }
+  function convoVisible() { return ConvoScroll.shown(); }
+  function atBottom() { return ConvoScroll.atBottom(); }
+  function pinned() { return ConvoScroll.following(); }
+  function pinConvo() { ConvoScroll.pin(); }
+  function queuePinConvo() { ConvoScroll.queuePin(); }
+  function followConvo() { ConvoScroll.follow(); }
+  function syncConvoBottom() { ConvoScroll.syncBtn(); }
+  function queueSyncConvoBottom() { ConvoScroll.queueBtn(); }

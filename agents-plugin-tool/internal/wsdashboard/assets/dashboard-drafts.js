@@ -96,9 +96,22 @@
     draftLegacy = projection;
     return true;
   }
+  // The running turn's fold (k:turn-live, one key for every live turn) is
+  // transient: a draft never stores it, and loading one drops a stale copy.
+  function draftOpenKeep(k) { return k.indexOf("k:history:") !== 0 && k !== "k:turn-live"; }
+  function draftOpenOut(state) {
+    var out = {};
+    Object.keys(state).forEach(function (k) { if (state[k] && draftOpenKeep(k)) out[k] = true; });
+    return out;
+  }
+  function draftOpenIn(state, saved, folded) {
+    delete state["k:turn-live"];
+    Object.keys(saved).forEach(function (k) {
+      if (draftOpenKeep(k) && !Object.prototype.hasOwnProperty.call(state, k) && !folded(k)) state[k] = true;
+    });
+  }
   function readDraft() {
-    var b = region("board"), open = {};
-    Object.keys(openState).forEach(function (k) { if (openState[k] && k.indexOf("k:history:") !== 0) open[k] = true; });
+    var b = region("board"), open = draftOpenOut(openState);
     var prefix = inlineEditor() ? "" : selectionPrefix(bselections);
     var shift = function (r) { return Object.assign({}, r, { start: r.start + prefix.length, end: r.end + prefix.length }); };
     var d = {
@@ -467,10 +480,8 @@
       });
       if (Array.isArray(d.chips)) d.chips.forEach(function (c) { if (c && c.note) { c.note = unlost(c.note); named += "\n" + c.note; } });
       if (d.open && typeof d.open === "object") {
-        Object.keys(d.open).forEach(function (k) {
-          // A panel folded by hand outranks a draft saved while it was open.
-          if (k.indexOf("k:history:") !== 0 && !Object.prototype.hasOwnProperty.call(openState, k) && !((k.indexOf("k:entry:") === 0 || k.indexOf("k:panel:") === 0) && shutHas(rid + "/" + k.slice(2)))) openState[k] = true;
-        });
+        // A panel folded by hand outranks a draft saved while it was open.
+        draftOpenIn(openState, d.open, function (k) { return (k.indexOf("k:entry:") === 0 || k.indexOf("k:panel:") === 0) && shutHas(rid + "/" + k.slice(2)); });
         restoreOpen(doc);
       }
       var b = region("board");

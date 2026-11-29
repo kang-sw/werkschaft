@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Compact chat composer, Variant A v3 (WsCompactComposer, dashboard-compact-
+   composer.js). One card shared by the Companion Messenger panel and the Tracker
+   support chat, and the same look for the session page's own composer inside the
+   compact iframe (:root[data-compact="1"] .composer.ccomp-real).
+   Tokens only (--wb-*): tonal borderless surfaces, 12px card, 10px well, 22-24px
+   icon buttons, tabular-nums counters. Idle costs nothing: the badge rail is out
+   of flow and collapses to 0px, no animation runs while the composer sits still.
+   ========================================================================== */
+
+.ccomp, .composer.ccomp-real, :root[data-compact="1"] .composer {
+  --cc-card: var(--composer-bg, var(--wb-card));
+  --cc-well: var(--well-bg, var(--wb-muted));
+  --cc-rim: var(--stage-rim, var(--wb-line));
+  --cc-ok: var(--wb-ok, #3aa56b);
+  --cc-warn: var(--wb-warn, #d99a2b);
+  --cc-fail: var(--wb-fail, #d9544f);
+  --cc-brand-openrouter: #6d5ce8;
+  --cc-brand-openrouter-fg: var(--wb-primary-fg, #fff);
+}
+.ccomp {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  box-sizing: border-box;
+  margin: 6px 8px 8px;
+  padding: 9px 9px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--cc-card);
+  border-radius: 12px;
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--cc-rim);
+  contain: style;
+  min-width: 0;
+}
+
+/* seam-straddling badge rail: 0 flow height, centered on the card's top edge */
+.ccomp .cbadges { position: absolute; left: 10px; right: 10px; top: 0; transform: translateY(-50%); z-index: 4; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; pointer-events: none; }
+.ccomp .cbadges[hidden] { display: none; }
+.ccomp .cbadges > * { pointer-events: auto; }
+.ccomp .sbwrap { grid-column: 2; justify-self: end; display: inline-flex; gap: 6px; min-width: 0; }
+.ccomp .sbadge .i { width: 13px; height: 13px; }
+
+.ccomp .cc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: stretch; min-width: 0; }
+.ccomp .cc-well { position: relative; display: flex; align-items: center; min-width: 0; background: var(--cc-well); border-radius: 10px; padding: 2px 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); transition: box-shadow .12s ease; }
+.ccomp .cc-well:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 72%, transparent); }
+.ccomp .cc-input, .ccomp .cc-well .wsc-editor { flex: 1 1 auto; width: 100%; min-width: 0; box-sizing: border-box; border: 0; border-radius: 0; background: transparent; color: var(--wb-fg); font-family: var(--wb-sans, system-ui, sans-serif); font-size: 13px; line-height: 20px; padding: 5px 0; min-height: 30px; max-height: 88px; resize: none; outline: none; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+.ccomp .cc-input { overflow-y: hidden; }
+.ccomp .cc-input::placeholder { color: var(--wb-muted-fg); }
+.ccomp .cc-input:focus { outline: none; }
+.ccomp .cc-input:disabled { opacity: .6; }
+
+.ccomp .cc-send { flex: none; width: 34px; min-height: 34px; height: auto; padding: 0; border: 0; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 14%, var(--cc-card)); transition: background-color .12s ease; }
+.ccomp .cc-send:hover:not(:disabled) { background: color-mix(in srgb, var(--wb-primary) 24%, var(--cc-card)); }
+.ccomp .cc-send:focus-visible { outline: 1.5px solid var(--wb-primary); }
+.ccomp .cc-send:disabled { opacity: .45; cursor: default; }
+.ccomp .cc-send .i { width: 17px; height: 17px; }
+
+/* the 24px micro-bar: Mic > Harness > Model/Effort | context ring */
+.ccomp .cc-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 24px; min-width: 0; }
+.ccomp .cc-bar[hidden] { display: none; }
+.ccomp .cc-left { display: flex; align-items: center; gap: 3px; flex: 1 1 0; min-width: 0; overflow: hidden; }
+.ccomp .cc-right { display: flex; align-items: center; gap: 4px; flex: none; }
+.ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx), .composer.ccomp-real .cc-real-emblem { font: inherit; }
+.ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx):focus-visible { outline: 1.5px solid var(--wb-primary); outline-offset: -1px; }
+.ccomp :is(.cc-mic, .cc-harness, .cc-model, .cc-ctx)[hidden] { display: none; }
+.ccomp .cc-mic { flex: none; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--wb-muted); color: var(--wb-fg); transition: background-color .14s ease, color .14s ease; }
+.ccomp .cc-mic:hover, .ccomp .cc-mic.live { background: color-mix(in srgb, var(--wb-primary) 14%, var(--wb-muted)); color: var(--wb-primary); }
+.ccomp .cc-mic.live { color: var(--wb-fail); background: color-mix(in srgb, var(--wb-fail) 14%, var(--wb-muted)); }
+.ccomp .cc-harness { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; display: inline-grid; place-items: center; cursor: pointer; background: transparent; }
+.ccomp .cc-harness:hover, .ccomp .cc-harness[aria-expanded="true"] { background: var(--wb-wash); }
+.ccomp .cc-emblem, .composer.ccomp-real .cc-real-emblem { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
+.ccomp .cc-emblem[data-h="openrouter"], .composer.ccomp-real .cc-real-emblem[data-h="openrouter"] { background: var(--cc-brand-openrouter); color: var(--cc-brand-openrouter-fg); }
+
+/* the model pill: LTR suffix-preserving ellipsis, never flipped */
+.ccomp .cc-model { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; cursor: pointer; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; transition: background-color .12s ease, color .12s ease; }
+.ccomp .cc-model:hover, .ccomp .cc-model[aria-expanded="true"] { background: var(--wb-wash); color: var(--wb-fg); }
+.ccomp .cc-model[aria-expanded="true"] { background: color-mix(in srgb, var(--wb-primary) 13%, transparent); color: var(--wb-primary); }
+.ccomp .cc-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; direction: ltr; unicode-bidi: isolate; font-weight: 700; color: var(--wb-fg); }
+.ccomp .cc-model[aria-expanded="true"] .cc-name { color: var(--wb-primary); }
+.ccomp .cc-sep { opacity: .45; flex: none; }
+.ccomp .cc-sep[hidden], .ccomp .cc-effort[hidden], .ccomp .cc-name[hidden] { display: none; }
+.ccomp .cc-effort { flex: none; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the context token ring: 18px, rotated so the arc starts at 12 o'clock */
+.ccomp .cc-ctx, .composer.ccomp-real .sb-ctx { --ring-color: var(--cc-ok); }
+.ccomp .cc-ctx[data-tone="warn"], .composer.ccomp-real .sb-ctx[data-tone="warn"] { --ring-color: var(--cc-warn); }
+.ccomp .cc-ctx[data-tone="fail"], .composer.ccomp-real .sb-ctx[data-tone="fail"] { --ring-color: var(--cc-fail); }
+.ccomp .cc-ctx[data-tone="unknown"], .composer.ccomp-real .sb-ctx[data-tone="unknown"] { --ring-color: var(--wb-muted-fg); }
+.ccomp .cc-ctx { position: relative; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 4px; border: 0; border-radius: 999px; background: transparent; color: var(--wb-muted-fg); cursor: help; }
+.ccomp .cc-ctx:hover { background: var(--wb-wash); color: var(--wb-fg); }
+.ccomp .cc-ring, .composer.ccomp-real .cc-real-ring { display: block; width: 18px; height: 18px; flex: none; transform: rotate(-90deg); }
+.ccomp .cc-ring-track, .composer.ccomp-real .cc-ring-track { fill: none; stroke: color-mix(in srgb, var(--wb-fg) 18%, transparent); stroke-width: 3.2; }
+.ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc { fill: none; stroke: var(--ring-color, var(--cc-ok)); stroke-width: 3.2; stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .2s ease; }
+.ccomp .cc-pct, .composer.ccomp-real .cc-pct { font: 700 10.5px/1 var(--wb-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--ring-color, var(--wb-muted-fg)); }
+.ccomp[data-tier="narrow"] .cc-pct { display: none; }
+.ccomp[data-tier="narrow"] .cc-ctx { width: 22px; padding: 0; justify-content: center; }
+
+/* the harness/model/effort picker opens upward over the log */
+.ccomp .cc-pop { position: absolute; z-index: 6; left: 0; bottom: calc(100% + 6px); width: min(360px, 100%); max-height: 340px; overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 10px; padding: 10px; box-sizing: border-box; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
+.ccomp .cc-pop[hidden] { display: none; }
+
+/* the [Ag][+N] hierarchy overlay, top-right of the host's chat stage */
+.cc-ag { position: absolute; top: 8px; right: 10px; z-index: 16; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; --ring-think: var(--wb-primary); --ring-tool: var(--wb-ok); --ring-hold: var(--wb-warn); --ring-perm: var(--wb-warn); --ring-fail: var(--wb-fail); }
+.cc-ag[hidden] { display: none; }
+.cc-ag > * { pointer-events: auto; }
+.cc-ag-pill { display: inline-flex; align-items: center; gap: 5px; padding: 4px 5px; border: 0; border-radius: 11px; cursor: pointer; font: inherit; color: var(--wb-fg); background: color-mix(in srgb, var(--wb-card) 82%, transparent); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
+.cc-ag-pill:hover, .cc-ag-pill[aria-expanded="true"] { background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px color-mix(in srgb, var(--wb-primary) 42%, var(--wb-line)); }
+.cc-ag-pill:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
+.cc-ag .hud-node { position: relative; width: 24px; height: 24px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.cc-ag .hud-node.mini { width: 20px; height: 20px; border-radius: 6px; }
+.cc-ag .hud-folded { font-size: 11px; font-weight: 700; color: var(--wb-muted-fg); padding-right: 3px; }
+.cc-ag-pop { margin-top: 6px; width: 258px; max-width: calc(100vw - 32px); max-height: 220px; overflow-y: auto; padding: 6px; box-sizing: border-box; border-radius: 12px; background: var(--wb-card); box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--wb-line); }
+.cc-ag-pop[hidden] { display: none; }
+.cc-ag-row { display: flex; align-items: center; gap: 7px; padding: 3px 4px; border-radius: 8px; font-size: 11.5px; }
+.cc-ag-row.child { padding-left: 16px; }
+.cc-ag-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-ag-state { flex: none; font-size: 10.5px; color: var(--wb-muted-fg); }
+
+/* the session page's own composer inside the compact iframe: same v3 card.
+   The server's markup stays; the card, the badge rail, the 24px footer and the
+   ring come from CSS and the adoptReal mirror (emblem + ring). */
+:root[data-compact="1"] .dgrid.live > .composer.ccomp-real,
+:root[data-compact="1"] .dgrid.live > .composer {
+  position: relative;
+  flex: none;
+  margin: 6px 8px 8px;
+  padding: 9px 9px 7px;
+  gap: 5px;
+  border-radius: 12px;
+  background: var(--cc-card);
+  box-shadow: var(--wb-shadow-hi), inset 0 0 0 1px var(--cc-rim);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "row row" "foot ctx";
+  contain: style;
+}
+:root[data-compact="1"] .composer > .crow { grid-area: row; }
+:root[data-compact="1"] .composer > .cfoot { grid-area: foot; min-width: 0; padding-top: 0; flex-wrap: nowrap; overflow: hidden; align-items: center; height: 24px; gap: 3px; }
+:root[data-compact="1"] .composer > .cimgs, :root[data-compact="1"] .composer > .cchips { grid-column: 1 / -1; }
+:root[data-compact="1"] .composer > [data-region="ctx"] { grid-area: ctx; align-self: center; justify-self: end; padding: 0; width: auto; }
+:root[data-compact="1"] .composer .cbadges { top: 0; bottom: auto; left: 10px; right: 10px; }
+:root[data-compact="1"] .composer .cfield { background: var(--cc-well); border-radius: 10px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wb-fg) 8%, transparent); }
+:root[data-compact="1"] .composer .cfield:focus-within { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--wb-primary) 72%, transparent); }
+:root[data-compact="1"] .composer textarea, :root[data-compact="1"] .composer textarea + .wsc-editor { min-height: 30px; max-height: 88px; padding: 5px 10px; font-size: 13px; line-height: 20px; background: transparent; }
+:root[data-compact="1"] .composer .csend { width: 34px; }
+:root[data-compact="1"] .composer .cvox { width: 24px; height: 24px; border-radius: 50%; }
+:root[data-compact="1"] .composer .fpills { display: flex; gap: 3px; min-width: 0; flex: 0 1 auto; }
+:root[data-compact="1"] .composer .fpill-wrap { min-width: 0; flex: 0 1 auto; }
+:root[data-compact="1"] .composer .fpill { height: 22px; min-width: 0; max-width: 100%; font-size: 11px; padding: 0 6px; border: 0; background: transparent; }
+:root[data-compact="1"] .composer .fpill .pv { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
+:root[data-compact="1"] .composer .sb-ctx { cursor: help; gap: 4px; min-width: 0; flex: none; }
+:root[data-compact="1"] .composer .sb-ctx > :is(.sb-bar-wrap, .sb-tok, .sb-cache) { display: none; }
+:root[data-compact="1"] .composer .sb-ctx > .sb-pct:not(.cc-pct) { display: none; }
+:root[data-compact="1"] .composer .sb-ctx > .cc-pct { display: inline; }
+/* narrow tier (< 345px): ring only; must follow and out-rank the rule above */
+:root[data-compact="1"] .composer.ccomp-real[data-cc-tier="narrow"] .sb-ctx > .cc-pct { display: none; }
+:root[data-compact="1"] .composer .ctx-tip { bottom: calc(100% + 6px); right: 0; left: auto; }
+
+/* the subagent HUD island floats top-right over the log instead of a bar above the card */
+:root[data-compact="1"] .dgrid.live > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; width: auto !important; max-width: calc(100% - 20px); z-index: 16; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc,
+  .ccomp .cc-well, .ccomp .cc-send, .ccomp .cc-mic, .ccomp .cc-model { transition: none; }
+}

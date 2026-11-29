@@ -52,6 +52,18 @@ type DaemonHighlightRequest struct {
 	Target  *DaemonHighlightTarget `json:"target,omitempty"`
 	Comment string                 `json:"comment,omitempty"`
 	Style   string                 `json:"style,omitempty"`
+
+	// Hybrid guide script (all optional; see daemon_guide_steps.go). Without a
+	// Steps script they shape the one highlight; with one they are defaults
+	// for each step.
+	Interaction       string                `json:"interaction,omitempty"`
+	NextLabel         string                `json:"next_label,omitempty"`
+	AfterClickMessage string                `json:"after_click_message,omitempty"`
+	OffTargetMessage  string                `json:"off_target_message,omitempty"`
+	NextPrepMessage   string                `json:"next_prep_message,omitempty"`
+	FinishLabel       string                `json:"finish_label,omitempty"`
+	IsFinal           bool                  `json:"is_final,omitempty"`
+	Steps             []DaemonHighlightStep `json:"steps,omitempty"`
 }
 
 // DaemonHighlightRect is the highlighted element's box in top-level viewport
@@ -75,6 +87,7 @@ type DaemonHighlightResponse struct {
 	Visible    bool                 `json:"visible"`
 	Rect       *DaemonHighlightRect `json:"rect,omitempty"`
 	Cleared    int                  `json:"cleared,omitempty"`
+	Steps      int                  `json:"steps,omitempty"`
 }
 
 func stripGuideControls(s string, keepNewline bool) string {
@@ -99,11 +112,11 @@ func (d *Daemon) DaemonHighlight(ctx context.Context, req DaemonHighlightRequest
 	params := map[string]any{"action": action}
 	switch action {
 	case "clear_all":
-		if id != "" || req.Target != nil || req.Comment != "" || style != "" {
+		if id != "" || req.Target != nil || req.Comment != "" || style != "" || req.hasGuideExtras() {
 			return resp, guideInvalid("clear_all takes no id, target, comment, or style")
 		}
 	case "clear":
-		if req.Target != nil || req.Comment != "" || style != "" {
+		if req.Target != nil || req.Comment != "" || style != "" || req.hasGuideExtras() {
 			return resp, guideInvalid("clear takes only id and tab_id")
 		}
 	case "show":
@@ -130,17 +143,35 @@ func (d *Daemon) DaemonHighlight(ctx context.Context, req DaemonHighlightRequest
 		if utf8.RuneCountInString(req.Comment) > daemonHighlightCommentMaxRunes {
 			return resp, guideInvalid("highlight comment exceeds %d characters", daemonHighlightCommentMaxRunes)
 		}
-		target, kind, pinnedTab, err := d.highlightTarget(tabID, req.Target)
-		if err != nil {
-			return resp, err
+		if len(req.Steps) > 0 {
+			steps, pinnedTab, err := d.highlightSteps(tabID, style, req)
+			if err != nil {
+				return resp, err
+			}
+			tabID = pinnedTab
+			params["steps"] = steps
+			// A shell that predates steps[] shows step 0 as a plain highlight.
+			params["target"], params["style"] = steps[0]["target"], steps[0]["style"]
+			if m, ok := steps[0]["message"]; ok {
+				params["comment"] = m
+			}
+			resp.Style, resp.TargetKind, resp.Steps = style, "steps", len(steps)
+		} else {
+			target, kind, pinnedTab, err := d.highlightTarget(tabID, req.Target)
+			if err != nil {
+				return resp, err
+			}
+			tabID = pinnedTab
+			params["style"] = style
+			if c := strings.TrimSpace(stripGuideControls(req.Comment, true)); c != "" {
+				params["comment"] = d.redactDaemonSecrets(c)
+			}
+			params["target"] = target
+			resp.Style, resp.TargetKind = style, kind
+			if err := req.stepFields().put(d, params); err != nil {
+				return resp, err
+			}
 		}
-		tabID = pinnedTab
-		params["style"] = style
-		if c := strings.TrimSpace(stripGuideControls(req.Comment, true)); c != "" {
-			params["comment"] = d.redactDaemonSecrets(c)
-		}
-		params["target"] = target
-		resp.Style, resp.TargetKind = style, kind
 	}
 	raw, sentTab, err := d.SendDaemonBridgeRequest(ctx, tabID, daemonHighlightBridgeOp, params, daemonBridgeOpTimeout)
 	if err != nil {

@@ -114,13 +114,13 @@ async function checkDestinationClearance(browser) {
       const head = col.querySelector('.tophead.wb-stuck');
       const pill = col.querySelector('.oq-wrap.wb-oq-top');
       return {
-        stack: col.querySelectorAll('.wb-rail-wrap.up .wb-cap:not([hidden])').length,
+        capsules: col.querySelectorAll('.wb-rail-wrap, .wb-cap').length,
         headBottom: head?.getBoundingClientRect().bottom,
         pillBottom: pill?.querySelector('.oq-pill').getBoundingClientRect().bottom,
       };
     });
     const departure = await rail();
-    assert.equal(departure.stack, 0, 'departure card has no upper rail capsules');
+    assert.equal(departure.capsules, 0, 'departure card has no rail capsules');
     // Give the incoming history panel a tall payload before the real click.
     await board.evaluate(col => {
       const topic = col.querySelector('section.topic[data-topic="Topic 10"]');
@@ -136,7 +136,7 @@ async function checkDestinationClearance(browser) {
       pin: window.WsBoardAnchor.pinning(),
       focused: document.activeElement === el,
     }));
-    assert.equal(destination.stack, 2, 'destination card has two upper rail capsules');
+    assert.equal(destination.capsules, 0, 'destination card has no rail capsules');
     assert.ok(landed.focused && landed.pin, 'conversation navigation focuses and pins the destination');
     assert.ok(landed.top >= Math.max(destination.headBottom, destination.pillBottom) - 2,
       'tall panel lands below the destination controls: ' + JSON.stringify({ departure, destination, landed }));

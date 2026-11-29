@@ -35,6 +35,8 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.ItemTicketAssigneeAware:       "off",
 		wsconfig.ItemWorktreeNudgeStaleDays:    worktreeNudgeStaleDaysKey.Default,
 		wsconfig.ItemWorktreeNudgePreservedGB:  worktreeNudgePreservedGBKey.Default,
+		wsconfig.ItemGitMergeSizeSoftBytes:     gitMergeSizeSoftBytesKey.Default,
+		wsconfig.ItemGitMergeSizeHardBytes:     gitMergeSizeHardBytesKey.Default,
 		wsconfig.ItemGitMergeSizeSoftLines:     gitMergeSizeSoftLinesKey.Default,
 		wsconfig.ItemGitMergeSizeHardLines:     gitMergeSizeHardLinesKey.Default,
 		wsconfig.ItemGitMergeSizeExtensions:    gitMergeSizeExtensionsKey.Default,

@@ -59,8 +59,9 @@ func composeInstructions(dir string, rec Record, p Profile, system, steer string
 // prompt says what a `/lead-*` reference is, and the manual it carries is
 // the only copy it is told to read.
 func composeLeadInstructions(dir string, rec Record, manual, steer string, commands bool) (string, error) {
-	text := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
+	intro := fmt.Sprintf("Your ws session key is `%s`. Pass it as the `session_key` argument of every ws tool call. "+
 		"This hosted session already has a key; do not mint a replacement (no ferrule call, no fresh-bootstrap key). ", rec.WSKey)
+	text := ""
 	if steer != "" {
 		text += steer + " "
 	}
@@ -79,10 +80,12 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 	} else {
 		text += "At session start, call the workflow_manual tool with this key and follow it; after any compaction, call workflow_state for fresh session state."
 	}
-	if rec.CompanionRole == companionRoleWork {
-		if addendum := strings.TrimSpace(rec.CompanionSystemPrompt); addendum != "" {
-			text += "\n\n" + addendum
-		}
+	if addendum := strings.TrimSpace(rec.CompanionSystemPrompt); rec.CompanionRole == companionRoleWork && addendum != "" {
+		// The Brain's role and persona/voice block leads, right after the key
+		// sentence: buried after the Lead manual it diluted the voice.
+		text = strings.TrimRight(intro, " ") + "\n\n" + addendum + "\n\n" + text
+	} else {
+		text = intro + text
 	}
 	path := filepath.Join(dir, "instructions.md")
 	if err := writeFileAtomic(path, []byte(text+"\n"), 0o600); err != nil {
@@ -91,8 +94,9 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 	return path, nil
 }
 
-// combineLeadManualAndAddendum joins the full Lead workflow manual with a
-// companion-work Brain persona/memory addendum when either or both are present.
+// combineLeadManualAndAddendum joins a companion-work Brain persona/memory
+// addendum with the full Lead workflow manual when either or both are
+// present. The addendum leads, as in composeLeadInstructions.
 func combineLeadManualAndAddendum(manual, addendum string) string {
 	manual = strings.TrimSpace(manual)
 	addendum = strings.TrimSpace(addendum)
@@ -102,7 +106,7 @@ func combineLeadManualAndAddendum(manual, addendum string) string {
 	if addendum == "" {
 		return manual
 	}
-	return manual + "\n\n" + addendum
+	return addendum + "\n\n" + manual
 }
 
 // composeCompanionInstructions writes the instruction file for a daemon-managed

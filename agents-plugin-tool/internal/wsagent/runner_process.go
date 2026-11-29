@@ -144,6 +144,9 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	releaseAdmission := func() {}
 	if !attach {
+		if err := c.execNotBound(rec); err != nil {
+			return err
+		}
 		releaseAdmission = c.r.holdParentAdmission(rec.Parent)
 	}
 	defer releaseAdmission()

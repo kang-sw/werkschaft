@@ -444,19 +444,38 @@ func (d *Daemon) companionWorkflowLang() string {
 // persona.md text and picked preset ("" when absent), the active pack, and
 // workflow.lang.
 func (d *Daemon) resolveCompanionPersonaFor(userPersona, presetID string) CompanionResolvedPersona {
+	return d.resolveCompanionPersonaForLang(userPersona, presetID, d.companionWorkflowLang())
+}
+
+// resolveCompanionPersonaForLang is resolveCompanionPersonaFor with the
+// workflow.lang the caller scoped itself (repo/worktree before global).
+func (d *Daemon) resolveCompanionPersonaForLang(userPersona, presetID, lang string) CompanionResolvedPersona {
 	pack, _ := d.CompanionActivePersona()
-	return ResolveCompanionPersona(userPersona, presetID, pack, d.companionWorkflowLang())
+	return ResolveCompanionPersona(userPersona, presetID, pack, strings.TrimSpace(lang))
 }
 
 // CompanionResolvedPersona resolves the active Soul's effective persona from
 // memory (one read-only cold load of the Soul, then zero file touches).
 func (d *Daemon) CompanionResolvedPersona() CompanionResolvedPersona {
+	return d.CompanionResolvedPersonaForLang(d.companionWorkflowLang())
+}
+
+// CompanionResolvedPersonaForLang is CompanionResolvedPersona for a caller
+// that resolved workflow.lang against its own launch root, so a repo-scoped
+// value selects the voice_by_lang overlay instead of the global one.
+func (d *Daemon) CompanionResolvedPersonaForLang(lang string) CompanionResolvedPersona {
 	cfg := d.companion.current().config
 	user, preset := "", ""
 	if snap, ok, err := d.companionMemoryStore().Soul().PeekExisting(cfg.SoulDir, cfg.Soul, 1); err == nil && ok {
 		user, preset = snap.Persona, snap.PersonaPreset
 	}
-	return d.resolveCompanionPersonaFor(user, preset)
+	return d.resolveCompanionPersonaForLang(user, preset, lang)
+}
+
+// CompanionGlobalWorkflowLang is the global workflow.lang held in memory, the
+// fallback of a caller whose scoped lookup finds nothing.
+func (d *Daemon) CompanionGlobalWorkflowLang() string {
+	return d.companionWorkflowLang()
 }
 
 // markCompanionBodyPersonaLaunched records the persona a new companion-body

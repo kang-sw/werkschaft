@@ -109,26 +109,6 @@
     }
     return 0;
   }
-  function railCapPx(cardEl) {
-    if (!cardEl || !cardEl.hasAttribute || !(cardEl.hasAttribute("data-topic") || cardEl.hasAttribute("data-rail"))) return 0;
-    var cap = cardEl.getAttribute("data-anchor-cap");
-    if (cap === "0") return 0;
-    if (cap === "rail0") return 24;
-    if (cap === "1") return 44;
-    var count = 0;
-    if (board && board.querySelectorAll) {
-      var list = board.querySelectorAll("section.topic[data-topic], .bcard[data-rail]");
-      for (var i = 0; i < list.length; i++) {
-        var n = list[i];
-        if (n === cardEl) break;
-        if (!n.hidden && !n.hasAttribute("data-state-filtered") && (!n.getBoundingClientRect || n.getBoundingClientRect().height)) {
-          count++;
-          if (count >= 2) break;
-        }
-      }
-    }
-    return count ? 4 + count * 20 : 0;
-  }
   function titleClick(e) {
     var press = titlePress;
     titlePress = null;
@@ -179,7 +159,7 @@
       var scRectTop = main ? 0 : (sc.getBoundingClientRect ? sc.getBoundingClientRect().top + (sc.clientTop || 0) : 0);
       var padTop = main ? 0 : (typeof getComputedStyle === "function" ? (parseFloat(getComputedStyle(sc).paddingTop) || 0) : 0);
       var cardTop = cardEl.getBoundingClientRect().top;
-      var clearTop = scRectTop + padTop + railInsetPx(bcol, sc, head) + railCapPx(cardEl);
+      var clearTop = scRectTop + padTop + railInsetPx(bcol, sc, head);
       top = Math.max(0, Math.round(sc.scrollTop + (cardTop - clearTop)));
     }
     if (sc.scrollTo) sc.scrollTo({ top: top, behavior: behavior });

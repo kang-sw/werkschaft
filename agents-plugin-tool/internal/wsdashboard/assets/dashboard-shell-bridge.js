@@ -400,9 +400,9 @@
       shHidden = true;
       if (queued) { cancelAnimationFrame(queued); queued = null; }
       syncPageVisibility();
-      // Opaque author scripts have no safe general pause API. Retain
-      // their placeholder heights, not their running child documents.
-      suspendDocFrames();
+      // Doc frames stay mounted while the shell caches this page (they are
+      // torn down with the page when the shell drops it); each is told to pause.
+      pauseDocFrames(true);
       return true;
     }
     window.wsHideFrame = hideFrameNow;
@@ -420,6 +420,7 @@
         syncPageVisibility();
         shUnstage();
         showRegions();
+        pauseDocFrames(false);
         mountFramesPaced(doc);
         // The shown frame, a cached one returning with stale scroll/positions, and
         // the board swap showRegions just applied all lay out only after this turn.

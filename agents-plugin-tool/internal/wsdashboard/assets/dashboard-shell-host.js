@@ -154,8 +154,40 @@
       window.WsCompanionMessenger.syncTheme(theme);
     }
   }
+  // shSettingsView is the active dashboard view's settings context
+  // (project, worktree, session), read from the rail as rendered.
+  function shSettingsView() {
+    var r = region("rail");
+    var model = r ? q(".rws", r).map(function (ws) {
+      var project = ws.querySelector(".wsbar [data-scope-entry='project']");
+      return {
+        project: project ? project.dataset.settingsTarget : "",
+        worktrees: q(".rwt", ws).map(function (wt) {
+          var gear = wt.querySelector("[data-scope-entry='repo']");
+          return {path: (wt.getAttribute("data-g") || "").replace(/\\/g, "/").replace(/^\//, ""), id: gear ? gear.dataset.settingsTarget : ""};
+        }),
+        sessions: q(".rs[data-rid]", ws).map(function (row) {
+          var gear = q("[data-scope-entry='session']", row).filter(function (g) { return g.closest(".rs") === row; })[0];
+          var wt = row.closest(".rwt"), repo = wt && wt.querySelector("[data-scope-entry='repo']");
+          return {rid: row.getAttribute("data-rid"), live: !!gear, worktree: gear ? gear.dataset.settingsWorktree : repo ? repo.dataset.settingsTarget : ""};
+        })
+      };
+    }) : [];
+    return window.WsShell.settingsView(model, rid, location.pathname);
+  }
+  // shGearHref is the settings URL of a rail gear: the gear picks the
+  // initial scope and target, the active view supplies the rest of the
+  // context where it is compatible.
+  function shGearHref(gear) {
+    var d = gear.dataset, scope = d.scopeEntry;
+    var ctx = window.WsShell.settingsContext({
+      scope: scope, target: d.settingsTarget, worktree: d.settingsWorktree, session: scope === "session" ? d.settingsTarget : ""
+    }, shSettingsView());
+    return window.WsShell.settingsHref(scope, d.settingsTarget, ctx.worktree, ctx.session);
+  }
   function shOpenSettings(url, opener) {
     if (!shSettingsDialog) return false;
+    if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
     if (location.pathname === "/settings" && location.pathname + location.search + location.hash !== dest.href) {
@@ -252,6 +284,15 @@
       if (jTok) WsJank.end(jTok);
     }
   }
+  // WsShellState is a read-only snapshot of the iframe cache for the Frontend dump: entries in
+  // LRU order (oldest first), the shown and wanted entries, and the cache limit. It mutates nothing.
+  function shEntInfo(ent) {
+    if (!ent) return null;
+    return { el: ent.el, rid: ent.f && ent.f.rid || "", path: ent.f && ent.f.path || "", loaded: !!ent.loaded, ready: !!ent.ready, settingsSent: !!ent.settingsSent, shownSent: !!ent.shownSent, title: ent.title || "", dim: ent.dim || 0, y: ent.y || 0, pincol: !!ent.pincol, hasHead: !!ent.head };
+  }
+  window.WsShellState = function () {
+    return { cacheLimit: window.WsShell && window.WsShell.cacheLimit || 0, rid: rid || "", on: shEntInfo(shOn), want: shEntInfo(shWant), leaving: shEntInfo(shLeaving), order: shFrames.map(shEntInfo) };
+  };
   function shPrune() {
     var limit = Math.max(1, window.WsShell.cacheLimit || 0);
     while (shFrames.length > limit) {

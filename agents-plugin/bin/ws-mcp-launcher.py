@@ -577,7 +577,7 @@ def local_devenv_source_fingerprint(plugin_dir: Path, os_name: str) -> str | Non
     # canonical package inputs; generated output is derived and excluded. Every
     # regular file under tool_dir counts, so //go:embed inputs (assets, i18n
     # tables, embedded rsrc) are covered without parsing embed patterns; test
-    # files, testdata, dist* output, dot-directories, and the independent
+    # files, testdata, node_modules, dist* output, dot-directories, and the independent
     # top-level desktop package cannot change the binary and are skipped.
     contract = read_local_devenv_contract(plugin_dir, os_name)
     if contract is None:
@@ -590,7 +590,7 @@ def local_devenv_source_fingerprint(plugin_dir: Path, os_name: str) -> str | Non
             dirnames[:] = [d for d in dirnames if d != "generated"]
         if Path(dirpath) == tool_dir and "desktop" in dirnames:
             dirnames.remove("desktop")
-        dirnames[:] = [d for d in dirnames if d not in {"testdata", "__pycache__"} and not d.startswith(("dist", "."))]
+        dirnames[:] = [d for d in dirnames if d not in {"testdata", "__pycache__", "node_modules"} and not d.startswith(("dist", "."))]
         for filename in filenames:
             if filename.endswith("_test.go"):
                 continue

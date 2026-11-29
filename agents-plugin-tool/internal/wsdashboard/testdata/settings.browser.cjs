@@ -370,7 +370,8 @@ const snapshot = '/api/config/snapshot';
         const opener = entry === 'global' ? page.locator('#gmenu a[href="/settings"]') : gear('repo', root);
         if (entry === 'global') await page.locator('#gear').click();
         await opener.click();
-        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, entry === 'global' ? null : root);
+        // The viewed live session's context rides along with either entry.
+        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
         assert.equal(page.url(), before);
         assert.equal(await sessionFrame.evaluate(() => settingsVisibilityMessages.includes(false)), false);
         assert.equal(await page.locator('#frames iframe.sframe.on').count(), 1);
@@ -393,7 +394,7 @@ const snapshot = '/api/config/snapshot';
         assert.equal(page.url(), before);
         if (entry === 'global') await page.locator('#gear').click();
         await opener.click();
-        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, entry === 'global' ? null : root);
+        await show(entry === 'global' ? 'global' : 'repo', entry === 'global' ? null : root, root, session);
         await page.mouse.click(2, 2);
         await page.locator('#workflow-settings').waitFor({state: 'hidden'});
       }

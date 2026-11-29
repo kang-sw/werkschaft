@@ -21,6 +21,17 @@ import (
 // companion gaze event, structural monitor hooks reaching a fake delivery
 // sink coalesced, the stop chip, and idle frame-freedom.
 func TestDaemonGuideBrowser(t *testing.T) {
+	runGuideBrowserScript(t, "testdata/daemon-guide.browser.cjs")
+}
+
+// TestDaemonGuideStepsBrowser drives the hybrid tutorial (steps[], reflex
+// bubbles, prep pulse, finish CTA, companion aura) through the same fixture.
+func TestDaemonGuideStepsBrowser(t *testing.T) {
+	runGuideBrowserScript(t, "testdata/daemon-guide-steps.browser.cjs")
+}
+
+func runGuideBrowserScript(t *testing.T, script string) {
+	t.Helper()
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -128,11 +139,11 @@ func TestDaemonGuideBrowser(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/daemon-guide.browser.cjs", f.base, ctrl.URL)
+	cmd := exec.CommandContext(ctx, "node", script, f.base, ctrl.URL)
 	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
-		t.Fatalf("daemon guide browser test failed: %v", err)
+		t.Fatalf("%s failed: %v", script, err)
 	}
 }

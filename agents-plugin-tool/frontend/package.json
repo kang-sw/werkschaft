@@ -1,0 +1,21 @@
+{
+  "name": "ws-dashboard-frontend",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript sources for the Werkschaft dashboard frontend; compiled into the git-ignored internal/wsdashboard/assets/generated/ by build.mjs and embedded by the daemon.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "build": "node build.mjs",
+    "watch": "node build.mjs --watch",
+    "verify": "tsc -p tsconfig.json && tsc -p tsconfig.test.json && node --test \"src/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

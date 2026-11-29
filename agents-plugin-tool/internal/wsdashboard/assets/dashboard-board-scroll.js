@@ -279,7 +279,7 @@
     if (!col || !list.length || freeWinEnd < freeWinStart) return [];
     var viewH = anchorSized.h || col.clientHeight || window.innerHeight || 600;
     var topY = col.scrollTop + anchorSized.padTop + anchorRailInset(col);
-    var botY = col.scrollTop + viewH - anchorBotReserve(0);
+    var botY = col.scrollTop + viewH - anchorBotReserve();
     var out = [];
     for (var i = Math.max(0, freeWinStart); i <= Math.min(list.length - 1, freeWinEnd); i++) {
       var c = list[i], y = freePos.get(c);
@@ -297,8 +297,8 @@
   // --- sizes: the usable scrollport ---------------------------------------------
   function anchorSetVar(s, k, v) { if (!s.getPropertyValue || s.getPropertyValue(k) !== v) s.setProperty(k, v); }
   function anchorApplySizes(col) {
-    var inset = anchorRailInset(col), topSpace = inset + anchorCapH(2);
-    var bot2 = anchorBotReserve(2);
+    var inset = anchorRailInset(col), topSpace = inset;
+    var bot2 = anchorBotReserve();
     anchorSized.inset = inset;
     var s = col.style;
     anchorSetVar(s, "--board-toolbar", topSpace + "px");
@@ -445,17 +445,14 @@
     if (!list.length) return;
     var vt = (bounded ? col.getBoundingClientRect().top + (col.clientTop || 0) : 0) + anchorSized.padTop + anchorRailInset(col);
     var rects = list.map(function (n) { return n.getBoundingClientRect(); });
-    var railCount = 0, pick = -1, closest = null, gap = Infinity;
+    var pick = -1, closest = null, gap = Infinity;
     for (var k = 0; k < list.length; k++) {
       var n = list[k], rk = rects[k];
-      if (!rk.height) { if (n.hasAttribute("data-topic") || n.hasAttribute("data-rail")) railCount++; continue; }
-      var cap = n.hasAttribute("data-topic") || n.hasAttribute("data-rail") ? anchorCapH(Math.min(2, railCount)) : 0;
-      if (n.hasAttribute("data-topic") || n.hasAttribute("data-rail")) railCount++;
-      var line = vt + cap;
-      if (rk.top <= line + 1.5) pick = k;
-      var d = Math.abs(rk.top - line);
+      if (!rk.height) continue;
+      if (rk.top <= vt + 1.5) pick = k;
+      var d = Math.abs(rk.top - vt);
       if (d < gap) { gap = d; closest = n; }
     }
-    var best = pick >= 0 && rects[pick].bottom > vt + anchorCardCap(list[pick], list) + 1.5 ? list[pick] : closest;
+    var best = pick >= 0 && rects[pick].bottom > vt + 1.5 ? list[pick] : closest;
     if (best && best !== anchorLast) anchorMark(best);
   }
