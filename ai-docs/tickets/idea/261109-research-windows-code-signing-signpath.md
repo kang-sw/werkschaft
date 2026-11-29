@@ -103,3 +103,70 @@ unverified for V3 in particular.
 ### Rejected Alternatives
 - Relying on per-machine V3 path exceptions: a company-managed V3 may not
   allow them, and downstream users would each have to configure them.
+
+## Clean Windows 11 Smart App Control & Tauri Addendum (2026-11-30)
+
+### Clean Windows 11 Field Report (2026-11-30)
+- Installing Werkschaft on a clean Windows 11 PC hits a **Smart App Control (SAC)**
+  hard block.
+- Unlike SmartScreen, SAC Enforcement mode offers no **"More info -> Run anyway"**
+  override, and turning SAC Off is permanent until an OS reset or reinstall.
+
+### Verified Signing Inventory (2026-11-30)
+All shipped Windows binaries and installers are currently unsigned:
+- `Werkschaft-win32-x64-setup.exe` (NSIS + embedded uninstaller),
+  `Werkschaft-win32-x64.msi` (WiX), and inner `werkschaft-desktop.exe`: unsigned.
+  `agents-plugin-tool/desktop/scripts/package.cjs:155` runs
+  `tauri build --ci --no-sign`; only Tauri Minisign updater `.sig` files are
+  generated, which SAC does not recognize.
+- `ws-mcp-windows-amd64.exe` / `ws-mcp-windows-arm64.exe` and bundled
+  `daemon/ws-mcp.exe`: cross-compiled unsigned on `ubuntu-latest`
+  (`agents-plugin-tool/scripts/build-release-assets.sh:39-47`), with no
+  `VERSIONINFO` resource.
+- No Authenticode, SignPath, or Azure Trusted Signing secrets or `signtool`
+  steps exist in `.github/workflows/ws-mcp-release.yml`,
+  `.github/workflows/ws-canary.yml`, or `.github/workflows/werkschaft-tauri-build.yml`.
+
+### Required Signing Scope & Build-Pipeline Byte-Mutation Ordering
+Every executable and installer in the shipped Windows chain must carry a
+Microsoft Trusted Root CA Authenticode signature plus an RFC 3161 timestamp:
+- Outer NSIS `Werkschaft-win32-x64-setup.exe` (including its embedded
+  uninstaller) and `Werkschaft-win32-x64.msi`
+- Inner `werkschaft-desktop.exe`
+- Bundled `daemon/ws-mcp.exe` and standalone `ws-mcp-windows-*.exe`
+
+Strict pipeline ordering is mandatory because Authenticode mutates PE and MSI bytes:
+1. Run `write-runtime-metadata.py` **before** Authenticode signing
+   `ws-mcp-windows-*.exe` (appending metadata after signing invalidates
+   Authenticode).
+2. Authenticode-sign `ws-mcp-windows-*.exe` **before** generating `SHA256SUMS`
+   and **before** `assemble-daemon-input.cjs` hashes the bundled daemon.
+3. Authenticode-sign `werkschaft-desktop.exe`, NSIS `setup.exe` (and its
+   embedded uninstaller), and `.msi` **before** running `tauri signer sign`
+   (Minisign `.sig`), `platform.json`, and `werkschaft-tauri-update.json`.
+
+### Upstream `pi.exe` Finding (Verified 2026-11-30)
+- A separate clean-Windows bug (`archive entry "pi.exe" is outside expected "pi"/ top-level directory`
+  in `internal/wspiruntime/archive.go`) was fixed and merged on `develop`
+  (`8676e17cf`).
+- Direct PE32+ inspection of pinned upstream `earendil-works/pi` `v1.5.2`
+  `pi-windows-x64.zip` and `pi-windows-arm64.zip` confirmed `pi.exe` is
+  **Authenticode-unsigned** (`DataDirectory[4]` Certificate Table `offset=0x0, size=0`).
+- Even after Werkschaft and `ws-mcp.exe` are signed, clean Windows 11 SAC may
+  still block launching upstream `pi.exe` for `pi-rpc` unless upstream signs it
+  or we provide a signed/Node fallback.
+
+## Open Decision Queue
+
+- (1750) [policy] Choose the Windows Authenticode signing path for shipped
+  Windows binaries and installers:
+  - (a) Azure Trusted Signing (~$9.99/mo, Microsoft Trusted Root direct,
+    immediate SAC/SmartScreen trust; verify Korean individual/org
+    identity-validation eligibility) [Recommended]
+  - (b) SignPath Foundation (free OSS; requires README code signing policy,
+    `VERSIONINFO`, and MFA; carries review lead time and small-repo rejection
+    risk)
+  - (c) Cloud-HSM OV/EV certificate (e.g., SSL.com eSigner)
+  - (d) Defer code signing and document a workaround only
+
+Last ID: (1751)
