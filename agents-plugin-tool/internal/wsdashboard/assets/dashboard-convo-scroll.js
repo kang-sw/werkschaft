@@ -96,7 +96,7 @@
     function rest() {
       restTimer = 0;
       if (mode !== READING || !shown() || pressed || onBar) return;
-      if (now() - intentAt < REST_MS) { queueRest(); return; }
+      if (compFrame || now() - intentAt < REST_MS) { queueRest(); return; } // a pending anchor pass runs first
       if (gap() <= NEAR) toFollow();
     }
     function settle() {
@@ -234,6 +234,7 @@
       if (mode === FOLLOW) pin();
       else if (mode === READING && anchor) compensate(true);
       lastTop = convo.scrollTop;
+      if (mode === READING && gap() <= NEAR) queueRest(); // rest() gave up while hidden
       queueBtn();
     }
     // --- JUMPING --------------------------------------------------------------

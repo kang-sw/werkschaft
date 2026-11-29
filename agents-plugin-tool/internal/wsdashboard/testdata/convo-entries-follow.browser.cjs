@@ -101,6 +101,7 @@ const entry = async (f, tag) => {
     // pixel; once input is quiet the pane is at the bottom again and follows.
     await f.locator('#convo').hover();
     await page.mouse.wheel(0, -1);
+    await mode(f, 'reading', 4000); // the intent is seen first, so the follow below is the re-arm
     await mode(f, 'follow', 4000);
     await entry(f, 'ENTRYD1');
     evidence.jitter = await atBottom(f, 'append after a 1px wheel jitter');

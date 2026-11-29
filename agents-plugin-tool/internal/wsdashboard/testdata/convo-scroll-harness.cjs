@@ -113,7 +113,7 @@ function createHarness(opts) {
   function MO(cb) { L.mo.push(cb); this.observe = () => {}; }
   const byId = { convo, "convo-bottom-btn": btn, "r-entries": region, "r-convlive": liveRegion };
   const sandbox = {
-    $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => true,
+    $: (id) => byId[id] || null, paneObserver: null, paneVisible: {}, visible: () => !L.hidden,
     ResizeObserver: RO, MutationObserver: MO,
     window: { addEventListener: (t, fn) => { winListeners[t] = fn; }, ResizeObserver: RO, MutationObserver: MO },
     requestAnimationFrame: (fn) => { L.raf.push(fn); return L.raf.length; },
@@ -170,6 +170,9 @@ function createHarness(opts) {
     key(key, target) { if (winListeners.keydown) winListeners.keydown({ key, target: target || convo }); },
     pointerup() { if (winListeners.pointerup) winListeners.pointerup({}); },
     pointermove(buttons) { if (winListeners.pointermove) winListeners.pointermove({ buttons }); },
+    blur() { if (winListeners.blur) winListeners.blur({}); },
+    hide() { L.hidden = true; },
+    show() { L.hidden = false; cs.revealed(); },
     click(el) { convo.dispatch("click", { target: el }); },
     btnClick() { if (btnListeners.click) btnListeners.click({}); },
     addRow, setH(r, h) { (typeof r === "string" ? rows[r] : r).h = h; clamp(); },

@@ -35,6 +35,62 @@ test("a continuing slow upward scroll never re-arms: each input extends the quie
   assert.equal(h.mode, "reading", "far from the bottom the timer never re-arms");
 });
 
+test("repeated inputs that move nothing keep extending the quiet window; FOLLOW returns only after REST_MS of quiet", () => {
+  const h = bottom();
+  const t0 = h.L.clock;
+  for (let i = 0; i < 30; i++) { // ~2.4s of no-move input, one every 5 frames, no growth
+    h.key("ArrowUp", { tagName: "BODY" });
+    h.frames(5);
+    assert.equal(h.mode, "reading", "input at " + (h.L.clock - t0) + "ms keeps the window open");
+  }
+  assert.equal(h.L.clock - t0 > 340, true);
+  assert.equal(h.gap, 0);
+  h.frames(10); // 160ms of quiet: still inside REST_MS
+  assert.equal(h.mode, "reading");
+  h.frames(10); // past REST_MS + timer slack
+  assert.equal(h.mode, "follow");
+});
+
+test("a jitter followed by a hide/show before the rest timer fires still returns to FOLLOW", () => {
+  const h = bottom();
+  h.wheel(-1);
+  assert.equal(h.mode, "reading");
+  h.hide();
+  h.frames(40); // rest() fires while hidden and gives up
+  assert.equal(h.mode, "reading");
+  h.show();
+  h.settleAll();
+  assert.equal(h.mode, "follow", "revealed() re-queues the rest");
+  appended(h);
+  assert.equal(h.gap, 0);
+});
+
+test("rest() defers while an anchor compensation is pending instead of dropping it", () => {
+  const h = bottom();
+  h.wheel(-1);
+  h.frames(21); // the rest timer is due on the next frame
+  assert.equal(h.mode, "reading");
+  const tok = h.cs.captureAnchor();
+  h.cs.restoreAnchor(tok, false); // a swap queued a compensation pass for the next frame
+  h.frame(); // timers run before rAF: the timer fires with the pass still pending
+  assert.equal(h.mode, "reading", "the pending anchor pass runs first");
+  h.settleAll();
+  assert.equal(h.mode, "follow");
+});
+
+test("window blur releases a swallowed scrollbar press so READING at the bottom recovers", () => {
+  const h = bottom();
+  h.pointerdown(h.convo, h.convo.clientWidth - 4);
+  assert.equal(h.mode, "reading");
+  h.settleAll();
+  assert.equal(h.mode, "reading", "held press is never re-armed");
+  h.blur();
+  h.settleAll();
+  assert.equal(h.mode, "follow");
+  appended(h);
+  assert.equal(h.gap, 0);
+});
+
 test("a key with body focus that moved nothing does not strand READING at the bottom", () => {
   const h = bottom();
   h.key("ArrowUp", { tagName: "BODY" });
