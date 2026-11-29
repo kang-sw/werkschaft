@@ -425,6 +425,11 @@ func companionQuietCall(c *companionDirector, at time.Time) (string, int) {
 	return r, c.backoffSteps
 }
 
+// awayAnswersOnly is a whiteboard user message of bare board answers: user
+// activity that schedules no lead_user_message nudge (companion_lead_nudge.go),
+// so these backoff tests see only the calls they make themselves.
+const awayAnswersOnly = `<ws:user at="2026-11-29T18:00+09:00">` + "\n<wb:answers>\n03=a\n</wb:answers>\n</ws:user>"
+
 // awayRing pins the session rings and returns an appender that also runs the
 // daemon's ring-append hook, as a hosted slot does.
 func (f *awayFixture) awayRing(t *testing.T, sessions ...string) func(session, kind string) {
@@ -438,7 +443,7 @@ func (f *awayFixture) awayRing(t *testing.T, sessions ...string) func(session, k
 		f.advance(time.Second)
 		entry := wslive.RingEntry{Kind: kind, Text: "words"}
 		if kind == wslive.RingUser {
-			entry.Origin = wslive.OriginTerminal
+			entry.Origin, entry.Text = wslive.OriginWhiteboard, awayAnswersOnly
 		}
 		if err := wslive.AppendRing(wslive.RingDir(SessionDir(f.d.dir, session)), []wslive.RingEntry{entry}); err != nil {
 			t.Fatal(err)

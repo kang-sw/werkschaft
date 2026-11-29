@@ -2,7 +2,7 @@
 // Phase 2 visual polish acceptance on real VRM 1.0 and VRM 0.x avatars:
 //   - bust framing sweep at 220 / 280 / 360px rail widths in Dark and Light themes
 //     (10-14% headroom from the pixel mask, no head/hair/shoulder edge contact,
-//     elbow near the slot midpoint, laptop clear of the chin, hands in frame);
+//     crown headroom when width limits the crop, laptop clear of the chin, hands in frame);
 //   - theme-adaptive studio lighting follows data-theme / prefers-color-scheme live,
 //     with no blown-out or crushed avatar exposure in either theme;
 //   - held phone sits flush in the palm (palm-frame grip, screen toward the face).
@@ -300,7 +300,11 @@ async function analyzeMask(analysisPage, withBuf, withoutBuf) {
             check(co.laptopTopViewportPct >= 14 && co.laptopTopViewportPct <= 19, `${label}: fallback laptop top ${co.laptopTopViewportPct}% outside 14-19%`);
           } else {
             check(co.laptopTopViewportPct >= 10, `${label}: laptop top ${co.laptopTopViewportPct}% must clear the bottom edge`);
-            check(co.keyboardBaseViewportPct >= 95 && co.keyboardBaseViewportPct <= 98, `${label}: keyboard base ${co.keyboardBaseViewportPct}% must meet the card edge`);
+            if (st.framing.limitedBy === 'height') {
+              check(co.keyboardBaseViewportPct >= 95 && co.keyboardBaseViewportPct <= 98, `${label}: keyboard base ${co.keyboardBaseViewportPct}% must meet the card edge`);
+            } else {
+              inFrame({ x: 50, y: 100 - co.keyboardBaseViewportPct }, `${label} keyboard base`);
+            }
           }
           check(co.laptopTopViewportPct <= co.chinViewportPct - 12, `${label}: laptop top ${co.laptopTopViewportPct}% must sit >= 12% below chin ${co.chinViewportPct}%`);
           const sp = st.slotPoints || {};

@@ -149,8 +149,8 @@
     }
 
     // Pixel-true headroom: once per framing, read the docked slot alpha after render
-    // so the visible silhouette lands on the solved headroom ratio. Keep the
-    // keyboard crop fixed while compensating for alpha cards and perspective.
+    // so the visible silhouette lands on the solved headroom ratio. The solver
+    // keeps the deck pinned whenever the crop is limited by height.
     function calibrateHeadroom(R, bounds) {
       const fr = cameraFraming;
       if (!S.camera || !(fr.frameHeight > 0)) return;

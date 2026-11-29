@@ -6,14 +6,18 @@ const vm = require('node:vm');
 
 const assets = path.join(__dirname, '..', 'assets');
 const runtime = import('../assets/companion-vrm-runtime.mjs');
-const C = { clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)) };
+const C = {
+  clamp: (n, lo, hi) => Math.max(lo, Math.min(hi, n)),
+  vrmExprInternals: { DEG: Math.PI / 180, BASE_FOV: 26 },
+  vrmMath: {}
+};
 const ctx = vm.createContext({ window: { WsCompanion: C } });
-for (const name of ['studio', 'props-models', 'props']) {
+for (const name of ['studio', 'props-models', 'props', 'avatar']) {
   const file = path.join(assets, 'dashboard-companion-vrm-' + name + '.js');
   vm.runInContext(fs.readFileSync(file, 'utf8'), ctx, { filename: file });
 }
 
-function makeVrm(THREE, VRMUtils, height, version, sides = ['left', 'right']) {
+function makeVrm(THREE, VRMUtils, height, version, { sides = ['left', 'right'], wideHair = false, bustOnly = false, hasHips = true } = {}) {
   const scene = new THREE.Group();
   const authored = new THREE.Group();
   if (version === '0') authored.rotation.y = Math.PI;
@@ -27,7 +31,7 @@ function makeVrm(THREE, VRMUtils, height, version, sides = ['left', 'right']) {
     bones.set(name, joint);
   }
 
-  bone('hips', 0, 0.53, 0);
+  if (hasHips) bone('hips', 0, 0.53, 0);
   bone('upperChest', 0, small ? 0.81 : 0.75, 0);
   bone('head', 0, 0.88, 0);
   for (const side of sides) {
@@ -37,10 +41,15 @@ function makeVrm(THREE, VRMUtils, height, version, sides = ['left', 'right']) {
     bone(side + 'Hand', sign * 0.06, 0.694, 0.09);
     bone(side + 'MiddleDistal', sign * 0.033, 0.680, 0.115);
   }
-  const geometry = new THREE.BoxGeometry(0.28 * height, height, 0.16 * height);
-  const mesh = new THREE.Mesh(geometry);
-  mesh.position.y = height * 0.5;
-  authored.add(mesh);
+  const bottom = bustOnly ? 0.57 : 0;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.28 * height, (1 - bottom) * height, 0.16 * height));
+  body.position.y = height * (1 + bottom) * 0.5;
+  authored.add(body);
+  if (wideHair) {
+    const hair = new THREE.Mesh(new THREE.BoxGeometry(0.65 * height, 0.12 * height, 0.18 * height));
+    hair.position.y = height * 0.94;
+    authored.add(hair);
+  }
 
   const vrm = { scene, meta: { metaVersion: version }, humanoid: { getNormalizedBoneNode: name => bones.get(name) } };
   VRMUtils.rotateVRM0(vrm);
@@ -105,13 +114,82 @@ test('VRM 0.x and 1.0 agree in world space after VRM 0.x normalization', async (
 test('a single available arm drives framing and missing arms retain safe bust and laptop placement', async () => {
   const { THREE, VRMUtils } = await runtime;
   const both = layout(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), 1.15);
-  const one = layout(THREE, makeVrm(THREE, VRMUtils, 1.10, '1', ['right']), 1.15);
-  const none = layout(THREE, makeVrm(THREE, VRMUtils, 1.10, '1', []), 1.15);
+  const oneVrm = makeVrm(THREE, VRMUtils, 1.10, '1', { sides: ['right'] });
+  const one = layout(THREE, oneVrm, 1.15);
+  const none = layout(THREE, makeVrm(THREE, VRMUtils, 1.10, '1', { sides: [] }), 1.15);
   assert.equal(one.armChainLen, both.armChainLen);
   assert.equal(one.elbowViewportPct, both.elbowViewportPct);
+  oneVrm.scene.position.x = 0.4;
+  oneVrm.scene.updateMatrixWorld(true);
+  assert.equal(C.vrmStudio.measureBust(THREE, oneVrm).upperWidth, none.upperWidth);
   assert.equal(none.armChainLen, null);
   assert.equal(none.elbowViewportPct, null);
   assert.ok(none.headroom >= 10 && none.headroom <= 14);
   assert.ok(none.lidTopViewportPct >= 10 && none.lidTopViewportPct < none.chinViewportPct);
   assert.ok(none.keyboard.toArray().every(Number.isFinite));
+});
+
+test('a wide-haired VRM at aspect 0.9 keeps crown headroom and responds to alpha calibration', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const vrm = makeVrm(THREE, VRMUtils, 1.10, '1', { wideHair: true });
+  const { measureFraming } = C.vrmStudio;
+  const { keyboardBaseViewportPct, headroom } = layout(THREE, vrm, 0.9);
+  assert.ok(headroom >= 10 && headroom <= 14);
+  assert.ok(keyboardBaseViewportPct > 50 && keyboardBaseViewportPct < 95);
+
+  const rect = { left: 0, top: 0, width: 180, height: 200 };
+  const camera = new THREE.PerspectiveCamera(26, 0.9, 0.01, 30);
+  let visibleTopY;
+  const gl = {
+    readPixels(_x, _y, width, height, _format, _type, pixels) {
+      const projected = new THREE.Vector3(0, visibleTopY, 0).project(camera);
+      const row = Math.round((1 - projected.y) * height / 2);
+      const index = (height - 1 - row) * width * 4 + 3;
+      pixels.fill(0);
+      pixels[index] = pixels[index + 4] = 255;
+    }
+  };
+  const avatar = C.vrmAvatar.create({ state: {
+    runtime: { THREE },
+    camera,
+    vp: { getAnchorRect: () => rect, getDimensions: () => rect, markLaptopBoundsDirty() {} },
+    renderer: { getContext: () => gl }
+  } });
+  avatar.autoFrameBust(vrm);
+  const fr = avatar.getCameraFraming();
+  assert.equal(fr.limitedBy, 'width');
+  assert.ok(fr.keyboardCrop);
+  const { targetY, cameraZ, silhouetteTopY } = fr;
+  visibleTopY = silhouetteTopY - fr.frameHeight * 0.05;
+  avatar.calibrateHeadroom(rect, { vh: rect.height });
+  assert.ok(fr.silhouetteTopY < silhouetteTopY && fr.targetY < targetY);
+  assert.equal(fr.cameraZ, cameraZ);
+  assert.equal(fr.limitedBy, 'width');
+  const calibrated = measureFraming(THREE, camera, { ...fr, topY: visibleTopY }).headroomPct;
+  assert.ok(calibrated >= 10 && calibrated <= 14, String(calibrated));
+});
+
+test('bust-only assets retain the fallback camera and phone desk position', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const vrm = makeVrm(THREE, VRMUtils, 1.10, '1', { bustOnly: true });
+  const model = layout(THREE, vrm, 1.15);
+  assert.equal(model.bustOnly, true);
+  assert.equal(C.vrmCoLeadProps.solveTypingProp(model), null);
+  assert.equal(model.keyboardBaseViewportPct, null);
+  assert.equal(model.deskPlaneY, null);
+  assert.ok(model.headroom >= 10 && model.headroom <= 14);
+  assert.ok(model.lidTopViewportPct >= 14 && model.lidTopViewportPct <= 19);
+  assert.ok(model.phoneBasePos.y > model.frameBottomY);
+  const noHips = makeVrm(THREE, VRMUtils, 1.10, '1', { bustOnly: true, hasHips: false });
+  assert.equal(C.vrmStudio.measureBust(THREE, noHips).bustOnly, false);
+});
+
+test('the typing prop rejects invalid bust dimensions and falls back for invalid optional bone positions', () => {
+  const { solveTypingProp } = C.vrmCoLeadProps;
+  const framing = { headY: 1.1, chestY: 0.9, bustSpan: 0.2, headZ: 0, elbowY: 0.72 };
+  for (const key of ['headY', 'chestY', 'bustSpan']) {
+    assert.equal(solveTypingProp({ ...framing, [key]: NaN }), null);
+  }
+  const prop = solveTypingProp({ ...framing, elbowZ: Infinity, armChainLen: Infinity, handY: NaN, handZ: NaN });
+  assert.ok(Object.values(prop).every(Number.isFinite));
 });

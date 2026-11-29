@@ -452,7 +452,7 @@
       const h = vpHeight;
       const refGuide = computeSlotGuideRect(w, h, 280);
       const baseDist = Math.max(0.5, framing.cameraZ - framing.headZ);
-      // Fit the 280px slot guide (12% headroom) with IK gizmos in view.
+      // Fit the 280px slot guide with IK gizmos in view.
       const zoomOut = clamp(h / Math.max(180, refGuide.sh), 1.15, 1.85);
       camera.fov = framing.fov ?? BASE_FOV;
       camera.position.set(framing.centerX, framing.targetY - framing.bustSpan * 0.12, framing.headZ + baseDist * zoomOut);
@@ -923,13 +923,14 @@
       const ns = "http://www.w3.org/2000/svg";
       if (!ensureOverlayGuide(ns)) return;
 
-      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme;
+      const headroomRatio = framing.headroomRatio;
+      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme + "|" + headroomRatio;
       if (guideKey !== overlayState.guideKey) {
         overlayState.guideKey = guideKey;
         const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
         const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
         const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
-        const headroomY = Math.round(sy + sh * 0.12);
+        const headroomY = Math.round(sy + sh * headroomRatio);
 
         const gr = overlayState.guideRect;
         gr.setAttribute("x", String(sx));
@@ -949,7 +950,7 @@
         gt.setAttribute("x", String(sx + 6));
         gt.setAttribute("y", String(Math.max(14, sy - 6)));
         gt.setAttribute("fill", stroke);
-        gt.textContent = "SLOT " + slotPx + "px · 12% HEADROOM";
+        gt.textContent = "SLOT " + slotPx + "px · " + Math.round(headroomRatio * 100) + "% HEADROOM";
       }
 
       if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;

@@ -167,7 +167,7 @@
   // Laptop: lid back faces +Z (camera), screen faces -Z (avatar). Three chassis
   // are built once; only the active lid slab + chassis group render (the lid
   // slabs stay children[0..2] and share one material + lid canvas).
-  function buildLaptopModel(THREE, kit, lidTilt, keyboardY, keyboardZ) {
+  function buildLaptopModel(THREE, kit, lidTilt = 11 * Math.PI / 180, keyboardY = -0.32, keyboardZ = -0.22) {
     const P = paint();
     const B = makeBuilder(THREE, kit);
     const group = new THREE.Group();

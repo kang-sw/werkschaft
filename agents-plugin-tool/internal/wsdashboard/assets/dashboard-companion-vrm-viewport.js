@@ -347,7 +347,7 @@
       if (S.vrm && S.camera && S.projHeadVec && typeof S.projHeadVec.project === "function") {
         const cameraFraming = S.avatar.getCameraFraming();
         const headNode = S.vrm.humanoid?.getNormalizedBoneNode("head");
-        const bustSpan = Math.max(0.18, cameraFraming.bustSpan || 0.27);
+        const bustSpan = Math.max(0.04, cameraFraming.bustSpan || 0.27);
         S.projHeadVec.set(cameraFraming.centerX || 0, cameraFraming.headY || 1.45, cameraFraming.headZ || 0);
         if (headNode) headNode.getWorldPosition(S.headPosVec ? (S.headPosVec.copy(S.projHeadVec), S.projHeadVec) : S.projHeadVec);
         S.projHeadVec.y += bustSpan * 0.24;

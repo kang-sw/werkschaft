@@ -78,7 +78,7 @@
     const usedBox3 = !!fullBox && !fullBox.isEmpty();
     const height = usedBox3 ? fullBox.max.y - fullBox.min.y : torsoSpan * 6;
     const bustSpan = Math.max(torsoSpan, height * 0.075);
-    const shoulderSpan = Math.max(bustSpan * 1.25, Math.abs((shoulders[0] || 0) - (shoulders[1] || 0)));
+    const shoulderSpan = Math.max(bustSpan * 1.25, shoulders.length === 2 ? Math.abs(shoulders[0] - shoulders[1]) : 0);
     let topY = head.y + bustSpan * 0.72;
     let frontOffset = bustSpan * 0.45;
     let upperWidth = shoulderSpan * 1.85;
@@ -93,7 +93,7 @@
     return {
       headY: head.y, chestY: chest.y, waistY, topY, centerX: head.x, headZ: head.z,
       bustSpan, upperWidth, frontOffset, usedBox3,
-      bustOnly: usedBox3 && hips && fullBox.min.y >= hips.y,
+      bustOnly: !!(usedBox3 && Number.isFinite(hips?.y) && fullBox.min.y >= hips.y),
       elbowY: elbowCount ? elbowY / elbowCount : null,
       elbowZ: elbowCount ? elbowZ / elbowCount : head.z,
       armChainLen: chainCount ? armChainLen / chainCount : null,
@@ -118,19 +118,21 @@
 
     const visibleBustSpan = Math.max(bustSpan * 2.1, topY - waistY);
     const keyboardPct = 0.98;
-    const keyboardDepth = typingProp ? typingProp.frontZ - (input.headZ || 0) : 0;
+    const headZ = Number.isFinite(input?.headZ) ? input.headZ : 0;
+    const keyboardDepth = typingProp ? typingProp.frontZ - headZ : 0;
     const heightFrame = typingProp
       ? (topY - typingProp.deckY + (keyboardPct - 0.5) * 2 * tanHalf * keyboardDepth) / (keyboardPct - ratio)
       : visibleBustSpan / (1 - ratio);
     const distForHeight = Math.max(bustSpan, heightFrame) * 0.5 / tanHalf;
     // Width must fit on the front plane, including the nearer laptop lid.
     const bodyDist = (upperWidth / aspect) * 0.5 / tanHalf + frontOffset;
-    const laptopDist = typingProp ? (typingProp.scale / aspect) * 0.55 / tanHalf + typingProp.z - (input.headZ || 0) : 0;
+    const laptopDist = typingProp ? (typingProp.scale / aspect) * 0.55 / tanHalf + typingProp.z - headZ : 0;
     const distForWidth = Math.max(bodyDist, laptopDist);
     const limitedBy = distForWidth > distForHeight ? "width" : "height";
     const dist = Math.max(distForHeight, distForWidth);
     const frameHeight = 2 * dist * tanHalf;
-    const targetY = typingProp
+    // When width sets the distance, place the extra space below the crown.
+    const targetY = typingProp && limitedBy === "height"
       ? typingProp.deckY + (keyboardPct - 0.5) * 2 * tanHalf * (dist - keyboardDepth)
       : topY + frameHeight * (ratio - 0.5);
     const frameTopY = targetY + frameHeight * 0.5;

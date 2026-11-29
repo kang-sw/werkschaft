@@ -221,6 +221,12 @@ func (d *Daemon) closeConvIndex() {
 		close(d.convDeltaStop)
 		<-d.convDeltaDone
 	}
+	// Seal new backfill registrations: every WaitGroup.Add happens under
+	// convBackfillMu while !closed, so all Adds happen-before this point and
+	// Wait below never races with Add. The mutex is NOT held across Wait.
+	d.convBackfillMu.Lock()
+	d.convBackfillClosed = true
+	d.convBackfillMu.Unlock()
 	d.convBackfillWG.Wait()
 	if err := d.convIdx.Close(); err != nil && d.log != nil {
 		fmt.Fprintf(d.log, "dashboard: conversation index close: %v\n", err)
@@ -347,7 +353,13 @@ func (d *Daemon) scheduleConvBackfill() {
 		return
 	}
 	d.convBackfillOnce.Do(func() {
+		d.convBackfillMu.Lock()
+		if d.convBackfillClosed {
+			d.convBackfillMu.Unlock()
+			return
+		}
 		d.convBackfillWG.Add(1)
+		d.convBackfillMu.Unlock()
 		go func() {
 			defer d.convBackfillWG.Done()
 			d.runStartupConvBackfill()
@@ -414,6 +426,10 @@ func (d *Daemon) triggerAsyncBackfill(targets []convSessionSnapshot) {
 	}
 	var toRun []convSessionSnapshot
 	d.convBackfillMu.Lock()
+	if d.convBackfillClosed {
+		d.convBackfillMu.Unlock()
+		return
+	}
 	for _, t := range targets {
 		if _, busy := d.convBackfillInFlight[t.id]; busy {
 			continue
@@ -421,11 +437,12 @@ func (d *Daemon) triggerAsyncBackfill(targets []convSessionSnapshot) {
 		d.convBackfillInFlight[t.id] = struct{}{}
 		toRun = append(toRun, t)
 	}
-	d.convBackfillMu.Unlock()
 	if len(toRun) == 0 {
+		d.convBackfillMu.Unlock()
 		return
 	}
 	d.convBackfillWG.Add(1)
+	d.convBackfillMu.Unlock()
 	go func() {
 		defer d.convBackfillWG.Done()
 		ctx, cancel := context.WithCancel(context.Background())
@@ -464,13 +481,13 @@ func (d *Daemon) reconcileNonHostedOnRead(replyID string) {
 		}
 	}
 	d.convBackfillMu.Lock()
-	if _, busy := d.convBackfillInFlight[replyID]; busy {
+	if _, busy := d.convBackfillInFlight[replyID]; busy || d.convBackfillClosed {
 		d.convBackfillMu.Unlock()
 		return
 	}
 	d.convBackfillInFlight[replyID] = struct{}{}
-	d.convBackfillMu.Unlock()
 	d.convBackfillWG.Add(1)
+	d.convBackfillMu.Unlock()
 	go func() {
 		defer d.convBackfillWG.Done()
 		defer func() {

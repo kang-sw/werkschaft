@@ -329,13 +329,13 @@
     // "/" focuses the search box while the pane shows; a click elsewhere,
     // a scroll, a resize, or leaving the window closes a menu or popover.
     listen(doc, "keydown", function (e) {
-      if (copyShortcut(e)) return;
+      if (copyShortcut(e) || cutShortcut(e) || pasteShortcut(e)) return;
       if (!e.defaultPrevented && shows(el) && el.contains(e.target) && el.contains(doc.activeElement) && !editable(e.target) && !menu && !pop && ui.path.hidden && !directoriesOnly) {
         if (viewMode !== "column" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
           e.preventDefault(); selectPaths(visiblePaths(), sel); return;
         }
         if (e.key === "Escape" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
-          e.preventDefault(); endMarquee(); clearSelection(); return;
+          e.preventDefault(); endMarquee(); clearSelection(); clearCut(); return;
         }
       }
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "l" && !e.defaultPrevented && shows(el) && el.contains(e.target)) {
@@ -357,6 +357,7 @@
     listen(doc, "wheel", function (e) { if (menu && !menu.contains(e.target)) closeMenu(false); }, { capture: true, passive: true });
     listen(window, "resize", function () { closeMenu(false); });
     listen(window, "blur", function () { closeMenu(false); endMarquee(); });
+    wireWrites();
   }
 
   build();
