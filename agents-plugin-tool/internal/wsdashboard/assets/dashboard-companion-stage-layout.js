@@ -658,7 +658,9 @@
             ? tOr("js.companion.knock.annoyed", "콕!")
             : tOr("js.companion.knock.cue", "톡톡");
         deps.signals.spawnKnockFx(event?.clientX, event?.clientY, label);
-        if (typeof fetch === "function") {
+        // The knock write route is loopback-only: a remote viewer (Brain
+        // refused) or a daemon that already answered 401/403/404 skips it.
+        if (typeof fetch === "function" && !S.knockRefused && !window.WsCompanionMessenger?.isBrainDenied?.()) {
           fetch("/api/companion/knock", {
             method: "POST",
             credentials: "same-origin",
@@ -667,6 +669,8 @@
               kind: typeof res?.kind === "string" && res.kind ? res.kind : "knock_startle",
               count: Number.isFinite(res?.count) && res.count > 0 ? res.count : 1
             })
+          }).then(r => {
+            if (r && (r.status === 401 || r.status === 403 || r.status === 404)) S.knockRefused = true;
           }).catch(() => {});
         }
         deps.schedule();
@@ -685,7 +689,8 @@
             if (narrow) return narrow;
             return typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
           },
-          getChatButton() { return narrowEntryRect() ? S.narrowBtn : S.chatBtn; },          isToggleTarget(target, event) {
+          getChatButton() { return narrowEntryRect() ? S.narrowBtn : S.chatBtn; },
+          isToggleTarget(target, event) {
             if (target && (target === S.laptopHit || S.laptopHit.contains(target))) return true;
             // Either chat trigger handles its own click; pointerdown must not close first.
             if (target && [S.chatBtn, S.narrowBtn].some(btn => btn && (btn === target || btn.contains?.(target)))) return true;

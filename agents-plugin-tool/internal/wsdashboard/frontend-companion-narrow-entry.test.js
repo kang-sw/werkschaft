@@ -160,6 +160,12 @@ test("narrow entry CSS: hidden by default, shown only below 1600px (or a collaps
   assert.match(base[1], /background:\s*var\(--wb-muted\)/, "tonal surface, no chrome");
   assert.match(css, /@media \(max-width: 1599\.98px\) \{\s*\.ws-companion-narrow-entry \{ display: grid; \}\s*\}/);
   assert.match(css, /:root\[data-rail-collapsed="true"\] \.ws-companion-narrow-entry \{ display: grid; \}/);
+  const small = css.match(/@media \(max-width: 1099\.98px\) \{\s*\.ws-companion-narrow-entry \{([^}]*)\}/);
+  assert.ok(small, "the one-column layout moves the chip off the bottom-right composer corner");
+  assert.match(small[1], /top:\s*calc\(var\(--toph, 36px\)/);
+  assert.match(small[1], /bottom:\s*auto/);
+  assert.match(css, /\.ws-companion-narrow-entry \.ws-companion-unread \{[^}]*font-size:\s*9px/, "scoped smaller unread badge");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ws-companion-narrow-entry \{ transition: none; \}/);
   const rail = assets("dashboard-rail.css");
   assert.match(rail, /@media \(max-width: 1599\.98px\) \{\s*\.rail \.rail-companion-slot \{ display: none !important; \}/,
     "the rail slot stays hidden below 1600px, which is why the entry exists");

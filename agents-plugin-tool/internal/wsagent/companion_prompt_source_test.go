@@ -10,12 +10,21 @@ import (
 )
 
 type fakePromptSource struct {
-	head  string
-	tone  string
-	langs atomic.Pointer[string]
+	head       string
+	tone       string
+	langs      atomic.Pointer[string]
+	launchHead atomic.Int32 // BrainPromptHead calls (may read config)
+	langHead   atomic.Int32 // BrainPromptHeadForLang calls (memory only)
 }
 
-func (s *fakePromptSource) BrainPromptHead(string) string { return s.head }
+func (s *fakePromptSource) BrainPromptHead(string) string {
+	s.launchHead.Add(1)
+	return s.head
+}
+func (s *fakePromptSource) BrainPromptHeadForLang(string) string {
+	s.langHead.Add(1)
+	return s.head
+}
 func (s *fakePromptSource) BrainToneReminder(lang string) string {
 	s.langs.Store(&lang)
 	return s.tone
@@ -96,6 +105,24 @@ func TestCompanionBrainPromptRefreshOnLaunch(t *testing.T) {
 	r.SetCompanionPromptSource(nil)
 	if _, changed = r.refreshedCompanionPrompt(rec); changed {
 		t.Fatal("a runner without a source rewrote the prompt")
+	}
+}
+
+func TestCompanionBrainHandshakeRefreshUsesCachedLangOnly(t *testing.T) {
+	src := &fakePromptSource{head: brainHead("Aria")}
+	r := NewRunner(Options{})
+	r.SetCompanionPromptSource(src)
+	rec := Record{CompanionRole: companionRoleWork, CompanionSystemPrompt: brainHead("Old")}
+
+	lang := "Korean"
+	if _, changed := r.refreshedCompanionPromptFor(rec, &lang); !changed {
+		t.Fatal("a drifted head was not refreshed from the cached lang")
+	}
+	if src.launchHead.Load() != 0 || src.langHead.Load() != 1 {
+		t.Fatalf("handshake refresh must read memory only: launch=%d lang=%d", src.launchHead.Load(), src.langHead.Load())
+	}
+	if _, changed := r.refreshedCompanionPrompt(rec); !changed || src.launchHead.Load() != 1 {
+		t.Fatalf("a launch refresh resolves the root-scoped head: changed=%v launch=%d", changed, src.launchHead.Load())
 	}
 }
 

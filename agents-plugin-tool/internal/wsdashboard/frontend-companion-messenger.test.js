@@ -623,7 +623,7 @@ function textOf(node) {
   return own + (node.children || []).map(textOf).join("");
 }
 
-function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, realWsInput = false } = {}) {
+function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, realWsInput = false, handlesBrain = false } = {}) {
   const counts = {};
   const docListeners = {};
   const doc = {
@@ -654,7 +654,13 @@ function makeMessengerHarness({ globals = {}, window: winExtra = {}, fetchImpl, 
   M.mount({
     document: doc,
     getAnchorRect: () => ({ left: 12, top: 720, right: 352, bottom: 960, width: 340, height: 240 }),
-    fetch: async (url, init) => { fetchLog.push({ url, init }); return baseFetch(url, init); }
+    fetch: async (url, init) => {
+      fetchLog.push({ url, init });
+      // A daemon without the Brain route answers 404: the legacy /phone/*
+      // routes run only then. Tests that script the Brain route say so.
+      if (url === "/api/companion/brain" && !handlesBrain) return { ok: false, status: 404, json: async () => ({}) };
+      return baseFetch(url, init);
+    }
   });
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
   return { M, context, doc, popup, counts, fetchLog, win: context.window };
@@ -1242,6 +1248,7 @@ test("Phase 2: Messenger mounts compact Brain iframe, pauses on close, syncs the
 test("Messenger preserves Brain-mode header subtitle and keeps legacy typing indicator hidden on companion-phone SSE updates", async () => {
   let brainReady = true;
   const { M, popup } = makeMessengerHarness({
+    handlesBrain: true,
     fetchImpl: async url => {
       if (url === "/api/companion/brain") {
         if (brainReady) {
@@ -1304,5 +1311,95 @@ test("Messenger preserves Brain-mode header subtitle and keeps legacy typing ind
   assert.notEqual(subtitleEl.textContent, "codex · gpt-5.4");
   assert.equal(typingEl.hidden, false);
 
+  M.dispose();
+});
+
+const unreadSnap = (seq, extra = {}) => snapshotWith([], { seq, unreadClient: 2, ...extra });
+const phoneCalls = fetchLog => fetchLog.filter(f => f.url.startsWith("/api/companion/phone/")).map(f => f.url);
+const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(r => setImmediate(r)); };
+
+for (const [name, brainRes] of [
+  ["503 ready:false", async () => ({ ok: false, status: 503, json: async () => ({ ready: false, error: "Brain warming up" }) })],
+  ["503 non-JSON body", async () => ({ ok: false, status: 503, json: async () => { throw new Error("not json"); } })],
+  ["401", async () => ({ ok: false, status: 401, json: async () => ({}) })],
+  ["403", async () => ({ ok: false, status: 403, json: async () => ({}) })],
+  ["network error", async () => { throw new TypeError("Failed to fetch"); }]
+]) {
+  test(`Messenger never calls the loopback-only /phone/* routes and hides the legacy composer on a Brain ${name}`, async () => {
+    const { M, popup, fetchLog } = makeMessengerHarness({
+      handlesBrain: true,
+      fetchImpl: async url => (url === "/api/companion/brain" ? brainRes() : { ok: true, json: async () => unreadSnap(9) })
+    });
+    const thread = popup.all().find(el => el.className === "ws-cm-thread");
+    const composer = popup.all().find(el => el.className === "ws-cm-composer");
+    const fallback = popup.all().find(el => el.className === "ws-cm-brain-fallback");
+
+    M.open();
+    await settle();
+    assert.equal(popup.dataset.mode, "legacy");
+    assert.equal(fallback.hidden, false, "the retry panel shows");
+    assert.equal(thread.hidden, true, "the legacy thread stays hidden");
+    assert.equal(composer.hidden, true, "the legacy composer stays hidden");
+    // A snapshot with unread messages (SSE) must not mark them read either.
+    M.applySnapshot(unreadSnap(2));
+    await settle();
+    assert.deepEqual(phoneCalls(fetchLog), [], "no /api/companion/phone/* call");
+    assert.equal(thread.hidden, true);
+    assert.equal(composer.hidden, true);
+    M.dispose();
+  });
+}
+
+test("Messenger keeps the legacy thread and mark-read only for a daemon without the Brain route (404)", async () => {
+  const { M, popup, fetchLog } = makeMessengerHarness({
+    handlesBrain: true,
+    fetchImpl: async url => {
+      if (url === "/api/companion/brain") return { ok: false, status: 404, json: async () => ({}) };
+      if (url === "/api/companion/phone/thread") return { ok: true, json: async () => unreadSnap(1) };
+      return { ok: true, json: async () => unreadSnap(2, { unreadClient: 0 }) };
+    }
+  });
+  const thread = popup.all().find(el => el.className === "ws-cm-thread");
+  const composer = popup.all().find(el => el.className === "ws-cm-composer");
+  const fallback = popup.all().find(el => el.className === "ws-cm-brain-fallback");
+
+  M.open();
+  await settle();
+  assert.equal(popup.dataset.mode, "legacy");
+  assert.equal(fallback.hidden, true, "no error panel for a legacy daemon");
+  assert.equal(thread.hidden, false);
+  assert.equal(composer.hidden, false);
+  assert.deepEqual(phoneCalls(fetchLog), ["/api/companion/phone/thread", "/api/companion/phone/mark-read"]);
+  M.applySnapshot(unreadSnap(3));
+  await settle();
+  assert.equal(phoneCalls(fetchLog).filter(u => u.endsWith("/mark-read")).length, 2, "a later unread snapshot is marked read");
+  M.dispose();
+});
+
+test("Messenger does not mark read from applySnapshot while the Brain is active", async () => {
+  const { M, popup, fetchLog } = makeMessengerHarness({
+    handlesBrain: true,
+    fetchImpl: async url => (url === "/api/companion/brain"
+      ? { ok: true, status: 200, json: async () => ({ ready: true, replyId: "brain-rid-3", harness: "codex", model: "m" }) }
+      : { ok: true, json: async () => unreadSnap(9) })
+  });
+  M.open();
+  await settle();
+  assert.equal(popup.dataset.mode, "brain");
+  M.applySnapshot(unreadSnap(2));
+  await settle();
+  assert.deepEqual(phoneCalls(fetchLog), []);
+  M.dispose();
+});
+
+test("Messenger exposes a refused Brain (401/403) so companion write reports stop", async () => {
+  const { M } = makeMessengerHarness({
+    handlesBrain: true,
+    fetchImpl: async () => ({ ok: false, status: 403, json: async () => ({}) })
+  });
+  assert.equal(M.isBrainDenied(), false);
+  M.open();
+  await settle();
+  assert.equal(M.isBrainDenied(), true);
   M.dispose();
 });

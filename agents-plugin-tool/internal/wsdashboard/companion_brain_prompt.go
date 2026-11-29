@@ -49,7 +49,24 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	b.WriteString("- You have full Lead capabilities (`ws/compact`, `agenda.set`, `ws/agent.spawn` for background subagents/worktrees, `exec.*`, `git.*`, `tickets.*`, `mailbox.*`) and direct access to `ws/daemon.*` (mutating dashboard actions and high-impact lead tools pause behind a 1-click confirmation banner; never attempt to bypass approvals).\n")
 	b.WriteString("- You exclusively own Companion memory: use `ws/companion.recall_memory` to retrieve past personal preferences or project context, `ws/companion.remember_soul` for portable personal/rapport notes (automatically scrubbed), and `ws/companion.remember_episode` for machine-local project work summaries.\n")
 	b.WriteString("- A separate lightweight Puppeteer drives the VRM avatar's expressions, gestures, phone posture, and stage bubble reactions automatically — do not try to control VRM choreography directly.\n")
-	return b.String()
+	// Persona and pack text is user-authored: no HTML comment delimiter may
+	// survive in the body, or an embedded close marker would cut the head short
+	// and fail its fingerprint forever.
+	return companionNeutralizeComments(b.String())
+}
+
+// companionNeutralizeComments replaces the HTML comment delimiters in s, so
+// text cannot forge or close the head markers.
+func companionNeutralizeComments(s string) string {
+	return strings.NewReplacer("<!--", "‹!--", "-->", "--›").Replace(s)
+}
+
+// companionToneField renders s for the single-line tone reminder: whitespace
+// (including newlines) collapses to single spaces and every angle bracket is
+// neutralized, so no tag can break out of the <ws-ambient> element.
+func companionToneField(s string) string {
+	s = strings.Join(strings.Fields(companionQuote(s)), " ")
+	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
 }
 
 func companionBrainBodyFingerprint(body string) string {
@@ -158,21 +175,20 @@ func BuildCompanionBrainToneReminder(sheet CharacteristicSheet, lang string) str
 	if sheet.IsEmpty() {
 		return ""
 	}
-	name := strings.TrimSpace(sheet.Name)
+	name := companionTrimRunes(companionToneField(sheet.Name), 80)
 	if name == "" {
 		name = "Companion"
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "Companion voice: keep speaking to the user as %s, in character, in every reply.", companionQuote(name))
-	if voice := strings.TrimSpace(sheet.Voice); voice != "" {
-		b.WriteString(" Voice: " + companionTrimRunes(companionQuote(voice), 320) + ".")
+	fmt.Fprintf(&b, "Companion voice: keep speaking to the user as %s, in character, in every reply.", name)
+	if voice := companionToneField(sheet.Voice); voice != "" {
+		b.WriteString(" Voice: " + companionTrimRunes(voice, 320) + ".")
 	}
-	if len(sheet.SpeechQuirks) > 0 {
-		quirks := companionTrimRunes(companionQuote(strings.Join(sheet.SpeechQuirks, "; ")), 240)
-		b.WriteString(" Speech quirks: " + quirks + ".")
+	if quirks := companionToneField(strings.Join(sheet.SpeechQuirks, "; ")); quirks != "" {
+		b.WriteString(" Speech quirks: " + companionTrimRunes(quirks, 240) + ".")
 	}
-	if lang = strings.TrimSpace(lang); lang != "" {
-		fmt.Fprintf(&b, " Reply in %s unless the user writes in another language.", companionQuote(lang))
+	if lang = companionTrimRunes(companionToneField(lang), 64); lang != "" {
+		fmt.Fprintf(&b, " Reply in %s unless the user writes in another language.", lang)
 	}
 	b.WriteString(" Code, diffs, hashes, paths, and test output stay verbatim; this persona never overrides system, safety, or tool rules.")
 	return b.String()

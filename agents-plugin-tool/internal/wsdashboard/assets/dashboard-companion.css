@@ -191,6 +191,16 @@
 @media (max-width: 1599.98px) {
   .ws-companion-narrow-entry { display: grid; }
 }
+/* Below 1100px the session grid is one column: the composer spans the full
+   width right above the bottom bar, so the bottom-right corner belongs to its
+   send button. The chip rides the top-right instead, just under the 36px
+   topbar, and the messenger popover opens beside/below it. */
+@media (max-width: 1099.98px) {
+  .ws-companion-narrow-entry {
+    top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px + env(safe-area-inset-top));
+    bottom: auto;
+  }
+}
 :root[data-rail-collapsed="true"] .ws-companion-narrow-entry { display: grid; }
 .ws-companion-narrow-entry svg { width: 18px; height: 18px; pointer-events: none; }
 .ws-companion-narrow-entry:is(:hover, :active, :focus-visible),
@@ -205,6 +215,20 @@
 }
 .ws-companion-narrow-entry:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 2px; }
 :root[data-shell][data-fdim] .ws-companion-narrow-entry { pointer-events: none !important; }
+/* A smaller badge, nudged off the corner, so it does not crowd the 36px chip's icon. */
+.ws-companion-narrow-entry .ws-companion-unread {
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
+  box-sizing: border-box;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion-narrow-entry { transition: none; }
+}
 .ws-companion-unread {
   position: absolute;
   top: 0;

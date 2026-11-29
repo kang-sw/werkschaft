@@ -205,9 +205,11 @@ func TestCompanionBrainPersonaDriftPropagatesWithoutHandoff(t *testing.T) {
 	if hangul.MatchString(before.CompanionSystemPrompt) {
 		t.Fatalf("test premise: unscoped launch must not carry Korean")
 	}
-	// workflow.lang changes in the repo layer: the persisted head follows on
-	// the next handshake, with the same live session.
+	// workflow.lang changes in the repo layer (config.tune republishes every
+	// lead's cached ambient lang, as done here): the persisted head follows on
+	// the next handshake from that cache, with the same live session.
 	writeRepoWorkflowLang(t, f.root, "Korean")
+	f.agents.RefreshAmbient()
 	again, err := f.rt.EnsureBrainSession(f.daemon)
 	if err != nil || again.ReplyID != info.ReplyID {
 		t.Fatalf("drift must not restart the Brain: %+v, %v", again, err)

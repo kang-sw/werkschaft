@@ -38,13 +38,25 @@ func (r *companionRuntime) brainPromptObsolete(replyID string) bool {
 
 // BrainPromptHead implements wsagent.CompanionPromptSource: the live persona
 // head for a Brain launched in root. It reads memory and the two small config
-// layers; the runner calls it per launch, never per turn.
+// layers; the runner calls it per process launch, never per turn or per
+// interactive handshake.
 func (r *companionRuntime) BrainPromptHead(root string) string {
 	d := r.liveDaemon()
 	if d == nil {
 		return ""
 	}
 	return d.CompanionBrainPromptHead(r.scopedWorkflowLang(d, root))
+}
+
+// BrainPromptHeadForLang implements wsagent.CompanionPromptSource: the live
+// persona head for the session's already scoped workflow.lang. It reads
+// memory only, so a Brain handshake performs no config.json read.
+func (r *companionRuntime) BrainPromptHeadForLang(lang string) string {
+	d := r.liveDaemon()
+	if d == nil {
+		return ""
+	}
+	return d.CompanionBrainPromptHead(lang)
 }
 
 // BrainToneReminder implements wsagent.CompanionPromptSource: the per-turn

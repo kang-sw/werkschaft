@@ -94,6 +94,46 @@ test("messenger presence re-reports an open messenger restored from the bfcache"
   open = false;
 });
 
+test("messenger presence stops reporting once the route is refused and while the Brain is denied", async () => {
+  const { C } = loadPresence();
+  const posts = [];
+  let status = 404;
+  let denied = false;
+  const presence = C.messengerPresenceReporter({
+    window: { addEventListener() {} },
+    client: "tab-b",
+    fetch(url, init) { posts.push(JSON.parse(init.body)); return Promise.resolve({ ok: false, status }); },
+    navigator: {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    skip: () => denied
+  });
+  presence.set(true);
+  await Promise.resolve();
+  await Promise.resolve();
+  presence.set(false);
+  presence.set(true);
+  assert.equal(posts.length, 1, "a 404 latches: no further reports");
+
+  const again = C.messengerPresenceReporter({
+    window: { addEventListener() {} },
+    client: "tab-c",
+    fetch(url, init) { posts.push(JSON.parse(init.body)); return Promise.resolve({ ok: true, status: 200 }); },
+    navigator: {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    skip: () => denied
+  });
+  denied = true;
+  again.set(true);
+  assert.equal(posts.length, 1, "a denied Brain viewer posts nothing");
+  denied = false;
+  again.set(false);
+  again.set(true);
+  assert.equal(posts.length, 3, "reports resume on the next change once the viewer is not denied");
+  assert.equal(status, 404);
+});
+
 test("phoneSnapNewer drops stale snapshots within one daemon epoch", () => {
   const src = fs.readFileSync(path.join(__dirname, "assets/dashboard-companion-stage-signals.js"), "utf8");
   const start = src.indexOf("function phoneSnapNewer");
