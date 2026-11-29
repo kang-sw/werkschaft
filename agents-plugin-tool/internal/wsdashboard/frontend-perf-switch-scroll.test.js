@@ -1126,7 +1126,10 @@ test('anchorSize ignores a transient hidden 0x0 #bcol report so it cannot clobbe
 });
 
 test('session switch (shown:true) schedules a coalesced reveal after showRegions and mountFramesPaced; anchor no longer gates on _skippedHidden', () => {
-  const shown = lifecycleSrc.slice(lifecycleSrc.indexOf('shHidden = false;\n        syncPageVisibility();'));
+  // The shown:true handler: hidden flag, native-browser relay, then page visibility.
+  const shownAt = lifecycleSrc.indexOf('shHidden = false;\n        if (window.WsWebNative) window.WsWebNative.frameHidden(false);\n        syncPageVisibility();');
+  assert.notEqual(shownAt, -1, 'shown:true handler anchor (shHidden -> frameHidden(false) -> syncPageVisibility) must exist');
+  const shown = lifecycleSrc.slice(shownAt);
   const iShow = shown.indexOf('showRegions();'), iMount = shown.indexOf('mountFramesPaced(doc);'), iReveal = shown.indexOf('boardRevealSchedule()');
   assert.ok(iShow > 0 && iMount > iShow && iReveal > iMount && iReveal < shown.indexOf('queue();'), 'reveal is scheduled once the held board swap and frames were applied');
   assert.ok(!anchorSrc.includes('freeHeightCache._skippedHidden) {'), 'ws-page-visibility handler is no longer gated on _skippedHidden');
