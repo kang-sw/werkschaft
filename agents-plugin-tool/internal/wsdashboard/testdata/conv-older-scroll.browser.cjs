@@ -52,7 +52,11 @@ const offOf = (key) => {
     await sleep(800);
     if (wbOnly) {
       assert.equal(await frame.evaluate(() => document.getElementById('wbonly')?.getAttribute('aria-pressed')), 'true', 'whiteboard-only is on');
-      await frame.waitForFunction(() => document.querySelectorAll('#convo .centries > [data-wb-folded]').length > 32, null, { timeout: 5000 });
+      // ?frame=1 draws only the newest 24 rows (viewport-first window), so
+      // the long hidden run only builds up as older pages land.
+      await frame.waitForFunction(() => document.querySelectorAll('#convo .centries > [data-wb-folded]').length > 0, null, { timeout: 5000 });
+      const win = await frame.evaluate(() => { const b = document.querySelector('#convo .centries'); return { trimmed: Number(b.getAttribute('data-trimmed') || 0), n: b.querySelectorAll('[data-entry]').length }; });
+      assert(win.trimmed > 0 && win.n < 50, 'framed page draws a windowed entry set: ' + JSON.stringify(win));
     }
     const box = await frame.locator('#convo').boundingBox();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -79,7 +83,9 @@ const offOf = (key) => {
       assert(before.seen.length === 2, `cycle ${cycle}: two entries in view: ${JSON.stringify(before)}`);
       if (wbOnly) {
         // The scenario holds: the top laid-out row is a cluster header, with
-        // more than 32 hidden rows before the next laid-out one.
+        // more than 32 hidden rows before the next laid-out one. Cycle 1 sits
+        // on the 24-row window (no long run yet); from cycle 2 the run spans
+        // the boundary of the page that landed in cycle 1.
         const run = await frame.evaluate(() => {
           const kids = Array.from(document.querySelector('#convo .centries').children);
           const i = kids.findIndex(k => k.getBoundingClientRect().height > 0);
@@ -87,7 +93,7 @@ const offOf = (key) => {
           for (let j = i + 1; j < kids.length && !kids[j].getBoundingClientRect().height; j++) hidden++;
           return { header: kids[i] && kids[i].classList.contains('wb-turn-cluster'), hidden };
         });
-        assert(run.header && run.hidden > 32, `cycle ${cycle}: no cluster header over a long hidden run: ${JSON.stringify(run)}`);
+        assert(cycle < 2 || (run.header && run.hidden > 32), `cycle ${cycle}: no cluster header over a long hidden run: ${JSON.stringify(run)}`);
       }
       // 1. The page lands with no input: the reader's row stays put.
       await held.continue();
