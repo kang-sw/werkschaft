@@ -94,6 +94,14 @@
     // A touch/pen lift fires pointerup, pointerout and pointerleave before that
     // click, so none of them may disarm the press.
     const isLift = event => !!event?.pointerType && event.pointerType !== "mouse";
+    const stamp = e => e.timeStamp ?? performance.now(), drift = (e, d) => Math.hypot(e.clientX - d.x, e.clientY - d.y);
+    // Touch adjustment moves only the click: the press's own pointer drifting
+    // >6px is a drag. A release refreshes the press's short lifetime.
+    function trackDown(event, up) {
+      const d = bodyDown;
+      if (!d || (d.id != null && event.pointerId !== d.id)) return;
+      if (drift(event, d) > 6) bodyDown = null; else if (up) d.at = stamp(event);
+    }
     function setBodyHit(on, keepDown) {
       if (!on && !keepDown) bodyDown = null;
       const next = on ? "1" : "0";
@@ -682,6 +690,7 @@
         S.cursor.x = event.clientX;
         S.cursor.y = event.clientY;
         trackVrmPointerMove(event);
+        trackDown(event);
         setCompanionHover(isCompanionTarget(event.target) || isPointInCompanionSlot(event.clientX, event.clientY));
         if (deps.isVrm() && S.vrmRailVisible) {
           const area = syncBodyHit(event.clientX, event.clientY, event.target);
@@ -701,7 +710,7 @@
         syncBodyHit(event.clientX, event.clientY, event.target);
         // A tap on the body itself is armed too: its lift drops the hover, so
         // the click may land on the row beneath instead of the body.
-        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY };
+        if (lastBodyHit === "1" && (isLift(event) || !isCompanionTarget(event.target))) bodyDown = { x: event.clientX, y: event.clientY, lift: isLift(event), id: event.pointerId, at: stamp(event) };
       }, { ...S.options, capture: true, passive: true });
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
@@ -709,19 +718,25 @@
       S.doc.addEventListener("click", event => {
         const down = bodyDown;
         bodyDown = null;
-        if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
-        if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
-        if (hitTestVrmPoint(event.clientX, event.clientY) !== "character") return;
+        // A keyboard click (detail 0) or a stale press is never the body's.
+        if (!down || event.detail === 0 || stamp(event) - down.at > 600 || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
+        // Touch adjustment snaps a tap's click onto a nearby rail control's
+        // center, so a lift is judged at its press; a mouse >6px is a drag.
+        if (drift(event, down) > (down.lift ? 48 : 6)) return;
+        const x = down.lift ? down.x : event.clientX, y = down.lift ? down.y : event.clientY;
+        if (hitTestVrmPoint(x, y) !== "character") return;
         event.preventDefault();
         event.stopPropagation();
-        activateBody(event.clientX, event.clientY);
+        activateBody(x, y);
       }, { ...S.options, capture: true });
       // A touch has no hover to leave: release the silhouette on lift so the
       // next swipe over it scrolls #rlist (the tap's click still routes).
       S.doc.addEventListener("pointerup", event => {
         finishVrmPointerUp(event);
+        trackDown(event, true);
         if (isLift(event)) setBodyHit(false, true);
       }, { ...S.options, passive: true });
+      S.doc.addEventListener("contextmenu", () => { bodyDown = null; }, S.options);
       S.doc.addEventListener("pointercancel", event => {
         cancelVrmPointer(event);
         if (isLift(event)) setBodyHit(false);
