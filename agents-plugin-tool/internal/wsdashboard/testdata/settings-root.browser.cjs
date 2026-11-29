@@ -186,19 +186,27 @@ const [base, emptyBase] = process.argv.slice(2);
     // Footer matrix: three labels never clip at any width in any locale, and the
     // in-page .rfoot (unframed pages) wraps instead of truncating at 220-360px.
     const L = { en: ['Home', 'Werkschaft settings', 'UI settings'], ko: ['홈', 'Werkschaft 설정', 'UI 설정'], de: ['Startseite', 'Werkschaft-Einstellungen', 'UI-Einstellungen'] };
-    for (const lang of ['en', 'ko', 'de']) {
+    L.fr = ['Accueil', 'Paramètres de Werkschaft', "Paramètres de l'UI"];
+    for (const lang of ['en', 'ko', 'de', 'fr']) {
       await context.addCookies([{ name: 'ws_dashboard_lang', value: lang, url: base }]);
       const mp = await context.newPage();
       await mp.setViewportSize({ width: 1700, height: 800 });
       await mp.goto(base + '/');
       await mp.locator('#slot-bot-left .bot-lbl').first().waitFor({ state: 'attached' });
+      // The real (wide) usage pill, not the empty placeholder, must be loaded.
+      await mp.locator('.usage-number').first().waitFor({ state: 'attached' });
       assert.equal(await mp.locator('html').getAttribute('data-lang'), lang);
       const labels = await mp.locator('#slot-bot-left .bot-btn').evaluateAll(els => els.map(e => e.getAttribute('aria-label')));
       assert.equal(labels.length, 3);
-      if (lang !== 'de') assert.deepEqual(labels, L[lang]);
-      for (const w of [560, 700, 900, 1700]) {
+      assert.deepEqual(labels, L[lang]);
+      for (const [talert, w] of [false, true].flatMap(t => [360, 560, 601, 640, 700, 900, 1100, 1700].filter(w => !(t && w === 360)).map(w => [t, w]))) {
         await mp.setViewportSize({ width: w, height: 800 });
-        await mp.waitForTimeout(150);
+        await mp.evaluate(show => {
+          const a = document.querySelector('#shell-bottom .talert');
+          a.textContent = show ? 'Quota nearly exhausted for the current plan window' : '';
+          a.hidden = !show;
+        }, talert);
+        await mp.waitForTimeout(250);
         const m = await mp.evaluate(() => {
           const bar = document.getElementById('shell-bottom'), left = document.getElementById('slot-bot-left'), bb = bar.getBoundingClientRect(), lb = left.getBoundingClientRect();
           const btns = [...left.querySelectorAll('.bot-btn')].map(b => {
@@ -206,11 +214,18 @@ const [base, emptyBase] = process.argv.slice(2);
             return { visible: lv, clipped: r.left < lb.left - .5 || r.right > lb.right + .5 || b.scrollWidth > b.clientWidth + 1, h: r.height };
           });
           const tog = document.querySelector('#shell-bottom .usage-toggle'), tr = tog && tog.getBoundingClientRect();
-          return { btns, leftOverflow: left.scrollWidth > left.clientWidth + 1, barOverflow: bar.scrollWidth > bar.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, barInside: bb.left >= -.5 && bb.right <= innerWidth + .5, toggleOverlap: !!(tr && tr.width > 0 && tr.left < lb.right - .5) };
+          const right = document.getElementById('slot-bot-right'), rr = right.getBoundingClientRect();
+          const inside = r => r.width > 0 && r.left >= rr.left - .5 && r.right <= rr.right + .5;
+          const rightKids = [...right.children].filter(e => getComputedStyle(e).display !== 'none').map(e => ({ cls: e.className, ok: inside(e.getBoundingClientRect()) }));
+          const al = document.querySelector('#shell-bottom .talert');
+          return { btns, rightKids, togInRight: !!(tog && right.contains(tog) && inside(tr)), alertShown: getComputedStyle(al).display !== 'none', rightWidth: rr.width, leftOverflow: left.scrollWidth > left.clientWidth + 1, barOverflow: bar.scrollWidth > bar.clientWidth + 1, pageOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth, barInside: bb.left >= -.5 && bb.right <= innerWidth + .5, toggleOverlap: !!(tr && tr.width > 0 && tr.left < lb.right - .5) };
         });
-        const tag = `${lang}@${w}`;
+        const tag = `${lang}@${w}${talert ? '+talert' : ''}`;
+        assert.equal(m.alertShown, talert, `${tag}: #talert visibility is as set`);
         assert.equal(m.leftOverflow || m.barOverflow || m.pageOverflow, false, `${tag}: no horizontal overflow`);
         assert.equal(m.toggleOverlap, false, `${tag}: usage pill does not overlap the footer buttons`);
+        assert.equal(m.togInRight, true, `${tag}: usage toggle has width and sits inside #slot-bot-right (${m.rightWidth}px)`);
+        for (const k of m.rightKids) assert.equal(k.ok, true, `${tag}: #slot-bot-right child ${k.cls} is not clipped`);
         for (const [i, b] of m.btns.entries()) {
           assert.equal(b.clipped, false, `${tag}: footer button ${i} is not clipped`);
           assert.equal(b.visible, w > 600, `${tag}: footer button ${i} label ${w > 600 ? 'shows' : 'collapses to its icon'}`);
@@ -233,14 +248,14 @@ const [base, emptyBase] = process.argv.slice(2);
             probe.textContent = b.getAttribute('aria-label');
             const cs = getComputedStyle(b);
             const need = probe.getBoundingClientRect().width + 14 + parseFloat(cs.columnGap || 6) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight);
-            return { need: Math.ceil(need), width: b.getBoundingClientRect().width, shown: cs.display !== 'none' };
+            return { need: Math.ceil(need), width: b.getBoundingClientRect().width, shown: cs.display !== 'none', clipped: b.scrollWidth > b.clientWidth };
           });
           const res = { out, footOverflow: foot.scrollWidth > foot.clientWidth + 1, railWidth: aside.getBoundingClientRect().width };
           aside.remove(); probe.remove();
           return res;
         }, { w, labels: L[lang] });
         assert.equal(r.footOverflow, false, `${lang}: .rfoot at ${w}px does not overflow`);
-        for (const b of r.out) assert.ok(b.width >= b.need - 8, `${lang}: .rfoot label fits at ${w}px (${JSON.stringify(b)})`);
+        for (const b of r.out) assert.ok(b.shown && !b.clipped && b.width >= b.need - 1, `${lang}: .rfoot label fits at ${w}px (${JSON.stringify(b)})`);
       }
       await mp.close();
     }

@@ -84,6 +84,7 @@ func TestIdeShellPhase2AssetsAndUnframedFallback(t *testing.T) {
 		// Side cells size to content while #talert is hidden so the usage pill can
 		// use the free middle space; a visible #talert restores symmetric 1fr columns.
 		"grid-template-columns: minmax(max-content, auto) minmax(0, 1fr) minmax(0, auto);",
+		"@media (max-width: 600px), (min-width: 1100px) {",
 		".shell-bottom:has(.talert:not([hidden])) {",
 		"grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(0, 1fr);",
 		"z-index: 46;",
