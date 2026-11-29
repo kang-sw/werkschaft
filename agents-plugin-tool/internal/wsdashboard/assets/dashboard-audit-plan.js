@@ -28,9 +28,22 @@
     return sub === "system_prompt" || sub === "session_start" || sub === "init" || sub === "system:init" || sub.indexOf("system_prompt") >= 0;
   }
 
+  // A sort or plan pass parses the same stamps again and again: parsed values
+  // are kept by raw string (bounded) and handed out as copies.
+  var auParseCache = new Map();
   function auParseRFC3339Ns(raw) {
     if (typeof raw !== "string" || !raw) return null;
-    var m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw.trim());
+    var hit = auParseCache.get(raw);
+    if (hit === undefined) {
+      hit = auParseRFC3339NsRaw(raw);
+      if (auParseCache.size >= 8192) auParseCache.clear();
+      auParseCache.set(raw, hit);
+    }
+    return hit ? { ms: hit.ms, ns: hit.ns } : null;
+  }
+
+  function auParseRFC3339NsRaw(raw) {
+    var m =/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/.exec(raw.trim());
     if (!m) return null;
     var frac = (m[7] || "") + "000000000";
     var msPart = Number(frac.slice(0, 3));
