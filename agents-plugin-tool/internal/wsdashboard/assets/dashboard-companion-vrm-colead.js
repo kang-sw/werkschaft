@@ -62,6 +62,7 @@
     let breakoutActive = false, breakoutMode = "docked";
     const sentinelDurations = Object.create(null);
     let typingWeight = 1.0, glanceWeight = 0.0, sleepyWeight = 0.0, reactionWeight = 0.0, workingWeight = 0.0, swapWeight = 0.0, dizzyWeight = 0.0;
+    let keyboardW = 1;
 
     function readWallMs() {
       if (typeof performance !== "undefined" && typeof performance.now === "function") {
@@ -593,6 +594,9 @@
       const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, duckWeight) * baseVisH * DUCK_DROP, duckDz: -duckWeight * baseScale * 0.15 });
       breakoutMode = br.mode;
       breakoutActive = br.active;
+      // Seated hands stay on the desk through pauses between keystrokes.
+      const awayFromDesk = Math.max(phoneHoldWeight, annoyedTapWeight, sleepyWeight, dizzyWeight, knockJoltWeight, swapWeight, br.active ? 1 : 0);
+      keyboardW = damp(keyboardW, 1 - awayFromDesk, 12, dt);
 
       // Critically damped spring follower for head yaw/pitch/roll (snapped on forced beats).
       const headGoal = { yaw: wantHeadYaw, pitch: wantHeadPitch, roll: extraHeadRoll };
@@ -670,6 +674,7 @@
         beat: activeMode, mode: activeMode, activeSentinel, activity, boneTargets,
         eyeYaw, eyePitch, eyeState, exprOverlay, screenGlow: props.getMetrics().screenGlow,
         typing: typingWeight > 0.35, glanceUp: glanceWeight > 0.35,
+        keyboardW,
         swapActive: inSwap, swapProgress, dizzyActive: inAnyDizzy, dizzyFxAlpha, dizzyTime,
         actionFxKind, actionFxAlpha, breakoutActive, breakoutMode, breakout: br,
         mood: moodProfile.mood,
@@ -1033,6 +1038,7 @@
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld, getPhoneScreenWorld: props.getPhoneScreenWorld,
+      readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
     };
