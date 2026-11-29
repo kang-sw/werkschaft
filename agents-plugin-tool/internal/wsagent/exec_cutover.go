@@ -8,6 +8,7 @@
 package wsagent
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -113,6 +114,9 @@ func (c *conv) execCutoverFor(rec Record, def Profile, in execCutoverInputs) (bo
 		// ws-mcp lists the exec tools only over open hosted jobs: a store
 		// that failed to open, or one the daemon has not bound yet, would
 		// leave the process with neither its shell nor exec.shell.
+		if c.r.execUnbound() {
+			return false, "the daemon's hosted exec jobs are not bound yet"
+		}
 		return false, "the daemon's hosted exec jobs are not open"
 	}
 	if !rec.Lead {
@@ -217,6 +221,32 @@ func (c *conv) rolloutResolver(rec Record) wsconfig.Resolver {
 	}
 	reader, _ := c.r.opts.Keys.(wsconfig.SessionReader)
 	return wsconfig.NewResolver(cfg, nil, reader, nil)
+}
+
+// errExecNotBound refuses a fresh process start before the daemon bound its
+// hosted exec jobs (BindExecJobs): the start would decide its cutover with
+// no jobs known and record "no cutover", which every later rejoin restores,
+// so the session would keep its native tools for good (a process that
+// rejoined the daemon's start and restarted in that window). Retryable:
+// BindExecJobs has every conversation reconsider its restart.
+var errExecNotBound = errors.New("the daemon's hosted exec jobs are not bound yet; retry once it has started")
+
+// execUnbound reports whether a runner that expects hosted exec jobs
+// (ExpectExecJobs) has not bound them yet.
+func (r *Runner) execUnbound() bool {
+	return r.exec.deferred.Load() && !r.exec.bound.Load()
+}
+
+// execNotBound refuses a fresh start of the session rec describes while the
+// jobs are unbound, when that session runs, or ran, under the cutover
+// (Record.ExecCutoverHolder): only its start would lose it. A session that
+// never had the cutover starts as before, with its native tools, and a
+// rejoin (attach) keeps its recorded cutover and never asks.
+func (c *conv) execNotBound(rec Record) error {
+	if rec.ExecCutoverHolder != "" && c.r.execUnbound() {
+		return errExecNotBound
+	}
+	return nil
 }
 
 // decideExecCutover settles a new process start's cutover into spec and

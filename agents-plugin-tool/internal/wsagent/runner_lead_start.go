@@ -24,6 +24,11 @@ func (c *conv) startLead(rec Record, def Profile, attach bool) error {
 	if durable && attach {
 		return errors.New("a durable lead cannot attach to a holder")
 	}
+	if !attach {
+		if err := c.execNotBound(rec); err != nil {
+			return err
+		}
+	}
 	c.loadCompaction()
 	c.loadModelWait()
 	// Each agy process writes its own worker log: locate it afresh.
