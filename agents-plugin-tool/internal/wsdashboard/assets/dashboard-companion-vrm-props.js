@@ -203,7 +203,13 @@
     const gripAxisX = hasQuat ? new THREE.Vector3() : null;
     const gripAxisY = hasQuat ? new THREE.Vector3() : null;
     const gripAxisZ = hasQuat ? new THREE.Vector3() : null;
-    const palmGrip = { mode: "none", side: "left", weight: 0, screenFacing: 0, normal: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 }, phoneUpDot: 0 };
+    // origin/axisX/axisY/axisZ: live (post-blend) phone frame; screenDepth/halfW/halfH:
+    // scaled screen plate (models: 0.194 x 0.374 at local z 0.0145) for the tap IK.
+    const palmGrip = {
+      mode: "none", side: "left", weight: 0, screenFacing: 0, normal: { x: 0, y: 0, z: 0 }, center: { x: 0, y: 0, z: 0 }, phoneUpDot: 0,
+      origin: { x: 0, y: 0, z: 0 }, axisX: { x: 1, y: 0, z: 0 }, axisY: { x: 0, y: 1, z: 0 }, axisZ: { x: 0, y: 0, z: 1 }, screenDepth: 0, halfW: 0, halfH: 0
+    };
+    const putXYZ = (o, v) => { o.x = v.x; o.y = v.y; o.z = v.z; };
 
     function canBuild3DProp() {
       return !!(
@@ -499,6 +505,12 @@
         palmGrip.normal.x = pz.x; palmGrip.normal.y = pz.y; palmGrip.normal.z = pz.z;
         palmGrip.center.x = cx; palmGrip.center.y = cy; palmGrip.center.z = cz;
         palmGrip.phoneUpDot = py.y;
+        const pq = phoneGroup.quaternion, ps = phoneGroup.scale.x || baseScale;
+        putXYZ(palmGrip.origin, phoneGroup.position);
+        putXYZ(palmGrip.axisX, gripAxisX.set(1, 0, 0).applyQuaternion(pq));
+        putXYZ(palmGrip.axisY, gripAxisX.set(0, 1, 0).applyQuaternion(pq));
+        putXYZ(palmGrip.axisZ, gripAxisX.set(0, 0, 1).applyQuaternion(pq));
+        palmGrip.screenDepth = 0.0145 * ps; palmGrip.halfW = 0.097 * ps; palmGrip.halfH = 0.187 * ps;
         if (probe.hasHead) {
           const hx = probe.head.x - cx, hy = probe.head.y - cy, hz = probe.head.z - cz;
           const hl = Math.hypot(hx, hy, hz) || 1;

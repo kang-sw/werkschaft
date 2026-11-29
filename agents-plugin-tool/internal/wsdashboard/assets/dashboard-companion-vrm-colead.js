@@ -115,6 +115,13 @@
       const input = typeof palmProbeOrHandPos === "function" ? (phoneHoldWeight > 0.01 ? palmProbeOrHandPos() : null) : palmProbeOrHandPos;
       props.syncPhoneToHand(input, phoneHoldWeight);
     }
+    // Phone-typing right index: closed-loop quaternion IK over the FK pose (vrm-phone-tap.js).
+    let tapArm = null;
+    function applyArmIK(vrm, THREE, dt) {
+      if (!tapArm && (phoneTypingWeight < 0.002 || !C.vrmPhoneTap?.createPhoneTapArm)) return false;
+      tapArm ||= C.vrmPhoneTap.createPhoneTapArm(THREE);
+      return !!tapArm?.apply(vrm, props.getMetrics().palmGrip, phoneTypingWeight, dt);
+    }
 
     function advanceRhythm(dt, activity, hovered) {
       if (activity !== lastActivity) {
@@ -1016,12 +1023,13 @@
         laptopTopViewportPct: Number(pm.lidTopViewportPct.toFixed(2)),
         chinViewportPct: Number(pm.chinViewportPct.toFixed(2)),
         headViewportPct: Number(pm.headViewportPct.toFixed(2)),
-        palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) }
+        palmGrip: { mode: pm.palmGrip.mode, side: pm.palmGrip.side, weight: Number(pm.palmGrip.weight.toFixed(3)), screenFacing: Number(pm.palmGrip.screenFacing.toFixed(3)), phoneUpDot: Number(pm.palmGrip.phoneUpDot.toFixed(3)) },
+        phoneTap: tapArm ? { ...tapArm.stats } : null
       };
     }
 
     return {
-      layoutProp, step, syncPhoneToHand, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
+      layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
