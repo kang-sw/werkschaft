@@ -50,12 +50,14 @@ type fsWriteResult struct {
 // fsWriteSession runs the request-level part of the write routes' gate and
 // returns the session's project root. On a refusal it has answered.
 func (d *Daemon) fsWriteSession(w http.ResponseWriter, r *http.Request, replyID string) (string, bool) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return "", false
-	}
+	// Anyone off this machine gets 404 whatever the method, so the routes'
+	// existence shows to no LAN peer.
 	if !localViewer(r) {
 		http.NotFound(w, r)
+		return "", false
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return "", false
 	}
 	if !sameOrigin(r) || crossSiteFetch(r) {
@@ -87,13 +89,24 @@ func fsWriteRoot(w http.ResponseWriter, deny *denySet, project, raw string) (str
 	return root, ok
 }
 
-// fsWriteDest is writeDest answering its refusal.
-func fsWriteDest(w http.ResponseWriter, deny *denySet, root, dest string) (string, bool) {
+// fsWriteDest is writeDest answering its refusal, with the write's startup
+// location guard (persistGuard). Before it, deny learns the denied paths'
+// spellings under root (aliasRoots), for every string check the write's
+// entries take.
+func fsWriteDest(w http.ResponseWriter, deny *denySet, root, dest string) (string, *persistGuard, bool) {
+	roots := writeRoots(root)
+	deny.aliasRoots(roots)
 	real, ok := writeDest(deny, root, dest)
 	if !ok {
 		http.Error(w, "dest must name a folder inside the root, outside .git", http.StatusBadRequest)
+		return "", nil, false
 	}
-	return real, ok
+	guard := newPersistGuard(deny.homeDirs(), append(roots, real)...)
+	if guard.blocks(real, false) {
+		http.Error(w, errWritePersist.Error(), http.StatusBadRequest)
+		return "", nil, false
+	}
+	return real, guard, true
 }
 
 // writeStatus is the status a refusal of err answers.
@@ -102,8 +115,10 @@ func writeStatus(err error) int {
 	switch {
 	case errors.Is(err, errWriteTooLarge), errors.As(err, &tooBig):
 		return http.StatusRequestEntityTooLarge
-	case errors.Is(err, errWriteGit), errors.Is(err, errWriteDenied), errors.Is(err, errWriteLinks):
+	case errors.Is(err, errWriteGit), errors.Is(err, errWriteDenied), errors.Is(err, errWriteLinks), errors.Is(err, errWritePersist):
 		return http.StatusBadRequest
+	case errors.Is(err, errWriteChanged):
+		return http.StatusConflict
 	}
 	return http.StatusInternalServerError
 }
@@ -136,7 +151,7 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 	if !ok {
 		return
 	}
-	dest, ok := fsWriteDest(w, deny, root, req.Dest)
+	dest, guard, ok := fsWriteDest(w, deny, root, req.Dest)
 	if !ok {
 		return
 	}
@@ -145,11 +160,20 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 		http.Error(w, "every path must name an entry inside the root, outside .git", http.StatusBadRequest)
 		return
 	}
+	ctx := r.Context()
 	var res fsWriteResult
 	plans := make([]*copyPlan, len(srcs))
 	budget := fsWriteMaxEntries
 	var bytes int64
 	for i, s := range srcs {
+		// The name checked is the one asked for: a " (n)" name, taken only
+		// at the write, may differ, which errs on the safe side. A moved
+		// folder is never walked, so it may not be a folder above a startup
+		// location either.
+		if guard.blocks(filepath.Join(dest, s.name), move && s.dir && !s.link) {
+			http.Error(w, errWritePersist.Error(), http.StatusBadRequest)
+			return
+		}
 		// What would contain dest: the entry a move renames (a link moves as
 		// itself), the folder a copy reads.
 		self := s.real
@@ -177,11 +201,17 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 				return
 			}
 			bytes += info.Size()
-		} else if err := plans[i].walk(deny, s.real, "", &budget); err != nil {
+		} else if err := plans[i].walk(ctx, deny, s.real, "", &budget); err != nil {
 			http.Error(w, writeCause(err).Error(), writeStatus(err))
 			return
 		} else {
 			bytes += plans[i].bytes
+		}
+		for _, it := range plans[i].items {
+			if guard.blocks(filepath.Join(dest, s.name, it.rel), false) {
+				http.Error(w, errWritePersist.Error(), http.StatusBadRequest)
+				return
+			}
 		}
 		if bytes > fsWriteMaxBytes {
 			http.Error(w, errWriteTooLarge.Error(), http.StatusRequestEntityTooLarge)
@@ -190,15 +220,16 @@ func (d *Daemon) handleFSWrite(w http.ResponseWriter, r *http.Request, replyID s
 	}
 	for i, s := range srcs {
 		var created string
-		var err error
-		if move {
-			if sameFolder(filepath.Dir(s.entry), dest) {
-				res.Unchanged++
-				continue
-			}
-			created, err = runMove(deny, s, dest)
-		} else {
-			created, err = runCopy(s, plans[i], dest)
+		err := ctx.Err()
+		switch {
+		case err != nil:
+		case move && sameFolder(filepath.Dir(s.entry), dest):
+			res.Unchanged++
+			continue
+		case move:
+			created, err = runMove(ctx, deny, s, dest)
+		default:
+			created, err = runCopy(ctx, deny, s, plans[i], dest, false)
 			res.Skipped += plans[i].skipped
 		}
 		if err != nil {

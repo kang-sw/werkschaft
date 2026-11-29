@@ -31,7 +31,7 @@
     if (!h.post || !values.length) return;
     // The explorer's own clipboard holds the copy too, for its paste.
     if (writable() && window.WsFilesDnd && window.WsFilesDnd.setClip) { window.WsFilesDnd.setClip("copy", writeKey(), values.map(function (s) { return s.path; })); paintCut(); }
-    h.post("fs/clipboard-copy", { paths: values.map(function (s) { return s.path; }), root: rootAbs }, function (ok, v) {
+    osClip(values.map(function (s) { return s.path; }), function (ok, v) {
       toast(ok ? wsTn("js.files.clipboard.copied", values.length) : wsT("js.files.clipboard.failed", v));
     });
   }

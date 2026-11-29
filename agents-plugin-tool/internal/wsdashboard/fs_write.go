@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -26,16 +27,24 @@ import (
 //     holds one or a moved folder with a .git entry of its own.
 //   - Every source and the target folder lie inside the browsing root
 //     lexically and once resolved through every symlink (containedEntry),
-//     and pass the sensitive-path denylist (denySet.localPath). A copy never
-//     follows a symlink below the entries the request names: such links and
-//     special files are skipped and counted.
+//     and pass the sensitive-path denylist (denySet.localPath) for the very
+//     path the write uses. Below a copied folder each entry passes it too:
+//     by string under the root as written and as resolved (aliasRoots), and
+//     by identity (denySet.opened), so a hardlink of a credential or an
+//     aliased spelling of a denied folder is refused. A copy never follows
+//     a symlink below the entries the request names: such links and special
+//     files are skipped and counted. A file is read only through a handle
+//     that is still the regular file the plan saw (openPlanned).
+//   - Nothing is written into an OS autostart or shell startup location
+//     (persistGuard, fs_write_guard.go), whatever the root.
 //   - A folder never goes into itself or below itself, decided by file
 //     identity up the target's ancestors, so a differently cased or linked
 //     spelling cannot hide it.
 //   - A request is validated whole before anything is written, and an entry
 //     whose copy fails part way is removed again: only what the request
 //     created is ever removed. A move removes its source only after a
-//     cross-device copy of it completed.
+//     cross-device copy of it completed, and then only the entries copied
+//     (removePlanned).
 //
 // An entry from outside the browsing root (a file dropped from the OS file
 // manager, or pasted) arrives by upload, as bytes: no route takes a host path
@@ -145,6 +154,7 @@ type writeSource struct {
 	real  string // the entry resolved through every link
 	link  bool   // entry is a symlink
 	dir   bool   // real is a folder
+	info  fs.FileInfo
 }
 
 // writeSources checks every path of paths under root as the package comment
@@ -174,7 +184,9 @@ func writeSources(deny *denySet, root string, paths []string) ([]writeSource, bo
 		if !ok {
 			return nil, false
 		}
-		if _, _, ok := deny.localPath(root, p); !ok || deny.lexical(entry) {
+		// The denylist checks the path the write uses (root joined with rel,
+		// absolute, so no "~/" expansion can make it check another).
+		if _, _, ok := deny.localPath(root, filepath.Join(filepath.Clean(root), rel)); !ok || deny.lexical(entry) {
 			return nil, false
 		}
 		info, err := os.Stat(real)
@@ -185,7 +197,7 @@ func writeSources(deny *denySet, root string, paths []string) ([]writeSource, bo
 			continue
 		}
 		seen[entry] = true
-		out = append(out, writeSource{name: name, entry: entry, real: real, link: li.Mode()&fs.ModeSymlink != 0, dir: info.IsDir()})
+		out = append(out, writeSource{name: name, entry: entry, real: real, link: li.Mode()&fs.ModeSymlink != 0, dir: info.IsDir(), info: info})
 	}
 	return out, true
 }
@@ -203,9 +215,14 @@ func writeDest(deny *denySet, root, dest string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	named := dest
-	if named == "" {
-		named = "."
+	// As writeSources: the denylist checks the folder written, absolute.
+	named := filepath.Clean(root)
+	if dest != "" {
+		rel, ok := relativeInside(root, dest)
+		if !ok {
+			return "", false
+		}
+		named = filepath.Join(named, rel)
 	}
 	if _, _, ok := deny.localPath(root, named); !ok {
 		return "", false
@@ -262,11 +279,12 @@ func hasGitChild(dir string) (bool, error) {
 	return false, nil
 }
 
-// copyItem is one entry below a copied folder.
+// copyItem is one entry below a copied folder, and its identity as the plan
+// found it.
 type copyItem struct {
 	rel  string
 	dir  bool
-	mode fs.FileMode
+	info fs.FileInfo
 }
 
 // copyPlan is what copying one folder creates, found before anything is
@@ -279,14 +297,18 @@ type copyPlan struct {
 }
 
 // walk adds the entries below src's rel to p. It refuses a .git entry and a
-// denied path, and stops at the request's bounds; entries already counted
-// by other plans of the request come in through budget.
-func (p *copyPlan) walk(deny *denySet, src, rel string, budget *int) error {
+// denied path, by string and by identity, and stops at the request's bounds
+// or once ctx is done; entries already counted by other plans of the
+// request come in through budget.
+func (p *copyPlan) walk(ctx context.Context, deny *denySet, src, rel string, budget *int) error {
 	ents, err := os.ReadDir(filepath.Join(src, rel))
 	if err != nil {
 		return err
 	}
 	for _, e := range ents {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		child := filepath.Join(rel, e.Name())
 		if gitSegment(e.Name()) {
 			return errWriteGit
@@ -303,12 +325,15 @@ func (p *copyPlan) walk(deny *denySet, src, rel string, budget *int) error {
 		if err != nil {
 			return err
 		}
+		if deny.opened(info) {
+			return errWriteDenied
+		}
 		if *budget--; *budget < 0 {
 			return errWriteTooLarge
 		}
-		p.items = append(p.items, copyItem{rel: child, dir: t.IsDir(), mode: info.Mode()})
+		p.items = append(p.items, copyItem{rel: child, dir: t.IsDir(), info: info})
 		if t.IsDir() {
-			if err := p.walk(deny, src, child, budget); err != nil {
+			if err := p.walk(ctx, deny, src, child, budget); err != nil {
 				return err
 			}
 			continue
@@ -323,28 +348,15 @@ func (p *copyPlan) walk(deny *denySet, src, rel string, budget *int) error {
 func dirPerm(m fs.FileMode) fs.FileMode  { return m.Perm() | 0o700 }
 func filePerm(m fs.FileMode) fs.FileMode { return m.Perm() | 0o600 }
 
-// openRegular opens from for reading, refusing anything but a regular file.
-func openRegular(from string) (*os.File, os.FileInfo, error) {
-	in, err := os.Open(from)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := in.Stat()
-	if err == nil && !info.Mode().IsRegular() {
-		err = errWriteIrregular
-	}
-	if err != nil {
-		in.Close()
-		return nil, nil, err
-	}
-	return in, info, nil
-}
-
-// fillFile copies in to out, closes out, and removes path on failure.
-func fillFile(out *os.File, path string, in io.Reader) error {
-	_, err := io.Copy(out, in)
+// fillFile copies in to out, closes out, gives it keep's modification time
+// when keep is set, and removes path on failure.
+func fillFile(ctx context.Context, out *os.File, path string, in io.Reader, keep fs.FileInfo) error {
+	_, err := copyCtx(ctx, out, in)
 	if cerr := out.Close(); err == nil {
 		err = cerr
+	}
+	if err == nil && keep != nil {
+		err = os.Chtimes(path, keep.ModTime(), keep.ModTime())
 	}
 	if err != nil {
 		os.Remove(path)
@@ -354,10 +366,11 @@ func fillFile(out *os.File, path string, in io.Reader) error {
 
 // runCopy copies src into the folder dest under its own name or the first
 // free suffixed one, following plan for a folder, and returns the entry it
-// created. A failed copy removes what it created.
-func runCopy(src writeSource, plan *copyPlan, dest string) (string, error) {
+// created. A failed or cancelled copy removes what it created. keepTimes
+// keeps each file's modification time (a move's copy).
+func runCopy(ctx context.Context, deny *denySet, src writeSource, plan *copyPlan, dest string, keepTimes bool) (string, error) {
 	if !src.dir {
-		in, info, err := openRegular(src.real)
+		in, info, err := openPlanned(deny, src.real, src.info)
 		if err != nil {
 			return "", err
 		}
@@ -366,7 +379,10 @@ func runCopy(src writeSource, plan *copyPlan, dest string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return path, fillFile(out, path, in)
+		if !keepTimes {
+			info = nil
+		}
+		return path, fillFile(ctx, out, path, in, info)
 	}
 	info, err := os.Stat(src.real)
 	if err != nil {
@@ -378,10 +394,10 @@ func runCopy(src writeSource, plan *copyPlan, dest string) (string, error) {
 	}
 	for _, it := range plan.items {
 		to := filepath.Join(top, it.rel)
-		if it.dir {
-			err = os.Mkdir(to, dirPerm(it.mode))
-		} else {
-			err = copyFile(filepath.Join(src.real, it.rel), to, it.mode)
+		if err = ctx.Err(); err == nil && it.dir {
+			err = os.Mkdir(to, dirPerm(it.info.Mode()))
+		} else if err == nil {
+			err = copyFile(ctx, deny, filepath.Join(src.real, it.rel), to, it.info, keepTimes)
 		}
 		if err != nil {
 			os.RemoveAll(top)
@@ -391,24 +407,28 @@ func runCopy(src writeSource, plan *copyPlan, dest string) (string, error) {
 	return top, nil
 }
 
-// copyFile copies the regular file from to the new file to.
-func copyFile(from, to string, mode fs.FileMode) error {
-	in, _, err := openRegular(from)
+// copyFile copies the regular file from, still the file planned describes,
+// to the new file to.
+func copyFile(ctx context.Context, deny *denySet, from, to string, planned fs.FileInfo, keepTimes bool) error {
+	in, info, err := openPlanned(deny, from, planned)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm(mode))
+	out, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, filePerm(info.Mode()))
 	if err != nil {
 		return err
 	}
-	return fillFile(out, to, in)
+	if !keepTimes {
+		info = nil
+	}
+	return fillFile(ctx, out, to, in, info)
 }
 
 // runMove moves src into the folder dest under its own name or the first
 // free suffixed one: a rename that never replaces, or across devices a
-// complete copy followed by the source's removal.
-func runMove(deny *denySet, src writeSource, dest string) (string, error) {
+// complete copy followed by the removal of what it copied.
+func runMove(ctx context.Context, deny *denySet, src writeSource, dest string) (string, error) {
 	path, err := allocate(dest, src.name, src.dir && !src.link, func(p string) error { return renameNoReplace(src.entry, p) })
 	if err == nil || !crossDevice(err) {
 		return path, err
@@ -421,18 +441,21 @@ func runMove(deny *denySet, src writeSource, dest string) (string, error) {
 	plan := &copyPlan{}
 	if src.dir {
 		budget := fsWriteMaxEntries
-		if err := plan.walk(deny, src.entry, "", &budget); err != nil {
+		if err := plan.walk(ctx, deny, src.entry, "", &budget); err != nil {
 			return "", err
 		}
 		if plan.skipped > 0 {
 			return "", errWriteLinks
 		}
 	}
-	created, err := runCopy(moved, plan, dest)
+	created, err := runCopy(ctx, deny, moved, plan, dest, true)
 	if err != nil {
 		return "", err
 	}
-	if err := os.RemoveAll(src.entry); err != nil {
+	if err := removePlanned(src.entry, src.info, plan); err != nil {
+		if errors.Is(err, errWriteKept) {
+			return created, err
+		}
 		return created, fmt.Errorf("copied, but the original could not be removed: %w", err)
 	}
 	return created, nil

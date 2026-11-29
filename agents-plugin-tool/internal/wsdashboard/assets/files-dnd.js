@@ -40,8 +40,9 @@
 
   // The drag an explorer row started, for an explorer's own drop (a move):
   // {key, paths}, key naming the explorer's session and root, paths relative
-  // to that root. A DOM drag holds it until its dragend; a native drag (below)
-  // as long as its paths.
+  // to that root. A DOM drag holds it until its dragend, with mime, the
+  // PATHS_MIME text it carries, which its drop must carry too (dropMatches);
+  // a native drag (below) as long as its paths.
   var domDrag = null;
 
   // start fills ev.dataTransfer for a drag of items, each {path, name, dir}
@@ -52,10 +53,10 @@
   function start(ev, items, download, internal) {
     var dt = ev && ev.dataTransfer;
     if (!dt || !items || !items.length) return false;
-    var paths = items.map(function (it) { return it.path; });
-    domDrag = internal || null;
+    var paths = items.map(function (it) { return it.path; }), mime = JSON.stringify(paths);
+    domDrag = internal ? { key: internal.key, paths: internal.paths, mime: mime } : null;
     dt.effectAllowed = internal ? "copyMove" : "copy";
-    dt.setData(PATHS_MIME, JSON.stringify(paths));
+    dt.setData(PATHS_MIME, mime);
     dt.setData("text/plain", paths.join("\n"));
     if (items.length === 1 && !items[0].dir && typeof download === "string" && download) {
       dt.setData("DownloadURL", downloadHeader(items[0].name, download));
@@ -216,9 +217,13 @@
   // The explorers' own clipboard, shared by every explorer of the page:
   // {op: "copy" | "cut", key, paths, names}, key naming the session and
   // root the paths are relative to, names their last elements. A cut is
-  // cleared by its paste, by Escape, and by any new copy or cut.
-  var clip = null;
+  // cleared by its paste, by Escape, and by any new copy or cut. Both a
+  // copy and a cut also put their entries on the OS clipboard
+  // (fs/clipboard-copy); osNames is the names the last of those that
+  // succeeded put there (noteOsClip).
+  var clip = null, osNames = null;
   function baseName(p) { var s = String(p || ""); return s.slice(s.lastIndexOf("/") + 1); }
+  function noteOsClip(paths) { osNames = (paths || []).map(baseName); }
   function setClip(op, key, paths) {
     clip = paths && paths.length ? { op: op, key: key, paths: paths.slice(), names: paths.map(baseName) } : null;
     return clip;
@@ -228,14 +233,15 @@
 
   // pasteSource decides what a paste carrying the OS clipboard's file names
   // pastes: "external" (upload them) when they are not the explorer's own
-  // copy (Ctrl/Cmd+C also put those on the OS clipboard), else "internal"
-  // (the explorer's clipboard) when it holds entries of this key, else "".
+  // (its clipboard's names, which a copy and a cut also put on the OS
+  // clipboard, or what an earlier one put there while the latest one could
+  // not: osNames), else "internal" (the explorer's clipboard) when it holds
+  // entries of this key, else "". So a cut after a copy moves the cut, and
+  // files copied elsewhere since are uploaded.
+  function sameNames(a, b) { return !!b && a.length === b.length && a.every(function (n) { return b.indexOf(n) >= 0; }); }
   function pasteSource(c, names, key) {
     var ours = !!c && c.key === key;
-    if (names && names.length) {
-      var same = !!c && names.length === c.names.length && names.every(function (n) { return c.names.indexOf(n) >= 0; });
-      if (!same) return "external";
-    }
+    if (names && names.length && !(c && sameNames(names, c.names)) && !sameNames(names, osNames)) return "external";
     return ours ? "internal" : "";
   }
 
@@ -256,6 +262,17 @@
 
   // internalDrag is the explorer drag under way, {key, paths}, or null.
   function internalDrag() { return nativeDrag ? nativeDrag.internal : domDrag; }
+
+  // dropMatches reports whether the drop dt is the explorer drag under way:
+  // a native drag is its paths; a DOM drag must carry the very PATHS_MIME
+  // text it set, so a drag whose dragend was lost never moves the paths of a
+  // later drag from elsewhere (another tab) that carries the type too. Only
+  // a drop can read the data, so dragover cannot tell.
+  function dropMatches(dt) {
+    if (nativeDrag) return !!nativeDrag.internal;
+    if (!domDrag || !dt || typeof dt.getData !== "function") return false;
+    try { return dt.getData(PATHS_MIME) === domDrag.mime; } catch (e) { return false; }
+  }
 
   // dropKind decides an explorer drop of a drag whose dataTransfer types are
   // types, internal being internalDrag() and native nativePaths(): "move" for
@@ -344,8 +361,8 @@
     start: start, isCopyKey: isCopyKey, canCopy: canCopy, downloadURL: downloadURL,
     nativeStart: nativeStart, nativePaths: nativePaths, nativeConsume: nativeConsume,
     isCutKey: isCutKey, isPasteKey: isPasteKey, canCut: canCut, canPaste: canPaste,
-    setClip: setClip, getClip: getClip, clearClip: clearClip, pasteSource: pasteSource,
-    moveTargets: moveTargets, internalDrag: internalDrag, dropKind: dropKind,
+    setClip: setClip, getClip: getClip, clearClip: clearClip, pasteSource: pasteSource, noteOsClip: noteOsClip,
+    moveTargets: moveTargets, internalDrag: internalDrag, dropKind: dropKind, dropMatches: dropMatches,
     collectFiles: collectFiles, fileNames: fileNames,
     UPLOAD_MAX_FILES: UPLOAD_MAX_FILES, UPLOAD_MAX_BYTES: UPLOAD_MAX_BYTES
   };

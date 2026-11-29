@@ -106,6 +106,12 @@ test('clipboard, paste source, move targets and drop kinds', () => {
   assert.equal(D.pasteSource(D.getClip(), [], 'other root'), '');
   assert.equal(D.pasteSource(null, ['photo.jpg'], 'k'), 'external');
   assert.equal(D.pasteSource(null, [], 'k'), '');
+  // What an earlier copy or cut put on the OS clipboard is the explorer's
+  // own too: never uploaded, the clip pastes.
+  D.noteOsClip(['x/old.txt']);
+  assert.equal(D.pasteSource(D.getClip(), ['old.txt'], 'k'), 'internal');
+  assert.equal(D.pasteSource(null, ['old.txt'], 'k'), '');
+  assert.equal(D.pasteSource(D.getClip(), ['old.txt', 'new.png'], 'k'), 'external');
   D.clearClip();
   assert.equal(D.getClip(), null);
 
@@ -162,7 +168,7 @@ test('Ctrl/Cmd+X dims the cut entries; Escape and a new copy clear it', async ()
   assert.equal(ev.defaultPrevented, true);
   assert.equal(row().classList.contains('fcut'), true);
   assert.equal(h.toasts.at(-1), 'js.files.write.cut:1');
-  assert.equal(h.posts.length, 0, 'a cut writes nothing');
+  assert.deepEqual(h.posts, [{ route: 'fs/clipboard-copy', body: { paths: ['a.txt'], root: '' } }], 'a cut writes nothing; the OS clipboard follows it');
   h.doc.fire('keydown', { key: 'Escape', target: row() });
   assert.equal(row().classList.contains('fcut'), false, 'Escape forgets the cut');
 
@@ -272,6 +278,11 @@ function dragRow(h, name) {
   h.row(name).fire('dragstart', { dataTransfer: dt });
   return dt;
 }
+// dropData is the dataTransfer of a drop of the drag dt: its types, and its
+// data, which only a drop can read.
+function dropData(dt, types) {
+  return { types: types || Object.keys(dt.data), getData: t => dt.data[t] || '' };
+}
 
 test('an explorer row dropped on a folder moves there; never into itself', async () => {
   const h = await explorer({ onPost: (route, body, cb) => cb(true, { done: 1, renamed: 1 }) });
@@ -282,7 +293,7 @@ test('an explorer row dropped on a folder moves there; never into itself', async
   assert.equal(over.defaultPrevented, true);
   assert.equal(over.dataTransfer.dropEffect, 'move');
   assert.equal(h.row('dir').classList.contains('fdrop'), true, 'the folder is outlined');
-  area.fire('drop', { target: h.row('dir'), dataTransfer: { types: [MIME, 'text/plain'] } });
+  area.fire('drop', { target: h.row('dir'), dataTransfer: dropData(dt, [MIME, 'text/plain']) });
   assert.equal(h.row('dir').classList.contains('fdrop'), false);
   assert.deepEqual(h.posts.at(-1), { route: 'fs/move', body: { paths: ['a.txt'], dest: 'dir', root: '' } });
   assert.equal(h.toasts.at(-1), 'js.files.write.moved:1 · js.files.write.renamed:1');
@@ -292,11 +303,11 @@ test('an explorer row dropped on a folder moves there; never into itself', async
   assert.notEqual(stale.defaultPrevented, true);
 
   // A folder onto itself, or onto the folder it already is in, is refused.
-  dragRow(h, 'dir');
+  const selfDrag = dragRow(h, 'dir');
   const self = area.fire('dragover', { target: h.row('dir'), dataTransfer: { types: [MIME], dropEffect: '' } });
   assert.notEqual(self.defaultPrevented, true);
   const posts = h.posts.length;
-  area.fire('drop', { target: h.row('dir'), dataTransfer: { types: [MIME] } });
+  area.fire('drop', { target: h.row('dir'), dataTransfer: dropData(selfDrag, [MIME]) });
   assert.equal(h.posts.length, posts);
   assert.equal(h.toasts.at(-1), 'js.files.write.self');
   dragRow(h, 'a.txt');
@@ -351,6 +362,134 @@ test('a native explorer drag dropped on a folder moves its paths and releases th
   assert.deepEqual(h.posts.at(-1), { route: 'fs/move', body: { paths: ['b.png'], dest: 'other', root: '' } });
   assert.equal(D.nativePaths(), null, 'the drop consumed the paths');
   assert.equal(h.requests.filter(r => r.url.pathname.endsWith('/fs/upload')).length, 0, 'its files are not uploaded');
+  h.instance.destroy();
+});
+
+// osExplorer is an explorer whose fs/clipboard-copy fills a fake OS
+// clipboard (os.names) unless os.fail is set; os.paste fires the paste event
+// the browser sends with that clipboard.
+async function osExplorer() {
+  const os = { names: [], fail: false };
+  const h = await explorer({ onPost: (route, body, cb) => {
+    if (route !== 'fs/clipboard-copy') { cb(true, { done: body.paths.length }); return; }
+    if (os.fail) { cb(false, 'no clipboard'); return; }
+    os.names = body.paths.map(p => p.slice(p.lastIndexOf('/') + 1));
+    cb(true);
+  } });
+  os.paste = target => h.doc.fire('paste', { target, clipboardData: { items: os.names.map(n => item(fileEntry(n))) } });
+  h.win.WsFilesDnd.clearClip();
+  return { h, os };
+}
+const pick = (h, name) => { h.row(name).fire('click', {}); h.row(name).focus(); return h.row(name); };
+const uploads = h => h.requests.filter(r => r.url.pathname.endsWith('/fs/upload')).length;
+
+test('Ctrl+C one entry, Ctrl+X another, Ctrl+V: the cut moves, the older copy is not uploaded', async () => {
+  const { h, os } = await osExplorer();
+  press(h, pick(h, 'a.txt'), 'c');
+  assert.deepEqual(os.names, ['a.txt']);
+  press(h, pick(h, 'b.png'), 'x');
+  assert.deepEqual(os.names, ['b.png'], 'the cut fills the OS clipboard too');
+  press(h, pick(h, 'dir'), 'v');
+  assert.equal(os.paste(h.row('dir')).defaultPrevented, true);
+  await settle();
+  assert.deepEqual(h.posts.at(-1), { route: 'fs/move', body: { paths: ['b.png'], dest: 'dir', root: '' } });
+  assert.equal(uploads(h), 0, 'a.txt is not uploaded');
+  await h.flushTimers();
+  assert.equal(h.posts.filter(p => p.route === 'fs/move').length, 1);
+  h.instance.destroy();
+  h.win.WsFilesDnd.clearClip();
+});
+
+test('a cut whose OS clipboard sync fails still pastes as a move over the older copy', async () => {
+  const { h, os } = await osExplorer();
+  press(h, pick(h, 'a.txt'), 'c');
+  os.fail = true;
+  press(h, pick(h, 'b.png'), 'x');
+  assert.deepEqual(os.names, ['a.txt'], 'the OS clipboard still holds the copy');
+  press(h, pick(h, 'dir'), 'v');
+  os.paste(h.row('dir'));
+  await settle();
+  assert.deepEqual(h.posts.at(-1), { route: 'fs/move', body: { paths: ['b.png'], dest: 'dir', root: '' } });
+  assert.equal(uploads(h), 0);
+  // A paste carrying no files pastes the clip too.
+  press(h, pick(h, 'a.txt'), 'c');
+  press(h, h.row('a.txt'), 'v');
+  h.doc.fire('paste', { target: h.row('a.txt'), clipboardData: { items: [] } });
+  assert.deepEqual(h.posts.at(-1), { route: 'fs/copy', body: { paths: ['a.txt'], dest: '', root: '' } });
+  h.instance.destroy();
+  h.win.WsFilesDnd.clearClip();
+});
+
+test('Ctrl+X, then files copied elsewhere, then Ctrl+V uploads those files', async () => {
+  const { h, os } = await osExplorer();
+  press(h, pick(h, 'b.png'), 'x');
+  os.names = ['screenshot.png'];
+  press(h, pick(h, 'dir'), 'v');
+  assert.equal(os.paste(h.row('dir')).defaultPrevented, true);
+  await settle();
+  const req = h.nextReq('upload');
+  assert.equal(req.url.searchParams.get('dest'), 'dir');
+  assert.deepEqual(JSON.parse(req.options.body.get('manifest')), { files: [{ path: 'screenshot.png', size: 1 }], dirs: [] });
+  req.resolve({ ok: true, status: 200, text: () => Promise.resolve('{"done":1}') });
+  await settle();
+  await h.flushTimers();
+  assert.equal(h.posts.filter(p => p.route === 'fs/move').length, 0, 'the cut stays');
+  assert.equal(h.win.WsFilesDnd.getClip().op, 'cut');
+  h.instance.destroy();
+  h.win.WsFilesDnd.clearClip();
+});
+
+test('one Ctrl+V pastes once even when the paste event comes after the wait', async () => {
+  const { h, os } = await osExplorer();
+  press(h, pick(h, 'a.txt'), 'c');
+  const copies = () => h.posts.filter(p => p.route === 'fs/copy').length;
+  press(h, h.row('a.txt'), 'v');
+  // 60 ms pass: the keydown's timer pastes.
+  await h.flushTimers();
+  assert.equal(copies(), 1);
+  // The paste event arrives at 80 ms.
+  assert.equal(os.paste(h.row('a.txt')).defaultPrevented, true, 'the late event is the same key, consumed');
+  await settle();
+  assert.equal(copies(), 1, 'pasteClip ran once');
+  // Even carrying other files, a late event uploads nothing.
+  press(h, h.row('a.txt'), 'v');
+  await h.flushTimers();
+  h.doc.fire('paste', { target: h.row('a.txt'), clipboardData: { items: [item(fileEntry('late.png'))] } });
+  await settle();
+  assert.equal(copies(), 2);
+  assert.equal(uploads(h), 0);
+  // The next Ctrl+V pastes again, by its event.
+  press(h, h.row('a.txt'), 'v');
+  os.paste(h.row('a.txt'));
+  assert.equal(copies(), 3);
+  // With nothing of the explorer's to paste, a late event still uploads.
+  h.win.WsFilesDnd.clearClip();
+  press(h, h.row('a.txt'), 'v');
+  await h.flushTimers();
+  h.doc.fire('paste', { target: h.row('a.txt'), clipboardData: { items: [item(fileEntry('shot.png'))] } });
+  await settle();
+  assert.equal(h.nextReq('upload').url.searchParams.get('dest'), '');
+  h.instance.destroy();
+});
+
+test('a stale DOM drag never moves the paths of another drag that carries the type', async () => {
+  const h = await explorer({ onPost: (route, body, cb) => cb(true, { done: 1 }) });
+  const area = h.container.querySelector('.fdirectory');
+  dragRow(h, 'a.txt');
+  // Its dragend was lost; a drag from another tab arrives with the type.
+  const foreign = { types: [MIME], getData: t => (t === MIME ? JSON.stringify(['/elsewhere/x.txt']) : '') };
+  area.fire('dragover', { target: h.row('dir'), dataTransfer: { types: [MIME], dropEffect: '' } });
+  area.fire('drop', { target: h.row('dir'), dataTransfer: foreign });
+  assert.equal(h.posts.filter(p => p.route === 'fs/move').length, 0);
+  assert.equal(h.win.WsFilesDnd.internalDrag(), null, 'the stale drag is forgotten');
+  // A drop that cannot be read is no move either.
+  dragRow(h, 'a.txt');
+  area.fire('drop', { target: h.row('dir'), dataTransfer: { types: [MIME] } });
+  assert.equal(h.posts.filter(p => p.route === 'fs/move').length, 0);
+  // The drag's own drop moves.
+  const dt = dragRow(h, 'a.txt');
+  area.fire('drop', { target: h.row('dir'), dataTransfer: dropData(dt, [MIME]) });
+  assert.deepEqual(h.posts.at(-1), { route: 'fs/move', body: { paths: ['a.txt'], dest: 'dir', root: '' } });
   h.instance.destroy();
 });
 

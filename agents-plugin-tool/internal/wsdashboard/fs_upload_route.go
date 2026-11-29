@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ import (
 // fsUploadMaxFiles entries, at most fsUploadMaxBytes in all, every name a
 // plain portable file name (no separator, control character, reserved
 // Windows character or name, "." or ".."), no ".git" element, no denied
-// path. Each top-level entry claims its name or a " (n)" name (fs_write.go);
+// path, nothing in an OS startup location. Each top-level entry claims its name or a " (n)" name (fs_write.go);
 // below a folder the upload created, names are its own. A failure part way,
 // a part longer or shorter than its size included, removes every entry the
 // upload created. The answer is {"done": n, "renamed": k, "names": [...]}
@@ -92,8 +93,10 @@ func uploadName(name string) bool {
 	return runtime.GOOS != "windows" || !windowsReserved(name)
 }
 
-// uploadPath splits the manifest path p into its names, checked.
-func uploadPath(deny *denySet, dest, p string) ([]string, error) {
+// uploadPath splits the manifest path p into its names, checked: under the
+// denylist and outside every startup location (guard), as every folder the
+// path names and the entry itself lie at or above it.
+func uploadPath(deny *denySet, guard *persistGuard, dest, p string) ([]string, error) {
 	if p == "" || len(p) > openTargetMax {
 		return nil, errUploadName
 	}
@@ -109,14 +112,18 @@ func uploadPath(deny *denySet, dest, p string) ([]string, error) {
 			return nil, errUploadName
 		}
 	}
-	if deny.lexical(filepath.Join(dest, filepath.Join(names...))) {
+	full := filepath.Join(dest, filepath.Join(names...))
+	if deny.lexical(full) {
 		return nil, errWriteDenied
+	}
+	if guard.blocks(full, false) {
+		return nil, errWritePersist
 	}
 	return names, nil
 }
 
 // plan checks the whole manifest and returns the files' and folders' names.
-func (m *uploadManifest) plan(deny *denySet, dest string) (files, dirs [][]string, err error) {
+func (m *uploadManifest) plan(deny *denySet, guard *persistGuard, dest string) (files, dirs [][]string, err error) {
 	n := len(m.Files) + len(m.Dirs)
 	if n == 0 {
 		return nil, nil, errUploadPart
@@ -132,14 +139,14 @@ func (m *uploadManifest) plan(deny *denySet, dest string) (files, dirs [][]strin
 		if total += f.Size; total > fsUploadMaxBytes {
 			return nil, nil, errWriteTooLarge
 		}
-		names, err := uploadPath(deny, dest, f.Path)
+		names, err := uploadPath(deny, guard, dest, f.Path)
 		if err != nil {
 			return nil, nil, err
 		}
 		files = append(files, names)
 	}
 	for _, d := range m.Dirs {
-		names, err := uploadPath(deny, dest, d)
+		names, err := uploadPath(deny, guard, dest, d)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -184,8 +191,9 @@ func (u *uploader) folder(names []string) (string, error) {
 	return dir, os.MkdirAll(dir, 0o777)
 }
 
-// file creates the file names and fills it with exactly size bytes of body.
-func (u *uploader) file(names []string, size int64, body io.Reader) error {
+// file creates the file names and fills it with exactly size bytes of body,
+// stopping once ctx is done.
+func (u *uploader) file(ctx context.Context, names []string, size int64, body io.Reader) error {
 	parent := u.dest
 	if len(names) > 1 {
 		var err error
@@ -200,7 +208,7 @@ func (u *uploader) file(names []string, size int64, body io.Reader) error {
 	if len(names) == 1 {
 		u.record(names[0], path)
 	}
-	n, err := io.Copy(out, io.LimitReader(body, size+1))
+	n, err := copyCtx(ctx, out, io.LimitReader(body, size+1))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -234,10 +242,11 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 	if !ok {
 		return
 	}
-	dest, ok := fsWriteDest(w, deny, root, q.Get("dest"))
+	dest, guard, ok := fsWriteDest(w, deny, root, q.Get("dest"))
 	if !ok {
 		return
 	}
+	ctx := r.Context()
 	mr, err := r.MultipartReader()
 	if err != nil {
 		http.Error(w, "the body must be multipart/form-data", http.StatusBadRequest)
@@ -253,7 +262,7 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 		http.Error(w, "malformed manifest", http.StatusBadRequest)
 		return
 	}
-	files, dirs, err := m.plan(deny, dest)
+	files, dirs, err := m.plan(deny, guard, dest)
 	if err != nil {
 		status := writeStatus(err)
 		if status == http.StatusInternalServerError {
@@ -275,6 +284,10 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 		}
 	}
 	for i, names := range files {
+		if err := ctx.Err(); err != nil {
+			fail(err, http.StatusInternalServerError)
+			return
+		}
 		part, err := mr.NextPart()
 		if err != nil || part.FormName() != "file" {
 			if err == nil || errors.Is(err, io.EOF) {
@@ -287,7 +300,7 @@ func (d *Daemon) handleFSUpload(w http.ResponseWriter, r *http.Request, replyID 
 			fail(err, status)
 			return
 		}
-		if err := u.file(names, m.Files[i].Size, part); err != nil {
+		if err := u.file(ctx, names, m.Files[i].Size, part); err != nil {
 			status := writeStatus(err)
 			if errors.Is(err, errUploadSize) {
 				status = http.StatusBadRequest

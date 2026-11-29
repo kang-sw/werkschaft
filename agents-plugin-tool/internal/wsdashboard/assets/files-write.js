@@ -16,10 +16,14 @@
   //     search.js) marks it copied. Ctrl/Cmd+V pastes into the folder shown,
   //     or into the one folder selected: the OS clipboard's files when they
   //     are not the explorer's own, else the explorer's clipboard, a cut as
-  //     a move. The browser's paste event carries the OS clipboard; a page
-  //     that gets none (no files, or a webview that fires none) pastes the
-  //     explorer's clipboard after PASTE_WAIT_MS.
-  var PASTE_WAIT_MS = 60, pasteWait = null, dropEl = null;
+  //     a move. A cut, like a copy, also puts its entries on the OS
+  //     clipboard (osClip), so a cut after a copy pastes the cut. The
+  //     browser's paste event carries the OS clipboard; a page that gets
+  //     none (no files, or a webview that fires none) pastes the explorer's
+  //     clipboard after PASTE_WAIT_MS, and a paste event that comes later
+  //     still (within PASTE_LATE_MS) is that key's own and is dropped, so
+  //     one Ctrl/Cmd+V never pastes twice.
+  var PASTE_WAIT_MS = 60, PASTE_LATE_MS = 1000, pasteWait = null, pasteLate = null, dropEl = null;
 
   function writable() { return local() && !directoriesOnly && !!h.post && !!info; }
   function writeKey() { return rid + "\n" + rootAbs; }
@@ -35,6 +39,17 @@
   function clearCut() {
     var D = window.WsFilesDnd, c = D && D.getClip ? D.getClip() : null;
     if (c && c.op === "cut") { D.clearClip(); paintCut(); }
+  }
+  // osClip puts the root-relative paths on the host's clipboard as files
+  // (fs/clipboard-copy; the daemon refuses a browser off the host's
+  // machine) and, once it did, tells the clipboard helpers (noteOsClip).
+  // done(ok, v), when given, hears the answer.
+  function osClip(paths, done) {
+    h.post("fs/clipboard-copy", { paths: paths, root: rootAbs }, function (ok, v) {
+      var D = window.WsFilesDnd;
+      if (ok && D && D.noteOsClip) D.noteOsClip(paths);
+      if (done) done(ok, v);
+    });
   }
   function entryAt(p) {
     var l = lists[parentRel(p)], name = p.slice(p.lastIndexOf("/") + 1);
@@ -93,18 +108,21 @@
     var D = window.WsFilesDnd, c = D.getClip(), only = viewMode !== "column" && sels.length === 1 ? sels[0] : null, e = only && entryAt(only);
     return e && opens(e) && !(c && c.key === writeKey() && c.paths.indexOf(only) >= 0) ? only : dir;
   }
+  // pasteClip pastes the explorer's clipboard and reports whether it held
+  // anything to paste here.
   function pasteClip() {
     var D = window.WsFilesDnd, c = D && D.getClip();
-    if (!c || c.key !== writeKey() || !writable()) return;
+    if (!c || c.key !== writeKey() || !writable()) return false;
     var dest = pasteDest();
     if (c.op === "cut") {
       var paths = D.moveTargets(c.paths, dest);
-      if (paths === null) { toast(wsT("js.files.write.self")); return; }
-      if (!paths.length) { toast(wsT("js.files.write.same")); return; }
-      writeEntries("move", paths, dest, function (ok) { if (ok) { D.clearClip(); paintCut(); } });
-      return;
+      if (paths === null) toast(wsT("js.files.write.self"));
+      else if (!paths.length) toast(wsT("js.files.write.same"));
+      else writeEntries("move", paths, dest, function (ok) { if (ok) { D.clearClip(); paintCut(); } });
+      return true;
     }
     writeEntries("copy", c.paths, dest);
+    return true;
   }
   function keyState(ev, count) {
     var g = window.getSelection ? window.getSelection() : null;
@@ -123,7 +141,12 @@
     var values = (viewMode === "column" ? sel !== null : sels.length > 0) ? selections() : [];
     if (!D.canCut(ev, keyState(ev, values.length))) return false;
     ev.preventDefault();
-    D.setClip("cut", writeKey(), values.map(function (s) { return s.path; }));
+    var paths = values.map(function (s) { return s.path; });
+    D.setClip("cut", writeKey(), paths);
+    // The OS clipboard follows the cut, so it no longer holds an earlier
+    // copy's files; a failed sync leaves those, which pasteSource still
+    // knows as the explorer's own (osNames), so the cut pastes either way.
+    osClip(paths);
     paintCut();
     toast(wsTn("js.files.write.cut", values.length));
     return true;
@@ -134,7 +157,12 @@
     if (!D.canPaste(ev, keyState(ev, 0))) return false;
     // The browser's paste event follows this keydown; leave it the default.
     clearTimeout(pasteWait);
-    pasteWait = setTimeout(function () { pasteWait = null; if (!destroyed) pasteClip(); }, PASTE_WAIT_MS);
+    clearTimeout(pasteLate);
+    pasteLate = null;
+    pasteWait = setTimeout(function () {
+      pasteWait = null;
+      if (!destroyed && pasteClip()) pasteLate = setTimeout(function () { pasteLate = null; }, PASTE_LATE_MS);
+    }, PASTE_WAIT_MS);
     return true;
   }
   function onPaste(ev) {
@@ -142,6 +170,8 @@
     if (!D || !D.pasteSource || ev.defaultPrevented || !writable() || !shows(el) || !el.contains(ev.target) ||
         editable(ev.target) || editable(doc.activeElement) || !!menu || !!pop || !ui.path.hidden) return;
     if (pasteWait) { clearTimeout(pasteWait); pasteWait = null; }
+    // The key's timer already pasted: this late event is the same Ctrl/Cmd+V.
+    if (pasteLate) { clearTimeout(pasteLate); pasteLate = null; ev.preventDefault(); return; }
     var dt = ev.clipboardData, src = D.pasteSource(D.getClip(), D.fileNames(dt), writeKey());
     if (!src) return;
     ev.preventDefault();
@@ -198,7 +228,11 @@
     if (!plan) return;
     ev.preventDefault();
     if (plan.kind === "move") {
+      // A DOM drag moves only when the drop is that very drag (dropMatches);
+      // a stale one is forgotten (nativeConsume) and this drop does nothing.
+      var mine = D.dropMatches(ev.dataTransfer);
       D.nativeConsume();
+      if (!mine) return;
       if (plan.paths === null) toast(wsT("js.files.write.self"));
       else if (plan.paths.length) writeEntries("move", plan.paths, plan.target.path);
       return;
