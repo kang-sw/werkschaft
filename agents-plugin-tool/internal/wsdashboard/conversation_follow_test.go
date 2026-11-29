@@ -92,7 +92,7 @@ func TestConversationScrollLockClient(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed; run testdata/convo-scroll-lock.test.cjs locally")
 	}
-	out, err := exec.Command(node, "--test", "testdata/convo-scroll-lock.test.cjs").CombinedOutput()
+	out, err := exec.Command(node, "--test", "testdata/convo-scroll-lock.test.cjs", "testdata/convo-scroll-rest.test.cjs").CombinedOutput()
 	if err != nil {
 		t.Fatalf("convo scroll-lock cases: %v\n%s", err, out)
 	}
