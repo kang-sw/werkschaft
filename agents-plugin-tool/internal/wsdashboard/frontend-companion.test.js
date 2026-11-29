@@ -867,9 +867,20 @@ test("companion gear and quick menu delegate to openSettings without creating a 
   for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
   const node = body.children[0];
   const hit = node.children.find(c => c.className === "ws-companion-hit");
+  const dock = node.children.find(c => c.className === "ws-companion-dock");
+  const grip = node.children.find(c => c.className === "ws-companion-resize");
   const menu = node.children.find(c => c.className === "ws-companion-menu");
   const character = hit.children.find(c => c.className === "ws-companion-character");
-  const gear = hit.children.find(c => c.className === "ws-companion-gear");
+  const laptopHit = hit.children.find(c => c.className === "ws-companion-laptop-hit");
+  const chatBtn = dock?.children.find(c => c.id === "companion-chat-btn");
+  const gear = dock?.children.find(c => c.className === "ws-companion-gear");
+  assert.ok(dock, "stage mounts static .ws-companion-dock directly under .ws-companion");
+  assert.ok(grip, "stage mounts static .ws-companion-resize directly under .ws-companion");
+  assert.ok(laptopHit, ".ws-companion-laptop-hit remains inside .ws-companion-hit");
+  assert.ok(chatBtn, "#companion-chat-btn lives inside .ws-companion-dock");
+  assert.ok(gear, ".ws-companion-gear lives inside .ws-companion-dock");
+  assert.equal(hit.children.some(c => c.id === "companion-chat-btn" || c.className === "ws-companion-gear" || c.className === "ws-companion-resize"),
+    false, "chatBtn, gear, and resize grip must live outside .ws-companion-hit");
   assert.equal(node.all().filter(c => c.tagName === "DIALOG").length, 0, "stage mounts no floating <dialog>");
   assert.equal(gear.hidden, false);
 

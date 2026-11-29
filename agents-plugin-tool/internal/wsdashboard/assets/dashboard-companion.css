@@ -18,6 +18,8 @@
 }
 :root[data-shell][data-fdim] .ws-companion,
 :root[data-shell][data-fdim] .ws-companion-hit,
+:root[data-shell][data-fdim] .ws-companion-dock,
+:root[data-shell][data-fdim] .ws-companion-resize,
 :root[data-shell][data-fdim] .ws-companion-menu {
   pointer-events: none !important;
 }
@@ -50,69 +52,107 @@
 }
 .ws-companion-character:active { cursor: grabbing; }
 .ws-companion-character:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 3px; border-radius: 9px; }
+.ws-companion-dock {
+  position: absolute;
+  left: var(--companion-slot-left, 0px);
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px));
+  transform: translateY(-100%);
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  pointer-events: auto;
+}
 .ws-companion-resize {
   position: absolute;
-  top: 0;
-  right: 0;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
+  left: calc(var(--companion-slot-left, 0px) + var(--companion-slot-width, 0px) - 4px);
+  top: calc(var(--companion-slot-top, 0px) + var(--companion-slot-height, 0px) - 4px);
+  transform: translate(-100%, -100%);
+  z-index: 4;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
   background: linear-gradient(135deg, transparent 45%, currentColor 46%, currentColor 53%, transparent 54%, transparent 65%, currentColor 66%, currentColor 73%, transparent 74%);
-  color: var(--wb-fg);
+  color: var(--wb-muted-fg);
   opacity: 0;
-  cursor: nesw-resize;
+  cursor: ns-resize;
   touch-action: none;
+  pointer-events: auto;
+  transition: opacity .15s ease, background-color .15s ease, color .15s ease;
 }
-.ws-companion-hit:is(:hover, :focus-within) .ws-companion-resize { opacity: 0.35; }
-.ws-companion-hit .ws-companion-resize:is(:hover, :active, :focus-visible) { opacity: 0.85; }
-.ws-companion-resize:focus-visible { outline: 2px solid var(--wb-primary); }
+.ws-companion[data-hover="1"] .ws-companion-resize {
+  opacity: 0.45;
+  color: var(--wb-fg);
+  background-color: color-mix(in srgb, var(--wb-card) 82%, transparent);
+}
+.ws-companion .ws-companion-resize:is(:hover, :active, :focus-visible) {
+  opacity: 0.92;
+  color: var(--wb-fg);
+  background-color: var(--wb-muted);
+}
+.ws-companion-resize:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .ws-companion-gear {
-  position: absolute;
-  top: 22px;
-  right: 0;
+  position: relative;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--wb-fg);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
   opacity: 0;
   cursor: pointer;
+  pointer-events: auto;
+  transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
 .ws-companion-gear svg { width: 14px; height: 14px; pointer-events: none; }
-.ws-companion-hit:is(:hover, :focus-within) .ws-companion-gear { opacity: 0.35; }
-.ws-companion-hit .ws-companion-gear:is(:hover, :active, :focus-visible), .ws-companion-gear[aria-expanded="true"] { opacity: 0.85; }
-.ws-companion-gear:focus-visible { outline: 2px solid var(--wb-primary); }
+.ws-companion-dock:is(:hover, :focus-within) .ws-companion-gear {
+  opacity: 0.5;
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  color: var(--wb-fg);
+}
+.ws-companion-dock .ws-companion-gear:is(:hover, :active, :focus-visible, [aria-expanded="true"]) {
+  opacity: 0.95;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+.ws-companion-gear:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .ws-companion-chat-btn {
-  position: absolute;
-  top: 22px;
-  right: 24px;
+  position: relative;
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 5px;
-  background: none;
-  color: var(--wb-fg);
-  opacity: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--wb-card) 78%, transparent);
+  color: var(--wb-muted-fg);
+  opacity: 0.82;
   cursor: pointer;
+  pointer-events: auto;
   transition: opacity .15s ease, background .15s ease, color .15s ease;
 }
 .ws-companion-chat-btn svg { width: 13px; height: 13px; pointer-events: none; }
-.ws-companion-hit:is(:hover, :focus-within) .ws-companion-chat-btn { opacity: 0.42; }
-.ws-companion-hit .ws-companion-chat-btn:is(:hover, :active, :focus-visible),
-.ws-companion-chat-btn[aria-expanded="true"],
-.ws-companion-chat-btn[data-unread="1"] { opacity: 0.94; }
-.ws-companion-chat-btn[aria-expanded="true"] {
+.ws-companion-dock:is(:hover, :focus-within) .ws-companion-chat-btn {
+  opacity: 0.92;
+  color: var(--wb-fg);
+}
+.ws-companion-dock .ws-companion-chat-btn:is(:hover, :active, :focus-visible),
+.ws-companion-dock .ws-companion-chat-btn[data-unread="1"] {
+  opacity: 0.98;
+  color: var(--wb-fg);
+  background: var(--wb-muted);
+}
+.ws-companion-dock .ws-companion-chat-btn[aria-expanded="true"] {
+  opacity: 1;
   background: color-mix(in srgb, var(--wb-primary) 18%, var(--wb-card));
   color: var(--wb-primary);
 }
-.ws-companion-chat-btn:focus-visible { outline: 2px solid var(--wb-primary); }
+.ws-companion-chat-btn:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
 .ws-companion-unread {
   position: absolute;
   top: -3px;
@@ -354,51 +394,4 @@
   color: var(--wb-muted-fg);
   font: 600 12px/1.3 var(--wb-sans, system-ui, sans-serif);
   pointer-events: none;
-}
-.ws-companion[data-renderer="vrm"] .ws-companion-resize {
-  left: 4px;
-  right: auto;
-  top: auto;
-  bottom: 4px;
-  z-index: 4;
-  width: 22px;
-  height: 22px;
-  cursor: ns-resize;
-  transform: none;
-  pointer-events: auto;
-}
-.ws-companion[data-renderer="vrm"] .ws-companion-gear {
-  top: auto;
-  bottom: 4px;
-  right: 4px;
-  z-index: 4;
-  width: 22px;
-  height: 22px;
-  pointer-events: auto;
-}
-.ws-companion[data-renderer="vrm"] .ws-companion-chat-btn {
-  top: auto;
-  bottom: 4px;
-  right: 30px;
-  z-index: 4;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  pointer-events: auto;
-}
-.ws-companion[data-renderer="vrm"][data-hover="1"] :is(.ws-companion-gear, .ws-companion-resize, .ws-companion-chat-btn),
-.ws-companion[data-renderer="vrm"] .ws-companion-hit:is(:hover, :focus-within) :is(.ws-companion-gear, .ws-companion-resize, .ws-companion-chat-btn) {
-  opacity: 0.78;
-  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
-}
-.ws-companion[data-renderer="vrm"] .ws-companion-hit :is(.ws-companion-gear, .ws-companion-resize, .ws-companion-chat-btn):is(:hover, :active, :focus-visible),
-.ws-companion[data-renderer="vrm"] .ws-companion-gear[aria-expanded="true"],
-.ws-companion[data-renderer="vrm"] .ws-companion-chat-btn[aria-expanded="true"],
-.ws-companion[data-renderer="vrm"] .ws-companion-chat-btn[data-unread="1"] {
-  opacity: 0.96;
-  background: color-mix(in srgb, var(--wb-card) 92%, transparent);
-}
-.ws-companion[data-renderer="vrm"] .ws-companion-chat-btn[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--wb-primary) 20%, var(--wb-card));
-  color: var(--wb-primary);
 }

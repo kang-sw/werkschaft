@@ -50,24 +50,32 @@ async function shot(page, name) {
     await page.waitForTimeout(400);
     assert.ok(await page.evaluate(() => document.documentElement.hasAttribute('data-sysopen')), 'the local shell may write settings');
 
-    // The gear and resize grip sit along the bottom corners of the VRM stage and appear on hover.
+    // The messenger+gear dock sits at the bottom-left of the VRM slot and the resize grip at bottom-right; gear appears on dock hover.
     const gear = page.locator('.ws-companion-gear');
-    const hoverCharacter = async () => {
-      const box = await page.locator('.ws-companion-hit').boundingBox();
-      await page.mouse.move(box.x + 4, box.y + box.height - 6);
+    const hoverDock = async () => {
+      const box = await page.locator('.ws-companion-dock').boundingBox();
+      await page.mouse.move(box.x + 12, box.y + box.height * 0.5);
     };
-    assert.equal(await gear.evaluate(el => getComputedStyle(el).opacity), '0', 'gear hidden until hover');
-    await hoverCharacter();
-    await page.waitForTimeout(100);
+    assert.equal(await gear.evaluate(el => getComputedStyle(el).opacity), '0', 'gear hidden until dock hover');
+    await hoverDock();
+    await page.waitForFunction(() => Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity) >= 0.45, null, { timeout: 2000 });
     const placement = await page.evaluate(() => {
+      const dock = document.querySelector('.ws-companion-dock').getBoundingClientRect();
+      const chatBtn = document.getElementById('companion-chat-btn').getBoundingClientRect();
       const grip = document.querySelector('.ws-companion-resize').getBoundingClientRect();
       const gearEl = document.querySelector('.ws-companion-gear').getBoundingClientRect();
-      return { opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity), gripBottom: grip.bottom,
-        gearBottom: gearEl.bottom, sameRow: Math.abs(grip.bottom - gearEl.bottom) < 1, gearRightOfGrip: gearEl.left > grip.right };
+      const slot = document.getElementById('rail-companion-slot').getBoundingClientRect();
+      return {
+        opacity: Number(getComputedStyle(document.querySelector('.ws-companion-gear')).opacity),
+        sameRow: Math.abs(chatBtn.bottom - gearEl.bottom) < 1 && Math.abs(grip.bottom - gearEl.bottom) < 1,
+        gearRightOfChat: gearEl.left >= chatBtn.right - 1,
+        gripClearOfDock: grip.left > dock.right,
+        dockBottomLeft: Math.abs(dock.left - slot.left) < 2 && Math.abs(dock.bottom - slot.bottom) < 2
+      };
     });
-    assert.ok(placement.opacity > 0.3, 'gear revealed on hover: ' + placement.opacity);
-    assert.ok(placement.sameRow && placement.gearRightOfGrip,
-      'gear and grip aligned along VRM stage bottom corners: ' + JSON.stringify(placement));
+    assert.ok(placement.opacity >= 0.45, 'gear revealed on dock hover: ' + placement.opacity);
+    assert.ok(placement.sameRow && placement.gearRightOfChat && placement.gripClearOfDock && placement.dockBottomLeft,
+      'dock at bottom-left with chatBtn + gear and resize grip clear at bottom-right: ' + JSON.stringify(placement));
     await shot(page, 'companion-gear-hover');
 
     // Clicking the gear opens Dashboard Settings on ?section=companion (no legacy floating modal).

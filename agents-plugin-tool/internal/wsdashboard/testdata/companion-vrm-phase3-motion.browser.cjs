@@ -254,6 +254,11 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
         }
 
         // 4. Live ROAM choreography (steps out of #rail-companion-slot into viewport).
+        const preRoamDock = await page.evaluate(() => ({
+          chat: document.getElementById('companion-chat-btn').getBoundingClientRect().toJSON(),
+          gear: document.querySelector('.ws-companion-gear').getBoundingClientRect().toJSON(),
+          resize: document.querySelector('.ws-companion-resize').getBoundingClientRect().toJSON()
+        }));
         await page.evaluate(() => {
           window.WsCompanion.triggerVrmBreakout('roam', { reason: 'directed-roam', target: 'prop-fetch', duration: 6.0 });
         });
@@ -262,6 +267,34 @@ async function analyzeCanvasDiff(analysisPage, withBuf, withoutBuf, clip, scisso
           return b && b.mode === 'roam' && b.phase === 'hold' && (b.worldOffset?.dx || 0) >= 0.34;
         }, null, { timeout: 8000 });
         await waitFrames(3);
+        const roamDock = await page.evaluate(() => {
+          const chatEl = document.getElementById('companion-chat-btn');
+          const gearEl = document.querySelector('.ws-companion-gear');
+          const resizeEl = document.querySelector('.ws-companion-resize');
+          const hitEl = document.querySelector('.ws-companion-hit');
+          return {
+            chat: chatEl.getBoundingClientRect().toJSON(),
+            gear: gearEl.getBoundingClientRect().toJSON(),
+            resize: resizeEl.getBoundingClientRect().toJSON(),
+            hit: hitEl.getBoundingClientRect().toJSON(),
+            slot: document.getElementById('rail-companion-slot').getBoundingClientRect().toJSON(),
+            chatOutsideHit: !hitEl.contains(chatEl),
+            gearOutsideHit: !hitEl.contains(gearEl),
+            resizeOutsideHit: !hitEl.contains(resizeEl)
+          };
+        });
+        check(roamDock.chatOutsideHit && roamDock.gearOutsideHit && roamDock.resizeOutsideHit,
+          `${entry.tag} ${theme}: dock controls and resize grip must live outside .ws-companion-hit`);
+        check(roamDock.hit.left > roamDock.slot.left + 40,
+          `${entry.tag} ${theme}: .ws-companion-hit must translate right during roam (hit.left=${roamDock.hit.left}, slot.left=${roamDock.slot.left})`);
+        check(Math.abs(roamDock.chat.left - preRoamDock.chat.left) < 1 && Math.abs(roamDock.chat.top - preRoamDock.chat.top) < 1,
+          `${entry.tag} ${theme}: #companion-chat-btn must not move during roam (${JSON.stringify(preRoamDock.chat)} vs ${JSON.stringify(roamDock.chat)})`);
+        check(Math.abs(roamDock.gear.left - preRoamDock.gear.left) < 1 && Math.abs(roamDock.gear.top - preRoamDock.gear.top) < 1,
+          `${entry.tag} ${theme}: .ws-companion-gear must not move during roam (${JSON.stringify(preRoamDock.gear)} vs ${JSON.stringify(roamDock.gear)})`);
+        check(Math.abs(roamDock.resize.left - preRoamDock.resize.left) < 1 && Math.abs(roamDock.resize.top - preRoamDock.resize.top) < 1,
+          `${entry.tag} ${theme}: .ws-companion-resize must not move during roam`);
+        check(roamDock.gear.right <= roamDock.resize.left - 4,
+          `${entry.tag} ${theme}: .ws-companion-gear and .ws-companion-resize must not overlap`);
         const roamMetrics = await page.evaluate(() => window.WsCompanion.getVrmRenderMetrics());
         checkEq(roamMetrics.mode, 'roam', `${entry.tag} ${theme}: mode must enter roam`);
         check(roamMetrics.scissorRect.width > roamMetrics.anchorRect.width + 80, `${entry.tag} ${theme}: roam scissor must open into viewport`);
