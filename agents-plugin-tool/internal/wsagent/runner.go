@@ -285,6 +285,8 @@ type Options struct {
 	TierRoles func() ([]wsconfig.TierRole, error)
 	// heartbeat overrides wslive.HeartbeatInterval for tests.
 	heartbeat time.Duration
+	// companionLiveDebounce overrides defaultCompanionLiveDebounce for tests.
+	companionLiveDebounce time.Duration
 	// beforeExpiryClose pauses heartbeat expiry before starting its close (tests).
 	beforeExpiryClose func()
 	// beforeExpiryCascade pauses expiry between snapshot and fenced close (tests).
@@ -496,6 +498,9 @@ type Runner struct {
 	// companionPrompts supplies a companion-work Brain's live persona text
 	// (SetCompanionPromptSource).
 	companionPrompts atomic.Pointer[companionPromptHolder]
+	// companionLive coalesces a Brain's live-context changes into mid-turn
+	// deliveries (NotifyCompanionLiveChanged).
+	companionLive companionLiveNotifier
 
 	// watchers are Watch's callbacks, by registration (watchMu).
 	watchMu  sync.Mutex

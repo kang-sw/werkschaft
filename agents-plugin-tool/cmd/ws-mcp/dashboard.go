@@ -181,7 +181,8 @@ func dashboardCommand(args []string) {
 		}
 	}
 	ephemeralPool := wsagent.NewEphemeralPool(wsagent.EphemeralPoolOptions{
-		Backends: poolBackends,
+		Backends:    poolBackends,
+		ScratchRoot: companionScratchRoot(dir, logw),
 	})
 	var closePoolOnce sync.Once
 	closePool := func() {

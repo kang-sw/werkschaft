@@ -149,7 +149,7 @@ func companionWorkAllowsWithoutApproval(name string, args map[string]any) bool {
 		"infra.read", "convention.read", "api.list", "project.tree",
 		"rationale.query", "review.marker", "review.stamp",
 		"path.generate", "path.write", "note.query", "compact", "session.children",
-		convSessionsTool,
+		convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convBoardTool, convWorkspaceTool,
 		dashboardIntakeTool, dashboardInboxDrainTool:
 		return true
 	default:
@@ -347,9 +347,9 @@ func (s *Server) filteredToolsFor(markerEntry sessionEntry, applyMarker bool) []
 			continue
 		}
 		if isConvTool(name) && !s.convToolListedFor(name) {
-			// Advertised only to a hosted lead whose start-time snapshot
-			// enabled conv_history_access (all five), or, for companion-work,
-			// conv.sessions alone.
+			// Advertised to a hosted lead whose start-time snapshot enabled
+			// conv_history_access (the original five), and to companion-work
+			// (every read tool but conv.reveal, plus the read-only peeks).
 			continue
 		}
 		if isAgentTool(name) {

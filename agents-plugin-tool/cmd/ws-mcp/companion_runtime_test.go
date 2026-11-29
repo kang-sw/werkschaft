@@ -495,6 +495,10 @@ func TestCompanionRuntimeIdlePerformsZeroHostedTurns(t *testing.T) {
 	}
 }
 
+// TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot (name kept for history):
+// the Brain is global, so a registered project workspace no longer decides its
+// root. It launches in the dedicated non-git workspace under the state dir; a
+// survivor launched in the project root is handed off there, once.
 func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	cacheHome := t.TempDir()
 	configHome := t.TempDir()
@@ -545,9 +549,10 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	t.Cleanup(func() { agents.Close() })
 
 	var dPtr atomic.Pointer[wsdashboard.Daemon]
-	// Pass empty root (mirroring cmd/ws-mcp/dashboard.go) so launchRoot resolves
-	// from the daemon's active workspace instead of the daemon state dir.
-	rt := newCompanionRuntime(dir, "", agents, dPtr.Load, &testLogWriter{t: t})
+	// Pass empty root (mirroring cmd/ws-mcp/dashboard.go) so launchRoot
+	// resolves to the dedicated companion workspace under the state dir.
+	rtLog := &lockedBuffer{}
+	rt := newCompanionRuntime(dir, "", agents, dPtr.Load, io.MultiWriter(&testLogWriter{t: t}, rtLog))
 	rt.resolveLaunch = func(role string) (companionLaunchSpec, bool) {
 		return companionLaunchSpec{Backend: wsagent.BackendClaude}, true
 	}
@@ -566,16 +571,70 @@ func TestCompanionWorkLaunchUsesRegisteredWorkspaceRoot(t *testing.T) {
 	dPtr.Store(d)
 	t.Cleanup(func() { d.Close() })
 
+	// A Brain surviving from the project-scoped layout, rooted in the
+	// registered project workspace. Its prompt is current, so only its root
+	// can trigger the handoff.
+	head := rt.BrainPromptHead(wsDir)
+	if wsdashboard.CompanionBrainPromptObsolete(head) {
+		t.Fatalf("seed prompt head is obsolete: %q", head)
+	}
+	stale, err := agents.CreateLead(wsagent.BackendClaude, wsDir, wsagent.LeadOptions{CompanionRole: mcp.CompanionRoleWork, CompanionSystemPrompt: head})
+	if err != nil {
+		t.Fatalf("seed project-rooted Brain: %v", err)
+	}
+	// Roots compare canonically: the runner may record the symlink-resolved
+	// spelling (e.g. /private/var for /var on macOS).
+	if rec, _ := agents.CompanionRecord(stale.ID); companionCanonicalPath(rec.Root) != companionCanonicalPath(wsDir) {
+		t.Fatalf("seed Brain Root=%q, want %q", rec.Root, wsDir)
+	}
+	if !rt.brainMisplaced(stale.ID) {
+		t.Fatal("a project-rooted Brain must be misplaced")
+	}
+
+	want := filepath.Join(dir, "companion", "workspace")
 	workID, err := rt.ensureWorkSession(d)
 	if err != nil {
 		t.Fatalf("ensureWorkSession: %v", err)
+	}
+	if workID == stale.ID || agents.IsConversationOpen(stale.ID) {
+		t.Fatalf("the project-rooted Brain %s was kept (got %s); want a handoff", stale.ID, workID)
+	}
+	if logs := rtLog.String(); !strings.Contains(logs, "not the companion workspace; handing off") || strings.Contains(logs, "obsolete system prompt") {
+		t.Fatalf("the handoff must be the misplaced-root one:\n%s", logs)
 	}
 	rec, ok := agents.CompanionRecord(workID)
 	if !ok {
 		t.Fatalf("missing companion-work record %s", workID)
 	}
-	if rec.Root != wsDir {
-		t.Fatalf("companion-work Root=%q, want registered workspace %q (not state dir %q)", rec.Root, wsDir, dir)
+	if companionCanonicalPath(rec.Root) != companionCanonicalPath(want) {
+		t.Fatalf("companion-work Root=%q, want the dedicated workspace %q (not project %q)", rec.Root, want, wsDir)
+	}
+	if st, err := os.Stat(want); err != nil || !st.IsDir() {
+		t.Fatalf("companion workspace not created: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(want, ".git")); !os.IsNotExist(err) {
+		t.Fatalf("the companion workspace must not be a git checkout: %v", err)
+	}
+	if rt.brainMisplaced(workID) {
+		t.Fatal("the relaunched Brain is still misplaced")
+	}
+
+	// The relaunched Brain is reused: no handoff loop.
+	again, err := rt.ensureWorkSession(d)
+	if err != nil || again != workID {
+		t.Fatalf("second ensureWorkSession = %q, %v; want reuse of %s", again, err, workID)
+	}
+
+	// Its live context comes from the daemon's memory, and the Brain, an
+	// unlisted session, is never on its own roster.
+	snap, live := rt.BrainLiveContext()
+	if !live {
+		t.Fatal("BrainLiveContext must be available with a live daemon")
+	}
+	for _, row := range snap.Roster {
+		if row.ReplyID == workID || row.ReplyID == stale.ID {
+			t.Fatalf("a Brain session is on the roster: %+v", snap.Roster)
+		}
 	}
 }
 

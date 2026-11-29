@@ -56,9 +56,7 @@ func (s *Server) handleMailboxSend(id json.RawMessage, args map[string]any) resp
 		return toolTextResponse(id, "", fmt.Errorf("%s: %w", tool, err))
 	}
 
-	if entry.isTopLevelLead() {
-		content = stampPeerLeadNote(content, s.currentHarness(), s.runtimeNamespace())
-	}
+	content = stampSenderNote(content, entry, s.currentHarness(), s.runtimeNamespace())
 	now := mailboxNowString()
 	d, err := s.deliverMailboxCopy(sessionKey, entry, s.mailboxSendIdentity(sessionKey, entry), addr, content, now)
 	if err != nil {

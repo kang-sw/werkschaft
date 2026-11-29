@@ -482,7 +482,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handleDelegationReport(req.ID, params.Arguments, callerKey, caller, callerFound)
 	case daemonCurlTool, daemonTabsTool, daemonDOMTool, daemonUITool, daemonScreenshotTool, daemonHighlightTool, daemonMonitorTool:
 		return s.handleDaemonTool(ctx, req.ID, params.Name, params.Arguments, callerFound && caller.companionRole == CompanionRoleWork)
-	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool:
+	case convSessionsTool, convSearchTool, convHistoryTool, convReadTool, convRevealTool, convBoardTool, convWorkspaceTool:
 		return s.handleConvTool(ctx, req.ID, params.Name, params.Arguments, params.Meta)
 	case "mailbox.send":
 		return s.handleMailboxSend(req.ID, params.Arguments)

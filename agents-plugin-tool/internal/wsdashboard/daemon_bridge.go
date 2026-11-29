@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -74,6 +75,11 @@ type DaemonTabInfo struct {
 	ActiveRoute   string                `json:"active_route,omitempty"`
 	ActiveReplyID string                `json:"active_reply_id,omitempty"`
 	Capabilities  DaemonTabCapabilities `json:"capabilities"`
+	// View is the semantic page the tab shows (home, session, settings, or
+	// a short path summary) and Project the shown session's project, both
+	// derived in memory (additive).
+	View    string `json:"view,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 // DaemonConfirmRequest describes a mutating operation awaiting 1-click user
@@ -131,6 +137,10 @@ type daemonBridge struct {
 	// (Daemon.guideMonitors); guideClosed marks Daemon.Close.
 	guide       *guideMonitorRegistry
 	guideClosed bool
+	// liveHook is the companion live-context change hook
+	// (SetCompanionLiveChanged), called after the lock on a tab's
+	// navigation, focus, or visibility change; never on a plain heartbeat.
+	liveHook atomic.Pointer[func()]
 }
 
 type daemonRefInfo struct {
@@ -216,6 +226,13 @@ func (s *daemonBridgeStream) close() {
 		return
 	}
 	b := s.b
+	dropped := false
+	defer func() {
+		// A closed tab can move the focus; notify after the unlock.
+		if dropped {
+			b.notifyLive()
+		}
+	}()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if s.closed {
@@ -225,6 +242,7 @@ func (s *daemonBridgeStream) close() {
 	s.snapshot = nil
 	if s.registered && s.tabID != "" && b.tabs[s.tabID] == s {
 		delete(b.tabs, s.tabID)
+		dropped = true
 	}
 	for reqID, p := range b.pending {
 		if p.tabStream != s {
@@ -271,6 +289,12 @@ func (s *daemonBridgeStream) handleFrame(frame string) {
 	var guide *guideMonitorRegistry
 	var routeEvent *guideEvent
 	newlyRegistered := false
+	liveChanged := false
+	defer func() {
+		if liveChanged {
+			s.b.notifyLive()
+		}
+	}()
 	defer func() {
 		if guide == nil {
 			return
@@ -289,6 +313,8 @@ func (s *daemonBridgeStream) handleFrame(frame string) {
 		return
 	}
 	wasRegistered := s.registered
+	wasVisible, wasFocused := s.visible, s.focused
+	wasRoute, wasReplyID := s.activeRoute, s.activeReplyID
 	isHeartbeat := msg.Event == "tab-heartbeat"
 	isVisibility := msg.Event == "visibility"
 	if !isHeartbeat && !isVisibility {
@@ -359,6 +385,9 @@ func (s *daemonBridgeStream) handleFrame(frame string) {
 	if navigated {
 		s.invalidateSnapshotLocked()
 	}
+	// A tab's first route (navigated skips it) also moves the focus.
+	liveChanged = !wasRegistered || wasVisible != s.visible || wasFocused != s.focused ||
+		wasRoute != s.activeRoute || wasReplyID != s.activeReplyID
 	if b.guide != nil {
 		guide = b.guide
 		newlyRegistered = !wasRegistered && s.registered
@@ -430,6 +459,17 @@ func tabRanksHigher(a, b *daemonBridgeStream) bool {
 // DaemonTabs returns a snapshot of all registered local-viewer shell tabs,
 // ordered from most-recently-focused visible tab first.
 func (d *Daemon) DaemonTabs() []DaemonTabInfo {
+	out := d.daemonTabsSnapshot()
+	// View and project derive after the bridge lock: the project read takes
+	// the index lock, which the bridge lock must never nest.
+	for i := range out {
+		out[i].View = daemonTabView(out[i].ActiveRoute)
+		out[i].Project = d.tabProject(out[i].ActiveReplyID)
+	}
+	return out
+}
+
+func (d *Daemon) daemonTabsSnapshot() []DaemonTabInfo {
 	b := &d.daemonBridge
 	b.mu.Lock()
 	defer b.mu.Unlock()

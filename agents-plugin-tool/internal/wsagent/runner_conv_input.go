@@ -761,6 +761,8 @@ func (c *conv) kickInput() {
 			err = c.runCommand(*cmd)
 		}
 	})
+	// A committed durable turn delivers its text on its retry too.
+	c.companionLiveSettled(refusedBy == "" && (err == nil || committed))
 	if refusedBy != "" {
 		// Nothing was sent: the input stays queued (persisted above), as a
 		// refused start keeps it, and the idle process may sleep again.

@@ -143,12 +143,12 @@ func mailboxAddressListArgument(tool, name string, raw any) ([]string, error) {
 }
 
 // composeMailboxFanOutBody places the group marker in the supplied body: a
-// leading peer-lead note (one the caller supplied, from either product, or
-// the one a top-level lead's send stamps) stays the first line, so the
-// dashboard still recognizes it; the marker follows; then the supplied
-// bytes, untrimmed.
+// leading sender note (peer lead or Companion Brain, one the caller supplied,
+// from either product, or the one a top-level lead's send stamps) stays the
+// first line, so the dashboard still recognizes it; the marker follows; then
+// the supplied bytes, untrimmed.
 func composeMailboxFanOutBody(content, marker string, topLevelLead bool, harness, namespace string) string {
-	if hasPeerLeadNote(content, namespace) {
+	if hasSenderNote(content, namespace) {
 		note, rest, _ := strings.Cut(content, "\n")
 		return note + "\n" + marker + "\n" + rest
 	}
@@ -195,7 +195,12 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	s.resolveMailboxFanOutPaths(f, entry.root)
 	gid := s.recordMailGroup(sessionKey, entry, sender, f, now)
 	marker := mailboxGroupMarker(namespace, gid, len(f.to)+len(f.cc))
-	content := composeMailboxFanOutBody(f.content, marker, entry.isTopLevelLead(), s.currentHarness(), namespace)
+	// Stamp the sender note exactly as a one-recipient send does
+	// (stampSenderNote), then let compose keep that line first ahead of the
+	// marker: a regular lead relaying a Brain-noted body gains its own
+	// peer-lead note above the relayed one and never passes as the Brain.
+	body := stampSenderNote(f.content, entry, s.currentHarness(), namespace)
+	content := composeMailboxFanOutBody(body, marker, false, s.currentHarness(), namespace)
 
 	var delivered, failed []mailboxFanOutResult
 	var history []mailboxHistoryEntry

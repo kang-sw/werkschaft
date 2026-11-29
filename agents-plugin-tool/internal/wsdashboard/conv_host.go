@@ -55,6 +55,12 @@ type ConvSessionItem struct {
 	// Mailbox is the mailbox.send address ("id:<reply-id>"), emitted only for
 	// an active, hosted, listed session; never for unlisted/companion rows.
 	Mailbox string `json:"mailbox,omitempty"`
+	// HasBoard, OpenAsks, and Focused are in-memory live flags (additive,
+	// omitted when zero): the session has a whiteboard, its count of open
+	// policy/check asks, and it is the session the user's dashboard shows.
+	HasBoard bool `json:"has_board,omitempty"`
+	OpenAsks int  `json:"open_asks,omitempty"`
+	Focused  bool `json:"focused,omitempty"`
 }
 
 // ConvSessionsResponse is returned by Daemon.ConvSessions.
@@ -79,6 +85,9 @@ type ConvSearchRequest struct {
 	Order           string // "relevance" | "time"
 	Limit           int
 	SnippetChars    int
+	// CallerCompanion: unlisted (companion) sessions are never candidates
+	// and an explicit one is refused as not found.
+	CallerCompanion bool
 }
 
 // ConvSearchHit enriches a wsconvidx.SearchHit with session label and status.
@@ -114,6 +123,8 @@ type ConvHistoryRequest struct {
 	UntilMs      int64
 	Limit        int
 	SnippetChars int
+	// CallerCompanion refuses an unlisted (companion) session as not found.
+	CallerCompanion bool
 }
 
 // ConvHistoryResponse is returned by Daemon.ConvHistory.
@@ -134,6 +145,12 @@ type ConvReadRequest struct {
 	HasAfter      bool
 	ByteOffset    int
 	MaxBytes      int
+	// CallerCompanion refuses an unlisted (companion) session as not found.
+	CallerCompanion bool
+	// OmitToolOutput and OmitMailContent select the prose-first rendering
+	// (conv_read_prose.go); zero keeps the verbatim display text.
+	OmitToolOutput  bool
+	OmitMailContent bool
 }
 
 // ConvReadResponse is returned by Daemon.ConvRead (either single Entry or Window).
@@ -149,6 +166,9 @@ type ConvReadResponse struct {
 	Entries       []wsconvidx.EntryRecord `json:"entries,omitempty"`
 	TotalBytes    int                     `json:"total_bytes,omitempty"`
 	WindowClipped bool                    `json:"window_clipped,omitempty"`
+	// OmittedBytes counts display bytes the prose-first rendering left out
+	// (tool output, command output, mail bodies); 0 for a verbatim read.
+	OmittedBytes int `json:"omitted_bytes,omitempty"`
 }
 
 // ConvRevealRequest configures Daemon.ConvRevealSession.
@@ -859,6 +879,7 @@ func (d *Daemon) ConvSessions(ctx context.Context, req ConvSessionsRequest) (Con
 		}
 		items = append(items, item)
 	}
+	d.convSessionLiveFlags(items)
 	return ConvSessionsResponse{
 		Sessions: items,
 		Total:    total,
@@ -875,6 +896,11 @@ func (d *Daemon) ConvSearch(ctx context.Context, req ConvSearchRequest) (ConvSea
 	}
 	if req.SessionID != "" && !ValidReplyID(req.SessionID) {
 		return ConvSearchResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
+	}
+	if req.SessionID != "" && req.CallerCompanion {
+		if err := d.convCompanionRefusal(req.SessionID); err != nil {
+			return ConvSearchResponse{}, err
+		}
 	}
 	statusFilter := strings.ToLower(strings.TrimSpace(req.Status))
 	if statusFilter == "" {
@@ -895,6 +921,9 @@ func (d *Daemon) ConvSearch(ctx context.Context, req ConvSearchRequest) (ConvSea
 	var candidateIDs []string
 	var candidates []convSessionSnapshot
 	for _, s := range all {
+		if req.CallerCompanion && s.unlisted {
+			continue
+		}
 		byID[s.id] = s
 		if req.SessionID != "" {
 			if s.id != req.SessionID {
@@ -1009,6 +1038,11 @@ func (d *Daemon) ConvHistory(ctx context.Context, req ConvHistoryRequest) (ConvH
 	if !ValidReplyID(sessionID) {
 		return ConvHistoryResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
 	}
+	if req.CallerCompanion {
+		if err := d.convCompanionRefusal(sessionID); err != nil {
+			return ConvHistoryResponse{}, err
+		}
+	}
 	if !d.sessionExists(ctx, sessionID) {
 		return ConvHistoryResponse{}, fmt.Errorf("session %q not found", sessionID)
 	}
@@ -1044,6 +1078,11 @@ func (d *Daemon) ConvRead(ctx context.Context, req ConvReadRequest) (ConvReadRes
 	if !ValidReplyID(sessionID) {
 		return ConvReadResponse{}, fmt.Errorf("invalid session_id %q", req.SessionID)
 	}
+	if req.CallerCompanion {
+		if err := d.convCompanionRefusal(sessionID); err != nil {
+			return ConvReadResponse{}, err
+		}
+	}
 	if !d.sessionExists(ctx, sessionID) {
 		return ConvReadResponse{}, fmt.Errorf("session %q not found", sessionID)
 	}
@@ -1058,42 +1097,7 @@ func (d *Daemon) ConvRead(ctx context.Context, req ConvReadRequest) (ConvReadRes
 	if entryID == "" && aroundID == "" {
 		return ConvReadResponse{}, errors.New("entry_id or around_entry_id is required")
 	}
-	if aroundID != "" {
-		before := wsconvidx.DefaultWindowBefore
-		if req.HasBefore {
-			before = req.ContextBefore
-		}
-		after := wsconvidx.DefaultWindowAfter
-		if req.HasAfter {
-			after = req.ContextAfter
-		}
-		res, err := d.convIdx.ReadWindow(ctx, sessionID, aroundID, before, after, req.MaxBytes)
-		if err != nil {
-			return ConvReadResponse{}, err
-		}
-		return ConvReadResponse{
-			SessionID:     sessionID,
-			Mode:          "window",
-			TargetEntryID: res.TargetEntryID,
-			Entries:       res.Entries,
-			TotalBytes:    res.TotalBytes,
-			WindowClipped: res.WindowClipped,
-		}, nil
-	}
-	res, err := d.convIdx.ReadEntry(ctx, sessionID, entryID, req.ByteOffset, req.MaxBytes)
-	if err != nil {
-		return ConvReadResponse{}, err
-	}
-	entry := res.Entry
-	return ConvReadResponse{
-		SessionID:  sessionID,
-		Mode:       "entry",
-		Entry:      &entry,
-		ByteOffset: res.ByteOffset,
-		SliceBytes: res.SliceBytes,
-		NextOffset: res.NextOffset,
-		HasMore:    res.HasMore,
-	}, nil
+	return convReadIndexed(ctx, d.convIdx, sessionID, entryID, aroundID, req)
 }
 
 // ConvRevealSession implements the backend for conv.reveal.

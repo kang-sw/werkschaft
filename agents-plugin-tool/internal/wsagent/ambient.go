@@ -105,6 +105,11 @@ func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 		// survives long sessions and compaction.
 		ambient = ambientWithDirective(ambient, tone)
 	}
+	if live := c.companionLiveBlock(); live != "" {
+		// The Brain's roster and focus: a full snapshot on a context's first
+		// turn, then only changes (companion_live.go).
+		ambient = ambientWithDirective(ambient, live)
+	}
 	if whiteboardOnly {
 		ambient = ambientWithDirective(ambient, whiteboardFirstDirective)
 	}

@@ -60,8 +60,10 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 	startedAt := c.r.opts.Now().UnixMilli()
 	var err error
 	if checkout := c.admitInput(func() { err = send() }); checkout != "" {
+		c.companionLiveSettled(false)
 		return &inputReleasedError{checkout: checkout}
 	}
+	c.companionLiveSettled(err == nil)
 	if err != nil || !heldAgy {
 		return err
 	}
@@ -76,6 +78,9 @@ func (c *conv) startProcess() error {
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
 	}
+	// A new process may hold a context that never saw the Brain's last live
+	// context: its next turn carries the full snapshot.
+	c.companionLiveReset()
 	rec := c.record()
 	if c.r.durableProcess(rec.Backend) {
 		release, err := c.r.admitDurableTransition()

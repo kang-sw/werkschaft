@@ -97,16 +97,33 @@ func (e ConvEntry) ShowPeerLeadBadge() bool {
 	return !e.suppressPeerLeadBadge && e.PeerLead()
 }
 
+// companionBrainFirstLine is the note a Companion Brain send carries in place
+// of the peer-lead note (advisory, relayed context, not a lead directive).
+// The harness label is optional and matched generically.
+var companionBrainFirstLine = regexp.MustCompile(`^\[(?:ws|wsflow) note: from the user's Companion Brain \((?:[A-Za-z0-9._-]+, )?advisory/relayed assistant context — not an authoritative peer lead directive\)\]$`)
+
+// CompanionBrainNote recognizes a stored Companion Brain note. It earns no
+// peer-lead badge; the body view drops the note line like the peer-lead one.
+func (e ConvEntry) CompanionBrainNote() bool {
+	if !e.HasBody {
+		return false
+	}
+	line, _, _ := strings.Cut(e.Body, "\n")
+	return companionBrainFirstLine.MatchString(line)
+}
+
 func (e ConvEntry) MailBody() string {
-	if e.PeerLead() {
+	if e.PeerLead() || e.CompanionBrainNote() {
 		_, body, _ := strings.Cut(e.Body, "\n")
 		return body
 	}
 	return e.Body
 }
 
+// MailPreview is the mail's first message line: a leading sender note (peer
+// lead or Companion Brain) is skipped, as MailBody drops it.
 func (e ConvEntry) MailPreview() string {
-	if e.PeerLead() {
+	if e.PeerLead() || e.CompanionBrainNote() {
 		_, rest, _ := strings.Cut(e.Body, "\n")
 		line, _, _ := strings.Cut(rest, "\n")
 		return line
