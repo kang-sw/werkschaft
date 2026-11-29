@@ -427,7 +427,7 @@
     function computeBustFraming(loaded) {
       const { THREE } = runtime;
       loaded.scene.updateMatrixWorld(true);
-      const anchors = C.vrmStudio.measureBust(THREE, loaded);
+      const anchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, renderer) || C.vrmStudio.measureBust(THREE, loaded);
       const fr = C.vrmStudio.solveBustFraming({ ...anchors, aspect: SLOT_ASPECT, fov: BASE_FOV });
       framing = {
         ...anchors, targetY: fr.targetY, frameHeight: fr.frameHeight, headroomRatio: fr.headroomRatio,
@@ -555,7 +555,9 @@
       collectExpressions(loaded, manifestExprMap);
       calibration = packCalibration && typeof packCalibration === "object" ? packCalibration : { props: {} };
 
-      // Rest pose first for clean arm chains & framing.
+      // Measure the same typing pose as the dashboard, then restore the edit pose.
+      applyNeutralRestPose(C.vrmStudio.typingFramingTargets?.());
+      computeBustFraming(loaded);
       applyNeutralRestPose();
       if (C.vrmIk) {
         armChains = {
@@ -563,7 +565,6 @@
           right: C.vrmIk.measureArmChain(loaded, "right", THREE)
         };
       }
-      computeBustFraming(loaded);
       badge?.attach(loaded, calibration);
       studioLighting?.attachPropEnvironment(badge?.getPropObjects());
       if (currentSample) applyClipSample(currentSample, currentKeyframe);
@@ -630,9 +631,8 @@
       syncGizmoAttachment();
     }
 
-    function applyNeutralRestPose() {
+    function applyNeutralRestPose(base = getNeutralBaseTargets()) {
       if (!vrm?.humanoid) return;
-      const base = getNeutralBaseTargets();
       const conjSign = isVrm0 ? -1 : 1;
       for (let i = 0; i < POSE_BONES.length; i++) {
         const bone = POSE_BONES[i];

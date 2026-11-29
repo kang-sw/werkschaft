@@ -103,9 +103,7 @@
     }
 
     function applyImmediateStandPose(loadedVrm, vrm0Flag) {
-      const targets = S.coLead && C.vrmCoLeadMath
-        ? C.vrmCoLeadMath.computeCoLeadTargets({ elapsed: 0, typingWeight: 1, glanceWeight: 0, sleepyWeight: 0, reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 5.6 * DEG, headPitchCue: 0 })
-        : computeStandTargets(0, 0, 0, 0, 1);
+      const targets = (S.coLead && C.vrmStudio?.typingFramingTargets?.()) || computeStandTargets(0, 0, 0, 0, 1);
       for (const boneName of POSE_BONES) {
         const node = loadedVrm.humanoid?.getNormalizedBoneNode(boneName);
         if (!node) continue;
@@ -164,11 +162,16 @@
       }
       const err = probe.ratio - fr.headroomRatio;
       fr.qa = { ...(fr.qa || {}), pixelHeadroomPct: Number((probe.ratio * 100).toFixed(2)), calibPasses };
+      if (fr.fixedLaptopProjection && fr.limitedBy === "height" &&
+          probe.ratio >= C.vrmStudio.HEADROOM_MIN && probe.ratio <= C.vrmStudio.HEADROOM_MAX) return;
       if (Math.abs(err) < 0.006 || calibPasses >= 2) return;
       // Clamp so a mis-read can never throw the avatar out of frame.
       const dy = C.clamp(err, -0.06, 0.08) * fr.frameHeight;
       if (fr.keyboardCrop) {
         fr.silhouetteTopY -= dy;
+        // Out-of-band geometry gets the same calibrated framing fallback as
+        // models whose avatar scale hit a safety bound.
+        if (fr.limitedBy === "height") fr.fixedLaptopProjection = false;
         const solved = C.vrmStudio.solveBustFraming({ ...fr, topY: fr.silhouetteTopY, aspect: S.camera.aspect });
         setBustCamera(solved, fr.centerX, fr.headZ);
         fr.targetY = solved.targetY;
@@ -222,6 +225,7 @@
       S.exprCtrl.setState(S.activeExpression);
       // Lower the arms and update the skinned mesh before measuring the slot.
       applyImmediateStandPose(loaded, isVrm0);
+      bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, S.renderer);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
       // One-time CI lapel pin surface fit; bone-parented, zero per-frame cost.

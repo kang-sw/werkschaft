@@ -13,6 +13,17 @@
   const HEADROOM_RATIO = 0.12;
   const HEADROOM_MIN = 0.10;
   const HEADROOM_MAX = 0.14;
+  const TYPING_FOV = 15;
+  const TYPING_HEADROOM = 0.125;
+  const KEYBOARD_SLOT_RATIO = 0.98;
+  // Crown-to-key span at the typing camera's perspective. M2 at this span
+  // corresponds to a roughly 1.58 m avatar and a 30 cm laptop.
+  const TYPING_REFERENCE_SPAN = 0.59;
+  const TYPING_CONE = 2 * Math.tan(TYPING_FOV * DEG * 0.5);
+  const TYPING_POSE = Object.freeze({
+    elapsed: 0, typingWeight: 1, glanceWeight: 0, sleepyWeight: 0, reactionWeight: 0,
+    workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 5.6 * DEG, headPitchCue: 0
+  });
   const ENV_METALNESS_MIN = 0.3;
 
   function clamp(v, lo, hi) {
@@ -22,6 +33,10 @@
   // ---------------------------------------------------------------------------
   // Bust framing
   // ---------------------------------------------------------------------------
+  function typingFramingTargets() {
+    return (C.vrmCoLeadPose || C.vrmCoLeadMath)?.computeCoLeadTargets?.(TYPING_POSE);
+  }
+
   // The dashboard and Rig Studio measure the same lowered reference pose.
   function measureBust(THREE, vrm) {
     const bone = name => vrm.humanoid?.getNormalizedBoneNode(name);
@@ -92,7 +107,7 @@
     }
     return {
       headY: head.y, chestY: chest.y, waistY, topY, centerX: head.x, headZ: head.z,
-      bustSpan, upperWidth, frontOffset, usedBox3,
+      bustSpan, upperWidth, frontOffset, usedBox3, modelHeight: height,
       bustOnly: !!(usedBox3 && Number.isFinite(hips?.y) && fullBox.min.y >= hips.y),
       elbowY: elbowCount ? elbowY / elbowCount : null,
       elbowZ: elbowCount ? elbowZ / elbowCount : head.z,
@@ -102,14 +117,77 @@
     };
   }
 
+  function normalizeAvatar(THREE, vrm, renderer) {
+    const { scene } = vrm;
+    scene.scale?.setScalar?.(1);
+    scene.updateMatrixWorld(true);
+    const raw = measureBust(THREE, vrm);
+    const validRig = scene.scale?.setScalar && vrm.humanoid?.getNormalizedBoneNode("head") &&
+      Number.isFinite(raw.armChainLen) && raw.armChainLen > 0.04;
+    const typingProp = validRig ? C.vrmCoLeadProps?.solveTypingProp?.(raw) : null;
+    const span = typingProp && raw.topY - typingProp.keyboardY +
+      (TYPING_HEADROOM - 0.5) * TYPING_CONE * (typingProp.keyboardZ - raw.headZ);
+    const fit = Number.isFinite(span) && span > 0.04 ? TYPING_REFERENCE_SPAN / span : 1;
+    let avatarScale = clamp(fit, 0.65, 1.85);
+    scene.scale?.setScalar?.(avatarScale);
+    scene.updateMatrixWorld(true);
+    let anchors = avatarScale === 1 ? raw : measureBust(THREE, vrm);
+    let fixedLaptopProjection = !!typingProp && span > 0.04 && fit === avatarScale;
+    if (fixedLaptopProjection && renderer?.readRenderTargetPixels) {
+      const frame = solveBustFraming({ ...anchors, fixedLaptopProjection, aspect: 2 });
+      const ratio = probeTypingCrown(THREE, scene, renderer, anchors, frame);
+      if (ratio > 0 && (ratio < 0.11 || ratio > 0.13)) {
+        // Hair cards and crown depth can move the rendered top inside their
+        // bounds. Correct the fit while the lens is still fixed to the laptop.
+        const projectedSpan = TYPING_REFERENCE_SPAN - (ratio - HEADROOM_RATIO) * frame.frameHeight;
+        const corrected = avatarScale * TYPING_REFERENCE_SPAN / projectedSpan;
+        if (Number.isFinite(corrected) && corrected > 0) {
+          avatarScale = clamp(corrected, 0.65, 1.85);
+          scene.scale.setScalar(avatarScale);
+          scene.updateMatrixWorld(true);
+          anchors = measureBust(THREE, vrm);
+          fixedLaptopProjection = avatarScale === corrected;
+        }
+      }
+    }
+    if (avatarScale !== 1) vrm.springBoneManager?.reset?.();
+    return { ...anchors, avatarScale, rawHeight: raw.modelHeight, fixedLaptopProjection };
+  }
+
+  function probeTypingCrown(THREE, avatarRoot, renderer, anchors, frame) {
+    const width = 480, height = 240;
+    const camera = new THREE.PerspectiveCamera(frame.fov, frame.aspect, 0.05, 30);
+    camera.position.set(anchors.centerX, frame.targetY, anchors.headZ + frame.dist);
+    camera.lookAt(anchors.centerX, frame.targetY, anchors.headZ);
+    const target = new THREE.WebGLRenderTarget(width, height);
+    const previousTarget = renderer.getRenderTarget();
+    const color = renderer.getClearColor(new THREE.Color());
+    const alpha = renderer.getClearAlpha();
+    try {
+      renderer.setRenderTarget(target);
+      renderer.setClearColor(0, 0);
+      renderer.clear();
+      renderer.render(avatarRoot, camera);
+      const pixels = alphaPixels(width, height);
+      renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+      return scanAlphaTopRow(pixels, width, height).ratio;
+    } finally {
+      renderer.setRenderTarget(previousTarget);
+      renderer.setClearColor(color, alpha);
+      target.dispose();
+    }
+  }
+
   // Fit the crown and keyboard deck at their different depths. A narrower
   // lens keeps the nearer laptop and the face closer to the same scale.
   function solveBustFraming(input) {
     const typingProp = input && C.vrmCoLeadProps?.solveTypingProp?.(input);
-    const fov = typingProp ? 15 : Number.isFinite(input?.fov) && input.fov > 1 ? input.fov : 26;
+    const fov = typingProp ? TYPING_FOV : Number.isFinite(input?.fov) && input.fov > 1 ? input.fov : 26;
     const tanHalf = Math.tan(fov * DEG * 0.5);
     const aspect = Math.max(0.45, Number.isFinite(input?.aspect) ? input.aspect : 1.2);
-    const ratio = clamp(Number.isFinite(input?.headroomRatio) ? input.headroomRatio : typingProp ? 0.11 : HEADROOM_RATIO, HEADROOM_MIN, HEADROOM_MAX);
+    const canonical = typingProp && input.fixedLaptopProjection;
+    const ratio = canonical ? TYPING_HEADROOM :
+      clamp(Number.isFinite(input?.headroomRatio) ? input.headroomRatio : typingProp ? TYPING_HEADROOM : HEADROOM_RATIO, HEADROOM_MIN, HEADROOM_MAX);
     const topY = Number.isFinite(input?.topY) ? input.topY : 1.6;
     const waistY = Number.isFinite(input?.waistY) ? input.waistY : topY - 0.6;
     const bustSpan = Math.max(0.04, Number.isFinite(input?.bustSpan) ? input.bustSpan : 0.3);
@@ -117,12 +195,19 @@
     const upperWidth = Math.max(0.04, Number.isFinite(input?.upperWidth) ? input.upperWidth : bustSpan * 2.3);
 
     const visibleBustSpan = Math.max(bustSpan * 2.1, topY - waistY);
-    const keyboardPct = 0.98;
+    const keyboardPct = KEYBOARD_SLOT_RATIO;
     const headZ = Number.isFinite(input?.headZ) ? input.headZ : 0;
     const keyboardDepth = typingProp ? typingProp.frontZ - headZ : 0;
-    const heightFrame = typingProp
+    let heightFrame = typingProp
       ? (topY - typingProp.deckY + (keyboardPct - 0.5) * 2 * tanHalf * keyboardDepth) / (keyboardPct - ratio)
       : visibleBustSpan / (1 - ratio);
+    if (canonical) {
+      // The normalized avatar has the reference span, so keep the lens at a
+      // fixed distance from the laptop. Its rigid shape projects identically.
+      heightFrame = (TYPING_REFERENCE_SPAN + typingProp.keyboardY - typingProp.deckY +
+        (keyboardPct - 0.5) * TYPING_CONE * (typingProp.frontZ - typingProp.keyboardZ)) / (keyboardPct - ratio) +
+        TYPING_CONE * (typingProp.keyboardZ - headZ);
+    }
     const distForHeight = Math.max(bustSpan, heightFrame) * 0.5 / tanHalf;
     // Width must fit on the front plane, including the nearer laptop lid.
     const bodyDist = (upperWidth / aspect) * 0.5 / tanHalf + frontOffset;
@@ -168,6 +253,12 @@
   // catches alpha-cut hair/ear/hat cards whose geometry bounds sit above the
   // visible silhouette. rect is CSS px (top-left origin) inside a viewport vh tall.
   let alphaProbeBuf = null;
+  function alphaPixels(width, height) {
+    const need = width * height * 4;
+    if (!alphaProbeBuf || alphaProbeBuf.length < need) alphaProbeBuf = new Uint8Array(need);
+    return alphaProbeBuf;
+  }
+
   function measureAlphaTopRow(gl, rect, vh, dpr) {
     if (!gl || typeof gl.readPixels !== "function" || !rect || !(rect.width > 0) || !(rect.height > 0)) return null;
     const s = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
@@ -175,20 +266,22 @@
     const y = Math.max(0, Math.round((vh - rect.top - rect.height) * s));
     const w = Math.max(1, Math.round(rect.width * s));
     const h = Math.max(1, Math.round(rect.height * s));
-    const need = w * h * 4;
-    if (!alphaProbeBuf || alphaProbeBuf.length < need) alphaProbeBuf = new Uint8Array(need);
+    const pixels = alphaPixels(w, h);
     try {
-      gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, alphaProbeBuf);
+      gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     } catch (_) {
       return null;
     }
-    // GL rows are bottom-up; scan from the top row down. Require 2+ pixels so a
-    // single antialiasing speck never counts as the silhouette top.
+    return scanAlphaTopRow(pixels, w, h);
+  }
+
+  function scanAlphaTopRow(pixels, w, h) {
+    // GL rows are bottom-up; two pixels keep isolated antialiasing specks out.
     for (let row = h - 1; row >= 0; row--) {
       let hits = 0;
       const base = row * w * 4;
       for (let i = 0; i < w; i++) {
-        if (alphaProbeBuf[base + i * 4 + 3] > 12 && ++hits >= 2) break;
+        if (pixels[base + i * 4 + 3] > 12 && ++hits >= 2) break;
       }
       if (hits >= 2) return { topRow: h - 1 - row, height: h, ratio: (h - 1 - row) / h };
     }
@@ -564,6 +657,8 @@
       ENV_METALNESS_MIN,
       STUDIO_PRESETS,
       measureBust,
+      normalizeAvatar,
+      typingFramingTargets,
       solveBustFraming,
       measureFraming,
       measureAlphaTopRow,

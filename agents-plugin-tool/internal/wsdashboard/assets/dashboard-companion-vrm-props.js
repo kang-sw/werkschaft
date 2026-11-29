@@ -12,6 +12,7 @@
   const DEG = Math.PI / 180;
   const DEFAULT_ACCENT = "#7aa2ff";
   const LID_TILT_RAD = 11 * DEG;
+  const LAPTOP_WORLD_SCALE = 0.30;
   const KEYBOARD_Y = -0.32;
   const KEYBOARD_Z = -0.22;
   const lidCos = Math.cos(LID_TILT_RAD), lidSin = Math.sin(LID_TILT_RAD);
@@ -35,10 +36,9 @@
     const handZ = Number.isFinite(framing.handZ) ? framing.handZ : elbowZ + armLen * 0.5;
     const keyboardY = elbowY + clamp(handY - elbowY, -armLen * 0.48, armLen * 0.12) - armLen * 0.026;
     const keyboardZ = elbowZ + clamp(handZ - elbowZ, -armLen * 0.12, armLen * 0.78);
-    const maxSafeTopY = Math.min(chestY + bustSpan * 0.06, headY - bustSpan * 0.60);
-    const scale = Math.max(0.04, Math.min(armLen * 0.94, (maxSafeTopY - keyboardY) / (lidTopOffsetY - keyboardOffsetY)));
+    const scale = LAPTOP_WORLD_SCALE;
     return {
-      scale,
+      scale, keyboardY, keyboardZ,
       y: keyboardY - keyboardOffsetY * scale,
       z: keyboardZ - keyboardOffsetZ * scale,
       deckY: keyboardY - deckTop * scale,
@@ -191,7 +191,7 @@
 
     let lastFraming = null;
     let basePos = { x: 0, y: 0, z: 0 };
-    let baseScale = 0.4;
+    const baseScale = LAPTOP_WORLD_SCALE;
     let baseVisH = 0.85;
     let baseVisHalfW = 0.45;
     let phoneBasePos = { x: 0.25, y: 0, z: 0 };
@@ -612,7 +612,7 @@
       const dToCam = Math.max(0.04, camZ - laptopZ);
       const visHalfH = dToCam * tanHalf;
       const visHalfW = visHalfH * aspect;
-      const lidScale = typingProp?.scale ?? Math.min(armLen * 0.94, visHalfW * 1.08);
+      const lidScale = baseScale;
       const visH = visHalfH * 2;
       const rayY = camY + (targetY - camY) * (dToCam / camDist);
       const screenBottomY = rayY - visHalfH;
@@ -623,7 +623,6 @@
       lidTopWorldY = lidTopY;
       lidTopWorldZ = laptopZ + lidTopOffsetZ * lidScale;
       basePos = { x: centerX, y: lidTopY - lidTopOffsetY * lidScale, z: laptopZ };
-      baseScale = lidScale;
       baseVisH = visH;
       baseVisHalfW = visHalfW;
 

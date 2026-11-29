@@ -34,12 +34,13 @@ function makeVrm(THREE, VRMUtils, height, version, { sides = ['left', 'right'], 
   if (hasHips) bone('hips', 0, 0.53, 0);
   bone('upperChest', 0, small ? 0.81 : 0.75, 0);
   bone('head', 0, 0.88, 0);
+  const handY = small ? 0.68 : 0.64;
   for (const side of sides) {
     const sign = side === 'left' ? 1 : -1;
     bone(side + 'UpperArm', sign * 0.085, 0.81, 0);
-    bone(side + 'LowerArm', sign * 0.103, 0.715, 0.015);
-    bone(side + 'Hand', sign * 0.06, 0.694, 0.09);
-    bone(side + 'MiddleDistal', sign * 0.033, 0.680, 0.115);
+    bone(side + 'LowerArm', sign * 0.103, handY + 0.035, 0.015);
+    bone(side + 'Hand', sign * 0.06, handY + 0.014, 0.09);
+    bone(side + 'MiddleDistal', sign * 0.033, handY, 0.115);
   }
   const bottom = bustOnly ? 0.57 : 0;
   const body = new THREE.Mesh(new THREE.BoxGeometry(0.28 * height, (1 - bottom) * height, 0.16 * height));
@@ -57,8 +58,9 @@ function makeVrm(THREE, VRMUtils, height, version, { sides = ['left', 'right'], 
   return vrm;
 }
 
-function layout(THREE, vrm, aspect) {
-  const anchors = C.vrmStudio.measureBust(THREE, vrm);
+function layout(THREE, vrm, aspect, renderer) {
+  const anchors = C.vrmStudio.normalizeAvatar(THREE, vrm, renderer);
+  assert.ok(vrm.scene.scale.toArray().every(scale => scale === anchors.avatarScale));
   const framed = C.vrmStudio.solveBustFraming({ ...anchors, aspect, fov: 26 });
   const camera = new THREE.PerspectiveCamera(framed.fov, aspect, 0.01, 30);
   camera.position.set(anchors.centerX, framed.targetY, anchors.headZ + framed.dist);
@@ -72,33 +74,81 @@ function layout(THREE, vrm, aspect) {
   const headroom = C.vrmStudio.measureFraming(THREE, camera, anchors).headroomPct;
   const deck = props.getLaptopObject().getObjectByName('ws-colead-keyboard');
   assert.ok(deck.getWorldPosition(new THREE.Vector3()).distanceTo(keyboard) < 1e-8);
-  const snapshot = { ...metrics, ...anchors, keyboard, headroom };
+  const slot = { width: 200 * aspect, height: 200 };
+  const laptopBounds = props.projectLaptopBounds(camera, slot, slot, false);
+  const snapshot = { ...metrics, ...anchors, keyboard, headroom, laptopBounds };
   assert.equal(stage.children.filter(obj => obj.isMesh).length, 0, "the card border supplies the desk edge");
   props.dispose();
   assert.equal(stage.children.length, 0);
   return snapshot;
 }
 
-test('short and tall VRMs put the lowered elbow in frame and their fingertips over a proportional keyboard', async () => {
+test('short and tall VRMs scale uniformly around the same physical and projected keyboard', async () => {
   const { THREE, VRMUtils } = await runtime;
   for (const aspect of [0.9, 1.15, 1.47]) {
     const short = layout(THREE, makeVrm(THREE, VRMUtils, 1.10, '1'), aspect);
     const tall = layout(THREE, makeVrm(THREE, VRMUtils, 1.87, '1'), aspect);
-    assert.ok(short.bustSpan < 0.18 && tall.bustSpan > 0.18);
-    assert.ok(short.armChainLen < tall.armChainLen);
-    assert.ok(short.basePos.z < 0.38 && tall.basePos.z > short.basePos.z);
-    assert.ok(short.baseScale < 0.24 && tall.baseScale > short.baseScale);
+    assert.ok(short.avatarScale > 1 && short.avatarScale <= 1.85);
+    assert.ok(tall.avatarScale < 1 && tall.avatarScale >= 0.65);
+    assert.ok(Math.abs(short.rawHeight - 1.10) < 1e-6);
+    assert.ok(Math.abs(tall.rawHeight - 1.87) < 1e-6);
+    assert.equal(short.baseScale, 0.30);
+    assert.equal(tall.baseScale, short.baseScale);
+    assert.equal(short.laptopBounds.width, tall.laptopBounds.width);
+    assert.equal(short.laptopBounds.height, tall.laptopBounds.height);
     for (const model of [short, tall]) {
-      assert.ok(model.headroom >= 10 && model.headroom <= 14);
-      assert.ok(model.elbowViewportPct >= 78 && model.elbowViewportPct <= 86, String(model.elbowViewportPct));
-      assert.ok(model.keyboardBaseViewportPct >= 95 && model.keyboardBaseViewportPct <= 98.01);
+      assert.ok(model.headroom >= 10 && model.headroom <= 14, String(model.headroom));
+      assert.ok(model.elbowViewportPct >= 78 && model.elbowViewportPct <= 89, String(model.elbowViewportPct));
+      assert.ok(Math.abs(model.keyboardBaseViewportPct - 98) < 1e-6);
       assert.ok(model.lidTopViewportPct >= 10 && model.lidTopViewportPct < model.chinViewportPct - 12);
-      assert.ok(model.lidTopWorldY <= model.chestY + model.bustSpan * 0.06 + 1e-9);
-      assert.ok(Math.abs(model.keyboard.z - model.handZ) < model.armChainLen * 0.02);
-      assert.ok(model.handY - model.keyboard.y > 0 && model.handY - model.keyboard.y < model.armChainLen * 0.04);
+      assert.ok(Math.abs(model.keyboard.z - model.handZ) < 1e-8);
+      assert.ok(model.handY - model.keyboard.y > 0 && model.handY - model.keyboard.y <= 0.01);
       assert.ok(model.deskPlaneY < model.keyboard.y && model.phoneBasePos.y > model.deskPlaneY);
     }
   }
+});
+
+test('a visible crown inside the mesh bounds adjusts avatar scale without changing the laptop projection', async () => {
+  const { THREE, VRMUtils } = await runtime;
+  const vrm = makeVrm(THREE, VRMUtils, 1.10, '0');
+  const geometry = layout(THREE, vrm, 1.15);
+  const color = new THREE.Color(0x224466);
+  const alpha = 0.4;
+  const previousTarget = { id: 'previous' };
+  let target = previousTarget;
+  let disposed = false;
+  let clear = { color: color.getHex(), alpha };
+  const renderer = {
+    getRenderTarget: () => target,
+    getClearColor: out => out.copy(color),
+    getClearAlpha: () => alpha,
+    setRenderTarget(next) {
+      if (next !== previousTarget) next.addEventListener('dispose', () => { disposed = true; });
+      target = next;
+    },
+    setClearColor: (value, opacity) => {
+      clear = { color: value?.isColor ? value.getHex() : value, alpha: opacity };
+    },
+    clear() {},
+    render(root) {
+      assert.equal(root, vrm.scene);
+      assert.deepEqual(clear, { color: 0, alpha: 0 });
+    },
+    readRenderTargetPixels(current, _x, _y, width, height, pixels) {
+      assert.equal(current, target);
+      pixels.fill(0);
+      const top = Math.round(height * 0.155);
+      const index = (height - 1 - top) * width * 4 + 3;
+      pixels[index] = pixels[index + 4] = 255;
+    }
+  };
+  const silhouette = layout(THREE, vrm, 1.15, renderer);
+  assert.ok(silhouette.avatarScale > geometry.avatarScale);
+  assert.equal(silhouette.baseScale, geometry.baseScale);
+  assert.deepEqual(silhouette.laptopBounds, geometry.laptopBounds);
+  assert.equal(target, previousTarget);
+  assert.deepEqual(clear, { color: color.getHex(), alpha });
+  assert.equal(disposed, true);
 });
 
 test('VRM 0.x and 1.0 agree in world space after VRM 0.x normalization', async () => {
@@ -121,7 +171,8 @@ test('a single available arm drives framing and missing arms retain safe bust an
   assert.equal(one.elbowViewportPct, both.elbowViewportPct);
   oneVrm.scene.position.x = 0.4;
   oneVrm.scene.updateMatrixWorld(true);
-  assert.equal(C.vrmStudio.measureBust(THREE, oneVrm).upperWidth, none.upperWidth);
+  assert.ok(Math.abs(C.vrmStudio.measureBust(THREE, oneVrm).upperWidth / one.avatarScale - none.upperWidth) < 1e-8);
+  assert.equal(none.avatarScale, 1);
   assert.equal(none.armChainLen, null);
   assert.equal(none.elbowViewportPct, null);
   assert.ok(none.headroom >= 10 && none.headroom <= 14);
@@ -174,6 +225,7 @@ test('bust-only assets retain the fallback camera and phone desk position', asyn
   const vrm = makeVrm(THREE, VRMUtils, 1.10, '1', { bustOnly: true });
   const model = layout(THREE, vrm, 1.15);
   assert.equal(model.bustOnly, true);
+  assert.equal(model.avatarScale, 1);
   assert.equal(C.vrmCoLeadProps.solveTypingProp(model), null);
   assert.equal(model.keyboardBaseViewportPct, null);
   assert.equal(model.deskPlaneY, null);
