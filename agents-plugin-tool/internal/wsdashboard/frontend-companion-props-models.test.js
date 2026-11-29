@@ -61,7 +61,7 @@ function loadModules({ canvas = true, extra = {} } = {}) {
     globals.Path2D = class { constructor(d) { this.d = d; } };
   }
   const ctx = vm.createContext(globals);
-  for (const name of ["vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-models", "vrm-props"]) {
+  for (const name of ["vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props"]) {
     const src = fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8");
     vm.runInContext(src, ctx, { filename: `dashboard-companion-${name}.js` });
   }
@@ -354,14 +354,16 @@ test("props without THREE or without the models module stay inert", async () => 
   bare.layoutProp(FRAMING, null, {});
   assert.equal(bare.getMetrics().hasLaptopProp, false);
   bare.dispose();
-  // Paint-free build still assembles CI geometry with flat CI materials.
+  // Paint-free build still assembles all chassis with flat colorway materials.
   const scene = new THREE.Scene();
   const camera = makeCamera(THREE);
   const props = C.vrmCoLeadProps.createCoLeadProps({ THREE, scene, camera });
   props.layoutProp(FRAMING, camera, { accentHex: "#5b9eff" });
   const lid = scene.getObjectByName("ws-colead-laptop").children[0];
   assert.equal(lid.material.map, null);
-  assert.equal(lid.material.color.getHex(), 0x1e2235, "flat CI navy without a canvas");
+  assert.equal(lid.material.color.getHex(), 0x5d5f64, "flat Space Gray hero without a canvas");
+  props.applyLaptopVariant(0);
+  assert.equal(props.getMetrics().laptopLook.variant, "pineapple-pro");
   assert.equal(scene.getObjectByName("ws-colead-contact-shadow"), undefined, "no shadow without its texture");
   assert.equal(props.getMetrics().propStats.textures, 0);
   for (let i = 0; i < 10; i++) frame(props, { emblemTarget: 0.96 });

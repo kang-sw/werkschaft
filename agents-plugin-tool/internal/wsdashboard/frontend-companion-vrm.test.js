@@ -15,7 +15,7 @@ function loadCompanion(globals = {}) {
     ...globals
   });
   context.window = context.window || {};
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-models", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, context };
@@ -1566,7 +1566,9 @@ test("Step 3: deterministic 6-color session palette, interruptible laptop swap, 
   let sawSwapOut = false, sawSwapIn = false, sawSwapSettle = false;
   let minOffsetY = 0;
   let colorSwitchedAt = -1;
-  for (let i = 0; i < 24; i++) {
+  let maxDuck = 0, minDuck = 0, duckAtSwitch = 0;
+  assert.notEqual(co.getCoLeadState().laptopSeed, 0, "a later session gets its own (non-hero) laptop seed");
+  for (let i = 0; i < 36; i++) {
     t += 0.05;
     const out = co.step({ dt: 0.05, elapsed: t, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
     const st = co.getCoLeadState();
@@ -1578,14 +1580,23 @@ test("Step 3: deterministic 6-color session palette, interruptible laptop swap, 
     if (out.mode === "swap-out") sawSwapOut = true;
     if (out.mode === "swap-in") sawSwapIn = true;
     if (out.mode === "swap-settle") sawSwapSettle = true;
-    if (colorSwitchedAt < 0 && st.laptopAccent === accentB) colorSwitchedAt = t;
+    maxDuck = Math.max(maxDuck, st.duckWeight);
+    minDuck = Math.min(minDuck, st.duckWeight);
+    if (colorSwitchedAt < 0 && st.laptopAccent === accentB) {
+      colorSwitchedAt = t;
+      duckAtSwitch = st.duckWeight;
+    }
   }
   assert.equal(sawSwapOut, true, "swap must visit swap-out tuck-away phase");
   assert.equal(sawSwapIn, true, "swap must visit swap-in slide-in phase");
   assert.equal(sawSwapSettle, true, "swap must visit swap-settle phase");
   assert.ok(minOffsetY < -0.1, `laptop must glide downward during tuck-away (minOffsetY=${minOffsetY})`);
-  assert.ok(colorSwitchedAt >= 0.25 && colorSwitchedAt <= 0.45, `accent should swap at trough (~0.30s, got ${colorSwitchedAt.toFixed(2)}s)`);
-  assert.equal(co.getCoLeadState().swapActive, false, "swap must finish cleanly within ~0.85s");
+  assert.ok(colorSwitchedAt >= 0.55 && colorSwitchedAt <= 0.75, `accent should swap at the deep-duck trough (~0.62s, got ${colorSwitchedAt.toFixed(2)}s)`);
+  assert.ok(maxDuck > 0.9, `deep under-desk duck (max duckWeight=${maxDuck})`);
+  assert.ok(duckAtSwitch > 0.85, `the swap happens while fully ducked (duckWeight=${duckAtSwitch})`);
+  assert.ok(minDuck < -0.01,`anticipation rise / heave overshoot dip below 0 (min duckWeight=${minDuck})`);
+  assert.equal(co.getCoLeadState().duckWeight, 0, "duck fully releases after settle");
+  assert.equal(co.getCoLeadState().swapActive, false, "swap must finish cleanly within ~1.4s");
   assert.equal(co.getCoLeadState().laptopAccent, accentB);
   assert.equal(co.getCoLeadState().typing, true, "companion must resume typing after swap settles");
 

@@ -340,6 +340,8 @@
     const offsetSpring = createSpringSet(["dx", "dy", "dz", "yaw", "pitch", "roll"]);
     const pad = { top: 0, right: 0, bottom: 0, left: 0 };
     const goalOffset = { dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, roll: 0 };
+    // Reused output so the additive duck offset never mutates spring state.
+    const outOffset = { dx: 0, dy: 0, dz: 0, yaw: 0, pitch: 0, roll: 0 };
     const poseDelta = {
       spine: [0, 0, 0],
       chest: [0, 0, 0],
@@ -433,6 +435,10 @@
 
     function step(dt, ctx = {}) {
       const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.2) : 0.016;
+      // Breakout timelines run on wall time when the caller supplies it: the
+      // stage clamps per-frame dt (50 ms), so a slow renderer would otherwise
+      // stretch a 1.8 s roam far past its nominal duration.
+      const clockDt = Number.isFinite(ctx.clockDt) && ctx.clockDt > safeDt ? Math.min(ctx.clockDt, 0.5) : safeDt;
       const allowIdleRoam = !!ctx.allowIdleRoam && !manualOverride && mode === "docked";
 
       if (allowIdleRoam) {
@@ -456,7 +462,7 @@
 
       if (mode === "bleed") {
         if (!manualOverride) {
-          elapsed += safeDt;
+          elapsed += clockDt;
           const totalDur = Math.max(0.4, duration);
           const expandT = Math.min(0.42, totalDur * 0.24);
           const returnT = Math.min(0.55, totalDur * 0.26);
@@ -517,7 +523,7 @@
         }
       } else if (mode === "roam") {
         if (!manualOverride) {
-          elapsed += safeDt;
+          elapsed += clockDt;
           const totalDur = Math.max(1.0, duration);
           const expandT = Math.min(0.75, totalDur * 0.28);
           const returnT = Math.min(0.80, totalDur * 0.28);
@@ -568,6 +574,12 @@
 
       const omega = mode === "roam" ? 11 : 14;
       const live = offsetSpring.step(goalOffset, omega, safeDt);
+      outOffset.dx = live.dx;
+      outOffset.dy = live.dy + (Number.isFinite(ctx.duckDy) ? ctx.duckDy : 0);
+      outOffset.dz = live.dz + (Number.isFinite(ctx.duckDz) ? ctx.duckDz : 0);
+      outOffset.yaw = live.yaw;
+      outOffset.pitch = live.pitch;
+      outOffset.roll = live.roll;
 
       return {
         active: mode !== "docked",
@@ -577,7 +589,7 @@
         manualOverride,
         progress: duration > 0 ? clamp(elapsed / duration, 0, 1) : 0,
         pad: { top: pad.top, right: pad.right, bottom: pad.bottom, left: pad.left },
-        worldOffset: live,
+        worldOffset: outOffset,
         poseDelta: mode !== "docked" && !manualOverride ? poseDelta : null,
         abortCount,
         lastAbortReason

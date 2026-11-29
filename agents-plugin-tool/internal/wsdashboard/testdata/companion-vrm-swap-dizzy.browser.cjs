@@ -191,8 +191,8 @@ async function composeGrid(browser, outPath, title, panels, opts = {}) {
 
       await clickRailSession(nextTarget.rid);
       await page.waitForFunction(rid => window.WsCompanion.getCoLeadState()?.activeSessionId === rid, nextTarget.rid, { timeout: 8000 });
-      // Wait for the ~0.85s swap animation to finish cleanly onto the new accent.
-      await keepActiveWait(1150);
+      // Wait for the ~1.34s deep under-desk swap to finish cleanly onto the new accent.
+      await keepActiveWait(1900);
       const stB = await page.evaluate(() => window.WsCompanion.getCoLeadState());
       assert.equal(stB.laptopAccent, nextTarget.hex, `${entry.tag}: live rail click must swap laptop to ${nextTarget.rid}'s accent`);
       assert.equal(stB.swapActive, false, `${entry.tag}: laptop swap must settle back to rest`);

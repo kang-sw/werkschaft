@@ -4,10 +4,10 @@
   // ============================================================================
   // Co-Lead Prop Lifecycle, Framing, Telemetry & Hand-Sync Helpers
   // ============================================================================
-  // Owns the Werkschaft CI field laptop + smartphone lifecycle (built once via
-  // C.vrmPropModels, disposed here), session accent visuals, telemetry LEDs,
-  // upward screen bounce light, and prop AABB accessors consumed by the 3-mode
-  // dynamic scissor overlay.
+  // Owns the co-lead laptop (three chassis, seeded looks) + Pineapple Phone
+  // lifecycle (built once via C.vrmPropModels, disposed here), session accent
+  // visuals, telemetry LEDs, upward screen bounce light, the off-frame resting
+  // phone, and prop AABB accessors consumed by the dynamic scissor overlay.
 
   const DEG = Math.PI / 180;
   const DEFAULT_ACCENT = "#7aa2ff";
@@ -20,6 +20,8 @@
   const PHONE_BACK_DEPTH = 0.016;
   const GRIP_ROLL = 0;
   const SCREEN_BOUNCE_BASE = Object.freeze([224, 236, 255]);
+  const OFFSET_KEYS = Object.freeze(["dx", "dy", "dz", "rx", "ry", "rz"]);
+  const POSE_KEYS = Object.freeze(["x", "y", "z", "rx", "ry", "rz"]);
 
   // Curated 6-color dark-UI-friendly session laptop palette.
   const SESSION_ACCENT_PALETTE = Object.freeze([
@@ -68,10 +70,14 @@
     return null;
   }
 
-  function hexToRgb(hex) {
+  function hexToRgb(hex, out) {
     const norm = normalizeHexColor(hex) || DEFAULT_ACCENT;
     const n = parseInt(norm.slice(1), 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    const rgb = out || [0, 0, 0];
+    rgb[0] = (n >> 16) & 255;
+    rgb[1] = (n >> 8) & 255;
+    rgb[2] = n & 255;
+    return rgb;
   }
 
   function mixRgbToHex(a, b, t) {
@@ -134,7 +140,14 @@
     let screenLight = null;
     let laptopModel = null;
     let phoneModel = null;
-    let propStats = { triangles: 0, drawCalls: 0, textures: 0 };
+    // Stable stats object (mutated in place; never re-wrapped per frame).
+    const propStats = { triangles: 0, laptopTriangles: 0, phoneTriangles: 0, drawCalls: 0, textures: 0 };
+    // Seeded laptop look: applied seed, derived look, painted look key, theme.
+    let laptopSeed = 0;
+    let laptopLook = null;
+    let lidPaintKey = "";
+    let studioTheme = "dark";
+    const seedMemo = new Map();
     const geometries = [];
     const materials = [];
     const textures = [];
@@ -146,6 +159,10 @@
     let baseVisH = 0.85;
     let baseVisHalfW = 0.45;
     let phoneBasePos = { x: 0.25, y: 0, z: 0 };
+    // Resting phone parks just below the frame bottom (hidden) until lifted.
+    let phoneRestPos = { x: 0.25, y: -1, z: 0 };
+    let frameBottomY = -Infinity;
+    let phoneRestHidden = false;
     const laptopSpring = C.vrmMotion?.createSpringSet?.(["dx", "dy", "dz", "rx", "ry", "rz"]) || null;
     const phoneSpring = C.vrmMotion?.createSpringSet?.(["x", "y", "z", "rx", "ry", "rz"], { x: 0.25, y: 0, z: 0, rx: -48 * DEG, ry: -12 * DEG, rz: -6 * DEG }) || null;
     const liveLaptopOffset = laptopSpring ? laptopSpring.values : { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
@@ -158,15 +175,19 @@
     let headViewportPct = 0;
     let screenGlow = 0.13;
     let phoneScreenGlow = 0.14;
-    // Accent RGB caches mutated in place (zero allocation per frame).
+    // Accent RGB caches mutated in place (zero allocation per frame). The LED
+    // tone always reads the goal accent (one shared array).
     const bounceColorRgb = hexToRgb(DEFAULT_ACCENT);
     let goalAccentHex = DEFAULT_ACCENT;
-    let goalAccentRgb = hexToRgb(DEFAULT_ACCENT);
+    const goalAccentRgb = hexToRgb(DEFAULT_ACCENT);
     let ledAccentRgb = goalAccentRgb;
     let emblemLevel = 0.88;
     let telemetryClock = 0;
     let telemetryState = "idle";
     let phoneShadowMesh = null;
+    // Preallocated per-frame animation inputs (zero allocation per frame).
+    const laptopAnim = { state: "idle", clock: 0, level: 0.88, accentRgb: ledAccentRgb };
+    const phoneAnim = { buzz: 0, clock: 0 };
     const calibration = {
       laptop: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 },
       smartphone: { offset: [0, 0, 0], rotation_deg: [0, 0, 0], scale: 1 }
@@ -196,23 +217,98 @@
       );
     }
 
-    // CI hardware stays navy; the session accent drives the idle telemetry LED
-    // tone and the upward screen bounce tint only.
+    // The session accent drives the idle telemetry LED tone and the upward
+    // screen bounce tint only; the goal accent updates too so updateVisuals()
+    // keeps the same LED/bounce goal afterwards.
     function applyAccentVisuals(accentHex, immediateBounce = true) {
-      const rgb = hexToRgb(accentHex);
-      ledAccentRgb = rgb;
-      if (laptopModel) {
-        C.vrmPropModels.animateLaptop(laptopModel, { state: telemetryState, clock: telemetryClock, level: emblemLevel, accentRgb: rgb });
-      }
+      goalAccentHex = normalizeHexColor(accentHex) || DEFAULT_ACCENT;
+      hexToRgb(goalAccentHex, goalAccentRgb);
+      ledAccentRgb = goalAccentRgb;
+      if (laptopModel) animateLaptopNow();
       if (immediateBounce) {
-        bounceColorRgb[0] = rgb[0];
-        bounceColorRgb[1] = rgb[1];
-        bounceColorRgb[2] = rgb[2];
+        bounceColorRgb[0] = goalAccentRgb[0];
+        bounceColorRgb[1] = goalAccentRgb[1];
+        bounceColorRgb[2] = goalAccentRgb[2];
       }
       if (screenLight?.color?.setHex) {
-        const bounceHex = mixRgbToHex(SCREEN_BOUNCE_BASE, bounceColorRgb, 0.26);
-        screenLight.color.setHex(bounceHex);
+        screenLight.color.setHex(mixRgbToHex(SCREEN_BOUNCE_BASE, bounceColorRgb, 0.26));
       }
+    }
+
+    function animateLaptopNow() {
+      laptopAnim.state = telemetryState;
+      laptopAnim.clock = telemetryClock;
+      laptopAnim.level = emblemLevel;
+      laptopAnim.accentRgb = ledAccentRgb;
+      C.vrmPropModels.animateLaptop(laptopModel, laptopAnim);
+    }
+
+    // ---- Seeded laptop looks (variant x colorway x stickers) ----------------
+    // Derive + apply the look for seed; the lid canvas is repainted (one reused
+    // canvas + CanvasTexture) only when (variant, colorway, stickerSeed, theme)
+    // changes. Returns the applied look (null before the model exists).
+    function applyLaptopVariant(seed) {
+      laptopSeed = Number.isFinite(seed) ? seed >>> 0 : 0;
+      const S = C.vrmPropStickers;
+      if (!laptopModel || typeof S?.deriveLaptopLook !== "function") return null;
+      if (laptopLook && laptopLook.seed === laptopSeed && laptopLook.theme === studioTheme) return laptopLook;
+      laptopLook = S.deriveLaptopLook(laptopSeed, studioTheme);
+      C.vrmPropModels.setLaptopVariant(laptopModel, laptopLook.variant, laptopLook.colorway);
+      lidMesh = laptopModel.lid;
+      repaintLid();
+      refreshPropStats();
+      return laptopLook;
+    }
+
+    function repaintLid() {
+      const tex = laptopModel?.lidMat?.map;
+      const ctx = tex?.userData?.ctx;
+      const cv = tex?.image || ctx?.canvas;
+      if (!laptopLook || !ctx || !cv || lidPaintKey === laptopLook.key) return;
+      const S = C.vrmPropStickers;
+      if (typeof S?.paintLaptopLid !== "function") return;
+      ctx.setTransform?.(1, 0, 0, 1, 0, 0);
+      ctx.clearRect?.(0, 0, cv.width, cv.height);
+      S.paintLaptopLid(ctx, cv.width, cv.height, laptopLook);
+      tex.needsUpdate = true;
+      lidPaintKey = laptopLook.key;
+    }
+
+    function getLaptopSeed() { return laptopSeed; }
+
+    // True when the laptop is fully below the frame (mid under-desk swap) or
+    // absent, so a pending look can switch invisibly.
+    function isLaptopHidden() {
+      if (!laptopGroup || laptopGroup.visible === false) return true;
+      return lidTopWorldY + liveLaptopOffset.dy + calibration.laptop.offset[1] < frameBottomY - baseScale * 0.02;
+    }
+
+    // Session id -> laptop seed (memoized): the initial session recalls the
+    // hero (seed 0); later sessions always differ from the visible laptop.
+    function laptopSeedForSession(rid, initial) {
+      const raw = typeof rid === "string" ? rid.trim() : "";
+      const S = C.vrmPropStickers;
+      if (initial || !raw || typeof S?.sessionSeed !== "function") {
+        if (raw) seedMemo.set(raw, 0);
+        return 0;
+      }
+      if (seedMemo.has(raw)) return seedMemo.get(raw);
+      const s = S.sessionSeed(raw, laptopLook || S.deriveLaptopLook(laptopSeed, studioTheme), studioTheme);
+      if (seedMemo.size >= 64) seedMemo.delete(seedMemo.keys().next().value);
+      seedMemo.set(raw, s);
+      return s;
+    }
+
+    function refreshPropStats() {
+      if (!laptopGroup || !phoneGroup) { propStats.textures = textures.length; return; }
+      const M = C.vrmPropModels;
+      const lap = M.countTriangles(laptopGroup);
+      const ph = M.countTriangles(phoneGroup);
+      propStats.triangles = lap.triangles + ph.triangles;
+      propStats.laptopTriangles = lap.triangles;
+      propStats.phoneTriangles = ph.triangles;
+      propStats.drawCalls = lap.drawCalls + ph.drawCalls;
+      propStats.textures = textures.length;
     }
 
     function normalizeCalEntry(raw) {
@@ -300,7 +396,8 @@
 
     function buildPropIfNeeded(accentHex) {
       if (laptopGroup || !THREE || !scene) return;
-      if (typeof THREE.PointLight === "function") {
+      // Guard against a re-entrant build (light-only fallback) adding a second light.
+      if (!screenLight && typeof THREE.PointLight === "function") {
         screenLight = new THREE.PointLight(0xdceaff, screenGlow, 1.85, 0.65);
         scene.add(screenLight);
       }
@@ -310,35 +407,42 @@
       }
       const M = C.vrmPropModels;
 
-      // Werkschaft CI field laptop (lid slab stays children[0]).
+      // Co-lead laptop: three lid slabs (children[0..2]) + chassis groups; the
+      // seeded look picks the visible one and paints the shared lid canvas.
       laptopModel = M.buildLaptopModel(THREE, kit);
       laptopGroup = laptopModel.group;
       lidMesh = laptopModel.lid;
       laptopGroup.rotation.set(LID_TILT_RAD, 0, 0, "XYZ");
       scene.add(laptopGroup);
 
-      // Werkschaft CI field smartphone ("ws-colead-phone").
+      // Pineapple Phone ("ws-colead-phone"); rests off-frame until lifted.
       phoneModel = M.buildPhoneModel(THREE, kit);
       phoneGroup = phoneModel.group;
       phoneScreenMesh = phoneModel.screen;
       phoneBuzzGlowMesh = phoneModel.glow;
       phoneShadowMesh = phoneModel.shadow;
       scene.add(phoneGroup);
+      propStats.textures = textures.length;
 
       // Studio theme hooks (createStudioLighting.attachPropEnvironment registers
       // them); a disposed prop answers false so the studio prunes the hook.
-      laptopGroup.userData.onStudioTheme = mode => (laptopModel ? (M.applyLaptopTheme(laptopModel, mode), true) : false);
-      phoneGroup.userData.onStudioTheme = mode => (phoneModel ? (M.applyPhoneTheme(THREE, kit, phoneModel, mode), true) : false);
-
-      const lapStats = M.countTriangles(laptopGroup);
-      const phoneStats = M.countTriangles(phoneGroup);
-      propStats = {
-        triangles: lapStats.triangles + phoneStats.triangles,
-        laptopTriangles: lapStats.triangles,
-        phoneTriangles: phoneStats.triangles,
-        drawCalls: lapStats.drawCalls + phoneStats.drawCalls,
-        textures: textures.length
+      laptopGroup.userData.onStudioTheme = mode => {
+        if (!laptopModel) return false;
+        studioTheme = M.applyLaptopTheme(laptopModel, mode);
+        applyLaptopVariant(laptopSeed);
+        return true;
       };
+      phoneGroup.userData.onStudioTheme = mode => {
+        if (!phoneModel) return false;
+        M.applyPhoneTheme(THREE, kit, phoneModel, mode);
+        propStats.textures = textures.length;
+        return true;
+      };
+
+      laptopLook = null;
+      lidPaintKey = "";
+      applyLaptopVariant(laptopSeed);
+      refreshPropStats();
       applyAccentVisuals(accentHex);
     }
 
@@ -462,6 +566,10 @@
       const phoneDeskY = lidTopY - lidScale * 0.03;
       const phoneDeskZ = laptopZ + lidScale * 0.045;
       phoneBasePos = { x: phoneDeskX, y: phoneDeskY, z: phoneDeskZ };
+      // At rest the phone parks half a lid below the frame bottom (fully out of
+      // the rail, bleed padding included); lifts/buzzes spring it up into view.
+      frameBottomY = screenBottomY;
+      phoneRestPos = { x: phoneDeskX, y: screenBottomY - lidScale * 0.5, z: phoneDeskZ };
 
       if (laptopGroup) {
         const ls = lidScale * calibration.laptop.scale;
@@ -472,10 +580,14 @@
         const ps = lidScale * calibration.smartphone.scale;
         phoneGroup.scale.set(ps, ps, ps);
         if (!phonePoseInitialized) {
-          const initPose = { x: phoneBasePos.x, y: phoneBasePos.y, z: phoneBasePos.z, rx: -46 * DEG, ry: state.phoneFaceDown ? 168 * DEG : -12 * DEG, rz: -6 * DEG };
+          const initPose = { x: phoneRestPos.x, y: phoneRestPos.y, z: phoneRestPos.z, rx: -46 * DEG, ry: state.phoneFaceDown ? 168 * DEG : -12 * DEG, rz: -6 * DEG };
           if (phoneSpring) phoneSpring.snap(initPose);
           else Object.assign(livePhonePose, initPose);
           phonePoseInitialized = true;
+          if (phoneGroup.visible !== false) {
+            phoneGroup.visible = false;
+            phoneRestHidden = true;
+          }
         }
         applyPhoneTransform();
       }
@@ -508,6 +620,27 @@
       }
     }
 
+    // Hide the phone while it is parked below the frame (and not gripped); only
+    // a self-hidden phone is re-shown, so host-driven visibility (Rig Studio
+    // prop preview) is never overridden.
+    function syncPhoneRestVisibility(phoneTarget) {
+      if (!phoneGroup) return;
+      const ps = baseScale * calibration.smartphone.scale;
+      const parkY = frameBottomY - ps * 0.22;
+      const parked = palmGrip.weight < 0.01 &&
+        livePhonePose.y + calibration.smartphone.offset[1] < parkY &&
+        Number(phoneTarget?.y) < parkY;
+      if (parked) {
+        if (phoneGroup.visible !== false) {
+          phoneGroup.visible = false;
+          phoneRestHidden = true;
+        }
+      } else if (phoneRestHidden) {
+        phoneGroup.visible = true;
+        phoneRestHidden = false;
+      }
+    }
+
     function updateVisuals(params) {
       const { dt, accentHex, targetOffset, immediateOffset, phoneTarget, targetPhoneGlow, targetBuzzRingAlpha, targetGlow, emblemTarget } = params;
 
@@ -518,7 +651,7 @@
         Object.assign(liveLaptopOffset, targetOffset);
       } else {
         const la = dampAlpha(9.5, dt);
-        for (const k of ["dx", "dy", "dz", "rx", "ry", "rz"]) liveLaptopOffset[k] += (targetOffset[k] - liveLaptopOffset[k]) * la;
+        for (let i = 0; i < 6; i++) { const k = OFFSET_KEYS[i]; liveLaptopOffset[k] += (targetOffset[k] - liveLaptopOffset[k]) * la; }
       }
       applyLaptopTransform();
 
@@ -526,9 +659,10 @@
         phoneSpring.step(phoneTarget, 16.5, dt);
       } else {
         const phoneA = dampAlpha(11.0, dt);
-        for (const k of ["x", "y", "z", "rx", "ry", "rz"]) livePhonePose[k] += (phoneTarget[k] - livePhonePose[k]) * phoneA;
+        for (let i = 0; i < 6; i++) { const k = POSE_KEYS[i]; livePhonePose[k] += (phoneTarget[k] - livePhonePose[k]) * phoneA; }
       }
       applyPhoneTransform();
+      syncPhoneRestVisibility(phoneTarget);
       if (phoneShadowMesh?.material) {
         const baseOpacity = phoneShadowMesh.material.userData?.studioOpacity ?? 0.3;
         phoneShadowMesh.material.opacity = baseOpacity * clamp(1 - palmGrip.weight * 1.6, 0, 1) * Math.max(0, Math.cos(livePhonePose.ry));
@@ -545,10 +679,11 @@
         phoneBuzzGlowMesh.material.opacity = damp(phoneBuzzGlowMesh.material.opacity ?? 0, targetBuzzRingAlpha, 12.0, dt);
       }
 
-      if (accentHex !== goalAccentHex) {
+      if (typeof accentHex === "string" && accentHex !== goalAccentHex) {
         goalAccentHex = accentHex;
-        goalAccentRgb = hexToRgb(accentHex);
+        hexToRgb(accentHex, goalAccentRgb);
       }
+      ledAccentRgb = goalAccentRgb;
       const colA = dampAlpha(9.0, dt);
       for (let i = 0; i < 3; i++) bounceColorRgb[i] += (goalAccentRgb[i] - bounceColorRgb[i]) * colA;
       if (screenLight?.color?.setHex) {
@@ -563,11 +698,11 @@
       telemetryClock += safeDt;
       emblemLevel = damp(emblemLevel, Number.isFinite(emblemTarget) ? emblemTarget : 0.88, 6.0, dt);
       telemetryState = C.vrmPropModels?.classifyTelemetry?.(emblemTarget) || "idle";
-      if (laptopModel) {
-        C.vrmPropModels.animateLaptop(laptopModel, { state: telemetryState, clock: telemetryClock, level: emblemLevel, accentRgb: ledAccentRgb });
-      }
+      if (laptopModel) animateLaptopNow();
       if (phoneModel) {
-        C.vrmPropModels.animatePhone(phoneModel, { buzz: phoneBuzzGlowMesh?.material?.opacity ?? 0, clock: telemetryClock });
+        phoneAnim.buzz = phoneBuzzGlowMesh?.material?.opacity ?? 0;
+        phoneAnim.clock = telemetryClock;
+        C.vrmPropModels.animatePhone(phoneModel, phoneAnim);
       }
     }
 
@@ -586,7 +721,14 @@
       cam.updateMatrixWorld?.();
       let hasBox = false;
       if (typeof box.setFromObject === "function") {
-        box.setFromObject(laptopGroup);
+        // Box3 ignores visibility: union only the active lid slab + chassis.
+        const chassis = laptopModel?.chassis?.[laptopModel.variant];
+        if (lidMesh && chassis && typeof box.expandByObject === "function") {
+          box.setFromObject(lidMesh);
+          box.expandByObject(chassis);
+        } else {
+          box.setFromObject(laptopGroup);
+        }
         hasBox = typeof box.isEmpty === "function" ? !box.isEmpty() : true;
       } else if (lidMesh?.geometry && typeof box.copy === "function" && typeof box.applyMatrix4 === "function") {
         if (!lidMesh.geometry.boundingBox && typeof lidMesh.geometry.computeBoundingBox === "function") lidMesh.geometry.computeBoundingBox();
@@ -625,27 +767,33 @@
       return out;
     }
 
+    // One metrics view refreshed in place per call (zero allocation per frame);
+    // callers read it immediately and never retain it across frames.
+    const metrics = { liveLaptopOffset, propStats, palmGrip };
+
     function getMetrics() {
-      return {
-        basePos,
-        baseScale,
-        baseVisH,
-        baseVisHalfW,
-        phoneBasePos,
-        liveLaptopOffset,
-        lidTopWorldY,
-        lidTopViewportPct,
-        chinViewportPct,
-        headViewportPct,
-        screenGlow,
-        phoneScreenGlow,
-        hasLaptopProp: !!laptopGroup,
-        hasPhoneProp: !!phoneGroup,
-        telemetry: telemetryState,
-        phoneScreenTheme: phoneModel?.screenMode || null,
-        propStats: { ...propStats, textures: textures.length },
-        palmGrip
-      };
+      const m = metrics;
+      m.basePos = basePos;
+      m.baseScale = baseScale;
+      m.baseVisH = baseVisH;
+      m.baseVisHalfW = baseVisHalfW;
+      m.phoneBasePos = phoneBasePos;
+      m.phoneRestPos = phoneRestPos;
+      m.frameBottomY = frameBottomY;
+      m.lidTopWorldY = lidTopWorldY;
+      m.lidTopViewportPct = lidTopViewportPct;
+      m.chinViewportPct = chinViewportPct;
+      m.headViewportPct = headViewportPct;
+      m.screenGlow = screenGlow;
+      m.phoneScreenGlow = phoneScreenGlow;
+      m.hasLaptopProp = !!laptopGroup;
+      m.hasPhoneProp = !!phoneGroup;
+      m.phoneRestHidden = phoneRestHidden;
+      m.telemetry = telemetryState;
+      m.phoneScreenTheme = phoneModel?.screenMode || null;
+      m.laptopLook = laptopLook;
+      m.laptopSeed = laptopSeed;
+      return m;
     }
 
     function dispose() {
@@ -663,11 +811,16 @@
       laptopGroup = lidMesh = laptopModel = null;
       phoneGroup = phoneScreenMesh = phoneBuzzGlowMesh = phoneModel = null;
       screenLight = phoneShadowMesh = null;
-      propStats = { triangles: 0, drawCalls: 0, textures: 0 };
+      propStats.triangles = propStats.laptopTriangles = propStats.phoneTriangles = 0;
+      propStats.drawCalls = propStats.textures = 0;
       palmGrip.mode = "none";
       palmGrip.weight = 0;
       lastFraming = null;
       phonePoseInitialized = false;
+      phoneRestHidden = false;
+      frameBottomY = -Infinity;
+      laptopLook = null;
+      lidPaintKey = "";
     }
 
     return {
@@ -685,6 +838,10 @@
       projectLaptopBounds,
       getPropObjects,
       getMetrics,
+      applyLaptopVariant,
+      getLaptopSeed,
+      isLaptopHidden,
+      laptopSeedForSession,
       dispose
     };
   }

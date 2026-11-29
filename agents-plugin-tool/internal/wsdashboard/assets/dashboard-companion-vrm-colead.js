@@ -26,7 +26,8 @@
     "bleed", "roam"
   ]);
 
-  const SWAP_OUT_DURATION = 0.30, SWAP_IN_DURATION = 0.35, SWAP_SETTLE_DURATION = 0.20;
+  // Deep under-desk fetch: dive + hidden trough hold, heave up, crisp settle bounce.
+  const SWAP_OUT_DURATION = 0.62, SWAP_IN_DURATION = 0.42, SWAP_SETTLE_DURATION = 0.30, DUCK_DROP = 0.42;
   const DIZZY_WINDOW_SEC = 2.8, DIZZY_TRIGGER_COUNT = 4, DIZZY_SWAY_DURATION = 2.85, DIZZY_RECOVER_DURATION = 0.75;
   const DIZZY_TOTAL_DURATION = DIZZY_SWAY_DURATION + DIZZY_RECOVER_DURATION, DIZZY_COOLDOWN_SEC = 1.2;
   const KNOCK_WINDOW_SEC = 4.0, KNOCK_ANNOYED_COUNT = 3, KNOCK_STARTLE_DURATION = 1.05, KNOCK_WAKEUP_DURATION = 1.35, KNOCK_ANNOYED_DURATION = 1.85;
@@ -41,8 +42,10 @@
     let simClockSec = 0, lastStepWallMs = 0, lastObservedSec = 0;
     // Rhythm state machine ('typing' | 'reading' | 'glance-up').
     let phase = "typing", phaseTimer = 2.1, phaseCycle = 0, timeSinceGlance = 0, nextGlanceInterval = 8.4, glanceTiltDir = 1, lastActivity = "idle";
-    // Session-switch laptop swap choreography (~0.85s, smoothly interruptible).
+    // Session-switch laptop swap choreography (~1.35s deep duck, smoothly interruptible).
     let swapActive = false, swapElapsed = 0, swapOutDuration = SWAP_OUT_DURATION, swapDir = 1, swapSwitchedColor = false;
+    // Per-session laptop look seed (chassis/colorway/stickers) and duck/reach blend weights.
+    let laptopSeed = 0, duckWeight = 0, reachWeight = 0;
     let swapStartPose = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
     // Rapid-switch sliding-window dizzy easter egg (>=4 distinct switches within 2.8s).
     const switchTimestamps = [];
@@ -203,6 +206,10 @@
 
       simClockSec += dt;
       const wallMs = readWallMs();
+      // Wall-clock delta keeps timed choreography (swap, breakout) on schedule
+      // when slow frames make the stage clamp dt.
+      const wallDt = wallMs > 0 && lastStepWallMs > 0 && wallMs > lastStepWallMs ? (wallMs - lastStepWallMs) / 1000 : 0;
+      const clockDt = wallDt > dt ? Math.min(wallDt, 0.25) : dt;
       if (wallMs > 0) lastStepWallMs = wallMs;
       lastObservedSec = Math.max(lastObservedSec, simClockSec);
       pruneSwitchWindow(lastObservedSec);
@@ -259,13 +266,18 @@
             dizzyCooldownUntil = lastObservedSec + DIZZY_COOLDOWN_SEC;
             phase = "typing";
             phaseTimer = 1.8;
+            // The dizzy spell interrupted the fetch: dive for the new laptop now.
+            if (laptopSeed !== props.getLaptopSeed()) beginSwap();
           }
         } else if (swapActive) {
-          swapElapsed += dt;
+          swapElapsed += clockDt;
           if (!swapSwitchedColor && swapElapsed >= swapOutDuration) {
+            // Trough: the old laptop is below the desk edge, so the new chassis,
+            // colorway, stickers and accent swap in without a visible pop.
             swapSwitchedColor = true;
             accentHex = targetAccentHex;
             props.applyAccentVisuals(accentHex, false);
+            props.applyLaptopVariant(laptopSeed);
           }
           const totalDur = swapOutDuration + SWAP_IN_DURATION + SWAP_SETTLE_DURATION;
           if (swapElapsed >= totalDur) {
@@ -354,7 +366,8 @@
       // Step monotonic phase accumulators with mood-scaled cadence (zero phase jump on rate shift).
       const cadence = moodProfile.cadenceScale;
       const phases = phaseClock.step(dt, {
-        breath: Math.max(0.55, (1.42 - sleepyWeight * 0.42 + workingWeight * 0.14) * cadence),
+        // Winded panting after the dizzy spin / deep fetch (faster breath).
+        breath: Math.max(0.55, (1.42 - sleepyWeight * 0.42 + workingWeight * 0.14 + dizzyWeight * 1.9 + Math.abs(duckWeight) * 0.9) * cadence),
         sway: 0.68 * (0.85 + cadence * 0.15),
         idleRoll: 0.48 * cadence,
         sleepyNod: 0.82,
@@ -428,6 +441,7 @@
       let targetDizzyFxAlpha = 0;
       let exprOverlay = null;
       let glowMultiplier = 1.0;
+      let duckGoal = 0, reachGoal = 0;
 
       if (inAnyDizzy) {
         const res = evalDizzyBeat({
@@ -452,6 +466,8 @@
         });
         swapStage = res.swapStage;
         swapProgress = res.swapProgress;
+        duckGoal = res.duck;
+        reachGoal = res.reach;
         targetOffset = res.targetOffset;
         immediateOffset = res.immediateOffset;
         swapSweep = res.swapSweep;
@@ -463,6 +479,15 @@
         glowMultiplier = res.glowMultiplier;
         exprOverlay = res.exprOverlay;
       }
+
+      // Duck/reach follow the beat with a short lag so interrupts never snap.
+      if (forcedSwapOut || forcedSwapIn) { duckWeight = duckGoal; reachWeight = reachGoal; }
+      else { duckWeight = damp(duckWeight, duckGoal, 16.0, clockDt); reachWeight = damp(reachWeight, reachGoal, 14.0, clockDt); }
+      if (Math.abs(duckWeight) < 1e-4) duckWeight = 0;
+      if (reachWeight < 1e-4) reachWeight = 0;
+      // Apply a pending laptop look whenever the old one is out of sight; an
+      // active swap waits for its trough.
+      if (laptopSeed !== props.getLaptopSeed() && !(swapActive && !swapSwitchedColor) && (!pm.hasLaptopProp || props.isLaptopHidden())) props.applyLaptopVariant(laptopSeed);
 
       let targetActionFxKind = "";
       let targetActionFxAlpha = 0;
@@ -501,7 +526,7 @@
           (activePhoneStage === "desk" && phoneFaceDown);
       const { phoneTarget, targetPhoneGlow, targetBuzzRingAlpha } = evalPhonePropTarget({
         activePhoneStage, wantPhoneHold, wantPhoneTyping, phoneIsFacedownNow,
-        elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY
+        elapsed, phases, basePos, baseScale, baseVisH, baseVisHalfW, phoneBasePos, lidTopWorldY, phoneRestPos: pm.phoneRestPos
       });
 
       const keyFlicker = (Math.sin(phases.flickerA) * 0.5 + Math.sin(phases.flickerB + 1.2) * 0.5) * 0.016 * typingWeight;
@@ -534,7 +559,7 @@
 
       const allowIdleRoam = overrideBeat === "auto" && activity === "idle" && !hovered &&
         !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !ctx.modalDim && !ctx.disableIdleRoam;
-      const br = breakout.step(dt, { allowIdleRoam });
+      const br = breakout.step(dt, { allowIdleRoam, clockDt: wallDt, duckDy: -Math.max(0, duckWeight) * baseVisH * DUCK_DROP, duckDz: -duckWeight * baseScale * 0.15 });
       breakoutMode = br.mode;
       breakoutActive = br.active;
 
@@ -577,7 +602,7 @@
       const boneTargets = computeCoLeadTargets({
         elapsed, phases, moodProfile, breakoutPose: br.poseDelta,
         typingWeight, glanceWeight, sleepyWeight, reactionWeight, workingWeight,
-        swapSweep, swapWeight, dizzyWeight, dizzyTime,
+        swapSweep, swapWeight, dizzyWeight, dizzyTime, duckWeight, reachWeight,
         phoneHoldWeight, phoneTypingWeight, phoneMerongWeight,
         knockJoltWeight, annoyedTapWeight,
         extraHeadRoll: headLive.roll,
@@ -632,6 +657,12 @@
       return accentHex;
     }
 
+    function setLaptopSeed(seed) {
+      laptopSeed = Number.isFinite(seed) ? seed >>> 0 : 0;
+      props.applyLaptopVariant(laptopSeed);
+      return props.getMetrics().laptopLook;
+    }
+
     function syncInitialSession(sessionId, meta) {
       const rid = typeof sessionId === "string" ? sessionId.trim() : "";
       if (!rid || activeSessionId) return getCoLeadState();
@@ -642,6 +673,8 @@
       targetAccentHex = entry.hex;
       accentId = entry.id;
       props.applyAccentVisuals(accentHex, true);
+      laptopSeed = laptopSeedFor(rid, true);
+      props.applyLaptopVariant(laptopSeed);
       return getCoLeadState();
     }
 
@@ -666,6 +699,7 @@
       const entry = sessionAccentForKey(rid);
       targetAccentHex = entry.hex;
       accentId = entry.id;
+      laptopSeed = laptopSeedFor(rid, false);
 
       pruneSwitchWindow(nowSec);
       switchTimestamps.push(nowSec);
@@ -688,20 +722,30 @@
         return { ...getCoLeadState(), swapped: false, dizzyTriggered: false };
       }
 
+      beginSwap();
+      return { ...getCoLeadState(), swapped: true, dizzyTriggered: false };
+    }
+
+    // Start (or restart mid-flight) the under-desk fetch from the live laptop pose;
+    // a laptop already sunk part-way shortens the dive proportionally.
+    function beginSwap() {
       const pm = props.getMetrics();
       swapStartPose = { ...pm.liveLaptopOffset };
-      const depthRatio = clamp(Math.abs(pm.liveLaptopOffset.dy) / Math.max(0.05, pm.baseVisH * 0.25), 0, 0.85);
+      const depthRatio = clamp(Math.abs(pm.liveLaptopOffset.dy) / Math.max(0.05, pm.baseVisH * 0.4), 0, 0.85);
       swapOutDuration = SWAP_OUT_DURATION * (1 - depthRatio * 0.45);
       swapDir = -swapDir;
       swapActive = true;
       swapElapsed = 0;
       swapSwitchedColor = false;
-      return { ...getCoLeadState(), swapped: true, dizzyTriggered: false };
+    }
+
+    function laptopSeedFor(rid, initial) {
+      return typeof props.laptopSeedForSession === "function" ? props.laptopSeedForSession(rid, initial) : 0;
     }
 
     function zeroWeights() {
       typingWeight = glanceWeight = sleepyWeight = workingWeight = swapWeight = dizzyWeight = dizzyFxAlpha = 0;
-      knockJoltWeight = annoyedTapWeight = phoneHoldWeight = phoneTypingWeight = phoneMerongWeight = 0;
+      knockJoltWeight = annoyedTapWeight = phoneHoldWeight = phoneTypingWeight = phoneMerongWeight = duckWeight = reachWeight = 0;
     }
 
     function setCoLeadBeat(beat) {
@@ -890,13 +934,16 @@
         laptopAccent: accentHex, targetLaptopAccent: targetAccentHex, laptopAccentId: accentId,
         swapActive: overrideBeat === "swap-out" || overrideBeat === "swap-in" || swapActive,
         swapProgress: Number(swapProg.toFixed(3)),
+        laptopSeed, laptopVariant: pm.laptopLook?.variant || "", laptopColorway: pm.laptopLook?.colorway || "",
+        laptopStickers: pm.laptopLook?.stickers?.length || 0, laptopHidden: props.isLaptopHidden(),
+        duckWeight: Number(duckWeight.toFixed(3)),
         liveLaptopOffsetY: Number(pm.liveLaptopOffset.dy.toFixed(4)),
         liveLaptopOffsetX: Number(pm.liveLaptopOffset.dx.toFixed(4)),
         dizzyActive: dizzyActiveNow,
         dizzyPhase: overrideBeat === "dizzy" ? "sway" : (overrideBeat === "dizzy-shake" || overrideBeat === "dizzy-recover") ? "recover" : dizzyPhase,
         dizzyProgress: Number(dizzyProg.toFixed(3)), dizzyFxAlpha: Number(dizzyFxAlpha.toFixed(3)),
         recentSwitchCount: switchTimestamps.length,
-        screenGlow: Number(pm.screenGlow.toFixed(3)), hasLaptopProp: pm.hasLaptopProp, hasPhoneProp: pm.hasPhoneProp,
+        screenGlow: Number(pm.screenGlow.toFixed(3)), hasLaptopProp: pm.hasLaptopProp, hasPhoneProp: pm.hasPhoneProp, phoneHidden: pm.phoneRestHidden === true,
         phoneMode: overrideBeat.startsWith("phone-") ? overrideBeat : phoneMode,
         phonePose: phoneHoldWeight > 0.35 ? "held" : (overrideBeat === "phone-buzz" || phoneMode === "buzz") ? "buzz" : (overrideBeat === "phone-facedown-merong" || phoneFaceDown) ? "facedown" : "desk",
         phoneFaceDown: overrideBeat === "phone-facedown-merong" ? true : phoneFaceDown,
@@ -917,7 +964,7 @@
     }
 
     return {
-      layoutProp, step, syncPhoneToHand, setLaptopAccent, syncInitialSession, onSessionSwitch,
+      layoutProp, step, syncPhoneToHand, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
       setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,

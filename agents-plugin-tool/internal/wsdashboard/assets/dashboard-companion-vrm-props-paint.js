@@ -4,11 +4,11 @@
   // ============================================================================
   // Werkschaft CI Field Hardware: procedural 2D canvas painters
   // ============================================================================
-  // High-DPI CanvasTextures for the co-lead laptop/phone props: anodized navy lid,
-  // the authentic CI crest (ai-docs/ref/brand/werkschaft-mark.svg), dark/light
-  // messenger HUD screens, frosted back plate, sapphire lens face, telemetry LED
-  // strip, buzz halo, glow dot and contact shadow. Painters run once per prop
-  // build (the light screen lazily on the first light theme); never per frame.
+  // High-DPI CanvasTextures for the co-lead laptop/phone props: field-unit lid,
+  // the authentic Werkschaft CI crest, dark/light messenger HUD screens, frosted
+  // satin glass phone back, sapphire lens face, telemetry LED strip, buzz halo,
+  // glow dot and contact shadow. Painters run once per prop build (the light
+  // screen lazily on the first light theme; the lid only on a look change).
 
   const CI = Object.freeze({
     navy: "#1e2235",
@@ -72,7 +72,8 @@
     canvas.height = h;
     const ctx = canvas.getContext?.("2d");
     if (!ctx || typeof ctx.createLinearGradient !== "function" || typeof ctx.fillRect !== "function" ||
-        typeof ctx.beginPath !== "function" || typeof ctx.fill !== "function") return null;
+        typeof ctx.beginPath !== "function" || typeof ctx.fill !== "function" ||
+        typeof ctx.quadraticCurveTo !== "function") return null;
     return { canvas, ctx };
   }
 
@@ -242,32 +243,34 @@
     ctx.fill();
   }
 
-  // Anodized navy lid back (+Z face). Canvas top = lid top; UVs span the lid
-  // outline (u=(x+0.506)/1.012, v=(y+0.316)/0.632) set by the lid builder.
-  function makeLidTexture(THREE) {
-    const c = begin(THREE, 1024, 640);
-    if (!c) return null;
-    const { canvas, ctx } = c;
-    const W = canvas.width, H = canvas.height;
+  // Field-unit colorway: anodized ramp (top -> bottom), brushed tint, satin tint.
+  const FIELD_NAVY = Object.freeze({ lid: ["#2c3252", "#242944", "#1e2235", "#171a2a"], tint: "214,222,255", sheen: "150,165,215" });
+
+  // Rugged field-unit lid back (+Z face). Canvas top = lid top; UVs span the lid
+  // outline (u=(x+0.506)/1.012, v=(y+0.316)/0.632) set by the lid builder. The
+  // whole canvas is overwritten, so a reused lid canvas repaints cleanly.
+  function paintFieldLid(ctx, W, H, colorway) {
+    const cw = colorway?.lid ? colorway : FIELD_NAVY;
+    const sheen = cw.sheen || cw.tint;
     const X = x => (x + 0.506) / 1.012 * W;
     const Y = y => (0.316 - y) / 0.632 * H;
     const rand = rng(0x5eed1d);
     const base = ctx.createLinearGradient(0, 0, 0, H);
-    base.addColorStop(0, "#2c3252");
-    base.addColorStop(0.14, "#242944");
-    base.addColorStop(0.58, "#1e2235");
-    base.addColorStop(1, "#171a2a");
+    base.addColorStop(0, cw.lid[0]);
+    base.addColorStop(0.14, cw.lid[1]);
+    base.addColorStop(0.58, cw.lid[2]);
+    base.addColorStop(1, cw.lid[3]);
     ctx.fillStyle = base;
     ctx.fillRect(0, 0, W, H);
     const satin = ctx.createLinearGradient(0, 0, W, 0);
-    satin.addColorStop(0, "rgba(150,165,215,0)");
-    satin.addColorStop(0.36, "rgba(150,165,215,0.05)");
-    satin.addColorStop(0.5, "rgba(170,185,230,0.09)");
-    satin.addColorStop(0.68, "rgba(150,165,215,0.04)");
-    satin.addColorStop(1, "rgba(150,165,215,0)");
+    satin.addColorStop(0, `rgba(${sheen},0)`);
+    satin.addColorStop(0.36, `rgba(${sheen},0.05)`);
+    satin.addColorStop(0.5, `rgba(${sheen},0.09)`);
+    satin.addColorStop(0.68, `rgba(${sheen},0.04)`);
+    satin.addColorStop(1, `rgba(${sheen},0)`);
     ctx.fillStyle = satin;
     ctx.fillRect(0, 0, W, H);
-    brushed(ctx, W, H, rand, "214,222,255", "4,5,12");
+    brushed(ctx, W, H, rand, cw.tint, "4,5,12");
     const top = ctx.createLinearGradient(0, 0, 0, 70);
     top.addColorStop(0, "rgba(205,214,245,0.12)");
     top.addColorStop(1, "rgba(205,214,245,0)");
@@ -313,7 +316,18 @@
     const wmW = 0.24 * (W / 1.012);
     drawWordmark(ctx, X(0) - wmW / 2, Y(-0.092) + 1.5, wmW, { color: "rgba(2,3,8,0.55)", accent: "rgba(2,3,8,0.55)" });
     drawWordmark(ctx, X(0) - wmW / 2, Y(-0.092), wmW, { color: "rgba(242,235,221,0.4)", accent: "rgba(228,87,46,0.62)" });
-    return toTexture(THREE, canvas, { name: "ws-ci-lid" });
+    return true;
+  }
+
+  // Shared lid CanvasTexture; its 2D context is kept on userData so the props
+  // module can repaint the same canvas when the laptop look changes.
+  function makeLidTexture(THREE, colorway) {
+    const c = begin(THREE, 1024, 640);
+    if (!c) return null;
+    paintFieldLid(c.ctx, c.canvas.width, c.canvas.height, colorway);
+    const tex = toTexture(THREE, c.canvas, { name: "ws-ci-lid" });
+    if (tex.userData) tex.userData.ctx = c.ctx;
+    return tex;
   }
 
   // Recessed crest inlay: navy enamel badge, inner bezel shadow, authentic mark.
@@ -366,6 +380,10 @@
     bg.addColorStop(1, P.bg1);
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, 384, 740);
+    // Front-camera island pill between the clock and the signal cluster.
+    fillRound(ctx, 146, 13, 92, 29, 14.5, "#040509");
+    dot(ctx, 221, 27.5, 5.5, "#141a2e");
+    dot(ctx, 219.5, 26, 1.6, "rgba(160,180,255,0.5)");
     // Status bar: clock, signal, battery.
     text(ctx, "9:41", 30, 36, `600 19px ${FONT}`, P.fg);
     for (let i = 0; i < 4; i++) fillRound(ctx, 284 + i * 7, 32 - (i + 1) * 4, 4.5, (i + 1) * 4, 1.5, P.fg);
@@ -453,36 +471,43 @@
     return toTexture(THREE, canvas, { name: light ? "ws-ci-phone-screen-light" : "ws-ci-phone-screen-dark" });
   }
 
-  // Frosted anodized navy back plate with mini crest (viewed from behind).
+  // Frosted satin glass back (viewed from behind): acid-etched grain, a soft
+  // diagonal satin sheen and a gentle falloff toward the titanium frame. The
+  // mirror logo and the glass camera plateau are 3D meshes layered on top.
   function makePhoneBackTexture(THREE) {
     const c = begin(THREE, 384, 736);
     if (!c) return null;
     const { canvas, ctx } = c;
     const rand = rng(0xbacc);
     const g = ctx.createLinearGradient(0, 0, 384, 736);
-    g.addColorStop(0, "#2a304c");
-    g.addColorStop(0.5, "#1f2338");
-    g.addColorStop(1, "#181b2c");
+    g.addColorStop(0, "#3b4356");
+    g.addColorStop(0.5, "#2f3647");
+    g.addColorStop(1, "#262c3a");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 384, 736);
-    for (let i = 0; i < 2600; i++) {
-      ctx.fillStyle = rand() < 0.5 ? `rgba(230,234,255,${(0.025 + rand() * 0.05).toFixed(3)})` : `rgba(2,3,8,${(0.04 + rand() * 0.06).toFixed(3)})`;
-      ctx.fillRect(rand() * 384, rand() * 736, 1.5, 1.5);
-    }
-    const sheen = ctx.createLinearGradient(0, 120, 384, 520);
+    // Etched frost in two fixed-alpha passes (no per-grain style strings).
+    ctx.fillStyle = "rgba(236,240,252,0.055)";
+    for (let i = 0; i < 2400; i++) ctx.fillRect(rand() * 384, rand() * 736, 1.25, 1.25);
+    ctx.fillStyle = "rgba(4,6,12,0.075)";
+    for (let i = 0; i < 2400; i++) ctx.fillRect(rand() * 384, rand() * 736, 1.25, 1.25);
+    const sheen = ctx.createLinearGradient(0, 80, 384, 600);
     sheen.addColorStop(0, "rgba(255,255,255,0)");
-    sheen.addColorStop(0.48, "rgba(220,228,255,0.07)");
-    sheen.addColorStop(0.56, "rgba(220,228,255,0.02)");
+    sheen.addColorStop(0.42, "rgba(226,232,248,0.1)");
+    sheen.addColorStop(0.52, "rgba(226,232,248,0.035)");
     sheen.addColorStop(1, "rgba(255,255,255,0)");
     ctx.fillStyle = sheen;
     ctx.fillRect(0, 0, 384, 736);
-    // Camera plateau occlusion (island centre u=0.273, v=0.831 in back view).
-    for (let i = 0; i < 5; i++) strokeRound(ctx, 12 - i * 2, 20 - i * 2, 186 + i * 4, 210 + i * 4, 52 + i * 2, `rgba(2,3,8,${(0.24 - i * 0.045).toFixed(3)})`, 3);
-    fillRound(ctx, 141, 382, 102, 102, 20, "#171a29");
-    strokeRound(ctx, 141, 382, 102, 102, 20, "rgba(242,235,221,0.22)", 2);
-    drawWerkschaftMark(ctx, 147, 388, 90, { badge: false });
-    drawWordmark(ctx, 117, 540, 150, { color: "rgba(242,235,221,0.5)", accent: "rgba(228,87,46,0.75)" });
-    text(ctx, "WS-P1 · FIELD", 192, 690, `600 12px ${MONO}`, "rgba(242,235,221,0.26)", "center");
+    for (let i = 0; i < 6; i++) strokeRound(ctx, 1 + i * 3, 1 + i * 3, 382 - i * 6, 734 - i * 6, 54 - i * 3, `rgba(2,3,8,${(0.2 - i * 0.032).toFixed(3)})`, 3.5);
+    // Soft occlusion pooling under the camera plateau (top-left in back view).
+    for (let i = 0; i < 5; i++) strokeRound(ctx, 14 - i * 2, 22 - i * 2, 182 + i * 4, 206 + i * 4, 50 + i * 2, `rgba(2,3,8,${(0.18 - i * 0.034).toFixed(3)})`, 3);
+    // Faint polished halo behind the centered mirror logo.
+    if (typeof ctx.createRadialGradient === "function") {
+      const halo = ctx.createRadialGradient(192, 368, 10, 192, 368, 92);
+      halo.addColorStop(0, "rgba(230,236,252,0.08)");
+      halo.addColorStop(1, "rgba(230,236,252,0)");
+      ctx.fillStyle = halo;
+      ctx.fillRect(98, 274, 188, 188);
+    }
     return toTexture(THREE, canvas, { name: "ws-ci-phone-back" });
   }
 
@@ -591,6 +616,8 @@
     tracePath,
     drawWerkschaftMark,
     drawWordmark,
+    brushed,
+    paintFieldLid,
     makeLidTexture,
     makeCrestTexture,
     makePhoneScreenTexture,
