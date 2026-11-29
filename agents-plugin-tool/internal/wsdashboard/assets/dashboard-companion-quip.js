@@ -4,9 +4,10 @@
   // Stage speech bubble controller (.ws-companion-quip) for Puppeteer side-comments.
   // - Strict textContent-only assignment (zero innerHTML).
   // - Enforces the 140-rune (Unicode code point) cap matching companion_command.go.
-  // - Head-relative anchoring using projected VRM bounds (rig.getCharacterBounds)
-  //   with fallback to bodyBox / 2D coordinates, clamped cleanly inside the viewport
-  //   and above .shell-bottom.
+  // - Head-relative anchoring on the per-frame head crown (rig.getHeadAnchor),
+  //   else projected VRM bounds (rig.getCharacterBounds), else bodyBox / 2D
+  //   coordinates, clamped inside the viewport and above .shell-bottom;
+  //   device-pixel snapped with dirty-checked style writes.
   // - Computes --quip-tail-x so the CSS directional speech tail points directly at
   //   the character's head even when the bubble is clamped near a viewport edge.
   const MAX_RUNES = 140;
@@ -18,6 +19,13 @@
   function clamp(v, lo, hi) {
     if (hi < lo) return lo;
     return v < lo ? lo : v > hi ? hi : v;
+  }
+
+  // snapPx rounds a CSS px coordinate to the device pixel grid (DPR 1-2):
+  // crisp text, and half-px steps at DPR 2 for smoother micro-motion.
+  function snapPx(v) {
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    return Math.round(v * dpr) / dpr;
   }
 
   function sanitize(raw) {
@@ -46,10 +54,13 @@
     let currentText = "";
     let cachedBottom = DEFAULT_SHELL_BOTTOM;
     let cachedBottomVh = -1;
+    // Last written placement; reset whenever a fresh element is created.
+    const last = { left: NaN, top: NaN, tailX: NaN, placement: "" };
 
     function ensureElement() {
       if (el || !parentNode || !doc) return el;
       el = doc.createElement("div");
+      Object.assign(last, { left: NaN, top: NaN, tailX: NaN, placement: "above" });
       el.className = "ws-companion-quip";
       el.setAttribute("role", "status");
       el.setAttribute("aria-live", "polite");
@@ -117,9 +128,17 @@
       let anchorBottom = 0;
 
       if (ctx.isVrm) {
+        const ha = ctx.headAnchor;
         const pb = ctx.projectedBounds;
         const bb = ctx.bodyBox;
-        if (pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0) {
+        const pbOk = !!(pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0);
+        if (ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY)) {
+          // Per-frame head crown; the below-placement fallback still uses
+          // the projected bounds' bottom (or the crown itself without them).
+          anchorX = ha.viewportX;
+          anchorTop = ha.viewportY;
+          anchorBottom = pbOk ? Math.max(ha.viewportY, pb.viewportY + pb.height) : ha.viewportY;
+        } else if (pbOk) {
           anchorX = pb.viewportX + pb.width * 0.5;
           anchorTop = pb.viewportY;
           anchorBottom = pb.viewportY + pb.height;
@@ -138,7 +157,7 @@
       }
 
       const maxLeft = Math.max(VIEWPORT_PAD, vw - w - VIEWPORT_PAD);
-      const left = Math.round(clamp(anchorX - w / 2, VIEWPORT_PAD, maxLeft));
+      const left = snapPx(clamp(anchorX - w / 2, VIEWPORT_PAD, maxLeft));
 
       const maxTop = Math.max(VIEWPORT_PAD, vh - bottomReserve - h - VIEWPORT_PAD);
       let placement = "above";
@@ -147,12 +166,17 @@
         placement = "below";
         rawTop = anchorBottom + HEAD_GAP;
       }
-      const top = Math.round(clamp(rawTop, VIEWPORT_PAD, maxTop));
+      const top = snapPx(clamp(rawTop, VIEWPORT_PAD, maxTop));
       const tailX = Math.round(clamp(anchorX - left, TAIL_INSET, Math.max(TAIL_INSET, w - TAIL_INSET)));
 
-      el.dataset.placement = placement;
-      el.style.setProperty?.("--quip-tail-x", tailX + "px");
-      el.style.transform = "translate3d(" + left + "px," + top + "px,0)";
+      // Dirty-checked writes: a steady bubble costs zero style mutations.
+      if (placement !== last.placement) { last.placement = placement; el.dataset.placement = placement; }
+      if (tailX !== last.tailX) { last.tailX = tailX; el.style.setProperty?.("--quip-tail-x", tailX + "px"); }
+      if (left !== last.left || top !== last.top) {
+        last.left = left;
+        last.top = top;
+        el.style.transform = "translate3d(" + left + "px," + top + "px,0)";
+      }
       return { left, top, width: w, height: h, tailX, placement };
     }
 

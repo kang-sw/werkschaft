@@ -316,9 +316,15 @@
       deps.schedule();
     }
 
+    // headAnchor reads the rig's per-frame head crown projection (current
+    // pose, O(1)); null falls back to the projected-bounds placement.
+    function headAnchor() {
+      return S.rig && typeof S.rig.getHeadAnchor === "function" ? S.rig.getHeadAnchor() : null;
+    }
+
     // alertPill keeps the source pill up through its linger window and, for
     // an approval, for as long as that row still waits; then it hides.
-    function alertPill(quipTop) {
+    function alertPill(quipTop, anchor) {
       const src = S.alertCtrl?.isVisible() ? S.alertCtrl.current() : null;
       if (!src) return;
       const waiting = src.reason === "approval" && !!S.railEvents.pending?.(src.rid);
@@ -326,6 +332,7 @@
       S.alertCtrl.position({
         vw: S.vw,
         vh: S.vh,
+        headAnchor: anchor === undefined ? headAnchor() : anchor,
         projectedBounds: S.rig?.getCharacterBounds?.(),
         bodyBox: S.bodyBox,
         position: S.position,
@@ -513,11 +520,14 @@
         }
       }
       let quipBox = null;
+      // One crown projection per rendered frame, shared by quip and pill.
+      const anchor = S.quipCtrl?.isVisible() || S.alertCtrl?.isVisible() ? headAnchor() : null;
       if (S.quipCtrl?.isVisible()) {
         quipBox = S.quipCtrl.position({
           vw: S.vw,
           vh: S.vh,
           isVrm: true,
+          headAnchor: anchor,
           projectedBounds: S.rig?.getCharacterBounds?.(),
           bodyBox: S.bodyBox,
           position: S.position,
@@ -525,7 +535,7 @@
           size: S.size
         });
       }
-      alertPill(quipBox?.placement === "above" ? quipBox.top : undefined);
+      alertPill(quipBox?.placement === "above" ? quipBox.top : undefined, anchor);
     }
 
     function look(age, dt, playing) {
