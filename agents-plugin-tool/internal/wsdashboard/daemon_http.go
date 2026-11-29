@@ -73,6 +73,7 @@ func (d *Daemon) Handler() http.Handler {
 	mux.HandleFunc("/w/", d.handleWorktreePage)
 	mux.HandleFunc("/settings", d.handleSettings)
 	mux.HandleFunc(companionRigStudioRoute, d.handleCompanionRigStudio)
+	mux.HandleFunc(frontendDumpRoute, d.handleFrontendDump)
 	mux.HandleFunc("/api/config/snapshot", d.handleConfigSnapshot)
 	mux.HandleFunc("/api/config/set", d.handleConfigMutation)
 	mux.HandleFunc("/api/config/reset", d.handleConfigMutation)

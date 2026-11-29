@@ -36,6 +36,9 @@ var dashboardFS embed.FS
 var dashboardScriptFiles = []string{
 	"dashboard.js",
 	"dashboard-jank.js",
+	"dashboard-frontend-dump-zip.js",
+	"dashboard-frontend-dump-collect.js",
+	"dashboard-frontend-dump.js",
 	"dashboard-animation.js",
 	"dashboard-board.js",
 	"dashboard-board-mount.js",
@@ -476,21 +479,25 @@ type pageAssetsData struct {
 	FrameTermFile       string
 	FrameWebFile        string
 	FrameSelectFile     string
-	FrameI18nFiles      map[string]string
-	SettingsCSS         template.CSS
-	SettingsScript      template.JS
-	SettingsCatalog     template.JS
-	SettingsCSSFile     string
-	SettingsScriptFile  string
-	SettingsI18nFiles   map[string]string
-	Sprite              template.HTML
-	WhiteboardCSS       template.CSS
-	WhiteboardSprite    template.HTML
-	FormScript          template.JS
-	AnswersScript       template.JS
-	MermaidInit         template.JS
-	MermaidFile         string
-	ViewerScript        template.JS
+	// CaptureScript is the early console/error ring (dashboard-frontend-capture.js), inlined
+	// first in shell and index heads; FrameCaptureFile is its immutable copy for session frames.
+	CaptureScript      template.JS
+	FrameCaptureFile   string
+	FrameI18nFiles     map[string]string
+	SettingsCSS        template.CSS
+	SettingsScript     template.JS
+	SettingsCatalog    template.JS
+	SettingsCSSFile    string
+	SettingsScriptFile string
+	SettingsI18nFiles  map[string]string
+	Sprite             template.HTML
+	WhiteboardCSS      template.CSS
+	WhiteboardSprite   template.HTML
+	FormScript         template.JS
+	AnswersScript      template.JS
+	MermaidInit        template.JS
+	MermaidFile        string
+	ViewerScript       template.JS
 	// SelectAllScript is shared with standalone whiteboards, separate from
 	// the assembled dashboard script and loaded once in every page kind.
 	SelectAllScript template.JS
@@ -696,6 +703,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 			TrackerCSS:        template.CSS(get("tracker.css")),
 			TrackerScript:     template.JS(trackerJoined),
 			MentionScript:     template.JS(mentionJoined),
+			CaptureScript:     template.JS(get("dashboard-frontend-capture.js")),
 			ToastScript:       template.JS(get("toast.js")),
 			ConfirmScript:     template.JS(get("confirm.js")),
 			HoldConfirmScript: template.JS(get("hold-confirm.js")),
