@@ -1,0 +1,307 @@
+package wsdashboard
+
+import (
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"golang.org/x/net/html"
+)
+
+// fragmentVersion is the fragment answer's shape; a page that does not know
+// it navigates its frame instead of swapping.
+const fragmentVersion = 1
+
+// fragmentSlots are the ids of the per-session elements of the framed page
+// that stand outside every region (the Workpanel's session chip, the
+// composer's model pills, the whiteboard-only toggle): a swap replaces each
+// whole, as the framed page draws it.
+var fragmentSlots = []string{"wpsession", "composer-pills", "wbonly"}
+
+// handleSessionFragment serves /s/<reply-id>/fragment: the session page as
+// ?frame=1 draws it, as JSON, for a frame already showing another session
+// page to swap to in place (dashboard-session-swap.js) instead of loading a
+// second frame:
+//
+//	{"v":1,"kind","assets":{"id","script","css"},
+//	 "boot":{"rid","mode","root":{attr:value},"body":{attr:value},"title"},
+//	 "regions":{name:{"h","html"}},"slots":{id:outerHTML}}
+//
+// It reads as the framed page reads (framedPage: a fresh render of the
+// shared page, held for the stream the swapped page opens next) and windows
+// the same way, so the regions and their hashes are the stream's baseline.
+// root and body are the framed page's <html> and <body> attributes, title its
+// title. kind (frameKind) names everything outside those that differs from
+// one framed page to another (its scripts, its layout); a page asking with
+// ?kind= that differs gets 409 {"kind"} and loads the page instead.
+//
+// With ?regions=tree it answers {"v":1,"regions":{"tree":{"h","html"}}}: the
+// canonical agents region from the shared render the page's stream keeps
+// current, unwindowed, for the page's lazy agents popover to materialize.
+//
+// The answer is per request and never cached (no-store); its ETag is
+// diagnostic. A session the daemon does not know is 404 (the page then
+// loads the frame, which waits for it), a failed read 503.
+func (d *Daemon) handleSessionFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	if !ValidReplyID(replyID) {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	if r.URL.Query().Get("regions") == "tree" {
+		d.serveTreeFragment(w, r, replyID)
+		return
+	}
+	page, pr, status := d.framedPage(r, replyID)
+	switch status {
+	case http.StatusServiceUnavailable:
+		http.Error(w, "session temporarily unavailable", status)
+		return
+	case http.StatusNotFound:
+		http.Error(w, "unknown session", status)
+		return
+	}
+	if k := r.URL.Query().Get("kind"); k != "" && k != page.Kind {
+		raw, _ := json.Marshal(struct {
+			Kind string `json:"kind"`
+		}{page.Kind})
+		serveNoStoreJSON(w, r, http.StatusConflict, raw)
+		return
+	}
+	if pr.regions == nil {
+		http.Error(w, "render failed", http.StatusInternalServerError)
+		return
+	}
+	page.regions = frameWindowRegions(pr.regions, pr.entries, pr.board, r.URL.Query().Get("anchor"))
+	raw, err := sessionFragment(page)
+	if err != nil {
+		fmt.Fprintf(d.log, "dashboard: render fragment %s: %v\n", replyID, err)
+		http.Error(w, "render failed", http.StatusInternalServerError)
+		return
+	}
+	serveNoStoreJSON(w, r, http.StatusOK, raw)
+}
+
+// serveTreeFragment answers ?regions=tree from the shared render, as
+// handleBoardTopics reads it: no store read while the page's stream is open.
+func (d *Daemon) serveTreeFragment(w http.ResponseWriter, r *http.Request, replyID string) {
+	lang, _ := requestLang(r)
+	src := d.sessionPageSourceWith(replyID, lang, requestTheme(r), false)
+	page := d.cache.acquire(src.key)
+	pr, _ := d.cache.get(page, src, false)
+	d.cache.release(src.key, page)
+	tree, held := pr.regions[regionTree]
+	switch {
+	case pr.err != nil && (!pr.ok || pr.regions == nil):
+		http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
+	case !pr.ok || !held:
+		http.Error(w, "unknown session", http.StatusNotFound)
+	default:
+		raw, _ := json.Marshal(struct {
+			V       int                       `json:"v"`
+			Regions map[string]fragmentRegion `json:"regions"`
+		}{fragmentVersion, map[string]fragmentRegion{regionTree: {tree.Hash, string(tree.HTML)}}})
+		serveNoStoreJSON(w, r, http.StatusOK, raw)
+	}
+}
+
+// framedPage reads replyID's session page as the shell frames it: a fresh
+// render of the shared page, held for the stream the frame opens next (a
+// page open costs one read pass, not two), with the viewer's fields set.
+// status is 0 for a page to render, 503 for a failed read and 404 for a
+// session the daemon does not know. The regions are left to the caller,
+// which windows pr.regions; nil ones failed to render.
+func (d *Daemon) framedPage(r *http.Request, replyID string) (sessionPageData, pageRender, int) {
+	lang, pref := requestLang(r)
+	theme := requestTheme(r)
+	src := d.sessionPageSourceWith(replyID, lang, theme, true)
+	held := d.cache.acquire(src.key)
+	pr := d.cache.renderFresh(held, src)
+	if pr.err != nil || !pr.ok || pr.view == nil {
+		d.cache.release(src.key, held)
+		if pr.err != nil {
+			return sessionPageData{}, pr, http.StatusServiceUnavailable
+		}
+		return sessionPageData{}, pr, http.StatusNotFound
+	}
+	d.cache.holdFor(src.key, held, pageHandoffHold)
+	view := *pr.view
+	view.Lang, view.LangPref, view.Theme = lang, pref, theme
+	// The shared render already set Git and rendered the regions, which
+	// depend on neither Worktrees, Holders nor LangPref.
+	view.Worktrees = d.worktrees != nil
+	view.Holders = d.holdersOffered()
+	view.CanEditSettings = view.Hosted && !view.IsChild && localViewer(r)
+	page := sessionPageData{SessionView: view, SysOpen: localViewer(r), Frame: true, Compact: r.URL.Query().Get("compact") == "1"}
+	if d.offersTerminals(r) {
+		page.Terminal, _ = XtermAsset()
+	}
+	page.Kind = frameKind(page)
+	return page, pr, 0
+}
+
+// frameKind names what a framed session page holds outside its regions,
+// its <html> and <body> attributes, its title and its slots: its scripts
+// and stylesheets, and the layout its mode and capabilities draw. Two framed
+// pages of one kind differ only in what a swap replaces.
+func frameKind(p sessionPageData) string {
+	var script, css string
+	if a, err := loadDashboardAssets(); err == nil {
+		script, css = a.data.FrameScriptFile, a.data.FrameCSSFile
+	}
+	parts := []string{
+		p.Mode(), strconv.FormatBool(p.Worktree != ""), strconv.FormatBool(p.Adapter), p.Terminal,
+		strconv.FormatBool(p.SysOpen), strconv.FormatBool(p.Hosted), strconv.FormatBool(p.IsChild),
+		strconv.FormatBool(p.Compact), strconv.FormatBool(p.WhiteboardCapable),
+		strconv.FormatBool(p.SavedConversation), p.Lang, p.LangPref,
+		strconv.FormatBool(p.Worktrees), strconv.FormatBool(p.Holders), script, css,
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:8])
+}
+
+type fragmentRegion struct {
+	H    string `json:"h"`
+	HTML string `json:"html"`
+}
+
+// sessionFragment renders p as ?frame=1 does and answers it as the fragment
+// route's JSON: the regions straight from p, everything else read back out
+// of the rendered page, so a swap draws what a load would.
+func sessionFragment(p sessionPageData) ([]byte, error) {
+	doc, err := renderSessionPageData(p)
+	if err != nil {
+		return nil, err
+	}
+	out, err := splitFramedPage(doc)
+	if err != nil {
+		return nil, err
+	}
+	a, err := loadDashboardAssets()
+	if err != nil {
+		return nil, err
+	}
+	out.V, out.Kind = fragmentVersion, p.Kind
+	out.Assets.ID, out.Assets.Script, out.Assets.CSS = a.data.ID, a.data.FrameScriptFile, a.data.FrameCSSFile
+	out.Boot.RID, out.Boot.Mode = p.ReplyID, p.Mode()
+	out.Regions = make(map[string]fragmentRegion, len(p.regions))
+	for name, r := range p.regions {
+		out.Regions[name] = fragmentRegion{r.Hash, string(r.HTML)}
+	}
+	return json.Marshal(out)
+}
+
+type fragmentAnswer struct {
+	V      int    `json:"v"`
+	Kind   string `json:"kind"`
+	Assets struct {
+		ID     string `json:"id"`
+		Script string `json:"script"`
+		CSS    string `json:"css"`
+	} `json:"assets"`
+	Boot struct {
+		RID   string            `json:"rid"`
+		Mode  string            `json:"mode"`
+		Root  map[string]string `json:"root"`
+		Body  map[string]string `json:"body"`
+		Title string            `json:"title"`
+	} `json:"boot"`
+	Regions map[string]fragmentRegion `json:"regions"`
+	Slots   map[string]string         `json:"slots"`
+}
+
+// splitFramedPage reads a rendered framed page's <html> and <body>
+// attributes, its title and each fragmentSlots element's markup, verbatim.
+func splitFramedPage(doc string) (fragmentAnswer, error) {
+	var out fragmentAnswer
+	out.Slots = map[string]string{}
+	want := make(map[string]bool, len(fragmentSlots))
+	for _, id := range fragmentSlots {
+		want[id] = true
+	}
+	z := html.NewTokenizer(strings.NewReader(doc))
+	offset, inTitle := 0, false
+	slot, slotStart, depth := "", 0, 0
+	for {
+		kind := z.Next()
+		n := len(z.Raw())
+		switch kind {
+		case html.ErrorToken:
+			if out.Boot.Root == nil || out.Boot.Body == nil {
+				return out, fmt.Errorf("framed page has no html or body element")
+			}
+			return out, nil
+		case html.StartTagToken, html.SelfClosingTagToken:
+			name, hasAttr := z.TagName()
+			tag := string(name)
+			attrs := map[string]string{}
+			for hasAttr {
+				var k, v []byte
+				k, v, hasAttr = z.TagAttr()
+				attrs[string(k)] = string(v)
+			}
+			switch {
+			case slot != "":
+				if kind == html.StartTagToken && !voidBoardTag(tag) {
+					depth++
+				}
+			case tag == "html" && out.Boot.Root == nil:
+				out.Boot.Root = attrs
+			case tag == "body" && out.Boot.Body == nil:
+				out.Boot.Body = attrs
+			case tag == "title":
+				inTitle = true
+			case want[attrs["id"]] && out.Slots[attrs["id"]] == "":
+				if kind == html.SelfClosingTagToken || voidBoardTag(tag) {
+					out.Slots[attrs["id"]] = doc[offset : offset+n]
+				} else {
+					slot, slotStart, depth = attrs["id"], offset, 1
+				}
+			}
+		case html.EndTagToken:
+			if slot != "" {
+				if depth--; depth == 0 {
+					out.Slots[slot] = doc[slotStart : offset+n]
+					slot = ""
+				}
+			} else if name, _ := z.TagName(); string(name) == "title" {
+				inTitle = false
+			}
+		case html.TextToken:
+			if inTitle {
+				out.Boot.Title += html.UnescapeString(string(z.Raw()))
+			}
+		}
+		offset += n
+	}
+}
+
+// serveNoStoreJSON answers raw with status, never cached (no-store), with a
+// diagnostic ETag over its bytes, gzip-compressed when large.
+func serveNoStoreJSON(w http.ResponseWriter, r *http.Request, status int, raw []byte) {
+	sum := sha256.Sum256(raw)
+	h := w.Header()
+	h.Set("ETag", `W/"`+hex.EncodeToString(sum[:16])+`"`)
+	h.Set("Cache-Control", "no-store")
+	h.Set("Vary", "Accept-Encoding")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Type", "application/json")
+	if len(raw) < topicHistoryGzipMin || !acceptsGzip(r.Header.Get("Accept-Encoding")) {
+		h.Set("Content-Length", strconv.Itoa(len(raw)))
+		w.WriteHeader(status)
+		_, _ = w.Write(raw)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	w.WriteHeader(status)
+	zw := topicHistoryGzip.Get().(*gzip.Writer)
+	zw.Reset(w)
+	_, _ = zw.Write(raw)
+	_ = zw.Close()
+	zw.Reset(nil)
+	topicHistoryGzip.Put(zw)
+}

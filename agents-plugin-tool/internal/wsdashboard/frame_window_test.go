@@ -69,7 +69,7 @@ func TestEntriesFloorContracts(t *testing.T) {
 }
 
 // TestFrameWindowBoardStubs pins the board window: the first
-// frameBoardWindow topics and every topic holding an open ask stay whole;
+// frameBoardSpan topics and every topic holding an open ask stay whole;
 // each further topic becomes its stub, which keeps the section's identity
 // (id, data-topic, data-th) and head (name, recap) and drops the body; the
 // windowed board still splits into the same topics in the same order, and
@@ -100,7 +100,7 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 		whole, got := board.topics[key], split.topics[key]
 		asks := strings.Contains(whole.HTML[:strings.Index(whole.HTML, ">")], `data-open-asks="true"`)
 		stub := strings.Contains(got.HTML, `data-wb-stub="1"`)
-		if want := i >= frameBoardWindow && !asks; stub != want {
+		if want := i >= frameBoardSpan && !asks; stub != want {
 			t.Errorf("topic %d %s (asks %v): stub %v, want %v", i, key, asks, stub, want)
 		}
 		if !stub {
@@ -123,7 +123,7 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 			t.Errorf("stub %s is %d of %d bytes", key, len(got.HTML), len(whole.HTML))
 		}
 	}
-	if stubs < 24-frameBoardWindow-3 {
+	if stubs < 24-frameBoardSpan-3 {
 		t.Errorf("%d stubs", stubs)
 	}
 	// A board within the window, or one whose split units are not the
@@ -131,10 +131,10 @@ func TestFrameWindowBoardStubs(t *testing.T) {
 	if _, ok := windowBoard(string(full.HTML), board, 0, 24); ok {
 		t.Error("a board within the window was windowed")
 	}
-	if _, ok := windowBoard(strings.Replace(string(full.HTML), "Section 0 of topic 23", "edited", 1), board, 0, frameBoardWindow); ok {
+	if _, ok := windowBoard(strings.Replace(string(full.HTML), "Section 0 of topic 23", "edited", 1), board, 0, frameBoardSpan); ok {
 		t.Error("a board whose units differ from its region was windowed")
 	}
-	if _, ok := windowBoard(string(full.HTML), nil, 0, frameBoardWindow); ok {
+	if _, ok := windowBoard(string(full.HTML), nil, 0, frameBoardSpan); ok {
 		t.Error("a board without units was windowed")
 	}
 }
@@ -178,7 +178,7 @@ func windowRows(rows ...string) *keyedRows {
 func visibleRow() string { return `<div class="entry" data-entry="KEY">row</div>` }
 
 // TestFrameWindowEntries pins the conversation window: the newest
-// frameEntryWindow visible rows, the hidden markers among them not counted,
+// frameEntryFirst visible rows, the hidden markers among them not counted,
 // every shell byte kept, and data-trimmed naming the rows left out; a turn
 // whose closing row the window keeps keeps its summary (data-turn-key), so
 // the window reaches back to it; a conversation within the window is served
@@ -188,9 +188,9 @@ func TestFrameWindowEntries(t *testing.T) {
 	for i := range rows {
 		rows[i] = visibleRow()
 	}
-	got, ok := windowEntries(windowRows(rows...), frameEntryWindow)
-	if !ok || !strings.HasPrefix(got, `<div class="convo"><div id="entries" class="centries" data-trimmed="6"><div class="entry" data-entry="k006">`) ||
-		strings.Contains(got, `"k005"`) || !strings.HasSuffix(got, `data-entry="k029">row</div></div></div>`) || strings.Count(got, "data-entry=") != frameEntryWindow || strings.Count(got, "\n") != frameEntryWindow-1 {
+	got, ok := windowEntries(windowRows(rows...), frameEntryFirst)
+	if !ok || !strings.HasPrefix(got, `<div class="convo"><div id="entries" class="centries" data-trimmed="18"><div class="entry" data-entry="k018">`) ||
+		strings.Contains(got, `"k017"`) || !strings.HasSuffix(got, `data-entry="k029">row</div></div></div>`) || strings.Count(got, "data-entry=") != frameEntryFirst || strings.Count(got, "\n") != frameEntryFirst-1 {
 		t.Fatalf("window = %v %q", ok, got)
 	}
 	// Hidden markers are not counted: four absorbed rows in the window reach
@@ -198,29 +198,29 @@ func TestFrameWindowEntries(t *testing.T) {
 	for i := 20; i < 24; i++ {
 		rows[i] = `<span hidden data-entry="KEY" data-turn-absorbed="1"></span>`
 	}
-	if start := entryWindowStart(windowRows(rows...), frameEntryWindow); start != 2 {
+	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 14 {
 		t.Errorf("start with hidden rows = %d", start)
 	}
 	// A turn summary at k003 whose closing row (k025) the window keeps pulls
-	// the window to k003; one closing at k004, outside it, does not.
+	// the window to k003; one at k001 closing outside the window does not.
 	rows[3] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k025">summary</div>`
 	rows[1] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k001">summary</div>`
-	if start := entryWindowStart(windowRows(rows...), frameEntryWindow); start != 2 {
+	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 3 {
 		t.Errorf("start with an outside turn = %d", start)
 	}
 	rows[0] = `<div class="entry turnsum" data-entry="KEY" data-turn-key="k026">summary</div>`
-	if start := entryWindowStart(windowRows(rows...), frameEntryWindow); start != 0 {
+	if start := entryWindowStart(windowRows(rows...), frameEntryFirst); start != 0 {
 		t.Errorf("start with a kept turn at k000 = %d", start)
 	}
-	if _, ok := windowEntries(windowRows(rows...), frameEntryWindow); ok {
+	if _, ok := windowEntries(windowRows(rows...), frameEntryFirst); ok {
 		t.Error("a window reaching the first row was trimmed")
 	}
-	if _, ok := windowEntries(windowRows(rows[:frameEntryWindow]...), frameEntryWindow); ok {
+	if _, ok := windowEntries(windowRows(rows[:frameEntryFirst]...), frameEntryFirst); ok {
 		t.Error("a conversation within the window was trimmed")
 	}
 	bad := windowRows(rows[4:]...)
 	bad.shell[0] = `<div class="other">`
-	if _, ok := windowEntries(bad, frameEntryWindow); ok {
+	if _, ok := windowEntries(bad, frameEntryFirst); ok {
 		t.Error("a box without the entries class was trimmed")
 	}
 }
@@ -287,7 +287,7 @@ func countDOM(t *testing.T, raw string) domCount {
 }
 
 // TestFrameWindowPage pins the framed page's window end to end and logs its
-// before/after size: the page draws the newest frameEntryWindow entries and
+// before/after size: the page draws the newest frameEntryFirst entries and
 // the board's window with stubs, each windowed region keeping the shared
 // render's hash (so the stream's first frame sends nothing for it); the
 // oldest drawn entry is the history route's cursor, whose first older page
@@ -318,13 +318,13 @@ func TestFrameWindowPage(t *testing.T) {
 	t.Logf("board region: %d -> %d bytes, %d -> %d elements, %d topics -> %d whole + %d stubs", len(pr.regions[regionBoard].HTML), len(win[regionBoard].HTML), bb.elements, ab.elements, bb.topics, ab.topics-ab.stubs, ab.stubs)
 	t.Logf("entries region: %d -> %d bytes, %d -> %d elements, %d -> %d entries", len(pr.regions[regionEntries].HTML), len(win[regionEntries].HTML), be.elements, ae.elements, be.entries, ae.entries)
 	asksPast := 0
-	for _, key := range pr.board.order[frameBoardWindow:] {
+	for _, key := range pr.board.order[frameBoardSpan:] {
 		h := pr.board.topics[key].HTML
 		if strings.Contains(h[:strings.Index(h, ">")], `data-open-asks="true"`) {
 			asksPast++
 		}
 	}
-	if asksPast == 0 || a.topics != 30 || a.stubs != 30-frameBoardWindow-asksPast || b.stubs != 0 || ae.entries != frameEntryWindow || be.entries != wslive.RingCap {
+	if asksPast == 0 || a.topics != 30 || a.stubs != 30-frameBoardSpan-asksPast || b.stubs != 0 || ae.entries != frameEntryFirst || be.entries != wslive.RingCap {
 		t.Errorf("page draws %d topics (%d stubs, full %d), %d entries (full %d)", a.topics, a.stubs, b.stubs, ae.entries, be.entries)
 	}
 	if len(after) >= len(before)*2/3 {
@@ -332,12 +332,12 @@ func TestFrameWindowPage(t *testing.T) {
 	}
 	// Cursor continuity: the history page before the oldest drawn entry
 	// holds exactly the rows the window left out.
-	oldest := pr.entries.order[len(pr.entries.order)-frameEntryWindow]
-	if !strings.Contains(after, `data-trimmed="`+strconv.Itoa(wslive.RingCap-frameEntryWindow)+`"><div`) {
+	oldest := pr.entries.order[len(pr.entries.order)-frameEntryFirst]
+	if !strings.Contains(after, `data-trimmed="`+strconv.Itoa(wslive.RingCap-frameEntryFirst)+`"><div`) {
 		t.Error("entries box lacks data-trimmed")
 	}
 	older := getHistory(t, f.base+"/s/livesession/history?n=50&before="+url.QueryEscape(oldest))
-	for _, key := range pr.entries.order[:len(pr.entries.order)-frameEntryWindow] {
+	for _, key := range pr.entries.order[:len(pr.entries.order)-frameEntryFirst] {
 		if !strings.Contains(older.HTML, `data-entry="`+key+`"`) {
 			t.Errorf("history before the window lacks %s", key)
 		}

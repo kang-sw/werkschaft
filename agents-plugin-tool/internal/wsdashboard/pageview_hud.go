@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -449,4 +450,42 @@ func formatHUDToolTask(name, args string) string {
 		return args
 	}
 	return short + " " + args
+}
+
+// hudOwn is an own row's live telemetry, which hudJSON leaves out of
+// .ag-source so a caption, tool-count or rate edit stays a row delta.
+type hudOwn struct {
+	Task   string  `json:"task,omitempty"`
+	Done   int     `json:"done,omitempty"`
+	Failed int     `json:"failed,omitempty"`
+	TPS    float64 `json:"tps,omitempty"`
+}
+
+// hudOwnJSON is {"own":{"<node id>":{task,done,failed,tps}}} for v's own rows
+// that carry any telemetry, or "" with none. Only a first-paint stub carries
+// it (lazyTree): the canonical region and its hash never do, so the stream's
+// row deltas are unchanged, and the HUD (dashboard-hud.js hudCollectOwnMeta)
+// draws the own rows without the agents list the stub leaves out.
+func hudOwnJSON(v HUDView) string {
+	own := map[string]hudOwn{}
+	var walk func([]HUDNode)
+	walk = func(nodes []HUDNode) {
+		for _, n := range nodes {
+			if o := (hudOwn{Task: n.Task, Done: n.Done, Failed: n.Failed, TPS: n.OutputTps}); n.OwnRow && n.ID != "" && o != (hudOwn{}) {
+				own[n.ID] = o
+			}
+			walk(n.Children)
+		}
+	}
+	walk(v.Roots)
+	if len(own) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(struct {
+		Own map[string]hudOwn `json:"own"`
+	}{own})
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

@@ -1,6 +1,7 @@
 package wsdashboard
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,7 +16,7 @@ func TestBoardWindowStart(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		board.order = append(board.order, "k"+string(rune('a'+i/10))+string(rune('0'+i%10)))
 	}
-	n := frameBoardWindow
+	n := frameBoardSpan
 	for _, tc := range []struct {
 		anchor string
 		want   int
@@ -70,7 +71,7 @@ func anchorWindowCheck(t *testing.T, full, win renderedRegion, board *boardTopic
 		whole, got := board.topics[key].HTML, split.topics[key].HTML
 		_, canStub := topicStub(whole)
 		stub := strings.Contains(got, `data-wb-stub="1"`)
-		if want := (i < start || i >= start+frameBoardWindow) && canStub; stub != want {
+		if want := (i < start || i >= start+frameBoardSpan) && canStub; stub != want {
 			t.Errorf("topic %d %s: stub %v, want %v", i, key, stub, want)
 		}
 		if !stub && got != whole {
@@ -80,7 +81,7 @@ func anchorWindowCheck(t *testing.T, full, win renderedRegion, board *boardTopic
 }
 
 // TestFrameWindowAnchor pins the anchor-first board window: a middle, a
-// near-start, and a near-end anchor each draw the frameBoardWindow topics
+// near-start, and a near-end anchor each draw the frameBoardSpan topics
 // around the anchor whole, open-ask and small topics whole wherever they
 // stand, the rest as stubs; a missing or unknown anchor draws today's first
 // window byte for byte. The shared render is never changed.
@@ -104,9 +105,9 @@ func TestFrameWindowAnchor(t *testing.T) {
 		at    int
 		start int
 	}{
-		{"middle", 16, 16 - frameBoardWindow/2},
+		{"middle", 16, 16 - frameBoardSpan/2},
 		{"near start", 1, 0},
-		{"near end", total - 1, total - frameBoardWindow},
+		{"near end", total - 1, total - frameBoardSpan},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := frameWindowRegions(regions, nil, board, board.order[tc.at])
@@ -140,7 +141,7 @@ func TestFrameWindowAnchor(t *testing.T) {
 		raw.WriteString(sec)
 	}
 	raw.WriteString(`</div>`)
-	s, ok := windowBoard(raw.String(), small, boardWindowStart(small, "sp", frameBoardWindow), frameBoardWindow)
+	s, ok := windowBoard(raw.String(), small, boardWindowStart(small, "sp", frameBoardSpan), frameBoardSpan)
 	if !ok || !strings.Contains(s, small.topics["sa"].HTML) || strings.Contains(s, small.topics["sb"].HTML) || !strings.Contains(s, small.topics["sp"].HTML) {
 		t.Errorf("small-body window: ok %v", ok)
 	}
@@ -174,7 +175,7 @@ func TestFrameWindowAnchorPage(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("anchored frame = %d", code)
 	}
-	start := at - frameBoardWindow/2
+	start := at - frameBoardSpan/2
 	win := frameWindowRegions(pr.regions, pr.entries, pr.board, anchor)
 	if !strings.Contains(anchored, string(win[regionBoard].HTML)) || !strings.Contains(anchored, `data-h="`+pr.regions[regionBoard].Hash+`"`) {
 		t.Fatal("anchored page does not carry the anchored window under the shared hash")
@@ -191,6 +192,15 @@ func TestFrameWindowAnchorPage(t *testing.T) {
 		if _, again := get(t, f.base+"/s/livesession?frame=1"+q); stripNonces(again) != stripNonces(plain) {
 			t.Errorf("request %q after an anchored one differs from the plain page", q)
 		}
+	}
+	// The swap fragment windows as the page does, ?anchor= included.
+	_, _, body := fetchFragment(t, http.MethodGet, f.base+"/s/livesession/fragment?anchor="+url.QueryEscape(anchor))
+	var fr fragmentAnswer
+	if err := json.Unmarshal([]byte(body), &fr); err != nil {
+		t.Fatal(err)
+	}
+	if got := fr.Regions[regionBoard]; got.H != pr.regions[regionBoard].Hash || stripNonces(got.HTML) != stripNonces(string(win[regionBoard].HTML)) {
+		t.Error("the anchored fragment does not carry the anchored window under the shared hash")
 	}
 	after := sharedRender(t, f, "livesession")
 	if string(after.regions[regionBoard].HTML) != before || after.regions[regionBoard].Hash != pr.regions[regionBoard].Hash {
