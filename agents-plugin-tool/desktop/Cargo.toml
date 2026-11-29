@@ -38,7 +38,9 @@ arboard = { version = "=3.7.0", default-features = false }
 block2 = "=0.6.2"
 mac-notification-sys = "=0.6.15"
 objc2 = "=0.6.5"
-objc2-app-kit = "=0.3.2"
+# Only what macos/drag.rs uses (the native drag session); the crate's default
+# features pull in the whole of AppKit.
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "NSWorkspace"] }
 objc2-avf-audio = "=0.3.2"
 objc2-foundation = "=0.3.2"
 objc2-speech = "=0.3.2"

@@ -13,10 +13,44 @@ const vm = require('node:vm');
 const ASSETS = path.join(__dirname, 'assets');
 const MIME = 'application/x-ws-explorer-paths';
 
-function loadDnd(props) {
+function loadDnd(props, extra) {
   const window = Object.assign({}, props);
-  vm.runInNewContext(fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8'), { window, URL, setTimeout, clearTimeout });
+  vm.runInNewContext(fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8'), Object.assign({ window, URL, setTimeout, clearTimeout }, extra));
   return window.WsFilesDnd;
+}
+
+// fakeTimers is a clock a test advances: the grace window is 400 ms and the
+// hard cap a minute, neither of which a test should wait for.
+function fakeTimers() {
+  let now = 0, seq = 0;
+  const queue = new Map();
+  return {
+    setTimeout(fn, ms) { const id = ++seq; queue.set(id, { at: now + ms, fn }); return id; },
+    clearTimeout(id) { queue.delete(id); },
+    advance(ms) {
+      now += ms;
+      for (;;) {
+        let next = null;
+        for (const [id, t] of queue) if (t.at <= now && (!next || t.at < next[1].at)) next = [id, t];
+        if (!next) return;
+        queue.delete(next[0]);
+        next[1].fn();
+      }
+    },
+    get pending() { return queue.size; },
+  };
+}
+
+// fakeDocument records the document-level listeners files-dnd.js installs.
+function fakeDocument() {
+  const listeners = {};
+  return {
+    listeners,
+    addEventListener(type, fn) { listeners[type] = fn; },
+    event(type, extra) {
+      return Object.assign({ type, defaultPrevented: false, dataTransfer: { dropEffect: '' }, preventDefault() { this.defaultPrevented = true; } }, extra);
+    },
+  };
 }
 
 // loadHarness borrows the explorer harness (a fake DOM and files.js loaded
@@ -262,8 +296,9 @@ function composerDrop() {
   };
   const state = { focused: 0 };
   const ctext = { focus() { state.focused++; } };
-  const native = { paths: null };
-  new Function('attachExplorerPath', 'ctext', 'composer', 'nativeExplorer', src.slice(a, b))(p => attached.push(p), ctext, composer, () => native.paths);
+  const native = { paths: null, consumed: 0 };
+  const consume = () => { native.consumed++; native.paths = null; };
+  new Function('attachExplorerPath', 'ctext', 'composer', 'nativeExplorer', 'nativeConsume', src.slice(a, b))(p => attached.push(p), ctext, composer, () => native.paths, consume);
   const event = (types, payload) => ({
     prevented: false, preventDefault() { this.prevented = true; },
     dataTransfer: { types, dropEffect: '', getData: t => (t === MIME ? payload : '') },
@@ -330,6 +365,7 @@ test('the composer takes a native drag as explorer paths, not as files to attach
   c.listeners.drop(drop);
   assert.equal(drop.prevented, true);
   assert.deepEqual(c.attached, ['a b.txt', 'dir']);
+  assert.equal(c.native.consumed, 1, 'the drop takes the paths out');
   // Files with no native drag under way stay the image handler's.
   c.native.paths = null;
   const other = c.event(['Files']);
@@ -363,6 +399,8 @@ test('nativeStart hands the shell a daemon ticket, never a path, and tracks the 
   assert.notEqual(D.nativePaths(), null, 'held until the shell reports the session over');
   finish({ ok: true });
   await new Promise(r => setImmediate(r));
+  assert.notEqual(D.nativePaths(), null, 'and a moment longer, for a drop the page has not seen yet');
+  D.nativeConsume();
   assert.equal(D.nativePaths(), null);
 
   // A daemon refusal ends the drag without calling the shell.
@@ -375,6 +413,138 @@ test('nativeStart hands the shell a daemon ticket, never a path, and tracks the 
   const bad = loadDnd({ wsDaemonNativeDrag: { start() { throw new Error('x'); } } });
   bad.nativeStart(ev, [{ path: 'a' }], cb => cb('t'.repeat(32)));
   assert.equal(bad.nativePaths(), null);
+});
+
+const TICKET = '0123456789abcdef0123456789abcdef';
+
+// nativeRig starts one native drag on a fake clock and document; settle(res)
+// is the shell's answer.
+function nativeRig() {
+  const timers = fakeTimers(), doc = fakeDocument(), errors = [];
+  let settle;
+  const D = loadDnd({ wsDaemonNativeDrag: { start: () => new Promise(r => { settle = r; }) } }, { setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, document: doc });
+  const ev = { preventDefault() {} };
+  const begin = () => D.nativeStart(ev, [{ path: 'a b' }, { path: 'dir/c' }], cb => cb(TICKET), code => errors.push(code));
+  const answer = async res => { settle(res); await Promise.resolve(); await Promise.resolve(); };
+  return { D, timers, doc, errors, begin, answer };
+}
+
+test('a settled native drag keeps its paths for a grace window, a drop consumes them, and the window expires', async () => {
+  // The Windows order: the shell answers first, the page's drop arrives after.
+  const rig = nativeRig();
+  assert.equal(rig.begin(), true);
+  await rig.answer({ ok: true });
+  assert.deepEqual(rig.D.nativePaths(), ['a b', 'dir/c'], 'the answer alone does not end it');
+  rig.timers.advance(399);
+  assert.deepEqual(rig.D.nativePaths(), ['a b', 'dir/c'], 'the drop 399 ms later still sees the paths');
+  rig.D.nativeConsume();
+  assert.equal(rig.D.nativePaths(), null, 'consumed at once');
+  assert.equal(rig.timers.pending, 0, 'no timer is left behind');
+
+  // Unconsumed, the window closes at 400 ms: a later drop of real files is not the explorer's.
+  const late = nativeRig();
+  late.begin();
+  await late.answer({ ok: true });
+  late.timers.advance(400);
+  assert.equal(late.D.nativePaths(), null);
+  assert.equal(late.timers.pending, 0);
+
+  // "not_dropped" is a session that ran, so it gets the window too.
+  const none = nativeRig();
+  none.begin();
+  await none.answer({ ok: false, error: 'not_dropped' });
+  assert.notEqual(none.D.nativePaths(), null);
+  none.timers.advance(400);
+  assert.equal(none.D.nativePaths(), null);
+  assert.deepEqual(none.errors, [], 'a drag nobody took is not an error');
+});
+
+test('a native drag the shell never answers is cut off, and a stale one never outlives the next drag', async () => {
+  const rig = nativeRig();
+  rig.begin();
+  rig.timers.advance(59999);
+  assert.notEqual(rig.D.nativePaths(), null);
+  rig.timers.advance(1);
+  assert.equal(rig.D.nativePaths(), null, 'a minute, not ten');
+  assert.equal(rig.timers.pending, 0);
+
+  const next = nativeRig();
+  next.begin();
+  next.D.nativeStart({ preventDefault() {} }, [{ path: 'second' }], cb => {}, null);
+  assert.deepEqual(next.D.nativePaths(), ['second'], 'a new drag replaces the old one');
+  next.timers.advance(60000);
+  assert.equal(next.D.nativePaths(), null);
+  assert.equal(next.timers.pending, 0);
+});
+
+test('a drag the shell refused ends at once, says busy, and stays quiet when the button was already up', async () => {
+  const busy = nativeRig();
+  busy.begin();
+  await busy.answer({ ok: false, error: 'busy' });
+  assert.equal(busy.D.nativePaths(), null, 'no OS drag ran, so nothing can drop the paths');
+  assert.deepEqual(busy.errors, ['busy']);
+  assert.equal(busy.timers.pending, 0);
+
+  for (const error of ['no_drag', 'timeout']) {
+    const quiet = nativeRig();
+    quiet.begin();
+    await quiet.answer({ ok: false, error });
+    assert.equal(quiet.D.nativePaths(), null, error);
+    assert.deepEqual(quiet.errors, [], error + ' is not worth a message');
+    assert.equal(quiet.timers.pending, 0, error);
+  }
+  for (const error of ['ticket_refused', 'drag_unavailable', 'bad_request']) {
+    const failed = nativeRig();
+    failed.begin();
+    await failed.answer({ ok: false, error });
+    assert.equal(failed.D.nativePaths(), null, error);
+    assert.deepEqual(failed.errors, [error]);
+  }
+});
+
+test('while native paths are held a drop outside the composer is refused, not navigated to', async () => {
+  const rig = nativeRig();
+  const { listeners, event } = rig.doc;
+  // No native drag: the document leaves every drag alone.
+  const idle = event('dragover');
+  listeners.dragover(idle);
+  assert.equal(idle.defaultPrevented, false);
+
+  rig.begin();
+  const over = event('dragover');
+  listeners.dragover(over);
+  assert.equal(over.defaultPrevented, true);
+  assert.equal(over.dataTransfer.dropEffect, 'none');
+  // A target that took the drag (the composer) is not overridden.
+  const taken = event('dragover', { defaultPrevented: true });
+  listeners.dragover(taken);
+  assert.equal(taken.dataTransfer.dropEffect, '');
+
+  const drop = event('drop');
+  listeners.drop(drop);
+  assert.equal(drop.defaultPrevented, true, 'WebKit does not open the file');
+  assert.notEqual(rig.D.nativePaths(), null, 'the grace window, not an immediate end');
+  rig.timers.advance(400);
+  assert.equal(rig.D.nativePaths(), null);
+  const after = event('drop');
+  listeners.drop(after);
+  assert.equal(after.defaultPrevented, false, 'a later drop of real files is untouched');
+
+  // dragend ends it the same way.
+  const ended = nativeRig();
+  ended.begin();
+  ended.doc.listeners.dragend(ended.doc.event('dragend'));
+  ended.timers.advance(400);
+  assert.equal(ended.D.nativePaths(), null);
+});
+
+test('the shell bridge settles within a minute, and the shell answers a refused request', () => {
+  const bridge = fs.readFileSync(path.join(__dirname, '..', '..', 'desktop', 'src', 'drag-bridge.js'), 'utf8');
+  assert.match(bridge, /error: 'timeout' \}\), 60000\);/);
+  assert.doesNotMatch(bridge, /600000/);
+  const dnd = fs.readFileSync(path.join(ASSETS, 'files-dnd.js'), 'utf8');
+  assert.match(dnd, /NATIVE_LIVE_MS = 60 \* 1000;/);
+  assert.match(dnd, /NATIVE_GRACE_MS = 400;/);
 });
 
 test('with the desktop shell a row drag is a native drag through a daemon ticket', async () => {
@@ -391,6 +561,7 @@ test('with the desktop shell a row drag is a native drag through a daemon ticket
   assert.deepEqual(h.posts.at(-1), { route: 'fs/drag-prepare', body: { paths: ['a.txt', 'b.png'], root: '' } });
   assert.deepEqual(started, [ticket]);
   await new Promise(r => setImmediate(r));
+  h.win.WsFilesDnd.nativeConsume();
   assert.equal(h.win.WsFilesDnd.nativePaths(), null);
 
   // A refused prepare starts nothing and says why.
@@ -402,6 +573,15 @@ test('with the desktop shell a row drag is a native drag through a daemon ticket
   assert.equal(started.length, 1);
   assert.equal(refused.toasts.at(-1), 'js.files.drag.failed:every path must name an entry inside the root');
 
+  // A shell that is already running a drag says busy, and the row says so.
+  const busy = await explorer({ onPost: (route, body, cb) => cb(true, { ticket, count: 1 }) });
+  busy.win.wsDaemonNativeDrag = { start: () => Promise.resolve({ ok: false, error: 'busy' }) };
+  busy.doc.documentElement.setAttribute('data-sysopen', '');
+  drag(busy, 'a.txt');
+  await new Promise(r => setImmediate(r));
+  assert.equal(busy.toasts.at(-1), 'js.files.drag.failed:busy');
+  assert.equal(busy.win.WsFilesDnd.nativePaths(), null, 'a refused drag holds no paths');
+
   // A remote viewer keeps the DOM drag even when a bridge is present.
   const remote = await explorer({ localViewer: false });
   remote.win.wsDaemonNativeDrag = { start: t => { started.push(t); return Promise.resolve(); } };
@@ -409,5 +589,5 @@ test('with the desktop shell a row drag is a native drag through a daemon ticket
   assert.notEqual(dom.ev.defaultPrevented, true);
   assert.deepEqual(JSON.parse(dom.dt.data[MIME]), ['a.txt']);
   assert.equal(started.length, 1);
-  h.instance.destroy(); refused.instance.destroy(); remote.instance.destroy();
+  h.instance.destroy(); refused.instance.destroy(); remote.instance.destroy(); busy.instance.destroy();
 });

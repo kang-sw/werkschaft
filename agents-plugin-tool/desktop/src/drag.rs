@@ -14,8 +14,10 @@
 // containment in the session's root or the picked browsing root both lexically
 // and through every symlink, and the sensitive-path denylist as written and as
 // resolved. The shell redeems the ticket itself (`Daemon::drag_paths`, over
-// loopback with the browser credential and the daemon's Origin); the daemon
-// checks the entries again as they stand and answers the resolved paths once.
+// loopback with the browser credential, the daemon's Origin and the endpoint
+// bearer, which the page never holds, so the page cannot redeem a ticket and
+// read host paths); the daemon checks the entries again as they stand and
+// answers the resolved paths once.
 // Only what the daemon answered reaches the OS API, after one more local check
 // here (absolute, existing, bounded). A script in the page, or any other frame
 // or window, can therefore only ask for a drag of entries the daemon would have
@@ -29,9 +31,10 @@
 use std::{
     path::PathBuf,
     sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex,
     },
+    time::{Duration, Instant},
 };
 
 use serde::Deserialize;
@@ -53,38 +56,79 @@ pub const MAX_MESSAGE: usize = 160;
 pub const MAX_PATHS: usize = 500;
 const TICKET_LEN: usize = 32;
 
+/// The longest a drag may hold the in-flight slot. A person drags for seconds;
+/// a session that outlives this has lost its end callback (AppKit never called
+/// `ended:`), and the slot is taken over rather than wedged until a restart.
+const MAX_DRAG: Duration = Duration::from_secs(120);
+
+/// Who holds the in-flight slot, since when, and in which window generation.
+struct Slot {
+    token: u64,
+    since: Instant,
+    epoch: usize,
+}
+
 pub struct Dragger {
     connection: Arc<Connection>,
-    in_flight: AtomicBool,
+    in_flight: Mutex<Option<Slot>>,
+    next_token: AtomicU64,
 }
 
 impl Dragger {
     pub fn new(connection: Arc<Connection>) -> Self {
         Self {
             connection,
-            in_flight: AtomicBool::new(false),
+            in_flight: Mutex::new(None),
+            next_token: AtomicU64::new(1),
         }
     }
 
-    /// Takes the single in-flight drag slot; `None` while a drag is running.
-    fn try_acquire(self: &Arc<Self>) -> Option<InFlightGuard> {
-        self.in_flight
-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-            .ok()
-            .map(|_| InFlightGuard {
-                dragger: Arc::clone(self),
-            })
+    /// Takes the single in-flight drag slot; `None` while a live drag runs.
+    /// A slot held past `MAX_DRAG`, or from an earlier window generation
+    /// (`epoch`: the page that began it is gone), is stale and is taken over;
+    /// the guard of the drag it belonged to then frees nothing.
+    fn try_acquire(self: &Arc<Self>, epoch: usize) -> Option<InFlightGuard> {
+        self.try_acquire_at(epoch, Instant::now())
+    }
+
+    fn try_acquire_at(self: &Arc<Self>, epoch: usize, now: Instant) -> Option<InFlightGuard> {
+        let mut slot = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(held) = slot.as_ref() {
+            let live = held.epoch == epoch && now.saturating_duration_since(held.since) < MAX_DRAG;
+            if live {
+                return None;
+            }
+        }
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed);
+        *slot = Some(Slot {
+            token,
+            since: now,
+            epoch,
+        });
+        Some(InFlightGuard {
+            dragger: Arc::clone(self),
+            token,
+        })
     }
 }
 
-/// Holds the slot until dropped: when the drag is over, or never began.
+/// Holds the slot until dropped: when the drag is over, or never began. It
+/// frees the slot only if the slot is still its own.
 pub struct InFlightGuard {
     dragger: Arc<Dragger>,
+    token: u64,
 }
 
 impl Drop for InFlightGuard {
     fn drop(&mut self) {
-        self.dragger.in_flight.store(false, Ordering::Release);
+        let mut slot = self
+            .dragger
+            .in_flight
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|held| held.token == self.token) {
+            *slot = None;
+        }
     }
 }
 
@@ -192,30 +236,41 @@ pub fn inject(window: &WebviewWindow, source: &Url) {
     ));
 }
 
+/// The request id of a message `parse` refused, when it names one: the answer
+/// to a malformed request still has to settle the page's promise.
+fn loose_id(message: &str) -> Option<u64> {
+    if message.len() > MAX_MESSAGE {
+        return None;
+    }
+    let value: serde_json::Value = serde_json::from_str(message.strip_prefix(PREFIX)?).ok()?;
+    value.get("id")?.as_u64().filter(|id| *id > 0)
+}
+
 /// Handles a drag bridge message from the main window's top frame at `source`.
+///
+/// Every message from the authorized frame is answered, a refusal as well as a
+/// drag, so the page never waits on a request it was told nothing about. A
+/// message from any other frame, window or page is not answered: there is no
+/// trusted page to tell (the bridge's own timeout settles its promise).
 pub fn receive(window: WebviewWindow, epoch: usize, source: Url, message: &str) {
     let Some(dragger) = window.try_state::<Arc<Dragger>>() else {
         return;
     };
     let dragger = dragger.inner().clone();
     let pin = dragger.connection.pinned_url();
-    if !capture::authorized(
-        window.label(),
-        dragger.connection.window_epoch(),
-        epoch,
-        &source,
-        pin.as_ref(),
-    ) {
+    let window_epoch = dragger.connection.window_epoch();
+    if !capture::authorized(window.label(), window_epoch, epoch, &source, pin.as_ref()) {
         return;
     }
+    // Authorized: the frame is the pinned page's, so its origin is the pin's.
+    let origin = source.origin().ascii_serialization();
     let Some(request) = parse(message) else {
+        if let Some(id) = loose_id(message) {
+            answer(&window, &origin, id, Err("bad_request"));
+        }
         return;
     };
-    let Some(pin) = pin else {
-        return;
-    };
-    let origin = pin.origin().ascii_serialization();
-    let Some(guard) = dragger.try_acquire() else {
+    let Some(guard) = dragger.try_acquire(window_epoch) else {
         answer(&window, &origin, request.id, Err("busy"));
         return;
     };
@@ -415,10 +470,64 @@ mod tests {
     #[test]
     fn one_drag_runs_at_a_time_and_the_slot_returns() {
         let dragger = Arc::new(Dragger::new(Arc::new(Connection::default())));
-        let first = dragger.try_acquire().expect("the slot is free");
-        assert!(dragger.try_acquire().is_none());
+        let first = dragger.try_acquire(3).expect("the slot is free");
+        assert!(dragger.try_acquire(3).is_none());
         drop(first);
-        assert!(dragger.try_acquire().is_some());
+        assert!(dragger.try_acquire(3).is_some());
+    }
+
+    #[test]
+    fn a_stale_slot_is_taken_over_and_never_wedges() {
+        let dragger = Arc::new(Dragger::new(Arc::new(Connection::default())));
+        let now = Instant::now();
+        let lost = dragger.try_acquire_at(3, now).expect("the slot is free");
+        // A drag whose end callback never came: busy while young, free once
+        // it has outlived `MAX_DRAG`.
+        let nearly = now + MAX_DRAG - Duration::from_secs(1);
+        assert!(dragger.try_acquire_at(3, nearly).is_none());
+        let later = now + MAX_DRAG;
+        let next = dragger.try_acquire_at(3, later).expect("taken over");
+        // The lost drag's guard frees nothing of the next drag's.
+        drop(lost);
+        assert!(dragger.try_acquire_at(3, later).is_none());
+        drop(next);
+        assert!(dragger.try_acquire_at(3, later).is_some());
+    }
+
+    #[test]
+    fn a_slot_from_an_earlier_window_generation_is_taken_over() {
+        let dragger = Arc::new(Dragger::new(Arc::new(Connection::default())));
+        let old = dragger.try_acquire(3).expect("the slot is free");
+        assert!(dragger.try_acquire(3).is_none());
+        let fresh = dragger
+            .try_acquire(4)
+            .expect("the page that held it is gone");
+        drop(old);
+        assert!(
+            dragger.try_acquire(4).is_none(),
+            "the old guard frees nothing"
+        );
+        drop(fresh);
+        assert!(dragger.try_acquire(4).is_some());
+    }
+
+    #[test]
+    fn a_refused_message_still_names_the_request_to_answer() {
+        assert_eq!(loose_id(&message(r#"{"id":7,"ticket":"short"}"#)), Some(7));
+        assert_eq!(loose_id(&message(r#"{"id":7,"path":"/etc"}"#)), Some(7));
+        for none in [
+            "werkschaft:capture:{\"id\":1}".to_owned(),
+            message("not json"),
+            message(r#"{"id":0}"#),
+            message(r#"{"id":"7"}"#),
+            message(r#"{"ticket":"x"}"#),
+            message(&format!(
+                r#"{{"id":1,"pad":"{}"}}"#,
+                "x".repeat(MAX_MESSAGE)
+            )),
+        ] {
+            assert_eq!(loose_id(&none), None, "{none}");
+        }
     }
 
     #[test]

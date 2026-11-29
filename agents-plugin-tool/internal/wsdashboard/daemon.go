@@ -532,11 +532,11 @@ type Daemon struct {
 	browseRoots func() browseRoots
 	// fsCapOnce draws fsCapSecret, the key of the HTML preview's
 	// capabilities (fs_capability.go); fsNow replaces their clock in a test.
-	// dragTickets holds the explorer's prepared native drags (fs_drag_route.go).
-	dragTickets dragTickets
 	fsCapOnce   sync.Once
 	fsCapSecret []byte
 	fsNow       func() time.Time
+	// dragTickets holds the explorer's prepared native drags (fs_drag_route.go).
+	dragTickets dragTickets
 	// git reads the git handle of the roots open session pages show
 	// (gitbadge.go); nil when the handle is off.
 	git *gitWatcher

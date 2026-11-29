@@ -150,11 +150,26 @@ pub(crate) fn begin(
     });
     let source: Retained<FileDragSource> = unsafe { msg_send![super(source), init] };
     let items = NSArray::from_retained_slice(&items);
-    LIVE.with(|live| *live.borrow_mut() = Some(source.clone()));
-    webview.beginDraggingSessionWithItems_event_source(
-        &items,
-        &event,
-        ProtocolObject::from_ref(&*source),
-    );
+    // AppKit answers nil when it declines to start a session. The binding types
+    // the answer as never nil (and would panic on one), so it is asked for as an
+    // `Option`: a session that did not start is an error here, the slot is
+    // freed at once, and `done` (which holds the slot's guard) is dropped
+    // without running.
+    let protocol: &ProtocolObject<dyn NSDraggingSource> = ProtocolObject::from_ref(&*source);
+    let session: Option<Retained<NSDraggingSession>> = unsafe {
+        msg_send![
+            webview,
+            beginDraggingSessionWithItems: &*items,
+            event: &*event,
+            source: protocol
+        ]
+    };
+    if session.is_none() {
+        return Err("drag_unavailable");
+    }
+    // Held only for a session that began; the next drag replaces it. A session
+    // that never reports its end is bounded by the slot's watchdog (drag.rs),
+    // not by this reference.
+    LIVE.with(|live| *live.borrow_mut() = Some(source));
     Ok(())
 }

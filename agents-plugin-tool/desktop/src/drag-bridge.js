@@ -28,7 +28,9 @@ function installWerkschaftDragBridge(origin) {
     }
     const id = ++next;
     pending.set(id, resolve);
-    setTimeout(() => settle(id, { ok: false, error: 'timeout' }), 600000);
+    // The shell answers every message it accepts; this only bounds one it
+    // dropped (a frame it does not serve), so no promise outlives a minute.
+    setTimeout(() => settle(id, { ok: false, error: 'timeout' }), 60000);
     try {
       post('werkschaft:drag:' + JSON.stringify({ id, ticket }));
     } catch (e) {

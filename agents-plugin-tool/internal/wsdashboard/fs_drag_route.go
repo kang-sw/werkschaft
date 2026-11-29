@@ -25,17 +25,26 @@ import (
 //     files and folders only). It answers {"ticket": <32 hex>, "count": n} and
 //     keeps the validated request under that ticket. It answers no path.
 //   - POST /s/<reply-id>/fs/drag-redeem {"ticket": ...} is the shell's call,
-//     made with the browser credential and the daemon's own Origin, from a
-//     ticket the page passed over the shell's pinned-origin bridge. It checks
-//     the same gate's request-level parts (local peer, own Origin), spends the
-//     ticket (single use, fsDragTicketTTL, at most fsDragTicketMax held), runs
-//     the path checks again as they stand now, and answers {"paths": [...]} only
-//     when the result is still what prepare saw.
+//     made with the browser credential, the daemon's own Origin and the
+//     endpoint bearer, from a ticket the page passed over the shell's
+//     pinned-origin bridge. It checks the request-level parts (local peer, own
+//     Origin, the bearer), spends the ticket (single use, fsDragTicketTTL, at
+//     most fsDragTicketMax held), runs the path checks again as they stand now,
+//     and answers {"paths": [...]} only when the result is still what prepare
+//     saw.
 //
-// The page therefore never names a path to the native API: a script in the page
-// can only ask for a drag of entries the clipboard route would have copied, and
-// a changed entry (a link swapped in after prepare) refuses the redeem. The
-// shell hands the OS exactly the resolved paths the daemon answered.
+// The bearer is what keeps the resolved host paths from the page. The page's
+// scripts hold the browser cookie and the daemon's Origin like the shell does,
+// but the endpoint file's token (the credential /shutdown and /shutdown/all
+// take) is readable only by the same OS user's processes, and the page never
+// has it. The bearer is checked before the ticket is looked at, so a page
+// script that guesses or replays a ticket neither learns a path nor spends it.
+//
+// The page therefore never names a path to the native API and never reads one
+// back: a script in the page can only ask for a drag of entries the clipboard
+// route would have copied, and a changed entry (a link swapped in after
+// prepare) refuses the redeem. The shell hands the OS exactly the resolved
+// paths the daemon answered.
 
 const (
 	// fsDragTicketTTL is how long a prepared drag waits to be redeemed.
@@ -121,7 +130,8 @@ func (d *Daemon) handleFSDragPrepare(w http.ResponseWriter, r *http.Request, rep
 	writeFSJSON(w, false, map[string]any{"ticket": id, "count": len(t.real)})
 }
 
-// handleFSDragRedeem serves the shell's call. A ticket is not tied to the
+// handleFSDragRedeem serves the shell's call, and only the shell's: it takes
+// the endpoint bearer (endpointBearer, as /shutdown does). A ticket is not tied to the
 // session path it is redeemed under: it is 128 random bits, and what it
 // carries was validated for the session that prepared it.
 func (d *Daemon) handleFSDragRedeem(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +145,11 @@ func (d *Daemon) handleFSDragRedeem(w http.ResponseWriter, r *http.Request) {
 	}
 	if !sameOrigin(r) || crossSiteFetch(r) {
 		http.Error(w, "cross-origin request refused", http.StatusForbidden)
+		return
+	}
+	// Shell-only: before the body is read or any ticket is spent.
+	if !d.endpointBearer(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	var req struct {

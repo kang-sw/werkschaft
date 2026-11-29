@@ -357,6 +357,7 @@
     // dropped back on the page it carries real files: while the shell's drag
     // is under way those are the explorer's paths, not images to attach.
     var nativeExplorer = function () { var D = window.WsFilesDnd; return D && D.nativePaths ? D.nativePaths() : null; };
+    var nativeConsume = function () { var D = window.WsFilesDnd; if (D && D.nativeConsume) D.nativeConsume(); };
     var hasFiles = function (e) { return !nativeExplorer() && e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") >= 0; };
     composer.addEventListener("dragover", function (e) {
       if (!hasFiles(e)) return;
@@ -396,6 +397,9 @@
       composer.classList.remove("drop");
       e.preventDefault();
       var paths = explorerDropPaths(e.dataTransfer);
+      // A native drag's paths are for this one drop: take them out so a later
+      // drop of real files is not read as the explorer's.
+      nativeConsume();
       if (!paths.length) return;
       ctext.focus();
       paths.forEach(attachExplorerPath);

@@ -17,13 +17,16 @@ type dragClock struct{ now time.Time }
 
 func (c *dragClock) read() time.Time { return c.now }
 
-func dragRequestAs(d *Daemon, route, peer, host, origin, cookie, body string) *httptest.ResponseRecorder {
+func dragRequestAs(d *Daemon, route, peer, host, origin, cookie, bearer, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/s/"+route, strings.NewReader(body))
 	req.RemoteAddr = peer
 	req.Host = host
 	req.Header.Set("Content-Type", "application/json")
 	if origin != "" {
 		req.Header.Set("Origin", origin)
+	}
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 	if cookie != "" {
 		req.AddCookie(&http.Cookie{Name: lanTokenCookie, Value: cookie})
@@ -66,10 +69,12 @@ func TestFSDragPrepareAndRedeem(t *testing.T) {
 		t.Fatal(err)
 	}
 	prepare := func(body string) *httptest.ResponseRecorder {
-		return dragRequestAs(f.d, "livesession/fs/drag-prepare", peer, local, "http://"+local, "", body)
+		return dragRequestAs(f.d, "livesession/fs/drag-prepare", peer, local, "http://"+local, "", "", body)
 	}
+	// The shell's redeem: the daemon's Origin and the endpoint bearer.
+	shellToken := f.d.endpoint.Token
 	redeem := func(ticket string) *httptest.ResponseRecorder {
-		return dragRequestAs(f.d, "host0/fs/drag-redeem", peer, local, "http://"+local, "", `{"ticket":"`+ticket+`"}`)
+		return dragRequestAs(f.d, "host0/fs/drag-redeem", peer, local, "http://"+local, "", shellToken, `{"ticket":"`+ticket+`"}`)
 	}
 
 	ticket := dragTicketOf(t, prepare(clipBody("", "notes.txt", "docs/deep", "notes.txt")))
@@ -137,11 +142,31 @@ func TestFSDragPrepareAndRedeem(t *testing.T) {
 	// A ticket is spent only by a request that passes the redeem gates: one
 	// refused for its Origin leaves it for the shell.
 	ticket = dragTicketOf(t, prepare(body))
-	if r := dragRequestAs(f.d, "host0/fs/drag-redeem", peer, local, "http://evil.example", "", `{"ticket":"`+ticket+`"}`); r.Code != http.StatusForbidden {
+	if r := dragRequestAs(f.d, "host0/fs/drag-redeem", peer, local, "http://evil.example", "", shellToken, `{"ticket":"`+ticket+`"}`); r.Code != http.StatusForbidden {
 		t.Errorf("redeem with a foreign Origin = %d, want 403", r.Code)
 	}
 	if r := redeem(ticket); r.Code != http.StatusOK {
 		t.Errorf("redeem after a refused one = %d, want 200", r.Code)
+	}
+
+	// Shell-only: a page script has the browser's cookie and the daemon's
+	// Origin but not the endpoint bearer. Its redeem is refused before the
+	// ticket is looked at, so it learns no path and does not spend the ticket
+	// the shell is about to redeem.
+	ticket = dragTicketOf(t, prepare(body))
+	for name, bearer := range map[string]string{
+		"no bearer":            "",
+		"wrong bearer":         strings.Repeat("0", len(shellToken)),
+		"the LAN token":        token,
+		"a prefix of the real": shellToken[:len(shellToken)-1],
+	} {
+		r := dragRequestAs(f.d, "host0/fs/drag-redeem", peer, local, "http://"+local, token, bearer, `{"ticket":"`+ticket+`"}`)
+		if r.Code != http.StatusUnauthorized || strings.Contains(r.Body.String(), string(filepath.Separator)) {
+			t.Errorf("page redeem (%s) = %d %q, want 401 and no path", name, r.Code, r.Body.String())
+		}
+	}
+	if r := redeem(ticket); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "notes.txt") {
+		t.Errorf("the shell's redeem after refused page redeems = %d %q, want 200 and the path", r.Code, r.Body.String())
 	}
 	for _, bad := range []string{"", "short", strings.Repeat("0", 32), strings.Repeat("z", 33)} {
 		if r := redeem(bad); r.Code != http.StatusNotFound && r.Code != http.StatusBadRequest {

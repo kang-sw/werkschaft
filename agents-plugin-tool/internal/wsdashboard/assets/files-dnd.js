@@ -72,9 +72,23 @@
   // delivers them as a copy. The DOM drag is then cancelled, so the page's
   // own drop targets no longer see this drag's dataTransfer; the composer asks
   // nativePaths() instead, which holds the dragged paths until the shell
-  // reports the session over. The shell is handed a ticket the daemon issued
-  // for paths it validated (fs/drag-prepare), never a path.
-  var NATIVE_LIVE_MS = 10 * 60 * 1000;
+  // reports the session over, and a moment longer (below). The shell is handed
+  // a ticket the daemon issued for paths it validated (fs/drag-prepare), never
+  // a path.
+  //
+  // How long the paths stay. The shell can answer before the page's own drop
+  // event arrives (Windows: DoDragDrop returns, the answer is sent, and
+  // WebView2 dispatches the DOM drop to the renderer afterwards), so a settled
+  // session keeps the paths for NATIVE_GRACE_MS, ending sooner only when a drop
+  // target consumes them (nativeConsume). A session that never reports is cut
+  // off at NATIVE_LIVE_MS, and a request that started no session (busy, no
+  // button down, refused) ends at once. Stale paths must never reach a later,
+  // unrelated drop of real files.
+  var NATIVE_LIVE_MS = 60 * 1000;
+  var NATIVE_GRACE_MS = 400;
+  // The shell's refusals that are not worth a message: the user already let go
+  // of the mouse, or the answer simply never came.
+  var NATIVE_QUIET = { no_drag: 1, timeout: 1 };
   var nativeDrag = null;
 
   function nativeBridge() {
@@ -82,27 +96,53 @@
     return n && typeof n.start === "function" ? n : null;
   }
 
+  // nativeEnd drops drag's paths now.
+  function nativeEnd(drag) {
+    if (drag.live) clearTimeout(drag.live);
+    if (drag.grace) clearTimeout(drag.grace);
+    drag.live = drag.grace = null;
+    if (nativeDrag === drag) nativeDrag = null;
+  }
+
+  // nativeRelease keeps drag's paths for the grace window, then drops them.
+  function nativeRelease(drag) {
+    if (nativeDrag !== drag || drag.grace) return;
+    if (drag.live) clearTimeout(drag.live);
+    drag.live = null;
+    drag.grace = setTimeout(function () { nativeEnd(drag); }, NATIVE_GRACE_MS);
+  }
+
+  // nativeConsume is a drop target saying it has taken the paths.
+  function nativeConsume() { if (nativeDrag) nativeEnd(nativeDrag); }
+
   // nativeStart takes over the drag of ev for items, each {path}, when the
   // shell offers the bridge, and reports whether it did (false leaves ev alone
   // for the DOM drag). prepare(cb) asks the daemon for the ticket and calls
-  // cb with it, or "" when the daemon refused.
-  function nativeStart(ev, items, prepare) {
+  // cb with it, or "" when the daemon refused. onError(code), when given, is
+  // told why the shell started no drag ("busy" while another runs, ...).
+  function nativeStart(ev, items, prepare, onError) {
     var bridge = nativeBridge();
     if (!bridge || !ev || !items || !items.length || typeof prepare !== "function") return false;
     ev.preventDefault();
-    var drag = { paths: items.map(function (it) { return it.path; }) }, timer = null;
-    var done = function () {
-      if (timer) clearTimeout(timer);
-      timer = null;
-      if (nativeDrag === drag) nativeDrag = null;
-    };
+    if (nativeDrag) nativeEnd(nativeDrag);
+    var drag = { paths: items.map(function (it) { return it.path; }), live: null, grace: null };
     nativeDrag = drag;
-    timer = setTimeout(done, NATIVE_LIVE_MS);
+    drag.live = setTimeout(function () { nativeEnd(drag); }, NATIVE_LIVE_MS);
     prepare(function (ticket) {
-      if (typeof ticket !== "string" || !ticket) { done(); return; }
+      if (typeof ticket !== "string" || !ticket) { nativeEnd(drag); return; }
       var started;
-      try { started = bridge.start(ticket); } catch (err) { done(); return; }
-      if (started && typeof started.then === "function") started.then(done, done); else done();
+      try { started = bridge.start(ticket); } catch (err) { nativeEnd(drag); return; }
+      if (!started || typeof started.then !== "function") { nativeEnd(drag); return; }
+      started.then(function (res) {
+        var code = res && res.ok === false ? String(res.error || "") : "";
+        if (code && code !== "not_dropped") {
+          // No OS drag ran: nothing can drop these paths.
+          nativeEnd(drag);
+          if (!NATIVE_QUIET[code] && typeof onError === "function") onError(code);
+        } else {
+          nativeRelease(drag);
+        }
+      }, function () { nativeEnd(drag); });
     });
     return true;
   }
@@ -110,6 +150,27 @@
   // nativePaths is the dragged paths of a native drag that is under way, or
   // null: what a drop target reads in place of the dataTransfer.
   function nativePaths() { return nativeDrag ? nativeDrag.paths.slice() : null; }
+
+  // While a native drag's paths are held, the page must not let WebKit
+  // navigate to a dropped file: the DOM drag was cancelled, so a drop on
+  // anything but the composer is a real file drop on the page. Drop targets
+  // handle their own events first (the composer prevents the default and
+  // consumes the paths); this is the document's fallback for the rest. A
+  // dropped file is refused (dropEffect none) and the paths are released.
+  if (typeof document !== "undefined" && document && typeof document.addEventListener === "function") {
+    document.addEventListener("dragover", function (e) {
+      if (!nativeDrag || e.defaultPrevented) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "none";
+    });
+    var nativeDropped = function (e) {
+      if (!nativeDrag) return;
+      if (!e.defaultPrevented) e.preventDefault();
+      nativeRelease(nativeDrag);
+    };
+    document.addEventListener("drop", nativeDropped);
+    document.addEventListener("dragend", nativeDropped);
+  }
 
   // canCopy decides whether a keydown e is the explorer's copy-files command.
   // state: {focused, editable, textSelected, local, count, busy}. Every guard
@@ -129,6 +190,6 @@
   window.WsFilesDnd = {
     PATHS_MIME: PATHS_MIME, mimeOf: mimeOf, safeName: safeName, downloadHeader: downloadHeader,
     start: start, isCopyKey: isCopyKey, canCopy: canCopy, downloadURL: downloadURL,
-    nativeStart: nativeStart, nativePaths: nativePaths
+    nativeStart: nativeStart, nativePaths: nativePaths, nativeConsume: nativeConsume
   };
 })();
