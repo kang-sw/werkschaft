@@ -1807,3 +1807,13 @@ test("Messenger exposes a refused Brain (401/403) so companion write reports sto
   assert.equal(M.isBrainDenied(), true);
   M.dispose();
 });
+
+test("floating messenger popup keeps a static gradient-rim elevation halo", () => {
+  const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion-messenger.css"), "utf8");
+  assert.match(css, /\.ws-cm-popup\s*\{[^}]*box-shadow:\s*var\(--ws-cm-elev\)/);
+  const rim = css.match(/\.ws-cm-popup::after\s*\{([^}]*)\}/);
+  assert.ok(rim, "rim pseudo-element exists");
+  assert.match(rim[1], /pointer-events:\s*none/);
+  assert.match(rim[1], /exclude/);
+  assert.doesNotMatch(css, /backdrop-filter/);
+});
