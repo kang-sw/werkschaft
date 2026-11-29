@@ -1188,7 +1188,7 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   assert.equal(companionRoot.dataset.bodyHit, "1", "a silhouette press refreshes data-body-hit");
   assert.equal(M.isOpen(), true, "a silhouette press must not trigger the outside-close");
   let stopped = 0, rowPrevented = 0;
-  const routedClick = (target, x, y) => dispatchDoc({ type: "click", button: 0, target, clientX: x, clientY: y,
+  const routedClick = (target, x, y, detail) => dispatchDoc({ type: "click", button: 0, detail, target, clientX: x, clientY: y,
     stopPropagation() { stopped++; }, preventDefault() { rowPrevented++; } });
   routedClick(doc.body, 182, 821);
   assert.equal(M.isOpen(), false, "the body-targeted click toggles the messenger closed");
@@ -1358,6 +1358,67 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   assert.equal(stopped, 9, "a mouse release >6px from its press is never claimed");
   assert.equal(M.isOpen(), false);
   assert.equal(knockCalls.length, knocksAdjusted + 2);
+  const tap = (type, id, x, y) => dispatchDoc({ type, pointerId: id, pointerType: "touch", button: 0, target: rowEl, clientX: x, clientY: y });
+  // A press just inside the silhouette's left edge whose click is snapped
+  // 12px out past that edge: the hit test and the knock FX use the press.
+  const [, edgeX] = /translate3d\(([-\d.]+)px/.exec(hitEl.style.transform).map(Number);
+  const pressX = edgeX + 90 + 4;
+  const hitRect = hitEl.getBoundingClientRect;
+  hitEl.getBoundingClientRect = () => ({ left: edgeX, top: 0, right: edgeX + 340, bottom: 960, width: 340, height: 960 });
+  tap("pointerdown", 14, pressX, 821);
+  tap("pointerup", 14, pressX, 821);
+  routedClick(rowEl, pressX - 12, 821);
+  hitEl.getBoundingClientRect = hitRect;
+  assert.equal(M.isOpen(), true, "a click snapped off the silhouette still toggles from its press");
+  assert.equal(stopped, 10);
+  assert.equal(knockCalls.length, knocksAdjusted + 3);
+  const fxLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
+  const ring = fxLayer.all().filter(el => el.className === "ws-knock-ring").pop();
+  assert.equal(ring.style.left, "94px", "the knock FX lands at the press, not the snapped click");
+  assert.equal(ring.style.top, "821px");
+  // The press's own pointer dragging >6px inside the silhouette is a drag,
+  // whether seen on pointermove or only on pointerup; another pointer's move
+  // never disarms it.
+  for (const moves of [[["pointermove", 15, 182, 821], ["pointermove", 15, 190, 815]], [["pointerup", 15, 190, 815]]]) {
+    tap("pointerdown", 15, 182, 821);
+    for (const [type, id, x, y] of moves) tap(type, id, x, y);
+    tap("pointerup", 15, 190, 815);
+    routedClick(rowEl, 190, 815);
+    assert.equal(stopped, 10, "a touch dragged >6px inside the silhouette is never claimed");
+  }
+  tap("pointerdown", 16, 182, 821);
+  tap("pointermove", 99, 190, 815);
+  tap("pointermove", 16, 182, 821);
+  tap("pointerup", 16, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "another pointer's move leaves the press armed");
+  assert.equal(M.isOpen(), false);
+  // A lifted press never claims a keyboard activation (detail 0) of the row,
+  // nor a click that comes late or farther than touch adjustment reaches.
+  tap("pointerdown", 17, 182, 821);
+  tap("pointerup", 17, 182, 821);
+  const keyPrevented = rowPrevented;
+  routedClick(rowEl, 0, 0, 0);
+  assert.equal(stopped, 11, "a keyboard click on the row is never hijacked");
+  assert.equal(rowPrevented, keyPrevented, "the row keeps its keyboard activation");
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "the keyboard click drops the stale press");
+  tap("pointerdown", 18, 182, 821);
+  tap("pointerup", 18, 182, 821);
+  now += 601;
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a click >600ms after the lift is never claimed");
+  tap("pointerdown", 19, 182, 821);
+  tap("pointerup", 19, 182, 821);
+  routedClick(rowEl, 182, 870);
+  assert.equal(stopped, 11, "a click >48px from the press is never claimed");
+  tap("pointerdown", 20, 182, 821);
+  dispatchDoc({ type: "contextmenu", target: rowEl });
+  tap("pointerup", 20, 182, 821);
+  routedClick(rowEl, 182, 821);
+  assert.equal(stopped, 11, "a long-press context menu disarms the press");
+  assert.equal(M.isOpen(), false);
+  assert.equal(knockCalls.length, knocksAdjusted + 4);
 
   // (f) VRM loading / absent (null bounds): stage click outside HUD buttons toggles messenger gracefully.
   currentBounds = null;
