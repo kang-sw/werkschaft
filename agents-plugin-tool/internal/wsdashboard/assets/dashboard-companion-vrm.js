@@ -214,6 +214,7 @@
       sampleSpeechDriver(clampedDt);
       exprCtrl.update(clampedDt);
       S.vrm.update(clampedDt);
+      exprCtrl.applyEyeSmile();
       // Lazy palm probe: sampled only while the phone is held (VRM 0.x/1.0 palm frame).
       if (S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function") S.coLead.syncPhoneToHand(S.palmSampler);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();

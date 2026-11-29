@@ -1,14 +1,7 @@
 (function (C) {
   "use strict";
 
-  // ============================================================================
   // Glass-Wall Co-Lead Choreography State Machine
-  // ============================================================================
-  // Orchestrates typing/reading/glance-up rhythm, session-switch laptop swaps,
-  // rapid-switch dizzy easter egg, cosmetic glass knocks, smartphone states,
-  // and breakout activity flags. Visual props live in dashboard-companion-vrm-props.js,
-  // FK pose math lives in dashboard-companion-vrm-pose.js, and 2D FX live in
-  // dashboard-companion-vrm-fx.js.
 
   const DEG = Math.PI / 180;
   const Props = C.vrmCoLeadProps;
@@ -31,7 +24,7 @@
   const SWAP_OUT_DURATION = 0.62, SWAP_IN_DURATION = 0.42, SWAP_SETTLE_DURATION = 0.30, DUCK_DROP = 0.42;
   const DIZZY_WINDOW_SEC = 2.8, DIZZY_TRIGGER_COUNT = 4, DIZZY_SWAY_DURATION = 2.85, DIZZY_RECOVER_DURATION = 0.75;
   const DIZZY_TOTAL_DURATION = DIZZY_SWAY_DURATION + DIZZY_RECOVER_DURATION, DIZZY_COOLDOWN_SEC = 1.2;
-  const KNOCK_WINDOW_SEC = 4.0, KNOCK_ANNOYED_COUNT = 3, KNOCK_STARTLE_DURATION = 1.05, KNOCK_WAKEUP_DURATION = 1.35, KNOCK_ANNOYED_DURATION = 1.85;
+  const KNOCK_WINDOW_SEC = 4.0, KNOCK_ANNOYED_COUNT = 3, KNOCK_STARTLE_DURATION = 1.75, KNOCK_WAKEUP_DURATION = 1.35, KNOCK_ANNOYED_DURATION = 1.85;
   const PHONE_PUTDOWN_DURATION = 0.72, PHONE_MERONG_DURATION = 1.75;
   const workingWOffset = w => w * 1.1;
 
@@ -48,16 +41,12 @@
     // Per-session laptop look seed (chassis/colorway/stickers) and duck/reach blend weights.
     let laptopSeed = 0, duckWeight = 0, reachWeight = 0;
     let swapStartPose = { dx: 0, dy: 0, dz: 0, rx: 0, ry: 0, rz: 0 };
-    // Work side (vrm-variants.js), drawn per pull-out or idle->working edge.
     const dirBag = V.createDirectionBag(""), dirOff = { dx: 0, ry: 0 };
     let workingDir = 0, dirWeight = 0, dirFresh = true, dirWasWorking = false;
-    // Rapid-switch sliding-window dizzy easter egg (>=4 distinct switches within 2.8s).
     const switchTimestamps = [];
     let dizzyPhase = "none", dizzyElapsed = 0, dizzyCooldownUntil = -Infinity, dizzyFxAlpha = 0;
-    // Cosmetic glass knock state machine.
     const knockTimestamps = [];
-    let knockKind = "", knockElapsed = 0, knockDuration = 0, knockCount = 0;
-    // Smartphone 3D prop & 4-state choreography state.
+    let knockKind = "", knockElapsed = 0, knockDuration = 0, knockCount = 0, knockX, knockY;
     let phoneMode = "desk", phoneFaceDown = false, phoneAnimElapsed = 0, phoneUnreadAgent = 0, phoneLastSnapState = "laptop_ambient";
     // Server-confirmed hold: null until the first snapshot, then whether the
     // latest snapshot said the phone is held. A pickup/typing pose the server
@@ -285,8 +274,7 @@
             }
           }
         } else if (swapBlocked()) {
-          // A knock or phone beat owns the body: never advance (or later resume
-          // mid-flight) under it; park the fetch for a fresh dive once clear.
+          // Park the fetch until the interrupt clears.
           if (swapActive) parkSwap();
         } else if (swapDeferred && !swapActive) {
           swapDeferred = false;
@@ -340,6 +328,8 @@
           : forcedAnnoyedTap ? "annoyed-tap"
             : (overrideBeat === "auto" ? knockKind : "");
       const inAnyKnock = !inAnyDizzy && !!activeKnockKind;
+      const gentleKnock = inAnyKnock && activeKnockKind === "knock-startle";
+      const bodyKnock = inAnyKnock && !gentleKnock;
 
       const activePhoneStage = forcedPhoneBuzz ? "buzz"
         : forcedPhonePickup ? "pickup"
@@ -347,33 +337,33 @@
             : forcedPhonePutdown ? "putdown"
               : forcedPhoneMerong ? "facedown-merong"
                 : (overrideBeat === "auto" ? phoneMode : "desk");
-      const inPhoneAction = !inAnyDizzy && !inAnyKnock && activePhoneStage !== "desk";
-      const inSwap = !inAnyDizzy && !inAnyKnock && !inPhoneAction && (forcedSwapOut || forcedSwapIn || (overrideBeat === "auto" && swapActive));
+      const inPhoneAction = !inAnyDizzy && !bodyKnock && activePhoneStage !== "desk";
+      const inSwap = !inAnyDizzy && !bodyKnock && !inPhoneAction && (forcedSwapOut || forcedSwapIn || (overrideBeat === "auto" && swapActive));
 
-      if (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap) {
+      if (!inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap) {
         advanceRhythm(dt, activity, hovered);
       }
 
-      const wantPhoneHold = !inAnyDizzy && !inAnyKnock && (
+      const wantPhoneHold = !inAnyDizzy && !bodyKnock && (
         activePhoneStage === "pickup" || activePhoneStage === "typing" ||
         (activePhoneStage === "facedown-merong" && !forcedPhoneMerong && phoneAnimElapsed < PHONE_MERONG_DURATION * 0.48)
       );
-      const wantPhoneTyping = !inAnyDizzy && !inAnyKnock && activePhoneStage === "typing";
-      const wantPhoneMerong = !inAnyDizzy && !inAnyKnock && activePhoneStage === "facedown-merong";
-      const wantKnockJolt = activeKnockKind === "knock-startle" || activeKnockKind === "wakeup-jolt";
+      const wantPhoneTyping = !inAnyDizzy && !bodyKnock && activePhoneStage === "typing";
+      const wantPhoneMerong = !inAnyDizzy && !bodyKnock && activePhoneStage === "facedown-merong";
+      const wantKnockJolt = inAnyKnock && activeKnockKind === "wakeup-jolt";
       const wantAnnoyedTap = activeKnockKind === "annoyed-tap";
 
-      const wantGlance = !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && (overrideBeat === "glance-up" || (overrideBeat === "auto" && activity === "idle" && (hovered || phase === "glance-up")));
-      const wantSleepy = !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && activity === "sleepy";
-      const wantReaction = !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && activity === "reaction";
-      const wantWorking = !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && activity === "working";
-      const wantTyping = !inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && !wantGlance && !wantSleepy && !wantReaction && (
+      const wantGlance = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && (overrideBeat === "glance-up" || (overrideBeat === "auto" && activity === "idle" && (hovered || phase === "glance-up")));
+      const wantSleepy = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "sleepy";
+      const wantReaction = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "reaction";
+      const wantWorking = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && activity === "working";
+      const wantTyping = !inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && !wantGlance && !wantSleepy && !wantReaction && (
         overrideBeat === "typing" ||
         overrideBeat === "working" ||
         (overrideBeat === "auto" && phase === "typing")
       );
 
-      const moodDrowsyTarget = (!inAnyDizzy && !inAnyKnock && !inPhoneAction && !inSwap && overrideBeat === "auto" && (activity === "idle" || activity === "working") && !hovered && moodProfile.drowsy)
+      const moodDrowsyTarget = (!inAnyDizzy && !bodyKnock && !inPhoneAction && !inSwap && overrideBeat === "auto" && (activity === "idle" || activity === "working") && !hovered && moodProfile.drowsy)
         ? moodProfile.drowsyWeight * (activity === "idle" ? 0.78 : 0.48) : 0;
 
       typingWeight = damp(typingWeight, wantTyping ? 1 : 0, wantTyping ? 6.5 : 10.0, dt);
@@ -393,7 +383,7 @@
       phoneHoldWeight = damp(phoneHoldWeight, wantPhoneHold ? 1 : 0, wantPhoneHold ? 8.5 : 9.5, dt);
       phoneTypingWeight = damp(phoneTypingWeight, wantPhoneTyping ? 1 : 0, 8.0, dt);
       phoneMerongWeight = damp(phoneMerongWeight, wantPhoneMerong ? 1 : 0, 9.5, dt);
-      knockJoltWeight = damp(knockJoltWeight, wantKnockJolt ? 1 : 0, wantKnockJolt ? 16.0 : 9.0, dt);
+      knockJoltWeight = inAnyKnock && !wantKnockJolt ? 0 : damp(knockJoltWeight, wantKnockJolt ? 1 : 0, wantKnockJolt ? 16 : 9, dt);
       annoyedTapWeight = damp(annoyedTapWeight, wantAnnoyedTap ? 1 : 0, 10.0, dt);
 
       // Step monotonic phase accumulators with mood-scaled cadence (zero phase jump on rate shift).
@@ -525,20 +515,7 @@
       let targetActionFxKind = "";
       let targetActionFxAlpha = 0;
 
-      if (inAnyKnock) {
-        const res = evalKnockBeat({
-          activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle,
-          knockElapsed, knockDuration, gx
-        });
-        wantHeadYaw = res.wantHeadYaw;
-        wantHeadPitch = res.wantHeadPitch;
-        extraHeadRoll = res.extraHeadRoll;
-        eyeYaw = res.eyeYaw;
-        eyePitch = res.eyePitch;
-        exprOverlay = res.exprOverlay;
-        targetActionFxKind = res.targetActionFxKind;
-        targetActionFxAlpha = res.targetActionFxAlpha;
-      } else if (inPhoneAction) {
+      if (inPhoneAction) {
         const res = evalPhoneBeat({ activePhoneStage, baseScale, baseVisH });
         if (res) {
           if (res.targetOffset) targetOffset = res.targetOffset;
@@ -551,6 +528,22 @@
           if (res.targetActionFxKind) targetActionFxKind = res.targetActionFxKind;
           if (res.targetActionFxAlpha !== undefined) targetActionFxAlpha = res.targetActionFxAlpha;
         }
+      }
+
+      if (inAnyKnock) {
+        const res = evalKnockBeat({
+          activeKnockKind, forcedWakeupJolt, forcedAnnoyedTap, forcedKnockStartle,
+          knockElapsed, knockDuration, gx, knockX, knockY
+        });
+        const mix = res.mix ?? 1;
+        wantHeadYaw += (res.wantHeadYaw - wantHeadYaw) * mix;
+        wantHeadPitch += (res.wantHeadPitch - wantHeadPitch) * mix;
+        extraHeadRoll += (res.extraHeadRoll - extraHeadRoll) * mix;
+        eyeYaw += (res.eyeYaw - eyeYaw) * mix;
+        eyePitch += (res.eyePitch - eyePitch) * mix;
+        exprOverlay = res.exprOverlay;
+        targetActionFxKind = res.targetActionFxKind || "";
+        targetActionFxAlpha = res.targetActionFxAlpha || 0;
       }
 
       const phoneIsFacedownNow = forcedPhoneMerong
@@ -604,7 +597,7 @@
       const headGoal = { yaw: wantHeadYaw, pitch: wantHeadPitch, roll: extraHeadRoll };
       const headLive = (overrideBeat !== "auto" && snapHeadNextFrame)
         ? headSpring.snap(headGoal)
-        : headSpring.step(headGoal, inAnyKnock ? 24 : 16, dt);
+        : headSpring.step(headGoal, gentleKnock ? 14 : inAnyKnock ? 24 : 16, dt);
       snapHeadNextFrame = false;
 
       if (targetActionFxKind) actionFxKind = targetActionFxKind;
@@ -835,10 +828,10 @@
       else if (key === "dizzy") { dizzyWeight = 1; dizzyFxAlpha = 1; }
       else if (key === "dizzy-shake" || key === "dizzy-recover") dizzyFxAlpha = key === "dizzy-shake" ? 0.30 : 0;
       else if (key === "knock-startle" || key === "wakeup-jolt" || key === "annoyed-tap") {
-        knockJoltWeight = key === "annoyed-tap" ? 0 : 1;
+        knockJoltWeight = key === "wakeup-jolt" ? 1 : 0;
         annoyedTapWeight = key === "annoyed-tap" ? 1 : 0;
-        actionFxKind = key;
-        actionFxAlpha = 1;
+        actionFxKind = key === "knock-startle" ? "" : key;
+        actionFxAlpha = actionFxKind ? 1 : 0;
       } else if (key.startsWith("phone-")) {
         phoneHoldWeight = (key === "phone-pickup" || key === "phone-typing") ? 1 : 0;
         phoneTypingWeight = key === "phone-typing" ? 1 : 0;
@@ -853,26 +846,29 @@
     function triggerKnock(opts = {}) {
       const nowSec = currentClockSec(opts?.nowMs);
       while (knockTimestamps.length && nowSec - knockTimestamps[0] > KNOCK_WINDOW_SEC) knockTimestamps.shift();
-      const isSleepy = !!opts?.sleepy || sleepyWeight > 0.35 || overrideBeat === "sleepy" || lastActivity === "sleepy";
+      const isSleepy = opts?.sleepy ?? (overrideBeat === "sleepy" || lastActivity === "sleepy");
       if (overrideBeat === "sleepy") overrideBeat = "auto";
       knockTimestamps.push(nowSec);
       knockCount = knockTimestamps.length;
 
       if (isSleepy) {
         knockTimestamps.length = 0; knockCount = 1; sleepyWeight = 0;
+        lastActivity = "idle";
         knockKind = "wakeup-jolt"; knockElapsed = 0;
         knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION;
         if (!breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: knockDuration });
         return { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true };
       }
+      knockJoltWeight = 0;
       if (knockTimestamps.length >= KNOCK_ANNOYED_COUNT) {
         knockTimestamps.length = 0;
         knockKind = "annoyed-tap"; knockElapsed = 0; knockDuration = KNOCK_ANNOYED_DURATION;
         return { kind: "annoyed_tap", count: knockCount, wokeFromSleepy: false };
       }
       knockKind = "knock-startle"; knockElapsed = 0;
+      knockX = Number.isFinite(opts?.dirX) ? clamp(opts.dirX, -1, 1) : undefined;
+      knockY = Number.isFinite(opts?.dirY) ? clamp(opts.dirY, -1, 1) : 0;
       knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION;
-      if (!breakoutActive) triggerBreakout("bleed", { reason: "knock-recoil", duration: knockDuration });
       return { kind: "knock_startle", count: knockCount, wokeFromSleepy: false };
     }
 
@@ -899,7 +895,7 @@
         if (!breakoutActive) triggerBreakout("bleed", { reason: "merong-lean", duration: PHONE_MERONG_DURATION });
         return true;
       }
-      if (g === "knock_startle") { knockKind = "knock-startle"; knockElapsed = 0; knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION; return true; }
+      if (g === "knock_startle") { knockKind = "knock-startle"; knockElapsed = 0; knockX = knockY = undefined; knockDuration = sentinelDurations.knock_startle || KNOCK_STARTLE_DURATION; return true; }
       if (g === "wakeup_jolt") { knockKind = "wakeup-jolt"; knockElapsed = 0; knockDuration = sentinelDurations.wakeup_jolt || KNOCK_WAKEUP_DURATION; return true; }
       if (g === "annoyed_tap") { knockKind = "annoyed-tap"; knockElapsed = 0; knockDuration = KNOCK_ANNOYED_DURATION; return true; }
       return false;
@@ -1014,7 +1010,7 @@
         phoneScreenGlow: Number(pm.phoneScreenGlow.toFixed(3)),
         knockActive: !!knockKind || overrideBeat === "knock-startle" || overrideBeat === "wakeup-jolt" || overrideBeat === "annoyed-tap",
         knockKind: (overrideBeat === "knock-startle" || overrideBeat === "wakeup-jolt" || overrideBeat === "annoyed-tap") ? overrideBeat : knockKind,
-        knockCount,
+        knockCount, knockJoltWeight: Number(knockJoltWeight.toFixed(3)),
         breakoutActive, breakoutMode, breakoutReason: brState.reason, breakoutPhase: brState.phase,
         breakoutAbortCount: brState.abortCount, breakoutLastAbortReason: brState.lastAbortReason,
         breakout: brState,

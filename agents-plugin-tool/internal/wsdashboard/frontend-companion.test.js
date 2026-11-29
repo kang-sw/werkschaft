@@ -715,6 +715,91 @@ test("companion stage renders clean empty-state with zero errors when companion_
   stage.dispose();
 });
 
+test("stage knocks route position, distinguish actual doze, and keep an away companion awake briefly", async t => {
+  let raf, now = 0, setAway, expression;
+  const { body, doc } = makeFakeRailDom();
+  const knocks = [], posts = [];
+  const catalog = { resolvedAuto: { packId: "studio-vrm" }, packs: [vrmPackEntry("studio-vrm", "r1")] };
+  const C = companion({
+    window: {
+      WsCompanion: {},
+      WsShell: { companionContext: routeKind => ({ routeKind, activity: "idle", landmarks: {}, events: [] }) },
+      addEventListener() {}, removeEventListener() {},
+      matchMedia: makeFakeMatchMedia,
+      innerWidth: 1680, innerHeight: 900, devicePixelRatio: 1
+    },
+    document: doc,
+    ResizeObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    performance: { now: () => now },
+    requestAnimationFrame: fn => { raf = fn; return 1; },
+    cancelAnimationFrame: () => { raf = null; },
+    wsT: key => key,
+    setTimeout, clearTimeout,
+    fetch: async (url, opts) => {
+      if (url === "/api/companion/packs" || url.startsWith("/api/companion/packs?")) return { ok: true, json: async () => catalog };
+      if (url.includes("/pack.json?")) return { ok: true, json: async () => ({
+        id: "studio-vrm", schema: "ws-companion-vrm/v1", name: "Studio VRM", model: "avatar.vrm"
+      }) };
+      assert.equal(url, "/api/companion/knock");
+      assert.equal(opts.method, "POST");
+      posts.push(JSON.parse(opts.body));
+      return { ok: true, status: 200 };
+    }
+  });
+  C.focus = { away: () => false, show() {}, subscribe(fn) { setAway = fn; } };
+  C.quickMenu = () => ({ rebuild() {}, measure() {}, place() {}, close() {} });
+  C.makeVrmRig = (_pack, opts) => ({
+    ...makeFakeVrmAdapter(opts),
+    getCharacterBounds: () => ({ viewportX: 0, viewportY: 0, width: 240, height: 260 }),
+    getCoLeadState: () => ({ activity: "idle", mode: "reading", sleepyWeight: 0.85 }),
+    view(pose, _gesture, expr) {
+      expression = expr;
+      return { pose, expression: expr, render() {} };
+    },
+    triggerKnock({ sleepy, dirX, dirY }) {
+      knocks.push({ sleepy, dirX, dirY });
+      return sleepy ? { kind: "wakeup_jolt", count: 1, wokeFromSleepy: true } : { kind: "knock_startle", count: 1 };
+    }
+  });
+  const stage = C.mount({ pack: "studio-vrm", preset: "" }, () => {});
+  t.after(() => stage.dispose());
+  for (let i = 0; i < 4; i++) await new Promise(resolve => setImmediate(resolve));
+
+  const step = () => {
+    const fn = raf;
+    assert.ok(fn, "expected scheduled animation frame");
+    now += 50;
+    fn(now);
+  };
+  const character = body.all().find(el => el.className === "ws-companion-character");
+  const fx = body.all().find(el => el.className === "ws-companion-knock-fx");
+  const click = event => character.listeners.click[0](event);
+  step();
+  click({ detail: 1, clientX: 60, clientY: 195 });
+  assert.deepEqual(knocks.at(-1), { sleepy: false, dirX: -0.5, dirY: 0.5 });
+  assert.deepEqual(posts.at(-1), { kind: "knock_startle", count: 1 });
+  assert.equal(fx.children[0].className, "ws-knock-ring");
+  assert.equal(fx.children[0].style.left, "60px");
+  assert.equal(fx.children.length, 2);
+  assert.equal(fx.children[1].textContent, "톡톡");
+
+  setAway(true);
+  step();
+  assert.equal(expression, "idle_doze");
+  click({ detail: 0 });
+  assert.deepEqual(knocks.at(-1), { sleepy: true, dirX: undefined, dirY: undefined });
+  assert.deepEqual(posts.at(-1), { kind: "wakeup_jolt", count: 1 });
+  assert.equal(fx.children.at(-1).className, "ws-knock-word is-wake");
+  assert.equal(fx.children.at(-1).textContent, "화들짝!");
+  click({ detail: 0 });
+  assert.equal(knocks.at(-1).sleepy, false, "the old doze beat cannot retrigger a wake before the next frame");
+  for (let i = 0; i < 50; i++) step();
+  assert.equal(expression, "idle", "away is temporarily suppressed after waking");
+  for (let i = 0; i < 12; i++) step();
+  assert.equal(expression, "idle_doze", "the unchanged away state resumes after the wake grace");
+});
+
 test("companion stage renders FX spans and directed command quip safely with TTL expiry", async () => {
   let raf = null, rafId = 0, now = 0;
   const { body, doc } = makeFakeRailDom();

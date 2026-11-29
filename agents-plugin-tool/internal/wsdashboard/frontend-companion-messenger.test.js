@@ -151,9 +151,8 @@ function loadCompanionWithMessenger(globals = {}) {
 }
 
 // Feeds a co-lead exprOverlay into a real VrmExpressionController and returns the settled expression values.
-function settleOverlay(C, overlay) {
+function settleOverlay(C, overlay, presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"]) {
   const vals = new Map();
-  const presets = ["neutral", "blink", "blinkLeft", "happy", "surprised", "relaxed"];
   const vrm = {
     meta: { metaVersion: "1" },
     expressionManager: {
@@ -178,7 +177,17 @@ test("co-lead action overlays reach full 1.0 through VrmExpressionController", (
   co.triggerKnock({ nowMs: 1000, sleepy: false });
   let st = co.step(stepArgs);
   assert.equal(st.mode, "knock-startle");
-  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 1.0, "knock-startle surprised");
+  assert.equal(settleOverlay(C, st.exprOverlay).get("surprised"), 0);
+  assert.equal(settleOverlay(C, st.exprOverlay).get("relaxed"), 0);
+  for (let i = 1; i <= 20; i++) st = co.step({ ...stepArgs, elapsed: 1.05 + i * 0.05 });
+  const smile = settleOverlay(C, st.exprOverlay);
+  assert.equal(smile.get("relaxed"), 1);
+  assert.equal(smile.get("happy"), 0);
+  assert.equal(smile.get("surprised"), 0);
+  assert.equal(smile.get("blink"), 0);
+  const fallback = settleOverlay(C, st.exprOverlay, ["happy", "blink"]);
+  assert.equal(fallback.get("happy"), 0.65);
+  assert.equal(fallback.get("blink"), 0);
 
   co = C.createVrmCoLead({});
   co.setCoLeadBeat("sleepy");
@@ -197,7 +206,37 @@ test("co-lead action overlays reach full 1.0 through VrmExpressionController", (
   assert.ok(vals.get("happy") < 1.0, "merong smile stays subtle");
 });
 
-test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
+test("knock eye-smile uses the eye-only morph without overlapping blink or opening the mouth", () => {
+  const { C } = loadCompanionWithMessenger();
+  const face = { morphTargetDictionary: { Fcl_EYE_Joy: 0 }, morphTargetInfluences: [0] };
+  const ctrl = new C.VrmExpressionController();
+  const weights = new Map();
+  ctrl.attach({
+    scene: { traverse: visit => visit(face) },
+    expressionManager: {
+      expressions: ["happy", "relaxed", "blink", "surprised"].map(expressionName => ({ expressionName })),
+      setValue: (name, weight) => weights.set(name, weight)
+    }
+  });
+
+  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: 1, autoBlink: 1 });
+  for (let i = 0; i < 40; i++) {
+    ctrl.update(0.016);
+    ctrl.applyEyeSmile();
+  }
+  assert.equal(face.morphTargetInfluences[0], 1);
+  assert.ok(weights.get("relaxed") > 0 && weights.get("relaxed") <= 0.15);
+  for (const key of ["blink", "happy", "surprised"]) assert.equal(weights.get(key), 0);
+
+  ctrl.setCoLeadOverlay({ mode: "knock-startle", eyeSmile: 0 });
+  ctrl.update(0.016);
+  assert.equal(face.morphTargetInfluences[0], 0, "the eye-only morph clears before the next manager update");
+  face.morphTargetInfluences[0] = 0.2;
+  ctrl.applyEyeSmile();
+  assert.equal(face.morphTargetInfluences[0], 0.2, "another expression can own the morph after the smile");
+});
+
+test("Step 4 Phase 1: cosmetic glass knock transitions (awake glance, 3+ rapid annoyed_tap, sleepy wakeup_jolt)", () => {
   const { C } = loadCompanionWithMessenger();
   const co = C.createVrmCoLead({});
 
@@ -207,8 +246,9 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   assert.equal(k1.wokeFromSleepy, false);
   const st1 = co.step({ dt: 0.05, elapsed: 1.05, expression: "idle", rawPose: "stand", gazeX: 0, gazeY: 0, hover: false });
   assert.equal(st1.mode, "knock-startle");
-  assert.equal(st1.actionFxKind, "knock-startle");
-  assert.ok(st1.exprOverlay && st1.exprOverlay.surprised === 1.0);
+  assert.equal(st1.actionFxKind, "");
+  assert.equal(st1.exprOverlay.eyeSmile, 0);
+  assert.equal(st1.exprOverlay.surprised, undefined);
 
   // 2. Two more rapid knocks within 4s window -> 3rd triggers playful annoyed_tap.
   const k2 = co.triggerKnock({ nowMs: 1400, sleepy: false });
@@ -232,7 +272,7 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
   assert.equal(stWake.actionFxKind, "wakeup-jolt");
   assert.ok(stWake.exprOverlay && stWake.exprOverlay.surprised === 1.0);
 
-  // Verify drawActionFx renders non-empty canvas operations for all Step 4 cues.
+  // The awake knock uses the DOM ripple alone.
   let fills = 0, strokes = 0, texts = 0;
   const fakeCtx = {
     save() {}, restore() {}, translate() {}, rotate() {}, beginPath() {}, closePath() {},
@@ -242,9 +282,12 @@ test("Step 4 Phase 1: cosmetic glass knock transitions (awake startle, 3+ rapid 
     fillText() { texts++; },
     measureText: txt => ({ width: String(txt || "").length * 7 })
   };
-  for (const kind of ["knock-startle", "wakeup-jolt", "annoyed-tap", "phone-buzz", "phone-facedown-merong"]) {
+  const viewport = { width: 340, height: 240, headX: 170, headY: 96, headRadius: 42, crownY: 42, alpha: 1, time: 0.5 };
+  C.vrmDizzyFx.drawActionFx(fakeCtx, { ...viewport, kind: "knock-startle" });
+  assert.equal(fills + strokes + texts, 0);
+  for (const kind of ["wakeup-jolt", "annoyed-tap", "phone-buzz", "phone-facedown-merong"]) {
     const before = fills + strokes + texts;
-    C.vrmDizzyFx.drawActionFx(fakeCtx, { width: 340, height: 240, headX: 170, headY: 96, headRadius: 42, crownY: 42, kind, alpha: 1, time: 0.5 });
+    C.vrmDizzyFx.drawActionFx(fakeCtx, { ...viewport, kind });
     assert.ok(fills + strokes + texts > before, `drawActionFx(${kind}) must draw visible vector & badge FX`);
   }
   co.dispose();
