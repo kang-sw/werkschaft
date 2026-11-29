@@ -98,6 +98,11 @@ func TestGuideMonitorWithoutTitleKeepsLegacyShape(t *testing.T) {
 	if len(pushes) != 1 || strings.Contains(pushes[0], `"title"`) || strings.Contains(pushes[0], `"subtitle"`) {
 		t.Fatalf("untitled push = %v", pushes)
 	}
+	// A subtitle without a title is dropped: it never shows alone.
+	h3 := newGuideHarness(t, &Daemon{dir: t.TempDir()})
+	if orphan := mustStart(t, h3, "owner3", DaemonMonitorRequest{Subtitle: "orphan subtitle"}); orphan.Subtitle != "" || orphan.Title != "" {
+		t.Fatalf("orphan subtitle kept: %+v", orphan)
+	}
 	// A title-only start omits the subtitle key.
 	h2 := newGuideHarness(t, &Daemon{dir: t.TempDir()})
 	only := mustStart(t, h2, "owner2", DaemonMonitorRequest{Title: "Tour"})

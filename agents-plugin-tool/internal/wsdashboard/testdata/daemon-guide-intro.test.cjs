@@ -201,6 +201,21 @@ test("a replacement monitor cancels the running card and plays its own", () => {
   assert.equal(card(r), null);
 });
 
+test("a rapid replacement cancels the previous chip's landing bounce", () => {
+  const r = rig();
+  r.push(["m1"], { m1: T("First") });
+  r.clk.advance(340 + 1050 + 600);
+  const bounce = r.chip.anims[r.chip.anims.length - 1];
+  assert.ok(bounce && !bounce.cancelled, "the landing bounce is running");
+  r.push(["m2"], { m2: T("Second") });
+  assert.equal(bounce.cancelled, true, "the old bounce cannot fight the new card's data-intro hiding");
+  assert.equal(r.chip.attrs["data-intro"], "1");
+  r.push([], {});
+  r.clk.advance(5000);
+  assert.equal(r.clk.pending(), 0);
+  assert.equal(r.chip.attrs["data-intro"], undefined);
+});
+
 test("reduced motion skips the card; a missing chip or a drop mid-flight cleans up", () => {
   const rm = rig({ reduced: true });
   rm.push(["m1"], { m1: T("Tour", "sub") });

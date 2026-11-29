@@ -12,7 +12,7 @@
     var SPOT_PAD = 4; // the spotlight ring sits this far outside its target
     var LIFT = 12; // HUD clearance above a composer's top edge
     var ros = new Map(); // Window -> ResizeObserver
-    var watched = new Set();
+    var watched = new Map(); // Element -> the Window whose ResizeObserver holds it
     var raf = 0, wired = false, chipAt = null;
 
     function box(x, y, w, h) { return { x: x, y: y, w: w, h: h }; }
@@ -152,21 +152,35 @@
       ros.clear();
       watched.clear();
     }
+    function winOf(el) { return (el.ownerDocument && el.ownerDocument.defaultView) || window; }
+    // observe syncs the ResizeObservers with list. An observer whose window has
+    // no watched element left is disconnected, so a detached iframe's window is
+    // never kept alive.
     function observe(list) {
       var want = new Set(list.filter(Boolean));
-      watched.forEach(function (el) {
+      var touched = new Set();
+      watched.forEach(function (w, el) {
         if (want.has(el)) return;
         watched.delete(el);
-        var ro = ros.get(el.ownerDocument && el.ownerDocument.defaultView);
+        touched.add(w);
+        var ro = ros.get(w);
         try { if (ro) ro.unobserve(el); } catch (_) {}
       });
       want.forEach(function (el) {
         if (watched.has(el)) return;
-        var w = (el.ownerDocument && el.ownerDocument.defaultView) || window;
+        var w = winOf(el);
         var RO = w.ResizeObserver || window.ResizeObserver;
         if (!RO) return;
         if (!ros.has(w)) ros.set(w, new RO(schedule));
-        try { ros.get(w).observe(el); watched.add(el); } catch (_) {}
+        try { ros.get(w).observe(el); watched.set(el, w); } catch (_) {}
+      });
+      touched.forEach(function (w) {
+        var live = false;
+        watched.forEach(function (ww) { if (ww === w) live = true; });
+        var ro = ros.get(w);
+        if (live || !ro) return;
+        try { ro.disconnect(); } catch (_) {}
+        ros.delete(w);
       });
     }
     function schedule() {

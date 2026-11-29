@@ -286,11 +286,16 @@ func (r *guideMonitorRegistry) start(owner string, req DaemonMonitorRequest) (Da
 		r.teardownLocked(old, guideStopReplaced)
 	}
 	now := r.deps.clock.Now()
+	title := sanitizeGuideText(req.Title, guideTitleMaxRunes)
+	subtitle := sanitizeGuideText(req.Subtitle, guideSubtitleMaxRunes)
+	if title == "" {
+		subtitle = "" // a subtitle is only ever shown under a title
+	}
 	m := &guideMonitor{
 		id:        id,
 		owner:     owner,
-		title:     sanitizeGuideText(req.Title, guideTitleMaxRunes),
-		subtitle:  sanitizeGuideText(req.Subtitle, guideSubtitleMaxRunes),
+		title:     title,
+		subtitle:  subtitle,
 		events:    events,
 		eventSet:  seen,
 		ttl:       ttl,

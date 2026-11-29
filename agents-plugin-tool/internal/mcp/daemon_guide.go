@@ -102,7 +102,7 @@ func daemonGuideTools() []map[string]any {
 		},
 		{
 			"name":        daemonMonitorTool,
-			"description": "Start, stop, or inspect an opt-in, time-limited subscription to structural local dashboard UI events (tab_switched, section_changed, modal_opened, modal_closed, route_changed, highlight_clicked). Events are debounced, coalesced, and capped at 12 deliveries per minute; each batch arrives as a system message in this session. Never carries keystrokes, drafts, or typed text. One monitor per session; start replaces it. Default output is one compact line; pass format=json for the structured object.",
+			"description": "Start, stop, or inspect an opt-in, time-limited subscription to structural local dashboard UI events (debounced, max 12 deliveries per minute, delivered as system messages). Never carries typed text. One monitor per session; start replaces it. format=json for structured output.",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -111,13 +111,13 @@ func daemonGuideTools() []map[string]any {
 					"events": map[string]any{
 						"type":        "array",
 						"items":       map[string]any{"type": "string", "enum": []string{"tab_switched", "section_changed", "modal_opened", "modal_closed", "route_changed", "highlight_clicked", "guide_step", "guide_finished"}},
-						"description": "For start: event names to receive (default the first six; guide_step and guide_finished report a ws/daemon.highlight steps[] script handing control back or ending, and are opt-in).",
+						"description": "For start: events to receive (default the first six; guide_* are opt-in).",
 					},
-					"ttl_sec":     map[string]any{"type": "integer", "description": "For start: lifetime in seconds, default 600, clamped to [60, 900]."},
-					"debounce_ms": map[string]any{"type": "integer", "description": "For start: batch window in milliseconds, default 400, clamped to [300, 2000]."},
-					"title":       stringProperty("For start: a few words naming this guidance (max 120 chars). The dashboard plays a one-time start title card with it, then keeps it as the compact monitor badge. No secrets or typed text."),
-					"subtitle":    stringProperty("For start: optional one-line subtitle shown only on the start title card (max 200 chars)."),
-					"format":      stringProperty("\"json\" for the structured result; default is one compact text line."),
+					"ttl_sec":     map[string]any{"type": "integer", "description": "For start: seconds, default 600 (60-900)."},
+					"debounce_ms": map[string]any{"type": "integer", "description": "For start: batch ms, default 400 (300-2000)."},
+					"title":       stringProperty("For start: short name (max 120 chars) shown on a start card, then as the badge. No secrets."),
+					"subtitle":    stringProperty("For start: optional start-card subtitle (max 200 chars)."),
+					"format":      stringProperty("\"json\" for structured output."),
 				},
 				"required": []string{"action"},
 			},

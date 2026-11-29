@@ -11,6 +11,7 @@
     var POP_MS = 340, HOLD_MS = 1050, FLY_MS = 560, SETTLE_MS = 340, SEEN_MAX = 64;
     var seen = new Set(); // monitor ids whose card was already handled in this tab
     var cur = null; // {id, root, card, title, sub, anims, timers}
+    var settleAnim = null; // the chip's landing bounce, cancelled with the card
 
     function reduced() {
       try { return !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (_) { return false; }
@@ -31,6 +32,11 @@
       c.timers.push(setTimeout(function () { if (cur === c) fn(); }, ms));
     }
     // cancel drops the running card at once: timers, animations, and its node.
+    function cancelSettle() {
+      var a = settleAnim;
+      settleAnim = null;
+      if (a) { try { a.cancel(); } catch (_) {} }
+    }
     function cancel() {
       var c = cur;
       if (!c) return;
@@ -65,7 +71,8 @@
     // settle plays the landing bounce on the compact chip.
     function settle(chip) {
       var t = chip.style.transform ? chip.style.transform + " " : "";
-      play(null, chip, [
+      cancelSettle();
+      settleAnim = play(null, chip, [
         { opacity: 0.3, transform: t + "scale(.88)" },
         { opacity: 1, transform: t + "scale(1.08)", offset: 0.55 },
         { opacity: 1, transform: t + "scale(1)" }
@@ -100,6 +107,7 @@
     }
     function start(id, info) {
       cancel();
+      cancelSettle();
       var chip = I.chip();
       if (!chip || reduced()) return; // the compact chip shows at once
       chip.setAttribute("data-intro", "1");
@@ -120,6 +128,7 @@
     H.monitor = function (st) {
       var live = (st && st.live) || [], info = (st && st.info) || {};
       if (cur && live.indexOf(cur.id) < 0) cancel();
+      if (!cur && !live.length) cancelSettle();
       var fresh = live.filter(function (id) { return !seen.has(id); });
       fresh.forEach(remember);
       var first = fresh.filter(function (id) { return info[id] && info[id].title; })[0];

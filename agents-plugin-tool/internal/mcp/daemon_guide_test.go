@@ -179,6 +179,39 @@ func TestDaemonMonitorTitleSubtitleArgs(t *testing.T) {
 	}
 }
 
+// daemon.monitor is listed to the companion body (agy gets it as a direct
+// tool), and agy drops any definition over 1,500 B, so it must fit
+// toolSchemaByteCap on both product namespaces with headroom for the agy
+// description prefix. daemon.highlight is far larger (its steps[] schema) and
+// is only measured, not capped here: it predates this limit.
+func TestDaemonMonitorToolFitsByteCap(t *testing.T) {
+	const headroom = 1400
+	for _, ns := range []string{"", "wsflow"} {
+		t.Run("namespace="+ns, func(t *testing.T) {
+			t.Setenv(envNamespace, ns)
+			s, _, _, _ := bodyGuideConnection(t, wsagent.BackendAgy)
+			found := false
+			for _, sz := range listedToolSizes(t, s) {
+				switch {
+				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "monitor"):
+					found = true
+					t.Logf("%s: %d B (cap %d, aim <= %d)", sz.name, sz.size, toolSchemaByteCap, headroom)
+					if sz.size > toolSchemaByteCap {
+						t.Errorf("%s is %d B, over the %d B tool cap", sz.name, sz.size, toolSchemaByteCap)
+					} else if sz.size > headroom {
+						t.Errorf("%s is %d B, over the %d B headroom target", sz.name, sz.size, headroom)
+					}
+				case strings.HasPrefix(sz.name, "daemon") && strings.HasSuffix(sz.name, "highlight"):
+					t.Logf("%s: %d B (measured only)", sz.name, sz.size)
+				}
+			}
+			if !found {
+				t.Fatal("daemon.monitor is not listed to the companion body")
+			}
+		})
+	}
+}
+
 func TestDaemonGuidePhonePostureLocksBody(t *testing.T) {
 	s, bodyKey, entry, _ := bodyGuideConnection(t, wsagent.BackendClaude)
 	s.companion = &fakePostureCompanionHost{posture: wsdashboard.CompanionPosturePhone}

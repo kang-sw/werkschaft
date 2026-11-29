@@ -690,6 +690,7 @@
     // ---- wiring ----------------------------------------------------------------
     function onLayout() {
       placeLayer();
+      hk("layout"); // a loaded iframe or a settings toggle moves the composers
       syncMonitorHooks();
       if (!slots.size) return;
       syncHooks();
