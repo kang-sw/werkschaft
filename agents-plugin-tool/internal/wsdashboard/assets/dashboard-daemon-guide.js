@@ -9,6 +9,7 @@
   // decide whether structural hooks (tab, section, modal, highlight click) send
   // guide-monitor-event frames; they never carry typed text or a route change.
   var DG_MAX_SLOTS = 8;
+  var DG_MAX_STEPS = 12;
   var DG_EVENT_DEBOUNCE_MS = 300;
   var DG_MUTATION_THROTTLE_MS = 120;
   var DG_TEXT_SCAN_MAX = 6000;
@@ -18,7 +19,7 @@
   var DG_TEXT_SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, LINK: 1, META: 1, IFRAME: 1, svg: 1, SVG: 1 };
   var DG_TEXT_BUTTON_INPUTS = { button: 1, submit: 1, reset: 1 };
   var DG_RERESOLVE_MS = 1000;
-  var DG_MONITOR_EVENTS = { tab_switched: 1, section_changed: 1, modal_opened: 1, modal_closed: 1, highlight_clicked: 1 };
+  var DG_MONITOR_EVENTS = { tab_switched: 1, section_changed: 1, modal_opened: 1, modal_closed: 1, highlight_clicked: 1, guide_step: 1, guide_finished: 1 };
 
   // Frame side: the shell resolves a daemon.dom ref of this framed page by a
   // direct same-origin call (an Element cannot cross postMessage).
@@ -40,6 +41,15 @@
     var monitor = { active: false, ids: [], events: {}, stopped: {}, timer: 0 };
     var monHooks = []; // [{doc, mo, kind, last}]
     var pending = {}, pendingTimers = {};
+    // Optional extension points for the hybrid tutorial script
+    // (dashboard-daemon-guide-steps.js): script, hold, targetClick, offTarget,
+    // cleared. Without a registered hook every call below is a no-op.
+    var hooks = {};
+    function hk(name, a, b) {
+      var fn = hooks[name];
+      if (typeof fn !== "function") return undefined;
+      try { return fn(a, b); } catch (_) { return undefined; }
+    }
 
     function clampStr(s, max) {
       s = String(s == null ? "" : s).replace(/[\u0000-\u001f\u007f]/g, "").trim();
@@ -84,7 +94,7 @@
       close.textContent = "×";
       close.addEventListener("click", function (e) {
         e.stopPropagation();
-        clearSlot(slot.id);
+        clearSlot(slot.id, "dismissed");
         syncHooks();
       });
       card.addEventListener("click", function (e) {
@@ -346,7 +356,7 @@
       } catch (_) { slot.mo = null; }
     }
 
-    function clearSlot(id) {
+    function clearSlot(id, reason) {
       var slot = slots.get(id);
       if (!slot) return 0;
       slots.delete(id);
@@ -354,6 +364,7 @@
       if (slot.spot) slot.spot.remove();
       if (slot.card) slot.card.remove();
       gaze(slot, false, slot.last);
+      hk("cleared", slot, reason);
       return 1;
     }
     function clearAll() {
@@ -366,7 +377,7 @@
     function onKey(e) {
       if (e.key !== "Escape" || e.isComposing || !slots.size) return;
       var ids = Array.from(slots.keys());
-      clearSlot(ids[ids.length - 1]);
+      clearSlot(ids[ids.length - 1], "dismissed");
       e.preventDefault();
       e.stopImmediatePropagation();
       syncHooks();
@@ -374,9 +385,15 @@
     function onClick(e) {
       var t = e.target;
       if (!t || t.nodeType !== 1) return;
+      var hit = false;
       slots.forEach(function (slot) {
-        if (slot.el && slot.last && slot.last.visible && (slot.el === t || slot.el.contains(t))) emit("highlight_clicked", { highlight_id: slot.id });
+        if (slot.el && slot.last && slot.last.visible && (slot.el === t || slot.el.contains(t))) {
+          hit = true;
+          emit("highlight_clicked", { highlight_id: slot.id });
+          hk("targetClick", slot, e);
+        }
       });
+      if (!hit && !ownLayer(t)) hk("offTarget", e);
     }
     function hookWindow(w) {
       if (winHooks.has(w)) return;
@@ -419,11 +436,17 @@
       }
       want.forEach(hookWindow);
       Array.from(winHooks.keys()).forEach(function (w) { if (!want.has(w)) unhookWindow(w); });
-      if (!slots.size && layer && !chip) { layer.remove(); layer = null; }
+      if (!slots.size && layer && !chip && !hk("hold")) { layer.remove(); layer = null; }
     }
 
     // ---- bridge op ------------------------------------------------------------
     function highlight(params) {
+      if (!params.internal_step) {
+        // The script hook may take a show that carries step fields or a steps[]
+        // list; for every other call it only ends a script the call supersedes.
+        var scripted = hk("script", params);
+        if (scripted) return scripted;
+      }
       var action = String(params.action || "");
       if (action === "clear_all") {
         var n = clearAll();
@@ -485,7 +508,10 @@
           route: clampStr(location.pathname || "/", DG_ROUTE_MAX),
           section: clampStr(f.section, DG_FIELD_MAX),
           modal: clampStr(f.modal, DG_FIELD_MAX),
-          highlight_id: clampStr(f.highlight_id, DG_FIELD_MAX)
+          highlight_id: clampStr(f.highlight_id, DG_FIELD_MAX),
+          step: Math.max(0, Math.min(DG_MAX_STEPS, Math.floor(Number(f.step)) || 0)),
+          total: Math.max(0, Math.min(DG_MAX_STEPS, Math.floor(Number(f.total)) || 0)),
+          reason: clampStr(f.reason, DG_FIELD_MAX)
         });
       }, DG_EVENT_DEBOUNCE_MS);
     }
@@ -494,7 +520,7 @@
       var live = monitor.ids.filter(function (id) { return !monitor.stopped[id]; });
       if (!live.length) {
         if (chip) { chip.remove(); chip = null; }
-        if (!slots.size && layer) { layer.remove(); layer = null; }
+        if (!slots.size && layer && !hk("hold")) { layer.remove(); layer = null; }
         return;
       }
       if (!chip) {
@@ -651,6 +677,8 @@
 
     window.WsDaemonGuide = {
       highlight: highlight,
+      hooks: hooks,
+      internals: { emit: emit, slots: slots, scopes: scopes, ownLayer: ownLayer, ensureLayer: ensureLayer, placeLayer: placeLayer, syncHooks: syncHooks, clearSlot: clearSlot, renderChip: renderChip },
       stats: function () {
         return { slots: slots.size, raf_pending: !!raf, raf_count: rafCount, monitor_active: monitor.active, hooks: monHooks.length, windows: winHooks.size };
       }

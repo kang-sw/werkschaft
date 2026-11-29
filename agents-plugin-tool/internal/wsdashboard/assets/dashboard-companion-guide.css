@@ -1,0 +1,27 @@
+/* Companion guide aura (dashboard-companion-guide.js): a soft tonal glow behind
+   the character while a daemon.highlight tutorial runs. Opacity-only finite
+   animation; pointer-events none so it never changes the hit box. */
+.ws-companion[data-guide] .ws-companion-hit::after {
+  content: "";
+  position: absolute;
+  inset: -6%;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 62%, color-mix(in srgb, var(--wb-primary) 30%, transparent), transparent 64%);
+  opacity: .85;
+  pointer-events: none;
+}
+.ws-companion[data-guide="prep"] .ws-companion-hit::after { animation: ws-guide-aura 1400ms ease-in-out 24; }
+.ws-companion[data-guide="finish"] .ws-companion-hit::after { animation: ws-guide-aura-out 1800ms ease-out 1 forwards; }
+@keyframes ws-guide-aura {
+  0%, 100% { opacity: .35; }
+  50% { opacity: 1; }
+}
+@keyframes ws-guide-aura-out {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion[data-guide="prep"] .ws-companion-hit::after,
+  .ws-companion[data-guide="finish"] .ws-companion-hit::after { animation: none; }
+}

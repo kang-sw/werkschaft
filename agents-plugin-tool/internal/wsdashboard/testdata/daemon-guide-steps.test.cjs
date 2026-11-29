@@ -1,0 +1,435 @@
+"use strict";
+// Behavior tests for the hybrid guide tutorial (dashboard-daemon-guide-steps.js,
+// dashboard-companion-guide.js): 0ms reaction bubbles, cursor bubble clamping,
+// prep pulse + finish CTA, steps[] progression, companion reflex, teardown, and
+// the localized default labels of all 11 locales. The real guide.js hook bag is
+// replaced by a small stub so each case is deterministic; the live browser test
+// drives the real overlay.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const assets = path.join(__dirname, "..", "assets");
+const tablesDir = path.join(__dirname, "..", "..", "wsi18n", "tables");
+const read = (n) => fs.readFileSync(path.join(assets, n), "utf8");
+const en = JSON.parse(fs.readFileSync(path.join(tablesDir, "en.json"), "utf8"));
+
+function wsT(key) {
+  const s = Object.prototype.hasOwnProperty.call(en, key) ? en[key] : key;
+  const a = arguments;
+  return s.replace(/\{(\d+)\}/g, (m, i) => (Number(i) + 1 < a.length ? String(a[Number(i) + 1]) : m));
+}
+
+class El {
+  constructor(tag) {
+    this.tagName = String(tag).toUpperCase();
+    this.children = [];
+    this.attrs = {};
+    this.style = {};
+    this.hidden = false;
+    this.className = "";
+    this.textContent = "";
+    this.listeners = {};
+    this.parentNode = null;
+    this.offsetWidth = 120;
+    this.offsetHeight = 30;
+  }
+  appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  remove() {
+    if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+    this.parentNode = null;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return this.attrs[k]; }
+  addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); }
+  click() { (this.listeners.click || []).forEach((f) => f({ stopPropagation() {}, target: this })); }
+  find(cls) {
+    for (const c of this.children) {
+      if (c.className.split(" ").includes(cls)) return c;
+      const d = c.find(cls);
+      if (d) return d;
+    }
+    return null;
+  }
+  all(cls, acc = []) {
+    for (const c of this.children) {
+      if (c.className.split(" ").includes(cls)) acc.push(c);
+      c.all(cls, acc);
+    }
+    return acc;
+  }
+}
+
+function clock() {
+  let now = 0, seq = 0;
+  const timers = new Map();
+  return {
+    now: () => now,
+    setTimeout(fn, ms) { const id = ++seq; timers.set(id, { at: now + ms, fn }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    advance(ms) {
+      const to = now + ms;
+      for (;;) {
+        const due = [...timers.entries()].filter(([, t]) => t.at <= to).sort((a, b) => a[1].at - b[1].at)[0];
+        if (!due) break;
+        timers.delete(due[0]);
+        now = Math.max(now, due[1].at);
+        due[1].fn();
+      }
+      now = to;
+    },
+    pending: () => timers.size
+  };
+}
+
+// rig builds the stubbed guide core and loads dashboard-daemon-guide-steps.js.
+function rig() {
+  const clk = clock();
+  const states = [];
+  const doc = {
+    listeners: {},
+    createElement: (t) => new El(t),
+    addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
+    dispatchEvent(ev) { if (ev.type === "ws:guide-state") states.push(ev.detail); return true; }
+  };
+  const layer = new El("div");
+  const slots = new Map();
+  const emits = [];
+  const hooks = {};
+  const shows = [];
+  let layerOps = 0;
+  const hk = (n, a, b) => (typeof hooks[n] === "function" ? hooks[n](a, b) : undefined);
+  const I = {
+    emit: (name, f) => emits.push(Object.assign({ name }, f)),
+    slots,
+    scopes: () => [],
+    ownLayer: () => false,
+    ensureLayer: () => layer,
+    placeLayer: () => { layerOps++; },
+    syncHooks: () => {},
+    clearSlot(id, reason) {
+      const slot = slots.get(id);
+      if (!slot) return 0;
+      slots.delete(id);
+      hk("cleared", slot, reason);
+      return 1;
+    }
+  };
+  const G = {
+    hooks,
+    internals: I,
+    highlight(params) {
+      if (!params.internal_step) {
+        const r = hk("script", params);
+        if (r) return r;
+      }
+      const action = String(params.action || "");
+      const id = String(params.id || "default");
+      if (action === "clear_all") { const n = slots.size; slots.clear(); return { payload: { cleared: n } }; }
+      if (action === "clear") return { payload: { cleared: I.clearSlot(id) } };
+      if (params.target && params.target.selector === "#missing") return { error: "target_not_found" };
+      shows.push({ id, selector: params.target && params.target.selector, comment: params.comment });
+      const slot = slots.get(id) || { id };
+      slots.set(id, slot);
+      return { payload: { visible: true } };
+    }
+  };
+  class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
+  const ctx = {
+    shell: true, daemonBridgeEnabled: true, doc, wsT, CustomEvent,
+    window: { WsDaemonGuide: G, innerWidth: 1000, innerHeight: 800 },
+    setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout
+  };
+  vm.runInNewContext(read("dashboard-daemon-guide-steps.js"), ctx, { filename: "dashboard-daemon-guide-steps.js" });
+  return { clk, G, hooks, I, doc, layer, slots, emits, states, shows, ctx, layerOps: () => layerOps };
+}
+
+const sel = (s) => ({ kind: "selector", selector: s });
+const show = (r, extra) => r.G.highlight(Object.assign({ action: "show", id: "g", target: sel("#a"), style: "spotlight" }, extra));
+const hud = (r) => r.layer.find("dg-hud");
+const bubble = (r, kind) => r.layer.all("dg-bubble").find((b) => b.attrs["data-kind"] === kind);
+const bubbleText = (b) => b.find("dg-bubble-in").textContent;
+const pos = (b) => /translate\((-?\d+)px,(-?\d+)px\)/.exec(b.style.transform).slice(1).map(Number);
+
+test("a plain single-step show is untouched by the script hooks", () => {
+  const r = rig();
+  const res = show(r, { comment: "hi" });
+  assert.equal(res.payload.visible, true);
+  assert.equal(r.G.script(), null);
+  assert.equal(hud(r), null);
+  assert.equal(r.hooks.hold(), false);
+  assert.equal(r.shows.length, 1);
+});
+
+test("after_click_message answers the target click at 0ms with no timer", () => {
+  const r = rig();
+  show(r, { after_click_message: "Nice click!" });
+  assert.equal(hud(r), null, "a lone reaction message needs no HUD");
+  const pending = r.clk.pending();
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 200, clientY: 300 });
+  const b = bubble(r, "after");
+  assert.ok(b, "bubble exists synchronously");
+  assert.equal(bubbleText(b), "Nice click!");
+  assert.deepEqual(pos(b), [212, 258]);
+  assert.equal(r.clk.pending(), pending + 1, "only the bubble expiry timer is armed");
+  assert.equal(r.states.at(-1).state, "after_click");
+  r.clk.advance(3400);
+  assert.equal(bubble(r, "after"), undefined, "bubble fades out and is removed");
+  assert.equal(r.layer.all("dg-bubble").length, 0);
+});
+
+test("off_target_message anchors at the cursor, clamps to the viewport, and stays optional", () => {
+  const r = rig();
+  show(r, { off_target_message: "Not there" });
+  r.hooks.offTarget({ clientX: 500, clientY: 400, target: { ownerDocument: r.doc } });
+  assert.deepEqual(pos(bubble(r, "off")), [512, 358]);
+  r.hooks.offTarget({ clientX: 5000, clientY: 5000, target: { ownerDocument: r.doc } });
+  assert.deepEqual(pos(bubble(r, "off")), [872, 762], "clamped to the bottom-right corner");
+  assert.equal(r.layer.all("dg-bubble").length, 1, "a new off-target bubble replaces the old one");
+  r.hooks.offTarget({ clientX: -50, clientY: 2, target: { ownerDocument: r.doc } });
+  assert.deepEqual(pos(bubble(r, "off")), [8, 18], "clamped to the top-left and flipped below the cursor");
+  assert.equal(r.states.at(-1).state, "off_target");
+  r.clk.advance(2800);
+  assert.equal(r.layer.all("dg-bubble").length, 0);
+
+  const q = rig();
+  show(q, {});
+  q.hooks.offTarget({ clientX: 10, clientY: 10, target: { ownerDocument: q.doc } });
+  assert.equal(q.layer.all("dg-bubble").length, 0, "no message, no bubble");
+});
+
+test("next_prep_message shows the working pulse while the brain prepares the next step", () => {
+  const r = rig();
+  show(r, { next_prep_message: "Preparing step two…", after_click_message: "Clicked" });
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 10, clientY: 10 });
+  const h = hud(r);
+  assert.ok(h && !h.hidden);
+  assert.equal(h.find("dg-hud-status").hidden, false);
+  assert.equal(h.find("dg-hud-status-text").textContent, "Preparing step two…");
+  assert.ok(h.find("dg-hud-dot"), "pulse dot present");
+  assert.equal(r.slots.size, 0, "the spotlight is released while preparing");
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason, e.step, e.total]), [["guide_step", "click", 1, 1]]);
+  assert.equal(r.states.at(-1).state, "prep");
+  assert.equal(r.hooks.hold(), true);
+  // The brain answers with the next highlight: prep ends silently.
+  show(r, { id: "next" });
+  assert.equal(hud(r), null);
+  assert.equal(r.G.script(), null);
+  assert.equal(r.emits.length, 1, "no guide_finished for a superseded script");
+  assert.equal(r.clk.pending(), 0, "superseding leaves no prep timer or bubble timer");
+});
+
+test("prep falls back to the localized default text and times out cleanly", () => {
+  const r = rig();
+  show(r, { interaction: "next" });
+  hud(r).find("dg-hud-next").click();
+  assert.equal(hud(r).find("dg-hud-status-text").textContent, en["js.dc.guide.preparing"]);
+  r.clk.advance(30001);
+  assert.equal(hud(r), null);
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason]), [["guide_step", "next"], ["guide_finished", "timeout"]]);
+  assert.equal(r.states.at(-1).state, "end");
+  assert.equal(r.clk.pending(), 0);
+});
+
+test("steps[] advance statically at 0ms and the final step carries the finish CTA", () => {
+  const r = rig();
+  const res = r.G.highlight({
+    action: "show", id: "g",
+    steps: [
+      { target: sel("#one"), style: "spotlight", message: "One", after_click_message: "ok" },
+      { target: sel("#two"), style: "ring", message: "Two", next_label: "Go on" },
+      { target: sel("#three"), style: "pulse", message: "Three", finish_label: "All done!" }
+    ]
+  });
+  assert.equal(res.payload.visible, true);
+  let h = hud(r);
+  assert.equal(h.find("dg-hud-badge").textContent, "1 / 3");
+  assert.equal(h.find("dg-hud-badge").attrs["aria-label"], "Step 1 of 3");
+  assert.equal(h.find("dg-hud-next").hidden, false);
+  assert.equal(h.find("dg-hud-next").textContent, "Next");
+  assert.equal(h.find("dg-hud-finish").hidden, true);
+  const pending = r.clk.pending();
+  h.find("dg-hud-next").click();
+  assert.equal(r.shows.at(-1).selector, "#two", "step two is on screen synchronously");
+  assert.equal(r.shows.at(-1).comment, "Two");
+  assert.equal(h.find("dg-hud-badge").textContent, "2 / 3");
+  assert.equal(h.find("dg-hud-next").textContent, "Go on");
+  assert.equal(r.emits.length, 0, "static advance never wakes the brain");
+  assert.equal(r.clk.pending(), pending, "static advance arms no timer");
+  h.find("dg-hud-next").click();
+  assert.equal(r.shows.at(-1).selector, "#three");
+  assert.equal(h.find("dg-hud-badge").textContent, "3 / 3");
+  assert.equal(h.find("dg-hud-next").hidden, true);
+  assert.equal(h.find("dg-hud-finish").hidden, false);
+  assert.equal(h.find("dg-hud-finish").textContent, "All done!");
+  assert.deepEqual(r.states.map((s) => s.state), ["start", "advance", "advance"]);
+  h.find("dg-hud-finish").click();
+  assert.equal(hud(r), null);
+  assert.equal(r.slots.size, 0);
+  assert.equal(r.G.script(), null);
+  assert.deepEqual(r.emits, [{ name: "guide_finished", highlight_id: "g", step: 3, total: 3, reason: "finished" }]);
+  assert.equal(r.states.at(-1).state, "finish");
+  assert.equal(r.hooks.hold(), false);
+  assert.equal(r.clk.pending(), 0);
+});
+
+test("the finish CTA defaults to the localized label and works on a single step", () => {
+  const r = rig();
+  show(r, { is_final: true });
+  const h = hud(r);
+  assert.equal(h.find("dg-hud-finish").hidden, false);
+  assert.equal(h.find("dg-hud-finish").textContent, en["js.dc.guide.finish"]);
+  assert.equal(h.find("dg-hud-badge").hidden, true, "no counter for one step");
+  h.find("dg-hud-finish").click();
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason, e.step, e.total]), [["guide_finished", "finished", 1, 1]]);
+  const s = rig();
+  show(s, { finish_label: "Wrap up" });
+  assert.equal(hud(s).find("dg-hud-finish").textContent, "Wrap up");
+});
+
+test("an interaction step hands control to the brain, then a missing target ends the script", () => {
+  const r = rig();
+  r.G.highlight({
+    action: "show", id: "g",
+    steps: [
+      { target: sel("#one"), message: "One" },
+      { target: sel("#two"), message: "Click it", interaction: "click", next_prep_message: "Opening…" },
+      { target: sel("#three"), message: "Three" }
+    ]
+  });
+  hud(r).find("dg-hud-next").click();
+  const h = hud(r);
+  assert.equal(h.find("dg-hud-next").hidden, true, "a click step has no Next button");
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 1, clientY: 1 });
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason, e.step, e.total]), [["guide_step", "click", 2, 3]]);
+  assert.equal(h.find("dg-hud-status-text").textContent, "Opening…");
+  assert.equal(h.find("dg-hud-badge").textContent, "2 / 3");
+
+  const m = rig();
+  m.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#one") }, { target: sel("#missing") }] });
+  hud(m).find("dg-hud-next").click();
+  assert.equal(hud(m), null);
+  assert.deepEqual(m.emits.map((e) => [e.name, e.reason, e.step]), [["guide_finished", "target_not_found", 1]]);
+
+  const bad = rig();
+  const err = bad.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#missing") }, { target: sel("#a") }] });
+  assert.equal(err.error, "target_not_found");
+  assert.equal(bad.G.script(), null);
+  assert.equal(hud(bad), null);
+});
+
+test("dismiss, brain clear, and clear_all tear the script down without leaks", () => {
+  const r = rig();
+  r.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  r.hooks.targetClick(r.slots.get("g"), { clientX: 1, clientY: 1 });
+  r.I.clearSlot("g", "dismissed");
+  assert.equal(hud(r), null);
+  assert.deepEqual(r.emits.map((e) => [e.name, e.reason]), [["guide_finished", "dismissed"]]);
+  assert.equal(r.states.at(-1).state, "end");
+
+  const c = rig();
+  c.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  c.G.highlight({ action: "clear", id: "g" });
+  assert.equal(c.G.script(), null);
+  assert.equal(hud(c), null);
+  assert.equal(c.emits.length, 0);
+  assert.equal(c.states.at(-1).reason, "superseded");
+
+  const x = rig();
+  x.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  hud(x).find("dg-hud-close").click();
+  assert.equal(hud(x), null);
+  assert.equal(x.emits.at(-1).reason, "dismissed");
+
+  const a = rig();
+  a.G.highlight({ action: "show", id: "g", steps: [{ target: sel("#a") }, { target: sel("#b") }] });
+  a.G.highlight({ action: "clear_all" });
+  assert.equal(a.G.script(), null);
+  assert.equal(a.layer.children.length, 0, "the layer holds no HUD or bubble after clear_all");
+});
+
+test("the companion answers guide states at 0ms and releases everything", () => {
+  const clk = clock();
+  const roots = [new El("div")];
+  const gestures = [];
+  const docListeners = {};
+  const removed = [];
+  const document = {
+    querySelectorAll: () => roots,
+    addEventListener(t, f) { docListeners[t] = f; },
+    removeEventListener(t, f) { removed.push([t, f]); }
+  };
+  const C = { triggerGesture(n) { gestures.push(n); return true; }, wakeStage() { gestures.push("wake"); } };
+  roots.forEach((n) => { n.removeAttribute = (k) => { delete n.attrs[k]; }; });
+  clk.advance(1000);
+  const ctx = { document, Date: { now: clk.now }, setTimeout: clk.setTimeout, clearTimeout: clk.clearTimeout, window: { WsCompanion: C } };
+  vm.runInNewContext(read("dashboard-companion-guide.js"), ctx, { filename: "dashboard-companion-guide.js" });
+  assert.equal(typeof docListeners["ws:guide-state"], "function");
+  const fire = (state) => docListeners["ws:guide-state"]({ detail: { state } });
+
+  fire("start");
+  assert.equal(roots[0].attrs["data-guide"], "active");
+  assert.deepEqual(gestures, ["point", "wake"]);
+  clk.advance(400);
+  fire("prep");
+  assert.equal(roots[0].attrs["data-guide"], "prep");
+  assert.deepEqual(gestures, ["point", "wake"], "preparing is an aura only, no gesture");
+  fire("end");
+  assert.equal(roots[0].attrs["data-guide"], undefined);
+  assert.equal(clk.pending(), 0);
+  clk.advance(400);
+  fire("finish");
+  assert.equal(roots[0].attrs["data-guide"], "finish");
+  assert.equal(gestures.includes("wave"), true);
+  clk.advance(2000);
+  assert.equal(roots[0].attrs["data-guide"], undefined, "the finish aura expires on its own");
+  clk.advance(400);
+  fire("off_target");
+  clk.advance(400);
+  fire("after_click");
+  assert.equal(gestures.filter((g) => g === "headrub").length, 1);
+  C.guideReflex.dispose();
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0][0], "ws:guide-state");
+  assert.equal(roots[0].attrs["data-guide"], undefined);
+  assert.equal(clk.pending(), 0, "dispose leaves no timer behind");
+});
+
+test("every locale ships the guide HUD labels", () => {
+  const keys = ["finish", "hud_label", "next", "preparing", "step_aria", "step_counter"].map((k) => "js.dc.guide." + k);
+  const files = fs.readdirSync(tablesDir).filter((f) => f.endsWith(".json"));
+  assert.equal(files.length, 11);
+  for (const f of files) {
+    const t = JSON.parse(fs.readFileSync(path.join(tablesDir, f), "utf8"));
+    for (const k of keys) assert.ok(t[k] && t[k].trim(), f + " lacks " + k);
+    assert.match(t["js.dc.guide.step_aria"], /\{0\}/, f);
+    assert.match(t["js.dc.guide.step_aria"], /\{1\}/, f);
+    if (f !== "en.json") {
+      for (const k of ["finish", "next", "preparing"]) assert.notEqual(t["js.dc.guide." + k], en["js.dc.guide." + k], f + " " + k + " is untranslated");
+    }
+  }
+  assert.equal(JSON.parse(fs.readFileSync(path.join(tablesDir, "ko.json"), "utf8"))["js.dc.guide.finish"], "튜토리얼 끝내기");
+  const src = read("dashboard-daemon-guide-steps.js");
+  const used = [...src.matchAll(/wsT\("([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(used.length >= 5);
+  for (const k of used) assert.ok(en[k], k + " missing from the English table");
+});
+
+test("the new guide assets honor the shared performance and ordering rules", () => {
+  const steps = read("dashboard-daemon-guide-steps.js");
+  const css = read("dashboard-daemon-guide-steps.css") + read("dashboard-companion-guide.css");
+  assert.ok(!/innerHTML|insertAdjacentHTML/.test(steps), "text only");
+  assert.ok(!/requestAnimationFrame\(/.test(steps), "no frame loop");
+  assert.ok(!/infinite/.test(css), "animations are finite");
+  assert.ok(/prefers-reduced-motion/.test(css));
+  const pages = fs.readFileSync(path.join(__dirname, "..", "pages.go"), "utf8");
+  assert.ok(pages.indexOf('"dashboard-daemon-guide-steps.js"') > pages.indexOf('"dashboard-daemon-guide.js"'));
+  assert.ok(pages.includes('"dashboard-companion-guide.js"') && pages.includes('"dashboard-companion-guide.css"'));
+  const guide = read("dashboard-daemon-guide.js");
+  for (const ev of ["guide_step", "guide_finished"]) assert.ok(guide.includes(ev + ": 1"), ev);
+  for (const f of ["dashboard-daemon-guide.js", "dashboard-daemon-guide-steps.js", "dashboard-companion-guide.js"]) {
+    assert.ok(Buffer.byteLength(read(f)) < 40960, f);
+  }
+});
