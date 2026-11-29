@@ -48,6 +48,7 @@
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(event.detail);
       if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.applySnapshot === "function") window.WsCompanionMessenger.applySnapshot(event.detail);
     });
+    window.WsCompanion?.reflex?.setSignalHandler?.(function (signal) { shCompanion?.receiveSignal?.(signal); });
     doc.addEventListener("ws-companion-brain-state", function (event) {
       var detail = event.detail;
       if (!detail || typeof detail !== "object") return;

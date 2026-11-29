@@ -148,6 +148,21 @@ func isPuppeteerSelfRing(rec wslive.RingRecord) bool {
 	return false
 }
 
+// Keyed Brain events for the 3D Companion's drone/mail choreography. They are
+// published as SSE only and never enqueue a Puppeteer LLM trigger.
+const (
+	companionBrainSubagentSpawn = "brain_subagent_spawn"
+	companionBrainSubagentDone  = "brain_subagent_done"
+	companionBrainMailSend      = "brain_mail_send"
+	companionBrainMailRecv      = "brain_mail_recv"
+)
+
+type companionKeyedEvent struct{ kind, key string }
+
+func brainAgentEnded(status string) bool {
+	return status == wslive.StatusDone || status == wslive.StatusFailed
+}
+
 // observeBrain updates the dedicated Brain watch from one snapshot and returns
 // Puppeteer trigger kinds (brain_work_start, subagent_event, error, brain_reply).
 // The first observation seeds the watch state without firing stale triggers.
@@ -183,11 +198,28 @@ func (w *companionWatch) observeBrain(snap *wslive.Snapshot) []string {
 	// subagent_event: new subagent spawned or any subagent changed status.
 	curAgents := make(map[string]string, len(snap.Agents))
 	subagentChanged := false
+	w.keyed = nil
 	for _, a := range snap.Agents {
 		curAgents[a.ID] = a.Status
 		if seeded {
-			if prev, ok := w.agents[a.ID]; !ok || prev != a.Status {
+			prev, ok := w.agents[a.ID]
+			if !ok || prev != a.Status {
 				subagentChanged = true
+			}
+			if !ok {
+				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentSpawn, a.ID})
+			}
+			if (!ok || prev == wslive.StatusRunning) && brainAgentEnded(a.Status) {
+				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentDone, a.ID})
+			}
+		}
+	}
+	if seeded {
+		// A running agent evicted from the snapshot (finished-row cap) is done.
+		for id, prev := range w.agents {
+			if _, still := curAgents[id]; !still && prev == wslive.StatusRunning {
+				subagentChanged = true
+				w.keyed = append(w.keyed, companionKeyedEvent{companionBrainSubagentDone, id})
 			}
 		}
 	}
@@ -218,6 +250,7 @@ func (d *Daemon) directorObserveBrainSnapshot(replyID string, snap *wslive.Snaps
 	}
 	seeded := c.brainWatch.seeded
 	triggers := c.brainWatch.observeBrain(snap)
+	keyed := c.brainWatch.keyed
 	if isPuppeteerSelfSnapshot(snap) {
 		c.dropLocked("self-loop")
 	} else if changed || len(triggers) > 0 || !seeded {
@@ -225,6 +258,9 @@ func (d *Daemon) directorObserveBrainSnapshot(replyID string, snap *wslive.Snaps
 	}
 	c.mu.Unlock()
 
+	for _, ev := range keyed {
+		d.PublishCompanionBrainStateKeyed(ev.kind, replyID, ev.key)
+	}
 	for _, kind := range triggers {
 		d.directorEnqueueBrain(replyID, kind)
 	}
@@ -266,6 +302,7 @@ func (d *Daemon) directorObserveBrainRing(replyID string) {
 		}
 	}
 	var triggers []string
+	var keyed []companionKeyedEvent
 	sawReal := false
 	for _, rec := range newRecords {
 		if isPuppeteerSelfRing(rec) {
@@ -274,6 +311,15 @@ func (d *Daemon) directorObserveBrainRing(replyID string) {
 		}
 		sawReal = true
 		switch rec.Kind {
+		case wslive.RingMail:
+			// SSE only: mail never costs a Puppeteer LLM call. The key is the
+			// ring entry name, the same key the viewed-session relay tokens use.
+			switch rec.Direction {
+			case wslive.MailSent:
+				keyed = append(keyed, companionKeyedEvent{companionBrainMailSend, rec.Name})
+			case wslive.MailRecv:
+				keyed = append(keyed, companionKeyedEvent{companionBrainMailRecv, rec.Name})
+			}
 		case wslive.RingUser:
 			triggers = append(triggers, companionTriggerUserMessage)
 		case wslive.RingReply:
@@ -289,6 +335,9 @@ func (d *Daemon) directorObserveBrainRing(replyID string) {
 	}
 	c.mu.Unlock()
 
+	for _, ev := range keyed {
+		d.PublishCompanionBrainStateKeyed(ev.kind, replyID, ev.key)
+	}
 	for _, kind := range triggers {
 		d.directorEnqueueBrain(replyID, kind)
 	}

@@ -114,6 +114,29 @@
     };
   }
 
+  // signalKeyedGate: Brain SSE and the viewed-session relay can both report one
+  // drone/mail event when Brain is the viewed session. The shared
+  // kind:rid:key token fires once. Mail keys are unique ring entries; a relay
+  // subagent.done drops its ":<n>" counter and subagent events only collapse
+  // inside a short window.
+  function signalKeyedGate() {
+    const seen = new Map();
+    return {
+      duplicate(signal, now) {
+        const kind = signal.kind;
+        const mail = kind === "mail.send" || kind === "mail.recv";
+        if (!mail && !kind.startsWith("subagent.")) return false;
+        if (typeof signal.token !== "string" || !signal.token) return false;
+        const token = kind === "subagent.done" && signal.source === "frame" ? signal.token.replace(/:\d+$/, "") : signal.token;
+        const prior = seen.get(token);
+        if (prior !== undefined && (mail || now - prior < 10000)) return true;
+        seen.set(token, now);
+        if (seen.size > 128) seen.delete(seen.keys().next().value);
+        return false;
+      }
+    };
+  }
+
   function create(S, deps) {
     function setMood(mood) {
       if (!C.record(mood)) return null;
@@ -265,7 +288,10 @@
       }
     }
 
+    const keyedGate = signalKeyedGate();
+
     function receiveSignal(signal) {
+      if (typeof signal.kind === "string" && keyedGate.duplicate(signal, performance.now())) return;
       if (S.pairs.observe(signal, performance.now())) {
         if (signal.source === "frame") S.runner.preferFrame(signal);
       } else fire(signal.kind, signal);
@@ -507,5 +533,5 @@
     tOr
   };
   C.stageSignals = { create };
-  Object.assign(C, { phoneSnapNewer, railSignals, signalPairs });
+  Object.assign(C, { phoneSnapNewer, railSignals, signalPairs, signalKeyedGate });
 })(window.WsCompanion);
