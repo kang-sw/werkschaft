@@ -63,43 +63,16 @@ Frame identity sentinel for %s.</wb:body><wb:panel recap="%s panel">Panel payloa
 	return st
 }
 
-// TestGalleryBrowser drives the paged docking gallery (cards.js over
-// gallery.js) in Chromium against a disposable daemon: drag docking from
-// the Main Board, the rail on drag start, + with no page, ⌂ unpinning, dot
-// reordering, the pin buttons and keyboard, touch taps on the dots, page
-// activation by reveal/navigate/update card, inactive pages and the narrow
-// Main Board reported out of view with their frames and terminal still
-// mounted, closed and missing docked topics, the layout modes at real
-// viewports, the docked-topic deep link below its header, and the split
-// tree (Phase 2): five-zone drops with their preview, pane moves within
-// and across pages, the center swap, divider drags kept across a reload,
-// a split collapsing when one pane unpins, the last pane's page going,
-// and the docked frames never reloading on the way; and Phase 3: the 300ms
-// spring-loaded rail dots during a drag (and a drop on + before then), the
-// wheel bounce-snap gate on the hovered pane of a split page, at the
-// narrow Main Board's top and rendered bottom (inert with no docked page),
-// the damped micro-bounce at the first page's top and +'s bottom, the
-// refractory lock and the idle spring-back, terminals and non-doc frames never
-// charging it (while docked topic doc-frames forward to the gate), touch
-// scrolling never charging it, a docked explorer's
-// own list scrolling natively before its end pulls, the narrow board
-// drag kept on the board after the last page went while + showed, and
-// the wheel handler's cost. The
-// terminal capability is synthetic (no shell starts); the terminal list
-// and socket are routed in the browser.
-func TestGalleryBrowser(t *testing.T) {
-	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
-		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
-	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
+// startGalleryFixture serves the gallery acceptance daemon: galleryBoardState
+// on two sessions, a project whose files fill a docked explorer's list past
+// its height, and a control server that closes "gamma" on /close-gamma.
+func startGalleryFixture(t *testing.T) (f *pageFixture, controlURL string) {
+	t.Helper()
 	t.Setenv("WS_CACHE_HOME", t.TempDir())
 	t.Setenv("WS_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
-	f := startPageFixture(t, func(o *DaemonOptions) { o.Holders = &stateFilterTerminalHost{newFakeHolders()} })
+	f = startPageFixture(t, func(o *DaemonOptions) { o.Holders = &stateFilterTerminalHost{newFakeHolders()} })
 	// The project's files fill a docked explorer's list past its height, so
 	// the wheel over it scrolls natively before the gate engages.
 	for i := 0; i < 120; i++ {
@@ -150,7 +123,43 @@ func TestGalleryBrowser(t *testing.T) {
 		publish(strings.HasSuffix(r.URL.Path, "/close-gamma"))
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	defer control.Close()
+	t.Cleanup(control.Close)
+	return f, control.URL
+}
+
+// TestGalleryBrowser drives the paged docking gallery (cards.js over
+// gallery.js) in Chromium against a disposable daemon: drag docking from
+// the Main Board, the rail on drag start, + with no page, ⌂ unpinning, dot
+// reordering, the pin buttons and keyboard, touch taps on the dots, page
+// activation by reveal/navigate/update card, inactive pages and the narrow
+// Main Board reported out of view with their frames and terminal still
+// mounted, closed and missing docked topics, the layout modes at real
+// viewports, the docked-topic deep link below its header, and the split
+// tree (Phase 2): five-zone drops with their preview, pane moves within
+// and across pages, the center swap, divider drags kept across a reload,
+// a split collapsing when one pane unpins, the last pane's page going,
+// and the docked frames never reloading on the way; and Phase 3: the 300ms
+// spring-loaded rail dots during a drag (and a drop on + before then), the
+// wheel bounce-snap gate on the hovered pane of a split page, at the
+// narrow Main Board's top and rendered bottom (inert with no docked page),
+// the damped micro-bounce at the first page's top and +'s bottom, the
+// refractory lock and the idle spring-back, terminals and non-doc frames never
+// charging it (while docked topic doc-frames forward to the gate), touch
+// scrolling never charging it, a docked explorer's
+// own list scrolling natively before its end pulls, the narrow board
+// drag kept on the board after the last page went while + showed, and
+// the wheel handler's cost. The
+// terminal capability is synthetic (no shell starts); the terminal list
+// and socket are routed in the browser.
+func TestGalleryBrowser(t *testing.T) {
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, controlURL := startGalleryFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	// WS_GALLERY_CAPTURES=<dir> also writes the live and mockup v4 captures
@@ -160,10 +169,32 @@ func TestGalleryBrowser(t *testing.T) {
 	if _, err := os.Stat(mockup); err != nil {
 		mockup = ""
 	}
-	cmd := exec.CommandContext(ctx, node, "testdata/gallery.browser.cjs", f.base, control.URL, mockup)
+	cmd := exec.CommandContext(ctx, node, "testdata/gallery.browser.cjs", f.base, controlURL, mockup)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatalf("Chromium gallery: %v", err)
+	}
+}
+
+// TestGalleryLaunchBrowser drives the + page's quick-launch cards
+// (gallery-launch.browser.cjs) on the same fixture, in both themes: render
+// and gating, the terminal, files and web flows that pin their card, the
+// drag-and-drop pin onto +, and no page or console errors.
+func TestGalleryLaunchBrowser(t *testing.T) {
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := startGalleryFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, node, "testdata/gallery-launch.browser.cjs", f.base).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("Chromium gallery quick-launch: %v", err)
 	}
 }

@@ -287,6 +287,9 @@
     // it into the live one); activate shows the page node stands on and
     // tells whether it switched (WsGallery, activate above).
     gallery: function () { return galEl; },
+    // refreshLaunch re-reads which quick-launch kinds the page has mounted
+    // (the toolbar kinds mount after the card framework).
+    refreshLaunch: function () { if (launchUI) launchUI.refresh(); },
     showSys: showSys,
     sysPageEl: function (id) { return sysPageEls[id] || null; },
     activeSys: function () { return gal ? G.sysAt(gal, curPos()) : null; },

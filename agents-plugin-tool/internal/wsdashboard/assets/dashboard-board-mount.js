@@ -303,6 +303,7 @@
     }
     if (window.WsTerm) window.WsTerm.mount($("bcol"));
     if (window.WsWeb) window.WsWeb.mount($("bcol"));
+    window.WsCards.refreshLaunch();
     if (PIN_WIDE && PIN_WIDE.addEventListener) PIN_WIDE.addEventListener("change", function () { window.WsCards.relayout(); });
     doc.addEventListener("scroll", queueGallery, { capture: true, passive: true });
     window.addEventListener("resize", queueGallery);

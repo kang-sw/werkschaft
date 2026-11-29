@@ -88,6 +88,7 @@
   // the gallery's global stored width (350-720px, --bgal-w), convow the
   // conversation's beside the board (0: the stylesheet's).
   var gal = null, lay = null, galEl = null, railEl = null, dotsEl = null, viewEl = null, plusEl = null;
+  var launchUI = null;
   var sepEl = null, sysGroupEl = null, sysPageEls = {}, sysActive = null, storedSys = null, galListeners = [];
   var pageEls = {}, paneEls = {}, splitEls = {}, divEls = {}, dotEls = {}, railWheel = new G.RailWheel(), rg = null, railMoved = false, resizeBound = false;
   var bgalW = BGAL_W_DEF, bgalRaf = 0, convow = 0;
