@@ -342,7 +342,7 @@
         c.addEventListener("click", () => {
           history.runTx({ kind: "item", key: item.key }, () => {
             if (active) delete kf.expression[ex];
-            else if (Object.keys(kf.expression).length < 8) kf.expression[ex] = 0.8;
+            else if (Object.keys(kf.expression).length < 8) kf.expression[ex] = 1.0;
             history.syncItemDirty(item);
           });
           renderInspector(); syncTopBar(); evaluateCurrentPose();

@@ -623,7 +623,7 @@
       return {
         wantHeadYaw: gx * 4 * DEG, wantHeadPitch: -4.2 * DEG * env, extraHeadRoll: 4.0 * DEG * env,
         eyeYaw: gx * 6 * DEG, eyePitch: 4.5 * DEG,
-        exprOverlay: { mode: "wakeup-jolt", surprised: 0.96, blink: 0.0, allowBlink: false },
+        exprOverlay: { mode: "wakeup-jolt", surprised: 1.0, blink: 0.0, allowBlink: false },
         targetActionFxKind: "wakeup-jolt", targetActionFxAlpha: Math.max(0.25, env)
       };
     }
@@ -640,7 +640,7 @@
     return {
       wantHeadYaw: gx * 5 * DEG, wantHeadPitch: -3.0 * DEG * env, extraHeadRoll: -3.2 * DEG * env,
       eyeYaw: gx * 8 * DEG, eyePitch: 3.0 * DEG,
-      exprOverlay: { mode: "knock-startle", surprised: 0.88, blink: 0.0, allowBlink: false },
+      exprOverlay: { mode: "knock-startle", surprised: 1.0, blink: 0.0, allowBlink: false },
       targetActionFxKind: "knock-startle", targetActionFxAlpha: Math.max(0.25, env)
     };
   }
@@ -667,7 +667,7 @@
       return {
         wantHeadYaw: 4.5 * DEG, wantHeadPitch: -1.8 * DEG, extraHeadRoll: 10.5 * DEG,
         eyeYaw: 3.5 * DEG, eyePitch: 2.0 * DEG,
-        exprOverlay: { mode: "phone-facedown-merong", wink: 0.96, happy: 0.72, merong: 0.85, allowBlink: false },
+        exprOverlay: { mode: "phone-facedown-merong", wink: 1.0, happy: 0.72, merong: 0.85, allowBlink: false },
         targetActionFxKind: "phone-facedown-merong", targetActionFxAlpha: 1.0
       };
     }
