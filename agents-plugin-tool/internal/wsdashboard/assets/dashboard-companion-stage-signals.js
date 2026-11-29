@@ -322,6 +322,12 @@
       return S.rig && typeof S.rig.getHeadAnchor === "function" ? S.rig.getHeadAnchor() : null;
     }
 
+    // charBounds is the coarse projected AABB (TTL-cached mesh scan); with a
+    // valid head anchor the pill skips it and the quip reads it lazily.
+    function charBounds() {
+      return S.rig?.getCharacterBounds?.();
+    }
+
     // alertPill keeps the source pill up through its linger window and, for
     // an approval, for as long as that row still waits; then it hides.
     function alertPill(quipTop, anchor) {
@@ -329,11 +335,13 @@
       if (!src) return;
       const waiting = src.reason === "approval" && !!S.railEvents.pending?.(src.rid);
       if (!waiting && !(S.now < S.alertUntil)) { S.alertCtrl.hide(); return; }
+      const ha = anchor === undefined ? headAnchor() : anchor;
+      const haOk = !!(ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY));
       S.alertCtrl.position({
         vw: S.vw,
         vh: S.vh,
-        headAnchor: anchor === undefined ? headAnchor() : anchor,
-        projectedBounds: S.rig?.getCharacterBounds?.(),
+        headAnchor: ha,
+        projectedBounds: haOk ? null : charBounds(),
         bodyBox: S.bodyBox,
         position: S.position,
         vrmHeight: S.vrmHeight,
@@ -528,7 +536,7 @@
           vh: S.vh,
           isVrm: true,
           headAnchor: anchor,
-          projectedBounds: S.rig?.getCharacterBounds?.(),
+          projectedBounds: charBounds,
           bodyBox: S.bodyBox,
           position: S.position,
           vrmHeight: S.vrmHeight,

@@ -23,6 +23,10 @@
 
   // snapPx rounds a CSS px coordinate to the device pixel grid (DPR 1-2):
   // crisp text, and half-px steps at DPR 2 for smoother micro-motion.
+  function boundsOk(pb) {
+    return !!(pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0);
+  }
+
   function snapPx(v) {
     const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
     return Math.round(v * dpr) / dpr;
@@ -127,18 +131,21 @@
       let anchorTop = 0;
       let anchorBottom = 0;
 
+      // ctx.projectedBounds may be a lazy getter; with a head crown anchor it
+      // is resolved only for the below-placement fallback.
+      let lazyBounds = null;
       if (ctx.isVrm) {
         const ha = ctx.headAnchor;
-        const pb = ctx.projectedBounds;
+        let pb = ctx.projectedBounds;
         const bb = ctx.bodyBox;
-        const pbOk = !!(pb && Number.isFinite(pb.viewportX) && Number.isFinite(pb.viewportY) && pb.width > 0 && pb.height > 0);
         if (ha && Number.isFinite(ha.viewportX) && Number.isFinite(ha.viewportY)) {
           // Per-frame head crown; the below-placement fallback still uses
           // the projected bounds' bottom (or the crown itself without them).
           anchorX = ha.viewportX;
           anchorTop = ha.viewportY;
-          anchorBottom = pbOk ? Math.max(ha.viewportY, pb.viewportY + pb.height) : ha.viewportY;
-        } else if (pbOk) {
+          anchorBottom = ha.viewportY;
+          lazyBounds = pb || null;
+        } else if (boundsOk(pb = typeof pb === "function" ? pb() : pb)) {
           anchorX = pb.viewportX + pb.width * 0.5;
           anchorTop = pb.viewportY;
           anchorBottom = pb.viewportY + pb.height;
@@ -162,6 +169,10 @@
       const maxTop = Math.max(VIEWPORT_PAD, vh - bottomReserve - h - VIEWPORT_PAD);
       let placement = "above";
       let rawTop = anchorTop - h - HEAD_GAP;
+      if (rawTop < VIEWPORT_PAD && lazyBounds) {
+        const pb = typeof lazyBounds === "function" ? lazyBounds() : lazyBounds;
+        if (boundsOk(pb)) anchorBottom = Math.max(anchorBottom, pb.viewportY + pb.height);
+      }
       if (rawTop < VIEWPORT_PAD && anchorBottom + HEAD_GAP <= maxTop) {
         placement = "below";
         rawTop = anchorBottom + HEAD_GAP;

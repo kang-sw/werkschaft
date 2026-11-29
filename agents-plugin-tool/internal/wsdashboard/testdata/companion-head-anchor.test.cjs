@@ -158,6 +158,10 @@ test("computeHeadCrown: geometric fallback without head weights is finite; no he
   assert.deepEqual([fb.local.x, +fb.local.y.toFixed(6), fb.local.z], [0, 0.216, 0]);
   assert.equal(+C.vrmAvatar.computeHeadCrown(THREE, bodyOnly, undefined).local.y.toFixed(6), 0.216);
   assert.equal(+C.vrmAvatar.computeHeadCrown(THREE, bodyOnly, 0.05).local.y.toFixed(6), 0.12);
+  // Non-finite or non-positive bustSpan uses the 0.27 default, never leaking into fallbackY.
+  for (const bad of [NaN, Infinity, -Infinity, -0.3, 0, "x"]) {
+    assert.equal(+C.vrmAvatar.computeHeadCrown(THREE, bodyOnly, bad).local.y.toFixed(6), 0.216, `bustSpan ${String(bad)}`);
+  }
   assert.equal(+C.vrmAvatar.computeHeadCrown(THREE, makeHeadVrm(THREE, { headScale: 2 }), 0.27).local.y.toFixed(6), 0.108);
   // Non-finite vertices are skipped, never poisoning the crown.
   const nan = makeHeadVrm(THREE, { meshes: B => [["Face", [{ pts: sphere(NaN, 1.5, 0, 0.09, 40), weights: [[B.head, 1]] }]]] });
@@ -385,4 +389,97 @@ test("quip: head anchor placement above the crown, below-fallback uses projected
   // Non-VRM ignores the anchor entirely.
   const r5 = ctl.position({ vw: 1680, vh: 960, bottomInset: 32, isVrm: false, headAnchor: ha, position: { x: 500, y: 600 }, size: 100 });
   assert.equal(r5.left, 500 - 60);
+});
+
+test("quip: a lazy projectedBounds getter runs only for the below fallback or without a head anchor", () => {
+  const { ctl } = quipCtl(1);
+  let calls = 0;
+  const lazy = box => () => (calls++, box);
+  ctl.position({ ...base, headAnchor: { viewportX: 150, viewportY: 720 }, projectedBounds: lazy(pb) });
+  assert.equal(calls, 0, "above the crown never needs the bounds");
+  const r = ctl.position({ ...base, vh: 2000, headAnchor: { viewportX: 150, viewportY: 20 }, projectedBounds: lazy({ viewportX: 40, viewportY: 10, width: 200, height: 240 }) });
+  assert.deepEqual([calls, r.placement, r.top], [1, "below", 260]);
+  const r2 = ctl.position({ ...base, headAnchor: null, projectedBounds: lazy(pb) });
+  assert.deepEqual([calls, r2.left, r2.top], [2, 140 - 60, 690 - 24 - 10]);
+});
+
+test("alert pill and quip lifecycle: hide->show keeps the written transform cache, dispose->show rewrites the new element", () => {
+  const ha = { viewportX: 150.4, viewportY: 720.3 };
+  const { ctl, el } = alertCtl(1);
+  ctl.position({ ...base, headAnchor: ha });
+  assert.equal(el.writes, 1);
+  ctl.hide();
+  assert.equal(ctl.position({ ...base, headAnchor: ha }), null, "hidden pill does not position");
+  ctl.show({ rid: "alpha02", title: "기능 1", reason: "ask" });
+  assert.equal(ctl.element(), el, "hide keeps the element");
+  ctl.position({ ...base, headAnchor: ha });
+  assert.equal(el.writes, 1, "same element keeps its transform, so no rewrite");
+  ctl.position({ ...base, headAnchor: { viewportX: 170, viewportY: 720.3 } });
+  assert.equal(el.writes, 2);
+  ctl.dispose();
+  assert.ok(el.removed);
+  ctl.show({ rid: "alpha02", title: "기능 1", reason: "ask" });
+  const el2 = ctl.element();
+  assert.notEqual(el2, el);
+  ctl.position({ ...base, headAnchor: { viewportX: 170, viewportY: 720.3 } });
+  assert.equal(el2.writes, 1, "a fresh element must get its transform even at the cached placement");
+  assert.equal(el2.style.transform, el.style.transform);
+
+  const q = quipCtl(1);
+  q.ctl.position({ ...base, headAnchor: ha });
+  q.ctl.hide();
+  q.ctl.set("다시 왔어요");
+  assert.equal(q.ctl.element(), q.el);
+  q.ctl.position({ ...base, headAnchor: ha });
+  assert.equal(q.el.writes, 1, "quip hide->set keeps its transform");
+  q.ctl.dispose();
+  q.ctl.set("다시 왔어요");
+  const qel2 = q.ctl.element();
+  assert.notEqual(qel2, q.el);
+  q.ctl.position({ ...base, headAnchor: ha });
+  assert.equal(qel2.writes, 1, "quip dispose->set rewrites the fresh element");
+  assert.equal(qel2.style.transform, q.el.style.transform);
+  assert.equal(qel2.dataset.placement, "above");
+});
+
+function signalsHarness(anchor) {
+  const C = load(["builtins", "quip", "alert", "stage-signals"], { window: { WsCompanion: {}, devicePixelRatio: 1 } });
+  const doc = { createElement: tag => fakeEl(tag, doc), getElementById: () => null, querySelector: () => null };
+  const alertCtrl = C.alertSource.create(fakeEl("div", doc), doc);
+  const quipCtrl = C.quip.create(fakeEl("div", doc), doc);
+  const seen = { alert: [], quip: [], bounds: 0, anchors: 0 };
+  const wrap = (ctrl, key) => { const pos = ctrl.position; ctrl.position = ctx => (seen[key].push(ctx), pos(ctx)); };
+  wrap(alertCtrl, "alert");
+  wrap(quipCtrl, "quip");
+  const S = {
+    vw: 1680, vh: 960, bodyBox: { x: 0, y: 0, width: 0, height: 0 }, position: { x: 140, y: 930 }, vrmHeight: 240, size: 96,
+    now: 0, alertUntil: 1e9, railEvents: { pending: () => false }, alertCtrl, quipCtrl, doc,
+    rig: { getHeadAnchor: () => (seen.anchors++, anchor), getCharacterBounds: () => (seen.bounds++, pb) }
+  };
+  alertCtrl.show({ rid: "alpha02", title: "기능 1", reason: "ask" });
+  return { signals: C.stageSignals.create(S, {}), S, seen, quipCtrl };
+}
+
+test("stage effects: alertPill skips getCharacterBounds with a valid head anchor and falls back to it when null", () => {
+  const ok = signalsHarness({ viewportX: 150, viewportY: 720 });
+  ok.signals.effects(null, 0, 0);
+  assert.equal(ok.seen.alert.length, 1);
+  assert.equal(ok.seen.alert[0].projectedBounds, null);
+  assert.deepEqual([ok.seen.bounds, ok.seen.anchors], [0, 1], "pill-only frame: one crown projection, no AABB scan");
+  // Quip visible too: one shared anchor; the quip's lazy bounds stay unread above the crown.
+  ok.quipCtrl.set("새 질문이 들어왔어요!");
+  ok.signals.effects(null, 0, 0);
+  assert.equal(typeof ok.seen.quip[0].projectedBounds, "function");
+  assert.equal(ok.seen.alert[1].above, 720 - 24 - 10, "pill stacks above the above-placed quip top");
+  assert.equal(ok.seen.alert[1].projectedBounds, null);
+  assert.deepEqual([ok.seen.bounds, ok.seen.anchors], [0, 2]);
+
+  const none = signalsHarness(null);
+  none.signals.effects(null, 0, 0);
+  assert.equal(none.seen.alert[0].headAnchor, null);
+  assert.equal(none.seen.alert[0].projectedBounds, pb);
+  assert.equal(none.seen.bounds, 1, "null anchor falls back to the projected bounds");
+  const bad = signalsHarness({ viewportX: NaN, viewportY: 3 });
+  bad.signals.effects(null, 0, 0);
+  assert.deepEqual([bad.seen.alert[0].projectedBounds, bad.seen.bounds], [pb, 1], "non-finite anchor falls back too");
 });

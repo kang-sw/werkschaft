@@ -133,7 +133,7 @@
         if (wd >= 0.5) { dx.push(Math.abs(p.x)); dz.push(p.z); }
       }
     });
-    const fallbackY = Math.max(0.12, (bustSpan || 0.27) * 0.8) * unit;
+    const fallbackY = Math.max(0.12, (Number.isFinite(bustSpan) && bustSpan > 0 ? bustSpan : 0.27) * 0.8) * unit;
     let y = fallbackY, z = 0, source = "fallback";
     if (ys.length >= 12) {
       // Skull column from the head bone's own (face/scalp) vertices.
