@@ -160,7 +160,7 @@ function landed(count, i) {
 }
 
 test('A: revealPanes restores the board only on a hidden->shown transition, never on a plain resize', () => {
-  assert.match(dashboardSrc, /if \(el\.wbScrollOwner && window\.WsBoardAnchor\) \{ if \(shown && !was\) window\.WsBoardAnchor\.restore\(\); \}/);
+  assert.match(dashboardSrc, /if \(el && el\.wbScrollOwner && window\.WsBoardAnchor\) \{ if \(shown && !was\) window\.WsBoardAnchor\.restore\(\); \}/);
   assert.doesNotMatch(dashboardSrc, /if \(shown && el\.wbScrollOwner && window\.WsBoardAnchor\)/);
 });
 

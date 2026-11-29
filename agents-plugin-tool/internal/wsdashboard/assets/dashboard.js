@@ -569,10 +569,9 @@
     if (typeof bootingPanes !== "undefined" && bootingPanes) return;
     syncFilePreview();
     PANES.forEach(function (id) {
-      var el = $(id), was = paneVisible[id];
-      var shown = visible(el);
+      var el = $(id), was = paneVisible[id], shown = visible(el);
       paneVisible[id] = shown;
-      if (el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was) window.WsBoardAnchor.restore(); } // resize: no snap
+      if (el && el.wbScrollOwner && window.WsBoardAnchor) { if (shown && !was) window.WsBoardAnchor.restore(); } // resize: no snap
       else if (el === convo) { if (shown && !was) ConvoScroll.revealed(); }
       else if (shown && Object.prototype.hasOwnProperty.call(paneScroll, id)) el.scrollTop = paneScroll[id];
     });

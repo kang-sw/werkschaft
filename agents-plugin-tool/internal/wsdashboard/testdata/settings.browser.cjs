@@ -295,7 +295,8 @@ const snapshot = '/api/config/snapshot';
           assert.equal((await promptReset).status(), 200);
           await pickSection('workflow');
 
-          // Verify >=1600px docked 340px rail contract (never 250px squished rail).
+          // Verify the >=1600px docked rail contract: the IDE shell docks the rail at its
+          // drag-resizable --rail-w (220-360px, default 280px), never a squished <220px rail.
           await page.setViewportSize({ width: 1680, height: 1050 });
           await page.locator('#railbtn').waitFor({ state: 'hidden' });
           const docked = await page.evaluate(() => {
@@ -303,11 +304,13 @@ const snapshot = '/api/config/snapshot';
             return {
               pos: getComputedStyle(rail).position,
               width: rail.getBoundingClientRect().width,
+              railW: parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--rail-w')),
               overflowX: document.documentElement.scrollWidth > window.innerWidth
             };
           });
           assert.equal(docked.pos, 'relative');
-          assert(docked.width >= 335, 'expected >=335px (340px) docked rail on 1680x1050, got ' + docked.width);
+          assert(docked.railW >= 220 && docked.railW <= 360, 'expected --rail-w within 220-360px, got ' + docked.railW);
+          assert(Math.abs(docked.width - docked.railW) <= 1, 'expected docked rail at --rail-w (' + docked.railW + 'px) on 1680x1050, got ' + docked.width);
           assert.equal(docked.overflowX, false);
           const wideStage = await frame().locator('[data-settings-view]').boundingBox();
           const modalBox = await page.locator('#workflow-settings > iframe').boundingBox();
@@ -426,7 +429,10 @@ const snapshot = '/api/config/snapshot';
     assert(!namespaces.includes('pi'));
     await ensureRailOpen();
     await page.locator('#gear').click();
-    for (const selector of ['[data-layout=split]', '[data-input=mod]', '[data-theme-set=dark]', '#glang', '#login-copy', 'a[href="/settings"]']) {
+    // The gear menu's layout group was retired (see "gearitems" in dashboard.tmpl); the
+    // motion group took its place, so pin that and the layout buttons' absence.
+    assert.equal(await page.locator('#gmenu [data-layout]').count(), 0, 'retired layout buttons are gone');
+    for (const selector of ['[data-extra-motion=on]', '[data-input=mod]', '[data-theme-set=dark]', '#glang', '#login-copy', 'a[href="/settings"]']) {
       assert(await page.locator('#gmenu ' + selector).isVisible(), selector);
     }
     await page.locator('#settings-close').click();
