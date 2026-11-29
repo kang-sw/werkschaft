@@ -138,7 +138,7 @@ check('tracker clip uses maximum directly', /\.tk\.tk-drawer\.open \.tk-dr-clip\
 check('tracker has no drawer drag CSS', /--tkext|\.tk-drawer\.drag/.test(css), false);
 check('tracker no longer loads or writes a height or wires handle drags', /drawer\.height|ui\.drh|drDrag|drSetHeight|drClamp/.test(render + mount + read('tracker.js')), false);
 check('dashboard no longer persists or drags a height', /\bdrH\b|\bDR_H\b|drClamp|drHeight|drDragged|drDrag|drSetH/.test(dash), false);
-var adapter = read('dashboard-tracker.js');
+var adapter = read('dashboard-tracker-palette.js');
 check('dashboard passes read-only maximum and composer boundary', /drawerHeight:\s*drMax,\s*drawerBoundary:\s*\$\("composer"\)/.test(adapter), true);
 process.stdout.write(bad.join('\n'));
 if (bad.length) process.exitCode = 1;

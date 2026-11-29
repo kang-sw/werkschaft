@@ -87,6 +87,8 @@ var dashboardScriptFiles = []string{
 	"dashboard-gitpage.js",
 	"dashboard-gitpage-wt.js",
 	"dashboard-tracker.js",
+	"dashboard-tracker-palette.js",
+	"dashboard-tracker-support.js",
 	"dashboard-selection.js",
 	"dashboard-stream.js",
 	"dashboard-daemon-confirm.js",
@@ -142,6 +144,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-avatar.js",
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
+	"dashboard-companion-messenger-resize.js",
 	"dashboard-companion-messenger.js",
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-stage-signals.js",
@@ -192,6 +195,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-voice.css",
 	"dashboard-jank.css",
 	"dashboard-compact.css",
+	"dashboard-compact-composer.css",
 }
 
 var trackerStyleFiles = []string{
@@ -639,7 +643,7 @@ func buildDashboardAssets(read func(name string) ([]byte, error)) (*dashboardAss
 	if tErr != nil {
 		return nil, tErr
 	}
-	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js"}, "\n")
+	mentionParts, mentionJoined, mErr := readNamedScriptParts(read, []string{"mention.js", "capsules.js", "md-parser.js", "md-editor.js", "ws-input.js", "dashboard-compact-composer.js"}, "\n")
 	if mErr != nil {
 		return nil, mErr
 	}

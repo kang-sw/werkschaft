@@ -1,8 +1,7 @@
   // --- the selection popover ---
   function supPop(c, open) {
     c.pop = open; c.pending = null;
-    c.popEl.hidden = !open;
-    c.chip.setAttribute("aria-expanded", String(open));
+    c.cc.setPickerOpen(open);
     if (!open) { c.popEl.innerHTML = ""; return; }
     c.q = ""; c.qi = -1;
     supDrawPop(c);
@@ -202,7 +201,7 @@
   doc.addEventListener("click", function (e) {
     Object.keys(supChats).forEach(function (id) {
       var c = supChats[id];
-      if (c.pop && !c.popEl.contains(e.target) && !c.chip.contains(e.target) && e.target.isConnected) supPop(c, false);
+      if (c.pop && !c.popEl.contains(e.target) && !c.chip.contains(e.target) && !c.cc.harnessBtn.contains(e.target) && e.target.isConnected) supPop(c, false);
     });
   });
 

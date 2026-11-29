@@ -248,5 +248,7 @@
   desktopUpdate();
   jankMenuMount();
   syncSpinnerPhases(doc);
+  // the compact Messenger embed shows the session composer as the v3 card
+  if (compact && window.WsCompactComposer) window.WsCompactComposer.adoptReal(doc);
   connect();
 })();
