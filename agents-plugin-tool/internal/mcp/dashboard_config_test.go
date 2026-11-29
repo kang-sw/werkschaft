@@ -117,12 +117,28 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 					}
 				}
 			}
-			// The companion tiers are global-only ((1792)=a): registered with
-			// wsconfig, and their description says so.
-			for _, tierKey := range []string{wsdashboard.CompanionBodyTierKey, wsdashboard.CompanionWorkTierKey} {
+			// All 17 companion keys are global-only: registered with wsconfig,
+			// and companion tier / soul descriptions state so explicitly.
+			for _, companionKey := range []string{
+				wsdashboard.CompanionEnabledKey, wsdashboard.CompanionModeKey, wsdashboard.CompanionDirectorKey,
+				wsdashboard.CompanionPackKey, wsdashboard.CompanionPresetKey,
+				wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey, wsdashboard.CompanionEyesKey,
+				wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
+				wsdashboard.CompanionAgentCooldownKey, wsdashboard.CompanionAgentHourlyCapKey,
+				wsdashboard.CompanionSourcesKey, wsdashboard.CompanionSoulKey, wsdashboard.CompanionSoulDirKey,
+				wsdashboard.CompanionBodyTierKey, wsdashboard.CompanionWorkTierKey,
+			} {
+				if !wsconfig.GlobalOnly(companionKey) {
+					t.Errorf("%s must be registered global-only in manifestGlobalOnlyKeys", companionKey)
+				}
+			}
+			for _, tierKey := range []string{wsdashboard.CompanionBodyTierKey, wsdashboard.CompanionWorkTierKey, wsdashboard.CompanionSoulKey, wsdashboard.CompanionSoulDirKey} {
 				tier, _ := declared.lookup(tierKey)
-				if !wsconfig.GlobalOnly(tierKey) || !strings.Contains(tier.Description, "Only the global value applies") || strings.Contains(strings.ToLower(tier.Description), "project") {
-					t.Errorf("%s must be global-only and say so: %q", tierKey, tier.Description)
+				if !strings.Contains(tier.Description, "Only the global value applies") {
+					t.Errorf("%s description must state that only the global value applies: %q", tierKey, tier.Description)
+				}
+				if (tierKey == wsdashboard.CompanionBodyTierKey || tierKey == wsdashboard.CompanionWorkTierKey) && strings.Contains(strings.ToLower(tier.Description), "project") {
+					t.Errorf("%s description must not mention project scope: %q", tierKey, tier.Description)
 				}
 			}
 			enabled, ok := declared.lookup(DashboardEnabledKey)

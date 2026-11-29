@@ -259,8 +259,9 @@ test("project rail target survives standalone scope traversal without becoming i
   assert.equal(shell.settingsScopeHref("project", unbound, () => "", remembered), "/settings?scope=project&target=project-a");
 });
 
-test("companion settings section supports ?section=companion, agent gating, disabled-but-editable packs, 2-step delete, empty-state, sources, and shell bridge", async () => {
+test("companion settings section supports ?section=companion, 3 sub-pages, agent gating, disabled-but-editable packs, WsHoldConfirm delete, empty-state, sources, and shell bridge", async () => {
   const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const holdConfirmSource = read("hold-confirm.js");
   const rowsSource = read("dashboard-settings-rows.js");
   const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
   const settingsSource = read("dashboard-settings.js");
@@ -274,6 +275,21 @@ test("companion settings section supports ?section=companion, agent gating, disa
   const flush = () => new Promise(resolve => setImmediate(resolve));
 
   const { doc, win, FakeEvent } = createFakeDOM();
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timers.delete(id); };
+  const flushTimers = () => {
+    for (const [id, t] of [...timers.entries()]) {
+      timers.delete(id);
+      t.fn();
+    }
+  };
+  const holdConfirm = btn => {
+    btn.dispatchEvent(new FakeEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 1 }));
+    flushTimers();
+    win.dispatchEvent(new FakeEvent("pointerup", { pointerId: 1, clientX: 50, clientY: 115 }));
+  };
   doc.createElementNS = (_ns, tag) => doc.createElement(tag);
   const origCreate = doc.createElement.bind(doc);
   doc.createElement = tag => {
@@ -366,6 +382,7 @@ test("companion settings section supports ?section=companion, agent gating, disa
   const ctx = vm.createContext({
     window: win, document: doc, location: new URL("http://localhost:19544/settings?scope=global&section=companion&frame=1"),
     URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
     fetch: async (reqUrl, opts = {}) => {
       const url = String(reqUrl);
       apiCalls.push({ url, method: opts.method || "GET", body: opts.body });
@@ -380,6 +397,9 @@ test("companion settings section supports ?section=companion, agent gating, disa
       }
       if (url === "/api/companion/packs") {
         return { ok: true, status: 200, json: async () => packsCatalog };
+      }
+      if (url === "/api/companion/soul") {
+        return { ok: true, status: 200, json: async () => ({ soulId: "default", pendingCount: 0, episodeCount: 0, persona: "", profile: "" }) };
       }
       if (url === "/api/companion/packs/studio-vrm/uninstall") {
         packsCatalog = { resolvedAuto: { packId: "" }, packs: [] };
@@ -412,6 +432,7 @@ test("companion settings section supports ?section=companion, agent gating, disa
       throw new Error("unexpected fetch " + url);
     }
   });
+  vm.runInContext(holdConfirmSource, ctx);
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
   vm.runInContext(companionSource, ctx);
@@ -419,11 +440,15 @@ test("companion settings section supports ?section=companion, agent gating, disa
   await flush();
   await flush();
 
-  // 1. ?section=companion deep-link selects Companion immediately, and companion_enabled=false keeps packs editable.
+  // 1. ?section=companion deep-link selects Companion immediately, hides scope/filter bar, and shows 3 left-rail sub-pages.
   const panel = content.querySelector("[data-companion-settings-panel]");
   assert.ok(panel, "?section=companion renders WsSettingsCompanion directly");
+  assert.equal(panel.dataset.subpage, "companion");
+  assert.equal(view.classList.contains("account-active"), true, "companion sub-page activates machine-wide chrome (hides scope/filter bar)");
+  assert.ok(sectionsNav.querySelector('[data-settings-section="companion"]'));
+  assert.ok(sectionsNav.querySelector('[data-settings-section="companion_avatars"]'));
+  assert.ok(sectionsNav.querySelector('[data-settings-section="companion_soul"]'));
   assert.ok(content.querySelector("[data-companion-disabled-banner]"), "companion_enabled=false shows disabled-but-editable banner");
-  assert.equal(content.querySelector("[data-companion-vrm-choose]").disabled, false, "VRM dropzone stays editable while companion is disabled");
 
   // 2. requires_companion_agent_director disables agent cooldown/hourly cap in rules mode and enables them in agent mode.
   const cooldownRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
@@ -438,16 +463,26 @@ test("companion settings section supports ?section=companion, agent gating, disa
   assert.ok(postedMessages.some(m => m.wsShell === "companion-stage-action" && m.action === "reset-size"));
   assert.ok(postedMessages.some(m => m.wsShell === "companion-stage-action" && m.action === "return-home"));
 
-  // 4. VRM-only companion settings has no legacy 2D wardrobe controls.
+  // 4. Switch to Avatars & Packs sub-page via left rail -> resets scrollTop, keeps VRM dropzone editable while disabled.
+  content.scrollTop = 240;
+  sectionsNav.querySelector('[data-settings-section="companion_avatars"]').click();
+  await flush();
+  await flush();
+  assert.equal(content.scrollTop, 0, "switching companion sub-pages resets content scrollTop to 0");
+  assert.equal(view.classList.contains("account-active"), true, "companion_avatars stays in machine-wide chrome");
+  assert.equal(content.querySelector("[data-companion-settings-panel]").dataset.subpage, "companion_avatars");
+  assert.equal(content.querySelector("[data-companion-vrm-choose]").disabled, false, "VRM dropzone stays editable while companion is disabled");
   assert.equal(content.querySelector("[data-companion-wardrobe-grid]"), null);
   assert.equal(content.querySelector("[data-companion-wardrobe-vrm-note]"), null);
 
-  // 5. Custom VRM pack uses inline 2-step delete confirmation and degrades cleanly to empty-state.
+  // 5. Custom VRM pack uses WsHoldConfirm (radial): short click does not uninstall; full hold degrades cleanly to empty-state.
   const delBtn = content.querySelector('[data-companion-pack-delete="studio-vrm"]');
-  assert.ok(delBtn, "installed VRM pack offers inline delete");
+  assert.ok(delBtn, "installed VRM pack offers hold-confirm delete");
+  assert.equal(delBtn.getAttribute("data-hold-mode"), "radial");
   delBtn.click();
-  assert.ok(content.querySelector('[data-companion-pack-confirm="studio-vrm"]'), "first click reveals inline 2-step confirmation");
-  content.querySelector('[data-companion-pack-confirm-yes="studio-vrm"]').click();
+  await flush();
+  assert.equal(apiCalls.some(c => c.url === "/api/companion/packs/studio-vrm/uninstall"), false, "short click must not uninstall");
+  holdConfirm(delBtn);
   await flush();
   await flush();
   assert.ok(apiCalls.some(c => c.url === "/api/companion/packs/studio-vrm/uninstall" && c.method === "POST"));
@@ -577,7 +612,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   win.WsSettingsExtension = {};
 
   const ctx = vm.createContext({
-    window: win, document: doc, location: new URL("http://localhost:19544/settings?scope=global&section=companion&frame=1"),
+    window: win, document: doc, location: new URL("http://localhost:19544/settings?scope=global&section=companion_avatars&frame=1"),
     URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
     fetch: async (reqUrl, opts = {}) => {
       const url = String(reqUrl);
@@ -592,6 +627,9 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
       }
       if (url === "/api/companion/packs") {
         return { ok: true, status: 200, json: async () => packsCatalog };
+      }
+      if (url === "/api/companion/soul") {
+        return { ok: true, status: 200, json: async () => ({ soulId: "default", pendingCount: 0, episodeCount: 0 }) };
       }
       if (url === "/api/companion/packs/alpha-vrm/uninstall") {
         packsCatalog = {
@@ -613,7 +651,6 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   await flush();
 
   content.querySelector('[data-companion-pack-delete="alpha-vrm"]').click();
-  content.querySelector('[data-companion-pack-confirm-yes="alpha-vrm"]').click();
   await flush();
   await flush();
 
@@ -652,9 +689,15 @@ function createFakeDOM() {
       this.isComposing = !!opts.isComposing;
       this.target = opts.target || null;
       this.relatedTarget = opts.relatedTarget || null;
+      this.button = opts.button !== undefined ? opts.button : 0;
+      this.isPrimary = opts.isPrimary !== undefined ? opts.isPrimary : true;
+      this.pointerId = opts.pointerId;
+      this.clientX = opts.clientX || 0;
+      this.clientY = opts.clientY || 0;
     }
     preventDefault() { this.defaultPrevented = true; }
     stopPropagation() { this.propagationStopped = true; }
+    stopImmediatePropagation() { this.propagationStopped = true; }
   }
   class FakeElement {
     constructor(tag, doc) {
@@ -664,13 +707,14 @@ function createFakeDOM() {
       this.children = [];
       this.attrs = {};
       this.dataset = {};
-      this.style = {};
+      this.style = { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } };
       this.listeners = {};
       this.hidden = false;
       this.disabled = false;
       this.readOnly = false;
       this.value = "";
       this.tabIndex = 0;
+      this.scrollTop = 0;
       this.classList = new FakeClassList(this);
       this._className = "";
       this._textContent = "";
@@ -844,6 +888,10 @@ function createFakeDOM() {
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) {
       if (this.listeners[type]) this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of (this.listeners[ev.type] || []).slice()) fn.call(this, ev);
+      return !ev.defaultPrevented;
     }
   };
   doc.documentElement = new FakeElement("html", doc);
@@ -857,6 +905,10 @@ function createFakeDOM() {
     addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
     removeEventListener(type, fn) {
       if (this.listeners[type]) this.listeners[type] = this.listeners[type].filter(f => f !== fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of (this.listeners[ev.type] || []).slice()) fn.call(this, ev);
+      return !ev.defaultPrevented;
     }
   };
   doc.defaultView = win;
@@ -1050,6 +1102,7 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
   const rowsSource = read("dashboard-settings-rows.js");
   const extract = fn => source.match(new RegExp(`\\n  function ${fn}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`))[0];
   const snippet = [
+    extract("isCompanionSection"),
     extract("enabledWhenMet"),
     extract("baseEditable"),
     extract("editable"),
@@ -1068,7 +1121,8 @@ test("agy subagent settings catalog, translations, enabled_when precedence, and 
     const content = opts.content || {querySelectorAll: () => []};
     const renderRow = opts.renderRow || (() => ({}));
     const matches = opts.matches || (() => true);
-    const core = vm.runInNewContext(snippet, { scope, selection, extension, snapshot });
+    const activeSection = opts.section || "agy";
+    const core = vm.runInNewContext(snippet, { scope, selection, extension, snapshot, activeSection });
     const rowsWin = { wsT: k => k };
     vm.runInNewContext(rowsSource, { window: rowsWin, document: {}, Map, Set });
     const rowsMod = rowsWin.WsSettingsRows.create({
@@ -1909,11 +1963,29 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   win.WsSettingsCatalog = catalog;
   win.WsSettingsExtension = {};
 
+  const holdConfirmSource = read("hold-confirm.js");
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timers.delete(id); };
+  const flushTimers = () => {
+    for (const [id, t] of [...timers.entries()]) {
+      timers.delete(id);
+      t.fn();
+    }
+  };
+  const holdConfirm = btn => {
+    btn.dispatchEvent(new FakeEvent("pointerdown", { button: 0, isPrimary: true, pointerId: 1 }));
+    flushTimers();
+    win.dispatchEvent(new FakeEvent("pointerup", { pointerId: 1, clientX: 50, clientY: 115 }));
+  };
+
   const ctx = vm.createContext({
     window: win,
     document: doc,
-    location: new URL("http://localhost:19544/settings?scope=global&section=companion&frame=1"),
-    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent, setTimeout,
+    location: new URL("http://localhost:19544/settings?scope=global&section=companion_soul&frame=1"),
+    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
     fetch: async (reqUrl, opts = {}) => {
       const url = String(reqUrl);
       calls.push({ url, method: opts.method || "GET", body: opts.body });
@@ -1993,6 +2065,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
       throw new Error("unexpected fetch " + url);
     }
   });
+  vm.runInContext(holdConfirmSource, ctx);
   vm.runInContext(rowsSource, ctx);
   vm.runInContext(tierMatrixSource, ctx);
   vm.runInContext(companionSource, ctx);
@@ -2001,24 +2074,30 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   await flush();
   await flush();
 
-  // 1. Memory group renders Soul tab with persona.md, profile.md, recent shards, and pending badge.
+  // 1. Memory group renders Soul tab with persona.md, profile.md, recent shards, pending badge, and left-rail .cnt badge.
   assert.ok(content.querySelector('[data-companion-group="memory"]'), "Memory / Soul group renders");
   assert.equal(content.querySelector('[data-companion-memory-pending-badge]')?.dataset.companionMemoryPendingBadge, "1");
+  const railSoulBtn = sectionsNav.querySelector('[data-settings-section="companion_soul"]');
+  assert.equal(railSoulBtn.querySelector(".cnt")?.textContent, "1", "left-rail companion_soul .cnt shows pendingApprovals");
+  assert.equal(content.querySelector('.krow[data-config-key="dashboard.companion_soul_dir"]'), null, "companion_soul_dir must not duplicate outside Sync & Backup tab");
   const personaEditor = content.querySelector('[data-companion-soul-editor="persona.md"]');
   const profileEditor = content.querySelector('[data-companion-soul-editor="profile.md"]');
   assert.ok(personaEditor && personaEditor.value.includes("# Mina"));
   assert.ok(profileEditor && profileEditor.value.includes("Prefers brief status notes."));
   assert.ok(content.querySelector("[data-companion-soul-shards]"), "recent Soul shards list renders");
 
-  // 1b. A customized persona shows its source and a Reset button; reset
-  // removes persona.md and the editor falls back to the inherited default.
+  // 1b. A customized persona shows its source and a WsHoldConfirm Reset button; short click does not reset, hold removes persona.md.
   assert.equal(content.querySelector("[data-companion-persona-source]")?.dataset.companionPersonaSource, "user");
   assert.equal(content.querySelector('[data-companion-soul-save="persona.md"]').disabled, false);
-  // While customized, the preset picks render but none is marked active.
   assert.ok(content.querySelector("[data-companion-persona-presets]"), "preset picker renders");
   assert.equal(content.querySelector('[data-companion-persona-preset="official-default"]').className.includes("active"), false);
   assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 3, "every preset renders a pick");
-  content.querySelector("[data-companion-persona-reset]").click();
+  const resetBtn = content.querySelector("[data-companion-persona-reset]");
+  assert.equal(resetBtn.getAttribute("data-hold-mode"), "bar", "persona reset uses bar WsHoldConfirm");
+  resetBtn.click();
+  await flush();
+  assert.equal(calls.some(c => c.url === "/api/companion/soul" && c.method === "POST"), false, "short click must not reset persona");
+  holdConfirm(resetBtn);
   await flush();
   await flush();
   await flush();
@@ -2061,15 +2140,17 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   assert.ok(content.querySelector('[data-companion-persona-preset="crisp-partner"]').className.includes("active"));
   assert.equal(content.querySelector('[data-companion-persona-preset="cheeky-imp"]').className.includes("active"), false);
 
-  // 2. Saving profile.md with suspicious email triggers scrubber hold_pending notice.
+  // 2. Saving profile.md with suspicious email triggers scrubber hold_pending notice and updates left-rail .cnt to 2.
   profileEditor.value = "Mail a@b.test";
   profileEditor.dispatchEvent(new FakeEvent("input"));
   content.querySelector('[data-companion-soul-save="profile.md"]').click();
   await flush();
   await flush();
+  await flush();
   assert.equal(content.querySelector("[data-companion-memory-feedback]")?.dataset.companionMemoryFeedback, "warn");
+  assert.equal(railSoulBtn.querySelector(".cnt")?.textContent, "2", "left-rail .cnt increments when scrubber holds a new pending item");
 
-  // 3. Switch to Approvals tab: edit & approve item 7, discard item 8.
+  // 3. Switch to Approvals tab: edit & approve item 7, hold-discard item 8 -> rail .cnt clears when 0.
   content.querySelector('[data-companion-memory-tab="approvals"]').click();
   await flush();
   await flush();
@@ -2082,13 +2163,20 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   await flush();
   await flush();
   assert.ok(calls.some(c => c.url === "/api/companion/memory/pending/7/approve" && c.body.includes("Prefers concise weekly recaps.")));
-  content.querySelector('[data-companion-pending-discard="8"]').click();
+  const discardBtn = content.querySelector('[data-companion-pending-discard="8"]');
+  assert.equal(discardBtn.getAttribute("data-hold-mode"), "bar", "pending discard uses bar WsHoldConfirm");
+  discardBtn.click();
+  await flush();
+  assert.equal(calls.some(c => c.url === "/api/companion/memory/pending/8/discard"), false, "short click must not discard pending item");
+  holdConfirm(discardBtn);
   await flush();
   await flush();
   assert.ok(calls.some(c => c.url === "/api/companion/memory/pending/8/discard"));
   assert.equal(content.querySelector("[data-companion-pending-list]"), null, "approval queue empties after approve & discard");
+  assert.equal(railSoulBtn.querySelector(".cnt").textContent, "", "left-rail .cnt clears when pendingApprovals reaches 0");
+  assert.equal(railSoulBtn.querySelector(".dot").classList.contains("none"), true, "left-rail .dot hides when pendingApprovals reaches 0");
 
-  // 4. Switch to Local Episodes tab: search FTS5 and prune.
+  // 4. Switch to Local Episodes tab: search FTS5 and radial hold-delete.
   content.querySelector('[data-companion-memory-tab="episodes"]').click();
   await flush();
   await flush();
@@ -2102,14 +2190,191 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   await flush();
   assert.ok(content.querySelector('[data-companion-episode-id="11"]'));
   assert.equal(content.querySelector('[data-companion-episode-id="12"]'), null, "FTS5 query filters episodes");
-  content.querySelector('[data-companion-episode-delete="11"]').click();
+  const epDelBtn = content.querySelector('[data-companion-episode-delete="11"]');
+  assert.equal(epDelBtn.getAttribute("data-hold-mode"), "radial", "episode delete uses radial WsHoldConfirm");
+  epDelBtn.click();
+  await flush();
+  assert.equal(calls.some(c => c.url === "/api/companion/memory/episodes/prune"), false, "short click must not delete episode");
+  holdConfirm(epDelBtn);
   await flush();
   await flush();
   assert.ok(calls.some(c => c.url === "/api/companion/memory/episodes/prune" && c.body.includes('"id":11')));
 
-  // 5. Switch to Sync & Backup tab: export & import controls render.
+  // 5. Switch to Sync & Backup tab: companion_soul_dir renders here exclusively, plus export & import controls.
   content.querySelector('[data-companion-memory-tab="sync"]').click();
   await flush();
+  assert.ok(content.querySelector('.krow[data-config-key="dashboard.companion_soul_dir"]'), "companion_soul_dir renders inside Sync & Backup tab");
   assert.ok(content.querySelector("[data-companion-soul-export]"));
   assert.ok(content.querySelector("[data-companion-soul-import]"));
+});
+
+test("companion 3 sub-pages stay editable and write to global scope from repo scope, hide scope/filter chrome, and bypass extension.submit", async () => {
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const rowsSource = read("dashboard-settings-rows.js");
+  const tierMatrixSource = read("dashboard-settings-tier-matrix.js");
+  const settingsSource = read("dashboard-settings.js");
+  const companionSource = [
+    "dashboard-settings-companion.js",
+    "dashboard-settings-companion-packs.js",
+    "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js",
+    "dashboard-settings-companion-memory-queue.js"
+  ].map(read).join("\n;\n");
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+
+  const { doc, win, FakeEvent } = createFakeDOM();
+  doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreate(tag);
+    if (tag === "select") el.add = opt => el.appendChild(opt);
+    return el;
+  };
+  class Option {
+    constructor(text, value, _defaultSelected, selected) {
+      const opt = origCreate("option");
+      opt.textContent = text;
+      opt.value = value;
+      opt.selected = !!selected;
+      return opt;
+    }
+  }
+
+  const view = doc.createElement("main");
+  view.setAttribute("data-settings-view", "1");
+  const search = doc.createElement("input");
+  search.setAttribute("data-settings-search", "1");
+  const count = doc.createElement("span");
+  count.setAttribute("data-settings-count", "1");
+  const targetDisplay = doc.createElement("div");
+  targetDisplay.setAttribute("data-settings-target-display", "1");
+  targetDisplay.append(doc.createElement("span"), doc.createElement("code"));
+  const precedence = doc.createElement("div");
+  precedence.setAttribute("data-settings-precedence", "1");
+  const sectionsNav = doc.createElement("nav");
+  sectionsNav.setAttribute("data-settings-sections", "1");
+  const filtersBar = doc.createElement("div");
+  filtersBar.setAttribute("data-settings-filters", "1");
+  const content = doc.createElement("div");
+  content.setAttribute("data-settings-content", "1");
+  view.append(search, count, targetDisplay, precedence, sectionsNav, filtersBar, content);
+  doc.body.appendChild(view);
+
+  const values = {
+    "workflow.lang": "en",
+    "dashboard.companion_enabled": true,
+    "dashboard.companion_director": "rules",
+    "dashboard.companion_agent_cooldown_seconds": 30,
+    "dashboard.companion_agent_hourly_cap": 20,
+    "dashboard.companion_pack": "studio-vrm",
+    "dashboard.companion_sources": "",
+    "dashboard.companion_soul": "default",
+    "dashboard.companion_soul_dir": ""
+  };
+  const makeEntry = key => {
+    const spec = catalog.find(s => s.key === key);
+    const isCompanion = key.startsWith("dashboard.companion");
+    const val = values[key];
+    return {
+      key,
+      value: val,
+      default: key === "dashboard.companion_enabled" ? false : (key === "dashboard.companion_director" ? "rules" : ""),
+      type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      // Simulate backend repo-scope snapshot where global-only companion keys arrive read-only!
+      editable: false,
+      disabled_reason: isCompanion ? "global_only" : "repo_read_only",
+      selectors: {},
+      layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
+    };
+  };
+
+  const configWrites = [];
+  const extensionSubmits = [];
+  win.window = win;
+  win.wsT = k => k;
+  win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
+  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+  win.WsShell = shell;
+  win.WsSettingsCatalog = catalog;
+  win.WsSettingsExtension = {
+    editable: () => false,
+    submit: async (...args) => { extensionSubmits.push(args); return true; }
+  };
+
+  const ctx = vm.createContext({
+    window: win, document: doc,
+    location: new URL("http://localhost:19544/settings?scope=repo&target=my-repo&section=companion&frame=1"),
+    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    fetch: async (reqUrl, opts = {}) => {
+      const url = String(reqUrl);
+      if (url.startsWith("/api/config/snapshot")) {
+        return { ok: true, status: 200, json: async () => ({ scope: "repo", target: "my-repo", context: { worktree: "", session: "" }, entries: Object.keys(values).map(makeEntry) }) };
+      }
+      if (url === "/api/config/set" || url === "/api/config/reset") {
+        const body = JSON.parse(opts.body);
+        configWrites.push({ op: url.endsWith("/reset") ? "reset" : "set", ...body });
+        values[body.key] = url.endsWith("/reset") ? "" : body.value;
+        return { ok: true, status: 200, json: async () => ({ entry: makeEntry(body.key) }) };
+      }
+      if (url === "/api/companion/packs") {
+        return { ok: true, status: 200, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [{ id: "studio-vrm", name: "Studio Avatar", renderer: "vrm", rev: "v1", origin: { kind: "local" } }] }) };
+      }
+      if (url === "/api/companion/soul") {
+        return { ok: true, status: 200, json: async () => ({ soulId: "default", persona: "# Test\n", personaSource: "user", profile: "hi", recentEntries: [], presets: [], pendingCount: 3, episodeCount: 0 }) };
+      }
+      throw new Error("unexpected fetch " + url);
+    }
+  });
+  vm.runInContext(rowsSource, ctx);
+  vm.runInContext(tierMatrixSource, ctx);
+  vm.runInContext(companionSource, ctx);
+  vm.runInContext(settingsSource, ctx);
+  await flush();
+  await flush();
+
+  // 1. Companion General opened from ?scope=repo: machine-wide mode active, no repo banner, controls editable & write to global scope!
+  assert.equal(view.classList.contains("account-active"), true, "companion hides top scope/filter chrome");
+  assert.equal(content.querySelector(".repo-banner"), null, "companion suppresses repo read-only banner");
+  const enabledRow = content.querySelector('.krow[data-config-key="dashboard.companion_enabled"]');
+  const enabledBtn = enabledRow && enabledRow.querySelector("button.tg");
+  assert.ok(enabledBtn && !enabledBtn.disabled, "companion_enabled stays editable from repo scope");
+  enabledBtn.click();
+  enabledRow.querySelector("form").dispatchEvent(new FakeEvent("submit"));
+  await flush();
+  assert.equal(extensionSubmits.length, 0, "companion writes must bypass repo extension.submit");
+  assert.equal(configWrites.length, 1);
+  assert.equal(configWrites[0].scope, "global", "companion write forces scope=global");
+  assert.equal(configWrites[0].target, "", "companion write clears non-global target");
+  assert.equal(configWrites[0].key, "dashboard.companion_enabled");
+
+  // 2. Left-rail companion_soul attention badge populated proactively via refreshAttention even while on companion General.
+  const soulNavBtn = sectionsNav.querySelector('[data-settings-section="companion_soul"]');
+  assert.equal(soulNavBtn.querySelector(".cnt").textContent, "3");
+
+  // 3. Switch to companion_avatars: scrollTop resets, VRM & source inputs stay enabled from repo scope.
+  content.scrollTop = 180;
+  sectionsNav.querySelector('[data-settings-section="companion_avatars"]').click();
+  await flush();
+  await flush();
+  assert.equal(content.scrollTop, 0);
+  assert.equal(view.classList.contains("account-active"), true);
+  assert.equal(content.querySelector("[data-companion-vrm-choose]").disabled, false);
+  assert.equal(content.querySelector("[data-companion-source-input]").disabled, false);
+  assert.equal(content.querySelector('[data-companion-pack-delete="studio-vrm"]').disabled, false);
+
+  // 4. Switch to companion_soul: scrollTop resets, Soul editor stays enabled from repo scope.
+  content.scrollTop = 90;
+  sectionsNav.querySelector('[data-settings-section="companion_soul"]').click();
+  await flush();
+  await flush();
+  assert.equal(content.scrollTop, 0);
+  assert.equal(view.classList.contains("account-active"), true);
+  assert.equal(content.querySelector('[data-companion-soul-editor="persona.md"]').readOnly, false);
+
+  // 5. Switch to a scoped section (workflow): exits machine-wide mode and restores repo read-only banner.
+  sectionsNav.querySelector('[data-settings-section="workflow"]').click();
+  await flush();
+  assert.equal(view.classList.contains("account-active"), false, "leaving companion restores scope/filter chrome");
+  assert.ok(content.querySelector(".repo-banner"), "repo read-only banner returns on scoped sections");
 });

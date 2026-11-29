@@ -19,12 +19,12 @@
     catalogError: "",
     sourceListings: new Map(), // source -> { loading, error, listing, expanded }
     updateStatus: new Map(),   // packId -> { state: "checking"|"up-to-date"|"update"|"error", source, rev, message }
-    pendingDeletePack: "",
-    pendingRemoveSource: "",
     vrmAutoActivate: true,
     vrmBusy: false,
+    packBusyId: "",
     vrmFeedback: null,    // { kind: "ok"|"err", text }
     sourceInput: "",
+    sourceBusy: "",
     sourceFeedback: null, // { kind: "ok"|"err", text }
     stageFeedback: "",
     advancedOpen: false,
@@ -40,6 +40,7 @@
     soulData: null,
     soulLoading: false,
     soulError: "",
+    attentionRequested: false,
     personaDraft: "",
     profileDraft: "",
     personaDirty: false,
@@ -48,13 +49,13 @@
     memoryFeedback: null,       // { kind: "ok"|"warn"|"err", text }
     pendingItems: null,
     pendingLoading: false,
+    pendingFailed: false,
     pendingDrafts: new Map(),   // id -> edited content
     pendingBusyId: 0,
     episodesData: null,         // { episodes, projects, total }
     episodesLoading: false,
     episodesQuery: "",
     episodesProject: "",
-    episodesPruneConfirm: false,
     episodesBusy: false,
     soulExporting: false,
     soulImporting: false,
@@ -170,6 +171,16 @@
     return section;
   }
 
+  function attachHoldConfirm(ctx, btn, opts) {
+    if (window.WsHoldConfirm && typeof window.WsHoldConfirm.attach === "function") {
+      var hint = ctx.tr("js.settings.account.hold_hint");
+      btn.title = btn.title ? btn.title + " · " + hint : hint;
+      window.WsHoldConfirm.attach(btn, opts);
+    } else if (opts && typeof opts.onConfirm === "function") {
+      btn.addEventListener("click", opts.onConfirm);
+    }
+  }
+
   function renderCoreGroup(ctx) {
     var visibleKeys = CORE_KEYS.filter(function (key) {
       var entry = ctx.byKey.get(key);
@@ -179,9 +190,7 @@
     var showStageReset = ctx.filter === "all" && (!ctx.searchTerm ||
       [ctx.tr("js.settings.companion.stage_reset.label"), ctx.tr("js.settings.companion.stage_reset.description"), "reset", "size", "home"]
         .join(" ").toLocaleLowerCase().includes(ctx.searchTerm));
-    // Companion Agents card (dashboard-settings-companion-agents.js).
-    var agentsCard = window.WsSettingsCompanionAgents ? window.WsSettingsCompanionAgents.render(ctx) : null;
-    if (!visibleKeys.length && !showStageReset && !agentsCard) return null;
+    if (!visibleKeys.length && !showStageReset) return null;
 
     var rawEnabled = effectiveValue(ctx, "dashboard.companion_enabled");
     var enabledVal = rawEnabled === true || rawEnabled === "true";
@@ -241,8 +250,29 @@
     }
 
     group.append(rowsWrap);
-    if (agentsCard) group.append(agentsCard);
     return group;
+  }
+
+  function attention() {
+    if (state.pendingItems !== null) return state.pendingItems.length;
+    return state.soulData && typeof state.soulData.pendingCount === "number" ? state.soulData.pendingCount : 0;
+  }
+
+  function refreshAttention(onUpdate) {
+    if (state.soulData || state.soulLoading || state.attentionRequested || typeof fetch !== "function") return;
+    state.attentionRequested = true;
+    fetchJson("/api/companion/soul").then(function (res) {
+      if (res.ok && res.data) {
+        state.soulData = res.data;
+        if (!state.personaDirty) state.personaDraft = res.data.persona || "";
+        if (!state.profileDirty) state.profileDraft = res.data.profile || "";
+        if (typeof onUpdate === "function") onUpdate();
+      } else {
+        state.attentionRequested = false;
+      }
+    }).catch(function () {
+      state.attentionRequested = false;
+    });
   }
 
   window.WsSettingsCompanionShared = {
@@ -256,27 +286,43 @@
     groupMatchesFilter: groupMatchesFilter,
     ensureCatalog: ensureCatalog,
     makeGroup: makeGroup,
-    splitTokens: splitTokens
+    splitTokens: splitTokens,
+    attachHoldConfirm: attachHoldConfirm
   };
 
   function render(options) {
-    var ctx = Object.assign({}, options, { byKey: entryMap(options.entries) });
-    ensureCatalog(ctx.rerender);
+    var section = options.section || "companion";
+    var ctx = Object.assign({}, options, { section: section, byKey: entryMap(options.entries) });
 
     var panel = ctx.el("div", "cs-panel");
     panel.dataset.companionSettingsPanel = "1";
+    panel.dataset.subpage = section;
 
     var packsMod = window.WsSettingsCompanionPacks;
     var soulMod = window.WsSettingsCompanionSoul;
     var sourcesMod = window.WsSettingsCompanionSources;
+    var groups = [];
 
-    var groups = [
-      renderCoreGroup(ctx),
-      packsMod ? packsMod.renderAvatarGroup(ctx) : null,
-      soulMod ? soulMod.renderMemoryGroup(ctx) : null,
-      sourcesMod ? sourcesMod.renderSourcesGroup(ctx) : null,
-      sourcesMod ? sourcesMod.renderAdvancedGroup(ctx) : null
-    ].filter(Boolean);
+    if (section === "companion") {
+      groups = [
+        renderCoreGroup(ctx),
+        window.WsSettingsCompanionAgents ? window.WsSettingsCompanionAgents.render(ctx) : null
+      ].filter(Boolean);
+    } else if (section === "companion_avatars") {
+      ensureCatalog(ctx.rerender);
+      var avatarNodes = packsMod ? packsMod.renderAvatarGroup(ctx) : null;
+      if (Array.isArray(avatarNodes)) groups.push(...avatarNodes.filter(Boolean));
+      else if (avatarNodes) groups.push(avatarNodes);
+      if (sourcesMod) {
+        var sourcesGroup = sourcesMod.renderSourcesGroup(ctx);
+        if (sourcesGroup) groups.push(sourcesGroup);
+        var advGroup = sourcesMod.renderAdvancedGroup(ctx);
+        if (advGroup) groups.push(advGroup);
+      }
+    } else if (section === "companion_soul") {
+      var memGroup = soulMod ? soulMod.renderMemoryGroup(ctx) : null;
+      if (memGroup) groups.push(memGroup);
+    }
 
     if (!groups.length) {
       return null;
@@ -287,15 +333,17 @@
 
   window.WsSettingsCompanion = {
     render: render,
+    attention: attention,
+    refreshAttention: refreshAttention,
     resetState: function () {
       state.catalog = null;
       state.catalogLoading = false;
       state.catalogError = "";
       state.sourceListings.clear();
       state.updateStatus.clear();
-      state.pendingDeletePack = "";
-      state.pendingRemoveSource = "";
       state.vrmFeedback = null;
+      state.packBusyId = "";
+      state.sourceBusy = "";
       state.sourceFeedback = null;
       state.stageFeedback = "";
       state.zipFile = null;
@@ -307,6 +355,7 @@
       state.soulData = null;
       state.soulLoading = false;
       state.soulError = "";
+      state.attentionRequested = false;
       state.personaDraft = "";
       state.profileDraft = "";
       state.personaDirty = false;
@@ -315,13 +364,13 @@
       state.memoryFeedback = null;
       state.pendingItems = null;
       state.pendingLoading = false;
+      state.pendingFailed = false;
       state.pendingDrafts.clear();
       state.pendingBusyId = 0;
       state.episodesData = null;
       state.episodesLoading = false;
       state.episodesQuery = "";
       state.episodesProject = "";
-      state.episodesPruneConfirm = false;
       state.episodesBusy = false;
       state.soulExporting = false;
       state.soulImporting = false;

@@ -726,6 +726,7 @@ test("companion settings section renders clean empty-state when companion_pack i
     return btn;
   };
   const renderOpts = () => ({
+    section: "companion_avatars",
     entries: makeEntries(),
     scope: "global",
     filter: "all",

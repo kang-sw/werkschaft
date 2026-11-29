@@ -35,12 +35,29 @@ function dom() {
           names.forEach(n => n && cur.add(n));
           el.className = [...cur].join(" ");
         },
+        remove(...names) {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          names.forEach(n => cur.delete(n));
+          el.className = [...cur].join(" ");
+        },
+        toggle(name, force) {
+          const cur = new Set(el.className.split(/\s+/).filter(Boolean));
+          const on = force === undefined ? !cur.has(name) : !!force;
+          if (on) cur.add(name); else cur.delete(name);
+          el.className = [...cur].join(" ");
+          return on;
+        },
         contains(n) { return el.className.split(/\s+/).includes(n); }
       },
+      isConnected: true,
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; } },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 32, bottom: 32, width: 32, height: 32 }; },
+      closest() { return null; },
       setAttribute(k, v) { this.attrs[k] = String(v); },
       getAttribute(k) { return Object.hasOwn(this.attrs, k) ? this.attrs[k] : null; },
       removeAttribute(k) { delete this.attrs[k]; },
       addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); },
       append(...items) { this.children.push(...items.filter(Boolean)); },
       prepend(...items) { this.children.unshift(...items.filter(Boolean)); },
       replaceChildren(...items) { this.children = items.filter(Boolean); },
@@ -56,11 +73,14 @@ function dom() {
   doc.createElement = element;
   doc.createElementNS = (_ns, tag) => element(tag);
   doc.querySelector = () => null;
+  doc.listeners = {};
+  doc.addEventListener = (type, fn) => { (doc.listeners[type] ||= []).push(fn); };
+  doc.removeEventListener = (type, fn) => { doc.listeners[type] = (doc.listeners[type] || []).filter(f => f !== fn); };
   return doc;
 }
 
 const fire = (target, type, event = {}) => {
-  for (const fn of target.listeners[type] || []) fn({ preventDefault() {}, ...event });
+  for (const fn of target.listeners[type] || []) fn({ preventDefault() {}, stopPropagation() {}, stopImmediatePropagation() {}, ...event });
 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const byData = (root, prop, val) => root.all().filter(c => val === undefined ? Object.hasOwn(c.dataset, prop) : c.dataset[prop] === val);
@@ -70,16 +90,19 @@ const catalogSpecs = JSON.parse(fs.readFileSync(path.join(__dirname, "assets", "
 const specMap = new Map(catalogSpecs.map(s => [s.key, s]));
 
 function setup({
+  section = "companion_avatars",
   rawSources = "",
   scope = "global",
   editable = true,
   pack = "auto",
   catalog = { resolvedAuto: { packId: "default" }, packs: [{ id: "default", name: "Default 2D", renderer: "2d", rev: "d1", builtin: true, source: "builtin" }] },
-  handler
+  handler,
+  submitConfig
 } = {}) {
   const doc = dom();
   const calls = [], configWrites = [], packsChangedCalls = [], stageActions = [];
   const state = {
+    section,
     rawSources,
     pack,
     editable,
@@ -97,12 +120,35 @@ function setup({
     return { ok: out.status >= 200 && out.status < 300, status: out.status, json: async () => out.body };
   };
 
-  const win = { innerWidth: 1200, innerHeight: 800, localStorage: { removeItem() {} } };
+  const winListeners = {};
+  const win = {
+    innerWidth: 1200, innerHeight: 800, localStorage: { removeItem() {} },
+    listeners: winListeners,
+    addEventListener(type, fn) { (winListeners[type] ||= []).push(fn); },
+    removeEventListener(type, fn) { winListeners[type] = (winListeners[type] || []).filter(f => f !== fn); }
+  };
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => { const id = nextTimerId++; timers.set(id, { fn, ms }); return id; };
+  const fakeClearTimeout = id => { timers.delete(id); };
+  const flushTimers = () => {
+    for (const [id, t] of [...timers.entries()]) {
+      timers.delete(id);
+      t.fn();
+    }
+  };
+  const holdConfirm = btn => {
+    fire(btn, "pointerdown", { button: 0, isPrimary: true, pointerId: 1 });
+    flushTimers();
+    fire(win, "pointerup", { pointerId: 1, clientX: 10, clientY: 10 });
+  };
   const context = vm.createContext({
     window: win, document: doc, URL, URLSearchParams, AbortController, fetch,
+    setTimeout: fakeSetTimeout, clearTimeout: fakeClearTimeout,
     Option: class { constructor(text, value, _ds, selected) { this.tagName = "OPTION"; this.textContent = text; this.value = value; this.selected = !!selected; } }
   });
   for (const file of [
+    "hold-confirm.js",
     "dashboard-settings-companion.js",
     "dashboard-settings-companion-packs.js",
     "dashboard-settings-companion-sources.js",
@@ -143,6 +189,7 @@ function setup({
 
   function render() {
     root = mod.render({
+      section: state.section,
       entries: makeEntries(),
       scope: state.scope,
       filter: "all",
@@ -157,6 +204,7 @@ function setup({
       renderKeyProvenance: () => ({ node: el("span"), drawer: null }),
       submitConfig: async (entry, action, value) => {
         configWrites.push({ key: entry.key, action, value });
+        if (submitConfig) return submitConfig(entry, action, value);
         if (entry.key === "dashboard.companion_sources") state.rawSources = action === "reset" ? "" : value;
         if (entry.key === "dashboard.companion_pack") state.pack = action === "reset" ? "auto" : value;
         return true;
@@ -170,8 +218,8 @@ function setup({
 
   render();
   return {
-    doc, mod, state, calls, configWrites, packsChangedCalls, stageActions,
-    render,
+    doc, win, mod, state, calls, configWrites, packsChangedCalls, stageActions,
+    render, holdConfirm,
     get root() { return root; }
   };
 }
@@ -213,12 +261,14 @@ test("add and remove sources validate https origins, enforce 16-source limit, an
   assert.equal(t.configWrites.length, writesBefore);
   assert.match(t.root.text(), /js\.settings\.companion\.sources\.invalid_url/);
 
-  // Removing a source requires inline 2-step confirmation.
+  // Removing a source uses WsHoldConfirm (radial): short click does not remove; full hold confirms.
   const rmBtn = byData(t.root, "companionSourceRemove", a)[0];
+  assert.equal(rmBtn.getAttribute("data-hold-mode"), "radial", "source remove uses radial WsHoldConfirm");
+  const writesBeforeRemove = t.configWrites.length;
   rmBtn.click();
-  const confirmYes = t.root.all().find(c => c.tagName === "BUTTON" && c.textContent === "js.settings.companion.packs.confirm");
-  assert.ok(confirmYes, "remove shows inline confirmation");
-  confirmYes.click();
+  await tick();
+  assert.equal(t.configWrites.length, writesBeforeRemove, "short click must not remove source");
+  t.holdConfirm(rmBtn);
   await tick();
   assert.deepEqual(t.configWrites.at(-1), { key: "dashboard.companion_sources", action: "set", value: `${b} https://example.invalid/c.git` });
 
@@ -321,9 +371,14 @@ test("each pack status maps cleanly to its badge or action button and install/un
   assert.equal(t.packsChangedCalls.length, 1);
   assert.equal(byData(t.root, "companionPackRow", "avail").length, 1);
 
-  // Inline 2-step delete uninstalls avail.
-  byData(t.root, "companionPackDelete", "avail")[0].click();
-  byData(t.root, "companionPackConfirmYes", "avail")[0].click();
+  // WsHoldConfirm (radial) uninstalls avail; short click does not fire.
+  const delBtn = byData(t.root, "companionPackDelete", "avail")[0];
+  assert.equal(delBtn.getAttribute("data-hold-mode"), "radial", "pack delete uses radial WsHoldConfirm");
+  const callsBeforeDel = t.calls.length;
+  delBtn.click();
+  await tick();
+  assert.equal(t.calls.length, callsBeforeDel, "short click must not uninstall pack");
+  t.holdConfirm(delBtn);
   await tick(); await tick();
   assert.equal(t.calls.at(-1).url, "/api/companion/packs/avail/uninstall");
   assert.equal(t.packsChangedCalls.length, 2);
@@ -583,4 +638,187 @@ test("companion disabled runs zero WebGL contexts and zero extra fetches", async
   await tick();
   assert.equal(disposeCalls, 1, "toggling companion_enabled=false disposes mounted stage");
   assert.equal(fetches.length, fetchesBeforeDisable, "disabling triggers no extra fetches");
+});
+
+test("uninstallPack enforces busy guard and surfaces error feedback when uninstall or submitConfig throws", async () => {
+  let resolveFirst;
+  let uninstallCalls = 0;
+  let throwSubmit = false;
+  const vrmCatalog = {
+    resolvedAuto: { packId: "fox" },
+    packs: [{ id: "fox", name: "Fox VRM", renderer: "vrm", rev: "v1" }]
+  };
+  const t = setup({
+    pack: "fox",
+    catalog: vrmCatalog,
+    handler: (url) => {
+      if (url.endsWith("/uninstall")) {
+        uninstallCalls++;
+        if (uninstallCalls === 1) {
+          return new Promise(resolve => { resolveFirst = resolve; });
+        }
+        return { status: 200, body: { resolvedAuto: { packId: "" }, packs: [] } };
+      }
+      return { status: 200, body: {} };
+    },
+    submitConfig: async () => {
+      if (throwSubmit) throw new Error("config write failed");
+      return true;
+    }
+  });
+  await tick();
+
+  // Start first uninstall; button becomes disabled and a second confirm is ignored while in flight.
+  const delBtn = byData(t.root, "companionPackDelete", "fox")[0];
+  t.holdConfirm(delBtn);
+  await tick();
+  assert.equal(uninstallCalls, 1);
+  const busyBtn = byData(t.root, "companionPackDelete", "fox")[0];
+  assert.equal(busyBtn.disabled, true, "delete button disabled while uninstall is in flight");
+  t.holdConfirm(busyBtn);
+  await tick();
+  assert.equal(uninstallCalls, 1, "busy guard blocks concurrent uninstall");
+
+  // Reject/error on submitConfig surfaces error feedback, still notifies stage of uninstall, and clears busy state cleanly.
+  throwSubmit = true;
+  resolveFirst({ status: 200, body: { resolvedAuto: { packId: "" }, packs: [] } });
+  await tick(); await tick(); await tick();
+  assert.equal(t.packsChangedCalls.length, 1, "stage notified of pack uninstall even when follow-up submitConfig fails");
+  assert.match(t.root.text(), /config write failed/, "thrown error surfaced as feedback");
+  assert.equal(t.win.WsSettingsCompanionShared.state.packBusyId, "", "busy flag cleared in finally");
+});
+
+test("removeSource guards concurrent calls and preserves cached sourceListings when submitConfig fails", async () => {
+  const src = "https://example.invalid/packs.git";
+  let rejectWrite = true;
+  const t = setup({
+    rawSources: src,
+    handler: (url) => {
+      if (url.endsWith("/sources/fetch")) {
+        return { status: 200, body: { listing: listing({ packs: [pack("p1", "available")] }) } };
+      }
+      return { status: 200, body: {} };
+    },
+    submitConfig: async () => {
+      if (rejectWrite) throw new Error("save blocked");
+      return true;
+    }
+  });
+  await tick();
+
+  // Populate cached sourceListings first.
+  byData(t.root, "companionSourceFetch", src)[0].click();
+  await tick(); await tick();
+  assert.ok(t.win.WsSettingsCompanionShared.state.sourceListings.has(src), "listing cached before remove");
+
+  // Failed removeSource keeps sourceListings intact, shows error feedback, and clears busy state.
+  const rmBtn = byData(t.root, "companionSourceRemove", src)[0];
+  t.holdConfirm(rmBtn);
+  await tick(); await tick();
+  assert.ok(t.win.WsSettingsCompanionShared.state.sourceListings.has(src), "failed submitConfig must not wipe cached listing");
+  assert.match(t.root.text(), /save blocked/, "source remove error surfaced");
+  assert.equal(t.win.WsSettingsCompanionShared.state.sourceBusy, "", "sourceBusy cleared in finally");
+
+  // Subsequent successful remove clears sourceListings.
+  rejectWrite = false;
+  t.holdConfirm(byData(t.root, "companionSourceRemove", src)[0]);
+  await tick(); await tick();
+  assert.equal(t.win.WsSettingsCompanionShared.state.sourceListings.has(src), false, "successful remove clears cached listing");
+});
+
+test("pending fetch failure preserves existing pendingItems and refreshAttention resets on failure for retry", async () => {
+  let soulAttempts = 0;
+  let pendingFails = false;
+  const t = setup({
+    section: "companion_soul",
+    handler: (url) => {
+      if (url === "/api/companion/soul") {
+        soulAttempts++;
+        if (soulAttempts === 1) return { status: 503, body: { error: "offline" } };
+        return { status: 200, body: { soulId: "default", persona: "hi", profile: "", pendingCount: 2, episodeCount: 0 } };
+      }
+      if (url.startsWith("/api/companion/memory/pending")) {
+        if (pendingFails) return { status: 500, body: { error: "boom" } };
+        return { status: 200, body: { items: [{ id: 1, content: "keep me", target: "profile.md" }] } };
+      }
+      return { status: 200, body: {} };
+    }
+  });
+  await tick();
+
+  // Reset shared state and probe attention: first failure resets attentionRequested so second probe retries and succeeds.
+  soulAttempts = 0;
+  t.mod.resetState();
+  let updates = 0;
+  t.mod.refreshAttention(() => { updates++; });
+  await tick(); await tick();
+  assert.equal(t.win.WsSettingsCompanionShared.state.attentionRequested, false, "failed probe resets attentionRequested");
+  assert.equal(updates, 0);
+  t.mod.refreshAttention(() => { updates++; });
+  await tick(); await tick();
+  assert.equal(updates, 1, "retry succeeds after transient probe failure");
+  assert.equal(t.mod.attention(), 2);
+
+  // Load pending items once, then fail a reload: prior pendingItems must be preserved.
+  const mq = t.win.WsSettingsCompanionMemoryQueue;
+  mq.loadPendingItems(() => {}, true, () => {});
+  await tick(); await tick();
+  assert.equal(t.win.WsSettingsCompanionShared.state.pendingItems.length, 1);
+  pendingFails = true;
+  mq.loadPendingItems(() => {}, true, () => {});
+  await tick(); await tick();
+  assert.equal(t.win.WsSettingsCompanionShared.state.pendingItems.length, 1, "transient fetch failure preserves prior pendingItems");
+  assert.equal(t.mod.attention(), 1, "attention count stays intact on failed refresh");
+});
+
+test("loadPendingItems first-load failure stops non-forced rerender loop and retries on force=true", async () => {
+  let pendingCalls = 0;
+  let shouldFail = true;
+  const t = setup({
+    section: "companion_soul",
+    handler: (url) => {
+      if (url === "/api/companion/soul") {
+        return { status: 200, body: { soulId: "default", persona: "hi", profile: "", pendingCount: 1, episodeCount: 0 } };
+      }
+      if (url.startsWith("/api/companion/memory/pending")) {
+        pendingCalls++;
+        if (shouldFail) return { status: 500, body: { error: "temporary failure" } };
+        return { status: 200, body: { items: [{ id: 7, content: "retry succeeded", target: "profile.md" }] } };
+      }
+      return { status: 200, body: {} };
+    }
+  });
+  await tick();
+
+  const mq = t.win.WsSettingsCompanionMemoryQueue;
+  const st = t.win.WsSettingsCompanionShared.state;
+  assert.equal(st.pendingItems, null);
+  assert.equal(st.pendingFailed, false);
+
+  // Simulate renderMemoryGroup's rerender calling loadPendingItems(..., false) after first-load error.
+  let rerenders = 0;
+  const rerender = () => {
+    rerenders++;
+    mq.loadPendingItems(rerender, false);
+  };
+  mq.loadPendingItems(rerender, false);
+  await tick(); await tick();
+  assert.equal(pendingCalls, 1, "first-load failure must not trigger an infinite fetch loop on rerender");
+  assert.equal(rerenders, 1, "rerender runs once without re-triggering fetch");
+  assert.equal(st.pendingItems, null, "pendingItems stays null after first-load failure");
+  assert.equal(st.pendingFailed, true, "pendingFailed recorded on failure");
+
+  // Another non-forced call still does not fire a second fetch.
+  mq.loadPendingItems(rerender, false);
+  await tick();
+  assert.equal(pendingCalls, 1, "non-forced call stays suppressed while pendingFailed is true");
+
+  // Explicit force=true (e.g. Refresh or tab switch) retries cleanly and clears pendingFailed.
+  shouldFail = false;
+  mq.loadPendingItems(() => {}, true);
+  await tick(); await tick();
+  assert.equal(pendingCalls, 2, "force=true retries after first-load failure");
+  assert.equal(st.pendingFailed, false, "pendingFailed cleared after successful retry");
+  assert.equal(st.pendingItems.length, 1);
+  assert.equal(st.pendingItems[0].id, 7);
 });

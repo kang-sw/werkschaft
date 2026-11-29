@@ -86,46 +86,41 @@ async function shot(page, name) {
     const sframe = page.frameLocator('#workflow-settings[open] > iframe');
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
-    await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
 
-    // Verify all 5 VRM-only groups, persona card, and zero horizontal overflow.
-    const state = await panel.evaluate(el => {
+    // Verify 3 left-rail sub-pages under Companion group label, hidden scope/filter chrome, and General sub-page.
+    const generalState = await sframe.locator('[data-settings-view]').evaluate(view => {
       const sc = document.querySelector('.scontent') || document.documentElement;
+      const el = view.querySelector('[data-companion-settings-panel]');
+      const navBtns = [...view.querySelectorAll('[data-settings-section^="companion"]')].map(b => b.dataset.settingsSection);
+      const grpLbl = view.querySelector('.snav-group-lbl[data-settings-nav-group="companion"]');
+      const prec = view.querySelector('[data-settings-precedence]');
+      const filters = view.querySelector('.filter-bar');
       const groups = [...el.querySelectorAll('[data-companion-group]')].map(g => g.dataset.companionGroup);
-      const personaText = el.querySelector('.cs-avatar-persona')?.textContent || '';
       const cooldownInput = el.querySelector('[data-config-key="dashboard.companion_agent_cooldown_seconds"] input');
       const capInput = el.querySelector('[data-config-key="dashboard.companion_agent_hourly_cap"] input');
       return {
+        subpage: el.dataset.subpage,
+        navBtns,
+        hasGrpLbl: !!grpLbl,
+        machineMode: view.classList.contains('account-active'),
+        precHidden: !prec || prec.hidden || getComputedStyle(prec).display === 'none',
+        filtersHidden: !filters || filters.hidden || getComputedStyle(filters).display === 'none',
         groups,
-        personaText,
-        wardrobeCount: el.querySelectorAll('[data-companion-wardrobe-grid]').length,
         cooldownDisabled: cooldownInput?.disabled,
         capDisabled: capInput?.disabled,
         overflow: sc.scrollWidth > sc.clientWidth + 1
       };
     });
-    assert.deepEqual(state.groups, ['core', 'avatar', 'memory', 'sources', 'advanced']);
-    assert.equal(state.wardrobeCount, 0, 'legacy 2D wardrobe grid is retired');
-    // Verify Memory / Soul drawer renders editors, scrubber approval flow, episodes, and sync tabs cleanly in Chromium.
-    await panel.locator('[data-companion-soul-editor="profile.md"]').waitFor();
-    await panel.locator('[data-companion-soul-editor="profile.md"]').fill('Contact dev@corp.example for weekly recap');
-    await panel.locator('[data-companion-soul-save="profile.md"]').click();
-    await panel.locator('[data-companion-memory-feedback="warn"]').waitFor();
-    await panel.locator('[data-companion-memory-tab="approvals"]').click();
-    await panel.locator('[data-companion-pending-list]').waitFor();
-    await panel.locator('[data-companion-pending-editor]').first().fill('Prefers concise weekly recaps.');
-    await panel.locator('[data-companion-pending-approve]').first().click();
-    await panel.locator('[data-companion-memory-feedback="ok"]').waitFor();
-    await panel.locator('[data-companion-memory-tab="episodes"]').click();
-    await panel.locator('[data-companion-episodes-search]').waitFor();
-    await panel.locator('[data-companion-memory-tab="sync"]').click();
-    await panel.locator('[data-companion-soul-export]').waitFor();
-    await panel.locator('[data-companion-memory-tab="soul"]').click();
-    assert.match(state.personaText, /Fixture Fox/);
-    assert.match(state.personaText, /short, upbeat lines/);
-    assert.equal(state.cooldownDisabled, true, 'cooldown gated when director=rules');
-    assert.equal(state.capDisabled, true, 'hourly cap gated when director=rules');
-    assert.equal(state.overflow, false, 'zero horizontal overflow in companion settings');
+    assert.equal(generalState.subpage, 'companion');
+    assert.deepEqual(generalState.navBtns, ['companion', 'companion_avatars', 'companion_soul']);
+    assert.equal(generalState.hasGrpLbl, true, 'Companion left-rail group label renders');
+    assert.equal(generalState.machineMode, true, 'Companion General uses machine-wide chrome');
+    assert.equal(generalState.precHidden, true, 'top scope precedence bar hidden on Companion General');
+    assert.equal(generalState.filtersHidden, true, 'top filter bar hidden on Companion General');
+    assert.ok(generalState.groups.includes('core'), 'core group renders on Companion General');
+    assert.equal(generalState.cooldownDisabled, true, 'cooldown gated when director=rules');
+    assert.equal(generalState.capDisabled, true, 'hourly cap gated when director=rules');
+    assert.equal(generalState.overflow, false, 'zero horizontal overflow on Companion General');
     await shot(page, 'companion-settings-dashboard');
 
     // Switch director to "agent" -> cooldown & hourly cap unlock -> write integer 45.
@@ -142,16 +137,69 @@ async function shot(page, name) {
     assert.ok(writes.some(w => w.scope === 'global' && w.key === 'dashboard.companion_agent_cooldown_seconds' && w.value === 45),
       'cooldown integer write recorded: ' + JSON.stringify(writes));
 
-    // Toggle companion_enabled OFF -> disabled-but-editable banner appears, while VRM dropzone & sources remain editable.
+    // Toggle companion_enabled OFF -> disabled-but-editable banner appears on General.
     const enabledRow = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow.locator('button[role="switch"]').click();
     await enabledRow.locator('button[type="submit"]').click();
     await panel.locator('[data-companion-disabled-banner]').waitFor();
     assert.equal(await panel.locator('[data-companion-status-pill]').getAttribute('data-companion-status-pill'), 'off');
+
+    // Switch to Avatars & Packs sub-page -> VRM hero, persona, no 2D wardrobe, dropzone & sources remain editable while disabled.
+    await sframe.locator('[data-settings-section="companion_avatars"]').click();
+    await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
+    const avatarState = await sframe.locator('[data-settings-view]').evaluate(view => {
+      const sc = document.querySelector('.scontent') || document.documentElement;
+      const el = view.querySelector('[data-companion-settings-panel]');
+      const groups = [...el.querySelectorAll('[data-companion-group]')].map(g => g.dataset.companionGroup);
+      const personaText = el.querySelector('.cs-avatar-persona')?.textContent || '';
+      return {
+        subpage: el.dataset.subpage,
+        machineMode: view.classList.contains('account-active'),
+        groups,
+        personaText,
+        wardrobeCount: el.querySelectorAll('[data-companion-wardrobe-grid]').length,
+        overflow: sc.scrollWidth > sc.clientWidth + 1
+      };
+    });
+    assert.equal(avatarState.subpage, 'companion_avatars');
+    assert.equal(avatarState.machineMode, true, 'Avatars & Packs stays in machine-wide chrome');
+    assert.deepEqual(avatarState.groups, ['avatar', 'sources', 'advanced']);
+    assert.equal(avatarState.wardrobeCount, 0, 'legacy 2D wardrobe grid is retired');
+    assert.match(avatarState.personaText, /Fixture Fox/);
+    assert.match(avatarState.personaText, /short, upbeat lines/);
+    assert.equal(avatarState.overflow, false, 'zero horizontal overflow on Avatars & Packs');
     assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), false, 'VRM upload stays editable when disabled');
     assert.equal(await panel.locator('[data-companion-source-input]').isDisabled(), false, 'Pack Sources stays editable when disabled');
 
-    // Re-enable companion so we can also verify quick-menu -> settings handoff and directed quip.
+    // Switch to Soul & Memory sub-page -> verify 4 tabs, consolidated companion_soul_dir, scrubber approval flow, and left-rail .cnt badge.
+    await sframe.locator('[data-settings-section="companion_soul"]').click();
+    await panel.locator('[data-companion-soul-editor="profile.md"]').waitFor();
+    assert.equal(await panel.locator('[data-config-key="dashboard.companion_soul_dir"]').count(), 0, 'companion_soul_dir hidden outside Sync & Backup');
+    await panel.locator('[data-companion-soul-editor="profile.md"]').fill('Contact dev@corp.example for weekly recap');
+    await panel.locator('[data-companion-soul-save="profile.md"]').click();
+    await panel.locator('[data-companion-memory-feedback="warn"]').waitFor();
+    await page.waitForTimeout(150);
+    assert.equal(await sframe.locator('[data-settings-section="companion_soul"] .cnt').textContent(), '1', 'left-rail companion_soul .cnt shows pending approval count');
+    await panel.locator('[data-companion-memory-tab="approvals"]').click();
+    await panel.locator('[data-companion-pending-list]').waitFor();
+    await panel.locator('[data-companion-pending-editor]').first().fill('Prefers concise weekly recaps.');
+    await panel.locator('[data-companion-pending-approve]').first().click();
+    await panel.locator('[data-companion-memory-feedback="ok"]').waitFor();
+    await page.waitForTimeout(150);
+    assert.equal(await sframe.locator('[data-settings-section="companion_soul"] .cnt').textContent(), '', 'left-rail companion_soul .cnt clears once approved');
+    await panel.locator('[data-companion-memory-tab="episodes"]').click();
+    await panel.locator('[data-companion-episodes-search]').waitFor();
+    await panel.locator('[data-companion-memory-tab="sync"]').click();
+    await panel.locator('[data-config-key="dashboard.companion_soul_dir"]').waitFor();
+    await panel.locator('[data-companion-soul-export]').waitFor();
+    const soulOverflow = await panel.evaluate(() => {
+      const sc = document.querySelector('.scontent') || document.documentElement;
+      return sc.scrollWidth > sc.clientWidth + 1;
+    });
+    assert.equal(soulOverflow, false, 'zero horizontal overflow on Soul & Memory');
+
+    // Switch back to Companion General and re-enable companion.
+    await sframe.locator('[data-settings-section="companion"]').click();
     const enabledRow2 = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow2.locator('button[role="switch"]').click();
     await enabledRow2.locator('button[type="submit"]').click();
@@ -160,6 +208,33 @@ async function shot(page, name) {
     // Close Dashboard Settings via close button.
     await sframe.locator('[data-settings-close]').click();
     await page.locator('#workflow-settings').waitFor({ state: 'hidden' });
+
+    // Open Settings from a non-global scope (project) directly at ?section=companion -> controls stay editable and write to global scope!
+    const writesBeforeNonGlobal = writes.length;
+    await page.goto(base + '/settings?scope=project&section=companion');
+    await settingsDialog.waitFor();
+    const sessFrame = page.frameLocator('#workflow-settings[open] > iframe');
+    const standaloneView = sessFrame.locator('[data-settings-view]');
+    await standaloneView.waitFor();
+    await sessFrame.locator('[data-companion-settings-panel]').waitFor();
+    assert.equal(await standaloneView.evaluate(el => el.classList.contains('account-active')), true, 'non-global scope URL hides scope/filter bar on Companion');
+    const sessDirectorRow = sessFrame.locator('[data-config-key="dashboard.companion_director"]');
+    assert.equal(await sessDirectorRow.locator('.seg button').nth(0).isDisabled(), false, 'Companion controls stay editable when opened from project scope');
+    await sessDirectorRow.locator('.seg button').nth(0).click();
+    await sessDirectorRow.locator('button[type="submit"]').click();
+    await page.waitForTimeout(250);
+    assert.ok(writes.slice(writesBeforeNonGlobal).some(w => w.scope === 'global' && w.target === '' && w.key === 'dashboard.companion_director' && w.value === 'rules'),
+      'Companion save from project scope writes to global scope: ' + JSON.stringify(writes.slice(writesBeforeNonGlobal)));
+    await sessFrame.locator('[data-settings-section="companion_avatars"]').click();
+    await sessFrame.locator('[data-companion-vrm-choose]').waitFor();
+    assert.equal(await sessFrame.locator('[data-companion-vrm-choose]').isDisabled(), false, 'Avatars & Packs stays editable from project scope');
+    await sessFrame.locator('[data-settings-section="companion_soul"]').click();
+    await sessFrame.locator('[data-companion-soul-editor="persona.md"]').waitFor();
+    assert.equal(await sessFrame.locator('[data-companion-soul-editor="persona.md"]').isEditable(), true, 'Soul & Memory stays editable from project scope');
+
+    // Return to live session to verify quick-menu -> settings handoff and directed quip.
+    await page.goto(base + '/s/livesession');
+    await page.frameLocator('.sframe.on').locator('#grid').waitFor();
 
     // Re-ensure companion stage is visible, then open quick menu and verify "Companion settings" opens Dashboard Settings.
     await page.evaluate(() => {

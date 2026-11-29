@@ -13,7 +13,7 @@ async function checkLayoutAndBorders(frame, label) {
   const metrics = await frame.locator('[data-companion-settings-panel]').evaluate(panel => {
     const sc = document.querySelector('.scontent') || document.documentElement;
     const borderViolations = [];
-    const selectors = ['.cs-group', '.cs-vrm-dropzone', '.cs-pack-row', '.cs-avatar-hero', '.cs-btn', '.cs-pill', '.cs-trust-notice', '.cs-source-item', '.cs-adv-card'];
+    const selectors = ['.cs-group', '.cs-vrm-dropzone', '.cs-pack-row', '.cs-avatar-hero', '.cs-btn', '.cs-ibtn', '.cs-sub-block', '.cs-pill', '.cs-trust-notice', '.cs-source-item', '.cs-adv-card'];
     for (const sel of selectors) {
       for (const el of panel.querySelectorAll(sel)) {
         const cs = getComputedStyle(el);
@@ -97,7 +97,7 @@ async function captureSettingsFull(page, frame, outPath) {
     await page.frameLocator('.sframe.on').locator('#grid').waitFor();
     await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
 
-    // Navigate directly to /settings?section=companion inside shell modal to test Shot 1 (Dark + VRM + inline 2-step delete + Pack Sources).
+    // Navigate to Companion Avatars & Packs inside shell modal to test Shot 1 (Dark + VRM + radial hold-delete + Pack Sources).
     await page.evaluate(() => {
       document.querySelector('[data-scope-entry="global"]')?.click();
     });
@@ -106,14 +106,16 @@ async function captureSettingsFull(page, frame, outPath) {
     await sframe.locator('[data-settings-section="companion"]').click();
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
+    await checkLayoutAndBorders(sframe, 'dark-general');
+
+    await sframe.locator('[data-settings-section="companion_avatars"]').click();
     await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
     assert.equal(await panel.locator('[data-companion-wardrobe-grid]').count(), 0, 'legacy 2D wardrobe grid is retired');
     assert.equal(await panel.locator('[data-companion-source-item]').count(), 2, 'Official + custom source rendered');
     assert.equal(await panel.locator('[data-companion-source-item="' + userSource + '"]').count(), 1);
+    assert.equal(await panel.locator('[data-companion-pack-delete="alt-vrm"]').getAttribute('data-hold-mode'), 'radial', 'pack delete uses radial WsHoldConfirm');
 
-    // Reveal inline 2-step delete state on alt-vrm (without actually deleting yet) and browse Official source.
-    await panel.locator('[data-companion-pack-delete="alt-vrm"]').click();
-    await panel.locator('[data-companion-pack-confirm="alt-vrm"]').waitFor();
+    // Browse Official source and verify borderless tonal layout.
     await panel.locator('[data-companion-source-fetch="official"]').click();
     await panel.locator('[data-companion-source-item="official"] .cs-source-catalog').waitFor();
     await page.waitForTimeout(150);
@@ -123,8 +125,7 @@ async function captureSettingsFull(page, frame, outPath) {
       await captureSettingsFull(page, sframe, path.join(qaShots, '01-companion-settings-dark-vrm.png'));
     }
 
-    // Dismiss inline delete confirmation before switching to Light theme for Shot 2.
-    await panel.locator('[data-companion-pack-confirm="alt-vrm"] button').nth(1).click();
+    // Switch to Light theme for Shot 2 (and verify Soul & Memory borderless layout too).
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'light');
       const frame = document.querySelector('#workflow-settings[open] > iframe');
@@ -136,9 +137,12 @@ async function captureSettingsFull(page, frame, outPath) {
     if (qaShots) {
       await captureSettingsFull(page, sframe, path.join(qaShots, '02-companion-settings-light.png'));
     }
+    await sframe.locator('[data-settings-section="companion_soul"]').click();
+    await panel.locator('[data-companion-soul-editor="persona.md"]').waitFor();
+    await checkLayoutAndBorders(sframe, 'light-soul');
 
-    // Shot 3: Switch back to dark, disable companion (companion_enabled=false),
-    // verify disabled-but-editable banner + open Advanced .zip accordion.
+    // Shot 3: Switch back to dark, disable companion on General (companion_enabled=false),
+    // verify disabled-but-editable banner, then verify VRM dropzone + Advanced .zip accordion stay editable on Avatars & Packs.
     await page.evaluate(() => {
       document.documentElement.setAttribute('data-theme', 'dark');
       const frame = document.querySelector('#workflow-settings[open] > iframe');
@@ -146,13 +150,15 @@ async function captureSettingsFull(page, frame, outPath) {
     });
     await sframe.locator('html[data-theme="dark"]').waitFor();
 
+    await sframe.locator('[data-settings-section="companion"]').click();
     const enabledRow = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow.locator('button[role="switch"]').click();
     await enabledRow.locator('button[type="submit"]').click();
     await panel.locator('[data-companion-disabled-banner]').waitFor();
     assert.equal(await panel.locator('[data-companion-status-pill]').getAttribute('data-companion-status-pill'), 'off');
-    assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), false, 'VRM dropzone remains editable when disabled');
 
+    await sframe.locator('[data-settings-section="companion_avatars"]').click();
+    assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), false, 'VRM dropzone remains editable when disabled');
     await panel.locator('[data-companion-advanced-toggle]').click();
     await panel.locator('[data-companion-zip-choose]').waitFor();
     await page.waitForTimeout(150);
@@ -161,7 +167,8 @@ async function captureSettingsFull(page, frame, outPath) {
       await captureSettingsFull(page, sframe, path.join(qaShots, '03-companion-settings-disabled.png'));
     }
 
-    // Shot 4: Re-enable companion on VRM pack, close modal, open via companion gear button on shell -> verify /settings?section=companion handoff.
+    // Shot 4: Re-enable companion on General, close modal, open via companion gear button on shell -> verify /settings?section=companion handoff.
+    await sframe.locator('[data-settings-section="companion"]').click();
     const enabledRow2 = panel.locator('[data-config-key="dashboard.companion_enabled"]');
     await enabledRow2.locator('button[role="switch"]').click();
     await enabledRow2.locator('button[type="submit"]').click();

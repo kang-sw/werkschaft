@@ -95,13 +95,13 @@ async function captureSettingsFull(page, frame, outPath) {
       await page.screenshot({ path: path.join(qaShots, 'empty-state-shell-dark.png') });
     }
 
-    // Open Dashboard Settings -> Companion and verify clean VRM-only empty state in Dark & Light themes.
+    // Open Dashboard Settings -> Companion -> Avatars & Packs and verify clean VRM-only empty state in Dark & Light themes.
     await page.evaluate(() => {
       document.querySelector('[data-scope-entry="global"]')?.click();
     });
     await page.locator('#workflow-settings[open]').waitFor();
     const sframe = page.frameLocator('#workflow-settings[open] > iframe');
-    await sframe.locator('[data-settings-section="companion"]').click();
+    await sframe.locator('[data-settings-section="companion_avatars"]').click();
     const panel = sframe.locator('[data-companion-settings-panel]');
     await panel.waitFor();
     await panel.locator('[data-companion-avatar-hero]').waitFor();

@@ -5,24 +5,29 @@
   var state = S.state;
   var fetchJson = S.fetchJson;
   var extractErrorMessage = S.extractErrorMessage;
+  var attachHoldConfirm = S.attachHoldConfirm;
 
-  function loadPendingItems(rerender, force) {
-    if (!force && (state.pendingItems !== null || state.pendingLoading)) return;
+  function loadPendingItems(rerender, force, onAttentionChange) {
+    if (!force && (state.pendingItems !== null || state.pendingLoading || state.pendingFailed)) return;
     state.pendingLoading = true;
+    state.pendingFailed = false;
     var activeSoulId = (state.soulData && state.soulData.soulId) ? String(state.soulData.soulId) : "";
     var url = "/api/companion/memory/pending" + (activeSoulId ? "?soul=" + encodeURIComponent(activeSoulId) : "");
     fetchJson(url).then(function (res) {
       state.pendingLoading = false;
       if (res.ok && res.data && Array.isArray(res.data.items)) {
         state.pendingItems = res.data.items;
+        state.pendingFailed = false;
         if (state.soulData) state.soulData.pendingCount = res.data.items.length;
       } else {
-        state.pendingItems = [];
+        state.pendingFailed = true;
       }
+      if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     }).catch(function () {
       state.pendingLoading = false;
-      state.pendingItems = [];
+      state.pendingFailed = true;
+      if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     });
   }
@@ -105,9 +110,9 @@
             if (res.ok) {
               state.pendingDrafts.delete(it.id);
               state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.approved_ok") };
-              loadPendingItems(ctx.rerender, true);
+              loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
               if (window.WsSettingsCompanionSoul) {
-                window.WsSettingsCompanionSoul.loadSoulState(soulKey, ctx.rerender, true);
+                window.WsSettingsCompanionSoul.loadSoulState(soulKey, ctx.rerender, true, ctx.onAttentionChange);
               }
             } else {
               state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
@@ -122,31 +127,37 @@
         approveBtn.disabled = !canManageMemory || state.pendingBusyId === it.id;
         approveBtn.dataset.companionPendingApprove = String(it.id);
 
-        var discardBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.memory.discard"), async function () {
-          if (!canManageMemory || state.pendingBusyId) return;
-          state.pendingBusyId = it.id;
-          state.memoryFeedback = null;
-          ctx.rerender();
-          try {
-            var res = await fetchJson("/api/companion/memory/pending/" + encodeURIComponent(it.id) + "/discard", {
-              method: "POST"
-            });
-            if (res.ok) {
-              state.pendingDrafts.delete(it.id);
-              state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.discarded_ok") };
-              loadPendingItems(ctx.rerender, true);
-            } else {
-              state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
-            }
-          } catch (e) {
-            state.memoryFeedback = { kind: "err", text: ctx.tr("js.settings.error.config_error") };
-          } finally {
-            state.pendingBusyId = 0;
-            ctx.rerender();
-          }
-        });
+        var discardLabel = ctx.tr("js.settings.companion.memory.discard");
+        var discardBtn = ctx.button("cs-btn sm danger", discardLabel);
+        discardBtn.title = discardLabel;
         discardBtn.disabled = !canManageMemory || state.pendingBusyId === it.id;
         discardBtn.dataset.companionPendingDiscard = String(it.id);
+        attachHoldConfirm(ctx, discardBtn, {
+          mode: "bar",
+          onConfirm: async function () {
+            if (!canManageMemory || state.pendingBusyId) return;
+            state.pendingBusyId = it.id;
+            state.memoryFeedback = null;
+            ctx.rerender();
+            try {
+              var res = await fetchJson("/api/companion/memory/pending/" + encodeURIComponent(it.id) + "/discard", {
+                method: "POST"
+              });
+              if (res.ok) {
+                state.pendingDrafts.delete(it.id);
+                state.memoryFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.memory.discarded_ok") };
+                loadPendingItems(ctx.rerender, true, ctx.onAttentionChange);
+              } else {
+                state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
+              }
+            } catch (e) {
+              state.memoryFeedback = { kind: "err", text: ctx.tr("js.settings.error.config_error") };
+            } finally {
+              state.pendingBusyId = 0;
+              ctx.rerender();
+            }
+          }
+        });
 
         actions.append(approveBtn, discardBtn);
         card.append(meta, ta, actions);
@@ -184,7 +195,6 @@
     projSel.value = state.episodesProject;
     projSel.addEventListener("change", function () {
       state.episodesProject = projSel.value;
-      state.episodesPruneConfirm = false;
       loadEpisodes(ctx.rerender, true);
       ctx.rerender();
     });
@@ -223,30 +233,38 @@
           meta.append(ctx.el("span", "cs-mem-tag", "#" + tag));
         }
         if (item.createdAt) meta.append(ctx.el("span", "cs-mem-time mono", item.createdAt));
-        var delBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.memory.episodes_delete"), async function () {
-          if (!canManageMemory || state.episodesBusy) return;
-          state.episodesBusy = true;
-          ctx.rerender();
-          try {
-            var res = await fetchJson("/api/companion/memory/episodes/prune", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ id: item.id })
-            });
-            if (res.ok) {
-              loadEpisodes(ctx.rerender, true);
-            } else {
-              state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
-            }
-          } catch (e) {
-            state.memoryFeedback = { kind: "err", text: ctx.tr("js.settings.error.config_error") };
-          } finally {
-            state.episodesBusy = false;
-            ctx.rerender();
-          }
-        });
+        var delLabel = ctx.tr("js.settings.companion.memory.episodes_delete");
+        var delBtn = ctx.button("cs-ibtn danger", "");
+        delBtn.append(ctx.svgIcon("i-trash"));
+        delBtn.title = delLabel;
+        delBtn.setAttribute("aria-label", delLabel);
         delBtn.disabled = !canManageMemory || state.episodesBusy;
         delBtn.dataset.companionEpisodeDelete = String(item.id);
+        attachHoldConfirm(ctx, delBtn, {
+          mode: "radial",
+          onConfirm: async function () {
+            if (!canManageMemory || state.episodesBusy) return;
+            state.episodesBusy = true;
+            ctx.rerender();
+            try {
+              var res = await fetchJson("/api/companion/memory/episodes/prune", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: item.id })
+              });
+              if (res.ok) {
+                loadEpisodes(ctx.rerender, true);
+              } else {
+                state.memoryFeedback = { kind: "err", text: extractErrorMessage(res, ctx.tr("js.settings.error.config_error")) };
+              }
+            } catch (e) {
+              state.memoryFeedback = { kind: "err", text: ctx.tr("js.settings.error.config_error") };
+            } finally {
+              state.episodesBusy = false;
+              ctx.rerender();
+            }
+          }
+        });
         top.append(meta, delBtn);
         li.append(top, ctx.el("div", "cs-mem-item-body", item.summary || ""));
         list.append(li);
@@ -254,21 +272,18 @@
     }
     wrap.append(list);
 
-    // 2-step inline prune action
+    // Hold-to-confirm bulk prune action
     var footer = ctx.el("div", "cs-pack-actions");
-    if (!state.episodesPruneConfirm) {
-      var pruneBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.memory.episodes_prune_all"), function () {
-        state.episodesPruneConfirm = true;
-        ctx.rerender();
-      });
-      pruneBtn.disabled = !canManageMemory || state.episodesBusy;
-      pruneBtn.dataset.companionEpisodesPrune = "1";
-      footer.append(pruneBtn);
-    } else {
-      var confirmBtn = ctx.button("cs-btn sm danger", ctx.tr("js.settings.companion.memory.episodes_prune_confirm"), async function () {
+    var pruneLabel = ctx.tr("js.settings.companion.memory.episodes_prune_all");
+    var pruneBtn = ctx.button("cs-btn sm danger", pruneLabel);
+    pruneBtn.title = pruneLabel;
+    pruneBtn.disabled = !canManageMemory || state.episodesBusy;
+    pruneBtn.dataset.companionEpisodesPrune = "1";
+    attachHoldConfirm(ctx, pruneBtn, {
+      mode: "bar",
+      onConfirm: async function () {
         if (!canManageMemory || state.episodesBusy) return;
         state.episodesBusy = true;
-        state.episodesPruneConfirm = false;
         ctx.rerender();
         try {
           var payload = state.episodesProject ? { project: state.episodesProject } : { all: true };
@@ -289,14 +304,9 @@
           state.episodesBusy = false;
           ctx.rerender();
         }
-      });
-      confirmBtn.dataset.companionEpisodesPruneConfirm = "1";
-      var cancelBtn = ctx.button("cs-btn sm", ctx.tr("js.settings.companion.packs.cancel"), function () {
-        state.episodesPruneConfirm = false;
-        ctx.rerender();
-      });
-      footer.append(confirmBtn, cancelBtn);
-    }
+      }
+    });
+    footer.append(pruneBtn);
     wrap.append(footer);
     return wrap;
   }

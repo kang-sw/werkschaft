@@ -25,48 +25,28 @@ var wsSettingsChoiceLabels = {
   if (modal) document.documentElement.setAttribute("data-settings-modal", "");
 
   var scopes = ["builtin", "synced", "global", "repo", "project", "session"];
-  var sections = ["workflow", "agents", "tier_routing", "account", "voice", "compaction", "adapters", "companion", "profiles", "prompts"];
+  var sections = ["workflow", "agents", "tier_routing", "account", "voice", "compaction", "adapters", "companion", "companion_avatars", "companion_soul", "profiles", "prompts"];
   var adapters = ["claude", "agy", "dashboard"];
-  var filterLabels = {
-    all: "js.settings.filter.all",
-    overridden: "js.settings.filter.overridden",
-    shadowed: "js.settings.filter.shadowed",
-    editable: "js.settings.filter.editable"
-  };
-  var scopeLabels = {
-    builtin: "js.settings.scope.builtin",
-    synced: "js.settings.scope.synced",
-    global: "js.settings.scope.global",
-    repo: "js.settings.scope.repo",
-    project: "js.settings.scope.project",
-    session: "js.settings.scope.session"
-  };
+  function isCompanionSection(name) {
+    return name === "companion" || name === "companion_avatars" || name === "companion_soul";
+  }
+  function isMachineSection(name) {
+    return name === "account" || name === "voice" || isCompanionSection(name);
+  }
+  var filterLabels = {all: "js.settings.filter.all", overridden: "js.settings.filter.overridden", shadowed: "js.settings.filter.shadowed", editable: "js.settings.filter.editable"};
+  var scopeLabels = {builtin: "js.settings.scope.builtin", synced: "js.settings.scope.synced", global: "js.settings.scope.global", repo: "js.settings.scope.repo", project: "js.settings.scope.project", session: "js.settings.scope.session"};
   var sectionLabels = {
-    workflow: "js.settings.section.workflow",
-    agents: "js.settings.section.agents",
-    tier_routing: "js.settings.section.tier_routing",
-    account: "js.settings.section.account",
-    voice: "js.settings.section.voice",
-    compaction: "js.settings.section.compaction",
-    adapters: "js.settings.section.adapters",
-    companion: "js.settings.section.companion",
-    profiles: "js.settings.section.profiles",
-    prompts: "js.settings.section.prompts",
-    claude: "js.settings.section.claude",
-    agy: "js.settings.section.agy",
-    dashboard: "js.settings.section.dashboard"
+    workflow: "js.settings.section.workflow", agents: "js.settings.section.agents", tier_routing: "js.settings.section.tier_routing",
+    account: "js.settings.section.account", voice: "js.settings.section.voice", compaction: "js.settings.section.compaction",
+    adapters: "js.settings.section.adapters", companion: "js.settings.section.companion", companion_avatars: "js.settings.section.companion_avatars",
+    companion_soul: "js.settings.section.companion_soul", profiles: "js.settings.section.profiles", prompts: "js.settings.section.prompts",
+    claude: "js.settings.section.claude", agy: "js.settings.section.agy", dashboard: "js.settings.section.dashboard"
   };
   var sectionNotes = {
-    workflow: "js.settings.section_note.workflow",
-    agents: "js.settings.section_note.agents",
-    tier_routing: "js.settings.section_note.tier_routing",
-    account: "js.settings.section_note.account",
-    voice: "js.settings.section_note.voice",
-    compaction: "js.settings.section_note.compaction",
-    adapters: "js.settings.section_note.adapters",
-    companion: "js.settings.section_note.companion",
-    profiles: "js.settings.section_note.profiles",
-    prompts: "js.settings.section_note.prompts"
+    workflow: "js.settings.section_note.workflow", agents: "js.settings.section_note.agents", tier_routing: "js.settings.section_note.tier_routing",
+    account: "js.settings.section_note.account", voice: "js.settings.section_note.voice", compaction: "js.settings.section_note.compaction",
+    adapters: "js.settings.section_note.adapters", companion: "js.settings.section_note.companion", companion_avatars: "js.settings.section_note.companion_avatars",
+    companion_soul: "js.settings.section_note.companion_soul", profiles: "js.settings.section_note.profiles", prompts: "js.settings.section_note.prompts"
   };
   var scope = query.get("scope") || "global";
   var selection = {
@@ -413,23 +393,23 @@ var wsSettingsChoiceLabels = {
 
   function renderHeader() {
     var display = view.querySelector("[data-settings-target-display]");
-    var accountActive = activeSection === "account" || activeSection === "voice";
-    view.classList.toggle("account-active", accountActive);
-    display.className = "scope-target-pill" + (accountActive ? " scope-machine" : scopes.includes(scope) ? " scope-" + scope : "");
+    var machineActive = isMachineSection(activeSection);
+    view.classList.toggle("account-active", machineActive);
+    display.className = "scope-target-pill" + (machineActive ? " scope-machine" : scopes.includes(scope) ? " scope-" + scope : "");
     var label = display.querySelector("span");
     var machine = display.querySelector(".i");
-    label.textContent = accountActive ? tr("js.settings.account.machine_target") : scopeName(scope);
-    if (accountActive && !machine) display.prepend(svgIcon("i-hosted"));
-    if (!accountActive && machine) machine.remove();
+    label.textContent = machineActive ? tr("js.settings.account.machine_target") : scopeName(scope);
+    if (machineActive && !machine) display.prepend(svgIcon("i-hosted"));
+    if (!machineActive && machine) machine.remove();
     var path = display.querySelector("code");
-    path.textContent = accountActive ? "" : snapshot && snapshot.path || (scope === "session" ? selection.target : "");
+    path.textContent = machineActive ? "" : snapshot && snapshot.path || (scope === "session" ? selection.target : "");
     path.title = path.textContent;
     path.hidden = !path.textContent;
     var strip = view.querySelector("[data-settings-precedence]");
     var filters = search.closest(".filter-bar");
-    if (filters) filters.hidden = accountActive;
-    strip.hidden = accountActive;
-    if (accountActive) {
+    if (filters) filters.hidden = machineActive;
+    strip.hidden = machineActive;
+    if (machineActive) {
       strip.replaceChildren();
       return;
     }
@@ -458,6 +438,9 @@ var wsSettingsChoiceLabels = {
   }
 
   function baseEditable(entry) {
+    if (isCompanionSection(activeSection)) {
+      return entry.editable || entry.disabled_reason === "global_only" || entry.disabled_reason === "builtin_read_only" || entry.disabled_reason === "repo_read_only";
+    }
     if (scope === "repo") {
       return entry.editable && !!extension.editable && extension.editable(entry, selection) === true;
     }
@@ -465,7 +448,7 @@ var wsSettingsChoiceLabels = {
   }
 
   function editable(entry, spec) {
-    if (spec.control === "profile" || scope === "builtin") return false;
+    if (spec.control === "profile" || (!isCompanionSection(activeSection) && scope === "builtin")) return false;
     return baseEditable(entry) && enabledWhenMet(spec);
   }
 
@@ -502,17 +485,13 @@ var wsSettingsChoiceLabels = {
 
   var moduleCtx = {
     el, button, append, svgIcon, tr, request, navigate, scopeHref, scopeName, sectionName,
-    shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries,
+    shownValue, enabledWhenMet, baseEditable, editable, matches, sectionEntries, isCompanionSection,
     renderCounts, renderContent, syncAccountRemedy,
     catalog, content, buckets, warnings, openLayers, extension, preferences, adapters, scopes,
-    getScope: function () { return scope; },
-    getSelection: function () { return selection; },
-    getSnapshot: function () { return snapshot; },
-    getActiveSection: function () { return activeSection; },
-    getAccount: function () { return account; },
-    getPreferenceEditor: function () { return preferenceEditor; },
-    getFocusedTierProvider: function () { return focusedTierProvider; },
-    setFocusedTierProvider: function (v) { focusedTierProvider = v; }
+    getScope: () => scope, getSelection: () => selection, getSnapshot: () => snapshot,
+    getActiveSection: () => activeSection, getAccount: () => account,
+    getPreferenceEditor: () => preferenceEditor, getFocusedTierProvider: () => focusedTierProvider,
+    setFocusedTierProvider: v => { focusedTierProvider = v; }
   };
   var rows = window.WsSettingsRows.create(moduleCtx);
   moduleCtx.rows = rows;
@@ -524,30 +503,22 @@ var wsSettingsChoiceLabels = {
   }
 
   function selectSection(name, provider) {
-    if (name === "account" && provider === "voice") {
-      name = "voice";
-      provider = "";
-    }
-    if (name === "account" && !account) return;
-    if (name === "voice" && !voice) return;
-    var wasAccount = activeSection === "account";
-    var wasVoice = activeSection === "voice";
-    var wasMachine = wasAccount || wasVoice;
-    var goingToAccount = name === "account";
-    var goingToVoice = name === "voice";
-    var goingToMachine = goingToAccount || goingToVoice;
+    if (name === "account" && provider === "voice") { name = "voice"; provider = ""; }
+    if ((name === "account" && !account) || (name === "voice" && !voice)) return;
+    var wasAccount = activeSection === "account", wasVoice = activeSection === "voice";
+    var wasAuth = wasAccount || wasVoice, wasMachine = isMachineSection(activeSection);
+    var goingToAccount = name === "account", goingToVoice = name === "voice";
+    var goingToAuth = goingToAccount || goingToVoice, goingToMachine = isMachineSection(name);
     if (wasAccount && !goingToAccount && account) account.closeEditors();
     if (wasVoice && !goingToVoice && voice) voice.closeEditors();
-    if (!wasMachine && goingToMachine && account) {
-      account.refreshStatus();
-      account.ensureEndpoints(true);
-    }
+    if (!wasAuth && goingToAuth && account) { account.refreshStatus(); account.ensureEndpoints(true); }
     activeSection = name;
     if (name !== "agents") focusedTierProvider = "";
     view.querySelectorAll("[data-settings-section]").forEach(function (item) {
       item.setAttribute("aria-current", String(item.dataset.settingsSection === name));
     });
     if (wasMachine !== goingToMachine) renderHeader();
+    probeCompanionAttention();
     renderContent();
     content.scrollTop = 0;
     if (goingToAccount && provider && account) account.focus(provider);
@@ -595,9 +566,10 @@ var wsSettingsChoiceLabels = {
   // Rows with a surface other than the panel (the deprecated aliases no UI
   // renders) stay in the catalog for inspection but are not rendered here.
   function sectionEntries(name) {
+    var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
       var spec = specFor(entry.key);
-      return spec && !spec.surface && (name === "adapters" ? adapters.includes(spec.section) : spec.section === name);
+      return spec && !spec.surface && (target === "adapters" ? adapters.includes(spec.section) : spec.section === target);
     }) : [];
   }
 
@@ -605,11 +577,29 @@ var wsSettingsChoiceLabels = {
     var n = snapshot ? snapshot.entries.filter(function (entry) { return rows.selected(entry) !== undefined; }).length : 0;
     count.textContent = snapshot ? tr("js.settings.override_count", n) : "";
     renderAccountCount();
-    for (var node of view.querySelectorAll("[data-settings-section]:not([data-settings-section='account']):not([data-settings-section='voice'])")) {
-      var total = sectionEntries(node.dataset.settingsSection).filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
+    renderCompanionSoulCount();
+    for (var node of view.querySelectorAll("[data-settings-section]")) {
+      var sec = node.dataset.settingsSection;
+      if (isMachineSection(sec)) continue;
+      var total = sectionEntries(sec).filter(function (entry) { return rows.selected(entry) !== undefined; }).length;
       node.querySelector(".cnt").textContent = total || "";
       node.querySelector(".dot").classList.toggle("none", !total);
     }
+  }
+
+  function probeCompanionAttention() {
+    var ce = snapshot && snapshot.entries.find(function (e) { return e.key === "dashboard.companion_enabled"; });
+    if (ce && (ce.value === true || ce.value === "true") && window.WsSettingsCompanion && typeof window.WsSettingsCompanion.refreshAttention === "function") {
+      window.WsSettingsCompanion.refreshAttention(renderCompanionSoulCount);
+    }
+  }
+
+  function renderCompanionSoulCount() {
+    var node = view.querySelector("[data-settings-section='companion_soul']");
+    if (!node) return;
+    var total = window.WsSettingsCompanion && typeof window.WsSettingsCompanion.attention === "function" ? window.WsSettingsCompanion.attention() : 0;
+    node.querySelector(".cnt").textContent = total || "";
+    node.querySelector(".dot").classList.toggle("none", !total);
   }
 
   function renderAccountCount() {
@@ -628,15 +618,13 @@ var wsSettingsChoiceLabels = {
       if (name === "voice") return !!voice;
       return true;
     });
-    var navItems = [];
-    var hasAuthGroup = visibleSections.includes("account") || visibleSections.includes("voice");
-    var authGroupOpened = false;
+    var navItems = [], opened = {};
     visibleSections.forEach(function (name, idx) {
-      var isAuth = name === "account" || name === "voice";
-      if (isAuth && hasAuthGroup && !authGroupOpened) {
-        authGroupOpened = true;
-        var grpLbl = el("div", "snav-group-lbl", tr("js.settings.nav.account_auth"));
-        grpLbl.dataset.settingsNavGroup = "account-auth";
+      var grp = name === "account" || name === "voice" ? "account-auth" : isCompanionSection(name) ? "companion" : "";
+      if (grp && !opened[grp]) {
+        opened[grp] = true;
+        var grpLbl = el("div", "snav-group-lbl", grp === "companion" ? tr("js.settings.nav.companion") : tr("js.settings.nav.account_auth"));
+        grpLbl.dataset.settingsNavGroup = grp;
         grpLbl.setAttribute("aria-hidden", "true");
         navItems.push(grpLbl);
       }
@@ -644,8 +632,9 @@ var wsSettingsChoiceLabels = {
       node.dataset.settingsSection = name;
       node.setAttribute("aria-current", String(name === activeSection));
       navItems.push(append(node, el("span", "dot none"), el("span", "", sectionName(name)), el("span", "cnt")));
-      var nextIsAuth = idx + 1 < visibleSections.length && (visibleSections[idx + 1] === "account" || visibleSections[idx + 1] === "voice");
-      if (isAuth && !nextIsAuth && idx + 1 < visibleSections.length) {
+      var next = visibleSections[idx + 1];
+      var nextGrp = next === "account" || next === "voice" ? "account-auth" : isCompanionSection(next) ? "companion" : "";
+      if (grp && nextGrp !== grp && next) {
         var sep = el("div", "snav-sep");
         sep.setAttribute("aria-hidden", "true");
         navItems.push(sep);
@@ -706,15 +695,17 @@ var wsSettingsChoiceLabels = {
       content.append(note);
       return;
     }
-    if (scope === "project") content.append(el("p", "info-note", tr("js.settings.project_path")));
-    if (scope === "repo" || scope === "builtin") {
-      var banner = scope + "-banner";
-      var left = el("div", banner + "-left");
-      left.append(
-        append(el("div", banner + "-title"), svgIcon("i-lock"), el("b", "", tr(scope === "repo" ? "js.settings.repo_title" : "js.settings.builtin_title"))),
-        el("span", banner + "-desc", tr(scope === "builtin" ? "js.settings.builtin_description" : extension.editable ? "js.settings.repo_proposal_description" : "js.settings.repo_description"))
-      );
-      content.append(append(el("div", banner), left));
+    if (!isCompanionSection(activeSection)) {
+      if (scope === "project") content.append(el("p", "info-note", tr("js.settings.project_path")));
+      if (scope === "repo" || scope === "builtin") {
+        var banner = scope + "-banner";
+        var left = el("div", banner + "-left");
+        left.append(
+          append(el("div", banner + "-title"), svgIcon("i-lock"), el("b", "", tr(scope === "repo" ? "js.settings.repo_title" : "js.settings.builtin_title"))),
+          el("span", banner + "-desc", tr(scope === "builtin" ? "js.settings.builtin_description" : extension.editable ? "js.settings.repo_proposal_description" : "js.settings.repo_description"))
+        );
+        content.append(append(el("div", banner), left));
+      }
     }
     var heading = append(el("header", "sec-head"), el("h2", "", sectionName(activeSection)),
       el("p", "", tr(sectionNotes[activeSection])));
@@ -751,21 +742,22 @@ var wsSettingsChoiceLabels = {
       byKey.get(entry.key).push(entry);
     }
     var list = el("div", "klist");
-    if (activeSection === "companion" && window.WsSettingsCompanion) {
+    if (isCompanionSection(activeSection) && window.WsSettingsCompanion) {
       var companionPanel = window.WsSettingsCompanion.render({
+        section: activeSection,
         el: el, button: button, append: append, svgIcon: svgIcon, tr: tr,
-        scope: scope, entries: entries, specFor: specFor,
-        matches: matches, editable: editable, selected: rows.selected,
-        filter: filter, searchTerm: search.value.trim().toLocaleLowerCase(),
+        scope: "global", entries: entries, specFor: specFor,
+        matches: function () { return true; }, editable: editable, selected: rows.selectedGlobal,
+        filter: "all", searchTerm: "",
         renderRow: rows.renderRow,
         renderKeyProvenance: rows.renderKeyProvenance,
         submitConfig: rows.submitConfig,
         rerender: renderContent,
+        onAttentionChange: renderCompanionSoulCount,
         notifyPacksChanged: function () { send("companion-packs-changed", {}); },
         notifyStageAction: function (action) { send("companion-stage-action", { action: action }); }
       });
       if (companionPanel) list.append(companionPanel);
-      if (extension.afterRender) extension.afterRender({section: activeSection, list: list, entries: entries, bucketState: rows.bucketState, bucketTitle: rows.bucketTitle});
       content.append(list.children.length ? list : el("p", "info-note", tr("js.settings.no_results")));
       return;
     }
@@ -847,6 +839,7 @@ var wsSettingsChoiceLabels = {
     } catch (error) {
       failure = error.code || "config_error";
     }
+    probeCompanionAttention();
     renderHeader();
     renderCounts();
     renderContent();
