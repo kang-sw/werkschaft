@@ -453,8 +453,8 @@ test('Part 3: Overview fast exit (0 data-overview-motion tags) + 0 idle rAF whil
         const col = document.getElementById('bcol');
         const rect = col.getBoundingClientRect();
         const contentTop = rect.top + col.clientTop;
-        const top = contentTop + parseFloat(col.style.getPropertyValue('--wb-rail-inset') || 0) + 44;
-        const bottom = rect.top + col.clientTop + col.clientHeight - 47;
+        const top = contentTop + parseFloat(col.style.getPropertyValue('--wb-rail-inset') || 0);
+        const bottom = rect.top + col.clientTop + col.clientHeight - 6;
         const cardRect = card.getBoundingClientRect();
         const centerOffset = Math.max(0, (bottom - top - cardRect.height) / 2);
         return {

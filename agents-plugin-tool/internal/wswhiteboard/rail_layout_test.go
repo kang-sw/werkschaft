@@ -19,7 +19,7 @@ func TestRailLayoutReadsBeforeWrites(t *testing.T) {
 	}
 	script := railPrelude + `
 var listeners = {}, windowListeners = {}, mutation = null, disconnected = false;
-var anims = [], insetReads = 0, checking = false, wrote = false, lateReads = [];
+var insetReads = 0, checking = false, wrote = false, lateReads = [];
 function connected(e) { for (; e; e = e.parent) if (e === board || e === document.body) return true; return false; }
 function write(e) { if (checking && connected(e)) wrote = true; }
 function read(what) { if (checking && wrote) lateReads.push(what); }
@@ -58,13 +58,6 @@ measuredTree(board); E.prototype = measured;
 ["appendChild", "insertBefore", "setAttribute"].forEach(function (key) {
   var f = E.prototype[key]; E.prototype[key] = function () { write(this); return f.apply(this, arguments); };
 });
-E.prototype.animate = function () { write(this); anims.push(this); return {}; };
-E.prototype.cloneNode = function () { var c = new E(this.tag); c.cls = Object.assign({}, this.cls); return c; };
-E.prototype.removeAttribute = function (k) { write(this); delete this.attrs[k]; };
-E.prototype.removeChild = function (c) { write(this); this.children.splice(this.children.indexOf(c), 1); c.parent = null; };
-Object.defineProperty(E.prototype, "parentNode", { get: function () { return this.parent; } });
-Object.defineProperty(E.prototype, "lastChild", { get: function () { return this.children[this.children.length - 1] || null; } });
-document.body.animate = function () {};
 board.addEventListener = function (t, f) { listeners[t] = f; };
 window.addEventListener = function (t, f) { windowListeners[t] = f; };
 window.MutationObserver = function (f) { mutation = f; this.observe = function () {}; this.disconnect = function () { disconnected = true; }; };
@@ -77,7 +70,6 @@ getComputedStyle = function (e) {
 var tick = frame;
 frame = function () { wrote = false; checking = true; tick(); checking = false; };
 function scroll(y) { board.scrollTop = y; listeners.scroll(); frame(); }
-function ghosts() { return anims.filter(function (e) { return e.cls["wb-rail-ghost"]; }).length; }
 ` + string(data) + `
 frame();
 check("initial inset read", insetReads, 1);
@@ -85,54 +77,26 @@ scroll(10); frame();
 scroll(20); frame();
 check("scrolls reuse inset", insetReads, 1);
 check("shadow toggles without late height read", lateReads, []);
-anims = []; scroll(500);
-check("redraw does not animate before layout", anims.length, 0);
-frame();
-check("both edge morphs survive deferral", ghosts(), 2);
-check("destinations all read before animation writes", lateReads, []);
-// Continuous scroll must consume pending motion in an unchanged draw,
-// not cancel it every frame until scrolling stops.
-scroll(0); ro(); frame(); anims = [];
-scroll(500);
-check("crossing defers morphs", ghosts(), 0);
-scroll(510);
-check("continuous scroll plays both morphs", ghosts(), 2);
-scroll(520);
-check("continuous scroll does not replay morphs", ghosts(), 2);
-check("folded destination reads precede writes", lateReads, []);
-// A genuinely different destination supersedes the pending measurement.
-anims = []; scroll(0); var stale = queue[queue.length - 1].id;
-scroll(500);
-check("new run cancels stale destination", cancelled[stale], true);
-check("new run waits for its own destination", anims.length, 0);
-frame();
-check("only latest destination starts", ghosts(), 2);
+check("a stuck head wears the shadow", !!board.querySelector(".tophead").cls["wb-stuck"], true);
 // Size and explicit host-input changes refresh the cached inset.
 var cachedReads = insetReads;
 railInset = "34px"; windowListeners.resize(); frame();
 check("resize refreshes inset", insetReads, cachedReads + 1);
-check("resize updates offset", oqTop.props["--wb-rail-h"], "58px");
+check("resize updates offset", oqTop.props["--wb-rail-h"], "64px");
 railInset = "66px"; mutation(); frame();
 check("late host style refreshes inset", insetReads, cachedReads + 2);
-check("late host style updates offset", oqTop.props["--wb-rail-h"], "90px");
+check("late host style updates offset", oqTop.props["--wb-rail-h"], "96px");
 // The unchanged-key/fresh path must read a resized head before offsets.
 ro(); frame();
 check("all redraw paths read before writes", lateReads, []);
-// Crossing into the next topic and then toggling only its stuck shadow
-// must retain the morph, even though the full draw key changes.
+// Crossing into the next topic must read both heads before any write.
 railInset = "";
 board.querySelectorAll("section.topic").forEach(function (t) { t.h = 588; });
-board.scrollTop = 574; ro(); frame(); frame(); anims = [];
-scroll(575);
-check("boundary crossing defers morph", ghosts(), 0);
-scroll(577);
-check("shadow-only change retains pending morph", ghosts(), 1);
-frame();
-check("shadow-only change plays morph once", ghosts(), 1);
-check("shadow-only destination reads precede writes", lateReads, []);
-// Teardown must cancel a destination frame as well as a redraw frame.
-scroll(0); anims = []; window.wbRail.off(); frame();
-check("off cancels pending motion", anims.length, 0);
+board.scrollTop = 574; ro(); frame(); scroll(575); scroll(577);
+check("boundary crossing reads before writes", lateReads, []);
+// Teardown drops the shadow and disconnects the inset observer.
+window.wbRail.off(); frame();
+check("off drops the stuck shadow", board.querySelectorAll(".tophead").some(function (h) { return h.cls["wb-stuck"]; }), false);
 check("off disconnects inset observer", disconnected, true);
 process.stdout.write(bad.join("\n"));`
 	out, err := nodeScript(node, script).CombinedOutput()

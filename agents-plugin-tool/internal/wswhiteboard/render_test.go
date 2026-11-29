@@ -618,165 +618,96 @@ func TestOpenQuestionPill(t *testing.T) {
 // TestTopicRail pins the topic rail in shared assets.
 func TestTopicRail(t *testing.T) {
 	assets, err := PageAssets()
-	if err != nil || !strings.Contains(string(assets.FormScript), "window.wbRail") || !strings.Contains(string(assets.CSS), ".wb-rail-wrap") {
+	if err != nil || !strings.Contains(string(assets.FormScript), "window.wbRail") || !strings.Contains(string(assets.CSS), ".wb-rail .topic > .tophead { position: sticky;") {
 		t.Errorf("shared form script lacks the topic rail (err %v)", err)
 	}
 }
 
-// TestTopicRailBarCapsuleMotion pins the rail's bar-to-capsule motion
-// (rail.js morph): it runs only without reduced motion and never on a
-// run's first draw, reads its starting boxes before a redraw and animates
-// after it, a stuck bar draws below the top capsule stack (z-index 2 under
-// the wrapper's 3; the bottom wrapper's 2 draws over it by board order, and
-// an open topic note sticks under the bar at 1) so the card's end pushes it under the stack and a short
-// topic straddling the stick line never covers the capsules, a stuck bar's
-// rounded corners are filled with the page colour so the card scrolling
-// under it does not show through them, both edges morph (the bottom stack's near
-// capsule grows into a bar that leaves the stack, and a shown bar sinking
-// behind it shrinks into the capsule), the copy that morphs stands out of
-// flow in its edge's wrapper, and the rail's teardown drops both copies.
-// The morph lays out a solid copy at its destination and animates its
-// vertical translation and scale: a capsule is as wide as its item's bar
-// (no inset, the far one standing back by type and opacity only), the copy
-// uses the target's left edge, width, corners and fill; the two contents
-// take turns inside it with no fade of the copy itself. A top-edge bar box is cut to the part
-// showing under the stack so the copy never covers the capsules, and a
-// page-coloured plate stands in for a hidden stuck bar.
-func TestTopicRailBarCapsuleMotion(t *testing.T) {
+// TestTopicRailStickyHead pins the rail's sticky head: the current topic's
+// .tophead sticks at --wb-rail-top (rail.js writes it on each head, never on
+// the host), a stuck head wears .wb-stuck whose second shadow fills the gap
+// above it with the page colour, and the rail's teardown drops the class.
+func TestTopicRailStickyHead(t *testing.T) {
 	assets, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
 	js, css := string(assets.FormScript), string(assets.CSS)
 	for _, want := range []string{
-		`function motion() { return !!d.body.animate && !(window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches); }`,
-		`var pre = motion() && !fresh && member !== moved ? before(s) : null;`,
-		"if (pre) {\n      pendingMotion = pre;\n      motionRaf = requestAnimationFrame(function () {",
-		"if (pending) after(pending);\n      });\n    }\n    drawn = !!s;",
-		`if (!drawn || !s) return p;`,
-		`if (bnear && !s.down.some(function (i) { return topics[i] === bnear; })) p.bot = capGhost(slots.bot.near);`,
-		`else if (next && btns("bot").map(shown).indexOf(next) < 0) p.bot = barGhost(next, true);`,
-		`["top", "bot"].forEach(function (e) {`,
-		`var wrap = wraps[edge], w = wrap.getBoundingClientRect()`,
-		`wrap.appendChild(el);`,
-		"stuck = null;\n    dropGhost();\n  };",
-		`el.style.left = to.left - w.left + "px";`,
-		`el.style.width = to.width + "px";`,
-		`el.style.top = to.top - w.top + "px";`,
-		`el.style.height = to.height + "px";`,
-		`el.style.borderRadius = b.radius;`,
-		`el.style.backgroundColor = b.bg;`,
-		`el.style.transformOrigin = "top center";`,
-		`{ transform: "translateY(" + (from.top - to.top) + "px) scaleY(" + (to.height > 0 ? from.height / to.height : 1) + ")" },`,
-		`{ transform: "none" }`,
-		`el.firstChild.animate([{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], { duration: DUR, fill: "forwards" });`,
-		`el.lastChild.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 1 }], { duration: DUR, fill: "forwards" });`,
-		`into.animate([{ opacity: 0 }, { opacity: 0 }], { duration: DUR });`,
-		`var top = Math.max(r.top, lim), bottom = Math.max(r.bottom, lim);`,
-		`if (p.top) p.top.r = shows(p.top.r);`,
-		`if (!bar && edge === "top") to = shows(to);`,
-		`if (!bar && into.closest(".wb-stuck")) {`,
+		`var bar = cur >= 0 ? stickOf(topics[cur]) : null;`,
+		`stuck: cur >= 0 && rects[cur].top < vt - 0.5`,
+		`if (shadow) shadow.classList.add("wb-stuck");`,
+		`found.forEach(function (t) { put(stickOf(t), "--wb-rail-top", vals.top); });`,
+		"if (stuck) stuck.classList.remove(\"wb-stuck\");\n    stuck = null;\n  };",
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the rail script lacks %q", want)
 		}
 	}
-	// The copy's geometry is set once, not animated through layout properties.
-	start := strings.Index(js, "    el.animate([")
-	if start < 0 {
-		t.Error("the rail has no ghost animation")
-	} else if end := strings.Index(js[start:], "], { duration: DUR"); end < 0 {
-		t.Error("the ghost animation has no keyframe boundary")
-	} else {
-		for _, property := range []string{"top:", "height:", "borderRadius:", "backgroundColor:"} {
-			if strings.Contains(js[start:start+end], property) {
-				t.Errorf("ghost keyframes animate layout property %s", property)
-			}
-		}
-	}
 	for _, want := range []string{
 		`.wb-rail .topic > .tophead.wb-stuck { box-shadow: var(--wb-shadow), 0 -6px 0 6px var(--wb-bg); }`,
 		`.wb-rail .topic > .tophead { position: sticky; top: var(--wb-rail-top, 0px); z-index: 2; }`,
-		`.wb-rail-wrap { position: sticky; height: 0; z-index: 2; pointer-events: none; }`,
-		`.wb-rail-wrap.up { top: var(--wb-rail-inset, 0px); z-index: 3; }`,
-		`.wb-rail-wrap .wb-rail-ghost { position: absolute;`,
-		`.wb-rail-ghost > * { position: absolute; left: 0; top: 50%; width: 100%; margin: 0; transform: translateY(-50%); background: transparent;`,
-		`.wb-cap { pointer-events: auto; display: flex; align-items: center; gap: 6px; height: 17px; margin: 0; padding: 0 10px;`,
-		`.wb-cap.far { font-size: 10px; font-weight: 600; opacity: .6; }`,
 	} {
 		if !strings.Contains(css, want) {
 			t.Errorf("the shared stylesheet lacks %q", want)
 		}
 	}
-	for _, gone := range []string{"b.opacity = 0;", "translateY(-4px)", "margin: 0 18px", "margin: 0 6px; padding: 0 10px"} {
-		if strings.Contains(js+css, gone) {
-			t.Errorf("the rail still carries the old fading or inset capsule (%q)", gone)
+}
+
+// TestTopicRailHasNoCapsules pins that the top and bottom collapsed-topic
+// quick-link capsules, their wrappers, and the bar/capsule morph are gone
+// from the shared assets, while the open-question pill clearance hooks stay.
+func TestTopicRailHasNoCapsules(t *testing.T) {
+	assets, err := PageAssets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	js, css := string(assets.FormScript), string(assets.CSS)
+	for _, gone := range []string{"wb-rail-wrap", "wb-rail-stack", "wb-rail-ghost", "wb-cap", "wb-rail-dn-", "function morph(", "var CAP = 17", "var BOT = FADE"} {
+		if strings.Contains(js, gone) || strings.Contains(css, gone) {
+			t.Errorf("the shared assets still carry the capsule rail (%q)", gone)
 		}
+	}
+	for _, want := range []string{
+		`put(host.querySelector(".oq-wrap.wb-oq-top"), "--wb-rail-h", vals.h);`,
+		`put(host.querySelector(".oq-wrap.wb-oq-bot"), "--wb-rail-bot", vals.bot);`,
+		`st.refresh = function () { last = null; kick(); };`,
+		`st.off = function () {`,
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the rail script lacks %q", want)
+		}
+	}
+	if !strings.Contains(css, `.oq-wrap.wb-oq-top { top: calc(10px + var(--wb-rail-h, 0px)); }`) {
+		t.Error("the shared stylesheet lacks the open-question pill's top clearance")
 	}
 }
 
 // TestTopicRailRailsHostItems pins the rail's generic item hook: besides
 // the topics it rails any board node the host marks with data-rail, in
 // board order, leaves out an item with no height, takes a marked node's
-// bar, capsule text, and capsule icon from data-rail-bar, data-rail-name,
-// and data-rail-icon, keys the draw by item key so a topic and a marked
-// node never collide, and gives a marked node's name the type size of its
-// bar or capsule in the morph's copies.
+// sticky head from data-rail-bar, and keys the draw by item key so a topic
+// and a marked node never collide.
 func TestTopicRailRailsHostItems(t *testing.T) {
 	assets, err := PageAssets()
 	if err != nil {
 		t.Fatal(err)
 	}
-	js, css := string(assets.FormScript), string(assets.CSS)
+	js := string(assets.FormScript)
 	for _, want := range []string{
 		`var ITEMS = "section.topic[data-topic], [data-rail]";`,
-		`function barOf(t) { return t.querySelector(isTopic(t) ? ":scope > .tophead > .tbar" : "[data-rail-bar]"); }`,
 		`function stickOf(t) { return t.querySelector(isTopic(t) ? ":scope > .tophead" : "[data-rail-bar]"); }`,
 		`function keyOf(t) { return isTopic(t) ? t.getAttribute("data-topic") : "\u0001" + t.getAttribute("data-rail"); }`,
 		`if (dirty) { found = Array.prototype.slice.call(box.querySelectorAll(ITEMS)); dirty = false; fresh = true; }`,
 		`if (r.height) { topics.push(t); rects.push(r); }`,
-		`var nm = t.querySelector("[data-rail-name]"), ic = t.querySelector("[data-rail-icon]");`,
-		`var bar = cur >= 0 ? stickOf(topics[cur]) : null;`,
 		`return topics[i] ? keyOf(topics[i]) : "";`,
-		`var TN = ".tname, [data-rail-name], .cn";`,
-		`<span class="ci" hidden></span><span class="cn"></span>`,
 	} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the rail script lacks %q", want)
 		}
 	}
-	if strings.Contains(js, `querySelector(":scope > .tbar") : null`) || strings.Contains(js, "b.children[1]") {
-		t.Error("the rail script still reads a topic's bar or a capsule's slots directly")
-	}
-	if !strings.Contains(css, ".wb-cap .ci { flex: none; display: inline-flex; }") {
-		t.Error("the shared stylesheet does not lay out a capsule's icon")
-	}
-}
-
-// TestTopicRailEndOfBoard pins the rail at the end of the board: a bar in
-// view that the rest of the scroll cannot lift above the bottom stack's
-// line (a short last item at max scroll) gets no bottom capsule, which
-// would only cover it (and, with the bottom morph, shrink it into the
-// capsule). The bottom wrapper's top margin is the board's bottom scroll
-// margin: the bottom stack's reserve (rail.js BOT) plus a gap, so the last
-// item can scroll fully clear of the stack.
-func TestTopicRailEndOfBoard(t *testing.T) {
-	assets, err := PageAssets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	js := string(assets.FormScript)
-	if !strings.Contains(string(assets.CSS), ".wb-rail-wrap.dn { bottom: 0; margin-top: calc(14px + 2 * 17px + 3px + 4px + 16px); }") || !strings.Contains(js, "var CAP = 17, GAP = 3, PAD = 4, FADE = 14;") || !strings.Contains(js, "var BOT = FADE + 2 * CAP + GAP + PAD;") {
-		t.Error("the board's bottom scroll margin is not the bottom stack's reserve plus a gap")
-	}
-	for _, want := range []string{
-		"return Math.max(0, e.scrollHeight - e.clientHeight - e.scrollTop);",
-		"var line = vb - replyOff - BOT, below = [], rest = scrollRest();",
-		"if (rects[k].top >= line && !(rects[k].top < vb && rects[k].top - rest >= line)) below.push(k);",
-	} {
-		if !strings.Contains(js, want) {
-			t.Errorf("the rail script lacks %q", want)
-		}
+	if strings.Contains(js, `querySelector(":scope > .tbar") : null`) {
+		t.Error("the rail script still reads a topic's bar directly")
 	}
 }
 

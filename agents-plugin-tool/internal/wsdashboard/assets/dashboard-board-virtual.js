@@ -7,8 +7,7 @@
   // data-wb-offwindow="hidden" + body eviction while exempt live cards park at
   // data-wb-offwindow="parked" + inert (never display: none).
   var ANCHOR_STORE = "ws.dashboard.board-card." + location.pathname + location.search;
-  var ANCHOR_CAP = 17, ANCHOR_GAP = 3, ANCHOR_PAD = 4;
-  var ANCHOR_BOT_0 = 6, ANCHOR_BOT_1 = 27, ANCHOR_BOT_2 = 47, ANCHOR_CARD_GAP_EXTRA = 12;
+  var ANCHOR_BOT = 6, ANCHOR_CARD_GAP_EXTRA = 12;
   var FREE_RUNWAY_MID = 50000;
   var FREE_RUNWAY_HEIGHT = 2 * FREE_RUNWAY_MID;
   var FREE_RUNWAY_MARGIN = 10000;

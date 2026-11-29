@@ -501,7 +501,6 @@ details.entry-panel[open][data-max] > .doc-body > .mockup-wrap { flex: 1 1 0; he
 .dgrid:is(.live, .history, .worktree) > #bcol { scrollbar-width: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol::-webkit-scrollbar { display: none; }
 .dgrid:is(.live, .history, .worktree) > #bcol .board-toolbar .board-toolbar-face::before { content: ""; position: absolute; inset: calc(-12px - var(--toolbar-top, 0px)) 0 0; background: var(--wb-bg); z-index: -1; pointer-events: none; }
-.dgrid:is(.live, .history, .worktree) > #bcol[data-board-bounded] { --wb-rail-dn-pad: 4px 0 4px; --wb-rail-dn-bg: var(--wb-bg); }
 .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] { overflow-anchor: none; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] > .r-board { position: relative; }
 :root:not([data-overview]) .dgrid:is(.live, .history, .worktree) > #bcol[data-board-free] .r-board .closed-page { position: static; }

@@ -327,16 +327,15 @@ test('Phase 2 Playwright: dial layout/rings/scrub>18/hide-states, gal-rail previ
       await page.evaluate(() => window.__dialScrollDone);
       assert.equal(await page.evaluate(() => window.WsBoardAnchor.key()), 't:topic-4');
 
-      // 3b: the resting jump centers short cards and clears the rails for tall cards.
+      // 3b: the resting jump centers short cards and clears the sticky head line for tall cards.
       const align3b = await page.evaluate(() => {
         const col = document.getElementById('bcol');
         const card = document.querySelector('section.topic[data-topic="topic-4"]');
         const colRect = col.getBoundingClientRect();
         const cardRect = card.getBoundingClientRect();
         const inset = parseFloat(col.style.getPropertyValue('--wb-rail-inset')) || 0;
-        const capH2 = 4 + 2 * (17 + 3); // 44px
-        const top = colRect.top + col.clientTop + inset + capH2;
-        const bottom = colRect.top + col.clientTop + col.clientHeight - 47;
+        const top = colRect.top + col.clientTop + inset;
+        const bottom = colRect.top + col.clientTop + col.clientHeight - 6;
         const expectedTop = top + Math.max(0, (bottom - top - cardRect.height) / 2);
         const bar = window.WsCards.toolbar();
         return {

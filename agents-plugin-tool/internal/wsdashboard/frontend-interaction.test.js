@@ -27,17 +27,17 @@ var setAttr=E.prototype.setAttribute;E.prototype.setAttribute=function(k,v){writ
   vm.runInContext(contract, context);
 });
 
-test('rail ghosts preserve scroll-only transitions with transform/opacity keyframes', () => {
+test('rail has no ghosts: nothing animates and no element is created', () => {
   const contract = read(wb + 'rail_motion_test.go');
-  const setup = contract.split('script := railPrelude + `')[1].split('` + string(data) + `')[0].replace('anims.push(this);', 'anims.push(this); keyframes.push(k);');
+  const setup = contract.split('script := railPrelude + `')[1].split('` + string(data) + `')[0];
   const assertions = contract.split('` + string(data) + `')[1].split('`')[0];
   const context = { process: { stdout: { write(value) { assert.equal(value, ''); } } } };
   vm.createContext(context);
-  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\nvar keyframes=[];\n' + setup + read(wb + 'assets/rail.js') + assertions, context);
-  assert.ok(context.keyframes.length > 0);
-  for (const frames of context.keyframes) for (const frame of frames) {
-    assert.ok(Object.keys(frame).every(key => ['transform', 'opacity', 'offset'].includes(key)), JSON.stringify(frame));
-  }
+  const rail = read(wb + 'assets/rail.js');
+  assert.ok(!/\.animate\(|wb-rail-ghost|createElement/.test(rail), 'rail.js has no animation or element creation');
+  vm.runInContext(fixture('rail_offsets_test.go', 'railPrelude') + '\n' + setup + rail + assertions, context);
+  assert.equal(context.anims, 0);
+  assert.equal(context.created, 0);
 });
 
 test('cards toolbar scrolls coalesce, reuse scroller, and read before writing', () => {

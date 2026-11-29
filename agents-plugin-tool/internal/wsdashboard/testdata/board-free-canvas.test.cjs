@@ -551,14 +551,14 @@ test('3. Idle runway recentering (0px visual delta, skipped during dialScrubbing
   assert.equal(nodes[12].hasAttribute('data-wb-offwindow'), false);
   const y12 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[12]);
   assert.equal(y12, 50000);
-  // topClear = padTop(0) + railInset(0) + capH(2)=44; botClear = botReserve(2)=47; usableH = 800-44-47 = 709.
-  // Centered scrollTop = 50000 - 44 - (709 - 220) / 2 = 49711.5 -> 49712.
-  assert.equal(bcol.scrollTop, Math.round(50000 - 44 - (709 - 220) / 2), 'short card centered in usable viewport');
+  // topClear = padTop(0) + railInset(0); botClear = botReserve = 6; usableH = 800-0-6 = 794.
+  // Centered scrollTop = 50000 - 0 - (794 - 220) / 2 = 49713.
+  assert.equal(bcol.scrollTop, Math.round(50000 - (794 - 220) / 2), 'short card centered in usable viewport');
 
   // Jump to tall card 14 (h = 1100 >= usableH): top-aligned at y - topClear.
   ctx.WsBoardAnchor.select(nodes[14], { smooth: false });
   const y14 = ctx.WsBoardAnchor.windowInfo().posOf(nodes[14]);
-  assert.equal(bcol.scrollTop, Math.round(y14 - 44), 'tall card top-aligned below sticky rail headers');
+  assert.equal(bcol.scrollTop, Math.round(y14), 'tall card top-aligned at the sticky head line');
 
   // Simulate drifting near top runway margin (y_first < 10000) while winStart > 0 && winEnd < N-1.
   const info = ctx.WsBoardAnchor.windowInfo();
@@ -806,7 +806,7 @@ test('5a2. stream-view.js wbHistory.keep on the free canvas reads its reference 
   assert.equal(bcol.scrollTop, 50150, 'without an anchor unit in view nothing is compensated');
 });
 
-test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, computes offBefore/offAfter capsules & +N counts, and skips dropGhost on #r-board height resize', () => {
+test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, draws the current window topic sticky head without capsules, and kicks on #r-board height resize', () => {
   const root = makeEl('root');
   const html = makeEl('html');
   const bcol = makeEl('div', {
@@ -893,21 +893,14 @@ test('5b. rail.js free-canvas reads rects ONLY for mounted window cards, compute
     else assert.equal(reads, 0, `off-window topic ${i} must have 0 rect reads`);
   }
 
-  // Top capsules show far (with +upMore) and near; bottom includes off-window downMore > 0.
-  const topWrap = bcol.children.find(c => c.classList.contains('wb-rail-wrap') && c.classList.contains('up'));
-  const botWrap = bcol.children.find(c => c.classList.contains('wb-rail-wrap') && c.classList.contains('dn'));
-  assert.ok(topWrap && botWrap, 'rail wrappers mounted');
-  const topBtns = topWrap.querySelectorAll('.wb-cap').filter(b => !b.hidden);
-  const botBtns = botWrap.querySelectorAll('.wb-cap').filter(b => !b.hidden);
-  assert.equal(topBtns.length, 2, '2 top capsules mounted');
-  const topFar = topWrap.querySelector('.wb-cap.far');
-  assert.equal(topFar.querySelector(':scope > .cx').textContent, '+7', 'top +N reflects offBefore=7 + mounted above');
-  assert.equal(botBtns.length, 2, '2 bottom capsules mounted');
-  const botFar = botWrap.querySelector('.wb-cap.far');
-  const botExtra = botFar.querySelector(':scope > .cx').textContent;
-  assert.ok(botExtra.startsWith('+') && parseInt(botExtra.slice(1), 10) >= 6, `bottom +N (${botExtra}) reflects offAfter=6`);
+  // The rail mounts no capsule wrappers; only the current window topic's sticky head is drawn.
+  assert.equal(bcol.children.some(c => c.classList.contains('wb-rail-wrap')), false, 'no capsule wrappers mounted');
+  const stuckHeads = topics.map(t => t.children[0]).filter(h => h.classList.contains('wb-stuck'));
+  assert.deepEqual(stuckHeads, [topics[9].children[0]], 'only topic 9 (current, spanning the stick line) wears the stuck shadow');
+  assert.equal(topics[9].children[0].style.getPropertyValue('--wb-rail-top'), '0px', 'mounted window head sticks at the rail line');
+  assert.equal(topics[2].children[0].style.getPropertyValue('--wb-rail-top'), '', 'off-window head gets no offset');
 
-  // ResizeObserver callback for #r-board height-only change in free-canvas kicks without dropping ghosts.
+  // ResizeObserver callback for #r-board height-only change in free-canvas kicks.
   const ro = railROs[0];
   assert.ok(ro, 'rail ResizeObserver registered');
   const rafBefore = rafs.length;
