@@ -197,6 +197,62 @@
     return "/settings?" + query.toString();
   }
 
+  // settingsView resolves the active dashboard view against a rail model
+  // (workspaces: [{project, worktrees: [{path, id}], sessions: [{rid,
+  // worktree, live}]}]): a rail-listed session view gives its project,
+  // worktree and, while the session is live and bound to a worktree, the
+  // session; a worktree view (/w/<path>) gives project and worktree; anything
+  // else (home, an unlisted session) is empty. An archived session keeps only
+  // its project and worktree, since the backend rejects a session context
+  // without a live session.
+  function settingsView(model, rid, pathname) {
+    var view = {project: "", worktree: "", session: ""};
+    (model || []).forEach(function (ws) {
+      if (view.project) return;
+      var row = rid && (ws.sessions || []).filter(function (s) { return s.rid === rid; })[0];
+      if (row) {
+        view = {project: ws.project || "", worktree: row.worktree || "", session: row.live && row.worktree ? rid : ""};
+        return;
+      }
+      var path = "";
+      if (pathname && pathname.indexOf("/w/") === 0) {
+        try { path = decodeURIComponent(pathname.slice(3)); } catch (e) { path = ""; }
+      }
+      var wt = path && (ws.worktrees || []).filter(function (w) { return w.path === path && w.id; })[0];
+      if (wt) view = {project: ws.project || "", worktree: wt.id, session: ""};
+    });
+    return view;
+  }
+
+  // settingsContext picks the {worktree, session} a settings entry (scope,
+  // target, worktree, session; a gear's own data or a link's query) opens
+  // with. The entry chooses only the initial scope: the active view's context
+  // is merged so every scope tab stays reachable, but only when the entry
+  // belongs to that view's project and worktree. A foreign entry keeps just
+  // its own worktree, never the view's worktree or session.
+  function settingsContext(entry, view) {
+    var scope = entry.scope || "global", worktree = entry.worktree || "";
+    if (entry.session) return {worktree: worktree || (entry.session === view.session ? view.worktree : ""), session: entry.session};
+    var project = scope === "project" ? entry.target || "" : "";
+    if (scope === "repo" && !worktree) worktree = entry.target || "";
+    var ok = (!project || project === view.project) && (!worktree || worktree === view.worktree);
+    if (!ok) return {worktree: worktree, session: ""};
+    return {worktree: worktree || view.worktree, session: view.session};
+  }
+
+  // settingsMerge adds the active view's context to a /settings link that
+  // names none (a gear-less entry such as the menu's settings page link or a
+  // section shortcut). A link naming a worktree or session is left alone.
+  function settingsMerge(u, view) {
+    if (u.pathname !== "/settings" || u.searchParams.has("worktree") || u.searchParams.has("session")) return u;
+    var scope = u.searchParams.get("scope") || "global", target = u.searchParams.get("target") || "";
+    var ctx = settingsContext({scope: scope, target: target, session: scope === "session" ? target : ""}, view);
+    var out = new URL(u.href);
+    if (ctx.worktree) out.searchParams.set("worktree", ctx.worktree);
+    if (ctx.session) out.searchParams.set("session", ctx.session);
+    return out;
+  }
+
   function settingsScopeHref(scope, selection, projectForWorktree, rememberedProject) {
     var ctx = selection.context;
     var project = ctx.worktree ? projectForWorktree(ctx.worktree) :
@@ -265,5 +321,5 @@
     return m;
   }
 
-  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsScopeHref: settingsScopeHref, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
+  window.WsShell = { message: message, companionContext: companionContext, framed: framed, src: src, pagePath: pagePath, settingsFrame: settingsFrame, settingsHref: settingsHref, settingsView: settingsView, settingsContext: settingsContext, settingsMerge: settingsMerge, settingsScopeHref: settingsScopeHref, alpha: alpha, cacheLimit: CACHE_LIMIT, memo: memo };
 })();

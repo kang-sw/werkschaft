@@ -1,0 +1,94 @@
+package wsdashboard
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsconfigservice"
+)
+
+// TestSettingsGearScopeBrowser serves two projects (the first with a linked
+// worktree), two live sessions and an archived one, and has Chromium open
+// every kind of settings gear from every kind of view. Run with
+// WS_PLAYWRIGHT_MODULE pointing at an installed Playwright module and its
+// Chromium downloaded.
+func TestSettingsGearScopeBrowser(t *testing.T) {
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings gear scope Chromium acceptance")
+	}
+	base, oldRoot := worktreeRepo(t)
+	root := filepath.Join(base, "devenv")
+	if err := os.Rename(oldRoot, root); err != nil {
+		t.Fatal(err)
+	}
+	gitRun(t, root, "branch", "-m", "develop")
+	linked := filepath.Join(base, "config-git-sync")
+	gitRun(t, root, "worktree", "add", "-q", "-b", "feat/config-git-sync", linked)
+	second := filepath.Join(base, "my-app")
+	gitRun(t, base, "init", "-q", "-b", "main", second)
+	gitCommit(t, second, "a")
+
+	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{{Key: "workflow.lang", Type: "string"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := wsconfig.Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir(), RepoRoot: root}
+	repo, _ := wsconfig.RepoPath(opts)
+	if err := os.MkdirAll(filepath.Dir(repo), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	opts.RepoRoot = ""
+	backend := &ConfigBackend{
+		Catalog: catalog, Options: opts,
+		LoadCompanion: func() (CompanionConfig, error) { return CompanionConfig{}, nil },
+		Session: func(Registration) (wsconfigservice.SessionLayer, wsconfig.SessionWriter, string, bool) {
+			return wsconfigservice.SessionLayer{Effective: map[string]string{}}, nil, "never-return-this-session-key", true
+		},
+	}
+
+	dir := filepath.Join(t.TempDir(), "dashboard")
+	src := newPageFake()
+	now := time.Now()
+	for id, project := range map[string]string{"sessionone": root, "sessiontwo": linked, "archivedone": root} {
+		reg := register(t, dir, id, project, now)
+		reg.Hosted = true
+		if err := WriteRegistration(dir, reg); err != nil {
+			t.Fatal(err)
+		}
+		src.setPage(id, PageContent{})
+	}
+	if err := WriteSessionHidden(dir, "archivedone", true); err != nil {
+		t.Fatal(err)
+	}
+	d := startIndexedDaemon(t, dir, src, time.Hour, withWorkspaces(t), func(o *DaemonOptions) {
+		o.Config, o.Worktrees, o.noGitBadge = backend, gitWorktreeSource{}, true
+	})
+	for _, path := range []string{root, second} {
+		if _, err := d.workspaces.add(path, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := d.recordUserWorktree(root, linked, "feat/config-git-sync"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "gear scope test index", func() bool {
+		_, ok := d.Index().Session("sessiontwo")
+		return d.Index().Loaded() && ok
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "testdata/settings-gear-scope.browser.cjs", endpointURL(d.Endpoint(), ""),
+		settingsID("workspace", root), settingsID("workspace", second), settingsID("worktree", root), settingsID("worktree", linked),
+		"sessionone", "sessiontwo", "archivedone")
+	out, err := cmd.CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("settings gear scope Chromium acceptance: %v", err)
+	}
+}

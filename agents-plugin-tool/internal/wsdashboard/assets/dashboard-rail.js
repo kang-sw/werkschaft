@@ -519,6 +519,13 @@
       }).catch(function () { admissionMessage = wsT("js.admission.unconfirmed"); admissionDetail = ""; if (report) report(false); })
       .then(function () { clearTimeout(timer); admissionBusy = false; railSaving--; admissionSync(); railRelease(); });
   }
+  // railGearOpen opens the settings page of a rail gear: in the dialog when
+  // the shell holds the rail, as a page otherwise.
+  function railGearOpen(gear) {
+    var href = shGearHref(gear);
+    if (shell) shOpenSettings(new URL(href, location.href), gear);
+    else go(href);
+  }
   function admissionClick(t) {
     if (wsAdmissionClick(t)) return true;
     var b = t.closest && t.closest("[data-admission-action], [data-admission-clear], [data-admission-apply], [data-admission-copy], [data-admission-copy-all], [data-admission-dismiss], [data-admission-clear-row], [data-admission-reselect], .admission-undo");
@@ -677,10 +684,7 @@
         if (gear && root.hasAttribute("data-can-control")) {
           e.preventDefault();
           e.stopPropagation();
-          var entry = gear.dataset, scope = entry.scopeEntry;
-          var href = window.WsShell.settingsHref(scope, entry.settingsTarget, entry.settingsWorktree, scope === "session" ? entry.settingsTarget : "");
-          if (shell) shOpenSettings(new URL(href, location.href), gear);
-          else go(href);
+          railGearOpen(gear);
           return;
         }
         var home = t.closest && t.closest(".rail-home");
@@ -709,10 +713,7 @@
       if (gear && root.hasAttribute("data-can-control")) {
         e.preventDefault();
         e.stopPropagation();
-        var entry = gear.dataset, scope = entry.scopeEntry;
-        var href = window.WsShell.settingsHref(scope, entry.settingsTarget, entry.settingsWorktree, scope === "session" ? entry.settingsTarget : "");
-        if (shell) shOpenSettings(new URL(href, location.href), gear);
-        else go(href);
+        railGearOpen(gear);
         return;
       }
       if (admissionClick(t)) { e.preventDefault(); return; }
