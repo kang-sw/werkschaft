@@ -165,6 +165,16 @@
       }
     }
 
+    // phoneWake: a phone_pickup / phone_typing / Companion send is presence, so
+    // a long Brain turn never re-enters idle doze mid-conversation (same wake
+    // pattern as knockBody).
+    function phoneWake() {
+      if (!S || !Number.isFinite(S.now)) return;
+      S.lastBusy = S.now;
+      S.nextIdle = S.now + 45000;
+      S.dozeWakeUntil = Math.max(S.dozeWakeUntil || 0, S.now + 3000);
+    }
+
     function knockBody(fxX, fxY) {
       const co = S.rig?.getCoLeadState?.();
       const sleepy = co?.overrideBeat === "sleepy" || (S.now >= S.dozeWakeUntil && (
@@ -253,6 +263,7 @@
       // an older phone_active snapshot never overwrites a newer putdown/idle.
       if (!phoneSnapNewer(S.latestPhoneSnap, snap)) return;
       S.latestPhoneSnap = snap;
+      if (snap.state === "phone_active") phoneWake();
       if (C.record(snap.mood)) S.latestMood = snap.mood;
       updateUnreadBadge(snap.unreadClient || 0);
       if (S.rig?.setPhoneState && !C.reflex?.suppressPhoneSnapshot?.(snap)) {
@@ -275,6 +286,8 @@
       if (!C.record(payload)) return false;
       if (payload.sessionId !== "*" && (!S.activeRid || payload.sessionId !== S.activeRid)) return false;
       if (C.reflex && C.reflex.onCommand(payload) === false) return false;
+      const gesture = String(payload.gesture || "").trim().toLowerCase();
+      if (gesture === "phone_pickup" || gesture === "phone_typing") phoneWake();
       const hasMood = C.record(payload.mood);
       if (hasMood) setMood(payload.mood);
       if (!S.rig) {
@@ -603,6 +616,7 @@
       setMood,
       replayPhoneToRig,
       knockBody,
+      phoneWake,
       updateUnreadBadge,
       phoneState,
       command,
