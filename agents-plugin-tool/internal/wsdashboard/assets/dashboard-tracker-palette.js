@@ -301,7 +301,7 @@
   // opens it at mount: the shortcut is never dropped while the page loads.
   var tkWantSearch = false;
   function tkSearch() {
-    if (compact) return;
+    if (typeof compact !== "undefined" && compact) return;
     if (tkApi) tkApi.openSearch();
     else tkWantSearch = true;
   }
@@ -328,7 +328,7 @@
   // follows (a frame shown again, a reconnect) revalidates what the page
   // holds, so an unchanged store answers it with 304s.
   function trackerNudge(rev) {
-    if (compact || !window.WsTracker || !window.fetch) return;
+    if ((typeof compact !== "undefined" && compact) || !window.WsTracker || !window.fetch) return;
     if (tkBusy) { tkNudgedRev = rev; return; }
     if (rev === tkLastRev) return;
     tkLastRev = rev;

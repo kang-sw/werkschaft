@@ -721,7 +721,8 @@ test('WsRail.emptyDraft recognizes textRefs', () => {
 
 test('draft save/restore round-trips textRefs and preserves txtSeq gaps', () => {
   const lifeSrc = readAssetSource('wsdashboard', 'dashboard.js');
-  const readStart = lifeSrc.indexOf('  function readDraft() {');
+  // draftOpenKeep/draftOpenOut (live-turn fold stays transient) precede readDraft.
+  const readStart = lifeSrc.indexOf('  function draftOpenKeep(k) {');
   const readEnd = lifeSrc.indexOf('  // The key leaves out record.projection');
   const restoreStart = lifeSrc.indexOf('  function restoreDraft(saved, recoveredImages, mine) {');
   const restoreEnd = lifeSrc.indexOf('  if (draftStore) {');
