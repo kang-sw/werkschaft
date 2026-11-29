@@ -269,7 +269,6 @@ func TestSnapshotThrottleClockSkewDoesNotStall(t *testing.T) {
 
 func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
 	h := newLeadHarness(t)
-	h.opts.Now = time.Now
 	h.opts.heartbeat = time.Hour
 	h.start()
 
@@ -304,8 +303,9 @@ func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
 			return err
 		}
 
-		// Force an idle boundary write so the next events land inside the 1s window.
-		c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+		// Force a fresh disk write at the frozen clock so the next events
+		// deterministically land at elapsed=0 inside the 1s throttle window.
+		c.live.flushSnapshot(snapshotFlushForce)
 		writes.Store(0)
 		for len(woken) > 0 {
 			<-woken
@@ -363,7 +363,6 @@ func TestFileOnlyTrailingStreamFlushWithinWindow(t *testing.T) {
 
 func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
 	h := newLeadHarness(t)
-	h.opts.Now = time.Now
 	h.opts.heartbeat = time.Hour
 	h.start()
 
@@ -397,7 +396,7 @@ func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
 			return err
 		}
 
-		c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+		c.live.flushSnapshot(snapshotFlushForce)
 		writes.Store(0)
 		for len(woken) > 0 {
 			<-woken
@@ -439,7 +438,8 @@ func TestFileOnlyContinuousBurstStaysThrottled(t *testing.T) {
 func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
 	// Standalone writer: closeSlot stops the pending timer and flushes once.
 	dir := t.TempDir()
-	w := newLiveWriter(dir, "close-cancel", "pi", time.Now, io.Discard)
+	now := time.Unix(1000, 0)
+	w := newLiveWriter(dir, "close-cancel", "pi", func() time.Time { return now }, io.Discard)
 	writes := 0
 	w.writeSnapshotFile = func(path string, raw []byte, mode os.FileMode) error {
 		if path == wslive.SnapshotPath(dir) {
@@ -465,7 +465,6 @@ func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
 	// concurrent wake calls run must complete cleanly with zero data race.
 	for range 5 {
 		h := newLeadHarness(t)
-		h.opts.Now = time.Now
 		h.opts.heartbeat = time.Hour
 		h.start()
 
@@ -476,7 +475,7 @@ func TestFileOnlyTrailingStreamCloseCancelsCleanly(t *testing.T) {
 		cDir := wsdashboard.SessionDir(h.dir, id)
 
 		c.do(func() {
-			c.apply(wslive.Event{Kind: wslive.KindTurnEnd}, false)
+			c.live.flushSnapshot(snapshotFlushForce)
 			c.apply(wslive.Event{Kind: wslive.KindTurnStart}, false)
 			c.apply(wslive.Event{Kind: wslive.KindReply, Text: "closing before timer"}, false)
 		})
