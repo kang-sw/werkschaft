@@ -418,6 +418,8 @@ func (d *Daemon) directorBrainIdle(sessionID string) {
 	fire := w.sessionID == sessionID && d.CompanionBrainReplyID() == sessionID && !w.idleFired
 	if fire {
 		w.idleFired = true
+		// Away: brain_idle is suppressed outright (no brain-state beat, no call).
+		fire = !c.awayDropLocked(companionTriggerBrainIdle)
 	}
 	c.mu.Unlock()
 	if fire {
@@ -430,6 +432,10 @@ func (d *Daemon) directorBrainIdle(sessionID string) {
 // 250ms in-memory coalescing window (with high-priority preemption) before
 // admitting a Puppeteer LLM call.
 func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
+	if kind == companionTriggerUserMessage {
+		// A direct message is the user being here: wake and reset the backoff.
+		d.director.wake()
+	}
 	if ev := companionMoodEventForBrainTrigger(kind); ev != "" {
 		d.ObserveCompanionMood(ev)
 	}
@@ -441,6 +447,10 @@ func (d *Daemon) directorEnqueueBrain(replyID, kind string) {
 	c := &d.director
 	prio := companionPriorityRank(kind)
 	c.mu.Lock()
+	if c.awayDropLocked(kind) {
+		c.mu.Unlock()
+		return
+	}
 	win := c.coalesceWindow
 	if win <= 0 {
 		win = companionBrainCoalesceWindow
@@ -566,6 +576,9 @@ func (d *Daemon) directorFireBrain(sessionID, kind string) {
 	}
 	reason := ""
 	switch {
+	case c.userAway && kind != companionTriggerUserMessage:
+		// A coalesced trigger can flush after the user went away.
+		reason = companionDropAway
 	case tierErr:
 		reason = "tier-error"
 	case harness == "":

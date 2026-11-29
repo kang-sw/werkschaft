@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 function companion(globals = {}) {
   const context = vm.createContext({ window: {}, URLSearchParams, AbortController, ...globals });
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "reflex", "quip", "alert", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return context.window.WsCompanion;
@@ -948,19 +948,21 @@ test("companion focus reports the shown session and resolved pack on switches an
   assert.equal(calls.length, 4, "a second clear is not re-sent");
 });
 
-test("companion focus clears when hidden and reports again when visible", () => {
+test("companion focus clears as away when hidden and reports again, waking, when visible", () => {
   const { reporter, bodies, hide } = focusHarness();
   reporter.config(agentConfig);
   reporter.token("t1");
   reporter.show("rid1", "default");
   hide("hidden");
-  assert.deepEqual(bodies().slice(1), [{ token: "t1", sessionId: "", pack: "" }]);
+  assert.deepEqual(bodies().slice(1), [{ token: "t1", sessionId: "", pack: "", away: true }], "a hidden tab is away at once, in the one clear");
   hide("hidden");
   reporter.show("rid2", "default");
   assert.equal(bodies().length, 2, "nothing is sent while hidden");
   hide("visible");
-  assert.deepEqual(bodies().at(-1), { token: "t1", sessionId: "rid2", pack: "default" });
+  assert.deepEqual(bodies().at(-1), { token: "t1", sessionId: "rid2", pack: "default", away: false });
   assert.equal(bodies().length, 3);
+  reporter.show("rid3", "default");
+  assert.deepEqual(bodies().at(-1), { token: "t1", sessionId: "rid3", pack: "default" }, "an active report omits away");
 });
 
 test("companion focus sends nothing in rules mode or when disabled", () => {

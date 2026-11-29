@@ -18,7 +18,9 @@
     replying: { pose: "typing", expression: "focused", gaze: "scan" },
     tool: { pose: "stand", expression: "focused", gaze: "scan" },
     thinking: { pose: "stand", gesture: "coffee", expression: "half_lid", gaze: "up", fx: "ponder" },
-    permission: { pose: "stand", expression: "oo", gaze: "whiteboard-ask", fx: "alert" },
+    // A sustained wait is calm and attentive; the `oo` startle and `!` belong
+    // to the ask.open beat (attention_point), and the source pill persists.
+    permission: { pose: "stand", expression: "focused", gaze: "whiteboard-ask" },
     error: { pose: "stand", expression: "cry", gaze: "down" }
   };
 

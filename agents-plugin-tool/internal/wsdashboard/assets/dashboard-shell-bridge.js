@@ -127,6 +127,9 @@
       var m = window.WsShell.message(e.data);
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
+        // The modal settings frame swallows its own input, so its presses and
+        // keys still count as presence for the companion away detector.
+        if (m.wsShell === "press" || m.wsShell === "activity" || m.wsShell === "key") doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
         if (m.wsShell === "settings-close") shCloseSettings();
         else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
@@ -187,6 +190,9 @@
             shCompanion?.closeMenu();
             doc.dispatchEvent(new CustomEvent("ws-shell-focus"));
           }
+          break;
+        case "activity":
+          if (on) doc.dispatchEvent(new CustomEvent("ws-shell-activity"));
           break;
         case "companion-context":
           if (on && ent === shCompanionFrame && e.source === shOn.el.contentWindow) {
@@ -394,6 +400,16 @@
       // A press in the page reaches the shell, whose rail popovers and row
       // menu close on one (capture: the page's own handlers may stop it).
       doc.addEventListener("pointerdown", function () { shPost("press"); }, true);
+      // Typing or scrolling in the page tells the shell the user is here
+      // (the companion's away detector), at most once per 20s.
+      var shActivityAt = 0;
+      var shActivity = function () {
+        var t = Date.now();
+        if (t - shActivityAt < 20000) return;
+        shActivityAt = t;
+        shPost("activity");
+      };
+      ["keydown", "wheel", "touchstart"].forEach(function (k) { doc.addEventListener(k, shActivity, { capture: true, passive: true }); });
     }
     // Same-origin synchronous hide hook invoked by the shell before sending
     // shown:true to an incoming frame so outgoing WS closes first.

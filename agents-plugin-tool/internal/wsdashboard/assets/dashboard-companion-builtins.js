@@ -28,7 +28,7 @@ window.WsCompanionBuiltins = {
       "on": "ask.open",
       "priority": 65,
       "cooldownMs": 900,
-      "durationMs": 1700,
+      "durationMs": 2400,
       "pose": "stand",
       "gesture": "point",
       "expression": "oo",

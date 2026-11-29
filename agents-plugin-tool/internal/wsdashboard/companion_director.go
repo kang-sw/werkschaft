@@ -158,6 +158,7 @@ type companionFocus struct {
 	seq       uint64
 	sessionID string
 	pack      string
+	away      bool
 }
 
 // companionWatch is the trigger state of a watched session (focused tab or Brain).
@@ -207,6 +208,11 @@ type companionDirector struct {
 	lastCall        time.Time
 	running         bool
 	dropped         map[string]int
+	// userAway gates non-direct triggers (companion_away.go); backoffSteps
+	// stretches the cooldown after quiet or failed calls.
+	userAway                     bool
+	userAwayAt, lastUserActiveAt time.Time
+	backoffSteps                 int
 	// digests counts built digests, spawns started calls (inertness and
 	// limiter tests).
 	digests, spawns int
@@ -231,6 +237,7 @@ func (c *companionDirector) openStream() string {
 		c.streams = map[string]companionFocus{}
 	}
 	c.streams[token] = companionFocus{}
+	c.streamOpenedLocked(c.clock())
 	return token
 }
 
@@ -243,20 +250,13 @@ func (c *companionDirector) closeStream(token string) {
 	defer c.mu.Unlock()
 	delete(c.streams, token)
 	c.refocusLocked()
+	c.reawayLocked(c.clock())
 }
 
-// report records a live stream's visible session and pack; an empty session
-// clears it. False when the token names no live stream.
+// report records a live stream's visible session and pack as active; an empty
+// session clears it. False when the token names no live stream.
 func (c *companionDirector) report(token, sessionID, pack string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.streams[token]; !ok {
-		return false
-	}
-	c.seq++
-	c.streams[token] = companionFocus{seq: c.seq, sessionID: sessionID, pack: pack}
-	c.refocusLocked()
-	return true
+	return c.reportFocus(token, sessionID, pack, nil)
 }
 
 // focusLocked is the newest live report naming a session.
@@ -357,6 +357,7 @@ func (d *Daemon) directorObserveRing(replyID string) {
 	if !d.directorActive() {
 		return
 	}
+	d.directorUserRing(replyID)
 	c := &d.director
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -398,6 +399,8 @@ func (d *Daemon) directorIdle(sessionID string) {
 	fire := w.sessionID == sessionID && c.focusLocked().sessionID == sessionID && !w.idleFired
 	if fire {
 		w.idleFired = true
+		// Away: the idle stretch is spent without a mood beat or a call.
+		fire = !c.awayDropLocked(companionTriggerIdle)
 	}
 	c.mu.Unlock()
 	if fire {
@@ -506,6 +509,8 @@ func (d *Daemon) directorFire(sessionID, kind string) {
 	focus := c.focusLocked()
 	reason := ""
 	switch {
+	case c.userAway:
+		reason = companionDropAway
 	case d.companionPhone.EmbodimentLeaseActive():
 		reason = "embodiment-lease"
 	case focus.sessionID != sessionID:
@@ -542,11 +547,12 @@ func (c *companionDirector) admitLocked(now time.Time, cooldown time.Duration, l
 // admitLockedWithPriority reserves the running slot at now. High-priority
 // Puppeteer triggers (user_message, error, brain_reply) bypass the short
 // cooldown floor while strictly honouring the running slot and hourly cap.
+// The cooldown is stretched by the quiet backoff (effectiveCooldownLocked).
 func (c *companionDirector) admitLockedWithPriority(now time.Time, cooldown time.Duration, limit int, bypassCooldown bool) string {
 	switch {
 	case c.running:
 		return "busy"
-	case !bypassCooldown && !c.lastCall.IsZero() && now.Sub(c.lastCall) < cooldown:
+	case !bypassCooldown && !c.lastCall.IsZero() && now.Sub(c.lastCall) < c.effectiveCooldownLocked(cooldown):
 		return "cooldown"
 	}
 	c.calls = slices.DeleteFunc(c.calls, func(at time.Time) bool { return now.Sub(at) >= companionCapWindow })
@@ -557,8 +563,12 @@ func (c *companionDirector) admitLockedWithPriority(now time.Time, cooldown time
 	return ""
 }
 
-// recordLocked charges one spawned call at now to the cooldown and the cap.
+// recordLocked charges one spawned call at now to the cooldown and the cap,
+// adding a backoff step when no user interaction came since the last call.
 func (c *companionDirector) recordLocked(now time.Time) {
+	if c.quietLocked() {
+		c.backoffLocked()
+	}
 	c.calls = append(c.calls, now)
 	c.lastCall = now
 }
@@ -676,10 +686,12 @@ func (d *Daemon) directorRun(call companionCall) (string, bool) {
 		Prompt:   prompt,
 	})
 	if err != nil {
+		c.failedCall()
 		return "call: " + err.Error(), true
 	}
 	cmd, ok := parseCompanionReply(reply, allowed)
 	if !ok {
+		c.failedCall()
 		return "reply discarded", true
 	}
 	if call.isBrain {
@@ -714,10 +726,11 @@ func (d *Daemon) companionRing(sessionID string) []wslive.RingRecord {
 }
 
 // Built-in VRM director vocabulary: IDs the pure-VRM adapter renders directly.
+// Glass-knock reactions (companionClickOnlyGestures) answer real clicks only.
 var (
 	companionTimingID       = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	companionVrmExpressions = []string{"idle", "idle_doze", "focused", "half_lid", "oo", "cry", "happy", "wink", "merong", "startled", "annoyed"}
-	companionVrmGestures    = []string{"wave", "point", "headrub", "cup_hands", "coffee", "perched", "dangle", "knock_startle", "annoyed_tap", "wakeup_jolt", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
+	companionVrmGestures    = []string{"wave", "point", "headrub", "cup_hands", "coffee", "perched", "dangle", "phone_buzz", "phone_pickup", "phone_typing", "phone_putdown", "phone_merong_facedown"}
 	companionVrmProps       = []string{"smartphone", "drone", "coffee", "mail"}
 )
 
@@ -803,7 +816,7 @@ func companionAllowedIDs(pack companionPackData, catalogs ...*CompanionActionCat
 				// The lists sit in the prompt's instruction part, so a pack key
 				// outside the plain ID charset (spaces, newlines, quoting
 				// marks) is dropped rather than quoted.
-				if seen[id] || companionUndirected[id] || len(id) > companionCommandIDLimit || !companionTimingID.MatchString(id) {
+				if seen[id] || companionUndirected[id] || companionClickOnlyGestures[id] || len(id) > companionCommandIDLimit || !companionTimingID.MatchString(id) {
 					continue
 				}
 				seen[id] = true
@@ -976,7 +989,7 @@ func companionPromptWithCatalog(kind string, persona *CompanionPersona, lang str
 	if catalog != nil && len(catalog.Actions) > 0 {
 		b.WriteString("\nCustom actions (usable as gesture IDs):\n")
 		for _, act := range catalog.Actions {
-			if act.Key == "" {
+			if act.Key == "" || companionClickOnlyGestures[act.Key] {
 				continue
 			}
 			desc := companionCut(companionQuote(act.Description), 80)
@@ -1078,10 +1091,12 @@ type companionFocusEventPayload struct {
 }
 
 // companionFocusReport is the focus POST body; an empty sessionId clears.
+// Away is an optional user-inactivity edge; omitted is active (T0).
 type companionFocusReport struct {
 	Token     string `json:"token"`
 	SessionID string `json:"sessionId"`
 	Pack      string `json:"pack"`
+	Away      *bool  `json:"away,omitempty"`
 }
 
 // handleCompanionFocus records a shell's visible session and resolved pack
@@ -1113,7 +1128,7 @@ func (d *Daemon) handleCompanionFocus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if !d.director.report(in.Token, in.SessionID, in.Pack) {
+	if !d.director.reportFocus(in.Token, in.SessionID, in.Pack, in.Away) {
 		http.Error(w, "stream gone", http.StatusGone)
 		return
 	}

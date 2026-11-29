@@ -668,6 +668,9 @@ func (d *Daemon) handleCompanionKnock(w http.ResponseWriter, r *http.Request) {
 	// Update in-memory mood state and fan out strictly to blocked act waiters.
 	// Never opens messenger, never mutates phone inbox, never wakes idle Tier-1 (D10).
 	d.ObserveCompanionMood(CompanionMoodEventKnock)
+	// A knock is the user here: the Puppeteer backoff resets. Taken on its
+	// own, with no other lock held.
+	d.director.userActive()
 	woken := d.companionAct.notifyKnock(ev)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
