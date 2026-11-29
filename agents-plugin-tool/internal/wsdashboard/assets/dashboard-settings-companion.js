@@ -49,6 +49,7 @@
     memoryFeedback: null,       // { kind: "ok"|"warn"|"err", text }
     pendingItems: null,
     pendingLoading: false,
+    pendingFailed: false,
     pendingDrafts: new Map(),   // id -> edited content
     pendingBusyId: 0,
     episodesData: null,         // { episodes, projects, total }
@@ -363,6 +364,7 @@
       state.memoryFeedback = null;
       state.pendingItems = null;
       state.pendingLoading = false;
+      state.pendingFailed = false;
       state.pendingDrafts.clear();
       state.pendingBusyId = 0;
       state.episodesData = null;

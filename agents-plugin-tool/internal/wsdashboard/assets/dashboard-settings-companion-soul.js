@@ -20,6 +20,7 @@
     if (!force && state.memoryKey === soulKey && (state.soulData || state.soulLoading || state.soulError)) return;
     if (state.memoryKey !== soulKey) {
       state.pendingItems = null;
+      state.pendingFailed = false;
     }
     state.memoryKey = soulKey;
     state.soulLoading = true;

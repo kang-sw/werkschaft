@@ -8,20 +8,25 @@
   var attachHoldConfirm = S.attachHoldConfirm;
 
   function loadPendingItems(rerender, force, onAttentionChange) {
-    if (!force && (state.pendingItems !== null || state.pendingLoading)) return;
+    if (!force && (state.pendingItems !== null || state.pendingLoading || state.pendingFailed)) return;
     state.pendingLoading = true;
+    state.pendingFailed = false;
     var activeSoulId = (state.soulData && state.soulData.soulId) ? String(state.soulData.soulId) : "";
     var url = "/api/companion/memory/pending" + (activeSoulId ? "?soul=" + encodeURIComponent(activeSoulId) : "");
     fetchJson(url).then(function (res) {
       state.pendingLoading = false;
       if (res.ok && res.data && Array.isArray(res.data.items)) {
         state.pendingItems = res.data.items;
+        state.pendingFailed = false;
         if (state.soulData) state.soulData.pendingCount = res.data.items.length;
+      } else {
+        state.pendingFailed = true;
       }
       if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     }).catch(function () {
       state.pendingLoading = false;
+      state.pendingFailed = true;
       if (typeof onAttentionChange === "function") onAttentionChange();
       rerender();
     });

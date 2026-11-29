@@ -679,10 +679,11 @@ test("uninstallPack enforces busy guard and surfaces error feedback when uninsta
   await tick();
   assert.equal(uninstallCalls, 1, "busy guard blocks concurrent uninstall");
 
-  // Reject/error on submitConfig surfaces error feedback and clears busy state cleanly.
+  // Reject/error on submitConfig surfaces error feedback, still notifies stage of uninstall, and clears busy state cleanly.
   throwSubmit = true;
   resolveFirst({ status: 200, body: { resolvedAuto: { packId: "" }, packs: [] } });
   await tick(); await tick(); await tick();
+  assert.equal(t.packsChangedCalls.length, 1, "stage notified of pack uninstall even when follow-up submitConfig fails");
   assert.match(t.root.text(), /config write failed/, "thrown error surfaced as feedback");
   assert.equal(t.win.WsSettingsCompanionShared.state.packBusyId, "", "busy flag cleared in finally");
 });
@@ -768,4 +769,56 @@ test("pending fetch failure preserves existing pendingItems and refreshAttention
   await tick(); await tick();
   assert.equal(t.win.WsSettingsCompanionShared.state.pendingItems.length, 1, "transient fetch failure preserves prior pendingItems");
   assert.equal(t.mod.attention(), 1, "attention count stays intact on failed refresh");
+});
+
+test("loadPendingItems first-load failure stops non-forced rerender loop and retries on force=true", async () => {
+  let pendingCalls = 0;
+  let shouldFail = true;
+  const t = setup({
+    section: "companion_soul",
+    handler: (url) => {
+      if (url === "/api/companion/soul") {
+        return { status: 200, body: { soulId: "default", persona: "hi", profile: "", pendingCount: 1, episodeCount: 0 } };
+      }
+      if (url.startsWith("/api/companion/memory/pending")) {
+        pendingCalls++;
+        if (shouldFail) return { status: 500, body: { error: "temporary failure" } };
+        return { status: 200, body: { items: [{ id: 7, content: "retry succeeded", target: "profile.md" }] } };
+      }
+      return { status: 200, body: {} };
+    }
+  });
+  await tick();
+
+  const mq = t.win.WsSettingsCompanionMemoryQueue;
+  const st = t.win.WsSettingsCompanionShared.state;
+  assert.equal(st.pendingItems, null);
+  assert.equal(st.pendingFailed, false);
+
+  // Simulate renderMemoryGroup's rerender calling loadPendingItems(..., false) after first-load error.
+  let rerenders = 0;
+  const rerender = () => {
+    rerenders++;
+    mq.loadPendingItems(rerender, false);
+  };
+  mq.loadPendingItems(rerender, false);
+  await tick(); await tick();
+  assert.equal(pendingCalls, 1, "first-load failure must not trigger an infinite fetch loop on rerender");
+  assert.equal(rerenders, 1, "rerender runs once without re-triggering fetch");
+  assert.equal(st.pendingItems, null, "pendingItems stays null after first-load failure");
+  assert.equal(st.pendingFailed, true, "pendingFailed recorded on failure");
+
+  // Another non-forced call still does not fire a second fetch.
+  mq.loadPendingItems(rerender, false);
+  await tick();
+  assert.equal(pendingCalls, 1, "non-forced call stays suppressed while pendingFailed is true");
+
+  // Explicit force=true (e.g. Refresh or tab switch) retries cleanly and clears pendingFailed.
+  shouldFail = false;
+  mq.loadPendingItems(() => {}, true);
+  await tick(); await tick();
+  assert.equal(pendingCalls, 2, "force=true retries after first-load failure");
+  assert.equal(st.pendingFailed, false, "pendingFailed cleared after successful retry");
+  assert.equal(st.pendingItems.length, 1);
+  assert.equal(st.pendingItems[0].id, 7);
 });

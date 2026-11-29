@@ -442,13 +442,13 @@
         var fresh = await fetchJson("/api/companion/packs");
         if (fresh.ok && fresh.data) state.catalog = fresh.data;
       }
+      ctx.notifyPacksChanged();
       if (wasActive && packEntry && canWritePackKey) {
         var remaining = (state.catalog && Array.isArray(state.catalog.packs) ? state.catalog.packs : [])
           .filter(function (p) { return p && p.renderer === "vrm"; });
         await ctx.submitConfig(packEntry, remaining.length ? "set" : "reset", remaining.length ? "auto" : "");
       }
       state.vrmFeedback = { kind: "ok", text: ctx.tr("js.settings.companion.packs.deleted", pack.name || pack.id) };
-      ctx.notifyPacksChanged();
     } catch (e) {
       state.vrmFeedback = { kind: "err", text: (e && e.message) || ctx.tr("js.settings.error.config_error") };
     } finally {
