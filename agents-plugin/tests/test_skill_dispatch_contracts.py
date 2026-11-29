@@ -17,6 +17,7 @@ EXPECTED_LEAD_SKILLS = {
     "lead-run",
     "lead-review",
     "lead-ship",
+    "lead-mockup",
     # housekeeping
     "lead-bootstrap",
     "lead-tune",

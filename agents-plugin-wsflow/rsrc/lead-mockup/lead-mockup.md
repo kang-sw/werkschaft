@@ -62,9 +62,12 @@ Classify the request before delegating:
      snapshots the folder at post time and `wb:change` is refused on mockup
      panels.
 5. **Track and hand off.**
-   - Text mockups under `ai-docs/assets/mockups/YYMMDD/<topic>/` are tracked
-     and committed following the project's commit rules once settled; keep
-     raster captures gitignored unless the project directs otherwise.
+   - Text mockups under `ai-docs/assets/mockups/YYMMDD/<topic>/` are tracked.
+     Commit them immediately after each `mockup-writer` return and each
+     revision, exploratory drafts included, never deferred until settled. Commit
+     explicitly by path, never `git add -A`, when the root checkout is kept
+     clean or on a shared branch. Keep raster captures gitignored unless the
+     project directs otherwise.
    - When the user moves from mockup approval to implementation or ticket
      capture, hand off to `{{.SkillNamespace}}:lead-ticket` or
      `{{.SkillNamespace}}:lead-delegate`.
