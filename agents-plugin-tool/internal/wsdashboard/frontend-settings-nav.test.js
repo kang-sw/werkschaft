@@ -65,6 +65,10 @@ test("the companion child uses the General nav label and keeps its section and g
   const btn = nodes.find(n => n.dataset.settingsSection === "companion");
   assert.equal(btn.children[1].text, "js.settings.nav.companion_general");
   assert.equal(btn.dataset.settingsSection, "companion");
+  assert.equal(btn.attrs["aria-label"], "section:companion \u00b7 js.settings.nav.companion_general");
+  assert.equal(btn.children[2].cls, "snav-lbl-full");
+  assert.equal(btn.children[2].text, "section:companion");
+  assert.equal(nodes.find(n => n.dataset.settingsSection === "companion_avatars").attrs["aria-label"], undefined);
   const hdr = nodes.find(n => n.dataset.settingsNavGroup === "companion");
   assert.equal(hdr.text, "js.settings.nav.companion");
   // Other children keep their section title; the right-pane title is untouched.
@@ -99,4 +103,15 @@ test("the nav module loads before dashboard-settings.js in the bundle", () => {
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   const nav = pages.indexOf('get("dashboard-settings-nav.js")');
   assert.ok(nav > 0 && nav < pages.indexOf('get("dashboard-settings.js")'));
+});
+
+test("group headers wrap instead of overflowing, and narrow layouts show the full companion title", () => {
+  const css = read("dashboard-settings.css");
+  const lbl = css.match(/\n\.snav-group-lbl \{([^}]*)\}/)[1];
+  assert.ok(!/white-space:\s*nowrap/.test(lbl), "long uppercase headers must be able to wrap");
+  assert.match(lbl, /overflow-wrap:\s*anywhere/);
+  assert.match(css, /\n\.snav-lbl-full \{ display: none; \}/);
+  const narrow = css.slice(css.indexOf("@media (max-width: 820px)"));
+  assert.match(narrow, /\.snav-lbl-sub \{ display: none; \}\s*\.snav-lbl-full \{ display: inline; \}/);
+  assert.ok(!css.includes(".snav-group-lbl, .snav-group-lbl:not"), "no redundant narrow-hide selector");
 });

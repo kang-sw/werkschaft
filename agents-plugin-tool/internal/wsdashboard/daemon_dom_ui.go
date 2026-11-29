@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -777,4 +778,17 @@ func (d *Daemon) decodeDaemonUIResponse(raw json.RawMessage, action, tabID strin
 		}
 	}
 	return resp
+}
+
+// AllowedUISettingsSections lists the non-empty open_settings sections the daemon accepts, so the
+// MCP tool schema enum can be checked against it.
+func AllowedUISettingsSections() []string {
+	out := make([]string, 0, len(allowedUISettingsSection))
+	for name := range allowedUISettingsSection {
+		if name != "" {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }

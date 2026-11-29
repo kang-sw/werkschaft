@@ -31,8 +31,14 @@
         var node = ctx.button("snav-btn", "", function () { ctx.select(name); });
         node.dataset.settingsSection = name;
         node.setAttribute("aria-current", String(name === ctx.active));
-        nodes.push(ctx.append(node, ctx.el("span", "dot none"),
-          ctx.el("span", "", item[1] ? ctx.tr(item[1]) : ctx.sectionName(name)), ctx.el("span", "cnt")));
+        var kids = [ctx.el("span", "dot none")];
+        if (item[1]) {
+          // The short label loses its group when headers are hidden (narrow, screen readers): keep the full title.
+          node.setAttribute("aria-label", ctx.sectionName(name) + " \u00b7 " + ctx.tr(item[1]));
+          kids.push(ctx.el("span", "snav-lbl-sub", ctx.tr(item[1])), ctx.el("span", "snav-lbl-full", ctx.sectionName(name)));
+        } else kids.push(ctx.el("span", "", ctx.sectionName(name)));
+        kids.push(ctx.el("span", "cnt"));
+        nodes.push(ctx.append.apply(null, [node].concat(kids)));
       });
     });
     return nodes;

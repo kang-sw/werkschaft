@@ -298,7 +298,9 @@
   letter-spacing: .06em;
   text-transform: uppercase;
   color: var(--wb-muted-fg);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
   user-select: none;
 }
 /* Divider between adjacent groups lives on the label itself: the first label gets none (the nav
@@ -309,6 +311,7 @@
   border-top: 1px solid color-mix(in srgb, var(--wb-fg) 9%, transparent);
 }
 .snav-group-lbl ~ .snav-btn { padding-left: 14px; }
+.snav-lbl-full { display: none; }
 
 .scontent {
   flex: 1 1 0;
@@ -1163,8 +1166,10 @@
   .shd-top > [data-settings-close] { order: 2; }
   .scope-target-pill { order: 3; flex: 1 0 100%; max-width: 100%; box-sizing: border-box; }
   .snav { flex: none; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--wb-muted); }
-  .snav-group-lbl, .snav-group-lbl:not(:first-child) { display: none; }
+  .snav-group-lbl { display: none; }
   .snav-group-lbl ~ .snav-btn { padding-left: 8px; }
+  .snav-lbl-sub { display: none; }
+  .snav-lbl-full { display: inline; }
   .snav-btn { width: auto; flex: none; white-space: nowrap; }
   .scontent { padding: 10px 12px 20px; }
   [data-settings-view] .srow { grid-template-columns: minmax(0, 1fr); gap: 8px; }
