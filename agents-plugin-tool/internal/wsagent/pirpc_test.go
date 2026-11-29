@@ -28,6 +28,10 @@ const (
 	pirpcStandinHoldEnv      = "WSAGENT_PIRPC_HOLD_TURN"
 	pirpcStandinModelsErrEnv = "WSAGENT_PIRPC_MODELS_ERR"
 	pirpcStandinHangProbeEnv = "WSAGENT_PIRPC_HANG_PROBE"
+	// pirpcStandinNewSessionEnv picks how the stand-in answers new_session:
+	// "" succeeds, "fail" answers success:false, "cancel" answers
+	// cancelled:true, "exit" dies, "hang" never answers.
+	pirpcStandinNewSessionEnv = "WSAGENT_PIRPC_NEW_SESSION"
 )
 
 // pirpcStandin is the test binary's Pi `--mode rpc` stand-in, supporting strict
@@ -41,10 +45,12 @@ func pirpcStandin(logPath string) {
 	logEnc := json.NewEncoder(f)
 	outEnc := json.NewEncoder(os.Stdout)
 
+	cwd, _ := os.Getwd()
 	_ = logEnc.Encode(map[string]any{
 		"kind": "boot",
 		"argv": os.Args[1:],
 		"env":  os.Environ(),
+		"cwd":  cwd,
 	})
 
 	var (
@@ -216,6 +222,23 @@ func pirpcStandin(logPath string) {
 			compacting = false
 			emit(map[string]any{"type": "compaction_end", "reason": "manual", "aborted": false})
 			replyOK(req.ID, "compact", map[string]any{"tokensBefore": 1750})
+		case "new_session":
+			switch os.Getenv(pirpcStandinNewSessionEnv) {
+			case "fail":
+				_ = outEnc.Encode(map[string]any{
+					"id": req.ID, "type": "response", "command": "new_session",
+					"success": false, "error": "new_session refused",
+				})
+			case "cancel":
+				replyOK(req.ID, "new_session", map[string]any{"cancelled": true})
+			case "exit":
+				os.Exit(0)
+			case "hang":
+				time.Sleep(30 * time.Second)
+			default:
+				sessionID += "+"
+				replyOK(req.ID, "new_session", map[string]any{"cancelled": false})
+			}
 		case "extension_ui_response":
 			// Logged above; no reply needed.
 		}
@@ -1482,5 +1505,5 @@ func (c *pirpcStubChild) write(line []byte) error {
 	}
 	return nil
 }
-func (c *pirpcStubChild) kill()              {}
+func (c *pirpcStubChild) kill()                {}
 func (c *pirpcStubChild) stop(<-chan struct{}) {}

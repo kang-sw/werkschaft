@@ -262,7 +262,7 @@ var (
 	adapterOwned = []*regexp.Regexp{
 		// Backend implementation files own genuine harness behavior.
 		regexp.MustCompile(`^internal/wsagent/(claude|codex|agy|pi|werk)[a-z0-9_]*\.go$`),
-		regexp.MustCompile(`^internal/wsagent/audit_(claude|codex|agy|werk)\.go$`),
+		regexp.MustCompile(`^internal/wsagent/audit_(claude|codex|agy|pirpc|werk)\.go$`),
 		// The builtin harness's hidden subcommand, which the daemon starts.
 		regexp.MustCompile(`^cmd/ws-mcp/werk[a-z0-9_]*\.go$`),
 		// The Pi extension's MCP tool surface and forwarder.

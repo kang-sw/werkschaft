@@ -257,6 +257,9 @@ func dashboardCommand(args []string) {
 		PiRuntime:         piRuntime,
 		OnPiRuntimeChanged: func() {
 			wsagent.ClearPiRPCChoices("")
+			// A warm ephemeral process keeps the account home and runtime
+			// binary it started with, so a slot or runtime change retires it.
+			wsagent.InvalidatePiRPCEphemeral(ephemeralPool)
 			support.InvalidateChoices("")
 		},
 		LeadNudges:     nudges,

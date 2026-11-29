@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/execjob"
 	"github.com/kang-sw/devenv/internal/wsharnessenv"
+	"github.com/kang-sw/devenv/internal/wsredact"
 )
 
 // OneShotSupport is a backend's isolated single-prompt mode: the prompt on
@@ -45,10 +47,18 @@ const (
 // Windows cmd-shim unwrap).
 type oneShotExecutable interface{ Executable() string }
 
+// oneShotEnvBinder is implemented by a backend whose one-shot child needs the
+// daemon's per-account state bound into its environment (the active account
+// slot's credential home); it runs after the registration's Env scrub.
+type oneShotEnvBinder interface{ bindOneShotEnv(env []string) []string }
+
 // HasOneShot reports whether the harness's builtin registration declares an
 // isolated one-shot mode; it reads registrations only, never the CLI.
 func HasOneShot(harness string) bool {
-	reg := builtinRegistration(harness)
+	return hasOneShot(builtinRegistration(harness))
+}
+
+func hasOneShot(reg BackendRegistration) bool {
 	if reg.OneShot == nil || reg.OneShot.Args == nil {
 		return false
 	}
@@ -58,10 +68,53 @@ func HasOneShot(harness string) bool {
 
 // RunOneShot sends prompt to the harness's isolated one-shot mode and returns
 // the trimmed reply. The caller's ctx bounds it; its end kills the process
-// tree. It dispatches only through the builtin registration: a harness with
+// tree. It dispatches only through the builtin registration, which is bound to
+// no account slot and no daemon runtime (Runner.RunOneShot is): a harness with
 // no OneShot returns ErrNoOneShot without spawning.
 func RunOneShot(ctx context.Context, harness, model, effort, prompt string) (string, error) {
 	return runOneShot(ctx, builtinRegistration(harness), harness, model, effort, prompt)
+}
+
+// oneShotRegistration is the harness's builtin one-shot declaration with the
+// runner's bound backend in place of the unbound one, so the call sees the
+// daemon's active account slot and managed runtime. A nil runner, or a harness
+// it does not run, leaves the builtin as it is.
+func (r *Runner) oneShotRegistration(harness string) BackendRegistration {
+	reg := builtinRegistration(harness)
+	if r != nil {
+		if bound := r.opts.Backends[harness].Backend; bound != nil {
+			reg.Backend = bound
+		}
+	}
+	return reg
+}
+
+// HasOneShot is the package-level HasOneShot for a backend bound to the
+// runner's account slots and runtime.
+func (r *Runner) HasOneShot(harness string) bool {
+	return hasOneShot(r.oneShotRegistration(harness))
+}
+
+// RunOneShot is the package-level RunOneShot through the runner's bound
+// backend: the one-shot child runs on the active account slot's credential
+// home and the daemon's configured runtime, as a worker of that harness would.
+func (r *Runner) RunOneShot(ctx context.Context, harness, model, effort, prompt string) (string, error) {
+	return runOneShot(ctx, r.oneShotRegistration(harness), harness, model, effort, prompt)
+}
+
+// oneShotErrorDetail is the child's stderr as an error message: credentials
+// masked (a provider error body can echo a key), then cut to 200 bytes on a
+// rune boundary.
+func oneShotErrorDetail(stderr []byte) string {
+	detail := strings.TrimSpace(wsredact.Secrets(string(stderr)))
+	if len(detail) > 200 {
+		cut := 200
+		for cut > 0 && !utf8.RuneStart(detail[cut]) {
+			cut--
+		}
+		detail = detail[:cut]
+	}
+	return detail
 }
 
 func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, effort, prompt string) (string, error) {
@@ -91,6 +144,9 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 	} else {
 		cmd.Env = wsharnessenv.Drop(env)
 	}
+	if b, ok := reg.Backend.(oneShotEnvBinder); ok {
+		cmd.Env = b.bindOneShotEnv(cmd.Env)
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	configureOneShotCmd(cmd)
 	cmd.Cancel = func() error {
@@ -114,10 +170,7 @@ func runOneShot(ctx context.Context, reg BackendRegistration, harness, model, ef
 		return "", fmt.Errorf("%s one-shot: %w", harness, ctxErr)
 	}
 	if runErr != nil {
-		detail := strings.TrimSpace(string(stderr))
-		if len(detail) > 200 {
-			detail = detail[:200]
-		}
+		detail := oneShotErrorDetail(stderr)
 		if detail != "" {
 			return "", fmt.Errorf("%s one-shot: %w: %s", harness, runErr, detail)
 		}

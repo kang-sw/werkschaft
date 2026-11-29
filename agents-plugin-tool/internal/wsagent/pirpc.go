@@ -119,7 +119,20 @@ func (b PiRPCBackend) registration() (string, BackendRegistration) {
 			LeadHTTPMCP:                   true,
 			ExecReadTools:                 true,
 			RestartLeadOnPermissionChange: true,
+			// Ephemeral Pi runs in-memory (--no-session, read-only, no
+			// extensions), so it needs no scratch cwd (os.TempDir is the
+			// neutral one) and writes no state worth isolating.
+			EphemeralNoScratchCwd:     true,
+			EphemeralIsolatedStateDir: false,
 		},
+		// One-shot probe, 2026-11-29, pi 1.5.2: `pi -p --no-session -ne
+		// --no-mcp -nt -ns -np --no-themes -na -nc [--provider P --model M]
+		// [--thinking L]`, prompt on stdin, last assistant text on stdout
+		// (exit 1 on a model error or abort). Every flag is listed by
+		// `pi --help`; --no-mcp is redundant with -ne and kept explicit.
+		// Verified from the 1.5.2 sources (cli/args.js, main.js,
+		// modes/print-mode.js), not by a paid call.
+		OneShot:     &OneShotSupport{Args: pirpcOneShotArgs, Env: pirpcOneShotEnv},
 		ExecCutover: &ExecCutoverSupport{},
 		Connection:  ConnectionPolicy{BridgeClientName: pirpcBridgeClientName},
 		Dashboard:   wsdashboard.HarnessTraits{ReplayClientName: pirpcBridgeClientName},
@@ -281,6 +294,14 @@ func ClearPiRPCChoices(home string) {
 		return
 	}
 	delete(pirpcChoices.byHome, normalizePiRPCHomeKey(home))
+}
+
+// InvalidatePiRPCEphemeral drops the pool's warm Pi processes after an account
+// slot, login, or managed-runtime change: a warm process keeps the credential
+// home and binary it started with. A nil pool is a no-op. It returns the
+// number of idle slots closed; busy slots finish their call and are not reused.
+func InvalidatePiRPCEphemeral(pool *EphemeralPool) int {
+	return pool.InvalidateHarness(BackendPiRPC)
 }
 
 var pirpcProbeTimeout = 10 * time.Second

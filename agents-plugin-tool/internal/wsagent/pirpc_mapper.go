@@ -31,6 +31,9 @@ type pirpcEnvelope struct {
 	Args       json.RawMessage `json:"args"`
 	Result     json.RawMessage `json:"result"`
 	IsError    bool            `json:"isError"`
+	// ParentToolCallID names the tool call a nested (subagent) tool event
+	// ran under; the audit adapter records it, the stream mapper ignores it.
+	ParentToolCallID string `json:"parentToolCallId"`
 	// agent_end / agent_settled
 	Messages  []json.RawMessage `json:"messages"`
 	WillRetry bool              `json:"willRetry"`
@@ -136,6 +139,10 @@ type pirpcMapper struct {
 	finalStatsIDs map[string]struct{}
 	persisted     map[string]bool
 	now           func() int64
+	// sessionToken is the per-session MCP token the child was launched with
+	// (spec.MCPSession.Token); the audit adapter masks it wherever a tool or
+	// an error body echoes it. Set once before the first line is mapped.
+	sessionToken string
 }
 
 var _ replayStateMapper = (*pirpcMapper)(nil)

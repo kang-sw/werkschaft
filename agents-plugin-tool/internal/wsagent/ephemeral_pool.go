@@ -55,8 +55,8 @@ type AcquireSpec struct {
 	Effort       string
 	Provider     string
 	Mode         AcquireMode
-	MaxTurns     int           // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
-	MaxTokens    int64         // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
+	MaxTurns     int   // BoundedRotation rotation cap (0 -> DefaultEphemeralMaxTurns)
+	MaxTokens    int64 // BoundedRotation token cap (0 -> DefaultEphemeralMaxTokens)
 	SystemPrompt string
 	IdleTTL      time.Duration // 0 -> DefaultEphemeralIdleTTL
 }
@@ -192,6 +192,9 @@ type ephemeralSlot struct {
 	resets      int
 	sessionID   string
 	stateDir    string
+	// epoch is the harness invalidation epoch the current proc was started
+	// under; a proc whose epoch trails the pool's is never reused.
+	epoch uint64
 }
 
 // EphemeralPool caches warm, non-persistent wsagent.Process slots keyed by
@@ -213,6 +216,8 @@ type EphemeralPool struct {
 	mu         sync.Mutex
 	closed     bool
 	slots      map[ephemeralSlotKey]*ephemeralSlot
+	epochs     map[string]uint64 // per-harness invalidation epochs
+	epochAll   uint64            // bumped by InvalidateHarness("")
 	scratchCwd string
 	stopSweep  chan struct{}
 	sweepDone  chan struct{}
@@ -417,6 +422,11 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		}
 	}()
 
+	if slot.proc != nil && p.slotStale(slot) {
+		// The harness was invalidated while this slot was busy or queued; a
+		// warm process from before the change must not serve a new call.
+		slot.closeProcess()
+	}
 	if slot.proc != nil && slot.shouldReset(req.Acquire) {
 		if err := slot.resetOrRestart(callCtx, p.maxStateSessions); err != nil {
 			return "", err
@@ -469,6 +479,9 @@ func (p *EphemeralPool) Execute(ctx context.Context, req EphemeralRequest) (stri
 		return "", err
 	}
 	slot.turns++
+	if p.slotStale(slot) {
+		slot.closeProcess()
+	}
 
 	if schema != nil {
 		cleaned, err := validateResponseJSON(reply, schema)
@@ -520,7 +533,66 @@ func (p *EphemeralPool) Reset(ctx context.Context, spec AcquireSpec) error {
 	if slot.proc == nil {
 		return nil
 	}
+	if p.slotStale(slot) {
+		slot.closeProcess()
+		return nil
+	}
 	return slot.resetOrRestart(callCtx, p.maxStateSessions)
+}
+
+// currentEpochLocked is the invalidation epoch a proc of harness must have
+// been started under; it only ever grows. p.mu must be held.
+func (p *EphemeralPool) currentEpochLocked(harness string) uint64 {
+	return p.epochAll + p.epochs[harness]
+}
+
+func (p *EphemeralPool) currentEpoch(harness string) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.currentEpochLocked(harness)
+}
+
+func (p *EphemeralPool) slotStale(slot *ephemeralSlot) bool {
+	return slot.epoch != p.currentEpoch(slot.key.harness)
+}
+
+// InvalidateHarness drops every warm process of harness, or of all harnesses
+// when harness is empty, because something its processes bound at start (an
+// account slot, a credential home, the runtime binary) changed. Idle slots are
+// evicted and closed now and the count is returned. A busy slot finishes its
+// in-flight call but is never reused afterward: the next call on it, queued or
+// new, closes the stale process and starts a fresh one.
+func (p *EphemeralPool) InvalidateHarness(harness string) int {
+	if p == nil {
+		return 0
+	}
+	harness = strings.TrimSpace(harness)
+	var evicted []*ephemeralSlot
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return 0
+	}
+	if harness == "" {
+		p.epochAll++
+	} else {
+		if p.epochs == nil {
+			p.epochs = map[string]uint64{}
+		}
+		p.epochs[harness]++
+	}
+	for key, slot := range p.slots {
+		if slot.inUse == 0 && (harness == "" || key.harness == harness) {
+			delete(p.slots, key)
+			evicted = append(evicted, slot)
+		}
+	}
+	p.mu.Unlock()
+
+	for _, slot := range evicted {
+		slot.closeProcess()
+	}
+	return len(evicted)
 }
 
 func (p *EphemeralPool) deriveCallContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
@@ -623,6 +695,9 @@ func (s *ephemeralSlot) closeProcess() {
 }
 
 func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, backend Backend) error {
+	// Captured before Start binds anything: an InvalidateHarness that lands
+	// while the process starts leaves it stale rather than silently current.
+	epoch := p.currentEpoch(slot.key.harness)
 	reg := builtinRegistration(slot.key.harness)
 	lifecycle := reg.Lifecycle
 	slot.lifecycle = lifecycle
@@ -693,6 +768,7 @@ func (p *EphemeralPool) startSlot(ctx context.Context, slot *ephemeralSlot, back
 			return ctx.Err()
 		}
 		slot.proc = res.proc
+		slot.epoch = epoch
 		slot.controls = controlsFor(res.proc)
 		slot.turns = 0
 		slot.tokens = 0
