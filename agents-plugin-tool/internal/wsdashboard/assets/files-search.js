@@ -29,7 +29,9 @@
   // (fs/clipboard-copy; the daemon refuses a browser off the host's machine).
   function copyFiles(values) {
     if (!h.post || !values.length) return;
-    h.post("fs/clipboard-copy", { paths: values.map(function (s) { return s.path; }), root: rootAbs }, function (ok, v) {
+    // The explorer's own clipboard holds the copy too, for its paste.
+    if (writable() && window.WsFilesDnd && window.WsFilesDnd.setClip) { window.WsFilesDnd.setClip("copy", writeKey(), values.map(function (s) { return s.path; })); paintCut(); }
+    osClip(values.map(function (s) { return s.path; }), function (ok, v) {
       toast(ok ? wsTn("js.files.clipboard.copied", values.length) : wsT("js.files.clipboard.failed", v));
     });
   }

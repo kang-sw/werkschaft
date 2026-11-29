@@ -202,6 +202,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-board.css",
 	"dashboard-webcard-native.css",
 	"dashboard-layout.css",
+	"dashboard-files-write.css",
 	"dashboard-drawer.css",
 	"dashboard-ticketmap.css",
 	"dashboard-workpanel.css",
@@ -290,6 +291,7 @@ var filesScriptFiles = []string{
 	"files.js",
 	"files-views.js",
 	"files-search.js",
+	"files-write.js",
 	"files-dom.js",
 }
 

@@ -29,6 +29,7 @@ import (
 //	GET  /s/<reply-id>/fs/raw?path=<p>[&root=<abs>]       image, video, or PDF bytes
 //	GET  /s/<reply-id>/fs/download?path=<p>[&root=<abs>]  one file as an attachment (fs_download_route.go)
 //	POST /s/<reply-id>/fs/clipboard-copy                  files onto the host clipboard (fs_clipboard_route.go)
+//	POST /s/<reply-id>/fs/copy, /fs/move, /fs/upload      the explorer's guarded writes (fs_write*.go, fs_upload_route.go)
 //	GET  /s/<reply-id>/fs/find, /fs/search                name and content search (fs_search.go)
 //	GET  /s/<reply-id>/fs/cap/<capability>/<p>            the sandboxed HTML preview (fs_capability.go)
 //	GET  /s/<reply-id>/fs/view/<capability>/<p>           the file view's sandboxed HTML page (fs_capability.go)

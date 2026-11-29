@@ -88,6 +88,15 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 	} else if sub == "fs/drag-redeem" {
 		d.handleFSDragRedeem(w, r)
 		return
+	} else if sub == "fs/copy" {
+		d.handleFSCopy(w, r, replyID)
+		return
+	} else if sub == "fs/move" {
+		d.handleFSMove(w, r, replyID)
+		return
+	} else if sub == "fs/upload" {
+		d.handleFSUpload(w, r, replyID)
+		return
 	} else if sub == "fs/outside" {
 		d.handleFSOutside(w, r, replyID)
 		return
