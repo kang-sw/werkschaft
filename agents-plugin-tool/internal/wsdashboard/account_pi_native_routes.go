@@ -42,7 +42,7 @@ func (d *Daemon) handleAccountPiProviders(w http.ResponseWriter) {
 	// Opening the picker is user-initiated (not a poll): re-read each slot once so
 	// credentials changed outside the dashboard show up.
 	piSlotProviders.invalidateAll()
-	slots :=map[string][]wscred.PiSlotProvider{}
+	slots := map[string][]wscred.PiSlotProvider{}
 	for _, v := range d.piSlotsWithProviders() {
 		list := v.PiProviders
 		if list == nil {

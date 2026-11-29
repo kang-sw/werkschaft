@@ -653,7 +653,7 @@ func (m *Manager) Uninstall(ctx context.Context) error {
 		return nil
 	}
 
-	fl :=flock.New(filepath.Join(root, installLockName))
+	fl := flock.New(filepath.Join(root, installLockName))
 	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
 	if err != nil {
 		return fmt.Errorf("acquire pi runtime lock for uninstall: %w", err)
