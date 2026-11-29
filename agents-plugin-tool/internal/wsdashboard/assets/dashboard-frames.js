@@ -179,13 +179,14 @@
     var nodes = cvPending;
     cvPending = [];
     for (var i = 0; i < nodes.length; i++) {
-      if (nodes[i] && nodes[i].isConnected) nodes[i].setAttribute("data-wbcv", "");
+      if (nodes[i] && nodes[i].isConnected && !nodes[i].classList.contains("wb-asks")) nodes[i].setAttribute("data-wbcv", "");
     }
   }
   var cvRO = window.ResizeObserver ? new ResizeObserver(function (list) {
     list.forEach(function (e) {
       if (!e.contentRect.height) return;
       cvRO.unobserve(e.target);
+      if (e.target.classList.contains("wb-asks")) return;
       if (typeof requestAnimationFrame !== "function") { e.target.setAttribute("data-wbcv", ""); return; }
       cvPending.push(e.target);
     });
@@ -196,6 +197,7 @@
   function cvWatch(t) {
     if (!cvRO) return;
     Array.prototype.forEach.call(t.children, function (c) {
+      if (c.classList.contains("wb-asks")) { c.removeAttribute("data-wbcv"); return; }
       if (!c.classList.contains("tophead") && !c.hasAttribute("data-wbcv")) cvRO.observe(c);
     });
   }

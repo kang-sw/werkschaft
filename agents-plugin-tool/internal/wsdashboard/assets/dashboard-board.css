@@ -93,9 +93,12 @@ section.topic[data-size="fold"]:not([data-max]):not([data-overview-live]) > .top
    focus entered it (a suspected Edge renderer crash). A topic's
    popovers open from its head, in the top layer. */
 section.topic[data-topic] > :not(.tophead) { contain-intrinsic-block-size: auto 480px; }
-section.topic:not([data-max]) > :not(.tophead):not([data-has-panel-max]) { contain: layout style paint; }
-section.topic:not([data-max]) > [data-wbcv]:not(.tophead):not([data-has-panel-max]),
+section.topic:not([data-max]) > :not(.tophead):not(.wb-asks):not([data-has-panel-max]) { contain: layout style paint; }
+section.topic:not([data-max]) > [data-wbcv]:not(.tophead):not(.wb-asks):not([data-has-panel-max]),
 .bcard:not([data-max]):not(:focus-within) > .bc-in > .bc-body { content-visibility: auto; }
+/* Policy question cards (.wb-asks) are never skipped or contained: Safari
+   stopped painting them inside the virtualized runway after a send. */
+section.topic[data-topic] > .wb-asks { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }
 /* a frame in the body would take the pointer mid-drag */
 .bcard.drag .bc-body { pointer-events: none; }
 .bcard.flash .bc-in { animation: bc-flash .9s ease-out; }

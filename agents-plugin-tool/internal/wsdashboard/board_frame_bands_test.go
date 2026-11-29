@@ -311,3 +311,31 @@ func TestBoardTopicSkipKeepsHeadsAndSheets(t *testing.T) {
 		}
 	}
 }
+
+// Safari stopped painting .wb-asks inside the virtualized runway once it was
+// under content-visibility: auto / contain: paint; no rule may reach it.
+func TestBoardAsksNeverSkippedOrContained(t *testing.T) {
+	css, err := dashboardTestAsset("assets/dashboard.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(css)
+	for _, r := range regexp.MustCompile(`(?:^|\})([^{}]+)\{([^{}]*)\}`).FindAllStringSubmatch(s, -1) {
+		sel, body := r[1], r[2]
+		if !strings.Contains(sel, "section.topic") || !strings.Contains(sel, "> :not(.tophead)") ||
+			strings.Contains(sel, "overview-preview-stage") || strings.Contains(sel, ":root[data-overview]") {
+			continue
+		}
+		skips := strings.Contains(body, "content-visibility: auto") || strings.Contains(body, "contain: layout style paint")
+		if skips && !strings.Contains(sel, ":not(.wb-asks)") {
+			t.Errorf("%q can reach .wb-asks", strings.TrimSpace(sel))
+		}
+	}
+	want := "section.topic[data-topic] > .wb-asks { content-visibility: visible; contain: none; contain-intrinsic-block-size: none; }"
+	if !strings.Contains(s, want) {
+		t.Errorf("dashboard.css lacks explicit .wb-asks override %q", want)
+	}
+	if strings.Contains(s, ":has(") && strings.Contains(s, "wb-asks:has(") {
+		t.Error("wb-asks must not rely on :has(")
+	}
+}
