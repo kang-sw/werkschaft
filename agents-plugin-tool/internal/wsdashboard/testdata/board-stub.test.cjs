@@ -113,11 +113,15 @@ const flush = () => new Promise(r => setImmediate(r));
 // as stubs; the fetch answers each stub's full section from `server`.
 function world(names, whole, opts = {}) {
   const nodes = names.map((n, i) => (i < whole ? fullTopic(n) : stubTopic(n)));
+  // opts.docked: stubs the board placed outside its region (a docked card).
+  const docked = (opts.docked || []).map(n => stubTopic(n));
   const board = makeEl('div', { id: 'r-board', class: 'r-board' }, nodes);
   const bcol = makeEl('div', { id: 'bcol' }, [board]);
-  const server = Object.assign({}, ...names.map(n => ({ [n]: 'v1' })), opts.server || {});
+  const dock = makeEl('div', { id: 'dock' }, docked);
+  const body = makeEl('body', {}, [bcol, dock]);
+  const server = Object.assign({}, ...names.concat(opts.docked || []).map(n => ({ [n]: 'v1' })), opts.server || {});
   const parsed = new Map();
-  const calls = { fetches: [], timers: [], mounted: [] };
+  const calls = { fetches: [], timers: [], mounted: [], connected: [] };
   const canon = () => ({ topics: Object.fromEntries(nodes.map(n => [n.getAttribute('data-topic'), n.cloneNode(true)])) });
   const ctx = {
     window: null,
@@ -126,9 +130,9 @@ function world(names, whole, opts = {}) {
     doc: {
       activeElement: null,
       documentElement: makeEl('html'),
-      body: makeEl('body', {}, [bcol]),
+      body,
       querySelector: () => null,
-      querySelectorAll: sel => board.querySelectorAll(sel),
+      querySelectorAll: sel => body.querySelectorAll(sel),
       createElement(tag) {
         if (tag !== 'template') return makeEl(tag);
         const tpl = { content: { firstElementChild: null, childNodes: [] } };
@@ -176,6 +180,8 @@ function world(names, whole, opts = {}) {
     mermaid: () => {},
     applySent: () => {},
     getComputedStyle: () => ({ overflowY: 'auto', paddingTop: '0' }),
+    // dashboard-stream.js's connected(on), which the stub module chains onto.
+    connected: on => calls.connected.push(on),
     encodeURIComponent, URL, Promise, Date, Math, Set, Map, Array, Object, String, Number, Infinity, isNaN, parseFloat, Error,
   };
   ctx.window = ctx;
@@ -186,7 +192,7 @@ function world(names, whole, opts = {}) {
   ctx.anchorSized.bounded = true;
   ctx.boardRendered = canon();
   ctx.boardLatest = { hash: 'h', html: canon() };
-  return { ctx, nodes, board, server, calls, runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; } };
+  return { ctx, nodes, docked, board, server, calls, runTimers() { const t = calls.timers.splice(0); t.forEach(x => x.fn()); return t; } };
 }
 
 const names = Array.from({ length: 10 }, (_, i) => `t${i}`);
@@ -254,6 +260,69 @@ test('a failed fill retries with backoff and keeps the stubs intact', async () =
   await flush();
   assert.equal(w.calls.fetches.length, 2);
   assert.equal(stub(w.nodes[8]) || stub(w.nodes[9]), false);
+});
+
+test('after four failures in a row the fill stops (an older daemon 404s) until the stream opens again', async () => {
+  const opts = { failures: 99 };
+  const w = world(names, 8, opts);
+  for (let i = 0; i < 4; i++) { w.runTimers(); await flush(); }
+  assert.equal(w.calls.fetches.length, 4);
+  assert.equal(w.calls.timers.length, 0, 'the fourth failure schedules no retry');
+  assert.equal(await w.ctx.boardStubLoadAll(), 0);
+  w.ctx.virtualHydrate(w.nodes[9]); // a wanted stub asks again
+  await flush();
+  assert.equal(w.calls.fetches.length, 4, 'a stopped fill sends nothing, wanted or not');
+  assert.equal(stub(w.nodes[9]), true);
+  // A drop is no reopen; the stream's reopen resets the count and refills.
+  w.ctx.connected(false);
+  assert.equal(w.calls.timers.length, 0);
+  opts.failures = 0;
+  w.ctx.connected(true);
+  assert.deepEqual(w.calls.connected, [false, true], 'the stream\'s own connected still runs');
+  assert.equal(w.calls.timers.length, 1, 'the reopen schedules the fill');
+  w.runTimers();
+  await flush();
+  assert.equal(w.calls.fetches.length, 5);
+  assert.equal(stub(w.nodes[8]) || stub(w.nodes[9]), false);
+  // A reopen with nothing stopped schedules nothing.
+  w.ctx.connected(true);
+  assert.equal(w.calls.timers.length, 0);
+});
+
+test('an answer from a newer render than the stub is left for the stream; a matching one fills', async () => {
+  const w = world(names, 8, { server: { t9: 'v2' } });
+  w.runTimers();
+  await flush();
+  assert.equal(stub(w.nodes[8]), false, 'the matching answer fills');
+  assert.equal(stub(w.nodes[9]), true, 'the t9 answer (v2) does not match the stub (v1)');
+  assert.equal(w.ctx.WsBoardVirtual.hasStashed('t9'), false);
+  assert.equal(w.ctx.boardRendered.topics.t9.hasAttribute('data-wb-stub'), true, 'the canonical input keeps the stub');
+  assert.equal(w.calls.timers.length, 0, 'a mismatch does not schedule a refill');
+  assert.equal(w.calls.fetches.length, 1);
+  // The stream then brings v2: it lands on the stub as any collapsed card update.
+  assert.equal(w.ctx.virtualStashUpdate(w.nodes[9], fullTopic('t9', 'v2')), true);
+  assert.equal(stub(w.nodes[9]), false);
+  assert.equal(w.nodes[9].getAttribute('data-th'), 'v2');
+});
+
+test('a stub the board placed outside its region (docked) fills in place, its node kept', async () => {
+  const w = world(names, 10, { docked: ['d0'] });
+  const wrapped = [];
+  w.ctx.WsCards.wrap = n => wrapped.push(n.getAttribute('data-topic'));
+  const sec = w.docked[0];
+  assert.equal(w.ctx.virtualFindTopic('d0'), null, 'the board region does not hold it');
+  w.runTimers();
+  await flush();
+  assert.deepEqual(new URL(w.calls.fetches[0], 'http://x').searchParams.getAll('name'), ['d0']);
+  assert.equal(w.docked[0], sec);
+  assert.equal(sec.parentNode.id, 'dock', 'the gallery keeps the same node');
+  assert.equal(stub(sec) || collapsed(sec), false, 'the docked stub is a whole card');
+  assert.equal(body(sec), true);
+  assert.equal(sec.children[1].getAttribute('data-rev'), 'v1');
+  assert.deepEqual(wrapped, ['d0'], 'wrapped as morphBoard wraps a docked topic');
+  assert.ok(w.calls.mounted.includes('d0'), 'its frames mount');
+  assert.equal(w.ctx.WsBoardVirtual.hasStashed('d0'), false, 'the virtualization leaves a docked card alone');
+  assert.equal(w.calls.timers.length, 0);
 });
 
 test('a stream update to a stub is never dropped: far stubs stash it, and the fill never overwrites it', async () => {

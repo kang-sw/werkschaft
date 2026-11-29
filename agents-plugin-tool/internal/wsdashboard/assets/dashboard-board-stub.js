@@ -34,10 +34,13 @@
     }, delay || 0);
   }
   // boardStubLoadAll fetches every stub's body in one request and resolves
-  // to the count filled; a request in flight is shared.
+  // to the count filled; a request in flight is shared. After STUB_FAILS
+  // failures in a row (an older daemon without the route answers 404) it
+  // stops until the stream opens again (boardStubStreamOpen).
   function boardStubLoadAll() {
     var st = stubSt();
     if (st.load) return st.load;
+    if (st.fails >= STUB_FAILS) return Promise.resolve(0);
     var names = [];
     boardStubs().forEach(function (s) {
       var k = topicKey(s);
@@ -51,7 +54,8 @@
     }).then(function (ans) {
       st.load = null; st.fails = 0;
       var n = boardStubInstall(ans && ans.topics || []);
-      if (n && boardStubs().length) boardStubSchedule(0);
+      // Stubs past the batch go next; one the answer left (stale) waits for the stream.
+      if (boardStubs().some(function (s) { return names.indexOf(topicKey(s)) < 0; })) boardStubSchedule(0);
       return n;
     }, function () {
       st.load = null;
@@ -68,22 +72,52 @@
       if (old && old.hasAttribute && old.hasAttribute("data-wb-stub") && topicSeen(old) === hash) input.topics[k] = node.cloneNode(true);
     });
   }
+  // boardStubStreamOpen runs as the stream (re)opens: a transient outage that
+  // stopped the fill retries from scratch.
+  function boardStubStreamOpen() {
+    var st = stubSt(), stopped = st.fails >= STUB_FAILS;
+    st.fails = 0;
+    if (stopped && boardStubs().length) boardStubSchedule(0);
+  }
+  // boardStubFind is the stub section standing for k, wherever the board
+  // placed it (a pinned or docked topic lives outside the board region).
+  function boardStubFind(k) {
+    var sec = virtualFindTopic(k), all;
+    if (sec && sec.hasAttribute("data-wb-stub")) return sec;
+    all = boardStubs();
+    for (var i = 0; i < all.length; i++) if (topicKey(all[i]) === k) return all[i];
+    return null;
+  }
+  // boardStubDocked fills a stub outside the board region (a docked card,
+  // which the virtualization leaves alone) in place, wrapped as morphBoard
+  // wraps a docked topic, so the gallery keeps its node.
+  function boardStubDocked(sec, node) {
+    if (window.WsCards && window.WsCards.wrap) window.WsCards.wrap(node);
+    while (sec.firstChild) sec.removeChild(sec.firstChild);
+    while (node.firstChild) sec.appendChild(node.firstChild);
+    sec.removeAttribute("data-wb-stub"); sec.removeAttribute("data-wb-virtual");
+    if (typeof mountFrames === "function") mountFrames(sec);
+  }
+  // boardStubInstall fills each stub whose data-th the answer matches. An
+  // answer from a newer render than the page holds is left alone: the stream
+  // delivers that render, which replaces the stub.
   function boardStubInstall(list) {
-    var st = stubSt(), n = 0, mount = [];
+    var st = stubSt(), n = 0, mount = [], board = typeof region === "function" ? region("board") : null;
     list.forEach(function (t) {
-      var sec = t && virtualFindTopic(t.name);
-      if (!sec || !sec.hasAttribute("data-wb-stub")) return;
+      var sec = t && boardStubFind(t.name);
+      if (!sec || sec.getAttribute("data-th") !== t.hash) return;
       var tpl = doc.createElement("template");
       tpl.innerHTML = t.html || "";
       var node = tpl.content.firstElementChild;
       if (!node || topicKey(node) !== t.name || tpl.content.childNodes.length !== 1) return;
-      sec.removeAttribute("data-wb-stub");
       boardStubCanon(t.name, t.hash, node);
+      var wanted = st.want.delete(t.name);
+      n++;
+      if (!board || !board.contains(sec)) { boardStubDocked(sec, node); return; }
+      sec.removeAttribute("data-wb-stub");
       virtualStore.set(t.name, { children: null, scrollTop: 0, history: null, answers: null, frameH: null, openDetails: null, stashed: node });
       if (typeof wbUpdateInvalidateVirtual === "function") wbUpdateInvalidateVirtual(t.name);
-      n++;
-      if (st.want.has(t.name) || (anchorSized.bounded && virtualIsNearNode(sec))) mount.push(sec);
-      st.want.delete(t.name);
+      if (wanted || (anchorSized.bounded && virtualIsNearNode(sec))) mount.push(sec);
     });
     if (!n) return 0;
     mount.forEach(function (sec) { virtualHydrate(sec, { immediate: true }); });
@@ -104,5 +138,11 @@
       });
     };
     window.WsBoardVirtual.loadStubs = boardStubLoadAll;
+  }
+  // connected(true) (dashboard-stream.js) is the stream's (re)open; the
+  // fragments share one scope, so chaining it here keeps the stream file as is.
+  if (typeof connected === "function") {
+    var stubConnected = connected;
+    connected = function (on) { stubConnected(on); if (on) boardStubStreamOpen(); };
   }
   if (boardStubs().length) boardStubSchedule(0);

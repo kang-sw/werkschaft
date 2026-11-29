@@ -35,13 +35,28 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 	page := d.cache.acquire(src.key)
 	pr, _ := d.cache.get(page, src, false)
 	d.cache.release(src.key, page)
-	if pr.err != nil {
-		http.Error(w, "session temporarily unavailable", http.StatusServiceUnavailable)
-		return
+	status, raw := boardTopicsAnswer(pr, names)
+	switch status {
+	case http.StatusOK:
+		serveRevalidatedJSON(w, r, raw)
+	case http.StatusServiceUnavailable:
+		http.Error(w, "session temporarily unavailable", status)
+	default:
+		http.Error(w, "unknown session", status)
+	}
+}
+
+// boardTopicsAnswer is the answer to a topics request against the shared
+// render pr. A failed read keeps the page's last good render (pageCache.get),
+// which is what the page's stream still shows: it is served, so a stub fills
+// while the store hiccups. Only a failed read with no render behind it is
+// unavailable; a session that is gone is not found.
+func boardTopicsAnswer(pr pageRender, names []string) (int, []byte) {
+	if pr.err != nil && (!pr.ok || pr.regions == nil) {
+		return http.StatusServiceUnavailable, nil
 	}
 	if !pr.ok || pr.regions == nil {
-		http.Error(w, "unknown session", http.StatusNotFound)
-		return
+		return http.StatusNotFound, nil
 	}
 	type topic struct {
 		Name string `json:"name"`
@@ -64,5 +79,5 @@ func (d *Daemon) handleBoardTopics(w http.ResponseWriter, r *http.Request, reply
 		}
 	}
 	raw, _ := json.Marshal(out)
-	serveRevalidatedJSON(w, r, raw)
+	return http.StatusOK, raw
 }

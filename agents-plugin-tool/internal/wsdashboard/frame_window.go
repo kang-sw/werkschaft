@@ -129,7 +129,11 @@ func windowBoard(raw string, board *boardTopics, n int) (string, bool) {
 		}
 		b.WriteString(raw[at : at+j])
 		at += j + len(t)
-		if stub, ok := topicStub(t); i >= n && ok {
+		stub, ok := "", false
+		if i >= n {
+			stub, ok = topicStub(t)
+		}
+		if ok {
 			b.WriteString(stub)
 			stubs++
 		} else {

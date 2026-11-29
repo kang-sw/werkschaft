@@ -54,6 +54,20 @@ func windowBoardPage(t *testing.T, st *wswhiteboard.State, replyID string) PageC
 	return PageContent{HasBoard: true, Seq: st.Seq, Board: regions, BoardUnits: NewBoardUnits(topics)}
 }
 
+// TestBoardStubContracts runs the client's stub fill (dashboard-board-stub.js)
+// against the production functions: batching, the failure stop and its reset
+// on stream reopen, the data-th match, docked stubs, the stream's precedence.
+func TestBoardStubContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/board-stub.test.cjs")
+}
+
+// TestEntriesFloorContracts runs the trimmed conversation box's floor against
+// the production merge: rows the frame left out stay out, and a turn whose
+// closing row is drawn keeps its summary from under the floor.
+func TestEntriesFloorContracts(t *testing.T) {
+	runNodeTestSuite(t, "testdata/entries-floor.test.cjs")
+}
+
 // TestFrameWindowBoardStubs pins the board window: the first
 // frameBoardWindow topics and every topic holding an open ask stay whole;
 // each further topic becomes its stub, which keeps the section's identity
@@ -337,7 +351,7 @@ func TestFrameWindowPage(t *testing.T) {
 	}
 }
 
-type boardTopicsAnswer struct {
+type boardTopicsJSON struct {
 	Topics []struct {
 		Name string `json:"name"`
 		Hash string `json:"hash"`
@@ -358,7 +372,7 @@ func TestBoardTopicsRoute(t *testing.T) {
 	k1, k2 := pr.board.order[20], pr.board.order[9]
 	for _, v := range []viewer{local, lan} {
 		rec := serve(f.d, v, http.MethodGet, "/s/livesession/board/topics?name="+url.QueryEscape(k1)+"&name=missing&name="+url.QueryEscape(k2), "")
-		var ans boardTopicsAnswer
+		var ans boardTopicsJSON
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &ans) != nil || len(ans.Topics) != 2 {
 			t.Fatalf("topics: %d %.300s", rec.Code, rec.Body.String())
 		}
@@ -392,5 +406,26 @@ func TestBoardTopicsRoute(t *testing.T) {
 	rec := serve(f.d, local, http.MethodGet, "/s/livesession/board/topics?name=missing", "")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"topics":[]}` {
 		t.Errorf("missing topic: %d %q", rec.Code, rec.Body.String())
+	}
+	// A failed read keeps the last good render (pageCache.get): it is served,
+	// the stub fills; with no render behind it the read is unavailable, and
+	// a session that is gone is not found.
+	stale := pr
+	stale.err = fmt.Errorf("store busy")
+	if code, raw := boardTopicsAnswer(stale, []string{k1}); code != http.StatusOK || !strings.Contains(string(raw), `"name":`+strconv.Quote(k1)) {
+		t.Errorf("a failed read over a good render = %d %.200s, want the cached topic", code, raw)
+	}
+	for _, tc := range []struct {
+		pr   pageRender
+		want int
+	}{
+		{pageRender{ok: true, err: fmt.Errorf("store busy")}, http.StatusServiceUnavailable},
+		{pageRender{err: fmt.Errorf("store busy")}, http.StatusServiceUnavailable},
+		{pageRender{}, http.StatusNotFound},
+		{pageRender{ok: true}, http.StatusNotFound},
+	} {
+		if code, _ := boardTopicsAnswer(tc.pr, []string{k1}); code != tc.want {
+			t.Errorf("answer to ok %v err %v regions %v = %d, want %d", tc.pr.ok, tc.pr.err, tc.pr.regions != nil, code, tc.want)
+		}
 	}
 }

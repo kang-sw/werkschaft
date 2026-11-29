@@ -66,7 +66,7 @@ function harness(box) {
     },
     sweepOutImgs() {}, mermaid() {}, evictEntries: () => false, histReset() {}, emitAuditEvent() {},
   });
-  vm.runInContext(['keyedSame', 'firstEntryEl', 'entryFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  vm.runInContext(['keyedSame', 'firstEntryEl', 'entryFloor', 'underFloor', 'gapped', 'resetEntries', 'mergeEntriesRegion'].map(func).join(''), ctx);
   return ctx;
 }
 
@@ -116,7 +116,7 @@ test('after the history route prepends older rows, the floor follows the box old
   assert.deepEqual(keys(box), range(0, 50));
 });
 
-test('an untrimmed box (full page, explicit limit) merges every row as before', () => {
+test('an untrimmed box (unframed page) merges every row as before', () => {
   const box = el({ class: 'centries' });
   range(26, 50).forEach(key => box.appendChild(row(key)));
   const ctx = harness(box);
@@ -133,4 +133,136 @@ test('a window past a gap starts the box over in full', () => {
   ctx.nbox = nbox;
   ctx.mergeEntriesRegion({ querySelector: () => null }, input(range(60, 110)), true, input(range(0, 50)));
   assert.deepEqual(keys(box), range(60, 110));
+});
+
+// --- the production merge (mergeEntries, dedupTurn) under the floor ---------
+// A DOM node with enough of the tree, attribute and selector surface for the
+// production merge path: tag.class[attr="v"] compounds, comma lists, :not().
+class Node {
+  constructor(tag, attrs = {}) {
+    this.nodeType = 1; this.tagName = tag.toUpperCase(); this.attrs = { ...attrs }; this.children = []; this.parentNode = null; this.open = false;
+    this.classList = { contains: c => (this.attrs.class || '').split(/\s+/).includes(c) };
+  }
+  getAttribute(a) { return Object.prototype.hasOwnProperty.call(this.attrs, a) ? this.attrs[a] : null; }
+  hasAttribute(a) { return Object.prototype.hasOwnProperty.call(this.attrs, a); }
+  setAttribute(a, v) { this.attrs[a] = String(v); }
+  removeAttribute(a) { delete this.attrs[a]; }
+  get firstElementChild() { return this.children[0] || null; }
+  get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  get firstChild() { return this.children[0] || null; }
+  sib(d) { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + d] || null : null; }
+  get nextSibling() { return this.sib(1); }
+  get nextElementSibling() { return this.sib(1); }
+  get previousElementSibling() { return this.sib(-1); }
+  set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; }
+  detach(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; return c; }
+  appendChild(c) { this.detach(c); this.children.push(c); return c; }
+  removeChild(c) { this.children.splice(this.children.indexOf(c), 1); c.parentNode = null; return c; }
+  insertBefore(c, ref) { this.detach(c); const i = ref ? this.children.indexOf(ref) : -1; if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; }
+  replaceChild(c, old) { const i = this.children.indexOf(old); assert.ok(i >= 0); this.detach(c); this.children[i] = c; old.parentNode = null; return old; }
+  matches(sel) { return sel.split(',').some(s => one(this, s.trim())); }
+  closest(sel) { for (let c = this; c; c = c.parentNode) if (c.matches && c.matches(sel)) return c; return null; }
+  querySelectorAll(sel) { const out = []; const walk = n => n.children.forEach(c => { if (c.matches(sel)) out.push(c); walk(c); }); walk(this); return out; }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+function one(n, sel) {
+  const nots = [];
+  let s = sel.replace(/:not\(([^)]+)\)/g, (_, x) => { nots.push(x); return ''; });
+  if (nots.some(x => one(n, x))) return false;
+  for (const [, a, v] of s.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)) if (v === undefined ? !n.hasAttribute(a) : n.getAttribute(a) !== v) return false;
+  const [tag, ...cls] = s.replace(/\[[^\]]*\]/g, '').split('.');
+  return (!tag || n.tagName === tag.toUpperCase()) && cls.every(c => n.classList.contains(c));
+}
+// parse builds a row from its markup's open tag: the stream's rows are
+// single elements, and the merge reads only the row's own attributes.
+function parse(html) {
+  const tag = /^<(\w+)([^>]*)>/.exec(html);
+  const attrs = {};
+  for (const [, a, v] of tag[2].matchAll(/\s([\w-]+)(?:="([^"]*)")?/g)) attrs[a] = v === undefined ? '' : v;
+  return new Node(tag[1], attrs);
+}
+const plain = key => '<div class="convrow" data-entry="' + key + '"></div>';
+const absorbed = key => '<span hidden data-entry="' + key + '" data-turn-absorbed="1"></span>';
+const summary = (key, closing) => '<details class="toolsline d-turn" data-conv-turn="1" data-entry="' + key + '" data-turn-key="' + closing + '" data-turn-rev="1"></details>';
+function rowsInput(order, html) { return { shell: 'shell', order, rows: Object.fromEntries(order.map(key => [key, { html: html(key) }])) }; }
+
+function realHarness(box) {
+  const ctx = vm.createContext({
+    doc: { createElement: tag => new Node(tag) },
+    region: () => null, entriesBox: () => box,
+    restoreOpen() {}, fmtTimes() {}, sweepOutImgs() {}, mermaid() {}, histReset() {},
+    entryRowNode: (html, key) => { const n = parse(html); return n.getAttribute('data-entry') === key ? n : null; },
+    // The full path renders the input and parses it back: here the input
+    // stands for its own markup, and frag parses its rows into the new box.
+    entryInputHTML: input => input,
+    frag(input) {
+      const nbox = new Node('div', { class: 'centries' });
+      input.order.forEach(key => nbox.appendChild(parse(input.rows[key].html)));
+      return { querySelector: s => (s === '.centries' ? nbox : null) };
+    },
+    evictEntries: () => false,
+  });
+  const merge = dashboard.slice(dashboard.indexOf('\n  function entryKeys(box) {'), dashboard.indexOf('\n  // gapped reports'));
+  assert.ok(merge.includes('function mergeEntries(') && merge.includes('function underFloor('), 'production merge slice');
+  vm.runInContext(merge + ['keyedSame', 'gapped', 'mergeEntriesRegion'].map(func).join(''), ctx);
+  return ctx;
+}
+// The page opened while a turn ran from r020: the frame drew r026..r049
+// (the turn's rows from r026 on, r049 its closing turnline). An older turn
+// (r005..r010) completed before the floor.
+function midTurnBox() {
+  const box = new Node('div', { class: 'centries', 'data-trimmed': '26' });
+  range(26, 49).forEach(key => box.appendChild(parse(plain(key))));
+  box.appendChild(new Node('div', { class: 'turnline', 'data-entry': k(49) }));
+  return box;
+}
+// completed is the window once the turn completed: its summary stands at its
+// first row r020 (closing r049), its other rows are absorbed markers.
+function completed(order) {
+  return rowsInput(order, key => {
+    if (key === k(5)) return summary(key, k(10));
+    if (key === k(20)) return summary(key, k(49));
+    if ((key > k(5) && key <= k(10)) || (key > k(20) && key <= k(49))) return absorbed(key);
+    return plain(key);
+  });
+}
+function assertTurnKept(box, tail) {
+  assert.deepEqual(box.children.map(c => c.getAttribute('data-entry')), [k(20)].concat(range(26, tail)),
+    'the summary under the floor comes in; the floor leaves r021..r025 and the older turn r005 out');
+  const sum = box.children[0];
+  assert.equal(sum.tagName, 'DETAILS');
+  assert.equal(sum.getAttribute('data-turn-key'), k(49));
+  assert.equal(sum.hasAttribute('hidden'), false, 'the turn shows its summary');
+  assert.equal(box.querySelectorAll('[data-turn-key]').length, 1, 'one summary per turn');
+  range(26, 50).forEach(key => assert.equal(box.children.find(c => c.getAttribute('data-entry') === key).hasAttribute('hidden'), true, key + ' folds into the summary'));
+}
+
+test('a turn straddling the floor keeps its summary when it completes (delta window)', () => {
+  const box = midTurnBox();
+  const ctx = realHarness(box);
+  const base = rowsInput(range(0, 50), key => (key === k(49) ? '<div class="turnline" data-entry="' + key + '"></div>' : plain(key)));
+  const next = completed(range(0, 50));
+  next.rows[k(49)] = base.rows[k(49)];
+  ctx.mergeEntriesRegion({}, next, false, base);
+  assertTurnKept(box, 50);
+});
+
+test('a turn straddling the floor keeps its summary when it completes (full window)', () => {
+  const box = midTurnBox();
+  const ctx = realHarness(box);
+  const next = completed(range(1, 51));
+  next.rows[k(49)] = { html: '<div class="turnline" data-entry="' + k(49) + '"></div>' };
+  ctx.mergeEntriesRegion({ querySelector: () => null }, next, true, rowsInput(range(0, 50), plain));
+  assertTurnKept(box, 51);
+});
+
+test('underFloor: a row under the floor stays out unless its turn closes at or above it', () => {
+  const ctx = realHarness(new Node('div'));
+  assert.equal(ctx.underFloor(k(3), plain(k(3)), ''), false, 'no floor');
+  assert.equal(ctx.underFloor(k(30), plain(k(30)), k(26)), false, 'at or above the floor');
+  assert.equal(ctx.underFloor(k(3), plain(k(3)), k(26)), true);
+  assert.equal(ctx.underFloor(k(20), summary(k(20), k(26)), k(26)), false, 'closing at the floor');
+  assert.equal(ctx.underFloor(k(5), summary(k(5), k(10)), k(26)), true, 'closing under the floor');
+  assert.equal(ctx.underFloor(k(20), parse(summary(k(20), k(40))), k(26)), false, 'a node reads its attribute');
+  assert.equal(ctx.underFloor(k(3), '<div data-entry="r003"><i data-turn-key="r040"></i></div>', k(26)), true, 'only the row\'s own tag counts');
 });
