@@ -93,15 +93,26 @@ func ctxAccFor(dir string, create bool) *ctxAcc {
 
 // seedCtxBreakdown seeds (once per pinned ring load) the accumulator from the
 // records the ring already holds in RAM.
-func seedCtxBreakdown(dir string, records []RingRecord) {
-	a := ctxAccFor(dir, true)
+// It replaces any prior entry for the dir (a stale one of a closed ring) and
+// returns the new handle, the owner token for dropCtxBreakdown.
+func seedCtxBreakdown(dir string, records []RingRecord) *ctxAcc {
+	a := &ctxAcc{}
 	a.apply(records, nil)
+	ctxMu.Lock()
+	ctxAccs[normPathKey(dir)] = a
+	ctxMu.Unlock()
+	return a
 }
 
-// dropCtxBreakdown forgets a ring's accumulator when its pin closes.
-func dropCtxBreakdown(dir string) {
+// dropCtxBreakdown forgets a ring's accumulator when its pin closes, only if
+// owner is still the dir's entry: a re-pin of the same dir may have replaced
+// it while the old ring was closing.
+func dropCtxBreakdown(dir string, owner *ctxAcc) {
+	key := normPathKey(dir)
 	ctxMu.Lock()
-	delete(ctxAccs, normPathKey(dir))
+	if owner != nil && ctxAccs[key] == owner {
+		delete(ctxAccs, key)
+	}
 	ctxMu.Unlock()
 }
 

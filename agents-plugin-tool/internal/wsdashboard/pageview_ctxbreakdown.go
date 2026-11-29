@@ -190,7 +190,7 @@ var ctxPopTmpl = template.Must(template.New("ctxbd").Parse(
 		`<circle class="cbd-track" cx="{{.Center}}" cy="{{.Center}}" r="{{.R}}"/>` +
 		`{{range .Arcs}}<circle class="cbd-arc cbd-k-{{.Key}}" data-k="{{.Key}}" cx="{{$.Center}}" cy="{{$.Center}}" r="{{$.R}}" stroke-dasharray="{{.Dash}}" stroke-dashoffset="{{.Offset}}" transform="rotate(-90 {{$.Center}} {{$.Center}})"/>{{end}}` +
 		`<text class="cbd-total" x="{{.Center}}" y="{{.Center}}" text-anchor="middle" dominant-baseline="central">{{.Total}}</text></svg>` +
-		`<ul class="cbd-legend">{{range .Rows}}<li class="cbd-row cbd-k-{{.Key}}" data-k="{{.Key}}" tabindex="0"><i class="cbd-sw"></i><span class="cbd-lbl">{{.Label}}</span><span class="cbd-tok">{{.Tokens}}</span><span class="cbd-pct">{{.Pct}}</span></li>{{end}}</ul></div>` +
+		`<ul class="cbd-legend">{{range .Rows}}<li class="cbd-row cbd-k-{{.Key}}" data-k="{{.Key}}"><i class="cbd-sw"></i><span class="cbd-lbl">{{.Label}}</span><span class="cbd-tok">{{.Tokens}}</span><span class="cbd-pct">{{.Pct}}</span></li>{{end}}</ul></div>` +
 		`<p class="cbd-note">{{.Note}}</p>{{else}}<p class="cbd-note cbd-na">{{.Unavailable}}</p>{{end}}</template>`))
 
 // ctxBreakdownHTML is the r-ctx popover source: empty when the bar carries no

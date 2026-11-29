@@ -25,7 +25,8 @@
     el.className = "ctx-bd";
     el.hidden = true;
     el.tabIndex = -1;
-    el.setAttribute("role", "dialog");
+    // A disclosure beside the meter, not a modal dialog: focus stays on the meter.
+    el.setAttribute("role", "group");
     function keyOf(e) { var n = e.target && e.target.closest ? e.target.closest("[data-k]") : null; return n ? n.getAttribute("data-k") : ""; }
     el.addEventListener("mouseover", function (e) { cbdHighlight(keyOf(e)); });
     el.addEventListener("focusin", function (e) { cbdHighlight(keyOf(e)); });

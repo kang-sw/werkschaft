@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -193,6 +194,67 @@ func TestCtxBreakdownZeroByteTelemetryHasNoData(t *testing.T) {
 	}, nil)
 	if b := a.breakdown(10_000); b.HasData || b.Base != 0 {
 		t.Fatalf("zero-byte breakdown = %+v, want unavailable", b)
+	}
+}
+
+// An old ring's close must not delete the accumulator a re-pin of the same dir
+// seeded meanwhile (owner-token compare-and-delete), and appends racing seeds
+// and closes stay consistent (-race).
+func TestCtxBreakdownCloseKeepsReplacementOwner(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ring")
+	old := &ringMem{dir: dir}
+	old.ctx = seedCtxBreakdown(dir, []RingRecord{ctxRec(1, RingEntry{Kind: RingUser, BodyBytes: 400})})
+	fresh := &ringMem{dir: dir}
+	fresh.ctx = seedCtxBreakdown(dir, []RingRecord{ctxRec(1, RingEntry{Kind: RingUser, BodyBytes: 800})})
+	_ = old.close() // the unpin of the first pin lands after the re-pin seeded
+	if b := ContextBreakdownFor(dir, nil); b == nil || b.Agent != 200 {
+		t.Fatalf("old close dropped the new accumulator: %+v", b)
+	}
+	_ = fresh.close()
+	if b := ContextBreakdownFor(dir, nil); b != nil {
+		t.Fatalf("owner close keeps a breakdown: %+v", b)
+	}
+}
+
+func TestCtxBreakdownConcurrentAppendSeedClose(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ring")
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(g int) {
+			defer wg.Done()
+			for i := 0; i < 200; i++ {
+				rm := &ringMem{dir: dir}
+				rm.ctx = seedCtxBreakdown(dir, []RingRecord{ctxRec(1, RingEntry{Kind: RingUser, BodyBytes: 40})})
+				observeCtxBreakdown(dir, []RingRecord{ctxRec(2+g*1000+i, RingEntry{Kind: RingReply, BodyBytes: 40})}, nil)
+				_ = ContextBreakdownFor(dir, nil)
+				observeCtxBreakdown(dir, nil, []string{ctxRec(2+g*1000+i, RingEntry{}).Name})
+				_ = rm.close()
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+// A pinned ring that has not loaded yet seeds on its first read, with no prior
+// ReadRing call by the test.
+func TestContextBreakdownForColdPinnedRingAfterFirstRead(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "ring")
+	e := RingEntry{Kind: RingUser, Text: string(make([]byte, 400))}
+	e.ringStamp = time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	if err := AppendRing(dir, []RingEntry{e}); err != nil {
+		t.Fatal(err)
+	}
+	unpin := PinRing(dir)
+	defer func() { _ = unpin() }()
+	if b := ContextBreakdownFor(dir, nil); b != nil {
+		t.Fatalf("a cold pin is not seeded yet: %+v", b)
+	}
+	if _, err := ReadRing(dir); err != nil {
+		t.Fatal(err)
+	}
+	if b := ContextBreakdownFor(dir, nil); b == nil || b.Agent != 100 {
+		t.Fatalf("after first read = %+v", b)
 	}
 }
 

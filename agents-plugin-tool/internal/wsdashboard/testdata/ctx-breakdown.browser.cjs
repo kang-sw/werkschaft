@@ -16,7 +16,7 @@ const ASSETS = assetBundle();
 const METER = { cur: 140400, soft: 110000, hard: 180000, native: 1000000 };
 
 function meterWith(tpl) {
-  const m = meterMarkup(METER).replace('role="meter"', 'role="meter" aria-haspopup="dialog"');
+  const m = meterMarkup(METER);
   return m.replace(/<\/div>$/, tpl + '</div>');
 }
 

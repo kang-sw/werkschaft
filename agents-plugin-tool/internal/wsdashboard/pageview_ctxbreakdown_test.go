@@ -5,9 +5,39 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
+
+// A session whose ring is pinned but not loaded yet (idle after a daemon
+// restart) shows a populated breakdown on its first render: the breakdown is
+// attached after the page reader's own ring read seeds the accumulator, with no
+// prior ReadRing call here.
+func TestSessionFirstRenderSeedsColdPinnedRingBreakdown(t *testing.T) {
+	f := startPageFixture(t)
+	ringDir := wslive.RingDir(SessionDir(f.dir, "boardsession"))
+	if err := wslive.AppendRing(ringDir, []wslive.RingEntry{{Kind: wslive.RingUser, Text: strings.Repeat("x", 400)}}); err != nil {
+		t.Fatal(err)
+	}
+	unpin := wslive.PinRing(ringDir) // lazy: nothing loaded yet
+	defer func() { _ = unpin() }()
+	tok := int64(1000)
+	snap := liveSnap(time.Now(), wslive.Lead{})
+	snap.Usage = &wslive.Usage{Context: &wslive.UsageContext{Tokens: &tok}}
+	writeSnapshot(t, f.dir, "boardsession", snap)
+	view, _, _, ok, err := f.d.pages().readSessionWith("boardsession", nil, true, true)
+	if err != nil || !ok {
+		t.Fatalf("read: ok=%v err=%v", ok, err)
+	}
+	bar := view.Band.Context
+	if bar == nil || bar.Breakdown == nil || !bar.Breakdown.Available {
+		t.Fatalf("first render of a cold pinned ring has no breakdown: %+v", bar)
+	}
+	if got := bar.Breakdown.Rows[3]; got.Key != "agent" || got.Tokens != 100 {
+		t.Fatalf("agent row = %+v, want 100 tokens", got)
+	}
+}
 
 func TestWholePercentsSumTo100(t *testing.T) {
 	for _, shares := range [][]int64{

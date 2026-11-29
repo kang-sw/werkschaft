@@ -105,6 +105,7 @@ type ringMem struct {
 	tornTail    bool   // newest segment on disk has a torn trailing line not yet truncated
 	forceRotate bool   // newest segment disappeared; rotate to segSeq+1 on next write
 	gen         uint64
+	ctx         *ctxAcc // breakdown accumulator this load seeded (ctxbreakdown.go)
 }
 
 var (
@@ -302,7 +303,7 @@ func (rm *ringMem) close() error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	rm.closed = true
-	dropCtxBreakdown(rm.dir)
+	dropCtxBreakdown(rm.dir, rm.ctx)
 	if rm.file != nil {
 		err := rm.file.Close()
 		rm.file = nil
@@ -406,7 +407,7 @@ func (rm *ringMem) ensureLoadedLocked(cutTail bool) error {
 	rm.tornTail = st.tornTail
 	rm.forceRotate = st.forceRotate
 	rm.loaded = true
-	seedCtxBreakdown(rm.dir, rm.records) // RAM only (ctxbreakdown.go)
+	rm.ctx = seedCtxBreakdown(rm.dir, rm.records) // RAM only
 	return nil
 }
 
