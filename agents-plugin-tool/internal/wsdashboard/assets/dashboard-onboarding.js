@@ -1,20 +1,18 @@
-// --- Home onboarding: the permanent setup and guide card ----------------------
+// --- Home onboarding: the permanent setup card ----------------------
 // Home (data-mode="index", #grid > .dlanding) always shows a local viewer
-// (data-sysopen) one centered card: a gradient table of contents on the left
-// (three Setup chapters with live status marks, then the Guide chapters that
-// fold the landing's "Getting started" steps) and the open chapter with
-// Back/Next on the right. Any chapter opens at any time and nothing hides the
+// (data-sysopen) one centered, viewport-fitted card: a gradient table of
+// contents on the left (the three Setup chapters with live status marks) and
+// the open chapter, scrolling inside the card, with Back/Next on the right. Any chapter opens at any time and nothing hides the
 // card; a LAN viewer keeps the plain Home. dashboard.onboarding_completed
 // (global config, read through /api/config/snapshot and written through
 // /api/config/set) is the setup-complete badge: an unfinished setup opens on
-// its first unfinished step, a finished one on the first Guide chapter. The
-// completion is cached in localStorage so a returning Home opens on the Guide
-// at once; the server value is read again on every mount, when the shell
+// its first unfinished step, a finished one on the first step. The
+// completion is cached in localStorage so a returning Home opens at once; the server value is read again on every mount, when the shell
 // shows this frame again ("shown"), when the shell's Settings modal closes
 // ("settings-closed", which reads harness readiness again as well), and when
 // another page changes the cache (storage). A MutationObserver on #grid
 // remounts whenever the landing renders again. Chapter modules
-// (dashboard-onboarding-{harness,vrm,tour,guide}.js) register on
+// (dashboard-onboarding-{harness,vrm,tour}.js) register on
 // window.WsOnboarding before this file runs. On every
 // page this file also keeps data-home-rail on the root while Home shows (the
 // shell's route, a framed Home's own path), which docks the session rail open
@@ -78,9 +76,7 @@
   function truthy(v) { return v === true || v === "true"; }
 
   function chapters() {
-    var guide = NS.guide && Array.isArray(NS.guide.chapters) ? NS.guide.chapters : [];
-    return SETUP.map(function (c) { return { id: c.id, label: c.label, kind: "setup" }; })
-      .concat(guide.map(function (c, i) { return { id: c.id, label: c.label, kind: "guide", guide: i }; }));
+    return SETUP.map(function (c) { return { id: c.id, label: c.label, kind: "setup" }; });
   }
   // status answers which Setup chapters are done: one ready harness, a
   // companion that is on with an avatar picked, and the finished setup.
@@ -89,10 +85,9 @@
     return { harness: f.readyCount > 0, vrm: !!(f.companionOn && f.companionPack), tour: !!f.completed };
   }
   // initialChapter picks the chapter Home opens on: Setup's first unfinished
-  // step until the setup is finished, then the first Guide chapter.
+  // step, or the first step once the setup is finished.
   function initialChapter(f) {
-    if (!f || f.forced) return 0;
-    if (f.completed) return SETUP.length;
+    if (!f || f.forced || f.completed) return 0;
     var s = status(f);
     for (var i = 0; i < SETUP.length; i++) if (!s[SETUP[i].id]) return i;
     return SETUP.length - 1;
@@ -182,8 +177,8 @@
     this.landing = landing;
     if (landing) this.mount();
   };
-  // mount draws the card at once. A cached completion opens the Guide right
-  // away; otherwise the chapter waits for the config and readiness reads, so
+  // mount draws the card at once. A cached completion opens the first step
+  // right away; otherwise the chapter waits for the config and readiness reads, so
   // Home never flashes the wrong step. A chapter the user opens meanwhile
   // wins over the computed one.
   P.mount = function () {
@@ -192,7 +187,7 @@
     this.facts = { completed: readCache(), readyCount: 0, companionOn: false, companionPack: "" };
     this.renderCard();
     if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
-    else if (this.facts.completed) this.go(SETUP.length, false);
+    else if (this.facts.completed) this.go(0, false);
     else this.waiting();
     this.load(token);
   };
@@ -339,17 +334,11 @@
     badge.setAttribute("data-onboarding-badge", "1");
     head.appendChild(badge);
     toc.appendChild(head);
-    var groups = [["setup", "js.onboarding.toc.setup"], ["guide", "js.onboarding.toc.guide"]];
-    groups.forEach(function (g) {
-      var items = [];
-      list.forEach(function (c, i) { if (c.kind === g[0]) items.push(self.tocItem(c, i)); });
-      if (!items.length) return;
-      toc.appendChild(el("p", "wob-toc-label", t(g[1])));
-      var ol = el("ol", "wob-toc-list");
-      ol.setAttribute("data-group", g[0]);
-      items.forEach(function (li) { ol.appendChild(li); });
-      toc.appendChild(ol);
-    });
+    toc.appendChild(el("p", "wob-toc-label", t("js.onboarding.toc.setup")));
+    var ol = el("ol", "wob-toc-list");
+    ol.setAttribute("data-group", "setup");
+    list.forEach(function (c, i) { ol.appendChild(self.tocItem(c, i)); });
+    toc.appendChild(ol);
     shell.appendChild(toc);
     var main = el("div", "wob-main");
     var crumb = el("p", "wob-crumb");
@@ -413,27 +402,22 @@
       if (k === i) items[k].setAttribute("aria-current", "step");
       else items[k].removeAttribute("aria-current");
     }
-    parts.crumb.textContent = t(c.kind === "setup" ? "js.onboarding.toc.setup" : "js.onboarding.toc.guide") + " · " + t("js.onboarding.step_label", i + 1, list.length);
+    parts.crumb.textContent = t("js.onboarding.toc.setup") + " · " + t("js.onboarding.step_label", i + 1, list.length);
     parts.foot.hidden = false;
     parts.back.hidden = i === 0;
     parts.next.hidden = i === list.length - 1;
     parts.body.textContent = "";
-    var mod = c.kind === "guide" ? NS.guide : NS[c.id];
-    if (mod && typeof mod.mount === "function") {
-      this.stepApi = (c.kind === "guide" ? mod.mount(this.ctx(), parts.body, c.guide) : mod.mount(this.ctx(), parts.body)) || null;
-    }
+    var mod = NS[c.id];
+    if (mod && typeof mod.mount === "function") this.stepApi = mod.mount(this.ctx(), parts.body) || null;
     if (user) this.reveal();
   };
-  // reveal focuses the new chapter's title and scrolls the landing back up
-  // when the card's top went out of view (Next at the end of a long chapter).
+  // reveal focuses the new chapter's title and scrolls the chapter body back
+  // to its top (Next at the end of a long chapter).
   P.reveal = function () {
-    var parts = this.parts, landing = this.landing;
+    var parts = this.parts;
     var title = parts && parts.body.querySelector(".wob-step-title");
     if (title && typeof title.focus === "function") { title.setAttribute("tabindex", "-1"); try { title.focus({ preventScroll: true }); } catch (_) {} }
-    try {
-      var top = parts.root.getBoundingClientRect().top, box = landing.getBoundingClientRect().top;
-      if (top < box) landing.scrollTop += top - box - 16;
-    } catch (_) {}
+    parts.body.scrollTop = 0;
   };
   P.disposeStep = function () {
     var s = this.stepApi;
@@ -507,7 +491,6 @@
       openSettings: openSettings,
       next: function () { self.go(self.index + 1, true); },
       back: function () { self.go(self.index - 1, true); },
-      guide: function () { self.go(SETUP.length, true); },
       guideSource: function () { return self.landing ? self.landing.querySelector(".dguide") : null; },
       complete: function () { return self.persist(); },
       completed: function (ok) { self.completed(ok); },

@@ -243,7 +243,7 @@ test("the Live tour chapter runs the tour through the shell, which saves the fin
   const f = framed();
   await f.toTour();
   assert.equal(f.q(".wob").getAttribute("data-chapter"), "tour");
-  assert.equal(f.q(".wob-next").hidden, false, "Next leads on to the Guide");
+  assert.equal(f.q(".wob-next").hidden, true, "the tour is the last step");
   f.q("[data-onboarding-tour-start]").click();
   const ask = f.parent.posted.pop();
   assert.equal(ask.wsShell, "onboarding");
@@ -273,8 +273,6 @@ test("the Live tour chapter runs the tour through the shell, which saves the fin
   assert.equal(f.q("[data-onboarding-done] .wob-feedback"), null);
   f.q("[data-onboarding-start-session]").click();
   assert.equal(f.parent.posted.pop().op, "new-session");
-  f.q("[data-onboarding-guide]").click();
-  assert.equal(f.q(".wob").getAttribute("data-chapter"), "guide-sessions", "the closing card hands on to the Guide");
   assert.equal(f.p.clock.count(), 0);
 });
 
@@ -343,8 +341,6 @@ test("Stop, a guide end, Finish now, and unmount leave the tour clean", async ()
   await flush();
   assert.deepEqual(f.p.log.filter((c) => c.method === "POST").map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }], "Finish now is saved by the frame");
   assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "done");
-  f.q("[data-onboarding-guide]").click();
-  assert.equal(f.q(".wob").getAttribute("data-chapter"), "guide-sessions");
 
   const g = framed();
   await g.toTour();

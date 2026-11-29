@@ -1,13 +1,13 @@
 // Run by TestHomeOnboardingWizardBrowser against a fresh real daemon.
-// argv: <loginLink> [shotsDir]. Drives the permanent Home setup and guide
+// argv: <loginLink> [shotsDir]. Drives the permanent Home setup
 // card in headless Chromium: the card on Home with its table of contents and
 // live marks, opening on the first unfinished Setup step; the session rail
 // docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
 // which stays stored, Ctrl+` included; Harnesses readiness; the Companion tiers (on/off, the
 // stubbed-empty official catalog, the coming-soon placeholder, bring your own); the
 // live tour over the real rail (title card, HUD Previous/Next, finish);
-// persisted completion; the Guide chapters with every step's screenshot; a
-// reload opening on the Guide; and zero console errors. Waits are
+// persisted completion; the viewport-fitted card with an internally scrolling
+// chapter body; a reload opening on the first step; and zero console errors. Waits are
 // Playwright's event-driven locator and function waits only.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -132,7 +132,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal(await home.locator('#guide .dguide').count(), 1, 'the guide stays in the DOM');
     assert.equal(await home.locator('#guide .dguide').isHidden(), true, 'the card replaces the guide');
     assert.deepEqual(await home.locator('.wob-toc-item').evaluateAll(n => n.map(b => b.dataset.chapter)),
-      ['harness', 'vrm', 'tour', 'guide-sessions', 'guide-board', 'guide-files']);
+      ['harness', 'vrm', 'tour']);
     assert.equal(await toc(home, 'harness').getAttribute('data-status'), 'done', 'a ready harness checks Harnesses');
     assert.equal(await toc(home, 'vrm').getAttribute('aria-current'), 'step');
     assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '1 of 3 done');
@@ -224,32 +224,41 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.ok(stored === true || stored === 'true', 'completion is persisted globally, got ' + JSON.stringify(stored));
     assert.equal(await page.locator('.dg-hud').count() === 0 || await page.locator('.dg-hud').isHidden(), true, 'the guide HUD is gone');
 
-    // --- the Guide chapters ------------------------------------------------------------
-    await home.locator('[data-onboarding-guide]').click();
-    await home.locator('.wob[data-chapter="guide-sessions"] .wob-gstep').first().waitFor();
-    const seen = [];
-    for (const id of ['guide-sessions', 'guide-board', 'guide-files']) {
-      await toc(home, id).click();
-      await home.locator(`.wob-guide[data-onboarding-step="${id}"]`).waitFor();
-      const rows = await home.locator('.wob-gstep').evaluateAll(n => n.map(li => ({
-        step: li.dataset.step, title: li.querySelector('.wob-gstep-title').textContent.trim(),
-        shown: [...li.querySelectorAll('.dshot img')].filter(i => getComputedStyle(i).display !== 'none').map(i => i.className)
-      })));
-      seen.push(...rows);
-      if (id === 'guide-sessions') {
-        await home.waitForFunction(() => { const i = [...document.querySelectorAll('.wob-gstep .dshot img')].find(x => getComputedStyle(x).display !== 'none'); return i && i.complete && i.naturalWidth > 0; });
-        await shot(page, 'v2-step4-guide-dark.png', home);
-      }
-    }
-    assert.deepEqual(seen.map(r => r.step), ['open', 'workspace', 'new', 'ask', 'board', 'answer', 'files', 'settings'], 'every guide step is kept');
-    assert.ok(seen.every(r => r.title), 'every step keeps its title');
-    assert.deepEqual(seen.map(r => r.shown.join()), Array(8).fill('dshot-d'), 'each step shows its dark screenshot');
+    // --- viewport fit: the card never scrolls the page, its chapter body scrolls ------------
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await toc(home, 'harness').click();
+    await home.locator('.wob-card[data-harness="claude"]').waitFor();
+    await home.evaluate(() => { const b = document.querySelector('.wob-body'); const f = document.createElement('div'); f.id = 'qa-fill'; f.style.height = '1600px'; b.appendChild(f); });
+    await settle(page, home);
+    const fit = () => home.evaluate(() => {
+      const box = s => document.querySelector(s).getBoundingClientRect(), L = document.querySelector('.dlanding'), B = document.querySelector('.wob-body');
+      return { lh: L.scrollHeight, lc: L.clientHeight, lt: L.scrollTop, ov: getComputedStyle(B).overflowY, bs: B.scrollHeight > B.clientHeight, st: B.scrollTop,
+        logo: box('.dlogo'), landing: box('.dlanding'), wob: box('.wob'), toc: box('.wob-toc'), crumb: box('.wob-crumb'), foot: box('.wob-foot') };
+    });
+    let f = await fit();
+    assert.ok(f.lh <= f.lc + 1, 'the landing does not scroll vertically: ' + f.lh + ' > ' + f.lc);
+    assert.ok(f.wob.top >= f.landing.top && f.wob.bottom <= f.landing.bottom + 1, 'the card fits inside the landing');
+    assert.equal(f.ov, 'auto', 'the chapter body scrolls on its own');
+    assert.equal(f.bs, true, 'the filled body overflows');
+    await home.locator('.wob-body').hover();
+    await page.mouse.wheel(0, 400);
+    await home.waitForFunction(() => document.querySelector('.wob-body').scrollTop > 0);
+    const g = await fit();
+    assert.equal(g.lt, 0, 'the landing stays at the top');
+    assert.ok(g.st > 0, 'the body scrolled');
+    for (const k of ['logo', 'toc', 'crumb', 'foot']) assert.equal(g[k].top, f[k].top, k + ' stays pinned');
+    assert.ok(g.foot.bottom <= g.wob.bottom + 1 && g.foot.top >= g.wob.top, 'the footer stays inside the card');
+    await shot(page, '02-home-onboarding-internal-scroll.png', home);
+    await home.evaluate(() => document.getElementById('qa-fill').remove());
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await settle(page, home);
+    await shot(page, '01-home-onboarding-desktop.png', home);
 
-    // --- reload: the server value opens the Guide --------------------------------------
+    // --- reload: the server value keeps the setup complete --------------------------------------
     await home.evaluate(() => localStorage.removeItem('ws.onboarding.done'));
     await page.reload();
     home = await homeFrame(page);
-    await home.locator('.wob[data-chapter="guide-sessions"]').waitFor();
+    await home.locator('.wob[data-chapter="harness"]').waitFor();
     await home.locator('[data-onboarding-badge][data-state="done"]').waitFor();
     assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), 'Setup complete');
 

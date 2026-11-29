@@ -314,8 +314,7 @@
         box.appendChild(f);
       }
       box.appendChild(acts([
-        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); }), "data-onboarding-start-session"),
-        tagged(button("wob-btn wob-ghost", t("js.onboarding.done.guide"), function () { ctx.guide(); }), "data-onboarding-guide")
+        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); }), "data-onboarding-start-session")
       ]));
       root.appendChild(box);
     }
