@@ -162,6 +162,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm.js",
 	"dashboard-companion-messenger-md.js",
 	"dashboard-companion-messenger-resize.js",
+	"dashboard-companion-messenger-control.js",
 	"dashboard-companion-messenger.js",
 	"dashboard-companion-messenger-presence.js",
 	"dashboard-companion-stage-signals.js",
@@ -173,6 +174,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion.css",
 	"dashboard-companion-quip.css",
 	"dashboard-companion-messenger.css",
+	"dashboard-companion-messenger-cards.css",
 	"dashboard-companion-guide.css",
 }
 

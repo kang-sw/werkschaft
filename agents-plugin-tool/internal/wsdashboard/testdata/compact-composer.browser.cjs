@@ -12,9 +12,9 @@ const { readAssetSource } = require('./asset-source.cjs');
 const shots = process.argv[2] || '';
 const A = name => fs.readFileSync(path.resolve(__dirname, '../assets', name), 'utf8');
 const CSS = [readAssetSource('wswhiteboard', 'page.css'), readAssetSource('wsdashboard', 'dashboard.css'),
-  A('dashboard-companion.css'), A('dashboard-companion-messenger.css')].join('\n');
+  A('dashboard-companion.css'), A('dashboard-companion-messenger.css'), A('dashboard-companion-messenger-cards.css')].join('\n');
 const JS = ['dashboard-compact-composer.js', 'dashboard-companion-messenger-md.js',
-  'dashboard-companion-messenger-resize.js', 'dashboard-companion-messenger.js'].map(A);
+  'dashboard-companion-messenger-resize.js', 'dashboard-companion-messenger-control.js', 'dashboard-companion-messenger.js'].map(A);
 const EN = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../../wsi18n/tables/en.json'), 'utf8'));
 
 function html(theme) {
