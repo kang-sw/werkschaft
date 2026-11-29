@@ -779,6 +779,8 @@
   "js.fdump.failed": "ダンプ失敗: {0}",
   "js.fdump.open": "フロントエンドダンプ",
   "js.fdump.saved": "ダウンロードに保存しました",
+  "js.fdump.savedas": "保存しました: {0}",
+  "js.fdump.started": "ダウンロードを開始しました",
   "js.fdump.sub": "診断 zip をダウンロードに保存",
   "js.files.back": "戻る",
   "js.files.case": "大文字と小文字を区別",
