@@ -11,7 +11,7 @@
   // was dropped. "Later" and a sent start mute the
   // card for this tab only (sessionStorage, keyed by the session); "Don't ask
   // for this repo" is the daemon's persisted dismissal.
-  var bpState = { card: null, busy: false, again: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 };
+  var bpState = { card: null, busy: false, again: false, againFresh: false, sending: false, muted: false, answer: null, timer: 0, wantFresh: false, lastFresh: 0 };
   function bpStoreKey() { return "wsBootstrapPrompt:" + rid; }
   function bpMuted() {
     if (bpState.muted) return true;
@@ -34,14 +34,19 @@
   // changes nothing, and a check asked for during one runs once after it.
   function bpCheck(fresh) {
     if (!hostedPage || !window.fetch || bpMuted()) { bpRemove(); return; }
-    if (bpState.busy) { bpState.again = true; return; }
+    if (bpState.busy) { bpState.again = true; bpState.againFresh = bpState.againFresh || Boolean(fresh); return; }
     bpState.busy = true;
     bpFetch(fresh, function (v) {
       bpState.busy = false;
       if (v) bpState.answer = v;
       if (v && v.show && !bpMuted()) bpShow();
       else if (v) bpRemove();
-      if (bpState.again) { bpState.again = false; bpCheck(false); }
+      if (bpState.again) {
+        var f = bpState.againFresh;
+        bpState.again = false;
+        bpState.againFresh = false;
+        bpCheck(f);
+      }
     });
   }
   // bpSchedule debounces a check. A fresh one (the daemon re-reads the disk)
