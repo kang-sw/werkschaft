@@ -92,6 +92,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-daemon-confirm.js",
 	"dashboard-daemon-bridge.js",
 	"dashboard-daemon-guide.js",
+	"dashboard-daemon-guide-steps.js",
 	"dashboard-rail.js",
 	"dashboard-workspace-admission.js",
 	"dashboard-rail-popovers.js",
@@ -127,6 +128,7 @@ var companionScriptFiles = []string{
 	"dashboard-companion-scenarios.js",
 	"dashboard-companion-menu.js",
 	"dashboard-companion-reflex.js",
+	"dashboard-companion-guide.js",
 	"dashboard-companion-quip.js",
 	"dashboard-companion-vrm-fx.js",
 	"dashboard-companion-vrm-studio.js",
@@ -153,6 +155,7 @@ var companionStyleFiles = []string{
 	"dashboard-companion.css",
 	"dashboard-companion-quip.css",
 	"dashboard-companion-messenger.css",
+	"dashboard-companion-guide.css",
 }
 
 var dashboardStyleFiles = []string{
@@ -181,6 +184,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-account-consent.css",
 	"dashboard-daemon-confirm.css",
 	"dashboard-daemon-guide.css",
+	"dashboard-daemon-guide-steps.css",
 	"dashboard-ide-shell.css",
 	"dashboard-holders.css",
 	"dashboard-audit.css",
