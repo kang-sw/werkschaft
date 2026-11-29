@@ -335,7 +335,12 @@
             autoGrow: true
           },
           onChange: () => { syncInputSize(); },
-          onSubmit: () => { sendMessage(); }
+          onSubmit: () => { sendMessage(); },
+          // voice may bind after mount (script order): reveal the mic then
+          onVoiceReady: voice => {
+            cc?.setMicAvailable(true);
+            voice?.onLive?.(on => cc?.setMicLive(on));
+          }
         });
       } catch (_) {
         return null;
@@ -871,10 +876,7 @@
       // IME composition guard and list continuation; its onChange keeps the
       // send button state in sync. The plain textarea gets the same keys.
       inputApi = attachWsInput();
-      if (cc) {
-        cc.setMicAvailable(!!inputApi?.voice);
-        inputApi?.voice?.onLive?.(on => cc.setMicLive(on));
-      }
+      if (cc) cc.setMicAvailable(!!inputApi?.voice);
       if (!inputApi) {
         inputEl.addEventListener("input", syncInputSize, sig);
         inputEl.addEventListener("keydown", event => {
@@ -909,7 +911,7 @@
       resizer = global.WsCompanionMessengerResize?.attach(popup, {
         doc, getSide: () => caret?.dataset.side, onResize: reposition
       }) || null;
-      global.addEventListener?.("resize", reposition, sig);
+      global.addEventListener?.("resize", () => { resizer?.refit?.(); reposition(); }, sig);
       global.addEventListener?.("message", event => {
         if (!event || !brainFrame || !brainFrame.contentWindow) return;
         const origin = currentOrigin();

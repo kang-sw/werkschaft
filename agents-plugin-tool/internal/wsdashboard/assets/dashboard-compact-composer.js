@@ -312,7 +312,7 @@
       effEl.hidden = !st.effort || !tb.effort;
       sep.hidden = effEl.hidden || !st.model;
       nameEl.hidden = !tb.model || !st.model;
-      var ml = tr("js.cc.model", "Model {0} · effort {1}", st.model, st.effort);
+      var ml = st.effort && st.model ? tr("js.cc.model", "Model {0} · effort {1}", st.model, st.effort) : (st.model || st.effort);
       mb.title = ml; mb.setAttribute("aria-label", ml);
       if (tb.agents) inst.setAgents({ harness: st.harness, count: st.sub + st.deep });
       syncBar();
@@ -446,6 +446,7 @@
       off = [];
       if (ro) { ro.disconnect(); ro = null; }
       if (el.parentNode) el.parentNode.removeChild(el);
+      if (inst.agBox && inst.agBox.parentNode) inst.agBox.parentNode.removeChild(inst.agBox);
     };
     return inst;
   }
@@ -454,30 +455,33 @@
   // the same v3 card: it mirrors the harness emblem of the page header into the
   // footer and turns the real .sb-ctx meter into the 18px ring. The markup stays
   // the server's; only data attributes and one mirrored ring are added.
+  // Returns { sync, destroy }; destroy undoes everything adoptReal added.
   function adoptReal(doc) {
     var composer = doc.getElementById && doc.getElementById("composer");
     if (!composer || composer.dataset.ccAdopted) return null;
     composer.dataset.ccAdopted = "1";
     composer.classList.add("ccomp-real");
     var win = doc.defaultView || global, foot = composer.querySelector(".cfoot");
-    var hb = doc.querySelector(".hb[data-h]");
+    var hb = doc.querySelector("#r-head .hb[data-h], .top .hb[data-h]") || doc.querySelector(".hb[data-h]");
+    var emb = null;
     if (foot && hb && hb.dataset.h) {
-      var emb = mk(doc, "span", "hud-emblem cc-emblem cc-real-emblem", harnessCode(hb.dataset.h));
+      emb = mk(doc, "span", "hud-emblem cc-emblem cc-real-emblem", harnessCode(hb.dataset.h));
       emb.dataset.h = hb.dataset.h;
       emb.title = tr("js.cc.harness", "Harness: {0}", hb.dataset.h);
       var slot = foot.querySelector(".cvox-slot");
       if (slot && slot.nextSibling) foot.insertBefore(emb, slot.nextSibling); else foot.insertBefore(emb, foot.firstChild);
     }
-    var ringEl = null, arcEl = null, pctEl = null, last = "";
+    var ringEl = null, arcEl = null, pctEl = null, meterEl = null, last = "", regionEl = null;
+    function region() { return composer.querySelector('[data-region="ctx"]'); }
     function sync() {
-      var meter = composer.querySelector(".sb-ctx");
+      var r = region(), meter = (r || composer).querySelector(".sb-ctx");
       if (!meter) return;
-      var now = meter.getAttribute("aria-valuenow");
-      var s = ringState(now == null ? null : Number(now));
+      var s = ringState(meter.getAttribute("aria-valuenow"));
       var key = s.tone + ":" + s.pct;
       // a region patch replaces the meter (and the mirrored ring with it)
       if (!ringEl || ringEl.parentNode !== meter) {
         last = "";
+        meterEl = meter;
         ringEl = doc.createElementNS(SVGNS, "svg");
         ringEl.setAttribute("class", "cc-ring cc-real-ring");
         ringEl.setAttribute("viewBox", "0 0 24 24");
@@ -498,11 +502,25 @@
       setText(pctEl, s.pct == null ? "?" : s.pct + "%");
     }
     sync();
-    var mo = null;
-    if (typeof win.MutationObserver === "function") {
-      mo = new win.MutationObserver(sync);
-      mo.observe(composer, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-valuenow", "class"] });
+    // Observe only the ctx region (meter value + meter replacement) and, without
+    // a subtree, the composer's direct children (the region itself being
+    // replaced): typing in the editor never reaches sync().
+    var moRegion = null, moHost = null;
+    function watchRegion() {
+      var r = region();
+      if (r === regionEl) return;
+      if (moRegion) { moRegion.disconnect(); moRegion = null; }
+      regionEl = r;
+      if (r && typeof win.MutationObserver === "function") {
+        moRegion = new win.MutationObserver(sync);
+        moRegion.observe(r, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-valuenow"] });
+      }
     }
+    if (typeof win.MutationObserver === "function") {
+      moHost = new win.MutationObserver(function () { watchRegion(); sync(); });
+      moHost.observe(composer, { childList: true });
+    }
+    watchRegion();
     var ro = null, tierW = -1;
     if (typeof win.ResizeObserver === "function") {
       ro = new win.ResizeObserver(function () {
@@ -514,7 +532,20 @@
       });
       ro.observe(composer);
     }
-    return { sync: sync, destroy: function () { if (mo) mo.disconnect(); if (ro) ro.disconnect(); } };
+    function rm(n) { if (n && n.parentNode) n.parentNode.removeChild(n); }
+    function destroy() {
+      if (moRegion) moRegion.disconnect();
+      if (moHost) moHost.disconnect();
+      if (ro) ro.disconnect();
+      moRegion = moHost = ro = null;
+      rm(emb); rm(ringEl); rm(pctEl);
+      if (meterEl && meterEl.dataset) delete meterEl.dataset.tone;
+      emb = ringEl = arcEl = pctEl = meterEl = regionEl = null;
+      composer.classList.remove("ccomp-real");
+      delete composer.dataset.ccAdopted;
+      delete composer.dataset.ccTier;
+    }
+    return { sync: sync, destroy: destroy };
   }
 
   global.WsCompactComposer = {

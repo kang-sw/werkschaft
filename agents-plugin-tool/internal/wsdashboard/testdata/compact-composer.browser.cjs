@@ -150,6 +150,34 @@ async function run(theme) {
       assert.equal(await page.evaluate(() => window.__writes.length), 1, 'one write at drag end');
       if (shots) await page.screenshot({ path: path.join(shots, `messenger-${theme}-max-${width}.png`) });
 
+      // a plain click and a cancelled drag on a grip never write storage
+      const corner1 = await page.locator('.ws-cm-popup .ws-cm-grip[data-edge="corner"]').boundingBox();
+      const kx = corner1.x + corner1.width / 2, ky = corner1.y + corner1.height / 2;
+      await page.mouse.move(kx, ky);
+      await page.mouse.down();
+      await page.mouse.up();
+      assert.equal(await page.evaluate(() => window.__writes.length), 1, 'zero-delta click writes nothing');
+      const cancelled = await page.evaluate(() => {
+        const g = document.querySelector('.ws-cm-popup .ws-cm-grip[data-edge="corner"]'), p = document.querySelector('.ws-cm-popup');
+        const ev = (t, x, y) => g.dispatchEvent(new PointerEvent(t, { bubbles: true, cancelable: true, pointerId: 41, button: 0, clientX: x, clientY: y }));
+        const r = g.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2;
+        ev('pointerdown', x, y); ev('pointermove', x - 60, y + 60);
+        const during = p.classList.contains('ws-cm-resizing');
+        ev('pointercancel', x - 60, y + 60);
+        return { during, after: p.classList.contains('ws-cm-resizing'), writes: window.__writes.length };
+      });
+      assert.ok(cancelled.during && !cancelled.after, 'cancel clears the resizing class');
+      assert.equal(cancelled.writes, 1, 'cancel writes nothing');
+
+      // shrinking the viewport immediately re-clamps the panel (no storage write)
+      await page.setViewportSize({ width: 420, height: 520 });
+      await page.waitForTimeout(120);
+      const vbox = await pop.boundingBox();
+      assert.ok(vbox.width <= 420 - 24 + 0.5 && vbox.height <= 520 - 24 + 0.5, `refit inside the viewport, got ${vbox.width}x${vbox.height}`);
+      assert.equal(await page.evaluate(() => window.__writes.length), 1, 'refit never persists');
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.waitForTimeout(120);
+
       // and shrink to the minimum
       const corner2 = await page.locator('.ws-cm-popup .ws-cm-grip[data-edge="corner"]').boundingBox();
       const sx = corner2.x + corner2.width / 2, sy = corner2.y + corner2.height / 2;
@@ -166,6 +194,30 @@ async function run(theme) {
       assert.equal(small.cardOverflow, false, 'no overflow at the 320px panel');
       assert.equal(small.popOverflow, false);
       if (shots) await page.screenshot({ path: path.join(shots, `messenger-${theme}-min-${width}.png`) });
+
+      // voice that binds after the mount still reveals the mic (onVoiceReady)
+      await page.addScriptTag({ content: A('ws-input.js') });
+      const voice = await page.evaluate(() => {
+        const host = document.createElement('div');
+        document.body.append(host);
+        const cc = window.WsCompactComposer.create(document, { toolbar: { mic: true, harness: true, model: true, effort: true, ctx: false } });
+        host.append(cc.el);
+        cc.setSelection({ harness: 'claude', model: 'opus', effort: 'high' });
+        window.WsInput.attach(cc.ta, {
+          voice: true, features: { markdown: false, capsules: false, mentions: false, topics: false, slash: false, autoGrow: false },
+          onVoiceReady: v => { cc.setMicAvailable(true); v.onLive(on => cc.setMicLive(on)); }
+        });
+        const before = cc.micBtn.hidden;
+        let live = null;
+        window.WsVoiceInput = { attachField: () => ({ onLive: f => { live = f; }, destroy() {} }) };
+        window.WsInput.flushVoice();
+        const afterShown = cc.micBtn.getBoundingClientRect().width > 0;
+        live(true);
+        return { before, afterShown, pressed: cc.micBtn.getAttribute('aria-pressed') };
+      });
+      assert.equal(voice.before, true, 'mic hidden until voice binds');
+      assert.ok(voice.afterShown, 'flushVoice reveals the mic');
+      assert.equal(voice.pressed, 'true', 'live state reaches the mic button');
       await page.close();
     }
   } finally {

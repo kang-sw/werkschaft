@@ -163,6 +163,8 @@
     if (api.voice) return;
     if (window.WsVoiceInput && typeof window.WsVoiceInput.attachField === "function") {
       api.voice = window.WsVoiceInput.attachField(api.field, api);
+      // fires now, or from flushVoice() when voice-input.js loaded after the mount
+      if (api.voice && typeof api.notifyVoiceReady === "function") api.notifyVoiceReady();
       return;
     }
     if (voiceQueue.indexOf(api) < 0) voiceQueue.push(api);
@@ -580,6 +582,10 @@
     var api = {
       field: field,
       voice: null,
+      notifyVoiceReady: function () {
+        if (!api.voice || api.destroyed || typeof opts.onVoiceReady !== "function") return;
+        try { opts.onVoiceReady(api.voice, api); } catch (e) { /* host callback must not break voice */ }
+      },
       destroyed: false,
       target: target,
       editor: wsc ? wsc.editor : field,

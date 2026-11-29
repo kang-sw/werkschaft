@@ -32,7 +32,18 @@ function makeNode(tag, doc) {
     addEventListener(t, f) { (this.listeners[t] = this.listeners[t] || []).push(f); },
     removeEventListener(t, f) { this.listeners[t] = (this.listeners[t] || []).filter(x => x !== f); },
     fire(t, ev) { (this.listeners[t] || []).slice().forEach(f => f(Object.assign({ preventDefault() {} }, ev))); },
-    setPointerCapture() {}
+    get nextSibling() { const p = this.parentNode; return p ? p.children[p.children.indexOf(this) + 1] || null : null; },
+    insertBefore(k, ref) {
+      if (k.parentNode) k.parentNode.removeChild(k);
+      k.parentNode = this;
+      const i = ref ? this.children.indexOf(ref) : -1;
+      if (i < 0) this.children.push(k); else this.children.splice(i, 0, k);
+      return k;
+    },
+    querySelector(sel) { return queryAll(this, sel)[0] || null; },
+    setPointerCapture(id) { this.captured = id; },
+    hasPointerCapture(id) { return this.captured === id; },
+    releasePointerCapture(id) { this.released = (this.released || []).concat(id); this.captured = null; }
   };
   n.classList = {
     contains: c => n.className.split(/\s+/).includes(c),
@@ -42,12 +53,41 @@ function makeNode(tag, doc) {
   };
   return n;
 }
+// tiny selector engine: comma lists, descendant combinators, tag/#id/.class/[attr(="v")]
+function compound(src) {
+  const c = { tag: null, id: null, cls: [], attrs: [] };
+  src.replace(/^[a-z][\w-]*|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/gi, (m, id, cls, an, av) => {
+    if (id) c.id = id; else if (cls) c.cls.push(cls); else if (an) c.attrs.push([an, av]); else c.tag = m.toUpperCase();
+    return "";
+  });
+  return c;
+}
+function matchOne(n, c) {
+  if (c.tag && n.tagName !== c.tag) return false;
+  if (c.id && n.attrs.id !== c.id) return false;
+  if (!c.cls.every(k => n.classList.contains(k))) return false;
+  return c.attrs.every(([k, v]) => k in n.attrs && (v === undefined || n.attrs[k] === v));
+}
+function matchSel(n, parts) {
+  if (!matchOne(n, parts[parts.length - 1])) return false;
+  let i = parts.length - 2;
+  for (let a = n.parentNode; a && i >= 0; a = a.parentNode) if (matchOne(a, parts[i])) i--;
+  return i < 0;
+}
+function queryAll(root, sel) {
+  const lists = sel.split(",").map(x => x.trim().split(/\s+/).map(compound)), out = [];
+  (function walk(n) { n.children.forEach(k => { if (lists.some(l => matchSel(k, l))) out.push(k); walk(k); }); })(root);
+  return out;
+}
 function makeDoc(win) {
   const doc = {
     defaultView: win || {},
     createElement: t => makeNode(t, doc),
     createElementNS: (ns, t) => makeNode(t, doc)
   };
+  doc.body = makeNode("body", doc);
+  doc.getElementById = id => queryAll(doc.body, "#" + id)[0] || null;
+  doc.querySelector = sel => queryAll(doc.body, sel)[0] || null;
   return doc;
 }
 function load(files, globals) {
@@ -242,17 +282,18 @@ function resizeRig(viewport, stored) {
   };
   const frames = [];
   const win = { innerWidth: viewport.width, innerHeight: viewport.height, localStorage: storage };
+  let side = "left";
   const globals = { wsT: undefined };
   const g = load(["dashboard-compact-composer.js", "dashboard-companion-messenger-resize.js"], globals);
   const doc = makeDoc(win);
   const popup = makeNode("section", doc);
   const sizes = [];
   const api = g.WsCompanionMessengerResize.attach(popup, {
-    doc, storage, raf: fn => frames.push(fn), getSide: () => "left", onResize: s => sizes.push(Object.assign({}, s))
+    doc, storage, raf: fn => frames.push(fn), getSide: () => side, onResize: s => sizes.push(Object.assign({}, s))
   });
   const grip = e => popup.children.find(c => c.dataset.edge === e);
   const flush = () => frames.splice(0).forEach(f => f());
-  return { api, popup, sizes, writes, frames, grip, flush };
+  return { api, popup, sizes, writes, frames, grip, flush, win, setSide: v => { side = v; } };
 }
 
 test("resize: grips on top edge, outer side and corner", () => {
@@ -303,13 +344,286 @@ test("resize: stays inside a small viewport and restores the stored size", () =>
   eq(junk.api.size(), { width: 360, height: 540 });
 });
 
-test("resize: keyboard steps persist per step and the right-hand caret flips the side", () => {
+test("resize: keyboard steps persist per step", () => {
   const r = resizeRig({ width: 1280, height: 800 });
   r.grip("corner").fire("keydown", { key: "ArrowRight" });
   eq(r.api.size(), { width: 376, height: 540 });
   r.grip("corner").fire("keydown", { key: "ArrowUp" });
   eq(r.api.size(), { width: 376, height: 556 });
   assert.equal(r.writes.length, 2);
+});
+
+test("resize: the right-hand caret flips the outer side (keyboard and drag)", () => {
+  const r = resizeRig({ width: 1280, height: 800 });
+  r.setSide("right");
+  r.grip("side").fire("keydown", { key: "ArrowRight" });
+  eq(r.api.size(), { width: 344, height: 540 }, "ArrowRight narrows when the outer side is the left edge");
+  r.grip("side").fire("keydown", { key: "ArrowLeft" });
+  eq(r.api.size(), { width: 360, height: 540 });
+  const g = r.grip("side");
+  g.fire("pointerdown", { button: 0, clientX: 100, clientY: 0, pointerId: 1 });
+  g.fire("pointermove", { clientX: 60, clientY: 0, pointerId: 1 });
+  r.flush();
+  eq(r.api.size(), { width: 400, height: 540 }, "dragging left grows");
+  g.fire("pointerup", { pointerId: 1 });
+  r.setSide("left");
+  g.fire("pointerdown", { button: 0, clientX: 100, clientY: 0, pointerId: 2 });
+  g.fire("pointermove", { clientX: 60, clientY: 0, pointerId: 2 });
+  r.flush();
+  eq(r.api.size(), { width: 360, height: 540 }, "dragging left shrinks on the left-side panel");
+  g.fire("pointerup", { pointerId: 2 });
+});
+
+test("resize: events of another pointer are ignored", () => {
+  const r = resizeRig({ width: 1280, height: 800 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+  g.fire("pointermove", { clientX: 100, clientY: -100, pointerId: 2 });
+  assert.equal(r.frames.length, 0, "a foreign move schedules nothing");
+  g.fire("pointerup", { clientX: 100, clientY: -100, pointerId: 2 });
+  g.fire("pointercancel", { pointerId: 2 });
+  assert.ok(r.popup.classList.contains("ws-cm-resizing"), "foreign up/cancel keep the drag alive");
+  g.fire("pointermove", { clientX: 100, clientY: -100, pointerId: 1 });
+  r.flush();
+  eq(r.api.size(), { width: 460, height: 640 });
+  g.fire("pointerup", { pointerId: 1 });
+  assert.ok(!r.popup.classList.contains("ws-cm-resizing"));
+  assert.equal(r.writes.length, 1);
+});
+
+test("resize: pointer capture is released on up, cancel, lost capture and destroy", () => {
+  const r = resizeRig({ width: 1280, height: 800 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 7 });
+  assert.equal(g.captured, 7);
+  g.fire("pointerup", { pointerId: 7 });
+  eq(g.released, [7]);
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 8 });
+  g.fire("pointercancel", { pointerId: 8 });
+  eq(g.released, [7, 8]);
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 9 });
+  r.api.destroy();
+  eq(g.released, [7, 8, 9]);
+  assert.ok(!r.popup.classList.contains("ws-cm-resizing"), "destroy clears the resizing class");
+});
+
+test("resize: lostpointercapture ends the drag so the class can never stick", () => {
+  const r = resizeRig({ width: 1280, height: 800 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 3 });
+  g.fire("pointermove", { clientX: 50, clientY: -50, pointerId: 3 });
+  r.flush();
+  assert.ok(r.popup.classList.contains("ws-cm-resizing"));
+  g.fire("lostpointercapture", { pointerId: 3 });
+  assert.ok(!r.popup.classList.contains("ws-cm-resizing"));
+  assert.equal(r.writes.length, 0, "an aborted drag writes nothing");
+  g.fire("pointermove", { clientX: 300, clientY: -300, pointerId: 3 });
+  assert.equal(r.frames.length, 0, "moves after the drag ended are ignored");
+});
+
+test("resize: cancel, zero-delta and fully clamped drags write nothing", () => {
+  const r = resizeRig({ width: 1280, height: 800 });
+  const g = r.grip("corner");
+  g.fire("pointerdown", { button: 0, clientX: 10, clientY: 10, pointerId: 1 });
+  g.fire("pointermove", { clientX: 90, clientY: -90, pointerId: 1 });
+  r.flush();
+  g.fire("pointercancel", { pointerId: 1 });
+  assert.equal(r.writes.length, 0, "pointercancel");
+  g.fire("pointerdown", { button: 0, clientX: 10, clientY: 10, pointerId: 2 });
+  g.fire("pointerup", { clientX: 10, clientY: 10, pointerId: 2 });
+  assert.equal(r.writes.length, 0, "a plain click");
+  const max = resizeRig({ width: 1280, height: 800 }, { width: 560, height: 680 });
+  const mg = max.grip("corner");
+  mg.fire("pointerdown", { button: 0, clientX: 0, clientY: 0, pointerId: 1 });
+  mg.fire("pointermove", { clientX: 200, clientY: -200, pointerId: 1 });
+  max.flush();
+  mg.fire("pointerup", { clientX: 200, clientY: -200, pointerId: 1 });
+  assert.equal(max.writes.length, 0, "clamped at the maximum: nothing changed");
+  eq(max.sizes, []);
+});
+
+test("resize: refit re-clamps after the viewport shrinks, without persisting", () => {
+  const r = resizeRig({ width: 1280, height: 800 }, { width: 560, height: 680 });
+  eq(r.api.size(), { width: 560, height: 680 });
+  r.win.innerWidth = 400; r.win.innerHeight = 500;
+  r.api.refit();
+  eq(r.api.size(), { width: 376, height: 476 });
+  eq(r.sizes, [{ width: 376, height: 476 }]);
+  assert.equal(r.writes.length, 0);
+  r.api.refit();
+  assert.equal(r.sizes.length, 1, "an unchanged refit does not notify");
+});
+
+// --- adoptReal: restyle the session page's own composer -------------------------
+function adoptRig(opts) {
+  opts = opts || {};
+  const observers = [];
+  class MO {
+    constructor(cb) { this.cb = cb; this.target = null; this.opts = null; this.live = true; observers.push(this); }
+    observe(t, o) { this.target = t; this.opts = o; }
+    disconnect() { this.live = false; }
+  }
+  class RO { constructor(cb) { this.cb = cb; } observe() {} disconnect() {} }
+  const win = { MutationObserver: MO, ResizeObserver: RO };
+  const doc = makeDoc(win);
+  const el = (tag, cls, attrs) => {
+    const n = doc.createElement(tag);
+    if (cls) n.className = cls;
+    Object.keys(attrs || {}).forEach(k => { n.setAttribute(k, attrs[k]); if (k.startsWith("data-")) n.dataset[k.slice(5).replace(/-(\w)/g, (m, c) => c.toUpperCase())] = attrs[k]; });
+    return n;
+  };
+  const meter = now => el("div", "sb-ctx", now === undefined ? {} : { "aria-valuenow": now });
+  const region = now => { const r = el("div", "", { "data-region": "ctx" }); r.append(meter(now)); return r; };
+  // a stray .hb elsewhere in the document must lose against the header's own
+  const side = el("aside", "", {}); side.append(el("span", "hb", { "data-h": "pi" }));
+  const head = el("header", "", { id: "r-head" }); head.append(el("span", "hb", { "data-h": opts.harness || "claude" }));
+  const composer = opts.noComposer ? null : el("div", "composer", { id: "composer" });
+  let slot = null, foot = null, reg = null;
+  if (composer) {
+    foot = el("div", "cfoot"); slot = el("span", "cvox-slot"); foot.append(slot, el("button", "cvox"));
+    reg = region(opts.now);
+    composer.append(el("div", "crow"), foot, reg);
+  }
+  doc.body.append(side, head);
+  if (composer) doc.body.append(composer);
+  const cc = sandbox();
+  return { cc, doc, composer, foot, slot, reg, observers, el, region, meter, pct: () => composer.querySelector(".cc-pct"), tone: () => composer.querySelector(".sb-ctx").dataset.tone };
+}
+
+test("adoptReal: no #composer is a quiet no-op", () => {
+  const r = adoptRig({ noComposer: true });
+  assert.equal(r.cc.adoptReal(r.doc), null);
+});
+
+test("adoptReal: restyles once, mirrors the header emblem and the ring (idempotent)", () => {
+  const r = adoptRig({ now: "42" });
+  const h = r.cc.adoptReal(r.doc);
+  assert.ok(h && typeof h.sync === "function" && typeof h.destroy === "function");
+  assert.ok(r.composer.classList.contains("ccomp-real"));
+  assert.equal(r.composer.dataset.ccAdopted, "1");
+  const emb = r.composer.querySelector(".cc-real-emblem");
+  assert.equal(emb.dataset.h, "claude", "the page header's emblem wins over a stray .hb");
+  assert.equal(emb.textContent, "Cl");
+  assert.equal(r.foot.children.indexOf(emb), r.foot.children.indexOf(r.slot) + 1, "emblem sits right after the voice slot");
+  assert.equal(r.pct().textContent, "42%");
+  assert.equal(r.tone(), "ok");
+  assert.equal(r.cc.adoptReal(r.doc), null, "second adopt is refused");
+  assert.equal(r.composer.querySelector(".sb-ctx").children.filter(c => c.className === "cc-pct tnum").length, 1, "one pct mirror");
+});
+
+test("adoptReal: ring state maps '' and a missing value to unknown, numbers to pct and tone", () => {
+  const cases = [["", "?", "unknown"], [undefined, "?", "unknown"], ["30", "30%", "ok"], ["65", "65%", "warn"], ["92", "92%", "fail"], ["0", "0%", "ok"]];
+  cases.forEach(([now, text, tone]) => {
+    const r = adoptRig({ now });
+    r.cc.adoptReal(r.doc);
+    assert.equal(r.pct().textContent, text, JSON.stringify(now));
+    assert.equal(r.tone(), tone, JSON.stringify(now));
+  });
+  const r = adoptRig({ now: "10" });
+  const h = r.cc.adoptReal(r.doc);
+  r.composer.querySelector(".sb-ctx").setAttribute("aria-valuenow", "85");
+  h.sync();
+  assert.equal(r.pct().textContent, "85%");
+  assert.equal(r.tone(), "fail");
+  const arc = r.composer.querySelector(".cc-ring-arc");
+  assert.ok(Math.abs(Number(arc.attrs["stroke-dashoffset"]) - r.cc.ringState(85).offset) < 0.01);
+});
+
+test("adoptReal: observers are scoped to the ctx region, not the editor subtree", () => {
+  const r = adoptRig({ now: "10" });
+  r.cc.adoptReal(r.doc);
+  const live = r.observers.filter(o => o.live);
+  assert.ok(live.every(o => o.target !== r.composer || !o.opts.subtree), "no subtree observer on the composer");
+  const regionObs = live.filter(o => o.target === r.reg);
+  assert.equal(regionObs.length, 1);
+  eq(regionObs[0].opts.attributeFilter, ["aria-valuenow"]);
+  assert.ok(!live.some(o => o.target === r.composer.children[0]), "the input row is never observed");
+});
+
+test("adoptReal: a replaced ctx region / meter is re-observed and re-mirrored", () => {
+  const r = adoptRig({ now: "10" });
+  r.cc.adoptReal(r.doc);
+  const oldObs = r.observers.find(o => o.live && o.target === r.reg);
+  const fresh = r.region("70");
+  r.composer.removeChild(r.reg);
+  r.composer.append(fresh);
+  r.observers.find(o => o.live && o.target === r.composer).cb();
+  assert.equal(oldObs.live, false, "the observer of the dead region is disconnected");
+  assert.ok(r.observers.some(o => o.live && o.target === fresh), "the new region is observed");
+  assert.equal(fresh.querySelector(".cc-pct").textContent, "70%");
+  assert.equal(fresh.querySelector(".sb-ctx").dataset.tone, "warn");
+  // a meter swapped inside the same region
+  const m2 = r.meter("95");
+  fresh.removeChild(fresh.querySelector(".sb-ctx"));
+  fresh.append(m2);
+  r.observers.find(o => o.live && o.target === fresh).cb();
+  assert.equal(m2.querySelector(".cc-pct").textContent, "95%");
+});
+
+test("adoptReal: destroy undoes every addition and the composer can be adopted again", () => {
+  const r = adoptRig({ now: "55" });
+  const h = r.cc.adoptReal(r.doc);
+  h.destroy();
+  assert.ok(!r.composer.classList.contains("ccomp-real"));
+  assert.equal(r.composer.dataset.ccAdopted, undefined);
+  assert.equal(r.composer.querySelector(".cc-real-emblem"), null);
+  assert.equal(r.composer.querySelector(".cc-real-ring"), null);
+  assert.equal(r.composer.querySelector(".cc-pct"), null);
+  assert.equal(r.composer.querySelector(".sb-ctx").dataset.tone, undefined);
+  assert.ok(r.observers.every(o => !o.live), "every observer disconnected");
+  const h2 = r.cc.adoptReal(r.doc);
+  assert.ok(h2, "re-adopt after destroy works");
+  assert.equal(r.composer.querySelector(".cc-pct").textContent, "55%");
+});
+
+test("model label: no trailing ' · effort ' when the effort is empty", () => {
+  const { inst } = build();
+  inst.setSelection({ harness: "claude", model: "opus", effort: "" });
+  assert.equal(inst.modelBtn.attrs["aria-label"], "opus");
+  inst.setSelection({ harness: "claude", model: "opus", effort: "high" });
+  assert.match(inst.modelBtn.attrs["aria-label"], /opus.*high/);
+});
+
+test("destroy also detaches the [Ag][+N] overlay", () => {
+  const { inst, doc } = build();
+  const host = doc.createElement("div");
+  host.append(inst.el, inst.agBox);
+  inst.destroy();
+  assert.equal(host.children.length, 0);
+});
+
+// --- WsInput: voice that binds after the mount ----------------------------------
+test("WsInput onVoiceReady fires synchronously when voice exists, and from flushVoice() when it loads late", () => {
+  const doc = makeDoc({});
+  const mkField = () => { const f = makeNode("textarea", doc); f.value = ""; f.tagName = "TEXTAREA"; return f; };
+  const opts = cb => ({ voice: true, features: { markdown: false, capsules: false, mentions: false, topics: false, slash: false, autoGrow: false, listContinuation: false }, onVoiceReady: cb });
+  const win = {};
+  win.window = win; win.document = doc;
+  vm.createContext(win);
+  vm.runInContext(read("ws-input.js"), win, { filename: "ws-input.js" });
+  const calls = [];
+  // late: no WsVoiceInput yet; the mic stays hidden until flushVoice
+  const late = win.WsInput.attach(mkField(), opts((v, api) => calls.push(["late", v.id, api.voice === v])));
+  assert.equal(late.voice, null);
+  eq(calls, []);
+  win.WsVoiceInput = { attachField: () => ({ id: "v1", onLive() {}, destroy() {} }) };
+  win.WsInput.flushVoice();
+  eq(calls, [["late", "v1", true]]);
+  // early: voice already available at attach
+  win.WsInput.attach(mkField(), opts(v => calls.push(["early", v.id])));
+  eq(calls[1], ["early", "v1"]);
+  // the composer's mic button follows it
+  const { inst } = build();
+  assert.equal(inst.micBtn.hidden, true);
+  inst.setMicAvailable(true);
+  assert.equal(inst.micBtn.hidden, false);
+  // a destroyed instance is not revived by a later flush
+  win.WsVoiceInput = undefined;
+  const gone = win.WsInput.attach(mkField(), opts(() => calls.push(["gone"])));
+  gone.destroy();
+  win.WsVoiceInput = { attachField: () => ({ id: "v2", onLive() {}, destroy() {} }) };
+  win.WsInput.flushVoice();
+  assert.ok(!calls.some(c => c[0] === "gone"));
 });
 
 // --- integration (source level: the one component serves both hosts) -------------
@@ -322,6 +636,10 @@ test("tracker support chat and messenger both build the shared composer", () => 
   assert.match(messenger, /global\.WsCompactComposer\.create\(doc, \{/);
   assert.match(messenger, /WsCompanionMessengerResize\?\.attach\(popup/);
   assert.match(messenger, /resizer\?\.size\(\)/);
+  assert.match(messenger, /resizer\?\.refit\?\.\(\)/, "viewport resize refits the panel");
+  assert.match(messenger, /onVoiceReady/);
+  assert.match(tracker, /onVoiceReady/);
+  assert.match(tracker, /agents: false/, "no dead [Ag][+N] pill beside the sbadge");
   // no second copy of the markup: the tracker no longer builds the composer by hand
   assert.ok(!/class="composer supcomp"/.test(tracker));
   assert.ok(!/supchip/.test(tracker));

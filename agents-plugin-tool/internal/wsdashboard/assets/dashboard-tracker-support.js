@@ -47,13 +47,13 @@
     // host; the harness, model, and effort buttons all open the one popover
     var cc = c.cc = window.WsCompactComposer.create(doc, {
       rootClass: "supcomp", label: wsT("js.sup.title"), sendLabel: wsT("js.sup.send"),
-      toolbar: { mic: true, harness: true, model: true, effort: true, ctx: false, stop: false, agents: true, pop: true },
+      toolbar: { mic: true, harness: true, model: true, effort: true, ctx: false, stop: false, agents: false, pop: true },
       onSend: function () { supSend(c); c.ta.focus(); },
       onPick: function () { supPop(c, !c.pop); },
       onMic: function () { if (c.input && c.input.voice) c.input.voice.toggle(); }
     });
     cc.pop.className += " suppop";
-    r.appendChild(cc.el); r.appendChild(cc.agBox);
+    r.appendChild(cc.el);
     c.log = r.querySelector(".suplog"); c.box = r.querySelector(".centries"); c.live = r.querySelector(".suplive");
     c.ta = cc.ta; c.chip = cc.modelBtn; c.popEl = cc.pop; c.sbadge = cc.subBtn;
     c.log.addEventListener("scroll", function () {
@@ -96,6 +96,11 @@
         mentionLabel: wsT("js.mention.label"),
         slashLabel: wsT("js.cmd.label"),
         onSubmit: function () { supSend(c); },
+        // voice may bind after mount (script order): reveal the mic then
+        onVoiceReady: function (voice) {
+          cc.setMicAvailable(true);
+          if (voice && voice.onLive) voice.onLive(function (on) { cc.setMicLive(on); });
+        },
         onCancel: function () { if (c.pop) supPop(c, false); else c.ta.blur(); }
       });
     } else {
@@ -111,7 +116,6 @@
     }
     // the mic follows the field's voice (absent or queued when unavailable)
     cc.setMicAvailable(!!(c.input && c.input.voice));
-    if (c.input && c.input.voice && c.input.voice.onLive) c.input.voice.onLive(function (on) { cc.setMicLive(on); });
     c.popEl.addEventListener("click", function (e) { supPopClick(c, e); });
     c.popEl.addEventListener("input", function (e) {
       if (!e.target.classList.contains("spq")) return;
@@ -147,6 +151,7 @@
       // conversation) drops its chat with its draft and log
       if (tkOrder.indexOf(id) < 0) {
         if (c.input) c.input.destroy();
+        if (c.cc && c.cc.destroy) c.cc.destroy();
         if (c.root.parentNode) c.root.parentNode.removeChild(c.root);
         delete supChats[id];
       }
@@ -322,10 +327,6 @@
     var clive = c.live.querySelector(".clive");
     subBadge(c.sbadge, clive, !!c.conv);
     c.cc.syncBadges();
-    c.cc.setAgents({
-      harness: cur.harness,
-      count: c.conv && clive ? (Number(clive.getAttribute("data-sub")) || 0) + (Number(clive.getAttribute("data-subdeep")) || 0) : 0
-    });
     c.cc.setSendDisabled(c.sending || !c.loaded || none);
     c.ta.disabled = !c.loaded || none;
   }

@@ -83,13 +83,31 @@
     function frame() {
       queued = false;
       if (disposed || !drag) return;
-      var dx = drag.x - drag.x0, dy = drag.y - drag.y0;
-      apply(drag.edge === "top" ? drag.w0 : drag.w0 + dx * dirX(), drag.edge === "side" ? drag.h0 : drag.h0 - dy);
+      frame0(drag);
     }
     function schedule() {
       if (queued) return;
       queued = true;
       raf(frame);
+    }
+
+    // release ends the active drag: commit applies the last pointer position
+    // and persists only when the size really changed; a cancel or lost capture
+    // keeps whatever frame already ran and writes nothing.
+    function release(commit) {
+      var d = drag;
+      if (!d) return;
+      drag = null;
+      if (commit) frame0(d);
+      popup.classList.remove("ws-cm-resizing");
+      if (d.g) {
+        try { if (d.id != null && (!d.g.hasPointerCapture || d.g.hasPointerCapture(d.id)) && d.g.releasePointerCapture) d.g.releasePointerCapture(d.id); } catch (_) { /* already released */ }
+      }
+      if (commit && (size.width !== d.w0 || size.height !== d.h0)) persist();
+    }
+    function frame0(d) {
+      var dx = d.x - d.x0, dy = d.y - d.y0;
+      apply(d.edge === "top" ? d.w0 : d.w0 + dx * dirX(), d.edge === "side" ? d.h0 : d.h0 - dy);
     }
 
     function grip(edge, fallback, key) {
@@ -103,22 +121,20 @@
       function down(e) {
         if (e.button != null && e.button !== 0) return;
         e.preventDefault();
-        drag = { edge: edge, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, w0: size.width, h0: size.height, id: e.pointerId };
+        if (drag) release(false);
+        drag = { edge: edge, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, w0: size.width, h0: size.height, id: e.pointerId, g: g };
         if (g.setPointerCapture && e.pointerId != null) { try { g.setPointerCapture(e.pointerId); } catch (_) { /* synthetic pointer */ } }
         popup.classList.add("ws-cm-resizing");
       }
+      function mine(e) { return drag && drag.edge === edge && (e.pointerId == null || drag.id == null || e.pointerId === drag.id); }
       function move(e) {
-        if (!drag || drag.edge !== edge) return;
+        if (!mine(e)) return;
         drag.x = e.clientX; drag.y = e.clientY;
         schedule();
       }
-      function up() {
-        if (!drag || drag.edge !== edge) return;
-        frame();
-        drag = null;
-        popup.classList.remove("ws-cm-resizing");
-        persist();
-      }
+      function up(e) { if (mine(e)) release(true); }
+      function cancel(e) { if (mine(e)) release(false); }
+      function lost(e) { if (mine(e)) release(false); }
       function key_(e) {
         var dx = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
         var dy = e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0;
@@ -131,13 +147,15 @@
       g.addEventListener("pointerdown", down);
       g.addEventListener("pointermove", move);
       g.addEventListener("pointerup", up);
-      g.addEventListener("pointercancel", up);
+      g.addEventListener("pointercancel", cancel);
+      g.addEventListener("lostpointercapture", lost);
       g.addEventListener("keydown", key_);
       off.push(function () {
         g.removeEventListener("pointerdown", down);
         g.removeEventListener("pointermove", move);
         g.removeEventListener("pointerup", up);
-        g.removeEventListener("pointercancel", up);
+        g.removeEventListener("pointercancel", cancel);
+        g.removeEventListener("lostpointercapture", lost);
         g.removeEventListener("keydown", key_);
       });
       popup.append(g);
@@ -153,6 +171,7 @@
       // refit re-clamps after a viewport change (no persistence)
       refit: function () { apply(size.width, size.height); },
       destroy: function () {
+        release(false);
         disposed = true;
         off.forEach(function (f) { f(); });
         off = [];

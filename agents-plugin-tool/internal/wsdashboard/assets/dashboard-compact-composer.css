@@ -15,6 +15,8 @@
   --cc-ok: var(--wb-ok, #3aa56b);
   --cc-warn: var(--wb-warn, #d99a2b);
   --cc-fail: var(--wb-fail, #d9544f);
+  --cc-brand-openrouter: #6d5ce8;
+  --cc-brand-openrouter-fg: var(--wb-primary-fg, #fff);
 }
 .ccomp {
   position: relative;
@@ -69,7 +71,7 @@
 .ccomp .cc-harness { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 6px; display: inline-grid; place-items: center; cursor: pointer; background: transparent; }
 .ccomp .cc-harness:hover, .ccomp .cc-harness[aria-expanded="true"] { background: var(--wb-wash); }
 .ccomp .cc-emblem, .composer.ccomp-real .cc-real-emblem { width: 17px; height: 17px; border-radius: 4.5px; font-size: 9px; }
-.ccomp .cc-emblem[data-h="openrouter"] { background: #6d5ce8; color: #fff; }
+.ccomp .cc-emblem[data-h="openrouter"], .composer.ccomp-real .cc-real-emblem[data-h="openrouter"] { background: var(--cc-brand-openrouter); color: var(--cc-brand-openrouter-fg); }
 
 /* the model pill: LTR suffix-preserving ellipsis, never flipped */
 .ccomp .cc-model { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--wb-muted-fg); font-size: 11px; font-weight: 600; cursor: pointer; flex: 0 1 auto; min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; transition: background-color .12s ease, color .12s ease; }
@@ -92,7 +94,7 @@
 .ccomp .cc-ring-track, .composer.ccomp-real .cc-ring-track { fill: none; stroke: color-mix(in srgb, var(--wb-fg) 18%, transparent); stroke-width: 3.2; }
 .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc { fill: none; stroke: var(--ring-color, var(--cc-ok)); stroke-width: 3.2; stroke-linecap: round; transition: stroke-dashoffset .25s ease, stroke .2s ease; }
 .ccomp .cc-pct, .composer.ccomp-real .cc-pct { font: 700 10.5px/1 var(--wb-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; color: var(--ring-color, var(--wb-muted-fg)); }
-.ccomp[data-tier="narrow"] .cc-pct, .composer.ccomp-real[data-cc-tier="narrow"] .cc-pct { display: none; }
+.ccomp[data-tier="narrow"] .cc-pct { display: none; }
 .ccomp[data-tier="narrow"] .cc-ctx { width: 22px; padding: 0; justify-content: center; }
 
 /* the harness/model/effort picker opens upward over the log */
@@ -152,11 +154,14 @@
 :root[data-compact="1"] .composer .sb-ctx > :is(.sb-bar-wrap, .sb-tok, .sb-cache) { display: none; }
 :root[data-compact="1"] .composer .sb-ctx > .sb-pct:not(.cc-pct) { display: none; }
 :root[data-compact="1"] .composer .sb-ctx > .cc-pct { display: inline; }
+/* narrow tier (< 345px): ring only; must follow and out-rank the rule above */
+:root[data-compact="1"] .composer.ccomp-real[data-cc-tier="narrow"] .sb-ctx > .cc-pct { display: none; }
 :root[data-compact="1"] .composer .ctx-tip { bottom: calc(100% + 6px); right: 0; left: auto; }
 
 /* the subagent HUD island floats top-right over the log instead of a bar above the card */
 :root[data-compact="1"] .dgrid.live > .agisland { position: absolute !important; top: 8px !important; right: 10px !important; left: auto !important; bottom: auto !important; margin: 0; width: auto !important; max-width: calc(100% - 20px); z-index: 16; }
 
 @media (prefers-reduced-motion: reduce) {
-  .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc { transition: none; }
+  .ccomp .cc-ring-arc, .composer.ccomp-real .cc-ring-arc,
+  .ccomp .cc-well, .ccomp .cc-send, .ccomp .cc-mic, .ccomp .cc-model { transition: none; }
 }
