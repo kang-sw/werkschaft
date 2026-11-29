@@ -9,7 +9,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+func TestTrackerStampValidAcceptsFresherConcurrentStamp(t *testing.T) {
+	now1 := time.Unix(100, 0)
+	now2 := now1.Add(time.Second)
+	if !(trackerStamp{data: 1, at: now2}).valid(1, now1) {
+		t.Fatal("a fresher stamp for the same data revision should be valid")
+	}
+	if (trackerStamp{}).valid(0, time.Time{}) {
+		t.Fatal("an uninitialized stamp should be invalid")
+	}
+}
 
 // countingTracker is fakeTracker counting the page reads' host calls, with
 // a view whose content and tag the test sets. The daemon reads no file on

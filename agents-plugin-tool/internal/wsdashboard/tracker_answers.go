@@ -58,7 +58,7 @@ type trackerStamp struct {
 }
 
 func (s trackerStamp) valid(data int64, now time.Time) bool {
-	return s.data == data && now.Sub(s.at) < trackerAnswerTTL && now.Sub(s.at) >= 0
+	return !s.at.IsZero() && s.data == data && now.Sub(s.at) < trackerAnswerTTL
 }
 
 // trackerViewAnswer is one store's cached view answer.
