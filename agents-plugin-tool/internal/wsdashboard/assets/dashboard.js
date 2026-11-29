@@ -388,6 +388,8 @@
   function openKey(d) {
     // The rail's ended folds keep their state in storage (rail.js marks).
     if (d.classList.contains("rended")) return null;
+    // The running turn's fold is transient (every live turn shares one key).
+    if (d.classList.contains("d-turn-live")) return null;
     // Whole HISTORY is no longer a disclosure. Ignore only its obsolete
     // key; item/panel/version/system/run/topic folds keep their own owners.
     if ((d.getAttribute("data-key") || "").indexOf("history:") === 0) return null;
