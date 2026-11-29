@@ -33,6 +33,33 @@ def resolve_cache_dir(arg):
     return os.path.expanduser("~/Library/Caches/go-build")
 
 
+def check_cache_dir(raw):
+    """Return (realpath, None) for a Go cache, (None, None) when missing/empty,
+    or (None, reason) when the path must not be pruned."""
+    if not os.path.isabs(raw):
+        return None, "relative path"
+    root = os.path.realpath(raw)
+    if os.path.dirname(root) == root:
+        return None, "filesystem root"
+    if root == os.path.realpath(os.path.expanduser("~")):
+        return None, "home directory"
+    if not os.path.isdir(root):
+        return None, None
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None, None
+    if not names:
+        return None, None
+    if "README" in names or "trim.txt" in names:
+        return root, None
+    for n in names:
+        if len(n) == 2 and all(c in "0123456789abcdef" for c in n) \
+                and os.path.isdir(os.path.join(root, n)):
+            return root, None
+    return None, "does not look like a Go build cache"
+
+
 LABEL = "com.devenv.go-build-cache-prune"
 
 
@@ -55,6 +82,8 @@ def install_launchd(max_gb, protect_hours, log_file):
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copyfile(os.path.abspath(__file__), dest)
     data["ProgramArguments"][1] = dest
+    data["StandardOutPath"] = data["StandardErrorPath"] = log
+    os.makedirs(os.path.dirname(plist), exist_ok=True)
     with open(plist, "wb") as fh:
         plistlib.dump(data, fh)
     domain = f"gui/{os.getuid()}"
@@ -73,8 +102,10 @@ def append_log(path, line, cap=512 * 1024):
                     fh.seek(-cap // 2, os.SEEK_END)
                     fh.readline()  # drop partial line
                     tail = fh.read()
-                with open(path, "wb") as fh:
+                tmp = path + ".tmp"
+                with open(tmp, "wb") as fh:
                     fh.write(tail)
+                os.replace(tmp, path)
         except OSError:
             pass
         with open(path, "a") as fh:
@@ -172,11 +203,15 @@ def main(argv=None):
     if args.install_launchd:
         return install_launchd(args.max_gb, args.min_age_hours, args.log_file)
     try:
-        root = os.path.abspath(resolve_cache_dir(args.cache_dir))
+        raw = resolve_cache_dir(args.cache_dir)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"go-build-cache-prune: cannot resolve GOCACHE: {exc}", file=sys.stderr)
         return 1
-    if not os.path.isdir(root):
+    root, problem = check_cache_dir(raw)
+    if problem:
+        print(f"go-build-cache-prune: refusing {raw!r}: {problem}", file=sys.stderr)
+        return 2
+    if root is None:  # missing or empty: nothing to prune
         return 0
     stamp = os.path.join(root, STAMP)
     if within_cooldown(stamp, args.cooldown_hours):

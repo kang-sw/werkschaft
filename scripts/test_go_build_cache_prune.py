@@ -20,6 +20,26 @@ class PruneTest(unittest.TestCase):
         self.root = self._tmp.name
         self.now = time.time()
         self.addCleanup(self._tmp.cleanup)
+        self.mk("README", 0, 0)  # marks the temp dir as a Go build cache
+
+    def test_refuses_non_cache_home_and_relative(self):
+        with tempfile.TemporaryDirectory() as other:
+            victim = os.path.join(other, "important.txt")
+            old = time.time() - 100 * H
+            open(victim, "w").close()
+            os.utime(victim, (old, old))
+            self.assertEqual(gcp.main(["--cache-dir", other, "--max-gb", "0"]), 2)
+            self.assertTrue(os.path.exists(victim))
+            self.assertEqual(gcp.main(["--cache-dir", "relative/cache"]), 2)
+            self.assertEqual(gcp.main(["--cache-dir", os.path.expanduser("~")]), 2)
+            self.assertEqual(gcp.main(["--cache-dir", os.sep]), 2)
+            self.assertEqual(gcp.main(["--cache-dir", os.path.join(other, "missing")]), 0)
+
+    def test_hex_subdir_marks_cache(self):
+        with tempfile.TemporaryDirectory() as other:
+            os.mkdir(os.path.join(other, "0f"))
+            self.assertEqual(gcp.check_cache_dir(other)[1], None)
+            self.assertIsNotNone(gcp.check_cache_dir(other)[0])
 
     def mk(self, name, age_h, size=MB):
         path = os.path.join(self.root, name)
