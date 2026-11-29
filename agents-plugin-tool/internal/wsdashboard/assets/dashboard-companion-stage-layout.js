@@ -90,7 +90,9 @@
     // Docked rail: the empty slot around the character stays pointer-events:
     // none so .rlist rows beside it stay clickable; only a pointer over the
     // silhouette sets data-body-hit, which lets CSS hand the body the click.
-    function setBodyHit(on) {
+    // keepDown: a touch release clears the hover before its click resolves.
+    function setBodyHit(on, keepDown) {
+      if (!on && !keepDown) bodyDown = null;
       const next = on ? "1" : "0";
       if (next === lastBodyHit) return;
       lastBodyHit = next;
@@ -98,12 +100,24 @@
       S.node.dataset.bodyHit = next;
     }
 
+    // The silhouette claims only what would land on the rail behind it: never
+    // a scrim, popover, menu, dialog, the messenger or another companion control.
+    const OVERLAYS = ".rpop, dialog, [role=dialog], [role=menu], #gmenu, #companion-messenger, .ws-cm-popup, #workflow-settings, .frames";
+    function isRailBehind(el) {
+      if (!el || deps.isModalDimActive()) return false;
+      if (isCompanionTarget(el)) return isCharacterSurfaceTarget(el);
+      return !!(S.rail?.contains?.(el) || el.contains?.(S.rail)) && !el.closest?.(OVERLAYS);
+    }
+
     // The hover pill sits above the head: anchor it from the cached bounds
     // (hit-local, no layout read) once per hover entry, writing only changes.
     function placeBodyTip() {
       const b = S.rig?.getCharacterBounds?.(), box = S.bodyBox;
-      if (!b || ![b.viewportX, b.viewportY, b.width, box.x, box.y].every(Number.isFinite)) return;
-      const x = Math.round(b.viewportX + b.width / 2 - box.x) + "px", y = Math.round(b.viewportY - box.y) + "px";
+      if (!b) return;
+      const view = Number.isFinite(b.viewportX) && Number.isFinite(b.viewportY);
+      const lx = view ? b.viewportX - box.x : b.x, ly = view ? b.viewportY - box.y : b.y;
+      if (![lx, ly, b.width].every(Number.isFinite)) return;
+      const x = Math.round(lx + b.width / 2) + "px", y = Math.round(ly) + "px";
       const style = S.character.style;
       if (x !== lastTipX) { style?.setProperty?.("--companion-tip-x", x); lastTipX = x; }
       if (y !== lastTipY) { style?.setProperty?.("--companion-tip-y", y); lastTipY = y; }
@@ -116,9 +130,9 @@
       if (lastBodyHit === "1") placeBodyTip();
     }
 
-    function syncBodyHit(clientX, clientY) {
+    function syncBodyHit(clientX, clientY, target) {
       const area = isDockedVrm() && isPointInCompanionSlot(clientX, clientY) ? hitTestVrmPoint(clientX, clientY) : null;
-      setBodyHit(area === "character");
+      setBodyHit(area === "character" && isRailBehind(target));
       return area;
     }
 
@@ -295,6 +309,7 @@
     }
 
     function cancelVrmPointer(event) {
+      bodyDown = null;
       if (!S.vrmPointer || (Number.isFinite(S.vrmPointer.id) && event.pointerId !== S.vrmPointer.id)) return;
       S.vrmPointer = null;
       S.lastVrmPointer = { moved: true, downArea: null, button: 0 };
@@ -611,7 +626,7 @@
       });
       railResize = new ResizeObserver(invalidated);
       railChanges = new MutationObserver(() => {
-        if (deps.isModalDimActive()) abortVrmBreakout("modal-dim");
+        if (deps.isModalDimActive()) { abortVrmBreakout("modal-dim"); setBodyHit(false); }
         observeRailLayout();
         invalidated();
       });
@@ -666,7 +681,7 @@
         trackVrmPointerMove(event);
         setCompanionHover(isCompanionTarget(event.target) || isPointInCompanionSlot(event.clientX, event.clientY));
         if (deps.isVrm() && S.vrmRailVisible) {
-          const area = syncBodyHit(event.clientX, event.clientY);
+          const area = syncBodyHit(event.clientX, event.clientY, event.target);
           setHitArea(area === "character" || isCharacterSurfaceTarget(event.target) ? area : "");
           deps.markVrmActivity();
           deps.schedule();
@@ -680,9 +695,8 @@
       S.doc.addEventListener("pointerdown", event => {
         bodyDown = null;
         if (event.button !== 0 || !isDockedVrm()) return;
-        if (syncBodyHit(event.clientX, event.clientY) === "character" && !isCompanionTarget(event.target)) {
-          bodyDown = { x: event.clientX, y: event.clientY };
-        }
+        syncBodyHit(event.clientX, event.clientY, event.target);
+        if (lastBodyHit === "1" && !isCompanionTarget(event.target)) bodyDown = { x: event.clientX, y: event.clientY };
       }, { ...S.options, capture: true, passive: true });
       // That press began on a rail row. The click then targets the common
       // ancestor (mouse: the release hit the body) or stays on the row (a touch
@@ -690,15 +704,23 @@
       S.doc.addEventListener("click", event => {
         const down = bodyDown;
         bodyDown = null;
-        if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target)) return;
+        if (!down || !isDockedVrm() || (event.button ?? 0) !== 0 || isCompanionTarget(event.target) || !isRailBehind(event.target)) return;
         if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
         if (hitTestVrmPoint(event.clientX, event.clientY) !== "character") return;
         event.preventDefault();
         event.stopPropagation();
         activateBody(event.clientX, event.clientY);
       }, { ...S.options, capture: true });
-      S.doc.addEventListener("pointerup", finishVrmPointerUp, { ...S.options, passive: true });
-      S.doc.addEventListener("pointercancel", cancelVrmPointer, { ...S.options, passive: true });
+      // A touch has no hover to leave: release the silhouette on lift so the
+      // next swipe over it scrolls #rlist (the tap's click still routes).
+      S.doc.addEventListener("pointerup", event => {
+        finishVrmPointerUp(event);
+        if (event.pointerType && event.pointerType !== "mouse") setBodyHit(false, true);
+      }, { ...S.options, passive: true });
+      S.doc.addEventListener("pointercancel", event => {
+        cancelVrmPointer(event);
+        if (event.pointerType && event.pointerType !== "mouse") setBodyHit(false);
+      }, { ...S.options, passive: true });
       S.doc.documentElement?.addEventListener?.("pointerleave", () => {
         setCompanionHover(false);
         setHitArea("");
@@ -764,6 +786,8 @@
         if (area === "character") activateBody(keyboard ? undefined : x, keyboard ? undefined : y);
       }, S.options);
       S.character.addEventListener("dblclick", () => { deps.markVrmActivity(); returnHome(); }, S.options);
+      // Tab or an Escape return shows the pill via :focus-visible; seat it over the head.
+      S.character.addEventListener("focus", placeBodyTip, S.options);
 
       if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.mount === "function") {
         window.WsCompanionMessenger.mount({
@@ -783,7 +807,7 @@
             // Each trigger toggles on its own click; pointerdown must not close first.
             if (target && [S.character, S.laptopHit, S.narrowBtn].some(el => el && (el === target || el.contains?.(target)))) return true;
             const x = event?.clientX, y = event?.clientY;
-            if (!isDockedVrm() || !Number.isFinite(x) || !Number.isFinite(y)) return false;
+            if (!isDockedVrm() || !isRailBehind(target) || !Number.isFinite(x) || !Number.isFinite(y)) return false;
             // A silhouette press still targeting a rail row (stale hover, touch).
             return isPointInCompanionSlot(x, y) && hitTestVrmPoint(x, y) === "character";
           },

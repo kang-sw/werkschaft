@@ -34,8 +34,12 @@
   overflow: hidden;
   pointer-events: none;
 }
+/* Behind a modal scrim nothing companion-side takes the pointer: the body and
+   laptop hit-zone set pointer-events: auto themselves, so they are named too. */
 :root[data-shell][data-fdim] .ws-companion,
 :root[data-shell][data-fdim] .ws-companion-hit,
+:root[data-shell][data-fdim] .ws-companion-character,
+:root[data-shell][data-fdim] .ws-companion-laptop-hit,
 :root[data-shell][data-fdim] .ws-companion-dock,
 :root[data-shell][data-fdim] .ws-companion-resize,
 :root[data-shell][data-fdim] .ws-companion-menu {
