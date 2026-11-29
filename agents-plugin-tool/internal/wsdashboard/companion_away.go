@@ -80,12 +80,17 @@ const companionUserRingTail = 4
 
 // directorUserRing stamps user activity when the focused hosted session's
 // ring gained a user message, typed in its terminal or sent from the
-// whiteboard (a mail is never a user entry). Lock order: the pinned ring is
-// read from daemon RAM before c.mu is taken, as directorObserveBrainRing
-// does; an unpinned ring is skipped, so this path never touches the disk.
-// The focused watch's ring cursor (unused by its other triggers) dedupes, so
-// a user message counts once however many appends follow it, and the first
-// append after a refocus inspects only the newest record.
+// whiteboard (a mail is never a user entry, an exec notice is a RingWake, and
+// a Puppeteer self-record is not the user). A message carrying the user's own
+// prose also wakes the away gate and schedules the lead_user_message nudge
+// (companion_lead_nudge.go); an answers-only board click stamps activity
+// alone. A turn end after the message in ring order makes it stale. Lock
+// order: the pinned ring is read from daemon RAM before c.mu is taken, as
+// directorObserveBrainRing does; an unpinned ring is skipped, so this path
+// never touches the disk. The focused watch's ring cursor (unused by its
+// other triggers) dedupes, so a user message counts once however many
+// appends follow it, and the first append after a refocus inspects only the
+// newest record.
 func (d *Daemon) directorUserRing(replyID string) {
 	c := &d.director
 	c.mu.Lock()
@@ -116,15 +121,33 @@ func (d *Daemon) directorUserRing(replyID string) {
 		w.ringSeeded = true
 		recs = recs[len(recs)-1:]
 	}
-	seen, user := w.lastRingID, false
+	seen, user, prose := w.lastRingID, false, ""
 	for _, rec := range recs {
-		if rec.Name > seen {
-			w.lastRingID = rec.Name
-			user = user || rec.Kind == wslive.RingUser
+		if rec.Name <= seen {
+			continue
+		}
+		w.lastRingID = rec.Name
+		switch {
+		case rec.Kind == wslive.RingTurn:
+			// The turn that took any message before it has ended.
+			c.leadTurnEndedLocked(replyID)
+			prose = ""
+		case rec.Kind != wslive.RingUser:
+		case isPuppeteerSelfRing(rec):
+			c.dropLocked("self-loop")
+		default:
+			user = true
+			if text := companionLeadUserProse(rec.Text); text != "" {
+				prose = text
+			}
 		}
 	}
+	now := c.clock()
 	if user {
-		c.userActiveLocked(c.clock())
+		c.userActiveLocked(now)
+	}
+	if prose != "" {
+		d.scheduleLeadNudgeLocked(replyID, prose, now)
 	}
 }
 
@@ -153,7 +176,8 @@ func (c *companionDirector) userActiveLocked(now time.Time) {
 }
 
 // wakeLocked clears away on every stream for a direct user signal (a Brain
-// user_message) and records the activity.
+// user_message, or the user's prose in the focused lead's ring) and records
+// the activity.
 func (c *companionDirector) wakeLocked(now time.Time) {
 	for token, f := range c.streams {
 		if f.away {

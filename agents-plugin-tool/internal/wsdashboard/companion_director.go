@@ -135,6 +135,8 @@ var companionTriggerText = map[string]string{
 	companionTriggerBrainReply:     "Brain just finished replying to the user in Messenger.",
 	companionTriggerBrainIdle:      "Brain's conversation has been idle for a while.",
 	companionTriggerError:          "An error or failed tool call just occurred during Brain's turn.",
+	// The focused lead's own user message (companion_lead_nudge.go).
+	companionTriggerLeadUserMessage: companionLeadUserMessageText,
 }
 
 // Commit and merge detection, ported from the shell relay's directCommit,
@@ -208,6 +210,9 @@ type companionDirector struct {
 	lastCall        time.Time
 	running         bool
 	dropped         map[string]int
+	// lead is the focused lead's pending user-message nudge
+	// (companion_lead_nudge.go).
+	lead companionLeadNudge
 	// userAway gates non-direct triggers (companion_away.go); backoffSteps
 	// stretches the cooldown after quiet or failed calls.
 	userAway                     bool
@@ -281,6 +286,10 @@ func (c *companionDirector) resetWatchLocked(sessionID string) {
 	if c.watch.idle != nil {
 		c.watch.idle.Stop()
 	}
+	// A nudge waiting for the watched session is stale once the watch moves.
+	if c.clearLeadNudgeLocked() {
+		c.dropLocked("unfocused")
+	}
 	c.watch = companionWatch{sessionID: sessionID}
 }
 
@@ -334,6 +343,9 @@ func (d *Daemon) directorObserveSnapshot(replyID string, snap *wslive.Snapshot, 
 	}
 	seeded := c.watch.seeded
 	triggers := c.watch.observe(snap, asks)
+	if snap.Lead.TurnStartedAt == 0 && slices.Contains(triggers, companionTriggerTurnEnd) {
+		c.leadTurnEndedLocked(replyID)
+	}
 	// Seeding starts the idle stretch too, so a session already quiet when
 	// it gains focus still reaches the long-idle trigger.
 	if changed || len(triggers) > 0 || !seeded {
@@ -486,6 +498,8 @@ type companionCall struct {
 	isBrain               bool
 	priority              string
 	puppeteerTier         CompanionPuppeteerTier
+	// userText is a lead_user_message's newest user text, one line.
+	userText string
 }
 
 // directorFire applies the limiter (Decision 2): a trigger inside the
@@ -925,6 +939,7 @@ func companionDigest(call companionCall, ring []wslive.RingRecord, messengerSumm
 	}
 	head := fmt.Sprintf("turn: %s; phase: %s; failed tool calls this turn: %d; open questions for the user: %d",
 		turn, companionOr(call.phase, "idle"), call.failed, call.asks)
+	head += companionLeadDigest(call)
 	if len(messengerSummary) > 0 {
 		if line := companionCut(messengerSummary[0], companionDigestEntryRunes); line != "" {
 			head += "\nrecent_messenger: " + line

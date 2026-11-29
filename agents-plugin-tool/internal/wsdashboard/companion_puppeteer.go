@@ -24,7 +24,7 @@ const (
 
 func companionPriorityRank(kind string) int {
 	switch kind {
-	case companionTriggerUserMessage, companionTriggerError, companionTriggerToolError, companionTriggerBrainReply:
+	case companionTriggerUserMessage, companionTriggerError, companionTriggerToolError, companionTriggerBrainReply, companionTriggerLeadUserMessage:
 		return companionPriorityRankHigh
 	case companionTriggerBrainWorkStart, companionTriggerSubagentEvent, companionTriggerTurnEnd, companionTriggerCommit, companionTriggerAsk:
 		return companionPriorityRankNormal
@@ -58,6 +58,33 @@ func (d *Daemon) SetCompanionPuppeteerTier(fn func() (CompanionPuppeteerTier, er
 		return
 	}
 	d.companionPuppeteerTier.Store(&fn)
+}
+
+// companionBodyRoute resolves the Puppeteer's body tier
+// (dashboard.companion_body_tier) through the installed callback, and the
+// harness a call for sessionID runs on: the tier's harness, or, with no
+// callback installed, the session's own harness at its small tier
+// (directorRun). tierErr is a callback failure: no harness can run the body.
+// The callback reads config, so a caller resolves only an admissible call.
+func (d *Daemon) companionBodyRoute(sessionID string) (tier CompanionPuppeteerTier, harness, sessionHarness string, tierErr bool) {
+	if fn := d.companionPuppeteerTier.Load(); fn != nil && *fn != nil {
+		got, err := (*fn)()
+		if err != nil || strings.TrimSpace(got.Harness) == "" {
+			tierErr = true
+		} else {
+			tier = got
+		}
+	}
+	if d.index != nil {
+		if s, ok := d.index.Session(sessionID); ok {
+			sessionHarness = s.Registration.Harness
+		}
+	}
+	harness = strings.TrimSpace(tier.Harness)
+	if harness == "" && !tierErr {
+		harness = sessionHarness
+	}
+	return tier, harness, sessionHarness, tierErr
 }
 
 func (c *companionDirector) resetBrainFor(sessionID string) {
@@ -543,26 +570,7 @@ func companionMoodEventForBrainTrigger(kind string) CompanionMoodEvent {
 // the rolling hourly cap.
 func (d *Daemon) directorFireBrain(sessionID, kind string) {
 	c := &d.director
-	var tier CompanionPuppeteerTier
-	tierErr := false
-	if fn := d.companionPuppeteerTier.Load(); fn != nil && *fn != nil {
-		got, err := (*fn)()
-		if err != nil || strings.TrimSpace(got.Harness) == "" {
-			tierErr = true
-		} else {
-			tier = got
-		}
-	}
-	sessionHarness := ""
-	if d.index != nil {
-		if s, ok := d.index.Session(sessionID); ok {
-			sessionHarness = s.Registration.Harness
-		}
-	}
-	harness := strings.TrimSpace(tier.Harness)
-	if harness == "" && !tierErr {
-		harness = sessionHarness
-	}
+	tier, harness, sessionHarness, tierErr := d.companionBodyRoute(sessionID)
 	cfg := d.companion.current().config
 	cooldown := time.Duration(min(max(cfg.AgentCooldownSeconds, 10), 3600)) * time.Second
 	limit := min(max(cfg.AgentHourlyCap, 1), 120)
