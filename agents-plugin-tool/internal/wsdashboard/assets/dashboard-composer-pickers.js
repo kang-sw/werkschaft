@@ -208,6 +208,15 @@
     outboxAdd({ body: { command: name, args: args }, pics: [], own: [],
       back: { text: typed, command: { name: name, args: args } } });
   }
+  // The bootstrap prompt's one-click start: a playbook command, or a plain
+  // message where the host adapter lists no playbook commands (Codex).
+  window.wsComposerRunCommand = function (name) { submitCommand(name, "", false); };
+  window.wsComposerSendPlain = function (text) {
+    saveDraft();
+    outboxAdd({ body: { utcOffsetMinutes: -new Date().getTimezoneOffset(), text: text, chips: [], topics: [], mentions: [] },
+      pics: [], own: [], user: lastUserEntry(),
+      back: { text: text, chips: [], topics: [], mentions: [], sentAt: Date.now() } });
+  };
   // A command with fixed arguments leaves unrelated composer input intact.
   function sendCommand() {
     var sel = cmdSel, fixed = typeof sel.args === "string";

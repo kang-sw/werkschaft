@@ -506,6 +506,8 @@ type Daemon struct {
 	labels   map[string]string
 	hiringMu sync.RWMutex
 	hiring   map[string]HiringMetadata
+	// bootstrap is the unbootstrapped-repository prompt's cache and dismissals.
+	bootstrap bootstrapPrompt
 	// beforeConfigWrite runs between a config save's layer read and its
 	// write (a test seam; nil in production).
 	beforeConfigWrite func(key string)
