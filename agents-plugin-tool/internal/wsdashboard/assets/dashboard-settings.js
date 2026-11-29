@@ -473,7 +473,7 @@ var wsSettingsChoiceLabels = {
   async function request(path, body) {
     var opts = {credentials: "same-origin", cache: "no-store"};
     if (body) Object.assign(opts, {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(Object.assign({}, body, {section: undefined}))
     });
     var response = await fetch(path, opts), result;
     try { result = await response.json(); } catch (error) { /* Older daemons send a plain 404. */ }
@@ -565,8 +565,7 @@ var wsSettingsChoiceLabels = {
     return true;
   }
 
-  // Rows with a surface other than the panel (the deprecated aliases no UI
-  // renders) stay in the catalog for inspection but are not rendered here.
+  // Rows with a non-panel surface (deprecated aliases) stay cataloged, unrendered.
   function sectionEntries(name) {
     var target = name === "companion_avatars" || name === "companion_soul" ? "companion" : name;
     return snapshot ? snapshot.entries.filter(function (entry) {
