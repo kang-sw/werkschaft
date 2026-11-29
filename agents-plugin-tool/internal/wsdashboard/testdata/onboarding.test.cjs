@@ -1,10 +1,11 @@
 "use strict";
-// Behavior tests for the Home onboarding wizard (dashboard-onboarding*.js):
-// the view decision, the local-only boot gate, Step 1 harness readiness with
-// the in-wizard agy sign-in poll, Step 2 VRM import and config persistence,
-// completion persistence, and teardown. The tour step and the shell runner
-// live in onboarding-tour.test.cjs; the live page runs in
-// onboarding.browser.cjs.
+// Behavior tests for the permanent Home setup and guide card
+// (dashboard-onboarding*.js): the chapter math, the local-only boot gate and
+// the Home rail mark, the card with its table of contents and live marks,
+// revalidation, the Harnesses chapter with the in-card agy sign-in poll (and
+// its pause while the card cannot be seen), the Companion tiers, the Guide
+// chapters, and teardown. The tour and the shell runner live in
+// onboarding-tour.test.cjs; the live page runs in onboarding.browser.cjs.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -12,6 +13,10 @@ const path = require("node:path");
 const { h, page, flush, read, ONBOARDING_FILES } = require("./onboarding-fake-dom.cjs");
 
 const DONE = "dashboard.onboarding_completed";
+const PACK = "dashboard.companion_pack";
+const ENABLED = "dashboard.companion_enabled";
+const CHAPTER_IDS = ["harness", "vrm", "tour", "guide-sessions", "guide-board", "guide-files"];
+const STEPS = ["open", "workspace", "new", "ask", "board", "answer", "files", "settings"];
 
 function routes(over) {
   return Object.assign({
@@ -22,37 +27,55 @@ function routes(over) {
     "/api/companion/packs": { packs: [] }
   }, over || {});
 }
-function home(doc, sessions) {
-  const kids = [h(doc, "main#grid.dgrid", [h(doc, "div#guide.dlanding", [h(doc, "div.dlogo"), h(doc, "article.dguide")])])];
-  if (sessions != null) {
-    const rows = [];
-    for (let i = 0; i < sessions; i++) rows.push(h(doc, `div.rs[data-rid=r${i}]`));
-    kids.unshift(h(doc, "aside#rail", [h(doc, "div#rlist", rows)]));
-  }
-  kids.forEach((k) => doc.body.appendChild(k));
+// guide builds the landing's server-rendered "Getting started" article.
+function guide(doc, ids) {
+  const items = (ids || STEPS).map((id) => h(doc, `li.dstep[data-step=${id}]`, [
+    Object.assign(h(doc, "h3"), { textContent: "T-" + id }),
+    Object.assign(h(doc, "p"), { textContent: "P-" + id }),
+    h(doc, "figure.dshot", [h(doc, `img.dshot-d[src=/s/d-${id}.webp][alt=${id}][loading=lazy]`), h(doc, `img.dshot-l[src=/s/l-${id}.webp][alt=${id}][loading=lazy]`)])
+  ]));
+  const head = h(doc, "header", [Object.assign(h(doc, "h2"), { textContent: "Getting started" }), Object.assign(h(doc, "p"), { textContent: "Hint" })]);
+  return h(doc, "article.dguide", [head, h(doc, "ol", items)]);
 }
+function landing(doc, ids) { return h(doc, "div#guide.dlanding", [h(doc, "div.dlogo"), guide(doc, ids)]); }
+// A parent window apart from the page (the vm hands the page its own global
+// proxy for the sandbox, so the sandbox itself never equals window.parent);
+// without WsShell the page still counts as unframed.
+const parentWin = () => ({ location: { search: "" }, postMessage() {} });
 function open(opts) {
   opts = opts || {};
   return page({
-    mode: opts.mode || "index", local: opts.local, search: opts.search, routes: routes(opts.routes),
-    build: (doc, win) => { if (opts.home !== false) home(doc, opts.sessions); if (opts.build) opts.build(doc, win); },
+    mode: opts.mode || "index", local: opts.local, frame: opts.frame, pathname: opts.pathname, search: opts.search, routes: routes(opts.routes), parent: opts.parent,
+    build: (doc, win) => {
+      if (opts.home !== false) doc.body.appendChild(h(doc, "main#grid.dgrid", [landing(doc, opts.steps)]));
+      if (opts.build) opts.build(doc, win);
+    },
     files: ONBOARDING_FILES
   });
 }
 const NS = (p) => p.win.WsOnboarding;
 const q = (p, sel) => p.doc.querySelector(sel);
+const qa = (p, sel) => p.doc.querySelectorAll(sel);
 const plain = (v) => JSON.parse(JSON.stringify(v));
 const sets = (p) => p.log.filter((c) => c.method === "POST" && c.url === "/api/config/set").map((c) => c.body);
+const chapter = (p) => q(p, ".wob").getAttribute("data-chapter");
+const item = (p, id) => q(p, `.wob-toc-item[data-chapter=${id}]`);
+const badge = (p) => q(p, "[data-onboarding-badge]");
+const reads = (p, url) => p.log.filter((c) => c.url.split("?")[0] === url).length;
+const snap = (extra) => ({ entries: [{ key: DONE, value: false }].filter((e) => !(extra || []).some((x) => x.key === e.key)).concat(extra || []) });
 
-test("decide maps the facts to one view and ?onboarding=1 forces the wizard", () => {
+test("chapters, status, and initialChapter pick the first unfinished setup step, then the Guide", () => {
   const p = open({ mode: "session", home: false });
-  const { decide, forcedQuery } = NS(p);
-  assert.equal(decide({ local: false, forced: true }), "none", "a LAN viewer keeps the plain Home");
-  assert.equal(decide({ local: true, forced: true, completed: true }), "wizard");
-  assert.equal(decide({ local: true, completed: true, readyCount: 0, sessionCount: 0 }), "replay");
-  assert.equal(decide({ local: true, readyCount: 0, sessionCount: 3 }), "wizard", "no ready harness");
-  assert.equal(decide({ local: true, readyCount: 2, sessionCount: 0 }), "wizard", "no session yet");
-  assert.equal(decide({ local: true, readyCount: 1, sessionCount: 1 }), "banner");
+  const { chapters, status, initialChapter, forcedQuery } = NS(p);
+  assert.deepEqual(plain(chapters().map((c) => [c.id, c.kind])), CHAPTER_IDS.map((id, i) => [id, i < 3 ? "setup" : "guide"]));
+  assert.deepEqual(plain(status({ readyCount: 1, companionOn: true, companionPack: "a" })), { harness: true, vrm: true, tour: false });
+  assert.equal(status({ readyCount: 2, companionOn: true }).vrm, false, "an avatar must be picked too");
+  assert.equal(status({ readyCount: 0, companionPack: "a" }).vrm, false, "the companion must be on");
+  assert.equal(initialChapter({ readyCount: 0 }), 0);
+  assert.equal(initialChapter({ readyCount: 1 }), 1);
+  assert.equal(initialChapter({ readyCount: 1, companionOn: true, companionPack: "a" }), 2);
+  assert.equal(initialChapter({ completed: true, readyCount: 0 }), 3, "a finished setup opens the Guide");
+  assert.equal(initialChapter({ completed: true, forced: true }), 0, "?onboarding=1 opens Setup");
   assert.equal(forcedQuery("?frame=1&onboarding=1"), true);
   assert.equal(forcedQuery("?onboarding=10"), false);
   assert.equal(NS(p).controller(), null, "a session page never mounts");
@@ -66,122 +89,162 @@ test("aggregate classifies each primary harness and keeps Pi optional", () => {
   );
   assert.deepEqual(plain(a.harnesses.map((x) => [x.id, x.state])), [["claude", "ready"], ["codex", "missing"], ["agy", "signin"]]);
   assert.equal(a.readyCount, 1, "Pi never counts as a primary harness");
-  assert.equal(a.harnesses[1].error, "missing");
   assert.equal(a.harnesses[2].canSignIn, true);
   assert.equal(a.harnesses[2].attempt.attempt, "a1");
   assert.deepEqual(plain(a.pi), { known: true, installed: true, version: "0.4.1", installing: false });
   const none = NS(p).harness.aggregate(null, null);
   assert.equal(none.readyCount, 0);
   assert.equal(none.choicesOk, false);
-  assert.ok(none.harnesses.every((x) => x.state === "missing"));
 });
 
-test("boot mounts only on a local Home with a grid, and the shell only arms the tour runner", () => {
+test("boot mounts only on a local Home, the shell arms the tour runner, and Home marks the rail docked", () => {
   const lan = open({ local: false });
   assert.equal(NS(lan).controller(), null);
   assert.equal(lan.log.length, 0, "a LAN viewer makes no request");
-  const bare = open({ home: false });
-  assert.equal(NS(bare).controller(), null);
+  assert.equal(NS(open({ home: false })).controller(), null);
   const shell = open({ mode: "shell", home: false });
-  assert.equal(shell.win.listenerCount("message"), 1, "the local shell listens for the wizard");
-  const lanShell = open({ mode: "shell", local: false, home: false });
-  assert.equal(lanShell.win.listenerCount("message"), 0);
+  assert.equal(shell.win.listenerCount("message"), 1, "the local shell listens for the card");
+  assert.equal(open({ mode: "shell", local: false, home: false }).win.listenerCount("message"), 0);
+
+  const root = shell.doc.documentElement;
+  assert.equal(root.hasAttribute("data-home-rail"), true, "the shell opened on Home");
+  shell.doc.dispatchEvent({ type: "ws-shell-route", detail: { rid: "r1", path: "/s/r1" } });
+  assert.equal(root.hasAttribute("data-home-rail"), false, "a session page keeps the user's rail");
+  shell.doc.dispatchEvent({ type: "ws-shell-route", detail: { rid: "", path: "/" } });
+  assert.equal(root.hasAttribute("data-home-rail"), true);
+  assert.equal(open({ mode: "shell", home: false, pathname: "/s/r2" }).doc.documentElement.hasAttribute("data-home-rail"), false);
+  assert.equal(open({ frame: true }).doc.documentElement.hasAttribute("data-home-rail"), true, "a framed Home marks itself");
+  assert.equal(open({ frame: true, pathname: "/s/r1" }).doc.documentElement.hasAttribute("data-home-rail"), false);
+  assert.equal(open({}).doc.documentElement.hasAttribute("data-home-rail"), false, "an unframed Home keeps its own rail rules");
 });
 
-test("first launch opens the wizard over the guide with Step 1 readiness cards", async () => {
+test("the card draws at once beside the logo with a two-group TOC and opens on the first unfinished step", async () => {
   const p = open();
-  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), null, "nothing draws before the reads settle");
+  const land = q(p, ".dlanding");
+  assert.equal(land.getAttribute("data-onboarding"), "card", "the card replaces the guide at once");
+  assert.equal(land.children[1].getAttribute("data-onboarding"), "card", "the card sits right under the logo");
+  assert.ok(q(p, "#guide .dguide"), "the guide stays in the DOM, hidden by CSS");
+  assert.deepEqual(qa(p, ".wob-toc-item").map((b) => b.getAttribute("data-chapter")), CHAPTER_IDS);
+  assert.deepEqual(qa(p, ".wob-toc-list").map((l) => [l.getAttribute("data-group"), l.children.length]), [["setup", 3], ["guide", 3]]);
+  assert.equal(q(p, ".wob-loading").getAttribute("role"), "status", "the chapter waits for the reads");
+  assert.equal(q(p, ".wob-foot").hidden, true);
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|0,3");
   await flush();
-  const landing = q(p, ".dlanding");
-  assert.equal(landing.getAttribute("data-onboarding"), "wizard");
-  assert.ok(q(p, "#guide .dguide"), "the guide stays in the DOM, only hidden by CSS");
-  assert.equal(landing.children[1].getAttribute("data-onboarding"), "wizard", "the wizard sits right under the logo");
-  assert.ok(q(p, "[data-onboarding-skip]"), "Skip is always offered");
+  assert.equal(chapter(p), "vrm", "one ready harness skips to the Companion");
+  assert.equal(item(p, "vrm").getAttribute("aria-current"), "step");
+  assert.equal(item(p, "harness").getAttribute("aria-current"), null);
+  assert.equal(item(p, "harness").getAttribute("data-status"), "done");
+  assert.equal(item(p, "harness").querySelector(".wob-toc-sr").textContent, " js.onboarding.toc.done");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
+  assert.equal(item(p, "guide-board").hasAttribute("data-status"), false, "Guide chapters carry no mark");
+  assert.equal(badge(p).getAttribute("data-state"), "progress");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|1,3");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.setup · js.onboarding.step_label|2,6");
+  assert.equal(q(p, ".wob-back").hidden, false);
+  assert.equal(q(p, ".wob-next").hidden, false);
+  assert.equal(q(p, "[data-onboarding-skip]"), null, "there is no Skip");
+  assert.equal(q(p, "[data-onboarding-replay]"), null, "there is no Replay");
+  assert.doesNotMatch(q(p, ".wob").text(), /skip|replay|dismiss/i);
+});
+
+test("no ready harness opens on Harnesses with readiness cards; Next always moves on", async () => {
+  const p = open({ routes: { "/support/choices": { harnesses: [{ harness: "codex", available: false, error: "codex: not found" }, { harness: "agy", available: true }] } } });
+  await flush();
+  assert.equal(chapter(p), "harness");
+  assert.equal(q(p, ".wob-back").hidden, true);
   const card = (id) => q(p, `.wob-card[data-harness=${id}]`);
-  assert.equal(card("claude").getAttribute("data-state"), "ready");
-  assert.equal(card("claude").querySelector(".wob-chip").getAttribute("data-tone"), "ok");
+  assert.equal(card("claude").getAttribute("data-state"), "missing");
   assert.equal(card("codex").getAttribute("data-state"), "missing");
   assert.match(card("codex").text(), /js\.onboarding\.harness\.missing_hint/);
   assert.equal(card("agy").getAttribute("data-state"), "signin");
   assert.match(card("agy").text(), /js\.onboarding\.harness\.sign_in/);
   assert.equal(q(p, "[data-onboarding-pi]").getAttribute("data-onboarding-pi"), "missing");
-  assert.equal(q(p, ".wob-next").disabled, false, "one ready harness enables Next");
-  assert.ok(q(p, "[data-onboarding-continue]"), "Continue without harness is always there");
-  assert.equal(q(p, ".wob-back").hidden, true);
-});
-
-test("no ready harness keeps Next disabled; Continue without harness still moves on", async () => {
-  const p = open({ routes: { "/support/choices": { harnesses: [] } } });
-  await flush();
-  assert.equal(q(p, ".wob-next").disabled, true);
   assert.match(q(p, ".wob-harness").text(), /js\.onboarding\.harness\.none_ready/);
-  q(p, "[data-onboarding-continue]").click();
-  await flush();
-  assert.equal(q(p, ".wob").getAttribute("data-step"), "vrm");
+  assert.equal(q(p, ".wob-next").disabled, false);
+  q(p, ".wob-next").click();
+  assert.equal(chapter(p), "vrm");
+  assert.equal(p.doc.activeElement, q(p, ".wob-vrm .wob-step-title"), "the new chapter's title takes focus");
 });
 
-test("a returning user with sessions sees the banner; Dismiss persists and shows Replay", async () => {
-  const p = open({ sessions: 2, routes: { "/api/account/status": { harness_auth: [], pi_runtime: null } } });
+test("a finished setup opens on the Guide; a cached one at once, revalidated on mount", async () => {
+  const done = open({ routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
   await flush();
-  assert.equal(NS(p).sessionCount(), 2);
-  const banner = q(p, ".wob-banner");
-  assert.ok(banner, "the compact banner shows");
-  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), null, "the guide keeps its steps");
-  banner.querySelectorAll("button")[1].click();
-  await flush();
-  assert.deepEqual(sets(p), [{ scope: "global", key: DONE, value: true }]);
-  assert.equal(p.storage.get(NS(p).cacheKey), "1");
-  assert.ok(q(p, "[data-onboarding-replay]"));
-  q(p, "[data-onboarding-replay]").click();
-  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), "wizard", "Replay reopens the wizard");
-});
-
-test("completed config shows Replay; a cached completion answers at once and revalidates when idle", async () => {
-  const done = open({ routes: { "GET /api/config/snapshot": { entries: [{ key: DONE, value: true }] } } });
-  await flush();
-  assert.ok(q(done, "[data-onboarding-replay]"));
+  assert.equal(chapter(done), "guide-sessions");
+  assert.equal(badge(done).getAttribute("data-state"), "done");
+  assert.equal(badge(done).textContent, "js.onboarding.badge.done");
+  assert.equal(item(done, "tour").getAttribute("data-status"), "done");
   assert.equal(done.storage.get("ws.onboarding.done"), "1");
+  assert.equal(q(done, ".wob-crumb").textContent, "js.onboarding.toc.guide · js.onboarding.step_label|4,6");
 
-  let snapshot = { entries: [{ key: DONE, value: false }] };
-  const cached = open({
-    routes: { "GET /api/config/snapshot": () => snapshot },
-    build: (doc, win) => win.localStorage.setItem("ws.onboarding.done", "1")
-  });
-  assert.ok(q(cached, "[data-onboarding-replay]"), "Replay shows synchronously");
-  assert.equal(cached.log.length, 0, "no request before idle");
-  assert.equal(cached.idle.length, 1);
-  cached.idle[0]();
+  const cached = open({ build: (doc, win) => win.localStorage.setItem("ws.onboarding.done", "1") });
+  assert.equal(chapter(cached), "guide-sessions", "the cache opens the Guide synchronously");
+  assert.equal(q(cached, ".wob-foot").hidden, false);
+  assert.ok(reads(cached, "/api/config/snapshot") > 0, "the server value is read on every mount");
   await flush();
   assert.equal(cached.storage.has("ws.onboarding.done"), false, "a reset in Settings clears the cache");
-  assert.equal(q(cached, ".dlanding").getAttribute("data-onboarding"), "wizard");
-  snapshot = null;
+  assert.equal(chapter(cached), "vrm", "the reset setup opens on its first unfinished step");
 
   const forced = open({ search: "?frame=1&onboarding=1", build: (doc, win) => win.localStorage.setItem("ws.onboarding.done", "1") });
-  assert.equal(q(forced, ".dlanding").getAttribute("data-onboarding"), "wizard", "?onboarding=1 opens the wizard");
+  assert.equal(chapter(forced), "harness", "?onboarding=1 opens Setup");
+  await flush();
+  assert.equal(chapter(forced), "harness");
 });
 
-test("Skip persists completion and leaves the Replay button", async () => {
+test("any chapter opens from the TOC at any time and the user's pick wins over the computed one", async () => {
   const p = open();
+  item(p, "guide-board").click();
+  assert.equal(chapter(p), "guide-board", "a click before the reads settle opens the chapter");
   await flush();
-  q(p, "[data-onboarding-skip]").click();
-  await flush();
-  assert.deepEqual(sets(p), [{ scope: "global", key: DONE, value: true }]);
-  assert.ok(q(p, "[data-onboarding-replay]"));
-  assert.equal(q(p, ".wob"), null);
-  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), null);
+  assert.equal(chapter(p), "guide-board", "the late reads do not move the user");
+  assert.equal(q(p, ".wob-crumb").textContent, "js.onboarding.toc.guide · js.onboarding.step_label|5,6");
+  q(p, ".wob-next").click();
+  assert.equal(chapter(p), "guide-files");
+  assert.equal(q(p, ".wob-next").hidden, true, "the last chapter has no Next");
+  q(p, ".wob-back").click();
+  assert.equal(chapter(p), "guide-board");
+  item(p, "harness").click();
+  assert.equal(chapter(p), "harness");
+  assert.equal(q(p, ".wob-back").hidden, true);
+  NS(p).open("tour");
+  assert.equal(chapter(p), "tour");
+  assert.equal(qa(p, ".wob-toc-item[aria-current]").length, 1);
 });
 
-test("a failed save keeps the cache empty so the wizard returns", async () => {
-  const p = open({ routes: { "POST /api/config/set": { status: 500, body: { error: "boom" } } } });
+test("the shell showing the frame again and a storage change reread the config without moving the user", async () => {
+  let snapshot = snap();
+  const parent = parentWin();
+  const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot } });
   await flush();
-  q(p, "[data-onboarding-skip]").click();
+  assert.equal(chapter(p), "vrm");
+  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  const before = reads(p, "/api/config/snapshot");
+  p.message({ wsShell: "shown", shown: false }, parent);
+  assert.equal(reads(p, "/api/config/snapshot"), before, "hiding does not read");
+  p.message({ wsShell: "shown", shown: true }, parent);
   await flush();
-  assert.equal(p.storage.has("ws.onboarding.done"), false);
+  assert.equal(reads(p, "/api/config/snapshot"), before + 1);
+  assert.equal(badge(p).getAttribute("data-state"), "done");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.equal(chapter(p), "vrm", "revalidation only redraws the marks");
+  assert.equal(p.storage.get("ws.onboarding.done"), "1");
+
+  snapshot = snap();
+  p.win.dispatchEvent({ type: "storage", key: "unrelated" });
+  assert.equal(reads(p, "/api/config/snapshot"), before + 1, "an unrelated key is ignored");
+  p.win.dispatchEvent({ type: "storage", key: "ws.onboarding.done" });
+  await flush();
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|1,3");
+  assert.equal(item(p, "tour").getAttribute("data-status"), "todo");
+  p.message({ wsShell: "shown", shown: true }, {}, p.win.location.origin);
+  p.message({ wsShell: "shown", shown: true }, parent, "http://evil.example");
+  assert.equal(reads(p, "/api/config/snapshot"), before + 2, "a message from anything but the parent is ignored");
 });
 
 function signInRig() {
   const state = { sign: { state: "idle" }, required: true };
+  const parent = parentWin();
   const p = open({
+    parent,
     routes: {
       "/api/account/status": () => ({ harness_auth: [{ harness: "agy", available: true, auth_required: state.required, sign_in: state.sign }], pi_runtime: { installed: true, version: "1.2.0" } }),
       "POST /api/account/harness-auth/start": () => { state.sign = { state: "starting", attempt: "a1" }; return { attempt: "a1", state: "starting" }; },
@@ -189,16 +252,17 @@ function signInRig() {
       "POST /api/account/harness-auth/cancel": { ok: true }
     }
   });
-  return { p, state };
+  const signIn = async () => { await flush(); NS(p).open("harness"); q(p, ".wob-card[data-harness=agy] .wob-primary").click(); await flush(); };
+  return { p, state, signIn, parent };
 }
 
-test("agy signs in inside the wizard, polling every 900ms only while the attempt is pending", async () => {
-  const { p, state } = signInRig();
+test("agy signs in inside the card, polling every 900ms only while the attempt is pending", async () => {
+  const { p, state, signIn } = signInRig();
   await flush();
+  NS(p).open("harness");
   assert.deepEqual(p.clock.intervals(), [], "no poll before a sign-in");
   assert.match(q(p, "[data-onboarding-pi]").text(), /pi_installed\|1\.2\.0/);
-  q(p, ".wob-card[data-harness=agy] .wob-primary").click();
-  await flush();
+  await signIn();
   assert.deepEqual(p.clock.intervals(), [900]);
   assert.ok(q(p, "[data-onboarding-attempt=agy]"));
   state.sign = { state: "waiting", attempt: "a1", authorize_url: "javascript:alert(1)" };
@@ -213,14 +277,12 @@ test("agy signs in inside the wizard, polling every 900ms only while the attempt
   assert.equal(link.rel, "noopener noreferrer");
   const form = q(p, ".wob-paste"), input = form.querySelector("input");
   input.value = "  code-42 ";
-  input.focus();
   p.clock.advance(900);
   await flush();
   assert.equal(q(p, ".wob-paste"), form, "an unchanged attempt keeps the paste field");
   form.dispatchEvent({ type: "submit" });
   await flush();
-  const complete = p.log.find((c) => c.url === "/api/account/harness-auth/complete");
-  assert.deepEqual(complete.body, { harness: "agy", attempt: "a1", input: "code-42" });
+  assert.deepEqual(p.log.find((c) => c.url === "/api/account/harness-auth/complete").body, { harness: "agy", attempt: "a1", input: "code-42" });
   state.sign = { state: "succeeded", attempt: "a1" };
   state.required = false;
   p.clock.advance(900);
@@ -228,17 +290,15 @@ test("agy signs in inside the wizard, polling every 900ms only while the attempt
   assert.deepEqual(p.clock.intervals(), [], "the poll stops on a terminal state");
   assert.equal(q(p, ".wob-card[data-harness=agy]").getAttribute("data-state"), "ready");
   assert.match(q(p, ".wob-card[data-harness=agy] .wob-feedback").text(), /signin_done/);
-  const polls = p.log.filter((c) => c.url === "/api/account/status").length;
+  const polls = reads(p, "/api/account/status");
   p.clock.advance(9000);
   await flush();
-  assert.equal(p.log.filter((c) => c.url === "/api/account/status").length, polls, "no request after the attempt");
+  assert.equal(reads(p, "/api/account/status"), polls, "no request after the attempt");
 });
 
 test("a failed sign-in stops polling and shows the reason; Cancel stops it too", async () => {
-  const { p, state } = signInRig();
-  await flush();
-  q(p, ".wob-card[data-harness=agy] .wob-primary").click();
-  await flush();
+  const { p, state, signIn } = signInRig();
+  await signIn();
   state.sign = { state: "failed", attempt: "a1", reason: "denied" };
   p.clock.advance(900);
   await flush();
@@ -254,26 +314,58 @@ test("a failed sign-in stops polling and shows the reason; Cancel stops it too",
   assert.deepEqual(p.log.find((c) => c.url === "/api/account/harness-auth/cancel").body, { harness: "agy", attempt: "a1" });
 });
 
-test("leaving Step 1 or unmounting mid sign-in clears the poll, observer, and listeners", async () => {
-  const { p } = signInRig();
+test("the sign-in poll pauses while the tab is hidden or the shell hides the frame, and resumes only when pending", async () => {
+  const { p, state, signIn, parent } = signInRig();
+  await signIn();
+  assert.deepEqual(p.clock.intervals(), [900]);
+  const hide = (v) => { p.doc.visibilityState = v; p.doc.dispatchEvent({ type: "visibilitychange" }); };
+  hide("hidden");
+  assert.deepEqual(p.clock.intervals(), [], "a hidden tab clears the poll");
+  const polls = reads(p, "/api/account/status");
+  p.clock.advance(9000);
   await flush();
-  q(p, ".wob-card[data-harness=agy] .wob-primary").click();
+  assert.equal(reads(p, "/api/account/status"), polls, "nothing is read while hidden");
+  hide("visible");
+  await flush();
+  assert.deepEqual(p.clock.intervals(), [900], "the pending attempt resumes");
+  assert.equal(reads(p, "/api/account/status"), polls + 1, "with an immediate read");
+  p.message({ wsShell: "shown", shown: false }, parent);
+  assert.deepEqual(p.clock.intervals(), [], "the shell hiding the frame clears it too");
+  p.message({ wsShell: "shown", shown: true }, parent);
+  await flush();
+  assert.deepEqual(p.clock.intervals(), [900]);
+  state.sign = { state: "succeeded", attempt: "a1" };
+  state.required = false;
+  p.clock.advance(900);
+  await flush();
+  assert.deepEqual(p.clock.intervals(), []);
+  hide("hidden");
+  hide("visible");
+  await flush();
+  assert.deepEqual(p.clock.intervals(), [], "a finished attempt does not poll again");
+});
+
+test("leaving Harnesses or unmounting mid sign-in clears the poll, observer, and listeners", async () => {
+  const { p, signIn } = signInRig();
+  await signIn();
+  p.clock.advance(900);
   await flush();
   assert.deepEqual(p.clock.intervals(), [900]);
   q(p, ".wob-next").click();
-  assert.deepEqual(p.clock.intervals(), [], "a step change clears the timer");
+  assert.deepEqual(p.clock.intervals(), [], "a chapter change clears the timer");
   q(p, ".wob-back").click();
   await flush();
-  assert.deepEqual(p.clock.intervals(), [900], "back on Step 1 the pending attempt resumes polling");
+  assert.deepEqual(p.clock.intervals(), [900], "back on Harnesses the pending attempt resumes polling");
   assert.equal(p.doc.observers.length, 1);
-  assert.equal(p.win.listenerCount("pagehide"), 1);
-  assert.equal(p.win.listenerCount("message"), 1, "the wizard listens for the shell while open");
+  ["pagehide", "message", "storage"].forEach((ev) => assert.equal(p.win.listenerCount(ev), 1, ev));
+  assert.equal(p.doc.listenerCount("visibilitychange"), 1);
   NS(p).unmount();
   assert.equal(p.clock.count(), 0, "no timer survives");
   assert.equal(p.doc.observers.length, 0);
-  assert.equal(p.win.listenerCount("pagehide"), 0);
-  assert.equal(p.win.listenerCount("message"), 0);
+  ["pagehide", "message", "storage"].forEach((ev) => assert.equal(p.win.listenerCount(ev), 0, ev));
+  assert.equal(p.doc.listenerCount("visibilitychange"), 0);
   assert.equal(q(p, ".wob"), null);
+  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), null);
 });
 
 test("the landing re-rendering remounts through the grid observer", async () => {
@@ -283,47 +375,132 @@ test("the landing re-rendering remounts through the grid observer", async () => 
   q(p, ".dlanding").remove();
   p.observe();
   assert.equal(q(p, ".wob"), null);
-  grid.appendChild(h(p.doc, "div#guide.dlanding", [h(p.doc, "div.dlogo"), h(p.doc, "article.dguide")]));
+  grid.appendChild(landing(p.doc));
   p.observe();
   await flush();
-  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), "wizard");
+  assert.equal(q(p, ".dlanding").getAttribute("data-onboarding"), "card");
+  assert.equal(chapter(p), "vrm");
 });
 
-async function toVrm(over) {
-  const p = open({ routes: over });
+test("Companion explains itself and offers on/off; off dims the avatar tiers and makes them inert", async () => {
+  const p = open();
   await flush();
-  q(p, ".wob-next").click();
-  await flush();
-  return p;
-}
-
-test("Step 2 with no packs shows the dropzone; Skip moves to the tour", async () => {
-  const p = await toVrm();
-  const step = q(p, ".wob-vrm");
-  assert.equal(step.getAttribute("data-state"), "empty");
-  assert.equal(q(p, "[data-onboarding-drop]").getAttribute("data-onboarding-drop"), "empty");
-  assert.equal(q(p, "[data-onboarding-file]").accept, ".vrm");
-  assert.equal(q(p, ".wob-next").disabled, false);
-  assert.equal(p.log.some((c) => /brain|warm/.test(c.url)), false, "the step never wakes the companion brain");
-  q(p, "[data-onboarding-vrm-skip]").click();
-  assert.equal(q(p, ".wob").getAttribute("data-step"), "tour");
-});
-
-test("Step 2 validates, imports a dropped .vrm, turns the companion on, and notifies pages", async () => {
-  let packs = [];
-  const p = await toVrm({
-    "/api/companion/packs": () => ({ packs }),
-    "POST /api/companion/packs/import-vrm": () => { packs = [{ id: "alice", name: "Alice", renderer: "vrm" }, { id: "dot", renderer: "sprite" }]; return { id: "alice", name: "Alice" }; }
+  assert.equal(chapter(p), "vrm");
+  assert.deepEqual(qa(p, ".wob-feat").map((f) => f.getAttribute("data-feature")), ["avatar", "chat", "guide"]);
+  const seg = (v) => q(p, `[data-onboarding-enabled=${v}]`);
+  assert.equal(seg("on").getAttribute("role"), "radio");
+  assert.equal(seg("on").getAttribute("aria-checked"), "false");
+  assert.equal(seg("off").getAttribute("aria-checked"), "true");
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-enabled"), "off");
+  ["official", "byo"].forEach((id) => {
+    const tier = q(p, `.wob-tier[data-tier=${id}]`);
+    assert.equal(tier.getAttribute("data-dim"), "1", id);
+    assert.equal(tier.hasAttribute("inert"), true, id);
+    assert.equal(tier.getAttribute("aria-disabled"), "true", id);
   });
+  assert.match(q(p, ".wob-tier[data-tier=enable]").text(), /vrm\.off_note/);
+  seg("on").click();
+  await flush();
+  assert.deepEqual(sets(p), [{ scope: "global", key: ENABLED, value: true }]);
+  assert.equal(seg("on").getAttribute("aria-checked"), "true");
+  assert.equal(q(p, ".wob-tier[data-tier=official]").hasAttribute("inert"), false);
+  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("data-dim"), false);
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "on without an avatar is not done yet");
+  assert.deepEqual(plain(p.channels.map((c) => c.sent[0])), [{ type: "companion-packs-changed", pack: "" }]);
+  seg("off").click();
+  await flush();
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: ENABLED, value: false });
+  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("inert"), true);
+  assert.equal(p.log.some((c) => /brain|warm/.test(c.url)), false, "the chapter never wakes the companion brain");
+});
+
+const ON = { "GET /api/config/snapshot": snap([{ key: ENABLED, value: true }]) };
+const fetches = (p, url) => p.log.filter((c) => c.method === "POST" && c.url === url).map((c) => c.body);
+
+test("Official cast: an empty catalog gets an honest note and the male character is a placeholder", async () => {
+  const p = open({ routes: Object.assign({ "POST /api/companion/sources/fetch": { listing: { source: "official", kind: "remote", official: true, packs: [], errors: [] } } }, ON) });
+  await flush();
+  const get = q(p, "[data-onboarding-official]");
+  assert.equal(get.disabled, false);
+  assert.equal(fetches(p, "/api/companion/sources/fetch").length, 0, "the source is checked only on a click");
+  get.click();
+  assert.equal(q(p, "[data-onboarding-official-note]").getAttribute("data-onboarding-official-note"), "checking");
+  await flush();
+  assert.deepEqual(fetches(p, "/api/companion/sources/fetch"), [{ source: "official" }]);
+  assert.equal(fetches(p, "/api/companion/sources/install").length, 0);
+  const note = q(p, "[data-onboarding-official-note]");
+  assert.equal(note.getAttribute("data-onboarding-official-note"), "empty");
+  assert.equal(note.className, "wob-note", "not an error");
+  assert.equal(note.textContent, "js.onboarding.vrm.official_empty");
+  assert.equal(q(p, "[data-onboarding-official]").disabled, true);
+  const male = q(p, ".wob-castcard[data-cast=male]");
+  assert.equal(male.getAttribute("aria-disabled"), "true");
+  assert.equal(male.querySelector(".wob-pill").textContent, "js.onboarding.vrm.soon");
+  assert.equal(male.querySelector("button"), null, "nothing to press yet");
+  assert.ok(male.querySelector(".wob-sil[data-sil=male]"));
+});
+
+test("Official cast installs the first official pack and turns the companion on with it", async () => {
+  let packs = [];
+  const p = open({ routes: Object.assign({
+    "/api/companion/packs": () => ({ packs }),
+    "POST /api/companion/sources/fetch": { listing: { packs: [{ id: "x", status: "manual" }, { id: "wren", name: "Wren", status: "available" }] } },
+    "POST /api/companion/sources/install": () => { packs = [{ id: "wren", name: "Wren", renderer: "vrm" }]; return { listing: { packs: [{ id: "wren", status: "installed", installed: true }] } }; }
+  }, ON) });
+  await flush();
+  q(p, "[data-onboarding-official]").click();
+  await flush();
+  assert.deepEqual(fetches(p, "/api/companion/sources/install"), [{ source: "official", ids: ["wren"] }], "a hand-made directory is passed over");
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "wren" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.equal(q(p, ".wob-castcard[data-cast=official]").getAttribute("data-state"), "done");
+  assert.match(q(p, "[data-onboarding-ready]").text(), /ready\|Wren/);
+  assert.equal(q(p, ".wob-pack[data-pack=wren]").getAttribute("data-active"), "1");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
+});
+
+test("an official source failure shows its reason and leaves the button usable", async () => {
+  const p = open({ routes: Object.assign({ "POST /api/companion/sources/fetch": { status: 502, body: { error: "offline" } } }, ON) });
+  await flush();
+  q(p, "[data-onboarding-official]").click();
+  await flush();
+  const note = q(p, "[data-onboarding-official-note]");
+  assert.equal(note.getAttribute("data-onboarding-official-note"), "error");
+  assert.equal(note.getAttribute("role"), "alert");
+  assert.equal(note.textContent, "offline");
+  assert.equal(q(p, "[data-onboarding-official]").disabled, false);
+  const NSv = NS(p).vrm;
+  assert.equal(NSv.officialPick({ packs: [{ id: "a", status: "manual" }] }), null);
+  assert.equal(NSv.installedPack({ listing: { packs: [{ id: "a", installed: true, error: "disk" }] } }, "a"), false);
+});
+
+test("Bring your own .vrm validates, imports a dropped file, keeps the highlight over children, and links Settings", async () => {
+  let packs = [], opened = "";
+  const p = open({
+    routes: Object.assign({
+      "/api/companion/packs": () => ({ packs }),
+      "POST /api/companion/packs/import-vrm": () => { packs = [{ id: "alice", name: "Alice", renderer: "vrm" }, { id: "dot", renderer: "sprite" }]; return { id: "alice", name: "Alice" }; }
+    }, ON),
+    build: (doc, win) => { win.wsOpenSettings = (href) => { opened = href; }; }
+  });
+  await flush();
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-state"), "empty");
+  assert.equal(q(p, "[data-onboarding-file]").accept, ".vrm");
   const api = NS(p).controller().stepApi;
   api.handleFile({ name: "notes.txt", size: 10 });
   assert.match(q(p, ".wob-feedback").text(), /invalid_ext/);
   api.handleFile({ name: "big.vrm", size: (32 << 20) + 1 });
   assert.match(q(p, ".wob-feedback").text(), /too_large/);
-  const file = { name: "Alice.vrm", size: 2048 };
   const zone = q(p, "[data-onboarding-drop]");
+  assert.equal(zone.getAttribute("data-onboarding-drop"), "empty");
   zone.dispatchEvent({ type: "dragover", dataTransfer: {} });
   assert.equal(zone.getAttribute("data-over"), "1");
+  zone.dispatchEvent({ type: "dragleave", relatedTarget: zone.querySelector(".wob-drop-text strong") });
+  assert.equal(zone.getAttribute("data-over"), "1", "moving onto a child keeps the highlight");
+  zone.dispatchEvent({ type: "dragleave", relatedTarget: null });
+  assert.equal(zone.getAttribute("data-over"), null, "leaving the zone clears it");
+  const file = { name: "Alice.vrm", size: 2048 };
   zone.dispatchEvent({ type: "drop", dataTransfer: { files: [file] } });
   assert.match(q(p, ".wob-feedback").text(), /importing\|Alice\.vrm/);
   await flush();
@@ -331,46 +508,89 @@ test("Step 2 validates, imports a dropped .vrm, turns the companion on, and noti
   assert.equal(imp.url, "/api/companion/packs/import-vrm?name=Alice&filename=Alice.vrm");
   assert.equal(imp.opts.headers["Content-Type"], "model/gltf-binary");
   assert.equal(imp.opts.body, file, "the raw file is the body");
-  assert.deepEqual(sets(p), [
-    { scope: "global", key: "dashboard.companion_pack", value: "alice" },
-    { scope: "global", key: "dashboard.companion_enabled", value: true }
-  ]);
-  assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "alice" }, true]]);
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "alice" }, { scope: "global", key: ENABLED, value: true }]);
   assert.match(q(p, "[data-onboarding-ready]").text(), /ready\|Alice/);
   assert.equal(q(p, ".wob-vrm").getAttribute("data-state"), "populated");
-  assert.equal(p.doc.querySelectorAll(".wob-pack").length, 1, "only VRM packs are listed");
-  assert.equal(q(p, ".wob-pack[data-pack=alice]").getAttribute("data-active"), "1");
-  assert.equal(q(p, "[data-onboarding-enabled]").checked, true);
+  assert.equal(qa(p, ".wob-pack").length, 1, "only VRM packs are listed");
   assert.equal(q(p, "[data-onboarding-drop]").getAttribute("data-onboarding-drop"), "compact");
-  assert.equal(q(p, "[data-onboarding-vrm-skip]"), null, "Next carries on once a companion is set");
+  q(p, "[data-onboarding-settings=companion]").click();
+  assert.equal(opened, "/settings?section=companion_avatars");
 });
 
-test("Step 2 with packs offers a quick pick and the enabled toggle", async () => {
-  const p = await toVrm({
+test("installed packs offer a quick pick", async () => {
+  const p = open({ routes: {
     "/api/companion/packs": { packs: [{ id: "a", name: "Aria", renderer: "vrm" }, { id: "b", name: "Bea", renderer: "vrm" }] },
-    "GET /api/config/snapshot": { entries: [{ key: DONE, value: false }, { key: "dashboard.companion_pack", value: "a" }, { key: "dashboard.companion_enabled", value: "true" }] }
-  });
+    "GET /api/config/snapshot": snap([{ key: PACK, value: "a" }, { key: ENABLED, value: "true" }])
+  } });
+  await flush();
+  assert.equal(chapter(p), "tour", "a companion on with an avatar is done");
+  NS(p).open("vrm");
+  await flush();
   assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
   assert.equal(q(p, "[data-onboarding-use=a]").disabled, true);
   q(p, "[data-onboarding-use=b]").click();
   await flush();
   assert.equal(q(p, ".wob-pack[data-pack=b]").getAttribute("data-active"), "1");
-  const box = q(p, "[data-onboarding-enabled]");
-  box.checked = false;
-  box.dispatchEvent({ type: "change" });
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "b" }, { scope: "global", key: ENABLED, value: true }]);
+});
+
+test("the Guide chapters fold every landing step with both screenshots, keeping the guide's numbering", async () => {
+  const p = open({ steps: STEPS.concat(["extra"]), routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
   await flush();
-  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: "dashboard.companion_enabled", value: false });
-  assert.equal(q(p, "[data-onboarding-enabled]").checked, false);
+  const seen = [];
+  const rows = () => qa(p, ".wob-gstep").map((li) => [li.getAttribute("data-step"), li.querySelector(".wob-gstep-n").textContent]);
+  assert.equal(chapter(p), "guide-sessions");
+  assert.equal(q(p, ".wob-guide .wob-step-title").textContent, "js.onboarding.toc.g_sessions");
+  assert.equal(q(p, ".wob-guide-hint").textContent, "Hint");
+  assert.deepEqual(rows(), [["open", "1"], ["workspace", "2"], ["new", "3"]]);
+  const first = q(p, ".wob-gstep[data-step=open]");
+  assert.equal(first.querySelector(".wob-gstep-title").textContent, "T-open");
+  assert.equal(first.querySelector(".wob-gstep-text").textContent, "P-open");
+  const imgs = first.querySelectorAll("figure.dshot img");
+  assert.deepEqual(imgs.map((i) => i.className), ["dshot-d", "dshot-l"]);
+  assert.deepEqual(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")]), [["/s/d-open.webp", "open"], ["/s/l-open.webp", "open"]]);
+  for (const i of imgs) {
+    const order = [...i.attrs.keys()];
+    assert.equal(order[0], "loading", "lazy before anything else, so the hidden theme's copy never loads");
+    assert.ok(order.indexOf("src") > order.indexOf("loading"));
+  }
+  for (const id of ["guide-sessions", "guide-board", "guide-files"]) {
+    item(p, id).click();
+    seen.push(...rows());
+    assert.equal(qa(p, ".wob-guide figure.dshot").length, qa(p, ".wob-gstep").length, id + " keeps a figure per step");
+  }
+  assert.deepEqual(seen.map((r) => r[0]), STEPS.concat(["extra"]), "no step is lost; an unnamed one joins the last chapter");
+  assert.deepEqual(seen.map((r) => r[1]), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+  assert.equal(qa(p, ".dguide li.dstep").length, 9, "the source article stays intact");
+
+  const bare = open({ steps: [], routes: { "GET /api/config/snapshot": snap([{ key: DONE, value: true }]) } });
+  await flush();
+  assert.match(q(bare, ".wob-guide").text(), /guide\.missing/);
+});
+
+test("a failed completion save keeps the setup unfinished", async () => {
+  const p = open({ routes: { "POST /api/config/set": { status: 500, body: { error: "boom" } } } });
+  await flush();
+  NS(p).open("tour");
+  q(p, "[data-onboarding-finish-now]").click();
+  await flush();
+  assert.equal(p.storage.has("ws.onboarding.done"), false);
+  assert.match(q(p, "[data-onboarding-done]").text(), /js\.onboarding\.save_failed/);
+  assert.equal(badge(p).getAttribute("data-state"), "progress");
+  assert.equal(item(p, "tour").getAttribute("data-status"), "todo");
 });
 
 test("budgets: every onboarding source stays under 40,960 bytes and keeps literal i18n keys", () => {
-  const files = ["dashboard-onboarding.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding.css", "shell.js", "dashboard-daemon-guide-intro.js"];
+  const files = ["dashboard-onboarding.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js",
+    "dashboard-onboarding-guide.js", "dashboard-onboarding.css", "dashboard-home-rail.css", "shell.js", "dashboard-daemon-guide-intro.js"];
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
+  assert.doesNotMatch(js, /js\.onboarding\.(skip|replay|banner)/, "no Skip, Replay, or banner");
   assert.doesNotMatch(js, /\bsleep\(/, "no sleep helper");
   assert.equal((js.match(/setInterval\(/g) || []).length, 1, "the only interval is the sign-in poll");
   const order = fs.readFileSync(path.join(__dirname, "..", "pages.go"), "utf8");
   const at = (n) => order.indexOf("\"" + n + "\"");
-  assert.ok(at("dashboard-onboarding-harness.js") < at("dashboard-onboarding.js"), "step modules load before the orchestrator");
+  ["harness", "vrm", "tour", "guide"].forEach((m) => assert.ok(at("dashboard-onboarding-" + m + ".js") > 0 && at("dashboard-onboarding-" + m + ".js") < at("dashboard-onboarding.js"), m + " loads before the orchestrator"));
+  assert.ok(at("dashboard-onboarding.css") < at("dashboard-home-rail.css"), "the Home rail rules load after the card's");
 });

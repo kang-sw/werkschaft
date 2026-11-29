@@ -1,24 +1,36 @@
-// --- Home onboarding: first-launch setup wizard orchestrator ----------------
-// Mounts on the Home landing (data-mode="index", #grid > .dlanding) for a
-// local viewer only (data-sysopen); a LAN viewer keeps the plain Home. It
-// picks the full three-step wizard, a compact welcome banner, or a Replay
-// button from dashboard.onboarding_completed (global config, read through
-// /api/config/snapshot and written through /api/config/set), the harness
-// readiness Step 1 aggregates, and the shell rail's session rows. A
-// completion is cached in localStorage so a returning Home shows Replay
-// without a request; one idle revalidation per page load notices a reset in
-// Settings. A MutationObserver on #grid remounts whenever the landing
-// renders again. The wizard never blocks Home: Skip always persists. Step
-// modules (dashboard-onboarding-{harness,vrm,tour}.js) register on
-// window.WsOnboarding before this file runs; in the shell page this file
-// only starts the tour module's shell-side runner.
+// --- Home onboarding: the permanent setup and guide card ----------------------
+// Home (data-mode="index", #grid > .dlanding) always shows a local viewer
+// (data-sysopen) one centered card: a gradient table of contents on the left
+// (three Setup chapters with live status marks, then the Guide chapters that
+// fold the landing's "Getting started" steps) and the open chapter with
+// Back/Next on the right. Any chapter opens at any time and nothing hides the
+// card; a LAN viewer keeps the plain Home. dashboard.onboarding_completed
+// (global config, read through /api/config/snapshot and written through
+// /api/config/set) is the setup-complete badge: an unfinished setup opens on
+// its first unfinished step, a finished one on the first Guide chapter. The
+// completion is cached in localStorage so a returning Home opens on the Guide
+// at once; the server value is read again on every mount, when the shell
+// shows this frame again ("shown"), and when another page changes the cache
+// (storage). A MutationObserver on #grid remounts whenever the landing
+// renders again. Chapter modules (dashboard-onboarding-{harness,vrm,tour,
+// guide}.js) register on window.WsOnboarding before this file runs. On every
+// page this file also keeps data-home-rail on the root while Home shows (the
+// shell's route, a framed Home's own path), which docks the session rail open
+// on Home at every width (dashboard-home-rail.css); in the shell page it
+// starts the tour module's shell-side runner as well.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
   var DONE_KEY = "dashboard.onboarding_completed";
+  var PACK_KEY = "dashboard.companion_pack";
+  var ENABLED_KEY = "dashboard.companion_enabled";
   var CACHE_KEY = "ws.onboarding.done";
-  var STEPS = ["harness", "vrm", "tour"];
-  var STEP_LABELS = ["js.onboarding.step.harness", "js.onboarding.step.companion", "js.onboarding.step.tour"];
+  var HOME_RAIL = "data-home-rail";
+  var SETUP = [
+    { id: "harness", label: "js.onboarding.step.harness" },
+    { id: "vrm", label: "js.onboarding.step.companion" },
+    { id: "tour", label: "js.onboarding.step.tour" }
+  ];
   var controller = null;
 
   function t(key) {
@@ -63,32 +75,30 @@
   }
   function truthy(v) { return v === true || v === "true"; }
 
-  // decide maps the facts to one view: "none" (plain Home), "replay",
-  // "wizard", or "banner".
-  function decide(f) {
-    if (!f || !f.local) return "none";
-    if (f.forced) return "wizard";
-    if (f.completed) return "replay";
-    if (!(f.readyCount > 0) || !(f.sessionCount > 0)) return "wizard";
-    return "banner";
+  function chapters() {
+    var guide = NS.guide && Array.isArray(NS.guide.chapters) ? NS.guide.chapters : [];
+    return SETUP.map(function (c) { return { id: c.id, label: c.label, kind: "setup" }; })
+      .concat(guide.map(function (c, i) { return { id: c.id, label: c.label, kind: "guide", guide: i }; }));
+  }
+  // status answers which Setup chapters are done: one ready harness, a
+  // companion that is on with an avatar picked, and the finished setup.
+  function status(f) {
+    f = f || {};
+    return { harness: f.readyCount > 0, vrm: !!(f.companionOn && f.companionPack), tour: !!f.completed };
+  }
+  // initialChapter picks the chapter Home opens on: Setup's first unfinished
+  // step until the setup is finished, then the first Guide chapter.
+  function initialChapter(f) {
+    if (!f || f.forced) return 0;
+    if (f.completed) return SETUP.length;
+    var s = status(f);
+    for (var i = 0; i < SETUP.length; i++) if (!s[SETUP[i].id]) return i;
+    return SETUP.length - 1;
   }
   function forcedQuery(search) { return /(?:^|[?&])onboarding=1(?:&|$)/.test(String(search || "")); }
   function forcedByUrl() {
     if (forcedQuery(location.search)) return true;
     try { return window.parent !== window && forcedQuery(window.parent.location.search); } catch (_) { return false; }
-  }
-  function parentDoc() {
-    try { return window.parent !== window && window.parent.document ? window.parent.document : null; } catch (_) { return null; }
-  }
-  // sessionCount counts the rail's session rows: the shell's rail for the
-  // framed Home, else this page's own.
-  function sessionCount() {
-    var docs = [parentDoc(), document];
-    for (var i = 0; i < docs.length; i++) {
-      var d = docs[i];
-      if (d && d.getElementById && d.getElementById("rlist")) return d.querySelectorAll("#rlist .rs[data-rid]").length;
-    }
-    return 0;
   }
   function readCache() { try { return window.localStorage.getItem(CACHE_KEY) === "1"; } catch (_) { return false; } }
   function writeCache(on) {
@@ -111,16 +121,21 @@
     this.grid = grid;
     this.observer = null;
     this.landing = null;
-    this.view = "none";
     this.node = null;
-    this.step = 0;
+    this.parts = null;
+    this.list = chapters();
+    this.index = -1;
     this.stepApi = null;
     this.token = 0;
     this.state = {};
+    this.facts = {};
+    this.userMoved = false;
     this.forceNext = forcedByUrl();
-    this.revalidated = false;
     this.listeners = [];
-    this.onMessage = null;
+    this.watchers = [];
+    this.shown = true;
+    this.seen = true;
+    this.checking = false;
     this.stopped = false;
   }
   var P = Controller.prototype;
@@ -132,16 +147,28 @@
       this.observer.observe(this.grid, { childList: true });
     }
     this.onHide = function (e) { if (!e || !e.persisted) self.stop(); };
+    this.onMessage = function (e) { self.message(e); };
+    this.onStorage = function (e) { if (!e || e.key === CACHE_KEY || e.key == null) self.revalidate(); };
+    this.onVis = function () { self.visibility(); };
     window.addEventListener("pagehide", this.onHide);
+    window.addEventListener("message", this.onMessage);
+    window.addEventListener("storage", this.onStorage);
+    document.addEventListener("visibilitychange", this.onVis);
     this.sync();
   };
   P.stop = function () {
     this.stopped = true;
     this.token++;
     if (this.observer) { this.observer.disconnect(); this.observer = null; }
-    if (this.onHide) { window.removeEventListener("pagehide", this.onHide); this.onHide = null; }
+    if (this.onHide) window.removeEventListener("pagehide", this.onHide);
+    if (this.onMessage) window.removeEventListener("message", this.onMessage);
+    if (this.onStorage) window.removeEventListener("storage", this.onStorage);
+    if (this.onVis) document.removeEventListener("visibilitychange", this.onVis);
+    this.onHide = this.onMessage = this.onStorage = this.onVis = null;
     this.clear();
     this.landing = null;
+    this.listeners = [];
+    this.watchers = [];
   };
   P.sync = function () {
     if (this.stopped) return;
@@ -149,35 +176,34 @@
     if (landing === this.landing && (!landing || !this.node || landing.contains(this.node))) return;
     this.clear();
     this.landing = landing;
-    if (landing) this.evaluate();
+    if (landing) this.mount();
   };
-  // evaluate settles the view for the current landing. The cached completion
-  // answers at once; anything else waits for the config and readiness reads
-  // and draws nothing until then, so Home never flashes the wizard.
-  P.evaluate = function () {
-    var self = this, token = ++this.token;
-    if (this.forceNext) { this.forceNext = false; this.render("wizard"); return; }
-    if (readCache()) {
-      this.render("replay");
-      this.revalidate();
-      return;
-    }
-    this.snapshot().then(function (snap) {
-      if (token !== self.token) return;
-      if (truthy(entryValue(snap, DONE_KEY))) {
-        writeCache(true);
-        self.render("replay");
-        return;
-      }
-      var H = NS.harness;
-      var load = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
-      return load.then(function (raw) {
-        if (token !== self.token) return;
-        var agg = H && H.aggregate ? H.aggregate(raw.choices, raw.status) : { readyCount: 0 };
-        self.state.harness = agg;
-        self.state.harnessRaw = raw;
-        self.render(decide({ local: true, completed: false, readyCount: agg.readyCount, sessionCount: sessionCount() }));
-      });
+  // mount draws the card at once. A cached completion opens the Guide right
+  // away; otherwise the chapter waits for the config and readiness reads, so
+  // Home never flashes the wrong step. A chapter the user opens meanwhile
+  // wins over the computed one.
+  P.mount = function () {
+    var token = ++this.token;
+    this.userMoved = false;
+    this.facts = { completed: readCache(), readyCount: 0, companionOn: false, companionPack: "" };
+    this.renderCard();
+    if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
+    else if (this.facts.completed) this.go(SETUP.length, false);
+    else this.waiting();
+    this.load(token);
+  };
+  P.load = function (token) {
+    var self = this, H = NS.harness;
+    this.snapPromise = null;
+    var harness = H && H.load ? H.load(api) : Promise.resolve({ choices: null, status: null });
+    return Promise.all([this.snapshot(), harness]).then(function (r) {
+      if (token !== self.token || self.stopped) return;
+      self.state.harnessRaw = r[1];
+      self.state.harnessAt = Date.now();
+      self.state.harness = H && H.aggregate ? H.aggregate(r[1].choices, r[1].status) : { readyCount: 0 };
+      self.apply(r[0]);
+      var want = initialChapter(self.facts);
+      if (!self.userMoved && want !== self.index) self.go(want, false);
     });
   };
   P.snapshot = function () {
@@ -185,8 +211,8 @@
     if (!this.snapPromise) {
       this.snapPromise = api("/api/config/snapshot?scope=global").then(function (r) {
         var snap = r.ok ? r.data : null;
-        self.state.snapshot = snap;
-        if (!snap) self.snapPromise = null;
+        if (snap) self.state.snapshot = snap;
+        else self.snapPromise = null;
         return snap;
       });
     }
@@ -195,135 +221,193 @@
   P.config = function (key) {
     return this.snapshot().then(function (snap) { return entryValue(snap, key); });
   };
-  // revalidate re-reads the flag once per page load, idle, so a reset in
-  // Settings brings the wizard back on the next Home view.
+  // apply folds a config snapshot (when read) and the cached harness
+  // readiness into the facts, then redraws the status marks.
+  P.apply = function (snap) {
+    var f = this.facts;
+    snap = snap || this.state.snapshot || null;
+    if (snap) {
+      f.completed = truthy(entryValue(snap, DONE_KEY));
+      writeCache(f.completed);
+      f.companionOn = truthy(entryValue(snap, ENABLED_KEY));
+      var pack = entryValue(snap, PACK_KEY);
+      f.companionPack = typeof pack === "string" ? pack : "";
+    }
+    f.readyCount = this.state.harness ? this.state.harness.readyCount || 0 : 0;
+    this.marks();
+  };
+  // revalidate reads the server config again (a reset in Settings, a tour
+  // finished in the shell) and redraws the marks without moving the user.
   P.revalidate = function () {
-    if (this.revalidated) return;
-    this.revalidated = true;
-    var self = this;
-    var run = function () {
-      if (self.stopped) return;
-      self.snapPromise = null;
-      self.snapshot().then(function (snap) {
-        if (!snap || self.stopped || truthy(entryValue(snap, DONE_KEY))) return;
-        writeCache(false);
-        if (self.view === "replay") { self.clear(); self.evaluate(); }
-      });
-    };
-    if (typeof window.requestIdleCallback === "function") window.requestIdleCallback(run, { timeout: 4000 });
-    else setTimeout(run, 1200);
+    if (this.stopped || this.checking || !this.landing) return;
+    var self = this, token = this.token;
+    this.checking = true;
+    this.snapPromise = null;
+    this.snapshot().then(function (snap) {
+      self.checking = false;
+      if (token !== self.token || self.stopped || !snap) return;
+      self.apply(snap);
+    });
+  };
+  P.message = function (e) {
+    if (!e || e.source !== window.parent || e.origin !== location.origin) return;
+    var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
+    if (!m) return;
+    if (m.wsShell === "shown") {
+      this.shown = !!m.shown;
+      this.visibility();
+      if (m.shown) this.revalidate();
+    } else if (m.wsShell === "onboarding-state") {
+      this.listeners.slice().forEach(function (fn) { try { fn(m); } catch (_) {} });
+    }
+  };
+  // visibility tells the chapter watchers whether the card can be seen: the
+  // tab is visible and the shell shows this frame.
+  P.visibility = function () {
+    var seen = this.shown && document.visibilityState !== "hidden";
+    if (seen === this.seen) return;
+    this.seen = seen;
+    this.watchers.slice().forEach(function (fn) { try { fn(seen); } catch (_) {} });
   };
 
   P.clear = function () {
     this.disposeStep();
-    this.listen(false);
     if (this.node) this.node.remove();
     this.node = null;
+    this.parts = null;
+    this.index = -1;
     if (this.landing) this.landing.removeAttribute("data-onboarding");
-    this.view = "none";
   };
   P.place = function (node) {
     var landing = this.landing, logo = landing.querySelector(".dlogo");
     if (logo && logo.parentNode === landing) landing.insertBefore(node, logo.nextSibling);
     else landing.insertBefore(node, landing.firstChild);
   };
-  P.render = function (view) {
-    if (!this.landing) return;
-    this.clear();
-    this.view = view;
-    if (view === "replay") this.renderReplay();
-    else if (view === "banner") this.renderBanner();
-    else if (view === "wizard") this.renderWizard(0);
+  P.tocItem = function (c, i) {
+    var self = this, li = el("li", "wob-toc-li");
+    var b = button("wob-toc-item", "", function () { self.go(i, true); });
+    b.setAttribute("data-chapter", c.id);
+    b.setAttribute("data-kind", c.kind);
+    var n = el("span", "wob-toc-n", String(i + 1));
+    n.setAttribute("aria-hidden", "true");
+    b.appendChild(n);
+    b.appendChild(el("span", "wob-toc-text", t(c.label)));
+    if (c.kind === "setup") b.appendChild(el("span", "wob-sr wob-toc-sr"));
+    li.appendChild(b);
+    return li;
   };
-  P.renderReplay = function () {
-    var self = this, row = el("div", "wob-replay-row");
-    row.setAttribute("data-onboarding", "replay");
-    var b = button("wob-replay", t("js.onboarding.replay"), function () { self.render("wizard"); });
-    b.setAttribute("data-onboarding-replay", "1");
-    row.appendChild(b);
-    this.node = row;
-    this.place(row);
-  };
-  P.renderBanner = function () {
-    var self = this, box = el("div", "wob-banner");
-    box.setAttribute("data-onboarding", "banner");
-    box.setAttribute("role", "region");
-    box.setAttribute("aria-label", t("js.onboarding.kicker"));
-    box.appendChild(el("p", "wob-banner-text", t("js.onboarding.banner.text")));
-    var acts = el("div", "wob-banner-acts");
-    acts.appendChild(button("wob-btn wob-primary", t("js.onboarding.banner.open"), function () { self.render("wizard"); }));
-    acts.appendChild(button("wob-btn wob-ghost", t("js.onboarding.banner.dismiss"), function () { self.finish("replay"); }));
-    box.appendChild(acts);
-    this.node = box;
-    this.place(box);
-  };
-  P.renderWizard = function (step) {
-    var self = this;
+  P.renderCard = function () {
+    var self = this, list = this.list;
     var w = el("section", "wob");
-    w.setAttribute("data-onboarding", "wizard");
+    w.setAttribute("data-onboarding", "card");
     w.setAttribute("aria-labelledby", "wob-title");
-    var top = el("div", "wob-top"), head = el("div", "wob-heading");
+    var shell = el("div", "wob-shell");
+    var toc = el("nav", "wob-toc");
+    toc.setAttribute("aria-label", t("js.onboarding.toc.label"));
+    var head = el("div", "wob-toc-head");
     head.appendChild(el("span", "wob-kicker", t("js.onboarding.kicker")));
-    var h = el("h2", "wob-title", t("js.onboarding.title"));
+    var h = el("h2", "wob-title", t("js.onboarding.hub.title"));
     h.id = "wob-title";
     head.appendChild(h);
-    head.appendChild(el("p", "wob-lead", t("js.onboarding.lead")));
-    top.appendChild(head);
-    var skip = button("wob-skip", t("js.onboarding.skip"), function () { self.finish("replay"); });
-    skip.setAttribute("title", t("js.onboarding.skip_title"));
-    skip.setAttribute("data-onboarding-skip", "1");
-    top.appendChild(skip);
-    w.appendChild(top);
-    var pills = el("ol", "wob-steps");
-    STEPS.forEach(function (_, i) {
-      var li = el("li", "wob-pill");
-      li.appendChild(el("span", "wob-pill-n", String(i + 1)));
-      li.appendChild(el("span", "wob-pill-label", t(STEP_LABELS[i])));
-      pills.appendChild(li);
+    var badge = el("span", "wob-badge");
+    badge.setAttribute("data-onboarding-badge", "1");
+    head.appendChild(badge);
+    toc.appendChild(head);
+    var groups = [["setup", "js.onboarding.toc.setup"], ["guide", "js.onboarding.toc.guide"]];
+    groups.forEach(function (g) {
+      var items = [];
+      list.forEach(function (c, i) { if (c.kind === g[0]) items.push(self.tocItem(c, i)); });
+      if (!items.length) return;
+      toc.appendChild(el("p", "wob-toc-label", t(g[1])));
+      var ol = el("ol", "wob-toc-list");
+      ol.setAttribute("data-group", g[0]);
+      items.forEach(function (li) { ol.appendChild(li); });
+      toc.appendChild(ol);
     });
-    w.appendChild(pills);
+    shell.appendChild(toc);
+    var main = el("div", "wob-main");
+    var crumb = el("p", "wob-crumb");
+    main.appendChild(crumb);
     var body = el("div", "wob-body");
-    w.appendChild(body);
+    main.appendChild(body);
     var foot = el("div", "wob-foot");
-    var back = button("wob-btn wob-ghost wob-back", t("js.onboarding.back"), function () { self.go(self.step - 1, true); });
-    var next = button("wob-btn wob-primary wob-next", t("js.onboarding.next"), function () { if (!next.disabled) self.go(self.step + 1, true); });
+    var back = button("wob-btn wob-ghost wob-back", t("js.onboarding.back"), function () { self.go(self.index - 1, true); });
+    var next = button("wob-btn wob-primary wob-next", t("js.onboarding.next"), function () { self.go(self.index + 1, true); });
     foot.appendChild(back);
     foot.appendChild(el("span", "wob-foot-sp"));
     foot.appendChild(next);
-    w.appendChild(foot);
-    this.parts = { root: w, pills: pills, body: body, foot: foot, back: back, next: next, skip: skip };
+    main.appendChild(foot);
+    shell.appendChild(main);
+    w.appendChild(shell);
+    this.parts = { root: w, toc: toc, badge: badge, main: main, crumb: crumb, body: body, foot: foot, back: back, next: next };
     this.node = w;
-    this.landing.setAttribute("data-onboarding", "wizard");
+    this.landing.setAttribute("data-onboarding", "card");
     this.place(w);
-    this.listen(true);
-    this.go(step, false);
+    this.marks();
+  };
+  // marks redraws the live status: a check on each finished Setup chapter
+  // and the badge (the finished setup, or how many Setup steps are done).
+  P.marks = function () {
+    var parts = this.parts;
+    if (!parts) return;
+    var s = status(this.facts), done = 0;
+    var items = parts.toc.querySelectorAll(".wob-toc-item[data-kind=\"setup\"]");
+    for (var i = 0; i < items.length; i++) {
+      var on = !!s[items[i].getAttribute("data-chapter")];
+      if (on) done++;
+      items[i].setAttribute("data-status", on ? "done" : "todo");
+      var sr = items[i].querySelector(".wob-toc-sr");
+      if (sr) sr.textContent = on ? " " + t("js.onboarding.toc.done") : "";
+    }
+    var complete = !!this.facts.completed;
+    parts.badge.setAttribute("data-state", complete ? "done" : "progress");
+    parts.badge.textContent = complete ? t("js.onboarding.badge.done") : t("js.onboarding.badge.progress", done, SETUP.length);
+  };
+  P.waiting = function () {
+    var parts = this.parts;
+    if (!parts) return;
+    parts.body.textContent = "";
+    parts.foot.hidden = true;
+    parts.crumb.textContent = "";
+    var w = el("p", "wob-loading", t("js.onboarding.harness.loading"));
+    w.setAttribute("role", "status");
+    parts.body.appendChild(w);
   };
   P.go = function (i, user) {
-    var parts = this.parts;
-    if (!parts || this.view !== "wizard") return;
-    i = Math.max(0, Math.min(STEPS.length - 1, i));
+    var parts = this.parts, list = this.list;
+    if (!parts || !list.length) return;
+    i = Math.max(0, Math.min(list.length - 1, i));
+    if (user) this.userMoved = true;
     this.disposeStep();
-    this.step = i;
-    parts.root.setAttribute("data-step", STEPS[i]);
-    var lis = parts.pills.children;
-    for (var k = 0; k < lis.length; k++) {
-      lis[k].setAttribute("data-state", k < i ? "done" : k === i ? "current" : "todo");
-      if (k === i) lis[k].setAttribute("aria-current", "step");
-      else lis[k].removeAttribute("aria-current");
+    this.index = i;
+    var c = list[i];
+    parts.root.setAttribute("data-chapter", c.id);
+    var items = parts.toc.querySelectorAll(".wob-toc-item");
+    for (var k = 0; k < items.length; k++) {
+      if (k === i) items[k].setAttribute("aria-current", "step");
+      else items[k].removeAttribute("aria-current");
     }
-    parts.pills.setAttribute("aria-label", t("js.onboarding.step_label", i + 1, STEPS.length));
-    parts.back.hidden = i === 0;
-    parts.next.hidden = STEPS[i] === "tour";
-    parts.next.disabled = false;
+    parts.crumb.textContent = t(c.kind === "setup" ? "js.onboarding.toc.setup" : "js.onboarding.toc.guide") + " · " + t("js.onboarding.step_label", i + 1, list.length);
     parts.foot.hidden = false;
-    parts.skip.hidden = false;
+    parts.back.hidden = i === 0;
+    parts.next.hidden = i === list.length - 1;
     parts.body.textContent = "";
-    var mod = NS[STEPS[i]];
-    if (mod && typeof mod.mount === "function") this.stepApi = mod.mount(this.ctx(), parts.body) || null;
-    if (user) {
-      var title = parts.body.querySelector(".wob-step-title");
-      if (title && typeof title.focus === "function") { title.setAttribute("tabindex", "-1"); try { title.focus({ preventScroll: true }); } catch (_) {} }
+    var mod = c.kind === "guide" ? NS.guide : NS[c.id];
+    if (mod && typeof mod.mount === "function") {
+      this.stepApi = (c.kind === "guide" ? mod.mount(this.ctx(), parts.body, c.guide) : mod.mount(this.ctx(), parts.body)) || null;
     }
+    if (user) this.reveal();
+  };
+  // reveal focuses the new chapter's title and scrolls the landing back up
+  // when the card's top went out of view (Next at the end of a long chapter).
+  P.reveal = function () {
+    var parts = this.parts, landing = this.landing;
+    var title = parts && parts.body.querySelector(".wob-step-title");
+    if (title && typeof title.focus === "function") { title.setAttribute("tabindex", "-1"); try { title.focus({ preventScroll: true }); } catch (_) {} }
+    try {
+      var top = parts.root.getBoundingClientRect().top, box = landing.getBoundingClientRect().top;
+      if (top < box) landing.scrollTop += top - box - 16;
+    } catch (_) {}
   };
   P.disposeStep = function () {
     var s = this.stepApi;
@@ -331,26 +415,25 @@
     if (s && typeof s.dispose === "function") { try { s.dispose(); } catch (_) {} }
   };
   // persist records completion; the cache is written only once the daemon
-  // accepted it, so a failed write shows the wizard again next time.
+  // accepted it, so a failed write keeps the setup unfinished.
   P.persist = function () {
+    var self = this;
     return setConfig(DONE_KEY, true).then(function (r) {
-      if (r.ok) writeCache(true);
+      if (r.ok) self.completed(true);
       return r.ok;
     });
   };
-  P.finish = function (view) {
-    this.persist();
-    this.render(view || "replay");
+  // completed records a completion someone else saved (the shell's tour
+  // runner) or this page saved.
+  P.completed = function (ok) {
+    if (!ok) return;
+    writeCache(true);
+    this.facts.completed = true;
+    var snap = this.state.snapshot;
+    if (snap && Array.isArray(snap.entries)) remember(snap, DONE_KEY, true);
+    this.marks();
   };
-  P.complete = function () {
-    var parts = this.parts;
-    if (parts) {
-      parts.foot.hidden = true;
-      parts.skip.hidden = true;
-      if (parts.pills.lastChild) parts.pills.lastChild.setAttribute("data-state", "done");
-    }
-    return this.persist();
-  };
+  P.refresh = function () { this.apply(null); };
   P.newSession = function () {
     if (framedInShell()) { this.post("new-session", {}); return; }
     var sels = ["#rail .rnew", "#rail .rail-empty-add", "#rail .radd[data-add=\"ws\"]"];
@@ -363,36 +446,39 @@
     if (!framedInShell()) return false;
     try { window.parent.postMessage({ wsShell: "onboarding", op: op, params: params || {} }, location.origin); return true; } catch (_) { return false; }
   };
-  P.listen = function (on) {
-    var self = this;
-    if (on && !this.onMessage) {
-      this.onMessage = function (e) {
-        if (e.source !== window.parent || e.origin !== location.origin) return;
-        var m = window.WsShell && typeof window.WsShell.message === "function" ? window.WsShell.message(e.data) : null;
-        if (!m || m.wsShell !== "onboarding-state") return;
-        self.listeners.slice().forEach(function (fn) { try { fn(m); } catch (_) {} });
-      };
-      window.addEventListener("message", this.onMessage);
-    } else if (!on && this.onMessage) {
-      window.removeEventListener("message", this.onMessage);
-      this.onMessage = null;
-      this.listeners = [];
-    }
-  };
+  function remember(snap, key, value) {
+    var list = snap.entries;
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].key === key) { list[i].value = value; return; }
+    list.push({ key: key, value: value });
+  }
+  function subscribe(arr, fn) {
+    arr.push(fn);
+    return function () { var k = arr.indexOf(fn); if (k >= 0) arr.splice(k, 1); };
+  }
   P.ctx = function () {
     var self = this;
     return {
       t: t, el: el, button: button, api: api, postJson: postJson, setConfig: setConfig,
       state: this.state,
       config: function (key) { return self.config(key); },
+      // remember keeps the cached snapshot in step with a write, then
+      // redraws the status marks.
+      remember: function (key, value) {
+        var snap = self.state.snapshot;
+        if (snap && Array.isArray(snap.entries)) remember(snap, key, value);
+        self.refresh();
+      },
+      changed: function () { self.refresh(); },
       openSettings: openSettings,
-      setNext: function (enabled) { if (self.parts) self.parts.next.disabled = !enabled; },
-      next: function () { self.go(self.step + 1, true); },
-      back: function () { self.go(self.step - 1, true); },
-      skip: function () { self.finish("replay"); },
-      complete: function () { return self.complete(); },
-      goHome: function () { self.render("replay"); },
+      next: function () { self.go(self.index + 1, true); },
+      back: function () { self.go(self.index - 1, true); },
+      guide: function () { self.go(SETUP.length, true); },
+      guideSource: function () { return self.landing ? self.landing.querySelector(".dguide") : null; },
+      complete: function () { return self.persist(); },
+      completed: function (ok) { self.completed(ok); },
       newSession: function () { self.newSession(); },
+      seen: function () { return self.seen; },
+      onSeen: function (fn) { return subscribe(self.watchers, fn); },
       notifyPacks: function (pack) {
         try {
           if (typeof window.BroadcastChannel === "function") {
@@ -405,18 +491,32 @@
       shell: {
         available: framedInShell,
         post: function (op, params) { return self.post(op, params); },
-        on: function (fn) {
-          self.listeners.push(fn);
-          return function () { self.listeners = self.listeners.filter(function (f) { return f !== fn; }); };
-        }
+        on: function (fn) { return subscribe(self.listeners, fn); }
       }
     };
   };
+
+  // homeRail keeps data-home-rail on the root while Home shows: in the shell
+  // from its route (ws-shell-route names the shown path), in a framed page
+  // from its own path. dashboard-home-rail.css docks the rail open under it.
+  function homeRail(root, mode) {
+    var mark = function (path) {
+      if (path === "/") root.setAttribute(HOME_RAIL, "");
+      else root.removeAttribute(HOME_RAIL);
+    };
+    if (mode === "shell") {
+      mark(location.pathname);
+      document.addEventListener("ws-shell-route", function (e) { mark(e && e.detail && typeof e.detail.path === "string" ? e.detail.path : location.pathname); });
+    } else if (mode === "index" && root.hasAttribute("data-frame")) {
+      mark(location.pathname);
+    }
+  }
 
   function boot() {
     var root = document.documentElement;
     var local = root.hasAttribute("data-sysopen");
     var mode = root.getAttribute("data-mode");
+    homeRail(root, mode);
     if (mode === "shell") {
       if (local && NS.tour && typeof NS.tour.shellInit === "function") NS.tour.shellInit();
       return;
@@ -428,13 +528,19 @@
     controller.start();
   }
 
-  NS.decide = decide;
+  NS.status = status;
+  NS.initialChapter = initialChapter;
+  NS.chapters = chapters;
   NS.forcedQuery = forcedQuery;
   NS.entryValue = entryValue;
-  NS.sessionCount = sessionCount;
   NS.cacheKey = CACHE_KEY;
+  NS.doneKey = DONE_KEY;
   NS.controller = function () { return controller; };
-  NS.open = function () { if (controller) controller.render("wizard"); };
+  NS.open = function (id) {
+    if (!controller) return;
+    var i = controller.list.map(function (c) { return c.id; }).indexOf(id || "harness");
+    controller.go(i < 0 ? 0 : i, true);
+  };
   NS.unmount = function () { if (controller) controller.stop(); controller = null; };
   NS.boot = boot;
   boot();

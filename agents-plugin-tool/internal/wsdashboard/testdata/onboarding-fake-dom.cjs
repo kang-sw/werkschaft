@@ -2,8 +2,10 @@
 // A small DOM for the Home onboarding unit tests (onboarding*.test.cjs): an
 // element tree with attributes, text, events, a selector subset (tag, #id,
 // .class, [attr], [attr="v"], descendant, comma lists), controllable timers,
-// a recording fetch, localStorage, requestIdleCallback, MutationObserver and
-// BroadcastChannel. page() builds a window as a vm context and loads assets.
+// a recording fetch, localStorage, requestIdleCallback, MutationObserver,
+// BroadcastChannel, cloneNode, and a settable document.visibilityState.
+// page() builds a window (at opts.pathname, "/" by default) as a vm context
+// and loads assets.
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
@@ -114,6 +116,13 @@ class El extends Events {
     this.ownerDocument._mut(p);
   }
   contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
+  cloneNode(deep) {
+    const c = new El(this.ownerDocument, this.tagName);
+    this.attrs.forEach((v, k) => c.attrs.set(k, v));
+    c._text = this._text;
+    if (deep) this.children.forEach((k) => c.appendChild(k.cloneNode(true)));
+    return c;
+  }
   setAttribute(k, v) { this.attrs.set(k, String(v)); }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   hasAttribute(k) { return this.attrs.has(k); }
@@ -155,6 +164,7 @@ class Doc extends Events {
     this.documentElement.appendChild(this.body);
     this.activeElement = null;
     this.defaultView = null;
+    this.visibilityState = "visible";
   }
   createElement(tag) { return new El(this, tag); }
   getElementById(id) { return this.documentElement.querySelector("#" + id); }
@@ -239,7 +249,7 @@ function page(opts) {
   const win = new Events();
   Object.assign(win, {
     document: doc,
-    location: { origin: "http://127.0.0.1:1", search: opts.search || "", href: "http://127.0.0.1:1/" },
+    location: { origin: "http://127.0.0.1:1", pathname: opts.pathname || "/", search: opts.search || "", href: "http://127.0.0.1:1" + (opts.pathname || "/") },
     navigator: { userAgent: "node" },
     console,
     setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
@@ -287,6 +297,6 @@ async function flush(rounds) {
   for (let i = 0; i < (rounds || 12); i++) await new Promise((r) => setImmediate(r));
 }
 
-const ONBOARDING_FILES = ["shell.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding.js"];
+const ONBOARDING_FILES = ["shell.js", "dashboard-onboarding-harness.js", "dashboard-onboarding-vrm.js", "dashboard-onboarding-tour.js", "dashboard-onboarding-guide.js", "dashboard-onboarding.js"];
 
 module.exports = { El, Doc, h, page, flush, read, matches, ONBOARDING_FILES };

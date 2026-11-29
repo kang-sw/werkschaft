@@ -1,19 +1,32 @@
-// --- Home onboarding Step 2: companion avatar (VRM) -----------------------------
-// Lists the installed VRM packs (GET /api/companion/packs, renderer "vrm").
-// With none, a dropzone and file picker import a .vrm the same way Settings
-// does (POST /api/companion/packs/import-vrm, raw model/gltf-binary body),
-// then turn the companion on with that pack through /api/config/set and tell
-// open pages through the "ws-companion-packs" channel. With packs installed it
-// offers a quick pick, the companion_enabled toggle, and a compact dropzone.
-// The step never loads the companion brain; Next and Skip always proceed.
+// --- Home onboarding Setup 2: the Companion -------------------------------------
+// Four tiers. (1) What the Companion is: a 3D VRM Co-Lead in the session rail,
+// the Companion Messenger chat, and a guide that spotlights the UI. (2) An
+// on/off choice for dashboard.companion_enabled (/api/config/set); while it is
+// off the two avatar tiers dim and go inert. (3) The official cast: the
+// official pack source (POST /api/companion/sources/fetch, then /install with
+// the picked ID, both {source: "official"}) checked only on a click, with an
+// honest note while the catalog is empty, and a male character placeholder
+// that is not out yet. (4) Bring your own .vrm: the installed VRM packs with a
+// quick pick, a dropzone and file picker importing the same way Settings does
+// (POST /api/companion/packs/import-vrm, raw model/gltf-binary body, 32 MB),
+// and a link to the avatar settings. Picking an avatar turns the companion on
+// with it and tells open pages through the "ws-companion-packs" channel. The
+// step never loads the companion brain.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
   var PACK_KEY = "dashboard.companion_pack";
   var ENABLED_KEY = "dashboard.companion_enabled";
+  var OFFICIAL = "official";
   // The daemon refuses a larger upload (companionVrmAssetCap); checking here
   // spares the transfer.
   var MAX_BYTES = 32 << 20;
+  var INSTALLABLE = ["available", "update", "other", "installed"];
+  var FEATURES = [
+    ["avatar", "js.onboarding.vrm.feat_avatar", "js.onboarding.vrm.feat_avatar_text"],
+    ["chat", "js.onboarding.vrm.feat_chat", "js.onboarding.vrm.feat_chat_text"],
+    ["guide", "js.onboarding.vrm.feat_guide", "js.onboarding.vrm.feat_guide_text"]
+  ];
 
   function vrmPacks(catalog) {
     var packs = catalog && Array.isArray(catalog.packs) ? catalog.packs : [];
@@ -43,14 +56,32 @@
     return "/api/companion/packs/import-vrm?name=" + encodeURIComponent(stem(file.name)) +
       "&filename=" + encodeURIComponent(String(file.name || ""));
   }
+  // officialPick answers the official listing's first pack an install can
+  // take (a hand-made directory holding the ID refuses one), or null.
+  function officialPick(listing) {
+    var packs = listing && Array.isArray(listing.packs) ? listing.packs : [];
+    for (var i = 0; i < packs.length; i++) {
+      if (packs[i] && packs[i].id && INSTALLABLE.indexOf(packs[i].status) >= 0) return packs[i];
+    }
+    return null;
+  }
+  // installedPack answers whether an install result wrote (or already held)
+  // the pack id, with no error on it.
+  function installedPack(result, id) {
+    var packs = result && result.listing && Array.isArray(result.listing.packs) ? result.listing.packs : [];
+    for (var i = 0; i < packs.length; i++) {
+      var p = packs[i];
+      if (p && p.id === id) return !p.error && (p.installed === true || p.status === "installed");
+    }
+    return false;
+  }
 
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
-    var st = { disposed: false, loading: true, packs: [], active: "", enabled: false, busy: false, feedback: null, ready: "" };
+    var st = { disposed: false, loading: true, packs: [], active: "", enabled: false, busy: false, feedback: null, ready: "", official: { state: "idle", text: "" } };
     var root = el("div", "wob-step wob-vrm");
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
-    ctx.setNext(true);
 
     function load() {
       return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(ENABLED_KEY)]).then(function (r) {
@@ -60,6 +91,13 @@
         st.active = typeof r[1] === "string" ? r[1] : "";
         st.enabled = r[2] === true || r[2] === "true";
         render();
+      });
+    }
+    function reloadPacks(extra) {
+      return ctx.api("/api/companion/packs").then(function (r) {
+        if (st.disposed) return;
+        if (r.ok) st.packs = vrmPacks(r.data);
+        if (extra && !st.packs.some(function (p) { return p.id === extra.id; })) st.packs.push({ id: extra.id, name: extra.name, renderer: "vrm" });
       });
     }
     // activate points the companion at a pack and turns it on; the shell
@@ -73,19 +111,28 @@
         if (b.ok) {
           st.active = id;
           st.enabled = true;
-          remember(PACK_KEY, id);
-          remember(ENABLED_KEY, true);
+          ctx.remember(PACK_KEY, id);
+          ctx.remember(ENABLED_KEY, true);
           ctx.notifyPacks(id);
         }
         return b;
       });
     }
-    // remember keeps the wizard's cached snapshot in step with a write.
-    function remember(key, value) {
-      var snap = ctx.state.snapshot, list = snap && Array.isArray(snap.entries) ? snap.entries : null;
-      if (!list) return;
-      for (var i = 0; i < list.length; i++) if (list[i] && list[i].key === key) { list[i].value = value; return; }
-      list.push({ key: key, value: value });
+    function setEnabled(want) {
+      if (st.busy || st.disposed || want === st.enabled) return;
+      st.busy = true;
+      render();
+      ctx.setConfig(ENABLED_KEY, want).then(function (r) {
+        if (st.disposed) return;
+        st.busy = false;
+        if (r.ok) { st.enabled = want; ctx.remember(ENABLED_KEY, want); ctx.notifyPacks(st.active); }
+        else st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
+        render();
+      });
+    }
+    function picked(name) {
+      st.ready = name;
+      st.feedback = null;
     }
     function handleFile(file) {
       if (st.busy || st.disposed) return;
@@ -106,13 +153,54 @@
         }
         var pack = res.data;
         return activate(pack.id).then(function (w) {
-          if (st.disposed) return;
-          if (!w.ok) { st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") }; return; }
-          st.ready = pack.name || pack.id;
-          st.feedback = null;
-          return ctx.api("/api/companion/packs").then(function (r) {
-            if (!st.disposed && r.ok) st.packs = vrmPacks(r.data);
-            if (!st.packs.some(function (p) { return p.id === pack.id; })) st.packs.push({ id: pack.id, name: pack.name, renderer: "vrm" });
+          if (st.disposed) return null;
+          if (!w.ok) { st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") }; return null; }
+          picked(pack.name || pack.id);
+          return reloadPacks(pack);
+        });
+      }).then(function () {
+        st.busy = false;
+        render();
+      });
+    }
+    // official checks the official source and installs its first pack. An
+    // empty catalog is not an error: the note points at the dropzone below.
+    function official() {
+      if (st.busy || st.disposed) return;
+      st.busy = true;
+      st.official = { state: "checking", text: t("js.onboarding.vrm.official_checking") };
+      render();
+      var fail = function (res) {
+        st.official = { state: "error", text: errorText(res, t("js.onboarding.vrm.official_failed")) };
+      };
+      ctx.postJson("/api/companion/sources/fetch", { source: OFFICIAL }).then(function (res) {
+        if (st.disposed) return null;
+        var listing = res.data && res.data.listing;
+        var pick = res.ok ? officialPick(listing) : null;
+        if (!pick) {
+          var none = res.ok && listing && Array.isArray(listing.packs) && listing.packs.length === 0 && !(listing.errors && listing.errors.length);
+          if (none) st.official = { state: "empty", text: t("js.onboarding.vrm.official_empty") };
+          else fail(res);
+          return null;
+        }
+        var name = pick.name || pick.id;
+        var installed = pick.status === "installed" ? Promise.resolve(true) : (function () {
+          st.official = { state: "installing", text: t("js.onboarding.vrm.official_installing", name) };
+          render();
+          return ctx.postJson("/api/companion/sources/install", { source: OFFICIAL, ids: [pick.id] }).then(function (r) {
+            if (r.ok && installedPack(r.data, pick.id)) return true;
+            fail(r);
+            return false;
+          });
+        })();
+        return installed.then(function (ok) {
+          if (!ok || st.disposed) return null;
+          return activate(pick.id).then(function (w) {
+            if (st.disposed) return null;
+            if (!w.ok) { st.official = { state: "error", text: t("js.onboarding.vrm.save_failed") }; return null; }
+            st.official = { state: "done", text: "" };
+            picked(name);
+            return reloadPacks({ id: pick.id, name: name });
           });
         });
       }).then(function () {
@@ -121,6 +209,98 @@
       });
     }
 
+    function tier(id, label, dim) {
+      var s = el("section", "wob-tier");
+      s.setAttribute("data-tier", id);
+      if (dim) {
+        s.setAttribute("data-dim", "1");
+        s.setAttribute("inert", "");
+        s.setAttribute("aria-disabled", "true");
+      }
+      s.appendChild(el("p", "wob-tier-label", t(label)));
+      return s;
+    }
+    function about() {
+      var s = tier("about", "js.onboarding.vrm.tier_about", false);
+      var ul = el("ul", "wob-feats");
+      FEATURES.forEach(function (f) {
+        var li = el("li", "wob-feat");
+        li.setAttribute("data-feature", f[0]);
+        var g = el("span", "wob-feat-glyph");
+        g.setAttribute("aria-hidden", "true");
+        li.appendChild(g);
+        var body = el("span", "wob-feat-body");
+        body.appendChild(el("strong", "wob-feat-title", t(f[1])));
+        body.appendChild(el("span", "wob-feat-text", t(f[2])));
+        li.appendChild(body);
+        ul.appendChild(li);
+      });
+      s.appendChild(ul);
+      return s;
+    }
+    function choice() {
+      var s = tier("enable", "js.onboarding.vrm.tier_enable", false);
+      var seg = el("div", "wob-seg");
+      seg.setAttribute("role", "radiogroup");
+      seg.setAttribute("aria-label", t("js.onboarding.vrm.tier_enable"));
+      [[true, "on", "js.onboarding.vrm.on"], [false, "off", "js.onboarding.vrm.off"]].forEach(function (o) {
+        var on = st.enabled === o[0];
+        var b = button("wob-seg-btn", t(o[2]), function () { setEnabled(o[0]); });
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", on ? "true" : "false");
+        b.setAttribute("data-onboarding-enabled", o[1]);
+        b.disabled = st.busy;
+        seg.appendChild(b);
+      });
+      s.appendChild(seg);
+      if (!st.enabled) s.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.off_note")));
+      return s;
+    }
+    function silhouette(kind) {
+      var sil = el("span", "wob-sil");
+      sil.setAttribute("data-sil", kind);
+      sil.setAttribute("aria-hidden", "true");
+      return sil;
+    }
+    function cast() {
+      var s = tier("official", "js.onboarding.vrm.tier_official", !st.enabled);
+      var grid = el("div", "wob-cast");
+      var o = st.official;
+      var a = el("article", "wob-castcard");
+      a.setAttribute("data-cast", "official");
+      a.setAttribute("data-state", o.state);
+      a.appendChild(silhouette("official"));
+      var ab = el("div", "wob-cast-body");
+      ab.appendChild(el("strong", "wob-cast-title", t("js.onboarding.vrm.official_title")));
+      ab.appendChild(el("span", "wob-cast-text", t("js.onboarding.vrm.official_text")));
+      var get = button("wob-btn wob-primary wob-cast-btn", t("js.onboarding.vrm.official_get"), official);
+      get.setAttribute("data-onboarding-official", "1");
+      get.disabled = st.busy || o.state === "empty" || o.state === "done";
+      ab.appendChild(get);
+      a.appendChild(ab);
+      grid.appendChild(a);
+      var m = el("article", "wob-castcard");
+      m.setAttribute("data-cast", "male");
+      m.setAttribute("aria-disabled", "true");
+      m.appendChild(silhouette("male"));
+      var mb = el("div", "wob-cast-body");
+      var head = el("span", "wob-cast-head");
+      head.appendChild(el("strong", "wob-cast-title", t("js.onboarding.vrm.male_title")));
+      head.appendChild(el("span", "wob-pill", t("js.onboarding.vrm.soon")));
+      mb.appendChild(head);
+      mb.appendChild(el("span", "wob-cast-text", t("js.onboarding.vrm.male_text")));
+      m.appendChild(mb);
+      grid.appendChild(m);
+      s.appendChild(grid);
+      if (o.text) {
+        var n = el("p", o.state === "error" ? "wob-feedback" : "wob-note", o.text);
+        n.setAttribute("data-onboarding-official-note", o.state);
+        n.setAttribute("role", o.state === "error" ? "alert" : "status");
+        if (o.state === "error") n.setAttribute("data-kind", "err");
+        s.appendChild(n);
+      }
+      return s;
+    }
     function dropzone(compact) {
       var z = el("div", "wob-drop" + (compact ? " wob-drop-compact" : ""));
       z.setAttribute("data-onboarding-drop", compact ? "compact" : "empty");
@@ -144,7 +324,7 @@
       z.appendChild(g);
       var txt = el("span", "wob-drop-text");
       txt.appendChild(el("strong", "", t(compact ? "js.onboarding.vrm.add_another" : "js.onboarding.vrm.drop")));
-      if (!compact) txt.appendChild(el("span", "wob-drop-sub", t("js.onboarding.vrm.drop_sub")));
+      txt.appendChild(el("span", "wob-drop-sub", t("js.onboarding.vrm.drop_sub")));
       z.appendChild(txt);
       var pick = function () { if (!st.busy) input.click(); };
       z.addEventListener("click", function (e) { if (e.target !== input) pick(); });
@@ -156,7 +336,12 @@
         if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
         z.setAttribute("data-over", "1");
       });
-      z.addEventListener("dragleave", function () { z.removeAttribute("data-over"); });
+      // Moving over the zone's own children fires dragleave on the zone; only
+      // leaving the zone itself clears the highlight.
+      z.addEventListener("dragleave", function (e) {
+        if (e && e.relatedTarget && z.contains(e.relatedTarget)) return;
+        z.removeAttribute("data-over");
+      });
       z.addEventListener("drop", function (e) {
         e.preventDefault();
         z.removeAttribute("data-over");
@@ -166,7 +351,7 @@
       return z;
     }
     function packCard(p) {
-      var on = st.active === p.id;
+      var on = st.enabled && st.active === p.id;
       var c = el("article", "wob-pack");
       c.setAttribute("data-pack", p.id);
       if (on) c.setAttribute("data-active", "1");
@@ -179,8 +364,10 @@
         st.busy = true;
         render();
         activate(p.id).then(function (w) {
+          if (st.disposed) return;
           st.busy = false;
-          st.feedback = w.ok ? null : { kind: "err", text: t("js.onboarding.vrm.save_failed") };
+          if (w.ok) picked(p.name || p.id);
+          else st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
           render();
         });
       });
@@ -189,81 +376,65 @@
       c.appendChild(b);
       return c;
     }
-    function toggle() {
-      var lab = el("label", "wob-toggle");
-      var box = el("input", "");
-      box.type = "checkbox";
-      box.checked = st.enabled;
-      box.disabled = st.busy;
-      box.setAttribute("data-onboarding-enabled", "1");
-      box.addEventListener("change", function () {
-        var want = !!box.checked;
-        st.busy = true;
-        ctx.setConfig(ENABLED_KEY, want).then(function (r) {
-          if (st.disposed) return;
-          st.busy = false;
-          if (r.ok) { st.enabled = want; remember(ENABLED_KEY, want); ctx.notifyPacks(st.active); }
-          else st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
-          render();
-        });
-      });
-      lab.appendChild(box);
-      lab.appendChild(el("span", "wob-toggle-track"));
-      lab.appendChild(el("span", "wob-toggle-label", t("js.onboarding.vrm.enabled")));
-      return lab;
+    function byo() {
+      var s = tier("byo", "js.onboarding.vrm.tier_byo", !st.enabled);
+      s.appendChild(el("p", "wob-tier-text", t("js.onboarding.vrm.byo_text")));
+      if (st.packs.length) {
+        s.appendChild(el("p", "wob-sub", t("js.onboarding.vrm.packs")));
+        var list = el("div", "wob-packs");
+        st.packs.forEach(function (p) { list.appendChild(packCard(p)); });
+        s.appendChild(list);
+      }
+      s.appendChild(dropzone(st.packs.length > 0));
+      var link = button("wob-link", t("js.onboarding.vrm.settings_link"), function () { ctx.openSettings("/settings?section=companion_avatars"); });
+      link.setAttribute("data-onboarding-settings", "companion");
+      var acts = el("div", "wob-step-acts");
+      acts.appendChild(link);
+      s.appendChild(acts);
+      return s;
     }
     function render() {
       if (st.disposed) return;
       root.textContent = "";
+      root.setAttribute("data-enabled", st.enabled ? "on" : "off");
       root.appendChild(el("h3", "wob-step-title", t("js.onboarding.vrm.title")));
       root.appendChild(el("p", "wob-step-lead", t("js.onboarding.vrm.lead")));
+      root.appendChild(about());
       if (st.loading) {
         var w = el("p", "wob-loading", t("js.onboarding.vrm.loading"));
         w.setAttribute("role", "status");
         root.appendChild(w);
         return;
       }
+      root.setAttribute("data-state", st.packs.length ? "populated" : "empty");
+      root.appendChild(choice());
       if (st.ready) {
         var ok = el("p", "wob-ready", t("js.onboarding.vrm.ready", st.ready));
         ok.setAttribute("data-onboarding-ready", "1");
         root.appendChild(ok);
       }
-      if (st.packs.length) {
-        root.setAttribute("data-state", "populated");
-        root.appendChild(el("p", "wob-sub", t("js.onboarding.vrm.packs")));
-        var list = el("div", "wob-packs");
-        st.packs.forEach(function (p) { list.appendChild(packCard(p)); });
-        root.appendChild(list);
-        root.appendChild(toggle());
-        root.appendChild(dropzone(true));
-      } else {
-        root.setAttribute("data-state", "empty");
-        root.appendChild(dropzone(false));
-      }
+      root.appendChild(cast());
+      root.appendChild(byo());
       if (st.feedback) {
         var f = el("p", "wob-feedback", st.feedback.text);
         f.setAttribute("data-kind", st.feedback.kind);
         f.setAttribute("role", st.feedback.kind === "err" ? "alert" : "status");
         root.appendChild(f);
       }
-      var acts = el("div", "wob-step-acts");
-      var link = button("wob-link", t("js.onboarding.vrm.settings_link"), function () { ctx.openSettings("/settings?section=companion_avatars"); });
-      acts.appendChild(link);
-      if (!st.ready) {
-        var skip = button("wob-link", t("js.onboarding.vrm.skip"), function () { ctx.next(); });
-        skip.setAttribute("data-onboarding-vrm-skip", "1");
-        acts.appendChild(skip);
-      }
-      root.appendChild(acts);
     }
 
     render();
     load();
     return {
       dispose: function () { st.disposed = true; root.remove(); },
-      handleFile: handleFile
+      handleFile: handleFile,
+      official: official,
+      setEnabled: setEnabled
     };
   }
 
-  NS.vrm = { mount: mount, validate: validate, stem: stem, vrmPacks: vrmPacks, errorText: errorText, importUrl: importUrl, MAX_BYTES: MAX_BYTES };
+  NS.vrm = {
+    mount: mount, validate: validate, stem: stem, vrmPacks: vrmPacks, errorText: errorText, importUrl: importUrl,
+    officialPick: officialPick, installedPack: installedPack, MAX_BYTES: MAX_BYTES
+  };
 })();

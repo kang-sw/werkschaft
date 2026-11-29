@@ -132,6 +132,7 @@ var dashboardScriptFiles = []string{
 	"dashboard-onboarding-harness.js",
 	"dashboard-onboarding-vrm.js",
 	"dashboard-onboarding-tour.js",
+	"dashboard-onboarding-guide.js",
 	"dashboard-onboarding.js",
 }
 
@@ -218,6 +219,7 @@ var dashboardStyleFiles = []string{
 	"dashboard-compact.css",
 	"dashboard-compact-composer.css",
 	"dashboard-onboarding.css",
+	"dashboard-home-rail.css",
 }
 
 var trackerStyleFiles = []string{

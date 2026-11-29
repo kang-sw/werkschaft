@@ -4,9 +4,12 @@
 // primary harness: Ready, Sign in required, or Not installed. Pi runtime is an
 // optional row. A harness whose default login reports auth_required signs in
 // here through /api/account/harness-auth/start; /api/account/status is polled
-// every 900ms only while that attempt is pending, and the timer is cleared on
-// completion, cancel, step change, or unmount. Claude Code and Codex deep-link
-// to Account settings. Next is enabled once one primary harness is ready.
+// every 900ms only while that attempt is pending and the card can be seen.
+// The timer is cleared on completion, cancel, chapter change, or unmount, and
+// paused while the tab is hidden or the shell hides this frame; it resumes
+// (with an immediate read) only when an attempt is still pending. Claude Code
+// and Codex deep-link to Account settings. Each readiness change redraws the
+// card's Setup marks (ctx.changed).
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -21,6 +24,7 @@
     missing: "js.onboarding.harness.chip.missing"
   };
   var POLL_MS = 900;
+  var FRESH_MS = 3000;
   var PENDING = ["starting", "waiting", "cancelling"];
 
   function list(v) { return Array.isArray(v) ? v : []; }
@@ -84,7 +88,9 @@
     }
     function apply(raw) {
       st.raw = ctx.state.harnessRaw = raw;
+      ctx.state.harnessAt = Date.now();
       st.data = ctx.state.harness = aggregate(raw.choices, raw.status);
+      if (typeof ctx.changed === "function") ctx.changed();
     }
     function harnessOf(id) {
       var hs = st.data ? st.data.harnesses : [];
@@ -102,10 +108,19 @@
         render();
       });
     }
+    function seen() { return typeof ctx.seen !== "function" || ctx.seen(); }
     function startPoll() {
-      if (st.poll || st.disposed) return;
+      if (st.poll || st.disposed || !seen()) return;
       st.poll = setInterval(tick, POLL_MS);
     }
+    // onSeen pauses the poll while the card cannot be seen and resumes it,
+    // reading at once, only for an attempt still pending.
+    function onSeen(on) {
+      if (st.disposed) return;
+      if (!on) { stopPoll(); return; }
+      if (st.attempt && pending(st.attempt)) { startPoll(); tick(); }
+    }
+    st.off = typeof ctx.onSeen === "function" ? ctx.onSeen(onSeen) : null;
     function stopPoll() {
       if (!st.poll) return;
       clearInterval(st.poll);
@@ -269,7 +284,6 @@
         var wait = el("p", "wob-loading", t("js.onboarding.harness.loading"));
         wait.setAttribute("role", "status");
         root.appendChild(wait);
-        ctx.setNext(false);
         return;
       }
       if (!st.data.choicesOk) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.unavailable")));
@@ -278,18 +292,13 @@
       root.appendChild(cards);
       root.appendChild(piRow(st.data.pi));
       if (st.data.readyCount === 0) root.appendChild(el("p", "wob-note", t("js.onboarding.harness.none_ready")));
-      var acts = el("div", "wob-step-acts");
-      var skip = button("wob-link", t("js.onboarding.harness.continue_without"), function () { ctx.next(); });
-      skip.setAttribute("data-onboarding-continue", "1");
-      acts.appendChild(skip);
-      root.appendChild(acts);
-      ctx.setNext(st.data.readyCount > 0);
     }
 
-    if (st.data) { render(); adoptAttempt(); refreshQuiet(); } else refresh();
-    // refreshQuiet re-reads the sources behind the readiness the Home check
-    // cached, so a return to Step 1 shows a sign-in finished meanwhile and
-    // resumes polling one still pending.
+    // A readiness the card read a moment ago is fresh; an older one is read
+    // again quietly, so a return to this chapter shows a sign-in finished
+    // meanwhile and resumes polling one still pending.
+    var fresh = st.data && Date.now() - (ctx.state.harnessAt || 0) < FRESH_MS;
+    if (st.data) { render(); adoptAttempt(); if (!fresh) refreshQuiet(); } else refresh();
     function refreshQuiet() {
       load(ctx.api).then(function (raw) {
         if (st.disposed) return;
@@ -302,9 +311,11 @@
       dispose: function () {
         st.disposed = true;
         stopPoll();
+        if (st.off) { st.off(); st.off = null; }
         root.remove();
       },
       refresh: refresh,
+      seen: onSeen,
       polling: function () { return !!st.poll; },
       attempt: function () { return st.attempt; }
     };

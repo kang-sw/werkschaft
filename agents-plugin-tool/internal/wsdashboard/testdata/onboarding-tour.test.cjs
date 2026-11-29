@@ -1,8 +1,9 @@
 "use strict";
 // Behavior tests for the onboarding live tour (dashboard-onboarding-tour.js):
-// the visible-target filter, the shell-side runner's WsDaemonGuide call and
-// state relay, and the framed Step 3 phases (live tour, inline fallback, the
-// completion card) with clean teardown. See onboarding.test.cjs for the rest.
+// the visible-target filter, the shell-side runner's WsDaemonGuide call, state
+// relay, and single save of the guide's finish ("saved" back to a live frame),
+// and the framed Live tour chapter (live tour, inline fallback, the closing
+// card) with clean teardown. See onboarding.test.cjs for the rest.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { Doc, h, page, flush, ONBOARDING_FILES } = require("./onboarding-fake-dom.cjs");
@@ -53,7 +54,7 @@ function shell(opts) {
   let stub = null;
   const p = page({
     mode: "shell",
-    routes: { "POST /api/config/set": { ok: true } },
+    routes: { "POST /api/config/set": opts.saveStatus ? { status: opts.saveStatus, body: { error: "no" } } : { ok: true } },
     build: (doc, win) => {
       rail(doc, opts);
       const frame = h(doc, "iframe.sframe");
@@ -102,7 +103,7 @@ test("a collapsed rail swaps the session-list step for the header button that op
     "an alt step without text is dropped too");
 });
 
-test("the shell runner starts a WsDaemonGuide script, plays the title card, and relays guide states", () => {
+test("the shell runner starts a WsDaemonGuide script, plays the title card, relays guide states, and saves the finish once", async () => {
   const r = shell();
   r.start();
   assert.equal(r.stub.calls.length, 1, "nothing to clear on the first start");
@@ -121,10 +122,14 @@ test("the shell runner starts a WsDaemonGuide script, plays the title card, and 
   assert.deepEqual(r.replies().pop(), { wsShell: "onboarding-state", state: "advance", id: "onboarding-tour", step: 2, total: 7, reason: "" });
   assert.equal(r.p.doc.listenerCount("ws:guide-state"), 1);
   r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
   assert.equal(r.replies().pop().state, "finish");
   assert.equal(r.p.doc.listenerCount("ws:guide-state"), 0, "the relay drops itself on finish");
   assert.equal(r.p.win.WsOnboarding.tour._shell.running(), false);
-  assert.equal(r.p.log.length, 0, "the live frame persists completion itself");
+  await flush();
+  assert.deepEqual(r.p.log.map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }], "the shell is the finish's only writer, once");
+  assert.equal(r.p.storage.get("ws.onboarding.done"), "1");
+  assert.deepEqual(r.replies().pop(), { wsShell: "onboarding-state", state: "saved", id: "onboarding-tour", ok: true }, "the frame hears the outcome");
   r.start();
   r.start();
   assert.deepEqual(r.stub.calls.slice(-3).map((c) => c.action), ["show", "clear", "show"], "a restart clears the running tour first");
@@ -153,7 +158,7 @@ test("the shell runner ignores foreign senders and answers unavailable without a
   assert.equal(refused.p.doc.listenerCount("ws:guide-state"), 0);
 });
 
-test("tour-stop clears the guide, new-session clicks the rail, and a finish after the frame left still persists", async () => {
+test("tour-stop clears the guide, new-session clicks the rail, and a finish after the frame left still persists without a reply", async () => {
   const r = shell();
   r.start();
   r.p.message({ wsShell: "onboarding", op: "tour-stop", params: {} }, r.frameWin);
@@ -170,6 +175,25 @@ test("tour-stop clears the guide, new-session clicks the rail, and a finish afte
   await flush();
   assert.deepEqual(r.p.log.map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }]);
   assert.equal(r.p.storage.get("ws.onboarding.done"), "1");
+  assert.equal(r.replies().some((m) => m.state === "saved"), false, "a closed frame gets no reply");
+
+  const gone = shell();
+  gone.start();
+  gone.p.doc.querySelector("#frames").remove();
+  assert.equal(gone.p.win.WsOnboarding.tour._shell.alive(gone.frameWin), false, "a frame the shell dropped is not alive");
+  gone.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
+  await flush();
+  assert.equal(gone.p.log.length, 1, "the finish still persists");
+  assert.equal(gone.replies().some((m) => m.state === "saved"), false);
+});
+
+test("a refused save answers saved with ok false and leaves the cache empty", async () => {
+  const r = shell({ saveStatus: 500 });
+  r.start();
+  r.p.doc.dispatchEvent({ type: "ws:guide-state", detail: { state: "finish", id: "onboarding-tour", step: 7, total: 7 } });
+  await flush();
+  assert.deepEqual(r.replies().pop(), { wsShell: "onboarding-state", state: "saved", id: "onboarding-tour", ok: false });
+  assert.equal(r.p.storage.has("ws.onboarding.done"), false);
 });
 
 function framed(opts) {
@@ -193,11 +217,11 @@ function framed(opts) {
   return { p, parent, state, q: (sel) => p.doc.querySelector(sel), toTour: async () => { await flush(); p.win.WsOnboarding.controller().go(2, true); } };
 }
 
-test("Step 3 runs the live tour through the shell and finishing persists completion", async () => {
+test("the Live tour chapter runs the tour through the shell, which saves the finish and reports it", async () => {
   const f = framed();
   await f.toTour();
-  assert.equal(f.q(".wob").getAttribute("data-step"), "tour");
-  assert.equal(f.q(".wob-next").hidden, true);
+  assert.equal(f.q(".wob").getAttribute("data-chapter"), "tour");
+  assert.equal(f.q(".wob-next").hidden, false, "Next leads on to the Guide");
   f.q("[data-onboarding-tour-start]").click();
   const ask = f.parent.posted.pop();
   assert.equal(ask.wsShell, "onboarding");
@@ -217,14 +241,31 @@ test("Step 3 runs the live tour through the shell and finishing persists complet
   assert.equal(f.q(".wob-tour").getAttribute("data-phase"), "running", "the start timeout is cleared once running");
   f.state({ state: "finish", step: 5, total: 5 });
   assert.ok(f.q("[data-onboarding-done]"));
-  assert.equal(f.q(".wob-foot").hidden, true);
   await flush();
-  assert.deepEqual(f.p.log.filter((c) => c.method === "POST").map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }]);
+  assert.deepEqual(f.p.log.filter((c) => c.method === "POST").map((c) => c.body), [], "the shell, not the frame, saves a guide finish");
+  assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "progress");
+  f.state({ state: "saved", ok: true });
   assert.equal(f.p.storage.get("ws.onboarding.done"), "1");
+  assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "done", "the badge turns at the shell's word");
+  assert.equal(f.q(".wob-toc-item[data-chapter=tour]").getAttribute("data-status"), "done");
+  assert.equal(f.q("[data-onboarding-done] .wob-feedback"), null);
   f.q("[data-onboarding-start-session]").click();
   assert.equal(f.parent.posted.pop().op, "new-session");
-  assert.ok(f.q("[data-onboarding-replay]"), "the completion card hands back to Home");
+  f.q("[data-onboarding-guide]").click();
+  assert.equal(f.q(".wob").getAttribute("data-chapter"), "guide-sessions", "the closing card hands on to the Guide");
   assert.equal(f.p.clock.count(), 0);
+});
+
+test("a shell save the daemon refused shows on the closing card and keeps the setup unfinished", async () => {
+  const f = framed();
+  await f.toTour();
+  f.q("[data-onboarding-tour-start]").click();
+  f.state({ state: "started", step: 1, total: 3 });
+  f.state({ state: "finish", step: 3, total: 3 });
+  f.state({ state: "saved", ok: false });
+  assert.match(f.q("[data-onboarding-done] .wob-feedback").text(), /js\.onboarding\.save_failed/);
+  assert.equal(f.p.storage.has("ws.onboarding.done"), false);
+  assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "progress");
 });
 
 test("Step 3 falls back to inline cards when the shell answers unavailable or never answers", async () => {
@@ -278,8 +319,10 @@ test("Stop, a guide end, Finish now, and unmount leave the tour clean", async ()
   assert.equal(f.parent.posted.pop().op, "tour-stop", "Finish now stops the live guide");
   assert.ok(f.q("[data-onboarding-done]"));
   await flush();
-  f.q("[data-onboarding-home]").click();
-  assert.ok(f.q("[data-onboarding-replay]"));
+  assert.deepEqual(f.p.log.filter((c) => c.method === "POST").map((c) => c.body), [{ scope: "global", key: "dashboard.onboarding_completed", value: true }], "Finish now is saved by the frame");
+  assert.equal(f.q("[data-onboarding-badge]").getAttribute("data-state"), "done");
+  f.q("[data-onboarding-guide]").click();
+  assert.equal(f.q(".wob").getAttribute("data-chapter"), "guide-sessions");
 
   const g = framed();
   await g.toTour();

@@ -15,10 +15,14 @@ import (
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
-// TestHomeOnboardingWizardBrowser drives the first-launch setup wizard on a
-// fresh daemon in headless Chromium: auto-open, Step 1 readiness, the empty
-// VRM step, the live tour over the shell with its title card and
-// Previous/Next, persisted completion, and Replay. WS_ONBOARDING_SHOTS (an
+// TestHomeOnboardingWizardBrowser drives the permanent Home setup and guide
+// card on a fresh daemon in headless Chromium: the card opening on the first
+// unfinished Setup step with live marks, the session rail docked open on Home
+// at 1440, 1024, and 1700 (a collapsed preference applies elsewhere and stays
+// stored), Harnesses readiness, the Companion tiers with the empty official
+// catalog, the live tour over the real rail with its title card and
+// Previous/Next, persisted completion, the Guide chapters with every step's
+// screenshot, and a reload opening on the Guide. WS_ONBOARDING_SHOTS (an
 // absolute directory) keeps the screenshots.
 func TestHomeOnboardingWizardBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
@@ -34,7 +38,8 @@ func TestHomeOnboardingWizardBrowser(t *testing.T) {
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
 	t.Setenv("WS_MCP_DASHBOARD_DEV_SOURCE", "")
 	options := wsconfig.Options{CacheHome: cache, ConfigHome: config}
-	backend, err := mcp.DashboardConfigBackend("ws", options, mcp.NewDashboardSessionSource(), nil, nil)
+	sessions := mcp.NewDashboardSessionSource()
+	backend, err := mcp.DashboardConfigBackend("ws", options, sessions, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +54,13 @@ func TestHomeOnboardingWizardBrowser(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"harnesses":[{"harness":"claude","available":true,"lead":true},{"harness":"codex","available":false,"error":"codex: executable not found"},{"harness":"agy","available":true}]}`))
 	})
+	// A session source and stored workspaces put the add-workspace + on the
+	// rail, as a real daemon does, so the tour can frame it.
 	d, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{
-		Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), Config: backend,
-		Credentials: wscred.NewStore(filepath.Join(config, wscred.FileName)),
-		Support:     support,
+		Dir: filepath.Join(cache, "dashboard"), Home: t.TempDir(), Config: backend, Sessions: sessions,
+		Credentials:    wscred.NewStore(filepath.Join(config, wscred.FileName)),
+		Support:        support,
+		WorkspacesFile: filepath.Join(config, "workspaces.json"),
 	})
 	if err != nil {
 		t.Fatal(err)

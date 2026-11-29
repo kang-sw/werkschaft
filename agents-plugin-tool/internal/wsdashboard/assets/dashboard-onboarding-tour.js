@@ -6,8 +6,11 @@
 // now, plays the local title card, and reports the guide's ws:guide-state back
 // (onboarding-state). A shell without the guide, or with no visible target,
 // answers "unavailable" and the step shows three inline cards instead. The
-// guide's finish (or Finish now) records completion and shows the last card:
-// Start first session or Go to Home.
+// guide's finish is saved by the shell alone, whether or not the Home frame
+// that asked is still shown, there, or navigated away, and the shell reports
+// the outcome back ("saved"); Finish now and the last inline card are saved
+// by the frame. Either way the step shows the closing card: Start first
+// session or Browse the guide.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -109,16 +112,28 @@
   function reply(src, state, extra) {
     try { src.postMessage(Object.assign({ wsShell: "onboarding-state", state: state, id: TOUR_ID }, extra || {}), location.origin); } catch (_) {}
   }
-  function gone(src) { try { return !src || src.closed; } catch (_) { return true; } }
-  // persistHere records completion when the guide finishes after the Home
-  // frame that asked for the tour is gone, so the finish still counts.
+  // alive answers whether the frame that asked for the tour still listens:
+  // its window is open and still one of the shell's frames (a closed check
+  // alone misses a frame the shell dropped or navigated).
+  function alive(src) {
+    try { return !!src && !src.closed && fromFrame(src); } catch (_) { return false; }
+  }
+  // persistHere records completion for a guide finish. The shell is its only
+  // writer, so the finish counts even when the Home frame is hidden or gone,
+  // and it is written once. It answers whether the daemon accepted it.
   function persistHere() {
+    var p;
     try {
-      window.fetch("/api/config/set", {
+      p = window.fetch("/api/config/set", {
         method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scope: "global", key: "dashboard.onboarding_completed", value: true })
-      }).then(function (r) { if (r.ok) { try { window.localStorage.setItem(NS.cacheKey || "ws.onboarding.done", "1"); } catch (_) {} } }, function () {});
-    } catch (_) {}
+        body: JSON.stringify({ scope: "global", key: NS.doneKey || "dashboard.onboarding_completed", value: true })
+      });
+    } catch (_) { return Promise.resolve(false); }
+    return Promise.resolve(p).then(function (r) {
+      var ok = !!(r && r.ok);
+      if (ok) { try { window.localStorage.setItem(NS.cacheKey || "ws.onboarding.done", "1"); } catch (_) {} }
+      return ok;
+    }, function () { return false; });
   }
   function drop(r) {
     if (!r) return;
@@ -148,11 +163,14 @@
     var title = String(p.title || "").slice(0, 120), subtitle = String(p.subtitle || "").slice(0, 240);
     var steps = filterSteps(p.messages, scopeDocs(G), p.finish_label);
     if (!steps.length) { reply(src, "unavailable", { reason: "no_targets" }); return; }
-    var r = run = { src: src, onState: null };
+    var r = run = { src: src, onState: null, saved: false };
     r.onState = function (e) {
       var d = e && e.detail;
       if (!d || d.id !== TOUR_ID || run !== r) return;
-      if (d.state === "finish" && gone(src)) persistHere();
+      if (d.state === "finish" && !r.saved) {
+        r.saved = true;
+        persistHere().then(function (ok) { if (alive(src)) reply(src, "saved", { ok: ok }); });
+      }
       reply(src, String(d.state || ""), { step: Number(d.step) || 0, total: Number(d.total) || 0, reason: String(d.reason || "") });
       if (d.state === "finish" || d.state === "end") drop(r);
     };
@@ -206,7 +224,11 @@
         if (m.total) st.total = m.total;
         render();
       } else if (s === "finish") {
-        if (live()) { clearWait(); finish(false); }
+        // The shell saves this finish and answers "saved".
+        if (live()) { clearWait(); st.phase = "done"; render(); }
+      } else if (s === "saved") {
+        ctx.completed(!!m.ok);
+        if (!m.ok && st.phase === "done") { st.saveFailed = true; render(); }
       } else if (s === "end") {
         if (live()) { clearWait(); st.phase = "intro"; st.ended = true; render(); }
       }
@@ -234,8 +256,8 @@
       if (live()) ctx.shell.post("tour-stop", {});
       clearWait();
     }
-    // finish records completion (the guide's finish, Finish now, or the last
-    // inline card) and shows the closing card.
+    // finish records completion for Finish now or the last inline card and
+    // shows the closing card.
     function finish(stop) {
       if (st.phase === "done") return;
       if (stop) stopTour();
@@ -287,8 +309,8 @@
         box.appendChild(f);
       }
       box.appendChild(acts([
-        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); ctx.goHome(); }), "data-onboarding-start-session"),
-        tagged(button("wob-btn wob-ghost", t("js.onboarding.done.home"), function () { ctx.goHome(); }), "data-onboarding-home")
+        tagged(button("wob-btn wob-primary", t("js.onboarding.done.start"), function () { ctx.newSession(); }), "data-onboarding-start-session"),
+        tagged(button("wob-btn wob-ghost", t("js.onboarding.done.guide"), function () { ctx.guide(); }), "data-onboarding-guide")
       ]));
       root.appendChild(box);
     }
@@ -317,7 +339,6 @@
       root.appendChild(acts([start, el("span", "wob-foot-sp"), finishNow()]));
     }
 
-    ctx.setNext(false);
     render();
     return {
       dispose: function () {
@@ -333,6 +354,6 @@
   NS.tour = {
     mount: mount, shellInit: shellInit, filterSteps: filterSteps, messages: messages, shown: shown,
     clickNew: clickNew, candidates: CANDIDATES, TOUR_ID: TOUR_ID, WAIT_MS: WAIT_MS,
-    _shell: { tourStart: tourStart, tourStop: tourStop, onMessage: onShellMessage, running: function () { return !!run; } }
+    _shell: { tourStart: tourStart, tourStop: tourStop, onMessage: onShellMessage, alive: alive, persist: persistHere, running: function () { return !!run; } }
   };
 })();
