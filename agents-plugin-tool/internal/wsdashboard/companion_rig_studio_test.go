@@ -81,6 +81,28 @@ func TestCompanionRigStudioBundleIsolationAndCaps(t *testing.T) {
 
 func TestCompanionRigStudioRouteSecurityAndRendering(t *testing.T) {
 	SetDevAssets(nil)
+
+	// 0. companionRigStudioScriptFiles includes pip.js before stage.js and every listed script exists in dashboardFS.
+	pipIdx, stageIdx := -1, -1
+	for i, name := range companionRigStudioScriptFiles {
+		raw, err := dashboardFS.ReadFile("assets/" + name)
+		if err != nil || len(raw) == 0 {
+			t.Fatalf("companionRigStudioScriptFiles[%d] %q missing or empty in dashboardFS: %v", i, name, err)
+		}
+		if name == "dashboard-companion-rig-studio-pip.js" {
+			pipIdx = i
+		} else if name == "dashboard-companion-rig-studio-stage.js" {
+			stageIdx = i
+		}
+	}
+	if pipIdx < 0 || stageIdx < 0 || pipIdx >= stageIdx {
+		t.Fatalf("expected dashboard-companion-rig-studio-pip.js (%d) before dashboard-companion-rig-studio-stage.js (%d) in companionRigStudioScriptFiles", pipIdx, stageIdx)
+	}
+	pipScriptBytes, err := dashboardFS.ReadFile("assets/dashboard-companion-rig-studio-pip.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	d := authFixture(t)
 	d.lan = true
 	cookie := authCookie(t, d)
@@ -131,6 +153,20 @@ func TestCompanionRigStudioRouteSecurityAndRendering(t *testing.T) {
 		}
 		if !strings.Contains(body, `nonce="`+m[1]+`"`) {
 			t.Fatalf("studio page scripts/styles missing matching nonce %s", m[1])
+		}
+		if !strings.Contains(body, `id="pipView"`) {
+			t.Fatalf("studio page missing #pipView element")
+		}
+		if !strings.Contains(body, `id="btnVpCreateOverride"`) {
+			t.Fatalf("studio page missing #btnVpCreateOverride element")
+		}
+		if !strings.Contains(body, string(pipScriptBytes)) {
+			t.Fatalf("studio page missing inlined dashboard-companion-rig-studio-pip.js script")
+		}
+		pipPos := strings.Index(body, "rigStudioPip")
+		stagePos := strings.Index(body, "rigStudioStage")
+		if pipPos < 0 || stagePos < 0 || pipPos >= stagePos {
+			t.Fatalf("studio page expected rigStudioPip (%d) before rigStudioStage (%d)", pipPos, stagePos)
 		}
 		nonces = append(nonces, m[1])
 	}

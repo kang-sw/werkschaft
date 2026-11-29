@@ -113,18 +113,7 @@
           const btn = el("button", "rs-tbtn primary", tr("js.companion.rig_studio.create_override"));
           btn.type = "button";
           btn.id = "btnCreateOverride";
-          btn.addEventListener("click", () => {
-            history.runTx({ kind: "item", key: item.key }, () => {
-              const clip = makeDefaultClip(item.key);
-              item.kind = "clip";
-              item.file = "clips/" + item.key + ".clip.json";
-              item.clip = clip;
-              item.loop = clip.loop;
-              item.duration_s = clip.duration_s;
-              history.syncItemDirty(item);
-            });
-            renderRail(); renderTimeline(); renderInspector(); renderExpoStrip(); syncTopBar(); evaluateCurrentPose();
-          });
+          btn.addEventListener("click", () => S.createSentinelOverride?.(item));
           return btn;
         })()
       );
