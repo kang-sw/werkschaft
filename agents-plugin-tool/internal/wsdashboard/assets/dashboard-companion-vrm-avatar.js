@@ -136,22 +136,23 @@
     const arms = [];
     for (const side of ["left", "right"]) {
       const lower = humanoid?.getNormalizedBoneNode(side + "LowerArm");
-      const tip = humanoid?.getNormalizedBoneNode(side + "MiddleDistal") ||
+      const finger = humanoid?.getNormalizedBoneNode(side + "MiddleDistal") ||
         humanoid?.getNormalizedBoneNode(side + "IndexDistal");
-      if (lower?.parent && tip) arms.push({ lower, tip });
+      const tip = finger || humanoid?.getNormalizedBoneNode(side + "Hand");
+      if (lower?.parent && tip) arms.push({ lower, tip, minHover: finger ? 0.003 : 0.016, maxHover: finger ? 0.014 : 0.035 });
     }
     return (coLead, sink, weight) => {
       if (!coLead?.readKeyboardWorld(key)) return;
       for (let i = 0; i < arms.length; i++) {
-        const { lower, tip } = arms[i];
+        const { lower, tip, minHover, maxHover } = arms[i];
         tip.updateWorldMatrix(true, false);
         elbow.setFromMatrixPosition(lower.matrixWorld);
         palmRay.setFromMatrixPosition(tip.matrixWorld).sub(elbow);
         const reach = Math.hypot(palmRay.y, palmRay.z);
-        if (reach < 0.04 || palmRay.z < 0.03) continue;
+        if (!Number.isFinite(reach) || !(reach >= 0.04) || !(palmRay.z >= 0.03)) continue;
         // Rotate the whole forearm and hand together. Preserve the FK tap
         // height above the keys and keep the wrist's existing articulation.
-        const hover = C.clamp(elbow.y + palmRay.y + sink - key.y, 0.003, 0.014);
+        const hover = C.clamp(elbow.y + palmRay.y + sink - key.y, minHover, maxHover);
         const lift = C.clamp((key.y + hover - elbow.y) / reach, -1, 1);
         const pitch = C.clamp(Math.atan2(palmRay.y, palmRay.z) - Math.asin(lift), -0.52, 0.52);
         lower.parent.matrixWorld.decompose(axis, rotation, scale);
@@ -184,7 +185,7 @@
     function disposeVrmState() {
       bustAnchors = null;
       keyboardReach = null;
-      avatarSinkY = 0;
+      setBustSink(0);
       vrmaSyncGen++;
       wantedVrmaKey = "";
       wantedVrmaCacheKey = "";
@@ -226,6 +227,7 @@
       if (!loadedVrm || !S.camera || !S.runtime) return;
       const { THREE } = S.runtime;
       setBustSink(0);
+      S.badge?.resetDockedClearance?.();
       loadedVrm.scene.updateMatrixWorld(true);
       if (!bustAnchors) bustAnchors = C.vrmStudio.measureBust(THREE, loadedVrm);
       const { centerX, headZ } = bustAnchors;
@@ -255,6 +257,7 @@
     }
 
     function setBustSink(next) {
+      if (!Number.isFinite(next) || !S.vrm?.scene) return;
       const dy = avatarSinkY - next;
       avatarSinkY = next;
       cameraFraming.avatarSinkY = next;

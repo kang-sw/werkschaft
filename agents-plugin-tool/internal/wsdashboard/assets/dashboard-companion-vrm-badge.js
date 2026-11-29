@@ -490,7 +490,7 @@
       if (!model) model = buildPinModel(THREE, paint || C.vrmPropPaint);
       const t0 = now();
       let r = placeBadge(THREE, fit, cal, scratch);
-      if (dockLift > 0) {
+      if (dockLift > 0 && cal.offset[1] === 0) {
         const offset = [cal.offset[0], cal.offset[1] + dockLift, cal.offset[2]];
         const raised = placeBadge(THREE, fit, { ...cal, offset }, scratch);
         if (raised.kept >= 3) r = raised;
@@ -555,6 +555,7 @@
 
     function setCalibration(calibration) {
       cal = normalizeBadgeCalibration(calibration);
+      if (cal.offset[1] !== 0) dockLift = 0;
       apply();
       return { ...cal, offset: cal.offset.slice() };
     }
@@ -564,18 +565,28 @@
     function fitDockedClearance(camera, lidPct) {
       const pin = model?.group;
       if (!fit || !pin?.parent || !Number.isFinite(lidPct) || cal.offset[1] !== 0) return;
+      const projection = camera?.projectionMatrix?.elements;
+      const p5 = projection?.[5];
+      if (!Number.isFinite(p5) || p5 <= 0 || !Number.isFinite(projection[9])) return;
       const center = pin.getWorldPosition(scratch.center);
-      const lidAtPin = camera.position.y + (lidPct * 0.02 - 1) * (camera.position.z - center.z) / camera.projectionMatrix.elements[5];
+      const lidRayY = (lidPct * 0.02 - 1 + projection[9]) / p5;
+      const lidAtPin = camera.position.y + lidRayY * (camera.position.z - center.z);
       const next = clamp(dockLift + lidAtPin + RADIUS * cal.scale + 0.014 - center.y, 0, fit.unit * 0.36);
       if (Math.abs(next - dockLift) < 0.002) return;
       dockLift = next;
       apply();
     }
 
+    function resetDockedClearance() {
+      if (dockLift === 0) return;
+      dockLift = 0;
+      apply();
+    }
+
     return {
       attach,
       detach,
-      setCalibration, fitDockedClearance,
+      setCalibration, fitDockedClearance, resetDockedClearance,
       getCalibration: () => ({ ...cal, offset: cal.offset.slice() }),
       getObject: () => (model && model.group.parent ? model.group : null),
       getPropObjects: () => (model && model.group.parent ? [model.group] : []),

@@ -48,6 +48,7 @@
   }
 
   function solveBustSink(framing) {
+    if (!Number.isFinite(framing?.targetY) || !Number.isFinite(framing.cameraZ) || !Number.isFinite(framing.headZ)) return 0;
     const prop = solveTypingProp(framing);
     if (!prop) return 0;
     const { targetY, cameraZ, headY, headZ, bustSpan, elbowY } = framing;

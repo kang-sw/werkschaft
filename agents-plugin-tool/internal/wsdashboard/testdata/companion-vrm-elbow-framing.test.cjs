@@ -251,11 +251,16 @@ test('bust-only assets retain the fallback camera and phone desk position', asyn
 });
 
 test('the typing prop rejects invalid bust dimensions and falls back for invalid optional bone positions', () => {
-  const { solveTypingProp } = C.vrmCoLeadProps;
-  const framing = { headY: 1.1, chestY: 0.9, bustSpan: 0.2, headZ: 0, elbowY: 0.72 };
+  const { solveBustSink, solveTypingProp } = C.vrmCoLeadProps;
+  const framing = { headY: 1.1, chestY: 0.9, bustSpan: 0.2, headZ: 0, elbowY: 0.72, targetY: 0.95, cameraZ: 2 };
   for (const key of ['headY', 'chestY', 'bustSpan']) {
     assert.equal(solveTypingProp({ ...framing, [key]: NaN }), null);
   }
   const prop = solveTypingProp({ ...framing, elbowZ: Infinity, armChainLen: Infinity, handY: NaN, handZ: NaN });
   assert.ok(Object.values(prop).every(Number.isFinite));
+  assert.ok(solveBustSink(framing) > 0);
+  assert.equal(solveBustSink(null), 0);
+  for (const key of ['headY', 'chestY', 'bustSpan', 'elbowY', 'headZ', 'targetY', 'cameraZ']) {
+    assert.equal(solveBustSink({ ...framing, [key]: Infinity }), 0);
+  }
 });
