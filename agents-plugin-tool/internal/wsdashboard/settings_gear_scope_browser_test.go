@@ -21,6 +21,41 @@ func TestSettingsGearScopeBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings gear scope Chromium acceptance")
 	}
+	d, root, second, linked := startSettingsGearScopeDaemon(t)
+	runSettingsBrowserScript(t, "settings gear scope", "testdata/settings-gear-scope.browser.cjs", endpointURL(d.Endpoint(), ""),
+		settingsID("workspace", root), settingsID("workspace", second), settingsID("worktree", root), settingsID("worktree", linked),
+		"sessionone", "sessiontwo", "archivedone")
+}
+
+// TestSettingsSectionTabBrowser opens the same fixture's Settings in Chromium
+// and checks that the section tab is written into the URL in place and kept
+// across layer switches, with an unknown or unavailable section falling back
+// to workflow.
+func TestSettingsSectionTabBrowser(t *testing.T) {
+	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
+		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings section tab Chromium acceptance")
+	}
+	d, root, _, _ := startSettingsGearScopeDaemon(t)
+	runSettingsBrowserScript(t, "settings section tab", "testdata/settings-section-tab.browser.cjs", endpointURL(d.Endpoint(), ""),
+		settingsID("workspace", root), settingsID("worktree", root), "sessionone")
+}
+
+func runSettingsBrowserScript(t *testing.T, name string, script string, args ...string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", append([]string{script}, args...)...).CombinedOutput()
+	t.Log(string(out))
+	if err != nil {
+		t.Fatalf("%s Chromium acceptance: %v", name, err)
+	}
+}
+
+// startSettingsGearScopeDaemon serves two projects (the first with a linked
+// worktree), two live sessions and an archived one, and returns the daemon with
+// the first project's root, the second project's root and the linked worktree.
+func startSettingsGearScopeDaemon(t *testing.T) (*Daemon, string, string, string) {
+	t.Helper()
 	base, oldRoot := worktreeRepo(t)
 	root := filepath.Join(base, "devenv")
 	if err := os.Rename(oldRoot, root); err != nil {
@@ -81,14 +116,5 @@ func TestSettingsGearScopeBrowser(t *testing.T) {
 		return d.Index().Loaded() && ok
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "node", "testdata/settings-gear-scope.browser.cjs", endpointURL(d.Endpoint(), ""),
-		settingsID("workspace", root), settingsID("workspace", second), settingsID("worktree", root), settingsID("worktree", linked),
-		"sessionone", "sessiontwo", "archivedone")
-	out, err := cmd.CombinedOutput()
-	t.Log(string(out))
-	if err != nil {
-		t.Fatalf("settings gear scope Chromium acceptance: %v", err)
-	}
+	return d, root, second, linked
 }

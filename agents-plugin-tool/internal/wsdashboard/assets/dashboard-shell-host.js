@@ -190,7 +190,8 @@
     if (!shSettingsEntry) url = window.WsShell.settingsMerge(url, shSettingsView());
     var dest = window.WsShell.settingsFrame(url, location.origin);
     if (!dest) return false;
-    if (location.pathname === "/settings" && location.pathname + location.search + location.hash !== dest.href) {
+    var same = shSettingsEntry && window.WsShell.settingsSame(shSettingsEntry.href, dest.href);
+    if (location.pathname === "/settings" && !window.WsShell.settingsSame(location.pathname + location.search + location.hash, dest.href)) {
       history.replaceState(history.state, "", dest.href);
     }
     if (!shSettingsEntry) {
@@ -206,13 +207,24 @@
       frame.src = dest.src;
       shSettingsDialog.appendChild(frame);
       shSettingsDialog.showModal();
-    } else if (shSettingsEntry.href !== dest.href) {
+    } else if (!same) {
       shSettingsEntry.href = dest.href;
       // A normal iframe navigation creates a joint session-history entry.
       shSettingsEntry.el.contentWindow.location.replace(dest.src);
     }
     railSettingsMark();
     return true;
+  }
+  // shSettingsSection follows the framed Settings page's active section tab:
+  // the entry's href and, on the /settings page itself, the address bar take
+  // ?section= in place (replaceState, so no history entry and no reload).
+  function shSettingsSection(section) {
+    if (!shSettingsEntry || !/^[a-z_]+$/.test(section)) return;
+    var u = new URL(shSettingsEntry.href, location.origin);
+    if (section === "workflow") u.searchParams.delete("section");
+    else u.searchParams.set("section", section);
+    shSettingsEntry.href = u.pathname + u.search + u.hash;
+    if (location.pathname === "/settings") history.replaceState(history.state, "", shSettingsEntry.href);
   }
   function shCloseSettings() {
     if (!shSettingsEntry) return;

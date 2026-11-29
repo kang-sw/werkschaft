@@ -128,6 +128,7 @@
       if (!m) return;
       if (shSettingsEntry && e.source === shSettingsEntry.el.contentWindow) {
         if (m.wsShell === "settings-close") shCloseSettings();
+        else if (m.wsShell === "settings-section") shSettingsSection(m.section);
         else if (m.wsShell === "settings-navigate") {
           var dest;
           try { dest = new URL(m.href, location.origin); } catch (x) { return; }
