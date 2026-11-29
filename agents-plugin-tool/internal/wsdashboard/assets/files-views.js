@@ -29,6 +29,7 @@
     if (directoriesOnly && e.name.charAt(0) === ".") d.classList.add("fdot");
     if (e.st) d.classList.add("gm");
     if (e.gone) d.classList.add("gone");
+    if (isCut(r.path)) d.classList.add("fcut");
     if (sel === r.path) d.classList.add("sel");
     if (dir === r.path) { d.classList.add("cur"); d.setAttribute("aria-current", "location"); }
     var ch = mk("span", "ch");
@@ -110,7 +111,7 @@
   }
   function directoryEntry(e, folder, column) {
     var p = joinRel(folder, e.name), selected = (column ? sel === p : sels.indexOf(p) >= 0) || !!(column && opens(e) && (dir === p || dir.indexOf(p + "/") === 0));
-    var row = mk("div", "fentry" + (selected ? " sel" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
+    var row = mk("div", "fentry" + (selected ? " sel" : "") + (isCut(p) ? " fcut" : "") + (e.ign ? " ign" : "") + (directoriesOnly && e.name.charAt(0) === "." ? " fdot" : ""));
     row.setAttribute("data-entry", p); row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(selected)); row.tabIndex = 0;
     var ic = mk("span", "fi");
     ic.innerHTML = licon(e.dir ? "folder" : e.link ? "file-symlink" : kindIcon(e.name));
@@ -175,6 +176,8 @@
     if (!alone && sels.indexOf(p) < 0) { anchor = p; selectPaths([p], p); }
     var values = alone ? [entrySelection(p)] : selections();
     var items = values.map(function (s) { return { path: s.session ? s.path : s.absolute, name: e.name, dir: e.dir || e.link }; });
+    // An explorer drop of the drag moves the entries (files-write.js).
+    var internal = writable() ? { key: writeKey(), paths: values.map(function (s) { return s.path; }) } : null;
     // In the desktop shell the drag is an OS drag session over the real
     // files; the daemon vets the paths and hands the shell a ticket.
     if (D.nativeStart && h.post && local() && D.nativeStart(ev, items, function (done) {
@@ -186,9 +189,9 @@
       // The shell started no drag (another is still running, ...): say so
       // rather than let the gesture vanish.
       if (h.toast) h.toast(wsT("js.files.drag.failed", code));
-    })) return;
+    }, internal)) return;
     var one = values.length === 1 && !e.dir && !e.link;
-    D.start(ev, items, one ? D.downloadURL(window.location.href, routeBase, p, rootAbs) : "");
+    D.start(ev, items, one ? D.downloadURL(window.location.href, routeBase, p, rootAbs) : "", internal);
   }
   function paintFileState(row) {
     var mark = row.querySelector(".fstate");
