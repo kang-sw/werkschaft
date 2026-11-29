@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsi18n"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const workspaceGitInitRoute = "/rail/workspaces/git-init"
@@ -109,6 +110,10 @@ func (d *Daemon) handleWorkspaceGitInit(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, gitInitError(lang, ctx, out, err), http.StatusBadGateway)
 		return
 	}
+	// The folder's state keys equal the ones a plain folder already had, so
+	// nothing moves; only the remembered "plain" answer must go, so the next
+	// resolution reports Git at once instead of after its TTL.
+	wsstate.ForgetPlainRoot(canonical)
 	d.workspaces.sweep()
 	d.rail.reread(path)
 	d.broker.wake(railListRepoKey)

@@ -51,11 +51,11 @@ type RailView struct {
 	// shows the add-workspace and add-worktree buttons.
 	CanAdd bool
 	// CanSpawn reports a daemon that hosts lead sessions: the page then
-	// shows the new-session button on every worktree row. A plain folder's
-	// bar has none, since a lead session starts only at a Git worktree root
-	// and the spawn route refuses any other. The rail is one render for
-	// every viewer, so the page itself hides the button from a viewer the
-	// spawn route would refuse.
+	// shows the new-session button on every worktree row and on a plain
+	// (non-Git) folder's bar, whose lead session starts at the folder
+	// itself (it has no branch and no worktree). A repository's bar has
+	// none. The rail is one render for every viewer, so the page itself
+	// hides the button from a viewer the spawn route would refuse.
 	CanSpawn bool
 	// LayoutEmpty reports a rail layout (rail_layout.go) that holds no
 	// entry at all: a browser with a retired local order then imports it. LayoutGen is the layout's generation, which rises with

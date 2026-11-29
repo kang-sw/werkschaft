@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wstestutil"
 )
 
@@ -89,6 +90,33 @@ func TestGitInitListedFolderAndUnbornRail(t *testing.T) {
 	}
 	if strings.Contains(section, `class="rgit"`) {
 		t.Fatal("git-init button remains on repository bar")
+	}
+}
+
+// A plain folder that `git init` promotes keeps its state keys byte for byte;
+// only the plain flag flips, at once, with no wait for the plain cache's TTL.
+func TestGitInitPromotionKeepsStateKeys(t *testing.T) {
+	f, folder := gitInitFixture(t)
+	manager := wsstate.NewManager(wsstate.Options{CacheHome: filepath.Join(t.TempDir(), "cache")})
+	before, _, _, err := manager.Resolve(folder)
+	if err != nil {
+		t.Skipf("folder does not resolve as plain here: %v", err)
+	}
+	if !before.Plain {
+		t.Fatalf("before init: Plain = false, layout %+v", before)
+	}
+	if code, raw := postGitInit(t, f, folder); code != http.StatusOK {
+		t.Fatalf("git init = %d %s", code, raw)
+	}
+	after, _, _, err := manager.Resolve(folder)
+	if err != nil {
+		t.Fatalf("resolve after init: %v", err)
+	}
+	if after.Plain {
+		t.Fatalf("after init: Plain still true, layout %+v", after)
+	}
+	if after.ProjectKey != before.ProjectKey || after.WorktreeKey != before.WorktreeKey {
+		t.Fatalf("keys moved: %q/%q -> %q/%q", before.ProjectKey, before.WorktreeKey, after.ProjectKey, after.WorktreeKey)
 	}
 }
 
@@ -185,7 +213,8 @@ func TestGitInitRailMarkup(t *testing.T) {
 			t.Errorf("plain folder lacks %s: %s", want, folder)
 		}
 	}
-	if strings.Contains(folder, `class="rnew"`) || strings.Contains(railSection(t, string(reg.HTML), "/workspace/repo"), `class="rgit"`) {
+	repo := railSection(t, string(reg.HTML), "/workspace/repo")
+	if !strings.Contains(folder, `class="rnew" data-root="/workspace/notes"`) || strings.Contains(repo, `class="rnew"`) || strings.Contains(repo, `class="rgit"`) {
 		t.Fatal("git init and new-session buttons placed on wrong bars")
 	}
 	view.CanAdd = false
