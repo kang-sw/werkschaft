@@ -65,6 +65,9 @@ type TurnReport struct {
 	// usage-limit failure's exhaustion report (quota_hop.go), which
 	// Parent may name past the child's own parent.
 	Text string
+	// WorktreeNudge is the unreleased-worktree block ReportText appends
+	// (Options.WorktreeNudge), "" when the child holds none.
+	WorktreeNudge string
 }
 
 // SpawnSpec is a spawned conversation's launch: Runner.Spawn.
@@ -412,9 +415,22 @@ func (c *conv) reportLast() {
 		}
 	}
 	if report := c.r.opts.Report; report != nil {
+		if rep.Parent.Kind == ParentLead {
+			// A conversation parent's report gets its block in deliver.
+			rep.WorktreeNudge = c.r.worktreeNudge(c.record())
+		}
 		report(rep)
 	}
 	c.update(func(rec *Record) { rec.LastReportedTurn = rec.ReportID })
+}
+
+// worktreeNudge is the unreleased-worktree block for rec's turn report, ""
+// without an Options.WorktreeNudge or a held worktree.
+func (r *Runner) worktreeNudge(rec Record) string {
+	if f := r.opts.WorktreeNudge; f != nil {
+		return f(rec.WSKey, rec.ReplyID)
+	}
+	return ""
 }
 
 // interrupted settles the turn a daemon's exit cut off, which the record

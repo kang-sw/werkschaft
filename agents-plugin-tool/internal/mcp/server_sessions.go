@@ -361,3 +361,23 @@ func (s *Server) requireLeadSessionKey(toolName string, arguments map[string]any
 	}
 	return key, nil
 }
+
+// requireWorktreeLeaseSessionKey admits a lead or delegate session key to
+// worktree.acquire and worktree.release, refusing a missing, unknown, or
+// leaf key. It returns the key and its entry, whose scope caps the worktree
+// key an acquire mints and whose lineage decides a non-root release.
+func (s *Server) requireWorktreeLeaseSessionKey(toolName string, arguments map[string]any) (string, sessionEntry, error) {
+	key, _ := arguments["session_key"].(string)
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return "", sessionEntry{}, fmt.Errorf("%s: session_key is required", toolName)
+	}
+	entry, found := s.lookupSession(key)
+	if !found {
+		return "", sessionEntry{}, fmt.Errorf("%s: unknown_session: session key not found; if you are the lead, re-bootstrap your session per ws:workflow-manual with your known root and retry the call", toolName)
+	}
+	if entry.scope != roleLead && entry.scope != roleDelegate {
+		return "", sessionEntry{}, fmt.Errorf("%s: session_key must belong to a lead or delegate session; a leaf session never leases a pooled worktree", toolName)
+	}
+	return key, entry, nil
+}

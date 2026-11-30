@@ -433,6 +433,26 @@ func TestImplMergeWorktreeReleaseAdvisory(t *testing.T) {
 			if err != nil || r.Status != "merged" {
 				t.Fatalf("result=%+v err=%v", r, err)
 			}
+			if !strings.Contains(r.Advisory, strconv.Quote(branch)) || !strings.Contains(r.Advisory, strconv.Quote(worktree)) {
+				t.Fatalf("advisory does not name the source checkout: %q", r.Advisory)
+			}
+			want := map[[2]bool]string{
+				{true, true}:  "leased to worker worker (acquired by lead); release it with worktree.release",
+				{true, false}: "records no worktree lease; release it with worktree.release",
+				{false, true}: "checked out outside the worktree pool",
+			}[[2]bool{tc.pooled, tc.leased}]
+			if !strings.Contains(r.Advisory, want) {
+				t.Fatalf("advisory lacks %q: %q", want, r.Advisory)
+			}
+			if !tc.pooled && strings.Contains(r.Advisory, "worktree.release") {
+				t.Fatalf("an out-of-pool checkout gets release guidance: %q", r.Advisory)
+			}
+			if !strings.Contains(r.text(), "advisory: "+r.Advisory+"\n") {
+				t.Fatalf("text output drops the advisory: %s", r.text())
+			}
+			if raw, err := json.Marshal(r); err != nil || !strings.Contains(string(raw), `"advisory":`) {
+				t.Fatalf("json output drops the advisory: %s %v", raw, err)
+			}
 			if tc.pooled && tc.leased {
 				d := requireMergeDiagnostic(t, r, "worktree_release", "advisory")
 				if !strings.Contains(d.Reason, branch) || !strings.Contains(d.Reason, strconv.Quote(worktree)) || !strings.Contains(d.Resolution, "worktree.release") || !strings.Contains(d.Resolution, "key bound") {
@@ -447,6 +467,53 @@ func TestImplMergeWorktreeReleaseAdvisory(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestMergeAdvisoryPrunableAndGenericSource: a stale prunable record of the
+// merged branch is named for git worktree prune (nothing pruned), and a
+// generic (non-impl, non-goal) source checked out in a pooled worktree still
+// gets the advisory before the promotion's early return.
+func TestMergeAdvisoryPrunableAndGenericSource(t *testing.T) {
+	t.Run("prunable", func(t *testing.T) {
+		root, branch := mergeFixture(t, "develop")
+		runGit(t, root, "switch", "develop")
+		pool := wstestutil.CanonicalTempDir(t)
+		worktree := filepath.Join(pool, "gone")
+		runGit(t, root, "worktree", "add", worktree, branch)
+		if err := os.RemoveAll(worktree); err != nil {
+			t.Fatal(err)
+		}
+		r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, branch, "", mergeMessage(), implMergeAcknowledgement{}, []string{pool}, mergeSizeGuard{})
+		if err != nil || r.Status != "merged" {
+			t.Fatalf("result=%+v err=%v", r, err)
+		}
+		if !strings.Contains(r.Advisory, "stale prunable worktree record") || !strings.Contains(r.Advisory, "git worktree prune") || !strings.Contains(r.Advisory, strconv.Quote(branch)) {
+			t.Fatalf("prunable advisory: %q", r.Advisory)
+		}
+		for _, d := range r.Diagnostics {
+			if d.Code == "worktree_release" {
+				t.Fatalf("a prunable record gets a release diagnostic: %+v", d)
+			}
+		}
+		if out := string(runGitOutput(t, root, "worktree", "list", "--porcelain")); !strings.Contains(out, "prunable") {
+			t.Fatalf("the merge pruned the stale record: %s", out)
+		}
+	})
+	t.Run("generic source", func(t *testing.T) {
+		root, branch := mergeFixture(t, "develop")
+		runGit(t, root, "branch", "-m", branch, "epic/topic")
+		runGit(t, root, "switch", "develop")
+		pool := wstestutil.CanonicalTempDir(t)
+		worktree := filepath.Join(pool, "topic")
+		runGit(t, root, "worktree", "add", worktree, "epic/topic")
+		r, err := mergeImplBranch(context.Background(), root, wsgit.ExecRunner{}, "epic/topic", "develop", mergeMessage(), implMergeAcknowledgement{}, []string{pool}, mergeSizeGuard{})
+		if err != nil || r.Status != "merged" {
+			t.Fatalf("result=%+v err=%v", r, err)
+		}
+		if !strings.Contains(r.Advisory, strconv.Quote(worktree)) || !strings.Contains(r.Advisory, "records no worktree lease") {
+			t.Fatalf("generic source advisory: %q", r.Advisory)
+		}
+	})
 }
 
 func TestImplMergeNoFFAndCleanup(t *testing.T) {

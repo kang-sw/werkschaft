@@ -8,6 +8,7 @@ sage-review-design-reviewed: 2868ef47b07e9be7
 sage-review-completeness-reviewed: 2868ef47b07e9be7
 sage-review-design: completed
 sage-review-completeness: completed
+completed: 2026-11-30
 ---
 
 # Allow subagents to acquire and release pooled worktree leases
@@ -269,6 +270,43 @@ root-lead `force: true` and non-root `force: true` refusal regression
 Existing release-guard tests pass; serial workers do not acquire an unrequested
 extra tree; `worktree.remove` and `worktree.list` remain lead-only.
 
+### Result (f7c4ab9cd) - 2026-11-30
+
+- `worktree.acquire`/`worktree.release` left `isLeadOnlyTool` and joined
+  `AgentWSTools` (not `ChildSafeWSTools`). `roleLeaf` (and so unkeyed `call`
+  discovery) and `readOnlyRefusedTool` refuse both; `worktree.remove`/`list`
+  stay lead-only.
+- Acquire mints the worker key at the caller's own scope with parent = caller
+  (`(1190)`), via a new `requireWorktreeLeaseSessionKey` (lead or delegate
+  keys only).
+- Release authority (`(1191)`, `leaseHeldBy`): the caller key is the lease's
+  worker or acquirer, or an ancestor of the acquirer. A `key:` naming the
+  worker counts as authority only when `isTopLevelLead()`. `force` stays
+  root-lead-only (`(1188)=b`).
+- Schema descriptions were updated and trimmed to fit the 1450 B listed-tool
+  cap.
+- `lead-workflow-manual.md` (ws and wsflow) now says spawned agents
+  acquire/release themselves and that nobody uses a raw `git worktree add`.
+- Tests:
+  - `worktree_subagent_lease_test.go` covers the gates matrix, discovery,
+    caller-scoped mints, self- and worker-key release, sibling and parented
+    lead-worker refusal by key and by path, non-root force refusal, and
+    root-lead force.
+  - `worker_worktree_tools_test.go` covers the agent allowlist and the leaf
+    refusal.
+  - `agent_tools_test.go` covers the read-only refusal.
+- Verification: `go vet ./...` and
+  `go test -race -count=1 ./internal/mcp ./internal/wsagent ./internal/wspackage ./internal/wsrsrc/... ./cmd/ws-mcp`
+  ran on remote w5090.
+  - wsagent, wspackage, wsrsrc and cmd/ws-mcp passed.
+  - internal/mcp passes except three `-race` reports on `s.intake` at
+    `server.go:257` (concurrent `ServeStdio`), which predate this change
+    (`5d018785c`).
+  - `generate-package-assets.py --check` and the wsflow unittest suite pass.
+- Deviation: the acceptance tests live in the new
+  `worktree_subagent_lease_test.go` rather than
+  `worktree_release_guard_test.go` (cosmetic).
+
 ### Phase 2: Complete checked-out merge-source advisories
 
 Complete the `(1193)` / P2 contract on top of the partial `b62a5fec4` landing in
@@ -306,6 +344,26 @@ merged sources, no checked-out source (including `cleanup_failed` keeping
 `Advisory` empty), and both text (`implMergeResult.text()`) and JSON output,
 with zero auto-releases and unchanged merge success. Phase 2 is independent of
 Phase 1's implementation.
+
+### Result (f7c4ab9cd) - 2026-11-30
+
+- `git.merge` now collects every other checkout of the merged branch, prunable
+  and out-of-pool ones included.
+- `sourceCheckoutAdvisory` fills `Advisory` before the generic-promotion early
+  return, by case:
+  - leased pooled: path, holder and conditional release guidance, plus the
+    preserved `worktree_release` diagnostic;
+  - unleased pooled: "records no worktree lease";
+  - prunable: `git worktree prune`, no release suggestion;
+  - out of pool: stated as fact only;
+  - unreadable lease: a note pointing at `worktree.list`.
+- Nothing is released or pruned. With no other checkout, `Advisory` stays
+  empty, so `cleanup_failed` alone leaves it empty.
+- Tests: `TestImplMergeWorktreeReleaseAdvisory` now checks Advisory text per
+  case and the text and JSON output. The new
+  `TestMergeAdvisoryPrunableAndGenericSource` covers the prunable record (left
+  unpruned) and an `epic/*` source.
+- Verification: the same remote run as Phase 1; the merge tests pass.
 
 ### Phase 3: Turn-done unreleased worktree nudge, ancestor-lead release & EnterWorktree guard
 
@@ -388,3 +446,47 @@ Acceptance:
   `ExitWorktree` appear in `--disallowedTools` for hosted Claude leads.
 - `generate-package-assets.py --check` and `go test ./internal/mcp ./internal/wsagent ./internal/wspackage`
   (run on remote `w5090`) pass cleanly with `ws`/`wsflow` rsrc mirror parity.
+
+### Result (f7c4ab9cd) - 2026-11-30
+
+- Nudge:
+  - A new `worktree_child_leases.go` keeps a process-memory registry, filled
+    by a successful acquire and indexed by the acquirer key and by the
+    connection's hosted conversation reply-id (which covers spliced-key
+    acquires). Release and remove forget the entry.
+  - `ChildWorktreeNudge` returns `""` with zero file I/O when the child owns
+    nothing. Otherwise it reads only each tracked entry's lease file and
+    evicts entries whose lease is gone or held by someone else. The block
+    lists `path`, `branch` (from the admin `HEAD`) and `worker_key`, and
+    never auto-releases.
+  - It is wired through `wsagent.Options.WorktreeNudge` in two places: the
+    `ParentLead` `reportLast` call sets `TurnReport.WorktreeNudge`, which
+    `ReportText` and `AgentTurnReporter` append, and `ParentConversation`
+    `Runner.deliver` appends it to the last delivered report.
+- Ancestor release: `sessionStore.isAncestor` walks `walkLineage` (Parent,
+  then policy parent, with no mtime touch). Policy-parent ancestry is
+  required because `agent.spawn` children hold parentless delegate keys.
+  `releaseHolderCheck` admits ancestors of `lease.ParentKey`; sibling
+  refusal, the non-root key-argument refusal, the bound-child guard and
+  root-only force are unchanged.
+- `EnterWorktree`/`ExitWorktree` were added to `claudeRemovedTools` for leads
+  only. `claudeInitShape` ignores them in its removed-still-listed demotion,
+  so the init recorded from an older lead does not demote.
+- Worker guidance against a raw `git worktree add` was added to
+  `worker-stop-protocol.md`, `subagent-rules.md` and `delegate-implementer.md`
+  (ws and wsflow, byte-identical). The manifests and harness-wording goldens
+  were regenerated.
+- Tests:
+  - `worktree_subagent_lease_test.go` covers parent and grandparent release
+    by path, sibling, unrelated-root and parented-ancestor force refusals,
+    the nudge's zero-read fast path, the key and conversation index,
+    eviction after release (both through the tool and out of band), a lease
+    taken over by another holder, no auto-release, and the reporter mail.
+  - `wsagent/worktree_nudge_test.go` covers `ReportText`, the ParentLead
+    report and the ParentConversation delivery.
+  - The lead launch tests (`lead_claude_launch_test.go`,
+    `claude_lead_plugins_test.go`, `exec_cutover_test.go`,
+    `lead_runner_test.go`) pin `EnterWorktree,ExitWorktree` in lead
+    `--disallowedTools`. `claude_test.go` still pins the worker value
+    without them.
+- Verification: the same remote run as Phase 1.

@@ -25,6 +25,11 @@ The caller creates and checks out the working branch before spawning the
 delegate. Commit on the current branch at logical checkpoints. Keep commit
 messages brief; the caller merges back.
 
+Never run a raw `git worktree add`. When the task needs a separate checkout,
+acquire one with the workflow `worktree.acquire` tool and release it with
+`worktree.release` when done, or keep it and name its path in your report
+when work continues there.
+
 ## General Rules
 
 - All output in English regardless of message language.

@@ -20,10 +20,12 @@ func AgentTurnReporter(log io.Writer) func(wsagent.TurnReport) {
 		if rep.Parent.Kind != wsagent.ParentLead {
 			return
 		}
-		content := rep.Text
-		if content == "" {
+		// ReportText carries the child's unreleased-worktree block
+		// (TurnReport.WorktreeNudge) after either body.
+		content := wsagent.ReportText(rep)
+		if rep.Text == "" {
 			address := wsagent.AgentAddress(rep.Result.ID)
-			content = fmt.Sprintf("Reply with mailbox.send(to: %q).\n%s", address, wsagent.ReportText(rep))
+			content = fmt.Sprintf("Reply with mailbox.send(to: %q).\n%s", address, content)
 		}
 		if err := (wsmailbox.Paths{}).Store().PostSystem(rep.Parent.ReplyID, "agent:"+rep.Result.ID, content, time.Now()); err != nil {
 			if log != nil {

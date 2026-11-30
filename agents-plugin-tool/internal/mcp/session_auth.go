@@ -8,6 +8,7 @@ import (
 	"os"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -671,6 +672,44 @@ func (s *sessionStore) walkLineage(d sessionDirs, key string, record sessionReco
 		}
 		key, record = parent, next
 	}
+}
+
+// isAncestor reports whether candidate is a proper ancestor of descendant
+// along the lineage walkLineage follows: each record's Parent, else its
+// policy parent (the lead or worker that spawned a parentless agent key).
+// worktree.release uses it so a lead can release a worktree its spawned
+// agent leased; it reads records without touching them and stops at an
+// unreadable link or a cycle.
+func (s *sessionStore) isAncestor(candidate, descendant string) bool {
+	candidate, descendant = strings.TrimSpace(candidate), strings.TrimSpace(descendant)
+	if candidate == "" || descendant == "" || candidate == descendant {
+		return false
+	}
+	d, err := s.dirs()
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.readRecord(d, descendant, partKey)
+	if !ok {
+		return false
+	}
+	found := false
+	key := descendant
+	s.walkLineage(d, descendant, record, func(r sessionRecord) bool {
+		parent := r.Parent
+		if parent == "" {
+			parent, _ = s.policyParentOf(d, key)
+		}
+		if parent == candidate {
+			found = true
+			return true
+		}
+		key = parent
+		return parent == ""
+	})
+	return found
 }
 
 // listOverrideKeys returns all item keys present in the Overrides map of the

@@ -29,9 +29,13 @@ import (
 // reviewers must never write frontmatter directly (single-writer property,
 // {#260720-sage-gate-record-tools}) — this is new enforcement, not a
 // preserved no-op, since the pre-rename tickets.sage_record was reachable by
-// a delegate-scoped key.
+// a delegate-scoped key. worktree.acquire and worktree.release are open to
+// delegate keys (a spawned worker leases its own pooled checkout instead of
+// a raw git worktree add) and refused for leaf keys (roleAllowsTool) and
+// read-only authority (readOnlyRefusedTool); worktree.remove and
+// worktree.list stay lead-only.
 func isLeadOnlyTool(name string) bool {
-	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.acquire" || name == "worktree.release" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
+	return sessionHireTool(name) || userCommandTool(name) || isPiTool(name) || isAgentTool(name) || isCompanionTool(name) || isDelegationReportTool(name) || isDaemonControlTool(name) || isConvTool(name) || name == bootstrapToolName || name == "workflow_manual" || name == "workflow_state" || name == "tickets.sage_stamp" || name == "tickets.index_init" || name == "git.merge" || name == "worktree.remove" || name == "worktree.list" || strings.HasPrefix(name, "lead.") || workflowPreferenceWriterTool(name)
 }
 
 // Companion session capability markers ((1737)=a, (1744)=a, (1740), (1750)).
@@ -537,6 +541,11 @@ func roleAllowsTool(role toolRole, name string) bool {
 	case roleLeaf:
 		if name == "config.get" {
 			return true
+		}
+		// A leaf never leases a pooled worktree: acquire resets and provisions
+		// a checkout, and release hard-resets one.
+		if name == "worktree.acquire" || name == "worktree.release" {
+			return false
 		}
 		return !strings.HasPrefix(name, "config.") && !strings.HasPrefix(name, "session.") && name != "git.commit"
 	default:

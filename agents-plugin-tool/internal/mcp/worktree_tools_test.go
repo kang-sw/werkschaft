@@ -909,16 +909,26 @@ func TestWorktreeAcquireRejectsNonLeadAndBadArgs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	delegateKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleDelegate, leadKey)
+	leafKey, err := s.sessions.mint(canonicalRootForTest(t, root), roleLeaf, leadKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Non-lead key is blocked at the capability gate (lead-only tool). The gate
+	// A leaf key is blocked at the capability gate (roleAllowsTool). The gate
 	// returns a JSON-RPC protocol error, not a tool isError result.
 	if got := callToolOnce(t, s, 1, "worktree.acquire", map[string]any{
-		"session_key": delegateKey, "base": base, "target_branch": "impl/test/alpha",
+		"session_key": leafKey, "base": base, "profile": "full", "target_branch": "impl/test/alpha",
 	}); !jsonrpcHasError(t, got) {
-		t.Fatalf("non-lead acquire not rejected: %s", got)
+		t.Fatalf("leaf acquire not rejected: %s", got)
+	}
+	// The handler refuses a leaf too, should the gate ever admit one.
+	if _, _, err := s.requireWorktreeLeaseSessionKey("worktree.acquire", map[string]any{"session_key": leafKey}); err == nil || !strings.Contains(err.Error(), "leaf") {
+		t.Fatalf("handler admitted a leaf key: %v", err)
+	}
+	if _, _, err := s.requireWorktreeLeaseSessionKey("worktree.acquire", map[string]any{"session_key": "nope"}); err == nil || !strings.Contains(err.Error(), "unknown_session") {
+		t.Fatalf("handler admitted an unknown key: %v", err)
+	}
+	if _, _, err := s.requireWorktreeLeaseSessionKey("worktree.acquire", map[string]any{}); err == nil || !strings.Contains(err.Error(), "session_key is required") {
+		t.Fatalf("handler admitted a missing key: %v", err)
 	}
 	// Missing base is a structured error. target_branch is no longer required
 	// (omitting it checks base out directly), so only base is guarded here.

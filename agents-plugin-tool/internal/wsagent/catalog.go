@@ -411,7 +411,7 @@ func ClaudeCatalog() *HarnessProfile {
 			{Item: ItemToolRemoval, Role: RoleWorker, Grade: GradeNative, Values: []string{CatalogAnyValue},
 				Source: "--tools allowlist of the profile's built-in tools (claudeArgs)"},
 			{Item: ItemToolRemoval, Role: RoleLead, Grade: GradeNative, Values: []string{claudeSubagentTool},
-				Source: "--disallowedTools of the subagent tool, the one tool ws removes from a lead; the user's own setup keeps the rest (claudeLeadArgs, claudeRemovedTools)"},
+				Source: "--disallowedTools of the subagent tool, the graded tool ws removes from a lead (Claude's own worktree tools go too, ungraded, in favor of the ws worktree pool); the user's own setup keeps the rest (claudeLeadArgs, claudeRemovedTools)"},
 			{Item: ItemSubagentRemoval, Role: RoleWorker, Grade: GradeNative, Values: []string{claudeSubagentTool},
 				Source: "the subagent tool stays out of --tools unless the profile lists it, and an agent.spawn child's launch disallows it as well (claudeArgs, claudeRemovedTools)"},
 			{Item: ItemSubagentRemoval, Role: RoleLead, Grade: GradeNative, Values: []string{claudeSubagentTool},

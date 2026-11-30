@@ -752,6 +752,9 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		OnCompanionActivity: companion.onActivity,
 		OnCompanionClose:    companion.onClose,
 		Report:              mcp.AgentTurnReporter(logw),
+		// A spawned child's turn report names the pooled worktrees it
+		// acquired and still holds, from memory when it holds none.
+		WorktreeNudge: mcp.ChildWorktreeNudge,
 		// agent.spawn routes role tiers through the packaged playbook
 		// roles' agent.tier_routing graph.
 		TierRoles: mcp.PackagedTierRoles,

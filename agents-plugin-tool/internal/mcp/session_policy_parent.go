@@ -14,7 +14,10 @@ import (
 // a top-level lead, and Ensure accepts only parentless records), yet the lead
 // that spawned it set review_phase and the sage knobs for it. The key names
 // that lead as its policy parent, and only the override lineage (walkLineage)
-// follows the link; authority, scope and adjacency never do.
+// follows the link; scope and adjacency never do. The one authority use is
+// worktree.release's ancestor test (sessionStore.isAncestor), which lets the
+// spawning lead release by path a pooled worktree its agent leased and
+// grants nothing else.
 //
 // The link is its own file in the key directory, outside recordParts, like
 // the sub-lead marker (session_sublead.go): writeParts rewrites and removes

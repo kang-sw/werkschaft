@@ -48,7 +48,7 @@ func TestClaudeLeadArgs(t *testing.T) {
 		"--permission-prompt-tool": "stdio", "--permission-mode": "plan",
 		"--model": "opus", "--effort": "high", "--resume": "sess-1",
 		"--settings":                  `{"enabledPlugins":{}}`,
-		"--disallowedTools":           "Agent,Task",
+		"--disallowedTools":           "Agent,Task,EnterWorktree,ExitWorktree",
 		"--append-system-prompt-file": "/sess/instructions.md",
 	} {
 		if got, ok := flagValue(args, flag); !ok || got != want {
@@ -79,7 +79,12 @@ func TestClaudeLeadArgs(t *testing.T) {
 	if got, _ := flagValue(plain, "--permission-prompt-tool"); got != "stdio" {
 		t.Fatalf("--permission-prompt-tool = %q", got)
 	}
-	for _, absent := range []string{"--resume", "--model", "--effort", "--disallowedTools", "--append-system-prompt-file"} {
+	// Claude's native worktree switching is always removed from a lead: a
+	// pooled worktree is leased through worktree.acquire.
+	if got, _ := flagValue(plain, "--disallowedTools"); got != "EnterWorktree,ExitWorktree" {
+		t.Fatalf("--disallowedTools = %q, want only the native worktree tools: %v", got, plain)
+	}
+	for _, absent := range []string{"--resume", "--model", "--effort", "--append-system-prompt-file"} {
 		if slices.Contains(plain, absent) {
 			t.Fatalf("a new lead session with no choices carries no %s: %v", absent, plain)
 		}

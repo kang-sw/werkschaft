@@ -221,6 +221,10 @@ func claudeLeadArgs(spec StartSpec) ([]string, error) {
 // (testdata/claude-2.1.330-native-process-tools.jsonl).
 var claudeNativeProcessTools = []string{"Bash", "PowerShell", "Monitor", "TaskStop", "BashOutput", "KillShell"}
 
+// claudeNativeWorktreeTools are Claude Code's own git worktree tools, which
+// a hosted lead's launch removes (claudeRemovedTools).
+var claudeNativeWorktreeTools = []string{"EnterWorktree", "ExitWorktree"}
+
 // claudeRemovedTools are the built-in tools spec's launch removes with
 // --disallowedTools, over a worker's --tools and a lead's own settings.
 // The variadic option receives the list as one comma-separated value.
@@ -231,6 +235,13 @@ func claudeRemovedTools(spec StartSpec) []string {
 	}
 	if spec.ExecCutover {
 		removed = append(removed, claudeNativeProcessTools...)
+	}
+	if spec.Lead != nil {
+		// A hosted lead takes a separate checkout from the ws worktree pool
+		// (worktree.acquire), which tracks and releases it; Claude's own
+		// worktree tools would create one outside the pool. A worker's
+		// --tools never lists them.
+		removed = append(removed, claudeNativeWorktreeTools...)
 	}
 	if spec.Lead == nil && !spec.Profile.Skills {
 		// The slash-command switch disables native /compact. Deny model
@@ -497,7 +508,10 @@ func claudeInitShape(init claudeInit, spec StartSpec) []CapabilityItem {
 			}
 		}
 		for _, name := range removed {
-			if listed[name] {
+			// The worktree tools are a lead guard, not a graded removal: a
+			// lead launched before the guard and rejoined after still lists
+			// them, which must not demote tool or subagent removal.
+			if listed[name] && !slices.Contains(claudeNativeWorktreeTools, name) {
 				tools = false
 			}
 		}

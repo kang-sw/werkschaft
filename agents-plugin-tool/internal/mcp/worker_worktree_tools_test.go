@@ -107,12 +107,34 @@ func TestAgentWorkerToolsUseBoundWorktree(t *testing.T) {
 				if !strings.Contains(got, "tool not available") {
 					t.Fatalf("worker gained git.merge: %s", got)
 				}
+				// The agent allowlist carries the pooled worktree lease tools,
+				// and a delegate key reaches them (the handler then asks for
+				// base and profile); worktree.remove and worktree.list stay
+				// lead-only, and a leaf key never reaches either lease tool.
+				for _, tool := range []string{"worktree.acquire", "worktree.release"} {
+					if entry := toolEntryTextByName(t, list, tool); entry == "" {
+						t.Fatalf("%s not registered in %s", tool, profile.name)
+					}
+					got = callToolOnce(t, server, 6, tool, map[string]any{"session_key": key})
+					if strings.Contains(got, "tool not available") {
+						t.Fatalf("%s key refused %s: %s", scope, tool, got)
+					}
+				}
 				if scope == roleDelegate {
-					// Even an allowlist cannot confer lead-scoped lease authority.
-					t.Setenv(envAllowedTools, strings.Join(append(append([]string{}, profile.tools...), "worktree.acquire"), ","))
-					got = callToolOnce(t, server, 6, "worktree.acquire", map[string]any{"session_key": key})
-					if !strings.Contains(got, "tool not available") {
-						t.Fatalf("allowlist bypassed delegate scope: %s", got)
+					t.Setenv(envAllowedTools, strings.Join(append(append([]string{}, profile.tools...), "worktree.remove", "worktree.list"), ","))
+					for _, tool := range []string{"worktree.remove", "worktree.list"} {
+						if got = callToolOnce(t, server, 8, tool, map[string]any{"session_key": key}); !strings.Contains(got, "tool not available") {
+							t.Fatalf("allowlist bypassed delegate scope for %s: %s", tool, got)
+						}
+					}
+					leaf, err := server.sessions.mint(bound, roleLeaf, parent)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, tool := range []string{"worktree.acquire", "worktree.release"} {
+						if got = callToolOnce(t, server, 9, tool, map[string]any{"session_key": leaf}); !strings.Contains(got, "tool not available") {
+							t.Fatalf("leaf key reached %s: %s", tool, got)
+						}
 					}
 				}
 				if body, err := os.ReadFile(filepath.Join(original, path)); err != nil || string(body) != "---\ntitle: Wrong checkout\n" {

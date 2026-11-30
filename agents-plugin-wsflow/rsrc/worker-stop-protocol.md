@@ -59,6 +59,10 @@ the resolved paths plus any paths its refusal names.
   wait for the host's completion signal (no polling or repeated verification).
   Do not restore checkout `HEAD` on exit; the lead checks branch state before
   its own writes.
+- Never run a raw `git worktree add`. A separate checkout comes from
+  `{{.McpNamespace}}/worktree.acquire`; release it with
+  `{{.McpNamespace}}/worktree.release` when done, or keep it and name its path
+  in your report when work continues there.
 
 ## Lifecycle
 

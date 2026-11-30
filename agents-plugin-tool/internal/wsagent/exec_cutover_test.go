@@ -83,14 +83,14 @@ func TestClaudeExecCutoverRemovesTheNativeProcessTools(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task" {
+	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,EnterWorktree,ExitWorktree" {
 		t.Fatalf("a lead outside the cutover removes %q", got)
 	}
 	lead.ExecCutover = true
 	if args, err = claudeArgs(lead); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,Bash,PowerShell,Monitor,TaskStop,BashOutput,KillShell" {
+	if got, _ := flagValue(args, "--disallowedTools"); got != "Agent,Task,Bash,PowerShell,Monitor,TaskStop,BashOutput,KillShell,EnterWorktree,ExitWorktree" {
 		t.Fatalf("a cutover lead removes %q", got)
 	}
 
