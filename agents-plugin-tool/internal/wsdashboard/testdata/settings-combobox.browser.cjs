@@ -356,6 +356,19 @@ const CHOICES = {
     await bundleModelInp.press('Escape');
     assert.equal(await dlgPopup.count(), 0);
     assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, inspector stays open');
+    await bundleModelInp.fill('clson46');
+    assert.deepEqual(await dlgPopup.locator('.scb-opt-id').allTextContents(), ['claude-sonnet-4-6']);
+    await dlgPopup.locator('.scb-opt').click();
+    const routingSave = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
+    await frame().locator('[data-tier-routing] .dock .tr-save').click();
+    assert.equal((await routingSave).status(), 200);
+    const persisted = await page.request.get(new URL('/api/config/tier-routing?scope=global', page.url()).href);
+    assert.equal(persisted.status(), 200);
+    const stored = (await persisted.json()).stored.bundles['deep-design'];
+    assert.equal(stored.model, 'claude-sonnet-4-6');
+    assert.equal(stored.harness, 'claude');
+    assert.equal(stored.slots, undefined);
+    await bundleModelInp.waitFor();
 
     // A new bundle starts with four caller defaults. Assign Large and select a model from Codex.
     await modal.locator('.close').click();

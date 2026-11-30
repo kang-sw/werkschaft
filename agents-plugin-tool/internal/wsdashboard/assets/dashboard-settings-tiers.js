@@ -50,11 +50,11 @@
 
   function render(ctx) {
     const editable = !!ctx.editable;
-    const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null }; };
+    const blank = function () { return { saved: null, revision: "", cur: null, undo: [], label: "", base: null, notice: "" }; };
     const S = {
       scope: ctx.scope === "project" ? "project" : "global", harness: storedCaller(), view: null, loading: true, loadError: "",
       scopes: { global: blank(), project: blank() }, hover: null, selected: null, bundleDraft: null, drag: null,
-      seq: 0, cseq: 0, saving: false, switching: false, groupInput: false, flash: "", notice: "", late: false
+      seq: 0, cseq: 0, saving: false, switching: false, groupInput: false, flash: "", late: false
     };
     const sc = () => S.scopes[S.scope];
     const card = el("section", "sgroup tr-card");
@@ -103,9 +103,18 @@
       s.label = u.label;
       refresh();
     }
-    function discard() {
+    async function discard() {
       const s = sc();
-      if (S.saving || S.switching || !dirty(S.scope)) return;
+      if (S.saving || S.switching || (!s.notice && !dirty(S.scope))) return;
+      if (s.notice) {
+        S.saving = true;
+        renderDock();
+        try { await loadScope(S.scope, true); }
+        catch (error) { toast(error.message, "bad"); }
+        S.saving = false;
+        await refresh();
+        return;
+      }
       s.undo.push({ cur: M.clone(s.cur), label: s.label });
       s.cur = M.clone(s.saved);
       s.label = "";
@@ -148,6 +157,7 @@
         s.cur = M.clone(s.saved);
         s.undo = [];
         s.label = "";
+        s.notice = "";
       }
       S.harness = result.json.harness;
       return result.json;
@@ -206,7 +216,7 @@
     }
     async function save(rename) {
       const s = sc();
-      if (S.saving || !editable) return;
+      if (S.saving || S.switching || !editable) return;
       S.saving = true;
       renderDock();
       const scope = S.scope, value = M.norm(s.cur);
@@ -214,23 +224,25 @@
       if (value !== null) request.value = value;
       if (rename) request.bundle_rename = rename;
       const result = await call("/api/config/" + (value === null ? "reset" : "set"), request);
-      S.saving = false;
       if (!result.ok) {
         const why = failText(result);
         toast(why, "bad");
         if (result.code === "stale_revision") {
-          S.notice = why;
-          try { await loadScope(scope, false); s.revision = s.base.revision || ""; s.saved = s.base.stored || null; } catch (error) { /* the next refresh reports it */ }
-          toast(tr("js.settings.tier_routing.toast.stale", s.revision), "warn");
-          await refresh();
-        } else renderAll();
+          s.notice = why;
+          // The draft and its revision stay paired until Discard loads a fresh value.
+          let latest;
+          try { latest = await loadScope(scope, false); } catch (error) { /* keep the refusal and original revision */ }
+          if (latest) toast(tr("js.settings.tier_routing.toast.stale", latest.revision), "warn");
+        }
+        S.saving = false;
+        await refresh();
         return;
       }
-      S.notice = "";
       if (ctx.onSaved) ctx.onSaved(result.json, scope);
       // The other scope's description depends on this one (a project inherits
       // the global graph, the global view notes a project override): reread both.
       try { await Promise.all([loadScope(scope, true), loadScope(scope === "global" ? "project" : "global", false)]); } catch (error) { /* shown on the next load */ }
+      S.saving = false;
       if (rename) S.selected = { type: "bundle", name: rename.to };
       const left = result.json.project_references_left || [];
       if (left.length) toast(tr("js.settings.tier_routing.matrix.rename_left", left.map(function (ref) { return (ref.node || "bare") + ":" + ref.selector; }).join(", ")), "warn");
@@ -509,7 +521,7 @@
         return;
       }
       const view = S.view, wrap = el("div", "stage-wrap" + (S.selected ? " has-insp" : "")), main = el("div", "main");
-      if (S.notice) main.append(note(S.notice, "bad", "alert"));
+      if (sc().notice) main.append(note(sc().notice, "bad", "alert"));
       if (S.scope === "project" && view.inherits && M.norm(sc().cur) === null) main.append(note(tr("js.settings.tier_routing.inherit_note"), "info", "status"));
       if (view.collisions && view.collisions.length) main.append(note(tr("js.settings.tier_routing.collisions") + " " + view.collisions.join("; "), "", "status"));
       if (S.scope === "project" && view.bare) main.append(G.bareCard(host));
@@ -568,7 +580,7 @@
         const undoBtn = btn("btn ghost tr-undo", tr("js.settings.tier_routing.dock.undo") + (s.undo.length ? " (" + s.undo.length + ")" : ""), undo, tr("js.settings.tier_routing.dock.undo_hint"));
         undoBtn.disabled = !s.undo.length;
         const discardBtn = btn("btn ghost tr-discard", tr("js.settings.tier_routing.dock.discard"), discard, tr("js.settings.tier_routing.dock.discard_hint"));
-        discardBtn.disabled = !changed;
+        discardBtn.disabled = S.saving || (!changed && !s.notice);
         const saveBtn = btn("btn pri tr-save", S.saving ? tr("js.settings.tier_routing.dock.saving") : tr("js.settings.tier_routing.save"), function () { save(); });
         saveBtn.disabled = !changed || S.saving || !!(S.view && S.view.error);
         if (S.view && S.view.error && changed) saveBtn.title = tr("js.settings.tier_routing.dock.invalid_hint");

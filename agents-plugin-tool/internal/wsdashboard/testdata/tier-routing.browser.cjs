@@ -418,11 +418,32 @@ const plain = value => JSON.parse(JSON.stringify(value));
     // loaded Project references remain visible as dangling pointers.
     await setScope('global');
     await bundle('cost-saver').click();
-    const rename = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
-    await panel.locator('.bm-meta-bar input').fill('budget-mix');
-    await panel.locator('.bm-meta-bar').getByRole('button', { name: 'Rename bundle', exact: true }).click();
-    const renamed = await rename;
+    const globalBeforeRename = await view('global');
+    const concurrent = plain(globalBeforeRename.stored);
+    concurrent.bundles['opus-max'].effort = 'medium';
+    const otherWrite = await page.request.post(origin + '/api/config/set', {
+      headers: { Origin: origin },
+      data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: globalBeforeRename.revision, value: concurrent }
+    });
+    assert.equal(otherWrite.status(), 200, await otherWrite.text());
+    async function renameBudget() {
+      const reply = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
+      await panel.locator('.bm-meta-bar input').fill('budget-mix');
+      await panel.locator('.bm-meta-bar').getByRole('button', { name: 'Rename bundle', exact: true }).click();
+      return reply;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await renameBudget();
+      assert.equal(refused.status(), 409, await refused.text());
+      assert.equal(refused.request().postDataJSON().revision, globalBeforeRename.revision);
+      await card.locator('.note[role=alert]').waitFor();
+    }
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
+    await card.locator('.tr-discard').click();
+    await card.locator('.note[role=alert]').waitFor({ state: 'hidden' });
+    const renamed = await renameBudget();
     assert.equal(renamed.status(), 200, await renamed.text());
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
     assert.equal((await renamed.json()).project_references_left.length, 2);
     await bundle('budget-mix').waitFor();
     assert.equal((await view('global')).stored.nodes['budget-review']['*'], 'budget-mix:*');
