@@ -881,6 +881,7 @@ func (c *conv) kickInput() {
 		c.startModelWait(sentAt)
 	}
 	c.sendRetried = false
+	c.acpRecoveryRetried = false
 	c.mu.Lock()
 	for send := range c.deliverySenders {
 		if send <= mark {

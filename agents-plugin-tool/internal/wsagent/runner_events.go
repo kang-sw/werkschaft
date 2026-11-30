@@ -130,6 +130,9 @@ func (c *conv) handle(ev Event) {
 		if quiet {
 			return
 		}
+		if c.handleACPDeadSession(ev.Fatal) {
+			return
+		}
 		if c.replaying && c.rec.Parent != nil {
 			c.processExited()
 			return
@@ -376,6 +379,7 @@ func (c *conv) beginTurn(quiet bool) {
 	if c.turn {
 		return
 	}
+	c.acpRecoveryRetried = false
 	c.stopIdle()
 	c.stopBgGrace()
 	c.setStatus(func() {
@@ -1147,6 +1151,7 @@ func (c *conv) stopProcess(reason string) {
 	}
 	proc := c.proc
 	c.events = nil
+	c.rememberDeadACP(proc)
 	_ = proc.Close()
 	c.setStatus(func() { c.proc = nil })
 	c.releaseHolder(proc)

@@ -213,7 +213,7 @@ func (c *conv) replayDone(lost bool) {
 		c.reconcileWorkerCompactionReplay()
 	}
 	if !c.rec.Lead && c.rec.Parent != nil {
-		if lost && c.rec.TurnOpen {
+		if lost && c.rec.TurnOpen && deadACPFailure(c.proc) == nil {
 			c.wrapHold = true
 			c.setStatus(func() { c.turn = true })
 			c.probeWorkerRecovery()
@@ -232,12 +232,15 @@ func (c *conv) replayDone(lost bool) {
 	if lost {
 		if boundary {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: records of holder %s left its ring before this daemon replayed them; the turn state is the one the records after them show\n", c.rec.ReplyID, c.rec.HolderID)
-		} else {
+		} else if deadACPFailure(c.proc) == nil {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: records of holder %s left its ring before this daemon replayed them, with no turn boundary after them; the turn is taken as running and nothing is submitted until the harness ends one\n", c.rec.ReplyID, c.rec.HolderID)
 			c.wrapHold = true
 			c.beginTurn(false)
 			c.probeWrapHold()
 		}
+	}
+	if c.recoverACPAfterReplay() {
+		return
 	}
 	// A replay gap may have hidden an in-flight tool or approval.
 	if !lost && (c.rec.Parent == nil || c.rec.TurnOpen) {

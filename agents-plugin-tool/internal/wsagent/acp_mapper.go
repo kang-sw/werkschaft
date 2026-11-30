@@ -32,9 +32,10 @@ type acpMapper struct {
 	// d is the harness dialect; its hooks never lock or call back in.
 	d acpDialect
 
-	sessionID string
-	curMode   string
-	version   string
+	sessionID   string
+	deadSession *acpDeadSessionError
+	curMode     string
+	version     string
 	// options are the config options the session offers now, by id, with
 	// the values each takes.
 	options map[string][]string
@@ -52,6 +53,8 @@ type acpMapper struct {
 	// outstanding tracks this daemon's prompt IDs. inTurn spans first
 	// content through the prompt response or the unsolicited wakeup timer.
 	outstanding     map[string]bool
+	recoveryText    map[string]string
+	recoveryOrder   []string
 	steerText       map[string]string
 	steerOrder      []string
 	recoveredSteers []string
@@ -290,6 +293,11 @@ func (m *acpMapper) promptSent(id string) { m.promptSentText(id, "") }
 
 func (m *acpMapper) promptSentText(id, text string) {
 	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.promptSentTextLocked(id, text)
+}
+
+func (m *acpMapper) promptSentTextLocked(id, text string) {
 	if m.unsolicitedTurn {
 		m.rate.dropUntracked()
 	}
@@ -302,10 +310,19 @@ func (m *acpMapper) promptSentText(id, text string) {
 	if len(m.outstanding) > 0 {
 		m.steerText[id] = text
 		m.steerOrder = append(m.steerOrder, id)
+	} else {
+		m.recoveryText = nil
+		m.recoveryOrder = nil
+	}
+	if text != "" {
+		if m.recoveryText == nil {
+			m.recoveryText = map[string]string{}
+		}
+		m.recoveryText[id] = text
+		m.recoveryOrder = append(m.recoveryOrder, id)
 	}
 	m.outstanding[id] = true
 	m.rate.promptSent(id)
-	m.mu.Unlock()
 }
 
 // beginCompactionSteer atomically verifies that an ACP prompt is still open
@@ -317,6 +334,10 @@ func (m *acpMapper) promptSentText(id, text string) {
 func (m *acpMapper) beginCompactionSteer(id string) (sid string, active bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.beginCompactionSteerLocked(id)
+}
+
+func (m *acpMapper) beginCompactionSteerLocked(id string) (sid string, active bool) {
 	sid = m.sessionID
 	if sid == "" || (len(m.outstanding) == 0 && m.reattachedPromptAfter == nil) {
 		return sid, false
@@ -332,6 +353,10 @@ func (m *acpMapper) beginCompactionSteer(id string) (sid string, active bool) {
 
 func (m *acpMapper) promptDropped(id string) {
 	m.mu.Lock()
+	delete(m.recoveryText, id)
+	if m.deadSession != nil {
+		delete(m.deadSession.inputs, id)
+	}
 	delete(m.outstanding, id)
 	delete(m.steerText, id)
 	m.steerOrder = slices.DeleteFunc(m.steerOrder, func(steerID string) bool { return steerID == id })
@@ -492,6 +517,28 @@ func (m *acpMapper) response(msg acpMessage, replies lineReplies, now int64, seq
 	kind, ok := acpIDKind(id)
 	if !ok {
 		return nil
+	}
+	if msg.Error != nil && acpDeadSessionRPC(msg.Error.Code, msg.Error.Message) && kind != acpKindClose && (m.sessionID != "" || kind == acpKindResume) {
+		// Invalidate before answering a control waiter or emitting any events:
+		// concurrent sends must never pick this binding up again. Fatal makes
+		// streamProcess kill even a wrapper that survives its inner session.
+		m.sessionID = ""
+		_, replayed := replies.(silentReplies)
+		// A lead has no persisted prompt boundary. A response beyond the replay
+		// cursor still proves it accepted a prompt; the runner also checks that
+		// replay did not already complete that logical turn before recovering.
+		promptOpen := kind == acpKindPrompt && (m.outstanding[id] || m.inTurn || !replayed || (m.reattachedPromptAfter != nil && seq > *m.reattachedPromptAfter))
+		failure := &acpDeadSessionError{message: m.d.label() + ": " + msg.Error.Message, promptOpen: promptOpen, replayed: replayed, mapper: m, inputs: m.recoveryText, inputOrder: m.recoveryOrder, recovered: m.recoveredSteers}
+		m.deadSession = failure
+		if kind != acpKindPrompt {
+			replies.answer(id, controlAnswer{err: failure.Error(), errVal: failure})
+		}
+		clear(m.outstanding)
+		out := m.endTurn(msg, now)
+		if _, replaying := replies.(silentReplies); !replaying {
+			out[len(out)-1] = Event{Fatal: failure}
+		}
+		return out
 	}
 	if kind == acpKindPrompt {
 		_, replaying := replies.(silentReplies)
