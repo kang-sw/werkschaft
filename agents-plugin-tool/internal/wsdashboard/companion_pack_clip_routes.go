@@ -3,6 +3,7 @@ package wsdashboard
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -31,6 +32,8 @@ const (
 
 func (d *Daemon) registerCompanionClipRoutes(mux *http.ServeMux) {
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips/{name}", d.handleCompanionClip)
+	mux.HandleFunc(companionPacksRoute+"/{id}/clips-v2/{name}", d.handleCompanionClipV2)
+	mux.HandleFunc(companionClipV2StdRoute, serveCompanionClipV2Std)
 	// A literal segment is more specific than {name}; keys never hold "-".
 	mux.HandleFunc(companionPacksRoute+"/{id}/clips/import-vrma", d.handleCompanionClipImport)
 	mux.HandleFunc(companionPacksRoute+"/{id}/calibration", d.handleCompanionCalibration)
@@ -70,6 +73,8 @@ type companionClipChange struct {
 	write    string
 	data     []byte
 	remove   []string
+	v2       *companionClipV2Mutation
+	v1Key    string
 }
 
 type companionClipResult struct {
@@ -420,7 +425,10 @@ func planCompanionClipPut(key string, body []byte) (func(*companionPack) (*compa
 		}
 	}
 	return func(pack *companionPack) (*companionClipChange, error) {
-		change := &companionClipChange{}
+		if pack.catalog.v2.owns(key) {
+			return nil, companionClipRefuse(http.StatusConflict, "clip key %s already exists in clips-v2", key)
+		}
+		change := &companionClipChange{v1Key: key}
 		if data != nil {
 			if old, ok := pack.clips[entry.File]; !ok || !bytes.Equal(old, data) {
 				change.write, change.data = entry.File, data
@@ -457,29 +465,8 @@ func planCompanionClipDelete(key string) func(*companionPack) (*companionClipCha
 		if err != nil {
 			return nil, err
 		}
-		if companionSentinelKey(key) {
-			sentinels, err := companionSentinelObject(obj)
-			if err != nil {
-				return nil, err
-			}
-			if _, ok := sentinels.values[key]; !ok {
-				return nil, companionClipRefuse(http.StatusNotFound, "clip key not found")
-			}
-			sentinels.set(key, nil)
-			obj.set("sentinels", sentinels.encode("  "))
-		} else {
-			items, err := companionActionItems(obj)
-			if err != nil {
-				return nil, err
-			}
-			idx := companionActionIndices(items, key)
-			if len(idx) == 0 {
-				return nil, companionClipRefuse(http.StatusNotFound, "clip key not found")
-			}
-			// Every element with the key goes, so a shadowed duplicate
-			// cannot become live pointing at the unlinked files.
-			items = companionActionsWithout(items, idx)
-			obj.set("actions", companionEncodeArray(items, "  "))
+		if err := companionDropClipEntry(obj, key); err != nil {
+			return nil, err
 		}
 		return &companionClipChange{
 			manifest: companionEncodeManifest(obj),
@@ -488,8 +475,39 @@ func planCompanionClipDelete(key string) func(*companionPack) (*companionClipCha
 	}
 }
 
+func companionDropClipEntry(obj *companionOrderedObject, key string) error {
+	if companionSentinelKey(key) {
+		sentinels, err := companionSentinelObject(obj)
+		if err != nil {
+			return err
+		}
+		if _, ok := sentinels.values[key]; !ok {
+			return companionClipRefuse(http.StatusNotFound, "clip key not found")
+		}
+		sentinels.set(key, nil)
+		obj.set("sentinels", sentinels.encode("  "))
+	} else {
+		items, err := companionActionItems(obj)
+		if err != nil {
+			return err
+		}
+		idx := companionActionIndices(items, key)
+		if len(idx) == 0 {
+			return companionClipRefuse(http.StatusNotFound, "clip key not found")
+		}
+		// Every element with the key goes, so a shadowed duplicate
+		// cannot become live pointing at the unlinked files.
+		items = companionActionsWithout(items, idx)
+		obj.set("actions", companionEncodeArray(items, "  "))
+	}
+	return nil
+}
+
 func planCompanionClipImport(key string, data []byte, replace, expose, sentinel bool) func(*companionPack) (*companionClipChange, error) {
 	return func(pack *companionPack) (*companionClipChange, error) {
+		if pack.catalog.v2.owns(key) {
+			return nil, companionClipRefuse(http.StatusConflict, "clip key %s already exists in clips-v2", key)
+		}
 		isSentinel := companionSentinelKey(key)
 		switch {
 		case isSentinel && !sentinel:
@@ -552,7 +570,7 @@ func planCompanionClipImport(key string, data []byte, replace, expose, sentinel 
 				}
 			}
 		}
-		change := &companionClipChange{}
+		change := &companionClipChange{v1Key: key}
 		if prev, ok := pack.clips[file]; !ok || !bytes.Equal(prev, data) {
 			change.write, change.data = file, data
 		}
@@ -593,8 +611,8 @@ func planCompanionCalibration(body []byte) func(*companionPack) (*companionClipC
 // --- store write path ---
 
 // editPack applies one authoring write to a loaded, authorable VRM pack.
-// File operations are traced through fsop; a single-clip save stays within
-// the 16-operation budget and lists no directory.
+// File operations are traced through fsop. A legacy save probes the v2
+// namespace once to catch a key written to disk after the last scan.
 func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, plan func(*companionPack) (*companionClipChange, error)) (companionClipResult, error) {
 	var result companionClipResult
 	if !companionPackID.MatchString(id) || id == "auto" {
@@ -628,7 +646,8 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	if err != nil {
 		return result, err
 	}
-	if change.manifest == nil && change.write == "" && len(change.remove) == 0 {
+	noChange := change.manifest == nil && change.write == "" && len(change.remove) == 0
+	if noChange && change.v2 == nil {
 		result.Pack = pack.info
 		return result, nil
 	}
@@ -672,9 +691,19 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	}
 	// The next pack is built from memory before any file is touched, so a
 	// rebuild failure leaves both the disk and the snapshot unchanged.
-	next, err := rebuildCompanionPack(pack, manifest, clips, companionCacheCap-others)
-	if err != nil {
-		return result, companionClipRefuse(http.StatusConflict, "the change would not validate: %s", err)
+	var next *companionPack
+	build := func(readMissing func(string, int) ([]byte, error)) error {
+		var err error
+		next, err = rebuildCompanionPack(pack, manifest, clips, companionCacheCap-others, change.v2, readMissing)
+		if err != nil {
+			return companionClipRefuse(http.StatusConflict, "the change would not validate: %s", err)
+		}
+		return checkCompanionClipV2Rebuild(pack, next, change.v2)
+	}
+	if change.v2 == nil {
+		if err := build(nil); err != nil {
+			return result, err
+		}
 	}
 
 	s.fsop("open")
@@ -697,9 +726,65 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	// Rewritten files keep pack.json's mode (a 0600 pack stays private).
 	perm |= 0o600
 
+	if change.v1Key != "" {
+		v2Dir, err := s.openNamedClipsDir(dir, companionClipsV2DirName, false)
+		if err != nil {
+			return result, err
+		}
+		if v2Dir != nil {
+			defer v2Dir.Close()
+			disk := companionClipV2Disk{store: s}
+			if err := disk.requireAbsent(v2Dir, change.v1Key+companionClipV2Ext); err != nil {
+				return result, err
+			}
+		}
+	}
+
 	var clipsDir *os.File
-	if change.write != "" || len(change.remove) > 0 {
-		clipsDir, err = s.openClipsDir(dir, change.write != "")
+	var previousV2 []byte
+	var hadV2 bool
+	dirName := companionClipsDirName
+	if change.v2 != nil {
+		dirName = companionClipsV2DirName
+		clipsDir, err = s.openNamedClipsDir(dir, dirName, false)
+		if err != nil {
+			return result, err
+		}
+		if clipsDir != nil {
+			defer clipsDir.Close()
+		}
+		disk := companionClipV2Disk{store: s, packDir: dir, v2Dir: clipsDir, current: map[string][]byte{}}
+		defer func() {
+			if disk.v1Dir != nil {
+				_ = disk.v1Dir.Close()
+			}
+		}()
+		if err := disk.checkTarget(pack, *change.v2); err != nil {
+			return result, err
+		}
+		if err := build(disk.read); err != nil {
+			return result, err
+		}
+		if err := disk.checkDependencies(pack, next, companionClipV2File(change.v2.key)); err != nil {
+			return result, err
+		}
+		previousV2, hadV2 = disk.current[companionClipV2File(change.v2.key)]
+		if noChange {
+			result.Pack = pack.info
+			return result, nil
+		}
+		if clipsDir == nil && change.write != "" {
+			clipsDir, err = s.openNamedClipsDir(dir, dirName, true)
+			if err != nil {
+				return result, err
+			}
+			defer clipsDir.Close()
+			if err := disk.requireAbsent(clipsDir, change.v2.key+companionClipV2Ext); err != nil {
+				return result, err
+			}
+		}
+	} else if change.write != "" || len(change.remove) > 0 {
+		clipsDir, err = s.openNamedClipsDir(dir, dirName, change.write != "")
 		if err != nil {
 			return result, err
 		}
@@ -707,7 +792,12 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 			defer clipsDir.Close()
 		}
 	}
-	base := func(name string) string { return strings.TrimPrefix(name, companionClipsDirName+"/") }
+	base := func(name string) string { return strings.TrimPrefix(name, dirName+"/") }
+	if change.v2 != nil && change.v2.delete && hadV2 {
+		if err := s.removeAt(clipsDir, base(change.remove[0])); err != nil {
+			return result, companionClipRefuse(http.StatusInternalServerError, "cannot remove the v2 clip file")
+		}
+	}
 	if change.write != "" {
 		if err := s.writeFileAt(clipsDir, base(change.write), change.data, perm); err != nil {
 			return result, companionClipRefuse(http.StatusInternalServerError, "cannot write the clip file")
@@ -716,7 +806,18 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	if change.manifest != nil {
 		if err := s.writeFileAt(dir, companionManifestName, change.manifest, perm); err != nil {
 			msg := "cannot write pack.json; the change was rolled back"
-			if change.write != "" {
+			if change.v2 != nil {
+				var restoreErr error
+				switch {
+				case hadV2:
+					restoreErr = s.writeFileAt(clipsDir, change.v2.key+companionClipV2Ext, previousV2, perm)
+				case change.write != "":
+					restoreErr = s.removeAt(clipsDir, base(change.write))
+				}
+				if restoreErr != nil {
+					msg = "cannot write pack.json or restore the previous v2 clip; reload the pack"
+				}
+			} else if change.write != "" {
 				// Put the previous clip back (its bytes are in memory), or
 				// remove the new one, so the pack on disk matches the
 				// snapshot. A previous copy that never loaded (invalid or
@@ -732,7 +833,7 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 		}
 	}
 	for _, name := range change.remove {
-		if clipsDir == nil {
+		if clipsDir == nil || change.v2 != nil {
 			break
 		}
 		if err := s.removeAt(clipsDir, base(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -745,24 +846,24 @@ func (s *CompanionPackStore) editPack(opts wsconfig.Options, id, rev string, pla
 	return result, nil
 }
 
-// openClipsDir pins clips/ under the pack directory, creating it on the
-// first save. It returns nil, nil when clips/ is absent and create is false.
-func (s *CompanionPackStore) openClipsDir(dir *os.File, create bool) (*os.File, error) {
+// openNamedClipsDir pins the named clip namespace, creating it on the first
+// save. It returns nil, nil for an absent directory when create is false.
+func (s *CompanionPackStore) openNamedClipsDir(dir *os.File, name string, create bool) (*os.File, error) {
 	s.fsop("open")
-	clipsDir, err := openCompanionDirAt(dir, companionClipsDirName)
+	clipsDir, err := openCompanionDirAt(dir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		if !create {
 			return nil, nil
 		}
 		s.fsop("mkdir")
-		if err := mkdirCompanionAt(dir, companionClipsDirName); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := mkdirCompanionAt(dir, name); err != nil && !errors.Is(err, fs.ErrExist) {
 			return nil, companionClipRefuse(http.StatusInternalServerError, "cannot create the clips directory")
 		}
 		s.fsop("open")
-		clipsDir, err = openCompanionDirAt(dir, companionClipsDirName)
+		clipsDir, err = openCompanionDirAt(dir, name)
 	}
 	if err != nil {
-		return nil, companionClipRefuse(http.StatusConflict, "the pack's clips folder must be a plain directory")
+		return nil, companionClipRefuse(http.StatusConflict, "the pack's %s folder must be a plain directory", name)
 	}
 	return clipsDir, nil
 }
@@ -821,7 +922,7 @@ func (s *CompanionPackStore) removeAt(dir *os.File, name string) error {
 
 // rebuildCompanionPack builds the updated pack from bytes already in memory:
 // the shared flat assets, the new manifest and the new clip set.
-func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string][]byte, budget int) (*companionPack, error) {
+func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string][]byte, budget int, v2 *companionClipV2Mutation, readMissing func(string, int) ([]byte, error)) (*companionPack, error) {
 	obj, err := parseCompanionObject(manifest)
 	if err != nil {
 		return nil, err
@@ -852,6 +953,45 @@ func rebuildCompanionPack(old *companionPack, manifest []byte, clips map[string]
 		}
 		return data, nil
 	})
+	if len(old.catalog.v2.digests) > 0 {
+		next.catalog.v2.digests = make(map[string][sha256.Size]byte, len(old.catalog.v2.digests))
+		for name, digest := range old.catalog.v2.digests {
+			next.catalog.v2.digests[name] = digest
+		}
+		if v2 != nil && v2.delete {
+			delete(next.catalog.v2.digests, companionClipV2File(v2.key))
+		}
+	}
+	if len(old.catalog.v2.files) > 0 || v2 != nil {
+		next.catalog.v2.files = make(map[string]bool, len(old.catalog.v2.files)+1)
+		for name := range old.catalog.v2.files {
+			next.catalog.v2.files[name] = true
+		}
+		if v2 != nil {
+			if v2.delete {
+				delete(next.catalog.v2.files, v2.key+companionClipV2Ext)
+			} else {
+				next.catalog.v2.files[v2.key+companionClipV2Ext] = true
+			}
+		}
+	}
+	if len(next.catalog.v2.declared) > 0 || len(next.catalog.v2.files) > 0 {
+		attachCompanionV2Clips(next, budget, companionClipV2Std(), func(file string, limit int) ([]byte, error) {
+			if data, ok := clips[file]; ok {
+				if len(data) > limit {
+					return nil, errCompanionFileLimit
+				}
+				return data, nil
+			}
+			if readMissing != nil {
+				if v2.delete && companionClipV2File(v2.key) == file {
+					return nil, fs.ErrNotExist
+				}
+				return readMissing(file, limit)
+			}
+			return nil, fs.ErrNotExist
+		})
+	}
 	return next, nil
 }
 

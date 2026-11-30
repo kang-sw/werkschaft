@@ -57,6 +57,9 @@ func openCompanionPackEntry(parent companionPackFile, name string, directory boo
 	err = windows.NtCreateFile(&handle, windows.GENERIC_READ|windows.SYNCHRONIZE,
 		&attrs, &status, nil, 0, companionShare, windows.FILE_OPEN, options, 0, 0)
 	runtime.KeepAlive(parent)
+	if code, ok := err.(windows.NTStatus); ok {
+		err = code.Errno()
+	}
 	if err != nil {
 		return nil, err
 	}

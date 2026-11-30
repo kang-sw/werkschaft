@@ -209,7 +209,7 @@ func TestCompanionPackSourceRoutesZip(t *testing.T) {
 	t.Logf("one source install (1 pack, 1 raster, cached zip): installer %v, scan opens %d", installOps, installOpens)
 	// The download stays in memory, so a source install touches the disk
 	// exactly as a local import does.
-	if installOps["create"] != 3 || installOps["write"] != 3 || installOps["rename"] != 1 || installOpens != 5 {
+	if installOps["create"] != 3 || installOps["write"] != 3 || installOps["rename"] != 1 || installOpens != 6 {
 		t.Fatalf("source install ops: %v, scan opens %d", installOps, installOpens)
 	}
 

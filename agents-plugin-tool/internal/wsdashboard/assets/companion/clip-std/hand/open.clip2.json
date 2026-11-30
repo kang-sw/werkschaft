@@ -1,0 +1,10 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "open",
+  "mask": "hands",
+  "dur": 1,
+  "steps": [
+    ["at", 0],
+    ["bone", "leftIndexProximal", 0, 0, 0]
+  ]
+}
