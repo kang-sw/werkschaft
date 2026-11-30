@@ -1777,7 +1777,6 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`.ws-companion[data-dock="rail-slot"] .ws-companion-hit,`,
 		`.ws-companion[data-dock="rail-slot"] .ws-companion-character {`,
 		`.ws-companion[data-dock="rail-slot"] .ws-companion-vrm-canvas-wrap`,
-		`filter: var(--companion-drop);`,
 		// The body and laptop hit-zone set pointer-events: auto themselves, so
 		// the modal scrim must name them to keep them off the pointer.
 		`:root[data-shell][data-fdim] .ws-companion-character,`,
@@ -1785,6 +1784,21 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 	} {
 		if !strings.Contains(compText, want) {
 			t.Errorf("dashboard-companion.css missing %q", want)
+		}
+	}
+	const wrapSelector = `.ws-companion[data-dock="rail-slot"] .ws-companion-vrm-canvas-wrap`
+	if wrapStart := strings.Index(compText, wrapSelector); wrapStart >= 0 {
+		wrapTail := compText[wrapStart:]
+		wrapEnd := strings.IndexByte(wrapTail, '}')
+		if wrapEnd < 0 {
+			t.Fatalf("unterminated %s rule in dashboard-companion.css", wrapSelector)
+		}
+		wrapRule := wrapTail[:wrapEnd+1]
+		if !strings.Contains(wrapRule, `pointer-events: none;`) {
+			t.Errorf("%s rule missing pointer-events: none;: %s", wrapSelector, wrapRule)
+		}
+		if strings.Contains(wrapRule, `filter: var(--companion-drop)`) || strings.Contains(wrapRule, `filter:`) {
+			t.Errorf("%s rule must not apply filter (including filter: var(--companion-drop);) over the WebGL canvas: %s", wrapSelector, wrapRule)
 		}
 	}
 }
