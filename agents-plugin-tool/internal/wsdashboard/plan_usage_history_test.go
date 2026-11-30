@@ -38,7 +38,7 @@ func TestPlanUsageHistoryPruneBoundsAndOrdering(t *testing.T) {
 	cutoff := now - planUsageHistoryAge.Milliseconds()
 	exact, old := historySample(cutoff, 1), historySample(cutoff-1, 2)
 	records := []planUsageHistoryRecord{historyRecord(exact), historyRecord(old)}
-	for i := 0; i < 5002; i++ {
+	for i := 0; i < planUsageHistoryCap+2; i++ {
 		v := historySample(now-int64(i), 3)
 		// Count is per harness/kind, not per reset or source partition.
 		if i%2 == 0 {
@@ -51,11 +51,11 @@ func TestPlanUsageHistoryPruneBoundsAndOrdering(t *testing.T) {
 	other.Source = "Claude push"
 	records = append(records, historyRecord(other))
 	got := prunePlanUsageHistory(records, now)
-	if len(got) != 5001 || got[0].Sample != other {
+	if len(got) != planUsageHistoryCap+1 || got[0].Sample != other {
 		t.Fatalf("bounds or cross-harness cap: len=%d first=%+v", len(got), got[0])
 	}
-	if got[1].Sample.AsOf != now-4999 || got[len(got)-1].Sample.AsOf != now {
-		t.Fatal("did not keep newest 5000 across partitions")
+	if got[1].Sample.AsOf != now-int64(planUsageHistoryCap-1) || got[len(got)-1].Sample.AsOf != now {
+		t.Fatalf("did not keep newest %d across partitions", planUsageHistoryCap)
 	}
 	got = prunePlanUsageHistory([]planUsageHistoryRecord{historyRecord(old), historyRecord(exact)}, now)
 	if len(got) != 1 || got[0].Sample != exact {

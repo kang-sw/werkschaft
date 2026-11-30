@@ -31,6 +31,9 @@ func (c *conv) handle(ev Event) {
 	if !quiet && !c.replaying && (ev.TurnStart || ev.Live != nil || ev.ToolBoundary) {
 		c.notifyCompanionActivity()
 	}
+	if !quiet && len(ev.TokenUsages) > 0 {
+		c.emitTokenUsages(ev.TokenUsages)
+	}
 	switch {
 	case ev.LineEnd:
 		c.lineEnd(ev.Seq)
@@ -349,6 +352,36 @@ func (c *conv) handle(ev Event) {
 }
 
 // changed tells the daemon a lead's state outside its live snapshot moved
+func (c *conv) emitTokenUsages(deltas []TokenUsageDelta) {
+	fn := c.r.opts.OnTokenUsage
+	if fn == nil {
+		return
+	}
+	now := time.Now
+	if c.r.opts.Now != nil {
+		now = c.r.opts.Now
+	}
+	for _, d := range deltas {
+		if d.Harness == "" {
+			d.Harness = c.rec.Backend
+		}
+		if d.AccountKey == "" {
+			d.AccountKey = c.rec.AccountSlotID
+		}
+		if d.Model == "" {
+			d.Model = c.rec.Model
+		}
+		if d.At.IsZero() {
+			d.At = now()
+		}
+		norm, ok := normalizeTokenUsageDelta(d)
+		if !ok || norm.Harness == "" || norm.Model == "" {
+			continue
+		}
+		fn(norm)
+	}
+}
+
 // (pending approvals, the reported mode, the background task count).
 func (c *conv) changed(quiet bool) {
 	if !quiet {

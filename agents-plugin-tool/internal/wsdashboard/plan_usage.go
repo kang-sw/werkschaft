@@ -144,6 +144,12 @@ type planUsageStore struct {
 	werkBucketPending map[wsmeta.WerkModelUsageBucketKey]wsmeta.WerkModelUsageBucket
 	werkFlushTimer    *time.Timer
 	werkFlushDebounce time.Duration
+	// Per-harness, per-model 1H UTC token usage buckets retained for 35 days
+	// (RAM cache + debounced wsmeta WAL deltas). Guarded by mu.
+	tokenBuckets       map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket
+	tokenPending       map[wsmeta.HarnessTokenUsageKey]wsmeta.HarnessTokenUsageBucket
+	tokenFlushTimer    *time.Timer
+	tokenFlushDebounce time.Duration
 	// Optional credential store (*wscred.Store in production; fake in tests) for
 	// OpenRouter and OpenAI SIWC usage probes. Set before use, read-only.
 	credentials any
@@ -515,6 +521,7 @@ func (s *planUsageStore) loadFromMetaLocked(snap *wsmeta.Snapshot) {
 	s.loadHistoryFromMetaLocked(&s.codexHist, codexFiveHourHistorySpec, snap)
 	s.loadHistoryFromMetaLocked(&s.agyHist, agyHistorySpec, snap)
 	s.loadWerkUsageFromMetaLocked(snap)
+	s.loadTokenUsageFromMetaLocked(snap)
 }
 
 // beginClose marks the store closed and cancels its daemon-lifetime context so
@@ -526,6 +533,7 @@ func (s *planUsageStore) beginClose() {
 	s.mu.Lock()
 	s.closed = true
 	s.stopWerkFlushLocked()
+	s.stopTokenFlushLocked()
 	cancel := s.lifetimeCancel
 	s.mu.Unlock()
 	if cancel != nil {
@@ -549,6 +557,7 @@ func (s *planUsageStore) waitClose(ctx context.Context) {
 	case <-ctx.Done():
 	}
 	_ = s.flushWerkUsage(ctx)
+	_ = s.flushTokenUsage(ctx)
 }
 
 func (s *planUsageStore) close(ctx context.Context) {
@@ -1040,6 +1049,9 @@ func (d *Daemon) handlePlanUsage(w http.ResponseWriter, r *http.Request) {
 		}
 		if wh := d.planUsage.werkHistoryView(now); wh != nil {
 			body["werkHistory"] = wh
+		}
+		if tm := d.planUsage.tokenMatrixView(entries, now); tm != nil {
+			body["tokenMatrix"] = tm
 		}
 	}
 	_ = json.NewEncoder(w).Encode(body)

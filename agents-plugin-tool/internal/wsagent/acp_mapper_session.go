@@ -3,6 +3,7 @@ package wsagent
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -122,9 +123,22 @@ func (m *acpMapper) opened(result json.RawMessage) []Event {
 // reports for Choices.
 func (m *acpMapper) configOptions(body json.RawMessage) {
 	var r struct {
+		Models *struct {
+			CurrentModelID string `json:"currentModelId"`
+		} `json:"models"`
 		ConfigOptions []acpConfigOption `json:"configOptions"`
 	}
-	if json.Unmarshal(body, &r) != nil || r.ConfigOptions == nil {
+	if json.Unmarshal(body, &r) != nil {
+		return
+	}
+	if r.Models != nil && strings.TrimSpace(r.Models.CurrentModelID) != "" {
+		next := strings.TrimSpace(r.Models.CurrentModelID)
+		if next != m.model {
+			m.rate.clearWindow()
+		}
+		m.model = next
+	}
+	if r.ConfigOptions == nil {
 		return
 	}
 	m.options = map[string][]string{}

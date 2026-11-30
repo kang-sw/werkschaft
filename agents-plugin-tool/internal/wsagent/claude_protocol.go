@@ -112,6 +112,15 @@ type claudeMapper struct {
 	// the reply so far; the block's whole assistant line replaces it.
 	partial   strings.Builder
 	partialAt int64
+
+	// lastModelUsage tracks the cumulative per-model counters from result.modelUsage
+	// for delta computation when result.model_usage_since_last_result is absent.
+	// turnMsgOrder/turnMsgUsage track deduplicated per-message assistant usage
+	// within the active turn as a final fallback.
+	lastModelUsage map[string]claudeModelUsageEntry
+	turnMsgOrder   []string
+	turnMsgUsage   map[string]TokenUsageDelta
+	anonUsageSeq   int
 }
 
 // claudePartialEvery is the least time between two sends of the streaming
@@ -217,13 +226,21 @@ type claudeLine struct {
 	Result        string           `json:"result"`
 	Errors        []string         `json:"errors"`
 	TerminalState string           `json:"terminal_reason"`
-	TotalCostUSD  *float64         `json:"total_cost_usd"`
-	ModelUsage    map[string]struct {
-		ContextWindow int64 `json:"contextWindow"`
-	} `json:"modelUsage"`
-	CompactMetadata *struct {
+	TotalCostUSD              *float64                         `json:"total_cost_usd"`
+	ModelUsage                map[string]claudeModelUsageEntry `json:"modelUsage"`
+	ModelUsageSinceLastResult map[string]claudeModelUsageEntry `json:"model_usage_since_last_result"`
+	CompactMetadata           *struct {
 		Trigger string `json:"trigger"`
 	} `json:"compact_metadata"`
+}
+
+type claudeModelUsageEntry struct {
+	InputTokens              int64  `json:"inputTokens"`
+	OutputTokens             int64  `json:"outputTokens"`
+	CacheReadInputTokens     int64  `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens int64  `json:"cacheCreationInputTokens"`
+	CanonicalModel           string `json:"canonicalModel"`
+	ContextWindow            int64  `json:"contextWindow"`
 }
 
 // claudeRateLimit is a rate-limit report: a rate_limit_event's, or the one

@@ -765,11 +765,12 @@ func TestPlanUsageAgyHistoryAppendPruneAndGroupIsolation(t *testing.T) {
 	resetGem := now + 3*3600*1000
 	resetCG := now + 3*3600*1000
 
-	// Append stale sample (dropped), plus 5002 gemini 5h samples and 2 claude_gpt 5h samples.
-	samples := make([]planUsageSample, 0, 5005)
+	// Append stale sample (dropped), plus cap+2 gemini 5h samples and 2 claude_gpt 5h samples.
+	nGemini := planUsageHistoryCap + 2
+	samples := make([]planUsageSample, 0, nGemini+3)
 	samples = append(samples, planUsageSample{Harness: "agy", Group: "gemini", Kind: "five_hour", Source: agyUsageSource, ResetsAt: resetGem, AsOf: cutoff - 1, Percent: 1})
-	for i := 0; i < 5002; i++ {
-		samples = append(samples, planUsageSample{Harness: "agy", Group: "gemini", Kind: "five_hour", Source: agyUsageSource, ResetsAt: resetGem, AsOf: now - int64(5002-i)*1000, Percent: float64(i % 100)})
+	for i := 0; i < nGemini; i++ {
+		samples = append(samples, planUsageSample{Harness: "agy", Group: "gemini", Kind: "five_hour", Source: agyUsageSource, ResetsAt: resetGem, AsOf: now - int64(nGemini-i)*1000, Percent: float64(i % 100)})
 	}
 	samples = append(samples,
 		planUsageSample{Harness: "agy", Group: "claude_gpt", Kind: "five_hour", Source: agyUsageSource, ResetsAt: resetCG, AsOf: now - 60000, Percent: 12},
@@ -780,8 +781,8 @@ func TestPlanUsageAgyHistoryAppendPruneAndGroupIsolation(t *testing.T) {
 	s.mu.Unlock()
 
 	full := s.agyHistory(now)
-	if full.Status != "ok" || len(full.Samples) != 5002 {
-		t.Fatalf("want 5000 gemini + 2 claude_gpt samples after prune, got status=%s len=%d", full.Status, len(full.Samples))
+	if full.Status != "ok" || len(full.Samples) != planUsageHistoryCap+2 {
+		t.Fatalf("want %d gemini + 2 claude_gpt samples after prune, got status=%s len=%d", planUsageHistoryCap, full.Status, len(full.Samples))
 	}
 	// Verify plan-usage-history.json was never touched.
 	if _, err := os.Stat(filepath.Join(s.dir, planUsageHistoryCache)); !os.IsNotExist(err) {

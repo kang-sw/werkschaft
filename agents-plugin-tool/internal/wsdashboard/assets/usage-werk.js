@@ -82,7 +82,7 @@
     }
     function computePopoverLayout() {
       var g1 = hasGroup1Data(), g2 = hasGroup2Data();
-      if (!g1 && !g2) return "empty";
+      if (!g1 && !g2) return hasTokenMatrixData() ? "matrix-only" : "empty";
       return (g1 && g2) ? (currentViewportW() >= 1240 ? "wide" : "tabbed") : (g1 ? "single" : "werk-only");
     }
 
