@@ -29,7 +29,7 @@ func execFSWebTools() []map[string]any {
 		},
 		{
 			"name":        "exec.tail",
-			"description": "Read the last slice of an exec job's output, with its status and the byte offsets the slice covers.",
+			"description": "Read an exec job's trailing output (default) or forward from optional from_byte, with status and byte offsets. Defaults to 4096 bytes; at most 65536 bytes per call.",
 			"inputSchema": execTailSchema(),
 		},
 		{
@@ -417,7 +417,9 @@ func execIDSchema() map[string]any {
 
 func execTailSchema() map[string]any {
 	s := execIDSchema()
-	s["properties"].(map[string]any)["bytes"] = integerProperty("How many trailing output bytes to read. Defaults to 4096, the most one call returns.")
+	props := s["properties"].(map[string]any)
+	props["bytes"] = integerProperty("How many output bytes to read. Defaults to 4096; at most 65536 bytes per call.")
+	props["from_byte"] = integerProperty("Optional 0-based absolute byte offset (>= 0) to read forward from. Clamps to the earliest retained byte if evicted; at or beyond the output end returns empty. Omit to read the trailing slice.")
 	return s
 }
 
