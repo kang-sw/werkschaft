@@ -34,7 +34,7 @@ func TestCompanionStageWindowBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	stageSyntheticVrmPack(t, paths.packs, "stage-fixture", "Rail Stage Fixture", true)
-	f := startCompanionRailFixture(t, backend, false)
+	f := startCompanionRailFixture(t, backend, false, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "node", "testdata/companion-stage-window.browser.cjs", f.base).CombinedOutput()

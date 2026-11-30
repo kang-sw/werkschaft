@@ -97,10 +97,6 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     if (!moduleAvailable) html = html.replace(/window\.wsCompanionStageWindow = "[^"]+";/, '');
     const needle = 'function swap(name, hash, html, still) {';
     assert.ok(html.includes(needle), 'shell is missing the rail swap entry point');
-    const debug = 'const activeNow = !!S.viewPlaying';
-    assert.ok(html.includes(debug), 'shell is missing the companion cadence calculation');
-    html = html.replace(debug, 'const activeNow = !window.stageTestSilent && (!!S.viewPlaying')
-      .replace('Math.abs(S.position.y - S.home.y) > 0.5;', 'Math.abs(S.position.y - S.home.y) > 0.5);');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
   });
 }
@@ -222,9 +218,6 @@ async function paused(page, reason) {
     }
     assert.equal(await page.evaluate(() => stageProbe.contexts), 1);
 
-    // Quiesce the fixture's directed companion activity while retaining the
-    // real five-second idle transition and both production wake paths.
-    await page.evaluate(() => { window.stageTestSilent = true; });
     const waitForIdleTimer = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmIdleMode &&
       stageProbe.timers.size === 1 && stageProbe.timerDelay > 70, null, { timeout: 10000 })
       .catch(async cause => {
@@ -251,21 +244,24 @@ async function paused(page, reason) {
       return [!WsCompanion.debugStage().vrmIdleMode, stageProbe.draws - draws, !stageProbe.timers.has(timer)];
     });
     assert.deepEqual(companionWake, [true, 1, true], 'companion activity cancels the armed idle deadline and draws immediately');
-    await page.evaluate(() => { delete window.stageTestSilent; });
     await floor(page);
 
     const swaps = await page.evaluate(() => {
       const oldList = document.getElementById('rlist'), node = oldList.lastElementChild, canvas = node.firstElementChild;
+      // Keep the old scroll offset while the row grows so only the merge
+      // notification can refresh the window in this browser task.
+      oldList.style.overflowAnchor = 'none';
       const rail = oldList.closest('[data-region="rail"]');
       const server = rail.cloneNode(true);
       server.querySelector('.rail-companion-window').remove();
       delete server.querySelector('#rlist').dataset.companionWindow;
       const before = WsRail.rowInputFull(server.innerHTML, document);
       window.stageTestSwap('rail', rail.dataset.h, before, true);
-      const row = server.querySelector('.rs[data-rid]');
+      const visibleRows = [...oldList.querySelectorAll('.rs[data-rid]')].filter(row => row.offsetHeight > 0);
+      const liveRow = visibleRows.at(-1);
+      const row = server.querySelector('.rs[data-rid="' + CSS.escape(liveRow.dataset.rid) + '"]');
       row.setAttribute('data-stage-test-row', 'changed');
-      row.style.minHeight = (row.getBoundingClientRect().height +
-        rail.querySelector('.rs[data-rid]').getBoundingClientRect().height + 120) + 'px';
+      row.style.minHeight = (liveRow.offsetHeight + 120) + 'px';
       const clip = stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)[1];
       const distance = stageProbe.win[2];
       const after = WsRail.rowInputFull(server.innerHTML, document);
@@ -274,6 +270,10 @@ async function paused(page, reason) {
         rail.querySelector('[data-stage-test-row="changed"]') !== null;
       const resized = stageProbe.win[2] > distance + 80 &&
         stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)[1] > clip;
+      if (!resized) throw new Error('merge did not refresh the clipped geometry: ' + JSON.stringify({
+        before: [distance, clip], after: [stageProbe.win[2], stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)[1]],
+        scrollTop: oldList.scrollTop
+      }));
       window.stageTestSwap('rail', 'stage-full-test', server.innerHTML + '<span hidden data-stage-test-swap></span>', true);
       const newList = document.getElementById('rlist');
       return { merged, resized, full: oldList !== newList && newList.lastElementChild === node &&
