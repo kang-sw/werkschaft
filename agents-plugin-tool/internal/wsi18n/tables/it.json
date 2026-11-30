@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Preferisci i diagrammi",
+  "js.settings.key.workflow.prefer_diagram.description": "Preferisci diagrammi concisi e tabelle comparative compatte per le spiegazioni sulla lavagna. Disattivato per impostazione predefinita.",
   "agent.background": "background",
   "agent.context": "contesto: {0} token",
   "agent.deleted": "eliminato",

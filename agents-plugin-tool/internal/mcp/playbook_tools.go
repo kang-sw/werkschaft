@@ -247,6 +247,11 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 	if err != nil {
 		return "", err
 	}
+	body, err = s.applyDiagramPreference(body, name, keyStr, whiteboardOn)
+	if err != nil {
+		return "", err
+	}
+
 	if name == whiteboardPlaybookName || name == trackerPlaybookName {
 		if body, err = appendCommandSyntax(rsrcRoot, body); err != nil {
 			return "", err

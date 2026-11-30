@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "図を優先",
+  "js.settings.key.workflow.prefer_diagram.description": "ホワイトボードでの説明には簡潔な図やコンパクトな比較表を優先します。既定ではオフです。",
   "agent.background": "バックグラウンド",
   "agent.context": "コンテキスト: {0} トークン",
   "agent.deleted": "削除済み",

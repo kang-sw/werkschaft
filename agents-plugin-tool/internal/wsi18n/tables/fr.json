@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "Privilégier les diagrammes",
+  "js.settings.key.workflow.prefer_diagram.description": "Privilégier des diagrammes concis et des tableaux comparatifs compacts pour les explications sur le tableau blanc. Désactivé par défaut.",
   "agent.background": "arrière-plan",
   "agent.context": "contexte : {0} tokens",
   "agent.deleted": "supprimé",

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // Knob-on workflow text for workflow.whiteboard_enabled. It is applied
@@ -140,4 +142,32 @@ func whiteboardManualSection(s *Server, rsrcRoot fs.FS) (string, error) {
 		sb.WriteString(line + "\n")
 	}
 	return strings.TrimRight(sb.String(), "\n"), nil
+}
+
+const preferDiagramRule = "- When explaining architecture, flows, trade-offs, or multi-step changes on the whiteboard, prefer concise Mermaid flowcharts, sequence or state diagrams and compact comparison tables to avoid walls of prose; keep surrounding text brief and scannable."
+
+// Standalone whiteboard reads remain useful with the manual section disabled.
+// Off returns the original bytes; custom playbooks without Rules get a rules section.
+func (s *Server) applyDiagramPreference(body, name, key string, whiteboardOn bool) (string, error) {
+	if name != whiteboardPlaybookName && (name != workflowManualPlaybookName || !whiteboardOn) {
+		return body, nil
+	}
+	resolver := s.sessionResolver(key, builtinConfigDefaults())
+	rv, err := resolver.Get(key, wsconfig.ItemWorkflowPreferDiagram)
+	if err != nil {
+		return "", err
+	}
+	if rv.Value != "on" {
+		return body, nil
+	}
+	heading := "## Rules\n"
+	start := 0
+	if name == workflowManualPlaybookName {
+		heading = "#### Rules\n"
+		start = strings.Index(body, "### Whiteboard\n")
+		if start < 0 {
+			return body, nil
+		}
+	}
+	return body[:start] + replaceOrAppend(body[start:], heading, heading+"\n"+preferDiagramRule+"\n"), nil
 }

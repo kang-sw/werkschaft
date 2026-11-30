@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "다이어그램 우선",
+  "js.settings.key.workflow.prefer_diagram.description": "화이트보드 설명에 간결한 다이어그램과 작은 비교표를 우선 사용합니다. 기본값은 꺼짐입니다.",
   "agent.background": "백그라운드",
   "agent.context": "컨텍스트: {0} 토큰",
   "agent.deleted": "삭제됨",

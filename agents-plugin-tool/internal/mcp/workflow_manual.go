@@ -613,6 +613,10 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
 	}
+	body, err = s.applyDiagramPreference(body, workflowManualPlaybookName, key, whiteboardOn)
+	if err != nil {
+		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
+	}
 
 	// Only FRESH (sentinel) and CONTINUE (resolved record) remain. Check the
 	// sentinel first so it never depends on a (non-existent) sentinel record.

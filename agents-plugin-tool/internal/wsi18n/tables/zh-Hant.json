@@ -1,4 +1,6 @@
 {
+  "js.settings.key.workflow.prefer_diagram.label": "優先使用圖表",
+  "js.settings.key.workflow.prefer_diagram.description": "在白板上說明時優先使用簡潔的圖示和精簡的比較表。預設關閉。",
   "agent.background": "背景",
   "agent.context": "上下文：{0} token",
   "agent.deleted": "已刪除",

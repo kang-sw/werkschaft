@@ -42,6 +42,9 @@ const (
 	// delegation of eligible general work through lead-delegate. Builtin default: off.
 	ItemWorkflowPreferSubagent = "workflow.prefer_subagent"
 
+	// ItemWorkflowPreferDiagram controls whiteboard explanation style across harnesses.
+	ItemWorkflowPreferDiagram = "workflow.prefer_diagram"
+
 	// ItemWorkflowWhiteboardEnabled gates the workflow manual's whiteboard
 	// section, which makes the session whiteboard the lead's primary channel
 	// to the user. It gates only that text: the whiteboard tools work in
@@ -369,6 +372,7 @@ func init() {
 	RegisterDefaultScope(ItemSageReviewCompletenessTier, ScopeProject)
 	// workflow.lang defaults to global scope: language is a cross-project user preference.
 	RegisterDefaultScope(ItemWorkflowLang, ScopeGlobal)
+	RegisterDefaultScope(ItemWorkflowPreferDiagram, ScopeGlobal)
 	// worktree_pool defaults to project scope: the pool location is a per-project
 	// choice (declared explicitly even though ScopeProject is the fallback, to
 	// keep every item's scope declaration visible in one place).
