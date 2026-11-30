@@ -14,7 +14,7 @@ import (
 
 // Each package (ws and wsflow) ships a "dashboard."-namespace manifest beside
 // its own manifest and lists both in WS_MCP_CONFIG_MANIFESTS. Both
-// declare the same keys and may differ only in dashboard.enabled's default (today every package defaults it on).
+// declare the same keys and may differ only in explicitly package-specific defaults.
 
 var dashboardPackages = []struct {
 	name      string
@@ -32,7 +32,7 @@ const companionTierPattern = `^([a-z0-9][a-z0-9_:-]{0,63}(\.[a-z0-9][a-z0-9_-]{0
 
 // perPackageDefault is a dashboard key whose default differs by package.
 func perPackageDefault(key any) bool {
-	return key == DashboardEnabledKey
+	return key == DashboardEnabledKey || key == wsdashboard.CompanionStageSceneKey
 }
 
 // dashboardOffManifest writes a copy of the ws dashboard manifest whose
@@ -78,8 +78,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+33 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 33 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+34 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 34 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
@@ -123,11 +123,11 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 					}
 				}
 			}
-			// All 18 companion keys are global-only: registered with wsconfig,
+			// Companion keys are global-only: registered with wsconfig,
 			// and companion tier / soul descriptions state so explicitly.
 			for _, companionKey := range []string{
 				wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionModeKey, wsdashboard.CompanionDirectorKey,
-				wsdashboard.CompanionPackKey, wsdashboard.CompanionPresetKey,
+				wsdashboard.CompanionPackKey, wsdashboard.CompanionPresetKey, wsdashboard.CompanionStageSceneKey,
 				wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey, wsdashboard.CompanionEyesKey,
 				wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,
 				wsdashboard.CompanionAgentCooldownKey, wsdashboard.CompanionAgentHourlyCapKey,
