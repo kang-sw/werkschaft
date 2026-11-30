@@ -1071,7 +1071,7 @@
     var originRid = typeof rid === "undefined" ? null : rid;
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, function (ok, res) {
-      if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch)) {
+      if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch) || cancelRestoreBooted === false) {
         if (ok) {
           var pending = pendingCancelRestores.get(originRid) || [];
           pending.push(res);
