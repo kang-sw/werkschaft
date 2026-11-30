@@ -478,7 +478,10 @@
         "clone_id": "9091c57d68d03c76",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-11-30T07:13:41Z"
+        "touched_at": "2026-11-30T07:16:04Z",
+        "impl": {
+          "branch": "impl/develop/manor-quit-water"
+        }
       }
     },
     "261130-feat-ws-agent-spawn-inline-playbook": {
