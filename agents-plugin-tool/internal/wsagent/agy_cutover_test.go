@@ -129,6 +129,9 @@ func TestAgyCutoverDefaultModeRejectOnceAndTurnEndInstruction(t *testing.T) {
 	eventually(t, "the second refusal", func() bool { return agyAnswered(h, holder, "2", "deny") })
 	h.holders.out(holder, agyRefusedUpdate("c2"), agyEndTurn(h, holder, 0))
 	eventually(t, "the instruction prompt", func() bool { return countInstruction(agyCutoverPrompts(t, h, holder)) == 1 })
+	if text := agyCutoverPrompts(t, h, holder)[1]; !strings.Contains(text, execCutoverContinuation) {
+		t.Fatalf("lead redirect lacks task continuation: %q", text)
+	}
 	h.holders.out(holder, agyEndTurn(h, holder, 1))
 	h.idle(id)
 	if n := countInstruction(agyCutoverPrompts(t, h, holder)); n != 1 {
@@ -271,6 +274,15 @@ func TestAgyCutoverWorkerRefusesRunCommandAndHoldsItsReport(t *testing.T) {
 	if n := len(got.list()); n != 0 {
 		t.Fatalf("the refused turn reported to the parent: %+v", got.list())
 	}
+	// Passive policy text alone produced an acknowledgement and lost the
+	// held task in dogfooding. The successor prompt must demand task work.
+	instruction := agyCutoverPrompts(t, h, holder)[1]
+	for _, want := range []string{"Continue and complete the previous turn's task immediately", "`exec_shell`", "`exec_run`", "refusal interrupted your previous turn", "Do not merely acknowledge these rules or wait for new instructions"} {
+		if !strings.Contains(instruction, want) {
+			t.Fatalf("cutover successor lacks %q: %q", want, instruction)
+		}
+	}
+
 	h.holders.out(holder,
 		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"agy-s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ran it with exec_shell"}}}}`,
 		agyEndTurn(h, holder, 1))

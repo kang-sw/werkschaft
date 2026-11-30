@@ -1657,13 +1657,25 @@ func TestPendingCompactionDowngradeReopenDropsStaleHandoff(t *testing.T) {
 					t.Fatalf("prompt missing user input:\n%s", prompt)
 				}
 			} else {
-				// With a live holder rejoined, falling through to normal
-				// restart restore delivers the standalone cause=restart bundle
-				// rather than the stale compaction continuation.
-				eventually(t, "standalone restart restore delivered", func() bool {
+				// A stale handoff is not resumable work. A live holder waits
+				// for real input, with restart restore prepended lazily.
+				c := h.runner.conv(id)
+				eventually(t, "idle holder rejoined", func() bool {
+					ready := false
+					c.do(func() { ready = !c.replaying && !c.turn })
+					return ready
+				})
+				if inputs := h.userInputs(h2); len(inputs) != 0 {
+					t.Fatalf("stale handoff opened an unsolicited restore turn: %q", inputs)
+				}
+				h.send(id, "fresh prompt on 0.52.2")
+				eventually(t, "fresh prompt delivered with restart restore", func() bool {
 					return len(h.userInputs(h2)) == 1
 				})
 				prompt = h.userInputs(h2)[0]
+				if !strings.Contains(prompt, "fresh prompt on 0.52.2") {
+					t.Fatalf("prompt missing user input:\n%s", prompt)
+				}
 			}
 			if !strings.Contains(prompt, "## Hosted Session Restore") || !strings.Contains(prompt, "cause=restart") {
 				t.Fatalf("expected normal restart restore after dropping stale PendingCompaction:\n%s", prompt)

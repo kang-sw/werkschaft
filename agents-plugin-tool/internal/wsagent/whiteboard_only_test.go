@@ -586,8 +586,8 @@ func TestIdleBoardRevisionChangeDropsStaleAdvisory(t *testing.T) {
 	}
 }
 
-func TestStandaloneCompactionResumeAndRestartRestoreCarryDirectiveAndClearAdvisory(t *testing.T) {
-	t.Run("non-durable resume and restart restore", func(t *testing.T) {
+func TestCompactionResumeAndLazyRestartRestoreCarryDirectiveAndClearAdvisory(t *testing.T) {
+	t.Run("non-durable resume and lazy restart restore", func(t *testing.T) {
 		backend := &wsCompactBackend{}
 		r := NewRunner(Options{
 			Dir: t.TempDir(),
@@ -644,20 +644,24 @@ func TestStandaloneCompactionResumeAndRestartRestoreCarryDirectiveAndClearAdviso
 			t.Fatalf("compaction resume prompt missing directive/ambient:\n%v", sends)
 		}
 
-		// Standalone restart restore also carries directive without consuming passive.
+		// Restart restore waits for real input, which carries the directive
+		// and the pending receipt through the ordinary turn composer.
 		c.turn = false
 		c.compactResume = false
 		c.compactNote = restartRestoreMarker + "\n<ws-restore>restarted</ws-restore>"
 		c.passive.put(0, "exec_keep", "still waiting")
-		if !c.compactIdle() {
-			t.Fatal("expected standalone restart restore to run")
+		if c.compactIdle() {
+			t.Fatal("restart restore opened a standalone turn")
 		}
 		sends, _ = wp.sent()
-		if len(sends) != 2 || !strings.Contains(sends[1], whiteboardFirstDirective) {
-			t.Fatalf("restart restore prompt missing directive:\n%v", sends)
+		if len(sends) != 1 || c.passive.pending() != 1 {
+			t.Fatalf("idle restore sent input or consumed receipts: sends=%v pending=%d", sends, c.passive.pending())
 		}
-		if c.passive.pending() != 1 {
-			t.Fatalf("standalone restore must not drain passive receipts: pending=%d", c.passive.pending())
+		text := c.turnInput("next task", false)
+		for _, want := range []string{`<ws-restore cause="restart">`, whiteboardFirstDirective, "Respond to the user in Korean.", "next task", "still waiting"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("next input lacks %q: %q", want, text)
+			}
 		}
 	})
 
