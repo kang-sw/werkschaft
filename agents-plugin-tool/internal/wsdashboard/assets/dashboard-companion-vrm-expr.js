@@ -62,7 +62,7 @@
   function vrmVocabulary(pack) {
     const gestures = Object.create(null);
     for (const key of Object.keys(BUILTIN_VRM_GESTURES)) gestures[key] = {};
-    for (const key of C.clipV2?.motionKeys || []) gestures[key] = {};
+    for (const key of C.clipV2?.liveMotionKeys?.() || []) gestures[key] = {};
     for (const key of Object.keys(C.clipV2?.catalog(pack?.manifest).actions || {})) gestures[key] = {};
     for (const key of vrmGestures.keys()) gestures[key] = {};
     if (pack?.animations && typeof pack.animations === "object") {

@@ -58,6 +58,7 @@ test("built-in action is fully loaded before activation on the shared player", e
     return new Promise(resolve => { finish = resolve; });
   });
   C.loadClipEngine = async () => engine;
+  C.clipV2.allowStockArmClips = true; // explicit opt-in; live default gates stock arm clips
   const runtime = C.clipV2.createRuntime(null);
   await runtime.warm();
   assert.equal(runtime.sync("wave", null).clipEntry.ref, "std:motion/wave");
@@ -70,6 +71,30 @@ test("built-in action is fully loaded before activation on the shared player", e
   const sources = runtime.frame(0.1, { anchor() {} });
   assert.equal(sources.length, 1);
   assert.equal(runtime.getState().schema, schema);
+});
+
+test("live default never selects stock arm clips; non-arm stock and pack clips still play", () => {
+  const C = loadModules(async () => response(404));
+  const V2 = C.clipV2;
+  assert.equal(V2.allowStockArmClips, false);
+  const arms = ["coffee", "headrub", "point", "wave", "cheer", "phone_check"];
+  assert.deepEqual([...V2.armMotionKeys].sort(), [...arms].sort());
+  const entries = V2.catalog({});
+  const gestures = C.vrmVocabulary({}).gestures;
+  for (const key of arms) {
+    assert.equal(V2.selection({}, entries, key, ""), null, key);
+    assert.equal(Object.hasOwn(gestures, key), false, key);
+    assert.ok(V2.motionKeys.includes(key), key); // asset list stays intact
+  }
+  for (const key of ["nod", "shake", "dangle", "laptop_work"]) {
+    assert.equal(V2.selection({}, entries, key, "").ref, "std:motion/" + key);
+    assert.equal(Object.hasOwn(gestures, key), true, key);
+  }
+  const pack = { manifest: { clips_v2: { actions: [{ key: "wave" }] } } };
+  assert.equal(V2.selection(pack, V2.catalog(pack.manifest), "wave", "").source, "actions");
+  V2.allowStockArmClips = true;
+  assert.equal(V2.selection({}, entries, "wave", "").ref, "std:motion/wave");
+  assert.equal(Object.hasOwn(C.vrmVocabulary({}).gestures, "wave"), true);
 });
 
 test("world rig evaluates a published IK target and follows a moving chest on both rig versions", engineReady, async () => {
