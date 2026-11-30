@@ -24,6 +24,8 @@ func TestSplitReplySegments(t *testing.T) {
 		{"blank", " \r\n\t\n<ws:split/>", nil},
 		{"unmatched ticks", "one ``\n<ws:split/>\nend `", []string{"one ``", "end `"}},
 		{"ticks across blank", "one `\r\n \t\r\n<ws:split/>\r\nend `", []string{"one `", "end `"}},
+		{"heading interrupts ticks", "one `\n<ws:split/>\n## heading `", []string{"one `", "## heading `"}},
+		{"heading ticks stay on their line", "## heading `\n<ws:split/>\nend `", []string{"## heading `", "end `"}},
 		{"fence interrupts ticks", "one `\n~~~\nclosing `\n~~~\n<ws:split/>\nend", []string{"one `\n~~~\nclosing `\n~~~", "end"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -48,24 +48,39 @@ func IsASCIIPunct(b byte) bool {
 	return strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", b) >= 0
 }
 
+// isATXHeading reports whether a line starts a one-line Markdown heading.
+func isATXHeading(line string) bool {
+	for i := 0; i < 3 && strings.HasPrefix(line, " "); i++ {
+		line = line[1:]
+	}
+	n := 0
+	for n < len(line) && line[n] == '#' {
+		n++
+	}
+	return n >= 1 && n <= 6 && (n == len(line) || strings.ContainsRune(" \t\r", rune(line[n])))
+}
+
 // BacktickClosers indexes exact-length runs within a Markdown paragraph.
 // Call Find in forward order on the same source. Indexing a paragraph once
 // avoids repeatedly scanning it for unmatched opening runs.
 type BacktickClosers struct {
-	end  int
-	runs map[int][]int
+	end       int
+	lineStart int
+	runs      map[int][]int
 }
 
 // Find returns the offset just after the next closing run of count ticks.
 func (b *BacktickClosers) Find(s string, start, count int) (int, bool) {
 	if b.runs == nil || start >= b.end {
+		b.lineStart += strings.LastIndexByte(s[b.lineStart:start], '\n') + 1
+		heading := isATXHeading(s[b.lineStart:start])
 		b.end = len(s)
 		b.runs = make(map[int][]int)
 		for i := start; i < len(s); {
 			switch s[i] {
 			case '\n':
 				line, _, _ := strings.Cut(s[i+1:], "\n")
-				if strings.Trim(line, " \t\r") == "" {
+				if heading || isATXHeading(line) || strings.Trim(line, " \t\r") == "" {
 					b.end = i + 1
 				} else if _, _, _, ok := ParseFenceOpen(line); ok {
 					b.end = i + 1
