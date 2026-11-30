@@ -528,7 +528,14 @@
       }
     },
     "261130-feat-ws-companion-rail-window-stage": {
-      "registered_at": "2026-11-30T10:16:30Z"
+      "registered_at": "2026-11-30T10:16:30Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T12:44:23Z"
+      }
     },
     "261130-feat-ws-dashboard-chat-message-split-tag": {
       "registered_at": "2026-11-30T08:01:47Z"
