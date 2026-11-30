@@ -58,9 +58,14 @@
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     var gen = ++swapGen;
+    var swapReset = false;
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
       if (swapping) {
+        if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
+          cancelRestoreBooted = true;
+          if (typeof flushCancelRestores === "function") flushCancelRestores();
+        }
         swapping = false;
         if (typeof agClearLoading === "function") agClearLoading();
         location.reload();
@@ -70,6 +75,10 @@
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
       if (gen !== swapGen) return;
+      if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
+        cancelRestoreBooted = true;
+        if (typeof flushCancelRestores === "function") flushCancelRestores();
+      }
       swapping = false;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
@@ -78,6 +87,7 @@
     if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
     swapping = true;
     shStaged = true;
+    if (typeof cancelRestoreBooted !== "undefined") cancelRestoreBooted = false;
     var saved = null, live = null;
     try { if (typeof saveDraft === "function") saved = saveDraft(); } catch (e) { /* a failed save never keeps the old session */ }
     try { if (window.wsSaveSessionView) window.wsSaveSessionView(); } catch (e) { /* storage denied */ }
@@ -86,6 +96,7 @@
     var url = "/s/" + encodeURIComponent(m.rid) + "/fragment?frame=1" + (m.anchor ? "&anchor=" + encodeURIComponent(m.anchor) : "") + "&kind=" + encodeURIComponent(root.getAttribute("data-kind") || "");
     Promise.race([Promise.resolve(saved).catch(function () {}), new Promise(function (r) { setTimeout(r, 1500); })]).then(function () {
       if (gen !== swapGen) return null;
+      swapReset = true;
       resetSession();
       live = sessionCurrent();
       var ctl = typeof sessionAbort === "function" ? sessionAbort() : null;
