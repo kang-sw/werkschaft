@@ -262,6 +262,10 @@ type conv struct {
 	modelWaitFailureExcluded    bool
 	modelWaitC                  <-chan time.Time
 	modelWaitStop               func()
+	modelWaitFallbackC          <-chan time.Time
+	modelWaitFallbackStop       func()
+	modelWaitExecChanged        atomic.Bool
+	modelWaitSilence            time.Duration
 	modelWaitFailure            string
 	modelWaitDrainC             <-chan time.Time
 	modelWaitDrainStop          func()
@@ -676,6 +680,7 @@ func (c *conv) loop() {
 	}
 	for {
 		c.syncLoopBusy()
+		c.syncModelWaitFallback()
 		var idleC, actionC, leverC, compactC, modelWaitC, modelWaitDrainC, modelWaitCancelC, modelWaitBackoffC, quotaC, spawnC, bgGraceC, streamC <-chan time.Time
 		leverC = c.leverC
 		compactC = c.compactC
@@ -769,6 +774,8 @@ func (c *conv) loop() {
 			c.compactTimedOut()
 		case <-modelWaitC:
 			c.modelWaitTimedOut()
+		case <-c.modelWaitFallbackC:
+			c.modelWaitFallbackTimedOut()
 		case <-modelWaitDrainC:
 			c.modelFailureDrainTimedOut()
 		case <-modelWaitCancelC:

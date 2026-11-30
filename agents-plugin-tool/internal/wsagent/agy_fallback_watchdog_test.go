@@ -1,0 +1,126 @@
+package wsagent
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
+)
+
+func TestAgyFallbackCoversGapsInShortCutoff(t *testing.T) {
+	for _, name := range []string{"post-tool", "model content", "unknown log"} {
+		t.Run(name, func(t *testing.T) {
+			r := newStallRig(t, 600, 1, nil)
+			switch name {
+			case "post-tool":
+				r.out(agyToolStartLine)
+				r.until("tool is pending", func(c *conv) bool { return c.modelWaitPending == 1 })
+				r.out(agyToolDoneLine)
+				r.until("tool finished", func(c *conv) bool { return c.modelWaitPending == 0 })
+				r.advanceSilence(10*time.Minute, 0)
+			case "model content":
+				r.out(agyTextLine)
+				r.until("output reached the model wait", func(c *conv) bool { return c.modelWaitContent })
+				r.advanceSilence(10*time.Minute, 0)
+			case "unknown log":
+				r.advanceSilence(10*time.Minute, 1)
+			}
+			if got := r.cancels(); got != 0 {
+				t.Fatalf("short wait sent %d cancels, want 0", got)
+			}
+			r.advanceSilence(time.Minute, 1)
+			if got := r.cancels(); got != 1 {
+				t.Fatalf("fallback sent %d cancels, want 1", got)
+			}
+		})
+	}
+}
+
+func TestAgyFallbackRenewsOnPulseAndSteer(t *testing.T) {
+	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
+	r.advanceSilence(10*time.Minute, 0)
+	var previous <-chan time.Time
+	c := r.conv()
+	c.do(func() { previous = c.modelWaitFallbackC })
+	r.out(agyRingPulse)
+	r.until("pulse renewed the fallback", func(c *conv) bool {
+		return c.modelWaitFallbackC != nil && c.modelWaitFallbackC != previous
+	})
+	r.advanceSilence(10*time.Minute, 0)
+	r.h.send(r.id, "more context")
+	eventually(t, "the steer reached agy", func() bool { return len(agyPromptIDs(r.h, r.holder)) == 2 })
+	r.advanceSilence(10*time.Minute, 0)
+	r.advanceSilence(time.Minute, 1)
+	if got := r.cancels(); got != 1 {
+		t.Fatalf("renewed fallback sent %d cancels, want 1", got)
+	}
+}
+
+func TestAgyFallbackPausesForToolsApprovalsAndOwnedExec(t *testing.T) {
+	r := newStallRig(t, 45, 1, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
+	jobs := newFakeExecJobs()
+	r.h.runner.BindExecJobs(jobs)
+	r.advanceSilence(10*time.Minute, 0)
+	r.out(agyToolStartLine, agyApprovalReqLine)
+	r.until("tool and approval paused the fallback", func(c *conv) bool {
+		return c.modelWaitPending == 1 && len(c.approvals) == 1 && c.modelWaitFallbackC == nil
+	})
+	r.advanceSilence(11*time.Minute, 0)
+	r.out(agyToolDoneLine)
+	r.until("approval alone keeps the fallback paused", func(c *conv) bool {
+		return c.modelWaitPending == 0 && len(c.approvals) == 1 && c.modelWaitFallbackC == nil
+	})
+	r.advanceSilence(11*time.Minute, 0)
+	c := r.conv()
+	c.do(func() { c.dropApproval(c.approvals[0].ID, false) })
+	r.advanceSilence(10*time.Minute, 0)
+	jobs.set(r.id, 1)
+	r.h.runner.ExecJobsChanged()
+	r.until("owned exec alone keeps the fallback paused", func(c *conv) bool {
+		return len(c.approvals) == 0 && c.ownsLiveExec() && c.modelWaitFallbackC == nil
+	})
+	r.advanceSilence(11*time.Minute, 0)
+	jobs.set("another-owner", 1)
+	jobs.set(r.id, 0)
+	r.h.runner.ExecJobsChanged()
+	r.until("fallback restarted after owned exec settled", func(c *conv) bool {
+		return c.modelWaitFallbackC != nil
+	})
+	r.advanceSilence(10*time.Minute, 0)
+	r.advanceSilence(time.Minute, 1)
+	if got := r.cancels(); got != 1 {
+		t.Fatalf("fallback sent %d cancels, want 1", got)
+	}
+}
+
+func TestAgyWorkerFallbackUsesBackoffAndReportsExhaustion(t *testing.T) {
+	h, timers, reports := agyWatchdogHarnessWithSilence(t, "45", "1", false)
+	h.runner.Close()
+	h.config.AgyModelWaitBackoff = func(int) time.Duration { return time.Second }
+	h.start()
+	_, proc := startAgyWatchdogTurn(t, h, true)
+	fireWatchdog(t, timers, 0)
+	eventually(t, "worker fallback interrupt", func() bool { return procInterrupts(proc) == 1 })
+	proc.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
+	eventually(t, "worker retry backoff", func() bool {
+		started, _ := timers.counts()
+		return started == 3
+	})
+	if len(proc.sent) != 0 {
+		t.Fatal("continue was sent before backoff expired")
+	}
+	fireWatchdog(t, timers, 2)
+	if sent := proc.nextSent(t); sent != "continue" {
+		t.Fatalf("worker retry sent %q, want continue", sent)
+	}
+	fireWatchdog(t, timers, 3)
+	eventually(t, "worker exhaustion interrupt", func() bool { return procInterrupts(proc) == 2 })
+	proc.events <- Event{TurnEnd: true, TurnReason: wslive.TurnAborted}
+	eventually(t, "parent received terminal worker report", func() bool { return len(reports.lead()) == 1 })
+	result := reports.lead()[0].Result
+	if result.Status != TurnFailed || !strings.Contains(result.Error, "660s after 1 automatic continue attempts") {
+		t.Fatalf("worker exhaustion report = %+v", result)
+	}
+}
