@@ -75,6 +75,19 @@ func (c *conv) sendStandalonePrompt(reportable bool, send func() error) error {
 // conversation opened) and starts the backend process, resuming the
 // recorded backend session.
 func (c *conv) startProcess() error {
+	err := c.startProcessOnce()
+	var dead *acpDeadSessionError
+	if !errors.As(err, &dead) {
+		return err
+	}
+	// A daemon may have missed the invalidating response. A dead persisted
+	// resume binding gets one fresh launch, never another resume of that sid.
+	c.update(func(rec *Record) { rec.SessionID, rec.SessionFile = "", "" })
+	c.queueACPRecoveryRestore()
+	return c.startProcessOnce()
+}
+
+func (c *conv) startProcessOnce() error {
 	if c.hidden {
 		return conflict("the session is archived; unhide it before starting")
 	}
@@ -236,8 +249,8 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
 		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
 		SessionID:        rec.SessionID,
-		Cwd:          rec.Cwd,
-		Instructions: instructions,
+		Cwd:              rec.Cwd,
+		Instructions:     instructions,
 		// The child's authority, which a backend that sandboxes its worker
 		// maps itself (codexWorkerMode).
 		PermissionLevel: level,

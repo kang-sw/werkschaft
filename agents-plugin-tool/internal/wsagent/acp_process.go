@@ -93,7 +93,19 @@ func (p *acpProcess) call(kind, method string, params map[string]any, timeout ti
 }
 
 func (p *acpProcess) callContext(ctx context.Context, kind, method string, params map[string]any, timeout time.Duration) (json.RawMessage, error) {
-	return p.requestBodyIDContext(ctx, p.newID(kind), method, map[string]any{"method": method, "params": params}, timeout)
+	body, err := p.requestBodyIDContext(ctx, p.newID(kind), method, map[string]any{"method": method, "params": params}, timeout)
+	if err != nil {
+		// Fatal kills the wrapper after waking this waiter. If exit and the
+		// answer are both ready, preserve the typed cause even when the generic
+		// request select chose exit, so a persisted dead resume can recover.
+		p.m.mu.Lock()
+		dead := p.m.deadSession
+		p.m.mu.Unlock()
+		if dead != nil {
+			return nil, dead
+		}
+	}
+	return body, err
 }
 
 // open runs a new process's handshake.
@@ -263,12 +275,18 @@ func (p *acpProcess) Send(text string) error {
 }
 
 func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
-	sid := p.m.session()
+	// Register the input atomically with binding lookup. A send registered
+	// before invalidation is part of the recovered turn. Never hold mu during
+	// holder I/O: the reader that maps output also delivers Input's answer.
+	p.m.mu.Lock()
+	sid := p.m.sessionID
 	if sid == "" {
+		p.m.mu.Unlock()
 		return fmt.Errorf("the %s session is not open", p.m.d.label())
 	}
 	id := p.newID(acpKindPrompt)
-	p.m.promptSentText(id, acknowledgedText)
+	p.m.promptSentTextLocked(id, acknowledgedText)
+	p.m.mu.Unlock()
 	err := p.writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{
 		"sessionId": sid,
 		"prompt":    []any{map[string]any{"type": "text", "text": text}},
@@ -284,14 +302,18 @@ func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
 func (p *acpProcess) Steer(text string) error { return p.Send(text) }
 
 func (p *acpProcess) steerCompaction(text string) (string, error) {
+	p.m.mu.Lock()
 	id := p.newID(acpKindPrompt)
-	sid, active := p.m.beginCompactionSteer(id)
+	sid, active := p.m.beginCompactionSteerLocked(id)
 	if sid == "" {
+		p.m.mu.Unlock()
 		return "", fmt.Errorf("the %s session is not open", p.m.d.label())
 	}
 	if !active {
+		p.m.mu.Unlock()
 		return "", errCompactionSteerTurnSettled
 	}
+	p.m.mu.Unlock()
 	err := p.writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{
 		"sessionId": sid,
 		"prompt":    []any{map[string]any{"type": "text", "text": text}},

@@ -104,6 +104,8 @@ func (m *acpMapper) endTurn(msg acpMessage, now int64) []Event {
 	m.wakeSawUsage = false
 	m.stopWakeTimerLocked()
 	m.rate.dropUntracked()
+	m.recoveryText = nil
+	m.recoveryOrder = nil
 	ev := Event{TurnEnd: true, ModelFailure: modelFailure}
 	switch {
 	case msg.Error != nil:
