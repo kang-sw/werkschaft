@@ -1,3 +1,4 @@
+import { validateStageTracks } from "./stage-plan.ts";
 import { milliseconds } from "./clock.ts";
 import type { ClipMarker, Loop } from "./clock.ts";
 import type { ClipClosure, ResolvedClip } from "./closure.ts";
@@ -63,6 +64,7 @@ export interface BlendInstance extends BlendControl {
   weight?: ValueProgram;
   loop?: Loop | null;
   stop?: BlendControl;
+  overrideSlot?: string;
 }
 
 export interface CompiledClip {
@@ -80,6 +82,7 @@ export interface CompiledClip {
 export interface Program {
   closure: ClipClosure;
   clips: ReadonlyMap<string, CompiledClip>;
+  expandedInstances: number;
 }
 
 type Options = Record<string, unknown>;
@@ -251,6 +254,7 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
         const targetDuration = asset.source === "v1" ? milliseconds(asset.document.duration_s) : directDuration(asset.document);
         const instance: BlendInstance = {
           ...control, ref: name, id, side, mode, mirror: options.mirror === true, weight: cue.weight,
+          overrideSlot: mode === "override" ? slot : undefined,
           speed: (options.speed as number | undefined) ?? 1,
           loop: loop === undefined ? undefined : bounds(loop, targetDuration),
         };
@@ -275,6 +279,16 @@ export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string
     }
   }
   const duration = document.dur === undefined ? Math.max(last, Array.isArray(document.loop) ? milliseconds(document.loop[1]) : 0) : milliseconds(document.dur);
+  validateStageTracks(tracks);
+  // Visibility is an authored state, independent of render history or seek order.
+  for (const track of tracks.values()) {
+    let visible = false;
+    for (const cue of track) {
+      if (cue.kind !== "prop") continue;
+      visible = cue.show ?? visible;
+      cue.show = visible;
+    }
+  }
   return {
     key: document.key, duration, loop: bounds(document.loop, duration), mask: document.mask ?? "touched",
     mode: document.blend ?? "override", fade: fade(document), tracks, marks, blends,
@@ -300,5 +314,9 @@ export function compileClosure(closure: ClipClosure): Program {
   for (const [ref, asset] of closure.clips) {
     if (asset.source !== "v1") clips.set(ref, compileClip(asset.document, closure.clips));
   }
-  return { closure, clips };
+  function count(ref: string): number {
+    const children = clips.get(ref)?.blends ?? [];
+    return children.reduce((sum, child) => sum + 1 + count(child.ref), 0);
+  }
+  return { closure, clips, expandedInstances: count(closure.root) };
 }

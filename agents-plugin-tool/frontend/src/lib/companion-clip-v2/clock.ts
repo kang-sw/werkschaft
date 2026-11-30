@@ -2,6 +2,12 @@ export type Loop = readonly [startMs: number, endMs: number];
 export type ClipMarker = { tick: number; name: string };
 export type CueClock = { total: number; cue: number; cycle: number; released: boolean; done: boolean };
 
+const maxFrameMarks = 256;
+
+export function safeClock(ms: number): number {
+  return Math.min(Number.MAX_SAFE_INTEGER, ms);
+}
+
 export function milliseconds(seconds: number): number {
   // Snap near persisted ticks without quantizing the frame or waveform clock.
   const ms = seconds * 1000;
@@ -44,10 +50,11 @@ export function cueClock(total: number, duration: number, loop: Loop | null, rel
   return { total, cue: start + elapsed % length, cycle: Math.floor(elapsed / length), released: false, done: false };
 }
 
-function cueRange(marks: readonly ClipMarker[], from: number, to: number, notify: (name: string) => void): void {
-  if (to <= from) return;
+function cueRange(marks: readonly ClipMarker[], from: number, to: number, notify: (name: string) => void, budget: number): number {
+  if (to <= from || budget === 0) return budget;
   const first = lowerBound(marks, from, mark => mark.tick);
-  for (let i = first; i < marks.length && marks[i]!.tick < to; ++i) notify(marks[i]!.name);
+  for (let i = first; budget > 0 && i < marks.length && marks[i]!.tick < to; ++i, --budget) notify(marks[i]!.name);
+  return budget;
 }
 
 export function emitMarks(
@@ -58,9 +65,12 @@ export function emitMarks(
   release: number | undefined,
   notify: (name: string) => void,
 ): void {
+  total = safeClock(total);
+  previousTotal = safeClock(previousTotal);
   if (!marks.length || total <= previousTotal) return;
+  let budget = maxFrameMarks;
   if (!loop) {
-    cueRange(marks, previousTotal, total, notify);
+    cueRange(marks, previousTotal, total, notify, budget);
     return;
   }
   const [start, end] = loop;
@@ -68,17 +78,19 @@ export function emitMarks(
   if (loopEnd > previousTotal) {
     const from = cueClock(previousTotal, end, loop);
     const to = cueClock(loopEnd, end, loop);
-    if (from.cycle === to.cycle) cueRange(marks, from.cue, to.cue, notify);
+    if (from.cycle === to.cycle) budget = cueRange(marks, from.cue, to.cue, notify, budget);
     else {
-      cueRange(marks, from.cue, end, notify);
-      // The two fractional intervals are separate from any complete cycles.
+      budget = cueRange(marks, from.cue, end, notify, budget);
+      // Count down within the callback budget even when the clock jumps many cycles.
       if (lowerBound(marks, start, mark => mark.tick) < lowerBound(marks, end, mark => mark.tick)) {
-        for (let cycle = from.cycle + 1; cycle < to.cycle; ++cycle) cueRange(marks, start, end, notify);
+        for (let cycle = from.cycle + 1; budget > 0 && cycle < to.cycle; ++cycle) {
+          budget = cueRange(marks, start, end, notify, budget);
+        }
       }
-      cueRange(marks, start, to.cue, notify);
+      budget = cueRange(marks, start, to.cue, notify, budget);
     }
   }
   if (release !== undefined && total > release) {
-    cueRange(marks, end + Math.max(0, previousTotal - release), end + total - release, notify);
+    cueRange(marks, end + Math.max(0, previousTotal - release), end + total - release, notify, budget);
   }
 }

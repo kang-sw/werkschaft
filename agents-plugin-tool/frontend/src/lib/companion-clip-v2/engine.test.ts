@@ -7,7 +7,7 @@ import { createMixer } from "./mixer.ts";
 import type { MixedPose, MixerHost } from "./mixer.ts";
 import { createPlayback } from "./playback.ts";
 import { createPlayer } from "./player.ts";
-import { eulerXYZ, IDENTITY, toVrm0 } from "./math.ts";
+import { eulerXYZ, IDENTITY } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { Channel } from "./track.ts";
 import { sampleTrack } from "./track.ts";
@@ -93,6 +93,17 @@ test("runtime overflow falls through until a finite sample exists, then holds it
   approx(finite.point, [3, 2, 3]);
   amp = 1e200;
   assert.deepEqual(sample(0.2), finite);
+
+  playback.reset();
+  const host: MixerHost = { ...inputs, base: () => ({ bones: new Map() }), pose() {} };
+  const mixer = createMixer(host);
+  const mix = (total: number) => mixer.frame(playback.eval(total, host).sources, { total, dt: 0.1 }).touched;
+  const chain = ["leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand"];
+  assert.deepEqual([...mix(0)], []);
+  amp = 2e-200;
+  assert.deepEqual([...mix(0.1)], chain);
+  amp = 1e200;
+  assert.deepEqual([...mix(0.2)], chain);
 });
 
 test("touched tracks ramp over L0 and internal add shares no override weight", async () => {
@@ -104,7 +115,8 @@ test("touched tracks ramp over L0 and internal add shares no override weight", a
   ]), std));
   const observed: MixedPose[] = [];
   const host: MixerHost = {
-    ...empty, base: () => ({ bones: new Map([["head", eulerXYZ([0, 0, 20])]]) }),
+    anchor: () => ({ position: [0, 0, 0], rotation: IDENTITY }),
+    base: () => ({ bones: new Map([["head", eulerXYZ([0, 0, 20])]]) }),
     pose: pose => observed.push(pose),
   };
   const mixer = createMixer(host);
@@ -117,9 +129,9 @@ test("touched tracks ramp over L0 and internal add shares no override weight", a
   for (const name of ["rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand"]) assert.ok(observed[1]!.touched.has(name));
 });
 
-test("mirroring swaps and flips finger curl and VRM 0 applies conjugation", async () => {
-  const std = new Map([["std:hand/fist", raw("fist", [["bone", "leftIndexProximal", 0, 0, -40]])]]);
-  const playback = createPlayback(await program(raw("root", [["blend", "std:hand/fist", { mirror: true }]]), std));
+test("mirroring swaps and flips finger curl and VRM 0 conjugates additive quaternions", async () => {
+  const std = new Map([["std:hand/fist", raw("fist", [["bone", "leftIndexProximal", 23, 12, -40]])]]);
+  const playback = createPlayback(await program(raw("root", [["blend", "std:hand/fist", { mirror: true, mode: "add" }]]), std));
   const output: Quat[] = [];
   for (const vrm0 of [false, true]) {
     const host: MixerHost = {
@@ -131,8 +143,10 @@ test("mirroring swaps and flips finger curl and VRM 0 applies conjugation", asyn
     };
     createMixer(host).frame(playback.eval(0.3, host, { scrub: true }).sources, { total: 0.3, dt: 0 });
   }
-  approx(output[0]!, eulerXYZ([0, 0, 40]));
-  approx(output[1]!, toVrm0(output[0]!));
+  const expected = eulerXYZ([23, -12, 40]);
+  approx(output[0]!, expected);
+  const [x, y, z, w] = expected;
+  approx(output[1]!, [-x, y, -z, w]);
 });
 
 test("body props precede head gaze, chin-rest IK follows it, and release freezes the arm", async () => {
@@ -227,4 +241,146 @@ test("two-hand handoff captures the incoming grip and keeps one prop owner", asy
   }
   assert.deepEqual(captures, [1, 1, 1]);
   assert.equal(anchors.get("cup#grip")?.position[0], 2);
+});
+
+test("large mark jumps and nested finite speed overflow keep callbacks and clocks bounded", async () => {
+  let count = 0;
+  emitMarks([{ tick: 0, name: "pulse" }], 0, 1e100, [0, 1], undefined, () => ++count);
+  assert.equal(count, 256);
+  const std = new Map([
+    ["std:fx/parent", raw("parent", [
+      ["mark", "pulse"], ["blend", "std:fx/child", { speed: Number.MAX_VALUE }],
+    ], { dur: 0.001, loop: true })],
+    ["std:fx/child", raw("child", [
+      ["mark", "pulse"], ["bone", "head", ["osc", 20, 1], 0, 0],
+    ], { dur: 0.001, loop: true })],
+  ]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:fx/parent", { speed: Number.MAX_VALUE }],
+  ]), std));
+  count = 0;
+  const frame = playback.eval(1, empty, { onMark: () => ++count });
+  assert.equal(count, 256);
+  const track = frame.sources.at(-1)!.tracks[0]!;
+  assert.ok(Number.isFinite(track.frame.total));
+  assert.equal(sampleTrack(track, {})?.kind, "bone");
+});
+
+test("release captures a partially transitioned loop cue for both skipped frames and scrubs", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["bone", "head", 0, 0, 0],
+    ["at", 0.5], ["bone", "head", 90, 0, 0, { dur: 0.4, ease: "linear" }],
+    ["at", 1], ["bone", "head", 0, 0, 0, { dur: 0.2, ease: "linear" }],
+  ], { loop: [0.3, 1] })));
+  const read = (total: number, release?: number, scrub?: boolean) => {
+    const rotation = sampleTrack(playback.eval(total, empty, { release, scrub }).sources[0]!.tracks[0]!, {});
+    assert.ok(rotation?.kind === "bone");
+    return rotation.rotation;
+  };
+  read(0.52);
+  const afterJump = read(0.8, 0.7);
+  approx(afterJump, eulerXYZ([22.5, 0, 0]));
+  approx(read(0.8, 0.7, true), afterJump);
+  approx(read(0.7, 0.7, true), eulerXYZ([45, 0, 0]));
+});
+
+test("omitted prop visibility retains the last authored state when cues are skipped", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["prop", "cup", ["attach", "desk#spot"], { show: true }],
+    ["at", 0.4], ["prop", "cup", ["attach", "palm_r"]],
+    ["at", 0.6], ["prop", "cup", ["attach", "palm_l"]],
+    ["at", 1], ["prop", "cup", ["detach"], { show: false }],
+    ["at", 1.1], ["prop", "cup", ["attach", "desk#spot"]],
+  ])));
+  const inputs = { anchor: () => ({ position: [0, 0, 0] as Vec3, rotation: IDENTITY }) };
+  const read = (total: number, scrub?: boolean) => {
+    const prop = sampleTrack(playback.eval(total, inputs, { scrub }).sources[0]!.tracks[0]!, {});
+    assert.ok(prop?.kind === "prop");
+    return prop.visible;
+  };
+  assert.equal(read(0.8, true), true);
+  assert.equal(read(0.1), true);
+  assert.equal(read(0.8), true);
+  assert.equal(read(1.2, true), false);
+  assert.equal(read(1.2), false);
+});
+
+test("permanent IK/prop cycles are rejected at compile time", async () => {
+  await assert.rejects(program(raw("root", [
+    ["ik", "hand_l", ["pos_of", "cup#grip"]],
+    ["prop", "cup", ["attach", "palm_l"], { dur: 0.3, show: true }],
+  ])), /cyclic IK\/prop/);
+});
+
+test("cold handoff scrub derives a prop grip from its pre-transition attachment", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["prop", "cup", ["attach", "palm_l"], { show: true }],
+    ["at", 0.5], ["ik", "hand_r", ["pos_of", "cup#grip"]],
+    ["prop", "cup", ["attach", "palm_r"], { dur: 0.3 }],
+  ])));
+  const inputs: ValueInputs = {
+    anchor: name => name === "palm_l" || name === "palm_r"
+      ? { position: [name === "palm_l" ? 1 : 2, 0, 0], rotation: IDENTITY } : undefined,
+  };
+  const points: Vec3[] = [];
+  const host: MixerHost = {
+    ...inputs, base: () => ({ bones: new Map() }), pose() {},
+    propAnchor(_name, _anchor, transform) {
+      return { ...transform, position: [transform.position[0] + 0.1, 0, 0] };
+    },
+    arm: target => points.push(target.point),
+  };
+  const total = 0.63;
+  createMixer(host).frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
+  assert.deepEqual(points, [[1.1, 0, 0]]);
+});
+
+for (const id of [undefined, "hand"]) {
+  test(`blend replacement (${id ?? "implicit slot"}) mixes bone and expression once against the base`, async () => {
+    for (const angle of [40, 80]) {
+      const std = new Map([
+        ["std:fx/one", raw("one", [["bone", "head", 40, 0, 0], ["expr", "happy", 0.4]])],
+        ["std:fx/two", raw("two", [["bone", "head", angle, 0, 0], ["expr", "happy", angle / 100]])],
+      ]);
+      const playback = createPlayback(await program(raw("root", [
+        ["blend", "std:fx/one", { id }],
+        ["at", 1], ["blend", "std:fx/two", { id, dur: 1, ease: "linear" }],
+      ]), std));
+      const host: MixerHost = {
+        ...empty, base: () => ({ bones: new Map() }), pose() {},
+        expressions: amounts => approx([amounts.get("happy")!], [(40 + angle) / 200]),
+      };
+      const total = 1.5;
+      const pose = createMixer(host).frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0 });
+      approx(pose.bones.get("head")!, eulerXYZ([(40 + angle) / 2, 0, 0]));
+    }
+  });
+}
+
+test("player never overlaps more than 32 expanded blend instances", async () => {
+  const std = new Map([["std:fx/head", raw("head", [["bone", "head", 1, 0, 0]])]]);
+  const pack = (n: number) => program(raw("root", Array.from({ length: n }, () => [
+    "blend", "std:fx/head", { mode: "add" },
+  ])), std);
+  const player = createPlayer();
+  const [first, second, third] = await Promise.all([pack(16), pack(16), pack(17)]);
+  player.play(first, { immediate: true });
+  player.frame(0.1, empty);
+  player.play(second);
+  assert.equal(player.frame(0.1, empty).length, 34); // Two roots and 32 children.
+  player.play(third);
+  assert.equal(player.frame(0.1, empty).length, 18);
+});
+
+test("v1 early stop fades down from its current weight", async () => {
+  const closure = await loadClipClosure("root", source => source !== "v1" ? undefined : JSON.stringify({
+    schema: "ws-companion-clip/v1", key: "root", duration_s: 1, keyframes: [{ t: 0 }, { t: 1 }],
+  }));
+  const player = createPlayer();
+  player.play(compileClosure(closure));
+  player.frame(0.055, empty);
+  assert.equal(player.state()?.weight, 0.25);
+  player.stop();
+  assert.deepEqual(player.frame(0.055, empty), []);
+  assert.equal(player.state(), null);
 });

@@ -53,6 +53,7 @@ export interface TrackMemory {
 export interface TrackSample {
   cue: Cue;
   previous?: Cue;
+  releaseFrom?: Pick<TrackSample, "cue" | "previous" | "fraction" | "frame">;
   fraction: number;
   totalAtCue: number;
   blendWeight: number;
@@ -176,7 +177,7 @@ function evaluate(
       const rotation = orientation(cue, transform.position, frame, transform.rotation);
       return position && rotation ? {
         kind: "prop", name: cue.name, socket, transform: { position, rotation },
-        visible: cue.show ?? (memory.from?.kind === "prop" && memory.from.visible), weight,
+        visible: cue.show ?? false, weight,
       } : undefined;
     }
     case "look": {
@@ -194,6 +195,13 @@ function evaluate(
     }
     case "reflex": return { kind: "reflex", channel: cue.channel, state: cue.state, weight };
   }
+}
+
+export function samplePreviousProp(track: TrackSample, host: CaptureInputs): PropTarget | undefined {
+  if (track.previous?.kind !== "prop") return undefined;
+  const frame = { ...track.frame, total: track.totalAtCue, scrub: true };
+  const sample = evaluate(track.previous, frame, host, {}, track.totalAtCue);
+  return sample?.kind === "prop" && finiteChannel(sample) ? sample : undefined;
 }
 
 function interpolatePoint(cue: Cue, a: Vec3, b: Vec3, u: number, frame: ValueFrame): Vec3 | undefined {
@@ -260,8 +268,19 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs): Channel | 
   const { cue, previous, frame, memory, totalAtCue } = track;
   if (memory.cue !== cue || frame.scrub) {
     const priorFrame = { ...frame, scrub: true, total: totalAtCue };
-    memory.from = (frame.scrub ? undefined : memory.last)
-      ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue));
+    const boundary = track.releaseFrom;
+    if (boundary) {
+      const start = boundary.previous && evaluate(boundary.previous, boundary.frame, host, {}, boundary.frame.total);
+      const u = boundary.fraction >= 1 ? 1 : ease(boundary.fraction, boundary.cue.ease);
+      const target = evaluate(boundary.cue, boundary.frame, host, { from: start }, boundary.frame.total);
+      memory.from = boundary.cue.kind === "ik_off" && start?.kind === "ik"
+        ? { ...start, weight: start.weight * (1 - clamp(u)) }
+        : target && transition(boundary.cue, start, target, u, boundary.frame);
+      if (!finiteChannel(memory.from)) memory.from = frame.scrub ? undefined : memory.last;
+    } else {
+      memory.from = (frame.scrub ? undefined : memory.last)
+        ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue));
+    }
     memory.cue = cue;
     memory.pin = undefined;
   }

@@ -21,6 +21,7 @@ interface Active {
   enterTime: number;
   released?: number;
   fadeOutAt?: number;
+  exitWeight?: number;
   holding: boolean;
 }
 
@@ -33,8 +34,13 @@ function markReleased(clip: Active): void {
   clip.holding = false;
   if (clip.released === undefined) {
     clip.released = clip.elapsed;
-    if (!isLooping(clip) || typeof clip.playback.info.loop === "boolean") clip.fadeOutAt = clip.elapsed;
+    if (!isLooping(clip) || typeof clip.playback.info.loop === "boolean") startFadeOut(clip);
   }
+}
+
+function startFadeOut(clip: Active): void {
+  clip.exitWeight = envelope(clip);
+  clip.fadeOutAt = clip.elapsed;
 }
 
 function envelope(clip: Active): number {
@@ -42,7 +48,7 @@ function envelope(clip: Active): number {
   const enter = fadeIn && !clip.options.immediate ? clamp(clip.enterTime * 1000 / fadeIn) : 1;
   if (clip.fadeOutAt === undefined) return enter;
   const exit = fadeOut === "hold" ? 220 : fadeOut;
-  return exit === 0 ? 0 : enter * (1 - clamp((clip.elapsed - clip.fadeOutAt) * 1000 / exit));
+  return exit === 0 ? 0 : clamp((clip.exitWeight ?? enter) - (clip.elapsed - clip.fadeOutAt) * 1000 / exit);
 }
 
 export function createPlayer() {
@@ -61,7 +67,7 @@ export function createPlayer() {
     });
     if (frame.done && slot.fadeOutAt === undefined) {
       if (slot.released === undefined && (slot.options.holdLast || slot.playback.info.fade[1] === "hold")) slot.holding = true;
-      else slot.fadeOutAt = slot.elapsed;
+      else startFadeOut(slot);
     }
     return { sources: frame.sources, finished: false };
   }
@@ -74,6 +80,8 @@ export function createPlayer() {
         markReleased(active);
         outgoing = active;
       }
+      // Reserve the worst-case expansion before activating a crossfade.
+      if (outgoing && outgoing.program.expandedInstances + program.expandedInstances > 32) outgoing = undefined;
       completed = undefined;
       active = {
         program, playback: createPlayback(program), options, elapsed: options.startTime ?? 0, enterTime: 0, holding: false,

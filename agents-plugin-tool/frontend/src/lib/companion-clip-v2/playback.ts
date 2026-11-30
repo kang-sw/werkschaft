@@ -1,4 +1,4 @@
-import { cueClock, emitMarks, latestAt, milliseconds } from "./clock.ts";
+import { cueClock, emitMarks, latestAt, milliseconds, safeClock } from "./clock.ts";
 import type { CueClock, Loop } from "./clock.ts";
 import type { BlendInstance, CompiledClip, Cue, Mask, Mode, Program, Side } from "./compile.ts";
 import { compileLegacyClip } from "./legacy-sample.ts";
@@ -15,6 +15,7 @@ export interface FrameSource {
   mirror: boolean;
   tracks: TrackSample[];
   legacy?: LegacySample;
+  overrideGroup?: object;
 }
 
 export interface EvaluateOptions {
@@ -31,6 +32,7 @@ interface State {
   phases: ValueFrame["phases"];
   children: Map<BlendInstance, State>;
   weights: Map<BlendInstance, number>;
+  groups: Map<string, object>;
 }
 
 interface Scope {
@@ -38,10 +40,11 @@ interface Scope {
   weight: number;
   side?: Side;
   mirror: boolean;
+  overrideGroup?: object;
 }
 
 function newState(): State {
-  return { previous: 0, tracks: new Map(), phases: new Map(), children: new Map(), weights: new Map() };
+  return { previous: 0, tracks: new Map(), phases: new Map(), children: new Map(), weights: new Map(), groups: new Map() };
 }
 
 function transitionFraction(elapsed: number, duration: number): number {
@@ -75,9 +78,18 @@ function selectTrack(
     if (index < 0) return undefined;
   }
   const cue = track[index]!;
-  let previous = track[index - 1];
-  if (previous && before && end !== undefined && cue.tick >= end && previous.tick >= before.cue && previous.tick < end) {
-    previous = track[latestAt(track, before.cue, item => item.tick)];
+  const previous = track[index - 1];
+  let releaseFrom: TrackSample["releaseFrom"];
+  if (before && end !== undefined && cue.tick >= end && (!previous || previous.tick < end)) {
+    const i = latestAt(track, before.cue, item => item.tick);
+    const prior = track[i];
+    if (prior) {
+      releaseFrom = {
+        cue: prior, previous: track[i - 1],
+        fraction: transitionFraction(before.cue - prior.tick, prior.duration),
+        frame: { ...valueFrame, total: before.total / 1000, scrub: true },
+      };
+    }
   }
   const view = selectClock(cue, clock, before, loop);
   const frame = view === clock ? valueFrame : { ...valueFrame, total: view.total / 1000 };
@@ -91,7 +103,7 @@ function selectTrack(
     ? transitionFraction(view.cue - first.tick, first.duration)
     : 1;
   return {
-    cue, previous, fraction: transitionFraction(view.cue - cue.tick, cue.duration),
+    cue, previous, releaseFrom, fraction: transitionFraction(view.cue - cue.tick, cue.duration),
     totalAtCue: Math.max(0, view.total - (view.cue - cue.tick)) / 1000,
     blendWeight: scope.weight, maskWeight, frame, memory: trackMemory,
   };
@@ -138,7 +150,7 @@ export function createPlayback(program: Program) {
       return sample.done;
     }
     const loop = inducedLoop === undefined ? clip.loop : inducedLoop;
-    const release = options.release === undefined ? undefined : milliseconds(options.release);
+    const release = options.release === undefined ? undefined : safeClock(milliseconds(options.release));
     const clock = cueClock(total, clip.duration, loop, release);
     const before = clock.released && loop && release !== undefined
       ? cueClock(Math.max(0, release - 1e-7), clip.duration, loop)
@@ -163,11 +175,16 @@ export function createPlayback(program: Program) {
       // Child phase follows the parent total clock throughout loop cycles.
       const start = release !== undefined && clock.released && loop && instance.tick >= loop[1]
         ? release + instance.tick - loop[1] : instance.tick;
-      const elapsed = Math.max(0, total - start) * instance.speed;
+      const elapsed = safeClock(Math.max(0, total - start) * instance.speed);
       const side = instance.side ?? scope.side;
       const mode = childScope.mode === "add" ? "add" : instance.mode;
+      let overrideGroup = scope.overrideGroup;
+      if (mode === "override" && instance.overrideSlot && !overrideGroup) {
+        overrideGroup = state.groups.get(instance.overrideSlot);
+        if (!overrideGroup) state.groups.set(instance.overrideSlot, overrideGroup = {});
+      }
       evaluate(instance.ref, elapsed, child, inputs, { ...options, release: undefined }, {
-        mode, weight, side, mirror: scope.mirror !== instance.mirror,
+        mode, weight, side, overrideGroup, mirror: scope.mirror !== instance.mirror,
       }, sources, instance.loop);
     }
     return clock.done;
@@ -180,9 +197,17 @@ export function createPlayback(program: Program) {
     info,
     eval(total: number, inputs: ValueInputs, options: EvaluateOptions = {}): { sources: FrameSource[]; done: boolean } {
       const frameState = options.scrub ? newState() : state;
-      const elapsed = milliseconds(Number.isFinite(total) ? Math.max(0, total) : 0);
+      const elapsed = safeClock(milliseconds(Number.isFinite(total) ? Math.max(0, total) : 0));
       const sources: FrameSource[] = [];
-      const done = evaluate(root, elapsed, frameState, inputs, options, {
+      const onMark = options.onMark;
+      let marksRemaining = 256;
+      const hooks = onMark ? { ...options, onMark(name: string) {
+        if (marksRemaining > 0) {
+          --marksRemaining;
+          onMark(name);
+        }
+      } } : options;
+      const done = evaluate(root, elapsed, frameState, inputs, hooks, {
         mode: "override", mirror: false, weight: clamp(options.weight ?? 1),
       }, sources);
       return { sources, done };

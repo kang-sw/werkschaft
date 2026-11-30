@@ -3,8 +3,10 @@ import type { LegacySample } from "./legacy-sample.ts";
 import { add, clamp, IDENTITY, lerp, mirrorRotation, mixVec, multiply, scale, slerp, toVrm0, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
 import type { FrameSource } from "./playback.ts";
-import { sampleTrack } from "./track.ts";
-import type { CaptureInputs, Channel, EyeTarget, IKTarget, PropTarget, TrackSample } from "./track.ts";
+import { planStages, anchorOwner } from "./stage-plan.ts";
+import type { StageNode } from "./stage-plan.ts";
+import { samplePreviousProp, sampleTrack } from "./track.ts";
+import type { CaptureInputs, Channel, EyeTarget, IKTarget, PropTarget, TrackSample, Transform } from "./track.ts";
 import type { AnchorFrame, ValueInputs } from "./value.ts";
 
 export interface BasePose {
@@ -30,6 +32,7 @@ export interface MixerHost extends ValueInputs, CaptureInputs {
   base(): BasePose;
   legacy?(sample: LegacySample, weight: number, mode: Mode, base: BasePose): LegacyLayer | undefined;
   pose(pose: MixedPose): void;
+  propAnchor?(name: string, anchor: string, transform: Transform): AnchorFrame | undefined;
   arm?(target: IKTarget, weight: number): void;
   head?(target: IKTarget, weight: number): void;
   prop?(target: PropTarget, weight: number, owners: number): void;
@@ -44,6 +47,8 @@ interface Planned {
   source: FrameSource;
   track: TrackSample;
   name: string;
+  cue: Cue;
+  previous?: Cue;
 }
 
 const rank: Record<ReflexState, number> = { auto: 0, on: 1, off: 2 };
@@ -100,59 +105,11 @@ function createPlan(sources: readonly FrameSource[]): Planned[] {
       const side = filterable && sideName(name);
       if (source.side && side && source.side !== side) continue;
       if (source.mode === "add" && cue.kind !== "bone" && cue.kind !== "hips" && cue.kind !== "expr") continue;
-      plan.push({ source, track, name });
+      if (track.blendWeight <= 0 || cue.kind === "ik_off" && track.fraction >= 1) continue;
+      plan.push({ source, track, name, cue, previous: track.previous });
     }
   }
   return plan;
-}
-
-function ownerKey(item: Planned): string {
-  const cue = item.track.cue;
-  if (cue.kind === "ik" || cue.kind === "ik_off") return `ik:${item.name}`;
-  return `prop:${item.name}`;
-}
-
-function anchorOwner(anchor: string): string {
-  if (anchor === "palm_l" || anchor === "hand_l" || anchor === "leftHand") return "ik:hand_l";
-  if (anchor === "palm_r" || anchor === "hand_r" || anchor === "rightHand") return "ik:hand_r";
-  const id = anchor.split("#", 1)[0];
-  return id === "head" || id === "neck" ? "ik:head" : `prop:${id}`;
-}
-
-interface StageNode {
-  key: string;
-  items: Planned[];
-  required: Set<string>;
-  anchors: Set<string>;
-  stage: 0 | 1 | 2;
-}
-
-function planStages(items: readonly Planned[]): StageNode[] {
-  const nodes = new Map<string, StageNode>();
-  for (const item of items) {
-    const cue = item.track.cue;
-    if (cue.kind !== "ik" && cue.kind !== "ik_off" && cue.kind !== "prop") continue;
-    const key = ownerKey(item);
-    let node = nodes.get(key);
-    if (!node) {
-      node = { key, items: [], required: new Set(), anchors: new Set(), stage: key === "ik:head" ? 1 : 0 };
-      nodes.set(key, node);
-    }
-    node.items.push(item);
-    for (const anchor of cue.anchors) {
-      const owner = anchorOwner(anchor);
-      node.anchors.add(anchor);
-      if (owner !== key) node.required.add(owner);
-      if (owner === "ik:head" && key !== "ik:head") node.stage = 2;
-    }
-  }
-  if (nodes.size > 8) throw new Error("clip frame exceeds 8 active IK/prop nodes");
-  for (let pass = 0; pass < nodes.size; ++pass) {
-    for (const node of nodes.values()) {
-      if (node.stage === 0 && [...node.required].some(key => nodes.get(key)?.stage === 2)) node.stage = 2;
-    }
-  }
-  return [...nodes.values()];
 }
 
 function withAnchors(item: Planned, lookup: undefined | ((name: string) => AnchorFrame | undefined)): TrackSample {
@@ -163,9 +120,10 @@ function withAnchors(item: Planned, lookup: undefined | ((name: string) => Ancho
 }
 
 function stageChannel(
-  node: StageNode,
+  node: StageNode<Planned>,
   host: MixerHost,
   lookup: undefined | ((name: string) => AnchorFrame | undefined),
+  touched: Set<string>,
 ): void {
   if (node.key.startsWith("prop:")) {
     let target: PropTarget | undefined;
@@ -194,52 +152,87 @@ function stageChannel(
     const sample = sampleTrack(withAnchors(item, lookup), host);
     if (sample?.kind !== "ik" || sample.weight <= 0) continue;
     if (node.stage === 1) host.head?.(sample, sample.weight);
-    else host.arm?.({ ...sample, effector: item.name as Effector }, sample.weight);
+    else {
+      armTouched(item.name, touched);
+      host.arm?.({ ...sample, effector: item.name as Effector }, sample.weight);
+    }
   }
 }
 
-function stageOrder(
-  nodes: readonly StageNode[],
+type HandoffCapture = { cue: Cue; anchors: Map<string, AnchorFrame> };
+
+function handoffLookup(
+  node: StageNode<Planned>,
+  handoffs: readonly StageNode<Planned>[],
   host: MixerHost,
-  snapshots: Map<string, AnchorFrame>,
-  captured: WeakMap<TrackSample["memory"], { cue: Cue; anchors: Map<string, AnchorFrame> }>,
-): void {
-  const pending = new Set(nodes.map(node => node.key));
-  for (const stage of [0, 1, 2]) {
-    const tasks = nodes.filter(node => node.stage === stage);
-    while (tasks.length) {
-      let index = tasks.findIndex(node => [...node.required].every(key => !pending.has(key)));
-      let lookup: undefined | ((name: string) => AnchorFrame | undefined);
-      if (index < 0) {
-        // Capture the incoming hand's grip target at the handoff boundary.
-        // The prop then follows the live socket after that arm is solved.
-        index = tasks.findIndex(node => node.key.startsWith("ik:") && [...node.required].some(key =>
-          tasks.some(task => task.key === key && task.items.some(({ track }) =>
-            track.cue.kind === "prop" && track.cue.placement.kind === "attach" && track.cue.duration > 0
-            && track.previous?.kind === "prop"))));
-        if (index < 0) throw new Error(`cyclic IK/prop anchors at ${tasks[0]!.key}`);
-        const node = tasks[index]!;
-        const track = node.items[0]!.track;
-        let pin = captured.get(track.memory);
-        if (!pin || pin.cue !== track.cue) {
-          const anchors = new Map<string, AnchorFrame>();
-          for (const anchor of node.anchors) {
-            if (!pending.has(anchorOwner(anchor))) continue;
-            const frame = snapshots.get(anchor) ?? host.anchor(anchor);
-            if (!frame) throw new Error(`missing handoff capture for ${anchor}`);
-            anchors.set(anchor, frame);
+  captures: WeakMap<TrackSample["memory"], HandoffCapture>,
+): ((name: string) => AnchorFrame | undefined) | undefined {
+  if (!handoffs.length) return undefined;
+  const track = node.items[0]!.track;
+  let pin = captures.get(track.memory);
+  if (!pin || pin.cue !== track.cue) {
+    const anchors = new Map<string, AnchorFrame>();
+    for (const prop of handoffs) {
+      for (const item of prop.items) {
+        const previous = samplePreviousProp(item.track, host);
+        if (!previous) continue;
+        for (const arm of node.items) {
+          for (const name of arm.cue.anchors) {
+            if (anchorOwner(name) !== prop.key) continue;
+            const anchor = host.propAnchor?.(previous.name, name, previous.transform) ?? previous.transform;
+            anchors.set(name, anchor);
           }
-          pin = { cue: track.cue, anchors };
-          captured.set(track.memory, pin);
         }
-        const anchors = pin.anchors;
-        lookup = name => anchors.get(name) ?? host.anchor(name);
       }
-      const [node] = tasks.splice(index, 1);
-      stageChannel(node!, host, lookup);
-      pending.delete(node!.key);
+    }
+    pin = { cue: track.cue, anchors };
+    captures.set(track.memory, pin);
+  }
+  return name => pin.anchors.get(name) ?? (
+    handoffs.some(prop => prop.key === anchorOwner(name)) ? undefined : host.anchor(name)
+  );
+}
+
+interface Contribution<T> {
+  value: T;
+  weight: number;
+  group?: object;
+}
+
+function combine<T>(
+  items: readonly Contribution<T>[],
+  interpolate: (a: T, b: T, weight: number) => T,
+): Contribution<T>[] {
+  const groups = new Map<object, Contribution<T>>();
+  const ordered: Contribution<T>[] = [];
+  for (const item of items) {
+    const prior = item.group && groups.get(item.group);
+    if (!prior) {
+      const first = { ...item };
+      ordered.push(first);
+      if (item.group) groups.set(item.group, first);
+    } else {
+      const total = prior.weight + item.weight;
+      prior.value = interpolate(prior.value, item.value, item.weight / total);
+      prior.weight = total;
     }
   }
+  return ordered;
+}
+
+function mixChannels<T>(
+  base: T,
+  items: readonly Contribution<T>[],
+  interpolate: (a: T, b: T, weight: number) => T,
+): T {
+  for (const item of combine(items, interpolate)) base = interpolate(base, item.value, clamp(item.weight));
+  return base;
+}
+
+function addContribution<T>(channels: Map<string, Contribution<T>[]>, key: string, item: Contribution<T>): void {
+  let items = channels.get(key);
+  if (!items) channels.set(key, items = []);
+  items.push(item);
 }
 
 function armTouched(name: string, touched: Set<string>): void {
@@ -249,18 +242,18 @@ function armTouched(name: string, touched: Set<string>): void {
 }
 
 export function createMixer(host: MixerHost) {
-  const snapshots = new Map<string, AnchorFrame>();
-  const handoffs = new WeakMap<TrackSample["memory"], { cue: Cue; anchors: Map<string, AnchorFrame> }>();
+  const captures = new WeakMap<TrackSample["memory"], HandoffCapture>();
   const activeProps = new Map<string, PropTarget>();
   let priorScrub: number | undefined;
 
   return {
-    frame(sources: readonly FrameSource[], time: { total: number; dt: number; scrub?: boolean }): void {
+    frame(sources: readonly FrameSource[], time: { total: number; dt: number; scrub?: boolean }): MixedPose {
       const base = host.base();
       const bones = new Map(base.bones);
       const touched = new Set<string>();
       let hips = base.hips;
       const plan = createPlan(sources);
+      const stages = planStages(plan);
       const legacyExpressions = new Map<string, number>();
       let look: EyeTarget | undefined;
       let lookWeight = 0;
@@ -279,42 +272,43 @@ export function createMixer(host: MixerHost) {
         }
       }
 
-      for (const mode of ["override", "add"]) {
-        for (const item of plan) {
-          const { track, name, source } = item;
-          if (source.mode !== mode) continue;
-          if (track.cue.kind === "ik" || track.cue.kind === "ik_off") {
-            if (track.maskWeight > 0 && track.blendWeight > 0) armTouched(name, touched);
-            continue;
-          }
-          if (track.cue.kind !== "bone" && track.cue.kind !== "hips") continue;
-          const sample = sampleTrack(track, host);
-          if (!sample || sample.weight <= 0) continue;
-          if (sample.kind === "bone") {
-            const start = bones.get(name) ?? IDENTITY;
-            const rotation = source.mirror ? mirrorRotation(sample.rotation) : sample.rotation;
-            bones.set(name, mode === "add" ? multiply(start, slerp(IDENTITY, rotation, sample.weight))
-              : slerp(start, rotation, sample.weight));
-            touched.add(name);
-          } else if (sample.kind === "hips") {
-            const position = sample.relative ? add(base.hips ?? ZERO, scale(sample.position, base.hipsHeightRatio ?? 1)) : sample.position;
-            hips = mode === "add" ? add(hips ?? ZERO, scale(sample.relative ? scale(sample.position, base.hipsHeightRatio ?? 1) : position, sample.weight))
-              : mixVec(hips ?? ZERO, position, sample.weight);
-            if (sample.rotation) {
-              const start = bones.get("hips") ?? IDENTITY;
-              bones.set("hips", mode === "add" ? multiply(start, slerp(IDENTITY, sample.rotation, sample.weight))
-                : slerp(start, sample.rotation, sample.weight));
-            }
-            touched.add("hips");
-          }
+      const overrides = new Map<string, Contribution<Quat>[]>();
+      const additives = new Map<string, Contribution<Quat>[]>();
+      const hipOverrides: Contribution<Vec3>[] = [];
+      const hipAdditives: Contribution<Vec3>[] = [];
+      for (const { track, name, source } of plan) {
+        if (track.cue.kind !== "bone" && track.cue.kind !== "hips") continue;
+        const sample = sampleTrack(track, host);
+        if (!sample || sample.weight <= 0) continue;
+        const additive = source.mode === "add";
+        const rotations = additive ? additives : overrides;
+        const group = source.overrideGroup;
+        const weight = sample.weight;
+        if (sample.kind === "bone") {
+          const value = source.mirror ? mirrorRotation(sample.rotation) : sample.rotation;
+          addContribution(rotations, name, { value, weight, group });
+          touched.add(name);
+        } else if (sample.kind === "hips") {
+          const offset = sample.relative ? scale(sample.position, base.hipsHeightRatio ?? 1) : sample.position;
+          const value = sample.relative && !additive ? add(base.hips ?? ZERO, offset) : offset;
+          (additive ? hipAdditives : hipOverrides).push({ value, weight, group });
+          if (sample.rotation) addContribution(rotations, "hips", { value: sample.rotation, weight, group });
+          touched.add("hips");
         }
       }
+      for (const [name, items] of overrides) bones.set(name, mixChannels(bones.get(name) ?? IDENTITY, items, slerp));
+      for (const [name, items] of additives) {
+        let rotation = bones.get(name) ?? IDENTITY;
+        for (const item of items) rotation = multiply(rotation, slerp(IDENTITY, item.value, item.weight));
+        bones.set(name, rotation);
+      }
+      if (hipOverrides.length) hips = mixChannels(hips ?? ZERO, hipOverrides, mixVec);
+      for (const item of hipAdditives) hips = add(hips ?? ZERO, scale(item.value, item.weight));
       if (host.vrm0) {
         for (const [bone, rotation] of bones) bones.set(bone, toVrm0(rotation));
       }
-      host.pose({ bones, hips, touched });
-
-      const stages = planStages(plan);
+      const pose = { bones, hips, touched };
+      host.pose(pose);
       const props = new Set<string>();
       const stageHost: MixerHost = {
         ...host,
@@ -324,20 +318,17 @@ export function createMixer(host: MixerHost) {
           host.prop?.(target, weight, owners);
         },
       };
-      stageOrder(stages, stageHost, time.scrub ? new Map() : snapshots, handoffs);
+      for (const { node, handoffs } of stages) {
+        stageChannel(node, stageHost, handoffLookup(node, handoffs, stageHost, captures), touched);
+      }
       for (const [name, target] of activeProps) {
         if (props.has(name)) continue;
         host.prop?.({ ...target, visible: false }, 0, 0);
         activeProps.delete(name);
       }
-      if (!time.scrub) for (const node of stages) {
-        for (const anchor of node.anchors) {
-          const current = host.anchor(anchor);
-          if (current) snapshots.set(anchor, current);
-        }
-      }
-
       const amounts = legacyExpressions;
+      const expressionOverrides = new Map<string, Contribution<number>[]>();
+      const expressionAdditives = new Map<string, Contribution<number>[]>();
       const reflexes = new Map<Reflex, ReflexState>();
       const reflexWeights = new Map<Reflex, number>();
       for (const item of plan) {
@@ -346,9 +337,8 @@ export function createMixer(host: MixerHost) {
         const sample = sampleTrack(item.track, host);
         if (!sample || sample.weight <= 0) continue;
         if (sample.kind === "expr") {
-          const prior = amounts.get(sample.name) ?? 0;
-          amounts.set(sample.name, item.source.mode === "add" ? clamp(prior + sample.amount * sample.weight)
-            : lerp(prior, sample.amount, sample.weight));
+          const channels = item.source.mode === "add" ? expressionAdditives : expressionOverrides;
+          addContribution(channels, sample.name, { value: sample.amount, weight: sample.weight, group: item.source.overrideGroup });
         } else if (sample.kind === "reflex" && sample.weight > 0.5) {
           const current = reflexes.get(sample.channel) ?? "auto";
           const weight = reflexWeights.get(sample.channel) ?? 0;
@@ -361,6 +351,12 @@ export function createMixer(host: MixerHost) {
           lookWeight = sample.weight;
         }
       }
+      for (const [name, items] of expressionOverrides) amounts.set(name, mixChannels(amounts.get(name) ?? 0, items, lerp));
+      for (const [name, items] of expressionAdditives) {
+        let amount = amounts.get(name) ?? 0;
+        for (const item of items) amount = clamp(amount + item.value * item.weight);
+        amounts.set(name, amount);
+      }
       host.expressions?.(amounts, reflexes);
       const reset = time.scrub === true && (priorScrub === undefined || time.total < priorScrub || time.total - priorScrub > 0.1);
       priorScrub = time.scrub ? time.total : undefined;
@@ -368,6 +364,7 @@ export function createMixer(host: MixerHost) {
       host.eyes?.(look, lookWeight, reflexes.get("saccade") ?? "auto");
       host.convergence?.();
       host.eyeSmile?.();
+      return pose;
     },
   };
 }
