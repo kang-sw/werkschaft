@@ -12,10 +12,10 @@
       };
       function tr(key, ...args) { return window.wsT(copy[key], ...args); }
 
-      function addCard(strip, label, value, subtitle, note) {
+      function addCard(strip, label, value, subtitle, note, positive) {
         var card = el("div", "up-tv-a-kpi");
         var head = el("div", "up-tv-kpi-label", label);
-        if (note) head.appendChild(el("span", "up-tv-pill", note));
+        if (note) head.appendChild(el("span", "up-tv-pill" + (positive ? " is-positive" : ""), note));
         card.appendChild(head);
         card.appendChild(value);
         if (subtitle) card.appendChild(el("div", "up-tv-kpi-sub dim", subtitle));
@@ -38,7 +38,7 @@
         addCard(strip, tr("cumulative"), tmNumber("div", "up-tv-kpi-value", tmSumTotals(all)),
           tr("breakdown", formatMatrixTokens(all.input), formatMatrixTokens(all.output), formatMatrixTokens(all.cacheRead + all.cacheWrite)));
         var hitCard = addCard(strip, tr("hit"), el("div", "up-tv-kpi-value", tmPercent(hit, 1)), "",
-          t("tmColCacheRead") + " " + formatMatrixTokens(all.cacheRead));
+          t("tmColCacheRead") + " " + formatMatrixTokens(all.cacheRead), hit !== null);
         var meter = el("div", "up-tv-meter");
         var fill = el("i");
         fill.style.width = (hit || 0) + "%";
@@ -46,7 +46,7 @@
         hitCard.appendChild(meter);
         addCard(strip, tr("pace"), tmNumber("div", "up-tv-kpi-value", tmSumTotals(recent)),
           tr("perHour", formatMatrixTokens(pace)) + " · " + t("tmTurns", tmExactTitle(recent.turns)),
-          tr("paceDelta", (delta >= 0 ? "+" : "") + tmPercent(delta, 0)));
+          tr("paceDelta", (delta >= 0 ? "+" : "") + tmPercent(delta, 0)), delta >= 0);
         var topValue = el("div", "up-tv-kpi-value");
         if (top.def) topValue.appendChild(tmBadge(top.def));
         topValue.appendChild(top.def ? tmNumber("span", "", top.total) : el("span", "", "—"));

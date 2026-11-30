@@ -118,7 +118,7 @@ test('unified 5H and 7D charts draw Mode A progress and switch to Mode B timelin
   assert.equal(nodes(chart5, '.up-pin')[0].textContent, 'Cl');
   assert.ok(!pop.el.textContent.includes('<safe-source>'));
 
-  // Toggle to Mode B (Timeline · Gantt) and assert place() is re-invoked, date labels and Gantt lanes exist.
+  // Timeline repositions the popover and draws date labels and Gantt lanes.
   const placesBefore = placeCount();
   const modeBtns = nodes(pop.el.querySelector('.up-axis-seg'), '.up-as-opt');
   assert.equal(modeBtns.length, 2);

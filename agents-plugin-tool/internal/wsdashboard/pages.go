@@ -291,6 +291,8 @@ var usageScriptFiles = []string{
 	"usage-popover-slots.js",
 	"usage-token-matrix.js",
 	"usage-token-view-a.js",
+	"usage-token-view-c.js",
+	"usage-token-view-d.js",
 	"usage-popover.js",
 }
 

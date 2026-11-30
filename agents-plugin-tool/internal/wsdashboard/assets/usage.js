@@ -293,7 +293,7 @@
       colCost: "js.usage.col_cost", colTokens: "js.usage.col_tokens",
       localUsage: "js.usage.local_usage", planPaused: "js.usage.plan_paused", keyRejected: "js.usage.key_rejected",
       modeProgress: "js.usage.mode_progress", modeTimeline: "js.usage.mode_timeline",
-      modeMatrix: "js.usage.mode_matrix",
+      modeMatrix: "js.usage.mode_matrix", modeHeatmap: "js.usage.mode_heatmap", modeTelemetry: "js.usage.mode_telemetry",
       subProgress: "js.usage.sub_progress", subTimeline: "js.usage.sub_timeline",
       syncOk: "js.usage.sync_ok", syncBusy: "js.usage.sync_busy", syncErr: "js.usage.sync_err", syncStale: "js.usage.sync_stale",
       group1Title: "js.usage.group1_title", group1Hint: "js.usage.group1_hint",

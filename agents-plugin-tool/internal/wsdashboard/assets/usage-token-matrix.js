@@ -123,7 +123,7 @@
     }
 
     function tmComposition(totals) {
-      var bar = el("div", "up-tv-composition");
+      var bar = el("span", "up-tv-composition");
       var sum = tmSumTotals(totals);
       if (sum === 0) return bar;
       TM_STACK_KEYS.forEach(function (type) {
@@ -137,6 +137,43 @@
       return bar;
     }
 
+    function tmLocalDateKey(date) {
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    }
+
+    // Walk UTC coverage as well as usage. The local hour containing each UTC
+    // start may repeat (fall back), or have no corresponding start (spring forward).
+    function tmLocalGrid(payload, now, dayCount) {
+      var today = new Date(now);
+      var dates = new Map();
+      var days = Array.from({ length: dayCount }, function (_, index) {
+        var date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dayCount + 1 + index);
+        var day = { date: date, cells: Array.from({ length: 24 }, function () { return null; }) };
+        dates.set(date.getTime(), day);
+        return day;
+      });
+      var offsets = [];
+      for (var i = 0; i < payload.hourlyCount; i++) {
+        var date = new Date(payload.hourlyStart + i * payload.bucketMs);
+        var day = dates.get(tmLocalDateKey(date));
+        if (!day) continue;
+        var hour = date.getHours();
+        if (!day.cells[hour]) day.cells[hour] = { totals: tmBlankTotals(), harnesses: Object.create(null) };
+        offsets[i] = day.cells[hour];
+      }
+      tmRoster(payload).forEach(function (row) {
+        (row.usage.hourly || []).forEach(function (entry) {
+          var cell = offsets[entry[0]];
+          if (!cell) return;
+          var totals = cell.harnesses[row.def.id] || (cell.harnesses[row.def.id] = tmBlankTotals());
+          var part = { input: entry[1], output: entry[2], cacheRead: entry[3], cacheWrite: entry[4], turns: entry[5] };
+          tmAddTotals(totals, part);
+          tmAddTotals(cell.totals, part);
+        });
+      });
+      return days;
+    }
+
     function registerTokenView(name, label, draw) {
       tokenViews.set(name, { label: label, draw: draw });
     }
@@ -146,7 +183,7 @@
       if (tokenRenderCleanup) tokenRenderCleanup();
       tokenRenderCleanup = null;
       var host = popover && popover.querySelector(".up-token-view");
-      if (!host) return;
+      if (!host || host.hidden) return;
       host.hidden = true;
       host.textContent = "";
     }

@@ -55,7 +55,7 @@ async function captureReference(browser, mode, width, out) {
 
     const pop = page.locator('.usage-pop');
     const host = pop.locator('.up-token-view');
-    const modes = ['progress', 'timeline', 'matrix'];
+    const modes = ['progress', 'timeline', 'matrix', 'heatmap', 'telemetry'];
     const select = async mode => {
       await pop.locator('.up-as-opt[data-v="' + mode + '"]').click();
       assert.deepEqual(await pop.locator('.up-as-opt[aria-selected="true"]').evaluateAll(els => els.map(el => el.dataset.v)), [mode]);
@@ -80,20 +80,44 @@ async function captureReference(browser, mode, width, out) {
     await select('timeline');
     assert.equal(await pop.locator('.up-col1').isVisible(), true);
     assert.equal(await host.isVisible(), false);
-    await select('matrix');
+    await select('heatmap');
+    const heatmap = host.locator('.up-tv-c-grid');
+    assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
+    const used = heatmap.locator('[data-state="used"]').last();
+    await used.hover();
+    const tip = host.locator('.up-tv-c-tip');
+    await tip.waitFor();
+    assert.match(await tip.textContent(), /캐시 읽기|Cache Read/);
+    assert.match(await tip.evaluate(node => node.style.transform), /^translate3d/);
+    await used.click();
+    assert.equal(await heatmap.locator('.is-pinned').count(), 1);
+    await select('telemetry');
+    assert.equal(await host.locator('.up-tv-d-bar').count(), 7);
+    assert.equal(await host.locator('.up-tv-d-row').count(), 5);
+    await host.locator('.up-tv-d-showZero').uncheck();
+    assert.equal(await host.locator('.up-tv-d-row').count(), 4);
+    await host.locator('.up-tv-d-showZero').check();
 
     const out = process.env.WS_USAGE_CAPTURE_DIR;
     if (out) mkdirSync(out, { recursive: true });
     for (const width of [1080, 720, 420]) {
       await page.setViewportSize({ width: width + 16, height: 1000 });
-      await assertNoHorizontalOverflow(page, 'matrix', width);
-      if (out && width !== 420) {
-        await pop.screenshot({ path: path.join(out, 'actual-matrix-' + width + '.png') });
-        await captureReference(browser, 'matrix', width, out);
+      for (const mode of modes.slice(2)) {
+        await select(mode);
+        await assertNoHorizontalOverflow(page, mode, width);
+        if (mode === 'telemetry' && width === 420) {
+          assert.ok(await host.locator('.up-tv-d-table-wrap').evaluate(node => node.scrollWidth > node.clientWidth));
+        }
+        if (out && width !== 420) {
+          if (mode === 'matrix') await expand.click();
+          await pop.screenshot({ path: path.join(out, 'actual-' + mode + '-' + width + '.png') });
+          if (mode === 'matrix') await expand.click();
+          await captureReference(browser, mode, width, out);
+        }
       }
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: exclusive usage modes, matrix rolling totals and expansion, and 1080/720/420px layout');
+    console.log('PASS: five exclusive usage modes, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
   } finally {
     await browser.close();
   }

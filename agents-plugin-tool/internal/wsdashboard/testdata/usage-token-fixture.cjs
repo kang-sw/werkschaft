@@ -25,7 +25,7 @@ function tokenFixture(now) {
     if (harness !== 'pi-rpc') {
       for (let offset = 0; offset < hourlyCount - 3; offset++) {
         if ((offset + i * 3) % (7 + i * 2) > 2 || (offset * offset + i) % 5 === 0) continue;
-        const density = ((offset * 37) % 37 + (offset % 29) + 3) * (4 - i);
+        const density = (offset % 29 + 3) * (4 - i);
         rows.push([offset, 10000 * density, 2000 * density, 120000 * density, 5000 * density, density]);
       }
       rows.push([839, 100 + i * 1500, 600 - i * 150, (5 - i) * 100000, 20, i + 1]);
