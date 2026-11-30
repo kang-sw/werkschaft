@@ -475,7 +475,14 @@
       "registered_at": "2026-11-30T06:37:10Z"
     },
     "261130-feat-ws-agent-spawn-inline-playbook": {
-      "registered_at": "2026-11-30T06:37:00Z"
+      "registered_at": "2026-11-30T06:37:00Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "9091c57d68d03c76",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T07:13:35Z"
+      }
     },
     "261130-feat-ws-companion-puppeteer-opt-in-override-layers": {
       "registered_at": "2026-11-30T07:12:06Z"
