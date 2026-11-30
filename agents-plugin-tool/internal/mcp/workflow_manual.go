@@ -12,6 +12,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsreview"
+	"github.com/kang-sw/devenv/internal/wsstate"
 	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
@@ -384,6 +385,22 @@ func injectWorktreeProfiles(body, block string) string {
 	return injectAtSectionEnd(body, "### Git", block)
 }
 
+// injectParallelWorktreeDirective places the active per-worktree parallel mode
+// directive right inside "### Worktree-based work mode" (falling back to the
+// end of "### Git" or the document end if a custom override dropped the heading).
+func injectParallelWorktreeDirective(body string) string {
+	const directive = "> **Active:** " + wsagent.ParallelWorktreeDirective
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		if strings.TrimSpace(line) == "### Worktree-based work mode" {
+			insert := []string{"", directive}
+			out := append(append(append([]string{}, lines[:i+1]...), insert...), lines[i+1:]...)
+			return strings.Join(out, "\n")
+		}
+	}
+	return injectAtSectionEnd(body, "### Git", directive)
+}
+
 // injectAtSectionEnd places block at the end of the section that heading
 // opens, before the next "### " or "## " heading; a body without heading
 // gets block appended so the text is never lost.
@@ -665,6 +682,9 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			// FRESH-with-root mints a parent-less top-lead key (parent: ""), so
 			// the occupied-root banner is always safe to inject here.
 			if !plain {
+				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(canonical) {
+					body = injectParallelWorktreeDirective(body)
+				}
 				body = injectBootstrapStalenessWarning(body, occupiedRootAnnouncement(s.gitRunner(), canonical))
 			}
 			body = injectBootstrapStalenessWarning(body, mailboxAddressAnnouncement(s, mintedKey, canonical))
@@ -740,6 +760,9 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 			}
 			body = injectBootstrapStalenessWarning(body, computeManualsFor(rec.Root, plain))
 			if !plain {
+				if wsstate.NewManager(s.stateOptions()).ParallelWorktreeModeFresh(rec.Root) {
+					body = injectParallelWorktreeDirective(body)
+				}
 				body = injectBootstrapStalenessWarning(body, wsreview.CheckpointNudgeWith(context.Background(), s.gitRunner(), rec.Root))
 			}
 			if !rec.ReviewTrackNudgeShown && !plain {

@@ -80,12 +80,15 @@ html:not([data-sysopen]) .rail .rsleep { display: none; }
    worktree row's delete: quiet until their line is hovered or they are
    focused (faint always on touch screens), full on hover and while their
    popover is open */
-.rail .radd, .rail .rforget, .rail .rnew, .rail .rdel { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
-.rail .radd .i, .rail .rforget .i, .rail .rnew .i, .rail .rdel .i { width: 13px; height: 13px; stroke-width: 1.8; }
-.rail .rhd:hover .radd, .rail .wsbar:hover .radd, .rail .wsbar:hover .rforget, .rail .wsbar:hover .rnew, .rail .wthd:hover .rnew, .rail .wthd:hover .rdel, .rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible { opacity: .7; }
-@media (hover: none) { .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel { opacity: .5; } }
-.rail .rhd .radd:hover, .rail .wsbar .radd:hover, .rail .wsbar .rforget:hover, .rail .rhd .radd[aria-expanded="true"], .rail .wsbar .radd[aria-expanded="true"], .rail .rnew:hover, .rail .rnew[aria-expanded="true"], .rail .rdel:hover { opacity: 1; background: rgb(127 127 127 / .22); }
-.rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible { outline: 1.5px solid currentColor; outline-offset: 1px; }
+.rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { width: 18px; height: 18px; flex: none; display: inline-grid; place-items: center; border: 0; padding: 0; border-radius: 5px; background: transparent; color: inherit; opacity: 0; cursor: pointer; transition: opacity .12s; }
+.rail .radd .i, .rail .rforget .i, .rail .rnew .i, .rail .rdel .i, .rail .rpwt .i { width: 13px; height: 13px; stroke-width: 1.8; }
+.rail .rhd:hover .radd, .rail .wsbar:hover .radd, .rail .wsbar:hover .rforget, .rail .wsbar:hover .rnew, .rail .wthd:hover .rnew, .rail .wthd:hover .rdel, .rail .wthd:hover .rpwt, .rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible, .rail .rpwt:focus-visible { opacity: .7; }
+@media (hover: none) { .rail .radd, .rail .rforget, .rail .rnew, .rail .rdel, .rail .rpwt { opacity: .5; } }
+.rail .rhd .radd:hover, .rail .wsbar .radd:hover, .rail .wsbar .rforget:hover, .rail .rhd .radd[aria-expanded="true"], .rail .wsbar .radd[aria-expanded="true"], .rail .rnew:hover, .rail .rnew[aria-expanded="true"], .rail .rdel:hover, .rail .rpwt:hover { opacity: 1; background: rgb(127 127 127 / .22); }
+.rail .radd:focus-visible, .rail .rforget:focus-visible, .rail .rnew:focus-visible, .rail .rdel:focus-visible, .rail .rpwt:focus-visible { outline: 1.5px solid currentColor; outline-offset: 1px; }
+.rail .rpwt.on, .rail .rpwt[aria-pressed="true"] { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 16%, transparent); }
+.rail .rpwt.on:hover, .rail .rpwt[aria-pressed="true"]:hover { opacity: 1; color: var(--wb-primary); background: color-mix(in srgb, var(--wb-primary) 24%, transparent); }
+.rail .rpwt:disabled { cursor: progress; }
 .rail .rdel:hover { color: var(--wb-fail); }
 .rail .rforget:disabled { cursor: progress; }
 /* A plain folder's way forward stays visible even before hover. */

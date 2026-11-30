@@ -6,9 +6,15 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsinbox"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 const ambientBlockName = "ws-ambient"
+
+// ParallelWorktreeDirective is the canonical instruction injected into both
+// workflow_manual and hosted-lead <ws-ambient> blocks when per-worktree parallel
+// worktree mode is active.
+const ParallelWorktreeDirective = "Parallel worktree mode is active for this worktree. Never check out another branch in this worktree; whenever work requires a branch checkout or isolated edits, acquire a pooled worktree via ws/worktree.acquire and release it via ws/worktree.release when finished. Treat worktree-based parallel mode as already active for /lead-run and delegated work."
 
 // WorkflowLanguageInstruction is the canonical workflow.lang instruction used
 // by both rendered workflow text and hosted-lead turn ambient.
@@ -32,9 +38,9 @@ func ambientBlock(instruction string) string {
 // resolveAmbient resolves one conversation's ambient block outside its send
 // path. The key store is an optional session-layer reader; older/test stores
 // without that capability still resolve global, repo, and builtin values.
-func (c *conv) resolveAmbient() (block, lang string, err error) {
+func (c *conv) resolveAmbient() (block, lang string, parallel bool, err error) {
 	if !c.rec.Lead {
-		return "", "", nil
+		return "", "", false, nil
 	}
 	cfg := c.r.opts.Config
 	cfg.RepoRoot = c.rec.Root
@@ -47,20 +53,30 @@ func (c *conv) resolveAmbient() (block, lang string, err error) {
 	resolver := wsconfig.NewResolver(cfg, nil, reader, nil)
 	resolved, err := resolver.Get(c.rec.WSKey, wsconfig.ItemWorkflowLang)
 	if err != nil {
-		return "", "", fmt.Errorf("resolve workflow.lang ambient: %w", err)
+		return "", "", false, fmt.Errorf("resolve workflow.lang ambient: %w", err)
 	}
-	return ambientBlock(WorkflowLanguageInstruction(resolved.Value)), strings.TrimSpace(resolved.Value), nil
+	var instructions []string
+	if li := WorkflowLanguageInstruction(resolved.Value); li != "" {
+		instructions = append(instructions, li)
+	}
+	if cfg.RepoRoot != "" && wsstate.NewManager(wsstate.Options{CacheHome: cfg.CacheHome}).ParallelWorktreeMode(cfg.RepoRoot) {
+		parallel = true
+		instructions = append(instructions, ParallelWorktreeDirective)
+	}
+	return ambientBlock(strings.Join(instructions, "\n")), strings.TrimSpace(resolved.Value), parallel, nil
 }
 
 // refreshAmbient replaces the loop-owned cache after creation/restoration or
-// a successful config.tune. A failed refresh keeps the last known-good block.
+// a successful config.tune / RefreshAmbient. A failed refresh keeps the last
+// known-good block.
 func (c *conv) refreshAmbient() {
-	block, lang, err := c.resolveAmbient()
+	block, lang, parallel, err := c.resolveAmbient()
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, err)
 		return
 	}
 	c.ambient = block
+	c.parallelWorktree = parallel
 	// The same resolution, kept for readers outside the loop (the language
 	// of a machine-facing notice; ExecStopNote).
 	c.ambientLang.Store(&lang)
@@ -134,17 +150,26 @@ func ambientWithDirective(block, directive string) string {
 	return block + "\n\n" + ambientBlock(directive)
 }
 
-// steerWithDirective appends the whiteboard-only directive, as its own
-// ambient block, to a steered text when the lead is in the whiteboard-only
-// state recs leave it in (a steered user message may set or clear it, as a
-// turn's input does); otherwise the text is returned unchanged. It does not
-// persist that state: the steering paths call noteSteerWhiteboard first, and
+// steerWithDirective appends the whiteboard-only and/or parallel-worktree
+// directives inside a single <ws-ambient> block to a steered text when
+// applicable; otherwise the text is returned unchanged. It does not persist
+// whiteboard state: the steering paths call noteSteerWhiteboard first, and
 // folding recs again over the result changes nothing.
 func (c *conv) steerWithDirective(text string, recs []wsinbox.Record) string {
-	if !c.rec.Lead || !whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs) {
+	if !c.rec.Lead {
 		return text
 	}
-	return text + "\n\n" + ambientBlock(whiteboardFirstDirective)
+	whiteboard := whiteboardOnlyAfterRecs(c.rec.WhiteboardOnly, recs)
+	if !whiteboard && !c.parallelWorktree {
+		return text
+	}
+	if whiteboard {
+		text = ambientWithDirective(text, whiteboardFirstDirective)
+	}
+	if c.parallelWorktree {
+		text = ambientWithDirective(text, ParallelWorktreeDirective)
+	}
+	return text
 }
 
 // directedSteer builds the durable steer for recs: Text carries the directive

@@ -74,16 +74,17 @@ type ProjectMetadata struct {
 }
 
 type WorktreeMetadata struct {
-	SchemaVersion int    `json:"schema_version"`
-	RootPath      string `json:"root_path"`
-	RootID        string `json:"root_id"`
-	ProjectKey    string `json:"project_key"`
-	WorktreePath  string `json:"worktree_path"`
-	WorktreeID    string `json:"worktree_id"`
-	WorktreeName  string `json:"worktree_name"`
-	WorktreeKey   string `json:"worktree_key"`
-	CreatedAt     string `json:"created_at"`
-	LastSeenAt    string `json:"last_seen_at"`
+	SchemaVersion        int    `json:"schema_version"`
+	RootPath             string `json:"root_path"`
+	RootID               string `json:"root_id"`
+	ProjectKey           string `json:"project_key"`
+	WorktreePath         string `json:"worktree_path"`
+	WorktreeID           string `json:"worktree_id"`
+	WorktreeName         string `json:"worktree_name"`
+	WorktreeKey          string `json:"worktree_key"`
+	CreatedAt            string `json:"created_at"`
+	LastSeenAt           string `json:"last_seen_at"`
+	ParallelWorktreeMode bool   `json:"parallel_worktree_mode,omitempty"`
 }
 
 type Manager struct {
@@ -456,27 +457,41 @@ func upsertJSON(path string, next any) error {
 	defer metadataWriteMu.Unlock()
 
 	now := ""
+	var rawMap map[string]json.RawMessage
 	switch v := next.(type) {
 	case *ProjectMetadata:
 		now = v.LastSeenAt
-		if existing, ok := readProjectMetadata(path); ok && existing.CreatedAt != "" {
-			v.CreatedAt = existing.CreatedAt
-			probe := *v
-			probe.LastSeenAt = existing.LastSeenAt
-			if probe == existing && lastSeenFresh(existing.LastSeenAt, now) {
-				v.LastSeenAt = existing.LastSeenAt
-				return nil
+		if raw, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(raw, &rawMap)
+			var existing ProjectMetadata
+			if json.Unmarshal(raw, &existing) == nil && existing.CreatedAt != "" {
+				v.CreatedAt = existing.CreatedAt
+				probe := *v
+				probe.LastSeenAt = existing.LastSeenAt
+				if probe == existing && lastSeenFresh(existing.LastSeenAt, now) {
+					v.LastSeenAt = existing.LastSeenAt
+					return nil
+				}
 			}
 		}
 	case *WorktreeMetadata:
 		now = v.LastSeenAt
-		if existing, ok := readWorktreeMetadata(path); ok && existing.CreatedAt != "" {
-			v.CreatedAt = existing.CreatedAt
-			probe := *v
-			probe.LastSeenAt = existing.LastSeenAt
-			if probe == existing && lastSeenFresh(existing.LastSeenAt, now) {
-				v.LastSeenAt = existing.LastSeenAt
-				return nil
+		if raw, err := os.ReadFile(path); err == nil {
+			_ = json.Unmarshal(raw, &rawMap)
+			var existing WorktreeMetadata
+			if json.Unmarshal(raw, &existing) == nil {
+				// Preserve parallel_worktree_mode across Ensure refreshes (T0).
+				v.ParallelWorktreeMode = existing.ParallelWorktreeMode
+				setParallelWorktreeCache(path, existing.ParallelWorktreeMode)
+				if existing.CreatedAt != "" {
+					v.CreatedAt = existing.CreatedAt
+					probe := *v
+					probe.LastSeenAt = existing.LastSeenAt
+					if probe == existing && lastSeenFresh(existing.LastSeenAt, now) {
+						v.LastSeenAt = existing.LastSeenAt
+						return nil
+					}
+				}
 			}
 		}
 	}
@@ -484,10 +499,45 @@ func upsertJSON(path string, next any) error {
 		return fmt.Errorf("metadata %s has empty last_seen_at", path)
 	}
 
-	data, err := json.MarshalIndent(next, "", "  ")
+	data, err := marshalPreservingUnknown(rawMap, next)
 	if err != nil {
 		return fmt.Errorf("marshal metadata %s: %w", path, err)
 	}
+	if err := writeAtomicMetadataFile(path, data); err != nil {
+		return err
+	}
+	if wm, ok := next.(*WorktreeMetadata); ok {
+		setParallelWorktreeCache(path, wm.ParallelWorktreeMode)
+	}
+	return nil
+}
+
+func marshalPreservingUnknown(existing map[string]json.RawMessage, v any) ([]byte, error) {
+	if len(existing) == 0 {
+		return json.MarshalIndent(v, "", "  ")
+	}
+	knownBytes, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	var known map[string]json.RawMessage
+	if err := json.Unmarshal(knownBytes, &known); err != nil {
+		return nil, err
+	}
+	merged := make(map[string]json.RawMessage, len(existing)+len(known))
+	for k, val := range existing {
+		merged[k] = val
+	}
+	for k, val := range known {
+		merged[k] = val
+	}
+	if wm, ok := v.(*WorktreeMetadata); ok && !wm.ParallelWorktreeMode {
+		delete(merged, "parallel_worktree_mode")
+	}
+	return json.MarshalIndent(merged, "", "  ")
+}
+
+func writeAtomicMetadataFile(path string, data []byte) error {
 	tmpFile, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return fmt.Errorf("create metadata temp %s: %w", path, err)
