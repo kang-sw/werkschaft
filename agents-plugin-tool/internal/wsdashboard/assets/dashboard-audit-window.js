@@ -271,6 +271,47 @@
     return html;
   }
 
+  // JSON.parse validates grammar only: emit original tokens so audit numbers,
+  // duplicate keys and string escapes survive both display and Copy unchanged.
+  function auPrettyJSON(source) {
+    if (source.length > 262144) return source;
+    try {
+      var text = source.trim();
+      if (text.charAt(0) === '"') text = JSON.parse(text);
+      if (typeof text !== "string" || !/^[\[{]/.test(text.trim())) return source;
+      text = text.trim();
+      var tokens = /\s+|"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?|true|false|null|[{}\[\],:]/y;
+      var parts = [], length = 0, depth = 0, previous = "", pos = 0;
+      function emit(value) {
+        if (length + value.length > 524288) throw new Error("JSON output budget");
+        length += value.length;
+        parts.push(value);
+      }
+      function newline() { emit("\n" + "  ".repeat(depth)); }
+      while (pos < text.length) {
+        tokens.lastIndex = pos;
+        var match = tokens.exec(text);
+        if (!match) return source;
+        pos = tokens.lastIndex;
+        var token = match[0];
+        if (/^\s/.test(token)) continue;
+        if (token === "}" || token === "]") {
+          if (--depth < 0) return source;
+          if (previous !== "{" && previous !== "[") newline();
+        } else if (previous === "{" || previous === "[" || previous === ",") {
+          newline();
+        }
+        emit(token);
+        if (token === "{" || token === "[") {
+          if (++depth > 64) return source;
+        } else if (token === ":") emit(" ");
+        previous = token;
+      }
+      JSON.parse(text);
+      return parts.join("");
+    } catch (_) { return source; }
+  }
+
   function auRenderBodyContent(ev, field, opts) {
     opts = opts || {};
     var body = typeof (ev && ev[field]) === "string" ? ev[field] : "";
@@ -317,11 +358,7 @@
     if (field !== "raw" && !storedTrunc && !rangeInfo && seenBound == null &&
         !reds.head.length && !reds.omitted.length && !opts.search && !bodyMatches &&
         body.length <= 262144) {
-      try {
-        var json = JSON.parse(body);
-        if (typeof json === "string" && /^[\s]*[\[{]/.test(json)) json = JSON.parse(json);
-        if (json && typeof json === "object") body = JSON.stringify(json, null, 2);
-      } catch (_) { /* Prose, JSONL and partial JSON retain their source text. */ }
+      body = auPrettyJSON(body);
     }
 
     outHtml += '<div class="au-code' + (opts.wrap !== false ? " au-wrap" : "") + '">';

@@ -264,6 +264,28 @@ test('audit JSON display formats objects and arrays and preserves source-coordin
   }
 });
 
+test('audit JSON preserves numeric tokens and bounds depth and expanded output', () => {
+  const h = loadAuditWindowHelpers();
+  const source = '{"id":9007199254740993,"amount":1e400,"zero":-0,"decimal":0.123456789012345678901,"escaped":"\\u0061"}';
+  const expected = '{\n  "id": 9007199254740993,\n  "amount": 1e400,\n  "zero": -0,\n  "decimal": 0.123456789012345678901,\n  "escaped": "\\u0061"\n}';
+  for (const body of [source, JSON.stringify(source)]) {
+    const result = h.auRenderBodyContent({ in: body }, 'in', {});
+    assert.equal(result.plainText, expected, 'Copy receives exact displayed tokens');
+    for (const token of ['9007199254740993', '1e400', '-0', '0.123456789012345678901', '\\u0061']) {
+      assert.ok(result.html.includes(token));
+    }
+  }
+  const deep = '['.repeat(1000) + '0' + ']'.repeat(1000);
+  const wide = '['.repeat(63) + '[' + Array(5000).fill('0').join(',') + ']' + ']'.repeat(63);
+  for (const body of [deep, wide, JSON.stringify(deep)]) {
+    assert.equal(h.auPrettyJSON(body), body);
+    assert.equal(h.auRenderBodyContent({ in: body }, 'in', {}).plainText, body);
+  }
+  for (const invalid of ['[01]', '[1,]', '{"a" 1}', '["\\x00"]']) assert.equal(h.auPrettyJSON(invalid), invalid);
+  assert.equal(h.auPrettyJSON('[]'), '[]');
+  assert.equal(h.auPrettyJSON('{}'), '{}');
+});
+
 test('audit windows start wrapped and explicit wrap off remains off on rerender', () => {
   const h = loadAuditControllerHarness(() => new Promise(() => {}));
   h.ctx.WsAudit.openEvent('wrap');
@@ -289,6 +311,10 @@ test('audit windows start wrapped and explicit wrap off remains off on rerender'
   assert.ok(!html.includes('au-wrap'));
   h.ctx.auRenderWindowBody(win);
   assert.equal(win.wrap, false);
+  win.pinned = true;
+  h.ctx.WsAudit.openEvent('second');
+  assert.equal(h.ctx.WsAudit.windows().length, 2);
+  assert.equal(h.ctx.WsAudit.windows()[1].wrap, true);
 });
 
 test('hydration pages backward across before cursors and refreshes forward via after cursor', async () => {
