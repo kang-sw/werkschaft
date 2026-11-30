@@ -1145,10 +1145,11 @@
     var button = t && t.closest ? t.closest(".au-open-call[data-call]") : null;
     var row = button ? button.closest(".au-call-details").querySelector("summary.au-row") :
       (t && t.closest ? t.closest(".au-row[data-call]") : null);
-    if (!button && row && row.classList.contains("conv-row") && row.tagName === "SUMMARY") return;
     if (row && $("convo") && $("convo").contains(row)) {
       var sel = window.getSelection && window.getSelection();
       if (sel && !sel.isCollapsed) return;
+      // Keep the inline preview available, but suppress native disclosure.
+      e.preventDefault();
       auOpenCall(row.getAttribute("data-call"), row);
     }
   });
