@@ -58,6 +58,11 @@ the rest of Pre-flight in the worktree the lead hands it.
   release-branch command below in the returned worktree. Once Version
   Strategy has the version, rename the branch there with
   `git branch -m release/<version>`.
+- Frozen branch: limit `release/pending-*` and its renamed release branch to
+  the reviewed cut, prescribed release-target integration, and mechanical
+  release edits. Route source fixes through `develop` and recut. Any new
+  persistence, replay, or merge subsystem on the frozen branch requires an
+  explicit owner decision on scope before implementation.
 - Merge release target: when `git merge-base --is-ancestor main <cut>` fails
   (the cut predates the previous release's merge back), run `git merge --no-ff
   main` on the release branch before Version Strategy reads the version,

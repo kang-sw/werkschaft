@@ -31,8 +31,9 @@ that belong to the Correctness or Fit partitions.
    never execute under any input.
 3. **Mock integrity** — mocks that bypass the code under test entirely,
    or that stub away the very behavior being validated.
-4. **Coverage** — are boundary inputs tested (empty, zero, max, negative)?
-   Are failure paths exercised? Is the happy path fully covered?
+4. **Coverage** — for a blocking finding, identify the changed behavior
+   left untested or the specific candidate regression the existing tests
+   would miss.
 5. **Test isolation** — tests must not share mutable state or depend on
    execution order.
 

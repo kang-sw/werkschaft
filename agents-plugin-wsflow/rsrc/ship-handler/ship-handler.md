@@ -16,8 +16,8 @@ publishes.
 
 ## Inputs
 
-Task block: config path, cut point or none, and follow-up ids to resolve or
-none.
+Task block: config path, pinned gate SHA and cut point if any, and follow-up
+IDs to resolve or none.
 
 ## Steps
 
@@ -39,5 +39,6 @@ Run the config's steps in its order, each command as written:
 - A step that needs a lead-only tool (the call is refused) → `blocked`,
   naming the step; resume with the output the lead sends.
 
-`result` carries the version, the tag, the cut-point ancestor check and what
-it ran, and each command with its full output.
+`result` carries the version, tag, pinned gate SHA, prepared release head,
+post-cut source or behavior changes for lead review, the cut-point ancestor
+check, and each command with its full output.

@@ -29,7 +29,7 @@ to the Fit or Test partitions.
 3. Contract compliance: changed functions satisfy documented invariants and coupling rules.
 4. Security surface: injection, XSS, authentication bypass, insecure deserialization, exposed secrets.
 5. Edge cases: empty, zero, max, concurrent access, unexpected input shapes.
-6. Unrecorded behavior change: observable behavior changes but no test changes with it — tests are the behavioral contract, so the diff leaves no executable record of the contract it just changed. Assertion quality and coverage depth stay with the Test partition.
+6. Unrecorded behavior change: identify the changed contract and the concrete behavior left unverified. Assertion quality and coverage depth stay with the Test partition.
 
 ## Out of scope
 
