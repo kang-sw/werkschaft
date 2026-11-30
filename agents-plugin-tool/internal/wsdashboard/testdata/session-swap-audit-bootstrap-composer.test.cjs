@@ -465,6 +465,35 @@ test('aborted pre-reset swap restores A cancel queue before reload', async () =>
   assert.equal(c.rid, 's1');
 });
 
+test('duplicate idle empty-rid abort preserves one pending reload', async () => {
+  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  const swap = source('dashboard-session-swap');
+  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  assert.equal(reloads, 0);
+  outgoing.resolve(); await tick();
+  assert.equal(reloads, 1);
+  assert.equal(restored.length, 1);
+});
+
 test('post-reset empty-rid cancel keeps the reset restore gate closed before reload', async () => {
   const h = harness(), c = h.ctx, outgoing = deferred();
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
