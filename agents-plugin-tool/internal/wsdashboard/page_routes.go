@@ -176,6 +176,10 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveGuideAsset(w, data)
 		return
 	}
+	if rest == companionClipV2Module || strings.HasPrefix(rest, "companion-clip-v2-") {
+		serveCompanionClipV2Module(w, r, rest)
+		return
+	}
 	if strings.HasPrefix(rest, "companion-stage-window-") {
 		if name, data := companionStageWindowAsset(); name != "" && name == rest {
 			serveCompanionModule(w, data)

@@ -1,0 +1,230 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { loadClipClosure } from "./closure.ts";
+import { compileClosure } from "./compile.ts";
+import { emitMarks } from "./clock.ts";
+import { createMixer } from "./mixer.ts";
+import type { MixedPose, MixerHost } from "./mixer.ts";
+import { createPlayback } from "./playback.ts";
+import { createPlayer } from "./player.ts";
+import { eulerXYZ, IDENTITY, toVrm0 } from "./math.ts";
+import type { Quat, Vec3 } from "./math.ts";
+import type { Channel } from "./track.ts";
+import { sampleTrack } from "./track.ts";
+import { compileValue } from "./value.ts";
+import type { AnchorFrame, ValueInputs } from "./value.ts";
+
+const empty: ValueInputs = { anchor: () => undefined };
+
+function raw(key: string, steps: unknown[][], header = {}): string {
+  return JSON.stringify({ schema: "ws-companion-clip/v2", key, dur: 3, ...header, steps });
+}
+
+async function program(text: string, std = new Map<string, string>()) {
+  return compileClosure(await loadClipClosure("root", (source, ref) => (
+    source === "std" ? std.get(ref) : source === "v2" && ref === "root" ? text : undefined
+  )));
+}
+
+function approx(got: readonly number[], want: readonly number[]): void {
+  assert.equal(got.length, want.length);
+  for (let i = 0; i < got.length; ++i) assert.ok(Math.abs(got[i]! - want[i]!) < 1e-8, `${got[i]} != ${want[i]}`);
+}
+
+test("cue clock wraps while oscillation time continues and release enters the outro", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["mark", "intro"], ["at", 0.5], ["mark", "loop_in"],
+    ["bone", "head", ["osc", 10, 0.2], 0, 0],
+    ["at", 1.5], ["mark", "putdown"], ["bone", "head", 0, 0, 0, { dur: 0.5 }],
+  ], { loop: [0.5, 1.5] })));
+  const names: string[] = [];
+  const onMark = (name: string) => names.push(name);
+  const wrapped = playback.eval(1.6, empty, { onMark });
+  assert.deepEqual(names, ["intro", "loop_in", "loop_in"]);
+  const sample = sampleTrack(wrapped.sources[0]!.tracks[0]!, {});
+  assert.ok(sample?.kind === "bone");
+  approx(sample.rotation, eulerXYZ([10 * Math.sin(2 * Math.PI * 1.6 * 0.2), 0, 0]));
+  assert.equal(playback.eval(1.8, empty, { onMark, release: 1.75 }).done, false);
+  assert.deepEqual(names, ["intro", "loop_in", "loop_in", "putdown"]);
+  assert.equal(playback.eval(3.3, empty, { onMark, release: 1.75 }).done, true);
+  assert.equal(names.filter(name => name === "putdown").length, 1);
+  playback.eval(1.2, empty, { onMark, scrub: true });
+  assert.equal(names.length, 4);
+});
+
+test("an exact wrap defers the in marker to the next half-open interval", () => {
+  const fired: string[] = [];
+  const marks = [{ tick: 500, name: "start" }, { tick: 1000, name: "middle" }, { tick: 1500, name: "outro" }];
+  const fire = (name: string) => fired.push(name);
+  emitMarks(marks, 500, 1500, [500, 1500], undefined, fire);
+  assert.deepEqual(fired, ["start", "middle"]);
+  emitMarks(marks, 1500, 1550, [500, 1500], undefined, fire);
+  assert.deepEqual(fired, ["start", "middle", "start"]);
+  emitMarks(marks, 1550, 1700, [500, 1500], 1600, fire);
+  assert.deepEqual(fired, ["start", "middle", "start", "outro"]);
+});
+
+test("live oscillator integrates changes in frequency and scrub uses pinned frequency", () => {
+  let hz = 1;
+  const inputs = { ...empty, signal: () => hz };
+  const phases = new Map();
+  const wave = compileValue(["osc", 1, ["sig", "mood.energy"]]);
+  const evalAt = (total: number, scrub = false) => wave.eval({ total, scrub, inputs, phases }) as number;
+  approx([evalAt(0), evalAt(0.25)], [0, 1]);
+  hz = 2;
+  approx([evalAt(0.25), evalAt(0.375)], [1, 0]);
+  approx([evalAt(0.375, true)], [-1]);
+});
+
+test("runtime overflow falls through until a finite sample exists, then holds it", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["ik", "hand_l", ["add", ["pos_of", "chest"], ["vec", ["mul", ["sig", "speech.amp"], 1e200], 0, 0]]],
+  ])));
+  let amp = 1e200;
+  const inputs = {
+    anchor: () => ({ position: [1, 2, 3] as Vec3, rotation: IDENTITY }),
+    signal: () => amp,
+  };
+  const sample = (time: number) => sampleTrack(playback.eval(time, inputs).sources[0]!.tracks[0]!, {});
+  assert.equal(sample(0), undefined);
+  amp = 2e-200;
+  const finite = sample(0.1);
+  assert.ok(finite?.kind === "ik");
+  approx(finite.point, [3, 2, 3]);
+  amp = 1e200;
+  assert.deepEqual(sample(0.2), finite);
+});
+
+test("touched tracks ramp over L0 and internal add shares no override weight", async () => {
+  const std = new Map([["std:fx/tilt", raw("tilt", [["bone", "head", 0, 0, 10]])]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:fx/tilt", { mode: "add" }],
+    ["at", 1], ["bone", "head", 0, 0, 30, { dur: 1 }],
+    ["ik", "hand_r", ["pos_of", "chest"], { dur: 1 }],
+  ]), std));
+  const observed: MixedPose[] = [];
+  const host: MixerHost = {
+    ...empty, base: () => ({ bones: new Map([["head", eulerXYZ([0, 0, 20])]]) }),
+    pose: pose => observed.push(pose),
+  };
+  const mixer = createMixer(host);
+  const render = (total: number) => mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0, scrub: true });
+  render(0.5);
+  approx(observed[0]!.bones.get("head")!, eulerXYZ([0, 0, 30]));
+  assert.equal(observed[0]!.touched.has("rightShoulder"), false);
+  render(1.5);
+  approx(observed[1]!.bones.get("head")!, eulerXYZ([0, 0, 35]));
+  for (const name of ["rightShoulder", "rightUpperArm", "rightLowerArm", "rightHand"]) assert.ok(observed[1]!.touched.has(name));
+});
+
+test("mirroring swaps and flips finger curl and VRM 0 applies conjugation", async () => {
+  const std = new Map([["std:hand/fist", raw("fist", [["bone", "leftIndexProximal", 0, 0, -40]])]]);
+  const playback = createPlayback(await program(raw("root", [["blend", "std:hand/fist", { mirror: true }]]), std));
+  const output: Quat[] = [];
+  for (const vrm0 of [false, true]) {
+    const host: MixerHost = {
+      ...empty, vrm0, base: () => ({ bones: new Map() }),
+      pose: pose => {
+        assert.equal(pose.bones.has("leftIndexProximal"), false);
+        output.push(pose.bones.get("rightIndexProximal")!);
+      },
+    };
+    createMixer(host).frame(playback.eval(0.3, host, { scrub: true }).sources, { total: 0.3, dt: 0 });
+  }
+  approx(output[0]!, eulerXYZ([0, 0, 40]));
+  approx(output[1]!, toVrm0(output[0]!));
+});
+
+test("body props precede head gaze, chin-rest IK follows it, and release freezes the arm", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["ik", "hand_r", ["pos_of", "head#chin"]],
+    ["ik", "head", ["pos_of", "phone#screen"], { split: 0.48 }],
+    ["ik", "hand_l", ["pos_of", "phone#grip"]],
+    ["prop", "phone", ["attach", "desk#spot"], { show: true }],
+    ["at", 1], ["ik_off", "hand_l", { dur: 0.5 }], ["prop", "phone", ["attach", "desk#spot"], { show: false }],
+  ])));
+  const frame = (x: number): AnchorFrame => ({ position: [x, 0, 0], rotation: IDENTITY });
+  const anchors = new Map([["desk#spot", frame(1)], ["head#chin", frame(0)]]);
+  const order: string[] = [];
+  const arms: Channel[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name),
+    base: () => ({ bones: new Map() }),
+    pose: () => order.push("pose"),
+    prop: prop => {
+      order.push("prop");
+      if (prop.visible) {
+        anchors.set("phone#screen", frame(2));
+        anchors.set("phone#grip", frame(3));
+      } else {
+        anchors.delete("phone#screen");
+        anchors.delete("phone#grip");
+      }
+    },
+    head: target => {
+      order.push("head");
+      assert.equal(target.split, 0.48);
+      anchors.set("head#chin", frame(4));
+    },
+    arm: (target, weight) => { order.push(target.effector); arms.push({ ...target, weight }); },
+    expressions: () => order.push("expressions"),
+    spring: () => order.push("spring"),
+    eyes: () => order.push("eyes"),
+    convergence: () => order.push("convergence"),
+    eyeSmile: () => order.push("eye smile"),
+  };
+  const mixer = createMixer(host);
+  const render = (total: number) => mixer.frame(playback.eval(total, host).sources, { total, dt: 0.016 });
+  render(0.4);
+  assert.deepEqual(order, ["pose", "prop", "hand_l", "head", "hand_r", "expressions", "spring", "eyes", "convergence", "eye smile"]);
+  assert.equal(arms[1]?.kind === "ik" && arms[1].point[0], 4);
+  render(1.25);
+  const frozen = arms.filter(arm => arm.kind === "ik" && arm.effector === "hand_l").at(-1);
+  assert.ok(frozen?.kind === "ik");
+  assert.equal(frozen.point[0], 3);
+});
+
+test("v1 player preserves crossfade, duration and host holdLast", async () => {
+  const closure = await loadClipClosure("root", source => source !== "v1" ? undefined : JSON.stringify({
+    schema: "ws-companion-clip/v1", key: "root", duration_s: 1, keyframes: [{ t: 0 }, { t: 1 }],
+  }));
+  const player = createPlayer();
+  player.play(compileClosure(closure), { duration_s: 0.5, holdLast: true });
+  const first = player.frame(0.11, empty);
+  assert.equal(first[0]?.weight, 0.5);
+  assert.equal(first[0]?.legacy?.duration, 0.5);
+  for (let i = 0; i < 3; ++i) player.frame(0.2, empty);
+  assert.equal(player.state()?.holding, true);
+  player.stop();
+  player.frame(0.2, empty);
+  assert.ok(player.state()?.weight);
+  player.frame(0.2, empty);
+  assert.equal(player.state(), null);
+});
+
+test("two-hand handoff captures the incoming grip and keeps one prop owner", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["prop", "cup", ["attach", "palm_l"], { show: true }],
+    ["at", 0.5], ["ik", "hand_r", ["pos_of", "cup#grip"]],
+    ["prop", "cup", ["attach", "palm_r"], { dur: 0.3, show: true }],
+  ])));
+  const anchor = (x: number): AnchorFrame => ({ position: [x, 0, 0], rotation: IDENTITY });
+  const anchors = new Map([["palm_l", anchor(1)], ["palm_r", anchor(2)]]);
+  const captures: number[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name),
+    base: () => ({ bones: new Map() }),
+    pose() {},
+    arm(target) { captures.push(target.point[0]); },
+    prop(target, _weight, owners) {
+      assert.equal(owners, 1);
+      anchors.set("cup#grip", anchor(target.transform.position[0]));
+    },
+  };
+  const mixer = createMixer(host);
+  for (const total of [0.4, 0.6, 0.7, 1]) {
+    mixer.frame(playback.eval(total, host).sources, { total, dt: 0.1 });
+  }
+  assert.deepEqual(captures, [1, 1, 1]);
+  assert.equal(anchors.get("cup#grip")?.position[0], 2);
+});

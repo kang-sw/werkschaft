@@ -1,0 +1,304 @@
+import { milliseconds } from "./clock.ts";
+import type { ClipMarker, Loop } from "./clock.ts";
+import type { ClipClosure, ResolvedClip } from "./closure.ts";
+import { compileValue } from "./value.ts";
+import type { ValueProgram } from "./value.ts";
+import type { ClipV2Document } from "./validate.ts";
+import { inferValueType } from "./validate-value.ts";
+
+export type Mode = "override" | "add";
+export type Side = "left" | "right";
+export type Mask = NonNullable<ClipV2Document["mask"]>;
+export type Effector = "hand_l" | "hand_r" | "head";
+export type Solver = "two_bone" | "phone_tap" | "desk_reach" | "desk_lock";
+export type Reflex = "blink" | "saccade" | "lipsync" | "spring";
+export type ReflexState = "auto" | "on" | "off";
+export type Tip = "wrist" | "index";
+
+interface CueOptions {
+  tick: number;
+  duration: number;
+  ease?: string;
+  anchors: readonly string[];
+  weight?: ValueProgram;
+  rotation?: ValueProgram;
+  rotOf?: string;
+  aim?: ValueProgram;
+  arc?: ValueProgram;
+  via?: ValueProgram;
+  offset?: ValueProgram;
+}
+
+export type Placement =
+  | { kind: "attach"; socket: string; position?: ValueProgram }
+  | { kind: "world"; point: ValueProgram }
+  | { kind: "detach" };
+
+export type Look = "camera" | { yaw: ValueProgram; pitch: ValueProgram } | ValueProgram;
+
+export type Cue = CueOptions & (
+  | { kind: "bone"; name: string; angles: ValueProgram }
+  | { kind: "hips"; position: ValueProgram; relative: boolean }
+  | { kind: "ik"; effector: Effector; target: ValueProgram | "pin"; pole?: ValueProgram; split?: ValueProgram; tip: Tip; solver: Solver; avoid: boolean }
+  | { kind: "ik_off"; effector: Effector }
+  | { kind: "prop"; name: string; placement: Placement; show?: boolean }
+  | { kind: "look"; target: Look }
+  | { kind: "expr"; name: string; amount: ValueProgram }
+  | { kind: "reflex"; channel: Reflex; state: ReflexState }
+);
+
+interface BlendControl {
+  tick: number;
+  duration: number;
+  ease?: string;
+}
+
+export interface BlendInstance extends BlendControl {
+  ref: string;
+  id?: string;
+  side?: Side;
+  mirror: boolean;
+  mode: Mode;
+  speed: number;
+  weight?: ValueProgram;
+  loop?: Loop | null;
+  stop?: BlendControl;
+}
+
+export interface CompiledClip {
+  key: string;
+  duration: number;
+  loop: Loop | null;
+  mask: Mask;
+  mode: Mode;
+  fade: readonly [number, number | "hold"];
+  tracks: ReadonlyMap<string, readonly Cue[]>;
+  marks: readonly ClipMarker[];
+  blends: readonly BlendInstance[];
+}
+
+export interface Program {
+  closure: ClipClosure;
+  clips: ReadonlyMap<string, CompiledClip>;
+}
+
+type Options = Record<string, unknown>;
+const empty: Options = Object.create(null);
+
+function optionValue(options: Options, name: string): ValueProgram | undefined {
+  return Object.hasOwn(options, name) ? compileValue(options[name]) : undefined;
+}
+
+function compileOptions(options: Options, tick: number): CueOptions {
+  const rotation = optionValue(options, "rot");
+  const aim = optionValue(options, "aim");
+  const arc = optionValue(options, "arc");
+  const via = optionValue(options, "via");
+  const offset = optionValue(options, "offset");
+  const rotOf = options.rot_of as string | undefined;
+  const weight = optionValue(options, "w");
+  const anchors = [weight, rotation, aim, arc, via, offset].flatMap(node => node?.anchors ?? []);
+  if (rotOf) anchors.push(rotOf);
+  return {
+    tick, duration: milliseconds((options.dur as number | undefined) ?? 0),
+    ease: options.ease as string | undefined,
+    weight, rotation, rotOf, aim, arc, via, offset, anchors,
+  };
+}
+
+function uses(options: CueOptions, ...nodes: (ValueProgram | string | undefined)[]): CueOptions {
+  const anchors = [...options.anchors];
+  for (const node of nodes) {
+    if (typeof node === "string") anchors.push(node);
+    else if (node) anchors.push(...node.anchors);
+  }
+  return { ...options, anchors };
+}
+
+function bounds(loop: ClipV2Document["loop"], duration: number): Loop | null {
+  if (Array.isArray(loop)) return [milliseconds(loop[0]), milliseconds(loop[1])];
+  return loop && duration > 0 ? [0, duration] : null;
+}
+
+function fade(document: ClipV2Document): CompiledClip["fade"] {
+  if (!document.fade) return [220, 220];
+  const [enter, exit] = document.fade;
+  return [milliseconds(enter), exit === "hold" ? exit : milliseconds(exit)];
+}
+
+function targetMask(asset: ResolvedClip): string {
+  if (asset.source === "v1") return "touched";
+  const mask = asset.document.mask ?? "touched";
+  return Array.isArray(mask) ? JSON.stringify([...mask].sort()) : mask;
+}
+
+export function compileClip(document: ClipV2Document, assets: ReadonlyMap<string, ResolvedClip>): CompiledClip {
+  const tracks = new Map<string, Cue[]>();
+  const marks: ClipMarker[] = [];
+  const blends: BlendInstance[] = [];
+  const slots = new Map<string, BlendInstance>();
+  const current = new Set<BlendInstance>();
+  let tick = 0;
+  let last = 0;
+
+  function insert(name: string, cue: Cue): void {
+    let track = tracks.get(name);
+    if (!track) tracks.set(name, track = []);
+    track.push(cue);
+  }
+
+  function endBlend(instance: BlendInstance, control: BlendControl): void {
+    instance.stop = control;
+    current.delete(instance);
+  }
+
+  for (const step of document.steps) {
+    const [op, ...args] = step;
+    if (op === "at") {
+      tick = milliseconds(args[0] as number);
+      continue;
+    }
+    if (op === "mark") {
+      marks.push({ tick, name: args[0] as string });
+      last = Math.max(last, tick);
+      continue;
+    }
+    // The pose object is itself an operand. Each form has at least one operand
+    // before an optional trailing object.
+    const tail = args.at(-1);
+    const options = args.length > 1 && tail !== null && typeof tail === "object" && !Array.isArray(tail)
+      ? args.pop() as Options : empty;
+    const cue = compileOptions(options, tick);
+    const name = args[0] as string;
+    last = Math.max(last, tick + cue.duration);
+    switch (op) {
+      case "bone":
+        insert(`bone:${name}`, { ...cue, kind: "bone", name, angles: compileValue(args.slice(1)) });
+        break;
+      case "pose":
+        for (const [bone, angles] of Object.entries(args[0] as Options)) {
+          insert(`bone:${bone}`, { ...cue, kind: "bone", name: bone, angles: compileValue(angles) });
+        }
+        break;
+      case "hips": {
+        const position = compileValue(args[0]);
+        const rot = args.length > 1 ? compileValue(args[1]) : undefined;
+        insert("hips", {
+          ...uses(cue, position, rot), kind: "hips", position, rotation: rot, relative: inferValueType(args[0]) === "Vec3",
+        });
+        break;
+      }
+      case "ik": {
+        const effector = name as Effector;
+        const target = (args[1] as unknown[])[0] === "pin" ? "pin" : compileValue(args[1]);
+        const pole = optionValue(options, "pole");
+        const split = optionValue(options, "split");
+        insert(`ik:${name}`, {
+          ...uses(cue, target === "pin" ? undefined : target, pole, split), kind: "ik", effector, target, pole,
+          split, tip: (options.tip as Tip | undefined) ?? "wrist",
+          solver: (options.solver as Solver | undefined) ?? "two_bone", avoid: options.avoid !== false,
+        });
+        break;
+      }
+      case "ik_off":
+        insert(`ik:${name}`, { ...cue, kind: "ik_off", effector: name as Effector });
+        break;
+      case "prop": {
+        const [form, arg] = args[1] as unknown[];
+        let placement: Placement = { kind: "detach" };
+        let anchors = cue;
+        if (form === "attach") {
+          placement = { kind: "attach", socket: arg as string, position: optionValue(options, "pos") };
+          anchors = uses(cue, placement.socket, placement.position);
+        } else if (form === "world") {
+          placement = { kind: "world", point: compileValue(arg) };
+          anchors = uses(cue, placement.point);
+        }
+        insert(`prop:${name}`, {
+          ...anchors, kind: "prop", name, placement, show: options.show as boolean | undefined,
+        });
+        break;
+      }
+      case "look": {
+        let target: Look;
+        if (args[0] === "camera") target = "camera";
+        else if ((args[0] as unknown[])[0] === "dir") {
+          const [, yaw, pitch] = args[0] as unknown[];
+          target = { yaw: compileValue(yaw), pitch: compileValue(pitch) };
+        } else target = compileValue(args[0]);
+        insert("look", { ...cue, kind: "look", target });
+        break;
+      }
+      case "expr":
+        insert(`expr:${name}`, { ...cue, kind: "expr", name, amount: compileValue(args[1]) });
+        break;
+      case "reflex":
+        insert(`reflex:${name}`, { ...cue, kind: "reflex", channel: name as Reflex, state: args[1] as ReflexState });
+        break;
+      case "blend": {
+        const asset = assets.get(name);
+        if (!asset) throw new Error(`missing preloaded clip ${name}`);
+        const id = options.id as string | undefined;
+        const side = options.side as Side | undefined;
+        const mode = (options.mode as Mode | undefined) ?? "override";
+        const slot = id ? `id:${id}` : mode === "override" ? `mask:${targetMask(asset)}:${side ?? ""}` : undefined;
+        const control = { tick, duration: cue.duration, ease: cue.ease };
+        if (slot) {
+          const prior = slots.get(slot);
+          if (prior && current.has(prior)) endBlend(prior, control);
+        }
+        const loop = options.loop as ClipV2Document["loop"];
+        const targetDuration = asset.source === "v1" ? milliseconds(asset.document.duration_s) : directDuration(asset.document);
+        const instance: BlendInstance = {
+          ...control, ref: name, id, side, mode, mirror: options.mirror === true, weight: cue.weight,
+          speed: (options.speed as number | undefined) ?? 1,
+          loop: loop === undefined ? undefined : bounds(loop, targetDuration),
+        };
+        blends.push(instance);
+        current.add(instance);
+        if (slot) slots.set(slot, instance);
+        break;
+      }
+      case "blend_off": {
+        const id = options.id as string | undefined;
+        const side = options.side as Side | undefined;
+        const explicit = slots.get(`id:${id ?? name}`);
+        const control = { tick, duration: cue.duration, ease: cue.ease };
+        if (explicit && current.has(explicit)) endBlend(explicit, control);
+        else if (!id) {
+          for (const instance of current) {
+            if (instance.ref === name && instance.side === side) endBlend(instance, control);
+          }
+        }
+        break;
+      }
+    }
+  }
+  const duration = document.dur === undefined ? Math.max(last, Array.isArray(document.loop) ? milliseconds(document.loop[1]) : 0) : milliseconds(document.dur);
+  return {
+    key: document.key, duration, loop: bounds(document.loop, duration), mask: document.mask ?? "touched",
+    mode: document.blend ?? "override", fade: fade(document), tracks, marks, blends,
+  };
+}
+
+function directDuration(document: ClipV2Document): number {
+  if (document.dur !== undefined) return milliseconds(document.dur);
+  let tick = 0;
+  let duration = Array.isArray(document.loop) ? milliseconds(document.loop[1]) : 0;
+  for (const step of document.steps) {
+    if (step[0] === "at") tick = milliseconds(step[1] as number);
+    else {
+      const dur = (step.at(-1) as Options | undefined)?.dur;
+      duration = Math.max(duration, tick + (typeof dur === "number" ? milliseconds(dur) : 0));
+    }
+  }
+  return duration;
+}
+
+export function compileClosure(closure: ClipClosure): Program {
+  const clips = new Map<string, CompiledClip>();
+  for (const [ref, asset] of closure.clips) {
+    if (asset.source !== "v1") clips.set(ref, compileClip(asset.document, closure.clips));
+  }
+  return { closure, clips };
+}
