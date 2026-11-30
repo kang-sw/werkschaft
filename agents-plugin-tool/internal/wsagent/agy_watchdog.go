@@ -179,7 +179,7 @@ func (c *conv) loadModelWait() {
 // after at: a user-turn prompt with no turn running or the watchdog's own
 // automatic continue, with at taken before the send reaches the holder. A
 // steer and a background tool completion are not boundaries. A zero at
-// means no trustworthy time: the attempt has no boundary and never cuts.
+// means the short cutoff has no trustworthy request boundary.
 func (c *conv) markModelWaitBoundary(at time.Time) {
 	c.modelWaitBoundary = at
 	c.modelWaitContent = false

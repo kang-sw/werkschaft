@@ -421,6 +421,7 @@ func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 	setLookPath(t, func(file string) (string, error) { return file, nil })
 	h, timers, _ := agyWatchdogHarnessWithSilence(t, "45", "3", false)
 	h.runner.Close()
+	h.config.Now = time.Now
 	h.config.AgyLogDir = t.TempDir()
 	resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)
 	for _, item := range []string{wsconfig.ItemAgyStallLogCheck, wsconfig.ItemAgyHTTP2FrameTrace} {
@@ -435,6 +436,9 @@ func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 	c.doT(t, func(failf func(string, ...any)) {
 		if c.rec.Lead || !c.modelWaitLogCheck || c.agyFrameTrace != "" || c.modelWaitC == nil {
 			failf("worker settings: lead=%v logCheck=%v trace=%q short=%v", c.rec.Lead, c.modelWaitLogCheck, c.agyFrameTrace, c.modelWaitC != nil)
+		}
+		if c.agyLog == nil || c.agyLog.since.After(c.modelWaitBoundary) {
+			failf("worker log state was not initialized at startup: %+v", c.agyLog)
 		}
 		boundary = c.modelWaitBoundary
 		c.update(func(rec *Record) { rec.SessionID = "worker-a" })
@@ -451,10 +455,7 @@ func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		mod := boundary.Add(time.Second)
-		if session == "worker-b" {
-			mod = mod.Add(time.Second)
-		}
+		mod := time.Now()
 		if err := os.Chtimes(path, mod, mod); err != nil {
 			t.Fatal(err)
 		}

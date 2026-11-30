@@ -17,6 +17,7 @@ func TestAgyFallbackCoversGapsInShortCutoff(t *testing.T) {
 			case "post-tool":
 				r.out(agyToolStartLine)
 				r.until("tool is pending", func(c *conv) bool { return c.modelWaitPending == 1 })
+				r.advanceSilence(11*time.Minute, 0)
 				r.out(agyToolDoneLine)
 				r.until("tool finished", func(c *conv) bool { return c.modelWaitPending == 0 })
 				r.advanceSilence(10*time.Minute, 0)
@@ -50,6 +51,8 @@ func TestAgyFallbackRenewsOnPulseAndSteer(t *testing.T) {
 	})
 	r.advanceSilence(10*time.Minute, 0)
 	r.h.send(r.id, "more context")
+	r.h.steerHeld(r.id)
+	r.h.runner.InboxChanged(r.id)
 	eventually(t, "the steer reached agy", func() bool { return len(agyPromptIDs(r.h, r.holder)) == 2 })
 	r.advanceSilence(10*time.Minute, 0)
 	r.advanceSilence(time.Minute, 1)

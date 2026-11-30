@@ -247,6 +247,8 @@ func (r *Runner) execReconsider(ids map[string]bool) {
 		var parent *ParentRef
 		if c != nil {
 			r.releaseLater(id)
+			// Exec start and finish can share one wake. Invalidate the old
+			// deadline even if the loop next sees zero running jobs.
 			c.modelWaitExecChanged.Store(true)
 			select {
 			case c.spawnC <- struct{}{}:
