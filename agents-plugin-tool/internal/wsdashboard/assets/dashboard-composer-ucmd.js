@@ -1081,6 +1081,10 @@
       noteWarn(wsT("js.ucmd.save.empty"));
       return;
     }
+    // The ask belongs to the session it was held in: a swap (ucmdGen) before the
+    // post answers must not close, mark or warn in the next session, and the
+    // template write-back stays on that session's own commands.
+    var gen = ucmdGen, targetRid = rid;
     ucmdBusy[key] = true;
     ucmdRender();
     post("message", {
@@ -1090,13 +1094,18 @@
       topics: [],
       mentions: []
     }, function (ok, ans) {
-      delete ucmdBusy[key];
-      ucmdRender();
+      var live = gen === ucmdGen;
+      if (live) {
+        delete ucmdBusy[key];
+        ucmdRender();
+      }
       if (ok) {
-        ucmdClosePopover(false);
-        noteOk(wsT("js.ucmd.ask.sent", c.label || c.id));
-        if (plan.persist) ucmdPersistAsk(c, plan.persist);
-      } else {
+        if (live) {
+          ucmdClosePopover(false);
+          noteOk(wsT("js.ucmd.ask.sent", c.label || c.id));
+        }
+        if (plan.persist) ucmdPersistAsk(c, plan.persist, targetRid, gen);
+      } else if (live) {
         noteWarn(wsT("js.send.fail", ans));
       }
     });
@@ -1104,15 +1113,20 @@
 
   // ucmdPersistAsk writes an Instance Mode ask's edits back to the template
   // through the ordinary guarded PUT; the ask itself has already gone out.
-  function ucmdPersistAsk(c, fields) {
+  // It targets the session that sent the ask (targetRid) and only touches this
+  // page's list and toasts while that session is still the open one (gen).
+  function ucmdPersistAsk(c, fields, targetRid, gen) {
     var patch = { source: c.source || "agent", revision: c.revision };
     if (fields.line !== undefined) patch.line = fields.line;
     if (fields.prompt !== undefined) patch.prompt = fields.prompt;
-    ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id), {
+    fetch("/s/" + targetRid + "/user-commands/" + encodeURIComponent(c.id), {
       method: "PUT", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch)
+    }).then(function (r) {
+      return r.text().then(function (s) { return { r: r, s: s }; }, function () { return { r: r, s: "" }; });
     }).then(function (x) {
+      if (gen !== ucmdGen) return;
       var parsed = ucmdParseError(x.s, x.r.status);
       if (x.r.ok && parsed.body && Array.isArray(parsed.body.commands)) {
         ucmdApply(parsed.body, true);
@@ -1121,7 +1135,7 @@
       if (x.r.status === 409 && parsed.body && Array.isArray(parsed.body.commands)) ucmdApply(parsed.body, true);
       noteWarn(wsT("js.ucmd.persist.fail"));
     }, function () {
-      noteWarn(wsT("js.ucmd.persist.fail"));
+      if (gen === ucmdGen) noteWarn(wsT("js.ucmd.persist.fail"));
     });
   }
 

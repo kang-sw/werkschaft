@@ -545,3 +545,49 @@ test('Shift+Enter keeps a newline in the agent request and does not send', async
   assert.equal(ev.defaultPrevented, false);
   assert.equal(h.posts.length, 0);
 });
+
+test('Ask with persist: a session swap while the message post is in flight neither touches the next session nor sends the write-back to it', async () => {
+  const reqs = [];
+  const A = { id: 'build', source: 'user', label: 'Build', line: 'make all', prompt: '', cwd: '', revision: 4 };
+  const B = { id: 'other', source: 'user', label: 'Other', line: 'echo b', prompt: '', cwd: '', revision: 1 };
+  const h = makeUcmdHarness((url, opts) => {
+    const method = opts.method || 'GET';
+    reqs.push({ url, method, body: opts.body ? JSON.parse(opts.body) : null });
+    if (method === 'GET') return jsonRes({ rev: 'e1.1.r1', token: 'tok1', commands: url.includes('/s/sess2/') ? [B] : [A] });
+    if (method === 'PUT') return jsonRes({ rev: 'e1.2.r1', token: 'tok1', commands: [Object.assign({}, A, { line: 'make all -j8', revision: 5 })] });
+    return jsonRes({}, 404);
+  });
+  await h.flushMicrotasks();
+  h.fire(h.document.getElementById('ucmdbadge'), 'click');
+
+  // The message post stays open until the test settles it.
+  let settle = null;
+  h.ctx.post = (route, body, done) => { h.posts.push({ route, body }); settle = done; };
+  h.ctx.ucmdAsk(A, { act: 'ask', mode: 'inst', line: 'make all -j8', prompt: '', text: 'ask text', persist: { line: 'make all -j8' }, sig: 's' });
+  assert.equal(h.posts.length, 1, 'the ask went out in session A');
+
+  // The swap, as resetSessionCommands + bindSession leave the page: next session's
+  // generation and id, an open popover on its own list.
+  const warnsBefore = h.warns.length, oksBefore = h.oks.length;
+  vm.runInContext('ucmdGen++; ucmdClosePopover(false); ucmdBusy = Object.create(null); ucmdList = []; rid = "sess2";', h.ctx);
+  h.ctx.ucmdFetch();
+  await h.flushMicrotasks();
+  h.fire(h.document.getElementById('ucmdbadge'), 'click');
+  const pop = h.composer.querySelector('.ucmd-pop');
+  assert.equal(pop.hidden, false, "session B's popover is open");
+  assert.ok(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:other"]'), "B's own list is shown");
+
+  settle(true, { ok: true });
+  await h.flushMicrotasks();
+  await h.flushMicrotasks();
+
+  const puts = reqs.filter(r => r.method === 'PUT');
+  assert.equal(puts.length, 1, 'the write-back still goes out once');
+  assert.ok(puts[0].url.startsWith('/s/sess1/'), 'the write-back targets session A: ' + puts[0].url);
+  assert.equal(reqs.some(r => r.method === 'PUT' && r.url.includes('/s/sess2/')), false, 'nothing is written to session B');
+  assert.equal(pop.hidden, false, "A's late answer does not close B's popover");
+  assert.equal(h.oks.length, oksBefore, "no 'sent' toast lands in session B");
+  assert.equal(h.warns.length, warnsBefore, 'no warning lands in session B');
+  assert.ok(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:other"]'), "B's list is not replaced by A's PUT answer");
+  assert.equal(h.composer.querySelector('.ucmd-card[data-ucmd-key="user:build"]'), null, "A's command never appears in B's list");
+});
