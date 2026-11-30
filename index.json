@@ -468,6 +468,9 @@
     "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
       "registered_at": "2026-11-29T22:56:29Z"
     },
+    "261130-bug-ws-tracker-join-git-log-exit1": {
+      "registered_at": "2026-11-30T13:23:36Z"
+    },
     "261130-feat-test-suite-lite-heavy-split": {
       "registered_at": "2026-11-30T06:57:01Z",
       "lease": {
