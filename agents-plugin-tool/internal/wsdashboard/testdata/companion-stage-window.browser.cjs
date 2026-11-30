@@ -11,6 +11,8 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     const workers = navigator.serviceWorker;
     if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
     const p = window.stageProbe = { contexts: 0, draws: 0, instances: 0, raf: new Set(), timers: new Set(), win: null, timerDelay: 0 };
+    // A synthetic selection must follow the initial real stream config.
+    document.addEventListener('ws-companion-config', () => { p.configReceived = true; }, { once: true });
     p.inertiaLists = new WeakSet();
     const { addEventListener, removeEventListener } = EventTarget.prototype;
     EventTarget.prototype.addEventListener = function (type, handler, options) {
@@ -117,6 +119,10 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
         'vp.syncCharBoundsAfterRender(primaryBounds); stageProbe.checkPulse?.(S, vp, phoneY);');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
   });
+}
+
+function ready(page) {
+  return page.waitForFunction(() => stageProbe.configReceived && window.WsCompanion?.debugStage?.()?.vrm?.loaded);
 }
 
 function select(page, scene, level = 'avatar', pack = 'stage-fixture') {
@@ -277,7 +283,7 @@ async function verifyInertia(page, list) {
     page.on('request', req => { if (stageSource.test(req.url())) moduleRequests.push(req.url()); });
     await instrument(page);
     await page.goto(base + '/s/alpha01');
-    await page.waitForFunction(() => window.WsCompanion?.debugStage?.()?.vrm?.loaded);
+    await ready(page);
     const list = page.locator('#rlist'), bay = list.locator(':scope > .rail-companion-window');
 
     await paused(page, 'scene off');
@@ -469,6 +475,7 @@ async function verifyInertia(page, list) {
       const fallback = await browser.newPage({ viewport: { width: 1680, height: 960 } });
       await instrument(fallback, false, moduleAvailable);
       await fallback.goto(base + '/s/alpha01');
+      await ready(fallback);
       await select(fallback, 'midwater');
       await fallback.locator('.rail-companion-window').waitFor();
       await floor(fallback);
