@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
 )
 
 // Knob-on workflow text for workflow.whiteboard_enabled. It is applied
@@ -70,7 +72,20 @@ func replaceOrAppend(body, old, replacement string) string {
 // section once (commandSyntaxEnabled), then the whiteboard section, then the
 // tracker section; another playbook gets its whiteboard variants. Off knobs
 // return body unchanged.
-func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool) (string, error) {
+func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardOn, trackerOn bool, key string) (string, error) {
+	preferDiagram := false
+	if name == whiteboardPlaybookName || (name == workflowManualPlaybookName && whiteboardOn) {
+		resolver := s.sessionResolver(key, builtinConfigDefaults())
+		rv, err := resolver.Get(key, wsconfig.ItemWorkflowPreferDiagram)
+		if err != nil {
+			return "", err
+		}
+		preferDiagram = rv.Value == "on"
+	}
+	if name == whiteboardPlaybookName && preferDiagram {
+		body = injectDiagramRule(body)
+	}
+
 	if name == workflowManualPlaybookName && commandSyntaxEnabled(whiteboardOn, trackerOn) {
 		section, err := commandSyntaxManualSection(rsrcRoot)
 		if err != nil {
@@ -78,7 +93,7 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 		}
 		body = strings.TrimRight(body, "\n") + "\n\n" + section
 	}
-	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn)
+	body, err := applyWhiteboardVariants(s, rsrcRoot, name, body, whiteboardOn, preferDiagram)
 	if err != nil {
 		return "", err
 	}
@@ -96,14 +111,14 @@ func applyKnobVariants(s *Server, rsrcRoot fs.FS, name, body string, whiteboardO
 // playbook when enabled (see Server.whiteboardEnabled); a disabled knob or
 // another playbook returns body unchanged. The shared command syntax section
 // ahead of it is applyKnobVariants'.
-func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled bool) (string, error) {
+func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabled, preferDiagram bool) (string, error) {
 	if !enabled {
 		return body, nil
 	}
 	switch name {
 	case workflowManualPlaybookName:
 		body = replaceOrAppend(body, lineDiscussionNoCounter, s.namespaced(lineDiscussionStoreCounter))
-		section, err := whiteboardManualSection(s, rsrcRoot)
+		section, err := whiteboardManualSection(s, rsrcRoot, preferDiagram)
 		if err != nil {
 			return "", err
 		}
@@ -117,19 +132,30 @@ func applyWhiteboardVariants(s *Server, rsrcRoot fs.FS, name, body string, enabl
 // whiteboardManualSection is the manual's knob-on section: the mandate, then
 // the whiteboard playbook's own content (its title dropped, its headings
 // demoted under the section), so the lead needs no extra read.
-func whiteboardManualSection(s *Server, rsrcRoot fs.FS) (string, error) {
+func whiteboardManualSection(s *Server, rsrcRoot fs.FS, preferDiagram bool) (string, error) {
 	playbook, _, err := renderPlaybookBody(s, rsrcRoot, whiteboardPlaybookName, nil, s.configOptions(), "", "", "", nil, "")
 	if err != nil {
 		return "", fmt.Errorf("render %s playbook: %w", whiteboardPlaybookName, err)
 	}
+	if preferDiagram {
+		playbook = injectDiagramRule(playbook)
+	}
 	var sb strings.Builder
 	sb.WriteString(s.namespaced(whiteboardManualMandate))
-	inFence := false
+	var fence markdownFence
+	legacyFence := false
 	for _, line := range strings.Split(strings.TrimSpace(playbook), "\n") {
-		if strings.HasPrefix(line, "```") {
-			inFence = !inFence
+		// Preserve existing off-mode rendering, including custom prompt bytes.
+		insideFence := false
+		if preferDiagram {
+			insideFence = fence.contains(line)
+		} else {
+			if strings.HasPrefix(line, "```") {
+				legacyFence = !legacyFence
+			}
+			insideFence = legacyFence
 		}
-		if !inFence {
+		if !insideFence {
 			if strings.HasPrefix(line, "# ") {
 				continue
 			}
@@ -140,4 +166,58 @@ func whiteboardManualSection(s *Server, rsrcRoot fs.FS) (string, error) {
 		sb.WriteString(line + "\n")
 	}
 	return strings.TrimRight(sb.String(), "\n"), nil
+}
+
+const preferDiagramRule = "- When explaining architecture, flows, trade-offs, or multi-step changes on the whiteboard, prefer concise Mermaid flowcharts, sequence or state diagrams and compact comparison tables to avoid walls of prose; keep surrounding text brief and scannable."
+
+// markdownFence tracks backtick and tilde fences, including longer delimiters.
+// A shorter delimiter or one with trailing content cannot close an open fence.
+type markdownFence struct {
+	marker byte
+	length int
+}
+
+func (f *markdownFence) contains(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if len(trimmed) < 3 || (trimmed[0] != '`' && trimmed[0] != '~') {
+		return f.length > 0
+	}
+	count := 0
+	for count < len(trimmed) && trimmed[count] == trimmed[0] {
+		count++
+	}
+	if count < 3 {
+		return f.length > 0
+	}
+	if f.length == 0 {
+		f.marker, f.length = trimmed[0], count
+		return true
+	}
+	if trimmed[0] == f.marker && count >= f.length && strings.TrimSpace(trimmed[count:]) == "" {
+		f.length = 0
+	}
+	return true
+}
+
+// injectDiagramRule edits only the whiteboard playbook, before it is embedded
+// in a manual. Exact heading lines outside fences keep examples intact.
+func injectDiagramRule(body string) string {
+	var fence markdownFence
+	offset := 0
+	for _, line := range strings.SplitAfter(body, "\n") {
+		if !fence.contains(line) && strings.TrimSpace(line) == "## Rules" {
+			end := offset + len(line)
+			separator := "\n"
+			if !strings.HasSuffix(line, "\n") {
+				separator = "\n\n"
+			}
+			return body[:end] + separator + preferDiagramRule + "\n" + body[end:]
+		}
+		offset += len(line)
+	}
+	// Close an unterminated example before appending the real rules section.
+	if fence.length > 0 {
+		body = strings.TrimRight(body, "\n") + "\n" + strings.Repeat(string(fence.marker), fence.length)
+	}
+	return strings.TrimRight(body, "\n") + "\n\n## Rules\n\n" + preferDiagramRule + "\n"
 }

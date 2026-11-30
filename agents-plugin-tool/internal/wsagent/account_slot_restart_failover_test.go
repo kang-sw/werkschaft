@@ -1257,6 +1257,10 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 			if tc.failure == "send" {
 				b.failSendOnStart, b.sendErr = 3, errors.New("p3 continuation transport broken")
 			}
+			oldRev, _, err := reg.SetActiveWithRevision(BackendPiRPC, wscred.DefaultAccountSlotID)
+			if err != nil {
+				t.Fatal(err)
+			}
 			var reportMu sync.Mutex
 			var reports []TurnReport
 			runner, _ := newMultiHarnessSlotRunner(t, root, reg, home, map[string]Backend{BackendPiRPC: b}, func(opts *Options) {
@@ -1322,6 +1326,12 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 				c.do(func() { running = c.turn && c.rec.SessionID == "pi-interrupted-task" })
 				return running
 			})
+			// Commit B without fan-out, then pin C at that revision. Automatic
+			// failover must consume B while retaining the newer explicit choice.
+			rev, _, err := reg.SetActiveWithRevision(BackendPiRPC, "slot-b")
+			if err != nil {
+				t.Fatal(err)
+			}
 			if _, err := runner.QueueConversationAccountSlot(id, "slot-c"); err != nil {
 				t.Fatal(err)
 			}
@@ -1347,6 +1357,7 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 				if !armed {
 					t.Fatal("old 429 TurnEnd consumed the new Path 2a verification")
 				}
+				assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
 				p2 := b.latest()
 				if tc.queued {
 					if _, err := runner.Send(id, "queued follow-up input"); err != nil {
@@ -1413,6 +1424,11 @@ func TestReviewFinding1_429Failover2aAsyncRejectionTriggers2bFallback(t *testing
 			if rec := c.record(); rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "slot-c" {
 				t.Fatalf("slot selection = %+v", rec)
 			}
+			assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
+			if q, s, err := runner.QueueHarnessAccountSlotAt(BackendPiRPC, wscred.DefaultAccountSlotID, oldRev); err != nil || q != 0 || s != 0 {
+				t.Fatalf("stale fan-out = (%d, %d, %v)", q, s, err)
+			}
+			assertRevisionFailoverSlot(t, c, "slot-b", "slot-c", rev)
 			reportMu.Lock()
 			premature := len(reports)
 			reportMu.Unlock()

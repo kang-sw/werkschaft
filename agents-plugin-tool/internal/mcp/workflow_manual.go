@@ -609,7 +609,7 @@ func (s *Server) renderWorkflowManual(id json.RawMessage, args map[string]any, i
 	if !topLevelLead {
 		whiteboardOn, trackerOn = false, false
 	}
-	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn)
+	body, err = applyKnobVariants(s, rsrcRoot, workflowManualPlaybookName, body, whiteboardOn, trackerOn, key)
 	if err != nil {
 		return toolTextResponse(id, "", fmt.Errorf("workflow_manual: %w", err))
 	}

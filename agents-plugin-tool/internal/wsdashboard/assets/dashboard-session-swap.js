@@ -60,13 +60,18 @@
     var gen = ++swapGen;
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
-      if (swapping) { swapping = false; location.reload(); }
+      if (swapping) {
+        swapping = false;
+        if (typeof agClearLoading === "function") agClearLoading();
+        location.reload();
+      }
       return;
     }
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
       if (gen !== swapGen) return;
       swapping = false;
+      if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
       location.replace(src);
     }
@@ -83,13 +88,19 @@
       if (gen !== swapGen) return null;
       resetSession();
       live = sessionCurrent();
-      return fetch(url, { credentials: "same-origin", cache: "no-store" });
+      var ctl = typeof sessionAbort === "function" ? sessionAbort() : null;
+      return fetch(url, ctl ? { credentials: "same-origin", cache: "no-store", signal: ctl.signal } : { credentials: "same-origin", cache: "no-store" });
     }).then(function (r) {
-      if (!r) return null;
+      if (!r || gen !== swapGen || !live || !live()) return null;
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
     }).then(function (a) {
-      if (gen !== swapGen || !live || !live()) return;
+      if (gen !== swapGen) return;
+      if (!live || !live()) {
+        swapping = false;
+        if (typeof agClearLoading === "function") agClearLoading();
+        return;
+      }
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
       applySwap(a);

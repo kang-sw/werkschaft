@@ -974,4 +974,44 @@
     q(".dfile", gw.diff).forEach(function (sec) { if (sec.offsetTop <= top) on = +sec.getAttribute("data-i"); });
     gwMark(gw.list.length ? on : -1);
   }
+  function gitReset() {
+    gw.lastFocus = null;
+    gwClose();
+    gw.seq++;
+    gw.oid = "";
+    gw.worktree = false;
+    gw.list = [];
+    gw.pin = -1;
+    if (gw.back) {
+      gw.chips.textContent = gw.meta.textContent = gw.files.textContent = gw.diff.textContent = "";
+      gw.msg.hidden = true;
+    }
+    glTipHide();
+    wtSeq++;
+    wtLast = null;
+    if (wtlist) wtlist.textContent = "";
+    if (wtcount) { wtcount.textContent = ""; wtcount.hidden = true; }
+    if (wtnote) { wtnote.textContent = ""; wtnote.className = "wtnote"; }
+    if (wtclean) { wtclean.disabled = false; wtclean.classList.remove("busy"); wtclean.removeAttribute("aria-busy"); }
+    gSeq++;
+    gBusy = false;
+    gitLast = null;
+    gDone = [];
+    if (gpRoot) q(".gact", gpRoot).forEach(function (b) { b.disabled = false; b.classList.remove("busy"); b.removeAttribute("aria-busy"); });
+    if (gmsg) gitMsg("", false);
+    gl.seq++;
+    gl.commits = [];
+    gl.by = {};
+    gl.width = 1;
+    gl.more = 0;
+    gl.page = 0;
+    gl.head = "";
+    gl.busy = false;
+    gl.loaded = false;
+    gl.tipRow = null;
+    gl.frontier = "";
+    gl.err = "";
+    if (glrows) glrows.textContent = "";
+    if (glcount) glcount.textContent = "";
+  }
 

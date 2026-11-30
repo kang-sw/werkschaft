@@ -1669,6 +1669,39 @@ test("tier routing is its own settings page with the expose toggle and guidance 
   assert.equal(readLocale("ko")["js.settings.section.tier_routing"], "티어 라우팅");
   assert.equal(readLocale("ko")["js.settings.tier_routing.aliases_clear"], "비우기");
   assert.equal(readLocale("en")["js.settings.tier_routing.aliases_clear"], "Clear");
+
+  const l1UxKeys = [
+    "js.settings.tier_routing.insp.follow",
+    "js.settings.tier_routing.insp.none",
+    "js.settings.tier_routing.none",
+    "js.settings.tier_routing.group.nodes",
+    "js.settings.tier_routing.kind.user",
+    "js.settings.tier_routing.node.caller_pill",
+    "js.settings.tier_routing.caller_node_hint",
+    "js.settings.tier_routing.caller_node_project_hint",
+    "js.settings.tier_routing.caller_parent_hint",
+    "js.settings.tier_routing.drop.node_caller",
+    "js.settings.tier_routing.read_only_discover",
+    "js.settings.tier_routing.group.new_hint",
+    "js.settings.tier_routing.open_scope",
+    "js.settings.tier_routing.group.initial_target",
+    "js.settings.tier_routing.group.target_caller",
+    "js.settings.tier_routing.group.caller_hint",
+    "js.settings.tier_routing.group.caller_project_hint",
+    "js.settings.tier_routing.group.target_hint",
+    "js.settings.tier_routing.name_reserved"
+  ];
+  for (const locale of ["en", "ko", "ja", "zh-Hans", "zh-Hant", "de", "es", "fr", "it", "pt-BR", "ru"]) {
+    const table = readLocale(locale);
+    for (const key of l1UxKeys) {
+      assert.equal(typeof table[key], "string", `${locale} is missing ${key}`);
+      assert.notEqual(table[key].trim(), "", `${locale} has an empty ${key}`);
+    }
+  }
+  assert.equal(readLocale("en")["js.settings.tier_routing.insp.follow"], "Inherit default (*)");
+  assert.equal(readLocale("ko")["js.settings.tier_routing.insp.follow"], "기본값(*) 따름");
+  assert.equal(readLocale("en")["js.settings.tier_routing.insp.none"], "Caller (no pointer)");
+  assert.equal(readLocale("ko")["js.settings.tier_routing.insp.none"], "Caller (호출자 하네스 유지)");
 });
 
 test("tier routing page hides agent.tier_aliases and offers a clear banner only while a value is stored", async () => {
@@ -1885,7 +1918,8 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
       { id: "chill-buddy", name: "Companion", title: "Chill Buddy", titleByLang: { en: "Chill Buddy", ko: "동네 친구" }, summary: "Best-friend vibe.", summaryByLang: { en: "Best-friend vibe." } },
       { id: "cheeky-imp", name: "Imp", title: "Cheeky Imp", titleByLang: { en: "Cheeky Imp" }, summary: "Playful.", summaryByLang: { en: "Playful." } },
       { id: "loyal-marine", name: "Companion", title: "Loyal Marine", titleByLang: { en: "Loyal Marine", ko: "충성 해병" }, summary: "Reads orders back.", summaryByLang: { en: "Reads orders back." } },
-      { id: "lethargic", name: "Companion", title: "Low-Battery", titleByLang: { en: "Low-Battery", ko: "무기력" }, summary: "3% battery.", summaryByLang: { en: "3% battery." } }
+      { id: "lethargic", name: "Companion", title: "Low-Battery", titleByLang: { en: "Low-Battery", ko: "무기력" }, summary: "3% battery.", summaryByLang: { en: "3% battery." } },
+      { id: "machine-logic", name: "Companion", title: "Machine Logic", titleByLang: { en: "Machine Logic", ko: "기계 논리체" }, summary: "Telegraphic noun-clause logic.", summaryByLang: { en: "Telegraphic noun-clause logic." } }
     ],
     activePresetId: "official-default",
     launchSheetBudgetBytes: 8192,
@@ -2052,8 +2086,8 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   assert.equal(content.querySelector('[data-companion-soul-save="persona.md"]').disabled, false);
   assert.ok(content.querySelector("[data-companion-persona-presets]"), "preset picker renders");
   assert.equal(content.querySelector('[data-companion-persona-preset="official-default"]').className.includes("active"), false);
-  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 6, "every preset renders a pick");
-  for (const id of ["official-default", "crisp-partner", "chill-buddy", "cheeky-imp", "loyal-marine", "lethargic"]) {
+  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 7, "every preset renders a pick");
+  for (const id of ["official-default", "crisp-partner", "chill-buddy", "cheeky-imp", "loyal-marine", "lethargic", "machine-logic"]) {
     assert.ok(content.querySelector(`[data-companion-persona-preset="${id}"]`), `preset ${id} renders a pick`);
   }
   // The persona.md byte meter is seeded on load and stays under budget.

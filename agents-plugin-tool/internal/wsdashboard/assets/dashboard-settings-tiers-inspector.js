@@ -28,6 +28,7 @@
   function slug(host, name) {
     const view = host.S.view;
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
+    if (M.RESERVED_TIERS && M.RESERVED_TIERS.indexOf(name) >= 0) return tr("js.settings.tier_routing.name_reserved", name);
     if (M.findNode(view, name) || M.findBundle(view, name)) return tr("js.settings.tier_routing.name_taken", name);
     return "";
   }
@@ -41,18 +42,20 @@
     const row = el("div", "prow");
     const target = el("select", "sel mono");
     target.setAttribute("aria-label", tr("js.settings.tier_routing.target") + " " + M.sh(selector));
-    // "No pointer" is only expressible where the packaged graph has none.
+    const hasDefaultPtr = Boolean(node.pointers["*"] || (node.defaults && (node.defaults["*"] || node.defaults[selector])));
+    // "No pointer" is only expressible on "*" where the packaged graph has none.
     const noneOk = node.kind === "user" || !(node.defaults && node.defaults[selector]);
     if (primary) { if (noneOk) target.append(option("none:", tr("js.settings.tier_routing.none", view.harness))); }
-    else {
-      target.append(option("inherit:", tr("js.settings.tier_routing.insp.follow")));
-      if (noneOk) target.append(option("none:", tr("js.settings.tier_routing.insp.none")));
-    }
+    else target.append(option("inherit:", tr(hasDefaultPtr ? "js.settings.tier_routing.insp.follow" : "js.settings.tier_routing.insp.none")));
     const nodes = document.createElement("optgroup");
     nodes.label = tr("js.settings.tier_routing.group.nodes");
     view.nodes.filter(function (x) { return x.kind !== "role" && x.name !== node.name; }).forEach(function (x) {
       const check = M.nodeTargetCheck(view, node.name, x.name, selector);
-      const o = option("node:" + x.name, x.name + (check.ok ? "" : "  ✕"));
+      const meta = [];
+      if (x.kind === "user") meta.push(tr("js.settings.tier_routing.kind.user"));
+      if (!(x.pointers && x.pointers["*"])) meta.push(tr("js.settings.tier_routing.chip.caller"));
+      const label = x.name + (meta.length ? " (" + meta.join(" · ") + ")" : "") + (check.ok ? "" : "  ✕");
+      const o = option("node:" + x.name, label);
       o.disabled = !check.ok;
       if (!check.ok) o.title = check.reason;
       nodes.append(o);
@@ -88,8 +91,12 @@
       sync();
       const kind = target.value.split(":")[0], name = target.value.slice(kind.length + 1);
       const label = node.name + (selector === "*" ? "" : " " + M.sh(selector));
-      if (kind === "inherit") host.edit(tr("js.settings.tier_routing.edit.follow", label), function (r) { M.clearSel(r, node.name, selector); });
-      else if (kind === "none") host.edit(tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller")), function (r) { M.setPtr(r, node.name, selector, ""); });
+      if (kind === "inherit") {
+        const editLabel = hasDefaultPtr
+          ? tr("js.settings.tier_routing.edit.follow", label)
+          : tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller"));
+        host.edit(editLabel, function (r) { M.clearSel(r, node.name, selector); });
+      } else if (kind === "none") host.edit(tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller")), function (r) { M.setPtr(r, node.name, selector, ""); });
       else {
         const pointer = M.encode({ kind: kind, name: name, size: size.value });
         host.edit(tr("js.settings.tier_routing.edit.pointer", label, pointer), function (r) { M.setPtr(r, node.name, selector, pointer); });
@@ -109,9 +116,27 @@
     head.append(el("span", "sp"), close);
     box.append(head);
     const body = el("div", "insp-body");
-    if (node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
+    if (node.defaults && node.defaults["*"]) body.append(el("p", "hint", tr("js.settings.tier_routing.default_was", node.defaults["*"])));
     body.append(el("div", "sect-lbl", tr("js.settings.tier_routing.target")));
     body.append(pointerRow(host, node, "*", true));
+    const fallbackSize = node.size && !node.pointers[node.size]
+      ? node.size
+      : M.SIZES.find(function (s) { return !node.pointers[s]; });
+    const starRoute = fallbackSize && node.routes
+      ? node.routes.find(function (r) { return r.size === fallbackSize; })
+      : null;
+    if (!node.pointers["*"]) {
+      body.append(el("p", "hint tr-caller-hint", tr(
+        host.S.scope === "project" ? "js.settings.tier_routing.caller_node_project_hint" : "js.settings.tier_routing.caller_node_hint",
+        view.harness
+      )));
+    } else if (starRoute && starRoute.caller_fallthrough) {
+      body.append(el("p", "hint tr-caller-hint", tr(
+        "js.settings.tier_routing.caller_parent_hint",
+        node.pointers["*"],
+        view.harness
+      )));
+    }
     const sect = el("div", "sect-hd");
     sect.append(el("b", "", tr("js.settings.tier_routing.exceptions")), el("span", "dim", tr("js.settings.tier_routing.insp.exc_hint")));
     body.append(sect);

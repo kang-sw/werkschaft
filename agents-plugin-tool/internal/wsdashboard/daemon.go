@@ -411,8 +411,10 @@ type Daemon struct {
 	accountSlots           *wscred.AccountSlotRegistry
 	accountSignIn          accountSignIn
 	slotSignIn             accountSlotSignIn
-	slotAuthPreflight      func(harness, configDir string) error
-	slotLoginCmd           func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
+	slotAuthPreflight         func(harness, configDir string) error
+	slotLoginCmd              func(harness string, mode wscred.SlotLoginMode) (string, []string, error)
+	setActiveSlotWithRevision func(harness, slotID string) (uint64, bool, error)
+	removeSlotWithRevision    func(harness, slotID string) (uint64, bool, error)
 	slotSignInTimeout      time.Duration
 	harnessAuth            harnessAuthManager
 	harnessAuthCmd         func(harness string) (string, []string, error)

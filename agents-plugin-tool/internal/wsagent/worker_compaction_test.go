@@ -1,11 +1,15 @@
 package wsagent
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wslive"
 )
 
 func TestWorkerCompactionModeResolution(t *testing.T) {
@@ -220,5 +224,121 @@ func TestWSModeWorkerCheckpointPreservesTaskAcrossMultipleRotations(t *testing.T
 	}
 	if rec.InitialPrompt != origPrompt || !strings.Contains(rec.LatestInstruction, followUp) {
 		t.Fatalf("persisted record task fields = (%q, %q), want (%q, containing %q)", rec.InitialPrompt, rec.LatestInstruction, origPrompt, followUp)
+	}
+}
+
+func TestWSModeWorkerCompactWithSummaryAndRereads(t *testing.T) {
+	h, id, holder := wsWorkerHarness(t)
+	key := h.record(id).WSKey
+	notePath := filepath.Join(h.root, "notes.txt")
+	if err := os.WriteFile(notePath, []byte("worker carry-forward file content\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prose := make([]string, len(wscompact.ProseFields()))
+	prose[3] = "Implemented worker reread carry-forward."
+	prose[4] = "Run full race suite on remote host."
+	summary := &wscompact.LeadSummary{
+		Prose: prose,
+		Paths: []string{"notes.txt"},
+	}
+	if res := h.runner.CompactWithSummary(key, "", nil, summary); res.Status != "queued" {
+		t.Fatalf("CompactWithSummary() = %+v, want queued", res)
+	}
+	h.holders.out(holder, resultLine())
+	eventually(t, "worker rotated with explicit summary", func() bool {
+		rec, err := h.readRecord(id)
+		return err == nil && rec.HolderID != "" && rec.HolderID != holder
+	})
+	next := h.holder(id)
+	eventually(t, "continuation carries worker summary and inlined rereads", func() bool {
+		in := h.userInputs(next)
+		return len(in) >= 1 && strings.Contains(in[0], "<compaction-checkpoint role=\"worker\">")
+	})
+	cp := h.userInputs(next)[0]
+	for _, want := range []string{
+		"<worker-summary>",
+		"Implemented worker reread carry-forward.",
+		"Run full race suite on remote host.",
+		"<rereads>",
+		`<file path="notes.txt">`,
+		"worker carry-forward file content",
+	} {
+		if !strings.Contains(cp, want) {
+			t.Fatalf("worker checkpoint missing %q:\n%s", want, cp)
+		}
+	}
+}
+
+func TestWSModeWorkerForcedRotationCarriesFallbackRereadsAndSummary(t *testing.T) {
+	h, id, holder := wsWorkerHarness(t)
+	editedPath := filepath.Join(h.root, "edited.go")
+	readPath := filepath.Join(h.root, "inspected.go")
+	if err := os.WriteFile(editedPath, []byte("package demo\n// edited by worker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(readPath, []byte("package demo\n// read by worker\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := h.runner.conv(id)
+	c.do(func() {
+		// Record realistic file tool activity in the worker's ring prior to Stage 2 forced rotation.
+		if err := wslive.AppendRing(filepath.Join(c.dir, "ring"), []wslive.RingEntry{{
+			Kind: wslive.RingTools,
+			Tools: &wslive.ToolSummary{
+				Calls: 3,
+				Batches: []wslive.ToolBatch{{
+					Calls: 3,
+					CallArgs: []wslive.ToolCallArgs{
+						{Name: "read_file", ArgsPreview: readPath},
+						{Name: "edit_file", ArgsPreview: editedPath},
+						{Name: "run_command", ArgsPreview: "go test ./internal/wsagent"},
+					},
+				}},
+			},
+		}}); err != nil {
+			t.Errorf("AppendRing: %v", err)
+		}
+		// Trigger Stage 2 forced overflow (no manual summary submitted).
+		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
+		c.handle(hardUsage(250_000, 320_000))
+	})
+	bt := newBatchTracker("t")
+	toolBoundary(c, &bt, "b1", 10)
+	var interrupted bool
+	c.do(func() {
+		interrupted = c.compactHardInterrupt
+		if interrupted {
+			c.summaryReason = wslive.TurnAborted
+			c.endTurn("", false)
+			c.summaryReason = ""
+		}
+	})
+	if !interrupted {
+		t.Fatal("expected Stage 2 forced interrupt at >=120% of hard")
+	}
+	eventually(t, "forced worker rotation completed", func() bool {
+		rec, err := h.readRecord(id)
+		return err == nil && rec.HolderID != "" && rec.HolderID != holder
+	})
+	next := h.holder(id)
+	eventually(t, "resumed worker received fallback checkpoint", func() bool {
+		in := h.userInputs(next)
+		return len(in) >= 1 && strings.Contains(in[0], "Continue the work that was pending.")
+	})
+	cp := h.userInputs(next)[0]
+	for _, want := range []string{
+		"<worker-summary>",
+		"Edited files: edited.go",
+		"Recently inspected files: inspected.go",
+		"run_command go test ./internal/wsagent",
+		"<rereads>",
+		`<file path="edited.go">`,
+		"// edited by worker",
+		`<file path="inspected.go">`,
+		"// read by worker",
+	} {
+		if !strings.Contains(cp, want) {
+			t.Fatalf("forced-rotation worker checkpoint missing %q:\n%s", want, cp)
+		}
 	}
 }

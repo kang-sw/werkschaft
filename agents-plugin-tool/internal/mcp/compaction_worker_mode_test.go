@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -100,5 +101,62 @@ func TestCompactToolSchemaStaysUnderAgyLimit(t *testing.T) {
 	stripped, _ := json.Marshal(compactToolWithoutLeadSummary(compactTool()))
 	if len(stripped) >= len(raw) {
 		t.Fatalf("stripped compact schema (%d B) must be smaller than full (%d B)", len(stripped), len(raw))
+	}
+}
+
+func TestWorkerCompactWithSummaryRereadAndAgendaHint(t *testing.T) {
+	setupMailboxTestEnv(t)
+	root := t.TempDir()
+	runner := &compactSchemaRunner{state: wsagent.State{ID: "w-agy", Lead: false, Backend: wsagent.BackendAgy}}
+	s := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: runner})
+	t.Cleanup(s.Close)
+	s.conversation = "w-agy"
+	key, err := s.sessions.mint(root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Plain string agenda_updates value fails with clear wrap-in-{value} hint
+	// and caches valid worker lead_summary fields for retry.
+	badResp := keyedCall(t, s, 1, key, "compact", map[string]any{
+		"lead_summary": map[string]any{
+			"current_work": "editing compaction.go",
+			"next_step":    "run tests",
+			"reread":       []any{"internal/wsagent/compaction.go"},
+		},
+		"agenda_updates": map[string]any{"findings": "raw string"},
+	})
+	if !toolIsError(t, badResp) {
+		t.Fatalf("expected error on unwrapped agenda_updates: %s", badResp)
+	}
+	errText := toolText(t, badResp)
+	for _, want := range []string{`["findings"] must be null or`, `{"value": ...}`, "cached in server memory"} {
+		if !strings.Contains(errText, want) {
+			t.Fatalf("error missing %q: %s", want, errText)
+		}
+	}
+
+	// Retry with properly wrapped agenda_updates replays cached worker summary + reread.
+	okResp := keyedCall(t, s, 2, key, "compact", map[string]any{
+		"agenda_updates": map[string]any{"findings": map[string]any{"value": "wrapped string"}},
+	})
+	if toolIsError(t, okResp) || runner.calledWith == nil {
+		t.Fatalf("worker compact retry failed: %s calledWith=%+v", okResp, runner.calledWith)
+	}
+	if runner.calledWith.Prose[3] != "editing compaction.go" || runner.calledWith.Prose[4] != "run tests" ||
+		len(runner.calledWith.Paths) != 1 || runner.calledWith.Paths[0] != "internal/wsagent/compaction.go" {
+		t.Fatalf("worker summary = %+v", runner.calledWith)
+	}
+
+	// Switching worker to native mode drops any stale cached draft on bare retry.
+	keyedCall(t, s, 3, key, "compact", map[string]any{
+		"lead_summary":   map[string]any{"next_step": "stale"},
+		"agenda_updates": "bad",
+	})
+	runner.mode = wsconfig.CompactionModeNative
+	runner.calledWith, runner.calledNoArg = nil, false
+	bareResp := keyedCall(t, s, 4, key, "compact", nil)
+	if toolIsError(t, bareResp) || runner.calledWith != nil || !runner.calledNoArg {
+		t.Fatalf("native worker bare retry replayed stale draft: %s calledWith=%+v", bareResp, runner.calledWith)
 	}
 }

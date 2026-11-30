@@ -434,10 +434,11 @@ func TestServeReplacesAnOlderDaemonThatThenOutlivesServe(t *testing.T) {
 	}
 }
 
-// TestServeKeepsAnOlderBuildOfTheSameVersion: ordinary serve keeps a healthy
-// same-version daemon despite a newer executable mtime and different content.
-// The original daemon and endpoint survive after the newer build's serve exits.
-func TestServeKeepsAnOlderBuildOfTheSameVersion(t *testing.T) {
+// TestServeReplacesOlderSameVersionBuildWithoutPingPong: ordinary serve
+// replaces an equal-version daemon whose positive build time is strictly older,
+// and an older or equal-mtime binary with a different hash keeps the newer
+// build running without ping-pong.
+func TestServeReplacesOlderSameVersionBuildWithoutPingPong(t *testing.T) {
 	oldBin := buildDashboardTestBinLD(t, "-X main.sourceCommit=older-build")
 	newBin := buildDashboardTestBin(t, "")
 	hourAgo := time.Now().Add(-time.Hour)
@@ -456,30 +457,49 @@ func TestServeKeepsAnOlderBuildOfTheSameVersion(t *testing.T) {
 	if err != nil || oldInfo.BuildTime != hourAgo.UnixMilli() {
 		t.Fatalf("old daemon health = %+v, %v; want build time %d from its executable", oldInfo, err, hourAgo.UnixMilli())
 	}
-	if wsdashboard.ExecutableBuildTime(newBin) <= oldInfo.BuildTime || wsdashboard.ExecutableContentHash(newBin) == oldInfo.ContentHash {
+	newBuildTime := wsdashboard.ExecutableBuildTime(newBin)
+	if newBuildTime <= oldInfo.BuildTime || wsdashboard.ExecutableContentHash(newBin) == oldInfo.ContentHash {
 		t.Fatal("precondition: serve must use a newer build of different content")
 	}
 
 	serveEnv := append(env, "WS_MCP_CONFIG_MANIFESTS="+writeDashboardTestManifest(t, true))
 	serve, stdin := startServe(t, newBin, serveEnv, nil)
-	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != oldEp.PID || ep.Token != oldEp.Token {
-		t.Fatalf("same-version daemon was replaced during serve: %+v, %v", ep, err)
+	var newEp wsdashboard.Endpoint
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		ep, err := wsdashboard.ReadEndpoint(dir)
+		if err == nil && ep.PID != oldEp.PID && ep.Token != oldEp.Token {
+			newEp = ep
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if newEp.PID == 0 || newEp.PID == oldEp.PID {
+		t.Fatalf("strictly newer same-version build did not replace older daemon (old %+v)", oldEp)
+	}
+	if err := waitExit(t, old, 10*time.Second); err != nil {
+		t.Fatalf("older same-version daemon exit: %v", err)
 	}
 	_ = stdin.Close()
 	if err := waitExit(t, serve, 10*time.Second); err != nil {
 		t.Fatalf("serve exit: %v", err)
 	}
-	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != oldEp.PID || ep.Token != oldEp.Token {
-		t.Fatalf("same-version endpoint changed after serve exited: %+v, %v", ep, err)
+	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, newEp); err != nil || info.BuildTime != newBuildTime {
+		t.Fatalf("new daemon health = %+v, %v; want build_time %d", info, err, newBuildTime)
 	}
-	if info, err := wsdashboard.Health(context.Background(), dashboardTestClient, oldEp); err != nil || info.PID != oldEp.PID || info.Version != version || info.BuildTime != oldInfo.BuildTime || info.ContentHash != oldInfo.ContentHash {
-		t.Fatalf("old daemon after serve exited = %+v, %v", info, err)
+
+	// Running the older binary (different content hash, older mtime) must NOT
+	// replace the newer daemon back (no ping-pong).
+	oldServe, oldStdin := startServe(t, oldBin, serveEnv, nil)
+	_ = oldStdin.Close()
+	if err := waitExit(t, oldServe, 10*time.Second); err != nil {
+		t.Fatalf("old serve exit: %v", err)
 	}
-	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, oldEp); err != nil {
+	if ep, err := wsdashboard.ReadEndpoint(dir); err != nil || ep.PID != newEp.PID || ep.Token != newEp.Token {
+		t.Fatalf("older same-version binary replaced newer daemon (ping-pong): %+v, %v", ep, err)
+	}
+	if err := wsdashboard.RequestShutdown(context.Background(), dashboardTestClient, newEp); err != nil {
 		t.Fatal(err)
-	}
-	if err := waitExit(t, old, 10*time.Second); err != nil {
-		t.Fatalf("old daemon shutdown: %v", err)
 	}
 }
 

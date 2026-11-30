@@ -120,6 +120,8 @@ pub struct Candidate {
     pub root: PathBuf,
     pub binary: PathBuf,
     pub version: [u64; 3],
+    pub version_text: String,
+    pub build_time: i64,
     pub config_manifests: Vec<PathBuf>,
     fingerprints: BTreeMap<PathBuf, [u8; 32]>,
 }
@@ -342,6 +344,39 @@ fn tree(root: &Path, name: &str, all: &BTreeSet<PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn file_build_time(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|modified| modified.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
+        .filter(|&ms| ms > 0)
+        .unwrap_or(0)
+}
+
+fn open_for_mtime(target: &Path) -> std::io::Result<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x0100;
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .open(target)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::File::open(target)
+    }
+}
+
+fn preserve_binary_modified(source_meta: &fs::Metadata, target: &Path) {
+    let Ok(modified) = source_meta.modified() else {
+        return;
+    };
+    if let Ok(file) = open_for_mtime(target) {
+        let _ = file.set_modified(modified);
+    }
+}
+
 fn metadata_name() -> &'static str {
     if cfg!(windows) {
         "ws-mcp.exe.metadata.json"
@@ -415,9 +450,10 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
     });
     let meta_name = metadata_name();
     let metadata = json(root, meta_name)?;
-    let version = metadata["version"]
+    let raw_version = metadata["version"]
         .as_str()
-        .and_then(crate::daemon::version_core)
+        .ok_or(invalid(meta_name, "has no valid version"))?;
+    let version = crate::daemon::version_core(raw_version)
         .ok_or(invalid(meta_name, "has no valid version"))?;
     let expected = contract["plugin_version"]
         .as_str()
@@ -436,11 +472,17 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
         .as_str()
         .filter(|s| valid_hash(s))
         .ok_or(invalid(meta_name, "has no valid binary_sha256"))?;
-    if !plain_metadata(root, &binary)?.is_file() {
+    let binary_meta = plain_metadata(root, &binary)?;
+    if !binary_meta.is_file() {
         return Err(UnsafePath {
             path: shown(root, &binary),
         });
     }
+    let build_time = metadata
+        .get("build_time")
+        .and_then(Value::as_i64)
+        .filter(|&ms| ms > 0)
+        .unwrap_or_else(|| file_build_time(&binary_meta));
     if hex(&hash_file(root, &binary)?) != digest {
         return Err(HashMismatch {
             path: shown(root, &binary),
@@ -485,6 +527,8 @@ fn validate(root: &Path, development: bool) -> Result<Candidate> {
         root: root.to_path_buf(),
         binary,
         version,
+        version_text: raw_version.to_owned(),
+        build_time,
         config_manifests,
         fingerprints: fingerprints(root, &all)?,
     })
@@ -560,13 +604,16 @@ impl Candidate {
                 let target = partial.path().join(rel);
                 fs::create_dir_all(target.parent().ok_or(STAGE)?).map_err(|_| STAGE)?;
                 fs::copy(&source, &target).map_err(|_| STAGE)?;
-                let permissions = plain_metadata(&self.root, &source)
-                    .map_err(|_| STAGE)?
-                    .permissions();
+                let source_meta = plain_metadata(&self.root, &source).map_err(|_| STAGE)?;
+                let permissions = source_meta.permissions();
+                if source == self.binary {
+                    preserve_binary_modified(&source_meta, &target);
+                }
                 fs::set_permissions(&target, permissions).map_err(|_| STAGE)?;
             }
             let staged = validate(partial.path(), true).map_err(|_| STAGE)?;
             if staged.version != self.version
+                || staged.version_text != self.version_text
                 || staged.fingerprints != self.fingerprints
                 || self.binary.strip_prefix(&self.root).ok()
                     != staged.binary.strip_prefix(&staged.root).ok()
@@ -606,6 +653,9 @@ impl Candidate {
                     .collect::<std::result::Result<_, _>>()?,
                 root,
                 version: staged.version,
+                version_text: staged.version_text,
+                // Preserve the original candidate's build time rather than the staged copy's mtime.
+                build_time: self.build_time,
                 fingerprints: staged.fingerprints,
             };
             Ok(Staged {
@@ -967,5 +1017,103 @@ mod tests {
                 path: "extra-link".into()
             }
         );
+    }
+
+    #[test]
+    fn preserves_full_version_text_and_build_time_across_staging() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("app/daemon");
+        fixture(&root, "1.2.3-canary.1");
+        let mut meta = json(&root, metadata_name()).unwrap();
+        meta["build_time"] = json!(1700000000555i64);
+        save(&root, metadata_name(), meta);
+        let candidate = Candidate::select(&root, None).unwrap();
+        assert_eq!(candidate.version_text, "1.2.3-canary.1");
+        assert_eq!(candidate.build_time, 1700000000555);
+        let staged = candidate
+            .stage(&temp.path().join("user"), &temp.path().join("app"))
+            .unwrap();
+        assert_eq!(staged.candidate().version_text, "1.2.3-canary.1");
+        assert_eq!(staged.candidate().build_time, 1700000000555);
+    }
+
+    #[test]
+    fn preserves_binary_mtime_across_stage_keep_and_reopen_without_metadata_build_time() {
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path().join("app");
+        let root = app.join("daemon");
+        fixture(&root, "1.2.3");
+        assert!(json(&root, metadata_name())
+            .unwrap()
+            .get("build_time")
+            .is_none());
+
+        let bin = if cfg!(windows) {
+            "ws-mcp.exe"
+        } else {
+            "ws-mcp"
+        };
+        let older = SystemTime::now() - Duration::from_secs(2 * 3600);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(root.join(bin))
+            .unwrap()
+            .set_modified(older)
+            .unwrap();
+        let expected_build_time = file_build_time(&fs::metadata(root.join(bin)).unwrap());
+        let now_ms = i64::try_from(
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+        )
+        .unwrap();
+        assert!(expected_build_time > 0 && expected_build_time < now_ms - 3_600_000);
+
+        let candidate = Candidate::select(&root, None).unwrap();
+        assert_eq!(candidate.build_time, expected_build_time);
+        let digest = candidate.binary_sha256().unwrap();
+
+        let kept = candidate.stage(&temp.path().join("user"), &app).unwrap().keep();
+        assert_eq!(kept.build_time, expected_build_time);
+
+        fs::remove_dir_all(&app).unwrap();
+        let reopened = Candidate::reopen(&kept.root, &digest).unwrap();
+        assert_eq!(reopened.build_time, expected_build_time);
+        assert!(reopened.build_time < now_ms - 3_600_000);
+
+        // Read-only bundled executables must preserve their mtime too without failing permissions.
+        let ro_app = temp.path().join("ro-app");
+        let ro_root = ro_app.join("daemon");
+        fixture(&ro_root, "1.2.3");
+        let mut ro_perms = fs::metadata(ro_root.join(bin)).unwrap().permissions();
+        {
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .open(ro_root.join(bin))
+                .unwrap();
+            file.set_modified(older).unwrap();
+        }
+        ro_perms.set_readonly(true);
+        fs::set_permissions(ro_root.join(bin), ro_perms).unwrap();
+        let ro_candidate = Candidate::select(&ro_root, None).unwrap();
+        let ro_kept = ro_candidate
+            .stage(&temp.path().join("ro-user"), &ro_app)
+            .unwrap()
+            .keep();
+        let ro_reopened = Candidate::reopen(&ro_kept.root, &digest).unwrap();
+        assert_eq!(ro_reopened.build_time, ro_candidate.build_time);
+        assert!(ro_reopened.build_time < now_ms - 3_600_000);
+        // Make kept copy writable before TempDir cleanup on Windows.
+        let mut clean_perms = fs::metadata(&ro_reopened.binary).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        clean_perms.set_readonly(false);
+        let _ = fs::set_permissions(&ro_reopened.binary, clean_perms);
+        let mut src_clean = fs::metadata(ro_root.join(bin)).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)]
+        src_clean.set_readonly(false);
+        let _ = fs::set_permissions(ro_root.join(bin), src_clean);
     }
 }

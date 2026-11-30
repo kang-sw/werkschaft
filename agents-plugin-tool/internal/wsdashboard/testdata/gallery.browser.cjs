@@ -1280,7 +1280,7 @@ async function routeTerminal(context) {
       let l = await layout();
       assert.deepEqual([l.gal, l.pincol, l.hidden, l.railHidden, l.edge, l.sysActive], ['col', true, false, false, true, 'ticketmap'], '2560 with 0 user pins: always-open 4-col gallery defaulting to ticketmap');
       assert(l.galLeft >= l.right, '2560 gallery stands right of the board');
-      assert(l.galWidth >= 350 && l.galWidth <= 720, '2560 gallery width defaults within 350-720px: ' + JSON.stringify(l));
+      assert(l.galWidth >= 350 && Math.abs(l.galWidth - 540) <= 4, '2560 gallery width defaults to ~540px: ' + JSON.stringify(l));
       const zeroCols = l.cols;
       assert.equal(zeroCols, 3, '2560 already uses 3 grid columns at rest');
       await shot(tab, 'layout-2560-zero');
@@ -1352,7 +1352,7 @@ async function routeTerminal(context) {
       await context.close();
     }
 
-    // ---- Band 4 gallery width sizer (.bp-edge): --bgal-w 350-720px, persistence, pin/unpin retention, dblclick reset ----
+    // ---- Band 4 gallery width sizer (.bp-edge): --bgal-w >= 350px up to avail, persistence, pin/unpin retention, dblclick reset ----
     {
       const emptyShots = process.env.WS_EMPTY_DOCK_CAPTURES;
       if (emptyShots) fs.mkdirSync(emptyShots, { recursive: true });
@@ -1390,13 +1390,21 @@ async function routeTerminal(context) {
       assert(Math.abs(widened.convoW - before.convoW) <= 2, `kept #convo width stable (${before.convoW} -> ${widened.convoW})`);
       if (emptyShots) await tab.screenshot({ path: path.join(emptyShots, 'empty-widened-dark.png') });
 
-      // Clamp max at 720px and min at 350px.
+      // Expand past 720px (~1060px), clamp max at dynamic avail (1544px on 2560 live split with 288px rail), and clamp min at 350px.
       const edge2 = await center(edgeLoc);
       await drag(tab, edge2, () => ({ x: edge2.x - 400, y: edge2.y }));
-      const maxed = await measure(page);
-      assert.equal(maxed.bgalWVar, '720px', '--bgal-w clamps at 720px max');
+      await until(async () => parseInt((await measure(page)).bgalWVar, 10) > 720, '--bgal-w widens past 720px');
+      const pastCap = await measure(page);
+      assert(parseInt(pastCap.bgalWVar, 10) > 720 && Math.abs(pastCap.galW - 1060) <= 6, `widened #bgal past 720px -> ~1060px (${pastCap.bgalWVar}, galW=${pastCap.galW})`);
       const edge3 = await center(edgeLoc);
-      await drag(tab, edge3, () => ({ x: edge3.x + 600, y: edge3.y }));
+      await drag(tab, edge3, () => ({ x: edge3.x - 1200, y: edge3.y }));
+      await until(async () => (await measure(page)).bgalWVar === '1544px', '--bgal-w clamps at avail 1544px');
+      const maxed = await measure(page);
+      assert.equal(maxed.bgalWVar, '1544px', '--bgal-w clamps at dynamic avail (1544px)');
+      assert(maxed.convoW >= 320 && maxed.boardW >= 360, `preserves convo>=320 & board>=360 at avail clamp (${maxed.convoW}, ${maxed.boardW})`);
+      const edge4 = await center(edgeLoc);
+      await drag(tab, edge4, () => ({ x: edge4.x + 1400, y: edge4.y }));
+      await until(async () => (await measure(page)).bgalWVar === '350px', '--bgal-w clamps at 350px min');
       const minned = await measure(page);
       assert.equal(minned.bgalWVar, '350px', '--bgal-w clamps at 350px min');
 
@@ -1430,7 +1438,7 @@ async function routeTerminal(context) {
         assert.deepEqual(light.errors, [], 'no page errors (bgal sizer light)');
         await lightCtx.close();
       }
-      done.push('2560 .bp-edge sizer: drags --bgal-w across 350-720px, persists globally, retains across pin/unpin, dblclick resets to 540px');
+      done.push('2560 .bp-edge sizer: drags --bgal-w past 720px up to avail (1544px), clamps min at 350px, persists globally, retains across pin/unpin, dblclick resets to 540px');
     }
 
     // ---- 1920x1080 (>= 1600px, left rail open, no spare 4th-column width) with 0 user pages: 3-column narrow, ⌂ Home ----

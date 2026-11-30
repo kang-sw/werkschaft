@@ -193,8 +193,9 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	}
 
 	mode := ""
+	admitCur := c.r.currentHarnessSlotCursor(rec.Backend)
 	if rec.SessionID != "" && c.r.slotContinuity(rec.Backend) != nil {
-		if ok, err := c.trySlot2aSwitch(rec, target); ok && err == nil {
+		if ok, err := c.trySlot2aSwitch(rec, target, admitCur); ok && err == nil {
 			mode = "restarted_2a"
 		} else if isNonFallbackStartError(err) {
 			fmt.Fprintf(c.r.opts.Log, "agent %s: quota slot failover %s -> %s refused: %v\n", rec.ReplyID, fromSlot, target, err)
@@ -204,10 +205,11 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 	}
 	if mode == "" {
 		req := &compactRequest{
-			resume:       false,
-			triggerPath:  "quota_slot_failover_2b",
-			lead:         emptyWorkerSummary(),
-			targetSlotID: target,
+			resume:          false,
+			triggerPath:     "quota_slot_failover_2b",
+			lead:            emptyWorkerSummary(),
+			targetSlotID:    target,
+			slotOverrideRev: admitCur.rev,
 		}
 		rotated, err := c.rotateExternalSession(req, wslive.TriggerAuto)
 		if err != nil || !rotated {
@@ -216,6 +218,7 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 			return false
 		}
 		mode = "rotated_2b"
+		c.commitHarnessSlotCursor(admitCur)
 	}
 
 	rotated2b, sendErr := c.sendQuotaFailoverContinuation(fromSlot, target)

@@ -259,11 +259,11 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		if spec.compactState != nil {
 			cfg.CompactionState = func(since time.Time) werk.CompactionState { return werk.CompactionState(spec.compactState(since)) }
 		}
+		cfg.RereadFiles = func(paths []string, maxBytes int64) map[string]string {
+			return wsdashboard.ReadWorktreeTextFiles(spec.Root, paths, maxBytes)
+		}
 		if cfg.Lead {
 			cfg.Approve = p.requestApproval
-			cfg.RereadFiles = func(paths []string, maxBytes int64) map[string]string {
-				return wsdashboard.ReadWorktreeTextFiles(spec.Root, paths, maxBytes)
-			}
 		}
 	}
 	cfg.ContextWindow = spec.modelContextWindow

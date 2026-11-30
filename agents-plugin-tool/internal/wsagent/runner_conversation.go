@@ -147,7 +147,19 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 }
 
 func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding) *conv {
+	return r.startConvWithCursor(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false)
+}
+
+func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	var validatedSlotCursor slotCursor
+	if !hasInitCursor {
+		var repaired bool
+		validatedSlotCursor, repaired = r.reconcileLoadedSlotProvenance(&rec)
+		if repaired {
+			_ = r.persistAgentRecord(dir, rec)
+		}
+	}
 	c := &conv{
 		r:            r,
 		id:           rec.ReplyID,
@@ -339,6 +351,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 	}
 	// Mirror initial awake/closed state before exposing c in r.convs or liveOwners.
 	c.syncStateLocked()
+	if syncSlotOnStart && r.opts.beforeUnparkPublish != nil {
+		r.opts.beforeUnparkPublish(rec.ReplyID)
+	}
 	r.mu.Lock()
 	if r.closing {
 		if claimWidth != nil {
@@ -348,6 +363,20 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 		c.live.closeSlot()
 		close(c.done)
 		return c
+	}
+	c.syncSlotOnStart = syncSlotOnStart
+	switch {
+	case hasInitCursor:
+		c.harnessSlotCursor = initCursor
+	case loaded != nil:
+		c.harnessSlotCursor = validatedSlotCursor
+	default:
+		cur := r.harnessSlotCursor[rec.Backend]
+		if cur.rev == validatedSlotCursor.rev {
+			c.harnessSlotCursor = cur
+		} else {
+			c.harnessSlotCursor = validatedSlotCursor
+		}
 	}
 	r.convs[rec.ReplyID] = c
 	if r.convGen == nil {
@@ -361,6 +390,7 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 	delete(r.closed, rec.ReplyID)
 	delete(r.closedRows, rec.ReplyID)
 	delete(r.parked, rec.ReplyID)
+	delete(r.parkedSlotCursor, rec.ReplyID)
 	staleParkStop := r.parkStop[rec.ReplyID]
 	delete(r.parkStop, rec.ReplyID)
 	if claimWidth != nil {
@@ -375,6 +405,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 	// Do not expose a previous LastTurn while startup still reconciles the
 	// later TurnOpen. The loop reconciles before it accepts this request.
 	c.do(func() {})
+	if syncSlotOnStart && r.opts.afterUnparkStartupReconcile != nil {
+		r.opts.afterUnparkStartupReconcile(rec.ReplyID)
+	}
 	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !foreign && !c.isMailStopped() {
 		// Mail that waited while no daemon ran is found by the first check.
 		// A spawned child is watched asleep too: mail to its address wakes

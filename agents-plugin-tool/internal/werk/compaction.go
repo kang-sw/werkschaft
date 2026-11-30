@@ -73,12 +73,9 @@ func (a *Agent) compactWithSummary(ctx context.Context, lead *wscompact.LeadSumm
 	var prose []string
 	var rereads string
 	if lead != nil {
-		if !a.cfg.Lead {
-			return errors.New("lead summary requires a lead session")
-		}
 		prose = make([]string, len(lead.Prose))
 		for i, text := range lead.Prose {
-			// The lead's own prose is carried whole; only model-generated prose is bounded.
+			// Caller-supplied prose is carried whole; only model-generated prose is bounded.
 			prose[i] = Scrub(text, a.cfg.SummarySecrets...)
 		}
 		rereads = a.compactRereads(lead.Paths)

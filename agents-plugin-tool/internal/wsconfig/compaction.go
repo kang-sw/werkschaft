@@ -24,8 +24,8 @@ var CompactionDefaults = map[string]string{
 	ItemCompactionWorkerMode:     CompactionModeWS,
 	"compaction.lead_advisory":   "60%|180k",
 	"compaction.lead_hard":       "80%|230k",
-	"compaction.worker_advisory": "60%|180k",
-	"compaction.worker_hard":     "80%|230k",
+	"compaction.worker_advisory": "50%|200k",
+	"compaction.worker_hard":     "80%|500k",
 }
 
 // ThresholdPattern is the existing percent/token/whichever-first grammar.

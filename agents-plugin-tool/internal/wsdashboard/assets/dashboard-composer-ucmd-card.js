@@ -1,375 +1,483 @@
-// User command tiles (mockup Option C): ucmdBuildCard assembles one two-zone
-// tile (header band with scope, inline-editable name and actions; body well
-// with the collapsible $ command and the prompt note), ucmdUpdateCard patches
-// it by key, and ucmdExpand / ucmdCollapse toggle the $ editor in place.
-// Shares state with dashboard-composer-ucmd.js (same IIFE).
-  function ucmdSyncDirty(key) {
-    var c = ucmdByKey[key], node = ucmdNodes[key];
-    if (!c || !node) return;
-    var eff = ucmdEffective(c);
-    var cmdDirty = eff.cmdDirty, prDirty = eff.prDirty;
-    var saving = ucmdBusy[key] === "save";
-    node.el.classList.toggle("is-dirty", eff.saveDirty);
-    node.titleIn.classList.toggle("is-dirty", eff.lbDirty);
-    node.cmdBox.classList.toggle("is-dirty", cmdDirty);
-    node.cmdRev.classList.toggle("is-dirty", cmdDirty);
-    node.cmdRev.disabled = saving || !cmdDirty;
-    node.cmdRevEd.classList.toggle("is-dirty", cmdDirty);
-    node.cmdRevEd.disabled = saving || !cmdDirty;
-    node.prBar.classList.toggle("is-dirty", prDirty);
-    node.prBar.classList.toggle("has-val", !!eff.prompt.trim());
-    node.prRev.classList.toggle("is-dirty", prDirty);
-    node.prRev.disabled = saving || !prDirty;
+// User command rows (approved popover UX): ucmdBuildCard assembles one compact
+// 40px row (scope badge, title, prompt glyph, cwd chip, right-side [▶] [↗] [⋯]),
+// ucmdUpdateCard patches it by key, and a single shared accordion drawer opens
+// under one row at a time: Instance Mode (row-body click; a one-off edit of the
+// bash command and prompt that the row's own ▶/↗ dispatch) or Permanent Edit /
+// Delete ([⋯]; the template's own fields, with a draft that survives closing).
+// Drawers are built when opened and removed when closed. Shares state with
+// dashboard-composer-ucmd.js (same IIFE).
+  function ucmdMk(tag, cls, text) {
+    var e = doc.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
   }
-
-  // ucmdSyncCmdView refreshes whichever $ view is showing: the highlighted
-  // editor and its line meta when expanded, else the one-line preview and its
-  // +N lines pill. Each repaints only when its text changed.
-  function ucmdSyncCmdView(node) {
-    var text = node.cmdIn.value, n = ucmdLineCount(text);
-    if (ucmdExpanded === node.key) {
-      ucmdCodePaint(node.code);
-      if (node.metaN !== n) {
-        node.metaN = n;
-        node.cmdMeta.textContent = wsTn("js.ucmd.ed.meta", n);
-      }
-      return;
-    }
-    if (node.pvText === text) return;
-    node.pvText = text;
-    var segs = ucmdPreviewSegments(text);
-    node.cmdPv.classList.toggle("is-empty", !segs.length);
-    if (segs.length) ucmdPaintTokens(node.cmdPv, segs);
-    else node.cmdPv.textContent = wsT("js.ucmd.preview.empty");
-    node.cmdPillTxt.textContent = n > 1 ? wsTn("js.ucmd.lines", n - 1) : "";
-    node.cmdPill.classList.toggle("is-single", n <= 1);
-  }
-
-  function ucmdExpand(key, focus) {
+  // ucmdFlash tints a row once (is-new for a created command, is-sent for a
+  // dispatch or save); the class is dropped after the animation.
+  function ucmdFlash(key, cls) {
     var node = ucmdNodes[key];
     if (!node) return;
-    if (ucmdExpanded && ucmdExpanded !== key) ucmdCollapse(false);
-    if (ucmdExpanded !== key) {
-      ucmdExpanded = key;
-      node.cmdBox.classList.add("is-expanded");
-      node.cmdRow.setAttribute("aria-expanded", "true");
-      ucmdSyncCmdView(node);
-    }
-    if (focus) {
-      // The first open starts at the top like the preview; later opens keep
-      // the caret where the user left it.
-      if (!node.caretSeen && typeof node.cmdIn.setSelectionRange === "function") node.cmdIn.setSelectionRange(0, 0);
-      node.caretSeen = true;
-      node.cmdIn.focus();
-    }
-    ucmdCodeScroll(node.code);
+    node.el.classList.remove("is-sent", "is-new");
+    node.el.classList.add(cls);
+    if (node.flashTimer) window.clearTimeout(node.flashTimer);
+    node.flashTimer = window.setTimeout(function () {
+      node.flashTimer = 0;
+      node.el.classList.remove(cls);
+    }, 1700);
   }
-  // ucmdCollapse folds the open $ editor back to its preview, which then
-  // shows the latest draft; drafts and dirty state are untouched.
-  function ucmdCollapse(refocus) {
-    var node = ucmdExpanded && ucmdNodes[ucmdExpanded];
-    ucmdExpanded = "";
-    if (!node) return;
-    node.cmdBox.classList.remove("is-expanded");
-    node.cmdRow.setAttribute("aria-expanded", "false");
-    ucmdSyncCmdView(node);
-    if (refocus) node.cmdRow.focus();
+  function ucmdDrawerError(key, text) {
+    var node = ucmdNodes[key], err = node && node.dw && node.dw.err;
+    if (!err) return;
+    err.textContent = text || "";
+    err.hidden = !text;
+  }
+  function ucmdLabel(text, opt, tag) {
+    var l = ucmdMk(tag || "span", "uc-lbl", text);
+    if (opt) l.appendChild(ucmdMk("i", "", opt));
+    return l;
   }
 
+  // ---- row -----------------------------------------------------------------
   function ucmdBuildCard(c) {
     var key = ucmdKey(c);
-    var el = doc.createElement("div");
-    el.className = "ucmd-card";
+    var el = ucmdMk("div", "uc-item ucmd-card");
     el.setAttribute("role", "listitem");
     el.setAttribute("data-ucmd-key", key);
     el.setAttribute("data-ucmd", c.id);
     el.setAttribute("data-source", c.source || "agent");
-    var node = { key: key, multi: false, el: el, pvText: null, metaN: 0 };
-    function glyph(cls, content) {
-      var g = doc.createElement("span");
-      g.className = "ucmd-glyph" + (cls ? " " + cls : "");
-      if (typeof content === "string") g.textContent = content;
-      else g.appendChild(content);
-      return g;
-    }
-    function revBtn(i18nKey) {
-      var b = doc.createElement("button");
-      b.type = "button";
-      b.className = "ucmd-rev-btn";
-      b.title = wsT(i18nKey);
-      b.setAttribute("aria-label", wsT(i18nKey));
-      b.disabled = true;
-      b.appendChild(ucmdRevertIcon());
-      return b;
-    }
+    var node = { key: key, el: el, dw: null, flashTimer: 0 };
 
-    // Zone 1, header band: scope badge + inline-editable name + dirty dot +
-    // cwd, then the 24x24 actions.
-    var band = doc.createElement("div");
-    band.className = "ucmd-band";
-    var line1 = doc.createElement("div");
-    line1.className = "ucmd-line1";
-    var headL = doc.createElement("div");
-    headL.className = "ucmd-head-l";
-    var srcEl = doc.createElement("span");
-    srcEl.className = "ucmd-src";
-    var titleIn = doc.createElement("input");
-    titleIn.type = "text";
-    titleIn.className = "ucmd-title";
-    titleIn.maxLength = 80;
-    titleIn.spellcheck = false;
-    titleIn.autocomplete = "off";
-    titleIn.setAttribute("aria-label", wsT("js.ucmd.form.label"));
-    titleIn.addEventListener("input", function () { ucmdEdit(key, "label", titleIn.value, false); });
-    titleIn.addEventListener("keydown", function (ev) {
-      if (ev.isComposing) return;
-      var cur = ucmdByKey[key];
-      if (ev.key === "Enter") {
-        ev.preventDefault();
-        if (cur && ucmdEffective(cur).saveDirty) saveBtn.focus();
-        else titleIn.blur();
-      } else if (ev.key === "Escape" && cur && ucmdEffective(cur).lbDirty) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        titleIn.value = ucmdEditorValue(ucmdSaved(cur, "label"), false);
-        ucmdEdit(key, "label", titleIn.value, false);
-      }
+    var row = ucmdMk("div", "uc-row");
+    var body = ucmdMk("div", "uc-body");
+    body.tabIndex = 0;
+    body.setAttribute("tabindex", "0");
+    body.setAttribute("role", "button");
+    body.setAttribute("aria-expanded", "false");
+    body.title = wsT("js.ucmd.row.title");
+    var srcEl = ucmdMk("span", "ucmd-src");
+    var main = ucmdMk("div", "uc-main");
+    var titleEl = ucmdMk("span", "uc-title");
+    var cwdEl = ucmdMk("span", "ucmd-cwd");
+    var pmark = ucmdMk("span", "uc-pmark");
+    pmark.appendChild(ucmdChatIcon());
+    main.appendChild(titleEl);
+    main.appendChild(cwdEl);
+    main.appendChild(pmark);
+    var chev = ucmdMk("span", "uc-chev");
+    chev.setAttribute("aria-hidden", "true");
+    chev.appendChild(ucmdChevIcon());
+    body.appendChild(srcEl);
+    body.appendChild(main);
+    body.appendChild(chev);
+    // The whole row body is the Instance Mode toggle (click, Enter, Space).
+    body.addEventListener("click", function () { ucmdOpenDrawer(key, "inst"); });
+    body.addEventListener("keydown", function (ev) {
+      if (ev.target !== body || (ev.key !== "Enter" && ev.key !== " ")) return;
+      ev.preventDefault();
+      ucmdOpenDrawer(key, "inst");
     });
-    var dot = doc.createElement("span");
-    dot.className = "ucmd-dirty-dot";
-    dot.title = wsT("js.ucmd.dirty.dot");
-    var cwdEl = doc.createElement("span");
-    cwdEl.className = "ucmd-cwd";
-    headL.appendChild(srcEl);
-    headL.appendChild(titleIn);
-    headL.appendChild(dot);
-    headL.appendChild(cwdEl);
 
-    var acts = doc.createElement("div");
-    acts.className = "ucmd-acts";
-    function makeAct(cls, act, iconEl, hold) {
-      var b = doc.createElement("button");
+    var acts = ucmdMk("div", "ucmd-acts");
+    function actBtn(cls, act, icon, hold) {
+      var b = ucmdMk("button", "ucmd-ibtn " + cls + (hold ? " is-hold" : ""));
       b.type = "button";
-      b.className = "ucmd-ibtn " + cls + (hold ? " is-hold" : "");
       b.setAttribute("data-act", act);
       b.setAttribute("data-ucmd-key", key);
-      b.appendChild(iconEl);
+      b.appendChild(icon);
       return b;
     }
-    var runBtn = makeAct("ucmd-ibtn-run", "run", ucmdPlayIcon(), true);
-    var askBtn = makeAct("ucmd-ibtn-ask", "ask", ucmdAskIcon(), true);
-    var saveBtn = makeAct("ucmd-ibtn-save", "save", ucmdSaveIcon(), false);
-    saveBtn.title = wsT("js.ucmd.save.title");
-    saveBtn.setAttribute("aria-label", wsT("js.ucmd.save.title"));
-    saveBtn.addEventListener("click", function () {
-      var cur = ucmdByKey[key];
-      if (cur) ucmdSave(cur);
-    });
-    var delBtn = makeAct("ucmd-ibtn-del", "del", ucmdDelIcon(), true);
+    var runBtn = actBtn("ucmd-ibtn-run", "run", ucmdPlayIcon(), true);
+    var askBtn = actBtn("ucmd-ibtn-ask", "ask", ucmdAskIcon(), true);
+    var moreBtn = actBtn("ucmd-ibtn-more", "more", ucmdMoreIcon(), false);
+    moreBtn.setAttribute("aria-expanded", "false");
+    moreBtn.addEventListener("click", function () { ucmdOpenDrawer(key, "edit"); });
     acts.appendChild(runBtn);
     acts.appendChild(askBtn);
-    acts.appendChild(saveBtn);
-    acts.appendChild(delBtn);
-    line1.appendChild(headL);
-    line1.appendChild(acts);
-    band.appendChild(line1);
-    el.appendChild(band);
+    acts.appendChild(moreBtn);
 
-    // Zone 2, body well: the $ command box and the prompt note.
-    var well = doc.createElement("div");
-    well.className = "ucmd-well";
-    var cmdBox = doc.createElement("div");
-    cmdBox.className = "ucmd-cmd-box";
+    row.appendChild(body);
+    row.appendChild(acts);
+    el.appendChild(row);
 
-    // Collapsed: one-line highlighted preview, +N lines pill, ↺.
-    var cmdRow = doc.createElement("div");
-    cmdRow.className = "ucmd-cmd-row";
-    cmdRow.tabIndex = 0;
-    cmdRow.setAttribute("role", "button");
-    cmdRow.setAttribute("aria-expanded", "false");
-    cmdRow.title = wsT("js.ucmd.expand.title");
-    var cmdPv = doc.createElement("span");
-    cmdPv.className = "ucmd-cmd-preview";
-    var cmdPill = doc.createElement("span");
-    cmdPill.className = "ucmd-lines-pill";
-    var cmdPillTxt = doc.createElement("span");
-    cmdPill.appendChild(cmdPillTxt);
-    cmdPill.appendChild(ucmdChevIcon(false));
-    var cmdRev = revBtn("js.ucmd.revert.cmd");
-    cmdRow.appendChild(glyph("", "$"));
-    cmdRow.appendChild(cmdPv);
-    cmdRow.appendChild(cmdPill);
-    cmdRow.appendChild(cmdRev);
-    cmdRow.addEventListener("click", function () { ucmdExpand(key, true); });
-    cmdRow.addEventListener("keydown", function (ev) {
-      if (ev.target !== cmdRow || (ev.key !== "Enter" && ev.key !== " ")) return;
-      ev.preventDefault();
-      ucmdExpand(key, true);
-    });
-
-    // Expanded: the overlay editor, line meta, ↺ and Collapse.
-    var cmdEd = doc.createElement("div");
-    cmdEd.className = "ucmd-cmd-editor";
-    var edRow = doc.createElement("div");
-    edRow.className = "ucmd-cmd-ed-row";
-    var cmdIn = doc.createElement("textarea");
-    cmdIn.className = "ucmd-inline-input is-cmd";
-    cmdIn.placeholder = wsT("js.ucmd.placeholder.cmd");
-    var code = ucmdCodeEditor(cmdIn);
-    edRow.appendChild(glyph("", "$"));
-    edRow.appendChild(code.wrap);
-    var foot = doc.createElement("div");
-    foot.className = "ucmd-cmd-ed-foot";
-    var cmdMeta = doc.createElement("span");
-    cmdMeta.className = "ucmd-ed-meta";
-    var edActs = doc.createElement("div");
-    edActs.className = "ucmd-ed-acts";
-    var cmdRevEd = revBtn("js.ucmd.revert.cmd");
-    var foldBtn = doc.createElement("button");
-    foldBtn.type = "button";
-    foldBtn.className = "ucmd-collapse-btn";
-    foldBtn.appendChild(ucmdChevIcon(true));
-    var foldTxt = doc.createElement("span");
-    foldTxt.textContent = wsT("js.ucmd.collapse");
-    foldBtn.appendChild(foldTxt);
-    foldBtn.addEventListener("click", function () { ucmdCollapse(true); });
-    edActs.appendChild(cmdRevEd);
-    edActs.appendChild(foldBtn);
-    foot.appendChild(cmdMeta);
-    foot.appendChild(edActs);
-    cmdEd.appendChild(edRow);
-    cmdEd.appendChild(foot);
-    cmdBox.appendChild(cmdRow);
-    cmdBox.appendChild(cmdEd);
-
-    cmdIn.addEventListener("input", function () {
-      ucmdEdit(key, "line", cmdIn.value, node.multi);
-      ucmdSyncCmdView(node);
-    });
-    cmdIn.addEventListener("keydown", function (ev) {
-      if (ev.isComposing) return;
-      if (ev.key === "Enter" && !ev.shiftKey) {
-        ev.preventDefault();
-        runBtn.focus();
-        noteWarn(wsT("js.ucmd.enter.hint"));
-      } else if (ev.key === "Escape") {
-        ev.preventDefault();
-        ev.stopPropagation();
-        ucmdCollapse(true);
-      }
-    });
-    // Tabbing out folds the editor; moving to an action button keeps it open.
-    cmdBox.addEventListener("focusout", function (ev) {
-      var to = ev.relatedTarget;
-      if (ucmdExpanded !== key || !to || cmdBox.contains(to)) return;
-      if (typeof to.closest === "function" && to.closest(".ucmd-ibtn")) return;
-      ucmdCollapse(false);
-    });
-    function revertCmd(ev) {
-      if (ev) ev.stopPropagation();
-      var cur = ucmdByKey[key];
-      if (!cur) return;
-      cmdIn.value = ucmdEditorValue(cur.line || "", node.multi);
-      ucmdEdit(key, "line", cmdIn.value, node.multi);
-      ucmdSyncCmdView(node);
-      noteOk(wsT("js.ucmd.reverted.cmd", cur.label));
-    }
-    cmdRev.addEventListener("click", revertCmd);
-    cmdRevEd.addEventListener("click", revertCmd);
-    well.appendChild(cmdBox);
-
-    var divider = doc.createElement("div");
-    divider.className = "ucmd-divider";
-    well.appendChild(divider);
-
-    // Prompt note: speech glyph + textarea + ↺, flush in the same well.
-    var prBar = doc.createElement("div");
-    prBar.className = "ucmd-note";
-    var prIn = doc.createElement("textarea");
-    prIn.className = "ucmd-inline-input is-prompt";
-    prIn.rows = 1;
-    prIn.placeholder = wsT("js.ucmd.placeholder.prompt");
-    prIn.autocomplete = "off";
-    prIn.addEventListener("input", function () {
-      prIn.rows = Math.min(4, prIn.value.split("\n").length);
-      ucmdEdit(key, "prompt", prIn.value, true);
-    });
-    prIn.addEventListener("keydown", function (ev) {
-      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
-        ev.preventDefault();
-        askBtn.focus();
-        noteWarn(wsT("js.ucmd.enter.hint"));
-      }
-    });
-    var prRev = revBtn("js.ucmd.revert.prompt");
-    prRev.addEventListener("click", function () {
-      var cur = ucmdByKey[key];
-      if (!cur) return;
-      prIn.value = ucmdEditorValue(cur.prompt || "", true);
-      prIn.rows = Math.min(4, prIn.value.split("\n").length);
-      ucmdEdit(key, "prompt", prIn.value, true);
-      noteOk(wsT("js.ucmd.reverted.prompt", cur.label));
-    });
-    prBar.appendChild(glyph("is-prompt", ucmdPromptIcon()));
-    prBar.appendChild(prIn);
-    prBar.appendChild(prRev);
-    well.appendChild(prBar);
-    el.appendChild(well);
-
-    node.srcEl = srcEl; node.titleIn = titleIn; node.cwdEl = cwdEl;
-    node.runBtn = runBtn; node.askBtn = askBtn; node.saveBtn = saveBtn; node.delBtn = delBtn;
-    node.cmdBox = cmdBox; node.cmdRow = cmdRow; node.cmdPv = cmdPv; node.cmdPill = cmdPill; node.cmdPillTxt = cmdPillTxt;
-    node.cmdIn = cmdIn; node.code = code; node.cmdMeta = cmdMeta;
-    node.cmdRev = cmdRev; node.cmdRevEd = cmdRevEd;
-    node.prBar = prBar; node.prIn = prIn; node.prRev = prRev;
+    node.body = body; node.srcEl = srcEl; node.titleEl = titleEl; node.cwdEl = cwdEl; node.pmark = pmark;
+    node.runBtn = runBtn; node.askBtn = askBtn; node.moreBtn = moreBtn;
     return node;
+  }
+
+  function ucmdSetText(el, text) {
+    if (el.textContent !== text) el.textContent = text;
   }
 
   function ucmdUpdateCard(node, c) {
     var key = node.key;
     var src = c.source === "user" ? "user" : "agent";
-    node.multi = (c.line || "").indexOf("\n") >= 0;
+    var open = ucmdDrawer && ucmdDrawer.key === key ? ucmdDrawer.kind : "";
+    var inst = open === "inst";
     node.el.setAttribute("data-source", src);
+    node.el.classList.toggle("is-open", !!open);
     node.srcEl.className = "ucmd-src " + src;
-    node.srcEl.textContent = wsT(src === "user" ? "js.ucmd.source.user" : "js.ucmd.source.agent");
+    ucmdSetText(node.srcEl, wsT(src === "user" ? "js.ucmd.source.user" : "js.ucmd.source.agent"));
+    node.srcEl.title = node.srcEl.textContent;
     var name = c.label || c.id;
-    var tip = c.description ? (name + " — " + c.description) : name;
-    node.titleIn.title = tip + "\n" + wsT("js.ucmd.title.edit");
+    ucmdSetText(node.titleEl, name);
+    node.titleEl.title = c.description || name;
     if (c.cwd) {
-      node.cwdEl.textContent = c.cwd;
-      node.cwdEl.title = c.cwd;
+      ucmdSetText(node.cwdEl, c.cwd);
+      node.cwdEl.title = "cwd: " + c.cwd;
       node.cwdEl.hidden = false;
     } else {
-      node.cwdEl.textContent = "";
+      ucmdSetText(node.cwdEl, "");
       node.cwdEl.hidden = true;
     }
+    node.pmark.hidden = !c.prompt;
+    node.pmark.title = c.prompt ? wsT("js.ucmd.prompt.saved", c.prompt) : "";
+    node.body.setAttribute("aria-expanded", inst ? "true" : "false");
+
     var busy = !!ucmdBusy[key];
     node.runBtn.disabled = busy;
     node.askBtn.disabled = busy;
-    node.saveBtn.disabled = busy;
-    node.delBtn.disabled = busy;
-    node.titleIn.readOnly = node.cmdIn.readOnly = node.prIn.readOnly = ucmdBusy[key] === "save";
-    var rt = wsT("js.ucmd.run.title", name);
+    node.moreBtn.disabled = busy && ucmdBusy[key] === "save";
+    // While this row's Instance Mode drawer is open, ▶ / ↗ carry the instance:
+    // an accent ring ties them to the drawer, and the tooltips say so.
+    node.runBtn.classList.toggle("is-inst", inst);
+    node.askBtn.classList.toggle("is-inst", inst);
+    var rt = wsT(inst ? "js.ucmd.run.inst.title" : "js.ucmd.run.title", name);
     node.runBtn.title = rt;
     node.runBtn.setAttribute("aria-label", rt);
-    var at = wsT("js.ucmd.ask.title", name);
+    var at = wsT(inst ? "js.ucmd.ask.inst.title" : "js.ucmd.ask.title", name);
     node.askBtn.title = at;
     node.askBtn.setAttribute("aria-label", at);
-    var dt = wsT("js.ucmd.remove", name);
-    node.delBtn.title = dt;
-    node.delBtn.setAttribute("aria-label", dt);
+    node.moreBtn.setAttribute("aria-expanded", open === "edit" ? "true" : "false");
 
-    // A draft is shown verbatim (it came from the editor, and may have grown
-    // a newline); an untouched field shows its normalized stored value.
-    var eff = ucmdEffective(c);
-    var targetLine = eff.cmdDirty ? eff.line : ucmdEditorValue(eff.line, node.multi);
-    var targetPrompt = ucmdEditorValue(eff.prompt, true);
-    var targetLabel = ucmdEditorValue(eff.label, false);
-    if (node.titleIn.value !== targetLabel) node.titleIn.value = targetLabel;
-    if (node.cmdIn.value !== targetLine) node.cmdIn.value = targetLine;
-    if (node.prIn.value !== targetPrompt) node.prIn.value = targetPrompt;
-    var rows = Math.min(4, targetPrompt.split("\n").length);
-    if (node.prIn.rows !== rows) node.prIn.rows = rows;
-    ucmdSyncCmdView(node);
+    if (node.dw && node.dw.kind === "inst") ucmdSyncInst(node, c);
     ucmdSyncDirty(key);
+  }
+
+  // ucmdSyncDirty marks the [⋯] button (and an open Permanent Edit drawer's
+  // footer) with the command's unsaved Permanent Edit draft.
+  function ucmdSyncDirty(key) {
+    var c = ucmdByKey[key], node = ucmdNodes[key];
+    if (!c || !node) return;
+    var dirty = ucmdEffective(c).saveDirty;
+    node.el.classList.toggle("is-dirty", dirty);
+    node.moreBtn.classList.toggle("has-dirty", dirty);
+    var t = wsT(dirty ? "js.ucmd.more.dirty" : "js.ucmd.more.title");
+    node.moreBtn.title = t;
+    node.moreBtn.setAttribute("aria-label", t);
+    if (node.dw && node.dw.kind === "edit") ucmdSyncEdit(node, c);
+  }
+
+  // ---- drawer open / close ---------------------------------------------------
+  function ucmdOpenDrawer(key, kind) {
+    var node = ucmdNodes[key], c = ucmdByKey[key];
+    if (!node || !c) return;
+    if (ucmdDrawer && ucmdDrawer.key === key && ucmdDrawer.kind === kind) {
+      ucmdCloseDrawer(true);
+      return;
+    }
+    ucmdCloseDrawer(false);
+    ucmdDrawer = { key: key, kind: kind };
+    if (kind === "inst") {
+      var bl = ucmdEditorValue(c.line || "", true), bp = ucmdEditorValue(c.prompt || "", true);
+      ucmdInst = { key: key, line: bl, prompt: bp, persist: false, baseLine: bl, basePrompt: bp };
+    }
+    node.dw = kind === "inst" ? ucmdBuildInst(node) : ucmdBuildEdit(node);
+    node.dw.kind = kind;
+    node.el.appendChild(node.dw.el);
+    ucmdUpdateCard(node, c);
+    node.dw.first.focus();
+    if (typeof node.el.scrollIntoView === "function") node.el.scrollIntoView({ block: "nearest" });
+    ucmdCheckHold();
+    ucmdSyncHud();
+  }
+  // ucmdCloseDrawer folds the open drawer: an Instance Mode draft is dropped, a
+  // Permanent Edit draft stays in ucmdDrafts (the [⋯] warning dot marks it).
+  function ucmdCloseDrawer(refocus) {
+    if (!ucmdDrawer) return;
+    var key = ucmdDrawer.key, node = ucmdNodes[key];
+    ucmdDrawer = null;
+    ucmdInst = null;
+    if (node) {
+      if (node.dw && node.dw.el.parentNode) node.dw.el.parentNode.removeChild(node.dw.el);
+      node.dw = null;
+      if (ucmdByKey[key]) ucmdUpdateCard(node, ucmdByKey[key]);
+      if (refocus) node.body.focus();
+    }
+    ucmdCheckHold();
+    ucmdSyncHud();
+  }
+
+  // ---- Instance Mode drawer ----------------------------------------------------
+  function ucmdBuildInst(node) {
+    var key = node.key;
+    var d = ucmdMk("div", "uc-drawer");
+    d.setAttribute("data-kind", "inst");
+    var dh = ucmdMk("div", "uc-dh");
+    var pill = ucmdMk("span", "uc-pill inst");
+    pill.setAttribute("data-pill", "");
+    dh.appendChild(pill);
+    dh.appendChild(ucmdMk("span", "", wsT("js.ucmd.inst.note")));
+    d.appendChild(dh);
+
+    var lf = ucmdMk("div", "uc-field");
+    var lines = ucmdMk("span", "uc-lines");
+    var ll = ucmdLabel(wsT("js.ucmd.form.line"));
+    ll.appendChild(lines);
+    lf.appendChild(ll);
+    var codeIn = ucmdMk("textarea", "ucmd-inline-input is-cmd");
+    codeIn.placeholder = wsT("js.ucmd.placeholder.cmd");
+    codeIn.setAttribute("data-f", "line");
+    var code = ucmdCodeEditor(codeIn);
+    lf.appendChild(code.wrap);
+    d.appendChild(lf);
+
+    var pf = ucmdMk("label", "uc-field");
+    pf.appendChild(ucmdLabel(wsT("js.ucmd.form.prompt"), wsT("js.ucmd.form.opt")));
+    var prIn = ucmdMk("textarea", "ucmd-ta");
+    prIn.rows = 2;
+    prIn.placeholder = wsT("js.ucmd.placeholder.prompt");
+    prIn.setAttribute("data-f", "prompt");
+    pf.appendChild(prIn);
+    d.appendChild(pf);
+
+    // Shown only once the instance differs from the template.
+    var meta = ucmdMk("div", "uc-meta");
+    meta.hidden = true;
+    var chkWrap = ucmdMk("label", "uc-chk");
+    var chk = ucmdMk("input");
+    chk.type = "checkbox";
+    chk.setAttribute("data-f", "persist");
+    chkWrap.appendChild(chk);
+    chkWrap.appendChild(ucmdMk("span", "", wsT("js.ucmd.inst.persist")));
+    var reset = ucmdMk("button", "uc-link", wsT("js.ucmd.inst.reset"));
+    reset.type = "button";
+    reset.setAttribute("data-act", "inst-reset");
+    meta.appendChild(chkWrap);
+    meta.appendChild(reset);
+    d.appendChild(meta);
+
+    var err = ucmdMk("div", "uc-err");
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+    d.appendChild(err);
+
+    function sync() {
+      var cur = ucmdByKey[key];
+      if (cur) ucmdSyncDrawer(node, cur);
+      ucmdCheckHold();
+    }
+    codeIn.addEventListener("input", function () {
+      if (ucmdInst && ucmdInst.key === key) { ucmdInst.line = codeIn.value; sync(); }
+    });
+    prIn.addEventListener("input", function () {
+      if (ucmdInst && ucmdInst.key === key) { ucmdInst.prompt = prIn.value; sync(); }
+    });
+    chk.addEventListener("change", function () {
+      if (ucmdInst && ucmdInst.key === key) { ucmdInst.persist = !!chk.checked; sync(); }
+    });
+    reset.addEventListener("click", function () {
+      var cur = ucmdByKey[key];
+      if (!cur || !ucmdInst || ucmdInst.key !== key) return;
+      ucmdInst.line = ucmdEditorValue(cur.line || "", true);
+      ucmdInst.prompt = ucmdEditorValue(cur.prompt || "", true);
+      ucmdInst.persist = false;
+      sync();
+    });
+    return { el: d, first: codeIn, pill: pill, lines: lines, codeIn: codeIn, code: code, prIn: prIn, meta: meta, chk: chk, err: err };
+  }
+
+  // ucmdInstFollow keeps an untouched instance field in step with its template:
+  // when the stored line or prompt changes under an open drawer (the agent
+  // re-registered it, or a persisted run saved it) a field the user has not
+  // edited adopts the new value instead of showing up as a phantom edit.
+  function ucmdInstFollow(c) {
+    var a = ucmdInst;
+    if (!a || a.key !== ucmdKey(c)) return;
+    var sl = ucmdEditorValue(c.line || "", true), sp = ucmdEditorValue(c.prompt || "", true);
+    if (a.baseLine !== sl) {
+      if (a.line === a.baseLine) a.line = sl;
+      a.baseLine = sl;
+    }
+    if (a.basePrompt !== sp) {
+      if (a.prompt === a.basePrompt) a.prompt = sp;
+      a.basePrompt = sp;
+    }
+  }
+
+  function ucmdSyncInst(node, c) {
+    ucmdInstFollow(c);
+    var dw = node.dw, ie = ucmdInstEff(c);
+    if (ucmdInst && !ie.dirty) ucmdInst.persist = false;
+    var persist = !!(ucmdInst && ucmdInst.persist);
+    if (dw.codeIn.value !== ie.line) dw.codeIn.value = ie.line;
+    ucmdCodePaint(dw.code);
+    if (dw.prIn.value !== ie.prompt) dw.prIn.value = ie.prompt;
+    ucmdSetText(dw.lines, wsTn("js.ucmd.ed.meta", ucmdLineCount(ie.line)));
+    dw.code.wrap.classList.toggle("is-changed", ie.lineDirty);
+    dw.prIn.classList.toggle("is-changed", ie.prDirty);
+    dw.meta.hidden = !ie.dirty;
+    if (dw.chk.checked !== persist) dw.chk.checked = persist;
+    ucmdSetText(dw.pill, wsT(persist ? "js.ucmd.inst.badge.persist" : "js.ucmd.inst.badge"));
+    dw.pill.classList.toggle("is-persist", persist);
+  }
+
+  // ---- Permanent Edit / Delete drawer -------------------------------------------
+  function ucmdBuildEdit(node) {
+    var key = node.key;
+    var d = ucmdMk("div", "uc-drawer");
+    d.setAttribute("data-kind", "edit");
+    var dh = ucmdMk("div", "uc-dh");
+    dh.appendChild(ucmdMk("span", "uc-pill edit", wsT("js.ucmd.edit.badge")));
+    dh.appendChild(ucmdMk("span", "", wsT("js.ucmd.edit.note")));
+    d.appendChild(dh);
+
+    var opt = wsT("js.ucmd.form.opt");
+    function input(field, mono, ph, max) {
+      var i = ucmdMk("input", "ucmd-input" + (mono ? " mono" : ""));
+      i.type = "text";
+      i.maxLength = max;
+      i.autocomplete = "off";
+      i.spellcheck = false;
+      i.placeholder = ph || "";
+      i.setAttribute("data-f", field);
+      i.addEventListener("input", function () { ucmdEdit(key, field, i.value, false); });
+      i.addEventListener("keydown", function (ev) {
+        if (ev.key !== "Enter" || ev.isComposing) return;
+        ev.preventDefault();
+        var cur = ucmdByKey[key];
+        if (cur && ucmdEffective(cur).saveDirty) saveBtn.focus();
+        else i.blur();
+      });
+      return i;
+    }
+    var grid = ucmdMk("div", "uc-grid2");
+    var labelF = ucmdMk("label", "uc-field");
+    labelF.appendChild(ucmdLabel(wsT("js.ucmd.form.label")));
+    var labelIn = input("label", false, "", 80);
+    labelF.appendChild(labelIn);
+    var cwdF = ucmdMk("label", "uc-field");
+    cwdF.appendChild(ucmdLabel(wsT("js.ucmd.form.cwd"), opt));
+    var cwdIn = input("cwd", true, wsT("js.ucmd.form.cwd.ph"), 512);
+    cwdF.appendChild(cwdIn);
+    grid.appendChild(labelF);
+    grid.appendChild(cwdF);
+    d.appendChild(grid);
+
+    var descF = ucmdMk("label", "uc-field");
+    descF.appendChild(ucmdLabel(wsT("js.ucmd.edit.desc"), opt + " · " + wsT("js.ucmd.edit.desc.hint")));
+    var descIn = input("description", false, wsT("js.ucmd.edit.desc.ph"), 256);
+    descF.appendChild(descIn);
+    d.appendChild(descF);
+
+    var lf = ucmdMk("div", "uc-field");
+    var lines = ucmdMk("span", "uc-lines");
+    var ll = ucmdLabel(wsT("js.ucmd.form.line"));
+    ll.appendChild(lines);
+    lf.appendChild(ll);
+    var codeIn = ucmdMk("textarea", "ucmd-inline-input is-cmd");
+    codeIn.placeholder = wsT("js.ucmd.placeholder.cmd");
+    codeIn.setAttribute("data-f", "line");
+    var code = ucmdCodeEditor(codeIn);
+    codeIn.addEventListener("input", function () { ucmdEdit(key, "line", codeIn.value, true); });
+    lf.appendChild(code.wrap);
+    d.appendChild(lf);
+
+    var pf = ucmdMk("label", "uc-field");
+    pf.appendChild(ucmdLabel(wsT("js.ucmd.form.prompt"), opt + " · " + wsT("js.ucmd.edit.prompt.hint")));
+    var prIn = ucmdMk("textarea", "ucmd-ta");
+    prIn.rows = 2;
+    prIn.placeholder = wsT("js.ucmd.placeholder.prompt");
+    prIn.setAttribute("data-f", "prompt");
+    prIn.addEventListener("input", function () { ucmdEdit(key, "prompt", prIn.value, true); });
+    pf.appendChild(prIn);
+    d.appendChild(pf);
+
+    var err = ucmdMk("div", "uc-err");
+    err.setAttribute("role", "alert");
+    err.hidden = true;
+    d.appendChild(err);
+
+    var foot = ucmdMk("div", "uc-foot");
+    var delBtn = ucmdMk("button", "uc-tbtn del is-hold");
+    delBtn.type = "button";
+    delBtn.setAttribute("data-act", "del");
+    delBtn.setAttribute("data-ucmd-key", key);
+    var delIco = ucmdMk("span");
+    delIco.appendChild(ucmdDelIcon());
+    var delLab = ucmdMk("span", "uc-lab");
+    delLab.appendChild(ucmdMk("span", "when-idle", wsT("js.ucmd.edit.delete")));
+    delLab.appendChild(ucmdMk("span", "when-ready", wsT("js.ucmd.edit.delete.ready")));
+    delBtn.appendChild(delIco);
+    delBtn.appendChild(delLab);
+    var tag = ucmdMk("span", "uc-dirtytag", "● " + wsT("js.ucmd.edit.dirty"));
+    tag.hidden = true;
+    var grow = ucmdMk("span", "uc-grow");
+    var closeBtn = ucmdMk("button", "uc-btn uc-btn-quiet", wsT("js.ucmd.close"));
+    closeBtn.type = "button";
+    closeBtn.setAttribute("data-act", "close-drawer");
+    closeBtn.addEventListener("click", function () { ucmdCloseDrawer(true); });
+    var revBtn = ucmdMk("button", "uc-btn warn");
+    revBtn.type = "button";
+    revBtn.setAttribute("data-act", "revert");
+    revBtn.disabled = true;
+    revBtn.appendChild(ucmdUndoIcon());
+    revBtn.appendChild(ucmdText(wsT("js.ucmd.edit.revert")));
+    revBtn.addEventListener("click", function () {
+      var cur = ucmdByKey[key];
+      if (!cur) return;
+      delete ucmdDrafts[key];
+      ucmdDrawerError(key, "");
+      ucmdUpdateCard(node, cur);
+      ucmdCheckHold();
+    });
+    var saveBtn = ucmdMk("button", "uc-btn green");
+    saveBtn.type = "button";
+    saveBtn.setAttribute("data-act", "save");
+    saveBtn.disabled = true;
+    saveBtn.appendChild(ucmdSaveIcon());
+    saveBtn.appendChild(ucmdText(wsT("js.ucmd.form.save")));
+    saveBtn.addEventListener("click", function () {
+      var cur = ucmdByKey[key];
+      if (cur) ucmdSave(cur);
+    });
+    foot.appendChild(delBtn);
+    foot.appendChild(tag);
+    foot.appendChild(grow);
+    foot.appendChild(closeBtn);
+    foot.appendChild(revBtn);
+    foot.appendChild(saveBtn);
+    d.appendChild(foot);
+    return {
+      el: d, first: labelIn, err: err, lines: lines, code: code, codeIn: codeIn, prIn: prIn, tag: tag,
+      inputs: { label: labelIn, cwd: cwdIn, description: descIn, line: codeIn, prompt: prIn },
+      delBtn: delBtn, revBtn: revBtn, saveBtn: saveBtn
+    };
+  }
+
+  function ucmdSyncEdit(node, c) {
+    var dw = node.dw, eff = ucmdEffective(c), key = node.key;
+    var saving = ucmdBusy[key] === "save", busy = !!ucmdBusy[key];
+    UCMD_FIELDS.forEach(function (f) {
+      var inp = dw.inputs[f], multi = f === "line" || f === "prompt";
+      // A draft is shown verbatim (it came from the editor); an untouched field
+      // shows its normalized stored value.
+      var target = eff[f + "Dirty"] ? eff[f] : ucmdEditorValue(eff[f], multi);
+      if (inp.value !== target) inp.value = target;
+      inp.readOnly = saving;
+      (f === "line" ? dw.code.wrap : inp).classList.toggle("is-changed", eff[f + "Dirty"]);
+    });
+    ucmdCodePaint(dw.code);
+    ucmdSetText(dw.lines, wsTn("js.ucmd.ed.meta", ucmdLineCount(dw.codeIn.value)));
+    dw.saveBtn.disabled = busy || !eff.saveDirty;
+    dw.revBtn.disabled = saving || !eff.saveDirty;
+    dw.delBtn.disabled = busy;
+    var dt = wsT("js.ucmd.remove", c.label || c.id);
+    dw.delBtn.title = dt;
+    dw.delBtn.setAttribute("aria-label", dt);
+    dw.tag.hidden = !eff.saveDirty;
+  }
+
+  function ucmdSyncDrawer(node, c) {
+    if (node.dw.kind === "inst") ucmdSyncInst(node, c);
+    else ucmdSyncEdit(node, c);
   }

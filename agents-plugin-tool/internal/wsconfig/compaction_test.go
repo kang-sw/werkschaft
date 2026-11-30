@@ -118,8 +118,39 @@ func TestCompactionLayerMajorAndLegacyRoundTrip(t *testing.T) {
 	}
 	// Lead legacy values are not consulted for worker keys.
 	got, _, err := r.Compaction("session", "compaction.worker_advisory", "pi", "")
-	if err != nil || got.Value != "60%|180k" {
+	if err != nil || got.Value != "50%|200k" {
 		t.Fatalf("worker inherited lead legacy: %+v %v", got, err)
+	}
+}
+
+func TestCompactionWorkerDefaultThresholdsAcrossWindows(t *testing.T) {
+	if CompactionDefaults["compaction.worker_advisory"] != "50%|200k" || CompactionDefaults["compaction.worker_hard"] != "80%|500k" {
+		t.Fatalf("worker defaults = (%q, %q), want (50%%|200k, 80%%|500k)", CompactionDefaults["compaction.worker_advisory"], CompactionDefaults["compaction.worker_hard"])
+	}
+	if CompactionDefaults["compaction.lead_advisory"] != "60%|180k" || CompactionDefaults["compaction.lead_hard"] != "80%|230k" {
+		t.Fatalf("lead defaults drifted: (%q, %q)", CompactionDefaults["compaction.lead_advisory"], CompactionDefaults["compaction.lead_hard"])
+	}
+	adv, err := ParseThreshold(CompactionDefaults["compaction.worker_advisory"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	hard, err := ParseThreshold(CompactionDefaults["compaction.worker_hard"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		window float64
+		soft   float64
+		hard   float64
+	}{
+		{window: 128_000, soft: 64_000, hard: 102_400},
+		{window: 200_000, soft: 100_000, hard: 160_000},
+		{window: 500_000, soft: 200_000, hard: 400_000},
+		{window: 1_000_000, soft: 200_000, hard: 500_000},
+	} {
+		if gotSoft, gotHard := adv.Point(tc.window), hard.Point(tc.window); gotSoft != tc.soft || gotHard != tc.hard {
+			t.Errorf("window %.0f: got (soft=%.0f, hard=%.0f), want (%.0f, %.0f)", tc.window, gotSoft, gotHard, tc.soft, tc.hard)
+		}
 	}
 }
 

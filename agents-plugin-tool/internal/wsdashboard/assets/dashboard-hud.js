@@ -608,4 +608,20 @@
     hudScheduleConnectors();
     return { visibleCount: hud.roots.length, folded: hud.folded, completed: hud.completed, observationEnded: hud.observationEnded, peers: hud.peers };
   }
-  window.wsHud = { project: hudProject, drawConnectors: hudScheduleConnectors, hideTooltip: hudHideTooltip };
+  function hudReset() {
+    if (hudRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(hudRaf);
+    hudRaf = 0;
+    hudHideTooltip();
+    var compact = $("agcompact"), idle = $("agidle");
+    if (compact && compact.querySelector) {
+      var rootsEl = compact.querySelector(".hud-roots");
+      if (rootsEl) rootsEl.textContent = "";
+      var lines = compact.querySelector(".hud-lines");
+      if (lines) lines.textContent = "";
+      hudObservationEnded(compact, compact.querySelector(".hud-canvas"), 0);
+    }
+    hudObservationEnded(idle, null, 0);
+    hudRegistry = {}; hudEdges = []; hudHoveredId = ""; hudFoldedHovered = false;
+    hudFoldedBtn = null; hudFoldedCount = 0; hudLead = ""; hudDrawn = ""; hudRedraw = true;
+  }
+  window.wsHud = { project: hudProject, drawConnectors: hudScheduleConnectors, hideTooltip: hudHideTooltip, reset: hudReset };

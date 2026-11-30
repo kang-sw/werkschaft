@@ -41,14 +41,17 @@ func (c *conv) setHidden(hidden bool) error {
 		c.stopProcess("")
 		if err := c.retireHolder(); err != nil {
 			// Do not report a successful processless archive when a holder
-			// refused to stop. Restore visibility, but retain the error.
+			// refused to stop. Restore visibility, reconcile any harness slot
+			// broadcast skipped while provisionally hidden, and retain the error.
 			if restore := wsdashboard.WriteSessionHidden(c.r.opts.Dir, c.rec.ReplyID, false); restore == nil {
 				c.setStatus(func() { c.hidden = false })
+				c.reconcileAdoptedAccountSlot()
 			}
 			c.r.notify(c.rec.ReplyID, c.rec.Root)
 			return fmt.Errorf("the session was not archived: %w", err)
 		}
 	} else {
+		c.reconcileAdoptedAccountSlot()
 		c.signalMail()
 		c.signalInbox()
 	}

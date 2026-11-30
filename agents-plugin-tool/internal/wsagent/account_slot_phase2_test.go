@@ -726,6 +726,7 @@ func TestQueueHarnessAccountSlotFanOut(t *testing.T) {
 	slotBDir := filepath.Join(t.TempDir(), "codex-b")
 	_ = os.MkdirAll(slotADir, 0o700)
 	_ = os.MkdirAll(slotBDir, 0o700)
+	writeTestCodexAuth(t, slotBDir, "tok-b")
 	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
 	t.Cleanup(reg.Close)
 	_, _ = reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: BackendCodex, Label: "A", ConfigDir: slotADir})
@@ -748,6 +749,22 @@ func TestQueueHarnessAccountSlotFanOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Wait for worker1 to establish a process/session so fan-out queues a
+	// pending slot on it while sessionless/processless lead1 direct-binds.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c := runner.conv(worker1.ID)
+		c.mu.Lock()
+		hasSessionOrProc := c.proc != nil || c.rec.SessionID != ""
+		c.mu.Unlock()
+		if hasSessionOrProc {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("worker1 never started process/session")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	// Pre-queue slot-a on worker1 to verify last-write-wins overwrite.
 	if _, err := runner.QueueConversationAccountSlot(worker1.ID, "slot-a"); err != nil {
 		t.Fatal(err)
@@ -764,8 +781,8 @@ func TestQueueHarnessAccountSlotFanOut(t *testing.T) {
 	if queued != 2 || skipped != 1 {
 		t.Fatalf("fan-out counts = (queued=%d, skipped=%d), want (2, 1)", queued, skipped)
 	}
-	if got := runner.conv(lead1).record().PendingAccountSlotID; got != "slot-b" {
-		t.Fatalf("lead1 pending = %q, want slot-b", got)
+	if rec := runner.conv(lead1).record(); rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "" {
+		t.Fatalf("sessionless/processless lead1 = (active=%q pending=%q), want direct-bound (slot-b, empty)", rec.AccountSlotID, rec.PendingAccountSlotID)
 	}
 	if got := runner.conv(lead2.ID).record().PendingAccountSlotID; got != "" {
 		t.Fatalf("lead2 (already on slot-b) pending = %q, want empty", got)

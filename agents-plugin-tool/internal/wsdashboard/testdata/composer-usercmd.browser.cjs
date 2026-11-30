@@ -1,5 +1,5 @@
 // Run by TestUserCommandBrowser against a live daemon whose launch service is a
-// fake: the v2 user commands trigger, popover, two-zone tiles with the collapsible $ editor, and 1s hold UX in ko and en.
+// fake: the user commands trigger, popover, compact rows with the Instance Mode / Permanent Edit drawers, and 1s hold UX in ko and en.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -38,6 +38,22 @@ async function openPop(view) {
   }
 }
 
+// instanceLine opens the row's Instance Mode drawer, reads its bash command and folds it again.
+async function instanceLine(card) {
+  await card.locator('.uc-body').click();
+  const ta = card.locator('.uc-drawer[data-kind="inst"] textarea[data-f="line"]');
+  await ta.waitFor();
+  const v = await ta.inputValue();
+  await card.locator('.uc-body').click();
+  await card.locator('.uc-drawer').waitFor({ state: 'detached' });
+  return v;
+}
+async function openEdit(card) {
+  if (await card.locator('.uc-drawer[data-kind="edit"]').count() === 0) await card.locator('.ucmd-ibtn-more').click();
+  await card.locator('.uc-drawer[data-kind="edit"]').waitFor();
+  return card.locator('.uc-drawer[data-kind="edit"]');
+}
+
 async function holdButton(page, locator, ms = 1100) {
   await locator.scrollIntoViewIfNeeded();
   const box = await locator.boundingBox();
@@ -66,7 +82,7 @@ async function holdButton(page, locator, ms = 1100) {
         if (r.method() === 'POST') posts.push({ path: p, body: r.postData() || '' });
         else if (p.endsWith('/user-commands')) gets.push(p);
       });
-      const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, 'ucmd-v2-' + lang + '-' + name + '.png') }); };
+      const shot = async name => { if (shots) await page.screenshot({ path: path.join(shots, 'ucmd-' + lang + '-' + name + '.png') }); };
       await page.goto(base + '/s/livesession');
       let view = await sessionFrame(page);
       await view.waitForSelector('#composer[data-cexec="1"]', { state: 'attached' });
@@ -92,22 +108,22 @@ async function holdButton(page, locator, ms = 1100) {
       assert.equal(await view.locator('.ucmd-card').count(), 2);
       assert.equal(await view.locator('.ucmd-count').textContent(), t.count);
       const build = view.locator('.ucmd-card[data-ucmd="build"]');
-      assert.equal(await build.locator('.ucmd-title').inputValue(), 'Build');
-      assert.equal(await build.locator('.ucmd-inline-input.is-cmd').inputValue(), 'make all');
-      assert.equal(await view.locator('.ucmd-card[data-ucmd="test"] .ucmd-inline-input.is-cmd').inputValue(), 'make test\n./run --verbose');
+      assert.equal(await build.locator('.uc-title').textContent(), 'Build');
+      assert.equal(await instanceLine(build), 'make all');
+      assert.equal(await instanceLine(view.locator('.ucmd-card[data-ucmd="test"]')), 'make test\n./run --verbose');
       await shot('list');
 
-      // The $ command rests as a one-line preview and expands in place into
-      // the highlighted editor; Esc folds it back without closing the popover.
+      // A row is one 40px line; a row-body click opens its Instance Mode drawer
+      // with the highlighted editor, and Esc folds it back without closing the popover.
       const testCard = view.locator('.ucmd-card[data-ucmd="test"]');
-      assert.equal(await testCard.locator('.ucmd-cmd-box.is-expanded').count(), 0);
-      assert.ok((await testCard.locator('.ucmd-cmd-row').boundingBox()).height <= 27, 'collapsed $ row stays one line');
-      await testCard.locator('.ucmd-cmd-row').click();
-      await testCard.locator('.ucmd-cmd-box.is-expanded .ucmd-code-ta').waitFor();
+      assert.equal(await testCard.locator('.uc-drawer').count(), 0);
+      assert.ok(Math.abs((await testCard.locator('.uc-row').boundingBox()).height - 40) < 1, 'a row stays one 40px line');
+      await testCard.locator('.uc-body').click();
+      await testCard.locator('.uc-drawer[data-kind="inst"] .ucmd-code-ta').waitFor();
       assert.equal(await testCard.locator('.ucmd-code-hl code').textContent(), 'make test\n./run --verbose');
-      await shot('expanded');
+      await shot('instance');
       await page.keyboard.press('Escape');
-      assert.equal(await testCard.locator('.ucmd-cmd-box.is-expanded').count(), 0);
+      assert.equal(await testCard.locator('.uc-drawer').count(), 0);
       assert.equal(await view.locator('.ucmd-pop:not([hidden])').count(), 1, 'Esc in the editor keeps the popover open');
 
       // Quick click does NOT run and shows reminder toast.
@@ -137,12 +153,10 @@ async function holdButton(page, locator, ms = 1100) {
       await page.route('**/user-commands', route => route.request().method() === 'GET' ? route.abort() : route.continue());
       await agent('replace-build', lang);
       await page.waitForTimeout(400);
-      assert.equal(await build.locator('.ucmd-inline-input.is-cmd').inputValue(), 'make all');
+      assert.equal(await instanceLine(build), 'make all');
       await holdButton(page, build.locator('.ucmd-ibtn-run'));
-      await view.waitForFunction(() => {
-        const el = document.querySelector('.ucmd-card[data-ucmd="build"] .ucmd-inline-input.is-cmd');
-        return el && el.value === 'make clean all';
-      }, null, { timeout: 10000 });
+      await view.waitForFunction(stale => document.body.innerText.includes(stale), t.stale, { timeout: 10000 });
+      assert.equal(await instanceLine(build), 'make clean all', 'the refused hold refreshed the row');
       assert.ok(await view.locator('.ws-toast, [role=status], #toasts').first().innerText().then(s => s.includes(t.stale), () => false), 'stale rejection shown');
       assert.equal(await view.evaluate(() => window.__admitted.length), admittedBeforeStale);
       await page.unroute('**/user-commands');
@@ -150,12 +164,12 @@ async function holdButton(page, locator, ms = 1100) {
       if (lang === 'en') {
         await agent('hold-slot', 'presses');
         const entry = view.locator('.ucmd-card[data-ucmd="hold"]');
-        const line = entry.locator('.is-cmd');
         await entry.waitFor();
         for (const [action, step, key] of [
           ['run', 'hold-run', null], ['ask', 'hold-ask', 'Space'], ['del', 'hold-delete', 'Enter'],
         ]) {
-          const button = entry.locator('.ucmd-ibtn-' + action);
+          if (action === 'del') await openEdit(entry);
+          const button = action === 'del' ? entry.locator('[data-act="del"]') : entry.locator('.ucmd-ibtn-' + action);
           const before = posts.length;
           if (key) {
             await button.focus();
@@ -166,7 +180,7 @@ async function holdButton(page, locator, ms = 1100) {
           }
           await button.and(view.locator('[data-hold-state="ready"]')).waitFor();
           await agent(step, 'presses');
-          await view.waitForFunction(expected => document.querySelector('.ucmd-card[data-ucmd="hold"] .is-cmd').value === expected, 'echo changed ' + step.split('-')[1]);
+          await view.waitForFunction(() => !document.querySelector('.ucmd-card[data-ucmd="hold"] [data-hold-state]'), null, { timeout: 10000 });
           assert.equal(await button.getAttribute('data-hold-state'), null, action + ' hold canceled on refresh');
           if (key) await page.keyboard.up(key);
           else await page.mouse.up();
@@ -174,13 +188,16 @@ async function holdButton(page, locator, ms = 1100) {
         }
 
         await agent('hold-slot', 'multiline');
-        const prompt = entry.locator('.is-prompt.ucmd-inline-input');
         const original = '  Keep the first line.\r\nAnd the second.  ';
-        await view.waitForFunction(() => document.querySelector('.ucmd-card[data-ucmd="hold"] .is-prompt.ucmd-inline-input').value.includes('Keep the first line.'));
+        await openEdit(entry);
+        const prompt = entry.locator('.uc-drawer[data-kind="edit"] textarea[data-f="prompt"]');
+        const line = entry.locator('.uc-drawer[data-kind="edit"] textarea[data-f="line"]');
+        await view.waitForFunction(() => document.querySelector('.ucmd-card[data-ucmd="hold"] .uc-drawer textarea[data-f="prompt"]').value.includes('Keep the first line.'));
         assert.equal(await prompt.inputValue(), original.replace('\r\n', '\n'), 'prompt editor displays both lines');
         assert.equal(await entry.evaluate(e => e.classList.contains('is-dirty')), false, 'textarea normalization stays clean');
         await prompt.fill('Draft line one\nDraft line two');
-        await entry.locator('.ucmd-inline-input.is-prompt + .ucmd-rev-btn').click();
+        assert.equal(await entry.evaluate(e => e.classList.contains('is-dirty')), true, 'a draft marks the row dirty');
+        await entry.locator('[data-act="revert"]').click();
         assert.equal(await prompt.inputValue(), original.replace('\r\n', '\n'), 'revert restores the multiline prompt');
 
         let admitSave;
@@ -193,9 +210,8 @@ async function holdButton(page, locator, ms = 1100) {
           await saveBlocked;
           await route.continue();
         });
-        await entry.locator('.ucmd-cmd-row').click();
         await line.fill('echo edited');
-        await entry.locator('.ucmd-ibtn-save').click();
+        await entry.locator('[data-act="save"]').click();
         const patch = await saveArrived;
         try {
           assert.equal(patch.line, 'echo edited');
@@ -209,7 +225,7 @@ async function holdButton(page, locator, ms = 1100) {
         } finally {
           releaseSave();
         }
-        await entry.locator('.ucmd-ibtn-save:enabled').waitFor({ state: 'attached' });
+        await entry.locator('.uc-drawer').waitFor({ state: 'detached' });
         await page.unroute(savePath);
         const saved = await (await page.request.get(base + '/s/livesession/user-commands')).json();
         assert.equal(saved.commands.find(c => c.id === 'hold').prompt, original, 'unrelated Save leaves the stored prompt byte-for-byte intact');
@@ -228,7 +244,8 @@ async function holdButton(page, locator, ms = 1100) {
         assert.ok(asked.endsWith('<prompt>' + original + '</prompt>\n</ws:ucmd>'), 'Ask sends the exact stored prompt inside <ws:ucmd>');
         await page.unroute('**/s/livesession/message');
         await openPop(view);
-        await holdButton(page, entry.locator('.ucmd-ibtn-del'));
+        await openEdit(entry);
+        await holdButton(page, entry.locator('[data-act="del"]'));
         await entry.waitFor({ state: 'detached' });
       }
 
@@ -237,7 +254,8 @@ async function holdButton(page, locator, ms = 1100) {
       await view.waitForSelector('.ucmd-card[data-ucmd="test"]', { state: 'detached', timeout: 10000 });
 
       // Hold-to-delete removes "build"; popover shows empty state.
-      await holdButton(page, view.locator('.ucmd-card[data-ucmd="build"] .ucmd-ibtn-del'));
+      await openEdit(view.locator('.ucmd-card[data-ucmd="build"]'));
+      await holdButton(page, view.locator('.ucmd-card[data-ucmd="build"] [data-act="del"]'));
       await view.waitForSelector('.ucmd-empty:not([hidden])', { timeout: 10000 });
       assert.ok(posts.some(p => p.path.endsWith('/user-commands/build/remove')));
 
@@ -281,7 +299,8 @@ async function holdButton(page, locator, ms = 1100) {
       await openPop(view);
       let held = null;
       await page.route('**/user-commands/dbl/remove', async route => { held = { route, response: await route.fetch() }; });
-      await holdButton(page, view.locator('.ucmd-card[data-ucmd="dbl"] .ucmd-ibtn-del'));
+      await openEdit(view.locator('.ucmd-card[data-ucmd="dbl"]'));
+      await holdButton(page, view.locator('.ucmd-card[data-ucmd="dbl"] [data-act="del"]'));
       for (let i = 0; i < 100 && !held; i++) await page.waitForTimeout(25);
       assert.ok(held, 'removal reached daemon');
       await agent('register-late', lang);
@@ -295,7 +314,8 @@ async function holdButton(page, locator, ms = 1100) {
       let heldDenied = null;
       await page.route('**/user-commands', route => route.request().method() === 'GET' ? route.fulfill({ status: 404, body: 'unknown session' }) : route.continue());
       await page.route('**/user-commands/late/remove', async route => { heldDenied = { route, response: await route.fetch() }; });
-      await holdButton(page, view.locator('.ucmd-card[data-ucmd="late"] .ucmd-ibtn-del'));
+      await openEdit(view.locator('.ucmd-card[data-ucmd="late"]'));
+      await holdButton(page, view.locator('.ucmd-card[data-ucmd="late"] [data-act="del"]'));
       for (let i = 0; i < 100 && !heldDenied; i++) await page.waitForTimeout(25);
       assert.ok(heldDenied, 'denied-phase removal reached daemon');
       await view.waitForSelector('#ucmdbadge', { state: 'hidden', timeout: 10000 });
@@ -311,7 +331,7 @@ async function holdButton(page, locator, ms = 1100) {
       await ctx.close();
     }
     assert.deepEqual(errors, []);
-    console.log('user command v2 browser acceptance passed');
+    console.log('user command browser acceptance passed');
   } finally {
     await browser.close();
   }

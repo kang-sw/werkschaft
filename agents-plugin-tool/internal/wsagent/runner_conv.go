@@ -50,6 +50,15 @@ type conv struct {
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
 	hidden    bool
+	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
+	// entering its select loop (before any kick, inbox, or mail is admitted),
+	// closing the unpark pre-publication broadcast window. Loop-owned after
+	// startConvWithCursor.
+	syncSlotOnStart bool
+	// harnessSlotCursor is the highest per-harness (durable rev, memory epoch)
+	// cursor this conversation has observed or been explicitly pinned at.
+	// Guarded by mu.
+	harnessSlotCursor slotCursor
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
@@ -204,6 +213,13 @@ type conv struct {
 	compactAwaitTurn                                                                                               bool
 	compactHardSteered, compactHardHandled, compactHardAtStart                                                     bool
 	compactHardSteerID                                                                                             string
+	// Pre-hard worker milestone steer state (loop-owned, in-memory only):
+	// compactWorkerBand tracks the 1-based index of the highest granular
+	// milestone band already steered in this rotation segment; reset on
+	// compaction/rotation and disarmed when usage drops or thresholds rise.
+	compactWorkerBand      int
+	compactWorkerSteerID   string
+	compactWorkerSteerBand int
 	// Stage 2 hard-cap overflow: post-steer model-step boundaries seen since
 	// the first hard steer, whether a fresh post-steer usage update arrived
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort
@@ -642,6 +658,10 @@ func (c *conv) loop() {
 	c.reportLast()
 	if c.settle() {
 		return
+	}
+	if c.syncSlotOnStart {
+		c.syncSlotOnStart = false
+		c.reconcileAdoptedAccountSlot()
 	}
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.

@@ -34,12 +34,18 @@ struct Health {
     started_at: Option<Value>,
     #[serde(default)]
     version: String,
+    #[serde(default)]
+    build_time: i64,
+    #[serde(default)]
+    content_hash: String,
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Daemon {
     pub url: Url,
     pub version: String,
+    pub build_time: i64,
+    pub content_hash: String,
     root: PathBuf,
     endpoint: Endpoint,
     started_at: Option<Value>,
@@ -102,7 +108,7 @@ fn agent(timeout: u64) -> ureq::Agent {
 fn check_health(ep: &Endpoint) -> Result<(Url, Health)> {
     let root = Url::parse(&format!("http://127.0.0.1:{}/", ep.port))
         .map_err(|_| "Invalid dashboard URL")?;
-    let mut response = agent(2)
+    let mut response = agent(SHUTDOWN_TIMEOUT_SECS)
         .get(root.join("health").unwrap().as_str())
         .call()
         .map_err(|_| "Dashboard health check failed; start the dashboard normally")?;
@@ -133,6 +139,8 @@ pub fn discover_at(root: &Path) -> Result<Daemon> {
     Ok(Daemon {
         url,
         version: health.version,
+        build_time: health.build_time.max(0),
+        content_hash: health.content_hash,
         root: root.to_path_buf(),
         endpoint: ep,
         started_at: health.started_at,
@@ -163,6 +171,8 @@ impl Daemon {
         Self {
             url: Url::parse("http://127.0.0.1:49015/").unwrap(),
             version: version.to_owned(),
+            build_time: 0,
+            content_hash: String::new(),
             root: PathBuf::new(),
             endpoint: Endpoint {
                 port: 49015,
@@ -171,6 +181,18 @@ impl Daemon {
             },
             started_at: Some(json!(format!("start-{pid}"))),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_build_time(mut self, build_time: i64) -> Self {
+        self.build_time = build_time;
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_content_hash(mut self, content_hash: &str) -> Self {
+        self.content_hash = content_hash.to_owned();
+        self
     }
 
     pub fn is_healthy(&self) -> bool {
@@ -371,6 +393,27 @@ impl Daemon {
         Ok(redeemed.paths)
     }
 
+    /// The cache root recorded when this daemon was discovered, if any.
+    pub fn cache_root_path(&self) -> Option<&Path> {
+        (!self.root.as_os_str().is_empty()).then_some(self.root.as_path())
+    }
+
+    /// Asks only the daemon process to shut down gracefully (`POST /shutdown`,
+    /// with the endpoint bearer), leaving every session holder alive.
+    /// Bounded by a short timeout for best-effort callers such as app updates.
+    pub fn request_shutdown(&self) -> Result<()> {
+        let token = self.verified_token()?;
+        let response = agent(SHUTDOWN_TIMEOUT_SECS)
+            .post(self.url.join(SHUTDOWN_ROUTE).unwrap().as_str())
+            .header("Authorization", &format!("Bearer {token}"))
+            .send_empty()
+            .map_err(|_| "Dashboard shutdown request failed")?;
+        match response.status().as_u16() {
+            200 | 202 | 204 => Ok(()),
+            _ => Err("Dashboard refused shutdown request"),
+        }
+    }
+
     /// Asks the daemon to stop every session holder and then itself
     /// (`POST /shutdown/all`, with the endpoint bearer). An error means the
     /// request was not sent, so nothing was stopped.
@@ -416,6 +459,8 @@ impl Daemon {
     }
 }
 
+const SHUTDOWN_ROUTE: &str = "/shutdown";
+const SHUTDOWN_TIMEOUT_SECS: u64 = 2;
 const FULL_STOP_ROUTE: &str = "/shutdown/all";
 // The daemon stops every holder before it answers: each gets a graceful
 // stop and then a guarded kill, bounded by the daemon, in parallel.
@@ -900,5 +945,29 @@ mod tests {
             Ok(_) => panic!("accepted invalid bearer"),
         };
         assert!(!error.contains("invalid-secret"));
+    }
+
+    #[test]
+    fn request_shutdown_hits_daemon_only_route_with_bearer_and_reads_build_time() {
+        let cache = Cache::new();
+        let token = "f".repeat(64);
+        let health =
+            r#"{"service":"ws-dashboard","pid":12,"started_at":"start","version":"0.54.0","build_time":1700000000123,"content_hash":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#
+                .to_string();
+        let (port, server) = scripted(vec![
+            ("GET /health ", "200 OK", health.clone()),
+            ("GET /health ", "200 OK", health),
+            ("POST /shutdown ", "202 Accepted", "{}".to_string()),
+        ]);
+        cache.write(format!(r#"{{"port":{port},"pid":12,"token":"{token}"}}"#).as_bytes());
+        let daemon = discover_at(&cache.0).unwrap();
+        assert_eq!(daemon.build_time, 1700000000123);
+        assert_eq!(daemon.content_hash, "a".repeat(64));
+        daemon.request_shutdown().unwrap();
+        let requests = server.join().unwrap();
+        let stop = &requests[2];
+        assert!(stop.starts_with("post /shutdown "));
+        assert!(!stop.contains("/shutdown/all"));
+        assert!(stop.contains(&format!("authorization: bearer {token}")));
     }
 }

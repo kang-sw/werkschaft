@@ -426,7 +426,9 @@ func TestEnsureFromAnOlderWsMcpLeavesANewerDaemonRunning(t *testing.T) {
 	for _, tc := range []struct{ daemon, client string }{
 		{"0.49.0", "0.48.0"},
 		{"0.48.0", "0.48.0"},
-		{"0.48.0-dev", "0.48.0"},
+		{"0.48.0", "0.48.0-dev"},
+		{"0.54.0", "0.54.0-canary.1"},
+		{"0.54.0-alpha.10", "0.54.0-alpha.2"},
 		{"0.48.0-dev", "0.48.0-dev"},
 	} {
 		dir := t.TempDir()
@@ -441,6 +443,28 @@ func TestEnsureFromAnOlderWsMcpLeavesANewerDaemonRunning(t *testing.T) {
 			t.Fatalf("daemon %s stopped for ws-mcp %s", tc.daemon, tc.client)
 		default:
 		}
+	}
+}
+
+func TestEnsureUpgradesPrereleaseToReleaseAndHigherPrerelease(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{
+		{"0.54.0-canary.1", "0.54.0"},
+		{"0.54.0-alpha.2", "0.54.0-alpha.10"},
+	} {
+		t.Run(tc.from+"->"+tc.to, func(t *testing.T) {
+			dir := t.TempDir()
+			old := startTestDaemon(t, dir, tc.from)
+			sp := &inProcessSpawner{t: t, dir: dir, versions: []string{tc.to}}
+			defer sp.closeAll()
+			outcome, err := Ensure(context.Background(), ensureOpts(dir, tc.to, sp.spawn))
+			if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
+				t.Fatalf("Ensure = %s, %v, %d spawns", outcome, err, len(sp.calls))
+			}
+			waitDone(t, old)
+			if ep, err := ReadEndpoint(dir); err != nil || ep.Version != tc.to {
+				t.Fatalf("endpoint = %+v, %v; want %s", ep, err, tc.to)
+			}
+		})
 	}
 }
 
@@ -512,14 +536,34 @@ func startBuiltDaemon(t *testing.T, dir, version string, buildTime int64, conten
 	return d
 }
 
-// Equal-core builds stay on ordinary connection regardless of build time.
-func TestEnsureKeepsEqualCoreBuildsByDefault(t *testing.T) {
+// Equal-version builds replace only when both build times are positive and the
+// candidate is strictly newer; equal, older, or unknown build times stay.
+func TestEnsureEqualVersionBuildTimePolicy(t *testing.T) {
+	t.Run("strictly newer positive build replaces once without ping-pong", func(t *testing.T) {
+		dir := t.TempDir()
+		old := startBuiltDaemon(t, dir, "0.48.0", 1000)
+		sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
+		defer sp.closeAll()
+		opts := ensureOpts(dir, "0.48.0", sp.spawn)
+		opts.BuildTime = 2000
+		outcome, err := Ensure(context.Background(), opts)
+		if err != nil || outcome != OutcomeReplaced || len(sp.calls) != 1 {
+			t.Fatalf("Ensure = %s, %v, %d spawns; want replaced", outcome, err, len(sp.calls))
+		}
+		waitDone(t, old)
+		// Neither the same build time nor the older build replaces the successor.
+		for _, bt := range []int64{2000, 1000, 0} {
+			opts.BuildTime = bt
+			if outcome, err := Ensure(context.Background(), opts); err != nil || outcome != OutcomeRunning || len(sp.calls) != 1 {
+				t.Fatalf("follow-up build_time=%d: Ensure = %s, %v, %d spawns", bt, outcome, err, len(sp.calls))
+			}
+		}
+	})
 	for _, tc := range []struct {
 		name   string
 		daemon int64 // 0 = a daemon that omits the field
 		client int64
 	}{
-		{"older daemon build is kept", 1000, 2000},
 		{"daemon without the field is kept", 0, 2000},
 		{"newer daemon build is left", 3000, 2000},
 		{"equal build time is left", 2000, 2000},
@@ -549,28 +593,34 @@ func TestEnsureKeepsEqualCoreBuildsByDefault(t *testing.T) {
 	}
 }
 
-// TestEnsureKeepsASameContentDaemonWhateverItsBuildTime: at an equal
-// version, content differences and missing hashes do not authorize a swap.
-func TestEnsureKeepsASameContentDaemonWhateverItsBuildTime(t *testing.T) {
+// TestEnsureHashMismatchAloneNeverSwaps: at an equal version and equal or
+// unknown build time, differing content hashes never authorize a swap (no
+// ping-pong between two equal-version binaries).
+func TestEnsureHashMismatchAloneNeverSwaps(t *testing.T) {
 	const same = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	const other = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 	for _, tc := range []struct {
 		name       string
 		daemonHash string
 		clientHash string
+		daemonBT   int64
+		clientBT   int64
 	}{
-		{"same content, older build: kept", same, same},
-		{"other content, older build: kept", other, same},
-		{"daemon reports no hash: kept", "", same},
-		{"client knows no hash: kept", same, ""},
+		{"same content, equal build: kept", same, same, 2000, 2000},
+		{"same content, strictly newer build: kept", same, same, 1000, 2000},
+		{"other content, equal build: kept", other, same, 2000, 2000},
+		{"other content, older candidate: kept", other, same, 3000, 2000},
+		{"other content, unknown daemon build: kept", other, same, 0, 2000},
+		{"daemon reports no hash, equal build: kept", "", same, 2000, 2000},
+		{"client knows no hash, equal build: kept", same, "", 2000, 2000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			old := startBuiltDaemon(t, dir, "0.48.0", 1000, tc.daemonHash)
+			old := startBuiltDaemon(t, dir, "0.48.0", tc.daemonBT, tc.daemonHash)
 			sp := &inProcessSpawner{t: t, dir: dir, versions: []string{"0.48.0"}}
 			defer sp.closeAll()
 			opts := ensureOpts(dir, "0.48.0", sp.spawn)
-			opts.BuildTime = 2000
+			opts.BuildTime = tc.clientBT
 			opts.ContentHash = tc.clientHash
 			outcome, err := Ensure(context.Background(), opts)
 			if err != nil {
@@ -581,7 +631,7 @@ func TestEnsureKeepsASameContentDaemonWhateverItsBuildTime(t *testing.T) {
 			}
 			select {
 			case <-old.Done():
-				t.Fatal("the same-content daemon stopped")
+				t.Fatal("the daemon stopped")
 			default:
 			}
 			if info, err := Health(context.Background(), testClient(), old.Endpoint()); err != nil || info.ContentHash != tc.daemonHash {
@@ -590,7 +640,7 @@ func TestEnsureKeepsASameContentDaemonWhateverItsBuildTime(t *testing.T) {
 		})
 	}
 	// The hash never overrides a LAN mode change or a version order.
-	if keepRunning(HealthInfo{Version: "0.48.0", BuildTime: 1000, ContentHash: same}, EnsureOptions{Version: "0.48.0", BuildTime: 2000, ContentHash: same, LAN: true}) {
+	if keepRunning(HealthInfo{Version: "0.48.0", BuildTime: 2000, ContentHash: same}, EnsureOptions{Version: "0.48.0", BuildTime: 2000, ContentHash: same, LAN: true}) {
 		t.Fatal("the same content in the other LAN mode must still be replaced")
 	}
 	if keepRunning(HealthInfo{Version: "0.47.0", BuildTime: 9000, ContentHash: same}, EnsureOptions{Version: "0.48.0", BuildTime: 1000, ContentHash: same}) {
@@ -598,27 +648,42 @@ func TestEnsureKeepsASameContentDaemonWhateverItsBuildTime(t *testing.T) {
 	}
 }
 
-func TestKeepRunningCorePolicy(t *testing.T) {
+func TestKeepRunningSemVerAndBuildTimePolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		running, candidate string
+		runBT, candBT      int64
 		lan, replace, want bool
 	}{
-		{"release to dev", "0.48.0", "0.48.0-dev", false, false, true},
-		{"dev to release", "0.48.0-dev", "0.48.0", false, false, true},
-		{"suffix variants", "0.48.0-a", "0.48.0-z", false, false, true},
-		{"older core", "0.47.9-dev", "0.48.0", false, false, false},
-		{"newer core", "0.48.1", "0.48.0-dev", false, false, true},
-		{"equal core LAN change", "0.48.0-dev", "0.48.0", true, false, false},
-		{"newer core LAN precedence", "0.48.1", "0.48.0", true, true, true},
-		{"explicit equal core", "0.48.0-dev", "0.48.0", false, true, false},
+		{"release to dev keeps release", "0.48.0", "0.48.0-dev", 1000, 9000, false, false, true},
+		{"release to canary keeps release", "0.54.0", "0.54.0-canary.1", 1000, 9000, false, false, true},
+		{"release to canary explicit replace refuses downgrade", "0.54.0", "0.54.0-canary.1", 1000, 9000, false, true, true},
+		{"canary to release upgrades", "0.54.0-canary.1", "0.54.0", 9000, 1000, false, false, false},
+		{"dev to release upgrades", "0.48.0-dev", "0.48.0", 9000, 1000, false, false, false},
+		{"prerelease numeric order upgrades", "0.54.0-alpha.2", "0.54.0-alpha.10", 9000, 1000, false, false, false},
+		{"prerelease numeric order never downgrades", "0.54.0-alpha.10", "0.54.0-alpha.2", 1000, 9000, false, true, true},
+		{"older core upgrades", "0.47.9-dev", "0.48.0", 9000, 1000, false, false, false},
+		{"newer core stays even with LAN/replace/newer build", "0.48.1", "0.48.0", 1000, 9000, true, true, true},
+		{"newer minor stays even with LAN/replace/newer build", "0.55.0", "0.54.9", 1000, 9000, true, true, true},
+		{"equal version strictly newer build replaces", "0.54.0", "0.54.0", 1000, 2000, false, false, false},
+		{"equal version equal build stays", "0.54.0", "0.54.0", 2000, 2000, false, false, true},
+		{"equal version older build stays", "0.54.0", "0.54.0", 3000, 2000, false, false, true},
+		{"equal version unknown daemon build stays", "0.54.0", "0.54.0", 0, 2000, false, false, true},
+		{"equal version unknown candidate build stays", "0.54.0", "0.54.0", 1000, 0, false, false, true},
+		{"equal version LAN change replaces", "0.54.0", "0.54.0", 2000, 2000, true, false, false},
+		{"equal version explicit replace swaps older build", "0.54.0", "0.54.0", 9000, 1000, false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, hash := range []string{"", "same", "different"} {
-				info := HealthInfo{Version: tc.running, BuildTime: 9000, ContentHash: hash}
-				opts := EnsureOptions{Version: tc.candidate, BuildTime: 1000, ContentHash: "same", LAN: tc.lan, Replace: tc.replace}
-				if got := keepRunning(info, opts); got != tc.want {
-					t.Fatalf("keepRunning(%+v, %+v) = %v, want %v", info, opts, got, tc.want)
+				want := tc.want
+				// Identical binary bytes stay on ordinary connect regardless of mtime.
+				if hash == "same" && tc.running == tc.candidate && !tc.lan && !tc.replace {
+					want = true
+				}
+				info := HealthInfo{Version: tc.running, BuildTime: tc.runBT, ContentHash: hash}
+				opts := EnsureOptions{Version: tc.candidate, BuildTime: tc.candBT, ContentHash: "same", LAN: tc.lan, Replace: tc.replace}
+				if got := keepRunning(info, opts); got != want {
+					t.Fatalf("keepRunning(%+v, %+v) = %v, want %v", info, opts, got, want)
 				}
 			}
 		})

@@ -81,7 +81,7 @@ func workpanelPublish(t *testing.T, f *pageFixture, todo, agenda string, done, t
 
 // TestWorkpanelBrowser drives the gallery's Workpanel system page (Graybox
 // B) in Chromium against a disposable daemon, in both themes with the
-// gallery column wide (720px, the column's maximum) and narrow (380px), and
+// gallery column wide (720px test preset) and narrow (380px), and
 // an empty session: the panels region adopted into the page and kept live
 // by the keyed merge, the container-query switch between the two-column
 // memory and the [Todo | Agenda] segment, no horizontal overflow, the Notes

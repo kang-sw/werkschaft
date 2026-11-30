@@ -20,6 +20,7 @@ func builtinConfigDefaults() map[string]string {
 		wsconfig.HostedPluginPackageKey:        "wsflow",
 		wsconfig.ItemWorkflowPreferSubagent:    "off",
 		wsconfig.ItemWorkflowWhiteboardEnabled: "off",
+		wsconfig.ItemWorkflowPreferDiagram:     "off",
 		wsconfig.ItemWorkflowTrackerEnabled:    "off",
 		wsconfig.ItemExecNativeToolRemoval:     "on",
 		wsconfig.ItemAgentQuotaContinuation:    "off",
@@ -374,6 +375,21 @@ func buildTuningCatalog(rsrcRoot fs.FS, resolver *wsconfig.Resolver, sessionKey,
 		},
 		ValueFields: subagentEntry.ValueFields,
 		Current:     currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowPreferSubagent),
+	})
+
+	diagramEntry := registryEntryByKey(wsconfig.ItemWorkflowPreferDiagram)
+	appendKnob(diagramEntry, tuningKnob{
+		ID:          "workflow.prefer_diagram",
+		Kind:        "workflow_preference",
+		Description: "Whiteboard explanation style (builtin off). on prefers concise diagrams and compact comparison tables with brief surrounding text; off preserves the existing playbook. Applies from the next whiteboard playbook or enabled workflow-manual read. Defaults to global across harnesses; session, project, and repo overrides are supported.",
+		Writer:      tuningWriter{Tool: diagramEntry.WriterTool, FixedArguments: map[string]string{"key": diagramEntry.Key}},
+		Reset: &tuningWriter{
+			Tool:           diagramEntry.ResetTool,
+			FixedArguments: map[string]string{"key": diagramEntry.Key, "reset": "true"},
+		},
+		SelectorFields: diagramEntry.SelectorFields,
+		ValueFields:    diagramEntry.ValueFields,
+		Current:        currentWorkflowPreference(resolver, sessionKey, wsconfig.ItemWorkflowPreferDiagram),
 	})
 
 	whiteboardEntry := registryEntryByKey(wsconfig.ItemWorkflowWhiteboardEnabled)
