@@ -163,9 +163,10 @@
       S.grip.hidden = hidden;
     }
 
-    // The narrow-viewport messenger trigger's rect while CSS shows it (below
-    // 1600px), otherwise null so the rail slot or character anchors the popup.
+    // The messenger entry's rect while it shows (no docked body), otherwise
+    // null so the rail slot or character anchors the popup.
     function narrowEntryRect() {
+      if (S.entry && typeof S.entry.anchorRect === "function") return S.entry.anchorRect();
       if (typeof S.narrowBtn?.getBoundingClientRect !== "function") return null;
       const r = S.narrowBtn.getBoundingClientRect();
       return r && r.width > 0 && r.height > 0 ? r : null;
@@ -348,11 +349,17 @@
       }
     }
 
+    // clearRailDock also drops the messenger entry's hold on the slot, then
+    // lets the entry take it back while no VRM can dock there.
     function clearRailDock() {
       S.rail?.removeAttribute("data-companion-dock");
       S.rail?.style.removeProperty("--companion-slot");
       const slotEl = S.rail?.querySelector("#rail-companion-slot");
-      if (slotEl) slotEl.hidden = true;
+      if (slotEl) {
+        slotEl.hidden = true;
+        if (slotEl.dataset) delete slotEl.dataset.companionEntry;
+      }
+      S.entry?.refresh?.();
     }
 
     function hideVrmForNarrow() {
@@ -366,6 +373,7 @@
       setBodyHit(false);
       S.node.dataset.dock = "hidden";
       S.node.dataset.avoiding = "0";
+      S.entry?.refresh?.();
       setOverlayVisible(false);
       syncLaptopHit();
       controls.close();
@@ -407,6 +415,7 @@
         S.node.dataset.dock = "hidden";
         S.node.dataset.avoiding = "0";
         S.home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
+        S.entry?.refresh?.();
         syncLaptopHit();
         return;
       }
@@ -477,6 +486,7 @@
       S.position.y = S.home.y;
       S.node.dataset.dock = "rail-slot";
       S.node.dataset.avoiding = "0";
+      if (!wasVisible) S.entry?.refresh?.();
       if (slotChanged && wasVisible && !S.doc.hidden) {
         deps.markVrmActivity();
         S.lastVrmRenderAt = -Infinity;
@@ -792,6 +802,8 @@
             if (narrow) return narrow;
             return typeof S.hit.getBoundingClientRect === "function" ? S.hit.getBoundingClientRect() : null;
           },
+          // Without a docked body the entry lays the popup out from its own place.
+          placePopup(viewport, size) { return isDockedVrm() ? null : (S.entry?.placePopup?.(viewport, size) || null); },
           // The docked body is the trigger; otherwise the narrow entry is.
           getChatButton() { return isDockedVrm() ? S.character : S.narrowBtn; },
           isToggleTarget(target, event) {
@@ -808,10 +820,9 @@
             const flag = isOpen ? "true" : "false";
             S.character.setAttribute("aria-expanded", flag);
             syncBodyLabel(isOpen);
-            for (const el of [S.narrowBtn, S.laptopHit]) {
-              el?.setAttribute("aria-expanded", flag);
-              el?.setAttribute("aria-pressed", flag);
-            }
+            S.entry?.setOpen?.(isOpen);
+            S.laptopHit?.setAttribute("aria-expanded", flag);
+            S.laptopHit?.setAttribute("aria-pressed", flag);
             if (deps.isVrm() && S.vrmRailVisible) {
               deps.markVrmActivity();
               deps.schedule();

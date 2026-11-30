@@ -1,0 +1,311 @@
+(function (C) {
+  "use strict";
+
+  // ============================================================================
+  // Companion Messenger entry (Variant A) and the Messenger-only host
+  // ============================================================================
+  // messengerEntry is the circular Messenger trigger wherever no docked VRM
+  // body is: the whole entry at the messenger level, and the avatar stage's
+  // fallback while it has no VRM on screen. It rides one of three places:
+  //   rail  - inside #rail-companion-slot as a ~58px footer (the rail stands
+  //           docked: from 1600px expanded, or on Home at every width), with a
+  //           hover-revealed settings gear beside the icon;
+  //   float - fixed bottom-left above #shell-bottom (a collapsed rail at any
+  //           desktop width, or 1100-1599px where the rail is a drawer);
+  //   top   - fixed top-right under the topbar below 1100px, clear of the
+  //           rail hamburger and the full-width composer.
+  // The place is derived from root attributes and two media queries only, so a
+  // refresh reads no layout; DOM writes happen only on change.
+  //
+  // mountMessengerHost is the messenger level's whole frontend: the entry, the
+  // WsCompanionMessenger popup and its presence report. It never builds the
+  // VRM stage, the pack loader, a canvas or a frame loop, never wakes the
+  // reflex layer, and never targets a session frame (companion-gate stays
+  // inactive); the Brain handoff reaches the popup through the shell's
+  // companion-brain-state listener (WsCompanionMessenger.onBrainChanged).
+
+  const RAIL_SLOT_PX = 58;
+  const FLOAT_GAP = 10;
+  const MARGIN = 12;
+  // The 26px #shell-bottom bar plus the 12px margin the popup keeps above it.
+  const BOTTOM_CLEAR = 38;
+
+  function tOr(key, fallback) {
+    if (typeof window.wsT === "function") {
+      const val = window.wsT(key);
+      if (val && val !== key) return val;
+    }
+    return fallback;
+  }
+
+  function svgIcon(doc, parts) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = doc.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    for (const [tag, attrs] of parts) {
+      const node = doc.createElementNS(ns, tag);
+      for (const [name, value] of attrs) node.setAttribute(name, value);
+      svg.append(node);
+    }
+    return svg;
+  }
+
+  function chatIcon(doc) {
+    return svgIcon(doc, [
+      ["path", [["d", "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"],
+        ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]],
+      ...["9.2", "12.5", "15.8"].map(cx => ["circle", [["cx", cx], ["cy", "11.5"], ["r", "1.05"], ["fill", "currentColor"]]])
+    ]);
+  }
+
+  function gearIcon(doc) {
+    return svgIcon(doc, [
+      ["circle", [["cx", "12"], ["cy", "12"], ["r", "8"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "4"], ["stroke-dasharray", "3.14 3.14"]]],
+      ["circle", [["cx", "12"], ["cy", "12"], ["r", "5"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2.5"]]]
+    ]);
+  }
+
+  function mq(win, query) {
+    return typeof win.matchMedia === "function" ? win.matchMedia(query) : null;
+  }
+
+  // messengerEntry(o) -> entry. o: { doc, signal, onToggle(button),
+  // openSettings(opener) | null, allowDock() (may claim the rail slot),
+  // vrmDocked() (a docked VRM body is the trigger: stand down) }.
+  function messengerEntry(o) {
+    const doc = o.doc || document, win = window, root = doc.documentElement;
+    const allowDock = o.allowDock || (() => true);
+    const vrmDocked = o.vrmDocked || (() => false);
+    const signal = o.signal;
+    const listen = signal ? { signal } : undefined;
+    const wideMq = mq(win, "(min-width: 1600px)");
+    const narrowMq = mq(win, "(max-width: 1099.98px)");
+    let place = "", open = false, disposed = false, claimed = null;
+
+    const box = doc.createElement("div");
+    box.className = "ws-companion-entry";
+    box.dataset.place = "hidden";
+
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.id = "companion-narrow-entry";
+    button.className = "ws-companion-narrow-entry";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-expanded", "false");
+    button.setAttribute("aria-pressed", "false");
+    button.setAttribute("aria-controls", "companion-messenger");
+    // The hover pill renders the label (no native title, so no second tooltip).
+    const tip = doc.createElement("span");
+    tip.className = "ws-companion-fab-tip";
+    tip.setAttribute("aria-hidden", "true");
+    const badge = doc.createElement("span");
+    badge.className = "ws-companion-unread";
+    badge.hidden = true;
+    button.append(chatIcon(doc), tip, badge);
+    button.addEventListener("click", event => {
+      event.stopPropagation?.();
+      o.onToggle?.(button);
+    }, listen);
+
+    const gear = doc.createElement("button");
+    gear.type = "button";
+    gear.className = "ws-companion-entry-gear";
+    gear.title = tOr("js.companion.settings", "Companion settings");
+    gear.setAttribute("aria-label", gear.title);
+    gear.append(gearIcon(doc));
+    if (typeof o.openSettings === "function") {
+      gear.addEventListener("click", event => {
+        event.stopPropagation?.();
+        o.openSettings(gear);
+      }, listen);
+    } else {
+      gear.hidden = true;
+    }
+    box.append(button, gear);
+    doc.body.append(box);
+
+    function syncLabel() {
+      const label = open ? tOr("js.companion.messenger.body_close", "Close messenger") : tOr("js.companion.messenger.body_open", "Open messenger");
+      if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+      if (tip.textContent !== label) tip.textContent = label;
+    }
+
+    function railEls() {
+      const rail = doc.getElementById("rail");
+      const slot = rail?.querySelector?.("#rail-companion-slot") || null;
+      return rail && slot ? { rail, slot } : null;
+    }
+
+    // railDocked mirrors the stage's rail-slot rule: Home docks the rail at
+    // every width; elsewhere from 1600px unless the rail is collapsed.
+    function railDocked() {
+      if (root?.hasAttribute?.("data-home-rail")) return true;
+      const wide = wideMq ? wideMq.matches : (win.innerWidth || 0) >= 1600;
+      return wide && root?.getAttribute?.("data-rail-collapsed") !== "true";
+    }
+
+    function want() {
+      if (disposed) return "hidden";
+      if (vrmDocked()) return "hidden";
+      if (railDocked() && allowDock() && railEls()) return "rail";
+      const narrow = narrowMq ? narrowMq.matches : (win.innerWidth || 0) < 1100;
+      return narrow ? "top" : "float";
+    }
+
+    function claim(els) {
+      const { rail, slot } = els;
+      if (box.parentNode !== slot) slot.append(box);
+      if (slot.dataset.companionEntry !== "1") slot.dataset.companionEntry = "1";
+      const px = RAIL_SLOT_PX + "px";
+      if (rail.style.getPropertyValue("--companion-slot") !== px) rail.style.setProperty("--companion-slot", px);
+      if (rail.dataset.companionDock !== "rail-slot") rail.dataset.companionDock = "rail-slot";
+      if (slot.hidden) slot.hidden = false;
+      claimed = els;
+    }
+
+    // release hands the slot back: its attributes are undone only while this
+    // entry still holds them (the stage's clearRailDock drops the marker
+    // before a VRM docks there).
+    function release() {
+      const els = claimed || railEls();
+      claimed = null;
+      if (box.parentNode !== doc.body && !disposed) doc.body.append(box);
+      if (!els || els.slot.dataset.companionEntry !== "1") return;
+      delete els.slot.dataset.companionEntry;
+      els.rail.removeAttribute("data-companion-dock");
+      els.rail.style.removeProperty("--companion-slot");
+      els.slot.hidden = true;
+    }
+
+    function refresh() {
+      if (disposed) return;
+      const next = want();
+      if (next === "rail") claim(railEls());
+      else release();
+      if (next !== place) {
+        place = next;
+        box.dataset.place = next;
+        o.onPlace?.(next);
+      }
+    }
+
+    function onChange() {
+      refresh();
+      if (open) window.WsCompanionMessenger?.reposition?.();
+    }
+    wideMq?.addEventListener?.("change", onChange, listen);
+    narrowMq?.addEventListener?.("change", onChange, listen);
+    let observer = null;
+    if (typeof MutationObserver === "function" && root) {
+      observer = new MutationObserver(onChange);
+      observer.observe(root, { attributes: true, attributeFilter: ["data-home-rail", "data-rail-collapsed"] });
+    }
+    syncLabel();
+
+    // placePopup lays the messenger out from the entry's own place: above the
+    // floating icon, or stretched between the top-right icon and the bottom
+    // bar. null leaves the anchor-beside layout (the rail slot, a docked body).
+    function placePopup(viewport, size) {
+      if (place !== "float" && place !== "top") return null;
+      const r = typeof button.getBoundingClientRect === "function" ? button.getBoundingClientRect() : null;
+      if (!r || !(r.width > 0)) return null;
+      const vw = Math.max(320, Number(viewport?.width) || 1280);
+      const vh = Math.max(320, Number(viewport?.height) || 800);
+      if (place === "top") {
+        const top = Math.round(r.bottom + 8);
+        return { left: MARGIN, top, width: Math.round(vw - MARGIN * 2), height: Math.max(240, Math.round(vh - BOTTOM_CLEAR - top)), caretSide: "none", caretBottom: 0 };
+      }
+      const width = Math.min(Number(size?.width) || 360, vw - MARGIN * 2);
+      const height = Math.min(Number(size?.height) || 540, Math.max(240, r.top - FLOAT_GAP - MARGIN));
+      const left = Math.min(Math.max(MARGIN, Math.round(r.left + 4)), vw - width - MARGIN);
+      const top = Math.max(MARGIN, Math.round(r.top - FLOAT_GAP - height));
+      return { left: Math.round(left), top, width: Math.round(width), height: Math.round(height), caretSide: "none", caretBottom: 0 };
+    }
+
+    return {
+      el: box,
+      button,
+      badge,
+      gear,
+      refresh,
+      placePopup,
+      place() { return place; },
+      contains(target) { return !!target && (target === box || !!box.contains?.(target)); },
+      // anchorRect is the slot while the entry rides it, else the icon.
+      anchorRect() {
+        const host = place === "rail" ? claimed?.slot : (place === "hidden" ? null : button);
+        if (!host || typeof host.getBoundingClientRect !== "function") return null;
+        const r = host.getBoundingClientRect();
+        return r && r.width > 0 && r.height > 0 ? r : null;
+      },
+      setOpen(isOpen) {
+        open = !!isOpen;
+        const flag = open ? "true" : "false";
+        button.setAttribute("aria-expanded", flag);
+        button.setAttribute("aria-pressed", flag);
+        syncLabel();
+      },
+      setUnread(count) {
+        const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+        badge.hidden = n <= 0;
+        badge.textContent = n > 9 ? "9+" : (n > 0 ? String(n) : "");
+        button.dataset.unread = n > 0 ? "1" : "0";
+      },
+      dispose() {
+        if (disposed) return;
+        observer?.disconnect();
+        release();
+        disposed = true;
+        box.remove();
+      }
+    };
+  }
+
+  function mountMessengerHost(config, openSettings) {
+    const M = window.WsCompanionMessenger;
+    const cancel = new AbortController();
+    const entry = messengerEntry({
+      doc: document,
+      signal: cancel.signal,
+      openSettings: typeof openSettings === "function" ? openSettings : null,
+      onToggle(button) { M?.toggle?.(button); }
+    });
+    entry.refresh();
+    if (M && typeof M.mount === "function") {
+      M.mount({
+        getAnchorRect: entry.anchorRect,
+        placePopup: entry.placePopup,
+        getChatButton() { return entry.button; },
+        // The entry toggles on its own click; its pointerdown must not close first.
+        isToggleTarget(target) { return entry.contains(target); },
+        openSettings: typeof openSettings === "function" ? openSettings : null,
+        // No body to animate: a send does not wake the reflex layer.
+        reflex: false,
+        onOpenChange(isOpen) {
+          C.messengerPresence?.set?.(isOpen);
+          entry.setOpen(isOpen);
+        },
+        onSnapshot(snap) { entry.setUnread(snap?.unreadClient); }
+      });
+    }
+    let disposed = false;
+    return {
+      level: "messenger",
+      apply() { entry.refresh(); },
+      phoneState(snap) { entry.setUnread(snap?.unreadClient); },
+      entry,
+      dispose() {
+        if (disposed) return;
+        disposed = true;
+        M?.dispose?.();
+        C.messengerPresence?.set?.(false);
+        cancel.abort();
+        entry.dispose();
+      }
+    };
+  }
+
+  C.messengerEntry = messengerEntry;
+  C.mountMessengerHost = mountMessengerHost;
+})(window.WsCompanion);

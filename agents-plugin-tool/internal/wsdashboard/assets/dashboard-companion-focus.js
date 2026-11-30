@@ -14,7 +14,8 @@
   // Every report is tied to the shell stream's token and is best-effort: a
   // refusal, an older daemon (404), a gone stream (410) or a network error
   // is ignored without a retry; the next state change reports again.
-  // It sends nothing unless the config is in agent mode, and it sends a
+  // It sends nothing unless the config is at the avatar level in agent mode
+  // (WsCompanion.levelOf), and it sends a
   // clear only after a non-empty report for the same token.
   //
   // It also detects the user going away: input only stamps lastUserAt in
@@ -34,7 +35,9 @@
     let token = "", config = null, rid = "", pack = "", last = null;
     let lastUserAt = now(), away = false, timer = null, disposed = false;
 
-    function agent() { return !!config && config.enabled === true && config.director === "agent"; }
+    // Only the avatar level runs a Puppeteer: the messenger level never
+    // reports focus, whatever its director says.
+    function agent() { return !!config && C.levelOf?.(config) === "avatar" && config.director === "agent"; }
     function visible() { return doc?.visibilityState === "visible"; }
 
     function post(body) {

@@ -361,11 +361,15 @@
 
     function reposition() {
       if (!S.popup || !S.mounted) return;
-      const anchorRect = typeof S.opts?.getAnchorRect === "function" ? S.opts.getAnchorRect() : null;
       const vw = global.innerWidth || 1280;
       const vh = global.innerHeight || 800;
       const sz = S.resizer?.size();
-      const rect = computePopupRect(anchorRect, { width: vw, height: vh }, { width: sz?.width || POPUP_DEFAULT_W, height: sz?.height || POPUP_DEFAULT_H });
+      const viewport = { width: vw, height: vh };
+      const size = { width: sz?.width || POPUP_DEFAULT_W, height: sz?.height || POPUP_DEFAULT_H };
+      // The host may lay the popup out from its trigger's place (above a
+      // floating entry, stretched on a phone); otherwise it sits beside the anchor.
+      const placed = typeof S.opts?.placePopup === "function" ? S.opts.placePopup(viewport, size) : null;
+      const rect = placed || computePopupRect(typeof S.opts?.getAnchorRect === "function" ? S.opts.getAnchorRect() : null, viewport, size);
       S.popup.style.left = rect.left + "px";
       S.popup.style.top = rect.top + "px";
       S.popup.style.width = rect.width + "px";

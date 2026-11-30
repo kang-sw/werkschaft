@@ -14,7 +14,10 @@
   var shIndex = 0, shRestoring = null, shRestoreNav = null, shRestoreTimer = null;
   var shTop = doc.querySelector(".dwrap > .top"), shBody = doc.querySelector(".dwrap > .dbody");
   var shSettingsDialog = $("workflow-settings"), shSettingsEntry = null;
-  var shCompanion = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionEnabled = false;
+  // shCompanion is the avatar level's stage (the only one that targets a
+  // frame: relay, focus, reflex); shCompanionHost is the messenger level's
+  // Messenger-only host, which never sends companion-gate active.
+  var shCompanion = null, shCompanionHost = null, shCompanionFrame = null, shCompanionMuted = false, shCompanionLevel = "off";
   function shCompanionTarget(ent, refreshed, switched) {
     if (!shCompanion || shCompanionFrame === ent && !refreshed) return;
     if (shCompanionFrame && shCompanionFrame !== ent) shSend(shCompanionFrame, "companion-gate", { active: false });
@@ -30,23 +33,36 @@
     shCompanion.dispose();
     shCompanion = null;
   }
+  function shCompanionHostStop() {
+    if (!shCompanionHost) return;
+    shCompanionHost.dispose();
+    shCompanionHost = null;
+  }
+  function shCompanionSettings(opener) {
+    shOpenSettings(new URL("/settings?section=companion", location.origin), opener);
+  }
+  // shCompanionConfigure mounts what the level names (WsCompanion.levelOf):
+  // off nothing, messenger the Messenger-only host, avatar the full stage. A
+  // level change tears the previous host down before the next one mounts.
   function shCompanionConfigure(config) {
     if (!config || !window.WsCompanion) return;
-    var enabled = config.enabled === true;
-    if (enabled !== shCompanionEnabled) shCompanionMuted = false;
-    shCompanionEnabled = enabled;
-    if (shCompanionMuted || !enabled) {
-      shCompanionStop();
+    var level = window.WsCompanion.levelOf(config);
+    if (level !== shCompanionLevel) shCompanionMuted = false;
+    shCompanionLevel = level;
+    if (level !== "avatar" || shCompanionMuted) shCompanionStop();
+    if (level !== "messenger") shCompanionHostStop();
+    if (level === "messenger") {
+      if (shCompanionHost) shCompanionHost.apply(config);
+      else shCompanionHost = window.WsCompanion.mountMessengerHost(config, shCompanionSettings);
       return;
     }
+    if (level !== "avatar" || shCompanionMuted) return;
     if (shCompanion) shCompanion.apply(config);
     else {
       shCompanion = window.WsCompanion.mount(config, function () {
         shCompanionMuted = true;
         shCompanionStop();
-      }, function (opener) {
-        shOpenSettings(new URL("/settings?section=companion", location.origin), opener);
-      });
+      }, shCompanionSettings);
       if (!shWant && shOn?.loaded) shCompanionTarget(shOn);
     }
   }

@@ -266,5 +266,16 @@
     };
   }
 
-  window.WsCompanion = Object.assign(window.WsCompanion || {}, { own, packLoader, fetchPackAsset, fetchPackClip });
+  // levelOf is the one resolver of the companion activation level every
+  // frontend consumer reads (the shell host, the focus reporter): the config's
+  // level when it is one of the three, else the legacy enabled flag (on reads
+  // as avatar), so an older daemon that sends no level keeps its meaning.
+  const LEVELS = new Set(["off", "messenger", "avatar"]);
+  function levelOf(config) {
+    if (!config || typeof config !== "object") return "off";
+    if (LEVELS.has(config.level)) return config.level;
+    return config.enabled === true ? "avatar" : "off";
+  }
+
+  window.WsCompanion = Object.assign(window.WsCompanion || {}, { own, packLoader, fetchPackAsset, fetchPackClip, levelOf });
 })();

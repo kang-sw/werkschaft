@@ -1,0 +1,154 @@
+/* class prefix: ws-companion-entry (the Variant A messenger entry; its button
+   keeps #companion-narrow-entry / .ws-companion-narrow-entry for callers) */
+/* The circular messenger entry wherever no docked VRM body is the trigger
+   (dashboard-companion-messenger-host.js): the messenger level's whole entry
+   and the avatar stage's fallback. data-place picks where it rides:
+   rail  - a ~58px footer inside #rail-companion-slot, icon aligned left with a
+           hover-revealed settings gear beside it;
+   float - bottom-left above the 26px #shell-bottom (collapsed rail, or
+           1100-1599px where the rail is a drawer);
+   top   - top-right under the topbar below 1100px, clear of the rail
+           hamburger (top-left) and the full-width composer (bottom). */
+.ws-companion-entry {
+  position: fixed;
+  z-index: calc(var(--z-popovers, 60) - 2);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+.ws-companion-entry[data-place="hidden"] { display: none; }
+.ws-companion-entry[data-place="float"] {
+  left: max(12px, env(safe-area-inset-left));
+  bottom: calc(40px + env(safe-area-inset-bottom));
+}
+.ws-companion-entry[data-place="top"] {
+  top: calc(var(--toph, 36px) + var(--account-banner-space, 0px) + var(--daemon-confirm-space, 0px) + 8px + env(safe-area-inset-top));
+  right: max(12px, env(safe-area-inset-right));
+}
+/* The rail footer: the slot stands --companion-slot (58px) tall at the rail's
+   foot; a card-toned fade lets scrolled rows pass behind the icon. */
+.rail .rail-companion-slot[data-companion-entry="1"] {
+  background: linear-gradient(to top, var(--wb-card) 72%, color-mix(in srgb, var(--wb-card) 0%, transparent));
+}
+.ws-companion-entry[data-place="rail"] {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  z-index: auto;
+}
+.ws-companion-entry[data-place="float"] .ws-companion-entry-gear,
+.ws-companion-entry[data-place="top"] .ws-companion-entry-gear { display: none; }
+
+/* The 44px circular Material Blue icon. */
+.ws-companion-narrow-entry {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--companion-fab-bg);
+  color: var(--companion-fab-fg);
+  box-shadow: var(--companion-fab-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+  transition: background-color .15s ease, color .15s ease, transform .15s ease, box-shadow .15s ease;
+}
+.ws-companion-narrow-entry svg { width: 24px; height: 24px; pointer-events: none; }
+.ws-companion-narrow-entry:is(:hover, :focus-visible),
+.ws-companion-narrow-entry[data-unread="1"] {
+  color: #ffffff;
+}
+.ws-companion-narrow-entry:is(:hover, :focus-visible) {
+  background: var(--companion-fab-bg-hover);
+  transform: translateY(-1px);
+}
+.ws-companion-narrow-entry:active {
+  color: #ffffff;
+  background: var(--companion-fab-bg-active);
+  transform: translateY(0) scale(0.96);
+}
+.ws-companion-narrow-entry[aria-expanded="true"] {
+  color: #ffffff;
+  background: var(--companion-fab-bg-active);
+  box-shadow: inset 0 0 0 2px rgb(255 255 255 / .42), 0 0 0 3px color-mix(in srgb, var(--companion-fab-ring) 45%, transparent), var(--companion-fab-shadow);
+}
+.ws-companion-narrow-entry:focus-visible { outline: 2px solid var(--companion-fab-ring); outline-offset: 2px; }
+:root[data-shell][data-fdim] .ws-companion-entry :is(.ws-companion-narrow-entry, .ws-companion-entry-gear) { pointer-events: none !important; }
+/* A smaller badge, nudged off the corner, so it does not crowd the icon. */
+.ws-companion-narrow-entry .ws-companion-unread {
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 14px;
+  box-sizing: border-box;
+}
+
+/* Hover/focus label pill: above the icon (left-aligned so the rail edge never
+   clips it), below and right-aligned at the top-right place. */
+.ws-companion-fab-tip {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 7px);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--wb-card);
+  color: var(--wb-fg);
+  box-shadow: var(--wb-shadow-hi);
+  font: 700 11px/1.45 var(--wb-sans, system-ui, sans-serif);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .12s ease;
+}
+.ws-companion-entry[data-place="top"] .ws-companion-fab-tip {
+  left: auto;
+  right: 0;
+  bottom: auto;
+  top: calc(100% + 7px);
+}
+.ws-companion-narrow-entry:is(:hover, :focus-visible) .ws-companion-fab-tip { opacity: 1; }
+
+/* The 22px settings gear: quiet at rest, revealed while the footer is hovered. */
+.ws-companion-entry-gear {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--wb-muted-fg);
+  opacity: .22;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: opacity .15s ease, background-color .15s ease, color .15s ease;
+}
+.ws-companion-entry-gear svg { width: 14px; height: 14px; pointer-events: none; }
+.ws-companion-entry:hover .ws-companion-entry-gear,
+.ws-companion-entry-gear:focus-visible {
+  opacity: .78;
+  background: color-mix(in srgb, var(--wb-card) 82%, transparent);
+  color: var(--wb-fg);
+}
+.ws-companion-entry .ws-companion-entry-gear:is(:hover, :active) {
+  opacity: 1;
+  background: var(--wb-muted);
+  color: var(--wb-fg);
+}
+.ws-companion-entry-gear:focus-visible { outline: 2px solid var(--wb-primary); outline-offset: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws-companion-narrow-entry, .ws-companion-fab-tip, .ws-companion-entry-gear { transition: none; }
+  .ws-companion-narrow-entry:is(:hover, :focus-visible, :active) { transform: none; }
+}

@@ -430,7 +430,8 @@
           try { docRef()?.dispatchEvent(new CustomEvent("ws-shell-activity")); } catch (_) { /* no doc */ }
         }
         if (data.wsCompanionCompact === "user-send") {
-          global.WsCompanion?.reflex?.onUserSend?.(data);
+          // A host without a body (the messenger level) opts out of the reflex.
+          if (S.opts?.reflex !== false) global.WsCompanion?.reflex?.onUserSend?.(data);
           S.opts?.onUserSend?.(data);
         }
       }, sig);
