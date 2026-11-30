@@ -179,5 +179,5 @@
   }
 
   C.loadClipEngine = loadClipEngine;
-  C.clipV2 = { catalog, open, createRuntime, motionKeys, schema: v2Schema };
+  C.clipV2 = { catalog, open, createRuntime, selection, motionKeys, schema: v2Schema };
 })();
