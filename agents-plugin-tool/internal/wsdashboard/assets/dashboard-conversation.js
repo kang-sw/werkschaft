@@ -242,14 +242,19 @@
     if (!byKey.size || byKey.get("0")?.getAttribute("data-live-start") !==
         cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start")) return false;
 
+    // The sent-answer carrier is read by the composer and relay on every
+    // tick. Keep it installed while its payload is the same.
+    var sent = childByClass(cur, "sentdata"), freshSent = childByClass(fresh, "sentdata");
+    if (!sent || !freshSent || !sent.isEqualNode(freshSent)) sent = null;
     var kept = new Map();
     Array.from(cur.children).forEach(function (node) {
       var key = node.getAttribute("data-live-seg");
       if (byKey.has(key)) kept.set(key, node);
-      else node.remove();
+      else if (node !== sent) node.remove();
     });
     var cursor = cur.firstElementChild;
     incoming.forEach(function (node) {
+      if (sent && node === freshSent) return;
       var live = kept.get(node.getAttribute("data-live-seg"));
       if (!live) {
         cur.insertBefore(node, cursor);

@@ -4,12 +4,12 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { harness, parse } = require("./conv-live-harness.cjs");
 
-const live = (blocks, start = "100") => '<div class="conv clive" data-phase="replying">' +
+const live = (blocks, start = "100", sent = "") => '<div class="conv clive" data-phase="replying">' +
   blocks.map((block, i) =>
     `<div class="msg fromlead streaming${i ? " is-cont" : ""}" data-live-seg="${i}"${i ? "" : ` data-live-start="${start}"`}>` +
     `${i ? "" : '<div class="mh conv-row">Lead</div>'}<div class="bub md" data-live-h="${block}"><p>${block}</p>` +
     (i === blocks.length - 1 ? '<span class="caret"></span>' : "") + "</div></div>"
-  ).join("") + '<div class="sentdata" hidden></div></div>';
+  ).join("") + '<div class="sentdata" hidden>' + sent + '</div></div>';
 
 function countChildWrites(el, counts) {
   for (const [method, kind] of [
@@ -17,7 +17,7 @@ function countChildWrites(el, counts) {
   ]) {
     const original = el[method];
     el[method] = function (node, ...args) {
-      if (!node.matches(".sentdata")) counts[kind]++;
+      counts[kind]++;
       return original.call(this, node, ...args);
     };
   }
@@ -68,6 +68,11 @@ test("live SSE patches preserve earlier segment nodes and move the single caret"
   h.swapLive(live(["first"], "101"));
   assert.notEqual(seg(0), head, "a new reply can reuse segment keys");
   assertCaret(0);
+
+  const sent = clive().lastElementChild;
+  h.swapLive(live(["first"], "101", '<i data-id="answer1"></i>'));
+  assert.notEqual(clive().lastElementChild, sent, "a changed sent-answer payload is installed");
+  assert.equal(clive().lastElementChild.firstElementChild.getAttribute("data-id"), "answer1");
 });
 
 test("replay merges one entry and audit records the batch as its source", () => {

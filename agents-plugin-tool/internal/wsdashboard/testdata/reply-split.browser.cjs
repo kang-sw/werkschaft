@@ -63,7 +63,7 @@ async function readTick(frame) {
     for (const change of probe.records.splice(0)) {
       for (const [kind, list] of [["added", change.addedNodes], ["removed", change.removedNodes]]) {
         for (const node of list) {
-          if (node.nodeType === 1 && node.matches("[data-live-seg], .bub, .caret")) counts[kind]++;
+          if (node.nodeType === 1 && node.matches("[data-live-seg], .bub, .caret, .sentdata")) counts[kind]++;
         }
       }
     }

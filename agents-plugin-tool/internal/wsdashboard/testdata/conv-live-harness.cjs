@@ -96,6 +96,13 @@ class El {
     old.parentNode = null;
     return old;
   }
+  isEqualNode(other) {
+    return this.tagName === other.tagName && this.text === other.text &&
+      this.attrs.size === other.attrs.size &&
+      [...this.attrs].every(([name, value]) => other.getAttribute(name) === value) &&
+      this.children.length === other.children.length &&
+      this.children.every((child, i) => child.isEqualNode(other.children[i]));
+  }
   cloneNode(deep) {
     const copy = new El(this.tagName);
     copy.attrs = new Map(this.attrs);
