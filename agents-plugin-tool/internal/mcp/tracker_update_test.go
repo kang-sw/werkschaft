@@ -43,6 +43,11 @@ func TestTrackerUpdateRegistersAndJoinsWithSavedProfile(t *testing.T) {
 			t.Fatalf("join output missing %q:\n%s", want, out)
 		}
 	}
+	// The join publishes the member immediately; the profile is ready
+	// locally and can be sent by the idle timer or an explicit sync.
+	if out := f.trackerUpdate(t, "<tk:sync store=\"team\"/>"); !strings.Contains(out, "team: pushed") {
+		t.Fatalf("sync did not publish the journaled profile: %s", out)
+	}
 	if _, err := bo.Sync(ctx, "team"); err != nil {
 		t.Fatalf("bo syncs: %v", err)
 	}
