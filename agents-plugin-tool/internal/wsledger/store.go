@@ -115,13 +115,14 @@ type Ledger struct {
 	keyPath, pubKey, fp   string
 	epoch                 string
 
-	journal  *journal
-	genesis  *genesisState
-	veto     VetoFunc
-	refs     map[string]*refState  // member ref -> parsed history
-	claims   map[string]*commitRec // member id -> claim commit
-	sigCache map[string]sigInfo
-	badRefs  []Warning
+	journal        *journal
+	genesis        *genesisState
+	veto           VetoFunc
+	historyParents map[string][]string
+	refs           map[string]*refState  // member ref -> parsed history
+	claims         map[string]*commitRec // member id -> claim commit
+	sigCache       map[string]sigInfo
+	badRefs        []Warning
 
 	// Attachments (attach.go).
 	attach      map[string]*attachState // attachment ref -> parsed history
@@ -816,69 +817,8 @@ func (l *Ledger) refresh(ctx context.Context) error {
 		l.genesis = g
 		l.bindVeto()
 	}
-	l.badRefs = nil
-	live := map[string]bool{}
-	liveClaims := map[string]bool{}
-	names := make([]string, 0, len(refs))
-	for name := range refs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		oid := refs[name]
-		switch {
-		case name == genesisRef:
-		case strings.HasPrefix(name, memberPrefix):
-			member, clone, ok := parseMemberRef(name)
-			if !ok {
-				l.badRefs = append(l.badRefs, Warning{Ref: name, Kind: WarnBadRef, Detail: "not a ledger member ref name"})
-				continue
-			}
-			live[name] = true
-			st := l.refs[name]
-			if st == nil {
-				st = &refState{owner: streamKey(member, clone)}
-				l.refs[name] = st
-			}
-			if st.tip != oid {
-				if err := l.loadRef(ctx, st, oid); err != nil {
-					return fmt.Errorf("ledger: read stream %s: %w", name, err)
-				}
-			}
-		case strings.HasPrefix(name, claimPrefix):
-			member, ok := parseClaimRef(name)
-			if !ok {
-				l.badRefs = append(l.badRefs, Warning{Ref: name, Kind: WarnBadRef, Detail: "not a ledger claim ref name"})
-				continue
-			}
-			liveClaims[member] = true
-			if c := l.claims[member]; c == nil || c.OID != oid {
-				raws, err := l.git.logCommits(ctx, oid, "", 1)
-				if err != nil {
-					return fmt.Errorf("ledger: read claim %s: %w", name, err)
-				}
-				c := &commitRec{OID: oid, Bad: "unreadable claim commit"}
-				if len(raws) == 1 {
-					c = parseCommit(raws[0])
-					if c.Bad == "" && raws[0].PatchBad != "" {
-						c.Bad = raws[0].PatchBad
-					}
-				}
-				l.claims[member] = c
-			}
-		default:
-			l.badRefs = append(l.badRefs, Warning{Ref: name, Kind: WarnBadRef, Detail: "not a ledger ref name"})
-		}
-	}
-	for name := range l.refs {
-		if !live[name] {
-			delete(l.refs, name)
-		}
-	}
-	for member := range l.claims {
-		if !liveClaims[member] {
-			delete(l.claims, member)
-		}
+	if err := l.refreshHistory(ctx, refs); err != nil {
+		return err
 	}
 	if err := l.loadAttachRefs(ctx, refsAt); err != nil {
 		return err
