@@ -453,9 +453,12 @@ type conv struct {
 	// read once from the session directory; loop-owned.
 	systemPrompt string
 	// ambient is the fully rendered hosted-lead turn suffix. It is resolved
-	// at conversation creation/restoration and refreshed by config.tune,
-	// never by the send path.
+	// at conversation creation/restoration and refreshed by config.tune or
+	// RefreshAmbient, never by the send path.
 	ambient string
+	// parallelWorktree mirrors per-worktree parallel worktree mode from
+	// resolveAmbient for steerWithDirective without touching disk on turns.
+	parallelWorktree bool
 	// ambientLang is the workflow.lang value ambient was rendered from,
 	// published with it for readers off the loop; nil before the first
 	// resolution.

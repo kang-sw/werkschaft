@@ -177,6 +177,12 @@ type AgentWhiteboardHost interface {
 	SetWhiteboardOnlyState(replyID string, enabled bool) (int64, error)
 }
 
+// AgentAmbientRefresher is an optional AgentHost that synchronously refreshes
+// cached ambient state on live hosted lead sessions.
+type AgentAmbientRefresher interface {
+	RefreshAmbient()
+}
+
 // AgentRecordParent mirrors wsagent.ParentRef without importing wsagent.
 type AgentRecordParent struct {
 	Kind    string `json:"kind"`

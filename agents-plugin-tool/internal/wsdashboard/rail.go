@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsstate"
 )
 
 // The session rail's daemon side: its region, its read, its shared stream
@@ -156,10 +158,17 @@ func (d *Daemon) railBaseView(r pageReader) RailView {
 			named[admissionPathKey(w.Path)] = true
 		}
 	}
-	view := buildRailView(inputs, d.rail.lists(wanted), stored, now)
+	view := buildRailViewWith(inputs, d.rail.lists(wanted), stored, now, d.stateOptions())
 	view.CanAdd = d.workspaces != nil
 	view.CanSpawn = d.agents != nil
 	return view
+}
+
+func (d *Daemon) stateOptions() wsstate.Options {
+	if d.dir != "" {
+		return wsstate.Options{CacheHome: filepath.Dir(d.dir)}
+	}
+	return wsstate.Options{}
 }
 
 // railInputCache shares immutable store inputs across languages and streams.

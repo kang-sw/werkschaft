@@ -586,6 +586,55 @@
       ended: railRelease
     });
   }
+  function railParallelToggle(btn) {
+    if (!btn || !window.fetch || btn.disabled) return;
+    var wtPath = btn.getAttribute("data-path") || "";
+    if (!wtPath) return;
+    var was = btn.getAttribute("aria-pressed") === "true";
+    var next = !was;
+    function apply(on) {
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      var label = btn.getAttribute(on ? "data-title-on" : "data-title-off") || "";
+      if (label) {
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
+    }
+    apply(next);
+    btn.disabled = true;
+    railSaving++;
+    fetch("/api/worktree/parallel-mode", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: wtPath, enabled: next })
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        var v = {};
+        try { v = s ? JSON.parse(s) : {}; } catch (_) { v = {}; }
+        return { ok: r.ok && v.ok === true, enabled: !!v.enabled, status: r.status };
+      });
+    }).then(function (res) {
+      btn.disabled = false;
+      railSaving--;
+      if (res.ok) {
+        apply(res.enabled);
+        railSay(wsT(res.enabled ? "js.rail.wt.parallel.enabled" : "js.rail.wt.parallel.disabled"));
+      } else {
+        apply(was);
+        toast(res.status ? wsT("js.rail.wt.parallel.failed") : wsT("js.post.unreachable"));
+      }
+      railRelease();
+    }).catch(function () {
+      btn.disabled = false;
+      railSaving--;
+      apply(was);
+      toast(wsT("js.post.unreachable"));
+      railRelease();
+    });
+  }
   // Favorite changes show the badge immediately; the existing layout op
   // moves the row on the next rail render. A refusal restores the badge.
   function railStar(row, on) {
@@ -749,6 +798,12 @@
       if (fresh) {
         e.preventDefault();
         railPopOpen("lead", fresh);
+        return;
+      }
+      var pwt = t.closest && t.closest(".rpwt");
+      if (pwt) {
+        e.preventDefault();
+        railParallelToggle(pwt);
         return;
       }
       var init = t.closest && t.closest(".rgit");
