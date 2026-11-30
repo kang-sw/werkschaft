@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: c01c36dcdec9352d
 sage-review-completeness-reviewed: c01c36dcdec9352d
+completed: 2026-11-30
 ---
 
 # Staged lite/heavy test suite split
@@ -562,3 +563,46 @@ post-reupgrade tracker hook assertion failed in the full cutover selection
 and in the single-test retry. The module runs also reproduced the child
 compaction restore ordering failure. Phase 2 still needs the failed fixture
 verification and native Windows CI evidence before closure.
+
+### Result (0d7ef4a45) - 2026-11-30
+
+The full selector and CI matrix now include 51 tagged tests. Lite keeps
+the existing fast paths and uses an unconditional Ubuntu job with
+targeted race checks. The release gate requires lite success and retains
+the two named long-job skip exceptions.
+
+Selected suites exercise standalone CLI daemon and binary behavior,
+pinned historical compatibility, and dashboard Node and asset-rebuild
+fixtures with work above three seconds in Phase 1 profiles. The
+[heavy inventory](../../ref/261130-heavy-test-inventory.md) lists each
+test and its CI shard. The full inventory matched the merge-base
+inventory for all three affected packages. Both lane partitions verified
+57 packages, including the two long packages, with zero gaps or
+duplicates. The 20-byte batching check executed a tagged Node test and
+an untagged workspace test in distinct compiled batches. Selector and
+release contract tests, tag-rejection checks, and targeted lite race
+checks passed.
+
+The independent lite review caught missing assets in the pinned
+historical binary and caller build-tag overrides. Both were fixed. The
+uncorrected merge-base fixture failed while staging the pinned launcher.
+The asset-only control reached re-upgrade with no imported hook cursor.
+The final fixture seeds the legacy hook cursor before upgrading and
+retains the original delivery and reload assertions.
+`TestMetaCutoverPinnedOldBinaryAgainstFencedState` executed and passed
+in 35.37 seconds on macOS. The full CLI package and the tagged historical
+summary fixture also passed.
+
+The original concurrent module runs finished in 1,196.04 seconds for lite
+and 1,350.45 seconds for full, with failures recorded in the inventory.
+Sequential macOS reruns passed for `wsawake`, `execjob`, `wsagent`, and
+`cmd/ws-mcp`. The remaining full dashboard failure,
+`TestPiNativeRespondValidation`, reproduced with the same error on the
+merge base. The parallel teardown case passed on both trees. The
+[Phase 1 profile](../../ref/261130-lite-module-profile-macos.md) retains
+the warm-cache measurements and remaining expensive short-mode cases.
+
+Shell and workflow YAML syntax checks passed. Windows amd64
+cross-compilation and module-wide vet passed in both lanes. The lead
+accepted local macOS testing and Windows cross-target checks for this
+phase. Native Windows execution follows in CI after integration.

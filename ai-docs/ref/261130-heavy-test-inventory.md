@@ -153,6 +153,27 @@ the warm-cache baseline and expensive lite cases.
 - `/private/tmp/ws-lite-66d3c860/phase2-pinned-base-asset-control.log`
 - [Phase 1 macOS lite profile](261130-lite-module-profile-macos.md)
 
-Native Windows CI on the implementation commit remains pending. This
-checkpoint leaves the ticket ready for the repeated fixture failure and
-the platform acceptance evidence.
+## Sequential macOS verification after the fixture fix
+
+| Check | Result |
+|---|---|
+| `internal/wsawake` lite | Passed in 2.402 s |
+| `internal/execjob` lite | Passed in 26.912 s |
+| `internal/wsagent` full | Passed in 212.443 s |
+| `internal/wsdashboard` full | 536.073 s, with only the baseline Pi failure below |
+| `cmd/ws-mcp` full | Passed in 293.796 s, including the pinned cutover fixture |
+| `TestCITestShardSelection` and `TestCIReleaseLongSkipGate` | Passed |
+| `ci-test-shard.sh verify` | Both inventories covered 57 packages with zero gaps or duplicates |
+| Full dashboard with a 20-byte batching threshold | Both selected tests executed and passed in separate compiled batches |
+| Tagged historical summary compatibility | Passed in 4.684 s |
+| Windows amd64 module-wide `go vet` | Passed with and without the heavy tag |
+
+`TestPiNativeRespondValidation` failed on both `d8419234e` and
+`0d7ef4a45` with `stream closed before "done"; got [progress error]`.
+Its existing fake Pi helper writes an API-key credential entry without a
+key. The credential readiness check requires a populated key. The parallel
+teardown test passed on both trees in that same isolated comparison.
+
+The lead accepted the sequential macOS checks and Windows cross-target
+vet and compilation as local acceptance evidence. Native Windows
+execution remains part of the GitHub Actions matrix after integration.
