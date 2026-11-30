@@ -285,9 +285,11 @@
             } else updateVrm(step.dt, clipContext.kick);
           } finally { if (lookAt) lookAt.autoUpdate = auto; }
         },
-        eyes(target, weight) {
-          const native = !target && clipContext.coState?.phoneHoldW > 0.01;
-          if (native) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
+        baseEyes(target, saccade) {
+          S.clipBase.baseEyes?.(saccade);
+          if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
+        },
+        eyes() {
           if (!S.vrm.lookAt?.autoUpdate) return;
           S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
           S.lookTarget?.updateMatrixWorld(true);
@@ -319,6 +321,7 @@
         options.onClipError?.(error);
         clipRt.stop(true);
         S.clipBase.fallback();
+        S.clipBase.baseEyes?.("auto");
         if (look) look.target = S.lookTarget;
         return false;
       }

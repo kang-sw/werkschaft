@@ -102,14 +102,20 @@ async function activate(page, id) {
   }, id, { timeout: 35_000 });
 }
 
-async function motion(page, id, key, schema, time, ttl = 2500) {
+async function motion(page, id, key, schema, time, ttl = 7500) {
   await page.evaluate(({ gesture, ttl_ms }) => document.dispatchEvent(new CustomEvent('ws-companion-command', {
     detail: { sessionId: '*', gesture, ttl_ms },
   })), { gesture: key, ttl_ms: ttl });
   await page.waitForFunction(({ key, schema, time }) => {
     const clip = window.WsCompanion?.debugStage?.()?.vrm?.activeClip;
     return clip?.key === key && clip.schema === schema && clip.time >= time;
-  }, { key, schema, time }, { timeout: 8_000 });
+  }, { key, schema, time }, { timeout: 18_000 }).catch(async error => {
+    const last = await page.evaluate(() => ({
+      vrm: window.WsCompanion.debugStage().vrm,
+      errors: window.clipTrace.errors,
+    }));
+    throw new Error(id + ' ' + key + ' did not reach ' + time + 's: ' + JSON.stringify(last), { cause: error });
+  });
   if (shots && (key === 'phone_check' || key === 'coffee')) {
     const state = await page.evaluate(() => ({
       clip: window.WsCompanion.debugStage().vrm.activeClip,

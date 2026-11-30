@@ -84,7 +84,7 @@
     if (sentinel) {
       const entry = declared(sentinel, "sentinels");
       if (entry || entries.has(sentinel)) return entry;
-      if (sentinel === "laptop_work") return { key: sentinel, ref: "std:motion/laptop_work", kind: "clip-v2", source: "sentinels" };
+      if (sentinel === "laptop_work") return { key: sentinel, ref: "std:motion/laptop_work", kind: "clip-v2", source: "sentinels", overlay: true };
     }
     return null;
   }
@@ -117,8 +117,9 @@
       }).catch(() => {});
     }
 
-    function sync(action, sentinel, onDuration, nextTrigger) {
-      const entry = selection(pack, entries, action, sentinel);
+    function sync(action, sentinel, onDuration, nextTrigger, hasLegacyAnimation) {
+      const selected = selection(pack, entries, action, sentinel);
+      const entry = selected?.overlay && hasLegacyAnimation ? null : selected;
       const isSentinel = entry?.source === "sentinels";
       if (!player) {
         const legacyAction = entries.has(action) ? "" : action;

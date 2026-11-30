@@ -260,6 +260,8 @@
   }
 
   // Pure-FK Co-Lead bone pose calculator in VRM 1.0 normalized coordinates.
+  const posePhases = new WeakMap();
+
   function computeCoLeadTargets(params) {
     const t = params.elapsed || 0;
     const typingW = clamp(params.typingWeight || 0, 0, 1);
@@ -490,6 +492,7 @@
       }
     }
 
+    if (phases) posePhases.set(targets, phases);
     return targets;
   }
 
@@ -762,6 +765,7 @@
       computeFingerTargets,
       computePalmFrame,
       computeCoLeadTargets,
+      phasesFor: targets => posePhases.get(targets),
       evalDizzyBeat,
       evalSwapBeat,
       evalKnockBeat,

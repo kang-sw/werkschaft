@@ -102,6 +102,13 @@
                 if (!settleTicks && dt > 0) vrm.update(dt);
               } finally { if (gaze) gaze.autoUpdate = auto; }
             },
+            baseEyes() {
+              const position = options.lookTarget?.position;
+              if (!position) return;
+              const head = vrm.humanoid?.getNormalizedBoneNode("head");
+              if (head) head.getWorldPosition(position); else position.set(0, 0, 0);
+              position.z += 1.4;
+            },
             eyes(_target, _weight, _saccade, time) {
               const target = options.lookTarget;
               if (!target || !vrm.lookAt) return;

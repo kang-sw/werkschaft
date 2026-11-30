@@ -128,173 +128,16 @@
     return { node, local: new THREE.Vector3(0, y, z), scratch: new THREE.Vector3(), source, samples: ys.length };
   }
 
-  function createKeyboardReach(THREE, humanoid) {
-    const key = new THREE.Vector3(), palmRay = new THREE.Vector3(), elbow = new THREE.Vector3();
-    const axis = new THREE.Vector3(), scale = new THREE.Vector3();
-    const rotation = new THREE.Quaternion();
-    const arms = [];
-    for (const side of ["left", "right"]) {
-      const lower = humanoid?.getNormalizedBoneNode(side + "LowerArm");
-      const finger = humanoid?.getNormalizedBoneNode(side + "MiddleDistal") ||
-        humanoid?.getNormalizedBoneNode(side + "IndexDistal");
-      const tip = finger || humanoid?.getNormalizedBoneNode(side + "Hand");
-      if (lower?.parent && tip) arms.push({ lower, tip, minHover: finger ? 0.003 : 0.016, maxHover: finger ? 0.014 : 0.035 });
-    }
-    return (coLead, sink, weight) => {
-      if (!coLead?.readKeyboardWorld(key)) return;
-      for (let i = 0; i < arms.length; i++) {
-        const { lower, tip, minHover, maxHover } = arms[i];
-        tip.updateWorldMatrix(true, false);
-        elbow.setFromMatrixPosition(lower.matrixWorld);
-        palmRay.setFromMatrixPosition(tip.matrixWorld).sub(elbow);
-        const reach = Math.hypot(palmRay.y, palmRay.z);
-        if (!Number.isFinite(reach) || !(reach >= 0.04) || !(palmRay.z >= 0.03)) continue;
-        // Rotate the whole forearm and hand together. Preserve the FK tap
-        // height above the keys and keep the wrist's existing articulation.
-        const hover = C.clamp(elbow.y + palmRay.y + sink - key.y, minHover, maxHover);
-        const lift = C.clamp((key.y + hover - elbow.y) / reach, -1, 1);
-        const pitch = C.clamp(Math.atan2(palmRay.y, palmRay.z) - Math.asin(lift), -0.52, 0.52);
-        lower.parent.matrixWorld.decompose(axis, rotation, scale);
-        axis.set(1, 0, 0).applyQuaternion(rotation.invert());
-        lower.quaternion.premultiply(rotation.setFromAxisAngle(axis, pitch * weight));
-      }
-    };
-  }
-
-  // Rail-alert desk arm lock: the peek turns and bends the spine chain toward
-  // the rail while both hands stay where they rested on the keys. Each wrist
-  // is pinned to a hips-relative anchor captured on the first locked frame
-  // (so the lock starts with zero jump), the elbow is re-solved by the law of
-  // cosines with an outward/down pole, and the hand keeps its anchored world
-  // orientation with half of the residual twist moved into the forearm.
-  // Swing rotations (setFromUnitVectors) replace a hinge axis so the left and
-  // right arms need no per-side sign convention. Scratch is preallocated: the
-  // per-frame solve allocates nothing.
-  function createDeskArmLock(THREE, humanoid) {
-    const hips = humanoid?.getNormalizedBoneNode("hips") || null;
-    const arms = [];
-    for (const side of ["left", "right"]) {
-      const upper = humanoid?.getNormalizedBoneNode(side + "UpperArm");
-      const lower = humanoid?.getNormalizedBoneNode(side + "LowerArm");
-      const hand = humanoid?.getNormalizedBoneNode(side + "Hand");
-      if (!upper?.parent || !lower || !hand) continue;
-      const twistAxis = new THREE.Vector3().copy(hand.position);
-      if (twistAxis.lengthSq() > 1e-12) twistAxis.normalize(); else twistAxis.set(0, 0, 0);
-      arms.push({ upper, lower, hand, twistAxis, anchorPos: new THREE.Vector3(), anchorQ: new THREE.Quaternion() });
-    }
-    const S = new THREE.Vector3(), E = new THREE.Vector3(), W = new THREE.Vector3();
-    const Et = new THREE.Vector3(), Wt = new THREE.Vector3(), n = new THREE.Vector3(), pole = new THREE.Vector3();
-    const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), mid = new THREE.Vector3(), sc = new THREE.Vector3();
-    const qP = new THREE.Quaternion(), qU = new THREE.Quaternion(), qL = new THREE.Quaternion(), qH = new THREE.Quaternion();
-    const qHips = new THREE.Quaternion(), sw1 = new THREE.Quaternion(), sw2 = new THREE.Quaternion();
-    const qTmp = new THREE.Quaternion(), qTw = new THREE.Quaternion();
-    const hipsInv = new THREE.Matrix4();
-    let armed = false;
-    const stats = { active: false, armed: false, weight: 0, frames: 0, residual: 0, maxResidual: 0, clamped: false };
-
-    function reset() {
-      armed = false;
-      stats.active = false;
-      stats.armed = false;
-      stats.weight = 0;
-    }
-
-    function solveArm(arm, w) {
-      const { upper, lower, hand } = arm;
-      upper.parent.matrixWorld.decompose(v1, qP, sc);
-      upper.matrixWorld.decompose(S, qU, sc);
-      lower.matrixWorld.decompose(E, qL, sc);
-      hand.matrixWorld.decompose(W, qH, sc);
-      const a = E.distanceTo(S), b = W.distanceTo(E);
-      if (!(a > 1e-4 && b > 1e-4)) return false;
-      Wt.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld);
-      n.subVectors(Wt, S);
-      const reach = n.length();
-      if (!(reach > 1e-5)) return false;
-      n.multiplyScalar(1 / reach);
-      const d = C.clamp(reach, Math.abs(a - b) + 1e-4, (a + b) * 0.999);
-      if (d !== reach) stats.clamped = true;
-      // Elbow pole: keep the FK elbow side, biased outward from the chest
-      // and down so the forearm clears both the torso and the laptop lid.
-      pole.subVectors(E, S).addScaledVector(n, -v1.subVectors(E, S).dot(n));
-      if (pole.lengthSq() > 1e-12) pole.normalize().multiplyScalar(0.6);
-      v2.subVectors(S, mid);
-      if (v2.lengthSq() > 1e-12) pole.addScaledVector(v2.normalize(), 0.5);
-      pole.addScaledVector(v2.set(0, -1, 0).applyQuaternion(qHips), 0.5);
-      pole.addScaledVector(n, -pole.dot(n));
-      if (pole.lengthSq() < 1e-12) {
-        pole.set(0, -1, 0).addScaledVector(n, n.y);
-        if (pole.lengthSq() < 1e-12) pole.set(1, 0, 0).addScaledVector(n, -n.x);
-      }
-      pole.normalize();
-      const cosA = C.clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
-      const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
-      Et.copy(S).addScaledVector(n, a * cosA).addScaledVector(pole, a * sinA);
-      Wt.copy(S).addScaledVector(n, d);
-      // Upper arm swings its FK elbow onto the solved elbow; the forearm then
-      // swings its (already carried) FK wrist onto the anchor.
-      v1.subVectors(E, S).normalize();
-      v2.subVectors(Et, S).normalize();
-      sw1.setFromUnitVectors(v1, v2);
-      qU.premultiply(sw1);
-      v1.subVectors(W, E).applyQuaternion(sw1).normalize();
-      v2.subVectors(Wt, Et).normalize();
-      sw2.setFromUnitVectors(v1, v2);
-      qL.premultiply(sw1).premultiply(sw2);
-      qH.copy(qHips).multiply(arm.anchorQ);
-      // Move half of the wrist's twist about the forearm axis into the forearm.
-      if (arm.twistAxis.lengthSq() > 0) {
-        qTmp.copy(qL).invert().multiply(qH);
-        if (qTmp.w < 0) qTmp.set(-qTmp.x, -qTmp.y, -qTmp.z, -qTmp.w);
-        const ax = arm.twistAxis;
-        const tw = 2 * Math.atan2(qTmp.x * ax.x + qTmp.y * ax.y + qTmp.z * ax.z, qTmp.w);
-        if (Number.isFinite(tw)) qL.multiply(qTw.setFromAxisAngle(ax, tw * 0.5));
-      }
-      upper.quaternion.slerp(qTmp.copy(qP).invert().multiply(qU), w);
-      lower.quaternion.slerp(qTmp.copy(qU).invert().multiply(qL), w);
-      hand.quaternion.slerp(qTmp.copy(qL).invert().multiply(qH), w);
-      return true;
-    }
-
-    function apply(weight) {
-      const w = C.clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
-      if (!hips || !arms.length || !(w > 0.002)) { reset(); return false; }
-      // One refresh per arm: shoulders now carry this frame's FK spine lean.
-      for (let i = 0; i < arms.length; i++) arms[i].hand.updateWorldMatrix(true, false);
-      hips.matrixWorld.decompose(v1, qHips, sc);
-      if (!armed) {
-        hipsInv.copy(hips.matrixWorld).invert();
-        for (let i = 0; i < arms.length; i++) {
-          const arm = arms[i];
-          arm.hand.matrixWorld.decompose(arm.anchorPos, qTmp, sc);
-          arm.anchorPos.applyMatrix4(hipsInv);
-          arm.anchorQ.copy(qHips).invert().multiply(qTmp);
-        }
-        armed = true;
-        stats.maxResidual = 0;
-      }
-      mid.set(0, 0, 0);
-      for (let i = 0; i < arms.length; i++) mid.add(v1.setFromMatrixPosition(arms[i].upper.matrixWorld));
-      mid.multiplyScalar(1 / arms.length);
-      stats.clamped = false;
-      let residual = 0;
-      for (let i = 0; i < arms.length; i++) {
-        const arm = arms[i];
-        if (!solveArm(arm, w)) continue;
-        arm.hand.updateWorldMatrix(true, false);
-        v1.setFromMatrixPosition(arm.hand.matrixWorld);
-        residual = Math.max(residual, v1.distanceTo(v2.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld)));
-      }
-      stats.active = true;
-      stats.armed = armed;
-      stats.weight = w;
-      stats.frames++;
-      stats.residual = residual;
-      if (w > 0.98) stats.maxResidual = Math.max(stats.maxResidual, residual);
-      return true;
-    }
-
-    return { apply, reset, stats, arms };
+  function followEyeAngles(state, yaw, pitch, dt, native, reflex, forced) {
+    const alpha = 1 - Math.exp(-9 * dt);
+    const nativeYaw = native?.saccadeYaw || 0, nativePitch = native?.saccadePitch || 0;
+    const micro = forced || native;
+    state.yaw += (yaw - nativeYaw - state.yaw) * alpha;
+    state.pitch += (pitch - nativePitch - state.pitch) * alpha;
+    state.microYaw += ((micro?.saccadeYaw || 0) - state.microYaw) * alpha;
+    state.microPitch += ((micro?.saccadePitch || 0) - state.microPitch) * alpha;
+    return reflex === "off" ? [state.yaw, state.pitch] :
+      [state.yaw + state.microYaw, state.pitch + state.microPitch];
   }
 
   function create(deps) {
@@ -305,7 +148,8 @@
     let armChains = null, activeSentinelKey = "", activeVrmaIsSentinel = false, activeVrmaClip = null, activeVrmaLoop = true, activeVrmaCacheKey = "";
     let vrmaSyncGen = 0, wantedVrmaKey = "", wantedVrmaCacheKey = "";
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
-    const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
+    const smoothedLook = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
+    let forcedEyes;
     const boneRotations = new Map();
     let clipFollowQ, clipFollowEuler;
     let phoneGaze = null;
@@ -499,7 +343,7 @@
       // Lower the arms and update the skinned mesh before measuring the slot.
       applyImmediateStandPose(loaded, isVrm0);
       bustAnchors = C.vrmStudio.normalizeAvatar?.(THREE, loaded, S.renderer);
-      if (S.coLead && C.vrmCoLeadProps && typeof THREE.Quaternion === "function") keyboardReach = createKeyboardReach(THREE, loaded.humanoid);
+      if (S.coLead && C.vrmCoLeadProps && typeof THREE.Quaternion === "function") keyboardReach = C.vrmDeskMotion?.createKeyboardReach(THREE, loaded.humanoid);
       if (C.vrmIk) armChains = { left: C.vrmIk.measureArmChain(loaded, "left", THREE), right: C.vrmIk.measureArmChain(loaded, "right", THREE) };
       autoFrameBust(loaded);
       // One-time head crown anchor for the above-head pill/quip (O(1) per frame).
@@ -711,12 +555,13 @@
         if (br) S.vp.applyBreakoutTransition(br);
       }
       activeSentinelKey = coState?.activeSentinel || "";
-      const clipSync = S.clipRt ? S.clipRt.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs), S.clipTriggerSeq) : null;
-      const legacyVrmaKey = !clipSync?.vrmaEntry && !clipSync?.clipEntry
-        ? ((S.activeGesture && S.pack?.animations && Object.hasOwn(S.pack.animations, S.activeGesture))
-            ? S.activeGesture
-            : (S.activePose && S.pack?.animations && Object.hasOwn(S.pack.animations, S.activePose)) ? S.activePose : "")
-        : "";
+      const hasAnimation = key => key && Object.hasOwn(S.pack?.animations || {}, key);
+      const poseAnimation = hasAnimation(S.activePose) ? S.activePose : "";
+      const gestureAnimation = hasAnimation(S.activeGesture) ? S.activeGesture : "";
+      const clipSync = S.clipRt?.sync(S.activeGesture, activeSentinelKey, durs => S.coLead?.setSentinelDurations?.(durs),
+        S.clipTriggerSeq, !!(poseAnimation || gestureAnimation));
+      const legacyVrmaKey = clipSync?.vrmaEntry || clipSync?.clipEntry ? "" :
+        gestureAnimation || poseAnimation;
       if (clipSync?.vrmaEntry) syncVrma(clipSync.vrmaEntry.key, clipSync.vrmaEntry, clipSync.isSentinel);
       else if (legacyVrmaKey || activeVrmaAction) syncVrma(legacyVrmaKey, null, false);
 
@@ -755,15 +600,15 @@
 
         const afterPose = () => {
           if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
-            keyboardReach?.(S.coLead, avatarSinkY, coState.keyboardW);
+            keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW);
           }
           // Rail-alert peek: pin both hands on the keys while the spine leans.
           const br = coState?.breakout;
           const deskLockW = br?.reason === "rail-alert" && !steppedClip && !coState.swapActive && !coState.dizzyActive &&
             coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
           if (deskLockW > 0.002) {
-            deskArmLock ||= createDeskArmLock(THREE, S.vrm.humanoid);
-            deskArmLock.apply(deskLockW);
+            deskArmLock ||= C.vrmDeskMotion?.createDeskArmLock(THREE, S.vrm.humanoid);
+            deskArmLock?.apply(deskLockW);
           } else {
             deskArmLock?.reset();
           }
@@ -808,15 +653,19 @@
         if (headNode) headNode.getWorldPosition(headPos);
         const targetYaw = clipEyeOverride?.eyeYaw ?? (coState ? coState.eyeYaw : gx * 26 * DEG);
         const targetPitch = clipEyeOverride?.eyePitch ?? (coState ? coState.eyePitch : -gy * 16 * DEG);
-        const la = 1 - Math.exp(-9.0 * dt);
-        smoothedLook.yaw += (targetYaw - smoothedLook.yaw) * la;
-        smoothedLook.pitch += (targetPitch - smoothedLook.pitch) * la;
-        const dist = 1.6;
-        S.lookTarget.position.set(
-          headPos.x + Math.sin(smoothedLook.yaw) * dist,
-          headPos.y + Math.sin(smoothedLook.pitch) * dist,
-          headPos.z + Math.cos(smoothedLook.yaw) * Math.cos(smoothedLook.pitch) * dist
-        );
+        const baseEyes = reflex => {
+          if (reflex === "on") forcedEyes ||= C.vrmMotion?.createEyeBehavior(1);
+          else forcedEyes = undefined;
+          const forced = forcedEyes?.step(dt, { allowBlink: false });
+          const [yaw, pitch] = followEyeAngles(smoothedLook, targetYaw, targetPitch, dt,
+            clipEyeOverride ? undefined : coState?.eyeState, reflex, forced);
+          if (headNode) headNode.getWorldPosition(headPos);
+          const dist = 1.6;
+          S.lookTarget.position.set(headPos.x + Math.sin(yaw) * dist, headPos.y + Math.sin(pitch) * dist,
+            headPos.z + Math.cos(yaw) * Math.cos(pitch) * dist);
+        };
+        if (S.clipBase) S.clipBase.baseEyes = baseEyes;
+        else baseEyes("auto");
       }
       return coState;
     }
@@ -860,7 +709,8 @@
 
   C.vrmAvatar = {
     create,
-    createDeskArmLock,
+    followEyeAngles,
+    createDeskArmLock: (...args) => C.vrmDeskMotion.createDeskArmLock(...args),
     BASE_BONES,
     POSE_BONES,
     EXTRA_VRMA_BONES,

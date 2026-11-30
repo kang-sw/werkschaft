@@ -31,7 +31,8 @@
       left: C.vrmIk?.measureArmChain(vrm, "left", THREE),
       right: C.vrmIk?.measureArmChain(vrm, "right", THREE)
     };
-    let cup, baseTargets, worldHips, signalValues, time, initialEye, propObjects;
+    const clockRates = { typing: 6.2, breath: 1.42, idle: 0.48 };
+    let cup, baseTargets, worldHips, signalValues, time, phases, propObjects;
     let clipOwnsPhone = false, headLook;
 
     function toVrm1(quaternion) {
@@ -215,6 +216,7 @@
     const qParent = new Quaternion();
 
     function eyes(look, weight, saccade) {
+      options.baseEyes?.(look, saccade, time);
       if (lookTarget && look) {
         const head = anchor("head")?.position || zero;
         if ("point" in look) v.fromArray(look.point);
@@ -222,7 +224,7 @@
           const yaw = look.yaw * Math.PI / 180, pitch = look.pitch * Math.PI / 180;
           v.set(head[0] + Math.sin(yaw) * 1.6, head[1] + Math.sin(pitch) * 1.6, head[2] + Math.cos(yaw) * Math.cos(pitch) * 1.6);
         }
-        lookTarget.position.copy(initialEye).lerp(v, weight);
+        lookTarget.position.lerp(v, weight);
       }
       headLook = look;
       options.eyes?.(look, weight, saccade, time);
@@ -234,6 +236,7 @@
       captureProp: name => transform(propObject(name)),
       camera: () => transform(camera)?.position,
       signal: name => signalValues?.[name],
+      clock: name => phases?.[name === "idle" ? "idleRoll" : name] ?? time.total * clockRates[name],
       arm: (target, weight) => solvers.arm(target, weight, target.solver === "phone_tap" ? anchor("phone#screen") : undefined),
       head: (target, weight) => solvers.head(target, weight),
       expressions: (amounts, reflexes) => options.expressions?.(amounts, reflexes, time),
@@ -249,7 +252,7 @@
         time = config;
         baseTargets = config.targets;
         signalValues = config.signals;
-        initialEye = lookTarget?.position.clone();
+        phases = C.vrmCoLeadPose?.phasesFor?.(baseTargets);
         propObjects = options.getProps?.() || [];
         clipOwnsPhone = false;
         headLook = undefined;
