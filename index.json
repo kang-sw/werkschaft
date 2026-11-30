@@ -481,6 +481,9 @@
     "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
       "registered_at": "2026-11-29T22:56:29Z"
     },
+    "261130-feat-ws-agent-spawn-batch-collect": {
+      "registered_at": "2026-11-30T06:37:10Z"
+    },
     "261130-feat-ws-agent-spawn-inline-playbook": {
       "registered_at": "2026-11-30T06:37:00Z"
     }
