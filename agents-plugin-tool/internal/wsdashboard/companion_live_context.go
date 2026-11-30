@@ -31,11 +31,20 @@ type CompanionFocus struct {
 	Project string
 }
 
+// CompanionMemoPreview is one compact single-line global memo summary in the
+// Brain's live context snapshot.
+type CompanionMemoPreview struct {
+	ID   string
+	Text string
+}
+
 // CompanionLiveSnapshot is the Brain's live context at one instant. Roster is
 // sorted by ReplyID.
 type CompanionLiveSnapshot struct {
-	Roster []CompanionRosterRow
-	Focus  CompanionFocus
+	Roster    []CompanionRosterRow
+	Focus     CompanionFocus
+	MemoCount int
+	Memos     []CompanionMemoPreview
 }
 
 // SetCompanionLiveChanged installs the hook called, without blocking and with
@@ -122,7 +131,36 @@ func (d *Daemon) CompanionLiveSnapshot() CompanionLiveSnapshot {
 	}
 	sort.Slice(out.Roster, func(i, j int) bool { return out.Roster[i].ReplyID < out.Roster[j].ReplyID })
 	out.Focus = d.companionFocus()
+	memos := d.GlobalMemos()
+	out.MemoCount = len(memos)
+	if len(memos) > 0 {
+		const maxLiveMemos = 10
+		const maxPreviewRunes = 120
+		limit := min(len(memos), maxLiveMemos)
+		out.Memos = make([]CompanionMemoPreview, 0, limit)
+		for _, m := range memos[:limit] {
+			out.Memos = append(out.Memos, CompanionMemoPreview{
+				ID:   m.ID,
+				Text: compactCompanionMemoPreview(m.Text, maxPreviewRunes),
+			})
+		}
+	}
 	return out
+}
+
+func compactCompanionMemoPreview(text string, maxRunes int) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(text)
+	if len(runes) <= maxRunes {
+		return text
+	}
+	if maxRunes == 1 {
+		return "…"
+	}
+	return string(runes[:maxRunes-1]) + "…"
 }
 
 // companionFocus reads the top-ranked tab (visible first, most recently

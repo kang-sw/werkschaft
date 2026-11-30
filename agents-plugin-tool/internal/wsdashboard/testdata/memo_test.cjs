@@ -32,9 +32,17 @@ ids['memo-undo'].appendChild(new El('button')); ids['memo-list'].clientWidth = 4
 const rail = new El(), ws = rail.appendChild(new El('section', 'rws'));
 ws.setAttribute('data-ws', '/repo'); ws.appendChild(new El('span', 'nm')).textContent = 'repo';
 const row = ws.appendChild(new El('div', 'rs')); row.setAttribute('data-rid', 'session');
-const badge = ws.appendChild(new El('button', 'memo-count')); badge.appendChild(new El('span'));
+const badge = ws.appendChild(new El('button', 'memo-count')); badge.setAttribute('id', 'memo-trigger');
+const badgeSpan = badge.appendChild(new El('span', 'memo-badge')); badgeSpan.setAttribute('data-memo-count', '');
+ids['memo-trigger'] = badge;
 let activeFrame = null;
-const doc = { querySelector: sel => sel === '.sframe.on' ? activeFrame : null, getElementById: id => ids[id], createElement: tag => new El(tag), createTextNode: text => { const e = new El('#text'); e.textContent = text; return e; } };
+const doc = {
+  querySelector: sel => sel === '.sframe.on' ? activeFrame : null,
+  querySelectorAll: sel => sel === '[data-memo-count]' ? [badgeSpan] : (sel === '.memo-count' ? [badge] : []),
+  getElementById: id => ids[id],
+  createElement: tag => new El(tag),
+  createTextNode: text => { const e = new El('#text'); e.textContent = text; return e; }
+};
 let remote = [], nextID = 0, calls = [], local = true, pendingRead = null, failWrite = false;
 const storage = new Map(), pickers = [];
 const capsuleStub = {
@@ -65,7 +73,8 @@ vm.runInNewContext(fs.readFileSync(path.join(root, 'assets/memo.js'), 'utf8'), {
 async function flush() { for (let i = 0; i < 15; i++) await Promise.resolve(); }
 function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now)) t.fn(); timers = timers.filter(t => t.at > now); }
 (async () => {
-  const panel = new El(), memo = window.WsMemo.mount(doc, rail, panel, () => {});
+  let toggleState = null;
+  const panel = new El(), memo = window.WsMemo.mount(doc, rail, panel, on => { toggleState = on; });
   memo.sync('session'); memo.open(true, false); await flush();
   assert.equal(focused, ids['memo-input']);
   const source = pickers[0].source;
@@ -164,14 +173,43 @@ function advance(ms) { now += ms; for (const t of timers.filter(t => t.at <= now
   const otherWS = rail.appendChild(new El('section', 'rws')); otherWS.setAttribute('data-ws', '/other');
   otherWS.appendChild(new El('span', 'nm')).textContent = 'other';
   const otherRow = otherWS.appendChild(new El('div', 'rs')); otherRow.setAttribute('data-rid', 'other-session');
+  local = true;
+  ids['memo-input'].value = 'keep across session switch';
   memo.sync('other-session'); await flush();
-  assert.equal(ids['memo-workspace'].textContent, 'other');
-  assert.equal(calls.at(-1)[0], '/rail/memos?workspace=%2Fother');
+  assert.equal(ids['memo-input'].value, 'keep across session switch', 'session switch preserves global memo draft');
+  assert.equal(calls.at(-1)[0], '/rail/memos', 'global memo route ignores workspace');
   let release;
   pendingRead = new Promise(resolve => { release = resolve; });
   memo.open(true, false); memo.open(false, false);
   release({ ok: true, json: async () => ({ memos: [], writable: true }) }); await flush();
   assert.notEqual(focused, ids['memo-input'], 'closed panel does not steal focus after delayed read');
+
+  // Live SSE push (receive): updates list & global badge live, updates badge while closed,
+  // and defers DOM replacement while an edit textarea is open until editing finishes.
+  memo.receive({ memos: [{ id: 's1', text: 'while closed' }], count: 1 });
+  assert.equal(badgeSpan.textContent, '1', 'SSE updates badge while memo pad is closed');
+  remote = [{ id: 's1', text: 'first live' }, { id: 's2', text: 'second live' }];
+  memo.open(true, true); await flush();
+  assert.equal(badgeSpan.textContent, '2');
+  memo.receive({ memos: [{ id: 's1', text: 'first live' }, { id: 's2', text: 'second live' }, { id: 's3', text: 'from brain' }], count: 3 });
+  assert.equal(badgeSpan.textContent, '3');
+  assert.equal(ids['memo-list'].textContent.includes('from brain'), true, 'SSE updates open memo list live');
+  ids['memo-list'].querySelector('.memo-text').fire('click');
+  area = ids['memo-list'].querySelector('textarea');
+  area.value = 'typing in progress';
+  memo.receive({ memos: [{ id: 's4', text: 'concurrent sse' }], count: 1 });
+  assert.equal(ids['memo-list'].querySelector('textarea'), area, 'SSE does not replace DOM while edit textarea is open');
+  assert.equal(area.value, 'typing in progress', 'typing is preserved across SSE update');
+  assert.equal(badgeSpan.textContent, '1', 'badge still reflects SSE count while edit is deferred');
+  area.fire('keydown', { key: 'Escape' });
+  assert.equal(ids['memo-list'].querySelector('textarea'), null);
+  assert.equal(ids['memo-list'].textContent.includes('concurrent sse'), true, 'deferred SSE update applies when edit finishes');
+  memo.open(false, false);
+  memo.toggle();
+  assert.equal(toggleState, true, 'toggle opens when closed');
+  memo.open(true, false);
+  memo.toggle();
+  assert.equal(toggleState, false, 'toggle closes when open');
 
   // Masonry: shortest column first in list order, ties left; an edit save keeps
   // every note's column, add and delete re-place.

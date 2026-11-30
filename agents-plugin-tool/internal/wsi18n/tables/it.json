@@ -4726,6 +4726,7 @@
   "rail.lastactive": "ultima attività",
   "rail.lasttool": "ultima chiamata a strumento",
   "rail.live.title": "sessioni attive",
+  "rail.memo": "Memo",
   "rail.new.title": "Avvia una sessione in {0}",
   "rail.questions.one": "{0} elemento da rispondere",
   "rail.questions.other": "{0} elementi da rispondere",

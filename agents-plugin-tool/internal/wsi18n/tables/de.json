@@ -4726,6 +4726,7 @@
   "rail.lastactive": "zuletzt aktiv",
   "rail.lasttool": "letzter Tool-Aufruf",
   "rail.live.title": "Live-Sitzungen",
+  "rail.memo": "Notizen",
   "rail.new.title": "Sitzung in {0} starten",
   "rail.questions.one": "{0} Eintrag zu beantworten",
   "rail.questions.other": "{0} Einträge zu beantworten",

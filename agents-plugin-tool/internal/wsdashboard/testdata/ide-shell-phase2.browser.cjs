@@ -146,6 +146,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
           const right = document.getElementById('slot-bot-right');
           const alertEl = document.getElementById('talert');
           const home = bar.querySelector('.rail-home');
+          const memo = document.getElementById('memo-trigger');
           const cfg = bar.querySelector('.r-config-global');
           const gear = document.getElementById('gear');
           const usage = bar.querySelector('.usage-toggle');
@@ -153,6 +154,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
             shellOverflow: root.scrollWidth - window.innerWidth,
             frameOverflow: fdoc.documentElement.scrollWidth - fdoc.defaultView.innerWidth,
             rfootCount: document.querySelectorAll('.rfoot').length,
+            wsMemoCount: document.querySelectorAll('#rlist .memo-count').length,
             gearCount: document.querySelectorAll('#gear').length,
             usageCount: document.querySelectorAll('.usage-toggle').length,
             talertCount: document.querySelectorAll('#talert').length,
@@ -163,6 +165,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
             rightRect: right.getBoundingClientRect().toJSON(),
             alertDisplay: getComputedStyle(alertEl).display,
             homeRect: home.getBoundingClientRect().toJSON(),
+            memoRect: memo.getBoundingClientRect().toJSON(),
             cfgRect: cfg.getBoundingClientRect().toJSON(),
             gearRect: gear.getBoundingClientRect().toJSON(),
             usageRect: usage.getBoundingClientRect().toJSON(),
@@ -174,6 +177,7 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.ok(baseMetrics.shellOverflow <= 0, `${theme}/${vp.width}: shell overflow ${baseMetrics.shellOverflow}px`);
         assert.ok(baseMetrics.frameOverflow <= 0, `${theme}/${vp.width}: frame overflow ${baseMetrics.frameOverflow}px`);
         assert.equal(baseMetrics.rfootCount, 0, `${theme}/${vp.width}: .rfoot must be retired from shell`);
+        assert.equal(baseMetrics.wsMemoCount, 0, `${theme}/${vp.width}: per-workspace .memo-count removed from rail`);
         assert.equal(baseMetrics.gearCount, 1, `${theme}/${vp.width}: exactly one #gear in DOM`);
         assert.equal(baseMetrics.usageCount, 1, `${theme}/${vp.width}: exactly one .usage-toggle in DOM`);
         assert.equal(baseMetrics.talertCount, 1, `${theme}/${vp.width}: exactly one #talert in DOM`);
@@ -181,8 +185,10 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
         assert.equal(Math.round(baseMetrics.barRect.bottom), vp.height, `${theme}/${vp.width}: bar flush to viewport bottom`);
         assert.equal(baseMetrics.alertDisplay, 'none', `${theme}/${vp.width}: empty #talert hidden`);
         assert.equal(baseMetrics.bu, false, `${theme}/${vp.width}: full usage pill fits at ${vp.width}px`);
-        assert.ok(baseMetrics.homeRect.width > 0 && baseMetrics.cfgRect.width > 0 && baseMetrics.gearRect.width > 0,
+        assert.ok(baseMetrics.homeRect.width > 0 && baseMetrics.memoRect.width > 0 && baseMetrics.cfgRect.width > 0 && baseMetrics.gearRect.width > 0,
           `${theme}/${vp.width}: bottom-left controls visible without opening rail`);
+        assert.ok(baseMetrics.homeRect.right <= baseMetrics.memoRect.left + 0.5 && baseMetrics.memoRect.right <= baseMetrics.cfgRect.left + 0.5,
+          `${theme}/${vp.width}: global Memo trigger sits immediately right of Home before global settings`);
         assert.ok(baseMetrics.leftRect.right <= baseMetrics.rightRect.left + 0.5,
           `${theme}/${vp.width}: bot-left (${baseMetrics.leftRect.right}) does not overlap bot-right (${baseMetrics.rightRect.left})`);
 
@@ -466,6 +472,39 @@ function assertInViewportUpward(label, pop, anchor, vw, vh) {
       assert.equal(jitter.dOpen, 0, `${theme}: 0px unreg-open jitter on #rail-companion-slot`);
       assert.equal(jitter.dClose, 0, `${theme}: 0px unreg-close jitter on #rail-companion-slot`);
       assert.ok(Math.abs(jitter.slotBottom - jitter.barTop) <= 1, `${theme}: companion slot ends flush above bottom bar`);
+
+      // 4b. Machine-global Memo pad open, live SSE update, and deferred DOM update while editing.
+      await page.locator('#memo-trigger').click();
+      await page.locator('#memo-pad').waitFor({ state: 'visible' });
+      const addedRes = await page.evaluate(async () => {
+        const r = await fetch('/rail/memos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'add', id: '', text: `seed memo ${Date.now()}` })
+        });
+        return r.ok;
+      });
+      assert.equal(addedRes, true, `${theme}: add global memo succeeded`);
+      await page.locator('#memo-list .memo-text').first().waitFor({ state: 'visible' });
+      // Enter inline edit on the memo, send a concurrent POST /rail/memos, and ensure typing stays intact until Esc.
+      await page.locator('#memo-list .memo-text').first().click();
+      const editBox = page.locator('#memo-list .wsc-editor, #memo-list textarea:not(.wsc-backing)').first();
+      await editBox.waitFor({ state: 'visible' });
+      await editBox.fill('unsaved local typing');
+      await page.evaluate(async t => {
+        await fetch('/rail/memos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'add', id: '', text: `sse concurrent note ${t}` })
+        });
+      }, theme);
+      await page.waitForTimeout(250);
+      const editVal = await editBox.evaluate(el => (el.tagName === 'TEXTAREA' ? el.value : el.textContent) || '');
+      assert.equal(editVal, 'unsaved local typing', `${theme}: active edit textarea preserved during SSE push`);
+      await editBox.press('Escape');
+      await page.locator('#memo-list .memo-text', { hasText: `sse concurrent note ${theme}` }).waitFor({ state: 'visible' });
+      await page.locator('#memo-close').click();
+      await page.waitForTimeout(260);
 
       // 5. Non-session pages (Home /, Worktree /w/..., Settings /settings) render cleanly with #shell-bottom.
       for (const [label, route] of [['home', '/'], ['worktree', wtRoute], ['settings', '/settings']]) {

@@ -67,8 +67,9 @@ type sessionPageData struct {
 	Compact bool
 	// Kind is a framed page's frameKind, on <html> as data-kind: a frame
 	// swaps only to a session page of its own kind (fragment_route.go).
-	Kind    string
-	regions regionSet
+	Kind      string
+	MemoCount int
+	regions   regionSet
 }
 
 func (p sessionPageData) regionByName(name string) renderedRegion { return p.regions[name] }
@@ -97,6 +98,7 @@ type shellPageData struct {
 	Version               string
 	LAN                   *LANAccess
 	Companion             CompanionConfig
+	MemoCount             int
 	regions               regionSet
 }
 
@@ -118,8 +120,9 @@ type indexPageData struct {
 	Local bool
 	// Frame marks the index as the iframe shell frames it (?frame=1): laid
 	// out beside a placeholder for the shell's rail, under its own header.
-	Frame   bool
-	regions regionSet
+	Frame     bool
+	MemoCount int
+	regions   regionSet
 }
 
 func (p indexPageData) regionByName(name string) renderedRegion { return p.regions[name] }

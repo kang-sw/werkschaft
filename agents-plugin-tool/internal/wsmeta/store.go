@@ -522,6 +522,20 @@ var schema = []string{
 		repo_key TEXT NOT NULL PRIMARY KEY,
 		dismissed_at INTEGER NOT NULL DEFAULT 0
 	)`,
+
+	// Machine-global dashboard memos and their 1-time idempotent migration
+	// marker from legacy per-workspace memos. T0 additive tables: SchemaVersion
+	// stays 1 and memo_docs/memos remain untouched for v0.54.x downgrades.
+	`CREATE TABLE IF NOT EXISTS global_memos (
+		position INTEGER PRIMARY KEY,
+		memo_id TEXT NOT NULL DEFAULT '',
+		source_workspace TEXT NOT NULL DEFAULT '',
+		body_json BLOB NOT NULL
+	)`,
+	`CREATE TABLE IF NOT EXISTS global_memo_migration (
+		id INTEGER PRIMARY KEY CHECK(id = 1),
+		migrated_at INTEGER NOT NULL DEFAULT 0
+	)`,
 }
 
 // keyedTables are the imported-state tables, children before parents, which

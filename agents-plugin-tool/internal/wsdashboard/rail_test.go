@@ -1035,12 +1035,13 @@ func TestRailMarkupAddButtonsAndForget(t *testing.T) {
 }
 
 // TestRailMarkupWsbarButtonOrder pins the right-edge cluster order inside
-// .wsbar: optional approvals chip, hover-revealed project settings gear, memo
-// count pill, and live session count badge immediately following the memo pill.
+// .wsbar: optional approvals chip, hover-revealed project settings gear, and
+// live session count badge immediately following the gear (no per-workspace
+// memo pill).
 func TestRailMarkupWsbarButtonOrder(t *testing.T) {
 	view := RailView{Workspaces: []RailWorkspace{
-		{Name: "plain", Path: "/w/plain", MemoCount: 2, Live: 1},
-		{Name: "approvals", Path: "/w/approvals", Approvals: 3, MemoCount: 0, Live: 4},
+		{Name: "plain", Path: "/w/plain", Live: 1},
+		{Name: "approvals", Path: "/w/approvals", Approvals: 3, Live: 4},
 	}}
 	region, err := renderRailRegion(view, "en")
 	if err != nil {
@@ -1053,22 +1054,21 @@ func TestRailMarkupWsbarButtonOrder(t *testing.T) {
 			t.Fatalf("%s: missing wsbody boundary", path)
 		}
 		gearIdx := strings.Index(bar, `class="r-config-gear" data-scope-entry="project"`)
-		memoIdx := strings.Index(bar, `<button type="button" class="memo-count"`)
-		memoCloseIdx := -1
-		if memoIdx >= 0 {
-			if rel := strings.Index(bar[memoIdx:], `</button>`); rel >= 0 {
-				memoCloseIdx = memoIdx + rel + len(`</button>`)
+		gearCloseIdx := -1
+		if gearIdx >= 0 {
+			if rel := strings.Index(bar[gearIdx:], `</button>`); rel >= 0 {
+				gearCloseIdx = gearIdx + rel + len(`</button>`)
 			}
 		}
+		if strings.Contains(bar, `memo-count`) {
+			t.Errorf("%s: wsbar must not contain per-workspace memo-count:\n%s", path, bar)
+		}
 		ctIdx := strings.Index(bar, `<span class="ct"`)
-		if gearIdx < 0 || memoIdx < 0 || ctIdx < 0 {
-			t.Fatalf("%s: missing expected wsbar controls (gear=%d memo=%d ct=%d):\n%s", path, gearIdx, memoIdx, ctIdx, bar)
+		if gearIdx < 0 || ctIdx < 0 {
+			t.Fatalf("%s: missing expected wsbar controls (gear=%d ct=%d):\n%s", path, gearIdx, ctIdx, bar)
 		}
-		if !(gearIdx < memoIdx && memoIdx < ctIdx) {
-			t.Errorf("%s: wsbar order must be gear -> memo-count -> ct (gear=%d memo=%d ct=%d):\n%s", path, gearIdx, memoIdx, ctIdx, bar)
-		}
-		if memoCloseIdx != ctIdx {
-			t.Errorf("%s: memo-count must immediately precede .ct with no intervening element (memoClose=%d ct=%d):\n%s", path, memoCloseIdx, ctIdx, bar)
+		if gearCloseIdx != ctIdx {
+			t.Errorf("%s: project gear must immediately precede .ct with no intervening element (gearClose=%d ct=%d):\n%s", path, gearCloseIdx, ctIdx, bar)
 		}
 	}
 }

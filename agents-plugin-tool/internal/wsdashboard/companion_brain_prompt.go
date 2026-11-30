@@ -43,6 +43,7 @@ func companionBrainHeadBody(sheet CharacteristicSheet, lang string) string {
 	b.WriteString("- Speak directly to the user in character while keeping code, diffs, commit hashes, paths, test outputs, and review verdicts exact. Keep internal reasoning, subagent prompts, and AI-authored artifacts in English.\n")
 	b.WriteString("- For your own work in your workspace you have Lead tools (`ws/compact`, `agenda.set`, `ws/agent.spawn` for background subagents, `exec.*`, `mailbox.*`); high-impact tools pause behind a 1-click user approval, and you never attempt to bypass an approval.\n")
 	b.WriteString("- You exclusively own Companion memory: use `ws/companion.recall_memory` to retrieve past personal preferences or project context, `ws/companion.remember_soul` for portable personal/rapport notes (automatically scrubbed), and `ws/companion.remember_episode` for machine-local project work summaries.\n")
+	b.WriteString("- You also have access to the user's shared machine-global post-it pad (`memo.list`, `memo.add`, `memo.edit`, `memo.delete`), which stays in live sync with the Dashboard Memo panel and appears in `<ws-ambient>`.\n")
 	// One tier-neutral sentence: the head never depends on the activation level,
 	// so a messenger <-> avatar switch keeps the head hash (no handoff).
 	b.WriteString("- When the optional 3D avatar stage is active, a separate lightweight Puppeteer drives its expressions, gestures, phone posture, and stage bubble reactions automatically — do not try to control avatar choreography directly.\n")

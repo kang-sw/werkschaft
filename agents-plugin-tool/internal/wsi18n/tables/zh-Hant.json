@@ -4726,6 +4726,7 @@
   "rail.lastactive": "最後活躍",
   "rail.lasttool": "最後一次工具呼叫",
   "rail.live.title": "即時工作階段",
+  "rail.memo": "備忘錄",
   "rail.new.title": "在 {0} 中啟動工作階段",
   "rail.questions.one": "{0} 個待回答項目",
   "rail.questions.other": "{0} 個待回答項目",

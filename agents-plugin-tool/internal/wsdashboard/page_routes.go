@@ -328,6 +328,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		Lang: lang, LangPref: pref, Theme: requestTheme(r), SysOpen: localViewer(r), Src: src,
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
+		MemoCount: d.GlobalMemoCount(),
 	}
 	if view != nil {
 		page.RID = view.ReplyID

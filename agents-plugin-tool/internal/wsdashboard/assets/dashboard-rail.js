@@ -696,6 +696,12 @@
           go("/");
           return;
         }
+        var memo = t.closest && t.closest(".memo-count");
+        if (memo) {
+          e.preventDefault();
+          if (memoPad && memoPad.toggle) memoPad.toggle();
+          return;
+        }
       });
       if (WsRail.botWatch) WsRail.botWatch(botBarEl);
     }

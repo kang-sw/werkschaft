@@ -596,6 +596,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
 		localStream := localViewer(r)
+		// Capture the current memos hub wake before writing initial events so a
+		// concurrent mutation published right after connect headers flush is not missed.
+		var memoWake <-chan struct{}
+		var memoSeq uint64
+		if src.key.kind == regionRail || !framedRequest(r) {
+			memoSeq, _, memoWake = d.memosHub.current()
+		}
 		// The assets identity goes first, before any region of a new
 		// daemon's markup reaches a page that may run an old script.
 		if a, err := loadDashboardAssets(); err == nil {
@@ -673,6 +680,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			return sink.flush() == nil
+		}
+		sendMemos := func() bool {
+			seq, payload, wake := d.memosHub.current()
+			memoWake = wake
+			if seq == memoSeq || payload == nil {
+				return true
+			}
+			memoSeq = seq
+			return sink.event(memoEvent, payload) == nil && sink.flush() == nil
 		}
 		var brainStateWake <-chan struct{}
 		var brainStateSeq int64
@@ -831,6 +847,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-revealWake:
 				if !sendReveal() {
+					return
+				}
+				continue
+			case <-memoWake:
+				if !sendMemos() {
 					return
 				}
 				continue
