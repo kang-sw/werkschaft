@@ -794,3 +794,55 @@ func TestHandleAccountSlotsSwitchPassesCommittedRevision(t *testing.T) {
 		t.Fatalf("QueueHarnessAccountSlotAt revs = %v, want [1 2]", host.revs)
 	}
 }
+
+func TestHandleAccountSlotsPublishedScrubErrorStillForwardsRevision(t *testing.T) {
+	d := authFixture(t)
+	d.dir = t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	slotA := filepath.Join(t.TempDir(), "codex-a")
+	if err := os.MkdirAll(slotA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: "codex", Label: "A", ConfigDir: slotA}); err != nil {
+		t.Fatal(err)
+	}
+	host := &stubRevAccountSlotHost{}
+	d.accountSlots = reg
+	d.agents = host
+
+	// 1. Unpublished error (published=false) must NOT forward to the runner.
+	d.setActiveSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 0, false, errors.New("pre-publish disk failure")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unpublished switch = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 0 {
+		t.Fatalf("unpublished switch forwarded revs = %v, want none", host.revs)
+	}
+
+	// 2. Post-publish scrub error (published=true, err!=nil) MUST forward the
+	// committed revision to the runner before returning 503.
+	d.setActiveSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 4, true, errors.New("retiring file scrub failed")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("published scrub-error switch = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 1 || host.revs[0] != 4 {
+		t.Fatalf("published scrub-error switch forwarded revs = %v, want [4]", host.revs)
+	}
+
+	// 3. RemoveSlot active fallback with published=true and scrub error MUST
+	// also forward the committed fallback revision to the runner.
+	d.removeSlotWithRevision = func(string, string) (uint64, bool, error) {
+		return 5, true, errors.New("retiring file scrub failed")
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/remove", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("published scrub-error remove = %d %s, want 503", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 2 || host.revs[1] != 5 {
+		t.Fatalf("published scrub-error remove forwarded revs = %v, want [4 5]", host.revs)
+	}
+}

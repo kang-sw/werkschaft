@@ -89,13 +89,17 @@ func (r *Runner) coldParkable(open []Record, dead map[string]*admissionRefusal, 
 // loadParked lists open, quiet record rec at Start with no loop: its mail is
 // watched by the runner's one parked watch and nothing else of it runs.
 func (r *Runner) loadParked(rec Record) {
+	loadedCur, repaired := r.reconcileLoadedSlotProvenance(&rec)
+	if repaired {
+		_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
+	}
 	st := r.parkedState(rec)
 	r.mu.Lock()
 	gen := r.registerParkedLocked(rec)
 	if r.parkedSlotCursor == nil {
 		r.parkedSlotCursor = map[string]slotCursor{}
 	}
-	r.parkedSlotCursor[rec.ReplyID] = slotCursor{rev: rec.AccountSlotRev}
+	r.parkedSlotCursor[rec.ReplyID] = loadedCur
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}

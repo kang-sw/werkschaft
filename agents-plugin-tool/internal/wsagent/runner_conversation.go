@@ -152,6 +152,14 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 
 func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
+	var validatedSlotCursor slotCursor
+	if !hasInitCursor {
+		var repaired bool
+		validatedSlotCursor, repaired = r.reconcileLoadedSlotProvenance(&rec)
+		if repaired {
+			_ = r.persistAgentRecord(dir, rec)
+		}
+	}
 	c := &conv{
 		r:            r,
 		id:           rec.ReplyID,
@@ -361,13 +369,13 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	case hasInitCursor:
 		c.harnessSlotCursor = initCursor
 	case loaded != nil:
-		c.harnessSlotCursor = slotCursor{rev: rec.AccountSlotRev}
+		c.harnessSlotCursor = validatedSlotCursor
 	default:
 		cur := r.harnessSlotCursor[rec.Backend]
-		if cur.rev == rec.AccountSlotRev {
+		if cur.rev == validatedSlotCursor.rev {
 			c.harnessSlotCursor = cur
 		} else {
-			c.harnessSlotCursor = slotCursor{rev: rec.AccountSlotRev}
+			c.harnessSlotCursor = validatedSlotCursor
 		}
 	}
 	r.convs[rec.ReplyID] = c
@@ -397,6 +405,9 @@ func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spa
 	// Do not expose a previous LastTurn while startup still reconciles the
 	// later TurnOpen. The loop reconciles before it accepts this request.
 	c.do(func() {})
+	if syncSlotOnStart && r.opts.afterUnparkStartupReconcile != nil {
+		r.opts.afterUnparkStartupReconcile(rec.ReplyID)
+	}
 	if (rec.Lead || rec.Parent != nil) && r.opts.Mail != nil && !foreign && !c.isMailStopped() {
 		// Mail that waited while no daemon ran is found by the first check.
 		// A spawned child is watched asleep too: mail to its address wakes

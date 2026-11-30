@@ -282,17 +282,17 @@ func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
 		t.Fatalf("after AddSlot ActiveSlotState = (%q, %d), want (default, 0)", id, rev)
 	}
 
-	rev1, err := reg.SetActiveWithRevision("codex", "slot-a")
-	if err != nil || rev1 != 1 {
-		t.Fatalf("SetActiveWithRevision(slot-a) = (%d, %v), want (1, nil)", rev1, err)
+	rev1, pub1, err := reg.SetActiveWithRevision("codex", "slot-a")
+	if err != nil || !pub1 || rev1 != 1 {
+		t.Fatalf("SetActiveWithRevision(slot-a) = (%d, %v, %v), want (1, true, nil)", rev1, pub1, err)
 	}
-	rev2, err := reg.SetActiveWithRevision("codex", DefaultAccountSlotID)
-	if err != nil || rev2 != 2 {
-		t.Fatalf("SetActiveWithRevision(default) = (%d, %v), want (2, nil)", rev2, err)
+	rev2, pub2, err := reg.SetActiveWithRevision("codex", DefaultAccountSlotID)
+	if err != nil || !pub2 || rev2 != 2 {
+		t.Fatalf("SetActiveWithRevision(default) = (%d, %v, %v), want (2, true, nil)", rev2, pub2, err)
 	}
-	rev3, err := reg.SetActiveWithRevision("codex", "slot-b")
-	if err != nil || rev3 != 3 {
-		t.Fatalf("SetActiveWithRevision(slot-b) = (%d, %v), want (3, nil)", rev3, err)
+	rev3, pub3, err := reg.SetActiveWithRevision("codex", "slot-b")
+	if err != nil || !pub3 || rev3 != 3 {
+		t.Fatalf("SetActiveWithRevision(slot-b) = (%d, %v, %v), want (3, true, nil)", rev3, pub3, err)
 	}
 	// Removing an inactive slot keeps active revision at 3.
 	if err := reg.RemoveSlot("codex", "slot-a"); err != nil {
@@ -310,7 +310,7 @@ func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
 	}
 
 	// Simulate an older binary rewriting account-slots.json via schema_version/active/slots + extra:
-	// active_revisions lives in extra on the older binary and survives rewrite (T0).
+	// active_revisions and active_rev_slots live in extra on the older binary and survive rewrite (T0).
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -322,8 +322,8 @@ func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
 	if string(oldTop["schema_version"]) != "1" {
 		t.Fatalf("schema_version = %s, want 1", oldTop["schema_version"])
 	}
-	if len(oldTop["active_revisions"]) == 0 {
-		t.Fatalf("missing active_revisions in persisted doc: %s", raw)
+	if len(oldTop["active_revisions"]) == 0 || len(oldTop["active_rev_slots"]) == 0 {
+		t.Fatalf("missing active_revisions/active_rev_slots in persisted doc: %s", raw)
 	}
 	// Old binary mutates slots while keeping unknown top-level keys (extra).
 	oldTop["slots"] = json.RawMessage(`[{"id":"slot-c","harness":"codex","label":"C","config_dir":` + mustJSONString(t, slotA) + `}]`)
@@ -340,9 +340,147 @@ func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
 	if id, rev := reg2.ActiveSlotState("codex"); id != DefaultAccountSlotID || rev != 4 {
 		t.Fatalf("reloaded after old-binary rewrite = (%q, %d), want (default, 4)", id, rev)
 	}
-	rev5, err := reg2.SetActiveWithRevision("codex", "slot-c")
-	if err != nil || rev5 != 5 {
-		t.Fatalf("SetActiveWithRevision after reload = (%d, %v), want (5, nil)", rev5, err)
+	rev5, pub5, err := reg2.SetActiveWithRevision("codex", "slot-c")
+	if err != nil || !pub5 || rev5 != 5 {
+		t.Fatalf("SetActiveWithRevision after reload = (%d, %v, %v), want (5, true, nil)", rev5, pub5, err)
+	}
+}
+
+func TestAccountSlotRegistryDowngradeActiveProvenance(t *testing.T) {
+	// Simulates a legacy 53ce28f95 daemon mutating account-slots.json active
+	// (both SetActive and RemoveSlot active fallback) while preserving unknown
+	// top-level keys active_revisions and active_rev_slots verbatim.
+	legacyRewrite := func(t *testing.T, path string, mutate func(active map[string]string, slots *[]AccountSlot)) {
+		t.Helper()
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &top); err != nil {
+			t.Fatal(err)
+		}
+		var active map[string]string
+		if err := json.Unmarshal(top["active"], &active); err != nil {
+			t.Fatal(err)
+		}
+		if active == nil {
+			active = map[string]string{}
+		}
+		var slots []AccountSlot
+		if err := json.Unmarshal(top["slots"], &slots); err != nil {
+			t.Fatal(err)
+		}
+		mutate(active, &slots)
+		top["active"], _ = json.Marshal(active)
+		top["slots"], _ = json.Marshal(slots)
+		out, err := json.MarshalIndent(top, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(out, '\n'), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("legacy_SetActive_advances_revision_on_reupgrade", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, AccountSlotsFileName)
+		reg := NewAccountSlotRegistry(path)
+		t.Cleanup(reg.Close)
+		_, _ = reg.AddSlot(AccountSlot{ID: "slot-a", Harness: "codex", ConfigDir: filepath.Join(dir, "a")})
+		_, _ = reg.AddSlot(AccountSlot{ID: "slot-b", Harness: "codex", ConfigDir: filepath.Join(dir, "b")})
+		rev1, pub, err := reg.SetActiveWithRevision("codex", "slot-a")
+		if err != nil || !pub || rev1 != 1 {
+			t.Fatalf("SetActiveWithRevision = (%d, %v, %v)", rev1, pub, err)
+		}
+		// Legacy binary changes active["codex"] from slot-a to slot-b without touching active_revisions/active_rev_slots.
+		legacyRewrite(t, path, func(active map[string]string, _ *[]AccountSlot) {
+			active["codex"] = "slot-b"
+		})
+		reg2 := NewAccountSlotRegistry(path)
+		t.Cleanup(reg2.Close)
+		if err := reg2.Load(); err != nil {
+			t.Fatal(err)
+		}
+		id, rev := reg2.ActiveSlotState("codex")
+		if id != "slot-b" || rev != 2 {
+			t.Fatalf("re-upgraded ActiveSlotState = (%q, %d), want (slot-b, 2)", id, rev)
+		}
+		// Next new-binary switch advances cleanly past the reconciled revision.
+		rev3, pub3, err := reg2.SetActiveWithRevision("codex", "slot-a")
+		if err != nil || !pub3 || rev3 != 3 {
+			t.Fatalf("post-upgrade SetActiveWithRevision = (%d, %v, %v), want (3, true, nil)", rev3, pub3, err)
+		}
+	})
+
+	t.Run("legacy_RemoveSlot_active_fallback_advances_revision_on_reupgrade", func(t *testing.T) {
+		dir := t.TempDir()
+		path := filepath.Join(dir, AccountSlotsFileName)
+		reg := NewAccountSlotRegistry(path)
+		t.Cleanup(reg.Close)
+		_, _ = reg.AddSlot(AccountSlot{ID: "slot-a", Harness: "codex", ConfigDir: filepath.Join(dir, "a")})
+		rev1, pub, err := reg.SetActiveWithRevision("codex", "slot-a")
+		if err != nil || !pub || rev1 != 1 {
+			t.Fatalf("SetActiveWithRevision = (%d, %v, %v)", rev1, pub, err)
+		}
+		// Legacy RemoveSlot deletes slot-a and removes active["codex"] without bumping active_revisions.
+		legacyRewrite(t, path, func(active map[string]string, slots *[]AccountSlot) {
+			delete(active, "codex")
+			*slots = nil
+		})
+		reg2 := NewAccountSlotRegistry(path)
+		t.Cleanup(reg2.Close)
+		if err := reg2.Load(); err != nil {
+			t.Fatal(err)
+		}
+		id, rev := reg2.ActiveSlotState("codex")
+		if id != DefaultAccountSlotID || rev != 2 {
+			t.Fatalf("re-upgraded ActiveSlotState after legacy RemoveSlot = (%q, %d), want (default, 2)", id, rev)
+		}
+	})
+}
+
+func TestAccountSlotRegistryActiveSlotStateMemoryOnlyAfterLoadFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, AccountSlotsFileName)
+	if err := os.WriteFile(path, []byte("{corrupt-json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := NewAccountSlotRegistry(path)
+	t.Cleanup(reg.Close)
+	if err := reg.Load(); err == nil {
+		t.Fatal("expected Load error on corrupt account-slots.json")
+	}
+	opsAfterStartup := reg.ioOps.Load()
+	if opsAfterStartup == 0 {
+		t.Fatal("expected startup Load to record disk I/O")
+	}
+	// Replace the file on disk with valid JSON so any stray stat/read in
+	// ActiveSlotState would both increment ioOps and observe the new file.
+	validDoc := `{"schema_version":1,"active":{"codex":"slot-a"},"active_revisions":{"codex":7},"active_rev_slots":{"codex":"slot-a"},"slots":[{"id":"slot-a","harness":"codex","label":"A","config_dir":` + mustJSONString(t, filepath.Join(dir, "a")) + `}]}`
+	if err := os.WriteFile(path, []byte(validDoc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20; i++ {
+		id, rev := reg.ActiveSlotState("codex")
+		if id != DefaultAccountSlotID || rev != 0 {
+			t.Fatalf("hot ActiveSlotState[%d] = (%q, %d), want memory-only fallback (default, 0)", i, id, rev)
+		}
+	}
+	if got := reg.ioOps.Load(); got != opsAfterStartup {
+		t.Fatalf("ActiveSlotState performed %d disk ops after failed startup Load, want 0", got-opsAfterStartup)
+	}
+	// Explicit recovery via Load() still retries and loads the repaired file.
+	if err := reg.Load(); err != nil {
+		t.Fatalf("explicit recovery Load: %v", err)
+	}
+	opsAfterRecovery := reg.ioOps.Load()
+	if id, rev := reg.ActiveSlotState("codex"); id != "slot-a" || rev != 7 {
+		t.Fatalf("ActiveSlotState after recovery = (%q, %d), want (slot-a, 7)", id, rev)
+	}
+	if got := reg.ioOps.Load(); got != opsAfterRecovery {
+		t.Fatalf("ActiveSlotState performed disk ops after successful Load: %d", got-opsAfterRecovery)
 	}
 }
 

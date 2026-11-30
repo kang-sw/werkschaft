@@ -381,7 +381,7 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.PermissionMode = ""
 	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
-	c.rec.AccountSlotRev = s.targetSlotCursor.rev
+	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
 	c.rec.AgyBypass = false
 	c.rec.Tier = ""
 	c.rec.PluginIsolation = ""
@@ -406,6 +406,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.AccountSlotID = prev.AccountSlotID
 	c.rec.PendingAccountSlotID = prev.PendingAccountSlotID
 	c.rec.AccountSlotRev = prev.AccountSlotRev
+	c.rec.AccountSlotStamp = cloneAccountSlotStamp(prev.AccountSlotStamp)
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
 	c.rec.Tier = prev.Tier
@@ -512,7 +513,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.PermissionMode = ""
 	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
-	c.rec.AccountSlotRev = s.targetSlotCursor.rev
+	c.rec.stampAccountSlot(s.targetSlotCursor.rev)
 	c.harnessSlotCursor = s.targetSlotCursor
 	c.rec.AgyBypass = false
 	c.rec.QuotaContinuation = nil

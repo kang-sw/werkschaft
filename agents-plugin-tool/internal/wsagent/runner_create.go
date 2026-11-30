@@ -356,17 +356,18 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if lead.AccountSlotID != "" {
 			rec.AccountSlotID = storedAccountSlotID(lead.AccountSlotID)
 			if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
-				_, rec.AccountSlotRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
+				_, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
+				rec.stampAccountSlot(activeRev)
 			}
 		} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
 			activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
 			rec.AccountSlotID = storedAccountSlotID(activeID)
-			rec.AccountSlotRev = activeRev
+			rec.stampAccountSlot(activeRev)
 		}
 	} else if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
 		activeID, activeRev := r.opts.AccountSlots.ActiveSlotState(rec.Backend)
 		rec.AccountSlotID = storedAccountSlotID(activeID)
-		rec.AccountSlotRev = activeRev
+		rec.stampAccountSlot(activeRev)
 	}
 	if spawn != nil {
 		spawn.apply(&rec)

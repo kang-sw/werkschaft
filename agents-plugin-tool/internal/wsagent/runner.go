@@ -351,7 +351,10 @@ type Options struct {
 	beforeDurableWrite func(Record) error
 	// beforeUnparkPublish pauses startConvWithCursor right before inserting an
 	// unparking child into r.convs (tests).
-	beforeUnparkPublish    func(id string)
+	beforeUnparkPublish func(id string)
+	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
+	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
+	afterUnparkStartupReconcile func(id string)
 	removeRetiredPiArchive func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool

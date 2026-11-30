@@ -24,6 +24,102 @@ func storedAccountSlotID(slotID string) string {
 	return id
 }
 
+func normalizedPendingSlotID(pending string) string {
+	p := strings.TrimSpace(pending)
+	if p == "" {
+		return ""
+	}
+	return wscred.NormalizeAccountSlotID(p)
+}
+
+func cloneAccountSlotStamp(s *AccountSlotStamp) *AccountSlotStamp {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	return &cp
+}
+
+// stampAccountSlot writes rev and its matching authoritative provenance
+// (Backend, AccountSlotID, PendingAccountSlotID) onto rec.
+func (rec *Record) stampAccountSlot(rev uint64) {
+	if rec == nil {
+		return
+	}
+	rec.AccountSlotRev = rev
+	if rev == 0 || !wscred.SupportedSlotHarness(rec.Backend) {
+		rec.AccountSlotStamp = nil
+		return
+	}
+	rec.AccountSlotStamp = &AccountSlotStamp{
+		Harness: rec.Backend,
+		SlotID:  wscred.NormalizeAccountSlotID(rec.AccountSlotID),
+		Pending: normalizedPendingSlotID(rec.PendingAccountSlotID),
+	}
+}
+
+// validAccountSlotRev returns rec.AccountSlotRev only when its provenance stamp
+// belongs to rec.Backend (ignoring stale revisions left behind by an older
+// daemon's SwitchHarness across a downgrade/re-upgrade).
+func (rec Record) validAccountSlotRev() uint64 {
+	if rec.AccountSlotRev == 0 || rec.AccountSlotStamp == nil {
+		return 0
+	}
+	if rec.AccountSlotStamp.Harness != rec.Backend {
+		return 0
+	}
+	return rec.AccountSlotRev
+}
+
+// advanceAccountSlotStamp refreshes rec.AccountSlotStamp for the record's
+// current harness and slot bindings at max(validAccountSlotRev, rev).
+func (rec *Record) advanceAccountSlotStamp(rev uint64) {
+	if rec == nil {
+		return
+	}
+	eff := rec.validAccountSlotRev()
+	if rev > eff {
+		eff = rev
+	}
+	rec.stampAccountSlot(eff)
+}
+
+// reconcileLoadedSlotProvenance validates a loaded record's AccountSlotRev and
+// AccountSlotStamp against its authoritative Backend, AccountSlotID, and
+// PendingAccountSlotID fields to handle T0 downgrade/re-upgrade mutations by an
+// older daemon (which preserves unknown JSON members verbatim):
+//   - Missing or foreign-harness stamp (e.g. old SwitchHarness A -> B): clears
+//     the stale revision so harness B's lower revisions reconcile cleanly.
+//   - Same-harness binding mismatch (e.g. old explicit per-session switch or
+//     queue): preserves the legacy slot choice by anchoring its cursor and
+//     stamp at the current in-memory registry revision (0 disk I/O unless
+//     repaired), preventing silent overwrite while accepting future switches.
+func (r *Runner) reconcileLoadedSlotProvenance(rec *Record) (cur slotCursor, repaired bool) {
+	if rec == nil || rec.AccountSlotRev == 0 {
+		if rec != nil {
+			rec.AccountSlotStamp = nil
+		}
+		return slotCursor{}, false
+	}
+	stamp := rec.AccountSlotStamp
+	if stamp == nil || stamp.Harness != rec.Backend {
+		rec.AccountSlotRev = 0
+		rec.AccountSlotStamp = nil
+		return slotCursor{}, false
+	}
+	normSlot := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
+	normPending := normalizedPendingSlotID(rec.PendingAccountSlotID)
+	if stamp.SlotID != normSlot || stamp.Pending != normPending {
+		var regRev uint64
+		if r != nil && r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
+			_, regRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
+		}
+		rec.stampAccountSlot(regRev)
+		return slotCursor{rev: regRev}, true
+	}
+	return slotCursor{rev: rec.AccountSlotRev}, false
+}
+
 // resolveAccountSlotConfigDir returns the explicit isolated config_dir to
 // inject via StartSpec.AccountConfigDir for (backend, slotID), or "" for the
 // implicit default slot (preserving the user's default home untouched).
@@ -127,6 +223,7 @@ func (c *conv) retireAndCommitPendingSlot() error {
 		rec.AccountSlotID = storedAccountSlotID(pending)
 		rec.PendingAccountSlotID = ""
 		rec.SessionID, rec.SessionFile = "", ""
+		rec.advanceAccountSlotStamp(0)
 	})
 	c.changed(false)
 	c.watched()
@@ -170,6 +267,7 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 		rec.AccountSlotID = storedAccountSlotID(pending)
 		rec.PendingAccountSlotID = ""
 		rec.SessionID, rec.SessionFile = "", ""
+		rec.advanceAccountSlotStamp(0)
 	})
 	c.changed(false)
 	c.watched()
@@ -229,12 +327,10 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	current := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
 	if current == target {
 		c.commitHarnessSlotCursor(admitCur)
-		if rec.PendingAccountSlotID != "" || admitCur.rev > rec.AccountSlotRev {
+		if rec.PendingAccountSlotID != "" || admitCur.rev > rec.validAccountSlotRev() {
 			c.update(func(r *Record) {
 				r.PendingAccountSlotID = ""
-				if admitCur.rev > r.AccountSlotRev {
-					r.AccountSlotRev = admitCur.rev
-				}
+				r.advanceAccountSlotStamp(admitCur.rev)
 			})
 			c.changed(false)
 			c.watched()
@@ -251,9 +347,7 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 		c.update(func(r *Record) {
 			r.AccountSlotID = storedAccountSlotID(target)
 			r.PendingAccountSlotID = ""
-			if admitCur.rev > r.AccountSlotRev {
-				r.AccountSlotRev = admitCur.rev
-			}
+			r.advanceAccountSlotStamp(admitCur.rev)
 		})
 		c.changed(false)
 		c.watched()
@@ -278,6 +372,7 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	// Path 2b: rotateExternalSession with target slot committed between
 	// retireCompactionProcess and startLead/startWorker.
 	prevPending := rec.PendingAccountSlotID
+	prevStamp := cloneAccountSlotStamp(rec.AccountSlotStamp)
 	c.update(func(r *Record) { r.PendingAccountSlotID = target })
 	req := &compactRequest{
 		resume:          false,
@@ -289,7 +384,10 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	if err != nil || !rotated {
 		// Restore prior pending slot on rotation failure without advancing
 		// harnessSlotCursor so earlier in-flight broadcasts remain eligible.
-		c.update(func(r *Record) { r.PendingAccountSlotID = prevPending })
+		c.update(func(r *Record) {
+			r.PendingAccountSlotID = prevPending
+			r.AccountSlotStamp = cloneAccountSlotStamp(prevStamp)
+		})
 		if err == nil {
 			err = errors.New("account_slot_switch_failed")
 		}
@@ -343,9 +441,7 @@ func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (
 	c.update(func(r *Record) {
 		r.AccountSlotID = storedAccountSlotID(target)
 		r.PendingAccountSlotID = ""
-		if admitCur.rev > r.AccountSlotRev {
-			r.AccountSlotRev = admitCur.rev
-		}
+		r.advanceAccountSlotStamp(admitCur.rev)
 	})
 	c.changed(false)
 	c.watched()
@@ -521,8 +617,8 @@ func applyAdoptedAccountSlotToRecord(rec *Record, target string, overwritePendin
 			changed = true
 		}
 	}
-	if changed && rev > rec.AccountSlotRev {
-		rec.AccountSlotRev = rev
+	if changed {
+		rec.advanceAccountSlotStamp(rev)
 	}
 	return changed
 }
@@ -563,13 +659,12 @@ func (c *conv) reconcileAdoptedAccountSlot() {
 	if !applyAdoptedAccountSlotToRecord(&rec, target, true, !hasProc, harnessCur.rev) {
 		return
 	}
-	newSlot, newPending, newRev := rec.AccountSlotID, rec.PendingAccountSlotID, rec.AccountSlotRev
+	newSlot, newPending, newRev, newStamp := rec.AccountSlotID, rec.PendingAccountSlotID, rec.AccountSlotRev, cloneAccountSlotStamp(rec.AccountSlotStamp)
 	c.update(func(r *Record) {
 		r.AccountSlotID = newSlot
 		r.PendingAccountSlotID = newPending
-		if newRev > r.AccountSlotRev {
-			r.AccountSlotRev = newRev
-		}
+		r.AccountSlotRev = newRev
+		r.AccountSlotStamp = newStamp
 	})
 	c.changed(false)
 	c.watched()
@@ -586,30 +681,40 @@ func (c *conv) applyQueuedAccountSlot(harness, target string, cur slotCursor) (q
 		return false, false
 	}
 	c.harnessSlotCursor = cur
-	curSlot := wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)
-	curPending := c.rec.PendingAccountSlotID
-	curRev := c.rec.AccountSlotRev
+	rec := c.rec
+	hasProc := c.proc != nil
 	c.mu.Unlock()
 
+	curSlot := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
+	curPending := rec.PendingAccountSlotID
+	curRev := rec.validAccountSlotRev()
 	if curSlot == target {
 		if curPending != "" {
 			c.update(func(r *Record) {
 				r.PendingAccountSlotID = ""
-				if cur.rev > r.AccountSlotRev {
-					r.AccountSlotRev = cur.rev
-				}
+				r.advanceAccountSlotStamp(cur.rev)
 			})
 			c.changed(false)
 			c.watched()
 		}
 		return false, true
 	}
-	if curPending != target || cur.rev > curRev {
+	// Unified adoption rule (matching reconcileAdoptedAccountSlot /
+	// switchAccountSlotNow): when no native session exists yet and no process
+	// is running, direct-bind AccountSlotID instead of queueing a pending slot
+	// so the first ordinary turn launches directly on target (including across
+	// the post-publication unpark window).
+	changed := applyAdoptedAccountSlotToRecord(&rec, target, true, !hasProc, cur.rev)
+	if changed || cur.rev > curRev {
+		if !changed {
+			rec.advanceAccountSlotStamp(cur.rev)
+		}
+		newSlot, newPending, newRev, newStamp := rec.AccountSlotID, rec.PendingAccountSlotID, rec.AccountSlotRev, cloneAccountSlotStamp(rec.AccountSlotStamp)
 		c.update(func(r *Record) {
-			r.PendingAccountSlotID = target
-			if cur.rev > r.AccountSlotRev {
-				r.AccountSlotRev = cur.rev
-			}
+			r.AccountSlotID = newSlot
+			r.PendingAccountSlotID = newPending
+			r.AccountSlotRev = newRev
+			r.AccountSlotStamp = newStamp
 		})
 		c.changed(false)
 		c.watched()
@@ -643,15 +748,20 @@ func (r *Runner) queueHarnessAccountSlot(harness, slotID string, rev uint64) (qu
 		return 0, 0, badRequest("account_slot_unsupported")
 	}
 	target := wscred.NormalizeAccountSlotID(slotID)
+	var regTarget string
+	var regRev uint64
 	if r.opts.AccountSlots != nil {
+		// Always read the authoritative memory-only registry revision before
+		// acquiring r.mu (never hold r.mu across AccountSlots.mu) so a delayed
+		// callback for an older rev is rejected immediately once a newer rev
+		// has committed to the registry, even before that newer callback runs.
+		regTarget, regRev = r.opts.AccountSlots.ActiveSlotState(harness)
+		if rev > 0 && regRev > 0 && rev < regRev {
+			return 0, 0, nil
+		}
 		if _, ok := r.opts.AccountSlots.ResolveSlot(harness, target); !ok {
 			return 0, 0, &requestError{status: http.StatusNotFound, msg: "account_slot_not_found"}
 		}
-	}
-	var regTarget string
-	var regRev uint64
-	if rev == 0 && r.opts.AccountSlots != nil {
-		regTarget, regRev = r.opts.AccountSlots.ActiveSlotState(harness)
 	}
 
 	r.mu.Lock()
@@ -664,7 +774,7 @@ func (r *Runner) queueHarnessAccountSlot(harness, slotID string, rev uint64) (qu
 	prev := r.harnessSlotCursor[harness]
 	var cur slotCursor
 	if rev > 0 {
-		if rev <= prev.rev {
+		if rev <= prev.rev || rev < regRev {
 			r.mu.Unlock()
 			return 0, 0, nil
 		}
@@ -732,12 +842,10 @@ func (r *Runner) QueueConversationAccountSlot(id, slotID string) (wsdashboard.Ac
 			c.commitHarnessSlotCursor(admitCur)
 			cur := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
 			if cur == target {
-				if rec.PendingAccountSlotID != "" || admitCur.rev > rec.AccountSlotRev {
+				if rec.PendingAccountSlotID != "" || admitCur.rev > rec.validAccountSlotRev() {
 					c.update(func(r *Record) {
 						r.PendingAccountSlotID = ""
-						if admitCur.rev > r.AccountSlotRev {
-							r.AccountSlotRev = admitCur.rev
-						}
+						r.advanceAccountSlotStamp(admitCur.rev)
 					})
 					c.changed(false)
 					c.watched()
@@ -751,9 +859,7 @@ func (r *Runner) QueueConversationAccountSlot(id, slotID string) (wsdashboard.Ac
 			}
 			c.update(func(r *Record) {
 				r.PendingAccountSlotID = target
-				if admitCur.rev > r.AccountSlotRev {
-					r.AccountSlotRev = admitCur.rev
-				}
+				r.advanceAccountSlotStamp(admitCur.rev)
 			})
 			c.changed(false)
 			c.watched()

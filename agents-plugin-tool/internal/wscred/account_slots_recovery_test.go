@@ -94,6 +94,36 @@ func TestAccountSlotRegistryPublishedWithScrubErrorStillNotifies(t *testing.T) {
 	if changes.Load() != 3 {
 		t.Fatalf("changes after follow-up = %d", changes.Load())
 	}
+
+	// SetActiveWithRevision and RemoveSlotWithRevision must also surface
+	// published=true and the committed revision on a post-publish scrub error.
+	reg.writeStep = func(step credentialWriteStep) {
+		if step == credentialTruncated {
+			_ = os.Remove(retiring)
+		}
+	}
+	rev, published, err := reg.SetActiveWithRevision("codex", "a")
+	reg.writeStep = nil
+	if err == nil || !published || rev != 2 {
+		t.Fatalf("SetActiveWithRevision on scrub error = (rev=%d, published=%v, err=%v), want (2, true, non-nil)", rev, published, err)
+	}
+	if id, gotRev := reg.ActiveSlotState("codex"); id != "a" || gotRev != 2 {
+		t.Fatalf("ActiveSlotState after published scrub error = (%q, %d), want (a, 2)", id, gotRev)
+	}
+
+	reg.writeStep = func(step credentialWriteStep) {
+		if step == credentialTruncated {
+			_ = os.Remove(retiring)
+		}
+	}
+	remRev, remPub, remErr := reg.RemoveSlotWithRevision("codex", "a")
+	reg.writeStep = nil
+	if remErr == nil || !remPub || remRev != 3 {
+		t.Fatalf("RemoveSlotWithRevision on scrub error = (rev=%d, published=%v, err=%v), want (3, true, non-nil)", remRev, remPub, remErr)
+	}
+	if id, gotRev := reg.ActiveSlotState("codex"); id != DefaultAccountSlotID || gotRev != 3 {
+		t.Fatalf("ActiveSlotState after published RemoveSlot scrub error = (%q, %d), want (default, 3)", id, gotRev)
+	}
 }
 
 func TestMergeEntryClearsStaleOpenAIAccountID(t *testing.T) {

@@ -308,6 +308,7 @@ type accountSlotsDocument struct {
 	version         int
 	active          map[string]string
 	activeRevisions map[string]uint64
+	activeRevSlots  map[string]string
 	slots           []AccountSlot
 	extra           map[string]json.RawMessage
 }
@@ -317,6 +318,7 @@ func (d accountSlotsDocument) clone() accountSlotsDocument {
 		version:         d.version,
 		active:          make(map[string]string, len(d.active)),
 		activeRevisions: make(map[string]uint64, len(d.activeRevisions)),
+		activeRevSlots:  make(map[string]string, len(d.activeRevSlots)),
 		slots:           slices.Clone(d.slots),
 		extra:           make(map[string]json.RawMessage, len(d.extra)),
 	}
@@ -326,10 +328,47 @@ func (d accountSlotsDocument) clone() accountSlotsDocument {
 	for k, v := range d.activeRevisions {
 		out.activeRevisions[k] = v
 	}
+	for k, v := range d.activeRevSlots {
+		out.activeRevSlots[k] = v
+	}
 	for k, v := range d.extra {
 		out.extra[k] = v
 	}
 	return out
+}
+
+func activeIDFromDoc(doc accountSlotsDocument, harness string) string {
+	id := strings.TrimSpace(doc.active[harness])
+	if id == "" || id == DefaultAccountSlotID {
+		return DefaultAccountSlotID
+	}
+	for _, slot := range doc.slots {
+		if slot.Harness == harness && slot.ID == id {
+			return id
+		}
+	}
+	return DefaultAccountSlotID
+}
+
+// reconcileActiveRevisions detects when an older daemon (which preserves
+// unknown top-level keys active_revisions and active_rev_slots verbatim)
+// mutated active[h] or removed the active slot without bumping
+// active_revisions[h], and advances active_revisions[h] in memory so stale
+// revisions never mask the legacy active change.
+func reconcileActiveRevisions(doc *accountSlotsDocument) {
+	if doc == nil || len(doc.activeRevSlots) == 0 {
+		return
+	}
+	for h, provSlot := range doc.activeRevSlots {
+		if h == "" || provSlot == "" {
+			continue
+		}
+		effective := activeIDFromDoc(*doc, h)
+		if effective != provSlot {
+			doc.activeRevisions[h]++
+			doc.activeRevSlots[h] = effective
+		}
+	}
 }
 
 func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
@@ -337,6 +376,7 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 		version:         accountSlotsSchema,
 		active:          map[string]string{},
 		activeRevisions: map[string]uint64{},
+		activeRevSlots:  map[string]string{},
 		extra:           map[string]json.RawMessage{},
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
@@ -372,6 +412,16 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 					doc.activeRevisions[h] = rev
 				}
 			}
+		case "active_rev_slots":
+			var revSlots map[string]string
+			if err := json.Unmarshal(value, &revSlots); err != nil {
+				return accountSlotsDocument{}, errInvalidFile
+			}
+			for h, id := range revSlots {
+				if h != "" && strings.TrimSpace(id) != "" {
+					doc.activeRevSlots[h] = NormalizeAccountSlotID(id)
+				}
+			}
 		case "slots":
 			var slots []AccountSlot
 			if err := json.Unmarshal(value, &slots); err != nil {
@@ -382,11 +432,12 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 			doc.extra[name] = value
 		}
 	}
+	reconcileActiveRevisions(&doc)
 	return doc, nil
 }
 
 func (d accountSlotsDocument) encode() ([]byte, error) {
-	top := make(map[string]any, len(d.extra)+4)
+	top := make(map[string]any, len(d.extra)+5)
 	for k, v := range d.extra {
 		top[k] = v
 	}
@@ -394,6 +445,9 @@ func (d accountSlotsDocument) encode() ([]byte, error) {
 	top["active"] = d.active
 	if len(d.activeRevisions) > 0 {
 		top["active_revisions"] = d.activeRevisions
+	}
+	if len(d.activeRevSlots) > 0 {
+		top["active_rev_slots"] = d.activeRevSlots
 	}
 	if d.slots == nil {
 		top["slots"] = []AccountSlot{}
@@ -414,15 +468,17 @@ type AccountSlotRegistry struct {
 	path     string
 	now      func() time.Time
 	revision atomic.Uint64
+	ioOps    atomic.Int64 // counts disk stat/read/recover attempts for hot-getter tests
 
-	mu        sync.Mutex
-	recovered bool
-	loaded    bool
-	loadErr   error
-	failedAt  fileStamp
-	closed    bool
-	doc       accountSlotsDocument
-	onChange  func()
+	mu            sync.Mutex
+	recovered     bool
+	loadAttempted bool
+	loaded        bool
+	loadErr       error
+	failedAt      fileStamp
+	closed        bool
+	doc           accountSlotsDocument
+	onChange      func()
 
 	writeStep func(credentialWriteStep) // test checkpoint during replacement
 }
@@ -437,6 +493,7 @@ func NewAccountSlotRegistry(path string) *AccountSlotRegistry {
 			version:         accountSlotsSchema,
 			active:          map[string]string{},
 			activeRevisions: map[string]uint64{},
+			activeRevSlots:  map[string]string{},
 			extra:           map[string]json.RawMessage{},
 		},
 	}
@@ -476,6 +533,7 @@ func (r *AccountSlotRegistry) recoverLocked() error {
 	if r.recovered || r.path == "" {
 		return nil
 	}
+	r.ioOps.Add(1)
 	if err := recoverPrivateFile(r.path); err != nil {
 		return fmt.Errorf("recover account slot registry: %w", err)
 	}
@@ -484,19 +542,24 @@ func (r *AccountSlotRegistry) recoverLocked() error {
 }
 
 func (r *AccountSlotRegistry) loadLocked(retry bool) error {
+	r.loadAttempted = true
 	if err := r.recoverLocked(); err != nil {
 		return err
 	}
 	if r.loaded && r.loadErr == nil {
 		return nil
 	}
-	if r.loaded && !retry && stampOf(r.path) == r.failedAt {
-		return r.loadErr
+	if r.loaded && !retry {
+		r.ioOps.Add(1)
+		if stampOf(r.path) == r.failedAt {
+			return r.loadErr
+		}
 	}
 	r.loaded, r.loadErr = true, nil
 	if r.path == "" {
 		return nil
 	}
+	r.ioOps.Add(1)
 	r.failedAt = stampOf(r.path)
 	file, _, err := OpenCredentialFileForRead(r.path)
 	var raw []byte
@@ -621,16 +684,7 @@ func (r *AccountSlotRegistry) slotsLocked(harness string) []AccountSlotView {
 }
 
 func (r *AccountSlotRegistry) activeIDLocked(harness string) string {
-	id := strings.TrimSpace(r.doc.active[harness])
-	if id == "" || id == DefaultAccountSlotID {
-		return DefaultAccountSlotID
-	}
-	for _, slot := range r.doc.slots {
-		if slot.Harness == harness && slot.ID == id {
-			return id
-		}
-	}
-	return DefaultAccountSlotID
+	return activeIDFromDoc(r.doc, harness)
 }
 
 // ActiveSlot returns the active slot view for harness (implicit default when unset).
@@ -647,11 +701,15 @@ func (r *AccountSlotRegistry) ActiveSlot(harness string) AccountSlotView {
 }
 
 // ActiveSlotState returns the active slot ID and its durable monotonic revision
-// for harness from memory (zero disk I/O after startup load).
+// for harness from memory. Strictly memory-only after eager startup Load (zero
+// disk stats or reads even when startup Load failed); explicit recovery and
+// write paths retry disk loading.
 func (r *AccountSlotRegistry) ActiveSlotState(harness string) (slotID string, rev uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_ = r.loadLocked(false)
+	if !r.loadAttempted {
+		_ = r.loadLocked(false)
+	}
 	if !SupportedSlotHarness(harness) {
 		return DefaultAccountSlotID, 0
 	}
@@ -755,24 +813,26 @@ func (r *AccountSlotRegistry) AddSlot(slot AccountSlot) (AccountSlot, error) {
 
 // SetActive sets the default active account slot for harness.
 func (r *AccountSlotRegistry) SetActive(harness, slotID string) error {
-	_, err := r.SetActiveWithRevision(harness, slotID)
+	_, _, err := r.SetActiveWithRevision(harness, slotID)
 	return err
 }
 
 // SetActiveWithRevision sets the default active account slot for harness,
 // atomically advances its durable monotonic revision in account-slots.json, and
-// returns the committed revision for ordering downstream fan-out.
-func (r *AccountSlotRegistry) SetActiveWithRevision(harness, slotID string) (uint64, error) {
+// returns the committed revision plus whether the replacement generation was
+// published (published can be true even when err is a post-publish scrub error,
+// so callers must still forward rev to downstream runners when published).
+func (r *AccountSlotRegistry) SetActiveWithRevision(harness, slotID string) (rev uint64, published bool, err error) {
 	harness = strings.TrimSpace(harness)
 	if !SupportedSlotHarness(harness) {
-		return 0, fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
+		return 0, false, fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
 	}
 	id := NormalizeAccountSlotID(slotID)
 
 	r.mu.Lock()
 	if err := r.prepareWriteLocked(); err != nil {
 		r.mu.Unlock()
-		return 0, err
+		return 0, false, err
 	}
 	if id != DefaultAccountSlotID {
 		found := false
@@ -784,7 +844,7 @@ func (r *AccountSlotRegistry) SetActiveWithRevision(harness, slotID string) (uin
 		}
 		if !found {
 			r.mu.Unlock()
-			return 0, ErrAccountSlotNotFound
+			return 0, false, ErrAccountSlotNotFound
 		}
 	}
 	next := r.doc.clone()
@@ -793,36 +853,47 @@ func (r *AccountSlotRegistry) SetActiveWithRevision(harness, slotID string) (uin
 	} else {
 		next.active[harness] = id
 	}
-	rev := next.activeRevisions[harness] + 1
+	rev = next.activeRevisions[harness] + 1
 	next.activeRevisions[harness] = rev
-	published, err := r.writeLocked(next)
+	next.activeRevSlots[harness] = id
+	published, err = r.writeLocked(next)
 	cb := r.onChange
 	r.mu.Unlock()
 	if published && cb != nil {
 		cb()
 	}
 	if !published {
-		return 0, err
+		return 0, false, err
 	}
-	return rev, err
+	return rev, true, err
 }
 
 // RemoveSlot deletes a registered slot. Removing the active slot falls back to
 // the implicit default slot. Removing the implicit default slot is refused.
 func (r *AccountSlotRegistry) RemoveSlot(harness, slotID string) error {
+	_, _, err := r.RemoveSlotWithRevision(harness, slotID)
+	return err
+}
+
+// RemoveSlotWithRevision deletes a registered slot. When the removed slot was
+// active, active falls back to the implicit default slot, its durable active
+// revision advances, and activeRev reports that committed revision (>0).
+// published reports whether the replacement generation became committed (which
+// can hold even when err is a post-publish retiring-file scrub error).
+func (r *AccountSlotRegistry) RemoveSlotWithRevision(harness, slotID string) (activeRev uint64, published bool, err error) {
 	harness = strings.TrimSpace(harness)
 	id := strings.TrimSpace(slotID)
 	if !SupportedSlotHarness(harness) {
-		return fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
+		return 0, false, fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
 	}
 	if id == "" || id == DefaultAccountSlotID {
-		return ErrDefaultSlotImmutable
+		return 0, false, ErrDefaultSlotImmutable
 	}
 
 	r.mu.Lock()
 	if err := r.prepareWriteLocked(); err != nil {
 		r.mu.Unlock()
-		return err
+		return 0, false, err
 	}
 	idx := -1
 	for i, slot := range r.doc.slots {
@@ -833,21 +904,26 @@ func (r *AccountSlotRegistry) RemoveSlot(harness, slotID string) error {
 	}
 	if idx < 0 {
 		r.mu.Unlock()
-		return ErrAccountSlotNotFound
+		return 0, false, ErrAccountSlotNotFound
 	}
 	next := r.doc.clone()
 	next.slots = append(next.slots[:idx], next.slots[idx+1:]...)
 	if next.active[harness] == id {
 		delete(next.active, harness)
-		next.activeRevisions[harness]++
+		activeRev = next.activeRevisions[harness] + 1
+		next.activeRevisions[harness] = activeRev
+		next.activeRevSlots[harness] = DefaultAccountSlotID
 	}
-	published, err := r.writeLocked(next)
+	published, err = r.writeLocked(next)
 	cb := r.onChange
 	r.mu.Unlock()
 	if published && cb != nil {
 		cb()
 	}
-	return err
+	if !published {
+		return 0, false, err
+	}
+	return activeRev, true, err
 }
 
 // UpdateSlotLabel updates the display label for a registered slot.

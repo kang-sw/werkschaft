@@ -1392,9 +1392,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 				if pendingSlot != "" {
 					rec.AccountSlotID = storedAccountSlotID(pendingSlot)
 					rec.PendingAccountSlotID = ""
-				}
-				if req.slotOverrideRev > rec.AccountSlotRev {
-					rec.AccountSlotRev = req.slotOverrideRev
+					rec.advanceAccountSlotStamp(req.slotOverrideRev)
+				} else if req.slotOverrideRev > rec.validAccountSlotRev() {
+					rec.advanceAccountSlotStamp(req.slotOverrideRev)
 				}
 				rec.PendingCompaction = saved
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {

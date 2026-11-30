@@ -141,11 +141,23 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 		return
 	}
 	slot, exists := d.accountSlots.ResolveSlot(harness, slotID)
-	if err := d.accountSlots.RemoveSlot(harness, slotID); err != nil {
-		accountSlotError(w, err)
+	removeSlot := d.accountSlots.RemoveSlotWithRevision
+	if d.removeSlotWithRevision != nil {
+		removeSlot = d.removeSlotWithRevision
+	}
+	activeRev, published, removeErr := removeSlot(harness, slotID)
+	if !published {
+		accountSlotError(w, removeErr)
 		return
 	}
-	if exists && slot.Managed && body.DeleteDir && slot.ConfigDir != "" {
+	if activeRev > 0 {
+		if revHost, ok := d.agents.(AgentAccountSlotRevisionHost); ok {
+			_, _, _ = revHost.QueueHarnessAccountSlotAt(harness, wscred.DefaultAccountSlotID, activeRev)
+		} else if host, ok := d.agents.(AgentAccountSlotHost); ok {
+			_, _, _ = host.QueueHarnessAccountSlot(harness, wscred.DefaultAccountSlotID)
+		}
+	}
+	if removeErr == nil && exists && slot.Managed && body.DeleteDir && slot.ConfigDir != "" {
 		managedRoot := filepath.Join(filepath.Clean(d.dir), "slots", harness)
 		if withinDir(slot.ConfigDir, managedRoot) {
 			_ = os.RemoveAll(slot.ConfigDir)
@@ -154,6 +166,10 @@ func (d *Daemon) handleAccountSlotsRemove(w http.ResponseWriter, r *http.Request
 	piSlotProviders.invalidateAll()
 	d.notifyPiRuntimeChanged()
 	d.accountChanged()
+	if removeErr != nil {
+		accountSlotError(w, removeErr)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -244,27 +260,34 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 		accountError(w, http.StatusBadRequest, "account_slot_unsupported")
 		return
 	}
-	rev, err := d.accountSlots.SetActiveWithRevision(harness, slotID)
-	if err != nil {
-		accountSlotError(w, err)
+	setActive := d.accountSlots.SetActiveWithRevision
+	if d.setActiveSlotWithRevision != nil {
+		setActive = d.setActiveSlotWithRevision
+	}
+	rev, published, switchErr := setActive(harness, slotID)
+	if !published {
+		accountSlotError(w, switchErr)
 		return
 	}
-	var queued, skipped int
+	var (
+		queued, skipped int
+		fanErr          error
+	)
 	if revHost, ok := d.agents.(AgentAccountSlotRevisionHost); ok {
-		queued, skipped, err = revHost.QueueHarnessAccountSlotAt(harness, slotID, rev)
-		if err != nil {
-			accountSlotHostError(w, err)
-			return
-		}
+		queued, skipped, fanErr = revHost.QueueHarnessAccountSlotAt(harness, slotID, rev)
 	} else if host, ok := d.agents.(AgentAccountSlotHost); ok {
-		queued, skipped, err = host.QueueHarnessAccountSlot(harness, slotID)
-		if err != nil {
-			accountSlotHostError(w, err)
-			return
-		}
+		queued, skipped, fanErr = host.QueueHarnessAccountSlot(harness, slotID)
 	}
 	d.notifyPiRuntimeChanged()
 	d.accountChanged()
+	if switchErr != nil {
+		accountSlotError(w, switchErr)
+		return
+	}
+	if fanErr != nil {
+		accountSlotHostError(w, fanErr)
+		return
+	}
 	writeJSON(w, http.StatusOK, AccountSlotSwitchResult{
 		AccountSlotID: slotID,
 		Mode:          "harness_default",
