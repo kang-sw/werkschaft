@@ -915,7 +915,8 @@ process.stdout.write(bad.join("\n"));
 
 // TestPinnedColumnWidth pins the always-open gallery width handle (.bp-edge in
 // cards.js): dragging left widens --bgal-w (RAF-throttled) and dragging right
-// narrows it, clamped to 350px-720px (default 540px), persisted globally in
+// narrows it, clamped to >= 350px up to dynamic available width (default 540px;
+// 1832px at 2560px non-split with rail open), persisted globally in
 // ws.dashboard.bgal.w on release; dblclick resets to 540px; non-primary buttons
 // drag nothing; legacy per-session w/bw/bb fields are ignored.
 func TestPinnedColumnWidth(t *testing.T) {
@@ -961,7 +962,7 @@ check("it clamps at BGAL_W_MIN (350px)", [bgalw(), savedW()], ["350px", "350"]);
 colW = 350;
 drag(e, -5000);
 release(e);
-check("it clamps at BGAL_W_MAX (720px)", [bgalw(), savedW()], ["720px", "720"]);
+check("it widens past 720px and clamps at dynamic avail (1832px at 2560 non-split rail-open)", [bgalw(), bgalEff(), savedW()], ["1832px", "1832px", "1832"]);
 e.fire("dblclick", {});
 check("a double click resets to 540px", [bgalw(), savedW()], ["540px", "540"]);
 e.fire("pointerdown", ev(1000, 2));
@@ -974,6 +975,13 @@ start();
 check("a reload brings the global gallery width back", bgalw(), "620px");
 page.width = 1600; page.W.relayout();
 check("at 1600px effective width respects viewport floors while preserving stored width", [bgalw(), parseInt(bgalEff(), 10) <= 620], ["620px", true]);
+store = { "ws.dashboard.bgal.w": "1200" };
+start();
+check("stored width >720px reloads intact at 2560px", [bgalw(), bgalEff()], ["1200px", "1200px"]);
+page.width = 1600; page.W.relayout();
+check("at 1600px stored 1200px clamps effective width to avail (872px) while preserving --bgal-w", [bgalw(), bgalEff()], ["1200px", "872px"]);
+page.width = 2560; page.W.relayout();
+check("widening back to 2560px restores effective width to 1200px", [bgalw(), bgalEff()], ["1200px", "1200px"]);
 store = { cards: JSON.stringify({ cards: [], topics: [], w: 640, bw: 900, bb: 800 }) };
 start();
 check("legacy w/bw/bb fields are ignored and default 540px applies", [bgalw(), page.doc.documentElement.style.props["--boardw"] || null], ["540px", null]);
@@ -1046,7 +1054,7 @@ process.stdout.write(bad.join("\n"));
 
 // TestColumnGrabsPush pins the two width handles together on a live split page:
 // .bp-edge sizes the always-open gallery column (--bgal-w in ws.dashboard.bgal.w,
-// 350-720px) and holds the conversation track at its current width so #convo
+// >= 350px up to dynamic avail) and holds the conversation track at its current width so #convo
 // does not jump, while .dcv-edge sizes the conversation column (--convow, saved
 // as cw, keeping SPLITB_MIN for the board) without ever writing retired
 // --boardw / data-boardw / bw / bb.

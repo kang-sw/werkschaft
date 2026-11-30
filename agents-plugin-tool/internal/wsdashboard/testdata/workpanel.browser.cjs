@@ -1,6 +1,6 @@
 // Run by TestWorkpanelBrowser: the gallery's Workpanel system page (Graybox
 // B) on a real framed page at 1920x1080 with the gallery column at 720px
-// (wide; the column's maximum) and 380px (narrow), in both themes, and an
+// (wide test preset) and 380px (narrow), in both themes, and an
 // empty session: the panels region adopted into #wpdock and kept live by the
 // keyed merge, the container-query layouts, no horizontal overflow, the
 // Notes and Manuals tabs, the approval wait on the rail slot and the drawer

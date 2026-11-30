@@ -2,8 +2,8 @@
 // framed page over a real repository, with a 900px #bgal (wide) and a 380px
 // #bgal (narrow), in both themes. The page is one panel at every width: the
 // strip (icon-only fetch, pull, push; the review pill; the Worktrees button)
-// over the commit graph. The stored gallery column stops at 720px, so the
-// 900px gallery is the narrow view's overlay over the board column
+// over the commit graph. This test sizes the 900px gallery via the
+// narrow view's overlay over the board column
 // (viewport below 1600px), sized by resizing the viewport until the overlay
 // measures 900px; the 380px gallery is the 2560x1440 column (the
 // always-open column needs the spare width a 3-column 1920 desktop lacks).

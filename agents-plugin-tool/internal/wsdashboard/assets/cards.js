@@ -73,7 +73,7 @@
   var doc = document, G = window.WsGallery;
   var BASE = 260, MIN = 72, STEP = 24, PINW_MIN = 280, BOARDW_MIN = 400, CONVW_MIN = 320, SPLITB_MIN = 360;
   var BGAL_W_KEY = "ws.dashboard.bgal.w", BGAL_SYS_KEY = "ws.dashboard.bgal.sys";
-  var BGAL_W_DEF = 540, BGAL_W_MIN = 350, BGAL_W_MAX = 720;
+  var BGAL_W_DEF = 540, BGAL_W_MIN = 350;
   // A press drags past SLOP px; a touch drags after holding HOLD ms (the
   // session rail's drag thresholds), and EDGE px from a list's edge scrolls it.
   var SLOP = 5, HOLD = 380, EDGE = 28;
@@ -85,7 +85,7 @@
   // page id), the + page (plusEl), and fixed system pages (sysPageEls by id);
   // panes (paneEls by reference) and splits (splitEls by page id and path,
   // their dividers divEls) are kept so a unit's node keeps its pane. bgalW is
-  // the gallery's global stored width (350-720px, --bgal-w), convow the
+  // the gallery's global stored width (>= 350px, --bgal-w), convow the
   // conversation's beside the board (0: the stylesheet's).
   var gal = null, lay = null, galEl = null, railEl = null, dotsEl = null, viewEl = null, plusEl = null;
   var launchUI = null;
