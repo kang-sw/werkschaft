@@ -40,8 +40,8 @@ func TestConversationRowsShareNativeFrame(t *testing.T) {
 					t.Fatalf("row is not one collapsed native disclosure: %s", html)
 				}
 			}
-			if e.Key == "peer" && (!strings.Contains(html, `href="/s/other"`) || !strings.Contains(html, "body &lt;mail&gt;") || !strings.Contains(html, "[ws note:") || strings.Contains(html, "Delivery details")) {
-				t.Fatal("peer link/body/raw delivery lost or second disclosure retained: " + html)
+			if e.Key == "peer" && (!strings.Contains(html, `href="/s/other"`) || !strings.Contains(html, `<div class="row-details"><div class="mbody">body &lt;mail&gt;</div></div>`) || strings.Contains(html, "[ws note:") || strings.Contains(html, "mail-delivery") || strings.Contains(html, "Delivery details")) {
+				t.Fatal("peer link/body lost or note/delivery duplicated: " + html)
 			}
 			if e.Key == "nudge" && (!strings.Contains(html, "Board nudge · Unblocked: One") || strings.Count(html, "[ws mailbox]") != 1 || strings.Contains(html, "Delivery details") || strings.Contains(html, "delivery-details")) {
 				t.Fatal("nudge lost its single body-click disclosure/raw text: " + html)
