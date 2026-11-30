@@ -35,11 +35,8 @@ const (
 )
 
 // claudeAutoCompactEnv maps a Claude worker's compaction.worker_advisory and
-// compaction.worker_hard to the variables above. Claude then compacts by
-// itself, mid-turn, at or before the hard point. The daemon's own hard
-// compaction runs only at idle, and a Claude worker gets no compaction steer
-// (NoWorkerCompactionSteer), so without these one long tool loop ran a 1M
-// window to 342k against a 200k hard point. A zero hard threshold (off or
+// compaction.worker_hard to the variables above as a native backstop if a long
+// tool loop ignores mid-turn compaction nudges. A zero hard threshold (off or
 // unreadable) sets nothing. The model's window is unknown at launch, so
 // both values must hold for every model window n:
 //

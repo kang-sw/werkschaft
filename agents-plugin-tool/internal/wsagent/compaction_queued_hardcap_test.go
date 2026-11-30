@@ -13,7 +13,15 @@ import (
 // tests pin that the queued request never silences hard-cap enforcement for a
 // turn that keeps running (a long tool loop once reached 169% of hard).
 
-func steerCapableWorker(reg *BackendRegistration) { reg.Lifecycle.NoWorkerCompactionSteer = false }
+func steerCapableWorker(reg *BackendRegistration) {
+	reg.Lifecycle.NoWorkerCompactionSteer = false
+	noNativeWorkerCompaction(reg)
+}
+
+func noSteerWorker(reg *BackendRegistration) {
+	reg.Lifecycle.NoWorkerCompactionSteer = true
+	noNativeWorkerCompaction(reg)
+}
 
 func TestQueuedCompactReasonTellsCallerToEndTurn(t *testing.T) {
 	h, id, _ := wsWorkerHarness(t)
@@ -104,7 +112,7 @@ func TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce(t *
 }
 
 func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) {
-	h, id, holder := wsWorkerHarness(t)
+	h, id, holder := wsWorkerHarnessWith(t, noSteerWorker)
 	c := h.runner.conv(id)
 	if res := h.runner.Compact(h.record(id).WSKey, "", nil); res.Status != "queued" {
 		t.Fatalf("Compact() = %+v", res)

@@ -58,13 +58,13 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 	worker := agentWorkerBuiltinProfile(BackendWerk, nil)
 	worker.Definition.WSTools = append(slices.Clone(worker.Definition.WSTools), "fs.edit", "fs.write", "web.fetch")
 	return BackendWerk, BackendRegistration{
-		Backend:             b,
-		ProcessKind:         ProcessDurable,
-		LeadProfile:         LeadProfileWerk,
-		PermissionLevels:    LeadPermissionLevels(),
-		PermissionModes:     []string{werkModeReadOnly, werkModeWorkspaceWrite, werkModeFullAccess},
-		Permission:          werkPermissionPolicy(),
-		PlaybookCommands:    true,
+		Backend:          b,
+		ProcessKind:      ProcessDurable,
+		LeadProfile:      LeadProfileWerk,
+		PermissionLevels: LeadPermissionLevels(),
+		PermissionModes:  []string{werkModeReadOnly, werkModeWorkspaceWrite, werkModeFullAccess},
+		Permission:       werkPermissionPolicy(),
+		PlaybookCommands: true,
 		WorkerCapable:    true,
 		WorkerProfile:    AgentWorkerProfile(BackendWerk),
 		Catalog:          WerkCatalog(),
@@ -76,7 +76,6 @@ func (b WerkBackend) registration() (string, BackendRegistration) {
 			ComposedLeadInstructions: true,
 			LeadHTTPMCP:              true,
 			RestoreUsage:             true,
-			NoWorkerCompactionSteer:  true,
 			ExecReadTools:            true,
 			FileWriteTools:           true,
 			WebFetchTool:             true,

@@ -10,16 +10,16 @@ import (
 )
 
 // ProseFieldBytes bounds machine- or companion-generated prose (model summaries,
-// worker residuals). It does not apply to a lead's own lead_summary, which is
-// carried forward whole: a UTF-8 byte cap penalizes non-ASCII text (Korean is 3
-// bytes per character) and made valid summaries fail.
+// worker residuals). It does not apply to a caller's own compaction summary,
+// which is carried forward whole: a UTF-8 byte cap penalizes non-ASCII text
+// (Korean is 3 bytes per character) and made valid summaries fail.
 const ProseFieldBytes = 2 << 10
 
 // MaxSummaryBytes bounds a model-generated summary reply (werk readCompactProse).
 const MaxSummaryBytes = 32 << 10
 
-// MaxLeadSummaryBytes is only a memory-DoS ceiling for one lead_summary
-// argument, far above any legitimate carry-forward.
+// MaxLeadSummaryBytes is only a memory-DoS ceiling for one summary argument,
+// far above any legitimate carry-forward.
 const MaxLeadSummaryBytes = 1 << 20
 
 // ProseFields are the carry-forward fields, in checkpoint order.
@@ -147,18 +147,19 @@ func validRereadPath(path string) bool {
 	return strings.TrimSpace(path) != "" && len(path) <= 1024 && !strings.ContainsAny(path, "\r\n\x00")
 }
 
-// ParseLeadSummaryDraft leniently parses lead_summary. Recoverable problems
-// (missing or null fields, scalar values, bad or surplus reread paths, unknown
-// keys) become warnings. A non-coercible field or a non-object value is an
-// error, but the draft still carries every field that parsed so the caller can
-// keep them for a retry; draft is nil only when raw is not an object.
+// ParseLeadSummaryDraft leniently parses a compact summary payload (exposed as
+// `summary`, with legacy `lead_summary` accepted as a silent alias). Recoverable
+// problems (missing or null fields, scalar values, bad or surplus reread paths,
+// unknown keys) become warnings. A non-coercible field or a non-object value is
+// an error, but the draft still carries every field that parsed so the caller
+// can keep them for a retry; draft is nil only when raw is not an object.
 func ParseLeadSummaryDraft(raw json.RawMessage) (draft *LeadDraft, warnings []string, err error) {
 	if len(raw) > MaxLeadSummaryBytes {
-		return nil, nil, fmt.Errorf("lead_summary exceeds the %d byte safety ceiling", MaxLeadSummaryBytes)
+		return nil, nil, fmt.Errorf("summary exceeds the %d byte safety ceiling", MaxLeadSummaryBytes)
 	}
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
-		return nil, nil, errors.New("lead_summary must be a JSON object")
+		return nil, nil, errors.New("summary must be a JSON object")
 	}
 	draft = NewLeadDraft()
 	var problems []string
@@ -168,7 +169,7 @@ func ParseLeadSummaryDraft(raw json.RawMessage) (draft *LeadDraft, warnings []st
 		value = bytes.TrimSpace(value)
 		if !present || string(value) == "null" {
 			if present {
-				warnings = append(warnings, "lead_summary."+field.Key+" is null; ignored")
+				warnings = append(warnings, "summary."+field.Key+" is null; ignored")
 			}
 			continue
 		}
@@ -185,19 +186,19 @@ func ParseLeadSummaryDraft(raw json.RawMessage) (draft *LeadDraft, warnings []st
 		case json.Unmarshal(value, &scalar) == nil:
 			draft.Prose[i], draft.Has[i] = scalar.String(), true
 		default:
-			problems = append(problems, "lead_summary."+field.Key+" must be a string")
+			problems = append(problems, "summary."+field.Key+" must be a string")
 			continue
 		}
-		warnings = append(warnings, "lead_summary."+field.Key+" was not a string; coerced to text")
+		warnings = append(warnings, "summary."+field.Key+" was not a string; coerced to text")
 	}
 	if value, ok := fields["reread"]; ok {
 		delete(fields, "reread")
 		var items []any
 		switch v := bytes.TrimSpace(value); {
 		case string(v) == "null":
-			warnings = append(warnings, "lead_summary.reread is null; ignored")
+			warnings = append(warnings, "summary.reread is null; ignored")
 		case json.Unmarshal(v, &items) != nil:
-			problems = append(problems, "lead_summary.reread must be an array of strings")
+			problems = append(problems, "summary.reread must be an array of strings")
 		default:
 			draft.HasReread = true
 			dropped := 0
@@ -209,10 +210,10 @@ func ParseLeadSummaryDraft(raw json.RawMessage) (draft *LeadDraft, warnings []st
 				}
 			}
 			if dropped > 0 {
-				warnings = append(warnings, fmt.Sprintf("lead_summary.reread dropped %d blank or invalid path(s)", dropped))
+				warnings = append(warnings, fmt.Sprintf("summary.reread dropped %d blank or invalid path(s)", dropped))
 			}
 			if len(draft.Paths) > maxRereads {
-				warnings = append(warnings, fmt.Sprintf("lead_summary.reread kept the first %d of %d paths", maxRereads, len(draft.Paths)))
+				warnings = append(warnings, fmt.Sprintf("summary.reread kept the first %d of %d paths", maxRereads, len(draft.Paths)))
 				draft.Paths = draft.Paths[:maxRereads]
 			}
 		}
@@ -223,7 +224,7 @@ func ParseLeadSummaryDraft(raw json.RawMessage) (draft *LeadDraft, warnings []st
 			unknown = append(unknown, key)
 		}
 		sort.Strings(unknown)
-		warnings = append(warnings, "lead_summary ignored unknown key(s): "+strings.Join(unknown, ", "))
+		warnings = append(warnings, "summary ignored unknown key(s): "+strings.Join(unknown, ", "))
 	}
 	if len(problems) > 0 {
 		err = errors.New(strings.Join(problems, "; "))

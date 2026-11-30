@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -84,6 +85,15 @@ func harvestToolSummary(arguments, properties map[string]any) string {
 func (s *Server) precheckToolArguments(name string, arguments map[string]any) (string, bool) {
 	schema := toolInputSchema(name)
 	properties, _ := schema["properties"].(map[string]any)
+	if name == "compact" {
+		if _, legacyDescription := arguments["summary"].(string); legacyDescription {
+			// Before compact owned an object-valued summary, callers used this
+			// string as hidden call metadata alongside lead_summary or alone.
+			// Harvest it as before; objects and invalid types remain handler input.
+			properties = maps.Clone(properties)
+			delete(properties, "summary")
+		}
+	}
 	harvestToolSummary(arguments, properties)
 	if schema == nil {
 		return "", true
@@ -134,6 +144,12 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			// gate and the unread-mail badge), so it is a valid argument
 			// for every tool whether or not that tool's schema declares it.
 			if argument == "session_key" {
+				continue
+			}
+			// lead_summary is a silent T0 backward-compatibility alias for
+			// compact's advertised `summary` argument; other unknown arguments
+			// on compact are still refused here.
+			if name == "compact" && argument == "lead_summary" {
 				continue
 			}
 			unknown = append(unknown, argument)

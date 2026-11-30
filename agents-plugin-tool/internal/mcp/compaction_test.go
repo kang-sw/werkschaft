@@ -250,7 +250,7 @@ func TestCompactionConfigTuneLiveReloadsRunningConversation(t *testing.T) {
 	backend.emit(wsagent.Event{Live: &wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tokens, Window: 100000}}})
 	lifecycleEventually(t, "compact sent at tuned threshold Y=55%", func() bool {
 		_, sends := backend.counts()
-		return len(sends) == 2 && strings.Contains(sends[1], "Call ws/compact directly with lead_summary")
+		return len(sends) == 2 && strings.Contains(sends[1], "Call ws/compact directly with summary")
 	})
 	if starts, _ := backend.counts(); starts != 1 {
 		t.Fatalf("conversation restarted on live reload: starts=%d, want 1", starts)
@@ -441,7 +441,7 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 		t.Fatalf("restore bundle still contains cleared key delete_me:\n%s", bundle)
 	}
 
-	// compactToolWithoutLeadSummary preserves agenda_updates and full compactTool fits cap.
+	// compactToolWithoutSummary preserves agenda_updates and full compactTool fits cap.
 	full := compactTool()
 	rawFull, err := json.Marshal(full)
 	if err != nil {
@@ -451,13 +451,20 @@ func TestCompactAgendaUpdatesBatchAndRestoreBundle(t *testing.T) {
 		t.Fatalf("compactTool() = %d bytes, exceeds cap %d", len(rawFull), toolSchemaByteCap)
 	}
 	t.Logf("compactTool() serialized size = %d bytes (cap %d)", len(rawFull), toolSchemaByteCap)
-	stripped := compactToolWithoutLeadSummary(full)
+	fullProps := full["inputSchema"].(map[string]any)["properties"].(map[string]any)
+	if _, hasSummary := fullProps["summary"]; !hasSummary {
+		t.Fatal("compactTool() missing summary")
+	}
+	if _, hasLegacy := fullProps["lead_summary"]; hasLegacy {
+		t.Fatal("compactTool() must not advertise lead_summary")
+	}
+	stripped := compactToolWithoutSummary(full)
 	props := stripped["inputSchema"].(map[string]any)["properties"].(map[string]any)
-	if _, hasLead := props["lead_summary"]; hasLead {
-		t.Fatal("compactToolWithoutLeadSummary did not strip lead_summary")
+	if _, hasSummary := props["summary"]; hasSummary {
+		t.Fatal("compactToolWithoutSummary did not strip summary")
 	}
 	if _, hasAgenda := props["agenda_updates"]; !hasAgenda {
-		t.Fatal("compactToolWithoutLeadSummary dropped agenda_updates")
+		t.Fatal("compactToolWithoutSummary dropped agenda_updates")
 	}
 }
 

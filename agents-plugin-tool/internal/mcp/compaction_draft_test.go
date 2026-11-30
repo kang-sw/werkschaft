@@ -54,7 +54,7 @@ func TestCompactLenientLeadSummaryWarnsInQueuedResponse(t *testing.T) {
 	if toolIsError(t, resp) || !strings.HasPrefix(text, "queued:") {
 		t.Fatalf("lenient call refused: %s", resp)
 	}
-	for _, sub := range []string{"lead_summary warnings:", "current_work is null", "next_step was not a string", "unknown key(s): bogus", "dropped 2"} {
+	for _, sub := range []string{"summary warnings:", "current_work is null", "next_step was not a string", "unknown key(s): bogus", "dropped 2"} {
 		if !strings.Contains(text, sub) {
 			t.Errorf("response missing %q: %s", sub, text)
 		}
@@ -348,7 +348,7 @@ func TestCompactCombinedLeadAndAgendaErrorsStillCacheValidFields(t *testing.T) {
 		"agenda_updates": badAgenda,
 	})
 	text := toolText(t, resp)
-	for _, sub := range []string{"current_work must be a string", "agenda_updates has 3 error(s)", "lead_summary warnings:", "unknown key(s): bogus", "cached in server memory"} {
+	for _, sub := range []string{"current_work must be a string", "agenda_updates has 3 error(s)", "summary warnings:", "unknown key(s): bogus", "cached in server memory"} {
 		if !toolIsError(t, resp) || !strings.Contains(text, sub) {
 			t.Errorf("combined error missing %q: %s", sub, text)
 		}

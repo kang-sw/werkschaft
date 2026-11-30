@@ -600,7 +600,7 @@ func TestCompactionAdvisoryTurnAtIdle(t *testing.T) {
 	h.holders.out(holder, turnLines("sess-1", "u1", "first")...)
 	eventually(t, "idle advisory", func() bool { return len(h.userInputs(holder)) == 2 })
 	got := h.userInputs(holder)
-	const advisory = "Context usage is 65000 tokens (65%); advisory point 60000 tokens (60%). Call ws/compact directly at a safe boundary with the carry-forward fields in lead_summary (and agenda_updates if your agenda needs updating)."
+	const advisory = "Context usage is 65000 tokens (65%); advisory point 60000 tokens (60%). Call ws/compact directly at a safe boundary with the carry-forward fields in summary (and agenda_updates if your agenda needs updating)."
 	if got[1] != advisory {
 		t.Fatalf("advisory turn = %q", got[1])
 	}
@@ -810,6 +810,7 @@ func TestCompactionWorkerAdvisoryIsInternal(t *testing.T) {
 	h, got := newHeldWorkerHarness(t)
 	reg := h.runner.opts.Backends[BackendClaude]
 	reg.NativeCompaction = fixtureCompaction()
+	reg.Lifecycle.NoWorkerCompactionSteer = true
 	h.runner.opts.Backends[BackendClaude] = reg
 	child, holder := spawnRecoveryWorker(t, h)
 	c := h.runner.conv(child.ID)
@@ -850,6 +851,7 @@ func TestCompactionWorkerAdvisoryPreservesHeldResult(t *testing.T) {
 	h, got := agentHarness(t, func(o *Options) {
 		reg := o.Backends[BackendClaude]
 		reg.NativeCompaction = &CompactionProtocol{WorkerCommand: true, Lifecycle: true}
+		reg.Lifecycle.NoWorkerCompactionSteer = true
 		o.Backends[BackendClaude] = reg
 	})
 	parent, _ := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent work", Tier: "large", Authority: "workdir-write"})
@@ -1612,8 +1614,14 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 		}
 		eventually(t, "worker native /compact dispatched", func() bool { return countCompactInputs(h.userInputs(holder)) == 1 })
 		compactBoundary(h, child.ID, holder)
-		if inputs := h.userInputs(holder); len(inputs) != 2 {
-			t.Fatalf("worker auto-hard compaction started spurious Continue turn: %q", inputs)
+		inputs := h.userInputs(holder)
+		for _, in := range inputs {
+			if strings.Contains(in, "Continue the work that was pending.") {
+				t.Fatalf("worker auto-hard compaction started spurious Continue turn: %q", inputs)
+			}
+		}
+		if len(inputs) != 3 || !strings.Contains(inputs[1], "Hard compaction threshold reached") || inputs[2] != "/compact" {
+			t.Fatalf("worker auto-hard inputs = %q, want [prompt, hard steer, /compact]", inputs)
 		}
 		eventually(t, "finished worker sleeps after auto-hard compaction", func() bool {
 			return h.record(child.ID).HolderID == ""
@@ -1687,8 +1695,14 @@ func TestCompactionWorkerAutoHardReportsBeforeCompactionAndArmsRestore(t *testin
 			c.do(func() { settled = !c.turn && !c.compacting && !c.compactCommand && c.cmpCount == 1 })
 			return settled
 		})
-		if inputs := h.userInputs(holder); len(inputs) != 2 {
-			t.Fatalf("auto-hard compaction opened unexpected Continue turn while grandchild open: %q", inputs)
+		inputs := h.userInputs(holder)
+		for _, in := range inputs {
+			if strings.Contains(in, "Continue the work that was pending.") {
+				t.Fatalf("auto-hard compaction opened unexpected Continue turn while grandchild open: %q", inputs)
+			}
+		}
+		if len(inputs) != 3 || !strings.Contains(inputs[1], "Hard compaction threshold reached") || inputs[2] != "/compact" {
+			t.Fatalf("auto-hard inputs while grandchild open = %q, want [prompt, hard steer, /compact]", inputs)
 		}
 		if rec := h.record(worker.ID); rec.HeldTurn == nil || rec.HeldTurn.Message != "held worker result" {
 			t.Fatalf("auto-hard compaction dropped held worker result: %+v", rec.HeldTurn)
