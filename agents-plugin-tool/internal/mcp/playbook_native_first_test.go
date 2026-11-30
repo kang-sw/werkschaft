@@ -148,7 +148,10 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	off, on, f := agyLeadConnections(t)
 
 	manual := connectionManual(t, on, f.hosted)
-	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine)
+	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine,
+		"Apply\n  `### Choosing a tier` to either spawn form.",
+		"If the exploration route calls for an external harness, explicitly select\n  an external fixed tier in either spawn form.",
+	)
 	assertLacks(t, "native-first manual", manual, daemonAgentExplore, "at the tier the question needs", "bindings", "{{")
 	offManual := connectionManual(t, off, f.hosted)
 	assertContains(t, "today's manual", offManual, todayExploreBullet, todaySpawnBullet, todayTierLine)

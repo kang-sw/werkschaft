@@ -12,14 +12,15 @@ Give the worker a scoped English question, checkout or search boundaries,
 and a read-only task. Collect the answer, cited evidence, gaps, and follow-ups.
 
 For hosted exploration through the workflow `agent.spawn` tool, use the
-packaged `explore` prompt and read-only authority. When the spawn schema
-supports inline playbook selection, select `explore` and leave the tier unset
-to adopt the configured small recommendation. Otherwise call the workflow
+packaged `explore` prompt and read-only authority. Select `explore` inline
+when the spawn schema supports it. Otherwise call the workflow
 `playbook.render` tool for `explore` in the worker's checkout and pass the
-returned path and tier to spawn. For broader work, request a medium render
-override or explicitly select `explore:medium` when the harness policy
-allows it. Use the same arguments per item when batch collection is available,
-or spawn each worker individually.
+returned path to spawn. If the exploration route calls for an external
+harness, explicitly select its fixed tier in either form. Otherwise pass the
+returned tier or leave the inline tier unset to adopt the configured small
+recommendation. For broader work, request a medium render override or
+explicitly select `explore:medium`. Use the same arguments per item when
+batch collection is available, or spawn each worker individually.
 
 ## Branches
 

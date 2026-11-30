@@ -84,7 +84,7 @@ func TestPlaybookPrintAgentlessManualKeepsNativeExploration(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertContains(t, "agentless manual", body, "the Explore agent")
-	assertLacks(t, "agentless manual", body, "/agent.spawn", "Hosted exploration defaults", "ws:full-only")
+	assertLacks(t, "agentless manual", body, "/agent.spawn", "an external fixed tier in either spawn form", "ws:full-only")
 }
 
 // ---------------------------------------------------------------------------

@@ -91,8 +91,9 @@ IDs, unique within the conversation so the user can cite any item:
 - When that route uses `{{.McpNamespace}}/agent.spawn`, use the packaged
   `explore` prompt with read-only authority. If the spawn schema supports
   inline playbook selection, select `explore` there. Otherwise render it with
-  `{{.McpNamespace}}/playbook.render` and use the returned prompt path and tier.
-  Render against the worker's checkout when it differs from yours.
+  `{{.McpNamespace}}/playbook.render` and use the returned prompt path.
+  Render against the worker's checkout when it differs from yours. Apply
+  `### Choosing a tier` to either spawn form.
 - For independent hosted questions, use `{{.McpNamespace}}/agent.spawn_batch`
   with collection when advertised, using the same spawn arguments per item.
   Use individual spawns when batch is unavailable.
@@ -110,11 +111,12 @@ naming a model.
 - A rendered playbook → the tier its render recommends, passed as returned;
   a role tier such as `ticket-worker:large` is valid there.
 <!-- ws:full-only:start -->
-- Hosted exploration defaults to the configured exploration route at small.
-  With inline selection, leave the tier unset to adopt that recommendation.
-  For broader exploration, render with `tier_override: "medium"` and pass through the
-  returned tier, or explicitly select `explore:medium` at spawn where the
-  harness policy allows it.
+- If the exploration route calls for an external harness, explicitly select
+  an external fixed tier in either spawn form. Otherwise use the configured
+  exploration route at small. Pass the returned tier in the rendered-path
+  form or omit the tier in the inline form. For broader exploration, render
+  with `tier_override: "medium"` and pass the returned tier, or explicitly
+  select `explore:medium` at spawn.
 <!-- ws:full-only:end -->
 - small: well-specified work with no design calls — mechanical edits,
   running and reading commands, lookups, straightforward investigation.
