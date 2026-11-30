@@ -72,7 +72,13 @@
   // machine), and a data-out link opens at all only there; the daemon checks
   // both again. The markup is the same for every viewer: entries render once
   // for all of them.
-  var lmenu = null, lmenuFrom = null;
+  var lmenu = null, lmenuFrom = null, linkEpoch = 0;
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    linkEpoch++;
+    closeLinkMenu(false);
+    // The shared whiteboard viewer runs outside this bundle's private scope.
+    if (window.WsWhiteboardViewer && window.WsWhiteboardViewer.reset) window.WsWhiteboardViewer.reset();
+  });
   function closeLinkMenu(refocus) {
     if (!lmenu) return;
     lmenu.parentNode.removeChild(lmenu);
@@ -325,9 +331,11 @@
   // the answer may be blocked; it is cut from this page before it goes to
   // the file, and closed when the route refuses.
   function openOutsideTab(abs) {
+    var epoch = linkEpoch;
     var w = window.open("", "_blank");
     if (w) w.opener = null;
     post("fs/outside", { path: abs }, function (ok, v) {
+      if (epoch !== linkEpoch) { if (w) w.close(); return; }
       var view = ok && v && typeof v.view === "string" && v.view.indexOf("/s/" + rid + "/fs/oview/") === 0 ? v.view : "";
       if (view && w) w.location.replace(view);
       else if (view) window.open(view, "_blank", "noopener");
@@ -361,6 +369,7 @@
   }
   function openLinkMenu(a, x, y) {
     closeLinkMenu(false);
+    var epoch = linkEpoch;
     var kind = a.getAttribute("data-wl"), href = a.getAttribute("href");
     var rel = a.getAttribute("data-rel"), abs = a.getAttribute("data-abs"), url = a.href;
     var sys = root.hasAttribute("data-sysopen"), out = a.hasAttribute("data-out");
@@ -400,7 +409,7 @@
       b.type = "button";
       b.setAttribute("role", "menuitem");
       b.textContent = it[0];
-      b.addEventListener("click", function (e) { e.stopPropagation(); closeLinkMenu(true); it[1](); });
+      b.addEventListener("click", function (e) { e.stopPropagation(); if (epoch !== linkEpoch) return; closeLinkMenu(true); it[1](); });
       m.appendChild(b);
     });
     doc.body.appendChild(m);
