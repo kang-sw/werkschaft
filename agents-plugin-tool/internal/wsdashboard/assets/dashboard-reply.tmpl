@@ -5,8 +5,7 @@
     {{$last := eq (len (slice $.ReplySegments $i)) 1 -}}
     <div class="msg fromlead streaming{{if gt $i 0}} is-cont{{end}}" data-live-seg="{{$i}}"{{if eq $i 0}} data-live-start="{{$.Reply.StartedAt}}"{{end}}>
       {{- if eq $i 0}}{{template "reply-header" $.Reply.StartedAt}}{{end -}}
-      <div class="bub md" data-live-h="{{replyBodyHash $html}}{{if and $last $.Reply.Truncated}}-trunc{{end}}">{{$html}}{{if $last}}{{if $.Reply.Truncated}} …{{end}}<span class="caret"></span>{{end}}</div>
-    </div>
+      <div class="bub md" data-live-h="{{replyBodyHash $html}}{{if and $last $.Reply.Truncated}}-trunc{{end}}">{{$html}}{{if $last}}{{if $.Reply.Truncated}} …{{end}}<span class="caret"></span>{{end}}</div></div>
   {{- end -}}
 {{end}}
 
