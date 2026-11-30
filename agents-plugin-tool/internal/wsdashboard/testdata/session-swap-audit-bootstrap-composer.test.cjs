@@ -1,0 +1,357 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { makeFakeDOM } = require('./audit-rows-fake-dom.cjs');
+const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const deferred = () => {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+};
+const response = (value, status = 200) => ({ ok: status < 400, status, json: async () => value, text: async () => JSON.stringify(value) });
+
+function harness() {
+  const dom = makeFakeDOM(), timers = new Map(), frames = new Map(), requests = [], observers = [];
+  const { El, rootEl, doc, convo, rEntries } = dom;
+  let seq = 0, writes = 0, layouts = 0;
+  El.prototype.remove = function () { if (this.parentNode) this.parentNode.removeChild(this); };
+  El.prototype.contains = function (el) { for (; el; el = el.parentNode) if (el === this) return true; return false; };
+  El.prototype.getBoundingClientRect = function () { layouts++; return { left: 50, top: 50, right: 650, bottom: 550, width: 600, height: 500 }; };
+  El.prototype.removeEventListener = function (type, fn) { this.listeners[type] = (this.listeners[type] || []).filter(f => f !== fn); };
+  const insert = El.prototype.insertBefore;
+  El.prototype.insertBefore = function (...args) { writes++; return insert.apply(this, args); };
+  doc.body = new El('body'); rootEl.appendChild(doc.body); doc.body.appendChild(convo);
+  doc.documentElement = rootEl; doc.activeElement = doc.body;
+  doc.querySelector = sel => rootEl.querySelector(sel);
+  doc.removeEventListener = El.prototype.removeEventListener;
+  const byId = doc.getElementById;
+  const live = new El('div'); live.id = 'r-convlive'; convo.appendChild(live);
+  doc.getElementById = id => id === 'r-convlive' ? live : byId(id);
+  class MutationObserver {
+    constructor(fn) { this.fn = fn; observers.push(this); }
+    observe() { this.active = true; }
+    disconnect() { this.active = false; }
+  }
+  const ctx = {
+    console, Promise, AbortController, WeakMap, WeakSet, Map, Set,
+    doc, root: rootEl, rid: 's1', hostedPage: true,
+    $: id => doc.getElementById(id),
+    q: (sel, base = doc.body) => {
+      if (sel.includes(':not([data-au-hydrated])')) return Array.from(base.querySelectorAll('.au-row[data-call]')).filter(el => !el.hasAttribute('data-au-hydrated'));
+      return base.querySelectorAll(sel);
+    },
+    region: name => name === 'entries' ? rEntries : name === 'convlive' ? live : null,
+    wsT: key => key, noteWarn: () => { ctx.warnings++; }, noteOk: () => { ctx.notices++; }, toast: () => { ctx.warnings++; },
+    warnings: 0, notices: 0, innerWidth: 1440, innerHeight: 900,
+    addEventListener() {}, MutationObserver,
+    CustomEvent: function (type, opts) { this.type = type; this.detail = opts && opts.detail; },
+    setTimeout: fn => { const id = ++seq; timers.set(id, fn); return id; }, clearTimeout: id => timers.delete(id),
+    requestAnimationFrame: fn => { const id = ++seq; frames.set(id, fn); return id; }, cancelAnimationFrame: id => frames.delete(id),
+    fetch: (url, options) => {
+      const result = deferred(); requests.push({ url, options, ...result }); return result.promise;
+    }
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const run = code => vm.runInContext(code, ctx);
+  run(source('dashboard-session-scope'));
+  const reset = () => run('sessionEpoch++; sessionDispose(); sessionRun(sessionResetHooks);');
+  const boot = rid => { ctx.rid = rid; rootEl.setAttribute('data-rid', rid); run('sessionRun(sessionBootHooks);'); };
+  const flush = map => { const jobs = [...map.values()]; map.clear(); jobs.forEach(fn => fn()); };
+  return { ...dom, ctx, run, reset, boot, timers, frames, requests, observers, live,
+    flushTimers: () => flush(timers), flushFrames: () => flush(frames), costs: () => ({ writes, layouts }) };
+}
+
+function auditHarness() {
+  const h = harness();
+  h.run(source('dashboard-audit-window') + '\n' + source('dashboard-audit'));
+  // The fixture supplies the DOM that innerHTML creates in a browser.
+  h.ctx.auBuildWindowDOM = win => {
+    win.el = h.doc.createElement('div'); win.el.className = 'au-win';
+    for (const cls of ['au-whd', 'au-resize', 'au-panel', 'au-sinp', 'au-scnt']) {
+      const el = h.doc.createElement('div'); el.className = cls; win.el.appendChild(el);
+    }
+  };
+  return h;
+}
+
+test('floating audit reset closes pinned windows, aborts reads and clears hydration, focus, scrims and timers', async () => {
+  const h = auditHarness(), c = h.ctx;
+  const win = c.auEnsureWindow('in'); win.pinned = true;
+  c.auFetchCallEnvelopes(win, 'input', 'output');
+  c.auHydratedSessions.s1 = { events: [{ id: 'secret' }] };
+  c.auHydrateTimer = c.setTimeout(() => assert.fail('old hydration timer'));
+  c.auMutDirty = true; c.auMutRaf = c.requestAnimationFrame(() => assert.fail('old mutation frame'));
+  const hd = win.el.querySelector('.au-whd');
+  hd.dispatchEvent({ type: 'pointerdown', button: 0, clientX: 0, clientY: 0, target: hd, preventDefault() {} });
+  assert.equal(h.doc.listeners.pointermove.length, 1);
+  h.reset(); h.reset(); h.boot('s2');
+  assert.equal(c.WsAudit.windows().length, 0);
+  assert.equal(win.el.isConnected, false);
+  assert.equal(h.doc.listeners.pointermove.length, 0);
+  assert.equal(c.auFocusedWin, null);
+  assert.equal(c.auScrimEl, null); assert.equal(c.auSheetBackEl, null);
+  assert.equal(h.rootEl.hasAttribute('data-au-darkroom'), false);
+  assert.equal(Object.keys(c.auHydratedSessions).length, 0);
+  assert.equal(h.timers.size + h.frames.size, 0);
+  assert.ok(h.requests.every(r => r.options.signal.aborted));
+  const costs = h.costs();
+  for (const req of h.requests) req.resolve(response({ id: 'input', in: 'OLD SECRET' }));
+  await tick();
+  assert.deepEqual(h.costs(), costs, 'late completions cause zero DOM writes or layout reads');
+  assert.equal(win.activeEnvelope, null); assert.equal(Object.keys(win.cache).length, 0);
+  const before = h.requests.length;
+  c.auFetchEnvelope(win, 'old'); c.auLoadCallIntoWindow(win, 'old');
+  assert.equal(h.requests.length, before, 'closed window cannot target the new rid');
+  const next = c.auEnsureWindow(); c.auFetchEnvelope(next, 'input');
+  assert.match(h.requests.at(-1).url, /^\/s\/s2\/audit\/event\/input/);
+});
+
+test('ordinary audit close disposes unpinned windows and aborts response bodies still being read', async () => {
+  const h = auditHarness(), c = h.ctx;
+  const pinned = c.auEnsureWindow(); pinned.pinned = true;
+  const win = c.auEnsureWindow('in');
+  c.auFetchEnvelope(win, 'event');
+  const req = h.requests[0], body = deferred();
+  req.resolve({ ok: true, json: () => body.promise }); await tick();
+  assert.equal(req.options.signal.aborted, false);
+  win.activeEnvelope = { id: 'event', kind: 'tool_call', in: 'old' }; win.search = 'old';
+  c.auSpansFor(win, win.activeEnvelope);
+  const spans = h.requests.at(-1);
+  c.auCloseUnpinned();
+  assert.equal(c.auWindows.length, 1); assert.equal(c.auWindows[0], pinned);
+  assert.ok(req.options.signal.aborted && spans.options.signal.aborted);
+  body.resolve({ id: 'event', in: 'OLD SECRET' }); spans.resolve(response({ matches: {} })); await tick();
+  assert.equal(win.activeEnvelope, null); assert.equal(Object.keys(win.cache).length, 0);
+  assert.equal(c.auRequests.size, 0);
+  h.reset(); assert.equal(c.auWindows.length, 0);
+});
+
+test('audit hydration rejects old pages and stale 410 retries even after returning to the same rid', async () => {
+  for (const status of [200, 410]) {
+    const h = auditHarness(), c = h.ctx;
+    const row = h.doc.createElement('div'); row.className = 'au-row'; row.setAttribute('data-call', 'call'); h.convo.appendChild(row);
+    const pending = c.auHydrateCalls(), req = h.requests.at(-1);
+    assert.match(req.url, /^\/s\/s1\/audit\/events/);
+    h.reset(); h.boot('s1');
+    req.resolve(response({ events: [{ id: 'old', call_id: 'call', kind: 'tool_call' }], end: true }, status));
+    await pending;
+    assert.equal(row.hasAttribute('data-au-hydrated'), false);
+    assert.equal(h.requests.length, 1, 'stale page cannot trigger another request');
+    assert.equal(Object.keys(c.auHydratedSessions).length, 0);
+  }
+});
+
+test('audit spans and range paging discard stale success and error completions', async () => {
+  for (const fail of [false, true]) {
+    const h = auditHarness(), c = h.ctx, win = c.auEnsureWindow('in');
+    const ev = { id: 'event', kind: 'tool_call', in: 'old', range: { in: { offset: 3 } } };
+    win.activeEnvelope = ev; win.search = 'old';
+    c.auSpansFor(win, ev);
+    const pending = c.auLoadMorePart(win, 'in', 3);
+    assert.ok(h.requests.every(r => r.url.startsWith('/s/s1/')));
+    h.reset(); h.boot('s2');
+    assert.ok(h.requests.every(r => r.options.signal.aborted));
+    for (const req of h.requests) {
+      if (fail) req.reject(new Error('late failure'));
+      else req.resolve(response({ matches: { in: { spans: [] } }, data: ' SECRET', next: 10, end: true }));
+    }
+    assert.equal(await pending, false); await tick();
+    assert.equal(ev.in, 'old'); assert.equal(win.spans, null);
+    assert.equal(c.warnings, 0);
+  }
+});
+
+function rowsHarness() {
+  const h = harness();
+  h.ctx.WsAudit = { syncSelection() {} };
+  h.run(source('dashboard-audit-plan') + '\n' + source('dashboard-audit-rows'));
+  return h;
+}
+
+test('inline audit rebinds rid, clears coverage, caches, failed jobs and queue without waiting for old requests', async () => {
+  const h = rowsHarness(), c = h.ctx;
+  await tick();
+  const old = h.requests[0]; assert.match(old.url, /^\/s\/s1\/audit\/events/);
+  const focused = h.doc.createElement('div'); focused.classList.add('au-cur');
+  c.auFocusedAuditEl = focused;
+  c.auEventsById.secret = { id: 'secret' };
+  c.auPreviewCache.set('call', ['SECRET']);
+  c.auCoveredSince = 'old'; c.auLatestAfter = 'old-cursor';
+  c.auOpenBelowDone = c.auUnboundedDone = c.auReset410Done = true;
+  c.auFailedJobs.push(() => assert.fail('old failed job'));
+  c.auScheduleReconcile();
+  h.reset();
+  assert.equal(c.auEpoch, 1); assert.equal(c.auRowsRid, '');
+  assert.equal(c.auCoveredSince, ''); assert.equal(c.auLatestAfter, '');
+  assert.equal(c.auOpenBelowDone || c.auUnboundedDone || c.auReset410Done, false);
+  assert.equal(c.auPreviewCache.size, 0); assert.equal(c.auFailedJobs.length, 0);
+  assert.equal(Object.keys(c.auEventsById).length, 0); assert.equal(h.frames.size + h.timers.size, 0);
+  assert.equal(focused.classList.contains('au-cur'), false);
+  h.boot('s2'); await tick();
+  const next = h.requests[1]; assert.match(next.url, /^\/s\/s2\/audit\/events/);
+  old.resolve(response({ events: [{ id: 'secret', kind: 'system' }], after: 'old-cursor', end: true }));
+  await tick();
+  assert.equal(Object.keys(c.auEventsById).length, 0);
+  assert.equal(c.auUnboundedDone, false, 'old completion cannot mark new fetch complete');
+  next.resolve(response({ events: [{ id: 'new', kind: 'system' }], after: 'new-cursor', end: true }));
+  await tick();
+  assert.equal(c.auEventsById.new.id, 'new'); assert.equal(c.auLatestAfter, 'new-cursor');
+  assert.equal(c.auUnboundedDone, true);
+});
+
+test('inline preview callbacks cannot clear or populate the new session pending state', async () => {
+  const h = rowsHarness(), c = h.ctx;
+  await tick();
+  h.requests[0].resolve(response({ events: [], end: true })); await tick();
+  const detail = h.doc.createElement('details'); detail.className = 'au-call-details'; detail.setAttribute('open', ''); detail.open = true;
+  const summary = h.doc.createElement('summary'); summary.className = 'au-row'; summary.setAttribute('data-call', 'call'); detail.appendChild(summary); h.convo.appendChild(detail);
+  c.auLoadPreview(detail); const old = h.requests.at(-1);
+  assert.ok(old.url.startsWith('/s/s1/'));
+  h.reset(); h.boot('s2');
+  c.auLoadPreview(detail); const next = h.requests.at(-1);
+  assert.ok(next.url.startsWith('/s/s2/'));
+  old.resolve(response({ call: { id: 'old', in_bytes: 3 }, events: [] })); await tick();
+  assert.equal(h.requests.filter(r => r.url.includes('/event/old')).length, 0);
+  assert.equal(c.auInlinePending.has(detail), true, 'old finally must not delete the new pending marker');
+  assert.equal(detail.hasAttribute('data-au-out-inflight'), true);
+  assert.equal(c.auPreviewCache.size, 0);
+  next.resolve(response({ call: null, events: [] })); await tick();
+  assert.equal(c.auInlinePending.has(detail), false);
+});
+
+function bootstrapHarness() {
+  const h = harness(), storage = new Map(), sent = [];
+  h.ctx.sessionStorage = { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) };
+  h.ctx.wsComposerRunCommand = command => sent.push(['command', h.ctx.rid, command]);
+  h.ctx.wsComposerSendPlain = text => sent.push(['plain', h.ctx.rid, text]);
+  h.run(source('dashboard-bootstrap-prompt'));
+  return { ...h, storage, sent };
+}
+
+test('bootstrap mute and card belong to their session, observers/timers reset and new boot checks again', async () => {
+  const h = bootstrapHarness(), c = h.ctx;
+  h.flushTimers(); h.requests[0].resolve(response({ show: true })); await tick();
+  const card = c.bpState.card; assert.ok(card.isConnected);
+  c.bpLater(); assert.equal(h.storage.get('wsBootstrapPrompt:s1'), '1');
+  h.reset(); h.boot('s2'); h.flushTimers();
+  assert.equal(card.isConnected, false); assert.equal(c.bpState.muted, false);
+  assert.equal(c.bpState.sending, false); assert.equal(c.bpState.answer, null);
+  assert.equal(h.observers.filter(o => o.active).length, 2, 'only current region observers remain');
+  h.requests.at(-1).resolve(response({ show: true })); await tick();
+  assert.ok(c.bpState.card.isConnected); assert.equal(h.storage.has('wsBootstrapPrompt:s2'), false);
+  h.reset(); h.boot('s1'); h.flushTimers();
+  assert.equal(c.bpState.card, null, 's1 stays muted on return');
+  assert.equal(h.requests.length, 2);
+});
+
+test('bootstrap check/start callbacks cannot send old commands or plain text after reset, including same-rid return', async () => {
+  for (const mode of ['command', 'message']) {
+    for (const returnRid of ['s2', 's1']) {
+      const h = bootstrapHarness(), c = h.ctx;
+      c.bpCheck(false); const check = h.requests.at(-1);
+      c.bpStart(); const start = h.requests.at(-1);
+      const staleTimer = [...h.timers.values()][0];
+      h.reset(); h.boot(returnRid);
+      const costs = h.costs();
+      const answer = { show: true, mode, command: 'lead-bootstrap', message: 'OLD BOOTSTRAP' };
+      check.resolve(response(answer)); start.resolve(response(answer)); staleTimer(); await tick();
+      assert.deepEqual(h.sent, []); assert.equal(h.storage.size, 0);
+      assert.equal(c.bpState.card, null); assert.equal(c.bpState.sending, false); assert.equal(c.bpState.busy, false);
+      assert.deepEqual(h.costs(), costs, 'stale check/start/timer perform no DOM work');
+      assert.equal(c.warnings, 0);
+      c.bpStart(); h.requests.at(-1).resolve(response(answer)); await tick();
+      assert.equal(h.sent.length, 1); assert.equal(h.sent[0][1], returnRid, 'current start still works');
+    }
+  }
+});
+
+test('bootstrap dismiss success and delayed refusal never mute, remove or warn in the next session', async () => {
+  for (const fail of [false, true]) {
+    const h = bootstrapHarness(), c = h.ctx;
+    c.bpDismiss(); const old = h.requests.at(-1);
+    const text = deferred();
+    old.resolve({ ok: !fail, status: 403, text: () => text.promise });
+    if (fail) await tick(); // Enter the delayed refusal-body path before swapping.
+    h.reset(); h.boot('s2');
+    c.bpShow(); const card = c.bpState.card;
+    text.resolve('late refusal'); await tick();
+    assert.equal(h.storage.size, 0); assert.equal(c.bpState.muted, false);
+    assert.equal(c.bpState.card, card); assert.equal(card.isConnected, true); assert.equal(c.warnings, 0);
+  }
+});
+
+test('cancelEntry pins old rid and refuses draft restoration, focus, and error UI after any reset', async () => {
+  for (const kind of ['success', 'refusal', 'transport']) {
+    for (const nextRid of ['s2', 's1']) {
+      const h = harness(), c = h.ctx, restored = [];
+      c.ctext = { value: 'NEW DRAFT', focus: () => assert.fail('stale cancel focused composer') };
+      c.CSS = { supports: () => true };
+      c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+      h.run(source('dashboard-composer-input'));
+      const delivery = source('dashboard-composer-delivery');
+      h.run(delivery.slice(delivery.indexOf('  function cancelEntry('), delivery.indexOf('  // outboxSync')));
+      c.cancelEntry('held-1', () => assert.fail('stale cancel ran failed UI'));
+      const req = h.requests[0]; assert.equal(req.url, '/s/s1/cancel');
+      const body = deferred();
+      if (kind !== 'transport') {
+        req.resolve({ ok: kind === 'success', status: 409, text: () => body.promise }); await tick();
+      }
+      h.reset(); h.boot(nextRid);
+      if (kind === 'transport') req.reject(new Error('late network failure'));
+      else body.resolve(JSON.stringify({ text: 'OLD SECRET', images: ['old.png'], mentions: [{ topic: 'old' }] }));
+      await tick();
+      assert.deepEqual(restored, []); assert.equal(c.ctext.value, 'NEW DRAFT');
+      assert.equal(c.warnings + c.notices, 0);
+    }
+  }
+});
+
+test('current-session cancel still restores held content and focuses the composer', async () => {
+  const h = harness(), c = h.ctx, restored = [];
+  let focuses = 0;
+  c.ctext = { focus: () => focuses++ }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  function cancelEntry('), delivery.indexOf('  // outboxSync')));
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'recover me' })); await tick();
+  assert.equal(restored[0][0].text, 'recover me'); assert.equal(focuses, 1); assert.equal(c.notices, 1);
+});
+
+test('locked mention reset clears note, composing state, popup, voice and frame before composer arrays reset', () => {
+  const h = harness(), c = h.ctx, calls = [];
+  c.inlineEditor = () => null; c.cchips = {}; c.cimgs = {}; c.imgs = [{ n: 1 }]; c.bselections = [{ images: [2] }];
+  c.renderImgs = () => calls.push('render');
+  c.dropImg = () => calls.push('drop'); c.release = () => calls.push('release');
+  c.WsBoardVirtual = { markExemptDirty: () => calls.push('frame') };
+  h.run(source('dashboard-composer-selections'));
+  const editor = h.doc.createElement('div'); h.doc.body.appendChild(editor);
+  const note = h.doc.createElement('textarea'); editor.appendChild(note); note.value = 'OLD SECRET';
+  note.wsInput = {
+    closePopups: () => calls.push('popups'), clearMarkdown: () => calls.push('markdown'),
+    setValue: v => { note.value = v; }, destroy: () => calls.push('voice/editor destroyed')
+  };
+  c.mbtn = editor; c.mnote = note; c.mimgs = h.doc.createElement('div');
+  c.mpend = { locked: true, rid: 's1', frame: {}, images: [1], ms: [{ topic: 'OLD', text: 'SECRET' }] };
+  c.mcomposing = true; c.mraf = c.requestAnimationFrame(() => assert.fail('old selection frame'));
+  const resetSource = source('dashboard-session-reset');
+  h.run(resetSource.slice(resetSource.indexOf('  function resetSession()'), resetSource.indexOf('  function resetSessionCommands()')));
+  c.resetSessionDoc = c.resetSessionCommands = c.resetSessionState = () => {};
+  c.resetSessionComposer = () => {
+    assert.equal(c.mpend, null); assert.equal(c.mnote, null); assert.equal(c.mcomposing, false);
+    assert.equal(note.value, ''); assert.equal(editor.isConnected, false);
+    if (c.imgs.length) assert.equal(calls.filter(s => s === 'release').length, 1);
+    c.imgs = []; c.bselections = [];
+  };
+  c.resetSession(); c.resetSession();
+  assert.equal(h.frames.size, 0); assert.equal(c.mraf, 0);
+  assert.equal(c.mbtn, null); assert.equal(c.mimgs, null);
+  assert.equal(calls.filter(s => s === 'voice/editor destroyed').length, 1);
+  assert.equal(calls.filter(s => s === 'release').length, 1);
+  assert.ok(calls.includes('popups')); assert.ok(calls.includes('frame'));
+});
