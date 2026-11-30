@@ -834,7 +834,7 @@ test('Option (a): folded .up-w-bstrip inside .up-w-top, compact SVG/donut sizes,
   pWo.close();
 
   // CSS assertions: wide-mode bidirectional stretch & scoped flex isolation.
-  const css = fs.readFileSync(path.join(__dirname, 'assets/usage.css'), 'utf8');
+  const css = readAssetSource('wsdashboard', 'usage.css');
   assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*stretch;/);
   assert.doesNotMatch(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-body-grid\s*\{[^}]*align-items:\s*start;/);
   assert.match(css, /\.usage-pop\[data-layout="wide"\]\s+\.up-grp1\s*>\s*\.up-rows\s*\{[^}]*flex:\s*1 1 auto;/);

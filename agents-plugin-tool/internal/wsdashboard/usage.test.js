@@ -120,7 +120,7 @@ test('unified 5H and 7D charts draw Mode A progress and switch to Mode B timelin
 
   // Toggle to Mode B (Timeline · Gantt) and assert place() is re-invoked, date labels and Gantt lanes exist.
   const placesBefore = placeCount();
-  const modeBtns = nodes(pop.el, '.up-as-opt');
+  const modeBtns = nodes(pop.el.querySelector('.up-axis-seg'), '.up-as-opt');
   assert.equal(modeBtns.length, 2);
   assert.equal(modeBtns[0].attributes['aria-selected'], 'true');
   modeBtns[1].emit('click');
@@ -395,7 +395,7 @@ test('handle redraw and sync preserve the sibling alert slot and Track 1 CSS rul
   assert.equal(env.button.children[0].className, 'usage-mini');
   assert.deepEqual(env.center.children, [env.button, env.alert]);
 
-  const css = fs.readFileSync(__dirname + '/assets/usage.css', 'utf8');
+  const css = readAssetSource('wsdashboard', 'usage.css');
   assert.match(css, /\.usage-mini \{ display: none;/);
   assert.match(css, /\.dwrap > \.top\.tu \.tcen > \.usage-toggle \{ width: var\(--toph, 36px\)/);
   assert.match(css, /\.shell-bottom\.bu \.usage-toggle \{ width: 24px;/);
@@ -980,7 +980,7 @@ test('sessions drawer requires positive liveness (excluding legacy parked rows),
   assert.equal(bodyAfterSSE.scrollTop, 144, 'scrollTop must survive SSE drawGroup1 redraw');
   pop.close();
 
-  const css = fs.readFileSync(__dirname + '/assets/usage.css', 'utf8');
+  const css = readAssetSource('wsdashboard', 'usage.css');
   assert.match(css, /\.up-sess-body\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;/);
   assert.ok(!css.includes(':has('), 'usage.css must never use :has()');
 });

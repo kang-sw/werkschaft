@@ -138,7 +138,6 @@
       if (!popover || !shown) return;
       cancelHoverRaf();
       cancelWerkRaf();
-      cancelTmRaf();
       lastHoverTarget = null;
       var now = Date.now();
       var scroll = popover.querySelector(".up-scroll");
@@ -147,6 +146,7 @@
       var col1 = popover.querySelector(".up-col1");
       var col2 = popover.querySelector(".up-col2");
       var seg = popover.querySelector(".up-axis-seg");
+      var tokenSeg = popover.querySelector(".up-token-seg");
       var legendBtn = popover.querySelector(".up-legend-btn");
       var legendBox = popover.querySelector(".up-legend");
       drawSync(now);
@@ -159,7 +159,9 @@
         popover.setAttribute("data-cols", "0");
         popover.setAttribute("data-layout", "empty");
         syncGroupTabBar(false);
+        clearTokenView();
         if (seg) seg.hidden = true;
+        if (tokenSeg) tokenSeg.hidden = true;
         if (legendBtn) legendBtn.hidden = true;
         if (legendBox) legendBox.hidden = true;
         if (scroll) scroll.hidden = true;
@@ -170,24 +172,31 @@
         place();
         return;
       }
+      var view = tokenViews.has(mode) ? mode : layout === "matrix-only" ? "matrix" : null;
       popover.setAttribute("data-cols", String(Math.max(1, activeGroupDefs().length)));
-      popover.setAttribute("data-layout", layout);
+      popover.setAttribute("data-layout", view ? "token" : layout);
       if (emptyBox) emptyBox.hidden = true;
       if (scroll) scroll.hidden = false;
       var isTabbed = layout === "tabbed";
-      syncGroupTabBar(isTabbed);
-      var g1Visible = layout === "wide" || layout === "single" || (isTabbed && werkGroupTab === "g1");
-      var g2Visible = layout === "wide" || layout === "single" || layout === "werk-only" || (isTabbed && werkGroupTab === "g2");
+      syncGroupTabBar(isTabbed && !view);
+      var g1Visible = !view && (layout === "wide" || layout === "single" || (isTabbed && werkGroupTab === "g1"));
+      var g2Visible = !view && (layout === "wide" || layout === "single" || layout === "werk-only" || (isTabbed && werkGroupTab === "g2"));
       if (col1) col1.hidden = !g1Visible;
       if (col2) col2.hidden = !g2Visible;
       if (bodyGrid) bodyGrid.hidden = !g1Visible && !g2Visible;
-      if (seg) seg.hidden = !g1Visible;
+      if (seg) seg.hidden = view ? layout === "matrix-only" : !g1Visible;
+      if (tokenSeg) tokenSeg.hidden = !view && !hasTokenMatrixData();
+      syncUsageMode(view || mode);
+      if (view) {
+        legendOpen = false;
+        if (legendBtn) legendBtn.setAttribute("aria-expanded", "false");
+      }
       if (legendBtn) legendBtn.hidden = !g1Visible;
       if (legendBox) legendBox.hidden = !g1Visible || !legendOpen;
       // Pill DOM nodes are rebuilt in drawGroup1, so mouseleave/blur on a replaced
       // pill will never fire and the previewed slot may have become active or gone.
       previewState = null;
-      var deferCharts = hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
+      var deferCharts = !view && hasResizeObserver && (popover.hidden || !(popover.clientWidth > 0));
       if (g1Visible) {
         if (!deferCharts) drawCharts(now);
         drawGroup1(now);
@@ -198,8 +207,12 @@
       if (g2Visible) {
         drawGroup2(now, deferCharts);
       }
-      drawTokenMatrix(now, deferCharts);
-      applyVisualState();
+      if (view) {
+        drawTokenView(view, now);
+      } else {
+        clearTokenView();
+        applyVisualState();
+      }
       place();
       armReset();
     }
@@ -334,15 +347,25 @@
         showTopBanner(t("switchFailed"), true);
       });
     }
-    function setMode(nextMode) {
-      if (nextMode !== "progress" && nextMode !== "timeline") return;
-      mode = nextMode;
-      if (!popover) return;
+    function syncUsageMode(selected) {
       queryAll(popover, "up-as-opt").forEach(function (btn) {
-        var on = getAttr(btn, "data-v") === mode;
+        var on = getAttr(btn, "data-v") === selected;
         toggleCls(btn, "is-on", on);
         btn.setAttribute("aria-selected", String(on));
       });
+    }
+    function setMode(nextMode) {
+      var isToken = tokenViews.has(nextMode);
+      if (!isToken && nextMode !== "progress" && nextMode !== "timeline") return;
+      var wasToken = tokenViews.has(mode);
+      mode = nextMode;
+      if (!popover || !shown) return;
+      if (isToken || wasToken || werkLastLayout === "matrix-only") {
+        drawPopover();
+        return;
+      }
+      syncUsageMode(mode);
+      if (popover.querySelector(".up-col1").hidden) return;
       drawCharts(Date.now());
       if (legendOpen) renderLegend();
       applyVisualState();
@@ -388,22 +411,26 @@
       sync.appendChild(el("span", "up-sync-t", t("syncOk")));
       hd.appendChild(sync);
 
-      var seg = el("div", "up-axis-seg");
-      seg.setAttribute("role", "tablist");
-      [["progress", "modeProgress"], ["timeline", "modeTimeline"]].forEach(function (cfg) {
-        var on = mode === cfg[0];
-        var b = el("button", "up-as-opt" + (on ? " is-on" : ""), t(cfg[1]));
-        b.type = "button";
-        b.setAttribute("role", "tab");
-        b.setAttribute("data-v", cfg[0]);
-        b.setAttribute("aria-selected", String(on));
-        b.addEventListener("click", function (ev) {
-          if (ev && ev.stopPropagation) ev.stopPropagation();
-          setMode(cfg[0]);
+      function makeModeGroup(cls, modes) {
+        var seg = el("div", cls);
+        seg.setAttribute("role", "tablist");
+        seg.hidden = true;
+        modes.forEach(function (cfg) {
+          var b = tmButton("up-as-opt", t(cfg[1]), function (ev) {
+            if (ev && ev.stopPropagation) ev.stopPropagation();
+            setMode(cfg[0]);
+          });
+          b.setAttribute("role", "tab");
+          b.setAttribute("data-v", cfg[0]);
+          b.setAttribute("aria-selected", "false");
+          seg.appendChild(b);
         });
-        seg.appendChild(b);
-      });
-      hd.appendChild(seg);
+        return seg;
+      }
+      hd.appendChild(makeModeGroup("up-axis-seg", [["progress", "modeProgress"], ["timeline", "modeTimeline"]]));
+      hd.appendChild(makeModeGroup("up-token-seg", Array.from(tokenViews, function (entry) {
+        return [entry[0], entry[1].label];
+      })));
       hd.appendChild(el("span", "up-rsp"));
 
       var refreshBtn = el("button", "up-ibtn up-refresh-btn");
@@ -428,6 +455,7 @@
       legendBtn.appendChild(svgIcon(HELP_PATH, "up-ic"));
       legendBtn.addEventListener("click", function (ev) {
         if (ev && ev.stopPropagation) ev.stopPropagation();
+        if (legendBtn.hidden) return;
         legendOpen = !legendOpen;
         legendBtn.setAttribute("aria-expanded", String(legendOpen));
         legendBox.hidden = !legendOpen;
@@ -503,7 +531,9 @@
       bodyGrid.appendChild(col1);
       bodyGrid.appendChild(col2);
       scroll.appendChild(bodyGrid);
-      scroll.appendChild(el("div", "up-tm"));
+      var tokenHost = el("div", "up-token-view");
+      tokenHost.hidden = true;
+      scroll.appendChild(tokenHost);
       box.appendChild(scroll);
 
       // Hover, focus, lock, and Esc delegation (zero SVG re-render, rAF-coalesced mouseover)
@@ -516,7 +546,7 @@
         if (k !== focusKey) setFocus(k);
       }
       box.addEventListener("mouseover", function (e) {
-        if (focusLocked || previewState) return;
+        if (col1.hidden || focusLocked || previewState) return;
         var tNode = e && e.target;
         if (tNode === lastHoverTarget) return;
         lastHoverTarget = tNode;
@@ -600,7 +630,7 @@
           if (firstPaint) {
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
             if (!col2.hidden) flushWerkCharts();
-            flushTokenMatrixCharts();
+            flushTokenView();
             place();
             return;
           }
@@ -609,7 +639,7 @@
             if (!shown) return;
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
             if (!col2.hidden) drawGroup2(Date.now(), false);
-            if (tmPeriodMode === "3h" && hasTokenMatrixData()) drawTokenMatrix(Date.now(), false);
+            flushTokenView();
             place();
           }, 60);
         }).observe(box);
@@ -622,7 +652,6 @@
           shown = true;
           cancelHoverRaf();
           cancelWerkRaf();
-          cancelTmRaf();
           lastHoverTarget = null;
           lastAppliedVisSig = null;
           lastPlacedW = 0;
@@ -632,8 +661,6 @@
           focusLocked = false;
           previewState = null;
           werkHoverModel = null;
-          tmPendingDraw = null;
-          tmSvgCache = null;
           drawPopover();
           refresh(true);
           if (switcherOn) fetchAccountStatus();
@@ -642,11 +669,9 @@
           shown = false;
           cancelHoverRaf();
           cancelWerkRaf();
-          cancelTmRaf();
+          clearTokenView();
           werkPendingDraw = null;
           werkHoverModel = null;
-          tmPendingDraw = null;
-          tmSvgCache = null;
           lastHoverTarget = null;
           chartCache = null;
           rowCache = null;
@@ -662,7 +687,11 @@
           previewState = null;
           clearFollowUps();
         },
-        focus: function () { box.focus(); },
+        focus: function () {
+          flushTokenView();
+          if (!tokenHost.hidden) place();
+          box.focus();
+        },
         back: function () {
           if (focusLocked) return unlockFocus();
           return false;
