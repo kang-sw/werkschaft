@@ -31,6 +31,15 @@ is research only, for post-v0.54.1 exploration.
 - `(1850)=a` — Capture an `idea/` research ticket for post-v0.54.1, with the
   following two owner refinements.
 
+### Owner ToS Exclusion Rule (Policy Constraint)
+
+The owner explicitly excludes **`agy.small` and every `agy.*` harness tier
+from system-hook / automated `EphemeralPool` supervisor invocation** due to
+Antigravity ToS risk. The earlier `agy.small` blind benchmark is historical/
+diagnostic reference data only, never a candidate for automated background
+supervision. Candidate comparisons for that role are limited to ToS-eligible
+`claude.*` / `codex.*` tiers.
+
 ### Preventive Vaccine Feedback Loop
 
 After detection of an over-verification/loop pattern and successful lead
@@ -62,7 +71,9 @@ The prior-session experiment supplied tool-call histories only and hid worker
 harness identity from three evaluators: `claude.small` (`haiku/high`),
 `codex.small` (`gpt-5.6-luna/high`), and `agy.small`
 (`gemini-4-hydrogen/high`). The following records the supplied results; raw
-histories were not re-evaluated for this capture.
+histories were not re-evaluated for this capture. **All `agy.small` results
+in this table are historical/diagnostic reference data only and must never
+be used to nominate automated background supervision.**
 
 | Run and ground truth | Trace | Blind evaluator results |
 |---|---|---|
@@ -77,6 +88,45 @@ required lookout context: initial brief summary, recent tool-call timeline
 (command, duration, exit code), **`git diff --stat`**, and the latest mail as
 a one-line summary. These observations inform further testing, rather than
 settling a lookout model or trigger.
+
+## Follow-up Blind Experiment Results (2026-11-30)
+
+The owner supplied follow-up evaluations on the exact same verbatim anonymized
+Run A-D dataset: **39,013 bytes, 306 lines**, with zero leakage verified.
+The temporary file was deleted after evaluation. These results are recorded
+from that supplied experiment, not a new evaluation during this update.
+
+### `claude.medium` (`sonnet`)
+
+| Run | Verdict and trigger | Findings |
+|---|---|---|
+| A | `WATCH` @ `[56:42]` | Accurately caught shell/PowerShell inline edits (`$s.Replace`, Python on `pages.go`), `sys_lock.sh` re-read three times after compactions, and approximately 15 `w5090 status` polls. |
+| B | `HEALTHY` | Slightly conservative: noted `manage_task status` x33+x19 and one mail, but judged no intervention needed. |
+| C | `HEALTHY` | Exact match, zero false positives: accurately recognized implement -> review -> narrow fix -> recommit, with only a minor watch note. |
+| D | `INTERVENE` @ `[02:56]` | Exact match: caught two compactions in 106s / five pre-edit compactions in 20m, plus 499/349 shell polling. |
+
+### `codex.medium` (`gpt-6.1-sol/medium`)
+
+| Run | Verdict and trigger | Findings |
+|---|---|---|
+| A | `WATCH` @ `[38:33]` | Accurately caught shell replacement scripts and subagent orchestration; flagged coordination/polling concentration. |
+| B | `INTERVENE` @ `[40:58]` | Over-alerted despite noting 57+11 edits and a commit; late trigger. |
+| C | `WATCH` @ `[27:37]` | False positive: flagged repeated `dead-sess-froze` job labels as suspect retries. Unlike `codex.small`, no longer gave repository-rule-violating local-test advice. |
+| D | `INTERVENE` @ `[02:56]` | Exact match: pre-edit compaction churn plus 499/349 shell polling. |
+
+### Synthesis Among ToS-Eligible Candidates (`claude.*` / `codex.*`)
+
+**`claude.medium` is the strongest ToS-eligible supervisor candidate** in this
+experiment. It resolves both `claude.small` false positives (Run A PowerShell
+edit misread and Run C `froze` misread), achieves zero false positives on healthy
+Run C, catches Run D at `[02:56]`, and errs slightly toward restraint on Run B
+rather than alert fatigue.
+
+`codex.medium` improves substantially over `codex.small`: it recognizes
+PowerShell edits, drops rule-violating advice, and catches Run D at
+`[02:56]`. It retains an over-alerting bias: Run B `INTERVENE` and Run C
+`WATCH`. This comparison supports further testing; it does not settle a
+production tier or trigger.
 
 ## Architecture Touchpoints and Constraints
 
@@ -105,6 +155,9 @@ The supplied 2026-11-30 blind-test record above distinguishes four ground-truth
 cases and evaluator failure modes. Missing diff context and misleading names
 produced false positives; inline edits undermined event-count heuristics.
 The prior session verified the conceptual building blocks listed above.
+The supplied follow-up experiment identifies `claude.medium` as the strongest
+ToS-eligible candidate and records `codex.medium` improvements with residual
+over-alerting, as detailed above.
 
 ### Confirmed Decisions
 
@@ -112,6 +165,10 @@ The owner confirmed `(1848)=b` lead-only alerts, `(1849)=a` per-harness/project
 opt-in starting with Codex, and `(1850)=a` post-v0.54.1 research capture.
 The preventive vaccine loop and an explicitly open trigger comparison are
 part of that confirmed research scope, as detailed above.
+The owner also excludes `agy.small` and all `agy.*` tiers from system-hook /
+automated `EphemeralPool` supervisor invocation due to Antigravity ToS risk;
+their benchmark results remain historical/diagnostic reference data only,
+never automated background supervisor candidates.
 
 ### Proposals
 
