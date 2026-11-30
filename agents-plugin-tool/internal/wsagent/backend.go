@@ -412,6 +412,10 @@ type Event struct {
 	// ToolBoundary accompanies the final result of a tool batch. Forced
 	// batch closures at turn end are displayed but carry no boundary.
 	ToolBoundary bool
+	boundary     compactBoundaryStamp
+	boundaryGate *compactBoundaryGate
+	toolStarted  bool
+	turnEnding   bool
 	// Seq is the holder record sequence of the line the event came from;
 	// 0 for the daemon's own child. Replay marks a line the runner already
 	// applied under an earlier daemon: it rebuilds state and writes
