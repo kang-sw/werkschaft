@@ -669,9 +669,14 @@
     }
   }
   // Private UI state only: no daemon protocol or persistence contract changes.
-  // shSettings also hands a frame the companion entry's float state, so a
-  // frame that (re)loads or comes back from the cache insets its composer.
-  function shSettings(ent) { shCompanionEntrySend(ent); shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion }); }
+  // shSettings also tells a frame the companion entry floats, so a frame that
+  // (re)loads mid-float insets its composer. Only while floating: a fresh
+  // document starts without the inset, and every float change already
+  // reaches each frame in shFrames (shCompanionEntryPlace), cached ones too.
+  function shSettings(ent) {
+    shSend(ent, "settings", { layout: layoutMode, input: inputMode, stageFill: typeof stageFill !== "undefined" && !!stageFill, extraMotion: typeof extraMotion === "undefined" ? true : !!extraMotion });
+    if (shCompanionFloat) shCompanionEntrySend(ent);
+  }
   function shReload() {
     if (!shOn) return;
     shOn.loaded = false;

@@ -105,6 +105,7 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
   const setFn = extractFunction(dashJS, "setStageFill");
   const toggleFn = extractFunction(dashJS, "toggleStageFill");
   const shSettingsFn = extractFunction(lifeJS, "shSettings");
+  const shEntrySendFn = extractFunction(lifeJS, "shCompanionEntrySend");
   const shHeadFn = extractFunction(lifeJS, "shHead");
 
   const store = new Map([["ws.dashboard.stageFill", "1"]]);
@@ -163,6 +164,8 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
     if (stageFill) root.setAttribute("data-stage-fill", "");
     ${setFn}
     ${toggleFn}
+    var shCompanionFloat = false;
+    ${shEntrySendFn}
     ${shSettingsFn}
     ${shHeadFn}
   `, sandbox);
@@ -205,6 +208,12 @@ test("stageFill: hydration, toggle persistence, storage sync, and frame/shell he
     kind: "settings",
     body: { layout: "auto", input: "enter", stageFill: true, extraMotion: false }
   });
+  assert.equal(sentToFrames.length, 1, "no companion-entry while the companion entry does not float");
+  // While the entry floats, the handshake also tells the frame to inset its composer.
+  sandbox.shCompanionFloat = true;
+  sandbox.shSettings(frameA);
+  assert.deepEqual(sentToFrames.slice(1).map(s => [s.kind, s.body.float]), [["settings", undefined], ["companion-entry", true]]);
+  sandbox.shCompanionFloat = false;
   sandbox.shHead({ head: { html: "", qs: "", pad: 0, top: 44, side: 0 } });
   assert.equal(topProps.get("--sh-stage-side"), "");
 
