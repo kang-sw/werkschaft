@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import tempfile
@@ -33,12 +34,27 @@ class BumpVersionTest(unittest.TestCase):
             with manual.open("a", encoding="utf-8") as out:
                 out.write("\nHistorical range: v0.51.2, 0.51.2-dev and 0.51.x.\n")
             subprocess.run(["sh", fixture / BUMP, "9.8.7"], check=True, capture_output=True)
+            for path, expected in (
+                ("agents-plugin-tool/cmd/ws-mcp/main.go", 'var version = "9.8.8-dev"'),
+                ("agents-plugin-tool/scripts/build-release-assets.sh", "version=9.8.8-dev"),
+                (".github/workflows/ws-mcp-release.yml", "9.8.8-dev"),
+                ("AGENTS.md", "ws@9.8.7"),
+            ):
+                self.assertIn(expected, (fixture / path).read_text(encoding="utf-8"))
+            for package in ("agents-plugin", "agents-plugin-wsflow"):
+                for manifest in (".codex-plugin/plugin.json", ".claude-plugin/plugin.json"):
+                    self.assertEqual(json.loads((fixture / package / manifest).read_text())["version"], "9.8.7")
+                runtime = json.loads((fixture / package / "runtime.json").read_text())
+                self.assertEqual(runtime["plugin_version"], "9.8.7")
+                self.assertEqual(runtime["release_tag"], "v9.8.7")
+                self.assertEqual(runtime["required_mcp"], ">=9.8.7-dev <9.9.0")
+                for section in ("tools", "commands"):
+                    self.assertTrue(all(v == runtime["required_mcp"] for v in runtime.get(section, {}).values()))
             text = manual.read_text(encoding="utf-8")
-            self.assertIn("because v0.51.2's file preview", text)
             self.assertIn("Historical range: v0.51.2, 0.51.2-dev and 0.51.x.", text)
             self.assertIn("for example `v9.8.7`", text)
-            self.assertIn("Development binaries such as `9.8.7-dev`", text)
-            self.assertIn("scripts/build-release-assets.sh 9.8.7-dev", text)
+            self.assertIn("Development binaries such as `9.8.8-dev`", text)
+            self.assertIn("scripts/build-release-assets.sh 9.8.8-dev", text)
 
 
 if __name__ == "__main__":

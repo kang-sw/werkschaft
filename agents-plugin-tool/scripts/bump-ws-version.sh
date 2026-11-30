@@ -40,11 +40,12 @@ match = re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", versi
 if not match:
     raise SystemExit(f"invalid version {version!r}; expected X.Y.Z")
 
-major, minor, _patch = (int(part) for part in match.groups())
-dev_version = f"{version}-dev"
+major, minor, patch = (int(part) for part in match.groups())
+dev_version = f"{major}.{minor}.{patch + 1}-dev"
 release_tag = f"v{version}"
 upper_bound = f"{major}.{minor + 1}.0"
-contract_range = f">={dev_version} <{upper_bound}"
+# The release itself must still satisfy the plugin runtime contract.
+contract_range = f">={version}-dev <{upper_bound}"
 compatible_glob = f"{major}.{minor}.*"
 
 

@@ -94,18 +94,13 @@ import (
 // is the same route for an HTML file the file view opens as a page in a tab
 // of its own (handleFile redirects to it), with the same containment,
 // policy, and checks and a capability of the same shape, which verifies on
-// its own route only (the MAC covers the route), and four differences:
+// its own route only (the MAC covers the route), and three differences:
 //
 //   - an image is served under the image route's policy, so an SVG runs no
 //     script even opened on its own;
 //   - an HTML file must be UTF-8 text without NUL bytes and at most
 //     fileViewMax, as the file view requires, and any other file at most
 //     fsViewAssetMax;
-//   - it refuses a dot-named path but serves a file git ignores
-//     (dotDenied): with no fetch, nosniff, and the route's own types, a
-//     page reads a file's bytes only as a script, a style sheet, or media
-//     (an image, a font, audio, video), and a paged document's folder is
-//     often ignored whole;
 //   - a document navigation (Sec-Fetch-Dest: document) with a capability
 //     that no longer verifies, a reload after the expiry or a daemon
 //     restart, is redirected to the file view of the same path, which mints

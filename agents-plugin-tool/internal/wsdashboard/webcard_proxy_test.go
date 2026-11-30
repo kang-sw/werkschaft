@@ -1153,3 +1153,63 @@ func TestWebCardDaemonCloseClosesItsListeners(t *testing.T) {
 		t.Errorf("frame after Daemon.Close = %v, want errWebClosed", err)
 	}
 }
+
+func TestWebCardRefusesCorruptGitIndex(t *testing.T) {
+	g, _ := newTestWebRegistry(t)
+	root := t.TempDir()
+	gitRun(t, root, "init", "-q")
+	webWrite(t, root, "site/index.html", "<html>page</html>")
+	e, _, err := g.registerDir(root, "site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := "http://127.0.0.1:" + strconv.Itoa(webPort(g, e.id))
+	webWrite(t, root, ".git/index", "corrupt index")
+	if outsideRepo(filepath.Join(root, "site")) {
+		t.Fatal("corrupt-index repository classified as outside repo")
+	}
+	if !webCardDenied(root, "site/index.html") {
+		t.Error("corrupt index allowed a web-card read")
+	}
+	var refusal *webRefusal
+	if _, _, err := g.registerDir(root, "site/index.html"); !errors.As(err, &refusal) {
+		t.Errorf("register with corrupt index = %v, want refusal", err)
+	}
+	if code, _, body := webGet(t, proxy+"/index.html", nil); code != http.StatusNotFound {
+		t.Errorf("GET with corrupt index = %d: %s", code, body)
+	}
+}
+
+func TestWebCardOutsideRepoServesOnlyNonDotPaths(t *testing.T) {
+	g, _ := newTestWebRegistry(t)
+	root := t.TempDir()
+	webWrite(t, root, "site/index.html", "<html>outside repo</html>")
+	webWrite(t, root, "site/app.js", "console.log('ok')")
+	for _, path := range []string{".env", ".hidden/key.txt", "nested/.secret"} {
+		webWrite(t, root, "site/"+path, "secret")
+	}
+	if !outsideRepo(filepath.Join(root, "site")) {
+		t.Fatal("fixture should be outside a repository")
+	}
+	e, _, err := g.registerDir(root, "site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := "http://127.0.0.1:" + strconv.Itoa(webPort(g, e.id))
+	for _, path := range []string{"index.html", "app.js"} {
+		if webCardDenied(root, "site/"+path) {
+			t.Errorf("non-repo file %s denied", path)
+		}
+		if code, _, body := webGet(t, proxy+"/"+path, nil); code != http.StatusOK {
+			t.Errorf("GET %s = %d: %s", path, code, body)
+		}
+	}
+	for _, path := range []string{".env", ".hidden/key.txt", "nested/.secret"} {
+		if !webCardDenied(root, "site/"+path) {
+			t.Errorf("dot path %s allowed", path)
+		}
+		if code, _, body := webGet(t, proxy+"/"+path, nil); code != http.StatusNotFound {
+			t.Errorf("GET %s = %d: %s", path, code, body)
+		}
+	}
+}
