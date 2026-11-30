@@ -424,6 +424,70 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
 });
 
+test('cold initial boot arms cancel restore before the first warm swap', async () => {
+  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
+  c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  c.location = { replace: () => {}, reload: () => {} }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.swapShown = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => { h.reset(); c.ctext.value = ''; };
+  c.applySwap = () => { c.rid = 's2'; h.boot('s2'); c.ctext.value = 'B draft'; };
+  const swap = source('dashboard-session-swap');
+  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  assert.equal(restored.length, 0, 'cold boot must disarm before the outgoing save');
+  outgoing.resolve(); await tick();
+  h.requests[1].resolve(response({ v: 1, kind: 'session', boot: { rid: 's2' }, regions: {}, slots: {} })); await tick(); await tick();
+  assert.equal(restored.length, 0); assert.equal(c.ctext.value, 'B draft');
+  h.reset(); c.rid = 's1'; c.ctext.value = ''; h.boot('s1'); await tick();
+  assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
+});
+
+test('failed fragment persists queued cancel before hard navigation', async () => {
+  const h = harness(), c = h.ctx, outgoing = deferred(), durable = new Map(), navigated = [];
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {};
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  c.wsPersistCancelRestores = () => {
+    const pending = c.wsPendingCancelRestores.get('s1');
+    if (pending) durable.set('s1', pending.map(row => row.text).join('\n\n'));
+    c.wsPendingCancelRestores.clear();
+    return Promise.resolve();
+  };
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
+  c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  c.location = { replace: path => { navigated.push(path); assert.equal(durable.get('s1'), 'cancelled A'); }, reload: () => {} };
+  c.shPost = () => {}; c.swapGen = 0; c.swapping = false; c.swapShown = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  const swap = source('dashboard-session-swap');
+  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  outgoing.resolve(); await tick();
+  h.requests[1].resolve(response({ kind: 'wrong' }, 409)); await tick(); await tick();
+  assert.deepEqual(navigated, ['/s/s2']);
+  assert.equal(durable.get('s1'), 'cancelled A');
+  assert.equal(c.wsPendingCancelRestores.size, 0);
+});
+
 test('aborted pre-reset swap restores A cancel queue before reload', async () => {
   const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };

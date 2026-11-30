@@ -1051,8 +1051,8 @@
     ctext.focus();
   }
   // Keep successful cancellations across swaps.
-  var pendingCancelRestores = new Map();
-  var cancelRestoreBooted;
+  var pendingCancelRestores = window.wsPendingCancelRestores = new Map();
+  var cancelRestoreBooted = true;
   if (typeof onSessionReset === "function") onSessionReset(function () { cancelRestoreBooted = false; });
   function flushCancelRestores() {
     var row = rid, epoch = composerInputEpoch;
@@ -1062,7 +1062,7 @@
       if (!pending) return;
       restoreHeld(pending);
       pendingCancelRestores.delete(row);
-      if (typeof saveDraft === "function") saveDraft();
+      if (typeof saveDraft === "function") return saveDraft();
     }
     return Promise.resolve(typeof draftReady === "undefined" ? null : draftReady).then(run, run);
   }
@@ -1087,9 +1087,6 @@
       ctext.focus();
     });
   }
-  // outboxSync drops the bubbles a render now shows (by id) or the session
-  // already received, and puts the rest back, in send order, after the
-  // held bubbles. Called after each convlive and entries swap.
   function outboxSync() {
     var shown = outbox.filter(function (m) { return m.acked; });
     if (!shown.length) return;
