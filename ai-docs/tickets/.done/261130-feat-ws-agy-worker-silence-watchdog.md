@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 8e9597068669311f
 sage-review-completeness-reviewed: 8e9597068669311f
+completed: 2026-11-30
 ---
 
 # Extend Hosted `agy` Silence Watchdog to Workers and Add 11-Minute Fallback Timer
@@ -113,3 +114,29 @@ Because non-ephemeral `agy` sessions (both hosted leads and spawned workers) lau
   - Manifest/parity/i18n/digest tests in `internal/mcp` and `internal/wspackage`; verify the unchanged-key T0 contract against baseline `e0f7fed10` and preserve zero-timeout terminal failure reporting without automatic retry.
 
 **Verification Boundary:** Run `go vet` and `go test -count=1 ./internal/wsagent/... ./internal/mcp/... ./internal/wsi18n/... ./internal/wspackage/...` plus `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` on remote `w5090` via `D:/sys_lock.sh remote w5090 run`.
+
+### Result (3d413c689) - 2026-11-30
+
+- Implementation range `8f7cc4f3b..a830c596a`. Hosted workers now use the short log-confirmed cutoff, with a fresh session log locator anchored at process launch. HTTP/2 frame tracing remains lead-only.
+- A separate 11-minute fallback covers active model waits, shares the existing interrupt/backoff/continue budget, and pauses for pending tools, approvals, and owned exec jobs. ACP activity and steering renew the deadline. Retry exhaustion reaches the parent as `TurnFailed`.
+- The two package manifests, all 11 locale tables, and the regenerated description digest describe the new coverage. The existing config reader, writer, and dashboard scopes match `e0f7fed10` byte for byte. Manifest keys, types, and defaults also match that baseline, including the wsflow default of `0` (T0).
+- The lite review identified late worker log initialization and missing tool-only pause coverage. Both were fixed in `099040b72`. The full run exposed a stale timer expectation in the reattach test, updated in `a830c596a`.
+
+The lead authorized macOS verification in place of `w5090`. Passing commands from `agents-plugin-tool/` unless indicated otherwise:
+
+- `go build ./internal/wsagent/... ./internal/mcp/... ./internal/wsi18n/... ./internal/wspackage/...`
+- `go vet ./internal/wsagent/... ./internal/mcp/... ./internal/wsi18n/... ./internal/wspackage/...`, also with `GOOS=windows`.
+- `go test -count=1 ./internal/wsagent -run '^TestAgy'`
+- `go test -race -count=1 ./internal/wsagent -run 'TestAgy(StallCutoff|Fallback|WorkerFallback)'`
+- `go test -count=2 ./internal/wsagent -run 'TestAgy(StallCutoffWorkerUsesItsOwnLog|Fallback|WorkerFallback)'`
+- `go test -race -count=2 ./internal/wsagent -run 'TestAgy(WorkerReattach|StallCutoffWorkerUsesItsOwnLog|Fallback|WorkerFallback)'`
+- `go test -count=1 ./internal/mcp -run 'Settings|Manifest|Agy'`
+- `WS_REGEN_SETTINGS_DESCRIPTION_DIGESTS=1 go test -count=1 ./internal/mcp -run '^TestSettingsDescriptionsMatchTheLocaleReviewFixture$'`
+- `go test -count=5 ./internal/wsagent -run '^TestACPDeadLiveFailureAfterReplayKeepsBufferedEvidence$'` passed on the implementation and starting commits.
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check` and `git diff --check 8f7cc4f3b..HEAD` from the repository root. Manifest/locale parity, source size limits, and zero CSS `:has(` additions were also verified.
+
+Full-suite exceptions accepted by the lead:
+
+- `go test -count=1 ./internal/wsagent/... ./internal/mcp/... ./internal/wsi18n/... ./internal/wspackage/...` passed `wsi18n` and `wspackage`. The `wsagent` and `mcp` packages reached the default ten-minute timeout.
+- The 20-minute-timeout retry completed `wsagent` with two recurring account-slot failures, `TestUnparkPreKickBarrierAdoptsDistinctSwitch` and `TestReviewFinding4_QueuedSlotAfterFailoverStagingPreferredOrPreserved`. Both reproduced with the same assertions on `8f7cc4f3b`. The first run’s `TestCompactionRestoreBundleLeadAndChildFreshExactlyOnce` child failure also reproduced there.
+- The retry’s one-off ACP replay test timeout did not recur in the isolated five-run checks. The running `mcp` retry was stopped after `wsagent` repeated the baseline failures. The lead accepted the known full MCP suite timeout and the passing focused checks for closure.

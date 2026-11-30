@@ -417,38 +417,51 @@ func TestAgyStallCutoffMonitorHeaderAloneNeverCuts(t *testing.T) {
 	}
 }
 
-// Hosted agy workers get neither the log-confirmed cutoff nor the frame
-// trace, whatever the settings say.
-func TestAgyStallCutoffWorkerOptsOut(t *testing.T) {
+func TestAgyStallCutoffWorkerUsesItsOwnLog(t *testing.T) {
 	setLookPath(t, func(file string) (string, error) { return file, nil })
 	h, timers, _ := agyWatchdogHarnessWithSilence(t, "45", "3", false)
+	h.runner.Close()
+	h.config.Now = time.Now
+	h.config.AgyLogDir = t.TempDir()
 	resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)
 	for _, item := range []string{wsconfig.ItemAgyStallLogCheck, wsconfig.ItemAgyHTTP2FrameTrace} {
 		if err := resolver.Set(item, "true", wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	id, _ := startAgyWatchdogTurn(t, h, false)
+	h.start()
+	id, proc := startAgyWatchdogTurn(t, h, false)
 	c := h.runner.conv(id)
-	var lead, armed, logCheck bool
-	var timeout time.Duration
-	var trace string
-	c.do(func() {
-		lead, armed, timeout = c.rec.Lead, c.modelWaitArmed, c.modelWaitTimeout
-		logCheck, trace = c.modelWaitLogCheck, c.agyFrameTrace
+	var boundary time.Time
+	c.doT(t, func(failf func(string, ...any)) {
+		if c.rec.Lead || !c.modelWaitLogCheck || c.agyFrameTrace != "" || c.modelWaitC == nil {
+			failf("worker settings: lead=%v logCheck=%v trace=%q short=%v", c.rec.Lead, c.modelWaitLogCheck, c.agyFrameTrace, c.modelWaitC != nil)
+		}
+		if c.agyLog == nil || c.agyLog.since.After(c.modelWaitBoundary) {
+			failf("worker log state was not initialized at startup: %+v", c.agyLog)
+		}
+		boundary = c.modelWaitBoundary
+		c.update(func(rec *Record) { rec.SessionID = "worker-a" })
 	})
-	if lead {
-		t.Fatal("the watchdog harness conversation is a lead")
+	for _, session := range []string{"worker-a", "worker-b"} {
+		log := agyGlogStart(boundary.Add(-time.Minute), 1) +
+			agyGlogHeader(boundary.Add(-50*time.Second), 5) +
+			agyGlogRequest(boundary, 2, "session/prompt") +
+			agyGlogUserMessage(boundary, 2, session)
+		if session == "worker-b" {
+			log += agyGlogHeader(boundary.Add(time.Second), 9)
+		}
+		path := filepath.Join(h.config.AgyLogDir, "acp-worker-"+session+".log")
+		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		mod := time.Now()
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if !armed || timeout != stallTimeout {
-		t.Fatalf("worker model wait: armed=%v timeout=%v", armed, timeout)
-	}
-	if logCheck || trace != "" {
-		t.Fatalf("worker got the cutoff (%v) or the trace (%q)", logCheck, trace)
-	}
-	if started, _ := timers.counts(); started != 0 {
-		t.Fatalf("a worker started %d silence timers", started)
-	}
+	fireWatchdog(t, timers, 0)
+	eventually(t, "worker interrupted on its headerless request", func() bool { return procInterrupts(proc) == 1 })
 }
 
 func TestAgyStallCutoffMainHeaderReArmsWithoutRetry(t *testing.T) {
@@ -665,18 +678,15 @@ func TestAgyStallCutoffPendingToolAndApprovalPause(t *testing.T) {
 	}
 }
 
-func TestAgyStallCutoffOffKeepsInBandOnly(t *testing.T) {
+func TestAgyStallCutoffOffKeepsFallback(t *testing.T) {
 	r := newStallRig(t, 45, 3, map[string]string{wsconfig.ItemAgyStallLogCheck: "false"})
 	r.baseLog()
 	if r.silenceTimers() != 0 || r.armed() {
 		t.Fatalf("agy.stall_log_check=false started %d silence timers", r.silenceTimers())
 	}
-	c := r.conv()
-	var armed bool
-	var timeout time.Duration
-	c.do(func() { armed, timeout = c.modelWaitArmed, c.modelWaitTimeout })
-	if !armed || timeout != stallTimeout {
-		t.Fatalf("in-band recovery must stay armed: armed=%v timeout=%v", armed, timeout)
+	r.advanceSilence(modelNativeIdleRetryFallback, 1)
+	if got := r.cancels(); got != 1 {
+		t.Fatalf("fallback sent %d cancels, want 1", got)
 	}
 }
 

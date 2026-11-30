@@ -239,14 +239,17 @@ func (r *Runner) ExecJobsChanged() {
 	r.execReconsider(changed)
 }
 
-// execReconsider has each conversation of ids reconsider its held report
-// and its sleep, and wakes its spawn parents up to the root lead.
+// execReconsider wakes affected conversations to reconsider held reports,
+// sleep and watchdog guards, and wakes their spawn parents.
 func (r *Runner) execReconsider(ids map[string]bool) {
 	for id := range ids {
 		c := r.resident(id)
 		var parent *ParentRef
 		if c != nil {
 			r.releaseLater(id)
+			// Exec start and finish can share one wake. Invalidate the old
+			// deadline even if the loop next sees zero running jobs.
+			c.modelWaitExecChanged.Store(true)
 			select {
 			case c.spawnC <- struct{}{}:
 			default:
