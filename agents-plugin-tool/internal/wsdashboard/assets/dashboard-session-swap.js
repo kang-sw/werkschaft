@@ -58,33 +58,38 @@
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     var gen = ++swapGen;
-    if (m.rid) swapReset = false;
+    function leave(navigate) {
+      if (typeof cancelRestoreBooted !== "undefined") cancelRestoreBooted = false;
+      var timer;
+      var saved = Promise.resolve().then(function () {
+        var writes = [];
+        if (typeof wsPersistCancelRestores === "function") writes.push(wsPersistCancelRestores());
+        if (!swapReset && typeof saveDraft === "function") writes.push(saveDraft());
+        return Promise.allSettled(writes);
+      });
+      return Promise.race([saved.catch(function () {}), new Promise(function (resolve) {
+        timer = setTimeout(resolve, 1500);
+      })]).then(function () {
+        clearTimeout(timer);
+        if (gen === swapGen) navigate();
+      });
+    }
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
       if (swapping) {
-        var restore = null;
-        if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
-          cancelRestoreBooted = true;
-        }
         swapping = false;
         if (typeof agClearLoading === "function") agClearLoading();
-        if (typeof flushCancelRestores === "function") restore = flushCancelRestores();
-        Promise.resolve(restore).then(function () { location.reload(); }, function () { location.reload(); });
+        return leave(function () { location.reload(); });
       }
       return;
     }
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
       if (gen !== swapGen) return;
-      if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
-        cancelRestoreBooted = true;
-        if (typeof flushCancelRestores === "function") flushCancelRestores();
-      }
       swapping = false;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
-      var persist = typeof wsPersistCancelRestores === "function" ? wsPersistCancelRestores() : null;
-      return Promise.resolve(persist).then(function () { location.replace(src); }, function () { location.replace(src); });
+      return leave(function () { location.replace(src); });
     }
     if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
     swapping = true;
@@ -117,6 +122,7 @@
       if (!a || a.v !== 1 || a.kind !== root.getAttribute("data-kind") || !a.boot || a.boot.rid !== m.rid) throw new Error("fragment");
       history.replaceState(history.state, "", src);
       applySwap(a);
+      swapReset = false;
       swapping = false;
       if (resync) resync();
       shPost("swapped", { ok: true, rid: m.rid });
