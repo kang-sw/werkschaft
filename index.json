@@ -477,6 +477,9 @@
     "261130-feat-ws-agent-spawn-inline-playbook": {
       "registered_at": "2026-11-30T06:37:00Z"
     },
+    "261130-feat-ws-companion-puppeteer-opt-in-override-layers": {
+      "registered_at": "2026-11-30T07:12:06Z"
+    },
     "261130-refactor-drop-ws-plugin-unify-wsflow": {
       "registered_at": "2026-11-30T06:42:08Z"
     }
