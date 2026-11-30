@@ -1,0 +1,66 @@
+package wsdashboard
+
+import (
+	"encoding/json"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestCompanionClipV2ValidationConformance(t *testing.T) {
+	raw, err := os.ReadFile("testdata/companion-clip-v2-conformance.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corpus struct {
+		Standalone []struct {
+			Name       string
+			JSON       string
+			Key        string
+			Error      string
+			Refs       []string
+			PadToBytes int
+		}
+	}
+	if err := json.Unmarshal(raw, &corpus); err != nil {
+		t.Fatal(err)
+	}
+	if len(corpus.Standalone) == 0 {
+		t.Fatal("no standalone conformance cases")
+	}
+	for _, fixture := range corpus.Standalone {
+		t.Run(fixture.Name, func(t *testing.T) {
+			data := fixture.JSON
+			if fixture.PadToBytes != 0 {
+				if len(data) > fixture.PadToBytes {
+					t.Fatal("fixture already exceeds its padding target")
+				}
+				data += strings.Repeat(" ", fixture.PadToBytes-len(data))
+			}
+			refs, err := validateCompanionClipV2([]byte(data), fixture.Key)
+			if fixture.Error != "" {
+				if err == nil || !strings.Contains(err.Error(), fixture.Error) {
+					t.Fatalf("error = %v, want %q", err, fixture.Error)
+				}
+				if len(refs) != 0 {
+					t.Fatalf("invalid clip returned blend references %q", refs)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(refs, fixture.Refs) {
+				t.Fatalf("blend references = %q, want %q", refs, fixture.Refs)
+			}
+		})
+	}
+}
+
+func TestCompanionClipV2ValidationRejectsInvalidUTF8(t *testing.T) {
+	data := []byte("{\"schema\":\"ws-companion-clip/v2\",\"key\":\"walk\",\"steps\":[[\"mark\",\"\xff\"]]}")
+	if _, err := validateCompanionClipV2(data, ""); err == nil || !strings.Contains(err.Error(), "UTF-8") {
+		t.Fatalf("error = %v, want UTF-8 error", err)
+	}
+}

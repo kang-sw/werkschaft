@@ -5,6 +5,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 39f8b4308cd5a749
 sage-review-completeness-reviewed: 39f8b4308cd5a749
+completed: 2026-12-01
 ---
 
 # Companion VRM clip/v2.1 Schema, Go T0 Storage/Loader, Unified Evaluator & Built-in Motion Porting
@@ -241,6 +242,26 @@ Every live dashboard tick and Rig Studio preview tick evaluates the same pipelin
   - Go tests pass all golden conformance fixtures, pinned-open path-traversal checks, transitive-closure/cycle/fan-out checks, `If-Match` on-disk drift 409 checks, T0 downgrade-edit-return tests (v1 PUT/DELETE leaves `clips-v2/` bytes untouched; a v1-style `actions` rewrite keeps the `clips_v2` key byte-for-byte), cross-namespace key-collision 409s (v2 PUT, v1 PUT, and v1 `import-vrma`) and v2-wins load with a `ClipWarning`, and a same-ID install refusal test for a pack whose only authored content is `clips-v2/`.
   - `GOOS=windows go vet ./...` passes cleanly.
 
+### Result (688dc4899) - 2026-12-01
+
+- Added the pure Go v2.1 validator and shared corpus in `69c428bfe` with 102 standalone and 12 closure cases. The Go loader serves revision-pinned pack clips from `clips-v2/` and embeds the first shared asset, `std:hand/open`.
+- Added version-isolated GET/HEAD, PUT and DELETE routes, v2 metadata in `clips_v2`, cross-namespace collision checks, v2-first catalog and dependency resolution, and the same-ID install guard. PUT accepts `{clip?, entry}` with `If-Match`. Static library GET serves the same embedded bytes the closure loader validates.
+- Recorded T0 in release-compatibility scenario 33. A cold pack scan probes the new directory once and warm clip GETs serve memory. Legacy catalog rewrites preserve the raw `clips_v2` value and legacy clips remain recoverable after removal of a shadowing v2 clip.
+- Fixed all three lite review findings in `a17799c5e`. Writes validate dependency bytes covered by the published revision, preserve unchanged clip files during rollback, and restore the previous file mode when rolling back a changed clip. Added fault-injection and concurrent-writer coverage.
+- `go test ./internal/wsdashboard -run 'TestCompanion(Clip|Pack)' -count=1` and `GOOS=windows go vet ./...` passed. The full `go test ./internal/wsdashboard/... -count=1` run (`exec_reentry-sullen-decompose`) failed the following same 12 tests reproduced at the untouched base `423182235` (`exec_radiantly-pesticide-evict`). The lead accepted the base comparison for this phase.
+  - `TestBoardExportHandoffContracts`
+  - `TestCSSClassesDoNotCollideAcrossModules`
+  - `TestDesktopPathClickOpensMenuAndModifiedClickPreviews`
+  - `TestFilesExplorerInstances`
+  - `TestFreshSessionLoadClient`
+  - `TestGalleryLayoutModes`
+  - `TestGalleryModel`
+  - `TestLinkMenuOpensWithSystem`
+  - `TestOutsideLinkClickPath`
+  - `TestToolbarFloatingGeometry`
+  - `TestUserCommandClientSuites`
+  - `TestWideExplorerRouting`
+
 ### Phase 2: Shared `clip/v2` Compiler, Uniform Value Graph Evaluator, 5-Slot Layer Stack Mixer & `v1 -> v2` Adapter
 
 - **Goal**: Build the modular TypeScript `ws-companion-clip/v2` engine shared by live Dashboard and Rig Studio, passing the identical golden conformance corpus and providing deterministic O(log N) evaluation, dual-clock loops, 5-slot L0..L4(`L3a`/`L3b`/`L3c`) mixing, and lossless `v1 -> v2` adaptation.
@@ -255,6 +276,16 @@ Every live dashboard tick and Rig Studio preview tick evaluates the same pipelin
   - Node unit tests pass the shared golden conformance corpus identically to Go and cover dual-clock loop/interrupt, `(1860)` marks (a loop-body mark fires once per cycle, a `tOut` mark never fires on wrap and fires exactly once on release), `osc` dynamic-`hz` phase continuity vs scrub determinism, `L1` touched-mask & internal `add` -> `L2` routing, `L3a`/`L3b`/`L3c` topo-sort (chin-rest + gaze, 2-hand prop handoff, `ik_off` + `prop hide`), mirroring, VRM 0.x/1.0 conjugation, `v1 -> v2` parity, fan-out caps, and a runtime non-finite expression (e.g. `sig`-driven overflow) holding the channel's last finite sample instead of snapping to the origin.
   - Frontend build succeeds, the Companion VRM bundler's vendor gzip budgets still hold (`<= 300 KiB` dashboard / `<= 360 KiB` Rig Studio, `agents-plugin-tool/scripts/build-companion-vrm-runtime.mjs#L26-L27`, `agents-plugin-tool/scripts/build-companion-vrm-runtime.mjs#L126-L128`), and the new Node budget test keeps each surface's generated clip/v2 engine payload `<= 64 KiB` gzip (`(1867)`).
 
+### Result (3b516895e) - 2026-12-01
+
+The shared TypeScript engine compiles both bundled and pack-local v2 closures and adapts v1 clips in memory. It ships as one lazy generated module through an authenticated content-addressed route used by both surfaces. Standalone validator and v1 sampler commits are `054341baf` and `ae141589a`.
+
+Lite review fixes landed in `39191a1d8`. The mixer preflights stage dependencies before committing the pose and can derive a handoff grip on the first scrub frame. Override replacement pairs share one weighted contribution. Prop visibility carries forward as authored and release samples the loop body at the release boundary. Effective IK contributions determine arm ownership. Derived clocks saturate at the safe-integer horizon with up to 256 mark callbacks per evaluation. The player drops its outgoing slot when the combined expanded closures exceed 32 and preserves the classic v1 early-stop fade.
+
+- `npm run verify` passed 145 tests, including all 102 shared standalone and 12 closure cases and the review regressions. `npm run build` built three frontend entries. The focused Go asset, route, and embedding suite passed with `WS_REQUIRE_FRONTEND_BUILD=1`.
+- The full dashboard Node suite with `env -u WS_PLAYWRIGHT_MODULE` passed 646 of 650 tests. All four failures reproduced on untouched base `423182235`: “cards toolbar scrolls coalesce, reuse scroller, and read before writing”, “#2 overview filter avoids duplicate relayout and cards countTopics guards redundant DOM writes and fitToolbar probes”, “cards.js floatToolbar ignores #bcol scroll events outside Overview and updates when overview toggles”, and “dashboard-voice.css uses tonal tokens, compositor-only animations, multi-line #cvox-cap fallback, and zero :has()”.
+- Engine gzip gates measured 22,617 B on each surface under the 64 KiB caps. Vendor rebuild measured 248,108 B for Dashboard and 257,443 B for Rig Studio under the 300 and 360 KiB caps.
+
 ### Phase 3: Bundled `std` Asset Library, Built-in Motion Porting, Live Runtime Wiring & Rig Studio Non-Destructive Guard
 
 - **Goal**: Author the bundled `std` clip/v2 asset library, port built-in Companion motions and previously empty gesture IDs onto `clip/v2`, wire the live Dashboard VRM runtime to the unified evaluator/mixer, and protect v2 clips from destructive edits in existing Rig Studio until Child #2's UI redesign lands.
@@ -268,3 +299,14 @@ Every live dashboard tick and Rig Studio preview tick evaluates the same pipelin
   - Full Node suite (`env -u WS_PLAYWRIGHT_MODULE`) passes with zero regressions; vendor bundle gzip stays `<= 300 KiB` (dashboard) / `<= 360 KiB` (Rig Studio) and each surface's clip/v2 engine payload stays `<= 64 KiB` gzip (`(1867)`).
   - A Studio test opens a v2 clip, asserts the read-only notice, asserts no PUT/DELETE is issued for it, and asserts a v1 save leaves `clips-v2/` bytes and the `clips_v2` key unchanged (`(1861)`).
   - Real-VRM Playwright visual QA on VRM 1.0 (`AvatarSample_M2.vrm`, `ws-vrm-boy.vrm`) and VRM 0.x (`6493143135142452442.vrm`) verifies idle, `wave`, `phone_check`, `coffee`, `headrub`, legacy v1 clip playback, and Rig Studio v2 preview with zero console/page errors and visually verified screenshots.
+
+### Result (2526f19c1) - 2026-12-01
+
+Dashboard and Rig Studio use the shared evaluator for v2 and adapted v1 clips. The bundled library adds 19 validated assets, including 10 built-in motions. Rig Studio previews v2 read-only and keeps v2 clip bytes and catalog entries intact when saving v1. The rigging manual documents the T0 namespace and revision-pinned routes.
+
+Live playback uses the current chest transform and the authored anchor basis on both VRM versions. The Phase 3 lite review fixes in `8c1ac5433` preserve exclusive VRMA playback, reuse the native desk solvers, keep Studio gaze deterministic when scrubbing, arbitrate live saccades, and supply named clocks to both surfaces. The head-anchor VM fixture loads the shared solver in `2526f19c1`.
+
+- `WS_REQUIRE_FRONTEND_BUILD=1 go test ./internal/wsdashboard -run 'Test(Companion|GeneratedAssetEmbedSmoke|DashboardAssetSource)' -count=1` and `GOOS=windows go vet ./...` passed. Bundled asset coverage validates every clip and resolves its dependency closure. The full `go test ./internal/wsdashboard/... -count=1` run (`exec_glance-veal-colonial`) reproduced the 12 untouched-base failures listed in the Phase 1 result.
+- `npm run verify` passed 145 tests and `npm run build` built three entries. The full dashboard Node suite with `env -u WS_PLAYWRIGHT_MODULE` passed 655 of 659 tests and reproduced the four untouched-base failures listed in the Phase 2 result. The engine measured 22,617 B gzip on each surface. Dashboard and Studio vendors measured 248,108 B and 257,443 B gzip.
+- Two `TestCompanionClipV2Browser` runs covered VRM 0.x `6493143135142452442.vrm` and VRM 1.0 `AvatarSample_M2.vrm` and `ws-vrm-boy.vrm` with zero console or page errors. Playwright verified idle, wave, phone check and release, coffee, head rub, legacy v1 playback, and a scrubbed Studio v2 preview. The test observed no v2 writes from Studio and compared v2 bytes and `clips_v2` after an actual v1 save. Inspected 28 screenshots in `/private/tmp/ws-clip-v2-qa-m2-reviewed/` and `/private/tmp/ws-clip-v2-qa-boy-reviewed/`. The laptop and sleeves partly obscure the handheld props at docked scale.
+- `TestCompanionPuppeteerCompactMessengerBrowser` passed with real VRM 0.x and 1.0 samples. The largest changed source is 40,732 B and the largest changed test is 1,237 lines.

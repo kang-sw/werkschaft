@@ -602,13 +602,21 @@ func (d *Daemon) companionActionCatalog() *CompanionActionCatalog {
 		(pack.info.Origin != nil && pack.info.Origin.Kind != "local") {
 		return catalog
 	}
-	for _, e := range pack.catalog.actions {
+	appendAction := func(e companionClipEntry) {
 		if !e.Expose || !e.exposable || !e.loaded {
-			continue
+			return
 		}
 		catalog.Actions = append(catalog.Actions, CompanionAction{
 			Key: e.Key, Description: e.Description, Expression: e.Expression, Prop: e.Prop, Loop: e.effectiveLoop(),
 		})
+	}
+	for _, e := range pack.catalog.actions {
+		if !pack.catalog.v2.owns(e.Key) {
+			appendAction(e)
+		}
+	}
+	for _, e := range pack.catalog.v2.actions {
+		appendAction(e)
 	}
 	return catalog
 }

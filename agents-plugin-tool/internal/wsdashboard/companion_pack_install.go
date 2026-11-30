@@ -720,6 +720,13 @@ func (s *CompanionPackStore) swapIn(paths companionInstallPaths, run, id string)
 	_, err := os.Lstat(target)
 	replacing := err == nil
 	if replacing {
+		authored, err := s.diskHasCompanionV2Clips(target)
+		if err != nil {
+			return errors.New("cannot verify authored clips before replacing the installed pack")
+		}
+		if authored {
+			return errors.New("this pack has Studio-authored clips; uninstall it first")
+		}
 		if err := s.renameFile(target, old); err != nil {
 			return errors.New("cannot move the installed pack aside")
 		}

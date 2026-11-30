@@ -1,0 +1,14 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "shake",
+  "mask": "touched",
+  "dur": 0.76,
+  "fade": [
+    0.08,
+    0.12
+  ],
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/headshake", {"mode": "add"}]
+  ]
+}

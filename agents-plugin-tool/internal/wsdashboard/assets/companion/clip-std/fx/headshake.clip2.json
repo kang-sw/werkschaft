@@ -1,0 +1,19 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "headshake",
+  "mask": "head",
+  "blend": "add",
+  "dur": 0.76,
+  "steps": [
+    ["at", 0],
+    ["bone", "head", 0, 0, 0],
+    ["at", 0.04],
+    ["bone", "head", 0, -14, -2, {"dur": 0.15}],
+    ["at", 0.19],
+    ["bone", "head", 0, 15, 2, {"dur": 0.21}],
+    ["at", 0.4],
+    ["bone", "head", 0, -10, -1, {"dur": 0.17}],
+    ["at", 0.57],
+    ["bone", "head", 0, 0, 0, {"dur": 0.19}]
+  ]
+}

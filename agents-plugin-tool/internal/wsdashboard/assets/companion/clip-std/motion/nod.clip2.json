@@ -1,0 +1,14 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "nod",
+  "mask": "touched",
+  "dur": 0.62,
+  "fade": [
+    0.08,
+    0.12
+  ],
+  "steps": [
+    ["at", 0],
+    ["blend", "std:fx/nod", {"mode": "add"}]
+  ]
+}

@@ -11,33 +11,6 @@
   const SLOT_ASPECT = 240 / 280;
   const ORBIT_DAMP_EPS_SQ = 1e-8;
   const ZERO_EULER = Object.freeze([0, 0, 0]);
-  const NEUTRAL_POSE_ARGS = Object.freeze({
-    elapsed: 0, typingWeight: 0, glanceWeight: 0, sleepyWeight: 0,
-    reactionWeight: 0, workingWeight: 0, tiltDir: 1, headYaw: 0, headPitch: 0, headPitchCue: 0
-  });
-  const EXPR_ALIAS_MAP = Object.freeze({
-    happy: Object.freeze(["happy", "joy"]),
-    relaxed: Object.freeze(["relaxed", "fun"]),
-    sad: Object.freeze(["sad", "sorrow"]),
-    angry: Object.freeze(["angry"]),
-    surprised: Object.freeze(["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"]),
-    oo: Object.freeze(["surprised", "Surprised", "Fcl_ALL_Surprised", "oh", "o"]),
-    blink: Object.freeze(["blink"]),
-    half_lid: Object.freeze(["blink"]),
-    wink: Object.freeze(["blinkLeft", "Blink_L", "blinkRight", "Blink_R"]),
-    neutral: Object.freeze(["neutral"])
-  });
-  let cachedNeutralBase = null;
-
-  function getNeutralBaseTargets() {
-    if (!cachedNeutralBase) {
-      cachedNeutralBase = C.vrmCoLeadPose?.computeCoLeadTargets
-        ? C.vrmCoLeadPose.computeCoLeadTargets(NEUTRAL_POSE_ARGS)
-        : {};
-    }
-    return cachedNeutralBase;
-  }
-
   const BASE_BONES = [
     "hips", "spine", "chest", "upperChest", "neck", "head",
     "leftShoulder", "leftUpperArm", "leftLowerArm", "leftHand",
@@ -75,7 +48,7 @@
     let activeVrmaAction = null;
     let activeVrmaClip = null;
     let lookTarget = null;
-    const pip = C.rigStudioPip?.createPipController?.({
+    const pip = opts.pipViewEl && C.rigStudioPip?.createPipController?.({
       canvas,
       pipViewEl: opts.pipViewEl || null,
       onInvalidate: () => markActive()
@@ -129,14 +102,13 @@
     };
     const exprAvailable = new Set();
     const exprMap = Object.create(null);
+    const previewExpressions = C.rigStudioPreview?.createExpressions(exprAvailable, exprMap);
+    let clipPreview;
     const disposables = [];
     const scratchVec = { a: null, b: null, head: null };
     const scratchBone = [0, 0, 0];
     const scratchHandL = [0, 0, 0];
     const scratchHandR = [0, 0, 0];
-    const scratchToPt = [0, 0, 0];
-    const scratchSvgA = { x: 0, y: 0 };
-    const scratchSvgB = { x: 0, y: 0 };
     const rigCtxHeadPos = [0, 1.45, 0];
     const rigCtx = {
       vrm: null,
@@ -154,16 +126,7 @@
     for (const bone of POSE_BONES) poseTargets[bone] = [0, 0, 0];
     const tetherPoolData = [];
     const lastTethers = [];
-    const overlayState = {
-      mounted: false,
-      viewBox: "",
-      guideKey: "",
-      guideRect: null,
-      headroomLine: null,
-      guideText: null,
-      tetherNodes: [],
-      visibleTethers: 0
-    };
+    const overlay = C.rigStudioPip?.createOverlay?.(overlaySvg, computeSlotGuideRect);
 
     function requestRender() {
       if (disposed) return;
@@ -392,6 +355,8 @@
     }
 
     function disposeVrmOnly() {
+      clipPreview?.dispose();
+      clipPreview = null;
       vrmaLoadToken++;
       if (activeVrmaAction) {
         try { activeVrmaAction.stop(); } catch (_) {}
@@ -592,6 +557,7 @@
       if (activeVrmaAction) {
         try { activeVrmaAction.stop(); } catch (_) {}
       }
+      clearClipPreview();
       activeVrmaClip = clip;
       activeVrmaLoop = loop !== false;
       activeVrmaAction = mixer.clipAction(clip);
@@ -631,7 +597,7 @@
       syncGizmoAttachment();
     }
 
-    function applyNeutralRestPose(base = getNeutralBaseTargets()) {
+    function applyNeutralRestPose(base = C.rigStudioPreview?.neutralTargets() || {}) {
       if (!vrm?.humanoid) return;
       const conjSign = isVrm0 ? -1 : 1;
       for (let i = 0; i < POSE_BONES.length; i++) {
@@ -643,37 +609,6 @@
       }
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
-    }
-
-    function resolveExprAlias(key) {
-      if (exprAvailable.has(key)) return key;
-      const list = EXPR_ALIAS_MAP[key];
-      if (!list) return null;
-      for (let i = 0; i < list.length; i++) if (exprAvailable.has(list[i])) return list[i];
-      return null;
-    }
-
-    function applyExpressions(exprObj) {
-      const mgr = vrm?.expressionManager;
-      if (!mgr) return;
-      for (const name of exprAvailable) mgr.setValue(name, 0);
-      if (!exprObj) {
-        const kN = resolveExprAlias("neutral");
-        if (kN) mgr.setValue(kN, 1);
-        return;
-      }
-      for (const k in exprObj) {
-        if (!Object.hasOwn(exprObj, k)) continue;
-        const val = clamp(Number(exprObj[k]) || 0, 0, 1);
-        if (val <= 0.001) continue;
-        if (k === "half_lid") {
-          const kb = resolveExprAlias("blink");
-          if (kb) mgr.setValue(kb, Math.max(mgr.getValue?.(kb) || 0, val * 0.55));
-          continue;
-        }
-        const resolved = resolveExprAlias(k);
-        if (resolved) mgr.setValue(resolved, val);
-      }
     }
 
     function updateRigContext() {
@@ -695,7 +630,32 @@
       return rigCtx;
     }
 
+    function applyClipV2(asset, total, dt = 0) {
+      currentSample = null;
+      currentKeyframe = null;
+      lastTethers.length = 0;
+      if (clipEditable) { clipEditable = false; syncGizmoAttachment(false); }
+      if (!vrm || !runtime || !asset) return;
+      clipPreview ||= C.rigStudioPreview?.createClip({
+        vrm, THREE: runtime.THREE, scene, camera, lookTarget,
+        getProps: () => props?.getPropObjects(),
+        propPoint: rigCtx.getPropAnchorWorld,
+        framing: () => framing,
+        expressions: previewExpressions
+      });
+      clipPreview?.sample(asset, total, dt);
+      requestRender();
+    }
+
+    function clearClipPreview() {
+      if (!clipPreview) return;
+      clipPreview.dispose();
+      clipPreview = null;
+      updatePropVisibility();
+    }
+
     function applyClipSample(sample, keyframe, editable) {
+      clearClipPreview();
       currentSample = sample || null;
       currentKeyframe = keyframe || null;
       if (editable !== undefined && !!editable !== clipEditable) {
@@ -704,7 +664,7 @@
       }
       if (!vrm || !runtime || !sample || playingKind === "vrma") return;
       // Seed the relaxed base into pooled poseTargets (no GC).
-      const base = getNeutralBaseTargets();
+      const base = C.rigStudioPreview?.neutralTargets() || {};
       for (let i = 0; i < POSE_BONES.length; i++) {
         const bone = POSE_BONES[i];
         const src = base[bone] || ZERO_EULER;
@@ -738,7 +698,7 @@
         );
       }
 
-      applyExpressions(res?.expressionTargets || sample.expression || null);
+      previewExpressions?.(vrm, res?.expressionTargets || sample.expression || null);
       vrm.update(0);
       vrm.scene.updateMatrixWorld(true);
 
@@ -884,150 +844,6 @@
       }
     }
 
-    function projectToSvg(pt, w, h, out) {
-      if (!pt || !camera || !scratchVec.b) return null;
-      scratchVec.b.set(pt[0], pt[1], pt[2]).project(camera);
-      if (scratchVec.b.z > 1) return null;
-      out.x = (scratchVec.b.x + 1) * 0.5 * w;
-      out.y = (1 - scratchVec.b.y) * 0.5 * h;
-      return out;
-    }
-
-    function ensureOverlayGuide(ns) {
-      if (overlayState.mounted) return true;
-      if (typeof overlaySvg.appendChild !== "function" || typeof document === "undefined" || typeof document.createElementNS !== "function") {
-        return false;
-      }
-      const mk = (tag, attrs) => {
-        const node = document.createElementNS(ns, tag);
-        for (const k in attrs) if (Object.hasOwn(attrs, k)) node.setAttribute(k, String(attrs[k]));
-        overlaySvg.appendChild(node);
-        return node;
-      };
-      overlayState.guideRect = mk("rect", { rx: 12, fill: "none", "stroke-width": 1.25, "stroke-dasharray": "5 5" });
-      overlayState.headroomLine = mk("line", { "stroke-width": 1, "stroke-dasharray": "3 4" });
-      overlayState.guideText = mk("text", { "font-size": 10, "font-family": "ui-monospace, monospace", "font-weight": 700 });
-      overlayState.mounted = true;
-      return true;
-    }
-
-    function drawOverlay() {
-      if (!overlaySvg || !viewportEl) return;
-      const w = vpWidth;
-      const h = vpHeight;
-      const vb = "0 0 " + w + " " + h;
-      if (vb !== overlayState.viewBox) {
-        overlayState.viewBox = vb;
-        overlaySvg.setAttribute("viewBox", vb);
-      }
-      const ns = "http://www.w3.org/2000/svg";
-      if (!ensureOverlayGuide(ns)) return;
-
-      const headroomRatio = framing.headroomRatio;
-      const guideKey = w + "|" + h + "|" + slotPx + "|" + theme + "|" + headroomRatio;
-      if (guideKey !== overlayState.guideKey) {
-        overlayState.guideKey = guideKey;
-        const { sx, sy, sw, sh } = computeSlotGuideRect(w, h, slotPx);
-        const stroke = theme === "light" ? "rgba(34,36,42,0.28)" : "rgba(231,231,228,0.22)";
-        const accent = theme === "light" ? "rgba(47,95,208,0.52)" : "rgba(122,162,255,0.48)";
-        const headroomY = Math.round(sy + sh * headroomRatio);
-
-        const gr = overlayState.guideRect;
-        gr.setAttribute("x", String(sx));
-        gr.setAttribute("y", String(sy));
-        gr.setAttribute("width", String(sw));
-        gr.setAttribute("height", String(sh));
-        gr.setAttribute("stroke", stroke);
-
-        const hl = overlayState.headroomLine;
-        hl.setAttribute("x1", String(sx + 8));
-        hl.setAttribute("y1", String(headroomY));
-        hl.setAttribute("x2", String(sx + sw - 8));
-        hl.setAttribute("y2", String(headroomY));
-        hl.setAttribute("stroke", accent);
-
-        const gt = overlayState.guideText;
-        gt.setAttribute("x", String(sx + 6));
-        gt.setAttribute("y", String(Math.max(14, sy - 6)));
-        gt.setAttribute("fill", stroke);
-        gt.textContent = "SLOT " + slotPx + "px · " + Math.round(headroomRatio * 100) + "% HEADROOM";
-      }
-
-      if (lastTethers.length === 0 && overlayState.visibleTethers === 0) return;
-
-      const halo = theme === "light" ? "rgba(246,245,241,0.92)" : "rgba(17,18,22,0.88)";
-      const setSlotVis = (s, show) => {
-        const d = show ? "" : "none";
-        s.line.setAttribute("display", d);
-        s.circle.setAttribute("display", d);
-        s.text.setAttribute("display", d);
-        s.active = show;
-      };
-      let used = 0;
-      for (let i = 0; i < lastTethers.length; i++) {
-        const t = lastTethers[i];
-        const a = projectToSvg(t.from, w, h, scratchSvgA);
-        let toPt = t.to;
-        if (t.space === "camera") {
-          scratchToPt[0] = t.from[0] + (t.to[0] - t.from[0]) * 0.36;
-          scratchToPt[1] = t.from[1] + (t.to[1] - t.from[1]) * 0.36 + 0.08;
-          scratchToPt[2] = t.from[2] + (t.to[2] - t.from[2]) * 0.36;
-          toPt = scratchToPt;
-        }
-        const b = projectToSvg(toPt, w, h, scratchSvgB);
-        if (!a || !b) continue;
-
-        let slot = overlayState.tetherNodes[used];
-        if (!slot) {
-          const line = document.createElementNS(ns, "line");
-          line.setAttribute("stroke-width", "1.6");
-          line.setAttribute("stroke-dasharray", "4 3");
-          const circle = document.createElementNS(ns, "circle");
-          circle.setAttribute("r", "4.5");
-          const text = document.createElementNS(ns, "text");
-          text.setAttribute("stroke-width", "3");
-          text.setAttribute("stroke-linejoin", "round");
-          text.setAttribute("paint-order", "stroke");
-          text.setAttribute("font-size", "10");
-          text.setAttribute("font-family", "ui-monospace, monospace");
-          text.setAttribute("font-weight", "700");
-          overlaySvg.appendChild(line);
-          overlaySvg.appendChild(circle);
-          overlaySvg.appendChild(text);
-          slot = { line, circle, text, active: true, key: "" };
-          overlayState.tetherNodes[used] = slot;
-        }
-        const ax = a.x.toFixed(1), ay = a.y.toFixed(1);
-        const bx = b.x.toFixed(1), by = b.y.toFixed(1);
-        const tx = (b.x + 8).toFixed(1), ty = (b.y + 3).toFixed(1);
-        const col = t.slot.startsWith("hand") ? (theme === "light" ? "#0e7a83" : "#5fd0e0") : (theme === "light" ? "#6a4fc4" : "#b7a5f5");
-        const label = t.slot + " → " + t.space;
-        const key = ax + "," + ay + "," + bx + "," + by + "," + col + "," + halo + "," + label;
-        if (!slot.active) setSlotVis(slot, true);
-        if (slot.key !== key) {
-          slot.key = key;
-          slot.line.setAttribute("x1", ax);
-          slot.line.setAttribute("y1", ay);
-          slot.line.setAttribute("x2", bx);
-          slot.line.setAttribute("y2", by);
-          slot.line.setAttribute("stroke", col);
-          slot.circle.setAttribute("cx", bx);
-          slot.circle.setAttribute("cy", by);
-          slot.circle.setAttribute("fill", col);
-          slot.text.setAttribute("x", tx);
-          slot.text.setAttribute("y", ty);
-          slot.text.setAttribute("fill", col);
-          slot.text.setAttribute("stroke", halo);
-          if (slot.text.textContent !== label) slot.text.textContent = label;
-        }
-        used++;
-      }
-      for (let i = used; i < overlayState.tetherNodes.length; i++) {
-        if (overlayState.tetherNodes[i].active) setSlotVis(overlayState.tetherNodes[i], false);
-      }
-      overlayState.visibleTethers = used;
-    }
-
     function loop(now) {
       rafId = 0;
       if (disposed || !renderer || !scene || !camera) return;
@@ -1078,7 +894,7 @@
         renderRequested = false;
         renderer.render(scene, camera);
         pip?.renderPass(renderer, scene, gizmos.group, tcRoot);
-        drawOverlay();
+        if (viewportEl) overlay?.(vpWidth, vpHeight, slotPx, theme, framing.headroomRatio, camera, scratchVec.b, lastTethers);
         renderCount++;
       } finally {
         inLoop = false;
@@ -1097,6 +913,7 @@
       setVrmaLoop,
       stopVrma,
       applyClipSample,
+      applyClipV2,
       setClipEditable(flag) {
         const next = !!flag;
         if (next === clipEditable) return;

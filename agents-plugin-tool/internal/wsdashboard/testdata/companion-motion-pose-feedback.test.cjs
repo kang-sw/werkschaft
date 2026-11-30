@@ -15,7 +15,7 @@ const { pathToFileURL } = require("node:url");
 //    desk arm lock keeps both hands on the keys.
 
 const ASSETS = path.join(__dirname, "..", "assets");
-const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"];
+const STACK = ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-ik", "vrm-clip", "vrm-clip-solvers", "vrm-phone-tap", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage"];
 const MOTION = ["vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead"];
 const DEG = Math.PI / 180;
 
@@ -544,7 +544,7 @@ test("createDeskArmLock: zero-jump arm-in, hands pinned while the torso leans, f
 
 // ---------------------------------------------------------------- integration
 
-async function mountRig(THREE, vrmObj) {
+async function mountRig(THREE, vrmObj, setup) {
   class StubRenderer {
     constructor() { this.shadowMap = { enabled: true }; this.info = { render: { calls: 2, triangles: 200 } }; }
     setClearColor() {} setPixelRatio() {} setSize() {}
@@ -583,13 +583,18 @@ async function mountRig(THREE, vrmObj) {
     URLSearchParams, AbortController, setTimeout, clearTimeout, document: doc,
     console: { ...console, warn() {} },
     performance: { now: () => now },
-    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
+    fetch: async url => {
+      const clip = url.match(/^\/api\/companion\/clips-v2\/std\/(.+\.clip2\.json)$/);
+      if (clip) return { ok: true, status: 200, text: async () => fs.readFileSync(path.join(ASSETS, "companion/clip-std", clip[1]), "utf8") };
+      return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer };
+    }
   });
   for (const name of STACK) {
     const file = `dashboard-companion-${name}.js`;
     vm.runInContext(fs.readFileSync(path.join(ASSETS, file), "utf8"), context, { filename: file });
   }
   const C = context.window.WsCompanion;
+  setup?.(C, context);
   C.vrmRuntimeLoader = async () => stubRuntime;
   const rig = C.makeVrmRig({ id: `vrm-${vrmObj.meta.metaVersion}`, rev: "r1", renderer: "vrm", modelFile: "avatar.vrm", manifest: {}, expressionMap: {}, animations: {} });
   await rig.mount(makeEl("div"), { width: 300, height: 245, dpr: 1 });
@@ -625,6 +630,57 @@ test("integration: the mounted rig pins both hands through a rail-alert peek and
     assert.ok(turn > 0.1, `VRM ${ver}: the head turns toward the rail (${turn})`);
     step(2.5);
     assert.equal(rig.debugState().deskArmLock.active, false, `VRM ${ver}: the lock releases after the peek`);
+    rig.dispose();
+  }
+});
+
+const clipEngine = path.join(ASSETS, "generated/companion-clip-v2.mjs");
+test("an FK wave owns its right arm during keyboard reach and the rail-alert desk lock", {
+  skip: !fs.existsSync(clipEngine) && process.env.WS_REQUIRE_FRONTEND_BUILD !== "1",
+}, async () => {
+  const THREE = await loadThree();
+  const engine = await import(pathToFileURL(clipEngine).href);
+  const vrm = makeBustVrm(THREE, "1");
+  vrm.bones.get("hips").add(new THREE.Mesh(new THREE.BoxGeometry(0.2, 1, 0.15)));
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.24, 0.2));
+  head.position.y = 0.1;
+  vrm.bones.get("head").add(head);
+  const solverArms = { reach: new Set(), lock: new Set() };
+  const { rig, step } = await mountRig(THREE, vrm, (C, context) => {
+    for (const name of ["clip-v2", "vrm-clip-rig"]) {
+      const file = path.join(ASSETS, "dashboard-companion-" + name + ".js");
+      vm.runInContext(fs.readFileSync(file, "utf8"), context, { filename: file });
+    }
+    C.loadClipEngine = async () => engine;
+    for (const [factory, out] of [["createKeyboardReach", "reach"], ["createDeskArmLock", "lock"]]) {
+      const create = C.vrmDeskMotion[factory];
+      C.vrmDeskMotion[factory] = (...args) => {
+        const solver = create(...args), apply = solver.apply;
+        solver.apply = (...input) => {
+          const allow = input[out === "reach" ? 3 : 1];
+          for (const name of ["hand_l", "hand_r"]) {
+            if (!allow || allow(name)) solverArms[out].add(name);
+          }
+          return apply(...input);
+        };
+        return solver;
+      };
+    }
+  });
+  try {
+    step(2.5);
+    rig.triggerBreakout("bleed", { reason: "rail-alert", target: "rail-alert", duration: 2.6 });
+    step(0.4);
+    assert.ok(rig.debugState().framing.avatarSinkY > 0, "the full-body fixture is seated");
+    for (const [solver, seen] of Object.entries(solverArms)) assert.deepEqual([...seen], ["hand_l", "hand_r"], solver);
+    rig.view("stand", "wave", "idle", []);
+    step(1 / 30);
+    await new Promise(resolve => setImmediate(resolve));
+    for (const seen of Object.values(solverArms)) seen.clear();
+    step(0.35);
+    assert.equal(rig.debugState().activeClip?.key, "wave");
+    for (const [solver, seen] of Object.entries(solverArms)) assert.deepEqual([...seen], ["hand_l"], solver);
+  } finally {
     rig.dispose();
   }
 });

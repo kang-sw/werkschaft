@@ -36,7 +36,12 @@ var companionRigStudioScriptFiles = []string{
 	"dashboard-companion-vrm-pose.js",
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
+	"dashboard-companion-clip-v2.js",
+	"dashboard-companion-vrm-clip-solvers.js",
+	"dashboard-companion-vrm-clip-rig.js",
+	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-rig-studio-pip.js",
+	"dashboard-companion-rig-studio-preview.js",
 	"dashboard-companion-rig-studio-stage.js",
 	"dashboard-companion-rig-studio-model.js",
 	"dashboard-companion-rig-studio-history.js",
@@ -54,14 +59,14 @@ type companionRigStudioBoot struct {
 }
 
 type companionRigStudioPageData struct {
-	Lang      string
-	Theme     string
-	Nonce     string
-	Title     string
-	CSS       template.CSS
-	BootJSON  template.JS
-	I18nJS    template.JS
-	StudioJS  template.JS
+	Lang     string
+	Theme    string
+	Nonce    string
+	Title    string
+	CSS      template.CSS
+	BootJSON template.JS
+	I18nJS   template.JS
+	StudioJS template.JS
 }
 
 func readCompanionRigStudioAsset(name string) ([]byte, error) {

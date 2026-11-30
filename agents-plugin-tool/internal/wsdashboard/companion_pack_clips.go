@@ -109,6 +109,7 @@ func (e companionClipEntry) effectiveLoop() bool {
 type companionClipCatalog struct {
 	actions        []companionClipEntry
 	sentinels      map[string]companionClipEntry
+	v2             companionClipV2Catalog
 	hasCalibration bool
 	// hasReserved is set when calibration or props is present at all, valid
 	// or not: the raw bytes are preserved and an install must not drop them.
@@ -117,7 +118,8 @@ type companionClipCatalog struct {
 
 // authored reports Studio-authored content an install must not replace.
 func (c *companionClipCatalog) authored(clips map[string][]byte) bool {
-	return c != nil && (len(c.actions) > 0 || len(c.sentinels) > 0 || c.hasCalibration || c.hasReserved || len(clips) > 0)
+	return c != nil && (len(c.actions) > 0 || len(c.sentinels) > 0 || c.hasCalibration || c.hasReserved || len(clips) > 0 ||
+		len(c.v2.declared) > 0 || len(c.v2.files) > 0)
 }
 
 // entries lists sentinels (fixed order) then actions (catalog order).
@@ -299,6 +301,7 @@ func parseCompanionClipCatalog(obj companionObject) (*companionClipCatalog, []st
 			warn.add("props: %s; ignored", err)
 		}
 	}
+	cat.v2 = parseCompanionClipV2Catalog(obj, &warn)
 	return cat, warn.list
 }
 

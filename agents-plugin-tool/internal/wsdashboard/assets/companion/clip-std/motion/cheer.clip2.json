@@ -1,0 +1,45 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "cheer",
+  "mask": "touched",
+  "dur": 1.44,
+  "fade": [
+    0.15,
+    0.22
+  ],
+  "steps": [
+    ["at", 0],
+    ["pose", {
+      "leftUpperArm": [0, -24, -32],
+      "rightUpperArm": [0, 24, 32],
+      "leftLowerArm": [0, -18, 68],
+      "rightLowerArm": [0, 18, -68]
+    }, {"dur": 0.11, "ease": "ease_out"}],
+    ["at", 0.11],
+    ["pose", {
+      "leftUpperArm": [0, -12, 64],
+      "rightUpperArm": [0, 12, -64],
+      "leftLowerArm": [0, -8, 21],
+      "rightLowerArm": [0, 8, -21]
+    }, {"dur": 0.22, "ease": "ease_out_back"}],
+    ["blend", "std:hand/fist", {"dur": 0.14}],
+    ["expr", "happy", 0.9, {"dur": 0.22}],
+    ["at", 0.5],
+    ["pose", {
+      "leftUpperArm": [0, -10, 32],
+      "rightUpperArm": [0, 10, -32],
+      "leftLowerArm": [0, -12, 42],
+      "rightLowerArm": [0, 12, -42]
+    }, {"dur": 0.14}],
+    ["at", 0.64],
+    ["pose", {
+      "leftUpperArm": [0, -9, 57],
+      "rightUpperArm": [0, 9, -57],
+      "leftLowerArm": [0, -10, 26],
+      "rightLowerArm": [0, 10, -26]
+    }, {"dur": 0.2, "ease": "ease_out"}],
+    ["at", 0.88],
+    ["blend", "std:hand/peace", {"side": "right", "dur": 0.18}],
+    ["blend_off", "std:hand/fist", {"dur": 0.18}]
+  ]
+}

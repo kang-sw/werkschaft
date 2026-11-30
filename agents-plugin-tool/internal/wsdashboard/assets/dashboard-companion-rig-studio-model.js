@@ -175,8 +175,18 @@
     return clip;
   }
 
+  function isClipV2(clip) {
+    return clip?.schema === "ws-companion-clip/v2";
+  }
+
+  function isReadOnlyClip(item) {
+    return item?.kind === "clip-v2" || isClipV2(item?.clip);
+  }
+
+  const CLIP_V2_NOTICE = "Clip v2 is read-only in Rig Studio.";
+
   function addKeyframeSnapshot(clip, timeSec, sample) {
-    if (!clip || !Array.isArray(clip.keyframes)) return { ok: false, reason: "invalid_clip" };
+    if (!clip || isClipV2(clip) || !Array.isArray(clip.keyframes)) return { ok: false, reason: "invalid_clip" };
     if (clip.keyframes.length >= MAX_STUDIO_KEYFRAMES) return { ok: false, reason: "max_keyframes" };
     const dur = Math.max(0.1, Number(clip.duration_s) || 1.4);
     let t = Math.max(0, Math.min(dur, Number(Number(timeSec || 0).toFixed(2))));
@@ -241,6 +251,7 @@
   // Build PUT /api/companion/packs/{id}/clips/{key} body while preserving all
   // unknown fields from original entry & clip JSON.
   function buildPutPayload(item) {
+    if (isReadOnlyClip(item)) throw new Error(CLIP_V2_NOTICE);
     const isSentinel = !!item.isSentinel;
     const baseEntry = item.rawEntry && typeof item.rawEntry === "object" ? clonePreservingUnknown(item.rawEntry) : {};
     const kind = item.kind === "vrma" ? "vrma" : "clip";
@@ -273,7 +284,7 @@
   }
 
   function rescaleClipDuration(clip, nextDur) {
-    if (!clip || typeof clip !== "object") return clip;
+    if (!clip || isClipV2(clip) || typeof clip !== "object") return clip;
     const cur = Math.max(0.1, Number(clip.duration_s) || 1.4);
     const targetDur = Math.max(0.1, Number(nextDur) || cur);
     const scale = targetDur / cur;
@@ -300,8 +311,29 @@
 
   function buildManifestItems(manifest) {
     const fresh = new Map();
+    const v2 = C.clipV2?.catalog(manifest);
+    const addV2 = (raw, isSentinel) => {
+      fresh.set(raw.key, {
+        key: raw.key,
+        isSentinel,
+        saved: true,
+        kind: "clip-v2",
+        file: raw.file,
+        description: typeof raw.description === "string" ? raw.description : "",
+        expression: typeof raw.expression === "string" ? raw.expression : "",
+        prop: typeof raw.prop === "string" ? raw.prop : "",
+        expose_to_agent: raw.expose === true,
+        duration_s: Number.isFinite(raw.duration_s) ? raw.duration_s : undefined,
+        clip: null,
+        v2Asset: null,
+        dirty: false
+      });
+    };
     const rawSentinels = manifest?.sentinels && typeof manifest.sentinels === "object" ? manifest.sentinels : {};
     for (const key of SENTINEL_KEYS) {
+      const v2Entry = v2?.sentinels[key];
+      if (v2Entry) { addV2(v2Entry, true); continue; }
+      if (v2?.has(key)) continue;
       const raw = rawSentinels[key];
       if (raw && typeof raw === "object") {
         fresh.set(key, {
@@ -323,6 +355,8 @@
     for (const raw of rawActions) {
       if (!raw || typeof raw !== "object" || !CLIP_KEY_RE.test(raw.key || "")) continue;
       if (fresh.has(raw.key) || SENTINEL_KEYS.includes(raw.key)) continue;
+      if (v2?.actions[raw.key]) { addV2(v2.actions[raw.key], false); continue; }
+      if (v2?.has(raw.key)) continue;
       fresh.set(raw.key, {
         key: raw.key,
         isSentinel: false,
@@ -340,6 +374,9 @@
         vrmaBuffer: null,
         dirty: false
       });
+    }
+    for (const raw of Object.values(v2?.actions || {})) {
+      if (!fresh.has(raw.key) && !SENTINEL_KEYS.includes(raw.key)) addV2(raw, false);
     }
     return fresh;
   }
@@ -362,14 +399,14 @@
     items.clear();
     for (const [k, v] of fresh.entries()) {
       const existing = prev.get(k);
-      if (existing && existing.dirty && k !== replaceKey) {
+      if (existing && existing.dirty && k !== replaceKey && !isReadOnlyClip(v) && !isReadOnlyClip(existing)) {
         items.set(k, existing);
       } else {
         items.set(k, v);
       }
     }
     for (const [k, existing] of prev.entries()) {
-      if (!items.has(k) && existing.dirty && k !== replaceKey) {
+      if (!items.has(k) && existing.dirty && k !== replaceKey && !isReadOnlyClip(existing)) {
         items.set(k, existing);
       }
     }
@@ -417,6 +454,9 @@
       makeDefaultKeyframe,
       makeDefaultClip,
       addKeyframeSnapshot,
+      isClipV2,
+      isReadOnlyClip,
+      CLIP_V2_NOTICE,
       rescaleClipDuration,
       mergeManifestIntoItems,
       formatAttachSpaceOptions,

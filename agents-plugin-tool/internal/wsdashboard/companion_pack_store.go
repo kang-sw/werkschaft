@@ -226,6 +226,9 @@ func loadCompanionLocal(open companionPackOpen, root companionPackFile, id strin
 	// Clip files load after the flat assets, through a pinned clips/ open,
 	// and only those the catalog names.
 	loadCompanionLocalClips(open, dir, pack, budget)
+	if pack.catalog != nil {
+		loadCompanionLocalV2Clips(open, dir, pack, budget)
+	}
 	return pack, name, nil
 }
 
@@ -245,6 +248,9 @@ func readCompanionLocalFile(open companionPackOpen, parent companionPackFile, na
 // file's permission bits from the same handle.
 func readCompanionLocalFileMode(open companionPackOpen, parent companionPackFile, name string, limit int) ([]byte, fs.FileMode, error) {
 	file, err := open(parent, name, false)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, fmt.Errorf("cannot open file: %w", fs.ErrNotExist)
+	}
 	if err != nil {
 		return nil, 0, fmt.Errorf("cannot open file (only plain files are allowed)")
 	}
