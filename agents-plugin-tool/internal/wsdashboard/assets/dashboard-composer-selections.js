@@ -7,6 +7,17 @@
   // sandboxed frame whose selection this page cannot read, so the frame
   // reports it ({wbDoc: "sel"}, doc-frame.js) and the button stands over it.
   var mbtn = null, mnote = null, mimgs = null, mpend = null, mraf = 0, mcomposing = false;
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    if (mraf) cancelAnimationFrame(mraf);
+    mraf = 0;
+    hideMention();
+    // End the field's voice take and popup providers with their session.
+    // The next selection creates a fresh editor on demand.
+    if (mnote && mnote.wsInput) mnote.wsInput.destroy();
+    if (mbtn) mbtn.remove();
+    mbtn = mnote = mimgs = mpend = null;
+    mcomposing = false;
+  });
   // mentionOf is the mention a selection makes: the topic card's key, the
   // item ID when both ends lie in one item (or trusted system-event
   // provenance), the optional immutable entry locator, and selected text.

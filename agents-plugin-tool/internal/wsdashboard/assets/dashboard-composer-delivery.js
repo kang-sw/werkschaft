@@ -1054,7 +1054,10 @@
   // composer and drops the outbox bubble for it, so no sync puts it back.
   // A refusal (the session already received it) runs failed and warns.
   function cancelEntry(id, failed) {
-    post("cancel", { id: id }, function (ok, res) {
+    var originRid = typeof rid === "undefined" ? null : rid;
+    var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
+    post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, function (ok, res) {
+      if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch)) return;
       if (!ok) { failed(); noteWarn(wsT("js.cancel.fail", res)); return; }
       outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
       restoreHeld([res]);
