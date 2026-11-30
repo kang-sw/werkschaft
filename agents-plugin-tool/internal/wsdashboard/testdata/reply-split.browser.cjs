@@ -75,7 +75,7 @@ async function readTick(frame) {
 (async () => {
   const browser = await chromium.launch({ headless: true });
   try {
-    const context = await browser.newContext({ viewport: { width: 960, height: 740 }, serviceWorkers: "block" });
+    const context = await browser.newContext({ viewport: { width: 960, height: 740 } });
     await context.addInitScript(() => {
       Object.defineProperty(navigator, "clipboard", { value: {
         async write(items) {
