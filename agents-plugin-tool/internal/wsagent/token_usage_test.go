@@ -1,0 +1,210 @@
+package wsagent
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/werk"
+)
+
+func collectTokenUsages(evs []Event) []TokenUsageDelta {
+	var out []TokenUsageDelta
+	for _, ev := range evs {
+		out = append(out, ev.TokenUsages...)
+	}
+	return out
+}
+
+func TestTokenUsageClaudeFixtureAndPureTextAndDedup(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "claude-subagent-turn.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newClaudeMapper(StartSpec{Lead: &LeadSpec{}})
+	var deltas []TokenUsageDelta
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		deltas = append(deltas, collectTokenUsages(m.mapLine([]byte(line), nopReplies{}))...)
+	}
+	if len(deltas) != 1 {
+		t.Fatalf("claude fixture emitted %d deltas, want 1: %+v", len(deltas), deltas)
+	}
+	got := deltas[0]
+	if got.Model != "claude-haiku-5-5" || got.Input != 6 || got.Output != 341 || got.CacheRead != 6916 || got.CacheWrite != 11212 {
+		t.Fatalf("claude fixture delta mismatch: %+v", got)
+	}
+
+	// Fallback when result lacks model_usage_since_last_result and modelUsage tokens:
+	// split assistant messages with identical msg.ID deduplicate, and pure-text turns count once.
+	m2 := newClaudeMapper(StartSpec{})
+	m2.mapLine([]byte(`{"type":"system","subtype":"init","session_id":"s1","model":"claude-sonnet-4-6","claude_code_version":"2.1.319"}`), nopReplies{})
+	m2.mapLine([]byte(`{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-6","content":[{"type":"thinking","thinking":"..."}],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":5}}}`), nopReplies{})
+	m2.mapLine([]byte(`{"type":"assistant","message":{"id":"msg_1","model":"claude-sonnet-4-6","content":[{"type":"text","text":"pure text reply"}],"usage":{"input_tokens":10,"cache_read_input_tokens":100,"cache_creation_input_tokens":20,"output_tokens":45}}}`), nopReplies{})
+	deltas = collectTokenUsages(m2.mapLine([]byte(`{"type":"result","subtype":"success","modelUsage":{"claude-sonnet-4-6":{"contextWindow":200000}}}`), nopReplies{}))
+	if len(deltas) != 1 || deltas[0].Model != "claude-sonnet-4-6" || deltas[0].Input != 10 || deltas[0].Output != 45 || deltas[0].CacheRead != 100 || deltas[0].CacheWrite != 20 {
+		t.Fatalf("claude split-assistant dedup fallback mismatch: %+v", deltas)
+	}
+
+	// Cumulative modelUsage diffing across multiple turns without model_usage_since_last_result.
+	m3 := newClaudeMapper(StartSpec{Lead: &LeadSpec{}})
+	d1 := collectTokenUsages(m3.mapLine([]byte(`{"type":"result","subtype":"success","modelUsage":{"claude-opus-4-6":{"inputTokens":5,"outputTokens":50,"cacheReadInputTokens":1000,"cacheCreationInputTokens":200,"contextWindow":1000000}}}`), nopReplies{}))
+	d2 := collectTokenUsages(m3.mapLine([]byte(`{"type":"result","subtype":"success","modelUsage":{"claude-opus-4-6":{"inputTokens":8,"outputTokens":120,"cacheReadInputTokens":1800,"cacheCreationInputTokens":200,"contextWindow":1000000}}}`), nopReplies{}))
+	if len(d1) != 1 || d1[0].Input != 5 || d1[0].Output != 50 {
+		t.Fatalf("turn 1 diff mismatch: %+v", d1)
+	}
+	if len(d2) != 1 || d2[0].Input != 3 || d2[0].Output != 70 || d2[0].CacheRead != 800 || d2[0].CacheWrite != 0 {
+		t.Fatalf("turn 2 diff mismatch: %+v", d2)
+	}
+}
+
+func TestTokenUsageCodexFixtureDeltaAndInputNormalization(t *testing.T) {
+	lines := readLeadFixture(t, "codex-0.160.0-subagent-baseline.jsonl")
+	m := newCodexMapper("")
+	var deltas []TokenUsageDelta
+	for _, line := range lines {
+		if line.in {
+			continue
+		}
+		raw := line.raw
+		var wire codexWire
+		if json.Unmarshal(raw, &wire) == nil && wire.Method == "" && len(wire.ID) > 0 && string(wire.ID) == "2" {
+			// Rewrite probe request id=2 ("thread/start") to ws's internal open request id.
+			raw = []byte(strings.Replace(string(raw), `"id":2`, `"id":"wsc/open/1/0"`, 1))
+		}
+		evs := m.mapLine(raw, nopReplies{})
+		deltas = append(deltas, collectTokenUsages(evs)...)
+	}
+	if len(deltas) == 0 {
+		t.Fatal("expected token deltas from codex fixture")
+	}
+	var sumInput, sumOutput, sumCacheRead int64
+	for _, d := range deltas {
+		if d.Model != "gpt-6-sol" {
+			t.Fatalf("unexpected codex model %q in %+v", d.Model, d)
+		}
+		sumInput += d.Input
+		sumOutput += d.Output
+		sumCacheRead += d.CacheRead
+	}
+	wantRawInput := int64((69622 - 66688) + 14383)
+	wantCacheRead := int64(66688)
+	wantOutput := int64(191 + 5)
+	if sumInput != wantRawInput || sumCacheRead != wantCacheRead || sumOutput != wantOutput {
+		t.Fatalf("codex totals got=(in=%d cached=%d out=%d), want=(in=%d cached=%d out=%d)",
+			sumInput, sumCacheRead, sumOutput, wantRawInput, wantCacheRead, wantOutput)
+	}
+
+	// Verify repeated total emits zero extra delta and warm thread/start resets cleanly.
+	r := newCodexRun("t1")
+	r.m.setModel("gpt-5.4")
+	r.feed(`{"method":"turn/started","params":{"threadId":"t1","turn":{"id":"u1"}}}`)
+	first := collectTokenUsages(r.feed(`{"method":"thread/tokenUsage/updated","params":{"threadId":"t1","turnId":"u1","tokenUsage":{"total":{"inputTokens":100,"cachedInputTokens":150,"cacheWriteInputTokens":5,"outputTokens":10},"last":{"inputTokens":999}}}}`))
+	dup := collectTokenUsages(r.feed(`{"method":"thread/tokenUsage/updated","params":{"threadId":"t1","turnId":"u1","tokenUsage":{"total":{"inputTokens":100,"cachedInputTokens":150,"cacheWriteInputTokens":5,"outputTokens":10},"last":{"inputTokens":999}}}}`))
+	if len(first) != 1 || first[0].Input != 0 || first[0].CacheRead != 150 || first[0].CacheWrite != 5 || first[0].Output != 10 {
+		t.Fatalf("clamped codex delta mismatch: %+v", first)
+	}
+	if len(dup) != 0 {
+		t.Fatalf("duplicate total update emitted delta: %+v", dup)
+	}
+	r.feed(`{"id":"wsc/open/1/0","result":{"thread":{"id":"t2","cliVersion":"0.170.0","model":"gpt-5.4","status":{"type":"idle"}}}}`)
+	r.feed(`{"method":"turn/started","params":{"threadId":"t2","turn":{"id":"u2"}}}`)
+	afterSwitch := collectTokenUsages(r.feed(`{"method":"thread/tokenUsage/updated","params":{"threadId":"t2","turnId":"u2","tokenUsage":{"total":{"inputTokens":300,"cachedInputTokens":200,"cacheWriteInputTokens":0,"outputTokens":25}}}}`))
+	if len(afterSwitch) != 1 || afterSwitch[0].Input != 100 || afterSwitch[0].CacheRead != 200 || afterSwitch[0].Output != 25 {
+		t.Fatalf("post-switch delta mismatch: %+v", afterSwitch)
+	}
+}
+
+func TestTokenUsageAgyFixtureAndModelTracking(t *testing.T) {
+	lines := readLeadFixture(t, "agy-1.5.9-http-mcp.jsonl")
+	m := newACPMapper("", agyDialect{})
+	var deltas []TokenUsageDelta
+	for _, line := range lines {
+		if line.in {
+			continue
+		}
+		raw := line.raw
+		var wire codexMsg
+		if json.Unmarshal(raw, &wire) == nil && wire.Method == "" && len(wire.ID) > 0 {
+			id := strings.Trim(string(wire.ID), `"`)
+			if id == "2" {
+				raw = []byte(strings.Replace(string(raw), `"id":2`, `"id":"ws-new-0-1"`, 1))
+			} else if id == "3" {
+				m.promptSent("ws-p-0-1")
+				raw = []byte(strings.Replace(string(raw), `"id":3`, `"id":"ws-p-0-1"`, 1))
+			}
+		}
+		deltas = append(deltas, collectTokenUsages(m.mapLine(raw, nopReplies{}))...)
+	}
+	if len(deltas) != 1 {
+		t.Fatalf("agy fixture emitted %d deltas, want 1: %+v", len(deltas), deltas)
+	}
+	got := deltas[0]
+	if got.Model == "" || got.Input != 11575 || got.Output != 439 || got.CacheRead != 7159 || got.CacheWrite != 0 {
+		t.Fatalf("agy fixture delta mismatch: %+v", got)
+	}
+}
+
+func TestTokenUsagePiRPCAndWerkAndRunnerHook(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "pi-abort-resume.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := newPiRPCMapper("pi-s1", "", false)
+	var piDeltas []TokenUsageDelta
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		piDeltas = append(piDeltas, collectTokenUsages(pm.mapLine([]byte(line), nopReplies{}))...)
+	}
+	if len(piDeltas) != 2 {
+		t.Fatalf("pirpc fixture emitted %d deltas, want 2 (line 6 + line 21): %+v", len(piDeltas), piDeltas)
+	}
+	if piDeltas[0].Model != "gpt-6.1-sol" || piDeltas[0].Input != 1039 || piDeltas[0].Output != 27 {
+		t.Fatalf("pirpc first delta mismatch: %+v", piDeltas[0])
+	}
+	if piDeltas[1].Model != "gpt-6.1-sol" || piDeltas[1].Input != 1102 || piDeltas[1].Output != 5 {
+		t.Fatalf("pirpc second delta mismatch: %+v", piDeltas[1])
+	}
+
+	wm := newWerkMapper("sess")
+	cw := int64(75)
+	wEvs := wm.mapEvent(werk.Line{
+		T:                werk.LineUsage,
+		Turn:             1,
+		Model:            "anthropic/claude-sonnet-4",
+		InputTokens:      1200,
+		CachedTokens:     900,
+		CacheWriteTokens: &cw,
+		OutputTokens:     60,
+		Context:          1260,
+		Window:           200000,
+		At:               1794922600000,
+	})
+	wDeltas := collectTokenUsages(wEvs)
+	if len(wDeltas) != 1 || wDeltas[0].Model != "anthropic/claude-sonnet-4" || wDeltas[0].Input != 300 || wDeltas[0].CacheRead != 900 || wDeltas[0].CacheWrite != 75 || wDeltas[0].Output != 60 {
+		t.Fatalf("werk delta mismatch: %+v", wDeltas)
+	}
+
+	fixedNow := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
+	var recorded []TokenUsageDelta
+	r := &Runner{opts: Options{
+		Now:          func() time.Time { return fixedNow },
+		OnTokenUsage: func(d TokenUsageDelta) { recorded = append(recorded, d) },
+	}}
+	c := &conv{
+		r:   r,
+		rec: Record{ReplyID: "w1", Backend: "claude", AccountSlotID: "slot-work", Model: "claude-sonnet-4-6"},
+	}
+	c.handle(Event{Replay: true, TokenUsages: []TokenUsageDelta{{Model: "claude-sonnet-4-6", Input: 50}}})
+	if len(recorded) != 0 {
+		t.Fatalf("replay event should not emit OnTokenUsage, got %+v", recorded)
+	}
+	c.handle(Event{TokenUsages: []TokenUsageDelta{{Input: 100, Output: 25, CacheRead: 400, CacheWrite: 10}}})
+	if len(recorded) != 1 {
+		t.Fatalf("expected 1 recorded delta, got %d", len(recorded))
+	}
+	if recorded[0].Harness != "claude" || recorded[0].AccountKey != "slot-work" || recorded[0].Model != "claude-sonnet-4-6" || !recorded[0].At.Equal(fixedNow) {
+		t.Fatalf("runner enriched delta mismatch: %+v", recorded[0])
+	}
+}

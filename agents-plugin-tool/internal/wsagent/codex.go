@@ -730,6 +730,9 @@ func (p *codexProcess) SetModel(model string) error {
 		return ErrUnsupported
 	}
 	p.model = model
+	if p.m != nil {
+		p.m.setModel(model)
+	}
 	return nil
 }
 

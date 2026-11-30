@@ -412,7 +412,25 @@ func (p *werkLoop) emit(line werk.Line) {
 			At:               lineTime(line),
 		})
 	}
-	for _, event := range p.mapper.mapEvent(line) {
+	events := p.mapper.mapEvent(line)
+	if line.T == werk.LineUsage {
+		acct := p.currentTurnAccount()
+		if line.Compaction {
+			if td, ok := werkLineTokenDelta(line); ok {
+				td.AccountKey = acct
+				events = append(events, Event{TokenUsages: []TokenUsageDelta{td}})
+			}
+		} else if acct != "" {
+			for i := range events {
+				for j := range events[i].TokenUsages {
+					if events[i].TokenUsages[j].AccountKey == "" {
+						events[i].TokenUsages[j].AccountKey = acct
+					}
+				}
+			}
+		}
+	}
+	for _, event := range events {
 		p.deliver(event)
 	}
 }

@@ -24,6 +24,7 @@ type Snapshot struct {
 	TrackerHooks             map[TrackerHookKey]TrackerHookState
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
 	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
+	HarnessTokenUsageBuckets map[HarnessTokenUsageKey]HarnessTokenUsageBucket
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
@@ -159,6 +160,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		Memos: map[string]MemoDoc{}, TrackerHooks: map[TrackerHookKey]TrackerHookState{},
 		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
 		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
+		HarnessTokenUsageBuckets: map[HarnessTokenUsageKey]HarnessTokenUsageBucket{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
@@ -454,6 +456,17 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.WerkModelUsageBuckets[b.Key()] = b
+			return nil
+		}},
+		{`SELECT bucket_start, harness, account_key, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at FROM harness_token_usage_buckets`, func(r scanner) error {
+			var b HarnessTokenUsageBucket
+			if err := r.Scan(
+				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
+				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			snap.HarnessTokenUsageBuckets[b.Key()] = b
 			return nil
 		}},
 		{`SELECT bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_balance_buckets`, func(r scanner) error {

@@ -23,8 +23,8 @@ const (
 	// Retained name check: the persisted five-hour history file name
 	// (TestPlanUsageCodexFiveHourT0CompatibilityAndSeparateFile).
 	planUsageCodexHistoryCache = "plan-usage-codex-history.json"
-	planUsageHistoryAge        = 14 * 24 * time.Hour
-	planUsageHistoryCap        = 5000
+	planUsageHistoryAge        = 35 * 24 * time.Hour
+	planUsageHistoryCap        = 12500
 )
 
 // Only these fields cross the viewer boundary. Extensions in the private file
