@@ -591,6 +591,7 @@
     function returnHome() {
       abortVrmBreakout("return-home");
       S.runner.clear();
+      deps.signals.clearDialogue();
       controls.close();
       invalidated();
     }

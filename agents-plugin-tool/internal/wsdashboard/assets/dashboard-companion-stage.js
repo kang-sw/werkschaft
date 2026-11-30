@@ -545,7 +545,7 @@
       S.position.x = S.home.x;
       S.position.y = S.home.y;
       const age = (S.now - S.viewStart) / 1000;
-      const progress = basePlaying?.beat.ms ? clamp((S.now - basePlaying.start) / basePlaying.beat.ms, 0, 1) : age % 2.3 / 2.3;
+      const progress = basePlaying?.beat.ms ? clamp((S.now - basePlaying.start) / basePlaying.beat.ms, 0, 1) : basePlaying ? 0 : age % 2.3 / 2.3;
       layoutCtrl.measureCharacter();
       signals.look(age, dt, basePlaying);
       if (Math.abs(S.gaze.x - S.lastVrmGazeX) > 0.015 || Math.abs(S.gaze.y - S.lastVrmGazeY) > 0.015) {
@@ -567,7 +567,9 @@
         speaking: speaking && !S.quipUntil
       };
       layoutCtrl.placeCharacter(age, vrmExtra);
-      signals.effects(playing?.partial && playing.beat.fx === undefined ? basePlaying : playing, progress, age);
+      const fxOverride = playing?.partial && playing.beat.fx !== undefined;
+      const fxProgress = fxOverride ? clamp((S.now - playing.start) / (playing.until - playing.start), 0, 1) : progress;
+      signals.effects(fxOverride ? playing : basePlaying, fxProgress, age);
       schedule(stamp);
     }
 

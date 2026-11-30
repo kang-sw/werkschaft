@@ -155,7 +155,7 @@ test("rejected visuals still admit fresh dialogue and mood", () => {
   assert.equal(sig.command({ ...payload, seq: 3, mood: null, quip: "" }), false);
   assert.equal(S.pendingPhoneGesture, "");
   S.runner.clear();
-  assert.equal(sig.command({ ...payload, mood: null }), false);
+  assert.equal(sig.command({ ...payload, seq: 3, mood: null }), false);
   assert.equal(S.pendingPhoneGesture, "");
 });
 
