@@ -338,7 +338,6 @@ func tools() []map[string]any {
 				"type": "object",
 				"properties": map[string]any{
 					"name":        stringProperty("Playbook name (bare stem resolvable by the rsrc loader)."),
-					"context":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "Optional caller-supplied substitution values for variables declared in the playbook's frontmatter."},
 					"session_key": stringProperty("Optional caller's ws session key. When provided, prompt override-points resolve against the session's layered config; omit to render seed defaults."),
 				},
 				"required": []string{"name"},
@@ -352,7 +351,6 @@ func tools() []map[string]any {
 				"properties": map[string]any{
 					"session_key":   stringProperty(sessionKeyPropertyDescription),
 					"name":          stringProperty("Playbook name (bare stem)."),
-					"context":       map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": `Values for the playbook's frontmatter variables. For delegate-implementer, plan_stem names the reserved plan (default "delegate").`},
 					"root_override": stringProperty("Delegate worktree path: the tmp file and child key bind to its Git worktree root."),
 					"tier_override": stringProperty("small, medium, large, or xlarge: replaces the playbook's tier for this render. Unknown tiers are rejected."),
 				},

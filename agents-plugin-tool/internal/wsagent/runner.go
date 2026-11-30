@@ -36,6 +36,11 @@ type ChildKeyStore interface {
 	MintChild(root, parentKey string) (string, error)
 }
 
+// PlaybookChildKeyStore mints the launch credential with the eligible playbook role.
+type PlaybookChildKeyStore interface {
+	MintPlaybookChild(root, parentKey, role string) (string, error)
+}
+
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
 // session (Profile.Lead); ws-mcp's key store implements it.
 type LeadKeyStore interface {
@@ -141,6 +146,8 @@ type Options struct {
 	Dir      string
 	Backends map[string]BackendRegistration
 	Keys     KeyStore
+	// RenderAgentPlaybook handles token-forwarded requests in the daemon.
+	RenderAgentPlaybook AgentPlaybookRenderer
 	// Config is the base of each profile resolution; RepoRoot is replaced by
 	// the conversation's working root.
 	Config wsconfig.Options

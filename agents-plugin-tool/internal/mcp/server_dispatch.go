@@ -471,7 +471,7 @@ func (s *Server) callTool(ctx context.Context, req request) (resp response) {
 		return s.handlePiTool(ctx, req.ID, params.Name, params.Arguments)
 	case "compact":
 		return s.handleCompact(ctx, req.ID, params.Arguments)
-	case "agent.spawn", "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.spawn", spawnPlaybookTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return s.handleAgentTool(ctx, req.ID, params.Name, params.Arguments)
 	case companionSpeakTool, companionFaceTool, companionMotionTool,
 		companionPhonePickupTool, companionPhoneReadTool, companionPhoneSendTool, companionPhonePutdownTool,

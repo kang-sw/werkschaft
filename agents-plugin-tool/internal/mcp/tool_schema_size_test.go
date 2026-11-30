@@ -64,6 +64,11 @@ func listedToolSizes(t *testing.T, s *Server) []listedToolSize {
 			t.Fatalf("%s: %v", tool.Name, err)
 		}
 		props, _ := tool.InputSchema["properties"].(map[string]any)
+		if tool.Name == "playbook.read" || tool.Name == "playbook.render" {
+			if _, advertised := props["context"]; advertised {
+				t.Fatalf("%s advertises legacy context", tool.Name)
+			}
+		}
 		if tool.Name == "compact" {
 			if _, hasLegacy := props["lead_summary"]; hasLegacy {
 				t.Fatalf("compact schema must not advertise legacy lead_summary")
@@ -132,8 +137,12 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 			var over []string
 			seenExec := map[string]int{}
 			var seenCompact *listedToolSize
+			var spawnPlaybookSize int
 			for i := range sizes {
 				tool := sizes[i]
+				if tool.name == spawnPlaybookTool {
+					spawnPlaybookSize = tool.size
+				}
 				if tool.name == "compact" {
 					seenCompact = &tool
 				}
@@ -143,6 +152,11 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 				if tool.size > toolSchemaByteCap {
 					over = append(over, fmt.Sprintf("%s: %d B", tool.name, tool.size))
 				}
+			}
+			if spawnPlaybookSize == 0 {
+				t.Error("authorized surface missing agent.spawn_playbook")
+			} else {
+				t.Logf("agent.spawn_playbook: %d B", spawnPlaybookSize)
 			}
 			if seenCompact == nil {
 				t.Errorf("surface missing compact")

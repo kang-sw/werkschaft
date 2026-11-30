@@ -155,6 +155,21 @@ func hostedRenderEnv(dir string) ([]string, error) {
 	return mcp.EnvFromMap(hello.Env), nil
 }
 
+// renderWorkerPlaybook uses the daemon's build-owned package and the
+// authenticated worker's configuration. It needs no staged package paths.
+func renderWorkerPlaybook(render mcp.HostedRender, caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+	name, _, err := wsagent.ResolveHostedPackage()
+	if err != nil {
+		return wsagent.AgentPlaybook{}, err
+	}
+	render.PlaybookCommands = false
+	hello := callerHello(wsdashboard.ProxyHello{Env: map[string]string{
+		"WS_MCP_NAMESPACE": name, "WS_MCP_NO_AGENT": "0",
+		"WS_CACHE_HOME": caller.Config.CacheHome, "WS_CONFIG_HOME": caller.Config.ConfigHome,
+	}, Cwd: caller.Root})
+	return mcp.RenderAgentPlaybook(mcp.EnvFromMap(hello.Env), render, caller, ref, resolve)
+}
+
 // renderLeadManual is the daemon's wsagent.Options.LeadManual: the workflow
 // manual of the hosted lead whose key is key, rendered under
 // hostedRenderEnv(dir) as render (the lead backend's registration) says.

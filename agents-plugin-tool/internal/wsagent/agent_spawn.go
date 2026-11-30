@@ -15,13 +15,21 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
 
 // AgentSpawn starts a child of caller (agent.spawn).
 func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpawnResult, error) {
-	const tool = "agent.spawn"
+	return r.agentSpawn(caller, req, nil)
+}
+
+func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook *agentPlaybookLaunch) (AgentSpawnResult, error) {
+	tool := "agent.spawn"
+	if playbook != nil {
+		tool = AgentSpawnPlaybookTool
+	}
 	if strings.TrimSpace(req.Prompt) == "" {
 		return AgentSpawnResult{}, badRequest("%s: prompt is required", tool)
 	}
@@ -49,16 +57,22 @@ func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpa
 	if depth+1 > MaxSpawnDepth {
 		return AgentSpawnResult{}, depthRefusal(tool, depth)
 	}
-	harness, bare, mapping, err := r.resolveTier(caller, req.Tier)
-	if err != nil {
-		return AgentSpawnResult{}, err
-	}
-	if h := caller.holder; h != nil {
-		if h.Tier == "" {
-			return AgentSpawnResult{}, &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: this conversation has no recorded tier, so no tier cap for its subagents can be set; it spawns none", tool)}
+	var harness, bare string
+	var mapping wsconfig.AgentTier
+	resolve := func(tier string) (string, error) {
+		var err error
+		harness, bare, mapping, err = r.resolveTier(caller, tier)
+		if err != nil {
+			return "", err
 		}
-		if tierRank(bare) > tierRank(h.Tier) {
-			return AgentSpawnResult{}, &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: tier %q is above this conversation's own tier %q, which caps its subagents' tier; pick %q or lower", tool, bare, h.Tier, h.Tier)}
+		if err := checkSpawnTier(caller, tool, bare); err != nil {
+			return "", err
+		}
+		return harness, nil
+	}
+	if playbook == nil {
+		if _, err := resolve(req.Tier); err != nil {
+			return AgentSpawnResult{}, err
 		}
 	}
 	ceiling, err := r.agentCeiling(caller.Parent, true)
@@ -69,6 +83,7 @@ func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpa
 		return AgentSpawnResult{}, &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: authority %s is above this session's own level %s, which caps its children; pick %s or lower", tool, level, ceiling, ceiling)}
 	}
 	system := req.SystemPrompt
+
 	if path := strings.TrimSpace(req.SystemPromptPath); path != "" {
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(caller.base(), path)
@@ -104,6 +119,22 @@ func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpa
 	} else if !filepath.IsAbs(cwd) {
 		cwd = filepath.Join(caller.base(), cwd)
 	}
+	var inline *AgentPlaybook
+	if playbook != nil {
+		rendered, err := playbook.render(caller, playbook.ref, resolve)
+		if err != nil {
+			var refusal *requestError
+			if errors.As(err, &refusal) {
+				return AgentSpawnResult{}, err
+			}
+			return AgentSpawnResult{}, badRequest("%s: %v", tool, err)
+		}
+		if harness == "" || rendered.Bind == nil {
+			return AgentSpawnResult{}, badRequest("%s: playbook renderer did not prepare a launch", tool)
+		}
+		inline = &rendered
+	}
+
 	label := req.Label
 	if strings.TrimSpace(label) == "" {
 		label = req.Prompt
@@ -131,6 +162,7 @@ func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpa
 		claimWidth:         claimWidth,
 		spawnerBackend:     caller.VerifiedBackend,
 		policyKey:          caller.PolicyKey,
+		inlinePlaybook:     inline,
 	})
 	if err != nil {
 		return AgentSpawnResult{}, err
@@ -144,6 +176,18 @@ func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpa
 		}
 	}
 	return AgentSpawnResult{Address: AgentAddress(st.ID), Status: AgentStatus(st)}, nil
+}
+
+func checkSpawnTier(caller AgentCaller, tool, bare string) error {
+	if h := caller.holder; h != nil {
+		if h.Tier == "" {
+			return &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: this conversation has no recorded tier, so no tier cap for its subagents can be set; it spawns none", tool)}
+		}
+		if tierRank(bare) > tierRank(h.Tier) {
+			return &requestError{status: http.StatusForbidden, msg: fmt.Sprintf("%s: tier %q is above this conversation's own tier %q, which caps its subagents' tier; pick %q or lower", tool, bare, h.Tier, h.Tier)}
+		}
+	}
+	return nil
 }
 
 // reserveBoundWorktrees takes the spawn reservation of every worktree root at

@@ -1,0 +1,301 @@
+package mcp
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+)
+
+func TestInlinePlaybookRoleKeyMatrix(t *testing.T) {
+	setupMailboxTestEnv(t)
+	keys := NewAgentKeyStore()
+	root, destination := t.TempDir(), t.TempDir()
+	roles := map[string]toolRole{
+		"worker": roleLead, "implementer": roleDelegate, "reviewer": roleDelegate,
+		"delegate": roleDelegate, "leaf": roleLeaf, "": "",
+	}
+	for _, callerScope := range []toolRole{roleLead, roleDelegate, roleLeaf} {
+		parent, err := keys.store.mint(root, callerScope, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for role, expected := range roles {
+			t.Run(string(callerScope)+"/"+role, func(t *testing.T) {
+				key, err := keys.MintPlaybookChild(destination, parent, role)
+				if err != nil {
+					t.Fatal(err)
+				}
+				reopened := NewAgentKeyStore()
+				if err := reopened.Ensure(destination, key); err != nil {
+					t.Fatalf("cold start rejected inline child: %v", err)
+				}
+				got, ok := reopened.store.lookup(key)
+				want, wantParent := roleDelegate, ""
+				if callerScope == roleLead && expected != "" {
+					want, wantParent = expected, parent
+				}
+				if !ok || got.scope != want || got.parent != wantParent || got.root != destination || got.isTopLevelLead() {
+					t.Fatalf("identity = %+v, want %s parent %s at %s", got, want, wantParent, destination)
+				}
+				dirs, err := reopened.store.dirs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if policy, ok := reopened.store.policyParentOf(dirs, key); !ok || policy != parent {
+					t.Fatal("inline child lost policy lineage")
+				}
+			})
+		}
+	}
+	legacy, err := keys.Mint(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := NewAgentKeyStore().Ensure(root, legacy); err != nil {
+		t.Fatalf("cold start rejected legacy delegate: %v", err)
+	}
+}
+
+func TestInlinePlaybookParser(t *testing.T) {
+	for _, name := range []string{"", ".", "../probe", "a/b", "a b", "a:", ":small", "a::large", "a:claude.small", "a:Large", "a:opus"} {
+		if _, err := parseAgentPlaybookSpawn(map[string]any{"playbook": name, "prompt": "x"}, false); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+	for _, field := range []string{"tier", "playbook_context", "system_prompt", "system_prompt_path", "session_key", "format"} {
+		args := map[string]any{"playbook": "probe:large", "prompt": "x", field: "value"}
+		if _, err := parseAgentPlaybookSpawn(args, true); err == nil {
+			t.Errorf("item accepted %q", field)
+		}
+	}
+	got, err := parseAgentPlaybookSpawn(map[string]any{
+		"playbook": "probe:large", "prompt": " x ", "session_key": "key", "format": "json",
+	}, false)
+	if err != nil || got.Authority != "read-only" || got.Prompt != " x " {
+		t.Fatalf("standalone parse = %+v, %v", got, err)
+	}
+}
+
+func TestInlinePlaybookForwardPayloadAndLegacyRefusal(t *testing.T) {
+	setupMailboxTestEnv(t)
+	for _, tc := range []struct {
+		status    int
+		body      string
+		placement map[string]any
+		authority string
+		want      string
+	}{
+		{http.StatusCreated, `{"address":"id:child","status":"starting"}`, map[string]any{"worktree": "pool/wt"}, "full", "id:child"},
+		{http.StatusCreated, `{"address":"id:child","status":"starting"}`, map[string]any{"cwd": "src"}, "workdir-write", "id:child"},
+		{http.StatusNotFound, "unknown agent route\n", nil, "", "unsupported operation on the current daemon; use playbook.render then agent.spawn"},
+		{http.StatusNotFound, "worktree missing", nil, "", "worktree missing"},
+		{http.StatusForbidden, "unknown agent route", nil, "", "unknown agent route"},
+	} {
+		t.Run(tc.want+tc.authority, func(t *testing.T) {
+			payload := make(chan map[string]any, 1)
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/by-token/"+spawnPlaybookTool) || r.Header.Get("Authorization") != "Bearer worker" {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+				var args map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+					t.Error(err)
+				}
+				payload <- args
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer daemon.Close()
+			root := t.TempDir()
+			s := NewServerWithOptions(ServerOptions{Root: root, Env: append(os.Environ(),
+				wsagent.EnvPiToken+"=worker", wsagent.EnvPiEndpoint+"="+daemon.URL)})
+			t.Cleanup(s.Close)
+			key, err := s.sessions.mint(root, roleDelegate, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := map[string]any{"playbook": "probe:medium", "prompt": "work", "label": "probe label", "format": "json"}
+			want := map[string]any{"playbook": "probe:medium", "prompt": "work", "label": "probe label", "authority": "read-only"}
+			if tc.authority != "" {
+				args["authority"], want["authority"] = tc.authority, tc.authority
+			}
+			for name, value := range tc.placement {
+				args[name], want[name] = value, value
+			}
+			out := callToolWithKey(t, s, 1, key, spawnPlaybookTool, args)
+			if !strings.Contains(out, tc.want) || (tc.status != http.StatusCreated && !strings.HasPrefix(out, spawnPlaybookTool+": ")) {
+				t.Fatalf("dispatch output: %s", out)
+			}
+			if got := <-payload; !reflect.DeepEqual(got, want) {
+				t.Fatalf("forwarded fields = %#v, want %#v", got, want)
+			}
+		})
+	}
+}
+
+func TestInlinePlaybookEndToEnd(t *testing.T) {
+	var f *dynamicRouterSpawnFixture
+	var keys *AgentKeyStore
+	f = newDynamicRouterSpawnFixture(t, func(opts *wsagent.Options) {
+		keys = NewAgentKeyStore()
+		opts.Keys = keys
+		opts.TierRoles = func() ([]wsconfig.TierRole, error) {
+			return []wsconfig.TierRole{{Name: "probe", Parent: "implement:*", Size: "small"}}, nil
+		}
+		opts.RenderAgentPlaybook = func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: c.Harness, Records: f.runner}, c, ref, resolve)
+		}
+	})
+	probe := "---\nkind: render\nrole: worker\ntier: small\ntier-role: probe\nvariables:\n  - RoleModel\n---\n"
+	useResourceFixture(t, buildTestRsrcTree(t, map[string]string{
+		"probe/probe.md":          probe + "claude model={{.RoleModel}}\n",
+		"probe/probe.codex.md":    probe + "codex model={{.RoleModel}}\n",
+		"plain/plain.md":          "---\nkind: render\nrole: leaf\ntier: small\n---\nplain\n",
+		"sub/sub.md":              "---\nkind: render\nrole: sublead\ntier: small\n---\nsublead\n",
+		"tierless.md":             "---\nkind: render\n---\nno tier\n",
+		"delegate-implementer.md": "---\nkind: render\nrole: implementer\ntier: small\n---\nplan\n",
+	}))
+	resolver := f.server.sessionResolver(f.key, builtinConfigDefaults())
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"implement":{"*":"claude.*"}},"bundles":{"probe-bundle":{"harness":"codex","model":"codex-bundle-test","effort":"high"}}}`), wsconfig.ScopeGlobal); err != nil {
+		t.Fatal(err)
+	}
+	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"implement":{"*":"codex.*","medium":"probe-bundle"}}}`), wsconfig.ScopeProject); err != nil {
+		t.Fatal(err)
+	}
+	setGlobalConfigForTest(t, f.server, f.key, wsconfig.ItemAgentTierRoutingDynamic, "true")
+
+	mustRefuse := func(s *Server, key, name, want string, extra map[string]any) {
+		t.Helper()
+		args := map[string]any{"session_key": key, "playbook": name, "prompt": "work"}
+		for k, v := range extra {
+			args[k] = v
+		}
+		raw := callToolOnce(t, s, 2, spawnPlaybookTool, args)
+		if !toolIsError(t, raw) || !strings.Contains(toolText(t, raw), want) {
+			t.Fatalf("refusal %s = %s", name, raw)
+		}
+	}
+	for name, want := range map[string]string{
+		"sub": "playbook.render", "delegate-implementer": "playbook.render",
+		"tierless": "pass tierless:<size>", "missing": "missing",
+	} {
+		mustRefuse(f.server, f.key, name, want, nil)
+	}
+	mustRefuse(f.server, f.key, "probe", "authority must be", map[string]any{"authority": "admin"})
+	mustRefuse(f.server, f.key, "probe", "give cwd or worktree", map[string]any{"cwd": "a", "worktree": "b"})
+	mustRefuse(f.server, f.key, "probe", "unknown", map[string]any{"system_prompt": "forbidden"})
+
+	assertKeys := func(want int) {
+		t.Helper()
+		dirs, err := keys.store.dirs()
+		if err != nil {
+			t.Fatal(err)
+		}
+		all, err := keys.store.listKeys(dirs)
+		if err != nil || len(all) != want {
+			t.Fatalf("key count = %d, want %d: %v", len(all), want, err)
+		}
+	}
+	assertKeys(1)
+	assertNoPlans(t, f.root)
+	launch := func(s *Server, key, name, authority string, number int) (wsagent.StartSpec, wsagent.Record, string) {
+		t.Helper()
+		args := map[string]any{"playbook": name, "prompt": "work", "format": "json"}
+		if authority != "" {
+			args["authority"] = authority
+		}
+		raw := callToolWithKey(t, s, 3, key, spawnPlaybookTool, args)
+		var res wsagent.AgentSpawnResult
+		if err := json.Unmarshal([]byte(raw), &res); err != nil || res.Address == "" {
+			t.Fatalf("inline spawn %s: %v", raw, err)
+		}
+		spec, _ := f.codexWork.waitStart(t, number)
+		rec, ok := f.runner.RecordByReplyID(strings.TrimPrefix(res.Address, "id:"))
+		if !ok || wsmailbox.ReplyID(rec.WSKey) != rec.ReplyID || spec.WSMCP.Env[wsagent.EnvAgentSessionKey] != rec.WSKey {
+			t.Fatal("launch identity diverged from the runner or mailbox")
+		}
+		body, err := os.ReadFile(spec.Instructions)
+		if err != nil {
+			t.Fatal(err)
+		}
+		heading := "**Your ws session_key: `" + rec.WSKey + "`**\n"
+		if !strings.Contains(string(body), heading+"Use this key in all ws tool calls.") || strings.Contains(string(body), "use this lead-scoped key only") {
+			t.Fatal("instructions did not carry the authoritative key")
+		}
+		return spec, rec, string(body)
+	}
+	_, first, _ := launch(f.server, f.key, "probe", "", 0)
+	if first.Tier != "small" || first.Model != "codex-mini-test" {
+		t.Fatalf("default launch: tier=%s model=%s", first.Tier, first.Model)
+	}
+	assertKeys(2)
+
+	spec, parent, body := launch(f.server, f.key, "probe:medium", "workdir-write", 1)
+	if spec.Model != "codex-bundle-test" || spec.Effort != "high" || parent.Tier != "medium" || !strings.Contains(body, "codex model=codex-med-test") {
+		t.Fatalf("project binding/RoleModel: model=%s effort=%s tier=%s", spec.Model, spec.Effort, parent.Tier)
+	}
+	assertKeys(3)
+	worker := NewServerWithOptions(ServerOptions{Root: f.root, Harness: wsagent.BackendCodex,
+		Env: append(os.Environ(), EnvFromMap(spec.WSMCP.Env)...), RecordReader: f.runner, AgentBackends: f.runner})
+	t.Cleanup(worker.Close)
+	mustRefuse(worker, parent.WSKey, "probe:large", "above this conversation's own tier", nil)
+	mustRefuse(worker, parent.WSKey, "probe", "above this session's own level", map[string]any{"authority": "full"})
+	nestedSpec, nested, nestedBody := launch(worker, parent.WSKey, "probe", "", 2)
+	if nestedSpec.PermissionLevel != wsagent.PermissionReadOnly || nested.Parent == nil || nested.Parent.ReplyID != parent.ReplyID {
+		t.Fatal("forwarded launch lost authority or conversation lineage")
+	}
+	assertKeys(4)
+
+	resources, err := worker.resolveRsrcRoot("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit, _, err := renderPlaybookBodyForCaller(worker, parent.WSKey, "", resources,
+		"probe", nil, f.cfg, "", "", "", nil, "small", false)
+	if err != nil || !strings.Contains(nestedBody, explicit) {
+		t.Fatalf("forwarded body diverged from explicit destination render: %v, %q", err, explicit)
+	}
+	entry, ok := keys.store.lookup(nested.WSKey)
+	if !ok || entry.scope != roleLead || entry.parent != parent.WSKey || entry.isTopLevelLead() {
+		t.Fatalf("forwarded role identity = %+v", entry)
+	}
+	nestedServer := NewServerWithOptions(ServerOptions{Root: f.root, Env: append(os.Environ(), EnvFromMap(nestedSpec.WSMCP.Env)...)})
+	t.Cleanup(nestedServer.Close)
+	if raw := callToolOnce(t, nestedServer, 4, "git.commit", map[string]any{"session_key": nested.WSKey}); !strings.Contains(raw, "authority read-only") {
+		t.Fatalf("read-only role escaped process ceiling: %s", raw)
+	}
+	if raw := callToolOnce(t, nestedServer, 5, "todo.add", map[string]any{
+		"session_key": nested.WSKey, "key": "verify", "title": "Verify launch identity",
+	}); toolIsError(t, raw) {
+		t.Fatalf("worker state did not accept the launch key: %s", raw)
+	}
+	if state, ok := keys.store.readState(nested.WSKey, partTodos); !ok || len(state.Todos) != 1 {
+		t.Fatal("worker todo was not recorded under the launch key")
+	}
+	if f.claudePool.startCount() != 0 || f.codexPool.startCount() != 0 {
+		t.Fatal("inline spawn invoked dynamic classifier")
+	}
+}
+
+func TestHiddenPlaybookContextLeavesStrictPrecheck(t *testing.T) {
+	s := NewServer(t.TempDir(), "test")
+	t.Cleanup(s.Close)
+	for _, tool := range []string{"playbook.read", "playbook.render"} {
+		raw := callToolOnce(t, s, 1, tool, map[string]any{
+			"context": map[string]any{"example": "value"}, "unknown": "probe",
+		})
+		out := toolText(t, raw)
+		if !toolIsError(t, raw) || !strings.Contains(out, "name") || !strings.Contains(out, "unknown") ||
+			strings.Contains(out, "`context`") {
+			t.Fatalf("%s did not preserve unrelated precheck findings: %s", tool, out)
+		}
+	}
+}

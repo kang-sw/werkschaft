@@ -38,6 +38,10 @@ func (f *fakePiAgents) record(caller wsagent.AgentCaller) {
 	f.mu.Unlock()
 }
 
+func (f *fakePiAgents) AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error) {
+	return wsagent.AgentSpawnResult{}, errors.New("unexpected playbook spawn")
+}
+
 func (f *fakePiAgents) AgentSpawn(caller wsagent.AgentCaller, req wsagent.AgentSpawnRequest) (wsagent.AgentSpawnResult, error) {
 	f.record(caller)
 	f.mu.Lock()

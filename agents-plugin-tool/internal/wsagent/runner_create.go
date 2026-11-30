@@ -294,7 +294,13 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			return State{}, fmt.Errorf("mint the lead session key: %w", err)
 		}
 	} else {
-		if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
+		if spawn != nil && spawn.inlinePlaybook != nil {
+			child, ok := r.opts.Keys.(PlaybookChildKeyStore)
+			if !ok {
+				return State{}, badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
+			}
+			key, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
 			key, err = child.MintChild(root, spawn.policyKey)
 		} else {
 			key, err = r.opts.Keys.Mint(root)
@@ -302,6 +308,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		if err != nil {
 			return State{}, fmt.Errorf("mint ws session key: %w", err)
 		}
+	}
+	if spawn != nil && spawn.inlinePlaybook != nil {
+		spawn.SystemPrompt = spawn.inlinePlaybook.Bind(key)
 	}
 	now := r.opts.Now()
 	rec := Record{

@@ -3,11 +3,12 @@ package mcp
 
 import (
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsconfig"
-	"github.com/kang-sw/devenv/internal/wsrsrc"
 	"io/fs"
 	"os"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
 func renderProductModePlaybookBody(body string, noAgent bool) string {
@@ -107,7 +108,7 @@ func renderPlaybookBody(s *Server, rsrcRoot fs.FS, name string, callerContext ma
 // caller runs itself (playbook.read, workflow_manual), as opposed to a
 // prompt rendered for another process (playbook.render): only that text
 // takes a PreferNativeSubagent lead's native-first wording.
-func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool) (string, string, error) {
+func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot fs.FS, name string, callerContext map[string]string, configOpts wsconfig.Options, mintRoot string, parentKey string, workflowLang string, overrideLookup overrideLookupFn, tierOverride string, selfExecuted bool, inline ...*inlinePlaybookRender) (string, string, error) {
 	descriptor, err := s.connectionDescriptorWithError()
 	if err != nil {
 		return "", "", err
@@ -131,7 +132,6 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 			}
 		}
 	}
-	terminology := playbookTerminology(harness, daemonAgents, s.runtimeNamespace())
 	// A PreferNativeSubagent lead resolves its live subagent delegation policy
 	// (native-first vs prompt-only spawn-only, and same-harness avoidance) per
 	// render, but only in text it executes itself: a rendered delegate runs
@@ -139,25 +139,30 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	policy := s.leadSubagentPolicy(descriptor, callerKey)
 	leadPolicyActive := selfExecuted && daemonAgents && policy.Active
 	nativeFirst := leadPolicyActive && policy.PreferNativeSubagent
+
+	// Load without substitution so that the MCP layer can inject its reserved
+	// namespace variables. Inline rendering also resolves the launch route.
+	load := func(target string) (wsrsrc.LoadedPlaybook, error) {
+		if daemonAgents && name == workflowManualPlaybookName {
+			target = ""
+		}
+		return wsrsrc.LoadFS(rsrcRoot, name, target, profile, nil)
+	}
+	var inlineSize string
+	var pb wsrsrc.LoadedPlaybook
+	if len(inline) == 0 {
+		pb, err = load(harness)
+	} else {
+		pb, harness, inlineSize, err = inline[0].loadPlaybook(name, harness, tierOverride, load)
+	}
+	if err != nil {
+		return "", "", err
+	}
+	terminology := playbookTerminology(harness, daemonAgents, s.runtimeNamespace())
 	if nativeFirst {
 		terminology = nativeFirstTerminology(s.runtimeNamespace())
 	} else if leadPolicyActive {
 		terminology = spawnOnlyTerminology(s.runtimeNamespace(), policy.NativeSubagentTool, policy.AvoidSameHarnessSpawn)
-	}
-
-	// The workflow manual's harness overlay maps a render onto that
-	// harness's own spawn tool; a caller delegating through agent.spawn reads
-	// the base binding instead. Every other overlay keeps the harness.
-	loadHarness := harness
-	if daemonAgents && name == workflowManualPlaybookName {
-		loadHarness = ""
-	}
-
-	// Load once with nil vars so the MCP playbook layer can add reserved
-	// namespace variables without teaching product-mode semantics to wsrsrc.
-	pb, err := wsrsrc.LoadFS(rsrcRoot, name, loadHarness, profile, nil)
-	if err != nil {
-		return "", "", err
 	}
 	if descriptor.playbookCommands {
 		// Its sessions have no ws skills: a skill reference names the
@@ -171,6 +176,9 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	recommendedTier, err := resolveEffectiveTier(pb.Meta.Tier, tierOverride, harness, configOpts)
 	if err != nil {
 		return "", "", err
+	}
+	if inlineSize != "" {
+		recommendedTier = inlineSize
 	}
 
 	vars, err := buildPlaybookVars(pb.Meta.Variables, callerContext, harness, terminology, recommendedTier, configOpts, workflowLang, s.runtimeNamespace())
@@ -223,11 +231,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 			if daemonAgents && strings.ToLower(strings.TrimSpace(pb.Meta.Role)) == "worker" {
 				keyUse = "Your system prompt's spawn key is your session key for every ws call; use this lead-scoped key only for a lead-only tool the spawn key is refused (for example `tickets.sage_stamp`)."
 			}
-			credBlock := "---\n" +
-				"**Your ws session_key: `" + childKey + "`**\n" +
-				keyUse + " You are already authenticated; do not attempt to mint, log in, or escalate session credentials.\n" +
-				"---\n\n"
-			body = credBlock + body
+			body = playbookCredential(childKey, keyUse) + body
 		}
 	}
 
@@ -247,6 +251,13 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
 	return renderProductModePlaybookBody(body, s.noAgentMode()), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
+}
+
+func playbookCredential(key, use string) string {
+	return "---\n" +
+		"**Your ws session_key: `" + key + "`**\n" +
+		use + " You are already authenticated; do not attempt to mint, log in, or escalate session credentials.\n" +
+		"---\n\n"
 }
 
 func substitutePlaybookVars(body string, declared []string, vars map[string]string) (string, error) {

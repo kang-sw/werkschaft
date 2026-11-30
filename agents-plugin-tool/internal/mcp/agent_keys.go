@@ -10,11 +10,9 @@ import (
 )
 
 // AgentKeyStore mints and keeps the ws session keys of the dashboard
-// daemon's agent conversations (internal/wsagent). Each key is a
-// delegate-scope key with no parent, rooted at the conversation's working
-// root: lead-only tools, session.*, and config writes stay refused, the
-// dashboard never registers it (only a top-level lead registers), and the
-// attached ws-mcp's tool allowlist narrows it further.
+// daemon's agent conversations (internal/wsagent). Ordinary worker keys
+// have delegate scope. Inline playbook children may carry a role and parent.
+// Both remain subject to process authority and the worker's tool allowlist.
 type AgentKeyStore struct {
 	store *sessionStore
 }
@@ -53,6 +51,20 @@ func (a *AgentKeyStore) Mint(root string) (string, error) {
 // authority purposes: Ensure and scope checks are unchanged.
 func (a *AgentKeyStore) MintChild(root, parentKey string) (string, error) {
 	return a.store.mintWithPolicyParent(root, roleDelegate, "", parentKey)
+}
+
+// MintPlaybookChild grants the playbook role only to children of lead-scoped keys.
+func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string, error) {
+	parent, ok := a.store.lookup(parentKey)
+	if !ok {
+		return "", fmt.Errorf("unknown spawning session key")
+	}
+	if parent.scope == roleLead {
+		if scope, ok := childRoleForPlaybookRole(role); ok {
+			return a.store.mintWithPolicyParent(root, scope, parentKey, parentKey)
+		}
+	}
+	return a.MintChild(root, parentKey)
 }
 
 // MintLead creates a parent-less lead key at root's canonical setup root (its
@@ -149,7 +161,16 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 		return err
 	}
 	if record, ok := a.store.readRecord(d, key, partKey); ok {
-		if record.Root != root || record.Scope != string(scope) || record.Parent != "" || record.CompanionRole != companionRole {
+		ordinary := record.Scope == string(scope) && record.Parent == ""
+		inline := false
+		if scope == roleDelegate && companionRole == "" && record.Parent != "" {
+			// An inline child's policy marker is written by the runner's mint.
+			// An explicit-render credential has Parent but lacks that marker.
+			parent, found := a.store.policyParentOf(d, key)
+			inline = found && parent == record.Parent &&
+				(record.Scope == string(roleLead) || record.Scope == string(roleDelegate) || record.Scope == string(roleLeaf))
+		}
+		if record.Root != root || (!ordinary && !inline) || record.CompanionRole != companionRole {
 			return fmt.Errorf("session key record is not this conversation's (root %s, scope %s)", record.Root, record.Scope)
 		}
 		a.store.touch(d, key)
