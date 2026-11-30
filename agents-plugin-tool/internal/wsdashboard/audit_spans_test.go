@@ -378,6 +378,10 @@ func auditScanTime(run func()) time.Duration {
 // TestAuditSpanScanWork checks the full scan below and above the response cap.
 // In each case a more preferred branch looks far ahead before losing to ".".
 func TestAuditSpanScanWork(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated wall-clock audit scan benchmark")
+	}
+
 	for _, tc := range []struct {
 		pattern string
 		seamed  bool

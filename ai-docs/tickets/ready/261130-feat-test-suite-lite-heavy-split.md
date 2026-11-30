@@ -337,6 +337,71 @@ paths that grew in the office checkpoint and one Go test file that crossed
 40,960 bytes. The resumed asset guards and inventory split introduce no size
 violations. Resolve the inherited growth before final acceptance.
 
+#### Checkpoint - 2026-11-30 (local macOS Go verification)
+
+The lead authorized local Go tests on macOS because the V3 rule applies to
+the office Windows host. Tests ran on an arm64 Mac15,9 with Go 1.26.2 and
+`WS_PLAYWRIGHT_MODULE` unset. The generated embedded workflow packages
+passed their generation check. The checked-in frontend placeholder was
+used for these runs.
+
+- Warm cmd/ws-mcp lite passed in **39.06s wall**, 131 active and 126
+  skipped top-level tests after guarding real hosted Werk and companion
+  daemons and Git-backed tracker fixtures.
+- Warm wsdashboard lite passed in **188.95s wall**, 1,236 active and
+  1,094 skipped top-level tests on the previous fixture snapshot. The
+  initial snapshot hit its 300s test timeout after an audit scan
+  wall-clock benchmark assertion. That benchmark is full-only because
+  it repeats multi-second timing loops. No assertion thresholds changed.
+  The latest disk-backed daemon fixture guards and module-wide run
+  are pending. Dashboard has not met its 60s bar.
+- Shard `verify` passed in 49.80s. It found 57 packages, 55 default and two
+  long, with complete, nonoverlapping MCP and dashboard partitions.
+  `TestCITestShardSelection` passed, including direct flags, 30m timeout,
+  invalid lite selectors, and the mocked compiled path.
+- Real `CI_TEST_SHARD_MAX_RUN_BYTES=20 bash scripts/ci-test-shard.sh lite
+  wsdashboard 73 1329 -v -parallel=2` compiled and ran two single-test
+  batches. The asset identity rebuild skipped and the embedded asset
+  stream delivery test passed on that snapshot. The latter now uses
+  the guarded disk-backed fixture, so recheck batching with a fast
+  in-memory route case on the final snapshot.
+- Targeted lite race checks passed across mcp, wsdashboard, wsagent,
+  wswhiteboard, and wslive. The historical nested build, Node harnesses,
+  and ACP recovery subtests skipped. Fast MCP routing, dashboard stream
+  and terminal checks on that snapshot, ACP classification, and wslive
+  ring replay executed.
+- Full cmd/ws-mcp binary build and execution, dashboard Node capsules,
+  asset source-map rebuild, SSE/WebSocket settling, and the relocated
+  terminal first-scan test passed. The initial module profile hit one
+  existing wsagent child compaction ordering failure. An isolated full
+  rerun passed both the lead and child subtests. Leave those assertions
+  active and check the final module run.
+- The terminal holder lifecycle extraction reduced
+  `terminal_routes_test.go` from 41,523 B to 38,183 B. Every path changed
+  during the macOS resume is below 40,960 B or shrank from its prior
+  size. Two composer shutdown race cases moved into a sibling test file.
+
+The office checkpoint's inherited growth against `d8419234e` is listed
+below in bytes. No resumed edit increased any of these files.
+
+| File relative to agents-plugin-tool unless prefixed with ai-docs | Growth |
+|---|---:|
+| `cmd/ws-mcp/main_test.go` | +2040 |
+| `cmd/ws-mcp/meta_cutover_integration_test.go` | +1020 |
+| `internal/mcp/dashboard_page_test.go` | +204 |
+| `internal/mcp/mailbox_tools_test.go` | +204 |
+| `internal/mcp/ticket_index_test.go` | +204 |
+| `internal/mcp/worktree_reuse_guard_test.go` | +84 |
+| `internal/wsagent/account_slot_restart_failover_test.go` | +84 |
+| `internal/wsagent/audit_capture_test.go` | +306 |
+| `internal/wsagent/pirpc_test.go` | +420 |
+| `internal/wsdashboard/cards_test.go` | +1428 |
+| `internal/wsdashboard/rail_test.go` | +88 |
+| `internal/wsdashboard/railscript_test.go` | +204 |
+| `internal/wsdashboard/tracker_quickadd_test.go` | +1734 |
+| `internal/wsdashboard/tracker_range_test.go` | +918 |
+| `ai-docs/manuals/ws-mcp.md` | +898 |
+
 ### Phase 2: Isolate selected heavy suites and enforce CI coverage
 
 Depends on Phase 1's landed Result and established lite/full behavior. Move

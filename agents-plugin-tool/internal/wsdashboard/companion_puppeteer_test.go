@@ -16,6 +16,10 @@ import (
 )
 
 func TestCompanionDirectorBrainPuppeteerBusAndTriggers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("coordinates companion triggers across real streams")
+	}
+
 	calls := make(chan CompanionEphemeralRequest, 16)
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.CompanionPool = fakeCompanionPool{

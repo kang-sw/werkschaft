@@ -403,6 +403,10 @@ func TestUserCommandRemoveRacesAClick(t *testing.T) {
 // sends the opaque usercmd revision on connect and again after each change, and
 // nothing while the revision stands.
 func TestUserCommandRevisionEventOnTheStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startUserCommandFixture(t)
 	events := openSSE(t, f.base+"/s/livesession/events")
 	revs := func(got []sseEvent) (out []string) {
@@ -749,6 +753,10 @@ func TestUserCommandRunOverridesCwdFenceAndIdempotency(t *testing.T) {
 // pushes a usercmd SSE event to every session on the same root and NOT to a
 // session bound to a different root.
 func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startUserCommandFixture(t)
 	otherRoot := filepath.Join(t.TempDir(), "other-wt")
 	if err := os.MkdirAll(otherRoot, 0o755); err != nil {

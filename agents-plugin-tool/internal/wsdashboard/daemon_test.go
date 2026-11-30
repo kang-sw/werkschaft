@@ -25,6 +25,9 @@ func testClient() *http.Client {
 
 func startTestDaemon(t *testing.T, dir, version string) *Daemon {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
 	d, err := StartDaemon(DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Version: version, LockWait: 200 * time.Millisecond, Harnesses: testHarnessTraits()})
 	if err != nil {
 		t.Fatalf("StartDaemon(%s): %v", version, err)
@@ -187,6 +190,10 @@ func TestNonLoopbackHostIsRefused(t *testing.T) {
 // Close releases the port before it returns, even when it runs before the
 // serve goroutine has been scheduled, so a restart can rebind the port.
 func TestCloseReleasesThePort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts and closes twenty dashboard daemons")
+	}
+
 	// With one P, Close usually runs before the serve goroutine is
 	// scheduled, the order a loaded CI runner hits; no test in this package
 	// runs in parallel.
@@ -524,6 +531,9 @@ func TestEnsureFromAnOlderWsMcpLeavesANewerDaemonInTheOtherLANMode(t *testing.T)
 // a content hash.
 func startBuiltDaemon(t *testing.T, dir, version string, buildTime int64, contentHash ...string) *Daemon {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
 	hash := ""
 	if len(contentHash) > 0 {
 		hash = contentHash[0]
@@ -597,6 +607,10 @@ func TestEnsureEqualVersionBuildTimePolicy(t *testing.T) {
 // unknown build time, differing content hashes never authorize a swap (no
 // ping-pong between two equal-version binaries).
 func TestEnsureHashMismatchAloneNeverSwaps(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a real daemon for every version and content combination")
+	}
+
 	const same = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	const other = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
 	for _, tc := range []struct {
@@ -691,6 +705,10 @@ func TestKeepRunningSemVerAndBuildTimePolicy(t *testing.T) {
 }
 
 func TestEnsureExplicitReplacementIsOneShot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated real daemon replacement and shutdown")
+	}
+
 	for _, hash := range []string{"same", "different", ""} {
 		t.Run(hash, func(t *testing.T) {
 			dir := t.TempDir()

@@ -159,6 +159,29 @@ Snapshot for 261130-feat-test-suite-lite-heavy-split, Phase 1. Evidence scan cov
 | devassets_test.go | TestDevAssetsShowEditsWithoutARestart, TestDevAssetsReportABrokenTemplateAndRecover, TestDevAssetsRequireSourceFragments, TestDevAssetsRefuseASymlinkOutTheRoot | Guarded by devSource before copying asset trees |
 | jank_sourcemap_test.go | TestDevAssetsRecomputesSourceMap | Guarded at entry before loading its first asset set |
 
+## macOS profile classifications
+
+| Fixture or entry | Short classification |
+|---|---|
+| cmd/ws-mcp `newTestTracker` | Guards real Git-backed tracker registration and storage |
+| cmd/ws-mcp `newWerkDaemonFixture`, `newCompanionFixtureWithConfig` | Guards Git, real hosted daemon and companion lifecycle integration |
+| wsagent `deadACPFixture` | Guards fake ACP holder restart, recovery, and delivery coordination. The RPC classification unit test stays active |
+| wsdashboard `startPageFixture` | Guards the disk-backed daemon, real listener, two registrations, live ring, and refresh wait. Direct HTTP recorder fixtures stay active |
+| wsdashboard `startIndexedDaemon`, `startTestDaemon`, `startBuiltDaemon` | Guards real listener, disk-backed dashboard store, and shutdown lifecycle fixtures |
+| wsdashboard `gitRun` and callers | Guards real Git subprocess fixtures, including graph and push repositories. Pure Git parsing and policy tests stay active |
+| `TestAuditSpanScanWork`, `TestAuditCaptureKeepsUpDuringALongSearch`, `TestAuditLiveRingCutAndStaleCursors` | Guards timing loops or multi-megabyte audit ring I/O |
+| `TestBoardTopicsStreams`, `TestBoardTopicUnitsStreams`, `TestEntryRowsStreams`, `TestExecJobsEventBurstWakeCost` | Guards repeated real stream settling and performance measurements |
+| `TestCompanionBrainMailViaNotifyAndMultiEntryFirstAppend`, `TestCompanionBrainMailAndSubagentSSEWithoutLLM`, `TestCompanionCommandReachesOnlyRailStreams`, `TestCompanionDirectorBrainPuppeteerBusAndTriggers`, `TestBoardHoldRouteContractAndRailDot` | Guards real stream coordination |
+| `TestUserCommandRootScopedSSEFanOut`, `TestUserCommandRevisionEventOnTheStream` | Guards repeated real stream settling |
+| `TestBootstrapPromptVisibilityGate`, `TestBootstrapPromptShowsInPlainFolder`, `TestIdleTouchesGitReadFanoutAndExternalEdits` | Guards repeated Git refresh or I/O measurements |
+| `TestCloseReleasesThePort`, `TestEnsureHashMismatchAloneNeverSwaps`, `TestEnsureExplicitReplacementIsOneShot`, `TestDaemonShutdownFencesTheCredentialWriter` | Guards repeated daemon lifecycle and shutdown coordination |
+| `TestComposerSubmissionsRaceCloseWithoutWaitGroupMisuse`, `TestComposerCloseRacesBinding` | Guards repeated concurrent daemon lifecycle tests in `composer_shutdown_race_test.go` |
+| `TestFSLocalDeniedRelocatedCredentials`, `TestFSLocalDeniedProviderCredentials` | Guards repeated disk-backed daemon fixtures for real filesystem aliases |
+| `TestFSWriteHelpers/exhausted_names` | Guards the 1,000-file collision exhaustion fixture. The small file and rename cases stay active |
+
+The shared daemon and Git fixture guards apply transitively, including to a
+listed helper or entry whenever it reaches one of those fixtures.
+
 ## Package inventories
 
 - [Dashboard, part 1](261130-lite-fixture-inventory-dashboard-1.md)

@@ -455,6 +455,10 @@ func (g *gatedStore) Close() {
 // daemon stops lands before the daemon releases its lock, and a later one is
 // refused; no daemon write lands after another process may own the file.
 func TestDaemonShutdownFencesTheCredentialWriter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("coordinates a real daemon shutdown with a gated credential write")
+	}
+
 	dir := t.TempDir()
 	credPath := filepath.Join(t.TempDir(), "auth", wscred.FileName)
 	lockHeld := func() bool {

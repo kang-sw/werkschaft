@@ -289,6 +289,10 @@ func TestBootstrapPromptDispatchModes(t *testing.T) {
 }
 
 func TestBootstrapPromptVisibilityGate(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated asynchronous Git badge refreshes")
+	}
+
 	b := startBootstrapFixture(t)
 	if a := b.answer(t, "leadsession", ""); !a.Show {
 		t.Fatalf("an unbootstrapped hosted lead must see the prompt, got %+v", a)
@@ -322,6 +326,10 @@ func TestBootstrapPromptVisibilityGate(t *testing.T) {
 // non-repository badge plus wsstate's plain resolution) sees the card until
 // bootstrapped; gitPending and gitFailed show nothing.
 func TestBootstrapPromptShowsInPlainFolder(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated asynchronous Git badge refreshes")
+	}
+
 	b := startPlainBootstrapFixture(t)
 	if a := b.answer(t, "leadsession", ""); !a.Show || a.Mode != "message" || a.Message != bootstrapFallbackText {
 		t.Fatalf("a plain folder must see the prompt, got %+v", a)

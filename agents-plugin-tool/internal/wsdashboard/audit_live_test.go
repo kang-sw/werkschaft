@@ -90,6 +90,10 @@ func assertStale(t *testing.T, d *Daemon, target string) {
 // whole-ring expiry and a new append, the new ring reports no cut and the old
 // event and search cursors are stale.
 func TestAuditLiveRingCutAndStaleCursors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("writes and scans through the audit ring capacity")
+	}
+
 	clock := &liveClock{now: time.Now()}
 	store, d := liveAudit(t, clock)
 	body := strings.Repeat("x", 60<<10) + "\nmatch line"
@@ -176,6 +180,10 @@ func TestAuditLiveStoredTruncBody(t *testing.T) {
 // its snapshot; and searches running over the routes alongside a stream of
 // appends drop nothing.
 func TestAuditCaptureKeepsUpDuringALongSearch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("large audit ring search and concurrent append workload")
+	}
+
 	store, d := liveAudit(t, nil)
 	body := strings.Repeat("y", 30<<10) + "\nmatch line"
 	liveAppend(t, store, 1, 100, body)

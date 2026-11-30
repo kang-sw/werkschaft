@@ -205,7 +205,7 @@
 | terminal_routes_test.go | TestTerminalLateJoinerReplaysFromItsOwnSequence | Guarded at entry |
 | terminal_routes_test.go | TestTerminalSurvivesADaemonRestartAndReportsAGap | Guarded at entry |
 | terminal_routes_test.go | TestTerminalTakesTheSizeOfTheViewerThatLastTypedOrFocused | Guarded at entry |
-| terminal_routes_test.go | TestTerminalViewerLearnsOfALostHolder | Guarded at entry |
+| terminal_holder_lifecycle_test.go | TestTerminalViewerLearnsOfALostHolder | Guarded at entry |
 | textref_test.go | TestComposerTextRefsBehavior | Guarded at entry |
 | ticketmap_browser_test.go | run | Retained: local Git fixture/inspection; no binary build or browser |
 | ticketmap_model_test.go | TestTicketMapModel | Guarded at entry |

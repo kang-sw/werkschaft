@@ -311,7 +311,7 @@
 | generated_assets_test.go | TestGeneratedAssetEmbedSmoke | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
 | git_graph_worktree_row_test.go | TestGitGraphWorktreeRow | Guarded at entry |
 | gitbadge_test.go | TestGitWatcherWakesOnlyOnAChangedRead | Retained: in-memory/file-store/TTY polling or fixture replay; residuals measured |
-| gitbadge_test.go | gitRun | Retained: local Git fixture/inspection; no binary build or browser |
+| gitbadge_test.go | gitRun | Guarded before the real Git subprocess |
 | gitpage_browser_test.go | gitPageHistory | Retained: local Git fixture/inspection; no binary build or browser |
 | gitpage_browser_test.go | TestGitPageBrowser | Guarded at entry |
 | gitpush_test.go | revParse | Retained: local Git fixture/inspection; no binary build or browser |
