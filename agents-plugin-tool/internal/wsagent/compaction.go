@@ -339,13 +339,13 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 				return
 			}
-			if !lead.Empty() {
-				dest.compactNativeFallback = nil
-			}
 		}
 		if dest.compactPending != nil || dest.compacting || dest.compactCommand {
 			out = CompactResult{"queued", "compaction already pending" + compactQueuedGuidance(dest == own)}
 			return
+		}
+		if lead != nil && !lead.Empty() {
+			dest.compactNativeFallback = nil
 		}
 		internal := dest.compactInternalTurn
 		crossing := dest.aboveCompactHard()
@@ -523,6 +523,30 @@ func (c *conv) stageNativeFallbackRotation(fb *nativeCompactFallback, triggerPat
 	}
 	c.compactPending = c.buildFallbackRotationRequest(fb, triggerPath, fromNoShrink)
 	c.publishCompaction(false)
+}
+
+// recoverNativeCompaction fences report publication across teardown: teardown
+// clears the normal compaction latches before Stage 2 can own the continuation.
+// The fence is RAM-only and ends after kick either resumes or abandons recovery.
+func (c *conv) recoverNativeCompaction(triggerPath string, teardown func()) bool {
+	fb := c.compactNativeFallback
+	if fb == nil || fb.awaitingUsage || (!c.compacting && !c.compactCommand) || c.quitting || c.closed || c.replaying {
+		return false
+	}
+	c.compactNativeFallback = nil
+	c.compactRecoveryHold = true
+	rotations := c.compactTurnRotations
+	teardown()
+	c.compactTurnRotations = rotations
+	c.stageNativeFallbackRotation(fb, triggerPath, false)
+	c.kick()
+	c.compactRecoveryHold = false
+	c.releaseHeld()
+	if (triggerPath == "native_fallback_exit" || triggerPath == "native_fallback_fatal") &&
+		c.proc == nil && c.compactPending == nil && !c.compactResume {
+		c.notifyProcessCrash()
+	}
+	return true
 }
 
 // workerAcceptsCompactionSummary reports a hosted worker (external ws-managed
@@ -790,7 +814,14 @@ func (c *conv) refreshCompaction() {
 }
 
 func (c *conv) observeCompaction(ev wslive.Event) {
+	if ev.Kind == wslive.KindReset {
+		c.compactNativeFallback = nil
+	}
 	if ev.Kind == wslive.KindTurnStart {
+		if fb := c.compactNativeFallback; fb != nil && fb.awaitingUsage {
+			// A live successor must resume if its first usage sample escalates.
+			fb.resume = true
+		}
 		c.compactUsageFresh, c.compactAwaitTurn = false, false
 		c.compactContinueAtIdle = false
 		c.compactHardInterrupt, c.compactHardAbort, c.compactHardBoundaries = false, false, 0
@@ -1444,6 +1475,11 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			records = page.Records
 		}
 	}
+	if req.fromNativeNoShrink {
+		// A native cut without a useful checkpoint cannot hide prior dialog,
+		// metadata, or file activity from the recovery checkpoint.
+		records = withoutNewestRingCompact(records)
+	}
 	dialogRes := wscompact.BuildRingDialog(records, "ring")
 	initialPrompt, latestInstruction := "", ""
 	ticket := dialogRes.Ticket
@@ -1468,13 +1504,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 	rereadBudget := wscompact.RereadBytes
 	autoFallback := false
 	if !rec.Lead && summary.Empty() {
-		fallbackRecords := records
-		if req.fromNativeNoShrink {
-			// Skip the trailing no-shrink native RingCompact cut so pre-attempt
-			// edited/read files remain visible to BuildWorkerFallbackSummary.
-			fallbackRecords = withoutNewestRingCompact(records)
-		}
-		summary = wscompact.BuildWorkerFallbackSummary(fallbackRecords, rec.Root)
+		summary = wscompact.BuildWorkerFallbackSummary(records, rec.Root)
 		rereadBudget = wscompact.FallbackRereadBytes
 		autoFallback = true
 	}
@@ -1962,7 +1992,7 @@ func (c *conv) workerUsesMidTurnCompactionSteers() bool {
 
 // withoutNewestRingCompact returns records with the newest successful
 // RingCompact cut removed so a no-shrink native compaction escalation still
-// recovers the edited/read file activity that preceded the failed shrink.
+// recovers dialog, metadata, and file activity preceding the failed shrink.
 func withoutNewestRingCompact(records []wslive.RingRecord) []wslive.RingRecord {
 	for i := len(records) - 1; i >= 0; i-- {
 		if records[i].Kind == wslive.RingCompact && !records[i].CompactFailed {
@@ -2081,7 +2111,7 @@ func (c *conv) restartRestoreHasInput() bool {
 }
 
 func (c *conv) compactHoldsReport() bool {
-	return (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
+	return c.compactRecoveryHold || (c.compacting && c.heldRes != nil) || (c.compactPending != nil && c.compactPending.resume) ||
 		((c.compacting || c.compactCommand || c.compactNote != "") && c.compactResume)
 }
 
@@ -2104,21 +2134,15 @@ func (c *conv) compactTimedOut() {
 	if !c.compacting && !c.compactCommand {
 		return
 	}
-	var fb *nativeCompactFallback
-	if c.compactNativeFallback != nil && !c.compactNativeFallback.awaitingUsage {
-		fb = c.compactNativeFallback
+	teardown := func() {
+		c.compactNativeFallback = nil
+		c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
+		c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction timed out"})
+		c.setStatus(func() { c.lastErr = "compaction timed out" })
+		c.stopProcess("compaction_timeout")
 	}
-	c.compactNativeFallback = nil
-	prevRotations := c.compactTurnRotations
-	c.compactEvent(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed})
-	c.apply(wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactFailed, Text: "compaction timed out"})
-	c.setStatus(func() { c.lastErr = "compaction timed out" })
-	c.stopProcess("compaction_timeout")
-	if fb != nil && !c.quitting && !c.closed && !c.replaying {
-		// Stage 2 escalation: native compaction timed out; rotate to a fresh
-		// process with automatic fallback summary while preserving loop cap state.
-		c.compactTurnRotations = prevRotations
-		c.stageNativeFallbackRotation(fb, "native_fallback_timeout", false)
+	if !c.recoverNativeCompaction("native_fallback_timeout", teardown) {
+		teardown()
 	}
 	c.changed(false)
 	c.kick()

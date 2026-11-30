@@ -224,6 +224,7 @@ type conv struct {
 	compactPostRotationCheck                                                                                      bool
 	compactPostRotationNoShrink                                                                                   int
 	compactNativeFallback                                                                                         *nativeCompactFallback
+	compactRecoveryHold                                                                                           bool
 	compactContinueAtIdle, compactIdleInternal                                                                    bool
 	replayCompactEnded, replayCompactFailed                                                                       bool
 	compactStage1Active, compactStage1Resume, compactStage1Internal, compactStage1Auto, compactStage1UsageLimited bool

@@ -136,9 +136,9 @@ func (c *conv) handle(ev Event) {
 		}
 		c.setStatus(func() { c.lastErr = ev.Fatal.Error() })
 		fmt.Fprintf(c.r.opts.Log, "agent %s: %v\n", c.rec.ReplyID, ev.Fatal)
-		c.stopProcess("")
-		if !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
-			c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
+		if !c.recoverNativeCompaction("native_fallback_fatal", func() { c.stopProcess("") }) {
+			c.stopProcess("")
+			c.notifyProcessCrash()
 		}
 	case ev.TurnStart:
 		c.summaryStart(ev)
@@ -830,13 +830,15 @@ func (c *conv) approvalFailed(err error) {
 // processExited handles a process whose output ended without the runner
 // stopping it.
 func (c *conv) processExited() {
+	if !c.recoverNativeCompaction("native_fallback_exit", c.processExitedWithoutRecovery) {
+		c.processExitedWithoutRecovery()
+	}
+}
+
+func (c *conv) processExitedWithoutRecovery() {
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
-	}
-	var exitedFallback *nativeCompactFallback
-	if (c.compacting || c.compactCommand) && c.compactNativeFallback != nil && !c.compactNativeFallback.awaitingUsage && !c.quitting && !c.closed && !c.replaying {
-		exitedFallback = c.compactNativeFallback
 	}
 	c.compactNativeFallback = nil
 	if c.compacting {
@@ -846,9 +848,7 @@ func (c *conv) processExited() {
 	c.compactPending, c.compactCommand, c.compactResume = nil, false, false
 	c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 	c.compactOrigin = ""
-	if exitedFallback == nil {
-		c.compactTurnRotations = 0
-	}
+	c.compactTurnRotations = 0
 	c.compactHardAbort, c.compactHardStepPending = false, false
 	c.compactPostRotationCheck, c.compactPostRotationNoShrink = false, 0
 	c.publishCompaction(false)
@@ -890,15 +890,7 @@ func (c *conv) processExited() {
 		}
 	})
 	c.processEnded()
-	if !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
-		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
-	}
-	if exitedFallback != nil && !c.closed && !c.quitting && !rejoining {
-		// Process died during Stage 1 native compaction fallback: escalate to
-		// Stage 2 external rotation on a fresh process before releasing held reports.
-		c.stageNativeFallbackRotation(exitedFallback, "native_fallback_exit", false)
-		c.kick()
-	}
+	c.notifyProcessCrash()
 	if !c.closed && !c.quitting {
 		c.releaseHeld()
 	}
@@ -909,6 +901,14 @@ func (c *conv) processExited() {
 		c.kick()
 	}
 	c.retryDurableTurn()
+}
+
+func (c *conv) notifyProcessCrash() {
+	// A recovering companion keeps its binding through holder replacement.
+	// Recovery emits a crash only if the replacement cannot be resumed.
+	if !c.compactRecoveryHold && !c.closed && !c.quitting && c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
+		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "crash")
+	}
 }
 
 // processGone handles a rejoin whose holder no longer exists: the process
