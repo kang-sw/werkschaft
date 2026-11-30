@@ -1,13 +1,16 @@
-// User commands v2: compact always-visible .cbadges trigger button beside
-// #sbadge, floating borderless popover above #composer, two-zone tiles keyed
-// by source+id (header band: scope, inline-editable name, actions; body well:
-// a one-line $ preview that expands into the bash-highlighted overlay editor
-// from dashboard-composer-ucmd-editor.js, plus the prompt note), 1s
-// press-and-hold confirmation (WsHoldConfirm) for Run / Ask Agent / Delete,
-// single-click Save / Revert, inline Create form, and direct
-// composer-preserving Ask Agent dispatch.
+// User commands v3: compact always-visible .cbadges trigger button beside
+// #sbadge and a floating borderless popover above #composer. Each command is
+// one 40px row keyed by source+id (scope badge, title, prompt glyph, cwd chip,
+// right-side [▶] [↗] [⋯]). A row-body click opens its single shared accordion
+// drawer in Instance Mode (a one-off edit of the bash command and prompt, sent
+// with the row's own ▶/↗); [⋯] opens the Permanent Edit / Delete drawer (see
+// dashboard-composer-ucmd-card.js). ▶ / ↗ / delete confirm by 1s
+// press-and-hold (WsHoldConfirm): with the drawer closed they dispatch the saved
+// template, with the row's Instance Mode drawer open the edited instance.
+// Inline Create form and agent request, and composer-preserving Ask Agent
+// dispatch, are unchanged.
   var ucmdEnabled = cexecEnabled;
-  var ucmdExpanded = "", ucmdFormLine = null;
+  var ucmdDrawer = null, ucmdInst = null, ucmdFormLine = null;
   var ucmdList = [], ucmdRev = "", ucmdDirty = false, ucmdDenied = false;
   var ucmdOpen = false, ucmdAdding = false, ucmdFetching = false;
   var ucmdBusy = Object.create(null), ucmdDrafts = Object.create(null);
@@ -20,14 +23,20 @@
   var ucmdEmptyEl = null, ucmdListEl = null;
   var ucmdAttemptKey = "ws.ucmd.attempt." + rid, ucmdGuardMs = 600, ucmdGen = 0;
   var UCMD_HOLD_MS = 1000, ucmdHold = null, ucmdHoldControl = null;
+  var UCMD_FIELDS = ["label", "description", "cwd", "line", "prompt"];
+  // Hold status keys by action; irun / iask are the Instance Mode variants.
   var UCMD_SUB_HOLDING = {
     run: "js.ucmd.sub.holding.run",
     ask: "js.ucmd.sub.holding.ask",
+    irun: "js.ucmd.sub.holding.irun",
+    iask: "js.ucmd.sub.holding.iask",
     del: "js.ucmd.sub.holding.del"
   };
   var UCMD_SUB_READY = {
     run: "js.ucmd.sub.ready.run",
     ask: "js.ucmd.sub.ready.ask",
+    irun: "js.ucmd.sub.ready.irun",
+    iask: "js.ucmd.sub.ready.iask",
     del: "js.ucmd.sub.ready.del"
   };
   var UCMD_EARLY = {
@@ -433,12 +442,13 @@
     ucmdAddBtn.type = "button";
     ucmdAddBtn.className = "ucmd-add-btn";
     ucmdAddBtn.textContent = wsT("js.ucmd.add");
+    ucmdAddBtn.setAttribute("aria-expanded", "false");
     ucmdAddBtn.addEventListener("click", function () { ucmdSetAdding(!ucmdAdding); });
 
     var closeBtn = doc.createElement("button");
     closeBtn.type = "button";
     closeBtn.className = "ucmd-close-btn";
-    closeBtn.textContent = "×";
+    closeBtn.appendChild(ucmdIcon(15, [ucmdPath("M18 6 6 18"), ucmdPath("m6 6 12 12")]));
     closeBtn.title = wsT("js.ucmd.close");
     closeBtn.setAttribute("aria-label", wsT("js.ucmd.close"));
     closeBtn.addEventListener("click", function () { ucmdClosePopover(true); });
@@ -486,7 +496,7 @@
     composer.appendChild(ucmdPop);
 
     if (window.WsHoldConfirm && typeof window.WsHoldConfirm.delegate === "function") {
-      ucmdHoldControl = window.WsHoldConfirm.delegate(ucmdListEl, ".ucmd-ibtn.is-hold", {
+      ucmdHoldControl = window.WsHoldConfirm.delegate(ucmdListEl, ".is-hold[data-ucmd-key]", {
         mode: "radial",
         duration: UCMD_HOLD_MS,
         canStart: function (btn) {
@@ -497,14 +507,12 @@
         onStart: function (btn) {
           var act = btn.getAttribute("data-act") || "";
           var key = btn.getAttribute("data-ucmd-key") || "";
-          var c = ucmdByKey[key], eff = ucmdEffective(c);
-          ucmdHold = { key: key, act: act, command: c, effective: eff };
-          if (act === "ask") ucmdHold.text = ucmdAskText(c, eff);
-          ucmdSetSub(UCMD_SUB_HOLDING[act], "is-holding-" + act);
+          var c = ucmdByKey[key];
+          ucmdHold = { key: key, act: act, command: c, plan: ucmdHoldPlan(c, act) };
+          ucmdSetSub(UCMD_SUB_HOLDING[ucmdHold.plan.sub], "is-holding-" + act);
         },
         onReady: function (btn) {
-          var act = btn.getAttribute("data-act") || "";
-          ucmdSetSub(UCMD_SUB_READY[act], "is-holding-" + act);
+          if (ucmdHold) ucmdSetSub(UCMD_SUB_READY[ucmdHold.plan.sub], "is-holding-" + (btn.getAttribute("data-act") || ""));
         },
         onCancel: function (btn, reason) {
           ucmdHold = null;
@@ -519,22 +527,13 @@
           ucmdHold = null;
           ucmdResetSub();
           if (!hold || !ucmdHoldCurrent(hold)) return;
-          if (hold.act === "run") ucmdRun(hold.command, hold.effective);
-          else if (hold.act === "ask") ucmdAsk(hold.command, hold.effective, hold.text);
+          if (hold.act === "run") ucmdRun(hold.command, hold.plan);
+          else if (hold.act === "ask") ucmdAsk(hold.command, hold.plan);
           else if (hold.act === "del") ucmdRemove(hold.command);
         }
       });
     }
 
-    // A press anywhere in the popover outside the open $ editor folds it back
-    // to its one-line preview. Action buttons are exempt so a hold never
-    // shifts the tiles under the pointer.
-    ucmdPop.addEventListener("mousedown", function (ev) {
-      var node = ucmdExpanded && ucmdNodes[ucmdExpanded], t = ev.target;
-      if (!node || node.cmdBox.contains(t)) return;
-      if (t && typeof t.closest === "function" && t.closest(".ucmd-ibtn")) return;
-      ucmdCollapse(false);
-    });
     doc.addEventListener("mousedown", function (ev) {
       if (!ucmdOpen || ucmdHoldBusy()) return;
       if (ucmdPop.contains(ev.target) || ucmdBadge.contains(ev.target)) return;
@@ -545,7 +544,7 @@
       if (ucmdHoldBusy()) return;
       ev.preventDefault();
       ev.stopPropagation();
-      if (ucmdExpanded) ucmdCollapse(true);
+      if (ucmdDrawer) ucmdCloseDrawer(true);
       else if (ucmdAdding) ucmdSetAdding(false);
       else ucmdClosePopover(true);
     });
@@ -565,13 +564,16 @@
   function ucmdClosePopover(refocus) {
     if (!ucmdOpen) return;
     if (ucmdHoldControl) ucmdHoldControl.cancel();
-    ucmdCollapse(false);
+    ucmdCloseDrawer(false);
     ucmdOpen = false;
     ucmdAdding = false;
     if (ucmdPop) ucmdPop.hidden = true;
     if (ucmdForm) ucmdForm.hidden = true;
     if (ucmdAgentBox) ucmdAgentBox.hidden = true;
-    if (ucmdAddBtn) ucmdAddBtn.classList.remove("is-active");
+    if (ucmdAddBtn) {
+      ucmdAddBtn.classList.remove("is-active");
+      ucmdAddBtn.setAttribute("aria-expanded", "false");
+    }
     if (ucmdBadge) {
       ucmdBadge.setAttribute("aria-expanded", "false");
       if (refocus) ucmdBadge.focus();
@@ -580,7 +582,10 @@
   }
   function ucmdSetAdding(on) {
     ucmdAdding = !!on;
-    if (ucmdAdding) ucmdAddMode = "agent";
+    if (ucmdAdding) {
+      ucmdAddMode = "agent";
+      ucmdCloseDrawer(false);
+    }
     ucmdSyncAddSurface(ucmdAdding);
   }
   // ucmdSetAddMode switches an open add surface between the agent request and
@@ -594,7 +599,10 @@
     var manual = ucmdAdding && ucmdAddMode === "manual";
     if (ucmdForm) ucmdForm.hidden = !manual;
     if (ucmdAgentBox) ucmdAgentBox.hidden = !(ucmdAdding && !manual);
-    if (ucmdAddBtn) ucmdAddBtn.classList.toggle("is-active", ucmdAdding);
+    if (ucmdAddBtn) {
+      ucmdAddBtn.classList.toggle("is-active", ucmdAdding);
+      ucmdAddBtn.setAttribute("aria-expanded", ucmdAdding ? "true" : "false");
+    }
     if (ucmdFormErr) { ucmdFormErr.hidden = true; ucmdFormErr.textContent = ""; }
     ucmdAgentError(false);
     ucmdSyncEmpty();
@@ -615,29 +623,73 @@
     if (field === "label") return c.label || c.id || "";
     return c[field] || "";
   }
+  // ucmdEffective is a command's Permanent Edit draft over its stored fields.
+  // It feeds Save and the drawer; ▶ / ↗ never read it (see ucmdHoldPlan).
   function ucmdEffective(c) {
     var draft = ucmdDrafts[ucmdKey(c)] || {};
-    var savedLine = c.line || "", savedPrompt = c.prompt || "", savedLabel = ucmdSaved(c, "label");
-    var line = draft.line === undefined ? savedLine : draft.line;
-    var prompt = draft.prompt === undefined ? savedPrompt : draft.prompt;
-    var label = draft.label === undefined ? savedLabel : draft.label;
-    var cmdDirty = line !== savedLine, prDirty = prompt !== savedPrompt, lbDirty = label !== savedLabel;
-    // anyDirty marks the Ask/Run payload as edited (line or prompt); a pending
-    // rename only needs Save, so saveDirty adds the label.
-    return {
-      line: line, prompt: prompt, label: label,
-      cmdDirty: cmdDirty, prDirty: prDirty, lbDirty: lbDirty,
-      anyDirty: cmdDirty || prDirty, saveDirty: cmdDirty || prDirty || lbDirty
-    };
+    var out = {};
+    UCMD_FIELDS.forEach(function (f) {
+      out[f] = draft[f] === undefined ? ucmdSaved(c, f) : draft[f];
+      out[f + "Dirty"] = out[f] !== ucmdSaved(c, f);
+    });
+    out.saveDirty = UCMD_FIELDS.some(function (f) { return out[f + "Dirty"]; });
+    return out;
+  }
+  // ucmdInstEff is the open Instance Mode draft of command c against its stored
+  // line and prompt as the drawer shows them.
+  function ucmdInstEff(c) {
+    var a = ucmdInst && ucmdInst.key === ucmdKey(c) ? ucmdInst : null;
+    var line = a ? a.line : ucmdEditorValue(c.line || "", true);
+    var prompt = a ? a.prompt : ucmdEditorValue(c.prompt || "", true);
+    var lineDirty = line !== ucmdEditorValue(c.line || "", true);
+    var prDirty = prompt !== ucmdEditorValue(c.prompt || "", true);
+    return { line: line, prompt: prompt, lineDirty: lineDirty, prDirty: prDirty, dirty: lineDirty || prDirty, persist: !!(a && a.persist) && (lineDirty || prDirty) };
+  }
+  function ucmdInstOpen(key) {
+    return !!(ucmdDrawer && ucmdDrawer.kind === "inst" && ucmdDrawer.key === key && ucmdInst && ucmdInst.key === key);
+  }
+
+  // ucmdHoldPlan decides what a ▶ / ↗ hold dispatches. With the row's Instance
+  // Mode drawer closed (or its Permanent Edit drawer open) it is the saved
+  // template; with the Instance Mode drawer open it is the edited instance.
+  // sig changes whenever the payload would, so an edit during a hold cancels it.
+  function ucmdHoldPlan(c, act) {
+    var key = ucmdKey(c), inst = act !== "del" && ucmdInstOpen(key);
+    var plan = { act: act, mode: inst ? "inst" : "tpl", sub: inst ? "i" + act : act };
+    if (act === "del") { plan.sig = ""; return plan; }
+    var ie = inst ? ucmdInstEff(c) : null;
+    plan.line = inst ? ie.line : c.line || "";
+    plan.prompt = inst ? ie.prompt : c.prompt || "";
+    plan.edited = !!(ie && ie.dirty);
+    plan.lineDirty = !!(ie && ie.lineDirty);
+    // Template write-back of an instance edit: /run carries it as persist (+
+    // line, prompt); ask sends first and then PUTs the same fields.
+    plan.persist = null;
+    if (ie && ie.persist) {
+      plan.persist = {};
+      if (ie.lineDirty) plan.persist.line = ie.line;
+      if (ie.prDirty) plan.persist.prompt = ie.prompt;
+    }
+    if (act === "run") {
+      plan.payload = {};
+      if (plan.lineDirty) plan.payload.line = plan.line;
+      if (plan.persist) {
+        plan.payload.persist = true;
+        if (plan.persist.prompt !== undefined) plan.payload.prompt = plan.persist.prompt;
+      }
+      plan.sig = JSON.stringify(plan.payload) + "|" + plan.line;
+    } else {
+      plan.text = ucmdAskText(c, plan);
+      plan.sig = plan.text + "|" + JSON.stringify(plan.persist);
+    }
+    return plan;
   }
 
   function ucmdHoldCurrent(hold) {
     var c = ucmdByKey[hold.key];
     if (!c || c.revision !== hold.command.revision || ucmdBusy[hold.key]) return false;
     if (hold.act === "del") return true;
-    var eff = ucmdEffective(c);
-    if (hold.act === "ask") return ucmdAskText(c, eff) === hold.text;
-    return eff.line === hold.effective.line && eff.cmdDirty === hold.effective.cmdDirty && c.cwd === hold.command.cwd;
+    return ucmdHoldPlan(c, hold.act).sig === hold.plan.sig && c.cwd === hold.command.cwd;
   }
 
   function ucmdCheckHold() {
@@ -656,7 +708,7 @@
     var draft = ucmdDrafts[key] || {};
     if (value === ucmdEditorValue(ucmdSaved(c, field), multi)) delete draft[field];
     else draft[field] = value;
-    if (draft.line === undefined && draft.prompt === undefined && draft.label === undefined) delete ucmdDrafts[key];
+    if (!UCMD_FIELDS.some(function (f) { return draft[f] !== undefined; })) delete ucmdDrafts[key];
     else ucmdDrafts[key] = draft;
     ucmdSyncDirty(key);
     ucmdCheckHold();
@@ -694,14 +746,14 @@
     Object.keys(ucmdDrafts).forEach(function (k) { if (!seen[k]) delete ucmdDrafts[k]; });
     Object.keys(ucmdNodes).forEach(function (k) {
       if (!seen[k]) {
-        if (ucmdExpanded === k) ucmdExpanded = "";
+        if (ucmdDrawer && ucmdDrawer.key === k) { ucmdDrawer = null; ucmdInst = null; }
         if (ucmdNodes[k].el.parentNode) ucmdNodes[k].el.parentNode.removeChild(ucmdNodes[k].el);
         delete ucmdNodes[k];
       }
     });
 
-    // Tiles are patched in place by key: single- and multi-line commands
-    // share one editor, so a line gaining a newline keeps focus and expansion.
+    // Rows are patched in place by key, so an open drawer keeps its focus and
+    // unsaved draft across a list refresh.
     for (var j = 0; j < count; j++) {
       var cmd = ucmdList[j];
       var k = ucmdKey(cmd);
@@ -838,9 +890,9 @@
         var before = Object.assign(Object.create(null), ucmdNodes);
         ucmdApply(parsed.body, true);
         noteOk(wsT("js.ucmd.created", label));
-        // The new tile opens with its command expanded and focused.
+        // The new row flashes once so it is easy to find in the list.
         var fresh = Object.keys(ucmdNodes).filter(function (k) { return !before[k]; })[0];
-        if (fresh && ucmdOpen) ucmdExpand(fresh, true);
+        if (fresh && ucmdOpen) ucmdFlash(fresh, "is-new");
         return;
       }
       ucmdFormErr.textContent = parsed.msg;
@@ -857,18 +909,23 @@
     if (ucmdBusy[key]) return;
     var eff = ucmdEffective(c);
     if (!eff.line.trim()) {
+      ucmdDrawerError(key, wsT("js.ucmd.save.empty"));
       noteWarn(wsT("js.ucmd.save.empty"));
       return;
     }
-    if (eff.lbDirty && !eff.label.trim()) {
+    if (eff.labelDirty && !eff.label.trim()) {
+      ucmdDrawerError(key, wsT("js.ucmd.label.empty"));
       noteWarn(wsT("js.ucmd.label.empty"));
       return;
     }
     if (!eff.saveDirty) return;
+    ucmdDrawerError(key, "");
     var patch = { source: c.source || "agent", revision: c.revision };
-    if (eff.lbDirty) patch.label = eff.label.trim();
-    if (eff.cmdDirty) patch.line = eff.line;
-    if (eff.prDirty) patch.prompt = eff.prompt;
+    if (eff.labelDirty) patch.label = eff.label.trim();
+    if (eff.descriptionDirty) patch.description = eff.description.trim();
+    if (eff.cwdDirty) patch.cwd = eff.cwd.trim();
+    if (eff.lineDirty) patch.line = eff.line;
+    if (eff.promptDirty) patch.prompt = eff.prompt;
     ucmdBusy[key] = "save";
     ucmdRender();
     ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id), {
@@ -881,6 +938,8 @@
       if (x.r.ok && parsed.body && Array.isArray(parsed.body.commands)) {
         delete ucmdDrafts[key];
         ucmdApply(parsed.body, true);
+        ucmdCloseDrawer(false);
+        ucmdFlash(key, "is-sent");
         noteOk(wsT("js.ucmd.saved", c.label || c.id));
         return;
       }
@@ -890,26 +949,32 @@
         return;
       }
       ucmdRender();
+      ucmdDrawerError(key, parsed.msg);
       noteWarn(wsT("js.send.fail", parsed.msg));
     }, function () {
       delete ucmdBusy[key];
       ucmdRender();
+      ucmdDrawerError(key, wsT("js.post.unreachable"));
       noteWarn(wsT("js.post.unreachable"));
     });
   }
 
-  function ucmdRun(c, eff) {
+  // ucmdRun posts /run for the hold's plan: the saved template (an empty
+  // instance body, as older pages sent) or the open Instance Mode draft (line,
+  // and persist + prompt when it also saves to the template).
+  function ucmdRun(c, plan) {
     var key = ucmdKey(c);
     if (ucmdBusy[key]) return;
-    if (!eff.line.trim()) {
+    if (!plan.line.trim()) {
       noteWarn(wsT("js.ucmd.save.empty"));
       return;
     }
+    var inst = plan.mode === "inst";
     var effCwd = c.cwd || "";
     var attempts = ucmdAttempts(), prior = attempts[key];
-    var retry = !!(prior && prior.rev === c.revision && prior.line === eff.line && prior.cwd === effCwd && typeof prior.id === "string");
+    var retry = !!(prior && prior.rev === c.revision && prior.sig === plan.sig && prior.cwd === effCwd && typeof prior.id === "string");
     var id = retry ? prior.id : cexecNewID();
-    attempts[key] = { id: id, rev: c.revision, line: eff.line, cwd: effCwd };
+    attempts[key] = { id: id, rev: c.revision, sig: plan.sig, cwd: effCwd };
     ucmdSaveAttempts(attempts);
     ucmdBusy[key] = true;
     ucmdRender();
@@ -928,7 +993,7 @@
         token: cexecToken,
         source: c.source || "agent"
       };
-      if (eff.cmdDirty) payload.line = eff.line;
+      Object.keys(plan.payload).forEach(function (k) { payload[k] = plan.payload[k]; });
       ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id) + "/run", {
         method: "POST", credentials: "same-origin", cache: "no-store",
         headers: { "Content-Type": "application/json" },
@@ -939,12 +1004,21 @@
           finish();
           if (body && typeof body.token === "string" && body.token) cexecToken = body.token;
           settled();
-          ucmdClosePopover(false);
+          // The saved template's run hands over to the exec HUD; an instance
+          // run keeps the popover and its drawer open for a quick tweak.
+          if (!inst) ucmdClosePopover(false);
+          if (plan.persist) {
+            // The server writes the instance back after admitting the run: the
+            // card says whether it landed, and a list read shows the template.
+            if (ucmdInst && ucmdInst.key === key) ucmdInst.persist = false;
+            if (body && body.persisted) ucmdRefresh();
+            else if (body && !body.unknown) noteWarn(wsT("js.ucmd.persist.fail"));
+          }
           if (body && body.unknown) {
-            cexecTrackSubmission(id, eff.line, { id: id, command: eff.line, label: c.label, phase: "done", unknown: true }, "ucmd");
+            cexecTrackSubmission(id, plan.line, { id: id, command: plan.line, label: c.label, phase: "done", unknown: true }, "ucmd");
             return;
           }
-          cexecTrackSubmission(id, eff.line, body && body.id === id ? body : null, "ucmd");
+          cexecTrackSubmission(id, plan.line, body && body.id === id ? body : null, "ucmd");
           return;
         }
         delete ucmdBusy[key];
@@ -982,11 +1056,13 @@
     return out.replace(/\[Image #([1-9][0-9]{0,5})\]/g, "&#91;Image #$1]");
   }
 
+  // ucmdAskText is the <ws:ucmd> turn for an ask: eff carries the line and prompt
+  // (the saved template's, or the edited instance's with edited set).
   function ucmdAskText(c, eff) {
     var label = c.label || c.id || "";
     var open = "<ws:ucmd";
     if (label) open += ' label="' + ucmdEscapeXml(label, true) + '"';
-    if (eff.anyDirty) open += ' edited="true"';
+    if (eff.edited) open += ' edited="true"';
     open += ">";
     var cmdTag = "<cmd" + (c.cwd ? ' cwd="' + ucmdEscapeXml(c.cwd, true) + '"' : "") + ">" + ucmdEscapeXml(eff.line, false) + "</cmd>";
     var lines = [open, "User requested execution of the following command.", cmdTag];
@@ -996,10 +1072,12 @@
     return lines.join("\n");
   }
 
-  function ucmdAsk(c, eff, text) {
+  // ucmdAsk sends the hold's plan to the agent as a message turn; an Instance
+  // Mode ask that also saves to the template then PUTs the edited fields.
+  function ucmdAsk(c, plan) {
     var key = ucmdKey(c);
     if (ucmdBusy[key]) return;
-    if (!eff.line.trim()) {
+    if (!plan.line.trim()) {
       noteWarn(wsT("js.ucmd.save.empty"));
       return;
     }
@@ -1007,7 +1085,7 @@
     ucmdRender();
     post("message", {
       utcOffsetMinutes: -new Date().getTimezoneOffset(),
-      text: text,
+      text: plan.text,
       chips: [],
       topics: [],
       mentions: []
@@ -1017,9 +1095,33 @@
       if (ok) {
         ucmdClosePopover(false);
         noteOk(wsT("js.ucmd.ask.sent", c.label || c.id));
+        if (plan.persist) ucmdPersistAsk(c, plan.persist);
       } else {
         noteWarn(wsT("js.send.fail", ans));
       }
+    });
+  }
+
+  // ucmdPersistAsk writes an Instance Mode ask's edits back to the template
+  // through the ordinary guarded PUT; the ask itself has already gone out.
+  function ucmdPersistAsk(c, fields) {
+    var patch = { source: c.source || "agent", revision: c.revision };
+    if (fields.line !== undefined) patch.line = fields.line;
+    if (fields.prompt !== undefined) patch.prompt = fields.prompt;
+    ucmdSend("/s/" + rid + "/user-commands/" + encodeURIComponent(c.id), {
+      method: "PUT", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch)
+    }).then(function (x) {
+      var parsed = ucmdParseError(x.s, x.r.status);
+      if (x.r.ok && parsed.body && Array.isArray(parsed.body.commands)) {
+        ucmdApply(parsed.body, true);
+        return;
+      }
+      if (x.r.status === 409 && parsed.body && Array.isArray(parsed.body.commands)) ucmdApply(parsed.body, true);
+      noteWarn(wsT("js.ucmd.persist.fail"));
+    }, function () {
+      noteWarn(wsT("js.ucmd.persist.fail"));
     });
   }
 

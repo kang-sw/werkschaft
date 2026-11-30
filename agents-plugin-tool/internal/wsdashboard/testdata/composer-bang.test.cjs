@@ -305,14 +305,16 @@ test('headless tracking: ws:cexec-admitted, execWake, ucmd origin, toast errors,
   assert.deepEqual(errs, []);
 });
 
-test('user command popover shows the whole stored line on an inline-editable card', { skip }, async t => {
+test('user command popover shows one compact row per command and opens the whole stored line in Instance Mode', { skip }, async t => {
   const { page } = await open(t);
   await page.waitForSelector('#ucmdbadge:not([hidden])');
   await page.click('#ucmdbadge');
   await page.waitForSelector('.ucmd-pop:not([hidden]) .ucmd-card');
-  assert.equal(await page.locator('.ucmd-card .ucmd-inline-input.is-cmd').inputValue(), 'make test\n./run --verbose');
-  assert.equal(await page.locator('.ucmd-card .ucmd-title').inputValue(), 'Run tests');
-  assert.equal(await page.locator('.ucmd-card .ucmd-glyph').first().textContent(), '$');
+  assert.equal(await page.locator('.ucmd-card .uc-title').textContent(), 'Run tests');
+  assert.equal(await page.locator('.ucmd-card .uc-drawer').count(), 0, 'no drawer at rest');
+  await page.click('.ucmd-card .uc-body');
+  assert.equal(await page.locator('.ucmd-card .uc-drawer textarea[data-f="line"]').inputValue(), 'make test\n./run --verbose');
+  assert.equal(await page.locator('.ucmd-card .ucmd-code-gl').first().textContent(), '$');
 });
 
 test('light theme tints the terminal surfaces Solarized, dark stays dark, with 0px height delta', { skip }, async t => {

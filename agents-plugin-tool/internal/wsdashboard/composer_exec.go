@@ -320,6 +320,13 @@ type composerSlot struct {
 	lineOverride string
 	hasCwd       bool
 	cwdOverride  string
+	// persist and the prompt override are an instance run's request to write
+	// its line (and prompt) back to the template; persisted says the write
+	// landed (written under the submission lock).
+	persist        bool
+	hasPrompt      bool
+	promptOverride string
+	persisted      bool
 }
 
 var composerSubmissionID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
@@ -331,6 +338,9 @@ type composerCard struct {
 	// SlotID and Label name the user command a click ran.
 	SlotID string `json:"slot_id,omitempty"`
 	Label  string `json:"label,omitempty"`
+	// Persisted: the click asked to save its instance edits to the template
+	// and the write landed (an additive member; older pages ignore it).
+	Persisted bool `json:"persisted,omitempty"`
 	// Phase is running, async (converted; still running or ended since),
 	// done or refused.
 	Phase       string `json:"phase"`
@@ -365,7 +375,7 @@ type composerCard struct {
 func (s *composerSub) cardLocked() composerCard {
 	c := composerCard{ID: s.id, Command: s.line, Phase: s.phase, Error: s.err, Async: s.job.Async, OutputBytes: s.job.Written}
 	if s.slot != nil {
-		c.SlotID, c.Label = s.slot.id, s.slot.label
+		c.SlotID, c.Label, c.Persisted = s.slot.id, s.slot.label, s.slot.persisted
 	}
 	c.ExecID, c.State, c.ExitCode, c.Signal = s.job.ExecID, s.job.State, s.job.ExitCode, s.job.Signal
 	c.StartedAt, c.EndedAt = s.job.StartedAt, s.job.EndedAt
@@ -576,7 +586,10 @@ func (d *Daemon) composerAnswer(w http.ResponseWriter, svc ComposerExecService, 
 				sub.slot.hasLine == slot.hasLine &&
 				sub.slot.lineOverride == slot.lineOverride &&
 				sub.slot.hasCwd == slot.hasCwd &&
-				sub.slot.cwdOverride == slot.cwdOverride
+				sub.slot.cwdOverride == slot.cwdOverride &&
+				sub.slot.persist == slot.persist &&
+				sub.slot.hasPrompt == slot.hasPrompt &&
+				sub.slot.promptOverride == slot.promptOverride
 		} else if sub.slot != nil {
 			same = false
 		}

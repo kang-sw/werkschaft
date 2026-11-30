@@ -44,7 +44,7 @@ function page() {
     ctext: { value: '' }, histSubTags: undefined,
     cexecAttached: () => false, cexecNewID: () => 'cxA',
     cexecAcknowledged: () => calls.push('ack'), cexecTrackSubmission: id => calls.push('track:' + id), cexecUnreachable: w => w,
-    ucmdEnabled: true, ucmdGen: 0, ucmdList: [{ id: 'a-only' }], ucmdRev: 'r1', ucmdExpanded: 'agent:a-only',
+    ucmdEnabled: true, ucmdGen: 0, ucmdList: [{ id: 'a-only' }], ucmdRev: 'r1', ucmdDrawer: { key: 'agent:a-only', kind: 'inst' }, ucmdInst: { key: 'agent:a-only', line: 'x', prompt: '', persist: false },
     ucmdDirty: false, ucmdDenied: false, ucmdFetching: false, ucmdAdding: true, ucmdAgentSending: true, ucmdOpen: true,
     ucmdBusy: { 'agent:a-only': 'save' }, ucmdDrafts: { 'agent:a-only': {} },
     ucmdAgentSend: { disabled: true }, ucmdFormSave: { disabled: true },
@@ -81,7 +81,7 @@ test('a swap settles every tracked submission and starts the command state over'
   assert.equal(ctx.cexecAttemptKey, 'ws.cexec.attempt.B');
   assert.deepEqual(plain(ctx.cexecPending), { id: 'cxB', text: '!pwd', tag: '' }, 'B\'s recorded attempt is B\'s pending one');
   assert.equal(ctx.ucmdGen, 1);
-  assert.deepEqual(plain([ctx.ucmdList, ctx.ucmdRev, ctx.ucmdExpanded]), [[], '', '']);
+  assert.deepEqual(plain([ctx.ucmdList, ctx.ucmdRev, ctx.ucmdDrawer, ctx.ucmdInst]), [[], '', null, null]);
   assert.deepEqual([ctx.ucmdFetching, ctx.ucmdAdding, ctx.ucmdAgentSending, ctx.ucmdOpen], [false, false, false, false]);
   assert.deepEqual([Object.keys(ctx.ucmdBusy), Object.keys(ctx.ucmdDrafts)], [[], []]);
   assert.deepEqual([ctx.ucmdAgentSend.disabled, ctx.ucmdFormSave.disabled, fields.every(f => !f.readOnly)], [false, false, true], 'a form a send in flight locked is usable again');

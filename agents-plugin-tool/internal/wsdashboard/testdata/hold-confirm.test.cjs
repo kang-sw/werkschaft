@@ -549,16 +549,21 @@ test('radial hold ::before fills inherit button border-radius without scale(>1) 
   }
 
   const ucmdCss = readAssetSource('wsdashboard', 'dashboard-composer-ucmd.css');
-  const ucmdBefore = cssRuleBody(ucmdCss, '.ucmd-ibtn.is-hold::before');
-  assert.match(ucmdBefore, /inset:\s*0\s*;/);
-  assert.match(ucmdBefore, /border-radius:\s*inherit\s*;/);
-  assertNoOvershoot(ucmdBefore, '.ucmd-ibtn.is-hold::before');
-  const ucmdActive = cssRuleBody(ucmdCss, '.ucmd-ibtn.is-hold.d-hold-active::before');
-  assert.match(ucmdActive, /transform:\s*scale\(1\)\s*;/);
-  assertNoOvershoot(ucmdActive, '.ucmd-ibtn.is-hold.d-hold-active::before');
-  const ucmdReady = cssRuleBody(ucmdCss, '.ucmd-ibtn.is-hold.d-hold-ready::before');
-  assert.match(ucmdReady, /transform:\s*scale\(1\)\s*;/);
-  assertNoOvershoot(ucmdReady, '.ucmd-ibtn.is-hold.d-hold-ready::before');
+  // The popover's radial hold is a clip-path circle that stays inside the
+  // button's own rounded box: no negative inset, no 50% radius, no scale(>1).
+  for (const sel of ['.ucmd-ibtn.is-hold', '.uc-tbtn.is-hold']) {
+    const before = cssRuleBody(ucmdCss, sel + '::before');
+    assert.match(before, /inset:\s*0\s*;/);
+    assert.match(before, /border-radius:\s*inherit\s*;/);
+    assert.match(before, /clip-path:\s*circle\(0%\s+at\s+50%\s+50%\)\s*;/);
+    assertNoOvershoot(before, sel + '::before');
+    const active = cssRuleBody(ucmdCss, sel + '.d-hold-active::before');
+    assert.match(active, /clip-path:\s*circle\(75%\s+at\s+50%\s+50%\)\s*;/);
+    assertNoOvershoot(active, sel + '.d-hold-active::before');
+    const ready = cssRuleBody(ucmdCss, sel + '.d-hold-ready::before');
+    assert.match(ready, /clip-path:\s*circle\(75%\s+at\s+50%\s+50%\)\s*;/);
+    assertNoOvershoot(ready, sel + '.d-hold-ready::before');
+  }
 
   const railCss = readAssetSource('wsdashboard', 'dashboard.css');
   const railBefore = cssRuleBody(railCss, '.rail .drstop.d-stop-unsafe::before');
