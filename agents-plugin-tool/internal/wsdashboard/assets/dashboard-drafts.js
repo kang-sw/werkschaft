@@ -577,13 +577,29 @@
   }
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
-    window.addEventListener("pagehide", saveDraft);
+    window.addEventListener("pagehide", function () { window.wsPersistCancelRestores(); saveDraft(); });
     doc.addEventListener("visibilitychange", function () { if (doc.hidden) saveDraft(); });
     window.addEventListener("beforeunload", WsRail.leaveGuard(function () {
-      saveDraft();
+      window.wsPersistCancelRestores(); saveDraft();
       return draftUnsaved;
     }));
   }
+  window.wsPersistCancelRestores = function () {
+    var pending = window.wsPendingCancelRestores;
+    if (!draftStore || !pending || !pending.size) return Promise.resolve();
+    pending.forEach(function (list, row) {
+      if (row === rid && draftLoaded && ctext && typeof restoreHeld === "function") { restoreHeld(list); pending.delete(row); return; }
+      var d = draftStore.load(row) || {}, text = list.map(function (res) {
+        if (res && res.text) return res.text;
+        return res && res.command && res.command.name ? "/" + res.command.name + (res.command.args ? " " + res.command.args : "") : "";
+      }).filter(Boolean).join("\n\n");
+      if (!text) return;
+      d.text = d.text ? text + "\n\n" + d.text : text;
+      if (draftStore.save(row, d) === false) throw new Error("draft save failed");
+      pending.delete(row);
+    });
+    return Promise.resolve();
+  };
   async function persistForWindowClose() {
     await draftReady;
     return (await saveDraft()) && !draftUnsaved;

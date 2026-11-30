@@ -45,7 +45,7 @@
   // late answer superseded by a newer swap) loads the next page in this
   // same frame instead (location.replace), as the shell's fallback would.
   var SWAP_ROOT = ["data-rid", "data-board-incarnation", "data-can-edit-settings", "data-handed"];
-  var swapGen = 0, swapping = false;
+  var swapGen = 0, swapping = false, swapReset = false;
   // swapCapable tells whether this page can swap: a framed live or history
   // session page whose kind the server stamped.
   function swapCapable() {
@@ -58,17 +58,18 @@
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     var gen = ++swapGen;
-    var swapReset = false;
+    if (m.rid) swapReset = false;
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
       if (swapping) {
+        var restore = null;
         if (typeof cancelRestoreBooted !== "undefined" && !swapReset) {
           cancelRestoreBooted = true;
-          if (typeof flushCancelRestores === "function") flushCancelRestores();
         }
         swapping = false;
         if (typeof agClearLoading === "function") agClearLoading();
-        location.reload();
+        if (typeof flushCancelRestores === "function") restore = flushCancelRestores();
+        Promise.resolve(restore).then(function () { location.reload(); }, function () { location.reload(); });
       }
       return;
     }
@@ -82,7 +83,8 @@
       swapping = false;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
-      location.replace(src);
+      var persist = typeof wsPersistCancelRestores === "function" ? wsPersistCancelRestores() : null;
+      return Promise.resolve(persist).then(function () { location.replace(src); }, function () { location.replace(src); });
     }
     if (!swapCapable() || m.rid === rid && !swapping) { fail(); return; }
     swapping = true;
