@@ -196,7 +196,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		"stream.js", "stream-view.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "ws-input.js",
-		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-popover.js", "shell.js", "gallery.js",
+		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-token-matrix.js", "usage-popover.js", "shell.js", "gallery.js",
 		"cards.js", "cards-toolbar.js", "cards-gallery.js", "cards-gallery-nav.js", "cards-zoom.js", "cards-unit.js", "cards-sheet.js", "cards-drag.js", "cards-mount.js",
 		"overview.js", "preview.js", "panelcard.js",
 		"files-dnd.js", "files.js", "files-views.js", "files-search.js", "files-write.js", "files-dom.js",
