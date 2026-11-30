@@ -196,9 +196,10 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 		}
 	}
 	req := &compactRequest{
-		resume:      false,
-		triggerPath: "account_slot_restart_2b",
-		lead:        emptyWorkerSummary(),
+		resume:       false,
+		triggerPath:  "account_slot_restart_2b",
+		lead:         emptyWorkerSummary(),
+		targetSlotID: pending,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil {
@@ -338,9 +339,10 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2a post-resume turn rejected (%v); falling back to 2b session rotation\n", c.rec.ReplyID, cause)
 	req := &compactRequest{
-		resume:      false,
-		triggerPath: "account_slot_2b_fallback",
-		lead:        emptyWorkerSummary(),
+		resume:       false,
+		triggerPath:  "account_slot_2b_fallback",
+		lead:         emptyWorkerSummary(),
+		targetSlotID: wscred.NormalizeAccountSlotID(c.record().AccountSlotID),
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil {
@@ -349,6 +351,31 @@ func (c *conv) fallbackSlot2aTo2b(cause error) error {
 	if !rotated {
 		return errors.New("slot 2b fallback rotation did not complete")
 	}
+	return nil
+}
+
+// recoverSlot2aTurn keeps the interrupted logical turn open through rotation
+// and one restored continuation. Queued input remains held until that turn ends.
+func (c *conv) recoverSlot2aTurn(cause error) error {
+	boundary := c.record()
+	defer func() {
+		// Rotation's internal prompt can replace a held worker's boundary.
+		// Retain the original reportable turn even when rotation/send fails.
+		if rec := c.record(); rec.TurnOpen != boundary.TurnOpen || rec.TurnStartedAt != boundary.TurnStartedAt || rec.TurnStartSeq != boundary.TurnStartSeq {
+			c.update(func(rec *Record) {
+				rec.TurnOpen = boundary.TurnOpen
+				rec.TurnStartedAt = boundary.TurnStartedAt
+				rec.TurnStartSeq = boundary.TurnStartSeq
+			})
+		}
+	}()
+	if err := c.fallbackSlot2aTo2b(cause); err != nil {
+		return err
+	}
+	if err := c.sendRestoredSlotContinuation("[system] The resumed session rejected your previous turn. Continue the interrupted task from the restored state without repeating completed actions."); err != nil {
+		return fmt.Errorf("slot 2b fallback continuation: %w", err)
+	}
+	c.reply = ""
 	return nil
 }
 
@@ -424,9 +451,10 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	prevPending := rec.PendingAccountSlotID
 	c.update(func(r *Record) { r.PendingAccountSlotID = target })
 	req := &compactRequest{
-		resume:      false,
-		triggerPath: "account_slot_2b",
-		lead:        emptyWorkerSummary(),
+		resume:       false,
+		triggerPath:  "account_slot_2b",
+		lead:         emptyWorkerSummary(),
+		targetSlotID: target,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil || !rotated {

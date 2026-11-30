@@ -269,11 +269,25 @@ func (c *conv) executeQuotaSlotFailover(scheduleFallback bool) bool {
 }
 
 func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b bool, err error) {
-	if c.proc == nil {
-		return false, errors.New("failover target process not running")
+	err = c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
+	if err != nil && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
+		c.slot2aVerifyPending = false
+		c.slot2aFallbackRetried = true
+		if fbErr := c.fallbackSlot2aTo2b(err); fbErr == nil {
+			rotated2b = true
+			err = c.sendRestoredSlotContinuation(quotaSlotFailoverPrompt(fromSlot, target))
+		} else {
+			err = fbErr
+		}
 	}
-	buildPrompt := func() string {
-		prompt := quotaSlotFailoverPrompt(fromSlot, target)
+	return rotated2b, err
+}
+
+func (c *conv) sendRestoredSlotContinuation(prompt string) error {
+	if c.proc == nil {
+		return errors.New("failover target process not running")
+	}
+	if err := c.sendStandalonePrompt(true, func() error {
 		if c.compactNote != "" {
 			note := strings.TrimSpace(c.renderPendingNote(c.compactNote))
 			if held := formatHeldMailRestore(c.record().Mail); held != "" {
@@ -284,26 +298,14 @@ func (c *conv) sendQuotaFailoverContinuation(fromSlot, target string) (rotated2b
 		if c.rec.Lead {
 			prompt = c.appendAmbient(prompt, c.rec.WhiteboardOnly)
 		}
-		return prompt
-	}
-	err = c.sendStandalonePrompt(true, func() error { return c.proc.Send(buildPrompt()) })
-	if err != nil && c.slot2aVerifyPending && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(err) {
-		c.slot2aVerifyPending = false
-		c.slot2aFallbackRetried = true
-		if fbErr := c.fallbackSlot2aTo2b(err); fbErr == nil {
-			rotated2b = true
-			err = c.sendStandalonePrompt(true, func() error { return c.proc.Send(buildPrompt()) })
-		} else {
-			err = fbErr
-		}
-	}
-	if err != nil {
-		return rotated2b, err
+		return c.proc.Send(prompt)
+	}); err != nil {
+		return err
 	}
 	c.compactNote = ""
 	if c.rec.PendingCompaction != nil {
 		c.update(func(r *Record) { r.PendingCompaction = nil })
 	}
 	c.beginTurn(false)
-	return rotated2b, nil
+	return nil
 }

@@ -169,17 +169,10 @@ func (c *conv) handle(ev Event) {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
 			ev.TurnReason = "error"
 		}
-		// Capture 2a post-resume verification state before endTurn so a new
-		// Path 2a turn started inside endTurn (e.g. 429 slot failover or queued
-		// start) is never consumed by the closing TurnEnd of the old turn.
-		verify2a := !quiet && !c.replaying && c.slot2aVerifyPending
-		verify2aGen := c.slot2aVerifyGen
-		c.summaryReason = ev.TurnReason
-		c.live.summaryNaturalEnd = true
-		c.endTurn(ev.TurnError, quiet)
-		c.live.summaryNaturalEnd = false
-		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
-		if verify2a && c.slot2aVerifyPending && c.slot2aVerifyGen == verify2aGen {
+		// Recover before endTurn can publish a worker failure or drain queued
+		// input onto the rejected process. A Path 2a started by endTurn below
+		// belongs to the next turn and keeps its verification armed.
+		if !quiet && !c.replaying && c.slot2aVerifyPending {
 			c.slot2aVerifyPending = false
 			turnErrVal := ev.TurnErrorVal
 			if turnErrVal == nil && ev.TurnError != "" {
@@ -187,13 +180,21 @@ func (c *conv) handle(ev Event) {
 			}
 			if turnErrVal != nil && !c.slot2aFallbackRetried && c.isSlot2aTurnRejection(turnErrVal) {
 				c.slot2aFallbackRetried = true
-				if err := c.fallbackSlot2aTo2b(turnErrVal); err != nil {
+				if err := c.recoverSlot2aTurn(turnErrVal); err == nil {
+					return
+				} else {
+					ev.TurnError = err.Error()
 					fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2b fallback after turn rejection failed: %v\n", c.rec.ReplyID, err)
 				}
 			} else {
 				c.slot2aFallbackRetried = false
 			}
 		}
+		c.summaryReason = ev.TurnReason
+		c.live.summaryNaturalEnd = true
+		c.endTurn(ev.TurnError, quiet)
+		c.live.summaryNaturalEnd = false
+		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
 	case ev.ModelActivity != nil:
 		if !quiet {
 			c.onModelActivity(*ev.ModelActivity, ev.ModelContent)
