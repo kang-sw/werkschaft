@@ -1053,11 +1053,33 @@
   // cancelEntry takes the held message id back from the daemon into the
   // composer and drops the outbox bubble for it, so no sync puts it back.
   // A refusal (the session already received it) runs failed and warns.
+  // Keep successful cancellations across warm swaps until their draft is loaded.
+  var pendingCancelRestores = new Map();
+  function flushCancelRestores() {
+    var row = rid, epoch = composerInputEpoch;
+    return Promise.resolve(typeof draftReady === "undefined" ? null : draftReady).then(function () {
+      if (row !== rid || epoch !== composerInputEpoch) return;
+      var pending = pendingCancelRestores.get(row);
+      if (!pending) return;
+      restoreHeld(pending);
+      pendingCancelRestores.delete(row);
+      if (typeof saveDraft === "function") saveDraft();
+    });
+  }
+  if (typeof onSessionBoot === "function") onSessionBoot(flushCancelRestores);
   function cancelEntry(id, failed) {
     var originRid = typeof rid === "undefined" ? null : rid;
     var epoch = typeof composerInputEpoch === "undefined" ? null : composerInputEpoch;
     post(originRid === null ? "cancel" : "/s/" + originRid + "/cancel", { id: id }, function (ok, res) {
-      if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch)) return;
+      if ((originRid !== null && originRid !== rid) || (epoch !== null && epoch !== composerInputEpoch)) {
+        if (ok) {
+          var pending = pendingCancelRestores.get(originRid) || [];
+          pending.push(res);
+          pendingCancelRestores.set(originRid, pending);
+          if (originRid === rid) flushCancelRestores();
+        }
+        return;
+      }
       if (!ok) { failed(); noteWarn(wsT("js.cancel.fail", res)); return; }
       outbox.filter(function (m) { return m.acked && m.id === id; }).forEach(outboxDrop);
       restoreHeld([res]);
