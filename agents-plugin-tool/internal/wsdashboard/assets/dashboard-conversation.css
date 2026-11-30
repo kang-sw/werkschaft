@@ -35,7 +35,7 @@
 .msg.fromlead.is-cont > .mh { display: none; }
 .msg.fromlead.is-cont > .bub { border-top-left-radius: 12px; }
 /* a finished reply keeps its sanitized inline HTML; paint containment keeps any of it from drawing over the composer or the steer controls */
-.msg.fromlead[data-entry] > .bub.md,
+.msg.fromlead[data-entry] > .bub.md { contain: paint; }
 .reply-batch:is([data-entry], [data-wb-clone-entry]) > .msg.fromlead > .bub.md { contain: paint; }
 .msg .bub.md svg { max-width: 100%; height: auto; }
 /* Chat block actions (msgacts, dashboard.tmpl): a pill on the bubble's bottom-right edge,
