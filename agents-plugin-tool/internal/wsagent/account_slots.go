@@ -214,17 +214,14 @@ func (c *conv) frontBoundaryCommandPending(held []wsinbox.Record) bool {
 // retireAndCommitPendingSlot retires any running process and commits the queued
 // PendingAccountSlotID with cleared native session identity, leaving the
 // conversation idle so its next wake launches cleanly on the target slot (D6).
+// Callers have admitted a boundary; it still executes if reconciliation cancels
+// the pending switch by returning to the current slot.
 func (c *conv) retireAndCommitPendingSlot() error {
-	c.reconcileAdoptedAccountSlot()
-	pending := c.pendingAccountSlot()
-	if pending == "" {
-		return nil
-	}
 	if err := c.retireCompactionProcess(); err != nil {
 		return fmt.Errorf("retire process: %w", err)
 	}
 	c.reconcileAdoptedAccountSlot()
-	pending = c.pendingAccountSlot()
+	pending := c.pendingAccountSlot()
 	if pending == "" {
 		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}
@@ -246,12 +243,9 @@ func (c *conv) retireAndCommitPendingSlot() error {
 // coldRestartPendingAccountSlot executes a forced cold teardown, commits the
 // pending account slot, clears native thread identity, and respawns on the new
 // slot with <ws-restore> queued for the next turn (D6).
+// Once a caller consumes a boundary command, a cancelled switch still clears
+// and restarts the current slot so the boundary itself is preserved.
 func (c *conv) coldRestartPendingAccountSlot(reason string) error {
-	c.reconcileAdoptedAccountSlot()
-	pending := c.pendingAccountSlot()
-	if pending == "" {
-		return nil
-	}
 	rec := c.record()
 	rp, err := c.r.resolve(rec.Profile, rec.Root)
 	if err != nil {
@@ -261,7 +255,7 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 		return fmt.Errorf("retire process: %w", err)
 	}
 	c.reconcileAdoptedAccountSlot()
-	pending = c.pendingAccountSlot()
+	pending := c.pendingAccountSlot()
 	if pending == "" {
 		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}

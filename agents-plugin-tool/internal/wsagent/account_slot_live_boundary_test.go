@@ -163,3 +163,115 @@ func TestQueueHarnessAccountSlotMidFanoutLiveBoundary(t *testing.T) {
 		})
 	}
 }
+
+// A /clear already consumed for a pending switch still has to clear the native
+// session when a newer global choice cancels that switch during persistence.
+func TestAccountSlotCancelledSwitchPreservesConsumedBoundary(t *testing.T) {
+	for _, boundary := range []string{"clear", "compact", "cold_restart", "retire"} {
+		t.Run(boundary, func(t *testing.T) {
+			runner, backend, id, _, _ := setupSlotRegressionLead(t)
+			// Use the implicit default as A, with a real native thread already
+			// alive there; B is the isolated slot supplied by the fixture.
+			reg := runner.opts.AccountSlots
+			if _, _, err := reg.SetActiveWithRevision(BackendCodex, wscred.DefaultAccountSlotID); err != nil {
+				t.Fatal(err)
+			}
+			revB, _, err := reg.SetActiveWithRevision(BackendCodex, "slot-b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := runner.QueueHarnessAccountSlotAt(BackendCodex, "slot-b", revB); err != nil {
+				t.Fatal(err)
+			}
+			if boundary == "compact" {
+				resolver := wsconfig.NewResolver(runner.opts.Config, nil, nil, nil)
+				if err := resolver.Set(wsconfig.ItemCompactionLeadMode+"."+BackendCodex, wsconfig.CompactionModeNative, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+					t.Fatal(err)
+				}
+				NotifyCompactionConfigChanged()
+			}
+			oldProc := backend.latest()
+			c := runner.conv(id)
+			entered, gate := make(chan struct{}), make(chan struct{})
+			var pause, release sync.Once
+			unblock := func() { release.Do(func() { close(gate) }) }
+			defer unblock()
+			c.do(func() {
+				c.onPersistRecord = func(rec Record) error {
+					if rec.PendingAccountSlotID == "slot-b" && len(rec.Queued) == 0 {
+						pause.Do(func() { close(entered); <-gate })
+					}
+					return nil
+				}
+			})
+			completed := make(chan struct{})
+			var boundaryErr error
+			if boundary == "clear" || boundary == "compact" {
+				if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: boundary}}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				c.signalInbox()
+			} else {
+				go func() {
+					c.do(func() {
+						// Model the caller consuming its admitted boundary before
+						// the helper gets the newly authoritative registry state.
+						c.update(func(rec *Record) { rec.Queued = nil })
+						if boundary == "retire" {
+							boundaryErr = c.retireAndCommitPendingSlot()
+						} else {
+							boundaryErr = c.coldRestartPendingAccountSlot("compact_boundary")
+						}
+					})
+					close(completed)
+				}()
+			}
+			wait(t, "consumed boundary persistence", entered)
+			revA, _, err := reg.SetActiveWithRevision(BackendCodex, wscred.DefaultAccountSlotID)
+			if err != nil || revA <= revB {
+				t.Fatalf("return to A = (%d, %v), B = %d", revA, err, revB)
+			}
+			unblock()
+			if boundary == "cold_restart" || boundary == "retire" {
+				wait(t, "boundary completion", completed)
+				if boundaryErr != nil {
+					t.Fatal(boundaryErr)
+				}
+			}
+			waitWSCompact(t, "cancelled switch settles at A and executes boundary", func() bool {
+				rec := c.record()
+				if rec.AccountSlotID != "" || rec.PendingAccountSlotID != "" || rec.AccountSlotRev != revA {
+					return false
+				}
+				oldProc.mu.Lock()
+				defer oldProc.mu.Unlock()
+				if boundary == "compact" {
+					return len(oldProc.commands) == 1 && oldProc.commands[0].Name == "compact"
+				}
+				return oldProc.closed && rec.SessionID == "" && rec.SessionFile == ""
+			})
+			// Synchronize past the reset/registration work after the record commit.
+			c.do(func() {})
+			rec := c.record()
+			if rec.AccountSlotStamp == nil || rec.AccountSlotStamp.SlotID != wscred.DefaultAccountSlotID || rec.AccountSlotStamp.Pending != "" || len(rec.Queued) != 0 {
+				t.Fatalf("boundary state = %+v", rec)
+			}
+			starts, _, _ := backend.snapshot()
+			wantStarts := 2
+			if boundary == "retire" || boundary == "compact" {
+				wantStarts = 1
+			}
+			if len(starts) != wantStarts {
+				t.Fatalf("process starts = %d, want %d", len(starts), wantStarts)
+			}
+			for _, spec := range starts {
+				if spec.AccountConfigDir != "" {
+					t.Fatalf("cancelled B was launched: %+v", spec)
+				}
+			}
+			if wantStarts == 2 && starts[1].SessionID != "" {
+				t.Fatalf("old native thread resumed after boundary: %+v", starts[1])
+			}
+		})
+	}
+}
