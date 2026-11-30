@@ -81,6 +81,12 @@
     card.append(el("span", "dot"), el("b", "nm", node.name));
     if (isRole) card.append(el("span", "sz", M.sh(node.size)));
     else card.append(el("span", "tag" + (node.kind === "user" ? " mine" : ""), tr(node.kind === "user" ? "js.settings.tier_routing.kind.user" : "js.settings.tier_routing.kind.group")));
+    const starCaller = !isRole && (node.edges || []).some(function (e) { return e.selector === "*" && e.kind === "caller"; });
+    if (starCaller) {
+      const pill = el("span", "tag caller-pill", tr("js.settings.tier_routing.node.caller_pill"));
+      pill.title = tr("js.settings.tier_routing.caller.sub", S.view.harness);
+      card.append(pill);
+    }
     const exceptions = node.edges.filter(function (e) { return e.selector !== "*"; });
     if (exceptions.length) {
       if (exceptions.length > 1) card.classList.add("has-multi");
@@ -246,7 +252,7 @@
     const view = host.S.view, plan = M.layout(view);
     const scroller = el("div", "gscroll"), frame = el("div", "frame"), grid = el("div", "graph");
     grid.style.gridTemplateColumns = (plan.max > 1 ? "minmax(0, 1fr) " : "") + "repeat(" + (plan.max > 1 ? plan.max - 1 : 1) + ", minmax(0, 1.08fr)) minmax(0, .95fr)";
-    grid.style.minWidth = (plan.max * 160 + 220) + "px";
+    grid.style.minWidth = (plan.max * 195 + 230) + "px";
     const svg = svgEl("svg");
     svg.setAttribute("class", "wires");
     svg.setAttribute("aria-hidden", "true");

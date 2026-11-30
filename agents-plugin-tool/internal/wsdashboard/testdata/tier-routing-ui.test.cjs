@@ -1,0 +1,618 @@
+'use strict';
+
+// DOM-level checks for the Tier Routing editor (agent.tier_routing):
+// - Role per-size overrides show "Inherit default (*)" (never "Caller (no pointer)")
+// - Nodes whose * has no pointer show "Caller (no pointer)" and caller hints
+// - Builtin read-only view exposes "+ Group" + Global/Project jump affordances
+// - Creating custom Level 1 groups supports initial target ({} or <harness>.*)
+//   and keeps T0-compatible JSON while rejecting legacy tier spellings
+// - Level 2 roles attach to custom Level 1 groups cleanly via Inspector & DnD
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const assetsDir = path.join(__dirname, '..', 'assets');
+const tablesDir = path.join(__dirname, '..', '..', 'wsi18n', 'tables');
+const enTable = JSON.parse(fs.readFileSync(path.join(tablesDir, 'en.json'), 'utf8'));
+const koTable = JSON.parse(fs.readFileSync(path.join(tablesDir, 'ko.json'), 'utf8'));
+
+function trFrom(table) {
+  return (key, ...args) => {
+    const raw = Object.prototype.hasOwnProperty.call(table, key) ? table[key] : key;
+    return String(raw).replace(/\{(\d+)\}/g, (m, i) => (args[Number(i)] !== undefined ? String(args[Number(i)]) : m));
+  };
+}
+
+function createMemoryStorage(seed = {}) {
+  const map = new Map(Object.entries(seed));
+  return {
+    getItem: k => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)); },
+    removeItem: k => { map.delete(k); },
+    dump: () => Object.fromEntries(map)
+  };
+}
+
+function matchSimpleSelector(node, sel) {
+  if (!node || !node.tagName || node.tagName === '#TEXT') return false;
+  let rest = sel.trim();
+  let tag = '';
+  const tagMatch = rest.match(/^([a-zA-Z0-9_-]+)/);
+  if (tagMatch) {
+    tag = tagMatch[1].toLowerCase();
+    rest = rest.slice(tagMatch[0].length);
+  }
+  if (tag && node.tagName.toLowerCase() !== tag) return false;
+  while (rest.length) {
+    if (rest.startsWith('.')) {
+      const m = rest.match(/^\.([a-zA-Z0-9_-]+)/);
+      if (!m || !node.classList.contains(m[1])) return false;
+      rest = rest.slice(m[0].length);
+    } else if (rest.startsWith('[')) {
+      const m = rest.match(/^\[([a-zA-Z0-9_-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\]\s]+)))?\]/);
+      if (!m) return false;
+      const attr = m[1];
+      const expected = m[2] ?? m[3] ?? m[4];
+      let actual;
+      if (attr.startsWith('data-')) {
+        const camel = attr.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+        actual = Object.prototype.hasOwnProperty.call(node.dataset, camel) ? node.dataset[camel] : null;
+      } else {
+        actual = node.getAttribute(attr);
+      }
+      if (actual === null || actual === undefined) return false;
+      if (expected !== undefined && String(actual) !== expected) return false;
+      rest = rest.slice(m[0].length);
+    } else {
+      return false;
+    }
+  }
+  return true;
+}
+
+function matchSelector(node, selector) {
+  return selector.split(',').some(part => {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) return false;
+    if (!matchSimpleSelector(node, tokens[tokens.length - 1])) return false;
+    let cur = node.parentNode;
+    for (let i = tokens.length - 2; i >= 0; i--) {
+      while (cur && !matchSimpleSelector(cur, tokens[i])) cur = cur.parentNode;
+      if (!cur) return false;
+      cur = cur.parentNode;
+    }
+    return true;
+  });
+}
+
+function makeFakeDoc() {
+  function makeNode(tag) {
+    const el = {
+      tagName: tag.toUpperCase(),
+      _className: '',
+      _value: '',
+      _text: '',
+      dataset: {},
+      attrs: {},
+      children: [],
+      listeners: {},
+      style: { setProperty() {} },
+      disabled: false,
+      hidden: false,
+      parentNode: null,
+      isConnected: true,
+      tabIndex: 0,
+      get className() { return el._className; },
+      set className(v) { el._className = String(v || ''); },
+      get textContent() {
+        if (el.tagName === '#TEXT') return el._text;
+        if (!el.children.length) return el._text;
+        return el.children.map(c => c.textContent).join('');
+      },
+      set textContent(v) {
+        el.children = [];
+        el._text = v === undefined || v === null ? '' : String(v);
+      },
+      get value() { return el._value; },
+      set value(v) { el._value = v === undefined || v === null ? '' : String(v); },
+      get options() {
+        return el.tagName === 'SELECT' ? el.querySelectorAll('option') : [];
+      },
+      get lastChild() { return el.children[el.children.length - 1] || null; },
+      getBoundingClientRect: () => ({ left: 0, right: 100, top: 0, bottom: 26, width: 100, height: 26 }),
+      classList: {
+        add(...cls) {
+          const cur = new Set(el._className.split(/\s+/).filter(Boolean));
+          cls.forEach(c => { if (c) cur.add(c); });
+          el._className = [...cur].join(' ');
+        },
+        remove(...cls) {
+          const cur = new Set(el._className.split(/\s+/).filter(Boolean));
+          cls.forEach(c => cur.delete(c));
+          el._className = [...cur].join(' ');
+        },
+        toggle(c, force) {
+          const has = this.contains(c);
+          const want = force === undefined ? !has : !!force;
+          if (want) this.add(c);
+          else this.remove(c);
+          return want;
+        },
+        contains(c) { return el._className.split(/\s+/).filter(Boolean).includes(c); }
+      },
+      setAttribute(k, v) {
+        if (k === 'class') el._className = String(v);
+        else el.attrs[k] = String(v);
+      },
+      getAttribute(k) {
+        if (k === 'class') return el._className || null;
+        return Object.prototype.hasOwnProperty.call(el.attrs, k) ? el.attrs[k] : null;
+      },
+      removeAttribute(k) { delete el.attrs[k]; },
+      hasAttribute(k) { return Object.prototype.hasOwnProperty.call(el.attrs, k); },
+      append(...nodes) {
+        for (const child of nodes) {
+          if (child === null || child === undefined) continue;
+          if (typeof child === 'string') {
+            el.children.push({ tagName: '#TEXT', textContent: child, children: [], className: '', dataset: {}, attrs: {}, parentNode: el });
+          } else {
+            child.parentNode = el;
+            el.children.push(child);
+          }
+        }
+        if (el.tagName === 'SELECT' && !el._value) {
+          const first = el.options[0];
+          if (first) el._value = first.value;
+        }
+      },
+      prepend(...nodes) {
+        for (let i = nodes.length - 1; i >= 0; i--) {
+          const child = nodes[i];
+          if (child) {
+            child.parentNode = el;
+            el.children.unshift(child);
+          }
+        }
+      },
+      replaceChildren(...nodes) {
+        el.children = [];
+        el._text = '';
+        el.append(...nodes);
+      },
+      addEventListener(type, fn) { (el.listeners[type] ||= []).push(fn); },
+      removeEventListener(type, fn) {
+        if (!el.listeners[type]) return;
+        el.listeners[type] = el.listeners[type].filter(f => f !== fn);
+      },
+      dispatchEvent(evt) {
+        const event = Object.assign({ target: el, preventDefault() {}, stopPropagation() {} }, evt);
+        let cur = el;
+        while (cur) {
+          for (const fn of (cur.listeners && cur.listeners[event.type]) || []) fn(event);
+          if (!event.bubbles) break;
+          cur = cur.parentNode;
+        }
+        return true;
+      },
+      click() { el.dispatchEvent({ type: 'click', bubbles: true }); },
+      contains(other) {
+        return el === other || el.children.some(c => typeof c.contains === 'function' && c.contains(other));
+      },
+      closest(selector) {
+        let cur = el;
+        while (cur) {
+          if (matchSelector(cur, selector)) return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      querySelectorAll(selector) {
+        const out = [];
+        const walk = node => {
+          for (const child of node.children || []) {
+            if (matchSelector(child, selector)) out.push(child);
+            walk(child);
+          }
+        };
+        walk(el);
+        return out;
+      },
+      querySelector(selector) { return el.querySelectorAll(selector)[0] || null; },
+      focus() {}
+    };
+    return el;
+  }
+  const doc = {
+    body: makeNode('body'),
+    documentElement: makeNode('html'),
+    createElement: makeNode,
+    createElementNS: (_, tag) => makeNode(tag),
+    addEventListener() {},
+    removeEventListener() {}
+  };
+  return { doc, makeNode };
+}
+
+function buildView(routing, scope = 'global', callerHarness = 'claude') {
+  const storedNodes = (routing && routing.nodes) || {};
+  const defaultsByNode = {
+    explore: {},
+    implement: {},
+    review: {},
+    'ticket-impl': { '*': 'implement:*' },
+    'ticket-explore': { '*': 'explore:*' }
+  };
+  const kinds = {
+    explore: 'group',
+    implement: 'group',
+    review: 'group',
+    'ticket-impl': 'role',
+    'ticket-explore': 'role'
+  };
+  const allNames = [...Object.keys(kinds), ...Object.keys(storedNodes).filter(n => !(n in kinds))];
+  const rawNodes = {};
+  for (const name of allNames) {
+    const def = defaultsByNode[name] || {};
+    const ov = storedNodes[name];
+    const ptrs = Object.assign({}, def, ov || {});
+    rawNodes[name] = {
+      name,
+      kind: kinds[name] || 'user',
+      size: kinds[name] === 'role' ? 'large' : '',
+      pointers: ptrs,
+      defaults: def,
+      overrides: ov
+    };
+  }
+  const bundles = Object.entries((routing && routing.bundles) || {}).map(([name, b]) => ({
+    name, harness: b.harness, model: b.model, effort: b.effort || '', inbound: [], route: { token: name, harness: b.harness, model: b.model }
+  }));
+
+  function resolve(name, size) {
+    let cur = name;
+    let curSize = size;
+    const hops = [];
+    for (let i = 0; i < 8; i++) {
+      const n = rawNodes[cur];
+      const exact = n.pointers[curSize];
+      const ptr = exact !== undefined ? exact : n.pointers['*'];
+      const via = exact !== undefined ? 'exact' : 'default';
+      if (!ptr) {
+        hops.push({ from: cur + ':' + curSize, to: curSize, via: 'fallthrough' });
+        hops.push({ from: curSize, to: callerHarness + '.' + curSize, via: 'caller' });
+        return {
+          token: name + ':' + size, size, resolved: curSize,
+          harness: callerHarness, model: 'claude-sonnet', caller_fallthrough: true, hops
+        };
+      }
+      if (ptr.includes(':')) {
+        const [to, sz] = ptr.split(':');
+        const next = sz === '*' ? curSize : sz;
+        hops.push({ from: cur + ':' + curSize, to: to + ':' + next, via });
+        cur = to;
+        curSize = next;
+        continue;
+      }
+      if (ptr.includes('.')) {
+        const [h, sz] = ptr.split('.');
+        const next = sz === '*' ? curSize : sz;
+        hops.push({ from: cur + ':' + curSize, to: h + '.' + next, via });
+        return { token: name + ':' + size, size, resolved: next, harness: h, model: h + '-model', hops };
+      }
+      hops.push({ from: cur + ':' + curSize, to: ptr, via });
+      return { token: name + ':' + size, size, bundle: ptr, harness: 'claude', model: 'bundle-model', hops };
+    }
+    return { token: name + ':' + size, size, error: 'hop limit' };
+  }
+
+  const nodes = allNames.map(name => {
+    const n = rawNodes[name];
+    const edges = [];
+    const ptrKeys = Object.keys(n.pointers);
+    if (!n.pointers['*']) edges.push({ selector: '*', kind: 'caller', to: callerHarness, size: '*' });
+    for (const sel of ptrKeys) {
+      const t = n.pointers[sel];
+      if (!t) continue;
+      if (t.includes(':')) {
+        const [to, sz] = t.split(':');
+        edges.push({ selector: sel, target: t, kind: 'node', to, size: sz });
+      } else if (t.includes('.')) {
+        const [to, sz] = t.split('.');
+        edges.push({ selector: sel, target: t, kind: 'harness', to, size: sz });
+      } else {
+        edges.push({ selector: sel, target: t, kind: 'bundle', to: t });
+      }
+    }
+    return {
+      name: n.name, kind: n.kind, size: n.size, pointers: n.pointers, defaults: n.defaults,
+      overrides: n.overrides, edges, depth: n.kind === 'role' ? 2 : 1, inbound: [],
+      routes: ['small', 'medium', 'large', 'xlarge'].map(s => resolve(name, s))
+    };
+  });
+
+  const inbound = {};
+  for (const n of nodes) {
+    for (const e of n.edges) {
+      if (e.kind === 'node') (inbound[e.to] ||= []).push(n.name + ' ' + e.selector);
+    }
+  }
+  for (const n of nodes) n.inbound = inbound[n.name] || [];
+
+  return {
+    scope,
+    stored: routing && Object.keys(routing).length ? routing : undefined,
+    inherits: scope === 'project' && !(routing && Object.keys(routing).length),
+    bare: scope === 'project' ? ['small', 'medium', 'large', 'xlarge'].map(s => ({ size: s, pointer: '', effective: '', route: { token: s, size: s, harness: callerHarness, caller_fallthrough: true } })) : undefined,
+    harness: callerHarness,
+    harnesses: ['claude', 'codex', 'agy', 'werk'],
+    sizes: ['small', 'medium', 'large', 'xlarge'],
+    max_hops: 8,
+    routing: routing || {},
+    revision: 'rev-1',
+    collisions: [],
+    nodes,
+    bundles
+  };
+}
+
+async function mountEditor({ table = enTable, scope = 'global', editable = true, storedGlobal = null, storedProject = null, sessionStorageSeed = {}, canOpenScope, openScope } = {}) {
+  const { doc } = makeFakeDoc();
+  const sessionStorage = createMemoryStorage(sessionStorageSeed);
+  const localStorage = createMemoryStorage();
+  const previews = [];
+  const win = {
+    wsT: trFrom(table),
+    addEventListener() {},
+    removeEventListener() {},
+    localStorage,
+    sessionStorage,
+    requestAnimationFrame(fn) { fn(); }
+  };
+  win.window = win;
+
+  const sandbox = {
+    window: win,
+    document: doc,
+    localStorage,
+    sessionStorage,
+    setTimeout: fn => { fn(); return 1; },
+    clearTimeout() {},
+    requestAnimationFrame(fn) { fn(); },
+    ResizeObserver: undefined,
+    CSS: { escape: s => s },
+    fetch: async (url, opts) => {
+      if (url.startsWith('/api/config/tier-routing?')) {
+        const u = new URL('http://localhost' + url);
+        const sc = u.searchParams.get('scope') || 'global';
+        const h = u.searchParams.get('harness') || 'claude';
+        const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
+        return { ok: true, status: 200, json: async () => buildView(stored, sc, h) };
+      }
+      if (url === '/api/config/tier-routing/preview') {
+        const body = JSON.parse(opts.body);
+        previews.push(body);
+        return { ok: true, status: 200, json: async () => buildView(body.value, body.scope, body.harness || 'claude') };
+      }
+      throw new Error('unexpected fetch: ' + url);
+    }
+  };
+  vm.createContext(sandbox);
+  for (const name of [
+    'dashboard-settings-tiers-model.js',
+    'dashboard-settings-tiers-graph.js',
+    'dashboard-settings-tiers-drag.js',
+    'dashboard-settings-tiers-inspector.js',
+    'dashboard-settings-tiers.js'
+  ]) {
+    vm.runInContext(fs.readFileSync(path.join(assetsDir, name), 'utf8'), sandbox, { filename: name });
+  }
+
+  const card = win.WsSettingsTierRouting.render({
+    entry: { key: 'agent.tier_routing' },
+    editable,
+    scope,
+    label: 'Tier routing',
+    description: 'desc',
+    canOpenScope,
+    openScope
+  });
+  doc.body.append(card);
+  await new Promise(r => setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  return { card, win, doc, sessionStorage, previews };
+}
+
+function selectNode(card, name) {
+  const n = card.querySelector('[data-node="' + name + '"]');
+  assert.ok(n, 'node ' + name + ' exists');
+  n.dispatchEvent({ type: 'keydown', key: 'Enter', bubbles: true });
+}
+
+test('role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)" across EN and KO', async () => {
+  for (const [label, table, wantFollow, wantCaller] of [
+    ['en', enTable, 'Inherit default (*)', 'Caller (no pointer)'],
+    ['ko', koTable, '기본값(*) 따름', 'Caller (호출자 하네스 유지)']
+  ]) {
+    const { card } = await mountEditor({
+      table,
+      storedGlobal: { nodes: { review: { '*': 'codex.*' }, 'my-group': {} } }
+    });
+    // Select role ticket-impl (default * -> implement:*)
+    selectNode(card, 'ticket-impl');
+    const excSel = card.querySelector('[data-exception="small"] select');
+    const opts = excSel.options.map(o => ({ value: o.value, text: o.textContent }));
+    assert.equal(opts.filter(o => o.value === 'none:').length, 0, `${label}: no none: option on per-size role override`);
+    assert.equal(opts.filter(o => o.value === 'inherit:').length, 1, `${label}: exactly one inherit: option`);
+    assert.equal(opts[0].text, wantFollow, `${label}: inherit option reads as ${wantFollow}`);
+    assert.ok(!opts.some(o => o.text.includes(wantCaller)), `${label}: role per-size options never advertise Caller (no pointer)`);
+
+    // Level 1 groups optgroup uses localized "Level 1 groups" label and marks custom group
+    const optgroups = card.querySelector('[data-tier-inspector] .prow optgroup');
+    assert.equal(optgroups.label, table['js.settings.tier_routing.group.nodes']);
+    const myGroupOpt = opts.find(o => o.value === 'node:my-group');
+    assert.ok(myGroupOpt && myGroupOpt.text.includes(table['js.settings.tier_routing.kind.user']));
+
+    // Select custom group my-group ({} with no * pointer): genuinely falls through to Caller
+    selectNode(card, 'my-group');
+    const primaryOpts = card.querySelector('[data-tier-inspector] .prow select').options.map(o => ({ value: o.value, text: o.textContent }));
+    assert.ok(primaryOpts.some(o => o.value === 'none:' && o.text.includes(wantCaller)), `${label}: primary * slot keeps Caller (no pointer)`);
+    const groupExcOpts = card.querySelector('[data-exception="small"] select').options.map(o => ({ value: o.value, text: o.textContent }));
+    assert.equal(groupExcOpts.filter(o => o.value === 'none:').length, 0);
+    assert.equal(groupExcOpts[0].value, 'inherit:');
+    assert.equal(groupExcOpts[0].text, wantCaller, `${label}: unpointed node per-size slot shows Caller wording`);
+    assert.ok(card.querySelector('.tr-caller-hint'), `${label}: caller hint renders when * has no pointer`);
+  }
+});
+
+test('adding a * pointer to a custom Level 1 group switches its per-size label to Inherit default (*)', async () => {
+  const { card } = await mountEditor({ storedGlobal: { nodes: { 'my-group': {} } } });
+  selectNode(card, 'my-group');
+  assert.equal(card.querySelector('[data-exception="small"] select').options[0].textContent, 'Caller (no pointer)');
+
+  const primary = card.querySelector('[data-tier-inspector] .prow select');
+  primary.value = 'harness:codex';
+  primary.dispatchEvent({ type: 'change', bubbles: true });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+
+  const afterExc = card.querySelector('[data-exception="small"] select').options[0];
+  assert.equal(afterExc.textContent, 'Inherit default (*)');
+  assert.equal(card.querySelector('.tr-caller-hint'), null, 'caller hint disappears once * targets codex.*');
+});
+
+test('role pointing to an empty custom Level 1 group keeps Inherit default (*) and shows effective caller parent hint', async () => {
+  const { card } = await mountEditor({
+    storedGlobal: { nodes: { 'my-l1': {}, 'ticket-impl': { '*': 'my-l1:*' } } }
+  });
+  selectNode(card, 'ticket-impl');
+  assert.equal(card.querySelector('[data-exception="small"] select').options[0].textContent, 'Inherit default (*)');
+  const hint = card.querySelector('.tr-caller-hint');
+  assert.ok(hint, 'effective caller hint renders');
+  assert.match(hint.textContent, /my-l1:\*/);
+  assert.match(hint.textContent, /claude\.\*/);
+});
+
+test('Builtin read-only view exposes + Group and Global/Project switches and opens group creation after jumping', async () => {
+  const jumped = [];
+  const ro = await mountEditor({
+    scope: 'builtin',
+    editable: false,
+    canOpenScope: s => s === 'global' || s === 'project',
+    openScope: (s, opts) => { jumped.push({ scope: s, opts }); return true; }
+  });
+  const addBtn = ro.card.querySelector('.tr-add-group-ro');
+  assert.ok(addBtn && !addBtn.disabled, '+ Group button is clickable from Builtin view');
+  assert.ok(ro.card.querySelector('[data-tier-open-scope="global"]'));
+  assert.ok(ro.card.querySelector('[data-tier-open-scope="project"]'));
+
+  addBtn.click();
+  assert.deepEqual(JSON.parse(JSON.stringify(jumped)), [{ scope: 'global', opts: { openGroup: true } }]);
+  const savedSeed = ro.sessionStorage.dump();
+  assert.equal(savedSeed['ws.settings.tierNewGroup'], 'global');
+
+  // Now mount the destination Global editor with that sessionStorage key
+  const dest = await mountEditor({ scope: 'global', editable: true, sessionStorageSeed: savedSeed });
+  assert.ok(dest.card.querySelector('.grp-form input'), '+ Group form opens automatically after jumping from Builtin');
+  assert.equal(dest.sessionStorage.getItem('ws.settings.tierNewGroup'), null, 'pending flag is consumed once');
+});
+
+test('tier-matrix wires canOpenScope and openScope from ctx.scopeHref and ctx.navigate', () => {
+  const calls = [];
+  const sandbox = { window: { WsSettingsTierRouting: { render: opts => opts } } };
+  vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(assetsDir, 'dashboard-settings-tier-matrix.js'), 'utf8'), sandbox);
+  const matrix = sandbox.window.WsSettingsTierMatrix.create({
+    el: () => ({}),
+    button: () => ({}),
+    append: () => ({}),
+    buckets: new Map(),
+    tr: k => k,
+    getScope: () => 'builtin',
+    getSelection: () => ({}),
+    getSnapshot: () => ({ entries: [] }),
+    enabledWhenMet: () => true,
+    scopeHref: s => (s === 'global' ? '/settings?scope=global&section=tier_routing' : ''),
+    navigate: href => calls.push(href),
+    rows: { reasonLabel: () => 'Builtin', entryID: e => e.key }
+  });
+  const renderedOpts = matrix.tierRoutingRow({ key: 'agent.tier_routing', editable: false, disabled_reason: 'builtin_read_only' }, { label: 'l', description: 'd' });
+  assert.equal(renderedOpts.editable, false);
+  assert.equal(renderedOpts.canOpenScope('global'), true);
+  assert.equal(renderedOpts.canOpenScope('project'), false);
+  assert.equal(renderedOpts.openScope('project'), false);
+  assert.equal(renderedOpts.openScope('global'), true);
+  assert.deepEqual(calls, ['/settings?scope=global&section=tier_routing']);
+});
+
+test('custom Level 1 group creation supports Caller {} and harness targets, rejects legacy tier names, and lets Level 2 roles attach with T0 JSON', async () => {
+  const { card, previews } = await mountEditor({ scope: 'global', editable: true });
+
+  // Open + Group form
+  card.querySelector('.tr-add-group').click();
+  const form = card.querySelector('.grp-form');
+  const input = form.querySelector('input');
+  const targetSel = form.querySelector('.grp-target');
+  const hint = form.querySelector('.grp-hint');
+  assert.equal(targetSel.value, '');
+  assert.match(hint.textContent, /Saves \{\}/);
+
+  // Reserved legacy tier spelling is rejected inline
+  input.value = 'small';
+  form.dispatchEvent({ type: 'submit', bubbles: true });
+  assert.match(form.querySelector('.grp-err').textContent, /reserved tier size name/);
+  assert.equal(previews.length, 0);
+
+  // Create Caller-passthrough custom group {}
+  input.value = 'l1-caller';
+  form.dispatchEvent({ type: 'submit', bubbles: true });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual(JSON.parse(JSON.stringify(previews.at(-1).value)), { nodes: { 'l1-caller': {} } });
+  const callerNodeCard = card.querySelector('[data-node="l1-caller"]');
+  assert.ok(callerNodeCard, 'custom group card renders');
+  assert.equal(callerNodeCard.dataset.drop, 'node:l1-caller', 'custom group is a Level 1 drop target');
+  assert.equal(callerNodeCard.querySelector('.tag.mine').textContent, 'custom group');
+  assert.equal(callerNodeCard.querySelector('.tag.caller-pill').textContent, '→ Caller');
+
+  // Create harness-pointed custom group codex.*
+  card.querySelector('.tr-add-group').click();
+  const form2 = card.querySelector('.grp-form');
+  form2.querySelector('input').value = 'l1-codex';
+  const sel2 = form2.querySelector('.grp-target');
+  sel2.value = 'codex.*';
+  sel2.dispatchEvent({ type: 'change', bubbles: true });
+  assert.match(form2.querySelector('.grp-hint').textContent, /codex\.\*/);
+  form2.dispatchEvent({ type: 'submit', bubbles: true });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual(JSON.parse(JSON.stringify(previews.at(-1).value)), {
+    nodes: { 'l1-caller': {}, 'l1-codex': { '*': 'codex.*' } }
+  });
+  assert.equal(card.querySelector('[data-node="l1-codex"] .tag.caller-pill'), null, 'pointed group omits caller pill');
+
+  // Attach Level 2 role ticket-impl to l1-caller:* via Inspector dropdown
+  selectNode(card, 'ticket-impl');
+  const rolePrimary = card.querySelector('[data-tier-inspector] .prow select');
+  rolePrimary.value = 'node:l1-caller';
+  rolePrimary.dispatchEvent({ type: 'change', bubbles: true });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+
+  const savedDraft = JSON.parse(JSON.stringify(previews.at(-1).value));
+  assert.deepEqual(savedDraft, {
+    nodes: {
+      'l1-caller': {},
+      'l1-codex': { '*': 'codex.*' },
+      'ticket-impl': { '*': 'l1-caller:*' }
+    }
+  });
+  // Verify strict T0: no caller.* and no empty string targets anywhere
+  const serialized = JSON.stringify(savedDraft);
+  assert.ok(!serialized.includes('caller.'), 'no non-T0 caller.* target');
+  assert.ok(!serialized.includes('""'), 'no non-T0 empty string target');
+  assert.match(card.querySelector('[data-tier-inspector] .tlines').textContent, /l1-caller:large/);
+});
+
+test('Project scope + Group hint notes Project bare caveat when {} is chosen', async () => {
+  const { card } = await mountEditor({ scope: 'project', editable: true });
+  card.querySelector('.tr-add-group').click();
+  assert.match(card.querySelector('.grp-hint').textContent, /Project bare/);
+});

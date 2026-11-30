@@ -24,6 +24,7 @@
   const tr = (...args) => window.wsT(...args);
   const el = G.el, btn = G.btn;
   const CALLER_KEY = "ws.settings.tierCaller";
+  const NEW_GROUP_KEY = "ws.settings.tierNewGroup";
 
   async function call(path, body) {
     const opts = { credentials: "same-origin", cache: "no-store" };
@@ -150,6 +151,17 @@
       S.harness = result.json.harness;
       return result.json;
     }
+    function consumePendingNewGroup() {
+      if (!editable) return false;
+      try {
+        const pending = sessionStorage.getItem(NEW_GROUP_KEY);
+        if (!pending) return false;
+        sessionStorage.removeItem(NEW_GROUP_KEY);
+        return pending === S.scope || pending === "global" || pending === "project";
+      } catch (error) {
+        return false;
+      }
+    }
     async function init() {
       S.loading = true;
       S.loadError = "";
@@ -159,6 +171,10 @@
         await loadScope("project", true);
         if (!S.selected) S.selected = null;
         await refresh();
+        if (consumePendingNewGroup()) {
+          S.groupInput = true;
+          renderToolBar();
+        }
       } catch (error) {
         S.loadError = error.code || "config_error";
         S.loading = false;
@@ -340,26 +356,92 @@
     }
     function renderToolBar() {
       toolBar.replaceChildren();
-      if (!editable) toolBar.append(el("span", "hint", tr("js.settings.tier_routing.read_only")));
-      else if (S.groupInput) {
-        const form = el("form", "grp-form"), input = el("input", "inp mono"), err = el("span", "grp-err");
+      if (!editable) {
+        const canGlobal = Boolean(ctx.canOpenScope && ctx.canOpenScope("global"));
+        const canProject = Boolean(ctx.canOpenScope && ctx.canOpenScope("project"));
+        const canSwitch = ctx.scope === "builtin" && Boolean(ctx.openScope) && (canGlobal || canProject);
+        const jumpScope = S.scope === "project" && canProject ? "project" : (canGlobal ? "global" : "project");
+        const add = btn("btn ghost tr-add-group" + (canSwitch ? " tr-add-group-ro" : ""), tr("js.settings.tier_routing.group.new"), canSwitch ? function () {
+          try { sessionStorage.setItem(NEW_GROUP_KEY, jumpScope); } catch (error) { /* storage may be unavailable */ }
+          if (ctx.openScope(jumpScope, { openGroup: true }) === false) {
+            try { sessionStorage.removeItem(NEW_GROUP_KEY); } catch (error) { /* storage may be unavailable */ }
+          }
+        } : null);
+        if (canSwitch) {
+          add.title = tr("js.settings.tier_routing.group.new_hint", jumpScope === "project" ? projectLabel() : tr("js.settings.tier_routing.scope.global"));
+        } else {
+          add.disabled = true;
+          add.title = ctx.lockText || tr("js.settings.tier_routing.read_only");
+        }
+        const roNav = el("div", "ro-nav");
+        roNav.append(add, el("span", "hint", tr(canSwitch ? "js.settings.tier_routing.read_only_discover" : "js.settings.tier_routing.read_only")));
+        if (canSwitch && canGlobal) {
+          const gbtn = btn("btn ghost tr-open-scope", tr("js.settings.tier_routing.open_scope", tr("js.settings.tier_routing.scope.global")), function () { ctx.openScope("global"); });
+          gbtn.dataset.tierOpenScope = "global";
+          roNav.append(gbtn);
+        }
+        if (canSwitch && canProject) {
+          const pbtn = btn("btn ghost tr-open-scope", tr("js.settings.tier_routing.open_scope", projectLabel()), function () { ctx.openScope("project"); });
+          pbtn.dataset.tierOpenScope = "project";
+          roNav.append(pbtn);
+        }
+        toolBar.append(roNav);
+      } else if (S.groupInput) {
+        const form = el("form", "grp-form"), mainRow = el("div", "grp-main"), input = el("input", "inp mono"), err = el("span", "grp-err");
+        err.setAttribute("role", "alert");
         input.type = "text";
         input.maxLength = 32;
         input.placeholder = tr("js.settings.tier_routing.group.placeholder");
         input.setAttribute("aria-label", tr("js.settings.tier_routing.group.placeholder"));
+        const targetSel = el("select", "sel mono grp-target");
+        targetSel.setAttribute("aria-label", tr("js.settings.tier_routing.group.initial_target"));
+        const callerOpt = el("option", "", tr("js.settings.tier_routing.group.target_caller", S.view ? S.view.harness : ""));
+        callerOpt.value = "";
+        targetSel.append(callerOpt);
+        const hGroup = document.createElement("optgroup");
+        hGroup.label = tr("js.settings.tier_routing.group.harnesses");
+        const harnesses = M.PALETTE.concat((S.view && S.view.harnesses ? S.view.harnesses : []).filter(function (h) {
+          return M.PALETTE.indexOf(h) < 0 && h !== "pi";
+        }));
+        harnesses.forEach(function (h) {
+          const o = el("option", "", h + ".*");
+          o.value = h + ".*";
+          hGroup.append(o);
+        });
+        targetSel.append(hGroup);
+        if (S.view && S.view.bundles && S.view.bundles.length) {
+          const bGroup = document.createElement("optgroup");
+          bGroup.label = tr("js.settings.tier_routing.group.bundles");
+          S.view.bundles.forEach(function (b) {
+            const o = el("option", "", b.name);
+            o.value = b.name;
+            bGroup.append(o);
+          });
+          targetSel.append(bGroup);
+        }
+        const hint = el("p", "grp-hint");
+        function syncHint() {
+          const v = targetSel.value, h = S.view ? S.view.harness : "";
+          if (!v) hint.textContent = tr(S.scope === "project" ? "js.settings.tier_routing.group.caller_project_hint" : "js.settings.tier_routing.group.caller_hint", h);
+          else hint.textContent = tr("js.settings.tier_routing.group.target_hint", v);
+        }
+        targetSel.addEventListener("change", syncHint);
+        syncHint();
         const ok = btn("btn pri", tr("js.settings.tier_routing.group.add"));
         ok.type = "submit";
-        form.append(input, ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { S.groupInput = false; renderToolBar(); }), err);
+        mainRow.append(input, targetSel, ok, btn("btn ghost", tr("js.settings.tier_routing.cancel"), function () { S.groupInput = false; renderToolBar(); }), err);
+        form.append(mainRow, hint);
         form.addEventListener("submit", function (ev) {
           ev.preventDefault();
           const name = input.value.trim(), why = S.view ? window.WsTierInspector.slug(host, name) : "";
-          if (why) { err.textContent = why; return; }
+          if (why) { err.textContent = why; input.focus(); return; }
+          const ptr = targetSel.value;
           S.groupInput = false;
           S.selected = { type: "node", name: name };
-          edit(tr("js.settings.tier_routing.edit.add_group", name), function (r) { M.setPtr(r, name, "*", ""); }, name);
+          edit(tr("js.settings.tier_routing.edit.add_group", name), function (r) { M.setPtr(r, name, "*", ptr); }, name);
         });
         toolBar.append(form);
-        setTimeout(function () { input.focus(); }, 0);
+        setTimeout(function () { if (input.isConnected) input.focus(); }, 0);
       } else {
         const add = btn("btn pri tr-add-group", tr("js.settings.tier_routing.group.new"), function () { S.groupInput = true; renderToolBar(); });
         add.disabled = !S.view;

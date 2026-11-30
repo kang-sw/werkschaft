@@ -107,6 +107,22 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'retired pi is no caller');
     assert.equal(await card.locator('[data-tier-caller=pi-rpc]').count(), 1, 'pi-rpc stays a caller');
     assert.equal(await card.locator('[data-id="h:pi-rpc"]').count(), 0, 'pi-rpc is caller-only without a stored route');
+    assert.equal(await card.locator('[data-node=lead-explore] .tag.mine').textContent(), 'custom group', 'custom L1 group is labelled custom group');
+    assert.equal(await card.locator('[data-node=lead-explore] .tag.caller-pill').textContent(), '→ Caller', 'empty custom L1 group shows Caller pill');
+    assert.equal(await card.locator('[data-node=review] .tag.caller-pill').count(), 0, 'pointed group omits Caller pill');
+    // Role per-size override dropdown uses "Inherit default (*)" and never "Caller (no pointer)".
+    await card.locator('[data-node=ticket-reviewer-design]').click();
+    await card.locator('[data-tier-inspector] [data-exception=small] select').first().waitFor();
+    const roleExcOpts = await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option').evaluateAll(os => os.map(o => ({ v: o.value, t: o.textContent })));
+    assert.equal(roleExcOpts[0].v, 'inherit:');
+    assert.equal(roleExcOpts[0].t, 'Inherit default (*)');
+    assert.equal(roleExcOpts.some(o => o.v === 'none:' || /Caller \(no pointer\)/.test(o.t)), false, 'role per-size dropdown never offers Caller (no pointer)');
+    // Empty custom group keeps Caller wording on its * and per-size slots + caller hint.
+    await card.locator('[data-node=lead-explore]').click();
+    await card.locator('[data-tier-inspector] .tr-caller-hint').waitFor();
+    assert.match(await card.locator('[data-tier-inspector] .prow select').first().locator('option[value="none:"]').textContent(), /Caller \(no pointer\)/);
+    assert.equal(await card.locator('[data-tier-inspector] [data-exception=small] select').first().locator('option[value="inherit:"]').textContent(), 'Caller (no pointer)');
+    await card.locator('[data-tier-inspector] .close').click();
     console.log('layout: one-line cards, no horizontal overflow at 1440/820/420, pi hidden');
 
     // 2. Scope model: global shows no bare card; project inherits and shows it.
@@ -194,7 +210,17 @@ const plain = value => JSON.parse(JSON.stringify(value));
     v = await view('global');
     assert.match(traceOf(v, 'explore', 'large'), /claude\.large/);
     assert.match(traceOf(v, 'review', 'large'), /claude\.medium/, 'a size chip pins the size');
-    // Cycle: two custom groups, then g2 onto g1 after g1 onto g2.
+    // Cycle: two custom groups, then g2 onto g1 after g1 onto g2; also test reserved tier name refusal & initial target select.
+    await card.locator('.tool-bar button', { hasText: '+ Group' }).click();
+    await card.locator('.grp-form input').fill('small');
+    await card.locator('.grp-form input').press('Enter');
+    await card.locator('.grp-form .grp-err').waitFor();
+    assert.match(await card.locator('.grp-form .grp-err').textContent(), /reserved/i);
+    await card.locator('.grp-form input').fill('grp-codex');
+    await card.locator('.grp-form .grp-target').selectOption('codex.*');
+    await card.locator('.grp-form input').press('Enter');
+    await settle(300);
+    assert.equal(await card.locator('[data-node=grp-codex] .tag.caller-pill').count(), 0);
     for (const name of ['grp-a', 'grp-b']) {
       await card.locator('.tool-bar button', { hasText: '+ Group' }).click();
       await card.locator('.grp-form input').fill(name);
@@ -354,6 +380,16 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await openSettings();
     v = await view('global');
     assert.equal(await card.locator('.node').count(), v.nodes.length);
+
+    // 9b. Builtin read-only view exposes + Group discoverability and jumps straight into Global group creation.
+    await frame.locator('[data-settings-precedence] [data-settings-scope=builtin]').click();
+    await card.locator('.tr-add-group-ro').waitFor();
+    await card.locator('.node').first().waitFor();
+    assert.equal(await card.locator('[data-tier-open-scope=global]').count(), 1);
+    await card.locator('.tr-add-group-ro').click();
+    await card.locator('.grp-form input').waitFor();
+    await card.locator('.node').first().waitFor();
+    await card.locator('.grp-form button', { hasText: 'Cancel' }).click();
 
     // 10. The new-session picker offers the saved bundles.
     const MODES = ['auto', 'default', 'acceptEdits', 'plan'];

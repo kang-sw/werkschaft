@@ -10,6 +10,10 @@ func TestTierRoutingModel(t *testing.T) {
 	runNodeTestSuite(t, "testdata/tier-routing-model.test.cjs")
 }
 
+func TestTierRoutingUI(t *testing.T) {
+	runNodeTestSuite(t, "testdata/tier-routing-ui.test.cjs")
+}
+
 func TestFrontendSettingsNav(t *testing.T) {
 	runNodeTestSuite(t, "frontend-settings-nav.test.js")
 }
