@@ -353,23 +353,9 @@
   position: relative;
   width: 100%;
   height: 100%;
-  -webkit-mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 var(--vrm-fade-start, 93%),
-    rgb(0 0 0 / 0.55) var(--vrm-fade-mid, 97%),
-    transparent var(--vrm-fade-end, 100%)
-  );
-  mask-image: linear-gradient(
-    to bottom,
-    #000 0%,
-    #000 var(--vrm-fade-start, 93%),
-    rgb(0 0 0 / 0.55) var(--vrm-fade-mid, 97%),
-    transparent var(--vrm-fade-end, 100%)
-  );
 }
-/* In docked overlay mode, bound the masked wrapper to the slot rect (17x smaller
-   compositor mask surface) while keeping the 100vw x 100vh WebGL canvas pinned to
+/* In docked overlay mode, bound the wrapper to the slot rect (17x smaller
+   compositor surface) while keeping the 100vw x 100vh WebGL canvas pinned to
    viewport (0, 0) with zero backing-store reallocation on mode switch or rail drag. */
 .ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="docked"] .ws-companion-vrm-canvas-wrap {
   position: absolute;
@@ -389,11 +375,6 @@
 .ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="bleed"],
 .ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="roam"] {
   clip-path: inset(var(--vrm-chrome-top, 0px) 0px var(--vrm-chrome-bottom, 26px) 0px);
-}
-.ws-companion-vrm-wrap[data-render-mode="bleed"] .ws-companion-vrm-canvas-wrap,
-.ws-companion-vrm-wrap[data-render-mode="roam"] .ws-companion-vrm-canvas-wrap {
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 .ws-companion-vrm-canvas {
   display: block;

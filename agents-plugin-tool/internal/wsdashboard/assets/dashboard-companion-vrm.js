@@ -259,7 +259,9 @@
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
       const velocity = extra?.railVelocity || 0;
       const acceleration = extra?.railAcceleration || 0;
-      const kick = C.clamp(velocity * 0.12 + acceleration * 0.16, -0.22, 0.22);
+      // Keep rail scroll feedback strongly damped: a small transient in the
+      // authored spring gravity, without a visible bob or rebound.
+      const kick = C.clamp(velocity * 0.04 + acceleration * 0.05, -0.06, 0.06);
       // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
       const previousBounce = S.scrollBounceY;
       setScrollBounce(0);
@@ -286,7 +288,7 @@
       }
       exprCtrl.applyEyeSmile();
       if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
-      const bounce = C.clamp(-velocity * 0.008 - acceleration * 0.010, -0.012, 0.012);
+      const bounce = C.clamp(-velocity * 0.002 - acceleration * 0.0025, -0.003, 0.003);
       setScrollBounce(bounce);
       if (bounce !== previousBounce) vp.invalidateBounds();
       if (bounce) S.coLead?.offsetHeldPhone?.(bounce);
