@@ -215,11 +215,11 @@
       fxWidth: 36,
       fxHeight: 24,
       lastCount: null,
-      quipCtrl: C.quip?.create?.(dom.node, doc) || null,
+      quipCtrl: null,
       alertCtrl: C.alertSource?.create?.(dom.node, doc) || null,
       alertUntil: -Infinity,
-      lastQuipPlaying: null,
-      lastQuipText: "",
+      quipUntil: 0,
+      pendingQuip: "",
       wasVrmSpeaking: false,
       size: 96,
       vrmHeight: 240,
@@ -278,6 +278,7 @@
       abortVrmBreakout(reason) { return layoutCtrl.abortVrmBreakout(reason); },
       invalidated() { layoutCtrl.invalidated(); }
     });
+    S.quipCtrl = C.quip?.create?.(dom.node, doc, signals.clearDialogue) || null;
     layoutCtrl = C.stageLayout.create(S, {
       isVrm,
       isModalDimActive,
@@ -288,6 +289,7 @@
     });
 
     function clearStage() {
+      signals.clearDialogue();
       layoutCtrl.abortVrmBreakout("pack-cleared");
       if (S.rig && typeof S.rig.dispose === "function") S.rig.dispose();
       S.rig = null;
@@ -327,10 +329,7 @@
       layoutCtrl.syncLaptopHit();
       controls.close();
       if (S.decoration) S.decoration.hidden = true;
-      S.quipCtrl?.hide?.();
       S.alertCtrl?.hide?.();
-      S.lastQuipPlaying = null;
-      S.lastQuipText = "";
       if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; }
       if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
       S.last = 0;
@@ -475,12 +474,20 @@
 
     function packsChanged() { requestPack(true); }
 
+    let compositeBase, compositePatch, compositeBeat;
     function animate(stamp) {
       S.frame = 0;
-      if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) return;
+      if (S.doc.hidden || cancel.signal.aborted || S.rig?.isContextLost?.()) {
+        signals.clearDialogue();
+        return;
+      }
       if (!isVrm()) return;
       if (S.dirty) layoutCtrl.layout();
-      if (!S.vrmRailVisible) return;
+      if (!S.vrmRailVisible) {
+        signals.clearDialogue();
+        return;
+      }
+      if (S.quipUntil && stamp >= S.quipUntil) signals.clearDialogue();
       const co = S.rig?.getCoLeadState?.();
       const mode = layoutCtrl.activeVrmRenderMode();
       const breakoutActive = !!(co?.breakoutActive || (mode && mode !== "docked"));
@@ -496,7 +503,7 @@
       const phoneBusy = Boolean(co?.phoneMode && co.phoneMode !== "desk" && co.phoneMode !== "browse");
       const awayDoze = !phoneBusy && S.userAway && S.posture.activity !== "permission" && S.posture.activity !== "error" && S.now >= S.dozeWakeUntil;
       const urgent = S.posture.activity === "permission" || S.posture.activity === "error" || S.now < S.alertUntil;
-      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking ||
+      const activeNow = !!S.viewPlaying || (!awayDoze && S.posture.activity !== "idle") || coActive || clipOneShot || speaking || S.quipUntil > 0 ||
         Math.abs(S.position.x - S.home.x) > 0.5 || Math.abs(S.position.y - S.home.y) > 0.5;
       if (activeNow) markVrmActivity();
       else if (S.wasVrmSpeaking && !speaking) S.lastVrmActivityAt = performance.now() - VRM_IDLE_AFTER_MS;
@@ -525,14 +532,23 @@
       // waits (the browse loop has its own yawns); an away user still dozes her.
       S.dozing = !phoneBusy && (awayDoze || co?.phoneMode !== "browse" && !S.sessionInactive && S.posture.activity === "idle" && idleMs > 45000 && (idleMs - 45000) % 45000 < 32000);
       const passive = S.dozing ? beats.doze : C.own(beats, S.posture.activity) || beats.idle;
-      const next = playing?.beat || passive;
+      const basePlaying = playing?.partial ? S.runner.ruleBeat() : playing;
+      let next = basePlaying?.beat || passive;
+      if (playing?.partial) {
+        if (compositeBase !== next || compositePatch !== playing.beat) {
+          compositeBase = next;
+          compositePatch = playing.beat;
+          compositeBeat = { ...next, ...playing.beat };
+        }
+        next = compositeBeat;
+      }
       if (S.viewBeat !== next || S.viewPlaying !== playing) signals.setBeat(next, playing);
       S.position.x = S.home.x;
       S.position.y = S.home.y;
       const age = (S.now - S.viewStart) / 1000;
-      const progress = playing?.beat.ms ? clamp((S.now - playing.start) / playing.beat.ms, 0, 1) : playing ? 0 : age % 2.3 / 2.3;
+      const progress = basePlaying?.beat.ms ? clamp((S.now - basePlaying.start) / basePlaying.beat.ms, 0, 1) : basePlaying ? 0 : age % 2.3 / 2.3;
       layoutCtrl.measureCharacter();
-      signals.look(age, dt, playing);
+      signals.look(age, dt, basePlaying);
       if (Math.abs(S.gaze.x - S.lastVrmGazeX) > 0.015 || Math.abs(S.gaze.y - S.lastVrmGazeY) > 0.015) {
         S.lastVrmGazeX = S.gaze.x;
         S.lastVrmGazeY = S.gaze.y;
@@ -542,17 +558,19 @@
         progress,
         age,
         beat: next,
-        playing,
+        playing: basePlaying,
         position: { x: S.position.x, y: S.position.y },
         marks: S.marks,
         viewport: { width: S.vw, height: S.vh },
         modalDim: isModalDimActive(),
         sessionInactive: !!S.sessionInactive && !S.dozing,
         urgent,
-        speaking
+        speaking: speaking && !S.quipUntil
       };
       layoutCtrl.placeCharacter(age, vrmExtra);
-      signals.effects(playing, progress, age);
+      const fxOverride = playing?.partial && playing.beat.fx !== undefined;
+      const fxProgress = fxOverride ? clamp((S.now - playing.start) / (playing.until - playing.start), 0, 1) : progress;
+      signals.effects(fxOverride ? playing : basePlaying, fxProgress, age);
       schedule(stamp);
     }
 
@@ -681,9 +699,7 @@
         S.frameInput?.abort();
         cancelAnimationFrame(S.frame);
         if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
-        S.lastQuipPlaying = null;
-        S.lastQuipText = "";
-        S.rig?.stopSpeech?.();
+        signals.clearDialogue();
         if (typeof S.rig?.dispose === "function") S.rig.dispose();
         S.rig = null;
         S.entry?.dispose();

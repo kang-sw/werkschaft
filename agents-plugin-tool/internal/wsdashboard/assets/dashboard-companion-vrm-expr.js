@@ -135,7 +135,8 @@
       this.clipTargets = map && typeof map === "object" ? map : null;
     }
 
-    setSpeechSample(sample) {
+    setSpeechSample(sample, mouthOnly = false) {
+      this.speechMouthOnly = mouthOnly;
       this.speechSample = sample && typeof sample === "object" ? sample : null;
     }
 
@@ -493,7 +494,7 @@
           keys: { blink: kBlink, blinkLeft: kBlinkLeft, blinkRight: kBlinkRight, happy: kHappy, surprised: kSurprised, sad: kSad },
           visemeKeys,
           sample: this.speechSample,
-          blinkModulator: this.speechBlink
+          blinkModulator: this.speechMouthOnly ? null : this.speechBlink
         });
         this.lastVisemeAttenuation = speechRes.attenuation;
         this.lastSpeechBlink = speechRes.speechBlink;

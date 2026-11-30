@@ -383,7 +383,7 @@
   // renderBodyGroup is the Puppeteer (Body) and 3D stage card. Below the
   // avatar level its header stays crisp with the avatar-only badge and the
   // 1-click switch while its controls dim; at the avatar level the cooldown
-  // and hourly cap still follow the director (enabled_when).
+  // and hourly cap follow the Puppeteer opt-in.
   function renderBodyGroup(ctx, level) {
     var avatar = level === "avatar";
     var block = roleBlock(ctx, "body");

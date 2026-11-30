@@ -311,7 +311,7 @@ func TestCompanionBrainPromptIgnoresLevel(t *testing.T) {
 	if !ok1 || !ok2 || fp1 != fp2 {
 		t.Fatalf("fingerprints %q/%v vs %q/%v", fp1, ok1, fp2, ok2)
 	}
-	if want := "When the optional 3D avatar stage is active, a separate lightweight Puppeteer drives"; !strings.Contains(messenger, want) {
+	if want := "When enabled, a separate lightweight Puppeteer can override those reactions and add dialogue"; !strings.Contains(messenger, want) {
 		t.Fatalf("head lacks the tier-neutral Puppeteer sentence %q", want)
 	}
 }

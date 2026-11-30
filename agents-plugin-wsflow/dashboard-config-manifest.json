@@ -110,7 +110,7 @@
       ],
       "default": "rules",
       "default_scope": "global",
-      "description": "Selects what drives the companion: rules (built-in reactions to session events) or agent (a separate lightweight agent writes the reactions). The 0.51.0 values sidecar and lead-tool are deprecated; config.tune still accepts them and stores rules. Only the global value applies."
+      "description": "Built-in rules drive the avatar by default. Choose agent to enable Puppeteer visual overrides and dialogue alongside the rules. The legacy 0.51.0 values sidecar and lead-tool are stored as rules by config.tune. Only the global value applies."
     },
     {
       "key": "dashboard.companion_pack",

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNormalizeCompanionCommand(t *testing.T) {
@@ -133,4 +134,89 @@ func TestCompanionSameBinaryRestartMintsDistinctEpoch(t *testing.T) {
 	if cmd1.Seq != 1 || cmd2.Seq != 1 || st1.Seq != 1 || st2.Seq != 1 {
 		t.Fatalf("expected seq=1 on fresh daemon instances: cmd=(%d,%d) state=(%d,%d)", cmd1.Seq, cmd2.Seq, st1.Seq, st2.Seq)
 	}
+}
+
+type pausedCompanionFlush struct {
+	http.ResponseWriter
+	resume <-chan struct{}
+	paused bool
+}
+
+func (w *pausedCompanionFlush) Flush() {
+	w.ResponseWriter.(http.Flusher).Flush()
+	if !w.paused {
+		w.paused = true
+		<-w.resume
+	}
+}
+
+func TestCompanionCommandRailDrainsSlowStream(t *testing.T) {
+	f := startPageFixture(t)
+	d := f.d
+	resume := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.handleRailEvents(&pausedCompanionFlush{ResponseWriter: w, resume: resume}, r)
+	}))
+	t.Cleanup(slow.Close)
+	defer func() {
+		select {
+		case <-resume:
+		default:
+			close(resume)
+		}
+	}()
+	publish := func(quip, gesture string) {
+		t.Helper()
+		if !d.PublishCompanionCommand(CompanionCommand{SessionID: "*", Quip: quip, Gesture: gesture, Source: "puppeteer"}) {
+			t.Fatal("command refused")
+		}
+	}
+	read := func(events <-chan sseEvent) CompanionCommand {
+		t.Helper()
+		timeout := time.NewTimer(5 * time.Second)
+		defer timeout.Stop()
+		for {
+			select {
+			case event, ok := <-events:
+				if !ok {
+					t.Fatal("rail stream closed")
+				}
+				if event.name != companionCommandEvent {
+					continue
+				}
+				var cmd CompanionCommand
+				if err := json.Unmarshal([]byte(event.data), &cmd); err != nil {
+					t.Fatal(err)
+				}
+				return cmd
+			case <-timeout.C:
+				t.Fatal("missing companion command")
+			}
+		}
+	}
+	publish("before connect", "")
+	slowEvents := openSSE(t, slow.URL)
+	fastEvents := openSSE(t, f.base+"/rail/events")
+	publish("mixed", "wave")
+	publish("", "phone_pickup")
+
+	check := func(events <-chan sseEvent) {
+		t.Helper()
+		for i, want := range []struct{ quip, gesture string }{{"mixed", "wave"}, {"", "phone_pickup"}} {
+			cmd := read(events)
+			if cmd.Seq != int64(i+2) || cmd.Quip != want.quip || cmd.Gesture != want.gesture ||
+				cmd.Epoch != d.companionEpoch() || cmd.Source != "puppeteer" {
+				t.Fatalf("command %d = %+v", i, cmd)
+			}
+		}
+		extras, _ := collect(events)
+		for _, extra := range extras {
+			if extra.name == companionCommandEvent {
+				t.Fatalf("unexpected extra command: %+v", extra)
+			}
+		}
+	}
+	check(fastEvents)
+	close(resume)
+	check(slowEvents)
 }

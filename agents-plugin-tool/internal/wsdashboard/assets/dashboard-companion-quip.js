@@ -51,7 +51,7 @@
     return DEFAULT_SHELL_BOTTOM;
   }
 
-  function create(parentNode, doc) {
+  function create(parentNode, doc, onHide) {
     let el = null;
     let width = 0;
     let height = 28;
@@ -98,10 +98,12 @@
     }
 
     function hide() {
+      const visible = !!el && !el.hidden;
       currentText = "";
       if (!el) return;
       el.dataset.open = "0";
       el.hidden = true;
+      if (visible) onHide?.();
     }
 
     function position(ctx) {
