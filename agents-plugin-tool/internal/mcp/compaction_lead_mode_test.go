@@ -128,6 +128,12 @@ func (r *compactSchemaRunner) LeadCompactionMode(conversation string) string {
 	}
 	return wsagent.EffectiveLeadCompactionMode(r.state.Backend, r.mode)
 }
+func (r *compactSchemaRunner) WorkerCompactionMode(conversation string) string {
+	if r.state.ID != conversation || r.state.Lead {
+		return ""
+	}
+	return wsagent.EffectiveWorkerCompactionMode(r.state.Backend, r.mode)
+}
 func (r *compactSchemaRunner) Compact(string, string, *bool) wsagent.CompactResult {
 	r.calledNoArg = true
 	return wsagent.CompactResult{Status: "queued", Reason: "native"}
@@ -166,13 +172,19 @@ func TestCompactToolListConditionalLeadSummaryAndAgyWSCall(t *testing.T) {
 		t.Fatalf("CLI compact: hasLeadSummary=%v size=%d", has, size)
 	}
 
-	// 2. Hosted worker: stripped even if compaction.lead_mode=ws.
+	// 2a. Hosted worker with default ws mode: exposes lead_summary and stays under cap.
 	workerRunner := &compactSchemaRunner{state: wsagent.State{ID: "w1", Lead: false, Backend: wsagent.BackendClaude}}
 	ws := NewServerWithOptions(ServerOptions{Root: root, Version: "test", Agents: workerRunner})
 	t.Cleanup(ws.Close)
 	ws.conversation = "w1"
+	if has, size := compactToolHasLeadSummary(t, ws); !has || size > toolSchemaByteCap {
+		t.Fatalf("default ws-mode hosted worker compact: hasLeadSummary=%v size=%d (cap %d)", has, size, toolSchemaByteCap)
+	}
+
+	// 2b. Hosted worker with native mode: stripped.
+	workerRunner.mode = wsconfig.CompactionModeNative
 	if has, _ := compactToolHasLeadSummary(t, ws); has {
-		t.Fatal("worker should not see lead_summary in tools/list")
+		t.Fatal("native-mode hosted worker should not see lead_summary in tools/list")
 	}
 
 	// 3. Hosted external lead with default ws mode: tools/list and ws_call schema discovery expose lead_summary.

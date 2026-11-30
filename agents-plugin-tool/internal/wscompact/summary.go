@@ -43,6 +43,22 @@ type LeadSummary struct {
 	Paths []string
 }
 
+// Empty reports whether s carries neither non-blank prose nor reread paths.
+func (s *LeadSummary) Empty() bool {
+	if s == nil {
+		return true
+	}
+	if len(s.Paths) > 0 {
+		return false
+	}
+	for _, text := range s.Prose {
+		if strings.TrimSpace(text) != "" {
+			return false
+		}
+	}
+	return true
+}
+
 // LeadDraft is a leniently parsed lead_summary that remembers which fields the
 // caller actually supplied, so a retry can overlay only what changed.
 type LeadDraft struct {
@@ -123,7 +139,7 @@ func LeadSummarySchema() map[string]any {
 	}
 	return map[string]any{
 		"type": "object", "properties": properties, "additionalProperties": false,
-		"description": "Hosted lead self-compaction prose. Omitted or empty sections carry nothing forward.",
+		"description": "Self-compaction prose and reread paths. Omitted or empty sections carry nothing forward.",
 	}
 }
 

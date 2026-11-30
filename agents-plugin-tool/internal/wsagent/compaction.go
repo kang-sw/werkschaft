@@ -307,6 +307,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 	out := CompactResult{"error", "session closed"}
 	dest.do(func() {
 		wsWorker := dest.wsManagedWorkerCompaction()
+		durableWorker := !dest.rec.Lead && dest.r.durableProcess(dest.rec.Backend) && dest.workerCompactionMode(dest.record()) == wsconfig.CompactionModeWS
 		if why := dest.compactUnsupported(); why != "" && !wsWorker {
 			out = CompactResult{"unsupported", why}
 			return
@@ -316,7 +317,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			return
 		}
 		if lead != nil {
-			if dest != own || !(dest.rec.Lead || wsWorker) {
+			if dest != own || !(dest.rec.Lead || wsWorker || durableWorker) {
 				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 				return
 			}
@@ -433,6 +434,7 @@ func (c *conv) loadCompaction() {
 	c.compactUsageFresh, c.compactAwaitTurn, c.compactContinueAtIdle = false, false, false
 	c.compactPrevTokens, c.compactPrevWindow = 0, 0
 	c.compactHardSteerID = ""
+	c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
 	c.compactHardStepPending = false
 	c.compactHardBoundaries = 0
 	c.compactHardInterrupt, c.compactHardAbort, c.compactHardForce = false, false, false
@@ -588,6 +590,58 @@ func (c *conv) compactMilestones(window float64) (m1, m2 float64, ok bool) {
 	return soft + step, soft + 2*step, true
 }
 
+const (
+	workerMilestoneMaxStep  = 50_000.0
+	workerMilestoneMaxCount = 20
+)
+
+// workerCompactionBands returns the ordered pre-hard milestone token points
+// for a worker (starting at soft and strictly below hard), spaced by the more
+// granular of 50k tokens or (hard - soft)/3, capped at workerMilestoneMaxCount.
+func (c *conv) workerCompactionBands(window float64) []float64 {
+	if !c.compactAdvisoryEnabled || window <= 0 {
+		return nil
+	}
+	soft := c.compactAdvisory.Point(window)
+	if math.IsInf(soft, 0) || math.IsNaN(soft) || soft <= 0 {
+		return nil
+	}
+	hard := c.compactHard.Point(window)
+	if math.IsInf(hard, 0) || math.IsNaN(hard) {
+		return []float64{soft}
+	}
+	if !(hard > soft) {
+		return nil
+	}
+	span := hard - soft
+	step := math.Min(workerMilestoneMaxStep, math.Max(1, span/3))
+	if minStep := span / float64(workerMilestoneMaxCount); step < minStep {
+		step = minStep
+	}
+	limit := hard - step*0.01
+	var bands []float64
+	for i := 0; i < workerMilestoneMaxCount; i++ {
+		p := soft + float64(i)*step
+		if p >= limit {
+			break
+		}
+		bands = append(bands, p)
+	}
+	return bands
+}
+
+func (c *conv) workerCompactionBandIndex(tokens, window float64) (bandIdx int, bands []float64) {
+	bands = c.workerCompactionBands(window)
+	for i, point := range bands {
+		if tokens >= point {
+			bandIdx = i + 1
+		} else {
+			break
+		}
+	}
+	return bandIdx, bands
+}
+
 func (c *conv) usageCompaction(window int64) *wslive.UsageCompaction {
 	if !c.compactLoaded || window <= 0 {
 		return nil
@@ -632,7 +686,16 @@ func (c *conv) disarmCompactionLatches() {
 	}
 	if c.compactTokens < c.compactHard.Point(c.compactWindow) {
 		c.resetHardOverflow()
-		c.clearCompactionSteerReplies()
+		c.compactHardSteerID = ""
+	}
+	if !c.rec.Lead {
+		curBand, _ := c.workerCompactionBandIndex(c.compactTokens, c.compactWindow)
+		if c.compactWorkerBand > curBand {
+			c.compactWorkerBand = curBand
+		}
+		if c.compactWorkerSteerBand > curBand {
+			c.compactWorkerSteerID, c.compactWorkerSteerBand = "", 0
+		}
 	}
 }
 
@@ -1190,7 +1253,7 @@ func stage1CompactionPrompt() string {
 	}
 	return "Compaction is requested. Call ws/compact directly with lead_summary containing all seven string fields (" +
 		strings.Join(fields, ", ") +
-		"; use empty strings for sections with nothing to carry forward), optional reread (up to 12 worktree text file paths), and optional agenda_updates if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
+		"; use empty strings for sections with nothing to carry forward), optional reread (up to 12 worktree text file paths), and optional agenda_updates (map of key -> {\"value\": ...} or null) if your agenda needs updating so ws can rotate the session with your checkpoint. End your turn after calling ws/compact."
 }
 
 // rotateExternalSession executes ws-managed compaction for an external hosted
@@ -1236,15 +1299,38 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 			}
 		}
 	}
-	prose := make([]string, len(req.lead.Prose))
-	for i, text := range req.lead.Prose {
-		// Carried whole: the lead's own prose has no per-field cap (ParseLeadSummaryDraft).
+	summary := req.lead
+	rereadBudget := wscompact.RereadBytes
+	autoFallback := false
+	if !rec.Lead && summary.Empty() {
+		summary = wscompact.BuildWorkerFallbackSummary(records, rec.Root)
+		rereadBudget = wscompact.FallbackRereadBytes
+		autoFallback = true
+	}
+	prose := make([]string, len(summary.Prose))
+	for i, text := range summary.Prose {
+		// Carried whole: caller-supplied prose has no per-field cap (ParseLeadSummaryDraft).
 		prose[i] = wscompact.Scrub(text)
 	}
 	var rereads string
-	if len(req.lead.Paths) > 0 {
-		files := wsdashboard.ReadWorktreeTextFiles(rec.Root, req.lead.Paths, wscompact.RereadBytes)
-		rereads = wscompact.FormatRereads(req.lead.Paths, files)
+	if len(summary.Paths) > 0 {
+		files := wsdashboard.ReadWorktreeTextFiles(rec.Root, summary.Paths, int64(rereadBudget))
+		paths := summary.Paths
+		if autoFallback {
+			// Auto-extracted paths from tool previews may include deleted or
+			// non-regular targets; only inline files that resolved as readable
+			// worktree text.
+			readable := make([]string, 0, len(paths))
+			for _, p := range paths {
+				if _, ok := files[p]; ok {
+					readable = append(readable, p)
+				}
+			}
+			paths = readable
+		}
+		if len(paths) > 0 {
+			rereads = wscompact.FormatRereadsWithBudget(paths, files, rereadBudget)
+		}
 	}
 	state := c.r.compactionState(rec.ReplyID)(dialogRes.LastCompactAt)
 	checkpoint := wscompact.BuildCheckpoint(wscompact.CheckpointInput{
@@ -1468,15 +1554,28 @@ func (c *conv) canSteerCompaction() bool {
 		c.released() == ""
 }
 
-// steerCompaction uses live usage for the first warning and one completed
-// tool batch for each subsequent warning. A request takes over at idle.
+// steerCompaction delivers mid-turn compaction guidance. For leads it fires
+// only at or above hard (live usage for the first warning and one completed
+// tool batch for each subsequent warning). For steer-capable workers it also
+// delivers one non-destructive escalating steer per granular pre-hard
+// milestone band at tool-call boundaries, without cancelling the running turn.
 func (c *conv) steerCompaction(boundary bool) {
 	if !c.canSteerCompaction() {
 		return
 	}
 	c.refreshCompaction()
-	st := controlsFor(c.proc).steer
-	if st == nil || !c.aboveCompactHard() || c.compactHardSteerID != "" ||
+	ctl := controlsFor(c.proc)
+	st := ctl.steer
+	if st == nil {
+		return
+	}
+	if !c.aboveCompactHard() {
+		if boundary && !c.holdsNotices(ctl) {
+			c.steerWorkerMilestone(st)
+		}
+		return
+	}
+	if c.compactHardSteerID != "" ||
 		(c.compactHardSteered && (!boundary || c.r.lifecycle(c.rec.Backend).SingleHardCompactionSteer)) {
 		return
 	}
@@ -1492,11 +1591,26 @@ func (c *conv) steerCompaction(boundary bool) {
 		text = fmt.Sprintf("Context usage is %s and has passed the hard point of %s. Your ws/compact request is queued and cannot run while your turn is open: stop calling tools and end your turn now so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard))
 	} else if c.compactHardSteered {
 		text = fmt.Sprintf("Hard %s, +%.0f%% (%s). End your turn for auto-compaction and continuation.", compactTokenCount(hard), (c.compactTokens/hard-1)*100, compactTokenCount(c.compactTokens))
+	} else if !c.rec.Lead {
+		text = c.workerHardSteerText(hard)
 	} else {
 		text = fmt.Sprintf("Context usage is %s and has reached the hard point of %s. %s Wrap up the current step and end your turn so compaction can run and work can continue.", compactTokenCount(c.compactTokens), compactTokenCount(hard), c.compactionStateInstruction())
 	}
-	var id string
-	var err error
+	id, err, refused := c.deliverCompactionSteer(st, text)
+	if refused || err != nil {
+		return
+	}
+	if id == "" {
+		if !c.compactHardSteered {
+			c.compactHardStepPending = false
+		}
+		c.compactHardSteered = true
+	} else if !c.compactHardSteered {
+		c.compactHardSteerID = id
+	}
+}
+
+func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err error, refused bool) {
 	// canSteerCompaction's release check is a snapshot; the steer is
 	// admitted against it once more, and a refused one is dropped quietly.
 	if checkout := c.admitInput(func() {
@@ -1509,20 +1623,93 @@ func (c *conv) steerCompaction(boundary bool) {
 		}
 	}); checkout != "" {
 		c.dropReleasedInput("compaction guidance", checkout)
-		return
+		return "", nil, true
 	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer compaction guidance: %v\n", c.rec.ReplyID, err)
+	}
+	return id, err, false
+}
+
+// steerWorkerMilestone injects one non-destructive mid-turn steer per granular
+// pre-hard milestone band at a tool-call boundary for steer-capable workers.
+// Backends with SingleHardCompactionSteer still receive each distinct milestone
+// band once (never repeated on every tool step) without interrupting the turn.
+func (c *conv) steerWorkerMilestone(st steerer) {
+	if c.rec.Lead || c.rec.CompanionRole == companionRoleBody || c.compactInternalTurn ||
+		c.compactPending != nil || c.compactHardSteered || c.compactHardSteerID != "" || c.compactWorkerSteerID != "" ||
+		!c.compactUsageFresh || !c.compactAdvisoryEnabled {
+		return
+	}
+	bandIdx, bands := c.workerCompactionBandIndex(c.compactTokens, c.compactWindow)
+	if bandIdx == 0 || bandIdx <= c.compactWorkerBand {
+		return
+	}
+	soft := c.compactAdvisory.Point(c.compactWindow)
+	hard := c.compactHard.Point(c.compactWindow)
+	text := c.workerMilestoneSteerText(soft, hard, bandIdx, bands)
+	id, err, refused := c.deliverCompactionSteer(st, text)
+	if refused || err != nil {
 		return
 	}
 	if id == "" {
-		if !c.compactHardSteered {
-			c.compactHardStepPending = false
-		}
-		c.compactHardSteered = true
-	} else if !c.compactHardSteered {
-		c.compactHardSteerID = id
+		c.compactWorkerBand = bandIdx
+	} else {
+		c.compactWorkerSteerID = id
+		c.compactWorkerSteerBand = bandIdx
 	}
+}
+
+func (c *conv) workerCompactCallHint() string {
+	wsMode := c.wsManagedWorkerCompaction()
+	if c.workerPermissionLevel == PermissionReadOnly {
+		if wsMode {
+			return "call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) and end your turn (or put resume state in your report)"
+		}
+		return "call ws/compact and end your turn (or put resume state in your report)"
+	}
+	if wsMode {
+		return `call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}), then end your turn`
+	}
+	return `call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}), then end your turn`
+}
+
+func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands []float64) string {
+	cur := compactTokenCount(c.compactTokens)
+	softLabel := compactTokenCount(soft)
+	hardLabel := "none"
+	progress := 0.0
+	if !math.IsInf(hard, 0) && !math.IsNaN(hard) && hard > 0 {
+		hardLabel = compactTokenCount(hard)
+		if hard > soft {
+			progress = (bands[bandIdx-1] - soft) / (hard - soft)
+		}
+	}
+	callHint := c.workerCompactCallHint()
+	switch {
+	case bandIdx == 1:
+		return fmt.Sprintf("Context is at ~%s (soft %s, hard %s; checkpoint %d/%d). Continue if you are close to finishing; otherwise, at your judgment, wrap up the current step and %s so the next segment starts clean.", cur, softLabel, hardLabel, bandIdx, len(bands), callHint)
+	case progress >= 0.75 || (len(bands) >= 3 && bandIdx == len(bands)):
+		return fmt.Sprintf("Context is getting close to the hard cap (~%s / %s; checkpoint %d/%d). Prefer finishing your current atomic edit or check and %s soon.", cur, hardLabel, bandIdx, len(bands), callHint)
+	default:
+		return fmt.Sprintf("Context has reached ~%s (soft %s, hard %s; checkpoint %d/%d). If you have more than a quick step left, wrap up at the next clean boundary and %s so the next segment starts clean.", cur, softLabel, hardLabel, bandIdx, len(bands), callHint)
+	}
+}
+
+func (c *conv) workerHardSteerText(hard float64) string {
+	cur := compactTokenCount(c.compactTokens)
+	hardLabel := compactTokenCount(hard)
+	wsMode := c.wsManagedWorkerCompaction()
+	if c.workerPermissionLevel == PermissionReadOnly {
+		if wsMode {
+			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+		}
+		return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
+	}
+	if wsMode {
+		return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
+	}
+	return fmt.Sprintf(`Hard compaction threshold reached (~%s / %s). Stop exploring and call ws/compact (optional agenda_updates: {"<key>": {"value": ...}}) now, then end your turn; automatic forced rotation triggers at 120%%.`, cur, hardLabel)
 }
 
 func (c *conv) compactSteerAnswered(reply compactSteerReply) {
@@ -1537,6 +1724,13 @@ func (c *conv) compactSteerAnswered(reply compactSteerReply) {
 			c.compactHardSteered = false
 		}
 	}
+	if reply.id == c.compactWorkerSteerID {
+		band := c.compactWorkerSteerBand
+		c.compactWorkerSteerID, c.compactWorkerSteerBand = "", 0
+		if reply.refusal == "" && band > c.compactWorkerBand {
+			c.compactWorkerBand = band
+		}
+	}
 	if reply.refusal != "" {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: the harness refused compaction guidance: %s\n", c.rec.ReplyID, reply.refusal)
 	}
@@ -1544,6 +1738,7 @@ func (c *conv) compactSteerAnswered(reply compactSteerReply) {
 
 func (c *conv) clearCompactionSteerReplies() {
 	c.compactHardSteerID = ""
+	c.compactWorkerSteerID, c.compactWorkerSteerBand = "", 0
 }
 
 func compactTokenCount(tokens float64) string {
@@ -1556,6 +1751,12 @@ func compactTokenCount(tokens float64) string {
 // stageCompactionNudge prepares the note and the levels its delivery covers.
 // A jump from below soft still uses the first advisory's wording.
 func (c *conv) stageCompactionNudge(hard float64) {
+	if !c.rec.Lead && c.compactWorkerBand > 0 {
+		// This worker already received mid-turn milestone steers in the active
+		// segment; avoid waking an idle worker with a duplicate settle-time turn.
+		c.compactNudge = compactionNudge{}
+		return
+	}
 	soft := c.compactAdvisory.Point(c.compactWindow)
 	level := 0
 	var point float64
@@ -1592,6 +1793,8 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	switch {
 	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
 		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in lead_summary (and agenda_updates if your agenda needs updating)."
+	case supported && !c.rec.Lead && c.wsManagedWorkerCompaction():
+		action = `Call ws/compact directly at a safe boundary with lead_summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}).`
 	case supported:
 		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."
 	}
@@ -1751,6 +1954,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 		c.compactAwaitTurn = true
 		c.compactPrevTokens = 0
 		c.compactAdvised, c.compactM1Issued, c.compactM2Issued, c.compactHardIssued, c.compactUsageFresh = false, false, false, false, false
+		c.compactWorkerBand, c.compactWorkerSteerID, c.compactWorkerSteerBand = 0, "", 0
 		if !c.compactRotated {
 			c.queueRestore(RestoreCompaction)
 			c.appendRestoreInstructions()

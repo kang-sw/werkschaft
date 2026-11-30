@@ -144,15 +144,23 @@ func compactToolWithoutLeadSummary(tool map[string]any) map[string]any {
 }
 
 // compactAdvertisesLeadSummary reports whether tools/list should include the
-// lead_summary argument on compact for this connection. Only hosted lead
-// sessions with effective compaction.lead_mode=ws see it; workers, native-mode
-// leads, and non-hosted/CLI sessions get the stripped schema.
+// lead_summary argument on compact for this connection. Hosted leads with
+// effective compaction.lead_mode=ws and hosted workers with effective
+// compaction.worker_mode=ws see it; native-mode sessions, forwarding workers,
+// and non-hosted/CLI sessions get the stripped schema.
 func (s *Server) compactAdvertisesLeadSummary() bool {
 	if s.conversation == "" || s.workerForwards() {
 		return false
 	}
-	binding, ok := s.agents.(interface{ LeadCompactionMode(string) string })
-	return ok && binding.LeadCompactionMode(s.conversation) == wsconfig.CompactionModeWS
+	if binding, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok &&
+		binding.LeadCompactionMode(s.conversation) == wsconfig.CompactionModeWS {
+		return true
+	}
+	if binding, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok &&
+		binding.WorkerCompactionMode(s.conversation) == wsconfig.CompactionModeWS {
+		return true
+	}
+	return false
 }
 
 // compactTool is discoverable before use; an older daemon refuses the unknown
@@ -161,7 +169,7 @@ func compactTool() map[string]any {
 	return map[string]any{"name": "compact", "description": "Queue compaction for the next hosted idle boundary, with optional agenda_updates. Queued means pending.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{
 		"session_key":    map[string]any{"type": "string", "description": "Your ws session key."},
 		"lead_summary":   wscompact.LeadSummarySchema(),
-		"agenda_updates": map[string]any{"type": "object", "description": "Self-only map: key -> null (clear) or {value, merge?} (replace/RFC 7396 merge)."},
+		"agenda_updates": map[string]any{"type": "object", "description": "Self-only map: key -> null (clear) or {value, merge?} (wrap plain values in {value: ...})."},
 		"target":         map[string]any{"type": "string", "description": "Self key or owned descendant key/id:<id>; default self."},
 		"resume":         map[string]any{"type": "boolean", "description": "Continue turn after compaction; defaults true for self, false for descendant."},
 		"format":         map[string]any{"type": "string", "enum": []string{"text", "json"}},
@@ -209,7 +217,7 @@ func parseCompactAgendaUpdates(sessionKey, target string, raw any) ([]agendaUpda
 		}
 		obj, ok := entry.(map[string]any)
 		if !ok {
-			problems = append(problems, fmt.Sprintf("[%q] must be null or {value, merge?}", trimmed))
+			problems = append(problems, fmt.Sprintf("[%q] must be null or {value, merge?} (wrap plain values in {\"value\": ...})", trimmed))
 			continue
 		}
 		bad := false
@@ -315,9 +323,13 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		cached = s.compactDrafts.get(key)
 		if cached != nil && supplied == nil && s.conversation != "" {
 			// A bare retry must not replay a stale draft as ws-managed once the
-			// lead was switched to native compaction.
+			// session was switched to native compaction.
 			if binding, ok := s.agents.(interface{ LeadCompactionMode(string) string }); ok &&
 				binding.LeadCompactionMode(s.conversation) == wsconfig.CompactionModeNative {
+				s.compactDrafts.clear(key)
+				cached = nil
+			} else if binding, ok := s.agents.(interface{ WorkerCompactionMode(string) string }); ok &&
+				binding.WorkerCompactionMode(s.conversation) == wsconfig.CompactionModeNative {
 				s.compactDrafts.clear(key)
 				cached = nil
 			}
@@ -332,7 +344,7 @@ func (s *Server) handleCompact(ctx context.Context, id json.RawMessage, args map
 		if canSummarize {
 			out = summarizer.CompactWithSummary(key, target, resume, prose)
 		} else {
-			out = wsagent.CompactResult{Status: "unsupported", Reason: "lead_summary requires a hosted lead session"}
+			out = wsagent.CompactResult{Status: "unsupported", Reason: "lead_summary requires a hosted lead or ws-mode worker session"}
 		}
 		// A replayed draft the runner refuses for role can never succeed: drop
 		// it so the caller's next bare compact is not locked out.

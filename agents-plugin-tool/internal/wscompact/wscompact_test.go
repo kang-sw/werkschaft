@@ -342,3 +342,67 @@ func TestBuildCheckpointWorkerTaskAndEmptySummaryOmission(t *testing.T) {
 		t.Fatalf("unexpected lead checkpoint layout:\n%s", lead)
 	}
 }
+
+func TestBuildWorkerFallbackSummaryAndRereadBudget(t *testing.T) {
+	// Empty / no-tool active segment returns Empty()==true.
+	noTools := BuildWorkerFallbackSummary([]wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Batches: []wslive.ToolBatch{{CallArgs: []wslive.ToolCallArgs{{Name: "read_file", ArgsPreview: "stale.go"}}}},
+		}}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingUser, Text: "just chatting"}},
+	}, `D:\repo`)
+	if !noTools.Empty() {
+		t.Fatalf("expected empty fallback when active segment has no tools, got %+v", noTools)
+	}
+
+	// Active segment with edited, read (JSON, truncated JSON, flattened, plain),
+	// out-of-root paths, and non-file tool calls.
+	secret := "super-secret-fallback-token"
+	records := []wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingCompact, CompactFailed: false}},
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Batches: []wslive.ToolBatch{{
+				CallArgs: []wslive.ToolCallArgs{
+					{Name: "read_file", ArgsPreview: `{"Path":"D:\\repo\\internal\\read_old.go","StartLine":1}`},
+					{Name: "Read", ArgsPreview: `file_path: D:\repo\internal\read_mid.go, limit: 100`},
+					{Name: "read_file", ArgsPreview: `{"Path":"C:\\outside\\secret.txt"}`},
+					{Name: "edit_file", ArgsPreview: `{"Path":"D:\\repo\\internal\\edited.go","Target":"very long truncated`},
+					{Name: "mcp_ws_fs_read", ArgsPreview: "pkg/helper.go"},
+					{Name: "run_command", ArgsPreview: "go test ./internal/wsagent " + secret, Failed: true},
+				},
+			}},
+		}}},
+	}
+	fb := BuildWorkerFallbackSummary(records, `D:\repo`, secret)
+	if fb.Empty() {
+		t.Fatal("expected non-empty worker fallback summary")
+	}
+	// Edited file must come first, followed by newest-first reads, excluding outside path.
+	wantPaths := []string{"internal/edited.go", "pkg/helper.go", "internal/read_mid.go", "internal/read_old.go"}
+	if strings.Join(fb.Paths, ",") != strings.Join(wantPaths, ",") {
+		t.Fatalf("fallback paths = %v, want %v", fb.Paths, wantPaths)
+	}
+	if !strings.Contains(fb.Prose[3], "Edited files: internal/edited.go") || !strings.Contains(fb.Prose[3], "Recently inspected files: pkg/helper.go") {
+		t.Fatalf("fallback current_work = %q", fb.Prose[3])
+	}
+	if !strings.Contains(fb.Prose[6], "run_command") || !strings.Contains(fb.Prose[6], "(failed)") || strings.Contains(fb.Prose[6], secret) {
+		t.Fatalf("fallback residual_details = %q", fb.Prose[6])
+	}
+
+	// FormatRereadsWithBudget enforces FallbackRereadBytes (< RereadBytes).
+	small := strings.Repeat("a", 8<<10)
+	med := strings.Repeat("b", 12<<10)
+	large := strings.Repeat("c", 16<<10) // 8+12 = 20 KiB <= 24 KiB; +16 = 36 KiB > 24 KiB
+	formatted := FormatRereadsWithBudget(
+		[]string{"small.go", "med.go", "large.go"},
+		map[string]string{"small.go": small, "med.go": med, "large.go": large},
+		FallbackRereadBytes,
+	)
+	if !strings.Contains(formatted, `<file path="small.go">`) || !strings.Contains(formatted, `<file path="med.go">`) {
+		t.Fatalf("small and med should fit within 24 KiB fallback budget:\n%s", formatted)
+	}
+	if strings.Contains(formatted, `<file path="large.go">`) || !strings.Contains(formatted, "- large.go") {
+		t.Fatalf("large.go should overflow 24 KiB fallback budget into deferred list:\n%s", formatted)
+	}
+}

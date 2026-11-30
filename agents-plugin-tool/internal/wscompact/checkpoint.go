@@ -15,6 +15,9 @@ const (
 	DialogBytes = 40 << 10
 	// RereadBytes bounds the total inlined worktree text files in a checkpoint.
 	RereadBytes = 40 << 10
+	// FallbackRereadBytes bounds total inlined worktree files synthesized
+	// automatically when a worker rotates without submitting a manual summary.
+	FallbackRereadBytes = 24 << 10
 	// WorkerTaskBytes bounds each preserved worker task prompt (original prompt
 	// and latest parent instruction) carried across ws-managed compactions.
 	WorkerTaskBytes = 16 << 10
@@ -91,11 +94,21 @@ func BoundedText(text string, limit int) string {
 	return text + "…"
 }
 
-// FormatRereads formats the lead's requested reread files within RereadBytes,
+// FormatRereads formats the requested reread files within RereadBytes,
 // inlining the smallest readable files first and deferring the rest.
 func FormatRereads(paths []string, files map[string]string, secrets ...string) string {
+	return FormatRereadsWithBudget(paths, files, RereadBytes, secrets...)
+}
+
+// FormatRereadsWithBudget formats requested reread files within budget bytes
+// (clamped to RereadBytes), inlining the smallest readable files first and
+// deferring the rest.
+func FormatRereadsWithBudget(paths []string, files map[string]string, budget int, secrets ...string) string {
 	if len(paths) == 0 {
 		return ""
+	}
+	if budget <= 0 || budget > RereadBytes {
+		budget = RereadBytes
 	}
 	type candidate struct {
 		name, body string
@@ -122,7 +135,7 @@ func FormatRereads(paths []string, files map[string]string, secrets ...string) s
 		}
 	}
 	slices.SortStableFunc(ordered, func(a, b *candidate) int { return len(a.body) - len(b.body) })
-	left := RereadBytes
+	left := budget
 	for _, item := range ordered {
 		if len(item.body) > left {
 			break

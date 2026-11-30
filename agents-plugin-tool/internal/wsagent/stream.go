@@ -844,7 +844,7 @@ func argsPreview(raw json.RawMessage) string {
 		if summary := wslive.ToolInputSummary(obj, nil); summary != "" {
 			return summary
 		}
-		for _, key := range []string{"command", "file_path", "path", "pattern", "url", "query", "description"} {
+		for _, key := range []string{"command", "file_path", "path", "Path", "pattern", "url", "query", "description"} {
 			if s, ok := obj[key].(string); ok && s != "" {
 				return s
 			}
