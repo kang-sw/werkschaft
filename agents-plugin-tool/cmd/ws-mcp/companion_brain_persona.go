@@ -58,14 +58,3 @@ func (r *companionRuntime) BrainPromptHeadForLang(lang string) string {
 	}
 	return d.CompanionBrainPromptHead(lang)
 }
-
-// BrainToneReminder implements wsagent.CompanionPromptSource: the per-turn
-// persona/tone reminder for the session's already scoped workflow.lang. It
-// reads memory only.
-func (r *companionRuntime) BrainToneReminder(lang string) string {
-	d := r.liveDaemon()
-	if d == nil {
-		return ""
-	}
-	return d.CompanionBrainToneReminder(lang)
-}

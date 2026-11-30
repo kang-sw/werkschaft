@@ -190,6 +190,7 @@ type compactRequest struct {
 	crossing           bool
 	stage1             bool
 	forceRotate        bool
+	promptRefresh      bool
 	fromNativeNoShrink bool
 	triggerPath        string
 	err                error
@@ -1004,6 +1005,40 @@ func (c *conv) compactIdle() bool {
 		}
 	}
 	if req := c.compactPending; req != nil {
+		if req.promptRefresh && c.proc == nil {
+			// The process already stopped before the queued persona refresh ran;
+			// Record.CompanionSystemPrompt is already updated for the next start.
+			c.compactPending = nil
+			c.releaseHeld()
+			return false
+		}
+		if req.promptRefresh && c.r.durableProcess(c.rec.Backend) {
+			// Durable backend (Werk): restart the in-process loop on the same
+			// SessionID before acquiring admitDurableTransition (restartProcess
+			// calls startProcess which acquires it), so startLead() rewrites
+			// instructions.md and loads the refreshed persona into
+			// werk.Config.Instructions with zero LLM calls and full transcript
+			// continuity.
+			if !req.crossing && !req.resume && req.lead.Empty() {
+				c.compactPending = nil
+				if err := c.restartProcess(); err != nil {
+					req.err = err
+				}
+				return false
+			}
+			// A real compaction was coalesced with the persona refresh: refresh
+			// the durable loop's instructions first, then continue into the
+			// pending compaction on the restarted loop.
+			c.compactPending = nil
+			if err := c.restartProcess(); err != nil {
+				req.err = err
+				return false
+			}
+			if c.proc == nil {
+				return false
+			}
+			c.compactPending = req
+		}
 		if c.r.durableProcess(c.rec.Backend) {
 			release, err := c.r.admitDurableTransition()
 			if err != nil {
@@ -1324,6 +1359,9 @@ func (c *conv) stageHardCompaction(resume, internal bool) {
 	}
 	if c.compactPending != nil {
 		c.compactPending.crossing = true
+		if c.compactPending.promptRefresh && c.compactHardForce {
+			c.compactPending.resume = true
+		}
 		return
 	}
 	if c.compactTurnRotations >= compactTurnRotationCap {
@@ -1401,7 +1439,7 @@ func (c *conv) escalateHardOverflow() {
 		return
 	}
 	c.refreshCompaction()
-	pendingFallbackRotate := c.compactPending != nil && c.compactPending.forceRotate
+	pendingFallbackRotate := c.compactPending != nil && c.compactPending.forceRotate && !c.compactPending.promptRefresh
 	if !pendingFallbackRotate && !c.aboveCompactHard() {
 		return
 	}
@@ -2227,7 +2265,7 @@ func (c *conv) compactEvent(ev wslive.Event) {
 			origin = wslive.CompactOriginNative
 		}
 		c.setStatus(func() { c.cmpCount++; c.cmpLast = origin })
-		if c.compactPending != nil && c.compactPending.crossing {
+		if c.compactPending != nil && c.compactPending.crossing && !c.compactPending.promptRefresh {
 			// Native compaction already handled the queued request's crossing.
 			c.compactPending = nil
 		}

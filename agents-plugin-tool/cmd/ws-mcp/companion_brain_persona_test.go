@@ -82,15 +82,12 @@ func TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay(t *testing.T) {
 		t.Fatalf("an unscoped head must keep the English core")
 	}
 	instr := f.lastInstructions(t, info.ReplyID)
-	if !strings.Contains(instr, "voice_by_lang") && !hangul.MatchString(instr) {
-		t.Fatalf("instructions.md lacks the Korean voice:\n%s", instr)
+	if !strings.Contains(instr, "<<<CHARACTERISTIC_SHEET>>>") || !hangul.MatchString(instr) {
+		t.Fatalf("instructions.md lacks the Korean characteristic sheet:\n%s", instr)
 	}
-	if tone := f.rt.BrainToneReminder("Korean"); !strings.Contains(tone, "Companion voice") || !hangul.MatchString(tone) {
-		t.Fatalf("tone reminder for Korean = %q", tone)
-	}
-	// The per-turn <ws-ambient> block of the message the Brain received
-	// carries the tone reminder, resolved with the session's scoped language.
-	// The first turn is delivered asynchronously, so poll for it.
+	// Per-turn <ws-ambient> must NOT inject a redundant/truncated Companion voice
+	// tone reminder; the system prompt's <<<CHARACTERISTIC_SHEET>>> is the sole
+	// persona authority.
 	var sends []string
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		f.backend.mu.Lock()
@@ -102,8 +99,11 @@ func TestCompanionBrainRepoScopedKoreanActivatesVoiceOverlay(t *testing.T) {
 			break
 		}
 	}
-	if len(sends) == 0 || !strings.Contains(sends[0], "<ws-ambient>") || !strings.Contains(sends[0], "Companion voice") || !hangul.MatchString(sends[0]) {
-		t.Fatalf("Brain turn lacks the per-turn Korean tone reminder: %q", sends)
+	if len(sends) == 0 || !strings.Contains(sends[0], "<ws-ambient>") || !strings.Contains(sends[0], "Respond to the user in Korean") {
+		t.Fatalf("Brain turn lacks workflow.lang ambient: %q", sends)
+	}
+	if strings.Contains(sends[0], "Companion voice") {
+		t.Fatalf("Brain per-turn <ws-ambient> must not carry Companion voice reminder: %q", sends)
 	}
 }
 
@@ -217,5 +217,62 @@ func TestCompanionBrainPersonaDriftPropagatesWithoutHandoff(t *testing.T) {
 	after, _ := f.agents.CompanionRecord(info.ReplyID)
 	if !hangul.MatchString(after.CompanionSystemPrompt) || after.CompanionSystemPrompt == before.CompanionSystemPrompt {
 		t.Fatalf("persisted prompt did not pick up the new language:\n%s", after.CompanionSystemPrompt)
+	}
+}
+
+func TestCompanionBrainPersonaChangeHookRotatesLiveBrainMechanically(t *testing.T) {
+	f := newCompanionFixture(t, "agent")
+	f.daemon.SetCompanionPersonaChanged(f.rt.OnPersonaChanged)
+
+	info, err := f.rt.EnsureBrainSession(f.daemon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Launch the live Brain process and settle its initial turn idle.
+	instr1 := f.lastInstructions(t, info.ReplyID)
+	if !strings.Contains(instr1, "<<<CHARACTERISTIC_SHEET>>>") {
+		t.Fatalf("initial instructions.md missing characteristic sheet:\n%s", instr1)
+	}
+	f.backend.mu.Lock()
+	p1 := f.backend.procs[len(f.backend.procs)-1]
+	f.backend.mu.Unlock()
+	waitCompanionUntil(t, 5*time.Second, "initial turn delivered", func() bool {
+		return len(p1.receivedSends()) == 1
+	})
+	p1.emitEvent(wsagent.Event{TurnEnd: true})
+	waitCompanionUntil(t, 5*time.Second, "brain settled idle", func() bool {
+		st, err := f.agents.Get(info.ReplyID)
+		return err == nil && st.Status == wsagent.StatusIdle
+	})
+
+	// Change repo workflow.lang -> triggers OnPersonaChanged -> mechanical
+	// rotation spawns a fresh process carrying the Korean voice_by_lang sheet
+	// without emitting any autonomous turn (resume=false).
+	writeRepoWorkflowLang(t, f.root, "Korean")
+	f.rt.OnPersonaChanged()
+	waitCompanionUntil(t, 5*time.Second, "mechanical rotation launched fresh Brain process", func() bool {
+		f.backend.mu.Lock()
+		defer f.backend.mu.Unlock()
+		return len(f.backend.procs) == 2
+	})
+	f.backend.mu.Lock()
+	p2 := f.backend.procs[1]
+	f.backend.mu.Unlock()
+	if !hangul.MatchString(p2.instructions) || !strings.Contains(p2.instructions, "Reply to the user in Korean") {
+		t.Fatalf("rotated instructions.md missing Korean voice overlay:\n%s", p2.instructions)
+	}
+	if len(p2.receivedSends()) != 0 {
+		t.Fatalf("rotated idle Brain must not emit an autonomous turn, got %d sends", len(p2.receivedSends()))
+	}
+
+	// Repeating OnPersonaChanged with unchanged persona is a no-op (fingerprint guard).
+	if err := f.rt.RefreshBrainPersona(); err != nil {
+		t.Fatalf("RefreshBrainPersona(unchanged): %v", err)
+	}
+	f.backend.mu.Lock()
+	procCount := len(f.backend.procs)
+	f.backend.mu.Unlock()
+	if procCount != 2 {
+		t.Fatalf("unchanged persona unexpectedly rotated Brain: procs=%d", procCount)
 	}
 }

@@ -376,6 +376,7 @@ func dashboardCommand(args []string) {
 	daemon.SetCompanionAgents(companion.AgentsReadback)
 	daemon.SetCompanionBrain(companion.BrainEndpoint)
 	daemon.SetCompanionPuppeteerTier(companion.PuppeteerTier)
+	daemon.SetCompanionPersonaChanged(companion.OnPersonaChanged)
 	companion.Start()
 	execJobsChanged := func() {
 		if d := host.live.Load(); d != nil {

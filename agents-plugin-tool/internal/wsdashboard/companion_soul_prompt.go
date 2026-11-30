@@ -108,12 +108,10 @@ func BuildCompanionWakeEnvelopeText(data CompanionWakeEnvelopeData) string {
 	if totalBudget <= 0 {
 		totalBudget = companionCoreEnvelopeMaxRunes
 	}
-	if data.PersonaOverride.Active {
-		// An override SOUL replaces the launch sheet, so it carries the
-		// launch-sized sheet and profile.md (each within
-		// CompanionLaunchSheetBudgetBytes) outside TotalRunes, like ACTIONS:
-		// a rich preset's closing boundary lines are never cut, and MOOD and
-		// RECALL keep their usual share.
+	if data.PersonaOverride.Active || (data.Budget.SoulRunes <= 0 && data.Budget.TotalRunes <= 0) {
+		// Persona and soul text are never truncated by default (nor on a
+		// persona_updated override); MOOD and RECALL keep their own caps.
+		// Explicit caller-supplied budgets still scale proportionally below.
 		soulBudget = 0
 	}
 
@@ -192,9 +190,9 @@ const (
 	companionSheetOpen          = "<<<CHARACTERISTIC_SHEET>>>\n"
 	companionSheetClose         = "\n<<</CHARACTERISTIC_SHEET>>>"
 	companionProfileSep         = "\nprofile:\n"
-	// companionOverrideSoulMaxBytes bounds an override SOUL body: the sheet
-	// and profile.md, each within CompanionLaunchSheetBudgetBytes, plus the
-	// frame lines (soul_id, persona_updated, reply_language, delimiters).
+	// companionOverrideSoulMaxBytes is the built-in preset compactness reference
+	// size for a persona_updated SOUL body (two launch-budget sheets plus frame
+	// lines). Runtime delivery does not truncate custom persona or profile text.
 	companionOverrideSoulMaxBytes = 2*CompanionLaunchSheetBudgetBytes + 1024
 )
 
@@ -296,6 +294,12 @@ func formatSoulEnvelopeBody(soulID string, sheet CharacteristicSheet, profile st
 		header = "soul_id: " + companionQuote(id) + "\n"
 	}
 	quotedSheet := companionQuote(sheetText)
+	if budget <= 0 {
+		if profile == "" {
+			return header + quotedSheet
+		}
+		return header + quotedSheet + companionProfileSep + companionQuote(profile)
+	}
 	fixed := utf8.RuneCountInString(header)
 	if budget-fixed < 1 {
 		return companionTrimRunes(header+quotedSheet, budget)
@@ -330,13 +334,10 @@ func formatSoulEnvelopeBody(soulID string, sheet CharacteristicSheet, profile st
 	return header + companionTrimRunes(quotedSheet, personaShare) + sep + companionTrimRunes(quotedProfile, profileShare)
 }
 
-// formatOverrideSoulBody renders a persona_updated SOUL body. It replaces the
-// launch sheet, so it uses the launch budget, not the compact SOUL rune
-// budget: the sheet is formatCompanionLaunchSheet's (the Body launch prompt's
-// exact text) and profile.md is quoted, comment-neutralized and trimmed to
-// CompanionLaunchSheetBudgetBytes on a rune boundary. Every preset sheet
-// therefore arrives whole, closing boundary lines included, inside an intact
-// delimiter pair; the result stays within companionOverrideSoulMaxBytes.
+// formatOverrideSoulBody renders a persona_updated SOUL body. Persona sheet
+// and profile.md are quoted and comment-neutralized without truncation so
+// custom or preset persona text is never cut with "…". Only non-persona
+// identifier headers (soul_id, reply_language) stay bounded to a single line.
 func formatOverrideSoulBody(soulID string, sheet CharacteristicSheet, profile, lang string) string {
 	var b strings.Builder
 	if id := strings.Join(strings.Fields(soulID), " "); id != "" {
@@ -351,7 +352,7 @@ func formatOverrideSoulBody(soulID string, sheet CharacteristicSheet, profile, l
 	b.WriteString(companionSheetClose)
 	if profile = strings.TrimSpace(profile); profile != "" {
 		b.WriteString(companionProfileSep)
-		b.WriteString(companionTrimUTF8Bytes(companionNeutralizeComments(companionQuote(profile)), CompanionLaunchSheetBudgetBytes))
+		b.WriteString(companionNeutralizeComments(companionQuote(profile)))
 	}
 	return b.String()
 }
@@ -520,7 +521,7 @@ func (d *Daemon) resolveAmbientCompanionPersona(packPersona *CompanionPersona) (
 		user, preset = snap.Persona, snap.PersonaPreset
 	}
 	resolved := ResolveCompanionPersona(user, preset, packPersona, d.companionWorkflowLang())
-	persona := FormatAmbientPersonaFromSheet(resolved.Sheet, CompanionAmbientPersonaMaxRunes)
+	persona := FormatAmbientPersonaFromSheet(resolved.Sheet, 0)
 	return persona, strings.TrimSpace(resolved.Lang)
 }
 

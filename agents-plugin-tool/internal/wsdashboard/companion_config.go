@@ -200,19 +200,22 @@ func (s *companionState) current() companionConfigSnapshot {
 func (d *Daemon) refreshCompanion() error {
 	s := &d.companion
 	s.reloadMu.Lock()
-	defer s.reloadMu.Unlock()
+	hadPrev := s.snapshot.Load() != nil
 	previous := s.current()
 	if previous.wake == nil {
 		previous.wake = make(chan struct{})
 		s.snapshot.Store(&previous)
 	}
 	if d.config == nil || d.config.LoadCompanion == nil {
+		s.reloadMu.Unlock()
 		return nil
 	}
 	config, err := d.config.LoadCompanion()
 	if err != nil {
+		s.reloadMu.Unlock()
 		return err
 	}
+	personaChanged := false
 	if config != previous.config {
 		s.snapshot.Store(&companionConfigSnapshot{config: config, wake: make(chan struct{})})
 		close(previous.wake)
@@ -227,6 +230,13 @@ func (d *Daemon) refreshCompanion() error {
 		if !d.directorActive() {
 			d.director.clearBrainPending()
 		}
+		if hadPrev && (config.Pack != previous.config.Pack || config.Soul != previous.config.Soul || config.SoulDir != previous.config.SoulDir || config.Lang != previous.config.Lang) {
+			personaChanged = true
+		}
+	}
+	s.reloadMu.Unlock()
+	if personaChanged {
+		d.notifyCompanionPersonaChanged()
 	}
 	return nil
 }

@@ -392,6 +392,10 @@ type Daemon struct {
 	// companionBrainReplyID holds the active Brain replyID atomically for
 	// lock-free Puppeteer direct observation (companion_director.go).
 	companionBrainReplyID atomic.Pointer[string]
+	// companionPersonaHook is notified (non-blocking) whenever a Soul
+	// persona/preset/import write, persona approval, or companion config change
+	// may alter the Brain's resolved persona head (SetCompanionPersonaChanged).
+	companionPersonaHook atomic.Pointer[func()]
 	// companionPuppeteerTier, when bound by cmd/ws-mcp, resolves Puppeteer's
 	// harness/model/effort/provider from dashboard.companion_body_tier.
 	companionPuppeteerTier atomic.Pointer[func() (CompanionPuppeteerTier, error)]

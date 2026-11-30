@@ -97,14 +97,9 @@ func (c *conv) turnInput(text string, whiteboard bool) string {
 }
 
 // appendAmbient appends the conversation's cached <ws-ambient> block to text,
-// folding in whiteboardFirstDirective when whiteboardOnly is true.
+// folding in companion live context and whiteboardFirstDirective when applicable.
 func (c *conv) appendAmbient(text string, whiteboardOnly bool) string {
 	ambient := c.ambient
-	if tone := c.companionToneReminder(); tone != "" {
-		// A companion-work Brain restates its persona every turn, so the voice
-		// survives long sessions and compaction.
-		ambient = ambientWithDirective(ambient, tone)
-	}
 	if live := c.companionLiveBlock(); live != "" {
 		// The Brain's roster and focus: a full snapshot on a context's first
 		// turn, then only changes (companion_live.go).

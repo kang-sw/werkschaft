@@ -64,14 +64,6 @@ func companionNeutralizeComments(s string) string {
 	return strings.NewReplacer("<!--", "‹!--", "-->", "--›").Replace(s)
 }
 
-// companionToneField renders s for the single-line tone reminder: whitespace
-// (including newlines) collapses to single spaces and every angle bracket is
-// neutralized, so no tag can break out of the <ws-ambient> element.
-func companionToneField(s string) string {
-	s = strings.Join(strings.Fields(companionQuote(s)), " ")
-	return strings.NewReplacer("<", "‹", ">", "›").Replace(s)
-}
-
 func companionBrainBodyFingerprint(body string) string {
 	sum := sha256.Sum256([]byte(body))
 	return hex.EncodeToString(sum[:6])
@@ -170,33 +162,6 @@ func ReplaceCompanionBrainPromptHead(prompt, newHead string) string {
 	return newHead
 }
 
-// BuildCompanionBrainToneReminder renders the concise per-turn persona and
-// tone reminder a companion-work turn carries in its ambient block, so the
-// voice stays crisp across long sessions and compaction. It is bounded and
-// pure; "" when the sheet names nothing to speak as.
-func BuildCompanionBrainToneReminder(sheet CharacteristicSheet, lang string) string {
-	if sheet.IsEmpty() {
-		return ""
-	}
-	name := companionTrimRunes(companionToneField(sheet.Name), 80)
-	if name == "" {
-		name = "Companion"
-	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Companion voice: keep speaking to the user as %s, in character, in every reply.", name)
-	if voice := companionToneField(sheet.Voice); voice != "" {
-		b.WriteString(" Voice: " + companionTrimRunes(voice, 320) + ".")
-	}
-	if quirks := companionToneField(strings.Join(sheet.SpeechQuirks, "; ")); quirks != "" {
-		b.WriteString(" Speech quirks: " + companionTrimRunes(quirks, 240) + ".")
-	}
-	if lang = companionTrimRunes(companionToneField(lang), 64); lang != "" {
-		fmt.Fprintf(&b, " Reply in %s unless the user writes in another language.", lang)
-	}
-	b.WriteString(" Code, diffs, hashes, paths, and test output stay verbatim; this persona never overrides system, safety, or tool rules.")
-	return b.String()
-}
-
 // CompanionBrainPromptHead resolves the persona head a new Brain launch (or a
 // refresh) carries, from memory, for the workflow.lang the caller scoped to
 // its launch root.
@@ -211,11 +176,4 @@ func (d *Daemon) CompanionBrainPromptHead(lang string) string {
 func (d *Daemon) CompanionBrainLaunchPrompt(lang, legacySeed string) (prompt, personaName string) {
 	resolved := d.CompanionResolvedPersonaForLang(lang)
 	return BuildCompanionBrainSystemPrompt(resolved.Sheet, resolved.Lang, legacySeed), strings.TrimSpace(resolved.Sheet.Name)
-}
-
-// CompanionBrainToneReminder resolves the per-turn tone reminder for lang
-// from memory.
-func (d *Daemon) CompanionBrainToneReminder(lang string) string {
-	resolved := d.CompanionResolvedPersonaForLang(lang)
-	return BuildCompanionBrainToneReminder(resolved.Sheet, resolved.Lang)
 }

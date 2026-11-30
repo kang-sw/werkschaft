@@ -464,6 +464,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 		if err := d.refreshCompanion(); err != nil {
 			fmt.Fprintf(d.log, "dashboard: refresh companion settings: %v\n", err)
 		}
+		if mutation.Key == wsconfig.ItemWorkflowLang && request.Scope != wsconfig.ScopeGlobal {
+			// Global workflow.lang edits already notify via refreshCompanion;
+			// project/session-scoped edits may still change Brain's voice_by_lang.
+			// The fingerprint guard makes unrelated scopes a no-op.
+			d.notifyCompanionPersonaChanged()
+		}
 	}
 	warnings := []configWarning{}
 	if refreshed, _, _, failure := d.configLayers(resolved); failure.status == 0 {

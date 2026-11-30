@@ -285,16 +285,18 @@ func TestCompanionLiveOnlyReachesTheBrain(t *testing.T) {
 	}
 
 	// A prompt source without the live extension adds nothing either.
-	r.SetCompanionPromptSource(&fakePromptSource{tone: "stay in voice"})
+	r.SetCompanionPromptSource(&fakePromptSource{head: brainHead("Aria")})
 	brain := newBrainConv(r)
-	if got := brain.turnInput("hello", false); strings.Contains(got, "Companion live context") || !strings.Contains(got, "stay in voice") {
-		t.Fatalf("a source without BrainLiveContext = %q", got)
+	if got := brain.turnInput("hello", false); got != "hello" {
+		t.Fatalf("a source without BrainLiveContext = %q, want %q", got, "hello")
 	}
-	// The tone reminder and the live block share one ambient element.
-	r.SetCompanionPromptSource(&fakeLiveSource{fakePromptSource: &fakePromptSource{tone: "stay in voice"}, snap: liveSnap(wsdashboard.CompanionFocus{View: "home"}), ok: true})
-	got := newBrainConv(r).turnInput("hello", false)
-	if strings.Count(got, "<ws-ambient>") != 1 || strings.Index(got, "stay in voice") > strings.Index(got, "Companion live context") {
-		t.Fatalf("tone then live context must share one ambient block: %q", got)
+	// Workflow language ambient and the live block share one ambient element.
+	r.SetCompanionPromptSource(&fakeLiveSource{fakePromptSource: &fakePromptSource{head: brainHead("Aria")}, snap: liveSnap(wsdashboard.CompanionFocus{View: "home"}), ok: true})
+	withLang := newBrainConv(r)
+	withLang.ambient = ambientBlock(WorkflowLanguageInstruction("Korean"))
+	got := withLang.turnInput("hello", false)
+	if strings.Count(got, "<ws-ambient>") != 1 || strings.Index(got, "Respond to the user in Korean") > strings.Index(got, "Companion live context") {
+		t.Fatalf("workflow.lang then live context must share one ambient block: %q", got)
 	}
 }
 

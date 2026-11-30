@@ -66,6 +66,11 @@ type companionRuntime struct {
 	// Counter for observability/testing.
 	workLaunches int
 
+	// Single-flight coalescing state for asynchronous Brain persona refresh
+	// triggered by Daemon.SetCompanionPersonaChanged. Guarded by mu.
+	personaRefreshRunning bool
+	personaRefreshAgain   bool
+
 	stopOnce      sync.Once
 	stopCh        chan struct{}
 	closedRuntime bool
@@ -89,8 +94,8 @@ func newCompanionRuntime(dir, root string, agents *wsagent.Runner, daemon func()
 		r.workspace = companionCanonicalPath(companionWorkspacePath(dir))
 	}
 	if agents != nil {
-		// Every Brain launch and every per-turn ambient block reads the live
-		// persona through this source (companion_brain_persona.go).
+		// Every Brain launch and persona refresh reads the live persona through
+		// this source (companion_brain_persona.go).
 		agents.SetCompanionPromptSource(r)
 	}
 	return r
@@ -348,8 +353,7 @@ func (r *companionRuntime) ensureBrainLocked(d *wsdashboard.Daemon) (wsdashboard
 		} else if reuse {
 			if known {
 				// A persona, preset, pack, soul, or language change since
-				// launch: persist the fresh head so the next launch carries
-				// it; the per-turn tone reminder covers the live process.
+				// launch: persist the fresh head so the next launch carries it.
 				r.agents.RefreshCompanionPrompt(existingID)
 			}
 			if d != nil {
@@ -490,6 +494,69 @@ func (r *companionRuntime) liveDaemon() *wsdashboard.Daemon {
 		return nil
 	}
 	return r.daemon()
+}
+
+// OnPersonaChanged schedules a coalesced background refresh and mechanical
+// rotation of the active Brain session after a persona, preset, soul, pack,
+// or language change. Non-blocking: safe to call from HTTP handlers and config
+// hooks.
+func (r *companionRuntime) OnPersonaChanged() {
+	if r == nil || r.agents == nil {
+		return
+	}
+	r.mu.Lock()
+	if r.closedRuntime {
+		r.mu.Unlock()
+		return
+	}
+	if r.personaRefreshRunning {
+		r.personaRefreshAgain = true
+		r.mu.Unlock()
+		return
+	}
+	r.personaRefreshRunning = true
+	r.wg.Add(1)
+	r.mu.Unlock()
+	go func() {
+		defer r.wg.Done()
+		for {
+			if err := r.RefreshBrainPersona(); err != nil {
+				fmt.Fprintf(r.logw, "companion runtime: refresh companion-work brain persona: %v\n", err)
+			}
+			r.mu.Lock()
+			if r.closedRuntime || !r.personaRefreshAgain {
+				r.personaRefreshRunning = false
+				r.personaRefreshAgain = false
+				r.mu.Unlock()
+				return
+			}
+			r.personaRefreshAgain = false
+			r.mu.Unlock()
+		}
+	}()
+}
+
+// RefreshBrainPersona refreshes the active companion-work Brain's persisted
+// persona head and triggers a zero-LLM mechanical rotation when a live process
+// is running and the rendered head actually changed. No-op when no Brain is
+// open or when the prompt fingerprint is unchanged.
+func (r *companionRuntime) RefreshBrainPersona() error {
+	if r == nil || r.agents == nil {
+		return nil
+	}
+	r.mu.Lock()
+	replyID := r.workReplyID
+	r.mu.Unlock()
+	if replyID == "" {
+		if recs := r.agents.CompanionSessions(mcp.CompanionRoleWork); len(recs) > 0 {
+			replyID = recs[0].ReplyID
+		}
+	}
+	if replyID == "" {
+		return nil
+	}
+	_, err := r.agents.RefreshAndRotateCompanionPrompt(replyID)
+	return err
 }
 
 func (r *companionRuntime) launchCounts() (body, work int) {
