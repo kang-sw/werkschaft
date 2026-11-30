@@ -171,13 +171,25 @@
       });
     },
 
-    /* Run the saved shell line right now (no agent involved). */
-    run: function (rid, id) {
-      return call("POST", base(rid) + "/" + id + "/run", {}, function () {
+    /* Run a shell line right now (no agent involved).
+       - quick ▶ (template):  run(rid, id)                          body {}
+       - instance drawer:     run(rid, id, {line, persist?, prompt?}) body {line, persist?}
+       persist=true also writes the edited line (and prompt, when sent) back
+       to the template. Without it the saved template is never mutated. */
+    run: function (rid, id, o) {
+      var req = {};
+      if (o && o.line != null) {
+        req.line = String(o.line).replace(/\s+$/, "");
+        if (o.persist) { req.persist = true; req.prompt = String(o.prompt || "").trim(); }
+      }
+      return call("POST", base(rid) + "/" + id + "/run", req, function () {
         var i = find(id);
         if (i < 0) return { status: 404, body: { error: "not_found" } };
+        if (req.line !== undefined && !req.line) return { status: 422, body: { error: "invalid", detail: "line is required" } };
+        var line = req.line !== undefined ? req.line : store[i].line;
+        if (req.persist) { store[i].line = line; store[i].prompt = req.prompt; }
         var run = "run_" + (++runSeq);
-        return { status: 202, body: { run_id: run, started_at: new Date().toISOString(), cwd: store[i].cwd || null, line: store[i].line } };
+        return { status: 202, body: { run_id: run, started_at: new Date().toISOString(), cwd: store[i].cwd || null, line: line, instance: req.line !== undefined, persisted: !!req.persist } };
       });
     },
 

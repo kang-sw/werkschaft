@@ -32,6 +32,7 @@
     term: function (s) { return svg('<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/>', s || 15); },
     sun: function (s) { return svg('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', s || 13); },
     moon: function (s) { return svg('<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>', s || 13); },
+    chev: function (s) { return svg('<path d="m9 6 6 6-6 6"/>', s || 13); },
     chat: function (s) { return svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>', s || 12); }
   };
 
@@ -87,12 +88,12 @@
   /* ---------- state ---------- */
   var S = {
     cmds: [],
-    open: null,        // { id, kind: "ask" | "edit" }
+    open: null,        // { id, kind: "inst" | "edit" }
     edits: {},         // id -> draft (kept while dirty, so closing the drawer does not lose edits)
-    ask: null,         // { id, line, prompt, persist } — send-once draft, dropped on close
+    inst: null,        // { id, line, prompt, persist } — one-off instance draft, dropped on close
     addOpen: false,
     addMode: "agent",
-    editors: {}        // live code editors keyed "ask" | "edit" | "add"
+    editors: {}        // live code editors keyed "inst" | "edit" | "add"
   };
 
   var els = {
@@ -104,11 +105,11 @@
   function byId(id) { for (var i = 0; i < S.cmds.length; i++) if (S.cmds[i].id === id) return S.cmds[i]; return null; }
   function pick(c) { var d = {}; FIELDS.forEach(function (f) { d[f] = c[f] || ""; }); return d; }
   function isDirty(c, d) { return FIELDS.some(function (f) { return (d[f] || "") !== (c[f] || ""); }); }
-  function askDirty(c, a) { return (a.line || "") !== (c.line || "") || (a.prompt || "") !== (c.prompt || ""); }
+  function instDirty(c, a) { return (a.line || "") !== (c.line || "") || (a.prompt || "") !== (c.prompt || ""); }
   function linesOf(s) { return s ? s.split("\n").length : 0; }
 
   /* ---------- header status line ---------- */
-  var DEFAULT_HINT = "▶ 1초간 길게 눌러 실행 · ↗ 에이전트에게 요청 · ⋯ 편집";
+  var DEFAULT_HINT = "행 클릭: 1회성 수정 · ▶ ↗ 꾹 눌러 템플릿 그대로 · ⋯ 영구 편집";
   var subTimer = 0;
   function setSub(text, cls, ms) {
     clearTimeout(subTimer);
@@ -121,19 +122,23 @@
   /* ---------- rendering ---------- */
   function rowHtml(c) {
     var open = S.open && S.open.id === c.id ? S.open.kind : null;
+    var inst = open === "inst";
     var d = S.edits[c.id];
     var dirty = d && isDirty(c, d);
     return '<div class="uc-item' + (open ? " is-open" : "") + '" data-id="' + c.id + '">' +
       '<div class="uc-row">' +
-        '<span class="ucmd-src ' + c.source + '">' + (c.source === "agent" ? "에이전트" : "내 커맨드") + "</span>" +
-        '<div class="uc-main"><span class="uc-title" title="' + esc(c.description || c.label) + '">' + esc(c.label) + "</span>" +
-          (c.cwd ? '<span class="ucmd-cwd" title="cwd: ' + esc(c.cwd) + '">' + esc(c.cwd) + "</span>" : "") +
-          (c.prompt ? '<span class="uc-pmark" title="저장된 지시문: ' + esc(c.prompt) + '">' + I.chat(12) + "</span>" : "") +
+        '<div class="uc-body" role="button" tabindex="0" data-act="toggle-inst" aria-expanded="' + (open === "inst") + '" title="클릭하여 파라미터/프롬프트 1회성 수정 후 실행·전송">' +
+          '<span class="ucmd-src ' + c.source + '">' + (c.source === "agent" ? "에이전트" : "내 커맨드") + "</span>" +
+          '<div class="uc-main"><span class="uc-title" title="' + esc(c.description || c.label) + '">' + esc(c.label) + "</span>" +
+            (c.cwd ? '<span class="ucmd-cwd" title="cwd: ' + esc(c.cwd) + '">' + esc(c.cwd) + "</span>" : "") +
+            (c.prompt ? '<span class="uc-pmark" title="저장된 지시문: ' + esc(c.prompt) + '">' + I.chat(12) + "</span>" : "") +
+          "</div>" +
+          '<span class="uc-chev" aria-hidden="true">' + I.chev() + "</span>" +
         "</div>" +
         '<div class="ucmd-acts">' +
-          '<button type="button" class="ucmd-ibtn ucmd-ibtn-run uc-hold" data-hold="run" data-id="' + c.id + '" title="즉시 실행 — 1초간 길게 누르세요" aria-label="즉시 실행 (길게 누르기)">' + I.run() + "</button>" +
-          '<button type="button" class="ucmd-ibtn ucmd-ibtn-ask" data-act="toggle-ask" aria-expanded="' + (open === "ask") + '" title="에이전트에게 실행 요청 — 클릭해서 내용 확인 후 보내기" aria-label="에이전트에게 실행 요청">' + I.ask() + "</button>" +
-          '<button type="button" class="ucmd-ibtn ucmd-ibtn-more' + (dirty ? " has-dirty" : "") + '" data-act="toggle-edit" aria-expanded="' + (open === "edit") + '" title="' + (dirty ? "저장하지 않은 변경 있음 — " : "") + '편집 / 삭제" aria-label="편집 / 삭제">' + I.more() + "</button>" +
+          '<button type="button" class="ucmd-ibtn ucmd-ibtn-run uc-hold' + (inst ? " is-inst" : "") + '" data-hold="run" data-id="' + c.id + '" title="' + (inst ? "꾹 눌러서 편집된 인스턴스 명령 실행 (1초)" : "꾹 눌러서 템플릿 그대로 즉시 실행 (1초)") + '" aria-label="' + (inst ? "편집된 인스턴스 명령 실행" : "템플릿 그대로 즉시 실행") + ' (길게 누르기)">' + I.run() + "</button>" +
+          '<button type="button" class="ucmd-ibtn ucmd-ibtn-ask uc-hold' + (inst ? " is-inst" : "") + '" data-hold="ask" data-id="' + c.id + '" title="' + (inst ? "꾹 눌러서 편집된 인스턴스 내용으로 에이전트 전송 (1초)" : "꾹 눌러서 템플릿 그대로 에이전트에게 즉시 전송 (1초)") + '" aria-label="' + (inst ? "편집된 인스턴스 내용을 에이전트에게 전송" : "템플릿 그대로 에이전트에게 전송") + ' (길게 누르기)">' + I.ask() + "</button>" +
+          '<button type="button" class="ucmd-ibtn ucmd-ibtn-more' + (dirty ? " has-dirty" : "") + '" data-act="toggle-edit" aria-expanded="' + (open === "edit") + '" title="' + (dirty ? "저장하지 않은 변경 있음 — " : "") + '영구 편집 / 삭제" aria-label="영구 편집 / 삭제">' + I.more() + "</button>" +
         "</div>" +
       "</div>" +
       (open ? '<div class="uc-drawer" data-kind="' + open + '"></div>' : "") +
@@ -149,35 +154,33 @@
     if (S.open) {
       var item = $('.uc-item[data-id="' + S.open.id + '"]', els.list);
       var host = item && $(".uc-drawer", item);
-      if (host) { S.open.kind === "ask" ? fillAsk(host) : fillEdit(host); }
+      if (host) { S.open.kind === "inst" ? fillInst(host) : fillEdit(host); }
     }
   }
 
-  function fillAsk(host) {
-    var c = byId(S.open.id), a = S.ask;
+  function fillInst(host) {
+    var c = byId(S.open.id), a = S.inst;
     host.innerHTML =
-      '<div class="uc-dh"><b class="ask">에이전트에게 요청</b><span>커맨드와 지시문을 확인·수정한 뒤 보내세요. 수정은 이번 요청에만 쓰입니다.</span></div>' +
+      '<div class="uc-dh"><span class="uc-pill inst" data-pill>인스턴스 모드 · 우측 ▶/↗로 바로 발행</span><span>이번 한 번만 쓰는 수정 — 템플릿은 바뀌지 않습니다.</span></div>' +
       '<div class="uc-field"><span class="uc-lbl">셸 커맨드<span class="uc-lines" data-lines></span></span><div data-mount="line"></div></div>' +
-      '<label class="uc-field"><span class="uc-lbl">지시문 <i>선택</i></span><textarea class="ucmd-ta" rows="2" data-f="prompt" placeholder="에이전트에게 보낼 지시문 (예: 실패하면 원인만 요약해줘)"></textarea></label>' +
-      '<div class="uc-foot">' +
-        '<label class="uc-chk" data-persist-wrap hidden><input type="checkbox" data-f="persist"> 수정 내용을 커맨드에 저장</label>' +
-        '<span class="uc-grow"></span>' +
-        '<button type="button" class="uc-btn ghost" data-act="close-drawer">닫기</button>' +
-        '<button type="button" class="uc-tbtn send uc-hold" data-hold="ask-send" data-id="' + c.id + '" title="1초간 길게 눌러 에이전트에게 전송" aria-label="보내기 (길게 누르기)">' +
-          '<span>' + I.send() + '</span><span class="when-idle">보내기</span><span class="when-ready">놓으면 전송</span><small class="when-idle">1초 길게</small></button>' +
-      "</div>";
+      '<label class="uc-field"><span class="uc-lbl">지시문 <i>선택</i></span><textarea class="ucmd-ta" rows="2" data-f="prompt" placeholder="에이전트 전송 시 추가 지시 (선택)"></textarea></label>' +
+      '<div class="uc-meta" data-meta hidden>' +
+        '<label class="uc-chk"><input type="checkbox" data-f="persist"> 수정 내용을 템플릿에도 저장</label>' +
+        '<button type="button" class="uc-link" data-act="inst-reset">초기화</button>' +
+      "</div>" +
+      '<div class="uc-err" data-err hidden></div>';
     var ed = codeEditor({ value: a.line, placeholder: "실행할 셸 커맨드", minRows: 2 });
     $('[data-mount="line"]', host).appendChild(ed.el);
-    S.editors.ask = ed;
+    S.editors.inst = ed;
     $('textarea[data-f="prompt"]', host).value = a.prompt;
-    refreshAsk();
+    refreshInst();
   }
 
   function fillEdit(host) {
     var c = byId(S.open.id);
     var d = S.edits[c.id] || (S.edits[c.id] = pick(c));
     host.innerHTML =
-      '<div class="uc-dh"><b class="edit">편집 / 관리</b><span>저장하면 이 커맨드 템플릿이 갱신됩니다.</span></div>' +
+      '<div class="uc-dh"><span class="uc-pill edit">영구 편집</span><span>저장하면 이 커맨드 템플릿 자체가 바뀝니다.</span></div>' +
       '<div class="uc-grid2">' +
         '<label class="uc-field"><span class="uc-lbl">제목</span><input class="ucmd-input" data-f="label"></label>' +
         '<label class="uc-field"><span class="uc-lbl">cwd <i>선택</i></span><input class="ucmd-input mono" data-f="cwd" placeholder="워크트리 상대 경로"></label>' +
@@ -188,7 +191,7 @@
       '<div class="uc-err" data-err hidden></div>' +
       '<div class="uc-foot">' +
         '<button type="button" class="uc-tbtn del uc-hold" data-hold="delete" data-id="' + c.id + '" title="1초간 길게 눌러 삭제" aria-label="삭제 (길게 누르기)">' +
-          '<span>' + I.x() + '</span><span class="when-idle">삭제</span><span class="when-ready">놓으면 삭제</span><small class="when-idle">1초 길게</small></button>' +
+          '<span>' + I.x() + '</span><span class="uc-lab"><span class="when-idle">삭제</span><span class="when-ready">놓으면 삭제</span></span></button>' +
         '<span class="uc-dirtytag" data-dirtytag hidden>● 저장하지 않은 변경</span>' +
         '<span class="uc-grow"></span>' +
         '<button type="button" class="uc-btn ghost" data-act="close-drawer">닫기</button>' +
@@ -205,14 +208,17 @@
     refreshEdit();
   }
 
-  function refreshAsk() {
-    if (!S.open || S.open.kind !== "ask") return;
-    var c = byId(S.open.id), a = S.ask, host = $('.uc-item[data-id="' + c.id + '"] .uc-drawer', els.list);
+  function refreshInst() {
+    if (!S.open || S.open.kind !== "inst") return;
+    var c = byId(S.open.id), a = S.inst, host = $('.uc-item[data-id="' + c.id + '"] .uc-drawer', els.list);
     if (!host) return;
-    var dirty = askDirty(c, a);
-    $("[data-persist-wrap]", host).hidden = !dirty;
+    var dirty = instDirty(c, a);
+    $("[data-meta]", host).hidden = !dirty;
     if (!dirty) { a.persist = false; $('input[data-f="persist"]', host).checked = false; }
-    var ln = $("[data-lines]", host); ln.textContent = linesOf(a.line) + "줄";
+    var pill = $("[data-pill]", host);
+    pill.textContent = a.persist ? "인스턴스 모드 · 발행 시 템플릿에도 저장" : "인스턴스 모드 · 우측 ▶/↗로 바로 발행";
+    pill.classList.toggle("is-persist", !!a.persist);
+    $("[data-lines]", host).textContent = linesOf(a.line) + "줄";
     $(".ucmd-code", host).classList.toggle("is-changed", (a.line || "") !== (c.line || ""));
     $('textarea[data-f="prompt"]', host).classList.toggle("is-changed", (a.prompt || "") !== (c.prompt || ""));
   }
@@ -244,10 +250,10 @@
     if (S.open && S.open.id === id && S.open.kind === kind) return closeDrawer();
     closeDrawer(true);
     S.open = { id: id, kind: kind };
-    if (kind === "ask") S.ask = { id: id, line: c.line, prompt: c.prompt || "", persist: false };
+    if (kind === "inst") S.inst = { id: id, line: c.line, prompt: c.prompt || "", persist: false };
     render();
     var item = $('.uc-item[data-id="' + id + '"]', els.list);
-    var first = item && (kind === "ask" ? $('textarea[data-f="prompt"]', item) : $('input[data-f="label"]', item));
+    var first = item && (kind === "inst" ? $(".ucmd-code-ta", item) : $('input[data-f="label"]', item));
     if (first) first.focus({ preventScroll: true });
     if (item) item.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
@@ -255,7 +261,7 @@
     if (!S.open) return;
     var id = S.open.id, c = byId(id);
     if (S.edits[id] && c && !isDirty(c, S.edits[id])) delete S.edits[id];
-    S.open = null; S.ask = null;
+    S.open = null; S.inst = null;
     if (!silent) render();
   }
 
@@ -270,31 +276,64 @@
     setSub("✕ " + what + " 실패 (" + res.status + "): " + d, "is-err", 6000);
   }
 
+  function firstLine(l) { var f = String(l || "").split("\n").filter(function (x) { return x.trim(); }); return f.length ? f[0] + (f.length > 1 ? "  …(+" + (f.length - 1) + "줄)" : "") : ""; }
+
+  /* quick ▶ — saved template, straight to POST /run */
   function doRun(id) {
     var c = byId(id);
     if (!c) return;
     setSub("▶ “" + c.label + "” 실행 요청 중…", "is-run");
     MockApi.run(RID, id).then(function (res) {
       if (!res.ok) return fail(res, "실행");
-      setSub("✓ “" + c.label + "” 실행 시작 · " + res.body.run_id, "is-ok", 5000);
+      setSub("✓ “" + c.label + "” 템플릿 실행 시작 · " + res.body.run_id, "is-ok", 5000);
       flash(id, "is-sent");
     });
   }
 
+  /* quick ↗ — saved template line + saved prompt, straight to POST /ask */
   function doAsk(id) {
-    var c = byId(id), a = S.ask;
+    var c = byId(id);
+    if (!c) return;
+    setSub("↗ “" + c.label + "” 에이전트에게 전송 중…", "is-ask");
+    MockApi.ask(RID, id, { line: c.line, prompt: c.prompt, persist: false }).then(function (res) {
+      if (!res.ok) return fail(res, "에이전트 전송");
+      setSub("✓ “" + c.label + "” 템플릿 그대로 에이전트에게 전달됨", "is-ok", 5000);
+      flash(id, "is-sent");
+    });
+  }
+
+  /* instance drawer ▶ — edited line, POST /run {line, persist?}; template untouched unless persist */
+  function doInstRun(id) {
+    var c = byId(id), a = S.inst;
+    if (!c || !a) return;
+    var line = a.line.replace(/\s+$/, "");
+    if (!line.trim()) { setSub("셸 커맨드가 비어 있어 실행할 수 없습니다.", "is-warn", 4000); return; }
+    var persist = !!a.persist && instDirty(c, a);
+    setSub("▶ 인스턴스 커맨드 실행 요청 중… " + firstLine(line), "is-run");
+    MockApi.run(RID, id, { line: line, prompt: a.prompt, persist: persist }).then(function (res) {
+      if (!res.ok) return fail(res, "실행");
+      if (res.body.persisted) { c.line = line; c.prompt = (a.prompt || "").trim(); a.prompt = c.prompt; a.persist = false; }
+      refreshInst();
+      flash(id, "is-sent");
+      setSub("✓ 인스턴스 실행 시작 · " + res.body.run_id + " · " + firstLine(line) + (res.body.persisted ? " · 템플릿 저장됨" : " · 템플릿 미변경"), "is-ok", 6000);
+    });
+  }
+
+  /* instance drawer ↗ — edited line + prompt, POST /ask; closes the drawer */
+  function doInstAsk(id) {
+    var c = byId(id), a = S.inst;
     if (!c || !a) return;
     var line = a.line.replace(/\s+$/, "");
     if (!line.trim()) { setSub("셸 커맨드가 비어 있어 보낼 수 없습니다.", "is-warn", 4000); return; }
-    var persist = !!a.persist && askDirty(c, a);
+    var persist = !!a.persist && instDirty(c, a);
     setSub("↗ 에이전트에게 요청 전송 중…", "is-ask");
     MockApi.ask(RID, id, { line: line, prompt: a.prompt, persist: persist }).then(function (res) {
-      if (!res.ok) return fail(res, "에이전트 요청");
+      if (!res.ok) return fail(res, "에이전트 전송");
       if (res.body.persisted) { var cc = byId(id); cc.line = line; cc.prompt = (a.prompt || "").trim(); }
       closeDrawer(true);
       render();
       flash(id, "is-sent");
-      setSub("✓ 에이전트에게 전달됨" + (res.body.persisted ? " · 수정 내용 저장됨" : ""), "is-ok", 5000);
+      setSub("✓ 에이전트에게 전달됨" + (res.body.persisted ? " · 템플릿에도 저장됨" : " · 템플릿 미변경"), "is-ok", 5000);
     });
   }
 
@@ -320,6 +359,13 @@
     });
   }
 
+  function doInstReset() {
+    var c = byId(S.open.id);
+    S.inst = { id: c.id, line: c.line, prompt: c.prompt || "", persist: false };
+    render();
+    setSub("↺ 인스턴스 수정을 템플릿 값으로 초기화했습니다", "is-warn", 3000);
+  }
+
   function doRevert() {
     var c = byId(S.open.id);
     S.edits[c.id] = pick(c);
@@ -335,27 +381,47 @@
       if (!res.ok) return fail(res, "삭제");
       S.cmds = S.cmds.filter(function (x) { return x.id !== id; });
       delete S.edits[id];
-      if (S.open && S.open.id === id) { S.open = null; S.ask = null; }
+      if (S.open && S.open.id === id) { S.open = null; S.inst = null; }
       render();
       setSub("✓ “" + c.label + "” 삭제됨", "is-ok", 4000);
     });
   }
 
   /* ---------- hold-to-confirm wiring (WsHoldConfirm, 1000ms) ---------- */
-  var HOLD_TXT = { run: ["▶ 계속 누르세요 — 1초 뒤 놓으면 즉시 실행", "is-run"], "ask-send": ["↗ 계속 누르세요 — 1초 뒤 놓으면 에이전트에게 전송", "is-ask"], "delete": ["× 계속 누르세요 — 1초 뒤 놓으면 삭제", "is-del"] };
-  var HOLD_EARLY = { run: "너무 일찍 놓았어요 — 실행하려면 1초간 길게 누르세요", "ask-send": "너무 일찍 놓았어요 — 보내려면 1초간 길게 누르세요", "delete": "너무 일찍 놓았어요 — 삭제하려면 1초간 길게 누르세요" };
+  /* The row's ▶/↗ act on the instance draft while that row's instance drawer is open. */
+  function holdKey(el) {
+    var k = el.dataset.hold;
+    if ((k === "run" || k === "ask") && S.open && S.open.kind === "inst" && S.open.id === el.dataset.id) return "inst-" + k;
+    return k;
+  }
+  var HOLD_TXT = {
+    run: ["▶ 계속 누르세요 — 1초 뒤 놓으면 템플릿 그대로 즉시 실행", "is-run"],
+    ask: ["↗ 계속 누르세요 — 1초 뒤 놓으면 템플릿 그대로 에이전트에게 전송", "is-ask"],
+    "inst-run": ["▶ 계속 누르세요 — 1초 뒤 놓으면 편집된 인스턴스 명령 실행", "is-run"],
+    "inst-ask": ["↗ 계속 누르세요 — 1초 뒤 놓으면 편집된 인스턴스 내용을 에이전트에게 전송", "is-ask"],
+    "delete": ["× 계속 누르세요 — 1초 뒤 놓으면 삭제", "is-del"]
+  };
+  var HOLD_EARLY = {
+    run: "너무 일찍 놓았어요 — 실행하려면 1초간 길게 누르세요",
+    ask: "너무 일찍 놓았어요 — 전송하려면 1초간 길게 누르세요",
+    "inst-run": "너무 일찍 놓았어요 — 실행하려면 1초간 길게 누르세요",
+    "inst-ask": "너무 일찍 놓았어요 — 전송하려면 1초간 길게 누르세요",
+    "delete": "너무 일찍 놓았어요 — 삭제하려면 1초간 길게 누르세요"
+  };
   WsHoldConfirm.delegate(els.pop, "[data-hold]", {
     duration: HOLD_MS,
     mode: "radial",
-    onStart: function (el) { var t = HOLD_TXT[el.dataset.hold]; setSub(t[0], t[1]); },
+    onStart: function (el) { var t = HOLD_TXT[holdKey(el)]; setSub(t[0], t[1]); },
     onCancel: function (el, reason) {
-      if (reason === "early-release") setSub("⚠ " + HOLD_EARLY[el.dataset.hold], "is-warn", 3200);
+      if (reason === "early-release") setSub("⚠ " + HOLD_EARLY[holdKey(el)], "is-warn", 3200);
       else setSub(DEFAULT_HINT, "");
     },
     onConfirm: function (el) {
-      var k = el.dataset.hold, id = el.dataset.id;
+      var k = holdKey(el), id = el.dataset.id;
       if (k === "run") doRun(id);
-      else if (k === "ask-send") doAsk(id);
+      else if (k === "ask") doAsk(id);
+      else if (k === "inst-run") doInstRun(id);
+      else if (k === "inst-ask") doInstAsk(id);
       else if (k === "delete") doDelete(id);
     }
   });
@@ -366,22 +432,29 @@
     if (!b) return;
     var item = b.closest(".uc-item"), id = item && item.dataset.id;
     var act = b.dataset.act;
-    if (act === "toggle-ask") openDrawer(id, "ask");
+    if (act === "toggle-inst") openDrawer(id, "inst");
     else if (act === "toggle-edit") openDrawer(id, "edit");
     else if (act === "close-drawer") closeDrawer();
     else if (act === "save") doSave();
     else if (act === "revert") doRevert();
+    else if (act === "inst-reset") doInstReset();
+  });
+  els.list.addEventListener("keydown", function (e) {
+    var b = e.target.closest && e.target.closest(".uc-body");
+    if (!b || e.target !== b || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    openDrawer(b.closest(".uc-item").dataset.id, "inst");
   });
 
   els.list.addEventListener("input", function (e) {
     var t = e.target, f = t.dataset && t.dataset.f;
     if (!f || !S.open) return;
-    if (S.open.kind === "ask") { S.ask[f] = t.type === "checkbox" ? t.checked : t.value; refreshAsk(); }
+    if (S.open.kind === "inst") { S.inst[f] = t.type === "checkbox" ? t.checked : t.value; refreshInst(); }
     else { S.edits[S.open.id][f] = t.value; refreshEdit(); }
   });
   els.list.addEventListener("change", function (e) {
     var t = e.target;
-    if (t.dataset && t.dataset.f === "persist" && S.ask) S.ask.persist = t.checked;
+    if (t.dataset && t.dataset.f === "persist" && S.inst) S.inst.persist = t.checked;
   });
 
   /* popover open / close */
@@ -464,7 +537,7 @@
       var known = {};
       S.cmds.forEach(function (c) { known[c.id] = true; });
       S.cmds = res.body.commands;
-      if (S.open && !byId(S.open.id)) { S.open = null; S.ask = null; }
+      if (S.open && !byId(S.open.id)) { S.open = null; S.inst = null; }
       render();
       if (ev.reason === "agent_registered") {
         flash(ev.id, "is-new");
@@ -517,7 +590,7 @@
   $("#failToggle").addEventListener("change", function (e) { MockApi.configure({ fail: e.target.checked }); setSub(e.target.checked ? "API 실패 시뮬레이션 켜짐 — 변경 요청이 503을 반환합니다" : DEFAULT_HINT, e.target.checked ? "is-warn" : ""); });
   $("#resetBtn").addEventListener("click", function () {
     WsHoldConfirm.cancelAll();
-    S.open = null; S.ask = null; S.edits = {};
+    S.open = null; S.inst = null; S.edits = {};
     $("#evClear").click();
     MockApi.reset();
     setSub(DEFAULT_HINT, "");
