@@ -78,6 +78,10 @@ const probe = () => {
     const snap = () => f.evaluate(() => Object.assign(window.__leak(), { state: window.WsSessionState(), path: location.pathname, title: document.title }));
     // swap posts the shell's swap message and waits for the frame's swapped.
     async function swap(id, ok = true) {
+      if (ok) {
+        await f.evaluate(() => { window.wbPill.pending = 3; window.wbPill.update(); });
+        await f.waitForFunction(() => !!document.querySelector('.oq-updates:not([hidden])'));
+      }
       const n = await tab.evaluate(() => window.msgs.length);
       await tab.evaluate(id => document.getElementById('f').contentWindow.postMessage({ wsShell: 'swap', rid: id, path: '/s/' + id, hash: '', anchor: '' }, location.origin), id);
       let m = null;
@@ -85,6 +89,16 @@ const probe = () => {
       assert.ok(m, 'swapped arrives for ' + id);
       assert.deepEqual({ ok: m.ok, rid: m.rid }, { ok, rid: id }, 'the swap to ' + id + (ok ? ' lands in place' : ' falls back to a load'));
       await wait(2000);
+      if (ok) {
+        assert.equal(await f.evaluate(() => window.wbPill.pending), 0, 'session reset clears pending updates');
+        assert.equal(await f.locator('#bcol > .oq-wrap').count(), 2, 'one wrapper per edge after every swap');
+        assert.equal(await f.locator('.oq-updates:not([hidden])').count(), 0, 'old pending pill is gone');
+        await f.evaluate(() => {
+          document.getElementById('bcol').dispatchEvent(new Event('scroll'));
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.wbPill.update();
+        });
+      }
       return ok ? snap() : null;
     }
     const identity = await f.evaluate(() => (window.__identity = 'original'));

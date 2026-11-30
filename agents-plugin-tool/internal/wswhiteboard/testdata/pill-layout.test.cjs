@@ -80,4 +80,17 @@ vm.runInContext(`
   assert.equal(updates.hidden, true); assert.equal(pull.hidden, true, 'apply clears pending affordances');
   window.wbPill.off();
 `, c);
+vm.runInContext(`
+  window.wbPill.off();
+  assert.equal(host.children.length, 0, 'idempotent teardown removes both persistent-host wrappers');
+  assert.equal(window.wbPill.update, null);
+`, c);
+vm.runInContext(source, c);
+frame(); frame();
+vm.runInContext(`
+  assert.equal(host.children.length, 2, 'reinit installs exactly two wrappers');
+  window.wbPill.off();
+  window.wbPill.off();
+  assert.equal(host.children.length, 0);
+`, c);
 console.log('pill layout: read-before-write, coalescing, counts and pending pull visibility/activation passed');

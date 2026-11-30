@@ -567,7 +567,7 @@
   // keystroke.
   function redraw() { redrawSoon(); }
   var typed = 0;
-  function redrawSoon() { if (!typed) typed = requestAnimationFrame(function () { typed = 0; update(); }); }
+  function redrawSoon() { if (!stopped && !typed) typed = requestAnimationFrame(function () { typed = 0; update(); }); }
   function onHostClick(e) {
     var t = e && e.target;
     var btn = t && t.closest ? t.closest(".wb-hold-toggle") : null;
@@ -645,11 +645,16 @@
   st.isHeld = isHeldExternal;
   st.toggleHold = toggleHold;
   redrawSoon();
+  var stopped = false;
   st.off = function () {
+    if (stopped) return;
+    stopped = true;
+    st.update = st.syncTopicBars = st.isHeld = st.toggleHold = null;
     io.disconnect();
     if (ro) ro.disconnect();
     if (mo) mo.disconnect();
     if (typed) cancelAnimationFrame(typed);
+    typed = 0;
     [pills.top, pills.bot].forEach(function (p) {
       if (p.wbGrow) p.wbGrow.cancel();
       if (p.wbMeasure) p.wbMeasure.parentNode.removeChild(p.wbMeasure);
@@ -657,6 +662,10 @@
       p.style.width = "";
       if (p.style.overflow) p.style.overflow = "";
     });
+    [wraps.top, wraps.bot].forEach(function (w) {
+      if (w.parentNode) w.parentNode.removeChild(w);
+    });
+    pills.top.onclick = pills.bot.onclick = null;
     scroller.removeEventListener("scroll", later);
     window.removeEventListener("resize", later);
     host.removeEventListener("click", onHostClick);
