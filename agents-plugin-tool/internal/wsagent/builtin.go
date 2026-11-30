@@ -140,12 +140,15 @@ func childSafeWSToolsFor(p Profile) []string {
 // read-only child's ws-mcp refuses the mutating ones (EnvPermissionLevel).
 // Listing is not authority: tickets.sage_stamp is also lead-only to a key, so a
 // child reaches it only with a lead-scoped key (a worker-role playbook.render
-// key), never its delegate-scoped agent key.
+// key), never its delegate-scoped agent key. worktree.acquire and
+// worktree.release let a child lease its own pooled checkout instead of a raw
+// git worktree add; they stay out of ChildSafeWSTools (a read-only Claude
+// child's --allowedTools) and the read-only ws-mcp refuses them.
 var AgentWSTools = agentWSTools()
 
 func agentWSTools() []string {
 	out := slices.Clone(workerWorkflowTools)
-	extra := append([]string{"agent.spawn", "agent.interrupt", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp"}, CodexReadWSTools...)
+	extra := append([]string{"agent.spawn", "agent.interrupt", "agent.list", "agent.tiers", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release"}, CodexReadWSTools...)
 	for _, name := range append(extra, ChildSafeWSTools...) {
 		if !slices.Contains(out, name) {
 			out = append(out, name)

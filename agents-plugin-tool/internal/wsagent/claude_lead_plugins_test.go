@@ -83,8 +83,9 @@ func TestClaudeLeadPluginArgsModes(t *testing.T) {
 				"--permission-mode": "plan", "--permission-prompt-tool": "stdio",
 				"--model": "opus", "--effort": "high", "--resume": "resume-id",
 				"--input-format": "stream-json", "--output-format": "stream-json",
-				// Every isolation mode removes the native subagent tool alone.
-				"--disallowedTools":           "Agent,Task",
+				// Every isolation mode removes the native subagent tool and
+				// Claude's own worktree tools alone.
+				"--disallowedTools":           "Agent,Task,EnterWorktree,ExitWorktree",
 				"--append-system-prompt-file": "/sess/instructions.md",
 			} {
 				if got, ok := flagValue(args, flag); !ok || got != value {

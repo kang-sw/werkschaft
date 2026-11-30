@@ -601,7 +601,7 @@ func TestReadOnlyAgentRefusesMutatingTools(t *testing.T) {
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
-	mutating := []string{"git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp"}
+	mutating := []string{"git.commit", "tickets.create_empty", "tickets.acquire", "tickets.release", "tickets.close", "tickets.move", "review.stamp", "tickets.sage_gate", "tickets.sage_stamp", "worktree.acquire", "worktree.release"}
 	servers := map[string]func(t *testing.T, level string) *Server{
 		"process env": func(t *testing.T, level string) *Server {
 			t.Setenv(wsagent.EnvPermissionLevel, level)

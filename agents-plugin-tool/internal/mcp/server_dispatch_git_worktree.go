@@ -172,11 +172,10 @@ func (s *Server) handleGitMerge(id json.RawMessage, args, meta map[string]any) r
 }
 
 func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, args map[string]any) response {
-	key, err := s.requireLeadSessionKey("worktree.acquire", args)
+	key, entry, err := s.requireWorktreeLeaseSessionKey("worktree.acquire", args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
-	entry, _ := s.lookupSession(key) // requireLeadSessionKey verified it exists and is lead
 	base, _ := args["base"].(string)
 	targetBranch, _ := args["target_branch"].(string)
 	if strings.TrimSpace(base) == "" {
@@ -204,12 +203,20 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 		return toolTextResponse(id, "", fmt.Errorf("worktree.acquire: %w", err))
 	}
 	worktreeTrash.maybeSweep(s.gitRunner(), entry.root, poolRV.Value)
+	// The worktree key never exceeds the caller's scope: a delegate's acquire
+	// mints a delegate key, so leasing a worktree cannot escalate to lead.
+	mintScope := entry.scope
 	result, err := acquireWorktreeWith(ctx, s.gitRunner(), s.environ(), entry.root, base, targetBranch, profile, poolRV.Value, key, func(mintPath string) (string, error) {
-		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: roleLead, parent: key})
+		resolved, err := s.resolveSession(sessionAccess{mode: sessionAccessMintIdentity, root: mintPath, scope: mintScope, parent: key})
 		return resolved.key, err
 	}, s.worktreeBusy, s.worktreeAcquireExecFence)
 	if err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	// Track the published lease in memory for the turn-done nudge; a failed
+	// admin-dir read only loses the nudge, never the acquire.
+	if adminDir, aerr := worktreeAdminDir(context.Background(), s.gitRunner(), result.Path); aerr == nil {
+		childWorktreeLeases.track(trackedWorktreeLease{Path: result.Path, AdminDir: adminDir, WorkerKey: result.WorkerKey, ParentKey: key, Conversation: s.conversation})
 	}
 	staleAfter, preservedLimit := worktreeNudgeThresholds(&resolver, key)
 	if nudge, err := poolNudge(context.Background(), s.gitRunner(), entry.root, result.Pool, staleAfter, preservedLimit, time.Now()); err != nil {
@@ -224,7 +231,7 @@ func (s *Server) handleWorktreeAcquire(ctx context.Context, id json.RawMessage, 
 }
 
 func (s *Server) handleWorktreeRelease(id json.RawMessage, args map[string]any) response {
-	key, err := s.requireLeadSessionKey("worktree.release", args)
+	key, callerEntry, err := s.requireWorktreeLeaseSessionKey("worktree.release", args)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
@@ -252,21 +259,21 @@ func (s *Server) handleWorktreeRelease(id json.RawMessage, args map[string]any) 
 		return staticProfileLookup(profiles, err)(name)
 	}
 	force, _ := args["force"].(bool)
+	topLevel := callerEntry.isTopLevelLead()
 	if force {
 		// force cleans another holder's worktree and cancels the turns of
 		// agents bound before it, so only a root lead session may use it.
-		if lead, ok := s.lookupSession(key); !ok || !lead.isTopLevelLead() {
+		if !topLevel {
 			return toolTextResponse(id, "", fmt.Errorf("worktree.release refuses force: only a root lead session (a lead key with no parent) may force a release; this key is a worker's or a child's. Nothing was changed. Release by identity, or ask the root lead"))
 		}
 	}
-	if lead, ok := s.lookupSession(key); ok {
-		worktreeTrash.maybeSweep(s.gitRunner(), lead.root, poolRV.Value)
-	}
-	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
+	worktreeTrash.maybeSweep(s.gitRunner(), callerEntry.root, poolRV.Value)
+	caller := &worktreeReleaseCaller{LeadKey: key, WorkerKey: workerKey, IsTopLevelLead: topLevel, IsAncestor: s.sessions.isAncestor, Force: force, CheckChildren: s.checkWorktreeBoundChildren, CheckExecJobs: s.checkWorktreeLiveExecJobs, FenceExec: s.worktreeExecFence, CheckNotice: s.checkWorktreeReleaseNotice, Released: s.notifyWorktreeReleased}
 	result, err := releaseWorktreeAs(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, lookup, caller)
 	if err != nil {
 		return toolTextResponse(id, "", err)
 	}
+	childWorktreeLeases.forget(result.Path)
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, nil)
 	}
@@ -312,6 +319,9 @@ func (s *Server) handleWorktreeRemove(id json.RawMessage, args map[string]any) r
 	result, err := removeWorktreeFenced(context.Background(), s.gitRunner(), s.environ(), path, poolRV.Value, staleAfter, time.Now(), lookup, s.worktreeExecFence, s.worktreeOccupancy, callerRoot)
 	if err != nil {
 		return toolTextResponse(id, "", err)
+	}
+	if result.Path != "" {
+		childWorktreeLeases.forget(result.Path)
 	}
 	if wantsJSON(args) {
 		return toolJSONResponse(id, result, nil)

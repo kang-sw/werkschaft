@@ -72,7 +72,7 @@ func TestLeadSpawnRunsUnderAHolder(t *testing.T) {
 	if spec.Argv[0] != fakeHarness("claude") || spec.Cwd != h.root || spec.Mode != "pipe" {
 		t.Fatalf("spawn = %+v", spec)
 	}
-	for flag, want := range map[string]string{"--permission-prompt-tool": "stdio", "--permission-mode": "plan", "--model": "opus", "--effort": "high", "--disallowedTools": "Agent,Task"} {
+	for flag, want := range map[string]string{"--permission-prompt-tool": "stdio", "--permission-mode": "plan", "--model": "opus", "--effort": "high", "--disallowedTools": "Agent,Task,EnterWorktree,ExitWorktree"} {
 		if got, ok := flagValue(spec.Argv, flag); !ok || got != want {
 			t.Fatalf("%s = %q (present %v), want %q: %v", flag, got, ok, want, spec.Argv)
 		}

@@ -186,6 +186,12 @@ naming a model.
 - An acquire result carries `nudge` entries → relay each to the user.
   Removing one (`ws/worktree.remove(path)`) is the
   user's call.
+- Spawned agents (not leaf or read-only) acquire and release pooled
+  worktrees themselves; nobody uses a raw `git worktree add` or the
+  harness's native worktree switch. A child's turn-done report lists
+  unreleased worktrees → reuse that child there, or release each with
+  `ws/worktree.release(path: <path>)`: the acquirer's parent
+  or any ancestor lead may release by path; `force` stays root-lead-only.
 
 #### Worktree profiles
 

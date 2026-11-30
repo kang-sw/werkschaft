@@ -959,7 +959,7 @@ func releaseHolderCheck(ctx context.Context, runner wsgit.Runner, target string,
 		return fmt.Errorf("worktree.release: %w", err)
 	}
 	if lease != nil && (lease.ParentKey != "" || lease.WorkerKey != "") {
-		if (lease.ParentKey != "" && lease.ParentKey == caller.LeadKey) || (lease.WorkerKey != "" && (lease.WorkerKey == caller.LeadKey || lease.WorkerKey == caller.WorkerKey)) {
+		if leaseHeldBy(*lease, caller) {
 			return nil
 		}
 		return fmt.Errorf("worktree.release refuses %s: it is leased to worker %s under lead %s (acquired %s), not to this caller; another session may have acquired it since you last held it. Nothing was changed. Re-check worktree.list against your own state. Cleaning up a worktree whose owner is gone: pass force: true, once you have confirmed that leaseholder is gone or agreed", target, lease.WorkerKey, lease.ParentKey, lease.AcquiredAt)
@@ -975,6 +975,27 @@ func releaseHolderCheck(ctx context.Context, runner wsgit.Runner, target string,
 		return fmt.Errorf("worktree.release refuses %s: it has no worktree lease, so its holder is unknown, and it has uncommitted changes or untracked files (%s) the release would discard. Nothing was changed. Commit or discard them. Cleaning up a worktree whose owner is gone: pass force: true, once you have confirmed that owner is gone or agreed", target, strings.Join(dirty, ", "))
 	}
 	return nil
+}
+
+// leaseHeldBy reports whether caller may release a worktree under lease by
+// identity: it is the lease's worker or parent, or an ancestor session of
+// the parent (a lead releasing what its spawned agent acquired, by path
+// alone). Naming the lease's worker key (the key argument) is enough only
+// for a root lead: any other caller, a parented lead-scoped worker included,
+// would otherwise release a sibling's worktree by knowing its key.
+func leaseHeldBy(lease worktreeLease, caller worktreeReleaseCaller) bool {
+	if caller.LeadKey != "" {
+		if lease.ParentKey == caller.LeadKey || lease.WorkerKey == caller.LeadKey {
+			return true
+		}
+	}
+	if caller.IsTopLevelLead && caller.WorkerKey != "" && lease.WorkerKey == caller.WorkerKey {
+		return true
+	}
+	if caller.IsAncestor != nil && caller.LeadKey != "" && lease.ParentKey != "" && caller.IsAncestor(caller.LeadKey, lease.ParentKey) {
+		return true
+	}
+	return false
 }
 
 // worktreeLegacyLabel is the profile an unmarked pooled worktree reports.
@@ -998,8 +1019,9 @@ func releaseWorktree(ctx context.Context, runner wsgit.Runner, env []string, wtP
 }
 
 // worktreeReleaseCaller is who asks worktree.release: the caller's session
-// key (a lead's, or the worker key an acquire minted, which is a lead key
-// too), the worker key it named (empty when it named a path), force, an
+// key (a lead's or a delegate's, or the worker key an acquire minted, which
+// has its acquirer's scope), the worker key it named (empty when it named a
+// path), its root-lead and ancestor tests (leaseHeldBy), force, an
 // optional daemon-wide bound-child check run under the per-worktree lock
 // (non-forced releases only), an optional running-exec-job check naming the
 // jobs to a non-forced release, an optional exec fence refusing any release
@@ -1008,8 +1030,15 @@ func releaseWorktree(ctx context.Context, runner wsgit.Runner, env []string, wtP
 // the bound agents (bindings) the notice receives, and an optional notice of
 // the completed release, whose lines join the result's warnings.
 type worktreeReleaseCaller struct {
-	LeadKey       string
-	WorkerKey     string
+	LeadKey   string
+	WorkerKey string
+	// IsTopLevelLead is the caller key's root-lead test; only a root lead may
+	// release by naming the lease's worker key (leaseHeldBy).
+	IsTopLevelLead bool
+	// IsAncestor, when set, reports whether candidate is an ancestor session
+	// of descendant (sessionStore.isAncestor), admitting a lead's release of
+	// a worktree its spawned agent leased.
+	IsAncestor    func(candidate, descendant string) bool
 	Force         bool
 	CheckChildren func(ctx context.Context, target string) error
 	// CheckExecJobs is the running-hosted-exec-job check, run next to
@@ -1401,8 +1430,9 @@ func (s *Server) checkWorktreeLiveExecJobs(target string) error {
 
 // releaseWorktreeAs is releaseWorktree on behalf of caller (nil: no lease
 // check). Without force it refuses, changing nothing, a worktree leased to
-// anyone but the caller (its session key is the lease's parent_key or
-// worker_key, or the worker key it named is the lease's worker_key), and a
+// anyone but the caller (leaseHeldBy: its session key is the lease's
+// parent_key or worker_key or an ancestor of the parent_key, or a root lead
+// named the lease's worker_key), and a
 // dirty worktree with no lease, whose holder is unknown. A pool worktree is
 // reused once released, so a release from stale state would otherwise wipe
 // the next holder's work. A per-worktree release lock reserves the target

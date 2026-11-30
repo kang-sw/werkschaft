@@ -468,6 +468,9 @@ func (r *Runner) deliver(id string) {
 	if parent == nil {
 		return
 	}
+	// Read before either loop step: the last handed report carries the
+	// child's unreleased-worktree block, current as of this delivery.
+	nudge := r.worktreeNudge(rec)
 	child.do(func() {
 		if child.closed {
 			return
@@ -487,10 +490,13 @@ func (r *Runner) deliver(id string) {
 				return
 			}
 			st := child.state()
-			for _, rep := range taken {
+			for i, rep := range taken {
 				text, ok := texts[rep.ID]
 				if !ok {
 					text = ReportText(TurnReport{Parent: *rec.Parent, Child: st, Result: rep.Result})
+				}
+				if i == len(taken)-1 {
+					text += nudge
 				}
 				parent.takeReport(text)
 			}
@@ -1089,8 +1095,13 @@ func (c *conv) parentWaitTakes(mark uint64) bool {
 
 // ReportText is a settled turn's report as its parent reads it (a lead's
 // completion mail, a Pi worker's steered message or turn): a head naming
-// the child and how its turn ended, then its final assistant message.
+// the child and how its turn ended, then its final assistant message, then
+// any unreleased-worktree block (TurnReport.WorktreeNudge).
 func ReportText(rep TurnReport) string {
+	return reportBody(rep) + rep.WorktreeNudge
+}
+
+func reportBody(rep TurnReport) string {
 	if rep.Text != "" {
 		return rep.Text
 	}

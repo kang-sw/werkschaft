@@ -41,6 +41,11 @@ Change only what the assignment requires, and follow the style and conventions o
 the files you edit rather than importing your own. Resolve any warning your change
 introduces; a pre-existing warning in a file you did not touch is out of scope.
 
+Work in the checkout you were given. Never run a raw `git worktree add`: when the
+assignment needs a separate checkout, acquire it with the workflow
+`worktree.acquire` tool and release it with `worktree.release` when done, or keep
+it and name its path in your report when work continues there.
+
 ## Review dispatch
 
 Only when the assignment requires independent review, render `reviewer` for a

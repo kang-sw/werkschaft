@@ -237,7 +237,7 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 	// as a merge stop naming the holding worktree — never remove, switch, or
 	// force it. This runs once here and not inside checkWorktree, whose
 	// post-switch pass could only ever match the session root itself.
-	var sourceWorktree string
+	var sourceCheckouts []worktreeEntry
 	checkTargetHeld := func() {
 		entries, err := listWorktrees(ctx, runner, root)
 		if err != nil {
@@ -249,8 +249,8 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 			sessionRoot = filepath.Clean(root)
 		}
 		for _, e := range entries {
-			if e.Branch == "refs/heads/"+branch && filepath.Clean(e.Path) != sessionRoot && !e.Prunable && underAnyPool(poolRoots, e.Path) {
-				sourceWorktree = e.Path
+			if e.Branch == "refs/heads/"+branch && filepath.Clean(e.Path) != sessionRoot {
+				sourceCheckouts = append(sourceCheckouts, e)
 			}
 			if e.Branch != "refs/heads/"+mergeRoot || filepath.Clean(e.Path) == sessionRoot {
 				continue
@@ -398,16 +398,11 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 			Resolution:     "Verify these leftover changes belong on the target branch; commit, stash, or move them as needed.",
 		})
 	}
-	if sourceWorktree != "" {
-		if lease, leaseErr := readWorktreeLease(ctx, runner, sourceWorktree); leaseErr == nil && lease != nil {
-			result.Diagnostics = append(result.Diagnostics, implMergeDiagnostic{
-				Code:           "worktree_release",
-				Classification: "advisory",
-				Reason:         fmt.Sprintf("Merged branch %q is checked out in leased worktree %q.", branch, sourceWorktree),
-				Resolution:     fmt.Sprintf("Call worktree.release for %q using the key bound to that worktree now that the branch is merged.", sourceWorktree),
-			})
-		}
-	}
+	// Name every other checkout of the merged branch, before the generic
+	// promotion's early return. Never releases or prunes anything.
+	advisory, releaseDiagnostics := sourceCheckoutAdvisory(ctx, runner, branch, sourceCheckouts, poolRoots)
+	result.Advisory = advisory
+	result.Diagnostics = append(result.Diagnostics, releaseDiagnostics...)
 	if !isImpl && !strings.HasPrefix(branch, "goal/") {
 		// Generic promotion (develop -> main) carries no size warnings: they
 		// were already given at each impl/goal unit merge it contains.
@@ -432,6 +427,51 @@ func mergeImplBranch(ctx context.Context, root string, runner wsgit.Runner, bran
 		result.BranchDeleted = true
 	}
 	return result, nil
+}
+
+// sourceCheckoutAdvisory describes, after a landed merge, each other worktree
+// that still has the merged branch checked out: a pooled one by path and
+// lease holder with conditional release guidance (and the worktree_release
+// diagnostic when leased), an unleased pooled one by path, a prunable record
+// as a stale record for git worktree prune, and an out-of-pool checkout as
+// fact only. It returns "" when no other checkout holds the branch.
+func sourceCheckoutAdvisory(ctx context.Context, runner wsgit.Runner, branch string, checkouts []worktreeEntry, poolRoots []string) (string, []implMergeDiagnostic) {
+	var notes []string
+	var diagnostics []implMergeDiagnostic
+	for _, e := range checkouts {
+		path := e.Path
+		switch {
+		case e.Prunable:
+			notes = append(notes, fmt.Sprintf("Merged branch %q is still recorded as checked out at %q, a stale prunable worktree record whose directory is gone; run git worktree prune to clear it.", branch, path))
+		case underAnyPool(poolRoots, path):
+			lease, leaseErr := readWorktreeLease(ctx, runner, path)
+			switch {
+			case leaseErr != nil:
+				notes = append(notes, fmt.Sprintf("Merged branch %q is still checked out in pooled worktree %q, whose lease could not be read (%v); check worktree.list, and release it with worktree.release if its work is done.", branch, path, leaseErr))
+			case lease != nil && (lease.WorkerKey != "" || lease.ParentKey != ""):
+				notes = append(notes, fmt.Sprintf("Merged branch %q is still checked out in pooled worktree %q, leased to worker %s (acquired by %s); release it with worktree.release if its work is done.", branch, path, leaseField(lease.WorkerKey), leaseField(lease.ParentKey)))
+				diagnostics = append(diagnostics, implMergeDiagnostic{
+					Code:           "worktree_release",
+					Classification: "advisory",
+					Reason:         fmt.Sprintf("Merged branch %q is checked out in leased worktree %q.", branch, path),
+					Resolution:     fmt.Sprintf("Call worktree.release for %q using the key bound to that worktree now that the branch is merged.", path),
+				})
+			default:
+				notes = append(notes, fmt.Sprintf("Merged branch %q is still checked out in pooled worktree %q, which records no worktree lease; release it with worktree.release if it is no longer needed.", branch, path))
+			}
+		default:
+			notes = append(notes, fmt.Sprintf("Merged branch %q is checked out outside the worktree pool at %q.", branch, path))
+		}
+	}
+	return strings.Join(notes, " "), diagnostics
+}
+
+// leaseField renders a lease holder field, naming an empty one.
+func leaseField(key string) string {
+	if key == "" {
+		return "(none)"
+	}
+	return key
 }
 
 // indexBlocksMerge classifies `git status --porcelain=v1` output for the merge

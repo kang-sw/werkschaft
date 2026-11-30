@@ -269,6 +269,13 @@ type Options struct {
 	// this daemon's exit cut off. Closing the conversation reports nothing.
 	// It runs on the conversation's loop and must not block on the runner.
 	Report func(TurnReport)
+	// WorktreeNudge, when not nil, returns the block a spawned child's
+	// turn-done report appends naming the pooled worktrees the child (ws
+	// session key wsKey, reply-id replyID) acquired and still holds, "" when
+	// none (mcp.ChildWorktreeNudge). It never releases one. It must answer
+	// from memory when the child holds no tracked lease: it runs on every
+	// reported turn.
+	WorktreeNudge func(wsKey, replyID string) string
 	// OnCompanionTurnEnd, when not nil, is called when a companion-role
 	// conversation's turn settles (normal turn end, start failure, or
 	// process-loss turn failure). Must not block on the runner.

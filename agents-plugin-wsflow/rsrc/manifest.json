@@ -6,7 +6,7 @@
     "code-review-lite/code-review-lite.md": "4937f1c1e521d27305ed093a1da2181c9cf01ea1f56d32c268e3a89bd01af770",
     "code-review-test/code-review-test.md": "98da21a1baee8423d1d02d35b6e3eba73c11854f7255683f437a0ecdb6ecf87c",
     "code-reviewer.md": "85eaf17f8486509c8f2073dc25e042e73282e275b0aaf38ee4072bf1932ca3e0",
-    "delegate-implementer/delegate-implementer.md": "5c27c663530bb733f710fd6fc34b3cdc0751838be154b50b2cdd16a38c9c3ab8",
+    "delegate-implementer/delegate-implementer.md": "f899a0c44d78a4e9cc788c549a7605de0a369f953923c5585149119be1b93bd7",
     "delegate-report.md": "5e65dbae4e07b002152cdd16829dee616652a561c9df82e57ab6ae2c4c0e1f00",
     "delegate-sample/delegate-sample.md": "b727304ac2039a36ed742d9867de4885602abdc2014a2732e25ede64d3c14b9d",
     "executor-wrapup.md": "c4e5a8db074933e89bbdff8fd1162bd45c9650dbe075f7b602189ab7ec1342d5",
@@ -31,7 +31,7 @@
     "lead-use-mailbox/arm-the-wait.md": "f47a20a40dc9bc072bac056d843d3deb9e2ee36ccce228e1a9994c1bc4d0a618",
     "lead-use-mailbox/lead-use-mailbox.md": "f8ce356a3f8173520a6866b2d85fd2a1dcda418040447838a78e8071b22450a6",
     "lead-workflow-manual/command-syntax.md": "0c7d0acb56260b0ff1ae8df4e8123d89c925f25782f612fadc29176003a5a331",
-    "lead-workflow-manual/lead-workflow-manual.md": "800d3b35ac18a9ce80d48ba4f1ea6b6e883bab7406ebfcf3b0e2beb5edb9cb59",
+    "lead-workflow-manual/lead-workflow-manual.md": "bd12feaabd9621f4662c0de8a9b376f388a234c690483697e9de14f475c99abd",
     "lead-workflow-manual/native-spawn-binding.claude.md": "fc7258226abd15ad2baef2ef8a361f6777d8390868a595853f61812def0cf310",
     "lead-workflow-manual/native-spawn-binding.codex.md": "ea1977984de016a95df292c3384e93982aa67b12bbd5e8850c7ed792acbdf284",
     "lead-workflow-manual/native-spawn-binding.md": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
@@ -46,7 +46,7 @@
     "sample-playbook/sample-playbook.md": "f813e57e9c3af21a911072c992f19afa7e8fd63b085d7527c315665543762673",
     "ship-config/ship-config.md": "174f0bb41025ab84bc91e50a72f8d44b7b27f36b14c98dc643738fc5a0004422",
     "ship-handler/ship-handler.md": "0ac32bbfd9828bcb612a4a43409ca627615949b82ee69dc7b3732eff0dfa9555",
-    "subagent-rules.md": "4e55f61ded71e914b85bc83ff16c9d7644798ff2fa3267f356d804f07d00f4df",
+    "subagent-rules.md": "2875b72bc86a42a456e2fe4158314392492b51d88f613313173c1f2cdbc8f8bd",
     "ticket-batch-selector/ticket-batch-selector.md": "24c7781e6426e42f81f47be62e05c23fe6fd44299c016389a9495e58ab7f29b1",
     "ticket-classifier/ticket-classifier.md": "1bbc132d88b7348b2332e3750bd6da406697d90cad9fb9acc5f789a7cdfd23c5",
     "ticket-fact-populator/ticket-fact-populator.md": "cf3288402ab6b079bea9e6a7ed1f6820a65cde8df27d82d3a77e22649a013fd6",
@@ -61,6 +61,6 @@
     "tracker-hooks/tracker-hooks.md": "40c8ad62f3340bf0b9935baa5f9d8f8822c0bcd49d34b15627ac947d769fcf0c",
     "tracker/tracker.md": "5860dae79f27761fb517b809e646f53262f632055580389ce52cf394f51f5150",
     "whiteboard/whiteboard.md": "5966f0364e96fc90af4603f4068749ec02b15267962f28bd0ca2b9bc20e5bf30",
-    "worker-stop-protocol.md": "2edde9d427fb8e65dc526dde0d20b4971a395cf1d0199050b3634805a8c835c1"
+    "worker-stop-protocol.md": "64fcd0e9fff4d66edb0ed6cb6c8eea8620abc3b2f266e89e6089cf34165e4070"
   }
 }
