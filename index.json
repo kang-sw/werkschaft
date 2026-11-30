@@ -470,6 +470,9 @@
     },
     "261130-bug-dev-py-daemon-rerun-detached-stdout-eof-hang": {
       "registered_at": "2026-11-29T22:56:29Z"
+    },
+    "261130-feat-ws-companion-three-tier-activation": {
+      "registered_at": "2026-11-30T00:42:56Z"
     }
   }
 }
