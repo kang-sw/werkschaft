@@ -29,88 +29,6 @@
     "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg",
     "leftFoot", "rightFoot", "leftToes", "rightToes"
   ];
-  const VRM_TEXTURE_SLOTS = Object.freeze([
-    "map", "shadeMultiplyTexture", "shadingShiftTexture",
-    "rimMultiplyTexture", "emissiveMap", "normalMap", "matcapTexture",
-    "roughnessMap", "metalnessMap"
-  ]);
-
-  // One-time load normalization for the docked rail companion stage:
-  // 1. Hide MToon back-face outline sub-materials (isOutline) so Three.js
-  //    projectObject skips their draw calls cleanly (avoids sub-pixel dot/speckle
-  //    collapse in the ~200-240px rail slot while preserving deepDispose).
-  // 2. Enable hardware MSAA alphaToCoverage on alpha-cutout (MASK) materials.
-  // 3. Normalize 2D textures once (anisotropy <= 4, WebGL2 linear mipmap minFilter).
-  function normalizeDockedVrmMaterials(THREE, root, renderer) {
-    const stats = { outlinesHidden: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
-    if (!root || typeof root.traverse !== "function") return stats;
-    const caps = renderer?.capabilities || null;
-    const isWebGL2 = !!caps?.isWebGL2;
-    const rawMaxAniso = typeof caps?.getMaxAnisotropy === "function" ? caps.getMaxAnisotropy() : 1;
-    const targetAniso = Math.min(4, Math.max(1, Number.isFinite(rawMaxAniso) ? rawMaxAniso : 1));
-    const mipFilter = THREE?.LinearMipmapLinearFilter;
-    const seenMats = new Set();
-    const seenTextures = new Set();
-
-    const processMat = mat => {
-      if (!mat || seenMats.has(mat)) return;
-      seenMats.add(mat);
-      if (mat.isOutline) {
-        if (mat.visible !== false) {
-          mat.visible = false;
-          stats.outlinesHidden++;
-        }
-        return;
-      }
-      if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {
-        if (!mat.alphaToCoverage) {
-          mat.alphaToCoverage = true;
-          mat.needsUpdate = true;
-          stats.alphaToCoverageEnabled++;
-        }
-      }
-      for (let i = 0; i < VRM_TEXTURE_SLOTS.length; i++) {
-        const tex = mat[VRM_TEXTURE_SLOTS[i]];
-        if (!tex || seenTextures.has(tex)) continue;
-        seenTextures.add(tex);
-        if (tex.isCompressedTexture || tex.isVideoTexture || tex.isRenderTargetTexture ||
-            tex.isDepthTexture || tex.isCubeTexture || tex.isData3DTexture || tex.isDataArrayTexture) {
-          continue;
-        }
-        let changed = false;
-        const curAniso = Number.isFinite(tex.anisotropy) ? tex.anisotropy : 1;
-        if (curAniso !== targetAniso) {
-          tex.anisotropy = targetAniso;
-          changed = true;
-        }
-        if (isWebGL2 && !tex.isDataTexture && mipFilter !== undefined) {
-          if (tex.minFilter !== mipFilter) {
-            tex.minFilter = mipFilter;
-            changed = true;
-          }
-          if (tex.generateMipmaps !== true) {
-            tex.generateMipmaps = true;
-            changed = true;
-          }
-        }
-        if (changed) {
-          tex.needsUpdate = true;
-          stats.texturesNormalized++;
-        }
-      }
-    };
-
-    root.traverse(obj => {
-      if (!obj || !obj.material) return;
-      if (Array.isArray(obj.material)) {
-        for (let i = 0; i < obj.material.length; i++) processMat(obj.material[i]);
-      } else {
-        processMat(obj.material);
-      }
-    });
-    return stats;
-  }
-
   // Relaxed lowered-arm bust stand with gentle chest/spine/shoulder breathing.
   // Normalized VRM 1.0 axes (+X character-left, +Y up, +Z forward):
   //   leftUpperArm Z < 0 lowers arm naturally along the side;
@@ -389,6 +307,7 @@
     let vrmBasePos = { x: 0, y: 0, z: 0 }, vrmBaseRot = { x: 0, y: 0, z: 0 };
     const smoothedLook = { yaw: 0, pitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     const boneRotations = new Map();
+    let clipFollowQ, clipFollowEuler;
     let phoneGaze = null;
     let keyboardReach = null, avatarSinkY = 0, deskArmLock = null;
     let bustAnchors = null;
@@ -565,7 +484,7 @@
 
       deps.disposeVrmOnly();
       loaded.scene.traverse(obj => { obj.frustumCulled = false; });
-      materialStats = normalizeDockedVrmMaterials(THREE, loaded.scene, S.renderer);
+      materialStats = C.vrmStudio.normalizeDockedVrmMaterials(THREE, loaded.scene, S.renderer);
       vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
       vrmBaseRot = { x: loaded.scene.rotation?.x || 0, y: loaded.scene.rotation?.y || 0, z: loaded.scene.rotation?.z || 0 };
       S.scene.add(loaded.scene);
@@ -724,10 +643,41 @@
       node.rotation.set(cx, cy, cz, "XYZ");
     }
 
+    function followPose(targets, dt, rotations) {
+      const alpha = 1 - Math.exp(-8.5 * dt);
+      const sign = isVrm0 && !rotations ? -1 : 1;
+      for (const boneName of rotations ? rotations.keys() : POSE_BONES) {
+        const node = S.vrm.humanoid?.getNormalizedBoneNode(boneName);
+        if (!node) continue;
+        let rawTarget = targets?.[boneName] || ZERO_EULER;
+        if (rotations) {
+          const THREE = S.runtime.THREE;
+          clipFollowQ ||= new THREE.Quaternion();
+          clipFollowEuler ||= new THREE.Euler();
+          clipFollowEuler.setFromQuaternion(clipFollowQ.fromArray(rotations.get(boneName)), "XYZ");
+          rawTarget = [clipFollowEuler.x, clipFollowEuler.y, clipFollowEuler.z];
+        }
+        const tx = sign * (Number.isFinite(rawTarget[0]) ? rawTarget[0] : 0);
+        const ty = Number.isFinite(rawTarget[1]) ? rawTarget[1] : 0;
+        const tz = sign * (Number.isFinite(rawTarget[2]) ? rawTarget[2] : 0);
+        let cur = boneRotations.get(boneName);
+        if (!cur) {
+          cur = [tx, ty, tz];
+          boneRotations.set(boneName, cur);
+        } else {
+          cur[0] += (tx - cur[0]) * alpha;
+          cur[1] += (ty - cur[1]) * alpha;
+          cur[2] += (tz - cur[2]) * alpha;
+        }
+        node.rotation.set(cur[0], cur[1], cur[2], "XYZ");
+      }
+    }
+
     function updatePoseAndLook(dt, currentGaze, physics, extra) {
       if (!S.vrm || !S.runtime) return null;
       const { THREE } = S.runtime;
       S.elapsed += dt;
+      S.clipBase = null;
 
       if (S.coLead) {
         const domRid = deps.readDocRid();
@@ -803,60 +753,50 @@
           S.exprCtrl.setClipTargets(null);
         }
 
-        const lerpAlpha = 1 - Math.exp(-8.5 * dt);
-        // Inline VRM 0.x conjugation ([-x, y, -z]) so the 45-bone loop allocates nothing.
-        const conjSign = isVrm0 ? -1 : 1;
-        for (const boneName of POSE_BONES) {
-          const node = S.vrm.humanoid?.getNormalizedBoneNode(boneName);
-          if (!node) continue;
-          const rawTarget = targets[boneName] || ZERO_EULER;
-          const tx = conjSign * (Number.isFinite(rawTarget[0]) ? rawTarget[0] : 0);
-          const ty = Number.isFinite(rawTarget[1]) ? rawTarget[1] : 0;
-          const tz = conjSign * (Number.isFinite(rawTarget[2]) ? rawTarget[2] : 0);
-          let cur = boneRotations.get(boneName);
-          if (!cur) {
-            cur = [tx, ty, tz];
-            boneRotations.set(boneName, cur);
-          } else {
-            cur[0] += (tx - cur[0]) * lerpAlpha;
-            cur[1] += (ty - cur[1]) * lerpAlpha;
-            cur[2] += (tz - cur[2]) * lerpAlpha;
+        const afterPose = () => {
+          if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
+            keyboardReach?.(S.coLead, avatarSinkY, coState.keyboardW);
           }
-          node.rotation.set(cur[0], cur[1], cur[2], "XYZ");
-        }
-        if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
-          keyboardReach?.(S.coLead, avatarSinkY, coState.keyboardW);
-        }
-        // Rail-alert peek: pin both hands on the keys while the spine leans.
-        const br = coState?.breakout;
-        const deskLockW = br?.reason === "rail-alert" && !steppedClip && !coState.swapActive && !coState.dizzyActive &&
-          coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
-        if (deskLockW > 0.002) {
-          deskArmLock ||= createDeskArmLock(THREE, S.vrm.humanoid);
-          deskArmLock.apply(deskLockW);
-        } else {
-          deskArmLock?.reset();
-        }
-        // Phone-typing right arm: world-space quaternion IK over the FK pose.
-        S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
+          // Rail-alert peek: pin both hands on the keys while the spine leans.
+          const br = coState?.breakout;
+          const deskLockW = br?.reason === "rail-alert" && !steppedClip && !coState.swapActive && !coState.dizzyActive &&
+            coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
+          if (deskLockW > 0.002) {
+            deskArmLock ||= createDeskArmLock(THREE, S.vrm.humanoid);
+            deskArmLock.apply(deskLockW);
+          } else {
+            deskArmLock?.reset();
+          }
+          // Phone-typing right arm: world-space quaternion IK over the FK pose.
+          S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
-        // Clean gesture extension seam: invokes a registered gesture handler when present.
-        const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
-        if (gestureHandler) {
-          const ctx = {
-            vrm: S.vrm,
-            THREE,
-            isVrm0,
-            dt,
-            elapsed: S.elapsed,
-            progress: Number.isFinite(extra?.progress) ? extra.progress : 0,
-            expression: S.activeExpression,
-            physics,
-            extra,
-            setBoneEuler
+            const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
+          if (gestureHandler) {
+            const ctx = {
+              vrm: S.vrm,
+              THREE,
+              isVrm0,
+              dt,
+              elapsed: S.elapsed,
+              progress: Number.isFinite(extra?.progress) ? extra.progress : 0,
+              expression: S.activeExpression,
+              physics,
+              extra,
+              setBoneEuler
+            };
+            if (typeof gestureHandler === "function") gestureHandler(ctx);
+            else gestureHandler.update(ctx);
+          }
+        };
+        if (S.clipRt?.mixerEngine?.() && C.createClipRig) {
+          S.clipBase = {
+            targets, afterPose,
+            follow: bones => followPose(null, dt, bones),
+            fallback() { followPose(targets, dt); afterPose(); }
           };
-          if (typeof gestureHandler === "function") gestureHandler(ctx);
-          else gestureHandler.update(ctx);
+        } else {
+          followPose(targets, dt);
+          afterPose();
         }
       }
 
@@ -927,6 +867,6 @@
     ZERO_EULER,
     computeStandTargets,
     computeHeadCrown,
-    normalizeDockedVrmMaterials
+    normalizeDockedVrmMaterials: (...args) => C.vrmStudio.normalizeDockedVrmMaterials(...args)
   };
 })(window.WsCompanion);

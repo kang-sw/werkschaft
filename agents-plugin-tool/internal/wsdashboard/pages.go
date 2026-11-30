@@ -175,6 +175,8 @@ var companionScriptFiles = []string{
 	"dashboard-companion-vrm-ik.js",
 	"dashboard-companion-vrm-clip.js",
 	"dashboard-companion-clip-v2.js",
+	"dashboard-companion-vrm-clip-solvers.js",
+	"dashboard-companion-vrm-clip-rig.js",
 	"dashboard-companion-vrm-phone-tap.js",
 	"dashboard-companion-vrm-colead.js",
 	"dashboard-companion-vrm-speech.js",

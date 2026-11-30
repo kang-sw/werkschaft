@@ -62,6 +62,8 @@
   function vrmVocabulary(pack) {
     const gestures = Object.create(null);
     for (const key of Object.keys(BUILTIN_VRM_GESTURES)) gestures[key] = {};
+    for (const key of C.clipV2?.motionKeys || []) gestures[key] = {};
+    for (const key of Object.keys(C.clipV2?.catalog(pack?.manifest).actions || {})) gestures[key] = {};
     for (const key of vrmGestures.keys()) gestures[key] = {};
     if (pack?.animations && typeof pack.animations === "object") {
       for (const key of Object.keys(pack.animations)) gestures[key] = {};
@@ -117,6 +119,7 @@
       this.currentState = "idle";
       this.coLeadOverlay = null;
       this.clipTargets = null;
+      this.clipReflexes = null;
       this.speechSample = null;
       this.speechBlink = C.vrmSpeech?.createSpeechBlinkModulator?.() || null;
       this.lastVisemeAttenuation = 1;
@@ -133,6 +136,10 @@
 
     setClipTargets(map) {
       this.clipTargets = map && typeof map === "object" ? map : null;
+    }
+
+    setClipReflexes(reflexes) {
+      this.clipReflexes = reflexes;
     }
 
     setSpeechSample(sample, mouthOnly = false) {
@@ -234,7 +241,9 @@
       // A yawn drives its own eye close, so auto-blink stays out of it.
       const yawnOverride = overlay?.mode === "yawn";
       const explicitBlink = sleepyOverride || actionOverride || yawnOverride || overlay?.mode === "dizzy" || overlay?.mode === "dizzy-shake";
-      const allowBlink = !explicitBlink && (!BLINK_SUPPRESSED.has(this.currentState) || !!overlay?.allowBlink);
+      const blink = this.clipReflexes?.get("blink");
+      const allowBlink = blink === "on" || blink !== "off" && !explicitBlink &&
+        (!BLINK_SUPPRESSED.has(this.currentState) || !!overlay?.allowBlink);
       let blinkPulse = 0;
       let autoBlink = 0;
       if (allowBlink) {
@@ -477,7 +486,8 @@
       if (this.clipTargets) {
         for (const [k, val] of Object.entries(this.clipTargets)) {
           const candidates = C.own(overridePresetAliases, k) || [k];
-          const resolved = this.has(k) ? k : this.resolveAlias(...candidates);
+          const mapped = C.own(this.expressionMap, k);
+          const resolved = this.resolveAlias(mapped, k, ...candidates);
           if (resolved && Number.isFinite(val)) setTarget(resolved, val);
         }
       }
@@ -493,7 +503,7 @@
           targets,
           keys: { blink: kBlink, blinkLeft: kBlinkLeft, blinkRight: kBlinkRight, happy: kHappy, surprised: kSurprised, sad: kSad },
           visemeKeys,
-          sample: this.speechSample,
+          sample: this.clipReflexes?.get("lipsync") === "off" ? null : this.speechSample,
           blinkModulator: this.speechMouthOnly ? null : this.speechBlink
         });
         this.lastVisemeAttenuation = speechRes.attenuation;

@@ -49,7 +49,8 @@
 
   function makeVrmRig(pack, options = {}) {
     const loadCancel = new AbortController();
-    const clipRt = typeof C.vrmClip?.createPackClipRuntime === "function" ? C.vrmClip.createPackClipRuntime(pack, loadCancel.signal) : null;
+    const clipRt = C.clipV2?.createRuntime(pack, loadCancel.signal) || C.vrmClip?.createPackClipRuntime(pack, loadCancel.signal) || null;
+    let clipRig, clipContext;
     const exprCtrl = new VrmExpressionController(pack?.expressionMap);
     const silentSample = C.vrmSpeech?.SILENT_SAMPLE || { aa: 0, ih: 0, ou: 0, ee: 0, oh: 0, speaking: false, boundary: "" };
 
@@ -166,6 +167,8 @@
 
     function disposeVrmOnly() {
       setScrollBounce(0);
+      clipRig?.dispose();
+      clipRig = null;
       springSnapshots.length = 0;
       avatar.disposeVrmState();
       // Unparent the CI pin first so deepDispose never frees its GPU resources.
@@ -248,6 +251,79 @@
       }
     }
 
+    function renderClip(dt, kick, coState, extra, velocity) {
+      const engine = clipRt?.mixerEngine?.();
+      if (!S.clipBase || !engine || !C.createClipRig) return false;
+      const { THREE } = S.runtime;
+      const look = S.vrm.lookAt;
+      clipContext = { dt, kick, coState };
+      clipRig ||= C.createClipRig(engine, {
+        THREE, vrm: S.vrm, scene: S.scene, camera: S.camera, lookTarget: S.lookTarget,
+        getProps: () => S.coLead?.getPropObjects?.(),
+        propPoint: (id, anchor) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor),
+        framing: avatar.getCameraFraming,
+        pose: bones => S.clipBase.follow(bones),
+        afterPose() {
+          S.clipBase.afterPose();
+          S.coLead?.syncPhoneToHand?.(S.palmSampler);
+        },
+        expressions(amounts, reflexes) {
+          exprCtrl.setClipTargets(amounts.size ? Object.fromEntries(amounts) : null);
+          exprCtrl.setClipReflexes(reflexes);
+          sampleSpeechDriver(clipContext.dt);
+          exprCtrl.update(clipContext.dt);
+        },
+        spring(step) {
+          const lookAt = S.vrm.lookAt;
+          const auto = lookAt?.autoUpdate;
+          if (lookAt) lookAt.autoUpdate = false;
+          try {
+            if (step.state === "off") {
+              S.vrm.humanoid?.update?.();
+              S.vrm.nodeConstraintManager?.update?.();
+              S.vrm.expressionManager?.update?.();
+            } else updateVrm(step.dt, clipContext.kick);
+          } finally { if (lookAt) lookAt.autoUpdate = auto; }
+        },
+        eyes(target, weight) {
+          const native = !target && clipContext.coState?.phoneHoldW > 0.01;
+          if (native) avatar.aimAtPhone(clipContext.coState.phoneGazeW);
+          if (!S.vrm.lookAt?.autoUpdate) return;
+          S.vrm.humanoid?.getRawBoneNode?.("head")?.updateWorldMatrix(true, false);
+          S.lookTarget?.updateMatrixWorld(true);
+          S.vrm.lookAt.update(clipContext.dt);
+        },
+        convergence(target, ownsPhone) {
+          if (ownsPhone && target) avatar.convergePhoneEyes(1);
+          else if (!target && clipContext.coState?.phoneHoldW > 0.01) avatar.convergePhoneEyes(clipContext.coState.phoneGazeW);
+          S.vrm.lookAt?.applier?.expressions?.update();
+        },
+        eyeSmile: () => exprCtrl.applyEyeSmile()
+      });
+      try {
+        clipRig.frame(inputs => clipRt.frame(dt, inputs, {
+          onMark: options.onClipMark, legacy: { resolveFingers: C.vrmIk?.resolveFingerSpec }
+        }), {
+          targets: S.clipBase.targets, total: S.elapsed, dt,
+          signals: {
+            "mood.energy": Number.isFinite(coState?.mood?.energy) ? coState.mood.energy : 0,
+            "speech.amp": lastSpeechSample.amp || 0,
+            "speech.env": lastSpeechSample.envelope || 0,
+            "rail.vel": velocity,
+            "rail.vel.smooth": extra?.railVelocitySmooth || velocity,
+            "working.weight": coState?.keyboardW || 0
+          }
+        });
+        return true;
+      } catch (error) {
+        options.onClipError?.(error);
+        clipRt.stop(true);
+        S.clipBase.fallback();
+        if (look) look.target = S.lookTarget;
+        return false;
+      }
+    }
+
     function setScrollBounce(next) {
       if (next === S.scrollBounceY) return;
       if (S.vrm?.scene) S.vrm.scene.position.y += next - S.scrollBounceY;
@@ -266,28 +342,31 @@
       const previousBounce = S.scrollBounceY;
       setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
-      const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
-      const held = syncPhone && coState?.phoneHoldW > 0.01;
-      if (held) S.coLead.syncPhoneToHand(S.palmSampler);
-      const look = S.vrm.lookAt;
-      const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
-      sampleSpeechDriver(clampedDt);
-      exprCtrl.update(clampedDt);
-      if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
-        // VRM.update transfers the posed normalized bones to the raw rig. LookAt
-        // reads the raw head matrix, so flush it before evaluating the new target.
-        look.autoUpdate = false;
-        try { updateVrm(clampedDt, kick); } finally { look.autoUpdate = true; }
-        rawHead.updateWorldMatrix(true, false);
-        S.lookTarget.updateMatrixWorld(true);
-        look.update(clampedDt);
-        avatar.convergePhoneEyes(coState.phoneGazeW);
-        look.applier?.expressions?.update();
-      } else {
-        updateVrm(clampedDt, kick);
+      if (!renderClip(clampedDt, kick, coState, extra, velocity)) {
+        exprCtrl.setClipReflexes(null);
+        const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
+        const held = syncPhone && coState?.phoneHoldW > 0.01;
+        if (held) S.coLead.syncPhoneToHand(S.palmSampler);
+        const look = S.vrm.lookAt;
+        const rawHead = held && look?.autoUpdate && S.vrm.humanoid?.getRawBoneNode?.("head");
+        sampleSpeechDriver(clampedDt);
+        exprCtrl.update(clampedDt);
+        if (rawHead && avatar.aimAtPhone(coState.phoneGazeW)) {
+          // VRM.update transfers the posed normalized bones to the raw rig. LookAt
+          // reads the raw head matrix, so flush it before evaluating the new target.
+          look.autoUpdate = false;
+          try { updateVrm(clampedDt, kick); } finally { look.autoUpdate = true; }
+          rawHead.updateWorldMatrix(true, false);
+          S.lookTarget.updateMatrixWorld(true);
+          look.update(clampedDt);
+          avatar.convergePhoneEyes(coState.phoneGazeW);
+          look.applier?.expressions?.update();
+        } else {
+          updateVrm(clampedDt, kick);
+        }
+        exprCtrl.applyEyeSmile();
+        if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       }
-      exprCtrl.applyEyeSmile();
-      if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       const bounce = C.clamp(-velocity * 0.002 - acceleration * 0.0025, -0.003, 0.003);
       setScrollBounce(bounce);
       if (bounce !== previousBounce) vp.invalidateBounds();
@@ -493,6 +572,7 @@
         loadAndParse(true);
       }, sig);
 
+      clipRt?.warm?.();
       await loadAndParse(false);
     }
 
