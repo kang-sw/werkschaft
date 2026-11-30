@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 다중 티어 전역 번들 매트릭스 (agent.tier_routing v0.55.0)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <header class="mk-bar">
+      <div class="mk-brand">
+        <span class="mk-ico" aria-hidden="true">
+          <svg class="i" viewBox="0 0 16 16">
+            <circle cx="3" cy="4" r="1.6"></circle>
+            <circle cx="3" cy="12" r="1.6"></circle>
+            <circle cx="13" cy="8" r="1.8"></circle>
+            <path d="M4.6 4h3.2c1.2 0 1.4 4 3.4 4M4.6 12h3.2c1.2 0 1.4-4 3.4-4"></path>
+          </svg>
+        </span>
+        <h1>다중 티어 전역 번들 매트릭스 <span class="mk-sub">전역 저장 · 프로젝트 상속 · 미지정 슬롯 <code>caller.&lt;size&gt;</code> 싱크</span></h1>
+      </div>
+      <div class="mk-actions">
+        <label class="mk-chk" title="API 호출 실패(503) 시뮬레이션">
+          <input type="checkbox" id="failToggle"> API 실패
+        </label>
+        <button type="button" class="mk-btn" id="resetBtn">초기화</button>
+        <button type="button" class="mk-btn" id="themeBtn">
+          <span id="themeLbl">라이트 모드</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="tierStage"></main>
+  </div>
+
+  <script src="./mock-api.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
