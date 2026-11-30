@@ -285,7 +285,7 @@ func (c *conv) routeExhausted(parent *conv) map[string]string {
 				break
 			}
 			text := c.r.exhaustionText(rec, p.Result, note, route)
-			if route.conv == parent && route.ref.Kind == ParentConversation && (!route.all || p.Result.collectionMember != nil) {
+			if route.conv == parent && route.ref.Kind == ParentConversation && (!route.all || c.queueCollectionReport(p, text)) {
 				texts[p.ID] = text
 				break
 			}

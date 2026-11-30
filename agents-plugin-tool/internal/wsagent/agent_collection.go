@@ -30,18 +30,19 @@ type AgentCollection struct {
 // Collection state belongs to collectionMu. Mail peeks use ready without
 // acquiring any Runner lock, including while they hold the mailbox lock.
 type spawnCollection struct {
-	r          *Runner
-	id         string
-	parent     ParentRef
-	mode       CollectionMode
-	timeoutSec int
-	deadline   time.Time
-	timer      *time.Timer
-	sealed     bool
-	ready      atomic.Bool
-	members    []*collectionMember
-	mail       map[*CollectionMailHold]struct{}
-	reports    map[collectionReport]string
+	r           *Runner
+	id          string
+	parent      ParentRef
+	mode        CollectionMode
+	timeoutSec  int
+	deadline    time.Time
+	timer       *time.Timer
+	sealed      bool
+	ready       atomic.Bool
+	wakeMailbox func()
+	members     []*collectionMember
+	mail        map[*CollectionMailHold]struct{}
+	reports     map[collectionReport]string
 }
 
 type collectionMember struct {
@@ -65,6 +66,7 @@ func (r *Runner) newSpawnCollection(parent ParentRef, mode CollectionMode, secon
 	g := &spawnCollection{
 		r: r, id: newReportID(), parent: parent, mode: mode, timeoutSec: seconds,
 		mail: make(map[*CollectionMailHold]struct{}), reports: make(map[collectionReport]string),
+		wakeMailbox: wswake.Mailbox.Wake,
 	}
 	r.collectionMu.Lock()
 	defer r.collectionMu.Unlock()
@@ -133,7 +135,7 @@ func (g *spawnCollection) seal() *AgentCollection {
 	if g.timeoutSec > 0 {
 		d := time.Duration(g.timeoutSec) * time.Second
 		g.deadline = r.opts.Now().Add(d)
-		g.timer = time.AfterFunc(d, func() { _ = r.AgentCollectionRelease(AgentCaller{Parent: g.parent}, g.id) })
+		g.timer = time.AfterFunc(d, g.expire)
 	}
 	release := r.collectionSatisfiedLocked(g)
 	r.collectionMu.Unlock()
@@ -141,6 +143,10 @@ func (g *spawnCollection) seal() *AgentCollection {
 		r.wakeCollection(g)
 	}
 	return res
+}
+
+func (g *spawnCollection) expire() {
+	_ = g.r.AgentCollectionRelease(AgentCaller{Parent: g.parent}, g.id)
 }
 
 func (r *Runner) AgentCollectionRelease(caller AgentCaller, id string) error {
@@ -213,15 +219,15 @@ func (m *collectionMember) noReport() {
 	m.change(func() { m.noticed = true })
 }
 
-func (m *collectionMember) change(f func()) {
+func (m *collectionMember) change(f func()) bool {
 	if m == nil {
-		return
+		return false
 	}
 	g, r := m.group, m.group.r
 	r.collectionMu.Lock()
 	if r.collections[g.id] != g {
 		r.collectionMu.Unlock()
-		return
+		return false
 	}
 	f()
 	release := r.collectionSatisfiedLocked(g)
@@ -229,6 +235,7 @@ func (m *collectionMember) change(f func()) {
 	if release {
 		r.wakeCollection(g)
 	}
+	return true
 }
 
 func (c *conv) collectionClosed() {
@@ -238,12 +245,6 @@ func (c *conv) collectionClosed() {
 	r.collectionMu.Unlock()
 	member.change(func() {
 		member.terminal, member.noticed = true, true
-		for key := range member.group.reports {
-			if key.child == member.id {
-				delete(member.group.reports, key)
-				delete(r.collectionReports, key)
-			}
-		}
 	})
 }
 
@@ -277,6 +278,13 @@ func (h *CollectionMailHold) PostFailed() {
 
 func (h *CollectionMailHold) Held() bool {
 	return !h.discarded.Load() && !h.member.group.ready.Load()
+}
+
+func (h *CollectionMailHold) HoldGroup() string {
+	if h.discarded.Load() {
+		return ""
+	}
+	return h.member.group.id
 }
 
 func (h *CollectionMailHold) Enqueued() {
@@ -390,7 +398,7 @@ func (r *Runner) wakeCollection(g *spawnCollection) {
 	}
 	g.ready.Store(true)
 	if len(g.mail) > 0 {
-		wswake.Mailbox.Wake()
+		g.wakeMailbox()
 	}
 	g.mail, g.members = nil, nil
 }

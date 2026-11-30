@@ -248,20 +248,23 @@ func TestAgentBatchLocalAndForwarded(t *testing.T) {
 
 func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		status      int
-		body        string
-		unsupported bool
+		name            string
+		status          int
+		body            string
+		unsupported     bool
+		noPlaybookRoute bool
 	}{
-		{"old route", http.StatusNotFound, "unknown agent route", true},
-		{"different 404", http.StatusNotFound, "collection not found", false},
-		{"different status", http.StatusForbidden, "unknown agent route", false},
-		{"unreadable success", http.StatusCreated, "not a batch reply", false},
+		{"old batch route", http.StatusNotFound, "unknown agent route", true, false},
+		{"pre-playbook daemon", http.StatusNotFound, "unknown agent route", true, true},
+		{"different 404", http.StatusNotFound, "collection not found", false, false},
+		{"different status", http.StatusForbidden, "unknown agent route", false, false},
+		{"unreadable success", http.StatusCreated, "not a batch reply", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := agentLeadFixture(t, wsManifests(), nil)
 			var paths []string
 			var mu sync.Mutex
+			launches := make(chan wsagent.AgentSpawnRequest, 4)
 			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				paths = append(paths, r.URL.Path)
@@ -271,14 +274,24 @@ func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
 					w.WriteHeader(tc.status)
 					_, _ = io.WriteString(w, tc.body)
 				case strings.HasSuffix(r.URL.Path, "/agent.spawn"):
+					var req wsagent.AgentSpawnRequest
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						t.Errorf("spawn body: %v", err)
+					}
+					launches <- req
 					_ = json.NewEncoder(w).Encode(wsagent.AgentSpawnResult{Address: "id:plain"})
 				case strings.HasSuffix(r.URL.Path, "/"+spawnPlaybookTool):
+					if tc.noPlaybookRoute {
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = io.WriteString(w, "unknown agent route")
+						return
+					}
 					_ = json.NewEncoder(w).Encode(wsagent.AgentSpawnResult{Address: "id:playbook"})
 				}
 			}))
 			t.Cleanup(daemon.Close)
 			s := NewServerWithOptions(ServerOptions{
-				Root: f.root, Harness: wsagent.BackendClaude,
+				Root: f.root, Harness: wsagent.BackendClaude, RecordReader: &testRecordReader{},
 				Env: append(os.Environ(), wsagent.EnvPiToken+"=tok", wsagent.EnvPiEndpoint+"="+daemon.URL),
 			})
 			t.Cleanup(s.Close)
@@ -296,8 +309,31 @@ func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
 				if got := callToolWithKey(t, s, 6, f.key, "agent.spawn", plain); !strings.Contains(got, "id:plain") {
 					t.Fatalf("plain compatibility path=%q", got)
 				}
-				if got := callToolWithKey(t, s, 7, f.key, spawnPlaybookTool, playbook); !strings.Contains(got, "id:playbook") {
-					t.Fatalf("playbook compatibility path=%q", got)
+				got := callToolWithKey(t, s, 7, f.key, spawnPlaybookTool, playbook)
+				if tc.noPlaybookRoute {
+					if !strings.Contains(got, "unsupported operation on the current daemon; use playbook.render then agent.spawn") {
+						t.Fatalf("old playbook refusal=%q", got)
+					}
+					rendered := callToolWithKey(t, s, 8, f.key, "playbook.render", map[string]any{"name": playbook["playbook"]})
+					path, detail, _ := strings.Cut(rendered, "\n")
+					tierLine, _, _ := strings.Cut(detail, "\n")
+					tier, ok := strings.CutPrefix(tierLine, "recommended-tier: ")
+					if !ok || path == "" {
+						t.Fatalf("fallback did not render a prompt: %q", rendered)
+					}
+					got = callToolWithKey(t, s, 9, f.key, "agent.spawn", map[string]any{
+						"prompt": playbook["prompt"], "tier": tier, "authority": "read-only", "system_prompt_path": path,
+					})
+					if !strings.Contains(got, "id:plain") || len(launches) != 2 {
+						t.Fatalf("rendered fallback=%q, plain launches=%d", got, len(launches))
+					}
+					<-launches
+					want := wsagent.AgentSpawnRequest{Prompt: "review", Tier: tier, Authority: "read-only", SystemPromptPath: path}
+					if sent := <-launches; sent != want {
+						t.Fatalf("rendered fallback request=%+v, want %+v", sent, want)
+					}
+				} else if !strings.Contains(got, "id:playbook") || len(launches) != 1 {
+					t.Fatalf("standalone playbook compatibility path=%q, plain launches=%d", got, len(launches))
 				}
 			}
 		})

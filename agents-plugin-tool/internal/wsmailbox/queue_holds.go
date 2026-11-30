@@ -7,6 +7,7 @@ import "slices"
 type QueueHold interface {
 	Enqueued()
 	Held() bool
+	HoldGroup() string
 	Removed()
 }
 
@@ -48,18 +49,43 @@ func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
 	if err != nil {
 		return err
 	}
-	queue := (*queues)[name]
-	if holds := tx.holds(slot); hold != nil || len(holds) != 0 {
-		next := make([]QueueHold, len(queue)+1)
-		copy(next, holds)
-		next[len(queue)] = hold
-		if len(next) > MaxQueueLen {
-			tx.removeHolds(next[:len(next)-MaxQueueLen])
-			next = next[len(next)-MaxQueueLen:]
-		}
-		tx.setHolds(slot, next)
+	queue, holds := (*queues)[name], tx.holds(slot)
+	if hold == nil && len(holds) == 0 {
+		*queues = AppendQueue(*queues, name, env)
+		return nil
 	}
-	*queues = AppendQueue(*queues, name, env)
+	next := make([]QueueHold, len(queue)+1)
+	copy(next, holds)
+	next[len(queue)] = hold
+	queue = append(queue, env)
+	// The ordinary backlog limit still applies. Collection slots survive
+	// that limit until consumed, including between release and the claim.
+	excess := len(next) - MaxQueueLen
+	if excess > 0 {
+		for _, tag := range next {
+			if tag != nil {
+				excess--
+			}
+		}
+	}
+	if excess > 0 {
+		entries := make([]Envelope, 0, len(queue)-excess)
+		kept := next[:0]
+		for i, tag := range next {
+			if tag == nil && excess > 0 {
+				excess--
+				continue
+			}
+			entries = append(entries, queue[i])
+			kept = append(kept, tag)
+		}
+		queue, next = entries, kept
+	}
+	if *queues == nil {
+		*queues = make(map[string][]Envelope)
+	}
+	(*queues)[name] = queue
+	tx.setHolds(slot, next)
 	if hold != nil {
 		tx.queueCallbacks = append(tx.queueCallbacks, hold.Enqueued)
 	}
@@ -99,7 +125,7 @@ func (tx *Tx) ClaimQueue(path, name string, automatic bool) ([]Envelope, error) 
 	var kept []QueueHold
 	for i, env := range queue {
 		hold := holds[i]
-		if hold != nil && hold.Held() {
+		if tx.visibility.held(hold) {
 			held = append(held, env)
 			kept = append(kept, hold)
 		} else {
@@ -145,10 +171,34 @@ func (in *instance) visibleQueue(slot queueSlot, queue []Envelope, automatic boo
 		return slices.Clone(queue)
 	}
 	var visible []Envelope
+	var visibility queueVisibility
 	for i, entry := range queue {
-		if holds[i] == nil || !holds[i].Held() {
+		if !visibility.held(holds[i]) {
 			visible = append(visible, entry)
 		}
 	}
 	return visible
+}
+
+// A claim samples readiness once per group, including when it drains both
+// named and reply queues. A release racing the scan cannot split its group.
+type queueVisibility map[string]bool
+
+func (v *queueVisibility) held(hold QueueHold) bool {
+	if hold == nil {
+		return false
+	}
+	group := hold.HoldGroup()
+	if group == "" {
+		return hold.Held()
+	}
+	if held, ok := (*v)[group]; ok {
+		return held
+	}
+	held := hold.Held()
+	if *v == nil {
+		*v = make(queueVisibility)
+	}
+	(*v)[group] = held
+	return held
 }

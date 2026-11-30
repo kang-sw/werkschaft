@@ -433,6 +433,7 @@ type Tx struct {
 	listening      map[string]*ListeningMarker
 	queueHolds     map[queueSlot][]QueueHold
 	queueCallbacks []func()
+	visibility     queueVisibility
 }
 
 // Named returns the working copy of the named store at path.

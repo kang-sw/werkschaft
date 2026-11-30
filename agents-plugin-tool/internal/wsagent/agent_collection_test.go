@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -106,9 +107,9 @@ func TestCollectionAnyMailAndExplicitPull(t *testing.T) {
 func TestCollectionSameReleaseWinsOnce(t *testing.T) {
 	r := NewRunner(Options{})
 	t.Cleanup(r.Close)
-	sub := wswake.Mailbox.Subscribe()
-	t.Cleanup(sub.Close)
-	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 0)
+	var wakes atomic.Int64
+	g := r.newSpawnCollection(leadParent, CollectionTurnDone, 60)
+	g.wakeMailbox = func() { wakes.Add(1) }
 	m := collectionKey(g, "key")
 	hold := r.CollectionMail(m.key, leadParent.ReplyID)
 	hold.Enqueued()
@@ -121,26 +122,19 @@ func TestCollectionSameReleaseWinsOnce(t *testing.T) {
 	m.terminalTurn()
 	var wg sync.WaitGroup
 	wg.Add(3)
-	done := make(chan struct{})
-	go func() { defer wg.Done(); <-done; m.noReport() }()
+	start := make(chan struct{})
+	go func() { defer wg.Done(); <-start; m.noReport() }()
 	go func() {
 		defer wg.Done()
-		<-done
+		<-start
 		_ = r.AgentCollectionRelease(AgentCaller{Parent: leadParent}, receipt.ID)
 	}()
-	go func() {
-		defer wg.Done()
-		<-done
-		_ = r.AgentCollectionRelease(AgentCaller{Parent: leadParent}, receipt.ID)
-	}()
-	close(done)
+	go func() { defer wg.Done(); <-start; g.expire() }()
+	close(start)
 	wg.Wait()
-	select {
-	case <-sub.Hard():
-	default:
-		t.Fatal("held mail did not wake the parent")
+	if got := wakes.Load(); got != 1 || hold.Held() {
+		t.Fatalf("release sent %d wakes, held=%v", got, hold.Held())
 	}
-	noCollectionWake(t, sub)
 	if got := r.AgentCollectionRelease(AgentCaller{Parent: leadParent}, receipt.ID); got == nil || got.Error() != unknown.Error() {
 		t.Fatalf("already released=%v, unknown=%v", got, unknown)
 	}
@@ -227,4 +221,119 @@ func TestCollectionConversationExplicitWaitConsumesPendingReport(t *testing.T) {
 	if got, _ := pp.steered(); len(got) != 0 {
 		t.Fatalf("explicitly consumed report was redelivered: %v", got)
 	}
+}
+
+type blockingCollectionKeys struct {
+	KeyStore
+	mints            atomic.Int64
+	blocked, proceed chan struct{}
+}
+
+func (k *blockingCollectionKeys) Mint(root string) (string, error) {
+	if k.mints.Add(1) == 3 {
+		close(k.blocked)
+		<-k.proceed
+	}
+	return k.KeyStore.Mint(root)
+}
+
+func TestCollectionEarlyReportSurvivesSlowEnrollmentAndClose(t *testing.T) {
+	keys := &blockingCollectionKeys{blocked: make(chan struct{}), proceed: make(chan struct{})}
+	var closeOnce sync.Once
+	proceed := func() { closeOnce.Do(func() { close(keys.proceed) }) }
+	h, _ := agentHarness(t, func(opts *Options) {
+		keys.KeyStore = opts.Keys
+		opts.Keys = keys
+	})
+	t.Cleanup(proceed)
+	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	caller := h.holderOf(parent)
+	type batch struct {
+		out AgentBatchResult
+		err error
+	}
+	returned := make(chan batch, 1)
+	go func() {
+		out, err := h.runner.AgentSpawnBatch(caller, AgentBatchRequest{
+			Collect: true, TimeoutSec: 1,
+			Agents: []AgentBatchItem{collectionItem("first"), collectionItem("last")},
+		}, nil)
+		returned <- batch{out, err}
+	}()
+	select {
+	case <-keys.blocked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("last admission did not block")
+	}
+	first := h.backend.waitProc(t, 1)
+	first.nextSent(t)
+	first.reply("published during enrollment")
+	eventually(t, "early held report", func() bool {
+		return strings.Contains(h.runner.CollectionRestoreState(parent), "1 held entries")
+	})
+	<-time.After(1100 * time.Millisecond)
+	if got, _ := pp.steered(); len(got) != 0 {
+		t.Fatalf("early report escaped the unsealed group: %v", got)
+	}
+	proceed()
+	got := <-returned
+	if got.err != nil || got.out.Collection == nil || len(got.out.Collection.Members) != 2 {
+		t.Fatalf("sealing real children: %+v", got)
+	}
+	a, b := got.out.Collection.Members[0], got.out.Collection.Members[1]
+	if _, err := h.runner.CloseConversation(a); err != nil {
+		t.Fatal(err)
+	}
+	if still := h.runner.CollectionRestoreState(parent); !strings.Contains(still, "1 held entries") {
+		t.Fatalf("closing removed the published report: %s", still)
+	}
+	if _, err := h.runner.CloseConversation(b); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "closed child's report reached parent", func() bool {
+		steered, _ := pp.steered()
+		return len(steered) == 1 && strings.Contains(steered[0], "published during enrollment")
+	})
+	if rec, ok := h.runner.recordOf(a); !ok || len(rec.PendingReports) != 0 {
+		t.Fatalf("closed child retained the consumed report: %+v", rec.PendingReports)
+	}
+}
+
+func TestCollectionRestoreAndDeferredCompletion(t *testing.T) {
+	h, _ := agentHarness(t, func(opts *Options) {
+		opts.RestoreBundle = func(string, string, string, RestoreCause, []AgentChild) (string, error) {
+			return "<ws-restore>\nrestored state\n</ws-restore>", nil
+		}
+	})
+	parent, pp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "parent", Tier: "medium", Authority: "workdir-write"})
+	out, err := h.runner.AgentSpawnBatch(h.holderOf(parent), AgentBatchRequest{
+		Collect: true, TimeoutSec: 60, Agents: []AgentBatchItem{collectionItem("member")},
+	}, nil)
+	if err != nil || out.Collection == nil {
+		t.Fatalf("collection = %+v, %v", out, err)
+	}
+	member := out.Collection.Members[0]
+	mp := h.backend.waitProc(t, 1)
+	mp.nextSent(t)
+	h.agentRunning(h.holderOf(member), AgentSpawnRequest{Prompt: "nested", Tier: "small", Authority: "read-only"})
+	mp.reply("deferred result")
+	eventually(t, "terminal member waiting on its report", func() bool {
+		return strings.Contains(h.runner.CollectionRestoreState(parent), member+": terminal")
+	})
+	var note string
+	c := h.runner.conv(parent)
+	c.do(func() { note = c.renderPendingNote(compactionRestoreMarker) })
+	for _, want := range []string{out.Collection.ID, "turn_done", "deadline", member + ": terminal", "0 held entries", "</ws-restore>"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("restored collection missing %q: %s", want, note)
+		}
+	}
+	if got, _ := pp.steered(); len(got) != 0 {
+		t.Fatalf("terminal member woke parent before its own child finished: %v", got)
+	}
+	h.backend.proc(2).reply("inner report")
+	eventually(t, "deferred report delivered", func() bool {
+		steered, _ := pp.steered()
+		return len(steered) == 1 && strings.Contains(steered[0], "deferred result")
+	})
 }
