@@ -1885,7 +1885,8 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
       { id: "chill-buddy", name: "Companion", title: "Chill Buddy", titleByLang: { en: "Chill Buddy", ko: "동네 친구" }, summary: "Best-friend vibe.", summaryByLang: { en: "Best-friend vibe." } },
       { id: "cheeky-imp", name: "Imp", title: "Cheeky Imp", titleByLang: { en: "Cheeky Imp" }, summary: "Playful.", summaryByLang: { en: "Playful." } },
       { id: "loyal-marine", name: "Companion", title: "Loyal Marine", titleByLang: { en: "Loyal Marine", ko: "충성 해병" }, summary: "Reads orders back.", summaryByLang: { en: "Reads orders back." } },
-      { id: "lethargic", name: "Companion", title: "Low-Battery", titleByLang: { en: "Low-Battery", ko: "무기력" }, summary: "3% battery.", summaryByLang: { en: "3% battery." } }
+      { id: "lethargic", name: "Companion", title: "Low-Battery", titleByLang: { en: "Low-Battery", ko: "무기력" }, summary: "3% battery.", summaryByLang: { en: "3% battery." } },
+      { id: "machine-logic", name: "Companion", title: "Machine Logic", titleByLang: { en: "Machine Logic", ko: "기계 논리체" }, summary: "Telegraphic noun-clause logic.", summaryByLang: { en: "Telegraphic noun-clause logic." } }
     ],
     activePresetId: "official-default",
     launchSheetBudgetBytes: 8192,
@@ -2052,8 +2053,8 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   assert.equal(content.querySelector('[data-companion-soul-save="persona.md"]').disabled, false);
   assert.ok(content.querySelector("[data-companion-persona-presets]"), "preset picker renders");
   assert.equal(content.querySelector('[data-companion-persona-preset="official-default"]').className.includes("active"), false);
-  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 6, "every preset renders a pick");
-  for (const id of ["official-default", "crisp-partner", "chill-buddy", "cheeky-imp", "loyal-marine", "lethargic"]) {
+  assert.equal(content.querySelectorAll("[data-companion-persona-preset]").length, 7, "every preset renders a pick");
+  for (const id of ["official-default", "crisp-partner", "chill-buddy", "cheeky-imp", "loyal-marine", "lethargic", "machine-logic"]) {
     assert.ok(content.querySelector(`[data-companion-persona-preset="${id}"]`), `preset ${id} renders a pick`);
   }
   // The persona.md byte meter is seeded on load and stays under budget.
