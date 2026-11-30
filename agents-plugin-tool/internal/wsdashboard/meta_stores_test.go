@@ -249,7 +249,7 @@ func TestMetaStoresPlanUsageAndHistoryDeltas(t *testing.T) {
 		t.Fatalf("in-place update at seq=0 failed: %+v", s.hist.file.Records)
 	}
 
-	later := now.Add(15 * 24 * time.Hour)
+	later := now.Add(planUsageHistoryAge + 24*time.Hour)
 	s2 := planUsageSample{Harness: "claude", Kind: "five_hour", Source: "Claude push", ResetsAt: later.Add(5 * time.Hour).UnixMilli(), AsOf: later.UnixMilli(), Percent: 50}
 	s.appendHistoryFileLocked(&s.hist, defaultHistorySpec, []planUsageSample{s2}, later.UnixMilli())
 	s.mu.Unlock()
