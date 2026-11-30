@@ -524,7 +524,10 @@
         "clone_id": "6b8c3f740994ed3b",
         "track": "develop",
         "phase": "active",
-        "touched_at": "2026-11-30T12:44:14Z"
+        "touched_at": "2026-11-30T12:46:41Z",
+        "impl": {
+          "branch": "impl/develop/spew-sassy-raft"
+        }
       }
     },
     "261130-feat-ws-companion-rail-window-stage": {
