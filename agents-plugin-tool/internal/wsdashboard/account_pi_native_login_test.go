@@ -135,7 +135,7 @@ func TestPiNativeHelperProcess(t *testing.T) {
 		txt := readResp()
 		piNativeHelperNotify(map[string]any{"type": "event", "event": map[string]any{"type": "progress",
 			"message": fmt.Sprintf("sel=%v text=%q", sel["value"], txt["value"])}})
-		piNativeHelperWriteAuth(dir, provider, map[string]any{"type": "api_key"})
+		piNativeHelperWriteAuth(dir, provider, map[string]any{"type": "api_key", "key": "test-bearer-token"})
 		done()
 	case "env":
 		has := func(k string) bool { _, ok := os.LookupEnv(k); return ok }

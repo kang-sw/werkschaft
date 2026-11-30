@@ -32,6 +32,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+# Synced checkouts can retain stale gitignored assets from earlier runs.
+# Generate on the test host before Go embeds them; unchanged assets write nothing.
+python3 scripts/generate-package-assets.py
+python3 scripts/generate-package-assets.py --check
+
 # Keep this script compatible with macOS /bin/bash 3.2 for ship pre-flight
 # (no associative arrays, no mapfile/readarray).
 long_pkgs=(./internal/wsledger ./internal/wstrackerhost)
