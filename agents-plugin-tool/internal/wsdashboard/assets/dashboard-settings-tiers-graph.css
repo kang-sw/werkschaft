@@ -112,3 +112,8 @@ body.tr-dragging, body.tr-dragging * { cursor: grabbing !important; user-select:
 @media (max-width: 700px) {
   .tr-card .bare-rows { grid-template-columns: 1fr; }
 }
+
+.tr-card .node.lit .dot, .tr-card .node.lit .port, .tr-card .term.lit .inport { background: var(--wb-primary); }
+
+.tr-card .tr-group-controls { margin-top: 10px; }
+.tr-card .tr-group-controls .tr-add-group { width: 100%; text-align: left; }
