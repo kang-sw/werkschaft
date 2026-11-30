@@ -458,6 +458,13 @@ The last dashboard profile had three top-level entries at or above 3s.
   benchmark at 27.12s. Complete module wall time, MCP totals, and the
   residual list remain to be collected from the finished logs.
 
+The earlier macOS module diagnostic then finished in **1,585.48s wall**,
+exiting 1 on the compaction restore failure recorded above. On that earlier
+snapshot, MCP passed in 1,581.678s package elapsed with 1,662 passing and
+78 skipped. The later module run was still in progress when this evidence
+was appended. Its independently reproduced wsagent expiry failure remains
+the blocker.
+
 The 15 inherited size deltas are listed in the preceding checkpoint.
 Resumed paths meet the size limits or shrank from their previous sizes.
 The branch adds zero CSS `:has(` lines.
