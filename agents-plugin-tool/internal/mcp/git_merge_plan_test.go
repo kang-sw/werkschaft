@@ -1,0 +1,347 @@
+package mcp
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+)
+
+type mergePlanFixture struct {
+	t    *testing.T
+	root string
+	base string
+}
+
+func newMergePlanFixture(t *testing.T, files map[string]string) mergePlanFixture {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	f := mergePlanFixture{t: t, root: t.TempDir()}
+	f.git("init", "-q", "-b", "develop")
+	f.git("config", "user.email", "fixture@example.test")
+	f.git("config", "user.name", "Fixture")
+	f.commit(files)
+	f.base = f.git("rev-parse", "HEAD")
+	return f
+}
+
+func (f mergePlanFixture) git(args ...string) string {
+	f.t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", f.root}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		f.t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func (f mergePlanFixture) write(path, body string) {
+	f.t.Helper()
+	abs := filepath.Join(f.root, path)
+	if err := os.MkdirAll(filepath.Dir(abs), 0755); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := os.WriteFile(abs, []byte(body), 0644); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f mergePlanFixture) commit(files map[string]string) {
+	f.t.Helper()
+	for path, body := range files {
+		f.write(path, body)
+	}
+	f.git("add", "--all")
+	f.git("commit", "-qm", "fixture", "--allow-empty")
+}
+
+func (f mergePlanFixture) branch(name string, files map[string]string) {
+	f.t.Helper()
+	f.git("switch", "-qc", name, f.base)
+	f.commit(files)
+}
+
+func (f mergePlanFixture) plan(req mergePlanRequest) mergePlanResult {
+	f.t.Helper()
+	result, err := planGitMerges(context.Background(), f.root, os.Environ(), req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return result
+}
+
+func (f mergePlanFixture) snapshot() map[string]string {
+	f.t.Helper()
+	state := map[string]string{}
+	err := filepath.WalkDir(f.root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		state[path] = fmt.Sprintf("%x %d", sha256.Sum256(data), info.ModTime().UnixNano())
+		return nil
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return state
+}
+
+func TestGitMergePlanWaveAndConflictEvidence(t *testing.T) {
+	f := newMergePlanFixture(t, map[string]string{"left": "base\n", "right": "base\n", "shared": "a\nb\nc\nd\ne\n"})
+	f.branch("a", map[string]string{"left": "A\n", "shared": "A\nb\nc\nd\ne\n"})
+	f.branch("b", map[string]string{"left": "B\n", "right": "B\n", "shared": "a\nb\nc\nd\nB\n"})
+	f.branch("c", map[string]string{"right": "C\n"})
+	f.branch("d", map[string]string{"only-d": "D"})
+	f.branch("e", map[string]string{"only-e": "E"})
+	f.git("branch", "contained", f.base)
+	f.git("branch", "impl/other/feature", "a")
+	f.git("switch", "-q", "develop")
+	f.commit(map[string]string{"left": "target\n", "right": "target\n", "shared": "a\nb\nT\nd\ne\n"})
+	f.write("staged", "staged")
+	f.git("add", "staged")
+	f.write("staged", "dirty too")
+	before := f.snapshot()
+	req := mergePlanRequest{branches: []string{"e", "c", "b", "a", "d", "contained", "missing", "impl/other/feature"}, overlaps: true}
+	result := f.plan(req)
+	if after := f.snapshot(); !reflect.DeepEqual(before, after) {
+		t.Fatal("planner changed checkout or Git repository")
+	}
+	if !slices.Equal(result.Plan.CleanWave, []string{"d", "e"}) {
+		t.Fatalf("wave: %+v", result.Plan)
+	}
+	if len(result.Plan.Clusters) != 1 || !slices.Equal(result.Plan.Clusters[0].Branches, []string{"a", "b", "c"}) ||
+		!slices.Equal(result.Plan.Clusters[0].ConflictFiles, []string{"left", "right"}) ||
+		!slices.Equal(result.Plan.Clusters[0].RecommendedOrder, []string{"a", "c", "b"}) {
+		t.Fatalf("transitive conflicts: %+v", result.Plan.Clusters)
+	}
+	if len(result.Plan.Skipped) != 3 || result.Plan.Skipped[0].Reason != "already_merged" || result.Plan.Skipped[1].Reason != "missing" || result.Plan.Skipped[2].Reason != "target_mismatch" {
+		t.Fatalf("skips: %+v", result.Plan.Skipped)
+	}
+	if len(result.PairwiseConflicts) != 2 || len(result.PairwiseOverlaps) != 1 ||
+		!slices.Equal(result.PairwiseOverlaps[0].Files, []string{"shared"}) ||
+		!slices.Equal(result.Branches[3].TargetOverlaps, []string{"shared"}) {
+		t.Fatalf("overlaps and conflicts: %+v", result)
+	}
+	req.overlaps = false
+	without := f.plan(req)
+	if len(without.PairwiseOverlaps) != 0 || len(without.Branches[3].TargetOverlaps) != 0 ||
+		!reflect.DeepEqual(result.Plan, without.Plan) {
+		t.Fatalf("overlap suppression changed plan: %+v", without)
+	}
+}
+
+func TestGitMergePlanSerialIntegrationAndBatches(t *testing.T) {
+	f := newMergePlanFixture(t, map[string]string{"shared": "start\n", "left": "base\n", "right": "base\n"})
+	f.branch("a-left", map[string]string{"left": "source\n"})
+	f.branch("b-right", map[string]string{"right": "source\n"})
+	f.branch("c-overlap", map[string]string{"shared": "same\n"})
+	f.git("switch", "-q", "develop")
+	f.commit(map[string]string{"left": "target\n", "right": "target\n", "shared": "same\n"})
+	req := mergePlanRequest{branches: []string{"b-right", "c-overlap", "a-left"}, overlaps: true}
+	first := f.plan(req)
+	if !slices.Equal(first.Plan.CleanWave, []string{"c-overlap"}) || !slices.Equal(first.Branches[1].TargetOverlaps, []string{"shared"}) {
+		t.Fatalf("first: %+v", first)
+	}
+	f.git("merge", "-q", "--no-ff", "c-overlap")
+	req.branches = []string{"a-left", "b-right"}
+	replan := f.plan(req)
+	clusters := replan.Plan.Clusters
+	if first.TargetOID == replan.TargetOID || len(replan.Plan.CleanWave) != 0 || len(clusters) != 2 ||
+		!slices.Equal(clusters[0].ParallelSafeWith, []string{clusters[1].ID}) ||
+		!slices.Equal(clusters[1].ParallelSafeWith, []string{clusters[0].ID}) {
+		t.Fatalf("post-wave replan: %+v", replan)
+	}
+	for _, branch := range req.branches {
+		f.git("switch", "-q", branch)
+		f.git("merge", "-q", "-X", "ours", "--no-ff", replan.TargetOID)
+		check := f.plan(mergePlanRequest{target: "develop", branches: []string{branch}})
+		if check.TargetOID != replan.TargetOID || !slices.Equal(check.Plan.CleanWave, []string{branch}) {
+			t.Fatalf("repair verification: %+v", check)
+		}
+	}
+	f.git("switch", "-q", "develop")
+	f.git("merge", "-q", "--no-ff", "a-left")
+	check := f.plan(mergePlanRequest{branches: []string{"b-right"}})
+	if check.TargetOID == replan.TargetOID || !slices.Equal(check.Plan.CleanWave, []string{"b-right"}) {
+		t.Fatalf("delegate must report the moved target: %+v", check)
+	}
+	f.git("merge", "-q", "--no-ff", "b-right")
+	var branches []string
+	for i := 0; i < 33; i++ {
+		name := fmt.Sprintf("batch-%02d", i)
+		f.branch(name, map[string]string{name: "change\n"})
+		branches = append(branches, name)
+	}
+	f.git("switch", "-q", "develop")
+	for _, n := range []int{10, 32} {
+		plan := f.plan(mergePlanRequest{branches: branches[:n], overlaps: true})
+		wantCalls := n*(n-1)/2 + 2*n - 1
+		lines := strings.Count(formatMergePlan(plan), "\n") + 1
+		if !slices.Equal(plan.Plan.CleanWave, branches[:n]) || plan.Diagnostics.MergeTreeCalls != wantCalls || lines >= 40 {
+			t.Fatalf("%d branches: %+v (%d lines)", n, plan, lines)
+		}
+		t.Logf("%d branches: %d merge-tree calls, %d ms, %d text lines", n, plan.Diagnostics.MergeTreeCalls, plan.Diagnostics.ElapsedMS, lines)
+	}
+	firstBatch := f.plan(mergePlanRequest{branches: branches[:32]})
+	for _, branch := range firstBatch.Plan.CleanWave {
+		f.git("-c", "merge.directoryRenames=false", "merge", "-q", "--no-ff", branch)
+	}
+	last := f.plan(mergePlanRequest{branches: branches[32:]})
+	if last.TargetOID == firstBatch.TargetOID || last.TargetOID != f.git("rev-parse", "HEAD") ||
+		!slices.Equal(last.Plan.CleanWave, branches[32:]) {
+		t.Fatalf("last branch planned against wrong target: %+v", last)
+	}
+}
+
+func TestGitMergePlanAttributeSafety(t *testing.T) {
+	for _, tc := range []struct {
+		name, attr, key, want   string
+		renormalize, introduced bool
+	}{
+		{name: "attribute", attr: "file merge=custom\n", key: "merge.custom.driver", want: "merge.custom.driver"},
+		{name: "default", key: "merge.custom.driver", want: "merge.default"},
+		{name: "override union", attr: "file merge=union\n", key: "merge.union.driver", want: "merge.union.driver"},
+		{name: "clean filter", attr: "file filter=custom\n", key: "filter.custom.clean", want: "filter.custom.clean", renormalize: true},
+		{name: "smudge filter", attr: "file filter=custom\n", key: "filter.custom.smudge", want: "filter.custom.smudge", renormalize: true},
+		{name: "post-wave", attr: "file merge=custom\n", key: "merge.custom.driver", want: "cumulative", introduced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMergePlanFixture(t, map[string]string{".gitattributes": "", "file": "base\n"})
+			if tc.introduced {
+				f.branch("a", map[string]string{".gitattributes": tc.attr})
+			} else {
+				f.branch("a", map[string]string{"file": "A\n"})
+			}
+			f.branch("b", map[string]string{"file": "B\n"})
+			// Different attributes in the caller's checkout must not hide
+			// target-side config or introduce a driver into target probes.
+			f.branch("caller", map[string]string{".gitattributes": "file -merge\n"})
+			f.git("switch", "-q", "develop")
+			if !tc.introduced {
+				f.commit(map[string]string{".gitattributes": tc.attr})
+			}
+			f.git("switch", "-q", "caller")
+			req := mergePlanRequest{target: "develop", branches: []string{"a", "b"}}
+			f.plan(req)
+			f.git("config", tc.key, "echo external-ran > DRIVER-RAN")
+			if tc.name == "default" {
+				f.git("config", "merge.default", "custom")
+			}
+			if tc.renormalize {
+				f.git("config", "merge.renormalize", "true")
+			}
+			before := f.snapshot()
+			_, err := planGitMerges(context.Background(), f.root, os.Environ(), req)
+			if err == nil || !strings.Contains(err.Error(), tc.key) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected refusal for %s, got %v", tc.key, err)
+			}
+			if after := f.snapshot(); !reflect.DeepEqual(before, after) {
+				t.Fatal("unsafe preview changed repository")
+			}
+		})
+	}
+	f := newMergePlanFixture(t, map[string]string{"file": "base\n"})
+	f.branch("a", map[string]string{"file": "A\n"})
+	f.branch("b", map[string]string{"file": "B\n"})
+	f.branch("caller", map[string]string{".gitattributes": "file merge=custom\n"})
+	f.git("config", "merge.custom.driver", "false")
+	result := f.plan(mergePlanRequest{target: "develop", branches: []string{"a", "b"}})
+	if !slices.Equal(result.Plan.CleanWave, []string{"a"}) || len(result.PairwiseConflicts) != 1 {
+		t.Fatalf("caller attributes leaked into preview: %+v", result)
+	}
+}
+
+func TestGitMergePlanMCPScopes(t *testing.T) {
+	f := newMergePlanFixture(t, map[string]string{"base": "base\n"})
+	f.branch("source", map[string]string{"file": "source\n"})
+	other := newMergePlanFixture(t, map[string]string{"other": "other\n"})
+	for _, namespace := range []string{"ws", "wsflow"} {
+		for _, role := range []toolRole{roleLead, roleDelegate, roleLeaf} {
+			t.Run(fmt.Sprintf("%s/%v", namespace, role), func(t *testing.T) {
+				t.Setenv("WS_MCP_NAMESPACE", namespace)
+				t.Setenv(wsagent.EnvPermissionLevel, string(wsagent.PermissionReadOnly))
+				server := NewServer(other.root, "test")
+				key, err := server.sessions.mint(f.root, role, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				entry, found := server.lookupSession(key)
+				visible := server.callDiscoveryTools(key, entry, found)
+				if !slices.ContainsFunc(visible, func(tool map[string]any) bool { return tool["name"] == "git.merge_plan" }) {
+					t.Fatal("planner missing from role-aware discovery")
+				}
+				resp := callToolWithKey(t, server, 1, key, "git.merge_plan", map[string]any{
+					"target": "develop", "branches": []string{"source"}, "format": "json",
+				})
+				if !strings.Contains(resp, f.base) || !strings.Contains(resp, "clean_wave") {
+					t.Fatalf("planner not available or not key-bound: %s", resp)
+				}
+			})
+		}
+	}
+}
+
+func TestGitMergePlanValidationAndStructuredPaths(t *testing.T) {
+	var overLimit []any
+	for i := 0; i < 33; i++ {
+		overLimit = append(overLimit, fmt.Sprint(i))
+	}
+	for _, args := range []map[string]any{
+		{}, {"branches": overLimit}, {"branches": []any{true}}, {"branches": []any{"a", "a"}},
+		{"branches": []any{"-"}}, {"branches": []any{"a"}, "target": true},
+		{"branches": []any{"a"}, "check_overlaps": "true"}, {"branches": []any{"a"}, "format": "yaml"},
+	} {
+		if _, err := decodeMergePlan(args); err == nil {
+			t.Fatalf("accepted invalid request: %v", args)
+		}
+	}
+	path := "odd path 日本語"
+	if filepath.Separator != '\\' {
+		path += "\t\nline"
+	}
+	f := newMergePlanFixture(t, map[string]string{path: "base\n"})
+	f.branch("source", map[string]string{path: "source\n"})
+	f.git("switch", "-q", "develop")
+	f.commit(map[string]string{path: "target\n"})
+	f.git("switch", "-q", "--detach")
+	req := mergePlanRequest{branches: []string{"source"}}
+	if _, err := planGitMerges(context.Background(), f.root, os.Environ(), req); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Fatalf("detached target error: %v", err)
+	}
+	req.target = "develop"
+	result := f.plan(req)
+	if !slices.Equal(result.Branches[0].TargetConflicts, []string{path}) {
+		t.Fatalf("conflicts: %#v", result.Branches[0].TargetConflicts)
+	}
+	encoded, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(encoded), ":null") {
+		t.Fatalf("unexpected JSON response: %s, %v", encoded, err)
+	}
+	req.branches = []string{"source~1"}
+	if _, err := planGitMerges(context.Background(), f.root, os.Environ(), req); err == nil || !strings.Contains(err.Error(), "invalid local branch") {
+		t.Fatalf("invalid branch error: %v", err)
+	}
+	result, err = planGitMerges(context.Background(), f.root, []string{"PATH=" + t.TempDir()}, req)
+	if err == nil || result.Target != "" {
+		t.Fatalf("unavailable Git: %+v, %v", result, err)
+	}
+}
