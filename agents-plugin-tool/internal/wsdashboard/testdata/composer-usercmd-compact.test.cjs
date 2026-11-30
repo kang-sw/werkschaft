@@ -41,6 +41,11 @@ async function open(commands, onWrite) {
   return { h, reqs, card, runs };
 }
 
+test('composer badges stay in subagent, background, user-command order', async () => {
+  const { h } = await open([]);
+  assert.deepEqual(Array.from(h.composer.querySelector('.sbwrap').children).map(el => el.id), ['sbadge', 'bgbadge', 'ucmdbadge']);
+});
+
 // Row-level handles; the drawer is looked up lazily because it only exists
 // while open.
 function row(card) {

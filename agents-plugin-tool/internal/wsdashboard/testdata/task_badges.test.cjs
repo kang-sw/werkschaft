@@ -10,11 +10,13 @@ const functions = source.slice(badgeStart, source.indexOf('  // --- agents islan
 function badge() {
   const label = { textContent: '' };
   const attrs = {};
+  const classes = new Set();
   return { hidden: true, title: '', label, querySelector: () => label,
+    classList: { toggle: (cls, on) => on ? classes.add(cls) : classes.delete(cls), remove: cls => classes.delete(cls), contains: cls => classes.has(cls) },
     getAttribute: (name) => attrs[name], setAttribute: (name, value) => attrs[name] = value };
 }
 
-test('background and monitor pills are separate and zero hides each', () => {
+test('background and monitor pills keep live zero state dimmed', () => {
   const context = { bgbadge: badge(), monbadge: badge(), bgTitle: '', monTitle: '', liveMode: true,
     wsTn: (word, n) => `${n} ${word === 'js.bgtasks' ? 'background' : n === 1 ? 'monitor' : 'monitors'}` };
   vm.createContext(context);
@@ -31,17 +33,20 @@ test('background and monitor pills are separate and zero hides each', () => {
   });
   context.bgBadge(counts(2, 1));
   assert.equal(context.bgbadge.hidden, false);
+  assert.equal(context.bgbadge.classList.contains('idle'), false);
   assert.equal(context.bgbadge.label.textContent, '2 background');
   assert.equal(context.monbadge.hidden, false);
   assert.equal(context.monbadge.label.textContent, '1 monitor');
   context.bgBadge(counts(0, 3));
-  assert.equal(context.bgbadge.hidden, true);
+  assert.equal(context.bgbadge.hidden, false);
+  assert.equal(context.bgbadge.classList.contains('idle'), true);
   assert.equal(context.monbadge.label.textContent, '3 monitors');
   context.bgBadge(null);
   assert.equal(context.monbadge.hidden, true);
   context.liveMode = false;
   context.bgBadge(counts(1, 1));
   assert.equal(context.bgbadge.hidden, true);
+  assert.equal(context.bgbadge.classList.contains('idle'), false);
   assert.equal(context.monbadge.hidden, true);
 });
 
@@ -85,9 +90,11 @@ test('bgBadge combines native data-bg and agent data-bg-exec with split tooltip'
   assert.equal(bg.title, '3 background (Self 1 · Desc 2)');
   context.bgBadge(counts(1, 0, 2, 2, 0));
   assert.equal(bg.hidden, false);
+  assert.equal(classes.has('idle'), false);
   assert.equal(bg.label.textContent, '3 background');
   assert.equal(bg.title, '3 background (1 background)');
   context.bgBadge(counts(0, 0, 0, 0, 0));
-  assert.equal(bg.hidden, true);
+  assert.equal(bg.hidden, false);
+  assert.equal(classes.has('idle'), true);
   assert.equal(classes.has('has-exec'), false);
 });
