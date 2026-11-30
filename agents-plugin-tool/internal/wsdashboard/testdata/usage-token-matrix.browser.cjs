@@ -17,6 +17,14 @@ async function assertNoHorizontalOverflow(page, mode, width) {
   assert.equal(report[0][2], width);
 }
 
+async function assertFitsViewport(pop) {
+  const { top, bottom, height } = await pop.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    return { top: bounds.top, bottom: bounds.bottom, height: window.innerHeight };
+  });
+  assert.ok(top >= 0 && bottom <= height, 'popover extends beyond viewport: ' + top + '–' + bottom + ' of ' + height);
+}
+
 async function captureReference(browser, mode, width, out) {
   const variants = { matrix: 'A', heatmap: 'C', telemetry: 'D' };
   const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } });
@@ -74,12 +82,20 @@ async function captureReference(browser, mode, width, out) {
     assert.equal(await host.locator('.up-tv-a-row').first().locator('.up-tv-a-week .up-tv-a-num').getAttribute('title'), expected);
     const expand = host.locator('.up-tv-a-row').first().locator('button');
     await expand.click();
+    await assertFitsViewport(pop);
     assert.equal(await host.locator('.up-tv-a-models tbody tr').count(), 2);
     assert.equal(await host.locator('.up-tv-a-bar').count(), 5);
     await expand.click();
     await select('timeline');
     assert.equal(await pop.locator('.up-col1').isVisible(), true);
     assert.equal(await host.isVisible(), false);
+    const lockQuotaPin = async () => {
+      const pin = pop.locator('.up-pin[data-k="claude"]').first();
+      await pin.click();
+      await page.mouse.move(0, 0);
+      assert.equal(await pop.locator('.up-hr.is-focus[data-k="claude"]').count(), 1);
+    };
+    await lockQuotaPin();
     await select('heatmap');
     const heatmap = host.locator('.up-tv-c-grid');
     assert.equal(await heatmap.locator('.up-tv-c-cell').count(), 840);
@@ -91,12 +107,24 @@ async function captureReference(browser, mode, width, out) {
     assert.match(await tip.evaluate(node => node.style.transform), /^translate3d/);
     await used.click();
     assert.equal(await heatmap.locator('.is-pinned').count(), 1);
+    await select('timeline');
+    assert.equal(await pop.locator('.up-hr.is-focus').count(), 0);
+    await lockQuotaPin();
+    await select('heatmap');
+    await page.keyboard.press('Escape');
+    await pop.waitFor({ state: 'hidden', timeout: 2000 });
+    await page.locator('.usage-toggle').click();
     await select('telemetry');
     assert.equal(await host.locator('.up-tv-d-bar').count(), 7);
     assert.equal(await host.locator('.up-tv-d-row').count(), 5);
     await host.locator('.up-tv-d-showZero').uncheck();
     assert.equal(await host.locator('.up-tv-d-row').count(), 4);
     await host.locator('.up-tv-d-showZero').check();
+    await assertFitsViewport(pop);
+    const models = host.locator('.up-tv-d-models');
+    await models.uncheck();
+    await models.check();
+    await assertFitsViewport(pop);
 
     const out = process.env.WS_USAGE_CAPTURE_DIR;
     if (out) mkdirSync(out, { recursive: true });
@@ -108,16 +136,17 @@ async function captureReference(browser, mode, width, out) {
         if (mode === 'telemetry' && width === 420) {
           assert.ok(await host.locator('.up-tv-d-table-wrap').evaluate(node => node.scrollWidth > node.clientWidth));
         }
+        if (mode === 'matrix') await expand.click();
+        await assertFitsViewport(pop);
         if (out && width !== 420) {
-          if (mode === 'matrix') await expand.click();
           await pop.screenshot({ path: path.join(out, 'actual-' + mode + '-' + width + '.png') });
-          if (mode === 'matrix') await expand.click();
           await captureReference(browser, mode, width, out);
         }
+        if (mode === 'matrix') await expand.click();
       }
     }
     assert.deepEqual(errors, []);
-    console.log('PASS: five exclusive usage modes, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
+    console.log('PASS: five exclusive usage modes, quota lock and Escape, matrix expansion, heatmap hover and pin, telemetry controls, and 1080/720/420px layout');
   } finally {
     await browser.close();
   }

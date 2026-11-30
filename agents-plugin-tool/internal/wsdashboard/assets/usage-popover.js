@@ -188,6 +188,8 @@
       if (tokenSeg) tokenSeg.hidden = !view && !hasTokenMatrixData();
       syncUsageMode(view || mode);
       if (view) {
+        focusKey = null;
+        focusLocked = false;
         legendOpen = false;
         if (legendBtn) legendBtn.setAttribute("aria-expanded", "false");
       }
@@ -564,17 +566,19 @@
         });
       });
       box.addEventListener("mouseleave", function () {
+        if (col1.hidden) return;
         cancelHoverRaf();
         lastHoverTarget = null;
         if (previewState) setPreview(null, null);
         if (!focusLocked && focusKey) setFocus(null);
       });
       box.addEventListener("focusin", function (e) {
+        if (col1.hidden) return;
         var pin = closestEl(e && e.target, function (n) { return hasAnyClass(n, ["up-pin"]) && !!getAttr(n, "data-k") && getAttr(n, "tabindex") !== "-1"; });
         if (pin && !focusLocked && !previewState) setFocus(getAttr(pin, "data-k"));
       });
       box.addEventListener("keydown", function (e) {
-        if (!e) return;
+        if (!e || col1.hidden) return;
         if (e.key === "Escape" && focusLocked) {
           if (e.preventDefault) e.preventDefault();
           if (e.stopPropagation) e.stopPropagation();
@@ -588,6 +592,7 @@
         }
       });
       box.addEventListener("click", function (e) {
+        if (col1.hidden) return;
         var interactive = closestEl(e && e.target, function (n) {
           var tag = n && n.tagName ? String(n.tagName).toLowerCase() : "";
           return tag === "button" || tag === "a";
@@ -693,7 +698,7 @@
           box.focus();
         },
         back: function () {
-          if (focusLocked) return unlockFocus();
+          if (!col1.hidden && focusLocked) return unlockFocus();
           return false;
         }
       };

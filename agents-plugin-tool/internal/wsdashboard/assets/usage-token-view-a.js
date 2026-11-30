@@ -150,6 +150,7 @@
             if (expanded.has(row.def.id)) expanded.delete(row.def.id);
             else expanded.add(row.def.id);
             showDetail(expanded.has(row.def.id));
+            place();
           }
           var button = tmButton("up-tv-harness", "", function (e) { e.stopPropagation(); toggle(); });
           button.appendChild(el("span", "up-tv-chevron", "›")).setAttribute("aria-hidden", "true");

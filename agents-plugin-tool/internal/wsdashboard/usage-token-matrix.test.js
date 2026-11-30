@@ -217,10 +217,12 @@ test('token refresh and resize skip quota draws; absent data restores the stored
   env.fireResize(680);
   pop.el.querySelector('.up-legend-btn').emit('click');
   assert.equal(env.draws.legend, 1);
+  assert.ok(env.draws.charts > 0);
+  const before = { ...env.draws };
   modeButton(pop, 'matrix').emit('click');
+  assert.deepEqual(env.draws, before);
   assert.equal(pop.el.querySelector('.up-legend-btn').getAttribute('aria-expanded'), 'false');
   assert.ok(hidden(pop, '.up-legend-btn') && hidden(pop, '.up-legend'));
-  const before = { ...env.draws };
   const refresh = async data => {
     env.set(data);
     pop.el.querySelector('.up-refresh-btn').emit('click');

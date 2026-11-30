@@ -48,6 +48,7 @@
             if (metric === item[0]) return;
             metric = item[0];
             updateGrid();
+            place();
           });
           button.setAttribute("data-metric", item[0]);
           metricButtons.set(item[0], controls.appendChild(button));
@@ -182,10 +183,12 @@
           pinned = days[index].date.getTime();
           markColumn(pinnedDay, true);
           paintPin();
+          place();
         }
         function chooseHarness(id) {
           harness = harness === id ? null : id;
           updateGrid();
+          place();
         }
         function updateGrid() {
           hideTip();

@@ -55,6 +55,7 @@
             if (key === range) return;
             range = key;
             paintRange();
+            place();
           }));
           button.setAttribute("data-range", key);
           rangeButtons.set(key, button);
@@ -64,7 +65,10 @@
           var label = checks.appendChild(el("label", "up-tv-d-check"));
           var input = label.appendChild(el("input", "up-tv-d-" + key));
           input.type = "checkbox";
-          input.addEventListener("change", function () { action(input.checked); });
+          input.addEventListener("change", function () {
+            action(input.checked);
+            place();
+          });
           label.appendChild(el("span", "", tr(key)));
           return input;
         }
@@ -92,6 +96,7 @@
             sortKey = col[0];
             paintSort();
             paintRows();
+            place();
           }));
           btn.setAttribute("data-sort", col[0]);
           if (col[2]) btn.appendChild(el("i")).style.background = "var(--" + col[2] + ")";
@@ -136,6 +141,7 @@
               else expanded.add(row.def.id);
               showModels(expanded.has(row.def.id));
               paintCheckbox();
+              place();
             }
             var label = models.length ? tmButton("up-tv-harness", "", function (event) { event.stopPropagation(); toggle(); }) :
               el("span", "up-tv-harness");
