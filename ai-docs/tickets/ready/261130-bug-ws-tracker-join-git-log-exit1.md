@@ -466,6 +466,16 @@ process-tree kill to `gitbatch`. Use the current symbols when locating edits.
   MCP registration path. A separate real dashboard HTTP fixture created and
   joined a bare remote under the race detector. Native vet, Windows-target
   vet, and the focused dashboard adapter race tests passed.
+- The first broad macOS run reached the default 10-minute timeout in
+  `wsledger` and MCP. The MCP run also lacked generated package manifests.
+  The dashboard class collision test reported the same five classes on this
+  branch and the unchanged base `aaf717f78`.
+  A dashboard rerun that skipped the collision test failed the daemon
+  teardown timing threshold under concurrent suites. The teardown test
+  passed in isolation.
+- The 30-minute-budget macOS rerun passed the full short suites in
+  `wsledger`, `wstracker`, `wstrackerhost`, `gitbatch`, and `wsgit`.
+  The full MCP lite shard passed after regenerating embedded package assets.
 - Required Windows runtime evidence is pending. The macOS Git Trace2
   measurements do not measure file operations or the Windows antivirus
   baseline, and Windows-target vet does not execute the inherited-pipe test.
