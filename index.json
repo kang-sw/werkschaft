@@ -504,7 +504,17 @@
       "registered_at": "2026-11-30T12:57:24Z"
     },
     "261130-feat-ws-explore-playbook-first-class": {
-      "registered_at": "2026-11-30T12:37:07Z"
+      "registered_at": "2026-11-30T12:37:07Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T15:03:25Z",
+        "impl": {
+          "branch": "impl/develop/judo-amaze-grub"
+        }
+      }
     },
     "261130-feat-ws-git-merge-plan-tool": {
       "registered_at": "2026-11-30T14:38:36Z"
