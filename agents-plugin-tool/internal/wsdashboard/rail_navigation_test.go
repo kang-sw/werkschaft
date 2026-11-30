@@ -39,10 +39,12 @@ func TestRailHomeButtonLocalized(t *testing.T) {
 				bot = bot[:end]
 			}
 			homePos := strings.Index(bot, homeBtn)
+			memoLabel := wsi18n.T(lang.Code, "rail.memo")
+			memoPos := strings.Index(bot, `class="bot-btn memo-count" id="memo-trigger" title="`+memoLabel+`"`)
 			cfgPos := strings.Index(bot, `class="bot-btn r-config-global"`)
 			gearPos := strings.Index(bot, `class="bot-btn settings-toggle" id="gear"`)
-			if homePos < 0 || cfgPos < 0 || gearPos < 0 || !(homePos < cfgPos && cfgPos < gearPos) {
-				t.Errorf("%s %s: bottom-left bar order must be Home, global settings, then #gear: %s", lang.Code, path, bot)
+			if homePos < 0 || memoPos < 0 || cfgPos < 0 || gearPos < 0 || !(homePos < memoPos && memoPos < cfgPos && cfgPos < gearPos) {
+				t.Errorf("%s %s: bottom-left bar order must be Home, Memo, global settings, then #gear: %s", lang.Code, path, bot)
 			}
 			if !strings.Contains(bot, `<div class="bot-center" id="slot-bot-center"><span class="talert" id="talert" hidden></span></div>`) {
 				t.Errorf("%s %s: bottom-center lacks #talert slot: %s", lang.Code, path, bot)

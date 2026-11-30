@@ -4762,6 +4762,7 @@
   "rail.lastactive": "最后活跃",
   "rail.lasttool": "最后一次工具调用",
   "rail.live.title": "实时会话",
+  "rail.memo": "备忘录",
   "rail.new.title": "在 {0} 中启动会话",
   "rail.questions.one": "{0} 个待回答项目",
   "rail.questions.other": "{0} 个待回答项目",

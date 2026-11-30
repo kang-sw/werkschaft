@@ -4762,6 +4762,7 @@
   "rail.lastactive": "마지막 활성",
   "rail.lasttool": "마지막 도구 호출",
   "rail.live.title": "실시간 세션",
+  "rail.memo": "메모",
   "rail.new.title": "{0}에서 세션 시작",
   "rail.questions.one": "답변할 항목 {0}개",
   "rail.questions.other": "답변할 항목 {0}개",

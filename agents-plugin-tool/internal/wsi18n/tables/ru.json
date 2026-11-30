@@ -4762,6 +4762,7 @@
   "rail.lastactive": "последняя активность",
   "rail.lasttool": "последний вызов инструмента",
   "rail.live.title": "активные сессии",
+  "rail.memo": "Заметки",
   "rail.new.title": "Запустить сессию в {0}",
   "rail.questions.one": "ждут ответа: {0}",
   "rail.questions.other": "ждут ответа: {0}",

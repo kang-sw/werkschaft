@@ -1,4 +1,4 @@
-/* Daemon-local workspace memos. No markdown, HTML, or cross-tab live sync. */
+/* Machine-global Dashboard Memos with live SSE sync. No markdown or HTML. */
 (function (window) {
   "use strict";
   // Shortest column first, in list order; ties go left. keep maps a memo id to
@@ -18,11 +18,15 @@
     var input = doc.getElementById("memo-input"), list = doc.getElementById("memo-list");
     var title = doc.getElementById("memo-workspace"), status = doc.getElementById("memo-status");
     var counter = doc.getElementById("memo-n");
-    var undo = doc.getElementById("memo-undo"), workspace = "", session = "", items = [];
-    var shown = false, writable = false, busy = false, loaded = false, generation = 0, deleted = null, timer = 0, wide = false;
+    var undo = doc.getElementById("memo-undo"), session = "", items = [];
+    var shown = false, writable = false, busy = false, loaded = false, generation = 0, syncGen = 0, deleted = null, timer = 0, wide = false;
+    // deferredMemos holds the latest SSE payload while an inline edit textarea
+    // is open, so live updates never discard active typing.
+    var deferredMemos = null;
     // slots: memo id -> column from the last placement; placed: the list width
     // it was made for; stale: the width changed while an edit was open.
     var slots = {}, placed = -1, stale = false;
+    if (title) { title.textContent = ""; title.title = ""; }
     var narrow = window.matchMedia ? window.matchMedia("(max-width: 699.98px)") : null;
     function columns() { return (narrow && narrow.matches) || list.clientWidth < 390 ? 1 : 2; }
     var pickers = [], topicGeneration = 0;
@@ -124,14 +128,44 @@
       }
       overMsg = wsT("js.memo.toolong", n, 8000); say(overMsg); return false;
     }
-    function badge() {
-      if (!loaded) return;
-      Array.prototype.forEach.call(rail.querySelectorAll(".rws"), function (ws) {
-        if (ws.getAttribute("data-ws") === workspace) {
-          var count = ws.querySelector(".memo-count span");
-          if (count) count.textContent = String(items.length);
-        }
-      });
+    function isEditing() {
+      return !!(list && list.querySelector("textarea"));
+    }
+    function finishCancelledEdit() {
+      fits(input.value);
+      if (deferredMemos !== null) {
+        items = deferredMemos;
+        deferredMemos = null;
+        render(false);
+        return;
+      }
+      render(true);
+    }
+    function setExpanded(on) {
+      var val = String(!!on);
+      if (doc.querySelectorAll) {
+        Array.prototype.forEach.call(doc.querySelectorAll(".memo-count"), function (el) {
+          el.setAttribute("aria-expanded", val);
+        });
+      } else if (doc.getElementById) {
+        var btn = doc.getElementById("memo-trigger");
+        if (btn) btn.setAttribute("aria-expanded", val);
+      }
+    }
+    function badge(overrideCount) {
+      var val = typeof overrideCount === "number" ? overrideCount : (loaded ? items.length : null);
+      if (val === null) return;
+      var text = String(val);
+      if (doc.querySelectorAll) {
+        Array.prototype.forEach.call(doc.querySelectorAll("[data-memo-count]"), function (el) {
+          el.textContent = text;
+        });
+      } else if (rail && rail.querySelectorAll) {
+        Array.prototype.forEach.call(rail.querySelectorAll(".memo-count span"), function (el) {
+          el.textContent = text;
+        });
+      }
+      if (counter) counter.textContent = text;
     }
     function textLinks(box, text) {
       var re = /https?:\/\/[^\s<>]+/g, from = 0, match;
@@ -177,7 +211,7 @@
               },
               onCancel: function (_inst, e) {
                 if (e && e.stopPropagation) e.stopPropagation();
-                fits(input.value); render(true);
+                finishCancelledEdit();
               }
             });
             var keys = doc.createElement("div"); keys.className = "memo-hint"; keys.setAttribute("aria-hidden", "true");
@@ -189,7 +223,7 @@
                 if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
                 if (e.key === "Escape") {
                   // The cancelled edit's over-limit refusal no longer applies; recheck the add draft instead.
-                  e.preventDefault(); e.stopPropagation(); fits(input.value); render(true);
+                  e.preventDefault(); e.stopPropagation(); finishCancelledEdit();
                 }
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
@@ -205,7 +239,7 @@
           del.addEventListener("click", function () {
             change("delete", m.id, "").then(function (ok) {
               if (!ok) return;
-              clearTimeout(timer); deleted = { workspace: workspace, text: m.text }; undo.hidden = false;
+              clearTimeout(timer); deleted = { text: m.text }; undo.hidden = false;
               timer = setTimeout(function () { deleted = null; undo.hidden = true; }, 5000);
             });
           });
@@ -242,14 +276,32 @@
       });
     }
     function reload() {
-      var gen = ++generation;
-      loaded = false; writable = false; items = []; render(); say("Loading…");
-      if (!workspace) { say("Choose a workspace in the session rail."); return; }
-      request("/rail/memos?workspace=" + encodeURIComponent(workspace), { credentials: "same-origin" }).then(function (data) {
+      var gen = ++generation, itemGen = ++syncGen;
+      loaded = false; writable = false; items = []; deferredMemos = null; render(); say("Loading…");
+      request("/rail/memos", { credentials: "same-origin" }).then(function (data) {
         if (gen !== generation || !shown) return;
-        loaded = true; items = data.memos; writable = data.writable; render(); say(writable ? "" : "Read-only on LAN");
-        if (writable) input.focus();
+        writable = data.writable;
+        if (itemGen === syncGen) { loaded = true; items = data.memos; deferredMemos = null; render(); }
+        else if (!isEditing()) render();
+        say(writable ? "" : "Read-only on LAN");
+        if (writable && !isEditing()) input.focus();
       }).catch(function (e) { if (gen === generation) say(e.message); });
+    }
+    function receive(data) {
+      if (!data || !Array.isArray(data.memos)) return;
+      ++syncGen;
+      var next = data.memos;
+      var nextCount = typeof data.count === "number" ? data.count : next.length;
+      if (isEditing()) {
+        deferredMemos = next;
+        badge(nextCount);
+        return;
+      }
+      deferredMemos = null;
+      items = next;
+      loaded = true;
+      if (shown) render();
+      else badge(nextCount);
     }
     function change(action, id, text) {
       if (busy || !writable) return Promise.resolve(false);
@@ -257,10 +309,12 @@
       var gen = generation;
       busy = true; input.disabled = true; say("");
       return request("/rail/memos", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ workspace: workspace, action: action, id: id, text: text })
+        body: JSON.stringify({ action: action, id: id, text: text })
       }).then(function (data) {
         if (gen !== generation) return false;
+        ++syncGen;
         items = data.memos;
+        deferredMemos = null;
         if (action === "add") {
           if (input.wsInput) input.wsInput.setValue("");
           else input.value = "";
@@ -272,36 +326,25 @@
         return ok;
       });
     }
-    function select(ws) {
-      if (!ws) return;
-      var next = ws.getAttribute("data-ws");
-      if (workspace === next) return;
-      closePickers();
-      workspace = next; title.textContent = (ws.querySelector(".nm") || {}).textContent || next;
-      title.title = next;
-      if (input.wsInput) input.wsInput.setValue(""); else input.value = "";
-      deleted = null; undo.hidden = true; clearTimeout(timer);
-      if (shown) reload();
-    }
     function sync(rid) {
-      if (session !== rid || !workspace) {
-        closePickers(); session = rid;
-        var rows = rail.querySelectorAll(".rs"), ws = null;
-        Array.prototype.forEach.call(rows, function (row) { if (row.getAttribute("data-rid") === rid) ws = row.closest(".rws"); });
-        select(ws || rail.querySelector(".rws"));
+      if (session !== rid) {
+        closePickers();
+        session = rid;
       }
       if (shown) badge();
     }
     function position() {
-      var rect = rail.getBoundingClientRect();
-      panel.style.setProperty("--memo-left", (wide ? rect.right : 12 + rect.width) + "px");
-      panel.style.setProperty("--memo-top", (wide ? Math.max(12, rect.top) : 12) + "px");
+      var rect = rail ? rail.getBoundingClientRect() : { right: 0, width: 0, top: 12 };
+      var left = wide ? (rect.width > 0 ? rect.right : 12) : (rect.width > 0 ? 12 + rect.width : 12);
+      panel.style.setProperty("--memo-left", left + "px");
+      panel.style.setProperty("--memo-top", (wide && rect.width > 0 ? Math.max(12, rect.top) : 12) + "px");
     }
     function open(on, isWide) {
       shown = on; wide = isWide; panel.setAttribute("aria-hidden", String(!on));
+      setExpanded(on);
       if ("inert" in panel) panel.inert = !on;
       position();
-      if (on) reload(); else { ++generation; closePickers(); input.blur(); }
+      if (on) reload(); else { ++generation; deferredMemos = null; closePickers(); input.blur(); }
     }
     var inputInst = attach(input, {
       onSubmit: function () {
@@ -319,17 +362,20 @@
       });
     }
     undo.querySelector("button").addEventListener("click", function () {
-      if (!deleted || deleted.workspace !== workspace) return;
+      if (!deleted) return;
       var text = deleted.text, draft = input.value;
       change("add", "", text).then(function (ok) { if (ok) { input.value = draft; deleted = null; undo.hidden = true; clearTimeout(timer); } });
     });
-    doc.getElementById("memo-close").addEventListener("click", close);
+    doc.getElementById("memo-close").addEventListener("click", function () { close(false); });
+    if (doc.addEventListener) {
+      doc.addEventListener("ws-memos", function (e) { if (e && e.detail) receive(e.detail); });
+    }
     rail.addEventListener("click", function (e) {
       var button = e.target.closest(".memo-count");
-      if (button) { e.preventDefault(); e.stopPropagation(); select(button.closest(".rws")); close(true); }
+      if (button) { e.preventDefault(); e.stopPropagation(); close(!shown); }
     }, true);
     window.addEventListener("resize", function () { position(); refit(); });
-    return { open: open, sync: sync, remember: function () {
+    return { open: open, toggle: function () { close(!shown); }, sync: sync, receive: receive, remember: function () {
       try { window.sessionStorage.setItem("ws.memo.resume", shown ? "1" : ""); } catch (_) {}
     }, resume: function () {
       try { var on = window.sessionStorage.getItem("ws.memo.resume") === "1"; window.sessionStorage.removeItem("ws.memo.resume"); return on; } catch (_) { return false; }

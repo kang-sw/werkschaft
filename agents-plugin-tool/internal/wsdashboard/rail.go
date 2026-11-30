@@ -43,10 +43,6 @@ func (d *Daemon) railOrderedView(r pageReader) RailView {
 	splitRailArchived(&view)
 	view.LayoutGen = gen
 	classifyRailAdmissions(&view, layout)
-	for i := range view.Workspaces {
-		// Optional memo state must never prevent the rail from rendering.
-		view.Workspaces[i].MemoCount = d.memoCount(view.Workspaces[i].Path)
-	}
 	return view
 }
 

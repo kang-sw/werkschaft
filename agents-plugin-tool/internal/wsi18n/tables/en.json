@@ -4762,6 +4762,7 @@
   "rail.lastactive": "last active",
   "rail.lasttool": "last tool call",
   "rail.live.title": "live sessions",
+  "rail.memo": "Memo",
   "rail.new.title": "Start a session in {0}",
   "rail.questions.one": "{0} item to answer",
   "rail.questions.other": "{0} items to answer",

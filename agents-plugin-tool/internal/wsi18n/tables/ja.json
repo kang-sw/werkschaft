@@ -4762,6 +4762,7 @@
   "rail.lastactive": "最終アクティブ",
   "rail.lasttool": "最後のツール呼び出し",
   "rail.live.title": "ライブセッション",
+  "rail.memo": "メモ",
   "rail.new.title": "{0} でセッションを開始",
   "rail.questions.one": "回答が必要な項目 {0} 件",
   "rail.questions.other": "回答が必要な項目 {0} 件",
