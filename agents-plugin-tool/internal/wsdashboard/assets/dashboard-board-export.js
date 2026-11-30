@@ -80,7 +80,15 @@
     }
     return lines.join("\n");
   }
-  var bexpMenu = null, bexpTrigger = null, bexpFallback = null, bexpFallbackTrigger = null, bexpBusy = false;
+  var bexpMenu = null, bexpTrigger = null, bexpFallback = null, bexpFallbackTrigger = null, bexpBusy = false, bexpEpoch = 0;
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    bexpEpoch++;
+    closeBoardExportMenu(false);
+    if (bexpMenu) bexpMenu.remove();
+    bexpMenu = bexpTrigger = null;
+    dismissBoardExportFallback(false);
+    bexpBusy = false;
+  });
   function dismissBoardExportFallback(refocus) {
     if (!bexpFallback) return;
     if (bexpFallback.parentNode) bexpFallback.parentNode.removeChild(bexpFallback);
@@ -89,6 +97,7 @@
     bexpFallbackTrigger = null;
   }
   function showBoardExportFallback(promptText, trigger) {
+    var epoch = bexpEpoch;
     dismissBoardExportFallback(false);
     var box = doc.createElement("div");
     box.className = "d-bexp-fallback";
@@ -120,7 +129,9 @@
     copyBtn.className = "btn pr d-bexp-fb-copy";
     copyBtn.textContent = wsT("js.board.export.copy_retry");
     copyBtn.addEventListener("click", function () {
-      writeExportClipboardText(promptText).then(function (ok) {
+      if (epoch !== bexpEpoch) return;
+      writeExportClipboardText(promptText, epoch).then(function (ok) {
+        if (epoch !== bexpEpoch || bexpFallback !== box) return;
         if (ok) {
           dismissBoardExportFallback(true);
           bexpToast(wsT("js.board.export.copied"), "info");
@@ -155,10 +166,14 @@
     if (prev && prev.isConnected && typeof prev.focus === "function") prev.focus();
     return ok;
   }
-  function writeExportClipboardText(text) {
+  function writeExportClipboardText(text, epoch) {
+    if (epoch !== undefined && epoch !== bexpEpoch) return Promise.resolve(false);
     var nav = typeof navigator !== "undefined" ? navigator : null;
     if (nav && nav.clipboard && typeof nav.clipboard.writeText === "function" && window.isSecureContext) {
-      return nav.clipboard.writeText(text).then(function () { return true; }, function () { return execCommandCopyText(text); });
+      return nav.clipboard.writeText(text).then(function () { return true; }, function () {
+        if (epoch !== undefined && epoch !== bexpEpoch) return false;
+        return execCommandCopyText(text);
+      });
     }
     return Promise.resolve(execCommandCopyText(text));
   }
@@ -182,6 +197,7 @@
   }
   function startBoardExportHandoff(trigger) {
     if (bexpBusy) return;
+    var epoch = bexpEpoch;
     bexpBusy = true;
     var nav = typeof navigator !== "undefined" ? navigator : null;
     var exportReq = fetchBoardExport().then(function (data) {
@@ -197,7 +213,9 @@
       writeSettled = nav.clipboard.write([item]).then(function () { return true; }, function () { return false; });
     }
     return exportReq.then(function (text) {
+      if (epoch !== bexpEpoch) return;
       var finishCopy = function (ok) {
+        if (epoch !== bexpEpoch) return;
         bexpBusy = false;
         if (ok) {
           dismissBoardExportFallback(false);
@@ -208,12 +226,14 @@
       };
       if (writeSettled) {
         return writeSettled.then(function (ok) {
+          if (epoch !== bexpEpoch) return;
           if (ok) { finishCopy(true); return; }
-          return writeExportClipboardText(text).then(finishCopy);
+          return writeExportClipboardText(text, epoch).then(finishCopy);
         });
       }
-      return writeExportClipboardText(text).then(finishCopy);
+      return writeExportClipboardText(text, epoch).then(finishCopy);
     }, function (err) {
+      if (epoch !== bexpEpoch) return;
       bexpBusy = false;
       bexpToast(wsT("js.board.export.fail", (err && err.message) || String(err || "")), "warn");
     });
@@ -240,6 +260,7 @@
   }
   function openBoardExportMenu(trigger, downloadFn) {
     closeBoardExportMenu(false);
+    var epoch = bexpEpoch;
     var pop = bexpMenu;
     if (!pop || !pop.isConnected) {
       pop = doc.createElement("div");
@@ -262,6 +283,7 @@
       item.textContent = spec[0];
       item.addEventListener("click", function (e) {
         e.stopPropagation();
+        if (epoch !== bexpEpoch) return;
         spec[1](trigger);
       });
       pop.appendChild(item);
