@@ -220,14 +220,60 @@
     }
     return res;
   }
+  function patchLiveBubble(cur, fresh) {
+    var body = childByClass(cur, "bub"), next = childByClass(fresh, "bub");
+    if (body.getAttribute("data-live-h") !== next.getAttribute("data-live-h")) {
+      cur.replaceChild(next, body);
+      return;
+    }
+    var caret = childByClass(body, "caret"), nextCaret = childByClass(next, "caret");
+    if (caret && !nextCaret) caret.remove();
+    else if (!caret && nextCaret) body.appendChild(nextCaret);
+  }
+  // Keep the reply nodes in the live tree when an SSE update changes only
+  // the tail. The body hash ignores the caret, which moves on its own.
+  function patchLiveReply(cur, fresh) {
+    if (!cur || !fresh) return false;
+    var incoming = Array.from(fresh.children), byKey = new Map();
+    incoming.forEach(function (node) {
+      var key = node.getAttribute("data-live-seg");
+      if (key !== null) byKey.set(key, node);
+    });
+    if (!byKey.size || byKey.get("0")?.getAttribute("data-live-start") !==
+        cur.querySelector('[data-live-seg="0"]')?.getAttribute("data-live-start")) return false;
+
+    var kept = new Map();
+    Array.from(cur.children).forEach(function (node) {
+      var key = node.getAttribute("data-live-seg");
+      if (byKey.has(key)) kept.set(key, node);
+      else node.remove();
+    });
+    var cursor = cur.firstElementChild;
+    incoming.forEach(function (node) {
+      var live = kept.get(node.getAttribute("data-live-seg"));
+      if (!live) {
+        cur.insertBefore(node, cursor);
+        return;
+      }
+      patchLiveBubble(live, node);
+      cursor = live.nextElementSibling;
+    });
+    Array.from(cur.attributes).forEach(function (attr) {
+      if (!fresh.hasAttribute(attr.name)) cur.removeAttribute(attr.name);
+    });
+    Array.from(fresh.attributes).forEach(function (attr) {
+      if (cur.getAttribute(attr.name) !== attr.value) cur.setAttribute(attr.name, attr.value);
+    });
+    return true;
+  }
   function swapConvLive(el, html) {
     var store = liveCallStore(), updated = [], oldTurn = el.querySelector ? el.querySelector("details.d-turn-live") : null;
     var src = typeof frag === "function" ? frag(html) : null;
     if (!src) { el.innerHTML = html; restoreOpen(el); fmtTimes(el); if (typeof sweepOutImgs === "function") sweepOutImgs(el); return; }
+    var clive = src.querySelector ? src.querySelector(".clive") : null;
     var newTurn = src.querySelector ? src.querySelector("details.d-turn-live") : null;
     if (newTurn) {
       graftLiveCalls(el, newTurn, updated);
-      var clive = src.querySelector(".clive");
       var collapse = wbUpdateCollapse(newTurn, store, !!clive && clive.getAttribute("data-phase") === "tool");
       if (oldTurn && oldTurn.open && !collapse) preserveTurnOpen(newTurn, true);
     } else store.wbSeen = Object.create(null);
@@ -239,7 +285,9 @@
             d.hasAttribute("data-au-out-inflight") || (items && items.children && items.children.length)) liveCallStashPut(d.getAttribute("data-key"), d);
       }
     }
-    el.textContent = ""; el.appendChild(src);
+    if (!patchLiveReply(el.querySelector && el.querySelector(".clive"), clive)) {
+      el.textContent = ""; el.appendChild(src);
+    }
     restoreOpen(el); fmtTimes(el); if (typeof sweepOutImgs === "function") sweepOutImgs(el);
     flushCallDetailsUpdated(updated);
   }

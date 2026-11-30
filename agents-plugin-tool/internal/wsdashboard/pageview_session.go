@@ -71,6 +71,11 @@ func subagentProjection(self string, agents []wslive.Agent, lookup sessionLookup
 	return c, rows
 }
 
+type messageActions struct {
+	Kind      string
+	Truncated bool
+}
+
 // ConvEntry is one conversation ring entry as the page shows it.
 type ConvEntry struct {
 	wslive.RingEntry
@@ -86,11 +91,9 @@ type ConvEntry struct {
 	// EnvelopeAt is the original offset-bearing timestamp of one such bubble.
 	UserBlocks []ConvEntry
 	EnvelopeAt string
-	// HTML is a lead reply's text rendered as markdown with its inline HTML
-	// sanitized; user messages, mail bodies, and turn lines stay plain text,
-	// raw HTML included. It is set only while the entry renders on an entry
-	// cache miss.
-	HTML template.HTML
+	// ReplySegments are the lead reply bubbles rendered on an entry-cache
+	// miss, with inline HTML sanitized.
+	ReplySegments []template.HTML
 	// Images are a user message's attached images, taken out of its text.
 	Images []AttachmentView
 	// TextRefs are a user message's inline <textref> blocks, taken out of its text.
@@ -156,6 +159,10 @@ type ConvEntry struct {
 	// TurnPlain is the hidden summary of a completed turn that ran no tool.
 	// It rides the closing turn entry and names the replies it folds.
 	TurnPlain *TurnSummaryView
+}
+
+func (e ConvEntry) ReplyActions(last bool) messageActions {
+	return messageActions{Kind: e.Kind, Truncated: last && e.Truncated}
 }
 
 // WhiteboardChanges decodes only the supported carrier; values remain plain

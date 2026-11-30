@@ -189,8 +189,8 @@ func TestLeadReplyBareLinksAreActionLinks(t *testing.T) {
 	render := replyMarkdown("/proj", "self")
 	bare := "open http://127.0.0.1:29417/s/self/x, docs/a.md:12 and /etc/hosts. `docs/b.md` `https://code.example/`"
 	written := "open [http://127.0.0.1:29417/s/self/x](http://127.0.0.1:29417/s/self/x), [docs/a.md:12](docs/a.md) and [/etc/hosts](/etc/hosts). `docs/b.md` `https://code.example/`"
-	for name, r := range map[string]func(string) template.HTML{"finished": render.finished, "streaming": render.streaming} {
-		got, want := string(r(bare)), string(r(written))
+	for name, r := range map[string]func(string, string) template.HTML{"finished": render.finished, "streaming": render.streaming} {
+		got, want := string(r(bare, "")), string(r(written, ""))
 		if got != want {
 			t.Errorf("%s reply:\nbare    %s\nwritten %s", name, got, want)
 		}

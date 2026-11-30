@@ -5,11 +5,13 @@ import (
 	"net/http"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // The entry text route: GET /s/<reply-id>/entry?key=<entry name> answers the
 // stored text of one conversation entry, for the chat blocks' Copy action.
-// Only a lead reply and an owner prompt have one: a reply's raw markdown, and
+// Only a lead reply and an owner prompt have one: a reply's raw markdown
+// segments, and
 // a prompt's text before the display parsers take its capsules, images, and
 // selections out (one text per bubble splitUserEntries draws, in order). The
 // page renders neither raw form, so Copy reads it here, on demand, instead of
@@ -43,7 +45,10 @@ func (d *Daemon) handleEntryText(w http.ResponseWriter, r *http.Request, replyID
 	var ans entryTextAnswer
 	switch rec.Kind {
 	case wslive.RingReply:
-		ans.Blocks = []string{rec.Text}
+		ans.Blocks = wswhiteboard.SplitReplySegments(rec.Text)
+		if len(ans.Blocks) == 0 {
+			ans.Blocks = []string{rec.Text}
+		}
 	case wslive.RingUser:
 		ans.Blocks = userBlockTexts(rec.Text)
 	default:
