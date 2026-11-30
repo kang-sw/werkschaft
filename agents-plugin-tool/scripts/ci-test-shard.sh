@@ -13,9 +13,9 @@
 #                                         (balanced heavy-package pins + sorted
 #                                         mod assignment for all other packages)
 #   ci-test-shard.sh lite <selector>      run any selector above with -short
-#   ci-test-shard.sh verify               prove the CI shard partitions cover
-#                                         100% of packages and sharded top-level
-#                                         tests with zero gaps and zero duplicates
+#   ci-test-shard.sh verify               check full and lite partition coverage
+#
+# Bare selectors include heavy-tagged tests. Lite uses the untagged inventory.
 #
 # `mcp` (or `mcp 0..3 4`), `wsdashboard 0..1 2`, and `rest 0..2 3` partition
 # `all` with zero gaps and zero duplicates. Adding `long` covers the entire
@@ -85,7 +85,7 @@ select_pkg_list() {
   fi
 
   local packages
-  packages="$(go list ./... | LC_ALL=C sort)"
+  packages="$(go list ${lane_tag:+"$lane_tag"} ./... | LC_ALL=C sort)"
 
   local rest_unpinned=()
   local picked=()
@@ -141,7 +141,7 @@ select_pkg_test_names() {
     exit 2
   fi
   local listed
-  listed="$(go test -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
+  listed="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
   local names=()
   local name
   while IFS= read -r name; do
@@ -260,21 +260,22 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
+      exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
-  exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "$pkg"
+  exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "$pkg"
 }
 
 verify_shards() {
+  local lane="$1"
   local all_pkgs default_pkgs long_resolved
-  all_pkgs="$(go list ./... | LC_ALL=C sort)"
+  all_pkgs="$(go list ${lane_tag:+"$lane_tag"} ./... | LC_ALL=C sort)"
   default_pkgs="$(select_pkg_list all)"
 
-  # Resolve long_pkgs from go list ./... for exact module-path comparison.
+  # Resolve the long group to full module paths for comparison.
   long_resolved="$(while IFS= read -r pkg; do
     [[ -z "$pkg" ]] && continue
     if is_long_pkg "$pkg"; then
@@ -292,7 +293,7 @@ verify_shards() {
     exit 1
   fi
   if [[ "$combined_all" != "$all_pkgs" ]]; then
-    echo "verify failed: default + long does not match go list ./..." >&2
+    echo "verify failed: default + long does not match the module inventory ($lane)" >&2
     exit 1
   fi
 
@@ -323,7 +324,7 @@ verify_shards() {
   for spec in "./internal/mcp:4" "./internal/wsdashboard:2"; do
     pkg="${spec%%:*}"
     n="${spec##*:}"
-    all_tests="$(go test -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
+    all_tests="$(go test ${lane_tag:+"$lane_tag"} -list . "$pkg" | grep -E '^(Test|Example|Fuzz)' | LC_ALL=C sort)"
     shard_tests=""
     for (( i = 0; i < n; i++ )); do
       shard_tests+="$(select_pkg_test_names "$pkg" "$i" "$n")"$'\n'
@@ -347,9 +348,10 @@ verify_shards() {
   r0_count="$(printf '%s\n' "$rest0" | grep -c .)"
   r1_count="$(printf '%s\n' "$rest1" | grep -c .)"
   r2_count="$(printf '%s\n' "$rest2" | grep -c .)"
-  echo "OK: $total_count packages total ($default_count default = mcp + wsdashboard + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4 and wsdashboard/2 test shards verified with zero gaps and zero duplicates."
+  echo "OK: $lane: $total_count packages total ($default_count default = mcp + wsdashboard + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4 and wsdashboard/2 test shards verified with zero gaps and zero duplicates."
 }
 
+lane_tag="-tags=heavy"
 lite_flag=""
 mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|verify [go test args...]}"
 shift
@@ -358,6 +360,7 @@ if [[ "$mode" == lite ]]; then
   if (( $# > 0 )); then shift; fi
   case "$mode" in
     all|rest|long|mcp|wsdashboard)
+      lane_tag=""
       lite_flag="-short"
       ;;
     *)
@@ -375,7 +378,7 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   rest)
     index=0
@@ -391,10 +394,10 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   long)
-    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lane_tag:+"$lane_tag"} ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
     ;;
   mcp)
     run_pkg_shard ./internal/mcp "$@"
@@ -403,7 +406,9 @@ case "$mode" in
     run_pkg_shard ./internal/wsdashboard "$@"
     ;;
   verify)
-    verify_shards
+    verify_shards full
+    lane_tag=""
+    verify_shards lite
     ;;
   *)
     echo "unknown shard mode: $mode" >&2

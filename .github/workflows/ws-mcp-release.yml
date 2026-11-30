@@ -100,7 +100,7 @@ jobs:
         run: |
           green=0
           for id in $(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ws-mcp-ci.yml/runs?head_sha=${GITHUB_SHA}&status=success" --jq '.workflow_runs[].id'); do
-            ran=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs" --jq '.jobs | length > 0 and all(.conclusion == "success" or (.conclusion == "skipped" and (.name == "go test (ubuntu-latest, long)" or .name == "go test (windows-latest, long)")))')
+            ran=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${id}/jobs" --jq '.jobs | any(.name == "go test (ubuntu-latest, lite)") and any(.name == "go test (ubuntu-latest, mcp)") and all(.conclusion == "success" or (.conclusion == "skipped" and (.name == "go test (ubuntu-latest, long)" or .name == "go test (windows-latest, long)")))')
             if [ "$ran" = "true" ]; then green=1; break; fi
           done
           if [ "$green" -lt 1 ]; then

@@ -10,9 +10,9 @@ name: ws-mcp CI
 # publish unless this workflow succeeded on the tagged commit. It publishes nothing; the
 # release workflow remains the sole path that builds and uploads release assets.
 #
-# Manual debug runs may pass `windows_shard` to run a single Windows shard
-# alone; that skips Linux, desktop, long, and the remaining Windows shards so
-# the release gate continues to refuse non-full runs.
+# Manual debug runs may pass `windows_shard` to select one Windows leg of
+# the heavy matrix. The lite, desktop, and opt-in long jobs keep their own
+# conditions. Release verification requires the full heavy matrix and lite.
 on:
   pull_request:
     paths:
@@ -139,6 +139,9 @@ jobs:
 
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          # rest-0 builds the pinned pre-cutover ws-mcp from Git history.
+          fetch-depth: ${{ matrix.shard == 'rest-0' && '0' || '1' }}
 
       - name: Set up Go
         uses: actions/setup-go@v6
@@ -170,6 +173,53 @@ jobs:
           WS_REQUIRE_FRONTEND_BUILD: "1"
         run: bash scripts/ci-test-shard.sh ${{ matrix.args }}
 
+  lite:
+    name: go test (ubuntu-latest, lite)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: agents-plugin-tool
+        shell: bash
+    env:
+      WS_TEST_EMBEDDED_PACKAGES: "1"
+      WS_REQUIRE_FRONTEND_BUILD: "1"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: agents-plugin-tool/go.mod
+          cache-dependency-path: agents-plugin-tool/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: agents-plugin-tool/frontend/package-lock.json
+
+      - name: Verify and build the TypeScript frontend
+        run: |
+          node frontend/build.mjs --install
+          npm run --prefix frontend verify
+
+      - name: Generate and verify embedded workflow packages
+        run: |
+          python scripts/generate-package-assets.py
+          python scripts/generate-package-assets.py --check
+
+      - name: Run lite tests
+        run: bash scripts/ci-test-shard.sh lite all
+
+      - name: Race-check in-memory routing and serialization
+        run: >-
+          go test -short -race -count=1 -timeout 5m
+          ./internal/wsdashboard ./internal/wswhiteboard ./internal/wsagent ./internal/wslive
+          -run '^(TestDaemonSetCompanionPersonaChangedTriggers|TestTopicTicketsRoundTrip|TestACPDeadSessionRPC|TestUIRingReplaysUnchanged)$'
+
   # Whether the Werkschaft shell changed. A pull request runs on every
   # agents-plugin-tool/** change, so the desktop job needs its own condition.
   # Outside pull requests (the ship flow's dispatch) it always answers true:
@@ -177,7 +227,6 @@ jobs:
   # dispatch run on a tagged commit always runs and passes the desktop tests.
   desktop-changes:
     name: desktop change detection
-    if: github.event_name != 'workflow_dispatch' || !inputs.windows_shard || inputs.windows_shard == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -246,7 +295,7 @@ jobs:
   # so the release gate can allow exactly these two skips.
   long-ubuntu:
     name: go test (ubuntu-latest, long)
-    if: inputs.long_tests == true && (!inputs.windows_shard || inputs.windows_shard == 'all')
+    if: inputs.long_tests == true
     runs-on: ubuntu-latest
     timeout-minutes: 25
     defaults:
@@ -292,7 +341,7 @@ jobs:
 
   long-windows:
     name: go test (windows-latest, long)
-    if: inputs.long_tests == true && (!inputs.windows_shard || inputs.windows_shard == 'all')
+    if: inputs.long_tests == true
     runs-on: windows-latest
     timeout-minutes: 25
     defaults:
