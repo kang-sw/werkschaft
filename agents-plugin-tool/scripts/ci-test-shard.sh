@@ -34,8 +34,15 @@ cd "$(dirname "$0")/.."
 
 # Synced checkouts can retain stale gitignored assets from earlier runs.
 # Generate on the test host before Go embeds them; unchanged assets write nothing.
-python3 scripts/generate-package-assets.py
-python3 scripts/generate-package-assets.py --check
+if [[ -z "${PYTHON_BIN:-}" ]]; then
+  if command -v python3 >/dev/null 2>&1; then
+    PYTHON_BIN=python3
+  else
+    PYTHON_BIN=python
+  fi
+fi
+"$PYTHON_BIN" scripts/generate-package-assets.py
+"$PYTHON_BIN" scripts/generate-package-assets.py --check
 
 # Keep this script compatible with macOS /bin/bash 3.2 for ship pre-flight
 # (no associative arrays, no mapfile/readarray).
