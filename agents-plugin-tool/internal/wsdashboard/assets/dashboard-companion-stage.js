@@ -278,8 +278,8 @@
       if (!scrollAt) return;
       const elapsed = Math.max(0, now - Math.max(motionAt, scrollAt + 48));
       if (!elapsed) return;
-      railVelocity *= Math.exp(-elapsed / 95);
-      railAcceleration *= Math.exp(-elapsed / 130);
+      railVelocity *= Math.exp(-elapsed / 55);
+      railAcceleration *= Math.exp(-elapsed / 70);
       motionAt = now;
       if (Math.abs(railVelocity) < 0.002 && Math.abs(railAcceleration) < 0.002) resetScrollMotion();
     }

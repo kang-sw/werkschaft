@@ -182,6 +182,7 @@ async function saveDockShot(page, name) {
       const visuals = await page.evaluate(() => {
         const wrap = document.querySelector('.ws-companion-vrm-wrap');
         const cwrap = document.querySelector('.ws-companion-vrm-canvas-wrap');
+        const windowEl = document.querySelector('.rail-companion-window');
         const grid = document.querySelector('.ws-dissolve-grid');
         const slot = document.getElementById('rail-companion-slot');
         const hit = document.querySelector('.ws-companion-hit');
@@ -190,6 +191,10 @@ async function saveDockShot(page, name) {
         const rfoot = document.querySelector('#rail .rfoot');
         const wStyle = getComputedStyle(wrap);
         const cwStyle = getComputedStyle(cwrap);
+        const windowStyle = getComputedStyle(windowEl);
+        const windowRule = [...document.styleSheets].flatMap(sheet => {
+          try { return [...sheet.cssRules]; } catch (_) { return []; }
+        }).find(rule => rule.selectorText === '.rail-companion-window');
         const rectOf = el => {
           if (!el) return null;
           const r = el.getBoundingClientRect();
@@ -199,6 +204,8 @@ async function saveDockShot(page, name) {
           wrapBg: wStyle.backgroundColor,
           wrapContain: wStyle.contain,
           maskImage: cwStyle.maskImage || cwStyle.webkitMaskImage || '',
+          windowRadius: windowStyle.borderRadius,
+          windowMarginTop: windowRule?.style?.marginTop || '',
           hasDissolveGrid: !!grid,
           slotHidden: slot ? slot.hidden : true,
           slotRect: rectOf(slot),
@@ -239,7 +246,10 @@ async function saveDockShot(page, name) {
         `VRM hit rect ${JSON.stringify(visuals.hitRect)} must align with #rail-companion-slot minus 4px splitter clearance ${JSON.stringify(visuals.slotRect)}`);
       assert.equal(visuals.wrapBg, 'rgba(0, 0, 0, 0)', 'VRM wrap must have transparent borderless background');
       assert.match(visuals.wrapContain, /layout/, 'VRM wrap must declare contain: layout style');
-      assert.match(visuals.maskImage, /linear-gradient/, 'VRM canvas wrap must apply bottom Digital Dissolve mask');
+      assert.equal(visuals.windowRadius, '8px', 'rail companion window must clip with 8px rounded corners');
+      assert.equal(visuals.windowMarginTop, 'auto', 'rail companion window must bottom-anchor with auto margin');
+      assert.ok(visuals.maskImage === 'none' || visuals.maskImage === '',
+        `VRM canvas wrap must not apply a bottom gradient mask (got ${visuals.maskImage})`);
       assert.equal(visuals.hasDissolveGrid, true, 'Digital Dissolve pixel scatter element must exist');
       assert.equal(vrmRuntimeRequests.length, 1, 'VRM runtime must lazy-load once and stay cached');
 
