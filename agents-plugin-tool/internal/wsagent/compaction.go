@@ -307,7 +307,6 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 	out := CompactResult{"error", "session closed"}
 	dest.do(func() {
 		wsWorker := dest.wsManagedWorkerCompaction()
-		durableWorker := !dest.rec.Lead && dest.r.durableProcess(dest.rec.Backend) && dest.workerCompactionMode(dest.record()) == wsconfig.CompactionModeWS
 		if why := dest.compactUnsupported(); why != "" && !wsWorker {
 			out = CompactResult{"unsupported", why}
 			return
@@ -317,7 +316,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			return
 		}
 		if lead != nil {
-			if dest != own || !(dest.rec.Lead || wsWorker || durableWorker) {
+			if dest != own || !(dest.rec.Lead || dest.workerAcceptsCompactionSummary()) {
 				out = CompactResult{"error", LeadSummaryRefusalPrefix + " for a hosted lead or ws-mode worker compacting itself"}
 				return
 			}
@@ -456,6 +455,13 @@ func (c *conv) wsManagedLeadCompaction() bool {
 // compaction.worker_mode is ws: it compacts by ws-managed session rotation.
 func (c *conv) wsManagedWorkerCompaction() bool {
 	return !c.rec.Lead && !c.r.durableProcess(c.rec.Backend) && c.workerCompactionMode(c.record()) == wsconfig.CompactionModeWS
+}
+
+// workerAcceptsCompactionSummary reports a hosted worker (external ws-managed
+// or durable Werk) whose effective compaction.worker_mode is ws and therefore
+// accepts lead_summary + reread on ws/compact.
+func (c *conv) workerAcceptsCompactionSummary() bool {
+	return !c.rec.Lead && c.workerCompactionMode(c.record()) == wsconfig.CompactionModeWS
 }
 
 // WorkerCompactionMode reports the effective mode of an open hosted worker.
@@ -1625,6 +1631,9 @@ func (c *conv) deliverCompactionSteer(st steerer, text string) (id string, err e
 		c.dropReleasedInput("compaction guidance", checkout)
 		return "", nil, true
 	}
+	if errors.Is(err, errCompactionSteerTurnSettled) {
+		return "", nil, true
+	}
 	if err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: steer compaction guidance: %v\n", c.rec.ReplyID, err)
 	}
@@ -1661,7 +1670,7 @@ func (c *conv) steerWorkerMilestone(st steerer) {
 }
 
 func (c *conv) workerCompactCallHint() string {
-	wsMode := c.wsManagedWorkerCompaction()
+	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
 			return "call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) and end your turn (or put resume state in your report)"
@@ -1699,7 +1708,7 @@ func (c *conv) workerMilestoneSteerText(soft, hard float64, bandIdx int, bands [
 func (c *conv) workerHardSteerText(hard float64) string {
 	cur := compactTokenCount(c.compactTokens)
 	hardLabel := compactTokenCount(hard)
-	wsMode := c.wsManagedWorkerCompaction()
+	wsMode := c.workerAcceptsCompactionSummary()
 	if c.workerPermissionLevel == PermissionReadOnly {
 		if wsMode {
 			return fmt.Sprintf("Hard compaction threshold reached (~%s / %s). Put the state needed to resume in your report, or stop exploring and call ws/compact with lead_summary (current_work, next_step, residual_details, and reread file paths) now, then end your turn; automatic forced rotation triggers at 120%%.", cur, hardLabel)
@@ -1748,12 +1757,22 @@ func compactTokenCount(tokens float64) string {
 	return strings.TrimSuffix(fmt.Sprintf("%.1f", tokens/1000), ".0") + "k"
 }
 
+// workerUsesMidTurnCompactionSteers reports a hosted worker whose backend
+// delivers pre-hard compaction milestones as mid-turn steers instead of
+// settle-time standalone prompts.
+func (c *conv) workerUsesMidTurnCompactionSteers() bool {
+	return !c.rec.Lead && c.proc != nil && controlsFor(c.proc).steer != nil &&
+		!c.r.lifecycle(c.rec.Backend).NoWorkerCompactionSteer &&
+		(c.caps == nil || c.caps.Allows(ItemSteer))
+}
+
 // stageCompactionNudge prepares the note and the levels its delivery covers.
 // A jump from below soft still uses the first advisory's wording.
 func (c *conv) stageCompactionNudge(hard float64) {
-	if !c.rec.Lead && c.compactWorkerBand > 0 {
-		// This worker already received mid-turn milestone steers in the active
-		// segment; avoid waking an idle worker with a duplicate settle-time turn.
+	if !c.rec.Lead && (c.compactWorkerBand > 0 || c.workerUsesMidTurnCompactionSteers()) {
+		// Steer-capable workers receive mid-turn escalating milestone steers
+		// during active turns; avoid waking an idle worker with a settle-time
+		// standalone prompt.
 		c.compactNudge = compactionNudge{}
 		return
 	}
@@ -1793,7 +1812,7 @@ func (c *conv) stageCompactionNudge(hard float64) {
 	switch {
 	case supported && c.rec.Lead && (c.r.durableProcess(c.rec.Backend) || c.wsManagedLeadCompaction()):
 		action = "Call ws/compact directly at a safe boundary with the carry-forward fields in lead_summary (and agenda_updates if your agenda needs updating)."
-	case supported && !c.rec.Lead && c.wsManagedWorkerCompaction():
+	case supported && c.workerAcceptsCompactionSummary():
 		action = `Call ws/compact directly at a safe boundary with lead_summary (current_work, next_step, residual_details, and reread file paths) and optional agenda_updates ({"<key>": {"value": ...}}).`
 	case supported:
 		action = "Call ws/compact directly at a safe boundary before continuing (include agenda_updates if your agenda needs updating). No summary prose is requested."

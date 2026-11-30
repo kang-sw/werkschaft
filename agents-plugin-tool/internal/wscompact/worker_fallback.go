@@ -52,15 +52,17 @@ func BuildWorkerFallbackSummary(records []wslive.RingRecord, root string, secret
 				}
 				kind := classifyFallbackFileTool(name)
 				if kind != "" {
-					if rel := extractFallbackWorktreePath(call.ArgsPreview, root); rel != "" {
-						if kind == "edit" {
-							if !seenEdited[rel] {
-								seenEdited[rel] = true
-								edited = append(edited, rel)
+					if rels := extractFallbackWorktreePaths(name, call.ArgsPreview, root); len(rels) > 0 {
+						for _, rel := range rels {
+							if kind == "edit" {
+								if !seenEdited[rel] {
+									seenEdited[rel] = true
+									edited = append(edited, rel)
+								}
+							} else if !seenEdited[rel] && !seenRead[rel] {
+								seenRead[rel] = true
+								read = append(read, rel)
 							}
-						} else if !seenEdited[rel] && !seenRead[rel] {
-							seenRead[rel] = true
-							read = append(read, rel)
 						}
 						continue
 					}
@@ -150,13 +152,76 @@ func classifyFallbackFileTool(name string) string {
 	lower = strings.TrimPrefix(lower, "mcp_wsflow_")
 	switch lower {
 	case "edit", "write", "multiedit", "edit_file", "write_file", "write_to_file",
-		"replace_file_content", "multi_replace_file_content", "apply_patch",
+		"replace_file_content", "multi_replace_file_content", "apply_patch", "filechange",
 		"fs.edit", "fs.write", "fs_edit", "fs_write":
 		return "edit"
 	case "read", "read_file", "view_file", "fs.read", "fs_read":
 		return "read"
 	}
 	return ""
+}
+
+func extractFallbackWorktreePaths(toolName, argsPreview, root string) []string {
+	raw := strings.TrimSpace(argsPreview)
+	if raw == "" {
+		return nil
+	}
+	if strings.HasPrefix(raw, "[") {
+		var entries []struct {
+			Path     string          `json:"path"`
+			FilePath string          `json:"file_path"`
+			Kind     json.RawMessage `json:"kind"`
+		}
+		if json.Unmarshal([]byte(raw), &entries) == nil && len(entries) > 0 {
+			var out []string
+			seen := make(map[string]bool, len(entries))
+			for _, entry := range entries {
+				cand := strings.TrimSpace(entry.Path)
+				if len(entry.Kind) > 0 {
+					var kindObj struct {
+						MovePath      string `json:"move_path"`
+						MovePathCamel string `json:"movePath"`
+					}
+					if json.Unmarshal(entry.Kind, &kindObj) == nil {
+						if p := strings.TrimSpace(kindObj.MovePath); p != "" {
+							cand = p
+						} else if p := strings.TrimSpace(kindObj.MovePathCamel); p != "" {
+							cand = p
+						}
+					}
+				}
+				if cand == "" {
+					cand = strings.TrimSpace(entry.FilePath)
+				}
+				if rel := normalizeFallbackWorktreePath(strings.Trim(cand, `"'`), root); rel != "" && !seen[rel] {
+					seen[rel] = true
+					out = append(out, rel)
+				}
+			}
+			return out
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(toolName), "fileChange") &&
+		!strings.HasPrefix(raw, "{") && !strings.HasPrefix(raw, "[") && strings.Contains(raw, ", ") {
+		parts := strings.Split(raw, ", ")
+		var out []string
+		seen := make(map[string]bool, len(parts))
+		for _, part := range parts {
+			cand := strings.Trim(strings.TrimSpace(part), `"'`)
+			if cand == "" || strings.HasSuffix(cand, "...") || strings.HasSuffix(cand, "…") {
+				continue
+			}
+			if rel := normalizeFallbackWorktreePath(cand, root); rel != "" && !seen[rel] {
+				seen[rel] = true
+				out = append(out, rel)
+			}
+		}
+		return out
+	}
+	if rel := extractFallbackWorktreePath(raw, root); rel != "" {
+		return []string{rel}
+	}
+	return nil
 }
 
 func extractFallbackWorktreePath(argsPreview, root string) string {

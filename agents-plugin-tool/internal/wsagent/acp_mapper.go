@@ -308,6 +308,28 @@ func (m *acpMapper) promptSentText(id, text string) {
 	m.mu.Unlock()
 }
 
+// beginCompactionSteer atomically verifies that an ACP prompt is still open
+// in the mapper (an outstanding daemon-sent prompt or an unsettled reattached
+// worker prompt) before registering id in m.outstanding. If the prompt already
+// settled (so TurnEnd is already queued ahead of a stale buffered ToolBoundary),
+// it leaves mapper state untouched and returns active=false so no spurious
+// session/prompt is written after turn settlement.
+func (m *acpMapper) beginCompactionSteer(id string) (sid string, active bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sid = m.sessionID
+	if sid == "" || (len(m.outstanding) == 0 && m.reattachedPromptAfter == nil) {
+		return sid, false
+	}
+	if len(m.outstanding) > 0 {
+		m.steerText[id] = ""
+		m.steerOrder = append(m.steerOrder, id)
+	}
+	m.outstanding[id] = true
+	m.rate.promptSent(id)
+	return sid, true
+}
+
 func (m *acpMapper) promptDropped(id string) {
 	m.mu.Lock()
 	delete(m.outstanding, id)

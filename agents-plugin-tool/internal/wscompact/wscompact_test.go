@@ -406,3 +406,28 @@ func TestBuildWorkerFallbackSummaryAndRereadBudget(t *testing.T) {
 		t.Fatalf("large.go should overflow 24 KiB fallback budget into deferred list:\n%s", formatted)
 	}
 }
+
+func TestBuildWorkerFallbackSummaryRecoversCodexFileChange(t *testing.T) {
+	records := []wslive.RingRecord{
+		{RingEntry: wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
+			Batches: []wslive.ToolBatch{{
+				CallArgs: []wslive.ToolCallArgs{
+					{Name: "read_file", ArgsPreview: "internal/inspected.go"},
+					{Name: "fileChange", ArgsPreview: `D:\repo\internal\first.go, internal/second.go, C:\outside\skip.go`},
+					{Name: "fileChange", ArgsPreview: "internal/single.go"},
+				},
+			}},
+		}}},
+	}
+	fb := BuildWorkerFallbackSummary(records, `D:\repo`)
+	if fb.Empty() {
+		t.Fatal("expected non-empty fallback summary for Codex fileChange edits")
+	}
+	wantPaths := []string{"internal/single.go", "internal/first.go", "internal/second.go", "internal/inspected.go"}
+	if strings.Join(fb.Paths, ",") != strings.Join(wantPaths, ",") {
+		t.Fatalf("Codex fileChange fallback paths = %v, want %v", fb.Paths, wantPaths)
+	}
+	if !strings.Contains(fb.Prose[3], "Edited files: internal/single.go, internal/first.go, internal/second.go") {
+		t.Fatalf("Codex fileChange fallback current_work = %q", fb.Prose[3])
+	}
+}

@@ -545,3 +545,57 @@ func TestCodexStatusKeepsContextAcrossLimits(t *testing.T) {
 		t.Fatalf("old shape: %+v", events)
 	}
 }
+
+func TestCodexMapperFileChangeArgsPreview(t *testing.T) {
+	extractLastCall := func(t *testing.T, events []Event) wireCall {
+		t.Helper()
+		for i := len(events) - 1; i >= 0; i-- {
+			if events[i].Live == nil || len(events[i].Live.Batches) == 0 {
+				continue
+			}
+			var b wireBatch
+			if err := json.Unmarshal(events[i].Live.Batches[0], &b); err != nil {
+				t.Fatal(err)
+			}
+			if len(b.Calls) > 0 {
+				return b.Calls[len(b.Calls)-1]
+			}
+		}
+		t.Fatalf("no ended batch with calls in %+v", events)
+		return wireCall{}
+	}
+
+	// Array-shaped changes (standard Codex app-server v2) with multi-file + move_path.
+	r := newCodexRun("s")
+	r.feed(`{"method":"turn/started","params":{"threadId":"s","turn":{"id":"t1"}}}`)
+	r.feed(`{"method":"item/started","params":{"threadId":"s","turnId":"t1","item":{"id":"fc1","type":"fileChange","changes":[{"path":"internal/a.go","kind":{"type":"update"}},{"path":"internal/old.go","kind":{"type":"update","move_path":"internal/renamed.go"}}]}}}`)
+	done := r.feed(`{"method":"item/completed","params":{"threadId":"s","turnId":"t1","item":{"id":"fc1","type":"fileChange","status":"completed","changes":[{"path":"internal/a.go","kind":{"type":"update"}},{"path":"internal/old.go","kind":{"type":"update","move_path":"internal/renamed.go"}}]}}}`)
+	call := extractLastCall(t, done)
+	if call.Name != "fileChange" || call.ArgsPreview != "internal/a.go, internal/renamed.go" {
+		t.Fatalf("array fileChange call = %+v", call)
+	}
+
+	// Start omits changes, completion supplies map-shaped changes (filled via fillArgs).
+	r.feed(`{"method":"item/started","params":{"threadId":"s","turnId":"t1","item":{"id":"fc2","type":"fileChange"}}}`)
+	done2 := r.feed(`{"method":"item/completed","params":{"threadId":"s","turnId":"t1","item":{"id":"fc2","type":"fileChange","status":"completed","changes":{"pkg/z.go":{"type":"update"},"pkg/a.go":{"type":"add"}}}}}`)
+	call2 := extractLastCall(t, done2)
+	if call2.Name != "fileChange" || call2.ArgsPreview != "pkg/a.go, pkg/z.go" {
+		t.Fatalf("map fileChange call = %+v", call2)
+	}
+
+	// Long multi-file list packs complete paths within wslive.ArgsPreviewCap without slicing a trailing path.
+	var many []map[string]any
+	for i := 0; i < 12; i++ {
+		many = append(many, map[string]any{"path": fmt.Sprintf("internal/module_%02d/component_file_%02d.go", i, i)})
+	}
+	rawMany, _ := json.Marshal(many)
+	preview := codexFileChangePreview(rawMany, "", "")
+	if len([]rune(preview)) > wslive.ArgsPreviewCap {
+		t.Fatalf("preview exceeded ArgsPreviewCap: len=%d > %d (%q)", len([]rune(preview)), wslive.ArgsPreviewCap, preview)
+	}
+	for _, part := range strings.Split(preview, ", ") {
+		if !strings.HasSuffix(part, ".go") {
+			t.Fatalf("preview sliced a path mid-name: %q (full=%q)", part, preview)
+		}
+	}
+}

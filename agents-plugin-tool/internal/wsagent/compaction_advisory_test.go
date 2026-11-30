@@ -1,7 +1,11 @@
 package wsagent
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -484,5 +488,227 @@ func TestWorkerCompactionCodexAsyncSteerAckAndRefusal(t *testing.T) {
 	c.handle(Event{compactSteerReply: &compactSteerReply{id: c.compactWorkerSteerID}})
 	if len(p.steers) != 2 || c.compactWorkerBand != 1 {
 		t.Fatalf("ack did not latch band 1: steers=%d band=%d", len(p.steers), c.compactWorkerBand)
+	}
+}
+
+type acpPromptRecord struct {
+	ID   string
+	Text string
+}
+
+type acpRecordingChild struct {
+	mu      sync.Mutex
+	prompts []acpPromptRecord
+	proc    *streamProcess
+}
+
+func (c *acpRecordingChild) name() string { return "agy-test" }
+func (c *acpRecordingChild) write(line []byte) error {
+	var msg struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+		Params struct {
+			Prompt []struct {
+				Text string `json:"text"`
+			} `json:"prompt"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(line, &msg) == nil && msg.Method == "session/prompt" {
+		text := ""
+		if len(msg.Params.Prompt) > 0 {
+			text = msg.Params.Prompt[0].Text
+		}
+		c.mu.Lock()
+		c.prompts = append(c.prompts, acpPromptRecord{ID: msg.ID, Text: text})
+		c.mu.Unlock()
+	}
+	return nil
+}
+func (c *acpRecordingChild) kill() {
+	if c.proc != nil {
+		c.proc.finish(nil)
+	}
+}
+func (c *acpRecordingChild) stop(<-chan struct{}) {
+	if c.proc != nil {
+		c.proc.finish(nil)
+	}
+}
+func (c *acpRecordingChild) snapshot() []acpPromptRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]acpPromptRecord, len(c.prompts))
+	copy(out, c.prompts)
+	return out
+}
+
+type acpTestBackend func(context.Context, StartSpec) (Process, error)
+
+func (f acpTestBackend) Start(ctx context.Context, spec StartSpec) (Process, error) {
+	return f(ctx, spec)
+}
+
+// TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary reproduces the
+// real ACP buffered-event race: ToolBoundary and prompt completion (TurnEnd)
+// both enter streamProcess.events before the runner drains ToolBoundary.
+// Because acpMapper already removed the prompt from m.outstanding,
+// acpProcess.steerCompaction must refuse without writing a fresh session/prompt
+// or latching compactWorkerBand, while normal in-flight ToolBoundary steers
+// still fire cleanly while m.outstanding is active.
+func TestACPCompactionSteerSkipsSettledTurnOnBufferedToolBoundary(t *testing.T) {
+	h := newLeadHarness(t)
+	var (
+		mu       sync.Mutex
+		acpProc  *acpProcess
+		recChild *acpRecordingChild
+	)
+	agyReg := BuiltinBackendRegistrations()[BackendAgy]
+	agyReg.crossHarnessRefusal = ""
+	agyReg.Backend = acpTestBackend(func(_ context.Context, _ StartSpec) (Process, error) {
+		m := newAgyMapper("acp-sess-1")
+		sp := newStreamProcess(m, agyProtocol{})
+		rc := &acpRecordingChild{proc: sp}
+		sp.child = rc
+		p := &acpProcess{streamProcess: sp, m: m, epoch: "e1", worker: true}
+		mu.Lock()
+		acpProc = p
+		recChild = rc
+		mu.Unlock()
+		return p, nil
+	})
+	h.opts.Backends[BackendAgy] = agyReg
+	resolver := wsconfig.NewResolver(h.opts.Config, nil, nil, nil)
+	if err := resolver.Set(wsconfig.ItemCompactionWorkerMode, wsconfig.CompactionModeWS, wsconfig.SetOptions{ExplicitScope: wsconfig.ScopeGlobal}); err != nil {
+		t.Fatal(err)
+	}
+	NotifyCompactionConfigChanged()
+	h.start()
+	h.globalProfile("agy-worker", `{"backend":"agy"}`)
+
+	worker, err := h.runner.Spawn(SpawnSpec{Profile: "agy-worker", Root: h.root, Prompt: "first task"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := worker.ID
+	eventually(t, "initial ACP prompt written", func() bool {
+		mu.Lock()
+		rc := recChild
+		mu.Unlock()
+		return rc != nil && len(rc.snapshot()) == 1
+	})
+	mu.Lock()
+	p, rc := acpProc, recChild
+	mu.Unlock()
+	prompt1 := rc.snapshot()[0]
+	c := h.runner.conv(id)
+
+	// Subcase A: queue usage_update (210k / 1M), tool_call + completed
+	// tool_call_update (ToolBoundary), AND prompt1's end_turn response
+	// (settling m.outstanding and queuing TurnEnd) while conv.loop is parked
+	// inside c.do so the runner drains ToolBoundary AFTER mapper settlement.
+	c.do(func() {
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":210000,"size":1000000}}}`), 0, false)
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","name":"read_file","status":"in_progress","args":{"Path":"a.go"}}}}`), 0, false)
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","name":"read_file","status":"completed"}}}`), 0, false)
+		p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt1.ID)), 0, false)
+	})
+
+	eventually(t, "turn 1 settled cleanly", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+
+	if got := rc.snapshot(); len(got) != 1 {
+		t.Fatalf("stale ToolBoundary wrote spurious ACP session/prompt after mapper settlement: %+v", got)
+	}
+	var bandAfterSettled int
+	c.do(func() { bandAfterSettled = c.compactWorkerBand })
+	if bandAfterSettled != 0 {
+		t.Fatalf("skipped compaction steer latched compactWorkerBand=%d, want 0", bandAfterSettled)
+	}
+	p.m.mu.Lock()
+	outstandingCount := len(p.m.outstanding)
+	p.m.mu.Unlock()
+	if outstandingCount != 0 {
+		t.Fatalf("m.outstanding not empty after turn 1 settlement: %d", outstandingCount)
+	}
+
+	// Subcase B: normal in-flight ACP ToolBoundary while m.outstanding IS active
+	// must still fire the compaction steer cleanly and keep the turn open until
+	// the replacement steer prompt finishes.
+	if _, err := h.runner.Send(id, "second task"); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "second ACP prompt written", func() bool { return len(rc.snapshot()) == 2 })
+	prompt2 := rc.snapshot()[1]
+
+	c.do(func() {
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"usage_update","used":210000,"size":1000000}}}`), 0, false)
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call","toolCallId":"tc-2","name":"read_file","status":"in_progress","args":{"Path":"b.go"}}}}`), 0, false)
+		p.feed([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-1","update":{"sessionUpdate":"tool_call_update","toolCallId":"tc-2","name":"read_file","status":"completed"}}}`), 0, false)
+	})
+
+	eventually(t, "in-flight ACP ToolBoundary wrote compaction steer", func() bool {
+		return len(rc.snapshot()) == 3
+	})
+	steerPrompt := rc.snapshot()[2]
+	if !strings.Contains(steerPrompt.Text, "ws/compact") || !strings.Contains(steerPrompt.Text, "lead_summary") {
+		t.Fatalf("unexpected ACP compaction steer text: %q", steerPrompt.Text)
+	}
+	var bandAfterSteer int
+	c.do(func() { bandAfterSteer = c.compactWorkerBand })
+	if bandAfterSteer != 1 {
+		t.Fatalf("in-flight steer did not latch band 1: got %d", bandAfterSteer)
+	}
+
+	// Completing the superseded prompt2 must NOT end the turn while steerPrompt is open.
+	p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, prompt2.ID)), 0, false)
+	eventually(t, "runner drained superseded prompt2 events", func() bool {
+		return len(p.streamProcess.events) == 0
+	})
+	var turnOpenAfterSuperseded bool
+	c.do(func() { turnOpenAfterSuperseded = c.turn })
+	if !turnOpenAfterSuperseded {
+		t.Fatal("superseded prompt2 ended the turn before replacement compaction steer completed")
+	}
+
+	// Completing steerPrompt settles the turn cleanly once.
+	p.feed([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"stopReason":"end_turn"}}`, steerPrompt.ID)), 0, false)
+	eventually(t, "turn 2 settled after steer completion", func() bool {
+		settled := false
+		c.do(func() { settled = !c.turn })
+		return settled
+	})
+	p.m.mu.Lock()
+	outstandingCount = len(p.m.outstanding)
+	p.m.mu.Unlock()
+	if outstandingCount != 0 {
+		t.Fatalf("m.outstanding not empty after turn 2 settlement: %d", outstandingCount)
+	}
+}
+
+func TestDurableWerkWorkerCompactionGuidanceIncludesSummaryAndReread(t *testing.T) {
+	c := &conv{
+		r:    NewRunner(Options{Backends: BuiltinBackendRegistrations()}),
+		rec:  Record{Backend: BackendWerk, Lead: false, WSKey: "k-werk-worker"},
+		proc: &fakeProc{},
+		turn: true,
+	}
+	c.loadCompaction()
+	if !c.workerAcceptsCompactionSummary() {
+		t.Fatal("durable Werk worker should accept lead_summary + reread")
+	}
+	if hint := c.workerCompactCallHint(); !strings.Contains(hint, "lead_summary") || !strings.Contains(hint, "reread") {
+		t.Fatalf("Werk workerCompactCallHint missing summary/reread guidance: %q", hint)
+	}
+	tok := int64(210_000)
+	c.observeCompaction(wslive.Event{Kind: wslive.KindStatus, Context: &wslive.UsageContext{Tokens: &tok, Window: 1_000_000}})
+	if hardText := c.workerHardSteerText(500_000); !strings.Contains(hardText, "lead_summary") || !strings.Contains(hardText, "reread") {
+		t.Fatalf("Werk workerHardSteerText missing summary/reread guidance: %q", hardText)
+	}
+	c.stageCompactionNudge(500_000)
+	if !strings.Contains(c.compactNudge.text, "lead_summary") || !strings.Contains(c.compactNudge.text, "reread") || strings.Contains(c.compactNudge.text, "No summary prose is requested") {
+		t.Fatalf("Werk settle-time compaction nudge = %q, want summary/reread guidance", c.compactNudge.text)
 	}
 }

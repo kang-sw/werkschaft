@@ -619,6 +619,19 @@ func (t *batchTracker) setUsage(group string, usage *wslive.TokenUsage) []Event 
 	return []Event{t.event()}
 }
 
+// fillArgs records args for an open call whose initial start event omitted
+// them (for example a Codex fileChange whose changes list appears on completion).
+func (t *batchTracker) fillArgs(id, args string) {
+	if t.batch == nil || args == "" {
+		return
+	}
+	for _, c := range t.batch.calls {
+		if c.id == id && c.args == "" {
+			c.args = args
+		}
+	}
+}
+
 // endCall ends the call id; the batch finishes when it was the last open
 // call.
 func (t *batchTracker) endCall(id string, failed bool, outBytes int, now int64) []Event {

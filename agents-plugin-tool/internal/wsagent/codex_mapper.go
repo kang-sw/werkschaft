@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -523,10 +524,18 @@ func (m *codexMapper) item(turn string, item codexItem, done bool, now int64) []
 	case "commandExecution", "mcpToolCall", "fileChange", "webSearch", "imageView":
 		if !done {
 			name, args := item.Type, item.Command
-			if item.Type == "mcpToolCall" {
+			switch item.Type {
+			case "mcpToolCall":
 				name, args = item.Server+"/"+item.Tool, argsPreview(item.Arguments)
+			case "fileChange":
+				args = codexFileChangePreview(item.Changes, item.Path, item.Command)
 			}
 			return m.batches.addCall(m.turnID, item.ID, name, args, len(codexToolInput(item.auditItem())), now)
+		}
+		if item.Type == "fileChange" {
+			if args := codexFileChangePreview(item.Changes, item.Path, item.Command); args != "" {
+				m.batches.fillArgs(item.ID, args)
+			}
 		}
 		failed := item.Status == "failed" || item.Status == "declined" ||
 			(item.ExitCode != nil && *item.ExitCode != 0) || codexPresent(item.Error)
@@ -919,4 +928,98 @@ func (m *codexMapper) limitsStatus(limits []wslive.UsageLimit) []Event {
 func (m *codexMapper) status() []Event {
 	ev := wslive.Event{Kind: wslive.KindStatus, Limits: slices.Clone(m.limits), Context: cloneUsageContext(m.context)}
 	return []Event{{Live: &ev}}
+}
+
+// codexFileChangePreview formats edited file paths from a Codex fileChange
+// item's changes payload into a bounded comma-separated preview so the live
+// ring carries recoverable paths instead of an empty command field. Complete
+// paths are packed within wslive.ArgsPreviewCap runes so downstream capping
+// does not slice trailing filenames mid-path.
+func codexFileChangePreview(changes json.RawMessage, fallbackPath, fallbackCmd string) string {
+	var paths []string
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		paths = append(paths, p)
+	}
+	extractMove := func(raw json.RawMessage) string {
+		if len(raw) == 0 {
+			return ""
+		}
+		var kindObj struct {
+			MovePath      string `json:"move_path"`
+			MovePathCamel string `json:"movePath"`
+		}
+		if json.Unmarshal(raw, &kindObj) == nil {
+			if p := strings.TrimSpace(kindObj.MovePath); p != "" {
+				return p
+			}
+			if p := strings.TrimSpace(kindObj.MovePathCamel); p != "" {
+				return p
+			}
+		}
+		return ""
+	}
+
+	var entries []struct {
+		Path     string          `json:"path"`
+		FilePath string          `json:"file_path"`
+		Kind     json.RawMessage `json:"kind"`
+	}
+	if len(changes) > 0 && json.Unmarshal(changes, &entries) == nil {
+		for _, entry := range entries {
+			if moved := extractMove(entry.Kind); moved != "" {
+				add(moved)
+				continue
+			}
+			if strings.TrimSpace(entry.Path) != "" {
+				add(entry.Path)
+			} else {
+				add(entry.FilePath)
+			}
+		}
+	} else if len(changes) > 0 {
+		var byPath map[string]json.RawMessage
+		if json.Unmarshal(changes, &byPath) == nil && len(byPath) > 0 {
+			keys := make([]string, 0, len(byPath))
+			for k := range byPath {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				if moved := extractMove(byPath[k]); moved != "" {
+					add(moved)
+					continue
+				}
+				add(k)
+			}
+		}
+	}
+
+	if len(paths) == 0 {
+		if p := strings.TrimSpace(fallbackPath); p != "" {
+			return p
+		}
+		return strings.TrimSpace(fallbackCmd)
+	}
+
+	var b strings.Builder
+	runes := 0
+	for i, p := range paths {
+		pRunes := utf8.RuneCountInString(p)
+		if i > 0 {
+			if runes+2+pRunes > wslive.ArgsPreviewCap {
+				break
+			}
+			b.WriteString(", ")
+			runes += 2
+		}
+		b.WriteString(p)
+		runes += pRunes
+	}
+	return b.String()
 }
