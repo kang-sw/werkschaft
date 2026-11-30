@@ -44,7 +44,8 @@ type structuredFamily struct {
 	// parse strictly decodes and validates one value bound for scope; the
 	// decoded result is what gets stored, so the committed file has one
 	// canonical field order.
-	parse func(raw json.RawMessage, scope wsconfig.Scope) (any, error)
+	checkWrite func(any, wsconfig.Scope) (wsconfig.StructuredPrecondition, error)
+	parse      func(raw json.RawMessage, scope wsconfig.Scope) (any, error)
 	// effective resolves the family through the resolver and reports the
 	// entry named name; found is false when no scope defines it.
 	effective func(resolver *wsconfig.Resolver, name string) (scope wsconfig.Scope, source string, found bool, err error)
@@ -178,7 +179,14 @@ func (s *Server) tuneStructured(entry configKeyEntry, rawValue any, sessionKey s
 		if err != nil {
 			return "", fmt.Errorf("config.tune: encode %s value: %w", entry.Key, err)
 		}
-		if err := resolver.SetStructured(entry.Key, stored, scope); err != nil {
+		var check wsconfig.StructuredPrecondition
+		if family.checkWrite != nil {
+			check, err = family.checkWrite(profile, scope)
+			if err != nil {
+				return "", fmt.Errorf("config.tune: %w", err)
+			}
+		}
+		if err := resolver.SetStructuredIf(entry.Key, stored, scope, check); err != nil {
 			return "", fmt.Errorf("config.tune: %w", err)
 		}
 		text = fmt.Sprintf("%s: %s [scope:%s] in %s\n", entry.Key, stored, scope, path)

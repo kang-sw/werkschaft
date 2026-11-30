@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -171,7 +172,7 @@ func TestSettingsTierRoutingSaveRefusesAStaleRevision(t *testing.T) {
 	if got := save("reset", "", &afterA); got.Code != 409 || !strings.Contains(got.Body.String(), "stale_revision") {
 		t.Fatalf("stale reset = %d %s", got.Code, got.Body)
 	}
-	if now, revision := stored(); revision != afterB || len(now.Bundles) != 2 || now.Bundles["b"] != routing.Bundles["b"] {
+	if now, revision := stored(); revision != afterB || len(now.Bundles) != 2 || !reflect.DeepEqual(now.Bundles["b"], routing.Bundles["b"]) {
 		t.Fatalf("a stale save changed the graph: %+v (%s, want %s)", now, revision, afterB)
 	}
 	if got := save("reset", "", &afterB); got.Code != 200 {

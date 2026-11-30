@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -121,5 +122,57 @@ func TestDashboardTierRoutingScopedDrafts(t *testing.T) {
 	bad, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, json.RawMessage(`{"bare":{"large":"nosuch.large"}}`), "claude", nil)
 	if err != nil || (bad.Error == "" && bad.Bare[2].Route.Error == "") {
 		t.Fatalf("unknown bare target accepted: %+v %v", bad, err)
+	}
+}
+
+func TestDashboardTierRoutingMultiBundlePreviewAndRefs(t *testing.T) {
+	rsrc, opts := dashboardTierFixture(t)
+	global := `{"nodes":{"implement":{"*":"budget:*"},"review":{"*":"legacy"}},"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast","effort":"low"}}},"legacy":{"harness":"claude","model":"old"}}}`
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, global)
+	seedProjectTierRouting(t, opts, `{"nodes":{"legacy":{},"implement":{"*":"budget:small"},"review":{"*":"legacy:*"},"orphan":{"small":"missing:*"}},"bare":{"large":"budget:*"}}`)
+	view, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, nil, "claude", nil)
+	if err != nil || view.Error != "" || !view.BundlesReadOnly || len(view.GlobalBundles) != 2 || len(view.Bundles) != 1 {
+		t.Fatalf("project view: error %v, %+v", err, view)
+	}
+	b, legacy := view.GlobalBundles[0], view.GlobalBundles[1]
+	if b.Name != "budget" || b.Mode != "multi" || !b.ReadOnly || b.Refs != 3 || b.Slots["small"].Model != "fast" || len(b.Routes) != 4 ||
+		b.Routes[0].Model != "fast" || b.Routes[0].Effort != "low" || b.Routes[1].Resolved != "medium" || !b.Routes[1].CallerSink ||
+		!strings.Contains(b.Routes[1].Trace, "caller_sink") {
+		t.Fatalf("multi preview = %+v", b)
+	}
+	if legacy.Refs != 1 || legacy.Mode != "legacy" {
+		t.Fatalf("shadowed Global refs = %+v", legacy)
+	}
+	for _, n := range view.Nodes {
+		switch n.Name {
+		case "legacy":
+			if !n.ShadowsGlobalBundle {
+				t.Errorf("missing shadow flag: %+v", n)
+			}
+		case "orphan":
+			if len(n.Edges) != 2 || !n.Edges[1].Dangling || !strings.Contains(n.Routes[0].Error, "missing") {
+				t.Errorf("missing dangling flag: %+v", n)
+			}
+		case "implement":
+			if len(n.Edges) != 1 || n.Edges[0].Kind != "bundle" {
+				t.Errorf("pin edge = %+v", n.Edges)
+			}
+		}
+	}
+	if bare := view.Bare[2]; !bare.Route.CallerSink || bare.Route.Harness != "claude" || bare.Dangling {
+		t.Fatalf("bare preview = %+v", bare)
+	}
+	seedProjectTierRouting(t, opts, `{"nodes":{"implement":{"*":"budget"}},"bundles":{"budget":{"harness":"claude","model":"project-model"}}}`)
+	view, err = dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeProject, nil, "claude", nil)
+	if err != nil || len(view.Bundles) != 2 {
+		t.Fatalf("legacy Project view: %v %+v", err, view)
+	}
+	local := view.Bundles[0]
+	if !local.LegacyProject || !local.ShadowsGlobalBundle || local.Refs != 1 || local.Route.Model != "project-model" || view.GlobalBundles[0].Refs != 1 {
+		t.Fatalf("legacy project projection = %+v; global = %+v", local, view.GlobalBundles[0])
+	}
+	preview, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, json.RawMessage(global), "claude", nil)
+	if err != nil || preview.Error != "" || preview.GlobalBundles[0].Refs != 1 || preview.GlobalBundles[0].ReadOnly || !preview.GlobalBundles[0].Routes[3].CallerSink {
+		t.Fatalf("Global preview: %v %+v", err, preview)
 	}
 }

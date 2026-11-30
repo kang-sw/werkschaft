@@ -5,6 +5,7 @@ package wsagent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
@@ -53,12 +54,20 @@ func TestAgentSpawnAndTiersUseProjectTierRoutingOverGlobal(t *testing.T) {
 		t.Fatalf("agent.tiers merged the global graph: %+v", e)
 	}
 
-	// An invalid project value is the listing's error; it never falls back to
-	// the valid global one.
+	// An unmatched Project target fails the affected token only.
 	setProjectTierRouting(t, h.config.Config, `{"nodes":{"review":{"*":"nosuch:*"}}}`)
 	tiers, err = h.runner.AgentTiers(lead)
-	if err != nil || tiers.Routing == nil || tiers.Routing.Error == "" {
+	if err != nil || tiers.Routing == nil || tiers.Routing.Error != "" {
 		t.Fatalf("invalid project graph listing = %+v, %v", tiers, err)
+	}
+	found := false
+	for _, route := range tiers.Routing.Routes {
+		if route.Tier == "ticket-reviewer-design:large" {
+			found = strings.Contains(route.Error, "nosuch")
+		}
+	}
+	if !found {
+		t.Fatalf("dangling route missing from %+v", tiers.Routing.Routes)
 	}
 
 	resolver := wsconfig.NewResolver(h.config.Config, nil, nil, nil)

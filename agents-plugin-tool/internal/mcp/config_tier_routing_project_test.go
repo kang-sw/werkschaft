@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -142,10 +143,7 @@ func TestConfigTuneTierRoutingProjectScope(t *testing.T) {
 // silent fall back to the global graph.
 func TestConfigListTierRoutingProjectParseError(t *testing.T) {
 	f := roleRenderFixture(t)
-	resolver := wsconfig.NewResolver(f.s.configOptions(), nil, nil, nil)
-	if err := resolver.SetStructured(wsconfig.ItemAgentTierRouting, json.RawMessage(`{"nodes":{"Bad Name":{}}}`), wsconfig.ScopeProject); err != nil {
-		t.Fatal(err)
-	}
+	seedProjectTierRouting(t, f.s.configOptions(), `{"nodes":{"Bad Name":{}}}`)
 	if _, _, _, err := wsconfig.LoadTierRoutingScoped(f.s.configOptions()); err == nil || !strings.Contains(err.Error(), "lowercase slug") {
 		t.Fatalf("project parse error = %v", err)
 	}
@@ -199,5 +197,55 @@ func TestConfigTuneAgentTierRefusesCrossBackend(t *testing.T) {
 	}
 	if got := cfg.Agents.ModelAliases["large"]["default"].Backend; got != "claude" {
 		t.Fatalf("default bucket backend = %q, want inferred claude", got)
+	}
+}
+
+func seedProjectTierRouting(t *testing.T, opts wsconfig.Options, raw string) {
+	t.Helper()
+	path, err := wsconfig.Path(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"structured_overrides":{"agent.tier_routing":`+raw+`}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConfigTuneProjectTierRoutingBundleGuard(t *testing.T) {
+	f := roleRenderFixture(t)
+	opts := f.s.configOptions()
+	old := `{"bundles":{"legacy":{"harness":"claude","model":"old"}}}`
+	seedProjectTierRouting(t, opts, old)
+	project := map[string]any{"scope": "project"}
+	for i, raw := range []string{
+		`{"bundles":{"legacy":{"harness":"claude","model":"changed"}}}`,
+		`{"bundles":{"added":{"harness":"claude","model":"new"}}}`,
+		`{"bundles":{"added":{"slots":{"small":{"harness":"claude","model":"new"}}}}}`,
+	} {
+		var value map[string]any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		text, isErr := tuneRouting(t, f, i+1, value, project)
+		if !isErr || !strings.Contains(text, "only be added or changed in Global scope") || projectRouting(t, f) != old {
+			t.Fatalf("project write %s: %v %s", raw, isErr, text)
+		}
+	}
+	global := map[string]any{"bundles": map[string]any{"shared": map[string]any{"harness": "claude", "model": "global"}}}
+	if text, isErr := tuneRouting(t, f, 4, global, nil); isErr {
+		t.Fatal(text)
+	}
+	var value map[string]any
+	if err := json.Unmarshal([]byte(`{"nodes":{"review":{"*":"shared:*"}}}`), &value); err != nil {
+		t.Fatal(err)
+	}
+	if text, isErr := tuneRouting(t, f, 5, value, project); isErr {
+		t.Fatal(text)
+	}
+	if got := projectRouting(t, f); strings.Contains(got, "legacy") || !strings.Contains(got, "shared:*") {
+		t.Fatalf("project did not delete legacy bundle or save global pointer: %s", got)
 	}
 }

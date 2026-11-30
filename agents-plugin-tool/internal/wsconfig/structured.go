@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 )
@@ -130,6 +131,20 @@ type StructuredPrecondition func(current Config) error
 // value cannot be overtaken by another writer of the same file between the
 // compare and the write. The repo scope takes no check.
 func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope Scope, check StructuredPrecondition) error {
+	var tierRouting TierRouting
+	if itemKey == ItemAgentTierRouting && scope != ScopeGlobal {
+		if !TierRoutingScope(scope) {
+			return fmt.Errorf("%s is stored in project or global scope only", itemKey)
+		}
+		var err error
+		tierRouting, err = ParseTierRouting(value)
+		if err != nil {
+			return err
+		}
+		if err := ValidateTierRoutingScope(tierRouting, scope); err != nil {
+			return err
+		}
+	}
 	path, err := r.StructuredScopePath(scope)
 	if err != nil {
 		return err
@@ -147,6 +162,14 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 		if check != nil {
 			if err := check(*cfg); err != nil {
 				return err
+			}
+		}
+		if itemKey == ItemAgentTierRouting && scope == ScopeProject && len(tierRouting.Bundles) != 0 {
+			prior, _ := ParseTierRouting(cfg.StructuredOverrides[itemKey])
+			for _, name := range sortedKeys(tierRouting.Bundles) {
+				if old, ok := prior.Bundles[name]; !ok || !reflect.DeepEqual(old, tierRouting.Bundles[name]) {
+					return fmt.Errorf("%w: %s: bundle %q can only be added or changed in Global scope", ErrTierRoutingWrite, itemKey, name)
+				}
 			}
 		}
 		if cfg.StructuredOverrides == nil {
