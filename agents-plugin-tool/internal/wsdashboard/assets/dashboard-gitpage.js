@@ -148,6 +148,7 @@
   }
   function gpScan() {
     if (gpScanning || !gpE.scan) return;
+    var current = sessionCurrent();
     gpScanning = true;
     gpE.scan.disabled = true;
     gpE.scan.setAttribute("data-scan", "busy");
@@ -161,6 +162,7 @@
     // The rows not yet measured show the scan at once, not after its first answer.
     if (wtLast) wtDraw(wtLast, true);
     wtLoad(true, function (pool) {
+      if (!current()) return;
       gpScanning = false;
       gpE.scan.disabled = false;
       gpE.scan.removeAttribute("aria-busy");

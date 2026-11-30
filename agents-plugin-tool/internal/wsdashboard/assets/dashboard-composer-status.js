@@ -275,8 +275,9 @@
     if (agisland.style.width !== wPx) agisland.style.width = wPx;
     if (agisland.style.height !== hPx) agisland.style.height = hPx;
   }
+  var agAwaitingBoot = false;
   function agOpen(open) {
-    if (!agpop) return;
+    if (!agpop || agAwaitingBoot) return;
     if (open && typeof hudHideTooltip === "function") hudHideTooltip();
     // The lazy agents list comes in on the first open (treeMaterialize).
     if (open && typeof treeMaterialize === "function") treeMaterialize();
@@ -312,12 +313,16 @@
     else { agClearLoading(); agSize(); }
   }
   function agSwapped() {
+    agAwaitingBoot = false;
+    if (sbadge) sbadge.disabled = false;
     if (!agpop) return;
     q("details[data-key]", agpop).forEach(function (d) { d.classList.toggle("d-full", !!agFull[d.getAttribute("data-key")]); });
     agProject();
     syncBadge();
   }
   function agReset() {
+    agAwaitingBoot = true;
+    if (sbadge) sbadge.disabled = true;
     if (agpop && !agpop.hidden) agpop.hidden = true;
     [sbadge, agcompact, agidle].forEach(function (el) {
       if (el && el.getAttribute("aria-expanded") !== "false") el.setAttribute("aria-expanded", "false");

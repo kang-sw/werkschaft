@@ -500,16 +500,39 @@ test('resetSession enters #agisland loading spinner, applySwap+bootSession rende
   assert.equal(steerAllBtn.hidden, true, 'stale steer-all button hidden on reset');
   assert.equal(sbadge.querySelector('.slabel').textContent, '0', 'sbadge resets to 0 during switch');
 
+  let materializations = 0;
+  ctx.treeMaterialize = () => { materializations++; };
+  for (const click of sbadge.listeners.click) click();
+  ctx.agOpen(true);
+  assert.equal(sbadge.disabled, true);
+  assert.equal(materializations, 0);
+  assert.equal(island.getAttribute('data-mode'), 'loading');
+  assert.equal(pop.hidden, true);
+  assert.equal(roots.children.length, 0);
+
   // 2a. applySwap + bootSession with B's lazyTree stub (1 subagent) projects synchronously BEFORE treeIdle
   store.delete('ws.dashboard.agpop.pin');
   pin.setAttribute('aria-pressed', 'false');
+  let projections = 0;
+  const project = ctx.hudProject;
+  ctx.hudProject = (...args) => { projections++; return project(...args); };
   ctx.applySwap({ v: 1, kind: 'live-full', boot: { rid: 'B', title: 'B' }, _roots: [{ id: 'b1', label: 'beta', harness: 'claude', state: 'tool' }] });
   assert.equal(island.hidden, false);
   assert.equal(island.getAttribute('data-mode'), 'compact', 'B with subagents immediately switches from loading to compact');
   assert.equal(roots.querySelectorAll('.hud-node').length, 1);
   assert.equal(roots.querySelector('.hud-node').getAttribute('data-id'), 'b1', 'B renders b1 immediately from lazyTree stub');
   assert.equal(treeIdleCalls, 1);
+  assert.equal(projections, 1, 'one HUD projection per swap');
   assert.ok(rTree.querySelector('[data-lazy-tree]'), 'projected before lazy tree materializes');
+
+  assert.equal(sbadge.disabled, false);
+  for (const click of sbadge.listeners.click) click();
+  assert.equal(pop.hidden, false);
+  ctx.agOpen(false);
+  ctx.agOpen(true);
+  assert.equal(island.getAttribute('data-mode'), 'full');
+  assert.equal(roots.querySelector('.hud-node').getAttribute('data-id'), 'b1');
+  assert.equal(materializations, 2);
 
   // 2b. Switching to C with 0 subagents clears loading and hides #agisland cleanly (not stuck in idle)
   ctx.resetSession();
@@ -804,4 +827,47 @@ test('companion hooks reset #apbox, #qcbox, handedEl, composerPop, #modelhistory
   ctx.sessionRun(ctx.sessionBootHooks);
   const urls = fetches.map(f => f.url).sort();
   assert.deepEqual(urls, ['/s/D/git', '/s/D/git/log', '/s/D/git/status', '/s/D/review-ledger']);
+});
+
+
+test('late A worktree scan completion leaves B scan controls busy', async () => {
+  const scan = makeEl('button');
+  const ctx = {
+    console, Promise, JSON, Date, rid: 'A', wtSeq: 0, wtLast: null, gpScanning: false,
+    wtlist: makeEl(), gpScanSub: 'Cached', gpWtMode: () => {}, wtnote: null,
+    gpE: { scan, scansub: makeEl(), scantag: makeEl(), mode: makeEl(), modetx: makeEl() },
+    wsT: k => k, wtDraw: () => {}, wtFail: () => {}, wtSize: n => String(n), wsI18n: { lang: 'en' },
+  };
+  const fetches = [];
+  ctx.fetch = url => new Promise(resolve => fetches.push({ url, resolve }));
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(scopeSrc + '\n' + extractFn(gitSrc, 'wtGet') + '\n' + extractFn(gitSrc, 'wtLoad') + '\n' + extractFn(gpSrc, 'gpScan'), ctx);
+  ctx.gpScan();
+  const a = fetches.shift();
+  ctx.sessionEpoch++;
+  ctx.wtSeq++;
+  ctx.gpScanning = false;
+  ctx.rid = 'B';
+  ctx.gpScan();
+  const b = fetches.shift();
+  assert.equal(a.url, '/s/A/worktrees');
+  assert.equal(b.url, '/s/B/worktrees');
+  const busy = () => {
+    assert.equal(ctx.gpScanning, true);
+    assert.equal(scan.disabled, true);
+    assert.equal(scan.getAttribute('aria-busy'), 'true');
+    assert.equal(scan.getAttribute('data-scan'), 'busy');
+    assert.equal(ctx.gpE.scansub.textContent, 'js.gp.wt.scanning');
+    assert.equal(ctx.gpE.mode.getAttribute('data-mode'), 'scanning');
+  };
+  busy();
+  a.resolve({ ok: true, text: async () => JSON.stringify({ worktrees: [] }) });
+  await new Promise(r => setImmediate(r));
+  busy();
+  b.resolve({ ok: true, text: async () => JSON.stringify({ worktrees: [] }) });
+  await new Promise(r => setImmediate(r));
+  assert.equal(ctx.gpScanning, false);
+  assert.equal(scan.disabled, false);
+  assert.equal(scan.getAttribute('data-scan'), 'done');
 });

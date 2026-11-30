@@ -36,7 +36,6 @@
     apScan(region(mode === "index" ? "sessions" : "rail"), mode === "index" ? "sessions" : "rail");
     if (hostedPage) { lead.key = leadKey(); leadFetch(); }
     else if (handedPage) leadFetch();
-    if (swapBoot && typeof agSwapped === "function") agSwapped();
     syncBadge();
     fmtTimes(doc);
     mermaid();
