@@ -19,7 +19,13 @@ func TestCompareVersions(t *testing.T) {
 		{"0.48.10", "0.49.0", -1},
 		{"1.0.0", "0.99.99", 1},
 		{"v0.48.10", "0.48.10", 0},
-		{"0.48.10-dev", "0.48.10", 1},
+		{"0.48.10-dev", "0.48.10", -1},
+		{"0.54.0-canary.1", "0.54.0", -1},
+		{"0.54.0-alpha.2", "0.54.0-alpha.10", -1},
+		{"0.54.0-1", "0.54.0-alpha", -1},
+		{"0.54.0-alpha", "0.54.0-alpha.1", -1},
+		{"0.54.0+build.1", "0.54.0+build.2", 0},
+		{"0.54.0-canary.1+a", "0.54.0-canary.1+b", 0},
 		{"0.48.10-dev", "0.48.11", -1},
 		{"0.48.10-dev", "0.48.9", 1},
 		{"0.48.10-dev", "0.48.10-dev", 0},
@@ -28,6 +34,9 @@ func TestCompareVersions(t *testing.T) {
 		{"", "0.0.1", -1},
 		{"garbage", "other", 0},
 		{"1.2", "1.2.0", -1},
+		{"0.54.0-", "0.54.0", -1},
+		{"0.54.0+", "0.54.0", -1},
+		{"0.54.0-a..b", "0.54.0", -1},
 	} {
 		if got := CompareVersions(tc.a, tc.b); got != tc.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d", tc.a, tc.b, got, tc.want)
@@ -35,6 +44,12 @@ func TestCompareVersions(t *testing.T) {
 		if got := CompareVersions(tc.b, tc.a); got != -tc.want {
 			t.Errorf("CompareVersions(%q, %q) = %d, want %d (antisymmetry)", tc.b, tc.a, got, -tc.want)
 		}
+	}
+	if !SameMinor("0.54.0-canary.1", "0.54.0") || !SameMinor("0.54.1", "0.54.9") {
+		t.Fatal("SameMinor should match equal major.minor regardless of prerelease or patch")
+	}
+	if SameMinor("0.53.9", "0.54.0") || SameMinor("garbage", "0.54.0") {
+		t.Fatal("SameMinor must reject different minors or unparseable versions")
 	}
 }
 
