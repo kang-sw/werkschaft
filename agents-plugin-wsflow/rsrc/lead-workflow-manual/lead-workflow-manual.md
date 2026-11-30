@@ -101,8 +101,9 @@ IDs, unique within the conversation so the user can cite any item:
   Pass the size suffix as `tier_override`, and use the returned tier and
   `system_prompt_path` on `{{.McpNamespace}}/agent.spawn`. For a worktree,
   pass the same path as render's `root_override` and spawn's `worktree`.
-  Keep the prompt, label, and authority, passing `read-only` explicitly if
-  omitted. Surface other launch errors without retrying through plain spawn.
+  Pass an explicit `cwd` through to plain spawn. Keep the prompt, label, and
+  authority, passing `read-only` explicitly if omitted. Surface other launch
+  errors without retrying through plain spawn.
 <!-- ws:hosted-only:end -->
 - Explicit render for native delegation, excluded playbooks, or the hosted
   fallback → `{{.McpNamespace}}/playbook.render` with the lead

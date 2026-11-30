@@ -310,7 +310,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		env[EnvPiToken], env[EnvPiEndpoint] = "", ""
 		if mayHoldToken(rec, def) {
 			if !attach {
-				token, endpoint := c.r.issueToken(rec.ReplyID)
+				token, endpoint := c.r.issueToken(rec.ReplyID, env[EnvAllowedTools])
 				env[EnvPiToken], env[EnvPiEndpoint] = token, endpoint
 				if c.r.opts.Holders != nil {
 					c.update(func(rec *Record) { rec.Capability = token })

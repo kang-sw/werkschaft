@@ -546,7 +546,7 @@ type Runner struct {
 	// loopback base URL (SetEndpoint), tokens the capability tokens of
 	// the running processes by token, and tokenOf by conversation id.
 	endpoint string
-	tokens   map[string]string
+	tokens   map[string]workerToken
 	tokenOf  map[string]string
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.

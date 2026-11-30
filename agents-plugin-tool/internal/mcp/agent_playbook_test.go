@@ -157,6 +157,71 @@ func TestInlinePlaybookForwardPayloadAndLegacyRefusal(t *testing.T) {
 	}
 }
 
+func TestInlinePlaybookLegacyFallbackKeepsCwd(t *testing.T) {
+	setupMailboxTestEnv(t)
+	launch := make(chan wsagent.AgentSpawnRequest, 1)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/by-token/"+spawnPlaybookTool):
+			http.Error(w, "unknown agent route", http.StatusNotFound)
+		case strings.HasSuffix(r.URL.Path, "/by-token/agent.spawn"):
+			var args wsagent.AgentSpawnRequest
+			if err := json.NewDecoder(r.Body).Decode(&args); err != nil {
+				t.Error(err)
+			}
+			launch <- args
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"address":"id:child","status":"starting"}`))
+		default:
+			t.Errorf("unexpected route %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer daemon.Close()
+
+	root := initGitRepo(t)
+	s := NewServerWithOptions(ServerOptions{Root: root, RecordReader: &testRecordReader{}, Env: append(os.Environ(),
+		wsagent.EnvPiToken+"=worker", wsagent.EnvPiEndpoint+"="+daemon.URL)})
+	t.Cleanup(s.Close)
+	key, err := s.sessions.mint(root, roleDelegate, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"playbook": "explore:medium", "cwd": "src", "prompt": "work", "label": "explore src"}
+	inline := callToolWithKey(t, s, 1, key, spawnPlaybookTool, args)
+	if !strings.Contains(inline, "unsupported operation on the current daemon; use playbook.render then agent.spawn") {
+		t.Fatalf("inline capability miss: %s", inline)
+	}
+
+	rendered := callToolWithKey(t, s, 2, key, "playbook.render", map[string]any{
+		"name": "explore", "tier_override": "medium",
+	})
+	path, tail, _ := strings.Cut(rendered, "\n")
+	line, _, _ := strings.Cut(tail, "\n")
+	tier, ok := strings.CutPrefix(line, "recommended-tier: ")
+	if !ok || !strings.HasSuffix(tier, "medium") {
+		t.Fatalf("fallback render did not preserve the requested size: %s", rendered)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	}
+
+	want := wsagent.AgentSpawnRequest{
+		Prompt: "work", Label: "explore src", Cwd: "src", Authority: "read-only",
+		Tier: tier, SystemPromptPath: path,
+	}
+	out := callToolWithKey(t, s, 3, key, "agent.spawn", map[string]any{
+		"cwd": args["cwd"], "prompt": args["prompt"], "label": args["label"],
+		"authority": "read-only", "tier": tier, "system_prompt_path": path,
+	})
+	if !strings.Contains(out, "id:child") {
+		t.Fatalf("fallback spawn: %s", out)
+	}
+	if got := <-launch; got != want {
+		t.Fatalf("fallback launch = %+v, want %+v", got, want)
+	}
+}
+
 func TestInlinePlaybookEndToEnd(t *testing.T) {
 	var f *dynamicRouterSpawnFixture
 	var keys *AgentKeyStore
@@ -167,6 +232,9 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 			return []wsconfig.TierRole{{Name: "probe", Parent: "implement:*", Size: "small"}}, nil
 		}
 		opts.RenderAgentPlaybook = func(c wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			if c.Parent.Kind == wsagent.ParentConversation && c.AllowedTools != strings.Join(wsagent.AgentWSTools, ",") {
+				t.Errorf("forwarded render allowlist = %q", c.AllowedTools)
+			}
 			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: c.Harness, Records: f.runner}, c, ref, resolve)
 		}
 	})
@@ -310,13 +378,22 @@ func TestHiddenPlaybookContextLeavesStrictPrecheck(t *testing.T) {
 	s := NewServer(t.TempDir(), "test")
 	t.Cleanup(s.Close)
 	for _, tool := range []string{"playbook.read", "playbook.render"} {
-		raw := callToolOnce(t, s, 1, tool, map[string]any{
-			"context": map[string]any{"example": "value"}, "unknown": "probe",
+		t.Run(tool, func(t *testing.T) {
+			context := map[string]any{"example": "value"}
+			missing := callToolOnce(t, s, 1, tool, map[string]any{"context": context})
+			out := toolText(t, missing)
+			if !toolIsError(t, missing) || !strings.Contains(out, "\nmissing required: name\n") ||
+				strings.Contains(out, "\nunknown arguments:") {
+				t.Fatalf("missing name: %s", out)
+			}
+			unknown := callToolOnce(t, s, 2, tool, map[string]any{
+				"name": "explore", "context": context, "unknown": "probe",
+			})
+			out = toolText(t, unknown)
+			if !toolIsError(t, unknown) || !strings.Contains(out, "\nunknown arguments: unknown\n") ||
+				strings.Contains(out, "\nmissing required:") {
+				t.Fatalf("unknown field: %s", out)
+			}
 		})
-		out := toolText(t, raw)
-		if !toolIsError(t, raw) || !strings.Contains(out, "name") || !strings.Contains(out, "unknown") ||
-			strings.Contains(out, "`context`") {
-			t.Fatalf("%s did not preserve unrelated precheck findings: %s", tool, out)
-		}
 	}
 }

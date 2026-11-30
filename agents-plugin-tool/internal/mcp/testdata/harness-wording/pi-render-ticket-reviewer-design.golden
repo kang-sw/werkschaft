@@ -74,9 +74,9 @@ appropriate configured tier for each. Useful subjects include existing
 interfaces and callers, behavioral tests, reuse points, and compatibility
 effects.
 
-Dispatch an exploration agent through the host-native spawn mechanism. Use the
-selected model and any nonempty reasoning-effort binding explicitly. On Codex,
-use
+When using the host-native spawn mechanism, dispatch a read-only explorer.
+Use the selected model and any nonempty reasoning-effort binding explicitly.
+On Codex, use
 `spawn_agent.model` and `spawn_agent.reasoning_effort`, with `fork_turns: "none"`;
 on other hosts use their native binding fields. Record unavailable or rejected
 bindings in `omitted:`.

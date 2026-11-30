@@ -163,9 +163,16 @@ func renderWorkerPlaybook(render mcp.HostedRender, caller wsagent.AgentCaller, r
 		return wsagent.AgentPlaybook{}, err
 	}
 	render.PlaybookCommands = false
+	allowedTools := caller.AllowedTools
+	if allowedTools == "" {
+		// A legacy holder may lack its original environment. Keep its
+		// wording conservative when the launched allowlist is unknown.
+		allowedTools = "compact"
+	}
 	hello := callerHello(wsdashboard.ProxyHello{Env: map[string]string{
 		"WS_MCP_NAMESPACE": name, "WS_MCP_NO_AGENT": "0",
-		"WS_CACHE_HOME": caller.Config.CacheHome, "WS_CONFIG_HOME": caller.Config.ConfigHome,
+		wsagent.EnvAllowedTools: allowedTools,
+		"WS_CACHE_HOME":         caller.Config.CacheHome, "WS_CONFIG_HOME": caller.Config.ConfigHome,
 	}, Cwd: caller.Root})
 	return mcp.RenderAgentPlaybook(mcp.EnvFromMap(hello.Env), render, caller, ref, resolve)
 }

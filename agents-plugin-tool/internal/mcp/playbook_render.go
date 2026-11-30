@@ -18,6 +18,8 @@ const (
 	wsflowOnlyEnd   = "<!-- ws:wsflow-only:end -->"
 	hostedOnlyStart = "<!-- ws:hosted-only:start -->"
 	hostedOnlyEnd   = "<!-- ws:hosted-only:end -->"
+	nativeOnlyStart = "<!-- ws:native-only:start -->"
+	nativeOnlyEnd   = "<!-- ws:native-only:end -->"
 )
 
 // selectPlaybookBlocks selects sections for the product and delegation surface.
@@ -29,6 +31,7 @@ func selectPlaybookBlocks(body string, noAgent, daemonAgents bool) string {
 	fullOnly := false
 	wsflowOnly := false
 	hostedOnly := false
+	nativeOnly := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
@@ -50,8 +53,14 @@ func selectPlaybookBlocks(body string, noAgent, daemonAgents bool) string {
 		case hostedOnlyEnd:
 			hostedOnly = false
 			continue
+		case nativeOnlyStart:
+			nativeOnly = true
+			continue
+		case nativeOnlyEnd:
+			nativeOnly = false
+			continue
 		}
-		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) || (hostedOnly && !daemonAgents) {
+		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) || (hostedOnly && !daemonAgents) || (nativeOnly && daemonAgents) {
 			continue
 		}
 		filtered = append(filtered, line)

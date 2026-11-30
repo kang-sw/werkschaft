@@ -74,6 +74,8 @@ type AgentCaller struct {
 	// the caller's session-scope config through it (ChildKeyStore); empty
 	// mints an independent key.
 	PolicyKey string
+	// AllowedTools is the launched worker's MCP allowlist on the token path.
+	AllowedTools string
 	// holder is a token holder's own record (a nested spawn): its depth
 	// and tier cap the child's. Nil for a lead.
 	holder *Record
@@ -816,7 +818,7 @@ func (r *Runner) CallerBackend(conversation, capability string) string {
 		r.mu.Lock()
 		c = r.convs[conversation]
 		r.mu.Unlock()
-	} else if holder, err := r.tokenHolder(capability); err == nil {
+	} else if holder, _, err := r.tokenHolder(capability); err == nil {
 		c = holder
 	}
 	if c == nil {

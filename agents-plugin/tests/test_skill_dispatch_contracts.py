@@ -88,6 +88,20 @@ class SkillDispatchContractsTest(unittest.TestCase):
                 self.assertIn("{{.McpNamespace}}/playbook.render", explicit)
                 self.assertNotIn('playbook: "delegate-implementer', hosted)
 
+    def test_hosted_lead_run_delegates_queue_preparation_inline(self):
+        lead = (RSRC_DIR / "lead-run" / "lead-run.md").read_text(encoding="utf-8")
+        blocks = re.findall(r"<!-- ws:hosted-only:start -->(.*?)<!-- ws:hosted-only:end -->", lead, re.S)
+        for stem, authority in {
+            "ticket-selector": "read-only",
+            "ticket-fact-populator": "workdir-write",
+            "ticket-classifier": "read-only",
+        }.items():
+            with self.subTest(stem=stem):
+                block, = [block for block in blocks if f'agent.spawn_playbook(playbook: "{stem}"' in block]
+                self.assertIn("current discovery advertises", block)
+                self.assertIn(f'authority: "{authority}"', block)
+                self.assertIn("capability miss", block)
+
     def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
         lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
         self.assertIn("context: {plan_stem:", lead)

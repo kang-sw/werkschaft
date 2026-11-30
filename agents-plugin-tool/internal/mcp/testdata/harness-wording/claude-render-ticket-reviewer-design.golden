@@ -74,18 +74,7 @@ appropriate configured tier for each. Useful subjects include existing
 interfaces and callers, behavioral tests, reuse points, and compatibility
 effects.
 
-Dispatch a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) through the host-native spawn mechanism. Use the
-selected model and any nonempty reasoning-effort binding explicitly. On Codex,
-use
-`spawn_agent.model` and `spawn_agent.reasoning_effort`, with `fork_turns: "none"`;
-on other hosts use their native binding fields. Record unavailable or rejected
-bindings in `omitted:`.
-
-| tier | model | reasoning effort |
-|---|---|---|
-| small | haiku | high |
-| medium | sonnet | medium |
-| large | sonnet | high |
+For daemon delegation, dispatch a read-only subagent via `ws/agent.spawn_playbook(playbook: "explore[:<size>]", authority: "read-only", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`) at the selected size.
 
 Give each explorer the ticket path, a bounded question, relevant artifacts, and
 a read-only boundary. Keep exploration within the ticket and cross-ticket
