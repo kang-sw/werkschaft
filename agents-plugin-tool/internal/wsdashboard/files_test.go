@@ -101,8 +101,18 @@ func TestFilesExplorerInstances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runNode(t, "file explorer instances", "var CARDS = "+string(cards)+", FILES = "+string(files)+", PREVIEW = "+string(preview)+", PICKER = "+string(pickerJSON)+";\n"+cardsDOM+string(pickerFixture)+string(fixture))
+	runNode(t, "file explorer instances", "var CARDS = "+string(cards)+", FILES = "+string(files)+", PREVIEW = "+string(preview)+", PICKER = "+string(pickerJSON)+";\n"+cardsDOM+string(pickerFixture)+explorerDOM+string(fixture))
 }
+
+const explorerDOM = `
+Doc.prototype.createDocumentFragment = function () { return new El('fragment', this); };
+Doc.prototype.createTextNode = function (s) { var n = new El('text', this); n.textContent = s; return n; };
+Doc.prototype.removeEventListener = El.prototype.removeEventListener;
+Doc.prototype.fire = El.prototype.fire;
+Doc.prototype.querySelector = function (s) { return this.documentElement.querySelector(s); };
+El.prototype.pause = function () { this.paused = true; };
+El.prototype.load = function () {};
+`
 
 func TestFilesWorkspacePickerShellAssets(t *testing.T) {
 	for _, local := range []bool{false, true} {

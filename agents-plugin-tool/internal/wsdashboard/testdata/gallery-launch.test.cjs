@@ -308,7 +308,7 @@ test('WsCards numbers each open and answers the newest of a kind opened since a 
 test('the web and files kinds expose the gates the launcher needs', () => {
   const root = path.resolve(__dirname, '../assets');
   const read = n => fs.readFileSync(path.join(root, n), 'utf8');
-  assert.match(read('webcard.js'), /ready: function \(\) \{ return !!ui\.btn; \}/);
+  assert.match(read('webcard.js'), /ready: function \(\) \{ return sessionActive && !!ui\.btn; \}/);
   assert.match(read('files-dom.js'), /defaultLocation: function/);
 });
 

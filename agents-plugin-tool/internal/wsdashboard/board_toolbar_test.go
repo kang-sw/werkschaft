@@ -241,7 +241,7 @@ var row={children:[action(25),action(25),action(25)]}, face={firstChild:row,getC
 var toolbar={firstChild:face,style:styles(),attrs:{},getAttribute:function(k){return this.attrs[k] ?? null;},hasAttribute:function(k){return k in this.attrs;},toggleAttribute:function(k,on){if(on)this.attrs[k]="";else delete this.attrs[k];}};
 var board={getBoundingClientRect:function(){return {top:boardTop};}}, col={style:styles(),clientTop:0,getBoundingClientRect:function(){return {top:0};}}, documentScroller={style:styles()}, active=col;
 var doc={scrollingElement:documentScroller,querySelectorAll:function(){return handles;},getElementById:function(){return col;},addEventListener:function(k,fn){listeners[k]=fn;}}, window={addEventListener:function(k,fn){listeners[k]=fn;},ResizeObserver:function(fn){resize=fn;this.observe=function(n){observed.push(n);};}};
-var maxed=null;
+var maxed=null, opt={}, overviewOn=false;
 function scroller(){return active;}
 `+floating+`
 floatToolbar();
