@@ -1,5 +1,5 @@
 ---
-summary: VRM-only Werkschaft lead companion manual (ws-companion-vrm/v1 manifest & Control Rig Studio clip authoring), plus archived historical reference for the retired ws-companion/v1 2D doll-maker spec
+summary: VRM-only Werkschaft lead companion manual (ws-companion-vrm/v1 manifest, clip authoring, and Rig Studio previews), plus archived historical reference for the retired ws-companion/v1 2D doll-maker spec
 ---
 
 # Werkschaft Lead Companion: VRM Rigging & Historical 2D Archive Manual
@@ -401,9 +401,17 @@ Local 3D VRM packs (`ws-companion-vrm/v1`, hand-made or `Kind: "local"` imported
 - `target_attach` supports independent `gaze`, `head`, `hand_l`, and `hand_r` space constraints: `{ space, offset?: [x,y,z], weight?: 0..1 }` where `space` is `free`, `camera`, `prop:<id>#<anchor>` (`prop:smartphone#grip`, `prop:smartphone#screen`, `prop:laptop#keyboard`, `prop:laptop#screen`), or `bone:<humanoidBone>`. Non-`free` targets override the effector or look point with the resolved world anchor plus local offset, guaranteeing cross-kit contact convergence.
 - `socket_handoff: { prop, to_socket }` is preserved on keyframes for Stage 2 runtime support.
 
+### Instruction Clips (`ws-companion-clip/v2`, v2.1)
+
+- Store v2 instructions in `clips-v2/<key>.clip2.json` (≤ 256 KiB). Declare them in the optional `clips_v2` manifest member with an `actions` array and a `sentinels` object keyed by sentinel ID. Entries take `key`, `description`, `expression`, `prop`, `expose`, `loop`, and `duration_s`. The file path comes from the key. Use `expose: true` to list an action for agents.
+- The clip header uses `schema: "ws-companion-clip/v2"` and matching `key`. Optional fields select the blend mode, mask, duration (`dur`), fades, and loop. `steps` holds instruction arrays. Place cues at absolute `["at", seconds]` timestamps on the integer-millisecond grid. `loop: [start, end]` repeats the half-open loop body and plays the tail on release. Cue value slots accept typed expressions for scalar, vector, and world-point values.
+- A `blend` cue references a pack key or a bundled `std:<group>/<name>` clip. The bundled library provides hand presets, effects, poses, and built-in motions such as `std:motion/wave` and `std:motion/phone_check`. The reachable closure is limited to four dependency edges and 32 expanded instances. Pack dependencies resolve to v2 first and use legacy v1 when the v2 key is absent.
+- Fetch pack clips from `GET /api/companion/packs/{id}/clips-v2/{key}.clip2.json?rev={rev}` using the revision returned by the pack catalog. Read bundled assets at `/api/companion/clips-v2/std/{group}/{name}.clip2.json`. Local same-origin authors can `PUT` or `DELETE /api/companion/packs/{id}/clips-v2/{key}` with `If-Match: "{rev}"`. A PUT uses `{ "clip": {...}, "entry": {...} }` and validates the clip and its closure before publishing a new pack revision.
+- Rig Studio plays and scrubs v2 timelines in read-only mode. Use the v2 authoring routes to change their metadata or instructions. Studio's v1 edits preserve the v2 files and manifest member. The separate namespace is T0 for ordinary downgrade and re-upgrade. Key-creating routes reject v1/v2 collisions, and the loader selects v2 if an older writer created a colliding v1 key. The same-ID install guard protects packs containing authored clips. See scenario 33 in the release compatibility manual for the downgrade-only reinstall case.
+
 ### Runtime Playback, Isolation & Live Refresh
 
-- Resolution order for a requested beat or `ws/companion.act` gesture: `sentinels.<key>` (for sentinel beats and direct sentinel gesture names) → `actions.<key>` → legacy `animations.<key>` → procedural fallback.
+- Runtime resolution uses the requested beat or gesture. A matching v2 entry takes precedence over the legacy entry. Legacy resolution checks sentinel overrides, actions, and binary animations. The engine plays bundled v2 motions for unoverridden built-in gestures and the laptop-work overlay, alongside the procedural base pose.
 - Looping sentinel clips (such as an `idle` override) animate on the existing VRM stage tick without calling `markVrmActivity`, preserving idle power cadence. One-shot knock/wakeup overrides (`knock_startle`, `wakeup_jolt`) propagate clip `duration_s` to the beat timer.
 - The Studio uses a separate esbuild runtime bundle (`/s/companion-rig-studio-<hash>.mjs`, ≤ 360 KiB gz) so the main dashboard VRM bundle (`companion-vrm-runtime.mjs`) stays byte-identical and free of `OrbitControls`/`TransformControls`. Shared dashboard playback modules (`dashboard-companion-vrm-ik.js` + `dashboard-companion-vrm-clip.js`) stay within 24 KiB unminified.
 - After saving, importing, or deleting a clip in `/companion/studio`, the Studio posts `{ type: "companion-packs-changed", pack, rev }` on `BroadcastChannel("ws-companion-packs")`; open dashboards refresh their pack snapshot in place with no page reload.

@@ -1,6 +1,6 @@
 (function (C) {
   "use strict";
-  // Analytical 2-bone arm IK, finger curl resolution, and D7 Target Attach (VRM 1.0 +X left, +Y up, +Z forward, Euler XYZ).
+  // VRM 1.0 basis: +X left, +Y up, +Z forward, Euler XYZ.
   const DEG = Math.PI / 180, DEF_L = 0.24, warnedAttachSpaces = new Set();
   const FINGER_SPREAD = Object.freeze({ index: -1, middle: 0, ring: 0.5, little: 1 });
   const FINGER_SEGS = Object.freeze({
@@ -59,27 +59,23 @@
     if (chest) chest.getWorldPosition(cP);
     upper.getWorldPosition(uP); lower.getWorldPosition(lP); hand.getWorldPosition(hP);
     const upperLen = Math.max(0.08, uP.distanceTo(lP)), lowerLen = Math.max(0.08, lP.distanceTo(hP));
-    const chestPos = [cP.x, cP.y, cP.z];
-    const shoulderOffset = [uP.x - cP.x, uP.y - cP.y, uP.z - cP.z];
-    function chestWorldPosition() {
-      if (chest) {
-        chest.getWorldPosition(cP);
-        chestPos[0] = cP.x;
-        chestPos[1] = cP.y;
-        chestPos[2] = cP.z;
-      }
-      return chestPos;
-    }
-    return { side: p, upperLen, lowerLen, chainLen: upperLen + lowerLen, chestPos, shoulderOffset, chestWorldPosition };
+    return {
+      side: p, upperLen, lowerLen, chainLen: upperLen + lowerLen,
+      get chestPos() {
+        chest?.getWorldPosition(cP);
+        return [cP.x, cP.y, cP.z];
+      },
+      shoulderOffset: [uP.x - cP.x, uP.y - cP.y, uP.z - cP.z]
+    };
   }
 
   const chainScale = ch => (Number.isFinite(ch?.chainLen) && ch.chainLen > 0.05 ? ch.chainLen : DEF_L * 2);
   function chestLocalToWorld(pos, ch) {
-    const c = ch?.chestWorldPosition?.() || ch?.chestPos || [0, 1.18, 0], s = chainScale(ch);
+    const c = ch?.chestPos || [0, 1.18, 0], s = chainScale(ch);
     return [c[0] + (pos[0] || 0) * s, c[1] + (pos[1] || 0) * s, c[2] + (pos[2] || 0) * s];
   }
   function worldToChestLocal(pos, ch) {
-    const c = ch?.chestWorldPosition?.() || ch?.chestPos || [0, 1.18, 0], s = chainScale(ch);
+    const c = ch?.chestPos || [0, 1.18, 0], s = chainScale(ch);
     return [((pos[0] || 0) - c[0]) / s, ((pos[1] || 0) - c[1]) / s, ((pos[2] || 0) - c[2]) / s];
   }
 

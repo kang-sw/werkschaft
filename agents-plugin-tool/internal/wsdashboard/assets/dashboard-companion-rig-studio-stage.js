@@ -557,6 +557,7 @@
       if (activeVrmaAction) {
         try { activeVrmaAction.stop(); } catch (_) {}
       }
+      clearClipPreview();
       activeVrmaClip = clip;
       activeVrmaLoop = loop !== false;
       activeVrmaAction = mixer.clipAction(clip);
@@ -646,12 +647,15 @@
       requestRender();
     }
 
+    function clearClipPreview() {
+      if (!clipPreview) return;
+      clipPreview.dispose();
+      clipPreview = null;
+      updatePropVisibility();
+    }
+
     function applyClipSample(sample, keyframe, editable) {
-      if (clipPreview) {
-        clipPreview.dispose();
-        clipPreview = null;
-        updatePropVisibility();
-      }
+      clearClipPreview();
       currentSample = sample || null;
       currentKeyframe = keyframe || null;
       if (editable !== undefined && !!editable !== clipEditable) {
