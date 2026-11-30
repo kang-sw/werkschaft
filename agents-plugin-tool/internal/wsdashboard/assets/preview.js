@@ -24,7 +24,8 @@
   // is no longer available.
   var doc = document, root = doc.documentElement, cards = window.WsCards;
   if (!cards) return;
-  var rid = root.hasAttribute("data-worktree") ? "host0" : root.getAttribute("data-rid"), KIND = "preview", hooks = {};
+  var KIND = "preview", hooks = {}, sessionEpoch = 0, sessionActive = true, panes = [];
+  function rid() { return root.hasAttribute("data-worktree") ? "host0" : hooks.rid || root.getAttribute("data-rid"); }
   // Explorer preflight answers are one-shot, never part of a saved card record.
   var answers = new WeakMap();
   // LINE is the text view's line height in px (the stylesheet's .pv-txt), which
@@ -82,10 +83,11 @@
   }
 
   function openExternal(card) {
-    if (!hooks.post) return;
+    if (!sessionActive || card._previewClosed || !hooks.post) return;
+    var epoch = sessionEpoch;
     var d = card.data, at = d.out ? place(d.path) : { root: d.root || "", path: d.path };
     hooks.post("fs/act", { path: at.path, action: "open", root: at.root }, function (ok, v) {
-      if (hooks.toast) hooks.toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
+      if (sessionActive && epoch === sessionEpoch && !card._previewClosed && hooks.toast) hooks.toast(ok ? wsT("js.toast.openednative") : wsT("js.toast.openfail", v));
     });
   }
   // The header's own action, open in the default app, runs a host command:
@@ -107,6 +109,7 @@
   // openWeb opens the card's file in a web card, by the path the
   // registration route takes: relative to the session root, or absolute.
   function openWeb(card) {
+    if (!sessionActive || card._previewClosed) return;
     var d = card.data, p = d.path;
     if (!d.out && d.root) p = d.root.replace(/[\\/]+$/, "") + "/" + d.path;
     window.WsWeb.open({ path: p });
@@ -409,8 +412,8 @@
   // card a POST of its path to the outside-link route, whose answer has the
   // same shape.
   function ask(d) {
-    if (!d.out) return fetch("/s/" + rid + "/fs/preview" + query(d), { credentials: "same-origin", cache: "no-store" });
-    return fetch("/s/" + rid + "/fs/outside", {
+    if (!d.out) return fetch("/s/" + rid() + "/fs/preview" + query(d), { credentials: "same-origin", cache: "no-store" });
+    return fetch("/s/" + rid() + "/fs/outside", {
       method: "POST", credentials: "same-origin", cache: "no-store",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: d.path })
     });
@@ -419,7 +422,8 @@
   // it shows until the answer is here; a later load cancels an earlier
   // one's answer.
   function load(card) {
-    var d = card.data, turn = card.turn = (card.turn || 0) + 1;
+    if (!sessionActive || card._previewClosed) return;
+    var epoch = sessionEpoch, d = card.data, turn = card.turn = (card.turn || 0) + 1;
     card.el.removeAttribute("data-preview-kind");
     card.paint();
     head(card, guess(d.path), "");
@@ -430,9 +434,9 @@
       return r.json();
     });
     request.then(function (v) {
-      if (card.turn === turn) draw(card, v);
+      if (sessionActive && epoch === sessionEpoch && card.turn === turn) draw(card, v);
     }, function (status) {
-      if (card.turn !== turn) return;
+      if (!sessionActive || epoch !== sessionEpoch || card.turn !== turn) return;
       head(card, "file", "");
       note(card, status === 404 ? wsT(d.out ? "js.preview.gone" : "js.preview.missing") : wsT("js.preview.failed"), false);
     });
@@ -458,8 +462,24 @@
     return card.data.path === data.path && !card.data.out === !data.out && (card.data.root || "") === (data.root || "");
   }
 
+  function clearBody(card) {
+    if (card.body.querySelectorAll) Array.prototype.forEach.call(card.body.querySelectorAll("video, audio"), function (media) {
+      media.pause();
+      media.removeAttribute("src");
+      media.load();
+    });
+    card.body.textContent = "";
+  }
+  function stop(card) {
+    card._previewClosed = true;
+    card.turn = (card.turn || 0) + 1;
+    card.mediaError = null;
+    clearPreviewFrame(card);
+    clearBody(card);
+  }
   cards.register(KIND, {
     open: function (card) {
+      card._previewClosed = false;
       // The flag and state label never enter card.data or the stored record.
       if (!card.fileState) {
         card.preview = false;
@@ -473,7 +493,7 @@
       changed(card);
       load(card);
     },
-    close: function (card) { card.turn = -1; card.mediaError = null; clearPreviewFrame(card); doc.dispatchEvent(new Event("ws-file-cards")); },
+    close: function (card) { stop(card); if (sessionActive) doc.dispatchEvent(new Event("ws-file-cards")); },
     // Both pinning and unpinning end the transient preview state.
     pinned: function (card) { card.preview = false; changed(card); }
   });
@@ -481,7 +501,17 @@
   window.WsPreview = {
     // setup hands the kind the page's own pieces: renderDiff (the commit
     // window's file diff renderer), post (a session write route), toast.
-    setup: function (h) { hooks = h || {}; },
+    setup: function (h) { hooks = h || {}; sessionActive = true; },
+    unmount: function () {
+      sessionActive = false;
+      sessionEpoch++;
+      cards.list(KIND).forEach(stop);
+      panes.forEach(function (pane) { pane.close(true); });
+      panes = [];
+      previewFrames = [];
+      answers = new WeakMap();
+      hooks = {};
+    },
     takes: takes,
     // A memory-only surface using the very same loaders and renderers as cards.
     // It never enters WsCards, so existing durable/pinned cards stay untouched.
@@ -504,6 +534,9 @@
       bindPreviewHostWheel(el, view);
       var pane = {
         open: function (p, o) {
+          if (!sessionActive) return;
+          if (panes.indexOf(pane) < 0) panes.push(pane);
+          view._previewClosed = false;
           current = { path: p, options: o || {} };
           view.data = { path: p };
           if (o && o.root) view.data.root = o.root;
@@ -515,7 +548,7 @@
           el.hidden = false;
           load(view);
         },
-        close: function () {
+        close: function (silent) {
           if (!current) return null;
           var previous = current, hadFocus = el.contains(doc.activeElement);
           // A surface transfer must revalidate the file and mint fresh sandbox
@@ -524,14 +557,15 @@
           delete previous.options.answer;
           current = null;
           // Increment, never reset: an old answer must not match a later open.
+          view._previewClosed = true;
           view.turn = (view.turn || 0) + 1;
           view.mediaError = null;
           view._previewZoom = null;
           view._previewZoomKey = null;
           clearPreviewFrame(view);
-          body.textContent = "";
+          clearBody(view);
           el.hidden = true;
-          if (closed) closed(hadFocus);
+          if (closed && !silent) closed(hadFocus);
           return previous;
         },
         current: function () { return current; }
@@ -562,6 +596,7 @@
     // o.keep opens for real (double click/Enter); default callers preview.
     // None is persisted: restored cards request fresh content as usual.
     open: function (path, o) {
+      if (!sessionActive) return null;
       o = o || {};
       var data = { path: path };
       if (o.out) data.out = true;

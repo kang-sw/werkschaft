@@ -10,7 +10,7 @@
       b.appendChild(mk("span", "board-label", label));
       b.title = label;
       b.setAttribute("aria-label", label);
-      b.addEventListener("click", function (e) { if (run) run(e, b); });
+      b.addEventListener("click", function (e) { if (opt && run) run(e, b); });
       parent.appendChild(b);
       return b;
     }
@@ -70,8 +70,13 @@
       // fitToolbar toggles data-toolbar-fit on toolbar itself (2-row 50px <->
       // 1-row 34px); mutating the observed element's height synchronously
       // during ResizeObserver delivery causes an undelivered-notification loop.
-      var fitFrame = 0;
-      new window.ResizeObserver(function () {
+      var fitFrame = 0, fitWidth = null;
+      new window.ResizeObserver(function (entries) {
+        var width = entries[0].contentRect.width;
+        // Fitting changes our height, not the available width. Counts and
+        // action changes have their own invalidation; do not refit ourselves.
+        if (fitWidth !== null && Math.abs(width - fitWidth) < 0.25) return;
+        fitWidth = width;
         if (typeof requestAnimationFrame !== "function") { fitToolbar(false); return; }
         if (fitFrame) return;
         fitFrame = requestAnimationFrame(function () { fitFrame = 0; fitToolbar(false); });
@@ -97,6 +102,7 @@
     }
     function update() {
       frame = 0;
+      if (!opt) return;
       var faceRect = face.getBoundingClientRect();
       if (!faceRect.width) return;
       var s = cachedScroller || (cachedScroller = scroller(board) || doc.scrollingElement), main = s === doc.scrollingElement;
@@ -324,6 +330,7 @@
     return true;
   }
   function fitToolbar(force) {
+    if (!opt) return;
     if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) return;
     if (toolbarFit.probing) { toolbarFit.pending = true; toolbarFit.pendingForce = toolbarFit.pendingForce || !!force; return; }
     if (window.wsDashboardBooting && window.wsReadPhase && window.wsWritePhase) { fitToolbarPhased(function () {}); return; }
@@ -379,6 +386,9 @@
     cardsPhasedLayout = true;
     try { prepare(); } catch (e) { toolbarFit.probing = false; throw e; }
     finally { cardsPhasedLayout = false; }
+    // This full probe measures all preparation writes, including countTopics
+    // requests raised by arrange. Only later changes need another probe.
+    toolbarFit.pending = toolbarFit.pendingForce = false;
     if (!toolbar || !toolbar.firstChild || !toolbar.firstChild.firstChild) { toolbarFit.probing = false; return; }
     var current = toolbar, face = toolbar.firstChild, row = face.firstChild;
     var ui = stateUI && stateUI.root.isConnected ? stateUI : null, active = doc.activeElement;
@@ -411,12 +421,35 @@
           } else if (inFilter && active && active.isConnected && doc.activeElement !== active) active.focus({ preventScroll: true });
           if (popApply && !ui.pop.hidden) popApply();
         }
-        if (toolbarFit.pending) {
-          var force = toolbarFit.pendingForce;
-          toolbarFit.pending = toolbarFit.pendingForce = false;
-          // Resume after the current probe's final writes have rendered.
-          requestAnimationFrame(function () { fitToolbar(force); });
-        }
+        if (toolbarFit.pending) pendingRefit();
+      });
+    }
+    function pendingRefit() {
+      var force = toolbarFit.pendingForce;
+      toolbarFit.pending = toolbarFit.pendingForce = false;
+      toolbarFit.probing = true;
+      // Recheck after the previous writes render, before preparing any mode.
+      // An unchanged own-resize notification must not restart widest probes.
+      window.wsReadPhase(function () {
+        if (seq !== toolbarFitSeq || !opt) return;
+        force = force || toolbarFit.pendingForce;
+        toolbarFit.pending = toolbarFit.pendingForce = false;
+        var width = current.getBoundingClientRect().width;
+        var acts = row.querySelector(".board-acts"), actsWidth = acts ? acts.getBoundingClientRect().width : 0;
+        var same = !force && toolbarFit.contentSig === toolbarContentSig() &&
+          Math.abs(width - toolbarFit.width) < 0.25 && Math.abs(actsWidth - toolbarFit.actsWidth) < 0.25;
+        var popApply = same ? readStatePop() : null;
+        window.wsWritePhase(function () {
+          if (seq !== toolbarFitSeq || !opt) return;
+          toolbarFit.probing = false;
+          if (!same) fitToolbarPhased(function () {});
+          else {
+            if (popApply && stateUI && !stateUI.pop.hidden) popApply();
+            // A prior write in this batch may have changed the counts after
+            // our cache read. Consume that request rather than stranding it.
+            if (toolbarFit.pending) pendingRefit();
+          }
+        });
       });
     }
     window.wsReadPhase(measure);

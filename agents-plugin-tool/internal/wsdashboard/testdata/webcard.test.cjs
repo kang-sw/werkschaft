@@ -382,3 +382,24 @@ test('the "+ Web" input reads a URL or a workspace path', () => {
   assert.deepEqual(plain(b.api.target('docs/index.html')), { path: 'docs/index.html' });
   assert.equal(b.api.target('  '), null);
 });
+
+test('unmount drops old registrations and frame messages after rebinding the session', () => {
+  const b = boot();
+  const old = openCard(b, { path: 'a.html' });
+  const pending = b.posts.shift();
+  b.api.unmount();
+  b.api.setup({ rid: 'rid2', post: (route, body, done) => b.posts.push({ route, body, done }) });
+  pending.done(true, STATIC);
+  b.message(old.win, HOST, { wsWeb: 'ready', path: '/late.html' });
+  b.tick();
+  assert.equal(old.c.w.frame.src, 'about:blank');
+  assert.equal(old.c.saved, 0);
+  assert.equal(old.c.w.reg, null);
+  const fresh = b.api.open({ path: 'b.html' });
+  b.posts.shift().done(true, STATIC);
+  assert.equal(fresh.w.frame.src, '/s/rid2/web/def?p=%2Findex.html');
+  b.kinds.web.close(fresh);
+  assert.equal(fresh.w.dead, true);
+  assert.equal(fresh.w.frame.src, 'about:blank');
+  assert.equal(b.posts.length, 0, 'disposal sends no remote close request');
+});

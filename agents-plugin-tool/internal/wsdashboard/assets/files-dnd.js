@@ -144,6 +144,7 @@
     nativeDrag = drag;
     drag.live = setTimeout(function () { nativeEnd(drag); }, NATIVE_LIVE_MS);
     prepare(function (ticket) {
+      if (nativeDrag !== drag) return;
       if (typeof ticket !== "string" || !ticket) { nativeEnd(drag); return; }
       var started;
       try { started = bridge.start(ticket); } catch (err) { nativeEnd(drag); return; }

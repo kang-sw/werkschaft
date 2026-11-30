@@ -55,6 +55,7 @@
   // unavailable kinds; the page calls it where a kind's mount can have
   // changed the answer (gallery paint, after the toolbar mounts).
   function attach(o) {
+    var epoch = 0;
     var host = o.host, tools = o.tools || TOOLS, t = o.t;
     host.textContent = "";
     var wrap = mk("div", "gl-wrap");
@@ -115,11 +116,12 @@
         if (tool.id !== "web") setForm(false);
         b.disabled = true;
         b.setAttribute("data-busy", "");
-        var settled = false;
+        var current = epoch, settled = false;
         try {
           tool.run({
-            done: function (err, card) { if (settled) return; settled = true; finish(err, card, b); },
+            done: function (err, card) { if (settled || current !== epoch) return; settled = true; finish(err, card, b); },
             form: function () {
+              if (current !== epoch) return;
               settled = true;
               b.disabled = false;
               b.removeAttribute("data-busy");
@@ -171,7 +173,10 @@
     }
     group.hidden = true;
     refresh();
-    return { refresh: refresh, cards: els.map(function (x) { return x.el; }), form: form, input: input };
+    return { reset: function () {
+      epoch++; input.value = ""; setForm(false);
+      els.forEach(function (x) { x.el.disabled = false; x.el.removeAttribute("data-busy"); });
+    }, refresh: refresh, cards: els.map(function (x) { return x.el; }), form: form, input: input };
   }
 
   var api = { attach: attach, TOOLS: TOOLS };

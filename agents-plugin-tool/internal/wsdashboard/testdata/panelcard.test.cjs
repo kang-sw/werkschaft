@@ -924,7 +924,7 @@ test('wbhistoryload in dashboard-frames.js and adopted(n)/swap in dashboard-boar
   assert.equal(wbHistoryEl.querySelector('#e_admit_msg .ppin'), null, 'wbhistoryload skips .msg');
 
   // 2. Test shipped adopted(n) handler from dashboard-board.js
-  const adoptedMatch = boardSrc.match(/adopted: function \(n\) \{[\s\S]*?\n      \},/);
+  const adoptedMatch = boardSrc.match(/adopted: function \(n\) \{[\s\S]*?\n +\},/);
   assert.ok(adoptedMatch, 'adopted(n) handler found in dashboard-board.js');
 
   const closedTopic = makeTopicEl(makeEl, 'closed-t', 'Closed Topic', [

@@ -337,6 +337,7 @@
   // paint writes the framework's own view state to the card's node.
   Card.prototype.paint = function () {
     var c = this;
+    if (c.disposed) return;
     c.el.setAttribute("data-size", c.folded ? "fold" : "base");
     if (c.pinned) c.el.setAttribute("data-docked", ""); else c.el.removeAttribute("data-docked");
     c.pinBtn.setAttribute("aria-pressed", String(!!c.pinned));
@@ -374,21 +375,24 @@
       return b;
     });
   };
-  Card.prototype.save = function () { persist(); };
-  Card.prototype.sized = function () { if (this.k.sized) this.k.sized(this); };
+  Card.prototype.save = function () { if (!this.disposed) persist(); };
+  Card.prototype.sized = function () { if (!this.disposed && this.k.sized) this.k.sized(this); };
   Card.prototype.fold = function (on) {
+    if (this.disposed) return;
     foldUnit(this, on);
   };
   // pin docks the card on a new page, shown, or undocks it (its page goes
   // with its last pane). A kind with unpinCloses (panel mirror cards) closes
   // on unpin instead of returning to the Main Board flow.
   Card.prototype.pin = function (on) {
+    if (this.disposed) return;
     if (!on && this.k.unpinCloses) { this.close(); return; }
     galSet(on ? G.dock(gal, refOf(this)) : G.undock(gal, refOf(this)), this);
   };
   // bump counts as an open: the card moves to the head of the unpinned
   // flow. A pinned card stays where it is.
   Card.prototype.bump = function (origin) {
+    if (this.disposed) return;
     if (this.pinned) return;
     openBefore(this, origin);
     arrange(this);
@@ -396,6 +400,7 @@
   };
   // show brings the card into view and marks it with a short flash.
   Card.prototype.show = function () {
+    if (this.disposed) return;
     // A file preview (or a row-menu terminal) must not open behind Files.
     if (maxed && maxed.files) maximize(null);
     var el = this.el;
@@ -414,6 +419,7 @@
     if (i < 0) return;
     if (maxed === this) maximize(null);
     cards.splice(i, 1);
+    this.disposed = true;
     if (this.k.close) this.k.close(this);
     if (this.el.parentNode) this.el.parentNode.removeChild(this.el);
     if (this.pinned) { gal = G.undock(gal, refOf(this)); sync(); arrange(null); }

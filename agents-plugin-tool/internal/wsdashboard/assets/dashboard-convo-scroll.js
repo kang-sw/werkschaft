@@ -439,10 +439,9 @@
       pressed = onBar = false; touchY = null;
       if (!convo) return;
       setMode(FOLLOW);
-      // Read with the swap's other reads (dashboard-layout-phase.js), not
-      // between its writes.
+      // The ended session has no scroll snapshot to keep. Boot measures the
+      // new conversation; a reset must not queue a read of the old layout.
       lastTop = 0;
-      readPhase(function () { lastTop = convo.scrollTop; });
     }
     // pinPhased pins as pin does, its reads in the read phase and its write
     // in the write phase: a swap's boot pins the new conversation without
@@ -455,6 +454,7 @@
         if (mode !== FOLLOW || !shown() || onBar) return;
         mark();
         var before = convo.scrollTop, top = lastMax;
+        lastTop = before;
         phasedTop = top;
         writePhase(function () {
           phasedTop = null;

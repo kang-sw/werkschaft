@@ -3,6 +3,14 @@
   // after resetSession has ended the one before.
   function bootSession() {
     function step(op, fn) { return swapStep(op, fn); }
+    if (cardBoard && !window.WsCards.bound()) {
+      var wasBooting = window.wsDashboardBooting;
+      window.wsDashboardBooting = true;
+      try {
+        if (typeof mountBoardFiles === "function") mountBoardFiles();
+        mountBoardCards();
+      } finally { window.wsDashboardBooting = wasBooting; }
+    }
     step("bootPanes", function () {
       bootingPanes = true;
       try {

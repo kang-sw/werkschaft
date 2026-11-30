@@ -309,6 +309,7 @@
   // paintGallery draws the rail in exact top-to-bottom order:
   // [Home (narrow)] -> [User pages] -> [+] -> [.gal-sep] -> [.gal-group-sys: workpanel, ticketmap, git]
   // and shows the current page. dir (+1 down, -1 up) animates the flip.
+  var dotRevealSeq = 0;
   function paintGallery(dir) {
     if (!galEl) return;
     var narrow = !!(lay && lay.narrow), n = gal.pages.length, pos = curPos(), seen = {};
@@ -392,13 +393,18 @@
     if (launchUI && pos === n) launchUI.refresh();
     G.SYS.forEach(function (id, si) { slide(sysPageEls[id], n + 1 + si - pos, dir); });
     var activeDot = dotEls[dotKey(pos)];
-    // The active dot scrolls into the list in the page's read phase
-    // (dashboard-layout-phase.js), where it has one, not between writes.
+    // Coalesce navigation reads and retire work from an ended session.
+    var seq = ++dotRevealSeq, epoch = mountEpoch;
     (window.wsReadPhase || function (f) { f(); })(function () {
+      if (seq !== dotRevealSeq || epoch !== mountEpoch || !opt) return;
       if (rail && !galEl.hidden && activeDot && dotsEl.scrollHeight > dotsEl.clientHeight) {
         var listBox = dotsEl.getBoundingClientRect(), dotBox = activeDot.getBoundingClientRect();
-        if (dotBox.top < listBox.top) dotsEl.scrollTop += dotBox.top - listBox.top;
-        else if (dotBox.bottom > listBox.bottom) dotsEl.scrollTop += dotBox.bottom - listBox.bottom;
+        var top = dotsEl.scrollTop, next = top;
+        if (dotBox.top < listBox.top) next += dotBox.top - listBox.top;
+        else if (dotBox.bottom > listBox.bottom) next += dotBox.bottom - listBox.bottom;
+        if (next !== top) (window.wsWritePhase || function (f) { f(); })(function () {
+          if (seq === dotRevealSeq && epoch === mountEpoch && opt) dotsEl.scrollTop = next;
+        });
       }
     });
     away(rail && narrow && pos >= 0);
@@ -439,6 +445,7 @@
     el.removeAttribute("aria-hidden");
     el.inert = false;
     if (was) return;
+    if (!dir || calm()) { el.style.transform = ""; return; }
     el.style.transition = "none";
     el.style.transform = dir && !calm() ? "translateY(" + dir * G.C.OVERSHOOT_PX + "px)" : "";
     void el.offsetWidth;
