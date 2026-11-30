@@ -133,3 +133,32 @@ test('RESERVED_TIERS covers legacy tier spellings and evalDrop onto an empty cal
   assert.equal(drop.ptr, 'my-caller:*');
   assert.match(drop.text, /drop\.node_caller:my-caller:\*\|claude\.\*/);
 });
+
+for (const terminal of ['caller', 'h:codex', 'b:deep']) {
+  test('bidirectional hover paths to ' + terminal, () => {
+    const target = terminal === 'caller' ? edge('', 'caller')
+      : terminal.startsWith('h:') ? edge('codex', 'harness') : edge('deep', 'bundle');
+    const v = { nodes: [
+      node('role', [edge('group')], { routes: [] }),
+      node('sibling', [edge('group')], { routes: [] }),
+      node('group', [target], { routes: [] }),
+      node('unrelated', [edge('agy', 'harness')], { routes: [] })
+    ] };
+    for (const [focus, ids, keys] of [
+      [{ type: 'node', name: 'role' }, ['n:role', 'n:group', terminal], ['role>n:group', 'group>' + terminal]],
+      [{ type: 'node', name: 'group' }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group', 'sibling>n:group', 'group>' + terminal]],
+      [{ type: 'terminal', id: terminal }, ['n:role', 'n:sibling', 'n:group', terminal], ['role>n:group', 'sibling>n:group', 'group>' + terminal]]
+    ]) {
+      const lit = M.litFor(v, focus);
+      assert.deepEqual(Object.keys(lit.ids).sort(), ids.sort());
+      assert.deepEqual(Object.keys(lit.keys).sort(), keys.sort());
+    }
+  });
+}
+test('hover walks terminate on cycles and keep disconnected nodes dark', () => {
+  const v = { nodes: [node('a', [edge('b')], { routes: [] }),
+    node('b', [edge('a')], { routes: [] }), node('other', [], { routes: [] })] };
+  const lit = M.litFor(v, { type: 'node', name: 'a' });
+  assert.deepEqual(Object.keys(lit.ids).sort(), ['n:a', 'n:b']);
+  assert.deepEqual(Object.keys(lit.keys).sort(), ['a>n:b', 'b>n:a']);
+});

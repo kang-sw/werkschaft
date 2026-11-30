@@ -659,3 +659,61 @@ test('Project scope + Group hint notes Project bare caveat when {} is chosen', a
   card.querySelector('.tr-add-group').click();
   assert.match(card.querySelector('.grp-hint').textContent, /Project bare/);
 });
+
+test('terminal cards, size chips and bundles highlight upstream on hover and keyboard focus', async () => {
+  const { card } = await mountEditor({ storedGlobal: {
+    nodes: { review: { '*': 'codex.*' }, 'my-group': {} },
+    bundles: { deep: { harness: 'claude', model: 'opus' } }
+  } });
+  for (const selector of ['[data-id="caller"]', '[data-id="h:codex"]',
+    '[data-drop="harness:codex:small"]', '[data-id="b:deep"]']) {
+    const target = card.querySelector(selector);
+    assert.ok(target, selector);
+    const term = target.closest('.term');
+    for (const type of ['mouseover', 'focusin']) {
+      target.dispatchEvent({ type, bubbles: true });
+      assert.ok(term.classList.contains('lit'), selector + ' ' + type);
+      if (term.dataset.id === 'h:codex') {
+        assert.ok(card.querySelector('[data-node="review"]').classList.contains('lit'));
+        assert.ok(!card.querySelector('[data-node="my-group"]').classList.contains('lit'));
+      }
+    }
+    target.dispatchEvent({ type: 'focusout', bubbles: true, relatedTarget: null });
+    assert.ok(!term.classList.contains('lit'));
+  }
+});
+
+test('Add Group lives below depth-1 cards and retains the creation flow', async () => {
+  for (const editable of [true, false]) {
+    const { card } = await mountEditor({ editable });
+    const add = card.querySelector('.tr-add-group');
+    const col = add.closest('[data-depth="1"]');
+    assert.ok(col, 'button belongs to depth 1');
+    assert.equal(col.children.at(-1), add.parentNode, 'footer follows all cards');
+    assert.equal(add.disabled, !editable);
+    if (editable) {
+      add.click();
+      assert.ok(card.querySelector('.grp-form'));
+    }
+  }
+});
+
+test('node hover patches classes without rebuilding cards or measuring layout', async () => {
+  const { card } = await mountEditor();
+  const role = card.querySelector('[data-node="ticket-impl"]');
+  const group = card.querySelector('[data-node="implement"]');
+  const caller = card.querySelector('[data-id="caller"]');
+  for (const n of card.querySelectorAll('[data-id]')) {
+    n.getBoundingClientRect = () => { throw new Error('hover must not measure layout'); };
+  }
+  role.dispatchEvent({ type: 'mouseover', bubbles: true });
+  assert.ok(role.classList.contains('lit'));
+  assert.ok(group.classList.contains('lit'));
+  assert.ok(caller.classList.contains('lit'));
+  group.dispatchEvent({ type: 'mouseover', bubbles: true });
+  assert.ok(role.classList.contains('lit'), 'incoming role stays lit');
+  assert.ok(group.classList.contains('lit'));
+  assert.ok(caller.classList.contains('lit'), 'outgoing terminal stays lit');
+  assert.equal(card.querySelector('[data-node="ticket-impl"]'), role);
+  assert.equal(card.querySelector('[data-node="implement"]'), group);
+});

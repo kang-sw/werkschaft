@@ -283,7 +283,9 @@
       else setBare(src.size, res.ptr);
       toast(tr("js.settings.tier_routing.drop.done", name, pointer), "ok", true);
     }
+    const groupControls = el("div", "tr-group-controls");
     const host = {
+      groupControls: groupControls,
       S: S, root: card, editable: editable, edit: edit, toast: toast, select: select, setBare: setBare, setHover: setHover,
       newBundle: newBundle, toggleNode: toggleNode, applyDrop: applyDrop,
       afterDrag: function () { if (S.late) { S.late = false; renderAll(); } }
@@ -358,6 +360,7 @@
     }
     function renderToolBar() {
       toolBar.replaceChildren();
+      groupControls.replaceChildren();
       if (!editable) {
         const canGlobal = Boolean(ctx.canOpenScope && ctx.canOpenScope("global"));
         const canProject = Boolean(ctx.canOpenScope && ctx.canOpenScope("project"));
@@ -377,7 +380,8 @@
           add.title = ctx.lockText || tr("js.settings.tier_routing.read_only");
         }
         const roNav = el("div", "ro-nav");
-        roNav.append(add, el("span", "hint", tr(canSwitch ? "js.settings.tier_routing.read_only_discover" : "js.settings.tier_routing.read_only")));
+        groupControls.append(add);
+        roNav.append(el("span", "hint", tr(canSwitch ? "js.settings.tier_routing.read_only_discover" : "js.settings.tier_routing.read_only")));
         if (canSwitch && canGlobal) {
           const gbtn = btn("btn ghost tr-open-scope", tr("js.settings.tier_routing.open_scope", tr("js.settings.tier_routing.scope.global")), function () { ctx.openScope("global"); });
           gbtn.dataset.tierOpenScope = "global";
@@ -446,9 +450,9 @@
         toolBar.append(form);
         setTimeout(function () { if (input.isConnected) input.focus(); }, 0);
       } else {
-        const add = btn("btn pri tr-add-group", tr("js.settings.tier_routing.group.new"), function () { S.groupInput = true; renderToolBar(); });
+        const add = btn("btn ghost tr-add-group", tr("js.settings.tier_routing.group.new"), function () { S.groupInput = true; renderToolBar(); });
         add.disabled = !S.view;
-        toolBar.append(add);
+        groupControls.append(add);
       }
       const view = S.view;
       if (view) {
@@ -511,7 +515,7 @@
     function focusOf() { return S.hover || (S.selected && S.selected.type === "node" ? { type: "node", name: S.selected.name } : null); }
     function applyFocus() {
       const wrap = body.querySelector(".stage-wrap");
-      if (wrap && S.view) G.applyFocus(wrap, S.view, S.hover);
+      if (wrap && S.view) G.applyFocus(wrap, S.view, focusOf());
       renderTrace();
     }
     function renderTrace() {
@@ -560,12 +564,23 @@
     }
 
     // ---- input
+    function focusTarget(target) {
+      const n = target.closest("[data-node]"), r = target.closest("[data-bare]");
+      const term = target.closest(".term[data-id]");
+      return n ? { type: "node", name: n.dataset.node }
+        : r ? { type: "bare", size: r.dataset.bare }
+        : term ? { type: "terminal", id: term.dataset.id } : null;
+    }
     body.addEventListener("mouseover", function (e) {
-      if (S.drag) return;
-      const n = e.target.closest("[data-node]"), r = e.target.closest("[data-bare]");
-      setHover(n ? { type: "node", name: n.dataset.node } : r ? { type: "bare", size: r.dataset.bare } : null);
+      if (!S.drag) setHover(focusTarget(e.target));
     });
     body.addEventListener("mouseleave", function () { setHover(null); });
+    body.addEventListener("focusin", function (e) {
+      if (!S.drag) setHover(focusTarget(e.target));
+    });
+    body.addEventListener("focusout", function (e) {
+      if (!S.drag) setHover(e.relatedTarget ? focusTarget(e.relatedTarget) : null);
+    });
     body.addEventListener("click", function (e) {
       const b = e.target.closest("[data-bundle]");
       if (b && !S.drag) select({ type: "bundle", name: b.dataset.bundle });

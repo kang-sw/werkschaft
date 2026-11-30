@@ -195,6 +195,7 @@
     const S = host.S, view = S.view, u = M.usage(view);
     const caller = el("div", "term caller");
     caller.dataset.id = "caller";
+    caller.tabIndex = 0;
     caller.dataset.drop = "caller";
     caller.dataset.tierCallerTerminal = view.harness;
     const head = el("div", "th");
@@ -206,6 +207,7 @@
       const h = id.slice(2), use = u.harness[h] || { total: 0 };
       const term = el("div", "term harness" + (use.total ? " used" : " unused"));
       term.dataset.id = id;
+      term.tabIndex = 0;
       term.dataset.drop = "harness:" + h + ":*";
       const th = el("div", "th");
       th.append(el("i", "inport"), el("b", "tn mono", h));
@@ -274,6 +276,7 @@
           col.append(card);
         });
       }
+      if (d === 1 && host.groupControls) col.append(host.groupControls);
       grid.append(col);
     }
     frame.append(svg, grid);

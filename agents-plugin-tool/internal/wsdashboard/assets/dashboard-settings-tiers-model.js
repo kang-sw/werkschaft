@@ -244,6 +244,39 @@
   // litFor lists the card ids and wire keys on the focused routes' paths.
   function litFor(view, focus) {
     const lit = { ids: {}, keys: {} };
+    if (!focus) return lit;
+    const seed = focus.type === "node" ? "n:" + focus.name
+      : focus.type === "bundle" ? "b:" + focus.name
+      : focus.type === "terminal" ? focus.id : null;
+    if (seed) {
+      const outgoing = new Map(), incoming = new Map();
+      view.nodes.forEach(function (node) {
+        node.edges.forEach(function (edge) {
+          const from = "n:" + node.name, to = edgeTargetId(edge);
+          const link = { from: from, to: to, key: node.name + ">" + to };
+          if (!outgoing.has(from)) outgoing.set(from, []);
+          if (!incoming.has(to)) incoming.set(to, []);
+          outgoing.get(from).push(link);
+          incoming.get(to).push(link);
+        });
+      });
+      // Separate walks avoid highlighting siblings sharing a terminal.
+      function walk(index, next) {
+        const visited = new Set(), pending = [seed];
+        while (pending.length) {
+          const id = pending.pop();
+          if (visited.has(id)) continue;
+          visited.add(id);
+          lit.ids[id] = true;
+          (index.get(id) || []).forEach(function (link) {
+            lit.keys[link.key] = true;
+            pending.push(link[next]);
+          });
+        }
+      }
+      walk(outgoing, "to");
+      walk(incoming, "from");
+    }
     routesFor(view, focus).forEach(function (route) {
       if (route.bareSize) lit.ids["bare:" + route.bareSize] = true;
       (route.hops || []).forEach(function (hop) {
