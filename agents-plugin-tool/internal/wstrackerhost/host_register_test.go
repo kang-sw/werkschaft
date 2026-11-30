@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestRegisterCreateJoinRoundTrip: one machine creates a store on an empty
@@ -62,6 +63,14 @@ func TestRegisterCreateJoinRoundTrip(t *testing.T) {
 		t.Fatalf("saved profiles = %+v, want jon's alone and last", saved)
 	}
 
+	state := readSyncState(res.Entry.Dir)
+	if state.AttemptedAt != w.clock.Now() || state.SyncedAt != state.AttemptedAt || state.Error != "" || len(state.WikiWarnings) != 0 {
+		t.Fatalf("registration sync state = %+v", state)
+	}
+	if got := view(t, a, "team").Members["jon"].Profile; got == jon {
+		t.Fatalf("registration published profile in the foreground: %+v", got)
+	}
+	w.clock.Advance(time.Hour)
 	if _, err := a.Check(ctx, "team"); err != nil {
 		t.Fatalf("check: %v", err)
 	}

@@ -231,12 +231,13 @@ func (g *gitRepo) pushRefs(ctx context.Context, specs ...pushSpec) (pushOutcome,
 	for _, s := range specs {
 		args = append(args, s.src()+":"+s.Ref)
 	}
-	_, err := g.run(ctx, remoteArgs(args...)...)
+	out, err := g.run(ctx, remoteArgs(args...)...)
 	if err == nil {
 		return pushOK, nil
 	}
 	for _, s := range specs {
-		if strings.Contains(err.Error(), "!\t"+s.src()+":"+s.Ref+"\t[rejected]") {
+		rejection := "!\t" + s.src() + ":" + s.Ref + "\t[rejected]"
+		if strings.Contains(string(out), rejection) || strings.Contains(err.Error(), rejection) {
 			return pushRejected, nil
 		}
 	}
@@ -500,7 +501,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 	if genesis != "" {
 		out, err := l.git.push(ctx, genesisRef, nil)
 		if err != nil {
-			return false, fmt.Errorf("ledger: push: %w", err)
+			return false, pushError(ctx, err)
 		}
 		if out == pushRejected {
 			err = lost()
@@ -525,7 +526,6 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 		c := claimRef(l.member)
 		if local[own] != "" && local[c] != "" && known[c] == "" && l.ownJoined() {
 			claim = local[c]
-			return nil
 		}
 		if l.pendingLocked().IDTaken {
 			return nil
@@ -536,9 +536,6 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 		}
 		if tip == known[own] && (atip == "" || atip == known[attach]) {
 			return nil
-		}
-		if l.ownJoined() && known[c] == "" && local[c] != "" {
-			return nil // the claim did not reach the remote
 		}
 		// Leased on the value last known on the remote rather than a plain
 		// fast-forward, so a Sync that runs before any fetch noticed a deletion
@@ -559,53 +556,53 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 			}
 			specs = append(specs, pushSpec{Ref: attach, Lease: &alease, Src: atip})
 		}
+		if claim != "" {
+			createOnly := ""
+			specs = append(specs, pushSpec{Ref: c, Lease: &createOnly, Src: claim})
+		}
 		specs = append(specs, pushSpec{Ref: own, Lease: &lease, Src: tip})
 		return nil
 	}
 	if err := step(plan); err != nil {
 		return false, err
 	}
-	if claim != "" {
-		c := claimRef(l.member)
-		out, err := l.git.push(ctx, c, nil)
-		if err != nil {
-			return false, fmt.Errorf("ledger: push: %w", err)
-		}
-		if out == pushRejected {
-			return false, lost()
-		}
-		if err := step(func() error {
-			if err := l.setKnown(ctx, c, claim); err != nil {
-				return err
-			}
-			return plan()
-		}); err != nil {
-			return false, err
-		}
-		if claim != "" {
-			return false, nil // the claim is still not known on the remote
-		}
-	}
 	if len(specs) == 0 {
 		return false, nil
 	}
 	out, err := l.git.pushRefs(ctx, specs...)
 	if err != nil {
-		return false, fmt.Errorf("ledger: push: %w", err)
+		return false, pushError(ctx, err)
 	}
 	if out == pushRejected {
 		// Deleted, rewound, or advanced by another writer: the fetch that
 		// follows every push tells which and warns.
+		if claim != "" {
+			return false, lost()
+		}
 		return false, nil
 	}
 	return true, step(func() error {
-		if len(specs) > 1 {
-			if err := l.setKnown(ctx, attach, atip); err != nil {
+		for _, spec := range specs {
+			if err := l.setKnown(ctx, spec.Ref, spec.Src); err != nil {
 				return err
 			}
 		}
-		return l.setKnown(ctx, own, tip)
+		return nil
 	})
+}
+
+type uncertainPushError struct{ cause error }
+
+func (e *uncertainPushError) Error() string {
+	return "ledger: push outcome uncertain: " + e.cause.Error()
+}
+func (e *uncertainPushError) Unwrap() error { return e.cause }
+
+func pushError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return &uncertainPushError{cause: err}
+	}
+	return fmt.Errorf("ledger: push: %w", err)
 }
 
 // knownOwnMaxSeq is the highest seq of this clone's ref the remote is known
@@ -764,17 +761,23 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 			}
 		}
 		if err := l.refresh(ctx); err != nil {
-			return err
+			return fmt.Errorf("ledger: read registration history before push: %w", err)
 		}
 		if err := l.loadKnownOwn(ctx, ""); err != nil {
 			return err
 		}
 		if err := l.joinLocked(ctx, created); err != nil {
-			return err
+			if errors.Is(err, ErrIDTaken) {
+				return err
+			}
+			return fmt.Errorf("ledger: prepare registration: %w", err)
 		}
 		landed, err := l.pushAll(ctx, held)
-		if err != nil {
-			return err
+		if !landed && err != nil && ctx.Err() != nil {
+			var uncertain *uncertainPushError
+			if errors.As(err, &uncertain) {
+				return fmt.Errorf("ledger: retry registration with the same key: %w", err)
+			}
 		}
 		// pushAll reports false when its own ref did not land: nothing new
 		// (a key the store already holds), a lost or unpublished claim, or a
@@ -782,6 +785,9 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 		// registration.
 		if landed {
 			pushed = append(json.RawMessage(nil), l.genesis.raw...)
+		}
+		if err != nil {
+			return err
 		}
 		// A store that had no remote until now publishes its wikis too; a
 		// wiki the remote refuses is reported (noteUnpublished), and the next
@@ -793,7 +799,7 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 			return err
 		}
 		if err := l.refresh(ctx); err != nil {
-			return err
+			return fmt.Errorf("ledger: reconcile registration history after push: %w", err)
 		}
 		if l.pendingLocked().IDTaken {
 			return ErrIDTaken

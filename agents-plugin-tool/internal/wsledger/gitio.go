@@ -17,9 +17,8 @@ import (
 )
 
 // gitRepo drives the user's git over one bare repository through the wsgit
-// runner. The runner has no stdin or environment hook and merges stderr into
-// stdout, so content goes through files and settings through -c options,
-// and every parser skips lines it does not recognize.
+// runner. Runner injection has no stdin or environment hook, so content goes
+// through files and settings through -c options.
 type gitRepo struct {
 	runner wsgit.Runner
 	dir    string // the bare repository
@@ -27,7 +26,11 @@ type gitRepo struct {
 }
 
 func (g *gitRepo) run(ctx context.Context, args ...string) ([]byte, error) {
-	return g.runner.RunGit(ctx, g.dir, args...)
+	out, err := g.runner.RunGit(ctx, g.dir, args...)
+	if err != nil && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+		err = fmt.Errorf("%w (%w)", err, ctx.Err())
+	}
+	return out, err
 }
 
 // minGit is the oldest git with SSH commit signing.

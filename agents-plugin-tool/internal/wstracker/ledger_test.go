@@ -7,11 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsgit"
 	"github.com/kang-sw/devenv/internal/wsledger"
 )
@@ -273,31 +274,24 @@ func TestRefreshAfterMoveToFreshCloneHoldsNoDuplicate(t *testing.T) {
 	}
 }
 
-// failSecondOpen fails the second `git version`: every ledger open checks
-// the git version once, so the first open (wsledger.Register) runs and the
-// reopen that installs the veto fails.
-type failSecondOpen struct {
-	mu       sync.Mutex
-	versions int
+// failTrackerFetchAfterPush faults the first fetch after publication.
+// Registration must preserve the confirmed outcome even if reconciliation fails.
+type failTrackerFetchAfterPush struct {
+	pushed bool
 }
 
-func (r *failSecondOpen) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
-	if len(args) == 1 && args[0] == "version" {
-		r.mu.Lock()
-		r.versions++
-		n := r.versions
-		r.mu.Unlock()
-		if n == 2 {
-			return nil, errors.New("reopen broke")
-		}
+func (r *failTrackerFetchAfterPush) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if r.pushed && slices.Contains(args, "fetch") {
+		return nil, errors.New("post-push fetch broke")
 	}
-	return wsgit.ExecRunner{}.RunGit(ctx, root, args...)
+	out, err := (wsgit.ExecRunner{Output: gitbatch.RunOutput}).RunGit(ctx, root, args...)
+	if err == nil && slices.Contains(args, "push") && slices.Contains(args, "--atomic") {
+		r.pushed = true
+	}
+	return out, err
 }
 
-// TestRegisterReopenFailureIsPushed: wsledger.Register succeeds, so its push
-// landed; a failure of the reopen with the veto installed is then a
-// *wsledger.PushedError carrying the store's genesis.
-func TestRegisterReopenFailureIsPushed(t *testing.T) {
+func TestTrackerRegisterFetchFailureIsPushed(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
 	remote := filepath.Join(root, "remote.git")
@@ -306,15 +300,15 @@ func TestRegisterReopenFailureIsPushed(t *testing.T) {
 	}
 	clock := &ledgerClock{now: time.Date(2026, 11, 8, 9, 0, 0, 0, time.UTC)}
 	opts := wsledger.Options{Dir: filepath.Join(root, "stores", "ada"), Member: "ada", Name: "ada",
-		KeyDir: filepath.Join(root, "keys", "ada"), CloneID: "c1", Clock: clock, Runner: &failSecondOpen{}}
+		KeyDir: filepath.Join(root, "keys", "ada"), CloneID: "c1", Clock: clock, Runner: &failTrackerFetchAfterPush{}}
 	l, err := Register(ctx, opts, remote)
 	if err == nil {
 		l.Close()
-		t.Fatal("Register with a failing reopen returned no error")
+		t.Fatal("Register with a failing fetch returned no error")
 	}
 	var pushed *wsledger.PushedError
-	if !errors.As(err, &pushed) || !strings.Contains(err.Error(), "reopen broke") {
-		t.Fatalf("a reopen failure after the push = %v, want a PushedError", err)
+	if !errors.As(err, &pushed) || !strings.Contains(err.Error(), "post-push fetch broke") {
+		t.Fatalf("a fetch failure after the push = %v, want a PushedError", err)
 	}
 	if len(pushed.Genesis) == 0 {
 		t.Fatal("the PushedError carries no genesis")

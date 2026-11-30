@@ -12,7 +12,6 @@ import (
 	"github.com/kang-sw/devenv/internal/wstracker"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 )
 
@@ -62,6 +61,8 @@ type RegisterResult struct {
 	Profile wstracker.Profile
 }
 
+const registrationTimeout = 3 * time.Minute
+
 // Register creates or joins a store, writes the member's profile, records
 // the store in the registry, and saves the profile as the one used last.
 // It keeps the store open. A store that cannot be registered leaves no
@@ -69,6 +70,11 @@ type RegisterResult struct {
 // join holds the member id, and a *RemoteHeldError means the remote already
 // holds what this registration pushed.
 func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResult, error) {
+	if req.Remote != "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, registrationTimeout)
+		defer cancel()
+	}
 	var res RegisterResult
 	if !wsledger.ValidID(req.ID) || req.ID == keysDir {
 		return res, fmt.Errorf("tracker: store id %q is not valid (lowercase letters, digits, '_' and '-'; not %q)", req.ID, keysDir)
@@ -117,13 +123,12 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 	// written, so a concurrent check that finds the new registry entry waits
 	// for this registration instead of opening a second ledger on the
 	// directory. The network mutex is taken first, as everywhere, and held
-	// through the sync that publishes the profile.
+	// through local registration and sync state recording.
 	st := &store{id: entry.ID, nonce: entry.Nonce, entry: entry}
 	st.net.Lock()
 	defer st.net.Unlock()
 	st.mu.Lock()
-	unlock := sync.OnceFunc(st.mu.Unlock)
-	defer unlock()
+	defer st.mu.Unlock()
 	h.mu.Lock()
 	if h.closed || h.stores[entry.ID] != nil {
 		closed := h.closed
@@ -180,13 +185,10 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 		}
 		return RegisterResult{}, err
 	}
-	l := st.ledger
-	// The registration is complete: its lock is released before the sync,
-	// whose local steps take it (applyGate).
-	unlock()
 	if entry.Remote != "" {
-		// Publish the profile now; a failure leaves it to the idle push.
-		_ = h.attempt(ctx, st, networkTimeout, l.Sync)
+		now := h.now()
+		state := syncState{AttemptedAt: now, SyncedAt: now}
+		_ = writeJSON(filepath.Join(entry.Dir, syncStateFile), state)
 	}
 	res.Entry = entry
 	_ = h.SaveProfile(profile) // the store is registered; a lost profile save costs only the default

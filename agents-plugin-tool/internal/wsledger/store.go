@@ -16,6 +16,7 @@ import (
 
 	"github.com/gofrs/flock"
 
+	"github.com/kang-sw/devenv/internal/gitbatch"
 	"github.com/kang-sw/devenv/internal/wsexec"
 	"github.com/kang-sw/devenv/internal/wsgit"
 )
@@ -64,7 +65,9 @@ type Options struct {
 	PushDelay time.Duration
 	// Veto is the optional domain veto hook for identity events.
 	Veto VetoFunc
-	// Runner runs git; nil means wsgit.ExecRunner with GitEnv. A caller's
+	// GenesisVeto builds a domain veto from verified genesis, before Veto.
+	GenesisVeto func(json.RawMessage) VetoFunc
+	// Runner runs git; nil means the bounded Git runner. A caller's
 	// runner should set GitEnv too, or a partial clone may fetch a missing
 	// attachment blob implicitly where only ReadAttachment should.
 	Runner wsgit.Runner
@@ -114,6 +117,7 @@ type Ledger struct {
 
 	journal  *journal
 	genesis  *genesisState
+	veto     VetoFunc
 	refs     map[string]*refState  // member ref -> parsed history
 	claims   map[string]*commitRec // member id -> claim commit
 	sigCache map[string]sigInfo
@@ -202,7 +206,7 @@ func (o Options) normalize() (Options, error) {
 		o.PushDelay = DefaultPushDelay
 	}
 	if o.Runner == nil {
-		o.Runner = wsgit.ExecRunner{Env: GitEnv}
+		o.Runner = wsgit.ExecRunner{Env: GitEnv, Output: gitbatch.RunOutput}
 	}
 	return o, nil
 }
@@ -288,9 +292,13 @@ func Create(ctx context.Context, opts Options) (*Ledger, error) {
 		if err := l.refresh(ctx); err != nil {
 			return err
 		}
-		return l.joinLocked(ctx, true)
+		if err := l.joinLocked(ctx, true); err != nil {
+			return err
+		}
+		return l.afterOpen(ctx)
 	})
 	if err != nil {
+		l.Close()
 		return nil, err
 	}
 	return l, nil
@@ -312,9 +320,13 @@ func Join(ctx context.Context, opts Options) (*Ledger, error) {
 		if err := l.refresh(ctx); err != nil {
 			return err
 		}
-		return l.joinLocked(ctx, false)
+		if err := l.joinLocked(ctx, false); err != nil {
+			return err
+		}
+		return l.afterOpen(ctx)
 	})
 	if err != nil {
+		l.Close()
 		return nil, err
 	}
 	return l, nil
@@ -339,6 +351,7 @@ func Open(ctx context.Context, opts Options) (*Ledger, error) {
 		return l.afterOpen(ctx)
 	})
 	if err != nil {
+		l.Close()
 		return nil, err
 	}
 	return l, nil
@@ -801,6 +814,7 @@ func (l *Ledger) refresh(ctx context.Context) error {
 			return err
 		}
 		l.genesis = g
+		l.bindVeto()
 	}
 	l.badRefs = nil
 	live := map[string]bool{}
@@ -828,7 +842,7 @@ func (l *Ledger) refresh(ctx context.Context) error {
 			}
 			if st.tip != oid {
 				if err := l.loadRef(ctx, st, oid); err != nil {
-					return err
+					return fmt.Errorf("ledger: read stream %s: %w", name, err)
 				}
 			}
 		case strings.HasPrefix(name, claimPrefix):
@@ -841,7 +855,7 @@ func (l *Ledger) refresh(ctx context.Context) error {
 			if c := l.claims[member]; c == nil || c.OID != oid {
 				raws, err := l.git.logCommits(ctx, oid, "", 1)
 				if err != nil {
-					return err
+					return fmt.Errorf("ledger: read claim %s: %w", name, err)
 				}
 				c := &commitRec{OID: oid, Bad: "unreadable claim commit"}
 				if len(raws) == 1 {
@@ -870,7 +884,7 @@ func (l *Ledger) refresh(ctx context.Context) error {
 		return err
 	}
 	if err := l.checkSignatures(ctx); err != nil {
-		return err
+		return fmt.Errorf("ledger: read signatures: %w", err)
 	}
 	l.committedMax = l.ownSeqThrough("")
 	l.rebuild()
@@ -904,34 +918,6 @@ func (l *Ledger) ownSeqThrough(stop string) int {
 		}
 	}
 	return expected - 1
-}
-
-func (l *Ledger) loadRef(ctx context.Context, st *refState, oid string) error {
-	from := ""
-	if st.tip != "" && l.git.isAncestor(ctx, st.tip, oid) {
-		from = st.tip
-	} else {
-		*st = refState{owner: st.owner}
-	}
-	raws, err := l.git.logCommits(ctx, oid, from, 0)
-	if err != nil {
-		return err
-	}
-	for _, raw := range raws {
-		st.absorb(raw)
-	}
-	st.tip = oid
-	return nil
-}
-
-// refCommitList returns every parsed member ref, sorted by owner stream.
-func (l *Ledger) refCommitList() []refCommits {
-	var out []refCommits
-	for _, st := range l.refs {
-		out = append(out, refCommits{Owner: st.owner, Commits: st.commits})
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Owner < out[j].Owner })
-	return out
 }
 
 // checkSignatures verifies, through git, every commit not yet in the cache.
@@ -983,7 +969,7 @@ func (l *Ledger) rebuild() {
 		Roles:      l.genesis.roles,
 		GenesisRaw: l.genesis.raw,
 		Claims:     map[string]*commitRec{},
-		Veto:       l.opts.Veto,
+		Veto:       l.veto,
 	}
 	for m, c := range l.claims {
 		l.applySig(c)

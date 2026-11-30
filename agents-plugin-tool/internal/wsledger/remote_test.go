@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,14 +61,13 @@ func (h *hookRunner) RunGit(ctx context.Context, root string, args ...string) ([
 	return h.inner.RunGit(ctx, root, args...)
 }
 
-// isPushOf reports whether args is a push whose last refspec updates ref,
-// from the local ref or from a commit id.
+// isPushOf reports whether a push includes the destination ref.
 func isPushOf(args []string, ref string) bool {
-	if len(args) == 0 || !strings.HasSuffix(args[len(args)-1], ":"+ref) {
+	if !slices.Contains(args, "push") {
 		return false
 	}
-	for _, a := range args {
-		if a == "push" {
+	for _, arg := range args {
+		if !strings.HasPrefix(arg, "-") && strings.HasSuffix(arg, ":"+ref) {
 			return true
 		}
 	}
