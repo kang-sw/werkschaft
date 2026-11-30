@@ -5,6 +5,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { makeFakeDOM } = require('./audit-rows-fake-dom.cjs');
 const source = name => fs.readFileSync(path.join(__dirname, '../assets', name + '.js'), 'utf8');
+const extractFn = (src, name) => {
+  const at = src.indexOf('  function ' + name + '(');
+  assert.ok(at >= 0, 'function ' + name + ' missing');
+  const end = src.indexOf('\n  }\n', at);
+  assert.ok(end > at, 'function ' + name + ' end missing');
+  return src.slice(at, end + 4);
+};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const deferred = () => {
   let resolve, reject;
@@ -377,6 +384,68 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.reset(); h.boot('s2'); h.reset(); h.boot('s1'); await tick();
   assert.equal(JSON.stringify([c.ctext.value, c.imgs, c.chips, c.bmentions]), restored);
   assert.equal(focuses, 0);
+});
+
+test('cancel during outgoing draft write queues for A and never leaks to B', async () => {
+  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
+  c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let failed = 0;
+  c.location = { replace: () => { failed++; }, reload: () => {} };
+  const shellPosts = [];
+  c.shPost = (...args) => shellPosts.push(args); c.shStaged = false; c.agClearLoading = () => {};
+  c.swapGen = 0; c.swapping = false; c.swapShown = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  let applied = 0;
+  c.applySwap = () => { applied++; c.rid = 's2'; h.boot('s2'); c.ctext.value = 'B draft'; };
+  let resets = 0;
+  c.resetSession = () => { resets++; h.reset(); c.ctext.value = ''; };
+  const swap = source('dashboard-session-swap');
+  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  assert.equal(resets, 0); assert.equal(restored.length, 0); assert.equal(c.ctext.value, 'A draft');
+  outgoing.resolve(); await tick();
+  const fragment = h.requests[1];
+  fragment.resolve(response({ v: 1, kind: 'session', boot: { rid: 's2' }, regions: {}, slots: {} })); await tick(); await tick();
+  assert.equal(resets, 1); assert.deepEqual(h.requests.map(r => r.url), ['/s/s1/cancel', '/s/s2/fragment?frame=1&kind=session']);
+  assert.equal(failed, 0, JSON.stringify({ shellPosts, rid: c.rid, kind: c.root.getAttribute('data-kind') }));
+  assert.equal(applied, 1); assert.equal(restored.length, 0); assert.equal(c.ctext.value, 'B draft');
+  h.reset(); c.rid = 's1'; c.ctext.value = ''; h.boot('s1'); await tick();
+  assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
+});
+
+test('aborted pre-reset swap restores A cancel queue before reload', async () => {
+  const h = harness(), c = h.ctx, restored = [], outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  c.location = { replace: () => {}, reload: () => {} }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  const swap = source('dashboard-session-swap');
+  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
+  c.swapSession({ rid: '' }); await tick();
+  assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
+  assert.equal(c.rid, 's1');
 });
 
 test('successful cancel after destination boot waits for the origin boot', async () => {
