@@ -17,6 +17,10 @@ import (
 // a completed Codex row. WS_NATIVE_SHOTS=<dir> saves the captures. Needs
 // WS_PLAYWRIGHT_MODULE.
 func TestNativeSubagentRosterBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

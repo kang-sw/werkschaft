@@ -117,6 +117,10 @@ func codexWorkerCalls(t *testing.T, path, method string) []map[string]any {
 // Runner's worker start path, so the runner's PermissionLevel assignment is
 // what selects the sandbox.
 func TestCodexWorkerLaunchAuthorityAndApproval(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

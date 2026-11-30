@@ -1,10 +1,6 @@
 package wsdashboard
 
-import (
-	"regexp"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // railJSHarness is a minimal DOM (children, attributes, classes, one-class
 // querySelector, insertBefore, removeChild, nextSibling) and an in-memory
@@ -593,6 +589,10 @@ if (bad.length) console.log(bad.join("\n"));
 // and entry mark, the hand-off notice, and an approval card's input
 // preview.
 func TestRailScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -650,6 +650,10 @@ function wsT(k, n) { return k + ":" + n; }
 // not in the recovery store has its marker stripped. A held image whose
 // blob is missing still triggers the browser guard.
 func TestRailDraftRestore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	rail, err := dashboardFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -659,11 +663,7 @@ func TestRailDraftRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(data)
-	block := regexp.MustCompile(`(?s)\n  // --- per-session drafts -.*?\n\n  // --- iframe shell`).FindString(src)
-	if block == "" {
-		t.Fatal("dashboard.js holds no per-session drafts block ending before the iframe shell block")
-	}
-	block = strings.TrimSuffix(block, "// --- iframe shell")
+	block := selectionDraftSource(t)
 	runNode(t, "draft restore", selectionCodecSource(t)+railJSHarness+string(rail)+railDraftPrelude+composerFunc(t, src, "validCloseRequests")+boardBoxSrc(t, src)+block+`
 draftLoaded = true;
 var outbox = [];

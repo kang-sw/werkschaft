@@ -5,6 +5,10 @@ import "testing"
 // Real dispatch/reconnect/hidden-region code, with a small typed input stub.
 // Chromium exercises the real input parser and keyed DOM merger separately.
 func TestRailRowsClientRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := streamClientFuncs(t, "openStream", "connected", "connect", "showRegions")
 	runNode(t, "rail delta dispatch and recovery", streamPageHarness(t)+`
 Date.now = function () { return now; };

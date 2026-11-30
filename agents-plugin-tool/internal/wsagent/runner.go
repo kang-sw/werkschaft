@@ -345,6 +345,9 @@ type Options struct {
 	// OnHired, when not nil, notifies the daemon's in-memory hiring and label
 	// caches after SQLite MarkHired commits for a newly created hired lead.
 	OnHired func(replyID, requestID, label string)
+	// OnTokenUsage receives normalized per-model token usage deltas emitted
+	// by live (non-replay) lead and worker conversations across all harnesses.
+	OnTokenUsage func(TokenUsageDelta)
 	// AccountSlots is the daemon's in-memory per-harness account slot registry
 	// (D11). Nil uses the implicit default slot for every conversation.
 	AccountSlots *wscred.AccountSlotRegistry

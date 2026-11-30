@@ -17,6 +17,10 @@ import (
 // that is this session's image route for an image file name. The relayHref
 // cases execute under node when it is installed.
 func TestTopicBodyImageRelayStaysNarrow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

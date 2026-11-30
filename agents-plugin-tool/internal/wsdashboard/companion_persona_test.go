@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -110,6 +111,32 @@ func TestPersonaPresetCatalogCoversEveryLocale(t *testing.T) {
 	for _, v := range views {
 		if len(v.TitleByLang) != len(CompanionPersonaLocales) || len(v.SummaryByLang) != len(CompanionPersonaLocales) {
 			t.Fatalf("view %s lacks localized labels: %+v", v.ID, v)
+		}
+	}
+}
+
+func TestPersonaPresetsHaveReplyBubbleTraits(t *testing.T) {
+	for id, trait := range map[string]string{
+		"cheeky-imp":       "Tends to split replies into rapid-fire short chat bubbles like an impatient texter — a smug jab first, then the real answer, then a cheeky follow-up or tease.",
+		"chill-buddy":      "Tends to break casual replies into a string of short texting bubbles — quick reaction first, then the main point, then a side note or follow-up.",
+		"loyal-marine":     "Separates a sharp shouted acknowledgement or closing readiness call from the structured debrief into distinct chat bubbles when both appear in one turn.",
+		"lethargic":        "Usually sends one minimal bubble; only occasionally drops a separate short bubble for a sleepy trailing afterthought.",
+		"official-default": "Keeps replies in a single bubble by default, splitting into separate bubbles only when covering distinct topics.",
+		"crisp-partner":    "Keeps replies in a single tight bubble — never splits a reply into chatty bursts.",
+		"machine-logic":    "Emits each response as a single compact block; never fragments output into multiple chat bubbles.",
+	} {
+		preset, ok := companionPersonaPreset(id)
+		if !ok || !slices.Contains(preset.SpeechQuirks, trait) {
+			t.Errorf("%s speech quirks missing %q", id, trait)
+			continue
+		}
+		for _, quirk := range preset.SpeechQuirks {
+			if strings.Contains(quirk, "<ws:split/>") {
+				t.Errorf("%s speech quirk has raw split syntax: %q", id, quirk)
+			}
+		}
+		if n := len(BuildCompanionBrainSystemPrompt(preset.sheet("en"), "English", "")); n >= CompanionLaunchSheetBudgetBytes {
+			t.Errorf("%s Brain launch prompt is %d bytes, budget is %d", id, n, CompanionLaunchSheetBudgetBytes)
 		}
 	}
 }

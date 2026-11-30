@@ -176,6 +176,12 @@ func (d *Daemon) handleSessionRoutes(w http.ResponseWriter, r *http.Request) {
 		serveGuideAsset(w, data)
 		return
 	}
+	if strings.HasPrefix(rest, "companion-stage-window-") {
+		if name, data := companionStageWindowAsset(); name != "" && name == rest {
+			serveCompanionModule(w, data)
+			return
+		}
+	}
 	if name, _ := CompanionVrmAsset(); rest == name {
 		serveCompanionVrm(w)
 		return
@@ -328,6 +334,7 @@ func (d *Daemon) serveShellStatus(w http.ResponseWriter, r *http.Request, view *
 		Lang: lang, LangPref: pref, Theme: requestTheme(r), SysOpen: localViewer(r), Src: src,
 		Title: "Werkschaft (alpha)", Version: d.endpoint.Version, LAN: d.lanAccessFor(r),
 		Companion: d.companion.current().config, Holders: d.holdersOffered(),
+		MemoCount: d.GlobalMemoCount(),
 	}
 	if view != nil {
 		page.RID = view.ReplyID

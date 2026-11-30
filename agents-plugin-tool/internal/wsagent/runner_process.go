@@ -356,6 +356,10 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		}
 		c.decideExecCutover(rec, def, &spec, mcpEnv)
 	}
+	c.agyLog = nil
+	if !refused && c.r.lifecycle(rec.Backend).WorkerLog {
+		c.agyLog = c.newAgyLog(rec)
+	}
 	proc, err := c.startBackend(spec)
 	if err != nil {
 		c.clearWorkerRejoin()

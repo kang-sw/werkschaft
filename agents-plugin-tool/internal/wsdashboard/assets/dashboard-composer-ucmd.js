@@ -1,5 +1,5 @@
-// User commands v3: compact always-visible .cbadges trigger button beside
-// #sbadge and a floating borderless popover above #composer. Each command is
+// User commands v3: compact always-visible .cbadges trigger button after
+// #bgbadge and a floating borderless popover above #composer. Each command is
 // one 40px row keyed by source+id (scope badge, title, prompt glyph, cwd chip,
 // right-side [▶] [↗] [⋯]). A row-body click opens its single shared accordion
 // drawer in Instance Mode (a one-off edit of the bash command and prompt, sent
@@ -387,7 +387,7 @@
   function ucmdEnsureUI() {
     if (ucmdBadge || !composer || !ucmdEnabled) return;
 
-    // 1) Always-visible trigger button inserted directly after #sbadge.
+    // 1) Insert after #bgbadge, falling back to #sbadge
     ucmdBadge = doc.createElement("button");
     ucmdBadge.type = "button";
     ucmdBadge.id = "ucmdbadge";
@@ -407,7 +407,7 @@
 
     var wrap = composer.querySelector(".cbadges .sbwrap") || composer.querySelector(".cbadges");
     if (wrap) {
-      var sb = $("sbadge");
+      var sb = $("bgbadge") || $("sbadge");
       wrap.insertBefore(ucmdBadge, sb && sb.parentNode === wrap ? sb.nextSibling : null);
     }
     if (typeof xhRo !== "undefined" && xhRo) xhRo.observe(ucmdBadge);

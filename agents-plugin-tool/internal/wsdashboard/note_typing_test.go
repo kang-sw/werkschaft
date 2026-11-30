@@ -9,6 +9,10 @@ import (
 )
 
 func TestComposerNoteChipsBehavior(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/composer-note-chips.test.cjs locally")
@@ -21,6 +25,10 @@ func TestComposerNoteChipsBehavior(t *testing.T) {
 }
 
 func TestBoardNoteTypingBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium note typing regression")
 	}

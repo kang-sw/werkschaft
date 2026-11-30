@@ -13,6 +13,10 @@ import (
 // real page, modal code, CSS and streamed rail update run end to end; only
 // the missing-Git response is faked. Optional shots stay outside the repo.
 func TestGitInitBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for cached Chromium acceptance")
 	}

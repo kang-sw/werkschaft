@@ -80,6 +80,10 @@ func TestEntryRowsRenderedSharedParity(t *testing.T) {
 }
 
 func TestEntryRowsStreams(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE and WebSocket settling windows")
+	}
+
 	f := startPageFixture(t)
 	path := "/s/livesession/events?regions=entries&frame=1&entryrows=1"
 	sse := openSSE(t, f.base+path)

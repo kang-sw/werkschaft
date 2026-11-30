@@ -109,24 +109,24 @@
     l.addEventListener("pointerdown", cancelRailScroll, { passive: true });
   }
   function railScrollTop() { var l = $("rlist"); return l ? l.scrollTop : null; }
+  function restoreRailTop(l, top) {
+    if (!l || top == null || l.scrollTop === top) return;
+    l.scrollTop = top;
+    globalThis.WsCompanion?.railScrollRestored?.(l);
+  }
   function railScrollTo(top) {
     var l = $("rlist");
-    if (!l || top === null || top === undefined) return;
+    if (!l || top == null) return;
     bindRailScrollCancel(l);
-    if (typeof requestAnimationFrame !== "function") {
-      if (l.scrollTop !== top) l.scrollTop = top;
-      return;
-    }
-    // Defer scroll restoration into the next animation frame so callers right
-    // after DOM writes (swap("rail", ...)) never force a synchronous reflow.
+    if (typeof requestAnimationFrame !== "function") return restoreRailTop(l, top);
+    // Defer layout until the next frame after rail DOM writes.
     railScrollTarget = top;
     if (railScrollRaf) return;
     railScrollRaf = requestAnimationFrame(function () {
       railScrollRaf = 0;
       var target = railScrollTarget;
       railScrollTarget = null;
-      var cur = $("rlist");
-      if (cur && target !== null && target !== undefined && cur.scrollTop !== target) cur.scrollTop = target;
+      restoreRailTop($("rlist"), target);
     });
   }
   // railMarks applies the page's marks to the rail as rendered: after
@@ -586,6 +586,55 @@
       ended: railRelease
     });
   }
+  function railParallelToggle(btn) {
+    if (!btn || !window.fetch || btn.disabled) return;
+    var wtPath = btn.getAttribute("data-path") || "";
+    if (!wtPath) return;
+    var was = btn.getAttribute("aria-pressed") === "true";
+    var next = !was;
+    function apply(on) {
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      var label = btn.getAttribute(on ? "data-title-on" : "data-title-off") || "";
+      if (label) {
+        btn.title = label;
+        btn.setAttribute("aria-label", label);
+      }
+    }
+    apply(next);
+    btn.disabled = true;
+    railSaving++;
+    fetch("/api/worktree/parallel-mode", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path: wtPath, enabled: next })
+    }).then(function (r) {
+      return r.text().then(function (s) {
+        var v = {};
+        try { v = s ? JSON.parse(s) : {}; } catch (_) { v = {}; }
+        return { ok: r.ok && v.ok === true, enabled: !!v.enabled, status: r.status };
+      });
+    }).then(function (res) {
+      btn.disabled = false;
+      railSaving--;
+      if (res.ok) {
+        apply(res.enabled);
+        railSay(wsT(res.enabled ? "js.rail.wt.parallel.enabled" : "js.rail.wt.parallel.disabled"));
+      } else {
+        apply(was);
+        toast(res.status ? wsT("js.rail.wt.parallel.failed") : wsT("js.post.unreachable"));
+      }
+      railRelease();
+    }).catch(function () {
+      btn.disabled = false;
+      railSaving--;
+      apply(was);
+      toast(wsT("js.post.unreachable"));
+      railRelease();
+    });
+  }
   // Favorite changes show the badge immediately; the existing layout op
   // moves the row on the next rail render. A refusal restores the badge.
   function railStar(row, on) {
@@ -696,6 +745,12 @@
           go("/");
           return;
         }
+        var memo = t.closest && t.closest(".memo-count");
+        if (memo) {
+          e.preventDefault();
+          if (memoPad && memoPad.toggle) memoPad.toggle();
+          return;
+        }
       });
       if (WsRail.botWatch) WsRail.botWatch(botBarEl);
     }
@@ -749,6 +804,12 @@
       if (fresh) {
         e.preventDefault();
         railPopOpen("lead", fresh);
+        return;
+      }
+      var pwt = t.closest && t.closest(".rpwt");
+      if (pwt) {
+        e.preventDefault();
+        railParallelToggle(pwt);
         return;
       }
       var init = t.closest && t.closest(".rgit");

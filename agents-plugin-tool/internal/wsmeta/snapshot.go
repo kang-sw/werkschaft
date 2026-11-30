@@ -24,10 +24,16 @@ type Snapshot struct {
 	TrackerHooks             map[TrackerHookKey]TrackerHookState
 	WerkModelUsage           map[WerkModelUsageKey]WerkModelUsage
 	WerkModelUsageBuckets    map[WerkModelUsageBucketKey]WerkModelUsageBucket
+	HarnessTokenUsageBuckets map[HarnessTokenUsageKey]HarnessTokenUsageBucket
 	OpenRouterBalanceBuckets map[int64]OpenRouterBalanceBucket
 	// BootstrapDismissals maps a canonical repo key to the epoch-millisecond
 	// time the owner dismissed the bootstrap prompt for it.
 	BootstrapDismissals map[string]int64
+	// GlobalMemos holds machine-global dashboard memos in display order.
+	GlobalMemos []GlobalMemo
+	// GlobalMemosMigrated reports whether the 1-time idempotent migration from
+	// per-workspace memos into global_memos has already recorded completion.
+	GlobalMemosMigrated bool
 	// ImportIssues lists legacy paths whose import status was invalid or future
 	// (keyed by dashboard-relative slash path, e.g. "plan-usage-history.json"),
 	// so owners keep schema/error protection without re-reading legacy files.
@@ -138,6 +144,14 @@ type Memo struct {
 	Body     json.RawMessage
 }
 
+// GlobalMemo is one machine-global dashboard memo item in display order.
+type GlobalMemo struct {
+	Position        int
+	ID              string
+	SourceWorkspace string
+	Body            json.RawMessage
+}
+
 // TrackerHookKey keys hook progress by store and registration nonce.
 type TrackerHookKey struct{ StoreID, Nonce string }
 
@@ -159,6 +173,7 @@ func (s *Store) Load(ctx context.Context) (*Snapshot, error) {
 		Memos: map[string]MemoDoc{}, TrackerHooks: map[TrackerHookKey]TrackerHookState{},
 		WerkModelUsage:           map[WerkModelUsageKey]WerkModelUsage{},
 		WerkModelUsageBuckets:    map[WerkModelUsageBucketKey]WerkModelUsageBucket{},
+		HarnessTokenUsageBuckets: map[HarnessTokenUsageKey]HarnessTokenUsageBucket{},
 		OpenRouterBalanceBuckets: map[int64]OpenRouterBalanceBucket{},
 		BootstrapDismissals:      map[string]int64{},
 		ImportIssues:             map[string]CaptureIssue{},
@@ -456,6 +471,17 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 			snap.WerkModelUsageBuckets[b.Key()] = b
 			return nil
 		}},
+		{`SELECT bucket_start, harness, account_key, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, turns, updated_at FROM harness_token_usage_buckets`, func(r scanner) error {
+			var b HarnessTokenUsageBucket
+			if err := r.Scan(
+				&b.BucketStart, &b.Harness, &b.AccountKey, &b.Model,
+				&b.InputTokens, &b.OutputTokens, &b.CacheReadTokens, &b.CacheWriteTokens, &b.Turns, &b.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			snap.HarnessTokenUsageBuckets[b.Key()] = b
+			return nil
+		}},
 		{`SELECT bucket_start, balance_usd, total_credits, total_usage, topup_usd, updated_at FROM openrouter_balance_buckets`, func(r scanner) error {
 			var b OpenRouterBalanceBucket
 			if err := r.Scan(
@@ -473,6 +499,24 @@ func loadSnapshot(ctx context.Context, q querier, snap *Snapshot) error {
 				return err
 			}
 			snap.BootstrapDismissals[key] = at
+			return nil
+		}},
+		{`SELECT position, memo_id, source_workspace, body_json FROM global_memos ORDER BY position`, func(r scanner) error {
+			var gm GlobalMemo
+			var body []byte
+			if err := r.Scan(&gm.Position, &gm.ID, &gm.SourceWorkspace, &body); err != nil {
+				return err
+			}
+			gm.Body = body
+			snap.GlobalMemos = append(snap.GlobalMemos, gm)
+			return nil
+		}},
+		{`SELECT 1 FROM global_memo_migration WHERE id = 1`, func(r scanner) error {
+			var one int
+			if err := r.Scan(&one); err != nil {
+				return err
+			}
+			snap.GlobalMemosMigrated = one == 1
 			return nil
 		}},
 	}

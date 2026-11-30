@@ -780,6 +780,10 @@ func TestMailboxFerruleRebindRequiresLeadCapability(t *testing.T) {
 // process, so the ordinary heartbeat refresh — which only touches a record
 // carrying this process's PID — keeps the reclaimed inbox fresh.
 func TestRebindMailboxOwnerReclaimsDeadPIDRecord(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -834,6 +838,10 @@ func TestRebindMailboxOwnerReclaimsDeadPIDRecord(t *testing.T) {
 // lookup_peers report a false conflict and the dead process's harness/cwd on
 // the live owner's record.
 func TestRebindMailboxOwnerRebuildsReclaimedRecord(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	setupMailboxTestEnv(t)
 	root := t.TempDir()
 	initGit(t, root)

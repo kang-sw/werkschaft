@@ -17,6 +17,10 @@ import (
 // the stage or shifting #bgal. WS_BAND3_BOARDW_SHOTS, when set to an absolute
 // directory, writes verification PNG captures there.
 func TestBand3BoardWidthDoesNotLeakBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}

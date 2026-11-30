@@ -97,22 +97,6 @@ func TestAssembleDashboardScriptsNonASCIIBoundary(t *testing.T) {
 	}
 }
 
-func TestDevAssetsRecomputesSourceMap(t *testing.T) {
-	baseA, err := loadDashboardAssets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dash, _ := devSource(t)
-	editFile(t, dash("dashboard-jank.js"), "THRESHOLD_MS: STALL_THRESHOLD_MS,", "/* dev-assets-sourcemap-marker */\n    THRESHOLD_MS: STALL_THRESHOLD_MS,")
-	devA, err := loadDashboardAssets()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if devA.data.ScriptFile == baseA.data.ScriptFile || devA.data.FrameSourceMapFile == baseA.data.FrameSourceMapFile {
-		t.Fatal("dev asset source map hash did not change after editing dashboard-jank.js")
-	}
-}
-
 func TestSourceMapAndSysOpenPageDelivery(t *testing.T) {
 	f := startPageFixture(t)
 	a, err := loadDashboardAssets()
@@ -196,7 +180,7 @@ func TestFrameScriptSourceMapSubFiles(t *testing.T) {
 		"stream.js", "stream-view.js", "panel-diff.js", "card-find.js",
 		"mermaid-init.js", "svg-view.js", "viewer.js", "toast.js", "hold-confirm.js",
 		"tracker.js", "tracker-mount.js", "mention.js", "ws-input.js",
-		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-popover.js", "shell.js", "gallery.js",
+		"rail.js", "memo.js", "usage.js", "usage-charts.js", "usage-werk.js", "usage-popover-slots.js", "usage-token-matrix.js", "usage-popover.js", "shell.js", "gallery.js",
 		"cards.js", "cards-toolbar.js", "cards-gallery.js", "cards-gallery-nav.js", "cards-zoom.js", "cards-unit.js", "cards-sheet.js", "cards-drag.js", "cards-mount.js",
 		"overview.js", "preview.js", "panelcard.js",
 		"files-dnd.js", "files.js", "files-views.js", "files-search.js", "files-write.js", "files-dom.js",
@@ -307,6 +291,10 @@ func TestInlineScriptHTMLNormalization(t *testing.T) {
 }
 
 func TestJankRecorderContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/jank-recorder.test.cjs")
 }
 

@@ -518,6 +518,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return
 	}
+	// Subscribe before the initial response so connected streams retain commands
+	// published while they send the initial page.
+	var commandWake <-chan struct{}
+	var commandSeq uint64
+	if src.key.kind == regionRail {
+		commandSeq, _, commandWake = d.companionCommands.current()
+	}
 	var watch func(bool) func()
 	if len(watches) > 0 {
 		watch = watches[0]
@@ -596,6 +603,13 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 		// current revision so connect sends no unsolicited event.
 		sentAccountRev := d.accountRev.Load()
 		localStream := localViewer(r)
+		// Capture the current memos hub wake before writing initial events so a
+		// concurrent mutation published right after connect headers flush is not missed.
+		var memoWake <-chan struct{}
+		var memoSeq uint64
+		if src.key.kind == regionRail || !framedRequest(r) {
+			memoSeq, _, memoWake = d.memosHub.current()
+		}
 		// The assets identity goes first, before any region of a new
 		// daemon's markup reaches a page that may run an old script.
 		if a, err := loadDashboardAssets(); err == nil {
@@ -639,21 +653,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				return
 			}
 		}
-		// Only a shell's rail stream carries director commands, and only
-		// those published after it connected.
-		var commandWake <-chan struct{}
-		var commandSeq uint64
-		if src.key.kind == regionRail {
-			commandSeq, _, commandWake = d.companionCommands.current()
-		}
 		sendCommand := func() bool {
-			seq, payload, wake := d.companionCommands.current()
-			commandWake = wake
-			if seq == commandSeq || payload == nil {
-				return true
+			seq, payloads, wake := d.companionCommands.since(commandSeq)
+			commandSeq, commandWake = seq, wake
+			for _, payload := range payloads {
+				if sink.event(companionCommandEvent, payload) != nil {
+					return false
+				}
 			}
-			commandSeq = seq
-			return sink.event(companionCommandEvent, payload) == nil && sink.flush() == nil
+			return len(payloads) == 0 || sink.flush() == nil
 		}
 		var revealWake <-chan struct{}
 		var revealSeq uint64
@@ -673,6 +681,15 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				}
 			}
 			return sink.flush() == nil
+		}
+		sendMemos := func() bool {
+			seq, payload, wake := d.memosHub.current()
+			memoWake = wake
+			if seq == memoSeq || payload == nil {
+				return true
+			}
+			memoSeq = seq
+			return sink.event(memoEvent, payload) == nil && sink.flush() == nil
 		}
 		var brainStateWake <-chan struct{}
 		var brainStateSeq int64
@@ -831,6 +848,11 @@ func (d *Daemon) stream(w http.ResponseWriter, r *http.Request, src pageSource, 
 				continue
 			case <-revealWake:
 				if !sendReveal() {
+					return
+				}
+				continue
+			case <-memoWake:
+				if !sendMemos() {
 					return
 				}
 				continue

@@ -84,6 +84,10 @@ func TestAgyProbeEnvSlotOverride(t *testing.T) {
 }
 
 func TestPlanUsageAgyProbeRunsWithActiveSlotHome(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, countFile, argsFile := fakeAgyEnv(t, "cat <<'EOF'\n"+validAgyFixtureJSON("2026-11-19T17:00:00Z", "2026-11-26T12:00:00Z")+"\nEOF")
 	dirs := wireAgySlots(t, s, "work")
 
@@ -113,6 +117,10 @@ func TestPlanUsageAgyProbeRunsWithActiveSlotHome(t *testing.T) {
 }
 
 func TestPlanUsageAgyDefaultSlotPersistsAndStampsEmpty(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, _, _ := fakeAgyEnv(t, "cat <<'EOF'\n"+validAgyFixtureJSON("2026-11-19T17:00:00Z", "2026-11-26T12:00:00Z")+"\nEOF")
 	s.refresh(context.Background(), true)
 	s.probes.Wait()
@@ -233,6 +241,10 @@ func TestInvalidateSlotsResetsAgyOnSwitch(t *testing.T) {
 }
 
 func TestPlanUsageAgyBilledLatchIsPerSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	billed := `{"status":"SUCCESS","num_turns":1,"conversation_id":"","command":{"name":"usage","data":{"groups":[]}}}`

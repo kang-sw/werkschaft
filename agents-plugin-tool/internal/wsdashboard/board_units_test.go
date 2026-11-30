@@ -73,6 +73,10 @@ func TestBoardTopicUnitsReuseAndParity(t *testing.T) {
 }
 
 func TestBoardTopicUnitsStreams(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE and WebSocket settling windows")
+	}
+
 	f := startPageFixture(t)
 	first := topicUnitPage(t, 3, false)
 	f.src.setPage("boardsession", first)

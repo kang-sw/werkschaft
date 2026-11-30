@@ -43,6 +43,10 @@ var window = { IntersectionObserver: IntersectionObserver, innerHeight: 800, add
 // TestPillTitleDefersToTheDashboard pins that the open-question pill never
 // writes the title and reports its count through window.wbTitleCount.
 func TestPillTitleDefersToTheDashboard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)
@@ -79,6 +83,10 @@ process.stdout.write(bad.join("\n"));`,
 // row, so the still-open count the pill hands the dashboard leaves it out.
 // The cases execute under node when it is installed.
 func TestPillCountsAnsweredCheckRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)

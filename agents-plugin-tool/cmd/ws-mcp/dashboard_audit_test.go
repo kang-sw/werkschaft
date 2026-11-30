@@ -39,6 +39,10 @@ for line in sys.stdin:
 `
 
 func TestDashboardHostedAudit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	for _, tc := range []struct {
 		name    string
 		blocked bool
@@ -101,6 +105,10 @@ func TestDashboardHostedAudit(t *testing.T) {
 
 func startDashboardAuditFixture(t *testing.T, blocked bool) (*wsdashboard.Daemon, *wsagent.Runner) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("fake Claude is a Unix shebang executable")
 	}

@@ -21,6 +21,10 @@ func (r *countingBadgeRunner) RunGit(ctx context.Context, root string, args ...s
 }
 
 func TestIdleTouchesGitReadFanoutAndExternalEdits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("measures repeated Git reads and external repository edits")
+	}
+
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

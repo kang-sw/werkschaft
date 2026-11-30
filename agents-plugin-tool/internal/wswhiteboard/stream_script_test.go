@@ -7,6 +7,10 @@ import (
 )
 
 func TestHistoryScriptWholeItemWindowsAndGapNavigationUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -218,6 +222,10 @@ func TestHistoryScriptWiredIntoSharedAssets(t *testing.T) {
 // no box yet (a host not laid out) still waits. The cases execute under node
 // when it is installed.
 func TestHistoryReadyHeightAcceptsZeroHeightRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; readyHeight cases not executed")

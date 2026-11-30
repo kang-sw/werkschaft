@@ -1532,6 +1532,10 @@ func TestMCPExitCodeHelper(t *testing.T) {
 
 func mcpExitCodeError(t *testing.T, code int) error {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command(os.Args[0], "-test.run=^TestMCPExitCodeHelper$")
 	cmd.Env = append(os.Environ(), fmt.Sprintf("%s=%d", mcpExitCodeHelperEnv, code))
 	err := cmd.Run()
@@ -1546,6 +1550,10 @@ func mcpExitCodeError(t *testing.T, code int) error {
 }
 
 func TestResolveIndexCallerAndAcquireTrackError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t.Run("detached HEAD exit code 1", func(t *testing.T) {
 		runner := occupiedRootRunner(func(_ context.Context, _ string, args ...string) ([]byte, error) {
 			if len(args) > 0 && args[0] == "symbolic-ref" {

@@ -62,8 +62,11 @@ if [[ "$1" == list ]]; then
     example/internal/wswhiteboard
 elif [[ "$1" == env ]]; then
   echo
-elif [[ "$2" == -list ]]; then
-  printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX "ok $4"
+elif [[ "$2" == -list || "${3:-}" == -list && "$2" == -tags=heavy ]]; then
+  printf '%s\n' TestD TestB TestA TestC ExampleZ FuzzX
+  if [[ "$2" == -tags=heavy ]]; then
+    printf '%s\n' TestZZHeavy
+  fi
 elif [[ "$2" == -c ]]; then
   # A fake test binary: print where it runs and what it was passed.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "bin:${PWD##*/}" "$@"\n' > "$4"
@@ -139,11 +142,50 @@ fi
 		},
 	} {
 		t.Run(strings.Join(tt.args, "_"), func(t *testing.T) {
-			want := append([]string{"test", "-count=1", "-timeout", "30m", "-list", "."}, tt.want...)
+			want := append([]string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-list", "."}, tt.want...)
 			if got := run(append(tt.args, "-list", ".")...); !reflect.DeepEqual(got, want) {
 				t.Fatalf("selection = %q, want %q", got, want)
 			}
 		})
+	}
+
+	// Lite composes with package selectors, preserving package membership and
+	// forwarding build/test flags. Bare selectors retain the full argument list.
+	for _, selector := range [][]string{
+		{"all"}, {"rest"}, {"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
+		{"long"}, {"mcp"}, {"wsdashboard"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
+	} {
+		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
+		full := run(args...)
+		if len(full) < 5 || full[4] != "-tags=heavy" {
+			t.Fatalf("full %v did not set heavy tag: %q", selector, full)
+		}
+		want := append([]string{}, full...)
+		want[4] = "-short"
+		if got := run(append([]string{"lite"}, args...)...); !reflect.DeepEqual(got, want) {
+			t.Fatalf("lite %v = %q, want %q", selector, got, want)
+		}
+	}
+	for _, args := range [][]string{{"lite", "verify"}, {"lite"}, {"lite", "unknown"}, {"lite", "lite", "all"}} {
+		cmd := exec.Command(bash, append([]string{path}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "invalid lite selector:") {
+			t.Fatalf("%v = %v, %s; want invalid selector exit 2", args, err, out)
+		}
+	}
+
+	for _, args := range [][]string{
+		{"all", "-tags", "custom"},
+		{"wsdashboard", "1", "2", "-tags=custom"},
+		{"lite", "wsdashboard", "1", "2", "--tags=heavy"},
+	} {
+		cmd := exec.Command(bash, append([]string{path}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "build tags are set by the full or lite selector") {
+			t.Fatalf("%v = %v, %s; want build tag rejection exit 2", args, err, out)
+		}
 	}
 
 	// 3-way rest shards pin heavy packages to distinct buckets and cover every
@@ -152,7 +194,7 @@ fi
 	var restUnion []string
 	for i := 0; i < 3; i++ {
 		got := run("rest", string(rune('0'+i)), "3", "-list", ".")
-		pkgs := got[6:] // strip: test -count=1 -timeout 30m -list .
+		pkgs := got[7:] // strip: test -count=1 -timeout 30m -tags=heavy -list .
 		if len(pkgs) == 0 {
 			t.Fatalf("rest %d 3 selected no packages", i)
 		}
@@ -179,16 +221,16 @@ fi
 	}
 
 	// Sorted top-level tests partition without overlap, including examples/fuzz.
-	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA)$", "^(TestB)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestC)$", "^(FuzzX|TestD)$", "^(TestA|TestZZHeavy)$", "^(TestB)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "30m", "-run", pattern, "-list", ".", "./internal/mcp"}
+		want := []string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/mcp"}
 		if got := run("mcp", index, "4", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("mcp %s = %q, want %q", index, got, want)
 		}
 	}
-	for i, pattern := range []string{"^(ExampleZ|TestA|TestC)$", "^(FuzzX|TestB|TestD)$"} {
+	for i, pattern := range []string{"^(ExampleZ|TestA|TestC|TestZZHeavy)$", "^(FuzzX|TestB|TestD)$"} {
 		index := string(rune('0' + i))
-		want := []string{"test", "-count=1", "-timeout", "30m", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
+		want := []string{"test", "-count=1", "-timeout", "30m", "-tags=heavy", "-run", pattern, "-list", ".", "./internal/wsdashboard"}
 		if got := run("wsdashboard", index, "2", "-list", "."); !reflect.DeepEqual(got, want) {
 			t.Fatalf("wsdashboard %s = %q, want %q", index, got, want)
 		}
@@ -203,7 +245,7 @@ fi
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "20") // the whole ^(FuzzX|TestB|TestD)$ is 22 B
 	got := run("wsdashboard", "1", "2", "-race", "-v", "-parallel", "3", "-short=true")
 	wantBatched := []string{
-		"build:-count=1", "build:-timeout", "build:30m", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
+		"build:-count=1", "build:-timeout", "build:30m", "build:-tags=heavy", "build:-race", "build:-v", "build:-parallel", "build:3", "build:-short=true", "build:./internal/wsdashboard",
 		"ci-test-shard: ./internal/wsdashboard batch 1 (15 B regex)",
 		"bin:wsdashboard", "-test.paniconexit0", "-test.count=1", "-test.timeout=30m", "-test.v", "-test.parallel=3", "-test.short=true", "-test.run=^(FuzzX|TestB)$",
 		"ci-test-shard: ./internal/wsdashboard batch 2 (9 B regex)",
@@ -212,11 +254,36 @@ fi
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
 	}
+	// The lane supplies short itself in lite batches; full batches must not
+	// acquire it. Both compile once and retain race, timeout and bounded runs.
+	for _, lite := range []bool{false, true} {
+		args := []string{"wsdashboard", "1", "2", "-race", "-v", "-parallel", "3"}
+		var want []string
+		for _, line := range wantBatched {
+			if line == "build:-short=true" || line == "-test.short=true" || lite && line == "build:-tags=heavy" {
+				continue
+			}
+			want = append(want, line)
+			if lite && line == "build:30m" {
+				want = append(want, "build:-short")
+			}
+			if lite && line == "-test.timeout=30m" {
+				want = append(want, "-test.short")
+			}
+		}
+		if lite {
+			args = append([]string{"lite"}, args...)
+		}
+		if got := run(args...); !reflect.DeepEqual(got, want) {
+			t.Fatalf("batch %v = %q, want %q", args, got, want)
+		}
+	}
+
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "")
 
 	// Self-check verify mode must pass on the synthetic module.
-	if out := run("verify"); len(out) == 0 || !strings.HasPrefix(out[0], "OK:") {
-		t.Fatalf("verify output = %q, want OK summary", out)
+	if out := run("verify"); len(out) != 2 || !strings.HasPrefix(out[0], "OK: full:") || !strings.HasPrefix(out[1], "OK: lite:") {
+		t.Fatalf("verify output = %q, want full and lite OK summaries", out)
 	}
 
 	// Verify ws-mcp-ci.yml defines the expected sharded matrix for both OSes.
@@ -251,6 +318,32 @@ fi
 	}
 	if !reflect.DeepEqual(gotMatrix, wantMatrix) {
 		t.Fatalf("ws-mcp-ci.yml full_matrix = %+v, want %+v", gotMatrix, wantMatrix)
+	}
+
+	_, jobs, _ := strings.Cut(string(workflow), "\n  lite:\n")
+	liteJob, _, ok := strings.Cut(jobs, "\n  desktop-changes:")
+	if !ok || strings.Contains(liteJob, "\n    if:") || strings.Contains(liteJob, "\n    needs:") {
+		t.Fatal("lite must be an unconditional CI job")
+	}
+	for _, want := range []string{
+		"name: go test (ubuntu-latest, lite)",
+		"runs-on: ubuntu-latest",
+		"WS_TEST_EMBEDDED_PACKAGES:",
+		"WS_REQUIRE_FRONTEND_BUILD:",
+		"node frontend/build.mjs --install",
+		"python scripts/generate-package-assets.py --check",
+		"run: bash scripts/ci-test-shard.sh lite all",
+		"go test -short -race",
+	} {
+		if !strings.Contains(liteJob, want) {
+			t.Errorf("lite job is missing %q", want)
+		}
+	}
+	if !strings.Contains(string(workflow), "fetch-depth: ${{ matrix.shard == 'rest-0' && '0' || '1' }}") {
+		t.Error("the heavy cmd/ws-mcp shard needs the pinned Git history")
+	}
+	if strings.Count(string(workflow), "inputs.windows_shard") != 1 {
+		t.Error("windows_shard must only filter the heavy matrix")
 	}
 
 	for _, stage := range []string{"generate", "check"} {
@@ -313,20 +406,27 @@ func TestCIReleaseLongSkipGate(t *testing.T) {
 		Conclusion string `json:"conclusion"`
 	}
 	regular := job{"go test (windows-latest, rest)", "success"}
+	ubuntu := job{"go test (ubuntu-latest, mcp)", "success"}
+	lite := job{"go test (ubuntu-latest, lite)", "success"}
+	longUbuntu := job{"go test (ubuntu-latest, long)", "skipped"}
+	longWindows := job{"go test (windows-latest, long)", "skipped"}
 	for _, tt := range []struct {
 		name string
 		jobs []job
 		want string
 	}{
 		{"empty", nil, "false"},
-		{"legacy green", []job{regular}, "true"},
-		{"default", []job{regular, {"go test (ubuntu-latest, long)", "skipped"}, {"go test (windows-latest, long)", "skipped"}}, "true"},
-		{"long success", []job{regular, {"go test (windows-latest, long)", "success"}}, "true"},
-		{"regular skipped", []job{{regular.Name, "skipped"}}, "false"},
-		{"regular failure", []job{{regular.Name, "failure"}}, "false"},
-		{"unknown skipped", []job{regular, {"go test (other, long)", "skipped"}}, "false"},
-		{"long failure", []job{regular, {"go test (windows-latest, long)", "failure"}}, "false"},
-		{"long cancelled", []job{regular, {"go test (ubuntu-latest, long)", "cancelled"}}, "false"},
+		{"missing lite", []job{regular, ubuntu}, "false"},
+		{"windows debug", []job{regular, lite, longUbuntu, longWindows}, "false"},
+		{"default", []job{regular, ubuntu, lite, longUbuntu, longWindows}, "true"},
+		{"long success", []job{regular, ubuntu, lite, {"go test (windows-latest, long)", "success"}}, "true"},
+		{"lite skipped", []job{regular, ubuntu, {lite.Name, "skipped"}}, "false"},
+		{"lite failure", []job{regular, ubuntu, {lite.Name, "failure"}}, "false"},
+		{"regular skipped", []job{{regular.Name, "skipped"}, ubuntu, lite}, "false"},
+		{"regular failure", []job{{regular.Name, "failure"}, ubuntu, lite}, "false"},
+		{"unknown skipped", []job{regular, ubuntu, lite, {"go test (other, long)", "skipped"}}, "false"},
+		{"long failure", []job{regular, ubuntu, lite, {longWindows.Name, "failure"}}, "false"},
+		{"long cancelled", []job{regular, ubuntu, lite, {longUbuntu.Name, "cancelled"}}, "false"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			jobs := tt.jobs

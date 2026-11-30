@@ -500,6 +500,10 @@ func TestAuditLateTeesCoalesceAndAFenceReopensTheStream(t *testing.T) {
 // attaches before the process is listed, and capture still learns of the
 // attach (Manager.AuditAttach), so the ring-skipped deltas are assembled.
 func TestAuditRealHolderAttachReachesCapture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	lines := []string{thinkStart, thinkBlock, thinkDelta("real "), thinkDelta("holder"), thinkStop, thinkLine, auditResultLine}
 	sink := runRealHolderCapture(t, lines, 5)
 	th := find(sink.events(), ofKind(wsaudit.KindThinking))
@@ -518,6 +522,10 @@ func TestAuditRealHolderAttachReachesCapture(t *testing.T) {
 // waiting for a line that never maps, and the bounded wait would close the
 // tee stream with a false loss.
 func TestAuditRealHolderLineCutAcrossReads(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	long := `{"type":"assistant","message":{"id":"msg_1","content":[{"type":"text","text":"FILL"}]}}`
 	lines := []string{thinkStart, thinkBlock, "SPLIT" + long, thinkDelta("after "), thinkDelta("the cut"), thinkStop, thinkLine, auditResultLine}
 	sink := runRealHolderCapture(t, lines, 6)
@@ -537,6 +545,10 @@ func TestAuditRealHolderLineCutAcrossReads(t *testing.T) {
 // 300ms apart, so the holder cuts it and reads the cut head in its own chunk.
 func runRealHolderCapture(t *testing.T, lines []string, kept int) *memSink {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("no python3")

@@ -65,6 +65,10 @@ func TestFilesTabOnTheSessionPage(t *testing.T) {
 
 // TestWideExplorerRouting covers page-owned split routing without a browser.
 func TestWideExplorerRouting(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/wide-explorer.test.cjs locally")
@@ -75,12 +79,20 @@ func TestWideExplorerRouting(t *testing.T) {
 }
 
 func TestFilesExplorerDblclickOpen(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/files-dblclick-open.test.cjs")
 }
 
 // TestFilesExplorerInstances executes the complete production explorer with
 // controlled promises; unlike helper extraction this covers closure ownership.
 func TestFilesExplorerInstances(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	files, _ := json.Marshal(mustAsset(t, "files.js"))
 	preview, _ := json.Marshal(mustAsset(t, "preview.js"))
@@ -232,6 +244,10 @@ func TestFilesExplorerColumnLayout(t *testing.T) {
 // place, a cut folder ending in a "more" row), an entry's absolute path
 // from its folder's listing, and the bounded per-root View record.
 func TestFilesExplorerRows(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "files.js")
 	var parts strings.Builder
 	for _, name := range []string{"showsEntry", "opens", "joinRel", "absPath", "flatRows", "rememberView"} {

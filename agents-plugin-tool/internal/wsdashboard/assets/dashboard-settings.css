@@ -827,6 +827,18 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
+@media (min-width: 681px) {
+  /* Five harness cards use a 6-column grid so row 1 (3x span 2) and row 2 (2x span 3) stay balanced. */
+  .tier-htabs:has(> .tier-htab:nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .tier-htabs:has(> .tier-htab:nth-child(5):last-child) > .tier-htab:nth-child(-n+3) {
+    grid-column: span 2;
+  }
+  .tier-htabs:has(> .tier-htab:nth-child(5):last-child) > .tier-htab:nth-child(n+4) {
+    grid-column: span 3;
+  }
+}
 @media (max-width: 680px) {
   .tier-htabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

@@ -160,6 +160,10 @@ func TestAgentModelHoverProvenance(t *testing.T) {
 }
 
 func TestSessionHoverScriptLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "session hover lifecycle", railJSHarness+mustAsset(t, "rail.js")+`
 var R = window.WsRail;
 check("normal placement", R.hoverPlace({left:30,top:80},340,320,200,{width:1280,height:800}), {left:348,top:80});

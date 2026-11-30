@@ -20,6 +20,10 @@ import (
 // fulfilled per scenario by the browser. WS_HOLDERS_POPUP_SHOTS (absolute)
 // keeps the captures beside the approved mockup's.
 func TestHoldersPopupBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

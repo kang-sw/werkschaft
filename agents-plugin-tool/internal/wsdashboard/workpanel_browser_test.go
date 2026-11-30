@@ -91,6 +91,10 @@ func workpanelPublish(t *testing.T, f *pageFixture, todo, agenda string, done, t
 // drawer slimmed to its worktree and holder cards. WS_WORKPANEL_SHOTS=<dir>
 // keeps the captures beside the approved mockup's presets.
 func TestWorkpanelBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}

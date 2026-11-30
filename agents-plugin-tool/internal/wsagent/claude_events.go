@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -192,6 +193,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		return m.streamEvent(l.Event, now)
 	case "assistant":
 		if l.ParentToolUseID != "" {
+			if m.alert(l) == nil {
+				m.recordTurnAssistantUsage(l.Message)
+			}
 			return m.subagentReply(l, now)
 		}
 		if l.UUID != "" {
@@ -207,6 +211,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			}
 		}
 		alert := m.alert(l)
+		if alert == nil {
+			m.recordTurnAssistantUsage(l.Message)
+		}
 		out := m.assistant(l.Message, now, alert != nil)
 		var msg claudeMessage
 		if json.Unmarshal(l.Message, &msg) == nil {
@@ -256,6 +263,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 			m.uuids = nil
 			m.evidence = nil
 			m.compacted = false
+			clear(m.lastModelUsage)
+			clear(m.turnMsgUsage)
+			m.turnMsgOrder = nil
 		}
 		out := m.closeTurn(now)
 		if m.retrying {
@@ -272,6 +282,9 @@ func (m *claudeMapper) mapEvents(line []byte, replies lineReplies, observeLimits
 		}
 		status := m.status()
 		status.FinalUsage = true
+		if tds := m.resultTokenUsages(l, time.UnixMilli(now)); len(tds) > 0 {
+			status.TokenUsages = tds
+		}
 		out = append(out, status)
 		// An interrupted turn's lever call does not hold: the person is
 		// taking over, and the mod parks the request without compacting.

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"errors"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsdevassets"
@@ -24,19 +26,21 @@ func TestGeneratedAssetEmbedSmoke(t *testing.T) {
 	if _, err := generatedAssetFrom(nil, "PLACEHOLDER"); !errors.Is(err, fs.ErrInvalid) {
 		t.Fatalf("PLACEHOLDER must not be served as a module: %v", err)
 	}
-	got, err := generatedAssetFrom(nil, seedGeneratedModule)
-	if errors.Is(err, fs.ErrNotExist) {
-		if os.Getenv("WS_REQUIRE_FRONTEND_BUILD") == "1" {
-			t.Fatalf("%s is not embedded; run `node agents-plugin-tool/frontend/build.mjs --install` before go build", seedGeneratedModule)
-		}
-		t.Skipf("%s not embedded: frontend build has not run (set WS_REQUIRE_FRONTEND_BUILD=1 to require it)", seedGeneratedModule)
+	for name, symbol := range map[string]string{seedGeneratedModule: "formatBytes", companionStageModule: "mount"} {
+		t.Run(name, func(t *testing.T) {
+			got, err := generatedAssetFrom(nil, name)
+			if errors.Is(err, fs.ErrNotExist) && os.Getenv("WS_REQUIRE_FRONTEND_BUILD") != "1" {
+				t.Skipf("%s not embedded; frontend build has not run", name)
+			}
+			if err != nil {
+				t.Fatalf("build the frontend before building the daemon: %v", err)
+			}
+			if !bytes.Contains(got, []byte("export {")) || !bytes.Contains(got, []byte(symbol)) {
+				t.Fatalf("%s is missing its compiled ES module export %s", name, symbol)
+			}
+		})
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Contains(got, []byte("export {")) || !bytes.Contains(got, []byte("formatBytes")) {
-		t.Fatalf("%s is not the compiled ES module:\n%s", seedGeneratedModule, got)
-	}
+
 }
 
 func TestGeneratedAssetDevRoot(t *testing.T) {
@@ -54,7 +58,7 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := generatedAssetFrom(root, "dev-probe.mjs"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := generatedAssetFrom(root, companionStageModule); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("missing dev module: got %v, want fs.ErrNotExist", err)
 	}
 	// Dev assets never fall back to the embedded copy, which may hold the seed.
@@ -63,10 +67,10 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 	}
 	// A rebuild between requests is visible: dev assets read the disk each time.
 	for _, body := range []string{"export const v = 1;\n", "export const v = 2;\n"} {
-		if err := os.WriteFile(filepath.Join(genDir, "dev-probe.mjs"), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(genDir, companionStageModule), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		got, err := generatedAssetFrom(root, "dev-probe.mjs")
+		got, err := generatedAssetFrom(root, companionStageModule)
 		if err != nil || string(got) != body {
 			t.Fatalf("dev module = %q, %v; want %q", got, err, body)
 		}
@@ -75,5 +79,31 @@ func TestGeneratedAssetDevRoot(t *testing.T) {
 		if _, err := generatedAssetFrom(root, name); !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("name %q: got %v, want fs.ErrInvalid", name, err)
 		}
+	}
+}
+
+func TestCompanionStageWindowAssetRoute(t *testing.T) {
+	SetDevAssets(nil)
+	name, data := companionStageWindowAsset()
+	if name == "" {
+		t.Skip("frontend build has not run")
+	}
+	if !regexp.MustCompile(`^companion-stage-window-[0-9a-f]{24}\.mjs$`).MatchString(name) {
+		t.Fatalf("expected a content-hashed filename, got %s", name)
+	}
+	f := startPageFixture(t)
+	request := authRequest("GET", "/s/"+name, "")
+	request.Header.Set("Sec-Fetch-Mode", "cors")
+	if got := authServe(f.d, request); got.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated module request: got %d, want 401", got.Code)
+	}
+	request.AddCookie(authCookie(t, f.d))
+	got := authServe(f.d, request)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), data) {
+		t.Fatalf("authenticated module request: got %d and %d bytes", got.Code, got.Body.Len())
+	}
+	if got.Header().Get("Cache-Control") != "public, max-age=31536000, immutable" ||
+		got.Header().Get("Content-Type") != "text/javascript; charset=utf-8" {
+		t.Fatalf("unexpected module headers: %v", got.Header())
 	}
 }

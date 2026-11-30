@@ -14,6 +14,10 @@ import (
 )
 
 func TestDashboardHydratedHistoryRetainsImageInvalidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	for _, route := range []string{"topic", "closed"} {
 		t.Run(route, func(t *testing.T) {
 			t.Setenv("WS_MCP_NO_DASHBOARD", "1")

@@ -133,6 +133,10 @@ func TestSearchPaletteChromeDeletions(t *testing.T) {
 }
 
 func TestSearchPaletteHandleGeometry(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	room := dashboardJSBlock(t, "\n  function drRoom() {", "\n  // drFoldShow")
 	runTrackerNode(t, "search handle geometry", `
 var bad = [], props = {}, drRoomW = -1, room = null;
@@ -156,6 +160,10 @@ process.stdout.write(bad.join("\n"));
 // This adapter fixture parses production templates without starting a browser or
 // daemon. Native disclosure/scroll geometry remains a separate acceptance check.
 func TestSearchPaletteRenderedEntries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -244,6 +252,10 @@ func TestSearchPaletteRenderedEntries(t *testing.T) {
 }
 
 func TestSearchPaletteBehavior(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/search-palette.test.cjs locally")

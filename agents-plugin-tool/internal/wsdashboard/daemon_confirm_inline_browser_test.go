@@ -18,6 +18,10 @@ import (
 // reloading the Brain iframe, and Approve stays a trusted click that POSTs
 // /api/daemon/bridge-reply. WS_INLINE_CONFIRM_SHOTS (absolute) keeps captures.
 func TestDaemonConfirmInlineBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

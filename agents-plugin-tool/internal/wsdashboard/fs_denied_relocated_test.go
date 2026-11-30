@@ -88,6 +88,10 @@ func TestFSLocalPostOpenRejectsNewCredentialHardlink(t *testing.T) {
 }
 
 func TestFSLocalDeniedRelocatedCredentials(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises multiple daemon and symlink fixtures across credential locations")
+	}
+
 	for _, c := range []struct {
 		key, child string
 		directory  bool

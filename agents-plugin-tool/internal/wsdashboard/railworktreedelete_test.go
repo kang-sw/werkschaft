@@ -494,6 +494,10 @@ func TestWorktreeDeletePurgesEndedSessions(t *testing.T) {
 // in the worktree blocks its delete as a live session does, on real
 // holders.
 func TestWorktreeDeleteRefusesARunningTerminal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holders, python := termHoldersDir(t)
 	base, root := worktreeRepo(t)
 	manager := wsholder.New(wsholder.Options{Dir: holders, Python: python})

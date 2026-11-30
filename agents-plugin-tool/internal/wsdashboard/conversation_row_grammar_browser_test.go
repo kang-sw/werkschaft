@@ -20,6 +20,10 @@ import (
 // Exercises shipped conversation regions and browser controllers in an isolated HTTP fixture.
 // WS_CONVO_SHOTS is opt-in; leave unset until screenshot approval.
 func TestConversationRowGrammarBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
 	}

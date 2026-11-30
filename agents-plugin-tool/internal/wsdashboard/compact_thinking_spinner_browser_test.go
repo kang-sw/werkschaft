@@ -12,6 +12,10 @@ import (
 )
 
 func TestCompanionDogfoodFixesNodeSuite(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/companion-dogfood-fixes.test.cjs")
 }
 
@@ -19,6 +23,10 @@ func TestCompanionDogfoodFixesNodeSuite(t *testing.T) {
 // Companion chat) during a thinking turn: the Extra Motion overlay must keep a
 // non-zero box over the feed and its canvas must paint aligned with .activity.
 func TestCompactThinkingSpinnerBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

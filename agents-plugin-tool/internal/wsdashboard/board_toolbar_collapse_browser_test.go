@@ -23,6 +23,10 @@ import (
 // retains all labels at wide widths. Set WS_PLAYWRIGHT_MODULE to run and
 // optionally WS_TOOLBAR_CAPTURES to write light-theme screenshots.
 func TestBoardToolbarCollapseBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium toolbar collapse regression")
 	}

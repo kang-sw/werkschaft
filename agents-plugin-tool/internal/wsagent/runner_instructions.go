@@ -86,6 +86,9 @@ func composeLeadInstructions(dir string, rec Record, manual, steer string, comma
 		text = strings.TrimRight(intro, " ") + "\n\n" + addendum + "\n\n" + text
 	} else {
 		text = intro + text
+		if rec.CompanionRole != companionRoleWork {
+			text += "\n\nPlace <ws:split/> on its own line in a reply to render separate chat bubbles when covering distinct topics or separating a status summary from a follow-up question; omit it for single-topic replies and never place it inside code blocks."
+		}
 	}
 	path := filepath.Join(dir, "instructions.md")
 	if err := writeFileAtomic(path, []byte(text+"\n"), 0o600); err != nil {

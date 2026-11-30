@@ -91,27 +91,26 @@
       var execDesc = clive ? Number(clive.getAttribute("data-bg-exec-desc")) || 0 : 0;
       var n = bg + execTotal;
       var popOpen = typeof bgExecOpen === "function" && bgExecOpen();
-      bgbadge.hidden = !(liveMode && (n > 0 || popOpen));
-      if (!bgbadge.hidden) {
-        var label = wsTn("js.bgtasks", n);
-        var el = bgbadge.querySelector(".blabel");
-        if (el && el.textContent !== label) el.textContent = label;
-        if (bgbadge.classList) bgbadge.classList.toggle("has-exec", execTotal > 0);
-        var tip = label;
-        if (execTotal > 0) {
-          var parts = [];
-          if (execDesc > 0 && typeof wsT === "function") parts.push(wsT("js.bgexec.split", String(execSelf), String(execDesc)));
-          if (bg > 0) parts.push(wsTn("js.bgtasks", bg));
-          if (parts.length) tip = label + " (" + parts.join(" \u00b7 ") + ")";
-          else if (bgbadge.tagName === "BUTTON") tip = label + " \u00b7 " + wsT("js.bgexec.badge.tip");
-        } else if (bgTitle) {
-          tip = label + " \u00b7 " + bgTitle;
-        }
-        if (bgbadge.getAttribute("aria-label") !== label) bgbadge.setAttribute("aria-label", label);
-        if (bgbadge.title !== tip) bgbadge.title = tip;
-      } else if (bgbadge.classList) {
-        bgbadge.classList.remove("has-exec");
+      bgbadge.hidden = !liveMode;
+      if (bgbadge.classList) {
+        bgbadge.classList.toggle("idle", n === 0 && !popOpen);
+        bgbadge.classList.toggle("has-exec", execTotal > 0);
       }
+      var label = wsTn("js.bgtasks", n);
+      var el = bgbadge.querySelector(".blabel");
+      if (el && el.textContent !== label) el.textContent = label;
+      var tip = label;
+      if (execTotal > 0) {
+        var parts = [];
+        if (execDesc > 0 && typeof wsT === "function") parts.push(wsT("js.bgexec.split", String(execSelf), String(execDesc)));
+        if (bg > 0) parts.push(wsTn("js.bgtasks", bg));
+        if (parts.length) tip = label + " (" + parts.join(" \u00b7 ") + ")";
+        else if (bgbadge.tagName === "BUTTON") tip = label + " \u00b7 " + wsT("js.bgexec.badge.tip");
+      } else if (bgTitle) {
+        tip = label + " \u00b7 " + bgTitle;
+      }
+      if (bgbadge.getAttribute("aria-label") !== label) bgbadge.setAttribute("aria-label", label);
+      if (bgbadge.title !== tip) bgbadge.title = tip;
     }
     taskBadge(monbadge, clive, "data-monitors", monTitle);
   }
@@ -676,7 +675,14 @@
     steeringAll = false;
     sentSig = null;
     if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
-    if (bgbadge) { bgbadge.hidden = true; if (bgbadge.classList) bgbadge.classList.remove("has-exec"); }
+    if (bgbadge) {
+      bgbadge.hidden = !liveMode;
+      if (bgbadge.classList) { bgbadge.classList.add("idle"); bgbadge.classList.remove("has-exec"); }
+      var bgResetLabel = wsTn("js.bgtasks", 0), bgResetText = bgbadge.querySelector(".blabel");
+      if (bgResetText) bgResetText.textContent = bgResetLabel;
+      bgbadge.setAttribute("aria-label", bgResetLabel);
+      bgbadge.title = bgResetLabel;
+    }
     if (monbadge) monbadge.hidden = true;
     if (steerAllBtn) { steerAllBtn.hidden = true; steerAllBtn.disabled = false; }
     if (sbadge && !sbadge.hidden) subBadge(sbadge, null, !!agpop, !!agpop);

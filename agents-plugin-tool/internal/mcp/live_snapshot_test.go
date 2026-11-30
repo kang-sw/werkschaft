@@ -425,6 +425,10 @@ func TestDashboardIntakeIsAdapterOnlyAndValidated(t *testing.T) {
 // a fingerprint that a snapshot change, a ring entry, or the snapshot going
 // stale changes while a heartbeat rewrite does not.
 func TestDashboardSessionSourceTracksLiveStores(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := newLiveFixture(t, true)
 	fastLive(t, 10*time.Millisecond)
 	path := wslive.SnapshotPath(f.sessionDir(f.replyA))

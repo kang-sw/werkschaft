@@ -148,16 +148,17 @@ fetched state.
   on the release branch head so embedded workflow packages are populated before
   running tests in a fresh worktree.
 - `cd agents-plugin-tool && bash scripts/ci-test-shard.sh all` on the release
-  branch head — the regular group must pass. When the owner chose **yes**,
-  also run `bash scripts/ci-test-shard.sh long` from `agents-plugin-tool` and
-  require it to pass. The script owns long-group membership; `all` excludes it.
+  branch head. This runs the default group with the heavy tag. When the
+  owner chose **yes**, also run `bash scripts/ci-test-shard.sh long` from
+  `agents-plugin-tool` and require it to pass.
 - **Targeted local Windows check (Pre-flight exception, 2026-11-27):** routine
   non-release `go test` still runs exclusively on `w5090` (to avoid Windows
   AhnLab V3 scan stalls), **except** during release `Pre-flight`: identify Go
   packages changed since the previous release tag via
   `git diff --name-only <prev-tag>..<cut-point> -- agents-plugin-tool/` (unique
   existing Go package dirs containing changes) and run targeted local Windows
-  `go test` on those changed packages wrapped in `D:/sys_lock.sh run <job> <min> -- ...`
+  `go test -tags=heavy` on those changed packages wrapped in
+  `D:/sys_lock.sh run <job> <min> -- ...`
   before dispatching `ws-mcp CI`.
 - **Re-cut fast path (Windows test-only fixes):** when a release re-cut only
   fixes Windows test failures (`git diff --name-only <prior-cut>..<new-cut>`
@@ -245,8 +246,8 @@ Before the 0.52.0 publish gate, the owner verifies live OpenRouter, Sign in
 with ChatGPT, and vLLM. Record those results with the gate evidence.
 
 Order is deliberate: publish the release branch first, let `ws-mcp CI`
-(`.github/workflows/ws-mcp-ci.yml`, ubuntu + sharded windows matrix, plus the
-long legs when requested) pass on `<release-head>`, and only then promote
+(`.github/workflows/ws-mcp-ci.yml`, Ubuntu lite and Ubuntu/Windows heavy
+matrix, plus the long legs when requested) pass on `<release-head>`, and only then promote
 `main` and push the tag. Neither `main`
 nor the tag is published before the release commit is green across the full
 GitHub Linux and Windows matrix, which Pre-flight alone (`w5090` Linux plus
@@ -283,7 +284,7 @@ precedes every push — all pushes below are reversible-only-before-they-run.
       after the push: stop.
    3. `gh run watch <run-id> --exit-status` (the Windows shards run in
       parallel), then `gh run view <run-id> --json jobs --jq '.jobs[] |
-      [.name, .conclusion]'`: the ubuntu `all` leg and every Windows shard
+      [.name, .conclusion]'`. The Ubuntu lite job and all heavy matrix jobs
       must conclude `success`. With **yes**, both `go test (ubuntu-latest,
       long)` and `go test (windows-latest, long)` must also be present and
       conclude `success`. With **no**, only those two named long legs may

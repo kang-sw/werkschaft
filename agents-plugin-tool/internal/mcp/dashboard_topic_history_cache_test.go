@@ -56,6 +56,10 @@ func historyHTML(t *testing.T, src *DashboardSessionSource, reg wsdashboard.Regi
 // only the topics it changed, ticket moves and image edits invalidate the
 // fragments that show them, and every answer equals an uncached render.
 func TestDashboardTopicHistoryMemo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)

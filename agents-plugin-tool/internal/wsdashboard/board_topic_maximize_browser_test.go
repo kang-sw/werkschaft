@@ -23,6 +23,10 @@ import (
 // the pre-maximize reading offset (including across settle/SSE updates while
 // maximized), and never pollutes freeHeightCache with the fixed sheet height.
 func TestBoardTopicMaximizeBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium topic maximize regression")
 	}

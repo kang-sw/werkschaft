@@ -74,6 +74,10 @@ func gitPageHistory(t *testing.T, root string, n, frontierAt int) string {
 // WS_GITPAGE_SHOTS (absolute) saves the screenshots compared against the
 // approved mockup.
 func TestGitPageBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

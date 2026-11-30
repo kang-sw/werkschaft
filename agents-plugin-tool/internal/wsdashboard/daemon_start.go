@@ -328,6 +328,7 @@ func StartDaemon(opts DaemonOptions) (*Daemon, error) {
 		d.loadHiringFromMeta(d.metaSnap)
 	} else {
 		d.layout = openRailLayoutStore(opts.Dir)
+		d.loadGlobalMemosFallback()
 	}
 	d.rail.admission = newRailAdmissionTracker(d.layout)
 	d.pathHost = daemonPathHost()

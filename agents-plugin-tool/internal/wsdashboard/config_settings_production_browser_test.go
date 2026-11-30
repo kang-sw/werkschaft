@@ -16,6 +16,10 @@ import (
 )
 
 func TestSettingsInteractionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run the settings Chromium acceptance")
 	}
@@ -28,6 +32,10 @@ func TestSettingsInteractionBrowser(t *testing.T) {
 }
 
 func TestSettingsProductionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium against the production settings backend")
 	}

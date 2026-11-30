@@ -16,6 +16,10 @@ import (
 // The popover markup is rendered by the production Go code (ctxBreakdownHTML);
 // the page script and CSS are the shipped assets.
 func TestCtxBreakdownBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Playwright browser tests")
 	}

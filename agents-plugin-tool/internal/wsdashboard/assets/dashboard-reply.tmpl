@@ -1,0 +1,28 @@
+{{define "reply-header"}}<div class="mh conv-row"><span class="row-icon"><span class="row-avatar">{{icon "robot"}}</span></span><span class="row-content"><b>{{t "tree.lead"}}</b></span><span class="row-time">{{template "clock" .}}</span><span></span></div>{{end}}
+
+{{define "live-reply" -}}
+  {{range $i, $html := .ReplySegments -}}
+    {{$last := eq (len (slice $.ReplySegments $i)) 1 -}}
+    <div class="msg fromlead streaming{{if gt $i 0}} is-cont{{end}}" data-live-seg="{{$i}}"{{if eq $i 0}} data-live-start="{{$.Reply.StartedAt}}"{{end}}>
+      {{- if eq $i 0}}{{template "reply-header" $.Reply.StartedAt}}{{end -}}
+      <div class="bub md" data-live-h="{{replyBodyHash $html}}{{if and $last $.Reply.Truncated}}-trunc{{end}}">{{$html}}{{if $last}}{{if $.Reply.Truncated}} …{{end}}<span class="caret"></span>{{end}}</div></div>
+  {{- end -}}
+{{end}}
+
+{{define "finished-reply" -}}
+  {{if gt (len .ReplySegments) 1 -}}
+    <div class="reply-batch" data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}>
+      {{- range $i, $html := .ReplySegments -}}
+        {{$last := eq (len (slice $.ReplySegments $i)) 1 -}}
+        <div class="msg fromlead{{if gt $i 0}} is-cont{{end}}">
+          {{- if eq $i 0}}{{template "reply-header" $.At}}{{end -}}
+          <div class="bub md">{{$html}}{{if and $last $.Truncated}} …{{end}}</div>{{template "msgacts" ($.ReplyActions $last)}}
+        </div>
+      {{- end -}}
+    </div>
+  {{- else if or .ReplySegments .Truncated -}}
+    <div class="msg fromlead" data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}>{{template "reply-header" .At}}<div class="bub md">{{range .ReplySegments}}{{.}}{{end}}{{if .Truncated}} …{{end}}</div>{{template "msgacts" .}}</div>
+  {{- else -}}
+    <span hidden data-entry="{{.Key}}"{{with .AtRFC}} data-at="{{.}}"{{end}}></span>
+  {{- end -}}
+{{end}}

@@ -5,6 +5,10 @@ import "testing"
 // Dispatch runs the real reconnect and hidden-region owner here. Chromium runs
 // the production parser and merger, without replacing them with these inputs.
 func TestEntryRowsClientRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := streamClientFuncs(t, "openStream", "connected", "connect", "showRegions")
 	runNode(t, "entry delta dispatch and hidden recovery", streamPageHarness(t)+`
 var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true;

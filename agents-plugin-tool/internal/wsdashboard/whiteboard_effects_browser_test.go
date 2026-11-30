@@ -76,6 +76,10 @@ func (a *effectsBrowserAgents) Handler() http.Handler {
 // All page/stream/history handlers and rendering are production code. Only
 // synthetic store writes and canned agent-host choices/completion are fixtures.
 func TestWhiteboardEffectsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
 	}

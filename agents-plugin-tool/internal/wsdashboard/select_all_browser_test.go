@@ -35,6 +35,10 @@ func TestPagesCarryScopedSelectAllScript(t *testing.T) {
 // Exercises the actual dashboard (shell and session), standalone whiteboard,
 // and file-preview sheet, without connecting to the shared daemon.
 func TestScopedSelectAllBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

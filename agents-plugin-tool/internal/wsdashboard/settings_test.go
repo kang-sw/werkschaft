@@ -64,6 +64,22 @@ func TestSettingsModalFlexHeightChainAndNonShrinkingCards(t *testing.T) {
 	}
 }
 
+func TestSettingsTierHarnessGridThreePlusTwo(t *testing.T) {
+	css := mustAsset(t, "dashboard-settings.css")
+	for _, want := range []string{
+		".tier-htabs {\n  display: grid;\n  grid-template-columns: repeat(4, minmax(0, 1fr));",
+		"@media (min-width: 681px) {",
+		".tier-htabs:has(> .tier-htab:nth-child(5):last-child) {\n    grid-template-columns: repeat(6, minmax(0, 1fr));",
+		".tier-htabs:has(> .tier-htab:nth-child(5):last-child) > .tier-htab:nth-child(-n+3) {\n    grid-column: span 2;",
+		".tier-htabs:has(> .tier-htab:nth-child(5):last-child) > .tier-htab:nth-child(n+4) {\n    grid-column: span 3;",
+		"@media (max-width: 680px) {\n  .tier-htabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("dashboard-settings.css lacks 3+2 harness grid contract %q", want)
+		}
+	}
+}
+
 func TestTierRoutingGraphScrollsHorizontallyOnly(t *testing.T) {
 	css := mustAsset(t, "dashboard-settings-tiers-graph.css")
 	start := strings.Index(css, ".tr-card .gscroll {")
@@ -203,6 +219,10 @@ func TestSettingsGitHubLinkMatchesReleaseDestinations(t *testing.T) {
 // Opt in with an already cached Playwright module and browser. Both daemons
 // own temporary stores/listeners; usage is fulfilled by the browser fixture.
 func TestSettingsAndEmptyRootBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

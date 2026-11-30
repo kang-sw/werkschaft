@@ -47,6 +47,10 @@ func panelVersionsState(t *testing.T) *State {
 // WS_PLAYWRIGHT_MODULE. WS_PANEL_VERSIONS_PAGE=<path> keeps the rendered
 // page; WS_PANEL_VERSIONS_SHOTS=<dir> saves captures for the mockup check.
 func TestPanelVersionsHistoryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	view := BuildView(panelVersionsState(t), ViewInput{Layout: LayoutFull, ReplyID: "panel-versions", Location: time.UTC})
 	view.Lang = "ko"
 	regions, err := RenderRegions(view)

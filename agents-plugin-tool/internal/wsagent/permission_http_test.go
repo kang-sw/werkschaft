@@ -278,6 +278,10 @@ func TestPermissionSupport(t *testing.T) {
 }
 
 func TestPermissionPinnedRouter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := permissionHarness(t).start()
 	s := NewSupport(SupportOptions{Runner: h.runner, Dir: t.TempDir()})
 	preflight, err := json.Marshal(s.Choices(context.Background()))

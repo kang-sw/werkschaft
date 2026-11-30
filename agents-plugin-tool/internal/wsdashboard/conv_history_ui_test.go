@@ -17,6 +17,10 @@ import (
 )
 
 func TestConvRevealClientContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/conv-reveal.test.cjs")
 }
 
@@ -123,6 +127,10 @@ func (a *convUIFakeAgents) snapshotCalls() []convUIAgentCall {
 //
 // Set WS_CONV_HISTORY_SHOTS=<abs dir> to retain dark/light screenshots.
 func TestConvHistoryUIBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

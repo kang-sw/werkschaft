@@ -24,6 +24,10 @@ import (
 // expanded view. Needs WS_PLAYWRIGHT_MODULE. WS_FOLD_PAGE=<dir> keeps the
 // rendered fold.html and labels.json there.
 func TestHistoryFoldRuleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	st := &State{}
 	seq := 0
 	logs := func(n int) {

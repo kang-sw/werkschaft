@@ -35,6 +35,10 @@ func panelDiffEdgeFixture() View {
 // Uses real rendered three/four-version boards; only the streaming transport
 // and the dashboard's frame mounting are supplied by the Chromium harness.
 func TestPanelDiffBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

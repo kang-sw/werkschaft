@@ -393,6 +393,10 @@ func TestPiRPCLaunchArgsEnvAndUninstalledFailClosed(t *testing.T) {
 }
 
 func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -602,6 +606,10 @@ func TestPiRPCProtocolRoundTripAndControls(t *testing.T) {
 }
 
 func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -680,6 +688,10 @@ func TestPiRPCFollowUpAndAbortDuringActiveTurn(t *testing.T) {
 }
 
 func TestPiRPCChoicesCacheAndColdProbe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	pirpcChoices.Lock()
 	saved := pirpcChoices.byHome
 	pirpcChoices.byHome = nil
@@ -948,6 +960,10 @@ func TestPiRPCMapperFinalUsageCorrelatedToSettlementID(t *testing.T) {
 }
 
 func TestPiRPCChoicesErrorPropagationFailTTLAndInvalidation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	pirpcChoices.Lock()
 	saved := pirpcChoices.byHome
 	pirpcChoices.byHome = nil
@@ -1090,6 +1106,10 @@ func TestPiRPCChoicesErrorPropagationFailTTLAndInvalidation(t *testing.T) {
 }
 
 func TestPiRPCChoicesProbeUsesNoBuiltinToolsAndCancelsCleanly(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

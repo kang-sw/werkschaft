@@ -203,6 +203,10 @@ func agendaPanelHTML(page string) string {
 // folded, a long string folded to its whole value). agenda.clear drops the
 // key, and clearing the last key drops the panel.
 func TestWhiteboardAgendaPanelTree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}

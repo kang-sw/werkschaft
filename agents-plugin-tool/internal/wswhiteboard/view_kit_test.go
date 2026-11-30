@@ -82,6 +82,10 @@ function topic(parent, name, sc, y) { var n = parent.add(new El(name)); n.sc = s
 
 func runViewKit(t *testing.T, cases string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := whiteboardTestAsset("stream.js")
 	if err != nil {
 		t.Fatal(err)
@@ -104,6 +108,10 @@ func runViewKit(t *testing.T, cases string) {
 }
 
 func TestViewKitUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 var k = viewKit(win), a = topic(board, 'a', bcol, 70), b = topic(board, 'b', bcol, 150);
 var p = topic(bpins, 'p', bpins, 100), d = topic(plain, 'd', html, 100);
@@ -158,6 +166,10 @@ check('sweep removes disconnected subscriptions',io.obs.length,0);
 }
 
 func TestViewKitVisibilityUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 var k=viewKit(win), a=topic(board,'a',bcol,100), reports=[], outs=[];
 var w1=k.watch(a,{onChange:function(r){reports.push(r.ratio);},onOut:function(){outs.push(1);}}),io=ios[0];
@@ -184,6 +196,10 @@ check('supported scroll margins reach inner clips',[kb.bands,opt.rootMargin,opt.
 }
 
 func TestViewKitJumpFollowUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 var reduced=false, animate=false, jumps=[], stopped=0;
 win.matchMedia=function(){return {matches:reduced};};
@@ -243,6 +259,10 @@ check('jumps do not add permanent input hooks',(winOn.keydown||[]).length,nHooks
 // every frame until the 2 s cap. The top pill hiding at home closed the same
 // loop through the caller's clearance.
 func TestViewKitCenterClearanceUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 win.matchMedia=function(){return {matches:false};};
 var lands=[];
@@ -287,6 +307,10 @@ check('reserved pill slot: home stays put',[lands,nav.scrollTop,ends],[[0],0,['s
 }
 
 func TestViewKitHomeReleaseUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 var reduced=false, lands=[];
 win.matchMedia=function(){return {matches:reduced};};
@@ -324,6 +348,10 @@ check('document root uses the same absolute home owner',[html.scrollTop,lands],[
 // must write through it (keep would only record a capture), hold the card
 // while late layout above it settles, and yield to the user's next scroll.
 func TestViewKitPlaceUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runViewKit(t, `
 win.matchMedia = function () { return { matches: false }; };
 El.prototype.scrollTo = function (opt) { this.scrollTop = opt.top; };

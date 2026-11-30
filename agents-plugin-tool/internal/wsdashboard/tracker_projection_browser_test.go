@@ -7,6 +7,10 @@ import (
 )
 
 func TestTrackerProjectionFrontend(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
@@ -19,6 +23,10 @@ func TestTrackerProjectionFrontend(t *testing.T) {
 }
 
 func TestTrackerProjectionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("WS_PLAYWRIGHT_MODULE not set")
 	}

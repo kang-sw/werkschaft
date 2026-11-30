@@ -19,6 +19,10 @@ const desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/6
 // browser keep their behavior: a plain click previews, a modified click is
 // the browser's new tab.
 func TestDesktopPathClickOpensMenuAndModifiedClickPreviews(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +91,10 @@ process.stdout.write(bad.join("\n"));
 // new window); a browser keeps a modified click on a link with an href as its
 // new tab, and a url link stays native in either.
 func TestDocFrameDesktopModifiedClickGoesToHost(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := os.ReadFile("../wswhiteboard/assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)

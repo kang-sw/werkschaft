@@ -9,6 +9,10 @@ import (
 // The picker must expose the focused header, not merely keep it somewhere in
 // the physical viewport behind a sticky face. Run the actual key handler.
 func TestOverviewKeyboardExposedViewport(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "overview.js")
 	var src strings.Builder
 	for _, name := range []string{"clearance", "key"} {

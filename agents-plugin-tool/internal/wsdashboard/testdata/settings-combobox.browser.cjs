@@ -189,9 +189,22 @@ const CHOICES = {
     await setTheme('dark');
     assert.equal(choicesRequests, 0, 'lazy: /support/choices must not be fetched before interacting with combobox');
 
-    // Verify 4-harness tabs (claude, codex, agy, werk; no default tab) and unconfigured Werk row presentation.
+    // Verify 5-harness tabs (claude, codex, agy on row 1; werk, pi-rpc on row 2; no default tab) and unconfigured Werk row presentation.
     const tabBuckets = await frame().locator('[data-bucket-key="agents.tier"]').evaluateAll(els => els.map(el => el.getAttribute('data-settings-bucket')));
     assert.deepEqual(tabBuckets, ['claude', 'codex', 'agy', 'werk', 'pi-rpc'], 'agents.tier exposes the harness tabs with no default tab');
+    const tabBoxes = await frame().locator('[data-bucket-key="agents.tier"]').evaluateAll(els => els.map(el => {
+      const r = el.getBoundingClientRect();
+      return { bucket: el.getAttribute('data-settings-bucket'), left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width };
+    }));
+    const [claudeBox, codexBox, agyBox, werkBox, piBox] = tabBoxes;
+    assert(Math.abs(claudeBox.top - codexBox.top) <= 2 && Math.abs(codexBox.top - agyBox.top) <= 2, 'row 1 cards share top');
+    assert(claudeBox.right < codexBox.left && codexBox.right < agyBox.left, 'row 1 cards flow left-to-right');
+    assert(Math.abs(claudeBox.width - codexBox.width) <= 2 && Math.abs(codexBox.width - agyBox.width) <= 2, 'row 1 cards have equal width');
+    assert(werkBox.top > claudeBox.bottom && Math.abs(werkBox.top - piBox.top) <= 2, 'row 2 cards sit below row 1 and share top');
+    assert(werkBox.right < piBox.left, 'row 2 cards flow left-to-right');
+    assert(Math.abs(werkBox.width - piBox.width) <= 2, 'row 2 cards have equal width');
+    assert(Math.abs(werkBox.left - claudeBox.left) <= 2 && Math.abs(piBox.right - agyBox.right) <= 2, 'row 2 spans full row 1 width');
+    assert(werkBox.width > claudeBox.width + 10, 'row 2 cards span 3 columns vs row 1 2 columns');
     const starterTab = await frame().locator('[data-bucket-key="agents.tier"][aria-selected="true"]').getAttribute('data-settings-bucket');
     assert.ok(['claude', 'codex', 'agy', 'werk'].includes(starterTab), 'starter tab is one of the 4 harnesses: ' + starterTab);
     await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="werk"]').click();

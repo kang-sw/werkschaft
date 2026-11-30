@@ -6,6 +6,7 @@ import (
 
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // railMessageScan bounds how far back a ring read walks for a user message
@@ -97,6 +98,8 @@ func (c *railMessages) lastResult(replyID string, rev uint64, dir string) (railM
 					text := rec.Text
 					if rec.Kind == wslive.RingUser {
 						text = formatUserCommandPreview(text)
+					} else {
+						text = wswhiteboard.StripReplySplitTags(text)
 					}
 					msg.Text = oneLine(text, railMessageRunes)
 					msg.User = rec.Kind == wslive.RingUser

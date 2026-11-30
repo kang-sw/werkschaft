@@ -152,6 +152,10 @@ func startGalleryFixture(t *testing.T) (f *pageFixture, controlURL string) {
 // terminal capability is synthetic (no shell starts); the terminal list
 // and socket are routed in the browser.
 func TestGalleryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}
@@ -182,6 +186,10 @@ func TestGalleryBrowser(t *testing.T) {
 // and gating, the terminal, files and web flows that pin their card, the
 // drag-and-drop pin onto +, and no page or console errors.
 func TestGalleryLaunchBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for Chromium acceptance")
 	}

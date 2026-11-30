@@ -73,6 +73,10 @@ function bubbles() { return clive.children.filter(function (c) { return c.classL
 // markup is the server's own render of whiteboard-origin entries; the cases
 // execute under node when it is installed.
 func TestComposerOutboxLeavesOnDelivery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	offset := 540
 	user := func(i int, parts ...string) wslive.RingRecord {
 		var texts []string
@@ -135,6 +139,10 @@ process.stdout.write(bad.join("\n"));
 // TestComposerOutboxStructuredContent pins acknowledged sends with no free text:
 // their structured content must remain visible until the server bubble arrives.
 func TestComposerOutboxStructuredContent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "composer structured outbox", composerToastPrelude+outboxDOM+composerFunc(t, src, "heldAct")+composerFunc(t, src, "outboxBubble")+`
 function find(el, cls) {
@@ -168,6 +176,10 @@ process.stdout.write(bad.join("\n"));
 
 // The request boundary only runs after the recovery write succeeds.
 func TestComposerOutboxPersistsImmediateSend(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "composer immediate send draft", selectionCodecSource(t)+composerToastPrelude+composerSendSource(t, src)+outboxDOM+`
 var commit, pendingPost, requests = 0, returned = [];
@@ -241,6 +253,10 @@ function cancelOf(el) { return el.children.filter(function (c) { return c.classL
 // out cancels on the daemon once the OK names its id. The cases execute
 // under node when it is installed.
 func TestComposerOutboxCancel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	notes := regexp.MustCompile(`(?s)\n  function noteWarn\(text\) \{[^\n]*\n  function noteOk\(text\) \{[^\n]*\n`).FindString(src)
 	if notes == "" {

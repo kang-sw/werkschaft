@@ -77,6 +77,10 @@ var guideTexts = map[string]guideText{
 // testdata/landing-guide.capture.cjs documents the command. It never runs
 // by default: it writes into the source tree.
 func TestLandingGuideCapture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	out := os.Getenv("WS_GUIDE_CAPTURE")
 	if out == "" || os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_GUIDE_CAPTURE (absolute output directory) and WS_PLAYWRIGHT_MODULE to capture the landing guide")
@@ -90,6 +94,10 @@ func TestLandingGuideCapture(t *testing.T) {
 }
 
 func captureGuide(t *testing.T, lang, out string) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	text := guideTexts[lang]
 	home := t.TempDir()
 	t.Setenv("HOME", home)

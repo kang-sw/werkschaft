@@ -18,6 +18,10 @@ import (
 // The page reuses production rendering and the exact chip/navigation functions;
 // transport, draft persistence and unrelated dashboard controls are absent.
 func TestComposerChipHandoffFixture(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	state := &wswhiteboard.State{}
 	_, problems := wswhiteboard.Apply(state, `<wb:topic name="handoff" label="Chip navigation"><wb:log>Immutable entry target: the entry chip must reveal this exact line.</wb:log><wb:add class="policy"><wb:title>Item target: choose a review outcome</wb:title><wb:option>Approve</wb:option><wb:option>Revisit</wb:option></wb:add></wb:topic>`, wswhiteboard.Env{Now: testNow})
 	if len(problems) != 0 {

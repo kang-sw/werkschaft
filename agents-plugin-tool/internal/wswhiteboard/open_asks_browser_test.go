@@ -46,6 +46,10 @@ func openAsksState(t *testing.T) *State {
 // keeps the rendered page; WS_OPEN_ASKS_SHOTS=<dir> saves dark captures at
 // 806 and 420 px.
 func TestOpenAsksStackAtTheCardBottomBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	view := BuildView(openAsksState(t), ViewInput{Layout: LayoutFull, ReplyID: "open-asks", Location: time.UTC})
 	regions, err := RenderRegions(view)
 	if err != nil {

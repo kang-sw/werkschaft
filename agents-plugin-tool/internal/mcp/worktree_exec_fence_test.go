@@ -70,6 +70,10 @@ func TestWorktreeReleaseAndRemoveRefuseWhileAnExecJobRuns(t *testing.T) {
 // the reservation; after exec.stop it is granted and holds a new launch
 // there off until lifted.
 func TestWorktreeExecFenceOverHostedJobs(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	fx := newHostedExecFixture(t, 5*time.Second)
 	text, isErr := fx.call("exec.run", map[string]any{"exe": "sleep", "args": []string{"30"}, "async": true})
 	if isErr {

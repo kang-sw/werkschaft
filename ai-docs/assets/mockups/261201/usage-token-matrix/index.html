@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Werkschaft — 토큰 누적 사용량 시안 비교 (4 Variants)</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="mk-shell">
+    <!-- Top Mockup Variant Switcher Bar -->
+    <div class="mk-bar" role="region" aria-label="시안 비교 컨트롤">
+      <div class="mk-bar-l">
+        <span class="mk-tag">MOCKUP · 4 VARIANTS</span>
+        <div class="mk-vseg" role="group" aria-label="디자인 시안 선택">
+          <button type="button" class="mk-vbtn is-on" data-variant="A" aria-pressed="true">
+            <span class="mk-vbtn-k">A</span><span>매트릭스 + 요약</span>
+          </button>
+          <button type="button" class="mk-vbtn" data-variant="B" aria-pressed="false">
+            <span class="mk-vbtn-k">B</span><span>스택 타임라인</span>
+          </button>
+          <button type="button" class="mk-vbtn" data-variant="C" aria-pressed="false">
+            <span class="mk-vbtn-k">C</span><span>35D 밀도 히트맵</span>
+          </button>
+          <button type="button" class="mk-vbtn" data-variant="D" aria-pressed="false">
+            <span class="mk-vbtn-k">D</span><span>밀집 텔레메트리</span>
+          </button>
+        </div>
+        <span class="mk-vdesc" id="variantDesc"></span>
+      </div>
+      <div class="mk-bar-r">
+        <div class="mk-wseg" role="group" aria-label="패널 너비 미리보기">
+          <button type="button" class="mk-wbtn is-on" data-width="wide" aria-pressed="true">넓게 1080</button>
+          <button type="button" class="mk-wbtn" data-width="compact" aria-pressed="false">기본 720</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Usage Popover Preview Frame -->
+    <main class="mk-stage">
+      <section class="usage-pop" id="usagePop" data-width="wide" role="dialog" aria-label="플랜 사용량">
+        <!-- Exact Header Navigation Layout -->
+        <header class="up-hd">
+          <span class="up-title">플랜 사용량</span>
+          <span class="up-sync" data-tone="ok">
+            <span class="up-sdot" aria-hidden="true"></span>
+            <span class="up-sync-t" id="syncTxt">방금 동기화</span>
+          </span>
+
+          <!-- Existing 2-option segmented tab pill (mutually exclusive radio group with 토글 배지) -->
+          <div class="up-axis-seg" role="radiogroup" aria-label="사용량 보기 모드">
+            <button type="button" class="up-as-opt" data-mode="progress" role="radio" aria-checked="false">진행률 %</button>
+            <button type="button" class="up-as-opt" data-mode="timeline" role="radio" aria-checked="false">타임라인 · 간트</button>
+          </div>
+
+          <!-- One gap to the right: separate radio badge for 토큰 누적 사용량 -->
+          <button type="button" class="up-tok-radio is-on" id="tokRadioBtn" role="radio" aria-checked="true">
+            <span class="up-tok-rdot" aria-hidden="true"></span>
+            <span>토큰 누적 사용량</span>
+          </button>
+
+          <span class="up-rsp"></span>
+
+          <button type="button" class="up-ibtn" id="refreshBtn" title="새로고침" aria-label="새로고침">
+            <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+              <path d="M21 3v6h-6"></path>
+            </svg>
+          </button>
+          <button type="button" class="up-ibtn" id="legendBtn" title="사용량 차트 범례" aria-label="사용량 차트 범례" aria-expanded="false" aria-controls="upLegend">
+            <svg class="up-ic" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z"></path>
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path>
+              <path d="M12 17h.01"></path>
+            </svg>
+          </button>
+          <button type="button" class="usage-manage-link">계정 관리</button>
+          <button type="button" class="usage-close" title="플랜 사용량 닫기" aria-label="플랜 사용량 닫기">✕</button>
+        </header>
+
+        <div class="up-legend" id="upLegend" hidden></div>
+        <div class="up-scroll" id="upScroll"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="./data.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -101,6 +101,10 @@ func TestInheritedWSEnvIsScrubbed(t *testing.T) {
 // the caller adds the returned environment entry to the spec's Env.
 func standin(t *testing.T) (command, out, env string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -128,6 +132,10 @@ func isPrivate(info os.FileInfo) bool {
 // alias python3.exe is on PATH yet only prints an install hint and exits.
 func lookPython(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python, err := exec.LookPath("python3")
 	if err == nil {
 		err = exec.Command(python, "-c", "pass").Run()

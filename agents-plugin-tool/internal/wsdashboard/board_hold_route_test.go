@@ -119,6 +119,10 @@ func startHoldDaemonFixture(t *testing.T, boards map[string]*wswhiteboard.BoardD
 }
 
 func TestBoardHoldRouteContractAndRailDot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows and daemon coordination")
+	}
+
 	b1 := newTestBoardDB(t, `
 <wb:topic name="design">
   <wb:add class="policy"><wb:title>Pick cache</wb:title><wb:option>a</wb:option><wb:option>b</wb:option></wb:add>

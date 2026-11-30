@@ -10,6 +10,10 @@ import (
 // It forbids visible-field geometry reads, checks the CSS-sized paths never
 // schedule measurements, and exercises the older-textarea frame fallback.
 func TestComposerAutosizeClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/composer-autosize.test.cjs locally")
@@ -22,6 +26,10 @@ func TestComposerAutosizeClient(t *testing.T) {
 }
 
 func TestComposerEnterScrollFollowClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/composer-scroll-follow.test.cjs locally")

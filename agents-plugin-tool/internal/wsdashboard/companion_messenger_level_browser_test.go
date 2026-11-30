@@ -29,6 +29,10 @@ import (
 // Both run in dark and light with zero console errors. WS_COMPANION_SHOTS
 // (absolute) keeps the captures.
 func TestCompanionMessengerLevelBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

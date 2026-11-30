@@ -179,9 +179,12 @@ type codexMapper struct {
 	// item/started and item/completed envelopes are one transition), oldest
 	// first in nativeOrder and bounded by codexNativeSeenCap; nativeOpen maps
 	// a running native child's thread to its row id. Neither is turn-scoped.
-	nativeSeen  map[string]bool
-	nativeOrder []string
-	nativeOpen  map[string]string
+	nativeSeen        map[string]bool
+	nativeOrder       []string
+	nativeOpen        map[string]string
+	nativeSeenThreads map[string]bool
+	model             string
+	lastTotals        map[string]codexTokenTotals
 	// context and limits are the latest figures of each half of the
 	// session's usage. A status event replaces the snapshot's whole usage,
 	// and Codex pushes the halves as separate notifications, so every status
@@ -199,18 +202,33 @@ type codexMapper struct {
 // row from changing again.
 const codexNativeSeenCap = 256
 
+type codexTokenTotals struct {
+	Input      int64
+	Cached     int64
+	CacheWrite int64
+	Output     int64
+}
+
 func newCodexMapper(session string) *codexMapper {
 	return &codexMapper{
-		sessionID:  session,
-		batches:    batchTracker{epoch: newBatchTracker("codex").epoch, callIDs: true},
-		texts:      map[string]string{},
-		started:    map[string]bool{},
-		finished:   map[string]bool{},
-		persisted:  map[string]bool{},
-		approvals:  map[string]*codexPendingApproval{},
-		nativeSeen: map[string]bool{},
-		nativeOpen: map[string]string{},
+		sessionID:         session,
+		batches:           batchTracker{epoch: newBatchTracker("codex").epoch, callIDs: true},
+		texts:             map[string]string{},
+		started:           map[string]bool{},
+		finished:          map[string]bool{},
+		persisted:         map[string]bool{},
+		approvals:         map[string]*codexPendingApproval{},
+		nativeSeen:        map[string]bool{},
+		nativeOpen:        map[string]string{},
+		nativeSeenThreads: map[string]bool{},
+		lastTotals:        map[string]codexTokenTotals{},
 	}
+}
+
+func (m *codexMapper) setModel(model string) {
+	m.mu.Lock()
+	m.model = strings.TrimSpace(model)
+	m.mu.Unlock()
 }
 
 func (m *codexMapper) session() string {
@@ -276,7 +294,15 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 			SandboxPolicy  json.RawMessage `json:"sandboxPolicy"`
 		} `json:"threadSettings"`
 	}
-	if json.Unmarshal(msg.Params, &p) != nil || m.sessionID == "" || p.ThreadID != m.sessionID {
+	if json.Unmarshal(msg.Params, &p) != nil || m.sessionID == "" {
+		return nil
+	}
+	if p.ThreadID != m.sessionID {
+		if msg.Method == "thread/tokenUsage/updated" && p.ThreadID != "" && m.nativeSeenThreads[p.ThreadID] {
+			if td, ok := m.codexTokenDelta(p.ThreadID, msg.Params, now); ok {
+				return []Event{{TokenUsages: []TokenUsageDelta{td}}}
+			}
+		}
 		return nil
 	}
 	switch msg.Method {
@@ -352,7 +378,15 @@ func (m *codexMapper) mapLine(line []byte, replies lineReplies) []Event {
 	case "item/completed":
 		return m.item(p.TurnID, p.Item, true, now)
 	case "thread/tokenUsage/updated":
-		return m.contextStatus(codexUsage(msg.Params))
+		evs := m.contextStatus(codexUsage(msg.Params))
+		if td, ok := m.codexTokenDelta(p.ThreadID, msg.Params, now); ok {
+			if len(evs) > 0 {
+				evs[0].TokenUsages = append(evs[0].TokenUsages, td)
+			} else {
+				evs = []Event{{TokenUsages: []TokenUsageDelta{td}}}
+			}
+		}
+		return evs
 	}
 	return nil
 }
@@ -386,6 +420,7 @@ func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []
 		case "open":
 			var r struct {
 				Thread         codexThread     `json:"thread"`
+				Model          string          `json:"model"`
 				ApprovalPolicy json.RawMessage `json:"approvalPolicy"`
 				Sandbox        json.RawMessage `json:"sandbox"`
 			}
@@ -401,6 +436,13 @@ func (m *codexMapper) response(msg codexWire, replies lineReplies, now int64) []
 				clear(m.started)
 				clear(m.finished)
 				clear(m.approvals)
+				clear(m.lastTotals)
+				clear(m.nativeSeenThreads)
+			}
+			if r.Thread.Model != nil && strings.TrimSpace(*r.Thread.Model) != "" {
+				m.model = strings.TrimSpace(*r.Thread.Model)
+			} else if strings.TrimSpace(r.Model) != "" {
+				m.model = strings.TrimSpace(r.Model)
 			}
 			m.sessionID = r.Thread.ID
 			var demoted []CapabilityItem
@@ -600,6 +642,10 @@ func (m *codexMapper) subAgentActivity(item codexItem, at int64) []Event {
 		if label == "." || label == "/" || label == "" {
 			label = "subagent"
 		}
+		if m.nativeSeenThreads == nil {
+			m.nativeSeenThreads = map[string]bool{}
+		}
+		m.nativeSeenThreads[item.AgentThreadID] = true
 		m.nativeOpen[item.AgentThreadID] = row
 		return []Event{{Live: &wslive.Event{Kind: wslive.KindAgent, AgentID: row, Label: label, Status: wslive.StatusRunning, At: at}}}
 	case "completed":
@@ -663,6 +709,9 @@ func (m *codexMapper) recover(raw json.RawMessage, now int64) []Event {
 	}
 	if json.Unmarshal(raw, &r) != nil || r.Thread.ID != m.sessionID {
 		return []Event{{Notice: "Codex recovery returned a different or malformed thread; input remains held"}}
+	}
+	if r.Thread.Model != nil && strings.TrimSpace(*r.Thread.Model) != "" {
+		m.model = strings.TrimSpace(*r.Thread.Model)
 	}
 	out := []Event{{HarnessState: codexHarnessState(r.Thread.Status)}}
 	switch r.Thread.Status.Type {
@@ -841,6 +890,53 @@ func codexModelsForHome(home string, raw json.RawMessage) {
 		codexChoices.byHome = map[string]codexChoiceEntry{}
 	}
 	codexChoices.byHome[key] = codexChoiceEntry{models: models, efforts: efforts, at: time.Now()}
+}
+
+func (m *codexMapper) codexTokenDelta(threadID string, raw json.RawMessage, now int64) (TokenUsageDelta, bool) {
+	var p struct {
+		TokenUsage struct {
+			Total *struct {
+				InputTokens           int64 `json:"inputTokens"`
+				CachedInputTokens     int64 `json:"cachedInputTokens"`
+				CacheWriteInputTokens int64 `json:"cacheWriteInputTokens"`
+				OutputTokens          int64 `json:"outputTokens"`
+			} `json:"total"`
+		} `json:"tokenUsage"`
+	}
+	if json.Unmarshal(raw, &p) != nil || p.TokenUsage.Total == nil {
+		return TokenUsageDelta{}, false
+	}
+	tot := p.TokenUsage.Total
+	cur := codexTokenTotals{
+		Input:      max(tot.InputTokens, 0),
+		Cached:     max(tot.CachedInputTokens, 0),
+		CacheWrite: max(tot.CacheWriteInputTokens, 0),
+		Output:     max(tot.OutputTokens, 0),
+	}
+	if m.lastTotals == nil {
+		m.lastTotals = map[string]codexTokenTotals{}
+	}
+	prev := m.lastTotals[threadID]
+	if cur.Input < prev.Input || cur.Cached < prev.Cached || cur.CacheWrite < prev.CacheWrite || cur.Output < prev.Output {
+		prev = codexTokenTotals{}
+	}
+	m.lastTotals[threadID] = cur
+	dInput := cur.Input - prev.Input
+	dCached := cur.Cached - prev.Cached
+	dCacheWrite := cur.CacheWrite - prev.CacheWrite
+	dOutput := cur.Output - prev.Output
+	rawInput := dInput - dCached
+	if rawInput < 0 {
+		rawInput = 0
+	}
+	return normalizeTokenUsageDelta(TokenUsageDelta{
+		At:         time.UnixMilli(now),
+		Model:      m.model,
+		Input:      rawInput,
+		Output:     dOutput,
+		CacheRead:  dCached,
+		CacheWrite: dCacheWrite,
+	})
 }
 
 func codexUsage(raw json.RawMessage) *wslive.UsageContext {

@@ -122,11 +122,8 @@
     return true;
   }
 
-  // onCommand validates monotonic seq (per daemon epoch, when present) and
-  // coordinates handoff from the 0ms client reflex lease to authoritative
-  // Puppeteer phone_* commands. Returns false when a stale out-of-order
-  // command within the same epoch should be dropped.
-  function onCommand(payload) {
+  // Admit each command once per daemon epoch, independently of visual priority.
+  function admitCommand(payload) {
     if (!payload || typeof payload !== "object") return true;
     const epoch = normalizeEpoch(payload.epoch);
     if (epoch && epoch !== lastCommandEpoch) {
@@ -138,8 +135,12 @@
       if (seq <= lastCommandSeq) return false;
       lastCommandSeq = seq;
     }
+    return true;
+  }
+
+  function applyCommand(payload) {
     const g = typeof payload.gesture === "string" ? payload.gesture.trim().toLowerCase() : "";
-    if (!g || !g.startsWith("phone_")) return true;
+    if (!g.startsWith("phone_")) return;
 
     // Any authoritative phone_* command supersedes the optimistic client reflex lease.
     clearReflexLease();
@@ -148,6 +149,11 @@
     } else if (PHONE_RELEASE_GESTURES.has(g)) {
       clearPuppeteerHold();
     }
+  }
+
+  function onCommand(payload) {
+    if (!admitCommand(payload)) return false;
+    if (payload) applyCommand(payload);
     return true;
   }
 
@@ -240,6 +246,8 @@
     PUPPETEER_HOLD_MAX_MS,
     onUserSend,
     onCommand,
+    admitCommand,
+    applyCommand,
     onBrainState,
     isPhoneHoldActive,
     suppressPhoneSnapshot,

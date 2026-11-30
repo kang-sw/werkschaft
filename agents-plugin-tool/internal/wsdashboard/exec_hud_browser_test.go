@@ -254,6 +254,10 @@ func (s *hudBrowserSvc) StopByUser(owner, id string) (execjob.HostedSummary, err
 // absence of a HUD against a daemon without the route, keyboard, reduced
 // motion, and the performance measurements, in ko and en, light and dark.
 func TestExecHUDBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runExecHUDBrowser(t, "testdata/exec-hud.browser.cjs", "WS_EXEC_HUD_SCRIPT")
 }
 
@@ -262,10 +266,18 @@ func TestExecHUDBrowser(t *testing.T) {
 // output reads, long lines, the folded strip's bounds and dismissal, the toast
 // and the copy label.
 func TestExecHUDReviewBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runExecHUDBrowser(t, "testdata/exec-hud-review.browser.cjs", "WS_EXEC_HUD_REVIEW_SCRIPT")
 }
 
 func runExecHUDBrowser(t *testing.T, script, scriptEnv string) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

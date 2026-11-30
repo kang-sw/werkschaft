@@ -18,6 +18,10 @@ import (
 // once by sessionChanged's reader, by a woken session stream and by the rail
 // (both non-fresh readers), with no manual Invalidate after the write.
 func TestSignalInvalidatesSnapshotWithinValidationWindow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	f := startPageFixture(t, withWorkspaces(t))
 	if _, err := f.d.workspaces.add(f.project, false); err != nil {
 		t.Fatal(err)

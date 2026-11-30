@@ -22,6 +22,10 @@ import (
 // via WS_VRM0_SAMPLE / WS_VRM1_SAMPLE) into a temporary config home.
 // Optional WS_COMPANION_SHOTS (absolute dir) saves screenshots for inspection.
 func TestCompanionVrmBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -133,6 +137,10 @@ func TestCompanionVrmBrowser(t *testing.T) {
 // FX badges, hover gear control, and quick menu in document.body. Optional
 // WS_COMPANION_RAIL_QA_SHOTS (absolute dir) writes the 4 visual QA PNGs.
 func TestCompanionVrmRailDockBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -296,6 +304,10 @@ func TestCompanionVrmRailDockBrowser(t *testing.T) {
 // choreography on both VRM 1.0 and VRM 0.x inside the 1680x960 left-rail dock.
 // Optional WS_COMPANION_COLEAD_QA_SHOTS (absolute dir) writes the 4 QA sheets.
 func TestCompanionVrmCoLeadBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -438,6 +450,10 @@ func TestCompanionVrmCoLeadBrowser(t *testing.T) {
 // recovery) on both VRM 1.0 and VRM 0.x inside the 1680x960 left-rail dock.
 // Optional WS_COMPANION_STEP3_QA_SHOTS (absolute dir) writes the 4 QA sheets.
 func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -584,6 +600,10 @@ func TestCompanionVrmSwapDizzyBrowser(t *testing.T) {
 // document.body in Dark & Light themes. Optional WS_COMPANION_QA_SHOTS
 // (absolute dir) writes the 4 high-DPI visual QA contact sheets.
 func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -725,6 +745,10 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 // VRMC_vrm (1.0) or VRM (0.x) metadata so @pixiv/three-vrm renders it cleanly
 // in WebGL2 without any third-party assets.
 func buildRenderableSyntheticVRM(vrm1 bool) []byte {
+	return buildSyntheticRig(vrm1, false)
+}
+
+func buildSyntheticRig(vrm1, spring bool) []byte {
 	var bin bytes.Buffer
 	type bv struct {
 		Buffer     int `json:"buffer"`
@@ -932,6 +956,14 @@ func buildRenderableSyntheticVRM(vrm1 bool) []byte {
 		addHandFingers("right", 12, -lSign)
 	}
 
+	if spring {
+		nodes[6].(map[string]any)["children"] = []int{19, len(nodes)}
+		nodes = append(nodes,
+			map[string]any{"name": "springBase", "translation": []float32{0, 0.02, 0}, "children": []int{len(nodes) + 1}},
+			map[string]any{"name": "springTip", "translation": []float32{0, 0.08, 0}},
+		)
+	}
+
 	gltf := map[string]any{
 		"asset":       map[string]any{"version": "2.0", "generator": "ws-synthetic-vrm-test"},
 		"scene":       0,
@@ -998,6 +1030,17 @@ func buildRenderableSyntheticVRM(vrm1 bool) []byte {
 				},
 			},
 		}
+		if spring {
+			gltf["extensionsUsed"] = []string{"VRMC_vrm", "VRMC_springBone"}
+			gltf["extensions"].(map[string]any)["VRMC_springBone"] = map[string]any{
+				"specVersion": "1.0",
+				"springs": []any{map[string]any{"joints": []any{
+					map[string]any{"node": len(nodes) - 2, "gravityPower": 0.3, "gravityDir": []int{0, -1, 0}},
+					map[string]any{"node": len(nodes) - 1},
+				}}},
+			}
+		}
+
 	} else {
 		var humanBones []any
 		for name, n := range boneIdx {

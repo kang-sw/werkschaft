@@ -474,6 +474,9 @@ func TestNudgeRereadsExactlyOneSession(t *testing.T) {
 // options before the start.
 func startIndexedDaemon(t *testing.T, dir string, src SessionSource, poll time.Duration, options ...func(*DaemonOptions)) *Daemon {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
 	opts := DaemonOptions{Dir: dir, Home: t.TempDir(), Port: 0, Version: "1.0.0", LockWait: 200 * time.Millisecond, Sessions: src, PollInterval: poll, Harnesses: testHarnessTraits()}
 	for _, option := range options {
 		option(&opts)

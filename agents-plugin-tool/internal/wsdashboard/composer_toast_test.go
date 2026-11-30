@@ -44,7 +44,7 @@ func composerSendSource(t *testing.T, src string) string {
 	if outbox == "" {
 		t.Fatal("dashboard.js holds no outbox section ending in outboxSync")
 	}
-	return outboxDefaults + composerFunc(t, src, "sendMessage") + outbox + `
+	return outboxDefaults + mustAsset(t, "dashboard-cancel-journal.js") + composerFunc(t, src, "sendMessage") + outbox + `
 // Most send fixtures use a detached textarea with no composer row.
 if (!ctext.closest) ctext.closest = function () { return null; };
 persistOutbox = function (done) { done(true); };
@@ -83,6 +83,10 @@ function btn() { return { disabled: false, getAttribute: function () { return "h
 // successful send shows none. The cases execute under node when it is
 // installed.
 func TestComposerOutcomesToast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

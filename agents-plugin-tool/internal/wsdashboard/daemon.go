@@ -335,6 +335,8 @@ type Daemon struct {
 	companionEpochID   string
 	// convReveals broadcasts conv.reveal highlight/jump events to rail streams.
 	convReveals convRevealHub
+	// memosHub broadcasts global memo mutations as "memos" events to streams.
+	memosHub memoEventHub
 	// convIdx is the daemon's held Type 4 SQLite FTS5 conversation index
 	// (conv_host.go), opened under dashboard.lock and closed before unlock.
 	convIdx                 *wsconvidx.Store
@@ -503,9 +505,9 @@ type Daemon struct {
 	secretRetryWait time.Duration
 	// auth holds bounded, ephemeral login codes and the exchange rate window.
 	auth      localhostAuth
-	clipboard clipboardWriter
-	memoMu    sync.Mutex                // serializes daemon-local memo read/modify/write
-	memoCache map[string]*cachedMemoDoc // memoMu; keyed by workspace hash when meta != nil
+	clipboard   clipboardWriter
+	memoMu      sync.Mutex        // serializes machine-global memo read/modify/write
+	globalMemos *cachedGlobalMemos // memoMu; in-memory machine-global memo cache (0 disk reads)
 	// labelMu and hiringMu are leaf locks ordered strictly after hireMu so
 	// approveHireLocked -> CreateHireLead -> OnHired -> RecordHired never
 	// reacquires hireMu.

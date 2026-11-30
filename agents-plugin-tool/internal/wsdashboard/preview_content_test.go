@@ -8,6 +8,10 @@ import (
 
 // Execute the memory-only pane against the production preview state machine.
 func TestFilesPreviewPane(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src, _ := json.Marshal(mustAsset(t, "preview.js"))
 	fixture, err := os.ReadFile("testdata/preview-pane.fixture.cjs")
 	if err != nil {
@@ -18,6 +22,10 @@ func TestFilesPreviewPane(t *testing.T) {
 
 // Execute the production preview renderer, shared by Files and explorer cards.
 func TestFilesPreviewContentRenderer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src, _ := json.Marshal(mustAsset(t, "preview.js"))
 	fixture, err := os.ReadFile("testdata/preview-content.fixture.cjs")
 	if err != nil {

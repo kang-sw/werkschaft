@@ -16,6 +16,10 @@ import (
 // WS_SHELL_TOPBAR_SHOTS (absolute) keeps the screenshots, with the approved
 // mockup's for a side-by-side look.
 func TestShellTopbarBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

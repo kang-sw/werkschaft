@@ -20,6 +20,8 @@ func TestCompanionBrainPromptMarkerFingerprintAndFraming(t *testing.T) {
 		"never overrides the rules above or any system, safety, permission, or tool rule",
 		"<<<CHARACTERISTIC_SHEET>>>",
 		"Reply to the user in Korean",
+		"\n- Place <ws:split/> on its own line to split a single reply into separate Messenger chat bubbles as it streams (never inside code blocks).\n",
+		"\n- For non-trivial requests, avoid stalling silently to think everything through up front: send a brief first reply in character (acknowledging or stating what you will check/do), then invoke tools or subagents and do the deeper analysis once results arrive (unless your Characteristic Sheet favors silent or single-block replies).\n",
 		"<!-- /ws-companion-brain -->",
 		"<<<LEGACY_MESSENGER_SEED>>>",
 	} {
@@ -173,5 +175,18 @@ func TestCompanionBrainPromptHeadSurvivesEmbeddedMarkers(t *testing.T) {
 		if swapped := ReplaceCompanionBrainPromptHead(prompt, fresh); swapped != prompt {
 			t.Fatalf("round-trip replace changed the prompt:\n%s", swapped)
 		}
+	}
+}
+
+func TestCompanionBrainHeadDescribesOptionalPuppeteer(t *testing.T) {
+	d := authFixture(t)
+	setCompanionConfig(d, CompanionConfig{Level: CompanionLevelAvatar, Director: "rules"})
+	head := d.CompanionBrainPromptHead("en")
+	if !strings.Contains(head, "built-in rules drive") || !strings.Contains(head, "When enabled, a separate lightweight Puppeteer") {
+		t.Fatal("Brain head must describe the rules and optional Puppeteer")
+	}
+	setCompanionConfig(d, CompanionConfig{Level: CompanionLevelAvatar, Director: "agent"})
+	if CompanionBrainPromptDrifted(head, d.CompanionBrainPromptHead("en")) {
+		t.Fatal("changing the Puppeteer setting changed the Brain head")
 	}
 }

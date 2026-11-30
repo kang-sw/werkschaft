@@ -316,16 +316,24 @@
   function shLoadIn(ent, f, push, anchor) {
     if (push && window.WsShell.pagePath(location) + location.hash !== f.path + f.hash) shPush(f);
     if (!push) shIndex = shHistoryIndex();
-    try { if (ent.el.contentWindow.wsSaveSessionDraft) ent.el.contentWindow.wsSaveSessionDraft(); } catch (e) { /* unloading */ }
     if (anchor === undefined) anchor = window.WsShell.srcAnchor && window.WsShell.srcAnchor(f);
-    ent.swapToken = (ent.swapToken || 0) + 1;
+    var token = ent.swapToken = (ent.swapToken || 0) + 1;
     shSwapLoad(ent);
     ent.f = f;
     delete ent.lateHash;
-    // A normal iframe navigation creates a joint session-history entry.
-    var src = window.WsShell.src(f, anchor);
-    try { ent.el.contentWindow.location.replace(src); } catch (e) { ent.el.src = src; }
-    shRid(f.rid);
+    function navigate() {
+      if (ent.swapToken !== token || shFrames.indexOf(ent) < 0) return;
+      // A normal iframe navigation creates a joint session-history entry.
+      var src = window.WsShell.src(f, anchor);
+      try { ent.el.contentWindow.location.replace(src); } catch (e) { ent.el.src = src; }
+      shRid(f.rid);
+    }
+    try {
+      var source = ent.el.contentWindow;
+      if (source.wsPrepareCancelLeave) return Promise.resolve(source.wsPrepareCancelLeave()).then(navigate, navigate);
+      if (source.wsSaveSessionDraft) source.wsSaveSessionDraft();
+    } catch (e) { /* unloading */ }
+    navigate();
   }
   // shSwapLoad forgets what the frame's page told the shell, before the
   // frame loads a page of its own (its load and ready show it again).

@@ -21,6 +21,10 @@ import (
 // The same launcher survives replacement, then restarts the successor's build
 // after a kill. Neither original executable remains available at that point.
 func TestHostedLauncherSurvivesReplacementAndRestartsRecordedBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t.Setenv("WS_RSRC_DEV_CHECKOUT", "")
 	for _, name := range []string{"ws", "wsflow"} {
 		t.Run(name, func(t *testing.T) {

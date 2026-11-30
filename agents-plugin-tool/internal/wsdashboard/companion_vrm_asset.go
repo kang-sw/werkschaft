@@ -51,6 +51,10 @@ func CompanionRigStudioAsset() (name string, data []byte) { return companionRigS
 // behind accessGuard (not publicAsset), matching the framed dashboard scripts.
 func serveCompanionVrm(w http.ResponseWriter) {
 	_, data := CompanionVrmAsset()
+	serveCompanionModule(w, data)
+}
+
+func serveCompanionModule(w http.ResponseWriter, data []byte) {
 	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -61,8 +65,26 @@ func serveCompanionVrm(w http.ResponseWriter) {
 // ES module behind accessGuard.
 func serveCompanionRigStudioRuntime(w http.ResponseWriter) {
 	_, data := CompanionRigStudioAsset()
-	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_, _ = w.Write(data)
+	serveCompanionModule(w, data)
+}
+
+const companionStageModule = "companion-stage-window.mjs"
+
+func hashCompanionStageWindow(data []byte, err error) (string, []byte) {
+	if err != nil || len(data) == 0 {
+		return "", nil
+	}
+	sum := sha256.Sum256(data)
+	return "companion-stage-window-" + hex.EncodeToString(sum[:12]) + ".mjs", data
+}
+
+var companionStageWindowOnce = sync.OnceValues(func() (string, []byte) {
+	return hashCompanionStageWindow(generatedAssetFrom(nil, companionStageModule))
+})
+
+func companionStageWindowAsset() (string, []byte) {
+	if devAssets.Load() != nil {
+		return hashCompanionStageWindow(generatedAsset(companionStageModule))
+	}
+	return companionStageWindowOnce()
 }

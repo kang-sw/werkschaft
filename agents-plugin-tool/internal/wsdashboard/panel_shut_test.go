@@ -8,6 +8,10 @@ import (
 // Exercise the actual panel helpers and capture toggle listener, including the
 // storage round trip with fresh page state. frameDOM queues browser-like toggles.
 func TestPanelShutPersistence(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

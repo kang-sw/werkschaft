@@ -22,6 +22,10 @@ func topicRenderCounts(src *DashboardSessionSource) map[string]int {
 }
 
 func TestDashboardBoardTopicCacheRetainsImageWatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
@@ -63,6 +67,10 @@ func TestDashboardBoardTopicCacheRetainsImageWatch(t *testing.T) {
 }
 
 func TestDashboardBoardTopicCache(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	t.Setenv("WS_MCP_NO_DASHBOARD", "1")
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)

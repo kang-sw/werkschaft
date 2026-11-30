@@ -23,6 +23,10 @@ import (
 // transcript. The script asks
 // this test to change the registry as the agent would (a signal file per step).
 func TestUserCommandBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

@@ -88,6 +88,10 @@ func TestWorktreeAcquireGateHook(t *testing.T) {
 }
 
 func TestWorktreeAcquireSlowHookRetainsLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, root, base, parent := worktreeListServer(t)
 	gate, pool := filepath.Join(t.TempDir(), "hook"), acquireTempDir(t)
 	t.Setenv("WS_TEST_ACQUIRE_HOOK_GATE", gate)

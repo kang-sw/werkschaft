@@ -694,7 +694,12 @@ func maybeCompactEvictionsLocked(ctx context.Context, tx *sql.Tx, sessionID, cur
 }
 
 func upsertEntryLocked(ctx context.Context, tx *sql.Tx, sessionID, workspace string, rec wslive.RingRecord) error {
-	rawText := DisplayText(rec.RingEntry)
+	// Store reply Markdown with its original block boundaries. Search and
+	// history project snippets from both old and new rows at read time.
+	rawText := rec.Text
+	if rec.Kind != wslive.RingReply {
+		rawText = DisplayText(rec.RingEntry)
+	}
 	fullBytes := len(rawText)
 	clipped, capHit := clipUTF8(rawText, MaxEntryBytes)
 	truncInt := 0
@@ -734,7 +739,7 @@ func upsertEntryLocked(ctx context.Context, tx *sql.Tx, sessionID, workspace str
 func DisplayText(e wslive.RingEntry) string {
 	switch e.Kind {
 	case wslive.RingUser, wslive.RingReply, wslive.RingWhiteboardEffects:
-		return e.Text
+		return displayIndexedText(e.Kind, e.Text)
 	case wslive.RingMail:
 		if e.Text != "" {
 			return e.Text

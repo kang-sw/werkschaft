@@ -32,6 +32,10 @@ type literalSnapshot struct {
 // is verified before extracting the two parser files and the grammar definition.
 func buildLiteralV050Parser(t *testing.T) string {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fixture := filepath.Join("testdata", "panel-v050")
 	var manifest struct {
 		Commit     string
@@ -138,6 +142,10 @@ func main(){var inputs []string;if err:=json.NewDecoder(os.Stdin).Decode(&inputs
 
 func oldLiteralSnapshots(t *testing.T, binary string, inputs []string) []literalSnapshot {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := json.Marshal(inputs)
 	if err != nil {
 		t.Fatal(err)
@@ -307,6 +315,10 @@ func minimizeLiteralInput(s string, fails func(string) bool) string {
 }
 
 func TestLiteralCodeV050Differential(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	start := time.Now()
 	binary := buildLiteralV050Parser(t)
 	corpus := literalDifferentialCorpus()

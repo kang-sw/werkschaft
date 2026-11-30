@@ -11,6 +11,10 @@ import (
 // past the inbox's caps with a warning rather than a send the inbox would
 // refuse whole.
 func TestComposerCarriesWebPicks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

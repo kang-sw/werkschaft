@@ -177,6 +177,9 @@ type RailWorktree struct {
 	// under a ws worktree pool (worktreePoolRoots). The delete routes check
 	// again; this only places the button.
 	Deletable bool
+	// ParallelWorktreeMode reports whether per-worktree parallel mode is
+	// persisted for this Git worktree (always false for plain folders).
+	ParallelWorktreeMode bool
 	// Sessions are the unfolded sessions, Ended the deleted ones, Archived the
 	// archived hosted leads (splitRailArchived).
 	Sessions, Ended, Archived []RailRow

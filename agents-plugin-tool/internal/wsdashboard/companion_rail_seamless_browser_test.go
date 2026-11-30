@@ -29,6 +29,10 @@ import (
 // Runs when WS_PLAYWRIGHT_MODULE is set; optional WS_COMPANION_SEAMLESS_QA_SHOTS
 // (absolute dir) saves the 4 visual QA sheets.
 func TestCompanionRailSeamlessOverlayBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}
@@ -66,8 +70,8 @@ func TestCompanionRailSeamlessOverlayBrowser(t *testing.T) {
 	vrm0ID := stageCompanionVrmPack(t, paths.packs, "vrm0-seamless-qa", "VRM 0 Fixture", os.Getenv("WS_VRM0_SAMPLE"), "0.x", buildRenderableSyntheticVRM(false))
 	vrm1ID := stageCompanionVrmPack(t, paths.packs, "vrm1-seamless-qa", "VRM 1 Fixture", os.Getenv("WS_VRM1_SAMPLE"), "1.0", buildRenderableSyntheticVRM(true))
 
-	sparseFixture := startCompanionRailFixture(t, backend, true)
-	richFixture := startCompanionRailFixture(t, backend, false)
+	sparseFixture := startCompanionRailFixture(t, backend, true, false)
+	richFixture := startCompanionRailFixture(t, backend, false, false)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -128,8 +132,9 @@ func stageCompanionVrmPack(t *testing.T, packsDir, id, name, srcPath, wantVer st
 // startCompanionRailFixture starts a loopback daemon whose rail is either
 // sparse (one workspace, four sessions) or rich (three workspaces, 28 rows,
 // three unregistered sessions and a ready Brain, brain01), so the rail
-// scrolls rows behind the docked Companion.
-func startCompanionRailFixture(t *testing.T, backend *ConfigBackend, sparse bool) *pageFixture {
+// scrolls rows behind the docked Companion. An all-idle rail also lets
+// the foreground companion reach its real idle frame rate.
+func startCompanionRailFixture(t *testing.T, backend *ConfigBackend, sparse, allIdle bool) *pageFixture {
 	t.Helper()
 	now := time.Now()
 	harnesses := []string{"claude", "codex", "pi"}
@@ -164,7 +169,20 @@ func startCompanionRailFixture(t *testing.T, backend *ConfigBackend, sparse bool
 		o.Config = backend
 		o.WorkspacesFile = wsFile
 	})
+	if allIdle {
+		// The shared page fixture also seeds an actively replying session.
+		writeSnapshot(t, f.dir, "livesession", &wslive.Snapshot{
+			SchemaVersion: 1,
+			Adapter:       "pi",
+			UpdatedAt:     now.UnixMilli(),
+			HeartbeatMs:   30000,
+			Lead:          wslive.Lead{Activity: wslive.Activity{Phase: wslive.PhaseIdle}},
+		})
+	}
 	addLive := func(rid, proj, harness, phase string, age time.Duration) {
+		if allIdle {
+			phase = wslive.PhaseIdle
+		}
 		reg := Registration{
 			ReplyID:      rid,
 			Project:      proj,

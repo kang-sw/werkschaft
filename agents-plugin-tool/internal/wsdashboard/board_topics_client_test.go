@@ -38,6 +38,10 @@ window.WsCards = {
 `
 
 func TestBoardTopicsClientSnapshots(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "topicKey", "topicSeen", "boardInputFull", "boardInputPatch", "boardNodes", "holdEcho", "morphBoard", "forgetOpen", "openKey", "frameKeep", "frameKept", "frameChain", "frameGraftable", "frameGrafts", "settleMoves", "frameGraft")
 	runNode(t, "board incremental snapshots", streamPageHarness(t)+boardTopicsClientDOM+src+`
 var base = boardInputFull(section("A","a1","A1")+section("B","b1","B1")+"<div>reply</div>");
@@ -66,6 +70,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardTopicsClientHiddenAndRecovery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := streamClientFuncs(t, "topicKey", "topicSeen", "boardInputFull", "boardInputPatch", "boardNodes", "openStream", "connected", "connect", "showRegions", "held")
 	runNode(t, "board hidden patches and recovery", streamPageHarness(t)+boardTopicsClientDOM+`
 var mode="session",rid="rid1",worktree="",hiddenRegions={},modeHash="m1",liveMode=false,sseOn=true;

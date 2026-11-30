@@ -157,6 +157,10 @@ type pageFixture struct {
 
 func startPageFixture(t *testing.T, options ...func(*DaemonOptions)) *pageFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a disk-backed dashboard daemon with a real listener")
+	}
+
 	f := &pageFixture{dir: t.TempDir(), project: t.TempDir(), src: newPageFake()}
 	now := time.Now()
 	register(t, f.dir, "livesession", f.project, now)

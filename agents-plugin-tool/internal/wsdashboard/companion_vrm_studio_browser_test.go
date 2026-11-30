@@ -146,6 +146,10 @@ func startCompanionVrmBrowserFixture(t *testing.T, prefix string) companionVrmBr
 // writes crisp 2x per-VRM/theme/width laptop_work and phone_hold PNGs and checks
 // the held phone at every rail width.
 func TestCompanionVrmPhase2StudioBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	shots := os.Getenv("WS_COMPANION_PHASE2_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_PHASE2_QA_SHOTS must be absolute")

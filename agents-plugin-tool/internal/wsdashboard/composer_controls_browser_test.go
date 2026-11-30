@@ -13,6 +13,10 @@ import (
 // (Model + Effort only), context meter states, SSE popover survival, Codex 5h
 // top-bar pace, and captures side-by-side screenshots against composer-meter-v2.html.
 func TestComposerControlsAndMeterBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Playwright browser tests")
 	}

@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // renderedRegion is one region's HTML and its content hash.
@@ -67,8 +69,9 @@ type sessionPageData struct {
 	Compact bool
 	// Kind is a framed page's frameKind, on <html> as data-kind: a frame
 	// swaps only to a session page of its own kind (fragment_route.go).
-	Kind    string
-	regions regionSet
+	Kind      string
+	MemoCount int
+	regions   regionSet
 }
 
 func (p sessionPageData) regionByName(name string) renderedRegion { return p.regions[name] }
@@ -97,6 +100,7 @@ type shellPageData struct {
 	Version               string
 	LAN                   *LANAccess
 	Companion             CompanionConfig
+	MemoCount             int
 	regions               regionSet
 }
 
@@ -118,8 +122,9 @@ type indexPageData struct {
 	Local bool
 	// Frame marks the index as the iframe shell frames it (?frame=1): laid
 	// out beside a placeholder for the shell's rail, under its own header.
-	Frame   bool
-	regions regionSet
+	Frame     bool
+	MemoCount int
+	regions   regionSet
 }
 
 func (p indexPageData) regionByName(name string) renderedRegion { return p.regions[name] }
@@ -206,7 +211,15 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 		}
 		html, err := cache.render(replyID, e, func() (template.HTML, error) {
 			if e.Kind == wslive.RingReply && cv.markdown != nil {
-				e.HTML = cv.markdown(e.Text)
+				segments := wswhiteboard.SplitReplySegments(e.Text)
+				e.ReplySegments = make([]template.HTML, 0, len(segments))
+				for j, segment := range segments {
+					salt := ""
+					if len(segments) > 1 {
+						salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
+					}
+					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt))
+				}
 			}
 			var buf bytes.Buffer
 			if err := a.templateFor(cv.Lang).ExecuteTemplate(&buf, "entry", e); err != nil {

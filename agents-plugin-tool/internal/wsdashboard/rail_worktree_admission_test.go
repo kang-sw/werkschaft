@@ -96,6 +96,10 @@ func rewriteAdmissionMarker(t *testing.T, marker string, raw []byte) {
 // Windows ignores Unix directory write bits, so use its directory ACL instead.
 func blockAdmissionWrites(t *testing.T, dir string) func() {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if runtime.GOOS == "windows" {
 		u, err := user.Current()
 		if err != nil {
@@ -262,6 +266,10 @@ func TestRailAdmissionIdentityFailureAndPruning(t *testing.T) {
 	}
 }
 func TestRailAdmissionRetriesInvalidationAfterWriteFailure(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	root, path, a, read := admissionFixture(t)
 	selection := admissionSelection(t, a, read, root, path, "reject")
 	if _, err := a.apply([]railAdmissionSelection{selection}, read); err != nil {

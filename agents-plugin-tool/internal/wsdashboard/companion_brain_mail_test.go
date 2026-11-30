@@ -74,6 +74,10 @@ func TestCompanionBrainStateKeyJSON(t *testing.T) {
 }
 
 func TestCompanionBrainMailAndSubagentSSEWithoutLLM(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	var llm atomic.Int32
 	f := startPageFixture(t, func(o *DaemonOptions) {
 		o.CompanionPool = fakeCompanionPool{
@@ -171,6 +175,10 @@ func TestCompanionBrainSubagentKeyIsRelayCanonicalAndEndUnknownSilent(t *testing
 // Mail written without slot.RingAppended (nudge lane, LeadMailbox.Drain +
 // agentChanged) and a multi-entry first append after snapshot seeding.
 func TestCompanionBrainMailViaNotifyAndMultiEntryFirstAppend(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startPageFixture(t, func(*DaemonOptions) {})
 	f.d.config = &ConfigBackend{Options: wsconfig.Options{ConfigHome: t.TempDir()}}
 	setCompanionConfig(f.d, CompanionConfig{Enabled: true, Director: "off", Pack: "default"})

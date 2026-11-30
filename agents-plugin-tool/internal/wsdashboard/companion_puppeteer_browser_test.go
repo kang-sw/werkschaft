@@ -24,6 +24,10 @@ import (
 //     viewport/.shell-bottom clipping, and zero console/page errors across
 //     both VRM 1.0 and VRM 0.x.
 func TestCompanionPuppeteerCompactMessengerBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

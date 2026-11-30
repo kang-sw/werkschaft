@@ -54,6 +54,9 @@ func (r offlineRunner) RunGit(ctx context.Context, root string, args ...string) 
 // root with one no-remote store "team" registered by member ada.
 func newTestTracker(t *testing.T) (*dashboardTracker, string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("starts a real Git-backed tracker host")
+	}
 	isolateGit(t)
 	root := t.TempDir()
 	h, err := wstrackerhost.New(wstrackerhost.Options{Root: root, Runner: offlineRunner{inner: wsgit.ExecRunner{}}})

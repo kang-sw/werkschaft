@@ -12,6 +12,10 @@ import (
 // signature's no-op and in-place patch, "300+" for a cut group, and the
 // row's open path never reading the loaded commits.
 func TestGitGraphWorktreeRow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run node --test testdata/git-graph-worktree-row.test.cjs locally")

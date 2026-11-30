@@ -16,6 +16,10 @@ import (
 // sync, zero localStorage hold access, and left rail .qdot across session
 // switches in both dark and light themes.
 func TestBoardHoldHeaderOverviewRailBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

@@ -145,6 +145,10 @@ func TestUserMessageConversationMixedLegacyAndMalformed(t *testing.T) {
 }
 
 func TestUserMessageClockAndMinuteRefresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	fns := composerFunc(t, src, "fmtTime") + composerFunc(t, src, "tickTimes")
 	runNode(t, "user message time", `
@@ -167,6 +171,10 @@ process.stdout.write(bad.join("\n"));`)
 }
 
 func TestUserMessageComposerSendsBrowserOffset(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	runNode(t, "browser offset", selectionCodecSource(t)+composerToastPrelude+composerSendSource(t, src)+`
 var sending=false, captured=null;

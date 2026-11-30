@@ -54,30 +54,29 @@
   // The shell asks before it sends swap: a page holding a draft is left the
   // usual way (the leave prompt), never swapped.
   if (swapCapable()) window.wsCanSwapSession = function () { return !holdsDraft(); };
+  function prepareCancelLeave() {
+    return waitForCancelLeave(function () {
+      if (!swapReset && typeof saveDraft === "function") return saveDraft();
+    });
+  }
+  if (framed) window.wsPrepareCancelLeave = function () {
+    ++swapGen;
+    return prepareCancelLeave();
+  };
   // swapSession runs the shell's swap message m; resync drops the frame's
   // sent header and layout so the next post tells the shell afresh.
   function swapSession(m, resync) {
     var gen = ++swapGen;
     function leave(navigate) {
-      if (typeof cancelRestoreBooted !== "undefined") cancelRestoreBooted = false;
-      var timer;
-      var saved = Promise.resolve().then(function () {
-        var writes = [];
-        if (typeof wsPersistCancelRestores === "function") writes.push(wsPersistCancelRestores());
-        if (!swapReset && typeof saveDraft === "function") writes.push(saveDraft());
-        return Promise.allSettled(writes);
-      });
-      return Promise.race([saved.catch(function () {}), new Promise(function (resolve) {
-        timer = setTimeout(resolve, 1500);
-      })]).then(function () {
-        clearTimeout(timer);
-        if (gen === swapGen) navigate();
+      return prepareCancelLeave().then(function () {
+        if (gen !== swapGen) return;
+        swapping = false;
+        navigate();
       });
     }
     if (!m.rid) {
       // An empty rid cancels: a page already reset loads its own address.
-      if (swapping) {
-        swapping = false;
+      if (swapping || swapReset) {
         if (typeof agClearLoading === "function") agClearLoading();
         return leave(function () { location.reload(); });
       }
@@ -86,7 +85,6 @@
     var src = window.WsShell.src({ path: m.path, hash: m.hash }, m.anchor);
     function fail() {
       if (gen !== swapGen) return;
-      swapping = false;
       if (typeof agClearLoading === "function") agClearLoading();
       shPost("swapped", { ok: false, rid: m.rid });
       return leave(function () { location.replace(src); });

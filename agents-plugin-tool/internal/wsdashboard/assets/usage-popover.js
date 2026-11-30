@@ -138,9 +138,11 @@
       if (!popover || !shown) return;
       cancelHoverRaf();
       cancelWerkRaf();
+      cancelTmRaf();
       lastHoverTarget = null;
       var now = Date.now();
       var scroll = popover.querySelector(".up-scroll");
+      var bodyGrid = popover.querySelector(".up-body-grid");
       var emptyBox = popover.querySelector(".up-empty-state");
       var col1 = popover.querySelector(".up-col1");
       var col2 = popover.querySelector(".up-col2");
@@ -178,6 +180,7 @@
       var g2Visible = layout === "wide" || layout === "single" || layout === "werk-only" || (isTabbed && werkGroupTab === "g2");
       if (col1) col1.hidden = !g1Visible;
       if (col2) col2.hidden = !g2Visible;
+      if (bodyGrid) bodyGrid.hidden = !g1Visible && !g2Visible;
       if (seg) seg.hidden = !g1Visible;
       if (legendBtn) legendBtn.hidden = !g1Visible;
       if (legendBox) legendBox.hidden = !g1Visible || !legendOpen;
@@ -195,6 +198,7 @@
       if (g2Visible) {
         drawGroup2(now, deferCharts);
       }
+      drawTokenMatrix(now, deferCharts);
       applyVisualState();
       place();
       armReset();
@@ -499,6 +503,7 @@
       bodyGrid.appendChild(col1);
       bodyGrid.appendChild(col2);
       scroll.appendChild(bodyGrid);
+      scroll.appendChild(el("div", "up-tm"));
       box.appendChild(scroll);
 
       // Hover, focus, lock, and Esc delegation (zero SVG re-render, rAF-coalesced mouseover)
@@ -595,6 +600,7 @@
           if (firstPaint) {
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
             if (!col2.hidden) flushWerkCharts();
+            flushTokenMatrixCharts();
             place();
             return;
           }
@@ -603,6 +609,7 @@
             if (!shown) return;
             if (!col1.hidden) { drawCharts(Date.now()); applyVisualState(); }
             if (!col2.hidden) drawGroup2(Date.now(), false);
+            if (tmPeriodMode === "3h" && hasTokenMatrixData()) drawTokenMatrix(Date.now(), false);
             place();
           }, 60);
         }).observe(box);
@@ -615,6 +622,7 @@
           shown = true;
           cancelHoverRaf();
           cancelWerkRaf();
+          cancelTmRaf();
           lastHoverTarget = null;
           lastAppliedVisSig = null;
           lastPlacedW = 0;
@@ -624,6 +632,8 @@
           focusLocked = false;
           previewState = null;
           werkHoverModel = null;
+          tmPendingDraw = null;
+          tmSvgCache = null;
           drawPopover();
           refresh(true);
           if (switcherOn) fetchAccountStatus();
@@ -632,8 +642,11 @@
           shown = false;
           cancelHoverRaf();
           cancelWerkRaf();
+          cancelTmRaf();
           werkPendingDraw = null;
           werkHoverModel = null;
+          tmPendingDraw = null;
+          tmSvgCache = null;
           lastHoverTarget = null;
           chartCache = null;
           rowCache = null;

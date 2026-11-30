@@ -41,6 +41,8 @@ type TextTargets struct {
 	// reply: other authors are a different trust boundary, and a reply still
 	// streaming would shake its layout on every half-closed tag.
 	HTML bool
+	// Salt distinguishes IDs in identical Markdown documents on one page.
+	Salt string
 }
 
 // RenderText renders s as block markdown outside a whiteboard page: a tag
@@ -56,8 +58,8 @@ func RenderText(s string, t TextTargets) template.HTML {
 	}
 	p := &pageData{View: View{FileText: fileText, ImageSrc: t.ImageSrc, FileActions: t.FileActions, OutsideImage: t.OutsideImage}, noMermaid: !t.Mermaid, noInlineTags: true, attachmentSrc: t.AttachmentSrc, wikiLink: t.WikiLink}
 	if !t.HTML {
-		return p.Block(s)
+		return p.convertWith(p.markdown().block, s, t.Salt, nil)
 	}
 	p.trusted = &[]trustedTarget{}
-	return p.sanitizeReply(string(p.convert(p.rawMarkdown(), s)), "")
+	return p.sanitizeReply(string(p.convertWith(p.rawMarkdown(), s, t.Salt, nil)), t.Salt)
 }

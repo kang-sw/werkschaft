@@ -56,6 +56,10 @@ func TestPanelRecapJumpNamesExactVersion(t *testing.T) {
 // against a fake page: click or Enter/Space loads the row through wbHistory.
 // Links, drags, selections and double-clicks keep their existing behavior.
 func TestRecapJumpScriptUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

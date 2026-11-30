@@ -12,6 +12,8 @@ const vm = require("node:vm");
 const assetsDir = path.join(__dirname, "..", "assets");
 const convSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conversation.js"), "utf8");
 const auditSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit-rows.js"), "utf8");
+const navSrc = fs.readFileSync(path.join(assetsDir, "dashboard-conv-navigation.js"), "utf8");
+const foldSrc = fs.readFileSync(path.join(assetsDir, "dashboard-whiteboard-only.js"), "utf8");
 const auditViewSrc = fs.readFileSync(path.join(assetsDir, "dashboard-audit.js"), "utf8");
 const shellSrc = fs.readFileSync(path.join(assetsDir, "dashboard.js"), "utf8");
 
@@ -69,6 +71,7 @@ class El {
     const s = this.parentNode.children;
     return s[s.indexOf(this) + d] || null;
   }
+  get attributes() { return Array.from(this.attrs, ([name, value]) => ({ name, value })); }
   getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
   setAttribute(k, v) { if (k === "open") { this.open = true; return; } this.attrs.set(k, String(v)); }
   hasAttribute(k) { return this.attrs.has(k); }
@@ -76,6 +79,7 @@ class El {
   detach(ch) { if (ch.parentNode) ch.parentNode.children.splice(ch.parentNode.children.indexOf(ch), 1); ch.parentNode = null; }
   appendChild(ch) { this.detach(ch); ch.parentNode = this; this.children.push(ch); return ch; }
   removeChild(ch) { this.detach(ch); return ch; }
+  remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   insertBefore(ch, ref) {
     this.detach(ch);
     ch.parentNode = this;
@@ -91,6 +95,20 @@ class El {
     next.parentNode = this;
     old.parentNode = null;
     return old;
+  }
+  isEqualNode(other) {
+    return this.tagName === other.tagName && this.text === other.text &&
+      this.attrs.size === other.attrs.size &&
+      [...this.attrs].every(([name, value]) => other.getAttribute(name) === value) &&
+      this.children.length === other.children.length &&
+      this.children.every((child, i) => child.isEqualNode(other.children[i]));
+  }
+  cloneNode(deep) {
+    const copy = new El(this.tagName);
+    copy.attrs = new Map(this.attrs);
+    copy.text = this.text;
+    if (deep) this.children.forEach(child => copy.appendChild(child.cloneNode(true)));
+    return copy;
   }
   matches(sel) { return sel.split(",").some((s) => matchOne(this, s.trim())); }
   closest(sel) { for (let n = this; n && n.matches; n = n.parentNode) if (n.matches(sel)) return n; return null; }
@@ -217,7 +235,7 @@ function harness(bundles, opts = {}) {
   });
 
   const sandbox = {
-    doc, CustomEvent, fetch, Map, Object, Array, Promise, WeakSet, Number, isFinite,
+    doc, CustomEvent, fetch, window: { fetch }, rid: "sess", Map, Object, Array, Promise, WeakSet, Number, isFinite,
     encodeURIComponent, decodeURIComponent, String, JSON,
     auRowsRid: opts.auRowsRid !== undefined ? opts.auRowsRid : "sess",
     auEpoch: 0,
@@ -229,10 +247,16 @@ function harness(bundles, opts = {}) {
     auFailedJobs: [],
     auFetchQueue: Promise.resolve(),
     auEventsById: Object.create(null),
+    root: convo,
+    auConvo: () => convo,
     auEntriesContainer: () => box,
     auFirstDataEntryAt: () => "",
+    auCancelScheduledReconcile() {},
     auScheduleReconcile() {},
+    auSetCurrentRow() {},
     auInitialSync() {},
+    hadOwners: false,
+    lastAttempt: null,
     stick: false,
     pinConvo() { pins.n++; },
     wsT: (k) => (k === "js.audit.tab.out" ? "Output" : k),
@@ -242,6 +266,7 @@ function harness(bundles, opts = {}) {
     auEstContextTitle: (inB, outB) => inB + "/" + outB,
     $: (id) => (id === "convo" ? convo : null),
     q: (sel, el) => (el || convo).querySelectorAll(sel),
+    entriesBox: () => box,
     region: (name) => (name === "convlive" ? convlive : name === "entries" ? entriesReg : null),
     frag: (html) => wrap(parse(html)),
     openState, openKey, syncTurnAria,
@@ -249,11 +274,13 @@ function harness(bundles, opts = {}) {
     restoreOpen, fmtTimes() {},
   };
   vm.runInNewContext(
-    sliceBetween(auditSrc, "    function auDirectItems(el) {", "\n    function auRenderedOwners(") + "\n" +
+    sliceBetween(auditSrc, "    function auRenderedEntries(box) {", "\n    function auRenderedOwners(") + "\n" +
     sliceBetween(auditSrc, "    doc.addEventListener(\"ws-history-reset\", function () {", "\n    doc.addEventListener(\"ws-approval-rows-changed\"") + "\n" +
     sliceBetween(convSrc, "  function entryKeys(box) {", "\n  // gapped reports") + "\n" +
     sliceBetween(auditViewSrc, "  function auApplyHydration(summaries, markChecked, opts) {", "\n  function auGetHydrationState(") +
-    ";globalThis.__api = { mergeEntries, swapConvLive, syncCallSummary, liveCallStore, auApplyHydration, reset: () => doc.dispatchEvent({ type: 'ws-history-reset' }), cache: auPreviewCache, cap: AU_PREVIEW_CAP };",
+    sliceBetween(navSrc, "  function entryText(msg) {", "  function copyEntry(msg) {") +
+    foldSrc +
+    ";globalThis.__api = { mergeEntries, swapConvLive, entryText, auRenderedEntries, wbFoldSync, wbNeedsFoldForMutations, syncCallSummary, liveCallStore, auApplyHydration, reset: () => doc.dispatchEvent({ type: 'ws-history-reset' }), cache: auPreviewCache, cap: AU_PREVIEW_CAP };",
     sandbox
   );
   const merge = (html) => sandbox.__api.mergeEntries(box, wrap(parse(html)));

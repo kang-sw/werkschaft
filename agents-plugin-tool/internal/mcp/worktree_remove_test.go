@@ -38,6 +38,10 @@ func worktreeRegistered(t *testing.T, root, path string) bool {
 // threshold are refused before any pre_remove hook runs; a stale lease is
 // removable.
 func TestRemoveWorktreeRefusals(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -118,6 +122,10 @@ func TestRemoveWorktreeRefusals(t *testing.T) {
 // TestRemoveWorktreeFailingPreRemoveKeepsWorktree: a failing pre_remove fails
 // remove and leaves the worktree registered.
 func TestRemoveWorktreeFailingPreRemoveKeepsWorktree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -144,6 +152,10 @@ func TestRemoveWorktreeFailingPreRemoveKeepsWorktree(t *testing.T) {
 // removable (clearing the quarantine), and a worktree whose profile no longer
 // resolves is removed with pre_remove skipped and a note saying so.
 func TestRemoveWorktreeQuarantinedAndVanishedProfile(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
@@ -364,6 +376,10 @@ func remove(ctx context.Context, runner wsgit.Runner, path string, lookup worktr
 // refuse the removal before any hook or change; a dead pre-release binding does
 // not occupy.
 func TestRemoveWorktreeOccupancyPreflight(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}
