@@ -510,32 +510,6 @@
     "261130-feat-ws-batch-merge-handler-and-merge-plan": {
       "registered_at": "2026-11-30T14:35:15Z"
     },
-    "261130-feat-ws-compact-turn-cut-barrier": {
-      "registered_at": "2026-11-30T12:57:24Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T15:08:50Z",
-        "impl": {
-          "branch": "impl/develop/pluck-bash-cola"
-        }
-      }
-    },
-    "261130-feat-ws-explore-playbook-first-class": {
-      "registered_at": "2026-11-30T12:37:07Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "6b8c3f740994ed3b",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T15:03:25Z",
-        "impl": {
-          "branch": "impl/develop/judo-amaze-grub"
-        }
-      }
-    },
     "261130-feat-ws-git-merge-plan-tool": {
       "registered_at": "2026-11-30T14:38:36Z",
       "lease": {
@@ -585,7 +559,17 @@
       }
     },
     "261201-feat-ws-usage-token-acd-views": {
-      "registered_at": "2026-11-30T15:24:38Z"
+      "registered_at": "2026-11-30T15:24:38Z",
+      "lease": {
+        "email": "ki6080@gmail.com",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "develop",
+        "phase": "active",
+        "touched_at": "2026-11-30T15:55:43Z",
+        "impl": {
+          "branch": "impl/develop/risk-left-slurp"
+        }
+      }
     }
   }
 }
