@@ -1,8 +1,8 @@
 ---
-title: "ws-mcp 릴리스 바이너리용 Windows 코드 서명 (SignPath Foundation)"
+title: "ws-mcp · Werkschaft 릴리스 바이너리용 Windows 코드 서명 (Certum Cloud)"
 ---
 
-# Windows code signing for ws-mcp release binaries (SignPath Foundation)
+# Windows code signing for ws-mcp and Werkschaft release binaries (Certum Cloud)
 
 ## Background
 
@@ -22,7 +22,7 @@ cache directory and starts detached (breakaway from job); it listens on
 loopback and runs many child processes. A company-managed V3 may not let the
 user add path exceptions, so a client-side workaround is not reliable.
 
-## SignPath Foundation fit
+## Historical SignPath Foundation fit (2026-11-09)
 
 Source: <https://signpath.org/terms>. The page is marked draft; it was read
 on 2026-11-09.
@@ -52,10 +52,10 @@ Work needed before applying:
   cache root.
 
 Risk: for executables, SignPath requires "a certain verifiable reputation", and
-acceptance is at its discretion. The repository currently has 1 star, 0 forks
-and a single maintainer, so rejection is plausible. Every prep item above also
-applies to a paid certificate, so the work is not wasted if SignPath
-declines.
+acceptance is at its discretion. At that review, the repository had 1 star, 0 forks
+and a single maintainer, so rejection is plausible. VERSIONINFO and signing
+integration also apply to a paid certificate; the SignPath-specific README policy and team-role requirements remain backup-only
+preparation.
 
 One upside if accepted: the signer shown would be SignPath Foundation, whose
 certificate already carries reputation from many OSS projects. That may help
@@ -73,19 +73,22 @@ unverified for V3 in particular.
   draft, read 2026-11-09).
 
 ### Confirmed Decisions
-- Pursue Windows code signing for the ws-mcp release binaries, trying the
-  SignPath Foundation free OSS program first. The user confirmed this on
-  2026-11-09, to start after the 0.48.12 hotfix ship.
+- Historical decision (2026-11-09): try SignPath Foundation first after the
+  0.48.12 hotfix. Superseded by the settled Certum Cloud decision below.
+- Settled on 2026-11-30: use Certum Cloud / SimplySign (RSA) for first-party
+  ws-mcp and Werkschaft release signing; retain SignPath as the free OSS backup.
+  See Settled Decisions for decision IDs, rationale, and Electron parity.
+- Separate unsigned upstream `pi.exe` v1.5.2 from initial signing scope;
+  document its SAC caveat and track upstream signing requests. Re-signing or a
+  signed Node/JS fallback is deferred to a separate follow-up.
 
 ### Proposals
-- Order the work so it can be reused: the README code signing policy,
-  VERSIONINFO embedding, and a signing step in the release workflow with an
-  abstract signer. Then apply to SignPath.
-- Fallback if SignPath declines: a paid certificate, either Azure Trusted
-  Signing (low monthly cost, though identity-validation eligibility for a
-  Korean individual is unverified) or an OV certificate held in a cloud HSM
-  (DigiCert KeyLocker, SSL.com eSigner). Since 2023, private keys must live in
-  a hardware or cloud HSM.
+- Historical proposal: prepare a README signing policy, VERSIONINFO, and an
+  abstract signing step before applying to SignPath. Only VERSIONINFO and
+  signing integration are needed for the selected Certum route.
+- Historical paid fallbacks included Azure Trusted Signing and cloud-HSM
+  certificates (DigiCert KeyLocker / SSL.com eSigner). Azure eligibility is
+  resolved below; these are not the selected purchase path.
 
 ### Open Questions
 - Does V3's ASD reputation actually trust a binary signed by SignPath
@@ -93,12 +96,12 @@ unverified for V3 in particular.
   only be checked empirically, after a signed release.
 - Do the staged daemon copies keep the signature? They are byte copies, so
   they should, but this is not checked.
-- Which binaries need signing: only the Windows runtime exe, or also the
-  launcher-related artifacts?
-- Is the plugin install path's mention of Python launcher downloads "data
+- Signing scope is resolved by the inventory below, with upstream `pi.exe`
+  explicitly deferred; validate signatures on every packaged first-party copy.
+- If the SignPath backup is pursued, is the plugin install path's mention of Python launcher downloads "data
   transfer to unspecified systems"? It downloads only from this repository's
   GitHub releases.
-- Who fills the Reviewer and Approver roles in a single-maintainer project?
+- If the SignPath backup is pursued, who fills the Reviewer and Approver roles in a single-maintainer project?
 
 ### Rejected Alternatives
 - Relying on per-machine V3 path exceptions: a company-managed V3 may not
@@ -128,8 +131,9 @@ All shipped Windows binaries and installers are currently unsigned:
   `.github/workflows/ws-canary.yml`, or `.github/workflows/werkschaft-tauri-build.yml`.
 
 ### Required Signing Scope & Build-Pipeline Byte-Mutation Ordering
-Every executable and installer in the shipped Windows chain must carry a
-Microsoft Trusted Root CA Authenticode signature plus an RFC 3161 timestamp:
+Every first-party executable and installer in the shipped Windows chain must
+carry an Authenticode signature chaining to a Microsoft-trusted root plus an
+RFC 3161 timestamp (upstream `pi.exe` is deferred):
 - Outer NSIS `Werkschaft-win32-x64-setup.exe` (including its embedded
   uninstaller) and `Werkschaft-win32-x64.msi`
 - Inner `werkschaft-desktop.exe`
@@ -156,17 +160,146 @@ Strict pipeline ordering is mandatory because Authenticode mutates PE and MSI by
   still block launching upstream `pi.exe` for `pi-rpc` unless upstream signs it
   or we provide a signed/Node fallback.
 
-## Open Decision Queue
+## Settled Decisions (2026-11-30)
 
-- (1750) [policy] Choose the Windows Authenticode signing path for shipped
-  Windows binaries and installers:
-  - (a) Azure Trusted Signing (~$9.99/mo, Microsoft Trusted Root direct,
-    immediate SAC/SmartScreen trust; verify Korean individual/org
-    identity-validation eligibility) [Recommended]
-  - (b) SignPath Foundation (free OSS; requires README code signing policy,
-    `VERSIONINFO`, and MFA; carries review lead time and small-repo rejection
-    risk)
-  - (c) Cloud-HSM OV/EV certificate (e.g., SSL.com eSigner)
-  - (d) Defer code signing and document a workaround only
+The former ticket queue item (1750) collided with an unrelated conversation ID
+(1750). It was superseded/remapped in conversation to (1839), (1840), and
+(1841). The resolved choices are recorded here; no open decision items remain.
+This research ticket stays in `idea/`; the guide does not imply implementation
+has been completed or the ticket promoted.
 
-Last ID: (1751)
+- **(1839) -> (1841)=a: Certum Open Source / Individual Cloud Code Signing
+  (SimplySign, RSA)** is selected for the Korean individual publisher.
+  Planning estimates: approximately $30-40/year OSS or $70-100/year Individual;
+  confirm current checkout price, taxes, and eligibility before paying.
+- **Azure Artifact Signing (formerly Trusted Signing)** Public Trust is
+  unavailable to Korean individual developers. Microsoft's newer
+  [quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart)
+  includes South Korea for organizations, while individuals remain US/Canada
+  only. Its [MSIX signing overview](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview)
+  states a minimum three-year verifiable tax history for organizations. The
+  newer quickstart omits that age rule; this documentation discrepancy does
+  not change the Korean individual's ineligibility.
+- **SignPath Foundation** remains a viable free OSS backup. Review lead time,
+  uncertain acceptance of a small repository, and additional repository policy
+  and governance work make it secondary.
+- **SSL.com Individual + eSigner** was compared at approximately $250-350/year
+  (planning estimate; verify certificate plus service fees). Its official
+  [CodeSignTool](https://www.ssl.com/guide/esigner-codesigntool-command-guide/)
+  supports CI automation. The estimated $200-300/year premium over Certum is
+  not justified here: occasional unofficial SimplySign helper breakage can be
+  patched quickly or bypassed by local manual signing.
+- **Electron parity confirmed:** an eventual Electron migration retains the
+  same Windows Authenticode requirements for Smart App Control and SmartScreen
+  on `Werkschaft.exe`, NSIS/Squirrel installer components, and `ws-mcp.exe`.
+  The same Certum Cloud certificate is reusable; CI hook wiring changes
+  (for example, an `electron-builder` custom `sign` script).
+- **(1840)=a: upstream `pi.exe` v1.5.2 is outside initial signing scope.**
+  First sign Werkschaft and ws-mcp release binaries to unblock their own
+  installation and launch on clean Windows 11 SAC. `pi-rpc` can still be
+  blocked by its unsigned `pi.exe`; document that caveat and track upstream
+  signing requests. Re-signing upstream binaries requires license and
+  redistribution review; that and a signed Node/JS fallback remain separate
+  deferred follow-ups. Signing first-party artifacts does not establish that
+  the complete `pi-rpc` flow works under SAC.
+
+## Home Setup and GitHub Actions CI Runbook
+
+### Step 1: Purchase and identity verification (Certum)
+
+- [ ] Choose [Certum Open Source Code Signing in the Cloud](https://shop.certum.eu/open-source-code-signing-on-simplysign.html?___store=certum_en)
+  with SimplySign and RSA if the public repository meets Certum's OSS criteria:
+  public OSS license, visible source, and matching maintainer identity.
+  Otherwise choose Standard Code Signing for an Individual, Cloud / SimplySign,
+  RSA; confirm Korean individual eligibility with Certum before checkout.
+- [ ] Prefer RSA for maximum legacy and Electron tooling compatibility rather
+  than ECC. Certum documents RSA-3072 minimum; use the supported RSA-3072/4096
+  option offered for the purchased product.
+- [ ] Prepare government ID (passport or accepted national ID) and address
+  proof. Follow [Certum's required-document instructions](https://support.certum.eu/en/code-signing-required-documents/).
+  Budget typically 1-3 business days for KYC as an estimate, not a guaranteed
+  issuance deadline; respond to any additional verification requests.
+- [ ] Understand trust before release: the standard/OV-style individual cloud
+  certificate chains through Certum / Asseco, a public WebTrust-audited CA.
+  Authenticode chain validity is distinct from SmartScreen reputation, which
+  builds across signed releases; a new certificate does not guarantee warning-free
+  launches. Self-signed certificates do not satisfy public trust and can be
+  hard-blocked by SAC. Confirm SAC and V3 behavior empirically.
+- [ ] Embed consistent VERSIONINFO (`CompanyName`, `FileDescription`,
+  `ProductVersion`, `LegalCopyright`) before signing. Use SHA-256 signatures
+  and RFC 3161 timestamps, e.g. `http://time.certum.pl` or a supported
+  DigiCert/Sectigo endpoint. Metadata supports consistent publisher/product
+  identification; timestamps preserve validity after certificate expiry when
+  the certificate was valid at signing time, subject to trust/revocation policy.
+
+### Step 2: SimplySign activation: critical TOTP seed backup
+
+- [ ] During SimplySign 2FA enrollment, **save the raw QR code and/or Base32
+  TOTP secret BEFORE (or alongside) scanning it into the phone app**. Confirm
+  the chosen helper can use this enrollment seed. A generated OTP is not the
+  seed. Without the Base32 seed, unattended GitHub Actions cannot generate
+  OTP tokens automatically; later rotation/re-enrollment is inconvenient.
+- [ ] Store the seed/QR, username, and password in a password manager, never
+  in git, logs, screenshots attached to issues, or release artifacts.
+- [ ] Complete phone activation and confirm SimplySign Desktop login works.
+
+### Step 3: Local Windows smoke test
+
+- [ ] Install SimplySign Desktop and Windows SDK `signtool.exe`; log in so
+  the cloud certificate is exposed to Windows signing tools. `jsign` or
+  `osslsigncode` are alternatives only with a compatible cloud-key integration.
+- [ ] Build a local `ws-mcp.exe`, embed VERSIONINFO/runtime metadata, then run
+  from a Windows SDK developer shell:
+
+```powershell
+signtool sign /fd SHA256 /tr http://time.certum.pl /td SHA256 /a ws-mcp.exe
+signtool verify /pa /v ws-mcp.exe
+```
+
+- [ ] Inspect the expected publisher, valid chain, and timestamp. If several
+  certificates are available, select the intended certificate explicitly by
+  thumbprint (`/sha1`) rather than relying on `/a` selection. Keep successful
+  verification output as setup evidence.
+
+### Step 4: GitHub Actions unattended signing and local fallback
+
+- [ ] Create protected `release` Environment secrets `CERTUM_USERNAME`,
+  `CERTUM_PASSWORD`, and `CERTUM_TOTP_SECRET` (the Base32 seed from Step 2).
+  Gate signing on authorized release tags and the protected environment;
+  keep signing credentials out of pull-request jobs.
+- [ ] On a Windows runner, install the SDK and SimplySign integration. Use a
+  reviewed, pinned community SimplySign-in-Actions setup or headless
+  login/token helper to generate OTPs and establish the cloud-key session.
+  This automation flow is unofficial; validate it against the local smoke test
+  before relying on unattended releases. Never print credentials or OTPs.
+- [ ] Apply VERSIONINFO and runtime metadata first. Sign all shipped first-party
+  Windows PE binaries: standalone and bundled `ws-mcp.exe`, launcher/tray/desktop
+  executables, and future Electron executables and installer components.
+  Sign inner executables and the NSIS uninstaller before packaging them, then
+  sign outer NSIS/Squirrel installers and MSI packages via their build hooks.
+- [ ] Run `signtool sign /fd SHA256 /tr http://time.certum.pl /td SHA256 /a`
+  on each applicable artifact, followed by `signtool verify /pa /v` as a release
+  gate; fail publication on signing, timestamp, or verification failure.
+  Preserve the byte-mutation ordering above for daemon hashes, updater
+  signatures, manifests, and checksums.
+- [ ] **Break-glass fallback:** if Certum changes its unofficial login/token
+  flow before a hotfix can repair CI, download the release artifacts locally.
+  Log in with SimplySign Desktop, sign with `signtool.exe`, and verify every
+  signed artifact with `signtool verify /pa /v`. If inner binaries or embedded
+  uninstallers are unsigned, rebuild/repackage with signed contents first.
+  Regenerate updater signatures and manifests affected by changed bytes,
+  generate `SHA256SUMS` **after signing**, and upload/replace the matching
+  release assets and checksums together. Re-download and verify the uploaded
+  set before announcing the release.
+
+### Step 5: Post-signing verification and release hygiene
+
+- [ ] Compute checksums/manifests on the **signed** binaries, never the
+  pre-signing files; generate updater signatures only after Authenticode.
+- [ ] Verify downloaded installers, installed desktop binaries, and cached
+  daemon copies. Confirm their signatures survive packaging and staging.
+- [ ] Test on clean Windows 11 with SAC enabled. Record OS build, SAC mode,
+  publisher/signature verification, SmartScreen prompts, and V3 observations
+  where available. Record Werkschaft installation/launch separately from
+  upstream `pi.exe` / `pi-rpc` launch so the deferred unsigned dependency is
+  visible. Keep the upstream signing request linked in follow-up evidence.
