@@ -751,8 +751,7 @@ func (d *Daemon) handleFSPreview(w http.ResponseWriter, r *http.Request, replyID
 			case framed:
 				// Under a root that is not the session's, or for a file
 				// the capability route refuses this viewer (framedDenied:
-				// a dot path for anyone, an ignored file for a LAN
-				// viewer), no capability is minted, so the file shows as
+				// a dot path), no capability is minted, so the file shows as
 				// its source.
 				a.Kind, a.Text, a.Source = "text", string(data), true
 			case ext == ".md" || ext == ".markdown":
