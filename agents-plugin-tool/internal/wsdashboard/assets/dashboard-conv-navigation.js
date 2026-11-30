@@ -158,9 +158,17 @@
   // disabled action (rewind, edit) only shows its tooltip.
   var ACT_CONFIRM_MS = 1600;
   function entryText(msg) {
-    var holder = msg.closest("[data-entry]"), key = holder && holder.getAttribute("data-entry");
+    // A folded reply lives under the turn's entry, but Copy uses the reply key.
+    var clone = msg.closest("[data-wb-clone-entry]");
+    var holder = clone || msg.closest("[data-entry]");
+    var key = holder && holder.getAttribute(clone ? "data-wb-clone-entry" : "data-entry");
     if (!key || !window.fetch) return Promise.reject(new Error("no entry"));
-    var index = holder === msg ? 0 : Array.prototype.indexOf.call(holder.querySelectorAll(".msg.user"), msg);
+    var index = 0;
+    if (holder !== msg) {
+      var selector = holder.matches(".reply-batch") ? ".msg.fromlead" : ".msg.user";
+      var bubbles = Array.prototype.filter.call(holder.children, function (child) { return child.matches(selector); });
+      index = bubbles.indexOf(msg);
+    }
     return fetch("/s/" + rid + "/entry?key=" + encodeURIComponent(key), { credentials: "same-origin", cache: "no-store" }).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();

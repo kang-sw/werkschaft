@@ -39,8 +39,8 @@
       if (node.matches("." + WB_CLUSTER)) return false;
       // Any entry row can start or end a cluster run (a system mail joins one,
       // a user message splits one), so every keyed row counts.
-      if (node.matches(".msg.fromlead[data-entry], [data-conv-turn], .turnline, [data-entry]")) return true;
-      return !!(node.querySelector && node.querySelector(".msg.fromlead[data-entry], [data-conv-turn], [data-entry]"));
+      if (node.matches("[data-entry], [data-conv-turn], .turnline")) return true;
+      return !!(node.querySelector && node.querySelector("[data-entry], [data-conv-turn]"));
     }
     return true;
   }
@@ -86,8 +86,10 @@
         wbClusterOff(box);
         return;
       }
-      var replies = {};
-      box.querySelectorAll(".msg.fromlead[data-entry]").forEach(function (r) { replies[r.getAttribute("data-entry")] = r; });
+      var replies = Object.create(null);
+      Array.prototype.forEach.call(box.children, function (r) {
+        if (r.matches(".msg.fromlead[data-entry], .reply-batch[data-entry]")) replies[r.getAttribute("data-entry")] = r;
+      });
       var desiredFolded = typeof Set === "function" ? new Set() : null;
       var desiredShown = typeof Set === "function" ? new Set() : null;
       box.querySelectorAll("[data-conv-turn][data-replies]").forEach(function (turn) {
