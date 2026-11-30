@@ -333,16 +333,8 @@ func TestFSCapabilityURLEscapesThePath(t *testing.T) {
 	}
 }
 
-// TestFSCapabilityRefusesDotAndIgnoredPaths pins that the capability route
-// keeps the whole root as its read scope, so a document's asset in a parent
-// folder loads, but refuses through a valid capability a path with a
-// dot-named segment (as written or through a symlink) to every viewer, and
-// one git ignores to a LAN viewer while a browser on this machine reads it;
-// that a root in no repository has no ignored set and refuses dot paths
-// only; that a failed ignore check inside a repository refuses a LAN
-// viewer's read; and that the preview route mints no capability for a file
-// it refuses the viewer and shows its source instead.
-func TestFSCapabilityRefusesDotAndIgnoredPaths(t *testing.T) {
+// TestFSCapabilityAllowsIgnoredPaths checks preview access independently of git.
+func TestFSCapabilityAllowsIgnoredPaths(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -355,6 +347,7 @@ func TestFSCapabilityRefusesDotAndIgnoredPaths(t *testing.T) {
 		".env":               "SECRET-ENV",
 		".secrets/key.txt":   "SECRET-KEY",
 		".hidden/page.html":  "<h1>SECRET-HIDDEN</h1>",
+		"build/icon.svg":     `<svg xmlns="http://www.w3.org/2000/svg"></svg>`,
 		"build/out.css":      "IGNORED-BUILD",
 		"build/page.html":    "<h1>IGNORED-PAGE</h1>",
 		"debug.log":          "IGNORED-LOG",
@@ -410,9 +403,7 @@ func TestFSCapabilityRefusesDotAndIgnoredPaths(t *testing.T) {
 	}
 	sourceOnly(stage, ".hidden/page.html", "<h1>SECRET-HIDDEN</h1>")
 
-	// Inside a repository, a path git ignores is refused to a LAN viewer
-	// too; a file in an ignored folder is ignored with it. A browser on
-	// this machine reads it, and its preview frames it.
+	// Gitignored files are readable by both viewers.
 	gitRun(t, f.project, "init", "-q")
 	writeFile(t, filepath.Join(f.project, ".gitignore"), "build/\n*.log\n")
 	stage = "repository"
@@ -422,12 +413,23 @@ func TestFSCapabilityRefusesDotAndIgnoredPaths(t *testing.T) {
 	for _, path := range []string{".env", ".secrets/key.txt", ".hidden/page.html", ".gitignore"} {
 		read(stage, path, http.StatusNotFound)
 	}
-	for _, path := range []string{"build/out.css", "build/page.html", "debug.log"} {
-		readAs(lan, stage, path, http.StatusNotFound)
+	for _, path := range []string{"build/out.css", "build/page.html", "build/icon.svg", "debug.log"} {
+		readAs(lan, stage, path, http.StatusOK)
 		readAs(local, stage, path, http.StatusOK)
 	}
 	sourceOnly(stage, ".hidden/page.html", "<h1>SECRET-HIDDEN</h1>")
-	sourceOnly(stage, "build/page.html", "<h1>IGNORED-PAGE</h1>")
+	for _, path := range []string{"build/page.html", "build/icon.svg"} {
+		a := preview(stage, path)
+		if a.Frame == "" {
+			t.Fatalf("ignored preview %s: %+v", path, a)
+		}
+		if rec := serve(f.d, lan, http.MethodGet, a.Frame, ""); rec.Code != http.StatusOK {
+			t.Errorf("ignored frame %s = %d", path, rec.Code)
+		}
+	}
+	for _, path := range []string{".git/config", "%2e%2e/escape.html", "docs/%2e%2e/%2e%2e/escape.html"} {
+		read(stage, path, http.StatusNotFound)
+	}
 	if a := previewAs(local, stage, ".hidden/page.html"); a.Frame != "" || !a.Source {
 		t.Errorf("%s: local preview of a dot path = %+v, want its source and no capability", stage, a)
 	}
@@ -440,16 +442,15 @@ func TestFSCapabilityRefusesDotAndIgnoredPaths(t *testing.T) {
 		t.Errorf("%s: preview of a served document = %+v, want a capability frame", stage, a)
 	}
 
-	// A repository git cannot answer the ignore check for (an unreadable
-	// index) refuses even a file it would serve.
+	// A corrupt git index does not affect preview access.
 	if err := os.WriteFile(filepath.Join(f.project, ".git", "index"), []byte("garbage"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	stage = "failed ignore check"
-	readAs(lan, stage, "docs/style.css", http.StatusNotFound)
+	readAs(lan, stage, "docs/style.css", http.StatusOK)
 	readAs(local, stage, "docs/style.css", http.StatusOK)
-	if a := preview(stage, "docs/sub/page.html"); a.Frame != "" || !a.Source {
-		t.Errorf("%s: preview of a document = %+v, want its source and no capability", stage, a)
+	if a := preview(stage, "docs/sub/page.html"); a.Frame == "" {
+		t.Errorf("%s: preview of a document = %+v, want a capability frame", stage, a)
 	}
 }
 
