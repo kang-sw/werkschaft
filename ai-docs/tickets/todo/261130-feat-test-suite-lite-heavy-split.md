@@ -1,0 +1,163 @@
+---
+title: "테스트 스위트 lite/heavy 단계적 분리 (testing.Short + ci-test-shard + 선택적 heavy 빌드 태그)"
+---
+
+# Staged lite/heavy test suite split
+
+## Background
+
+Routine verification currently mixes pure unit tests with binary builds,
+daemon processes, Node/browser harnesses, and long coordination waits. A small
+Go change or prompt edit should not force the reported roughly 400-second
+cmd/ws-mcp or 22-minute wsdashboard full race sweeps. Those timings are owner
+survey context, not measurements reproduced during ticket authoring.
+
+The intended outcome is a seconds-scale short test lane for routine feedback,
+with targeted race checks and retained full integration coverage in CI and
+release verification. The staged approach first establishes runtime skip
+boundaries, then removes selected standalone heavy suites from default builds.
+
+## Decisions
+
+- Confirmed owner decision `(1859)=a`: staged hybrid split. Phase 1 adds
+  `testing.Short()` guards, explicit script lite/full modes, and verification
+  guidance. Phase 2 selectively adds `//go:build heavy` and CI coverage.
+- Lite means `-short`: pure unit tests and fast in-memory httptest and
+  serialization tests remain active. Heavy fixtures and heavyweight entries
+  skip before building binaries, spawning processes, launching Node/browser
+  harnesses, or entering long sleeps/timeouts.
+- Routine worker/PR verification uses lite plus targeted `-race` on touched
+  packages/tests. CI and release gates retain full all/heavy coverage.
+  Prefer package race coverage in CI's fast lane where practical.
+- Preserve package and top-level test-index sharding, batching for Windows
+  command-line limits, and the script's existing 30-minute test timeout.
+- Selective build-tag isolation follows Phase 1; do not bulk rewrite the
+  module's 1,724 test files. Mixed unit/integration files require extracting
+  heavy entries rather than hiding their fast tests behind a tag.
+- Compatibility Tier: **T0**. Scope is tests, CI, verification scripts, and
+  manuals only; shipped binary behavior, MCP tools/arguments, wire protocols,
+  and persisted stores have zero compatibility impact. No runtime read/write
+  shape or recovery path changes are authorized.
+
+## Constraints
+
+- Read `ai-docs/manuals/shipped-surface-boundary.md` for agents-plugin-tool
+  changes; repository-specific remote testing rules stay in this project's
+  guidance rather than leaking into downstream shipped playbooks.
+- Read `ai-docs/manuals/ws-mcp.md` for internal/mcp edits and update its
+  verification guidance consistently with the script and CI lanes.
+- Read `ai-docs/manuals/release-compatibility.md` for internal test changes;
+  keep the T0 boundary above.
+- Read `ai-docs/manuals/performance.md` for tooling changes. Count avoided
+  build/process/file work when evaluating lite; add no runtime persistence.
+  The ticket, scripts, and guidance are Type 5 Git-tracked files.
+- If verification guidance changes skills, agents, prompts, or conventions,
+  read `ai-docs/manuals/skill-authoring.md`; for shared plugin guidance also
+  follow `ai-docs/manuals/wsflow-mirroring.md` and its mirroring requirements.
+  No frontend asset or production settings changes are needed for this split.
+- Remote testing note `no-local-go-test-v3-20261116` (clone layer, updated
+  2026-11-27): routine Go tests run on `w5090` because local fake codex.exe
+  trips V3. Release/ship Pre-flight and Windows-CI verification alone permit
+  local Go tests via `D:/sys_lock.sh run`. Relay this rule to implementers.
+  See also `ai-docs/ship/ws.md:149-155`. No local Go tests during authoring.
+- Preserve existing OS constraints when adding heavy tags, combining them
+  with `heavy` rather than replacing them. Keep shared helpers available in
+  each build configuration that references them.
+- `all` currently excludes the explicit long group. Preserve that existing
+  selection contract and owner-controlled long-job/release posture; heavy
+  tagging must not become a new reason to omit a suite that ran previously.
+  Full module coverage still includes the separately selected long group.
+
+## Verified Evidence
+
+Coordinates below were checked in this checkout; use symbol searches to find
+edit sites again as implementation moves code.
+
+- Script location is `agents-plugin-tool/scripts/ci-test-shard.sh`, not root
+  `scripts/ci-test-shard.sh`. Lines 37-38 declare wsledger/wstrackerhost as
+  long; 54-73 pin rest buckets; 169-172 already include `short` among boolean
+  test flags. Lines 271-349 check coverage, and 352-397 dispatch modes.
+  Search `select_pkg_test_names`, `run_test_batches`, and `verify_shards`:
+  discovery currently uses untagged `go test -list`, so tagged execution must
+  also update discovery and partition verification.
+- `agents-plugin-tool/cmd/ws-mcp/dashboard_test.go:99-118` builds real
+  binaries; `mailbox_test.go:18-26` does likewise. `main_test.go:155`,
+  `:205`, and subsequent build entries repeat the pattern.
+  `meta_cutover_integration_test.go:50-113` builds pinned old/current
+  binaries and starts git archive at line 113. These are Phase 2 candidates,
+  alongside dedicated daemon/process E2E files such as daemon_start_test.go
+  and daemon_proxy_test.go.
+- Plain Node harnesses also need Phase 1 treatment:
+  `internal/wsdashboard/agents_island_test.go:17` and
+  `internal/wsdashboard/capsules_test.go:14,26` under agents-plugin-tool.
+  Search `WS_PLAYWRIGHT_MODULE`, `exec.Command`, `time.Sleep`, and
+  `context.WithTimeout` across wsdashboard, wswhiteboard, wsagent, mcp,
+  and cmd/ws-mcp to classify heavy work; a timeout's mere presence is not
+  sufficient to classify a fast in-memory test as heavy.
+- The checkout contains 1,724 `*_test.go` files under agents-plugin-tool.
+  Search found no `testing.Short()` calls; existing test build constraints
+  are OS/platform constraints, with no heavy lane.
+- `.github/workflows/ws-mcp-ci.yml:149-171` prepares Node/frontend/embedded
+  packages and invokes matrix shards; lines 247-337 define separate long
+  jobs. Keep required harness prerequisites in the lane that executes them.
+- `ai-docs/manuals/ws-mcp.md:2626-2644` describes all/long CI and release
+  coverage; `:2788-2795` gives Level 1 commands. Update both descriptions
+  so routine checks and full release coverage cannot diverge.
+
+## Phases
+
+### Phase 1: Establish short guards and lite/full script modes
+
+Introduce `testing.Short()` guards at shared heavy fixtures and heavyweight
+entries: real `go build`/git archive, daemon or process exec suites, Node and
+Playwright harnesses, and long sleep/timeout coordination. Guard before costly
+setup, including shared setup that would otherwise run before the guard.
+Retain pure unit and fast in-memory httptest/serialization coverage in lite.
+
+Extend the existing shard script with explicit `lite` and `heavy` (or retained
+`all` for full execution) modes while retaining its existing shard selectors,
+partition guarantees, uncached execution, and 30m timeout. Lite supplies
+`-short` in direct and compiled-batch paths; full execution does not supply
+`-short`. Keep flag forwarding intact, including targeted race arguments.
+
+Update ws-mcp Level 1 and relevant worker/PR verification guidance to use lite
+plus targeted race checks instead of full race sweeps for trivial changes.
+Document full CI/release commands and existing separate long selection.
+Build-tag isolation and its CI wiring remain Phase 2 work.
+
+Verification on w5090: run lite with a warm compile cache, record elapsed time
+and active/skipped test evidence for representative cmd/ws-mcp, wsdashboard,
+wswhiteboard, wsagent, and mcp packages; confirm no heavy fixture side effects
+in short mode and that fast unit/httptest/serialization tests execute. Run
+targeted race checks and representative full heavy entries to prove the skip
+guards only affect short mode. Validate shard coverage and direct/batched
+flag forwarding, including forcing a small regex byte limit. Check script
+syntax, invalid selectors, timeout preservation, and documentation commands.
+
+### Phase 2: Isolate selected heavy suites and enforce CI coverage
+
+Depends on Phase 1's landed Result and established lite/full behavior. Move
+the heaviest standalone E2E and multi-binary build suites behind
+`//go:build heavy`, beginning with the verified candidates above as their
+dependencies allow. Extract heavyweight tests from mixed files where needed;
+retain shared fast helpers and existing OS constraints. Keep Phase 1 guards
+for remaining heavy entries rather than tagging every test file.
+
+Wire `.github/workflows/ws-mcp-ci.yml` to enforce both lite feedback and
+full/heavy execution with `-tags=heavy`, without `-short` on the heavy lane.
+Use race checking on lite packages where practical and retain targeted race
+guidance. Propagate build tags through package/test discovery, shard selection,
+compiled batches, and coverage verification so tagged tests are actually
+scheduled. Preserve current platform coverage and the separate long policy.
+Align CI/release verification guidance with the final tagged command paths.
+
+Verification: compare default and heavy-tagged test inventories and account
+for every extracted heavy test in CI's selected shards, with zero gaps or
+duplicates within each lane (shared fast tests may run in both lanes). Run
+lite and tagged full coverage on w5090 and obtain Windows CI evidence for
+platform-constrained suites. Demonstrate representative tagged suites really
+execute with required Node/browser and historical-binary prerequisites,
+rather than only compiling or skipping. Confirm full/release commands select
+heavy tags and preserve the existing long choice. Record runtime comparisons,
+partition verification, targeted race results, and any remaining expensive
+short-mode work before declaring the split complete.
