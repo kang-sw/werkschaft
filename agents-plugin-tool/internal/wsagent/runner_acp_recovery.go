@@ -11,7 +11,9 @@ import (
 )
 
 func (c *conv) recoverACPAfterReplay() bool {
-	if dead := deadACPFailure(c.proc); dead != nil {
+	// Live failures must reach handle in channel order: the mapper may already
+	// have observed one beyond ReplayDone and buffered reply/tool events.
+	if dead := deadACPFailure(c.proc); dead != nil && dead.replayed {
 		c.handle(Event{Fatal: dead})
 		// A restored continuation holds the replay tail until its turn ends.
 		// Retirement alone must fall through so replayDone drains queued work.
@@ -119,12 +121,31 @@ func (c *conv) handleACPDeadSession(err error) bool {
 	// Forced batch closure precedes Fatal but no logical TurnEnd follows to
 	// flush the live tool gap. Commit that evidence before building the dialog.
 	c.live.write(wslive.Result{Ring: c.live.st.FlushTools()}, nil, wslive.RingTools, false)
-	// Hosted rings are pinned: copy their bounded dialog from memory. Keep
-	// partial output and tool evidence, also for a reattached prompt whose
-	// text the mapper did not observe. The ring is never rewritten here.
+	// A fresh native session has none of the context retained by native
+	// compaction. Project the bounded pinned history across those cuts, and
+	// carry worker task metadata even when its original ring rows are gone.
 	var dialog string
+	var history []wslive.RingRecord
 	if page, ringErr := wslive.ReadRingPage(filepath.Join(c.dir, "ring"), "", wslive.RingHistoryCap); ringErr == nil {
-		dialog = wscompact.BuildRingDialog(page.Records, "ring").Dialog
+		history = make([]wslive.RingRecord, 0, len(page.Records))
+		for _, rec := range page.Records {
+			if rec.Kind != wslive.RingCompact {
+				history = append(history, rec)
+			}
+		}
+		dialog = wscompact.BuildRingDialog(history, "ring").Dialog
+	}
+	if !boundary.Lead {
+		initial, latest := boundary.InitialPrompt, boundary.LatestInstruction
+		if initial == "" {
+			initial, latest = workerTaskFromRing(history)
+			if boundary.LatestInstruction != "" {
+				latest = boundary.LatestInstruction
+			}
+		}
+		dialog = wscompact.BuildCheckpoint(wscompact.CheckpointInput{
+			InitialPrompt: initial, LatestInstruction: latest, Dialog: dialog,
+		})
 	}
 	recoveryErr := c.retireCompactionProcess()
 	if recoveryErr == nil {

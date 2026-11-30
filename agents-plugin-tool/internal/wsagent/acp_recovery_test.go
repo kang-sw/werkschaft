@@ -476,3 +476,98 @@ func TestACPDeadCommittedReplayDrainsQueuedReport(t *testing.T) {
 		t.Fatalf("resurfaced committed failure: %s", h.state(id).Error)
 	}
 }
+
+func TestACPDeadLiveFailureAfterReplayKeepsBufferedEvidence(t *testing.T) {
+	h, f := deadACPFixture(t)
+	id, old := startDeadACPLead(t, h, f)
+	prompt := agyPromptIDs(h, old)[0]
+	c := h.runner.conv(id)
+	c.do(func() {
+		// Hold runner consumption while the holder reader maps the entire tail.
+		// At ReplayDone, deadSession is already visible, but its live Fatal is
+		// ordered after the reply and completed tool in this buffered channel.
+		c.replaying = true
+		p := c.proc.(*acpProcess)
+		p.deliver(Event{ReplayDone: true})
+		p.feed([]byte(`{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"buffered reply survived"}}}}`), 0, false)
+		p.feed([]byte(`{"method":"session/update","params":{"update":{"sessionUpdate":"tool_call","toolCallId":"buffered-done","name":"write_file","status":"completed","args":{"path":"buffered-completion.txt"}}}}`), 0, false)
+		p.feed([]byte(acpFailureLine(prompt, -32602, "Session not found: "+old)), 0, false)
+	})
+	fresh := waitDeadACPReplacement(t, h, id, old)
+	wire := string(h.holders.acpInputs(fresh, "session/prompt")[0])
+	for _, want := range []string{"buffered reply survived", "write_file", "buffered-completion.txt"} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("post-ReplayDone evidence %q discarded before recovery: %s", want, wire)
+		}
+	}
+	finishDeadACPTurn(t, h, id, fresh, 0)
+}
+
+func TestACPDeadWorkerAfterNativeCompactionKeepsTask(t *testing.T) {
+	for _, rejoin := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rejoin=%v", rejoin), func(t *testing.T) {
+			h, got := workerRecoveryHarness(t, BackendAgy)
+			id, old := spawnHeldRecoveryWorker(t, h, BackendAgy, "workdir-write")
+			c := h.runner.conv(id)
+			const initial = "Implement the original worker assignment and verify the result."
+			const latest = "Preserve the existing public interface."
+			const evidence = "checkpoint before native compaction: completed the schema audit"
+			c.do(func() {
+				c.update(func(rec *Record) {
+					rec.InitialPrompt, rec.LatestInstruction = initial, latest
+				})
+				c.apply(wslive.Event{Kind: wslive.KindReply, Text: evidence, Final: true})
+				c.compactResume = true
+				// Native lifecycle success writes RingCompact and queues a restore;
+				// the original prompt's end dispatches the ordinary continuation.
+				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactStart}})
+				c.handle(Event{Live: &wslive.Event{Kind: wslive.KindCompact, Phase: wslive.CompactEnd}})
+			})
+			h.holders.out(old, `{"jsonrpc":"2.0","id":"`+agyPromptIDs(h, old)[0]+`","result":{"stopReason":"end_turn"}}`)
+			eventually(t, "continuation after native compaction", func() bool { return len(agyPromptIDs(h, old)) == 2 })
+			h.quiesce(id)
+			continuation := string(h.holders.acpInputs(old, "session/prompt")[1])
+			if !strings.Contains(continuation, "Continue the work that was pending.") || strings.Contains(continuation, initial) {
+				t.Fatalf("fixture must resume without repeating the original assignment: %s", continuation)
+			}
+			prompt := agyPromptIDs(h, old)[1]
+			if rejoin {
+				h.runner.Close()
+				h.holders.restart()
+				h.startAt("http://127.0.0.1:1")
+				eventually(t, "native continuation rejoined", func() bool {
+					ready := false
+					if c := h.runner.conv(id); c != nil {
+						c.do(func() { ready = !c.replaying && c.turn })
+					}
+					return ready
+				})
+			}
+			h.holders.out(old, acpFailureLine(prompt, -32602, "Session not found: "+old))
+			fresh := waitDeadACPReplacement(t, h, id, old)
+			var restored struct {
+				Prompt []struct{ Text string } `json:"prompt"`
+			}
+			if err := json.Unmarshal(h.holders.acpInputs(fresh, "session/prompt")[0], &restored); err != nil {
+				t.Fatal(err)
+			}
+			if len(restored.Prompt) != 1 {
+				t.Fatalf("restored prompt = %+v", restored)
+			}
+			wire := restored.Prompt[0].Text
+			for _, want := range []string{"<ws-restore", "<compaction-checkpoint", initial, latest, evidence} {
+				if !strings.Contains(wire, want) {
+					t.Errorf("native compaction recovery lost %q: %s", want, wire)
+				}
+			}
+			if len(got.list()) != 0 {
+				t.Fatal("native continuation recovery published an intermediate report")
+			}
+			finishDeadACPTurn(t, h, id, fresh, 0)
+			eventually(t, "one completed worker report", func() bool { return len(got.list()) == 1 })
+			if got.list()[0].Result.Status != TurnDone {
+				t.Fatalf("worker result = %+v", got.list()[0].Result)
+			}
+		})
+	}
+}
