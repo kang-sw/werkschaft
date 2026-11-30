@@ -111,6 +111,12 @@
   // resetSessionState starts the region, board, view and lead state over,
   // as a page load declares it.
   function resetSessionState() {
+    // bcol survives a fragment swap. End the pill before fetching, including
+    // on a failed swap; bootSession's wbForm rebuilds it from the new board.
+    if (window.wbPill) {
+      window.wbPill.pending = 0;
+      if (window.wbPill.off) window.wbPill.off();
+    }
     modeHash = ""; hiddenRegions = {}; treeRendered = entryRendered = panelRendered = null;
     [boardReleaseFrame, swapDotFrame].forEach(function (id) { if (id) cancelAnimationFrame(id); });
     [boardReleaseTimer, swapDotTimer, boardReturnTimer].forEach(clearTimeout);
