@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cf956fcda6cd3048
 sage-review-completeness-reviewed: cf956fcda6cd3048
+completed: 2026-12-01
 ---
 # In-memory playbook rendering in agent.spawn_playbook
 
@@ -92,8 +93,25 @@ Verify on w5090 with focused MCP and runner tests. Compare plain spawn schema an
 
 Assert both advertised schemas omit `context`. Exercise explicit `context` through real MCP `tools/call` and shipped host forwarding, including the existing `TestPlaybookRenderDelegateImplementerReservesPlanForTopLevelLead` in both namespaces, declared-variable reads, and the wsflow legacy free-text contract. The existing generic strictness tests (`TestPrecheckRefusesUnknownArgumentAndDumpsOnlyCalledTool`, `TestPrecheckLeavesValidCallsAndExemptionsAlone`) cover rejection and exemptions but do not pin hidden playbook context. Add coverage that preserves missing-required and unrelated unknown-argument refusal even on calls with hidden `context`.
 
+### Result (780e3931b) - 2026-12-01
+
+The dedicated `agent.spawn_playbook` tool renders for the routed destination harness in memory and binds the runner's single child credential. The existing plain spawn schema and behavior match `608146992e` across ws, wsflow, and the token forwarder. Explicit render still accepts hidden `context` in both namespaces, including through the shipped CLI.
+
+- Independent lite review covered both phases. `b696b3aa3` fixed its Critical finding by persisting the inline child's scope and lineage in the existing runner record and restoring both on cold start after key pruning. `677c3d6b2` carries the authenticated worker's launch-time allowlist through token rendering and pins exact missing-name and unknown-field diagnostics with hidden context.
+- On darwin/arm64, targeted race tests passed for MCP, the runner, and the hosted CLI after the fixes (`exec_grating-violin-harvest`). Coverage includes parser and admission refusals, role and lineage, direct and forwarded launch, destination routing and render parity, schema, and hidden context. The new schema measured 1,061 B on ws and wsflow lead and 1,105 B on the forwarding worker, within the 1,450 B cap. Both native and Windows-target vet passed.
+- Archived `v0.54.0` and `v0.54.1-canary.1` cold-start `Ensure` both refused the parented lead, delegate, and leaf credentials with their bytes intact. The candidate reopened each identity and the ordinary legacy delegate remained usable. This verifies the owner-approved T3 boundary (1998). The release process owns the `v0.55.0` version stamp.
+
 ### Phase 2: Shipped call sites and mirrors
 
 Depends on Phase 1. Use `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<size>]")` in eligible shipped guidance, including hosted explore once its standalone change lands. Sweep existing packaged render-then-hosted-spawn callers and shared guidance, applying the single-call flow to the usual case. Keep `lead-delegate` on `playbook.render` + `agent.spawn` for its explicit plan flow, with hidden runtime `context` carrying `plan_stem`. Keep `ticket-worker-elevated`'s `delegate-implementer` leaf launch on the same route per (1937). These excluded-stem launches are expected to be the only shipped hosted-spawn guidance retaining that route as primary. Guidance for a tier-less playbook passes an explicit `:<size>` per (1935). Preserve explicit render for excluded playbooks, native delegation and agentless wsflow, and the mixed-version fallback. Coordinate explore wording if its resource change lands later so it cannot restore a stale inline spawn example.
 
 Verify on w5090 with affected playbook, render, package, and wsflow mirror tests. Confirm that the shipped delegate flow can reserve the named plan and write it before spawning. Check the pre-feature dispatch path, including stale forwarding discovery, and confirm fallback is triggered only by a definitive pre-launch capability miss. Verify this separately from the cross-minor launcher and hello refusals and the T3 credential rollback check in Phase 1. Record lead calls and file-operation counts. An eligible launch takes one lead tool call instead of two to three, with zero additional render file operations.
+
+### Result (da73a44ffc) - 2026-12-01
+
+Shipped guidance in both packages uses discovery-gated inline launches for eligible playbooks, including the role-less `explore` already present on the track. Explicit render remains the route for plan-reserving stems, native delegation, agentless wsflow, and definitive capability misses. The follow-up `677c3d6b2` addressed the remaining review findings by covering hosted queue preparation, selecting reviewer exploration bindings by delegation surface, and retaining `cwd` in fallback. `c2cabf993` aligned the agent tool inventory assertions.
+
+- An eligible launch takes one lead tool call instead of two to three. Inline rendering adds zero temporary prompt, plan, marker, or credential persistence operations. The explicit path allocates and writes a temporary prompt, which plain spawn rereads, and can mint a separate render credential. The runner continues to persist the final system prompt and a single launch credential.
+- The archived pre-feature dispatch and the new forwarder passed definitive capability-miss probes. The stale-target test carries the size, prompt path, label, default read-only authority, and `cwd` through explicit render to the captured plain spawn request. Launcher cross-minor and daemon hello refusals passed separately. Both namespaces reserved the explicit named plan, and a hosted fixture wrote its brief before plain spawn and confirmed the launched instructions contained the path.
+- Manifest, mirror, embedded package drift, harness wording, skill contracts, and wsflow Python checks passed. The ws Python suite passed 186 tests with three skips after excluding its baseline-reproduced launcher fingerprint failure.
+- The full local `go test -tags=heavy -count=1 -timeout=30m ./...` run before review fixes passed MCP. Fifteen failures also reproduced at `608146992e` across the launcher inventory and pinned cutover tests, the runner harness-name scan, and dashboard frontend contracts. A macOS caffeinate test timed out under load and passed in isolation on both revisions. The affected race and package checks passed after the review fixes.
