@@ -4,6 +4,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 3ebd978cfad2df41
 sage-review-completeness-reviewed: 3ebd978cfad2df41
+completed: 2026-12-01
 ---
 
 # Shared ws/compact turn cut and mail barrier for leads and workers
@@ -415,3 +416,46 @@ Other inspected file sizes in bytes under `wsagent/` are
   harness-name scan, and Level 1 verification from the MCP runbook.
   Check the diff for unchanged wire and persisted schemas, and
   record the file-operation count and new helper/test file sizes.
+
+### Result (9b1f6c273) - 2026-12-01
+
+- A queued request holds mail, child reports and all inbox steer kinds. A
+  live self request can cut once when its tool batch finishes. External
+  adapters recheck the observed batch before sending their interrupt.
+  Werk decides at its producer boundary after every tool in the response,
+  including serialized siblings, and before the next model request.
+  Descendant requests retain natural turn-end handling and the independent
+  hard-cap policy.
+- Expected aborts preserve the native turn reason and the request's resume
+  setting. External rotation, native compaction and durable continuation
+  preserve one logical settlement. A durable cut records its queued handoff
+  in the existing held-result transaction and saves the completed handoff
+  before successor admission. A failed admission holds the result for retry
+  or reopen without replaying the old prompt.
+- The lite review findings were addressed in `5004102df`. `aa3b9faaa`
+  adds reopened held-input coverage and synchronizes the session config
+  read exposed by the race test.
+- T0. The compact tool arguments and result shape, MCP hello, tracker and
+  live event schemas, and persisted field and stage definitions are
+  unchanged. External reopen uses the existing worker restore path.
+  Reopening a durable cut uses the existing private record and the
+  queued/completed PendingCompaction stages. Cut ownership and boundary
+  stamps exist only in memory.
+- Added file operations by path inspection. Queue and boundary add zero.
+  Holding a cut reuses the durable result commit and successor admission
+  reuses the durable input commit. The completed durable checkpoint adds
+  one existing-store record commit, including its normal legacy projection
+  when configured. The boundary emits one diagnostic on an attempted cut.
+  The helper is 6,021 B and its test is 22,216 B. Oversized compaction and
+  runner event source files shrank by 333 B and 196 B respectively.
+- Local macOS ARM64 verification passed for scoped Level 1 lite coverage,
+  isolated stdio MCP smoke, targeted runner/mapper/MCP/live-state tests
+  including race coverage, native and Windows-targeted `go vet ./...`,
+  and `git diff --check`. All touched text is LF-only and the diff adds
+  zero CSS `:has(` selectors.
+- The untouched `f5a90979d6` baseline reproduces both the harness-name scan
+  failure in `plan_usage_token_matrix.go` and the intermittent child
+  restore-order failure from the broader race run. The unfiltered Level 1
+  lite job was stopped after 16 minutes with its MCP package still running.
+  The scoped Level 1 lite command completed successfully on the final
+  implementation.

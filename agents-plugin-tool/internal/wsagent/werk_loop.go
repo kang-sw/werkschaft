@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/execjob"
@@ -32,6 +33,8 @@ type werkLoop struct {
 	cmds            chan werk.Command
 	events          chan Event
 	mapper          *werkMapper
+	boundaries      compactBoundaryClock
+	cutRequested    atomic.Bool
 	lead            bool
 	ephemeral       bool
 	approvalMu      sync.Mutex
@@ -228,6 +231,7 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 			return withOpenAIAccountPin(tctx, id)
 		}
 	}
+	p.mapper.batches.waitForBatchEnd = true
 	p.mapper.restoreUsage(spec.restoredUsage)
 	if !spec.Ephemeral && spec.Lead != nil {
 		p.mapper.provider = spec.Provider
@@ -236,17 +240,18 @@ func startWerkLoopConfigured(ctx context.Context, spec StartSpec, endpoint werk.
 		}
 	}
 	cfg := werk.Config{
-		Ephemeral:    spec.Ephemeral,
-		Root:         spec.Root,
-		Cwd:          spec.workDir(),
-		Authority:    werk.Authority(spec.PermissionLevel),
-		Session:      spec.SessionID,
-		Model:        spec.Model,
-		Effort:       spec.Effort,
-		Instructions: instructions,
-		Endpoint:     endpoint,
+		Ephemeral:       spec.Ephemeral,
+		Root:            spec.Root,
+		Cwd:             spec.workDir(),
+		Authority:       werk.Authority(spec.PermissionLevel),
+		Session:         spec.SessionID,
+		Model:           spec.Model,
+		Effort:          spec.Effort,
+		Instructions:    instructions,
+		Endpoint:        endpoint,
 		SummarySecrets:  p.secrets,
 		Emit:            p.emit,
+		AfterToolBatch:  p.afterToolBatch,
 		WrapTurnContext: wrapTurn,
 	}
 	if !spec.Ephemeral {
@@ -352,6 +357,7 @@ func (p *werkLoop) recordExecLaunch(ctx context.Context, call execjob.ModelLaunc
 func (p *werkLoop) run(a *werk.Agent) {
 	defer close(p.done)
 	defer close(p.events)
+	defer p.boundaries.Add(1)
 	defer p.cancel()
 	defer func() {
 		if err := a.Close(); err != nil {
@@ -430,6 +436,7 @@ func (p *werkLoop) emit(line werk.Line) {
 			}
 		}
 	}
+	p.boundaries.observe(events, line.Replayed)
 	for _, event := range events {
 		p.deliver(event)
 	}

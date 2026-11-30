@@ -184,7 +184,7 @@ func (m *claudeMapper) streamEvent(raw json.RawMessage, now int64) []Event {
 	case "message_start", "content_block_start":
 		m.partial.Reset()
 		m.partialAt = 0
-		return nil
+		return []Event{{ModelContent: true}}
 	case "content_block_delta":
 		if ev.Delta.Type != "text_delta" || ev.Delta.Text == "" {
 			return nil

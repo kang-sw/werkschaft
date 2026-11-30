@@ -1759,7 +1759,7 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`z-index: 4;`,
 		`pointer-events: none;`,
 		`background: transparent;`,
-		`.rlist[data-companion-window] { padding-bottom: 28px; }`,
+		`scroll-padding-bottom: 0;`,
 		`flex: none; height: var(--companion-slot, 0px); overflow: hidden; pointer-events: none;`,
 	} {
 		if !strings.Contains(railText, want) {

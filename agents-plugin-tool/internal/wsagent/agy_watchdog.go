@@ -270,7 +270,7 @@ func (c *conv) armModelWait() {
 func (c *conv) activeModelWait() bool {
 	return c.rec.Backend == BackendAgy && c.modelWaitTimeout > 0 && c.turn &&
 		!c.replaying && !c.wrapHold && !c.compacting && !c.compactCommand &&
-		!c.compactInternalTurn && !c.interruptAsked
+		!c.compactInternalTurn && !c.interruptAsked && c.compactCut.issued == nil
 }
 
 func (c *conv) canWatchModelSilence() bool {

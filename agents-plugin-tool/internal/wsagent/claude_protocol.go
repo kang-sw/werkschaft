@@ -79,6 +79,7 @@ type claudeMapper struct {
 	// ends nothing.
 	states     bool
 	turnErr    string
+	turnReason string
 	background int
 	ended      bool
 	// levers are the lead's compaction lever calls (*__request_compaction)
@@ -221,11 +222,11 @@ type claudeLine struct {
 		Error     string          `json:"error"`
 		Response  json.RawMessage `json:"response"`
 	} `json:"response"`
-	RateLimit     *claudeRateLimit `json:"rate_limit_info"`
-	IsError       bool             `json:"is_error"`
-	Result        string           `json:"result"`
-	Errors        []string         `json:"errors"`
-	TerminalState string           `json:"terminal_reason"`
+	RateLimit                 *claudeRateLimit                 `json:"rate_limit_info"`
+	IsError                   bool                             `json:"is_error"`
+	Result                    string                           `json:"result"`
+	Errors                    []string                         `json:"errors"`
+	TerminalState             string                           `json:"terminal_reason"`
 	TotalCostUSD              *float64                         `json:"total_cost_usd"`
 	ModelUsage                map[string]claudeModelUsageEntry `json:"modelUsage"`
 	ModelUsageSinceLastResult map[string]claudeModelUsageEntry `json:"model_usage_since_last_result"`
