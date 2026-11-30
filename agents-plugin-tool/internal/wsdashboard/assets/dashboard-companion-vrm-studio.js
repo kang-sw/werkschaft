@@ -156,7 +156,9 @@
 
   function probeTypingCrown(THREE, avatarRoot, renderer, anchors, frame) {
     const width = 480, height = 240;
-    const camera = new THREE.PerspectiveCamera(frame.fov, frame.aspect, 0.05, 30);
+    const near = C.vrmOverlayMath?.CAMERA_NEAR ?? 0.35;
+    const far = C.vrmOverlayMath?.CAMERA_FAR ?? 12;
+    const camera = new THREE.PerspectiveCamera(frame.fov, frame.aspect, near, far);
     camera.position.set(anchors.centerX, frame.targetY, anchors.headZ + frame.dist);
     camera.lookAt(anchors.centerX, frame.targetY, anchors.headZ);
     const target = new THREE.WebGLRenderTarget(width, height);

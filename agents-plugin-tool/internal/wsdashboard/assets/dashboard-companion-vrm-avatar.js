@@ -29,6 +29,87 @@
     "leftUpperLeg", "rightUpperLeg", "leftLowerLeg", "rightLowerLeg",
     "leftFoot", "rightFoot", "leftToes", "rightToes"
   ];
+  const VRM_TEXTURE_SLOTS = Object.freeze([
+    "map", "shadeMultiplyTexture", "shadingShiftTexture",
+    "rimMultiplyTexture", "emissiveMap", "normalMap", "matcapTexture",
+    "roughnessMap", "metalnessMap"
+  ]);
+
+  // One-time load normalization for the docked rail companion stage:
+  // 1. Hide MToon back-face outline sub-materials (isOutline) so Three.js
+  //    projectObject skips their draw calls cleanly (avoids sub-pixel dot/speckle
+  //    collapse in the ~200-240px rail slot while preserving deepDispose).
+  // 2. Enable hardware MSAA alphaToCoverage on alpha-cutout (MASK) materials.
+  // 3. Normalize 2D textures once (anisotropy <= 4, WebGL2 linear mipmap minFilter).
+  function normalizeDockedVrmMaterials(THREE, root, renderer) {
+    const stats = { outlinesHidden: 0, alphaToCoverageEnabled: 0, texturesNormalized: 0 };
+    if (!root || typeof root.traverse !== "function") return stats;
+    const caps = renderer?.capabilities || null;
+    const isWebGL2 = !!caps?.isWebGL2;
+    const rawMaxAniso = typeof caps?.getMaxAnisotropy === "function" ? caps.getMaxAnisotropy() : 1;
+    const targetAniso = Math.min(4, Math.max(1, Number.isFinite(rawMaxAniso) ? rawMaxAniso : 1));
+    const mipFilter = THREE?.LinearMipmapLinearFilter;
+    const seenMats = new Set();
+    const seenTextures = new Set();
+
+    const processMat = mat => {
+      if (!mat || seenMats.has(mat)) return;
+      seenMats.add(mat);
+      if (mat.isOutline) {
+        if (mat.visible !== false) {
+          mat.visible = false;
+          stats.outlinesHidden++;
+        }
+        return;
+      }
+      if (!mat.transparent && Number.isFinite(mat.alphaTest) && mat.alphaTest > 0) {
+        if (!mat.alphaToCoverage) {
+          mat.alphaToCoverage = true;
+          mat.needsUpdate = true;
+          stats.alphaToCoverageEnabled++;
+        }
+      }
+      for (let i = 0; i < VRM_TEXTURE_SLOTS.length; i++) {
+        const tex = mat[VRM_TEXTURE_SLOTS[i]];
+        if (!tex || seenTextures.has(tex)) continue;
+        seenTextures.add(tex);
+        if (tex.isCompressedTexture || tex.isVideoTexture || tex.isRenderTargetTexture ||
+            tex.isDepthTexture || tex.isCubeTexture || tex.isData3DTexture || tex.isDataArrayTexture) {
+          continue;
+        }
+        let changed = false;
+        const curAniso = Number.isFinite(tex.anisotropy) ? tex.anisotropy : 1;
+        if (curAniso !== targetAniso) {
+          tex.anisotropy = targetAniso;
+          changed = true;
+        }
+        if (isWebGL2 && !tex.isDataTexture && mipFilter !== undefined) {
+          if (tex.minFilter !== mipFilter) {
+            tex.minFilter = mipFilter;
+            changed = true;
+          }
+          if (tex.generateMipmaps !== true) {
+            tex.generateMipmaps = true;
+            changed = true;
+          }
+        }
+        if (changed) {
+          tex.needsUpdate = true;
+          stats.texturesNormalized++;
+        }
+      }
+    };
+
+    root.traverse(obj => {
+      if (!obj || !obj.material) return;
+      if (Array.isArray(obj.material)) {
+        for (let i = 0; i < obj.material.length; i++) processMat(obj.material[i]);
+      } else {
+        processMat(obj.material);
+      }
+    });
+    return stats;
+  }
 
   // Relaxed lowered-arm bust stand with gentle chest/spine/shoulder breathing.
   // Normalized VRM 1.0 axes (+X character-left, +Y up, +Z forward):
@@ -175,6 +256,7 @@
     let phoneGaze = null;
     let keyboardReach = null, avatarSinkY = 0;
     let bustAnchors = null;
+    let materialStats = null;
     let cameraFraming = {
       headY: 1.45, chestY: 1.18, waistY: 0.98, topY: 1.72,
       centerX: 0, headZ: 0,
@@ -184,6 +266,7 @@
 
     function disposeVrmState() {
       bustAnchors = null;
+      materialStats = null;
       keyboardReach = null;
       setBustSink(0);
       phoneGaze = null;
@@ -345,6 +428,7 @@
 
       deps.disposeVrmOnly();
       loaded.scene.traverse(obj => { obj.frustumCulled = false; });
+      materialStats = normalizeDockedVrmMaterials(THREE, loaded.scene, S.renderer);
       vrmBasePos = { x: loaded.scene.position?.x || 0, y: loaded.scene.position?.y || 0, z: loaded.scene.position?.z || 0 };
       vrmBaseRot = { x: loaded.scene.rotation?.x || 0, y: loaded.scene.rotation?.y || 0, z: loaded.scene.rotation?.z || 0 };
       S.scene.add(loaded.scene);
@@ -679,6 +763,7 @@
         framing: { ...cameraFraming },
         fingerBoneCount,
         headroomCalibPending: calibFrames > 0,
+        materialStats: materialStats ? { ...materialStats } : null,
         headCrown: S.headCrown ? { local: S.headCrown.local.toArray(), source: S.headCrown.source, samples: S.headCrown.samples } : null
       })
     };
@@ -691,6 +776,7 @@
     EXTRA_VRMA_BONES,
     ZERO_EULER,
     computeStandTargets,
-    computeHeadCrown
+    computeHeadCrown,
+    normalizeDockedVrmMaterials
   };
 })(window.WsCompanion);

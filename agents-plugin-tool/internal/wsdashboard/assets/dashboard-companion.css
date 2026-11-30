@@ -409,7 +409,6 @@
 }
 .ws-companion-character[data-tip]:focus-visible::after { opacity: 1; }
 .ws-companion[data-dock="rail-slot"] .ws-companion-vrm-canvas-wrap {
-  filter: var(--companion-drop);
   pointer-events: none;
 }
 .ws-companion[data-dock="rail-slot"] .ws-dissolve-grid {
@@ -457,8 +456,8 @@
   position: absolute;
   left: calc(-1 * var(--vrm-slot-left, 0px));
   top: calc(-1 * var(--vrm-slot-top, 0px));
-  width: 100vw;
-  height: 100vh;
+  width: var(--vrm-canvas-w, 100vw);
+  height: var(--vrm-canvas-h, 100vh);
 }
 .ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="bleed"],
 .ws-companion-vrm-wrap[data-overlay="1"][data-render-mode="roam"] {
@@ -472,8 +471,8 @@
 .ws-companion-vrm-canvas {
   display: block;
   position: static;
-  width: 100%;
-  height: 100%;
+  width: var(--vrm-canvas-w, 100%);
+  height: var(--vrm-canvas-h, 100%);
   pointer-events: none;
 }
 .ws-companion-hit .ws-companion-vrm-canvas {
