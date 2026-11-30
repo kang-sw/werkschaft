@@ -34,6 +34,10 @@ func TestCompanionStageWindowBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	stageSyntheticVrmPack(t, paths.packs, "stage-fixture", "Rail Stage Fixture", true)
+	if err := os.WriteFile(filepath.Join(paths.packs, "stage-fixture", "model.vrm"),
+		buildSyntheticRig(true, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	f := startCompanionRailFixture(t, backend, false, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()

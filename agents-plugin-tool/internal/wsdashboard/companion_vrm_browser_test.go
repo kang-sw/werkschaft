@@ -725,6 +725,10 @@ func TestCompanionVrmStep4Phase1Browser(t *testing.T) {
 // VRMC_vrm (1.0) or VRM (0.x) metadata so @pixiv/three-vrm renders it cleanly
 // in WebGL2 without any third-party assets.
 func buildRenderableSyntheticVRM(vrm1 bool) []byte {
+	return buildSyntheticRig(vrm1, false)
+}
+
+func buildSyntheticRig(vrm1, spring bool) []byte {
 	var bin bytes.Buffer
 	type bv struct {
 		Buffer     int `json:"buffer"`
@@ -932,6 +936,14 @@ func buildRenderableSyntheticVRM(vrm1 bool) []byte {
 		addHandFingers("right", 12, -lSign)
 	}
 
+	if spring {
+		nodes[6].(map[string]any)["children"] = []int{19, len(nodes)}
+		nodes = append(nodes,
+			map[string]any{"name": "springBase", "translation": []float32{0, 0.02, 0}, "children": []int{len(nodes) + 1}},
+			map[string]any{"name": "springTip", "translation": []float32{0, 0.08, 0}},
+		)
+	}
+
 	gltf := map[string]any{
 		"asset":       map[string]any{"version": "2.0", "generator": "ws-synthetic-vrm-test"},
 		"scene":       0,
@@ -998,6 +1010,17 @@ func buildRenderableSyntheticVRM(vrm1 bool) []byte {
 				},
 			},
 		}
+		if spring {
+			gltf["extensionsUsed"] = []string{"VRMC_vrm", "VRMC_springBone"}
+			gltf["extensions"].(map[string]any)["VRMC_springBone"] = map[string]any{
+				"specVersion": "1.0",
+				"springs": []any{map[string]any{"joints": []any{
+					map[string]any{"node": len(nodes) - 2, "gravityPower": 0.3, "gravityDir": []int{0, -1, 0}},
+					map[string]any{"node": len(nodes) - 1},
+				}}},
+			}
+		}
+
 	} else {
 		var humanBones []any
 		for name, n := range boneIdx {

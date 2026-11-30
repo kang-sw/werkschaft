@@ -97,6 +97,9 @@ async function instrument(page, webgl = true, moduleAvailable = true) {
     if (!moduleAvailable) html = html.replace(/window\.wsCompanionStageWindow = "[^"]+";/, '');
     const needle = 'function swap(name, hash, html, still) {';
     assert.ok(html.includes(needle), 'shell is missing the rail swap entry point');
+    const adapter = 'function setScrollBounce(next) {';
+    assert.ok(html.includes(adapter), 'shell is missing the VRM scroll adapter');
+    html = html.replace(adapter, adapter + ' stageProbe.rig ??= () => [S.vrm, S.scrollBounceY];');
     await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
   });
 }
@@ -132,6 +135,80 @@ async function paused(page, reason) {
     [0, 0, draws], reason);
 }
 
+async function verifyInertia(page, list) {
+  const idle = () => page.waitForFunction(() => WsCompanion.debugStage()?.vrmTargetFps === 6);
+  const move = delta => list.evaluate((el, delta) => {
+    el.scrollTop += delta;
+    el.dispatchEvent(new Event('scroll'));
+  }, delta);
+  const settled = () => page.waitForFunction(() => stageProbe.rig()[1] === 0);
+  const readPulse = () => page.evaluate(() => {
+    const [vrm, bounce] = stageProbe.rig();
+    const { settings } = [...vrm.springBoneManager.joints][0];
+    return {
+      bounce, kick: stageProbe.kick,
+      authored: [settings.gravityPower, ...settings.gravityDir.toArray()],
+      fps: WsCompanion.debugStage().vrmTargetFps,
+    };
+  });
+  await idle();
+  await page.evaluate(() => {
+    const [vrm] = stageProbe.rig();
+    const { settings } = [...vrm.springBoneManager.joints][0];
+    const original = vrm.update;
+    stageProbe.kick = 0;
+    vrm.update = function (dt) {
+      const v = settings.gravityDir;
+      const kick = Math.hypot(v.x * settings.gravityPower, v.y * settings.gravityPower + 0.3, v.z * settings.gravityPower);
+      if (kick > 0.0001) stageProbe.kick = kick;
+      return original.call(this, dt);
+    };
+  });
+  await move(180);
+  await page.waitForFunction(() => stageProbe.rig()[1] < -0.001 && stageProbe.kick > 0.01);
+  const down = await readPulse();
+  assert.ok(down.bounce < 0 && down.bounce >= -0.012 && down.kick <= 0.234);
+  assert.deepEqual(down.authored, [0.3, 0, -1, 0]);
+  assert.equal(down.fps, 30);
+  await settled();
+  await idle();
+
+  await page.evaluate(() => {
+    const previous = document.getElementById('rlist');
+    const rail = previous.closest('[data-region="rail"]');
+    window.stageTestSwap('rail', 'stage-inertia-swap', rail.innerHTML + '<span hidden data-inertia-swap></span>', true);
+    if (previous === document.getElementById('rlist')) throw new Error('inertia fixture did not replace #rlist');
+    stageProbe.oldList = previous;
+  });
+  await list.evaluate(async el => {
+    await new Promise(requestAnimationFrame); // let the restored scroll offset land
+    el.dispatchEvent(new Event('scroll'));
+  });
+  await settled();
+  await page.evaluate(() => {
+    stageProbe.kick = 0;
+    stageProbe.oldList.dispatchEvent(new Event('scroll'));
+  });
+  await page.waitForTimeout(180);
+  assert.equal((await readPulse()).kick, 0, 'the retired #rlist listener is gone');
+  await move(-120);
+  await page.waitForFunction(() => stageProbe.rig()[1] > 0.001 && stageProbe.kick > 0.01);
+  const up = await readPulse();
+  assert.ok(up.bounce > 0 && up.bounce <= 0.012 && up.kick <= 0.234);
+  assert.deepEqual(up.authored, down.authored);
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await settled();
+  await page.evaluate(() => { stageProbe.kick = 0; });
+  await move(120);
+  await page.waitForTimeout(180);
+  const reduced = await readPulse();
+  assert.equal(reduced.bounce, 0);
+  assert.equal(reduced.kick, 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  console.log('VRM scroll inertia: scene-off signed bounce, gravity restoration, idle wake, swap rebinding and reduced motion verified');
+}
+
 (async () => {
   const browser = await chromium.launch({
     headless: true,
@@ -158,6 +235,9 @@ async function paused(page, reason) {
     assert.equal(await bay.count(), 0);
     assert.equal(await page.evaluate(() => stageProbe.contexts), 0);
     assert.equal(moduleRequests.length, 0);
+    await verifyInertia(page, list);
+    assert.equal(moduleRequests.length, 0, 'scene-off inertia never imports the bay renderer');
+    assert.equal(await page.evaluate(() => stageProbe.contexts), 0);
 
     await select(page, 'ocean', 'messenger');
     await page.waitForFunction(() => !window.WsCompanion?.debugStage?.());

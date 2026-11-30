@@ -94,6 +94,7 @@
       rawPose: "stand",
       rawGesture: null,
       activeBeatMeta: null,
+      scrollBounceY: 0,
       pendingBreakout: null,
       clipTriggerSeq: 0,
       gaze: { x: 0, y: 0 },
@@ -163,6 +164,8 @@
     }
 
     function disposeVrmOnly() {
+      setScrollBounce(0);
+      springSnapshots.length = 0;
       avatar.disposeVrmState();
       // Unparent the CI pin first so deepDispose never frees its GPU resources.
       S.badge?.detach();
@@ -207,9 +210,57 @@
       vp.resetScissorState();
     }
 
+    const springSnapshots = [];
+
+    function updateVrm(dt, kick) {
+      const joints = kick && S.vrm.springBoneManager?.joints;
+      if (!joints?.size) {
+        S.vrm.update(dt);
+        return;
+      }
+      let count = 0;
+      try {
+        for (const { settings } of joints) {
+          const { gravityPower, gravityDir } = settings;
+          const saved = springSnapshots[count] ?? (springSnapshots[count] = {});
+          count++;
+          saved.settings = settings;
+          saved.power = gravityPower;
+          saved.x = gravityDir.x;
+          saved.y = gravityDir.y;
+          saved.z = gravityDir.z;
+          // Add a bounded impulse to the authored gravity vector.
+          gravityDir.multiplyScalar(gravityPower);
+          gravityDir.y += kick;
+          gravityDir.z += kick * 0.35;
+          settings.gravityPower = gravityDir.length();
+          gravityDir.normalize();
+        }
+        S.vrm.update(dt);
+      } finally {
+        while (count) {
+          const saved = springSnapshots[--count];
+          saved.settings.gravityPower = saved.power;
+          saved.settings.gravityDir.set(saved.x, saved.y, saved.z);
+          saved.settings = null;
+        }
+      }
+    }
+
+    function setScrollBounce(next) {
+      if (next === S.scrollBounceY) return;
+      if (S.vrm?.scene) S.vrm.scene.position.y += next - S.scrollBounceY;
+      S.scrollBounceY = next || 0;
+    }
+
     function renderTick(dt, currentGaze, physics, extra) {
       if (S.disposed || S.paused || S.contextLost || !S.renderer || !S.scene || !S.camera || !S.vrm) return;
       const clampedDt = Math.min(Math.max(dt, 0.001), 0.1);
+      const velocity = extra?.railVelocity || 0;
+      const acceleration = extra?.railAcceleration || 0;
+      const kick = C.clamp(velocity * 0.12 + acceleration * 0.16, -0.22, 0.22);
+      // Pose, phone IK and LookAt evaluate against the rig's unshifted root.
+      setScrollBounce(0);
       const coState = avatar.updatePoseAndLook(clampedDt, currentGaze, physics, extra);
       const syncPhone = S.palmSampler && typeof S.coLead?.syncPhoneToHand === "function";
       const held = syncPhone && coState?.phoneHoldW > 0.01;
@@ -222,20 +273,22 @@
         // VRM.update transfers the posed normalized bones to the raw rig. LookAt
         // reads the raw head matrix, so flush it before evaluating the new target.
         look.autoUpdate = false;
-        try { S.vrm.update(clampedDt); } finally { look.autoUpdate = true; }
+        try { updateVrm(clampedDt, kick); } finally { look.autoUpdate = true; }
         rawHead.updateWorldMatrix(true, false);
         S.lookTarget.updateMatrixWorld(true);
         look.update(clampedDt);
         avatar.convergePhoneEyes(coState.phoneGazeW);
         look.applier?.expressions?.update();
       } else {
-        S.vrm.update(clampedDt);
+        updateVrm(clampedDt, kick);
       }
       exprCtrl.applyEyeSmile();
       if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
+      const bounce = C.clamp(-velocity * 0.008 - acceleration * 0.010, -0.012, 0.012);
+      setScrollBounce(bounce);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
       vp.renderFrame(R, bounds);
-      avatar.maybeCalibrateHeadroom(R, bounds);
+      if (!bounce) avatar.maybeCalibrateHeadroom(R, bounds);
       vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
       vp.renderDizzyFxOverlay(coState);
@@ -595,7 +648,7 @@
       getCharacterBounds: vp.getCharacterBounds,
       getHeadAnchor: vp.getHeadAnchor,
       getLaptopBounds: vp.getLaptopBounds,
-      pause() { S.paused = true; },
+      pause() { S.paused = true; setScrollBounce(0); },
       resume() { S.paused = false; },
       isContextLost() { return S.contextLost; },
       isClipOneShotActive() { return !!(clipRt?.isOneShotActive?.() || avatar.isVrmaOneShotActive()); },
