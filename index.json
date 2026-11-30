@@ -472,12 +472,12 @@
       "registered_at": "2026-11-30T06:37:10Z",
       "lease": {
         "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
+        "clone_id": "6b8c3f740994ed3b",
+        "track": "track/0.55",
         "phase": "active",
-        "touched_at": "2026-11-30T07:16:04Z",
+        "touched_at": "2026-11-30T16:43:11Z",
         "impl": {
-          "branch": "impl/develop/manor-quit-water"
+          "branch": "impl/track/0.55/manor-quit-water"
         }
       }
     },
