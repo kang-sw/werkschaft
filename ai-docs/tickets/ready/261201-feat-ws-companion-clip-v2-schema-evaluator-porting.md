@@ -241,6 +241,26 @@ Every live dashboard tick and Rig Studio preview tick evaluates the same pipelin
   - Go tests pass all golden conformance fixtures, pinned-open path-traversal checks, transitive-closure/cycle/fan-out checks, `If-Match` on-disk drift 409 checks, T0 downgrade-edit-return tests (v1 PUT/DELETE leaves `clips-v2/` bytes untouched; a v1-style `actions` rewrite keeps the `clips_v2` key byte-for-byte), cross-namespace key-collision 409s (v2 PUT, v1 PUT, and v1 `import-vrma`) and v2-wins load with a `ClipWarning`, and a same-ID install refusal test for a pack whose only authored content is `clips-v2/`.
   - `GOOS=windows go vet ./...` passes cleanly.
 
+### Result (688dc4899) - 2026-12-01
+
+- Added the pure Go v2.1 validator and shared corpus in `69c428bfe` with 102 standalone and 12 closure cases. The Go loader serves revision-pinned pack clips from `clips-v2/` and embeds the first shared asset, `std:hand/open`.
+- Added version-isolated GET/HEAD, PUT and DELETE routes, v2 metadata in `clips_v2`, cross-namespace collision checks, v2-first catalog and dependency resolution, and the same-ID install guard. PUT accepts `{clip?, entry}` with `If-Match`. Static library GET serves the same embedded bytes the closure loader validates.
+- Recorded T0 in release-compatibility scenario 33. A cold pack scan probes the new directory once and warm clip GETs serve memory. Legacy catalog rewrites preserve the raw `clips_v2` value and legacy clips remain recoverable after removal of a shadowing v2 clip.
+- Fixed all three lite review findings in `a17799c5e`. Writes validate dependency bytes covered by the published revision, preserve unchanged clip files during rollback, and restore the previous file mode when rolling back a changed clip. Added fault-injection and concurrent-writer coverage.
+- `go test ./internal/wsdashboard -run 'TestCompanion(Clip|Pack)' -count=1` and `GOOS=windows go vet ./...` passed. The full `go test ./internal/wsdashboard/... -count=1` run (`exec_reentry-sullen-decompose`) failed the following same 12 tests reproduced at the untouched base `423182235` (`exec_radiantly-pesticide-evict`). The lead accepted the base comparison for this phase.
+  - `TestBoardExportHandoffContracts`
+  - `TestCSSClassesDoNotCollideAcrossModules`
+  - `TestDesktopPathClickOpensMenuAndModifiedClickPreviews`
+  - `TestFilesExplorerInstances`
+  - `TestFreshSessionLoadClient`
+  - `TestGalleryLayoutModes`
+  - `TestGalleryModel`
+  - `TestLinkMenuOpensWithSystem`
+  - `TestOutsideLinkClickPath`
+  - `TestToolbarFloatingGeometry`
+  - `TestUserCommandClientSuites`
+  - `TestWideExplorerRouting`
+
 ### Phase 2: Shared `clip/v2` Compiler, Uniform Value Graph Evaluator, 5-Slot Layer Stack Mixer & `v1 -> v2` Adapter
 
 - **Goal**: Build the modular TypeScript `ws-companion-clip/v2` engine shared by live Dashboard and Rig Studio, passing the identical golden conformance corpus and providing deterministic O(log N) evaluation, dual-clock loops, 5-slot L0..L4(`L3a`/`L3b`/`L3c`) mixing, and lossless `v1 -> v2` adaptation.
