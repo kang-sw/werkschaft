@@ -224,15 +224,17 @@ type AgentConvHost interface {
 // AccountSlotConversation is an in-memory projection of one open hosted
 // conversation's current and queued account slot binding.
 type AccountSlotConversation struct {
-	ID                   string `json:"id"`
-	Backend              string `json:"backend"`
-	Root                 string `json:"root,omitempty"`
-	Label                string `json:"label,omitempty"`
-	Lead                 bool   `json:"lead,omitempty"`
-	Status               string `json:"status,omitempty"`
-	Process              bool   `json:"process,omitempty"`
-	AccountSlotID        string `json:"account_slot_id"`
-	PendingAccountSlotID string `json:"pending_account_slot,omitempty"`
+	ID                   string           `json:"id"`
+	Backend              string           `json:"backend"`
+	Root                 string           `json:"root,omitempty"`
+	Label                string           `json:"label,omitempty"`
+	Lead                 bool             `json:"lead,omitempty"`
+	Status               string           `json:"status,omitempty"`
+	Process              bool             `json:"process,omitempty"`
+	Hidden               bool             `json:"hidden,omitempty"`
+	Lifecycle            SessionLifecycle `json:"lifecycle,omitempty"`
+	AccountSlotID        string           `json:"account_slot_id"`
+	PendingAccountSlotID string           `json:"pending_account_slot,omitempty"`
 }
 
 // AccountSlotSwitchResult describes the outcome of queuing or applying an

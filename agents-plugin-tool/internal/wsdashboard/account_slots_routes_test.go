@@ -714,3 +714,37 @@ func TestAccountSlotsRenameAndSignInLabelRuneBound(t *testing.T) {
 		t.Fatalf("sign-in start 80 runes = %d %s (cmdCalled=%v)", w80.Code, w80.Body.String(), cmdCalled)
 	}
 }
+
+func TestAccountSlotConversationAdditiveT0JSONFields(t *testing.T) {
+	// Zero-value Hidden and Lifecycle omit from JSON for T0 backward compatibility.
+	minimal, err := json.Marshal(AccountSlotConversation{
+		ID:            "c-min",
+		Backend:       "codex",
+		AccountSlotID: "default",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(minimal), `"hidden"`) || strings.Contains(string(minimal), `"lifecycle"`) {
+		t.Fatalf("zero-value Hidden/Lifecycle must be omitted: %s", minimal)
+	}
+
+	full, err := json.Marshal(AccountSlotConversation{
+		ID:            "c-live",
+		Backend:       "claude",
+		Process:       true,
+		Hidden:        true,
+		Lifecycle:     SessionActiveOn,
+		AccountSlotID: "default",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded AccountSlotConversation
+	if err := json.Unmarshal(full, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.Hidden || decoded.Lifecycle != SessionActiveOn {
+		t.Fatalf("round-trip decoded = %+v, want Hidden=true Lifecycle=%q", decoded, SessionActiveOn)
+	}
+}

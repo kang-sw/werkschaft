@@ -901,3 +901,56 @@ test('agy multi-slot popover renders clickable slot pills, switches via the API,
   assert.equal(nodes(p2.el.querySelector('.up-hg'), '.up-sp').length, 2);
   p2.close();
 });
+
+test('sessions drawer defensively excludes inactive/hidden/processless sessions even with pending_account_slot, keeps minimal fixtures, and caps scroll height without :has()', async () => {
+  const at = Date.UTC(2026, 10, 30, 9, 0), reset5h = at + 3 * 3600000;
+  const env = environment(at, 'en');
+  env.set({
+    entries: [
+      { harness: 'codex', asOf: at, windows: [{ kind: 'five_hour', percent: 25, asOf: at, resetsAt: reset5h }] }
+    ]
+  });
+  const accountStatus = {
+    loopback_peer: true,
+    slots: {
+      codex: [
+        { id: 'default', harness: 'codex', label: 'Default', implicit: true, active: true },
+        { id: 'team-a', harness: 'codex', label: 'Team-A', config_dir: '/tmp/codex-team', active: false }
+      ],
+      claude: [
+        { id: 'default', harness: 'claude', label: 'Default', implicit: true, active: true }
+      ]
+    },
+    conversations: [
+      { id: 'live-full', backend: 'codex', label: 'Live Full', process: true, lifecycle: 'active', status: 'running', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'live-minimal', backend: 'codex', label: 'Minimal Mock', account_slot_id: 'default' },
+      { id: 'dead-hidden', backend: 'codex', label: 'Archived Lead', hidden: true, process: true, account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-archived', backend: 'codex', label: 'Archived Lifecycle', lifecycle: 'archived', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-waiting', backend: 'codex', label: 'Parked Child', lifecycle: 'child_waiting', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-asleep', backend: 'codex', label: 'Asleep Lead', lifecycle: 'asleep', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-noproc', backend: 'codex', label: 'No Process', process: false, status: 'idle', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-closed', backend: 'codex', label: 'Closed', status: 'closed', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-handed', backend: 'codex', label: 'Handed Off', status: 'handed_off', account_slot_id: 'default', pending_account_slot: 'team-a' },
+      { id: 'dead-single-slot-pending', backend: 'claude', label: 'Single-slot Dead', process: false, lifecycle: 'child_waiting', account_slot_id: 'default', pending_account_slot: 'work' }
+    ]
+  };
+  const baseFetch = env.window.fetch;
+  env.window.fetch = (url, options = {}) => url === '/api/account/status'
+    ? Promise.resolve({ ok: true, json: () => Promise.resolve(accountStatus) })
+    : baseFetch(url, options);
+
+  const mounted = env.window.WsUsage.mount(env.doc, env.top, { accountSwitcher: true }); await flush();
+  const pop = mounted.makePopover(() => {}, () => {}); pop.open(); await flush();
+
+  const hd = pop.el.querySelector('.up-sess-hd');
+  assert.ok(hd, 'expected sessions drawer toggle');
+  assert.ok(hd.textContent.includes('(2)'), 'only 2 eligible live sessions expected, got: ' + hd.textContent);
+  hd.emit('click');
+  const rowIds = nodes(pop.el, '.up-srow').map(r => r.attributes['data-conv-id']);
+  assert.deepEqual(rowIds, ['live-full', 'live-minimal']);
+  pop.close();
+
+  const css = fs.readFileSync(__dirname + '/assets/usage.css', 'utf8');
+  assert.match(css, /\.up-sess-body\s*\{[^}]*max-height:\s*240px;[^}]*overflow-y:\s*auto;/);
+  assert.ok(!css.includes(':has('), 'usage.css must never use :has()');
+});

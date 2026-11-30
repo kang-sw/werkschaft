@@ -50,6 +50,14 @@ type conv struct {
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
 	hidden    bool
+	// archivedAtStart is true when a hosted lead loaded hidden on daemon start
+	// and has not yet been unarchived/synced against the harness active slot.
+	// Guarded by mu.
+	archivedAtStart bool
+	// harnessSlotEpoch is the highest Runner.harnessSlotEpoch[backend] this
+	// conversation has observed or superseded via an explicit per-session slot
+	// action. Guarded by mu.
+	harnessSlotEpoch uint64
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool

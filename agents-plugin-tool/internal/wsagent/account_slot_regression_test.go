@@ -293,18 +293,18 @@ func TestCompactIdleRotateFailureEmitsSingleCompactFailed(t *testing.T) {
 	}
 }
 
-// TestAccountSlotParkUnparkRaces verifies Finding 2:
-// 1. Serialized parked persistAgentRecord vs unpark and concurrent fan-out
-//    never overwrites a newer agent.json with a stale parked snapshot.
-// 2. Concurrent park during QueueConversationAccountSlot,
-//    SwitchConversationAccountSlotNow, and QueueHarnessAccountSlot neither
-//    returns spurious errClosed nor silently drops the parked child.
+// TestAccountSlotParkUnparkRaces verifies parked-child account slot semantics:
+//  1. QueueHarnessAccountSlot performs ZERO disk writes to parked children's
+//     agent.json files, and unparking lazily adopts the latest switched slot
+//     safely under concurrent QueueHarnessAccountSlot calls (-race).
+//  2. Explicit per-session overrides (QueueConversationAccountSlot) survive
+//     park/unpark when no newer harness switch occurred, while a subsequent
+//     harness switch overrides on unpark (last write wins).
+//  3. Concurrent park during QueueConversationAccountSlot,
+//     SwitchConversationAccountSlotNow, and QueueHarnessAccountSlot never
+//     returns spurious errClosed or silently drops the child once woken.
 func TestAccountSlotParkUnparkRaces(t *testing.T) {
-	t.Run("serialized_parked_persist_vs_unpark_and_concurrent_fanout", func(t *testing.T) {
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var hooked atomic.Bool
-
+	t.Run("zero_disk_writes_for_parked_children_and_unpark_adopts_latest", func(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotBDir := filepath.Join(t.TempDir(), "slot-b")
 		if err := os.MkdirAll(slotADir, 0o700); err != nil {
@@ -319,14 +319,9 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 		h, _ := agentHarness(t, func(o *Options) {
 			o.ParkIdleChildren = true
 			o.AccountSlots = reg
-			o.beforeParkedAccountSlotWrite = func(string) {
-				if hooked.CompareAndSwap(false, true) {
-					close(entered)
-					<-release
-				}
-			}
 		})
-		a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
+		a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work-a", Tier: "small", Authority: "read-only"})
+		bID, bp := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work-b", Tier: "small", Authority: "read-only"})
 		backend := h.record(a).Backend
 		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: backend, Label: "A", ConfigDir: slotADir}); err != nil {
 			t.Fatal(err)
@@ -334,78 +329,123 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 		if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: backend, Label: "B", ConfigDir: slotBDir}); err != nil {
 			t.Fatal(err)
 		}
-		ap.reply("done 1")
-		eventually(t, "turn 1 settled", func() bool {
-			rec := h.record(a)
-			return rec.LastTurn != nil && !rec.TurnOpen
+		ap.reply("done a1")
+		bp.reply("done b1")
+		eventually(t, "turns settled", func() bool {
+			ra, rb := h.record(a), h.record(bID)
+			return ra.LastTurn != nil && !ra.TurnOpen && rb.LastTurn != nil && !rb.TurnOpen
 		})
 		h.asleep(a)
-		eventually(t, "child parked", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+		h.asleep(bID)
+		eventually(t, "both children parked", func() bool {
+			return h.runner.isParked(a) && !h.runner.residentConv(a) &&
+				h.runner.isParked(bID) && !h.runner.residentConv(bID)
+		})
 
-		// G1 starts QueueHarnessAccountSlot(slot-a) and pauses right before persistAgentRecord.
-		g1Done := make(chan error, 1)
+		// Snapshot parked agent.json files before harness slot switches.
+		aPath := recordPath(wsdashboard.SessionDir(h.dir, a))
+		bPath := recordPath(wsdashboard.SessionDir(h.dir, bID))
+		aRawBefore, err := os.ReadFile(aPath)
+		if err != nil {
+			t.Fatalf("read parked a agent.json: %v", err)
+		}
+		bRawBefore, err := os.ReadFile(bPath)
+		if err != nil {
+			t.Fatalf("read parked b agent.json: %v", err)
+		}
+		aStatBefore, err := os.Stat(aPath)
+		if err != nil {
+			t.Fatalf("stat parked a agent.json: %v", err)
+		}
+		bStatBefore, err := os.Stat(bPath)
+		if err != nil {
+			t.Fatalf("stat parked b agent.json: %v", err)
+		}
+
+		// Two harness slot switches must perform ZERO disk writes to parked children.
+		if _, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a"); err != nil {
+			t.Fatalf("QueueHarnessAccountSlot(slot-a): %v", err)
+		}
+		if _, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-b"); err != nil {
+			t.Fatalf("QueueHarnessAccountSlot(slot-b): %v", err)
+		}
+		aRawAfter, err := os.ReadFile(aPath)
+		if err != nil {
+			t.Fatalf("read parked a after fan-out: %v", err)
+		}
+		bRawAfter, err := os.ReadFile(bPath)
+		if err != nil {
+			t.Fatalf("read parked b after fan-out: %v", err)
+		}
+		aStatAfter, err := os.Stat(aPath)
+		if err != nil {
+			t.Fatalf("stat parked a after fan-out: %v", err)
+		}
+		bStatAfter, err := os.Stat(bPath)
+		if err != nil {
+			t.Fatalf("stat parked b after fan-out: %v", err)
+		}
+		if string(aRawAfter) != string(aRawBefore) || !aStatAfter.ModTime().Equal(aStatBefore.ModTime()) {
+			t.Fatalf("QueueHarnessAccountSlot wrote parked child a agent.json on disk")
+		}
+		if string(bRawAfter) != string(bRawBefore) || !bStatAfter.ModTime().Equal(bStatBefore.ModTime()) {
+			t.Fatalf("QueueHarnessAccountSlot wrote parked child b agent.json on disk")
+		}
+		if !h.runner.isParked(a) || !h.runner.isParked(bID) {
+			t.Fatalf("QueueHarnessAccountSlot must leave parked children parked")
+		}
+
+		// Unpark a concurrently with another fan-out; both memory and disk must
+		// converge on the winning slot with zero races.
+		var wg sync.WaitGroup
+		wg.Add(2)
+		var unparked *conv
+		var fanErr error
 		go func() {
-			_, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a")
-			g1Done <- err
+			defer wg.Done()
+			unparked = h.runner.unpark(a)
 		}()
-		select {
-		case <-entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("timed out waiting for beforeParkedAccountSlotWrite hook")
-		}
-
-		// While G1 holds r.parkedWrite[a], launch both unpark (G2) and a
-		// concurrent QueueHarnessAccountSlot(slot-b) (G3). Both MUST block
-		// until G1 finishes persisting slot-a.
-		g2Done := make(chan *conv, 1)
 		go func() {
-			g2Done <- h.runner.unpark(a)
+			defer wg.Done()
+			_, _, fanErr = h.runner.QueueHarnessAccountSlot(backend, "slot-b")
 		}()
-		g3Done := make(chan error, 1)
-		go func() {
-			_, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-b")
-			g3Done <- err
-		}()
-
-		select {
-		case <-g2Done:
-			t.Fatal("unpark proceeded before in-flight parked persistAgentRecord finished")
-		case <-g3Done:
-			t.Fatal("concurrent QueueHarnessAccountSlot proceeded before in-flight parked persistAgentRecord finished")
-		case <-time.After(60 * time.Millisecond):
+		wg.Wait()
+		if fanErr != nil {
+			t.Fatalf("concurrent QueueHarnessAccountSlot(slot-b): %v", fanErr)
 		}
-
-		// Release G1; G1 persists slot-a first, then G2 and G3 proceed in order.
-		close(release)
-		if err := <-g1Done; err != nil {
-			t.Fatalf("G1 QueueHarnessAccountSlot(slot-a): %v", err)
+		if unparked == nil {
+			t.Fatal("unpark(a) returned nil")
 		}
-		c := <-g2Done
-		if c == nil {
-			t.Fatal("G2 unpark returned nil")
-		}
-		if err := <-g3Done; err != nil {
-			t.Fatalf("G3 QueueHarnessAccountSlot(slot-b): %v", err)
-		}
-
-		// Memory and on-disk agent.json MUST both reflect slot-b (never clobbered by G1's slot-a).
-		if got := h.runner.conv(a).record().PendingAccountSlotID; got != "slot-b" {
-			t.Fatalf("memory PendingAccountSlotID = %q, want slot-b", got)
+		memRec := h.runner.conv(a).record()
+		if memRec.AccountSlotID != "slot-b" && memRec.PendingAccountSlotID != "slot-b" {
+			t.Fatalf("unparked a memory slot = (active=%q pending=%q), want slot-b", memRec.AccountSlotID, memRec.PendingAccountSlotID)
 		}
 		diskRec, err := readRecord(wsdashboard.SessionDir(h.dir, a))
 		if err != nil {
-			t.Fatalf("readRecord: %v", err)
+			t.Fatalf("readRecord(a): %v", err)
 		}
-		if diskRec.PendingAccountSlotID != "slot-b" {
-			t.Fatalf("disk PendingAccountSlotID = %q, want slot-b", diskRec.PendingAccountSlotID)
+		if diskRec.AccountSlotID != "slot-b" && diskRec.PendingAccountSlotID != "slot-b" {
+			t.Fatalf("unparked a disk slot = (active=%q pending=%q), want slot-b", diskRec.AccountSlotID, diskRec.PendingAccountSlotID)
+		}
+
+		// Child b is STILL parked and untouched on disk until woken.
+		bRawStill, err := os.ReadFile(bPath)
+		if err != nil {
+			t.Fatalf("read parked b: %v", err)
+		}
+		if string(bRawStill) != string(bRawBefore) || !h.runner.isParked(bID) {
+			t.Fatalf("child b should remain parked and untouched until woken")
+		}
+		if c := h.runner.unpark(bID); c == nil {
+			t.Fatal("unpark(b) returned nil")
+		}
+		bRec := h.runner.conv(bID).record()
+		if bRec.AccountSlotID != "slot-b" && bRec.PendingAccountSlotID != "slot-b" {
+			t.Fatalf("unparked b slot = (active=%q pending=%q), want slot-b", bRec.AccountSlotID, bRec.PendingAccountSlotID)
 		}
 	})
 
-	t.Run("parked_persist_serialized_against_unpark_mutation", func(t *testing.T) {
-		entered := make(chan struct{})
-		release := make(chan struct{})
-		var hooked atomic.Bool
-
+	t.Run("per_session_override_survives_park_unpark_until_newer_fanout", func(t *testing.T) {
 		slotADir := filepath.Join(t.TempDir(), "slot-a")
 		slotBDir := filepath.Join(t.TempDir(), "slot-b")
 		_ = os.MkdirAll(slotADir, 0o700)
@@ -416,12 +456,7 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 		h, _ := agentHarness(t, func(o *Options) {
 			o.ParkIdleChildren = true
 			o.AccountSlots = reg
-			o.beforeParkedAccountSlotWrite = func(string) {
-				if hooked.CompareAndSwap(false, true) {
-					close(entered)
-					<-release
-				}
-			}
+			o.heartbeat = 10 * time.Millisecond
 		})
 		a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "work", Tier: "small", Authority: "read-only"})
 		backend := h.record(a).Backend
@@ -435,38 +470,43 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 		h.asleep(a)
 		eventually(t, "child parked", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
 
-		g1Done := make(chan error, 1)
-		go func() {
-			_, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a")
-			g1Done <- err
-		}()
-		<-entered
-
-		g2Done := make(chan error, 1)
-		go func() {
-			_, err := h.runner.QueueConversationAccountSlot(a, "slot-b")
-			g2Done <- err
-		}()
-		select {
-		case <-g2Done:
-			t.Fatal("QueueConversationAccountSlot unparked and mutated before parked write finished")
-		case <-time.After(60 * time.Millisecond):
+		// Harness switch to slot-a while parked, then explicit per-session queue to slot-b.
+		if _, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a"); err != nil {
+			t.Fatalf("QueueHarnessAccountSlot(slot-a): %v", err)
 		}
-
-		close(release)
-		if err := <-g1Done; err != nil {
-			t.Fatalf("G1: %v", err)
+		if _, err := h.runner.QueueConversationAccountSlot(a, "slot-b"); err != nil {
+			t.Fatalf("QueueConversationAccountSlot(slot-b): %v", err)
 		}
-		if err := <-g2Done; err != nil {
-			t.Fatalf("G2: %v", err)
-		}
-
 		diskRec, err := readRecord(wsdashboard.SessionDir(h.dir, a))
 		if err != nil {
 			t.Fatalf("readRecord: %v", err)
 		}
 		if diskRec.PendingAccountSlotID != "slot-b" {
-			t.Fatalf("disk PendingAccountSlotID = %q, want slot-b (unpark mutation must not be clobbered)", diskRec.PendingAccountSlotID)
+			t.Fatalf("disk PendingAccountSlotID = %q, want slot-b", diskRec.PendingAccountSlotID)
+		}
+
+		// Wait for child to re-park, then unpark with NO new harness switch:
+		// explicit per-session slot-b must survive intact (not clobbered by older slot-a).
+		eventually(t, "child re-parked", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+		if c := h.runner.unpark(a); c == nil {
+			t.Fatal("unpark after explicit override returned nil")
+		}
+		if got := h.runner.conv(a).record().PendingAccountSlotID; got != "slot-b" {
+			t.Fatalf("explicit per-session slot clobbered across park/unpark: got %q, want slot-b", got)
+		}
+
+		// Re-park, then issue a NEWER harness switch to slot-a -> unpark adopts slot-a.
+		eventually(t, "child re-parked again", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+		if _, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a"); err != nil {
+			t.Fatalf("newer QueueHarnessAccountSlot(slot-a): %v", err)
+		}
+		if c := h.runner.unpark(a); c == nil {
+			t.Fatal("unpark after newer fan-out returned nil")
+		}
+		gotRec := h.runner.conv(a).record()
+		if gotRec.AccountSlotID != "slot-a" && gotRec.PendingAccountSlotID != "slot-a" {
+			t.Fatalf("unparked after newer fan-out = (active=%q pending=%q), want slot-a",
+				gotRec.AccountSlotID, gotRec.PendingAccountSlotID)
 		}
 	})
 
@@ -532,14 +572,241 @@ func TestAccountSlotParkUnparkRaces(t *testing.T) {
 			t.Fatalf("concurrent account-slot op failed: %v", err)
 		}
 
-		// Final fan-out must never silently drop the child regardless of park state.
+		// Final fan-out must never silently drop the child regardless of park state
+		// once woken.
 		if _, _, err := h.runner.QueueHarnessAccountSlot(backend, "slot-a"); err != nil {
 			t.Fatalf("final QueueHarnessAccountSlot: %v", err)
 		}
+		_ = h.runner.unpark(a)
 		gotRec := h.record(a)
 		if gotRec.AccountSlotID != "slot-a" && gotRec.PendingAccountSlotID != "slot-a" {
 			t.Fatalf("child silently dropped by fan-out: AccountSlotID=%q PendingAccountSlotID=%q",
 				gotRec.AccountSlotID, gotRec.PendingAccountSlotID)
 		}
 	})
+}
+
+// TestAccountSlotConversationsFiltering verifies Runner.AccountSlotConversations
+// returns only truly live/active non-archived sessions (running/live lead &
+// worker) and excludes asleep leads, archived leads, processless idle resident
+// workers, parked children, and closed sessions, while populating Hidden and
+// Lifecycle.
+func TestAccountSlotConversationsFiltering(t *testing.T) {
+	h, _ := agentHarness(t, func(o *Options) {
+		o.ParkIdleChildren = true
+		o.heartbeat = 10 * time.Millisecond
+	})
+	leadH := newLeadHarness(t)
+	leadH.start()
+
+	// 1. Live lead (process running) -> INCLUDED.
+	liveLead := leadH.lead(BackendClaude, LeadOptions{})
+	leadH.send(liveLead.ID, "hello")
+	liveHolder := leadH.holder(liveLead.ID)
+	leadH.holders.out(liveHolder, turnLines("sess-live", "u1", "done")...)
+	leadH.idle(liveLead.ID)
+
+	// 2. Asleep lead (never started / no process) -> EXCLUDED.
+	asleepLead := leadH.lead(BackendClaude, LeadOptions{})
+
+	// 3. Archived lead (Hidden=true) -> EXCLUDED.
+	archivedLead := leadH.lead(BackendClaude, LeadOptions{})
+	if _, err := leadH.runner.SetHidden(archivedLead.ID, true); err != nil {
+		t.Fatalf("SetHidden(archivedLead, true): %v", err)
+	}
+
+	// 4. Closed lead -> EXCLUDED.
+	closedLead := leadH.lead(BackendClaude, LeadOptions{})
+	if _, err := leadH.runner.CloseConversation(closedLead.ID); err != nil {
+		t.Fatalf("CloseConversation(closedLead): %v", err)
+	}
+
+	leadConvs := leadH.runner.AccountSlotConversations("")
+	if len(leadConvs) != 1 || leadConvs[0].ID != liveLead.ID {
+		t.Fatalf("lead AccountSlotConversations = %+v, want only liveLead %q", leadConvs, liveLead.ID)
+	}
+	if !leadConvs[0].Process || leadConvs[0].Hidden || leadConvs[0].Lifecycle != wsdashboard.SessionActiveOn {
+		t.Fatalf("liveLead projection = %+v, want Process=true Hidden=false Lifecycle=active", leadConvs[0])
+	}
+
+	// 5. Running worker -> INCLUDED; idle processless worker & parked child -> EXCLUDED.
+	liveWorker, liveProc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "live work", Tier: "small", Authority: "read-only"})
+	parkedWorker, parkedProc := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "park me", Tier: "small", Authority: "read-only"})
+	parkedProc.reply("done")
+	eventually(t, "parkedWorker settled", func() bool {
+		rec := h.record(parkedWorker)
+		return rec.LastTurn != nil && !rec.TurnOpen
+	})
+	h.asleep(parkedWorker)
+	eventually(t, "parkedWorker parked", func() bool {
+		return h.runner.isParked(parkedWorker) && !h.runner.residentConv(parkedWorker)
+	})
+
+	// Also create a resident processless waiting worker (unparked, idle, no process).
+	hNoPark, _ := agentHarness(t, func(o *Options) {
+		o.ParkIdleChildren = false
+	})
+	idleWorker, idleProc := hNoPark.agentRunning(hNoPark.leadCaller(), AgentSpawnRequest{Prompt: "idle work", Tier: "small", Authority: "read-only"})
+	idleProc.reply("done")
+	eventually(t, "idleWorker settled", func() bool {
+		rec := hNoPark.record(idleWorker)
+		return rec.LastTurn != nil && !rec.TurnOpen
+	})
+	hNoPark.asleep(idleWorker)
+	eventually(t, "idleWorker resident processless", func() bool {
+		st := hNoPark.state(idleWorker)
+		return hNoPark.runner.residentConv(idleWorker) && !st.Process && st.Lifecycle == wsdashboard.SessionChildWaiting
+	})
+
+	workerConvs := h.runner.AccountSlotConversations("")
+	if len(workerConvs) != 1 || workerConvs[0].ID != liveWorker {
+		t.Fatalf("worker AccountSlotConversations = %+v, want only liveWorker %q (excluding parked %q)",
+			workerConvs, liveWorker, parkedWorker)
+	}
+	if !workerConvs[0].Process || workerConvs[0].Status != StatusRunning || workerConvs[0].Hidden {
+		t.Fatalf("liveWorker projection = %+v, want Process=true Status=running Hidden=false", workerConvs[0])
+	}
+
+	if got := hNoPark.runner.AccountSlotConversations(""); len(got) != 0 {
+		t.Fatalf("resident processless idleWorker should be excluded, got %+v", got)
+	}
+
+	// Clean up running worker process before test exits.
+	liveProc.reply("done")
+	_ = asleepLead
+}
+
+// TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive verifies that
+// QueueHarnessAccountSlot skips archived leads with zero disk writes, and
+// SetHidden(false) lazily adopts the newer harness slot without launching a
+// process while preserving explicit per-session choices when no switch occurred.
+func TestArchivedLeadSkippedByFanoutAndSyncsOnUnarchive(t *testing.T) {
+	slotADir := filepath.Join(t.TempDir(), "claude-a")
+	slotBDir := filepath.Join(t.TempDir(), "claude-b")
+	_ = os.MkdirAll(slotADir, 0o700)
+	_ = os.MkdirAll(slotBDir, 0o700)
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	_, _ = reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: BackendClaude, Label: "A", ConfigDir: slotADir})
+	_, _ = reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: BackendClaude, Label: "B", ConfigDir: slotBDir})
+
+	h := newLeadHarness(t)
+	h.opts.AccountSlots = reg
+	h.start()
+
+	id := h.lead(BackendClaude, LeadOptions{}).ID
+	if _, err := h.runner.SetHidden(id, true); err != nil {
+		t.Fatalf("SetHidden(true): %v", err)
+	}
+	recPath := recordPath(wsdashboard.SessionDir(h.dir, id))
+	rawBefore, err := os.ReadFile(recPath)
+	if err != nil {
+		t.Fatalf("read archived lead agent.json: %v", err)
+	}
+	statBefore, err := os.Stat(recPath)
+	if err != nil {
+		t.Fatalf("stat archived lead agent.json: %v", err)
+	}
+
+	queued, skipped, err := h.runner.QueueHarnessAccountSlot(BackendClaude, "slot-b")
+	if err != nil {
+		t.Fatalf("QueueHarnessAccountSlot: %v", err)
+	}
+	if queued != 0 || skipped != 0 {
+		t.Fatalf("archived lead fan-out = (queued=%d skipped=%d), want (0, 0)", queued, skipped)
+	}
+	rawAfter, err := os.ReadFile(recPath)
+	if err != nil {
+		t.Fatalf("read archived lead after fan-out: %v", err)
+	}
+	statAfter, err := os.Stat(recPath)
+	if err != nil {
+		t.Fatalf("stat archived lead after fan-out: %v", err)
+	}
+	if string(rawAfter) != string(rawBefore) || !statAfter.ModTime().Equal(statBefore.ModTime()) {
+		t.Fatalf("QueueHarnessAccountSlot wrote archived lead agent.json on disk")
+	}
+
+	// Unarchiving adopts slot-b (bound directly since SessionID=="") and launches nothing.
+	st, err := h.runner.SetHidden(id, false)
+	if err != nil {
+		t.Fatalf("SetHidden(false): %v", err)
+	}
+	if st.Process {
+		t.Fatalf("SetHidden(false) must not launch a process")
+	}
+	rec := h.record(id)
+	if rec.AccountSlotID != "slot-b" || rec.PendingAccountSlotID != "" {
+		t.Fatalf("unarchived lead slot = (active=%q pending=%q), want (slot-b, empty)", rec.AccountSlotID, rec.PendingAccountSlotID)
+	}
+
+	// Explicit override archived and unarchived with no harness switch is preserved with zero writes.
+	if _, err := h.runner.SwitchConversationAccountSlotNow(id, "slot-a"); err != nil {
+		t.Fatalf("SwitchConversationAccountSlotNow(slot-a): %v", err)
+	}
+	if _, err := h.runner.SetHidden(id, true); err != nil {
+		t.Fatalf("re-archive: %v", err)
+	}
+	rawBefore2, _ := os.ReadFile(recPath)
+	statBefore2, _ := os.Stat(recPath)
+	if _, err := h.runner.SetHidden(id, false); err != nil {
+		t.Fatalf("re-unarchive: %v", err)
+	}
+	rawAfter2, _ := os.ReadFile(recPath)
+	statAfter2, _ := os.Stat(recPath)
+	if string(rawAfter2) != string(rawBefore2) || !statAfter2.ModTime().Equal(statBefore2.ModTime()) {
+		t.Fatalf("unarchive with no harness switch rewrote agent.json")
+	}
+	if got := h.record(id).AccountSlotID; got != "slot-a" {
+		t.Fatalf("explicit slot after unarchive = %q, want slot-a", got)
+	}
+}
+
+// TestColdParkedChildAdoptsActiveSlotOnUnpark verifies that a parked child
+// cold-loaded on daemon restart (loadParked) adopts the harness's active
+// account slot on unpark even when no QueueHarnessAccountSlot ran in the new
+// daemon process.
+func TestColdParkedChildAdoptsActiveSlotOnUnpark(t *testing.T) {
+	slotBDir := filepath.Join(t.TempDir(), "slot-b")
+	_ = os.MkdirAll(slotBDir, 0o700)
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+
+	h, _ := agentHarness(t, func(o *Options) {
+		o.ParkIdleChildren = true
+		o.AccountSlots = reg
+	})
+	a, ap := h.agentRunning(h.leadCaller(), AgentSpawnRequest{Prompt: "cold work", Tier: "small", Authority: "read-only"})
+	backend := h.record(a).Backend
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: backend, Label: "B", ConfigDir: slotBDir}); err != nil {
+		t.Fatal(err)
+	}
+	ap.reply("done 1")
+	eventually(t, "turn 1 settled", func() bool {
+		rec := h.record(a)
+		return rec.LastTurn != nil && !rec.TurnOpen
+	})
+	h.asleep(a)
+	eventually(t, "child parked", func() bool { return h.runner.isParked(a) && !h.runner.residentConv(a) })
+
+	// Switch active slot in registry and simulate daemon restart so child a is
+	// cold-loaded via loadParked (harnessSlotEpoch == 0, parkedCold[a] == true).
+	if err := reg.SetActive(backend, "slot-b"); err != nil {
+		t.Fatalf("SetActive: %v", err)
+	}
+	h.runner.Close()
+	h.start()
+	if !h.runner.isParked(a) {
+		t.Fatalf("expected child %s to be cold-parked after restart", a)
+	}
+
+	c := h.runner.unpark(a)
+	if c == nil {
+		t.Fatal("unpark after restart returned nil")
+	}
+	got := c.record()
+	if got.AccountSlotID != "slot-b" && got.PendingAccountSlotID != "slot-b" {
+		t.Fatalf("cold-parked child after unpark = (active=%q pending=%q), want slot-b",
+			got.AccountSlotID, got.PendingAccountSlotID)
+	}
 }

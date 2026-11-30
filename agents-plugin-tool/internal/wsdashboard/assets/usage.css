@@ -279,7 +279,7 @@ a.up-pill.fail:hover { background: color-mix(in srgb, var(--wb-fail) 24%, var(--
 .up-sess-hd .up-ic { width: 12px; height: 12px; color: var(--wb-muted-fg); transition: transform .14s; transform: rotate(-90deg); }
 .up-sess-hd[aria-expanded="true"] .up-ic { transform: none; }
 .up-sess-hd .up-sub { font-weight: 600; font-size: 10.5px; color: var(--wb-muted-fg); }
-.up-sess-body { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 3px; }
+.up-sess-body { padding: 0 8px 8px; display: flex; flex-direction: column; gap: 3px; max-height: 240px; overflow-y: auto; }
 .up-sess-empty { padding: 4px 6px; font-size: 11px; color: var(--wb-muted-fg); }
 .up-srow { display: flex; flex-direction: column; gap: 4px; padding: 5px 6px 6px; border-radius: 7px; }
 .up-srow:hover { background: var(--wb-wash); }

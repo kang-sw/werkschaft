@@ -352,8 +352,6 @@ type Options struct {
 	removeRetiredPiArchive func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
-	// beforeParkedAccountSlotWrite pauses parked account-slot persistence in tests.
-	beforeParkedAccountSlotWrite func(id string)
 }
 
 // Runner hosts the agent conversations of one dashboard daemon.
@@ -436,11 +434,22 @@ type Runner struct {
 	// channel per node while an expiry cascade is closing its tree, fencing
 	// concurrent spawns against publishing live children under an expiring
 	// ancestor. All under mu.
-	parked      map[string]bool
-	parkStop    map[string]func()
-	unparking   map[string]chan struct{}
-	parkedWrite map[string]chan struct{}
-	expiring    map[string]chan struct{}
+	parked    map[string]bool
+	parkStop  map[string]func()
+	unparking map[string]chan struct{}
+	expiring  map[string]chan struct{}
+	// slotEpoch/harnessSlotEpoch/harnessSlotTarget record the latest in-memory
+	// QueueHarnessAccountSlot broadcast per harness using a runner-wide
+	// monotonic epoch (avoiding cross-harness epoch aliasing across harness
+	// switches) so parked children and archived leads adopt it lazily on
+	// unpark/unarchive with zero bulk disk fan-out. parkedSlotEpoch records the
+	// epoch a parked child had already observed when parked; parkedCold marks
+	// cold-loaded parked records from daemon startup. All under mu.
+	slotEpoch         uint64
+	harnessSlotEpoch  map[string]uint64
+	harnessSlotTarget map[string]string
+	parkedSlotEpoch   map[string]uint64
+	parkedCold        map[string]bool
 	// convGen counts resident/parked incarnation transitions per reply-id under
 	// mu so expiry fences detect any unpark, re-park, or reopen since snapshot.
 	convGen map[string]uint64

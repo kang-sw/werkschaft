@@ -147,6 +147,10 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 }
 
 func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding) *conv {
+	return r.startConvWithEpoch(rec, seed, spawnPending, claimWidth, loaded, 0, false)
+}
+
+func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initEpoch uint64, hasInitEpoch bool) *conv {
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	c := &conv{
 		r:            r,
@@ -234,6 +238,9 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 			fmt.Fprintf(r.opts.Log, "agent %s: %s\n", rec.ReplyID, c.lastErr)
 		}
 		c.hidden = hidden
+		if loaded != nil && hidden {
+			c.archivedAtStart = true
+		}
 	}
 	c.live.wake = func() {
 		if slot := c.live.currentSlot(); slot != nil {
@@ -349,6 +356,11 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 		close(c.done)
 		return c
 	}
+	if hasInitEpoch {
+		c.harnessSlotEpoch = initEpoch
+	} else {
+		c.harnessSlotEpoch = r.harnessSlotEpoch[rec.Backend]
+	}
 	r.convs[rec.ReplyID] = c
 	if r.convGen == nil {
 		r.convGen = map[string]uint64{}
@@ -361,6 +373,8 @@ func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPend
 	delete(r.closed, rec.ReplyID)
 	delete(r.closedRows, rec.ReplyID)
 	delete(r.parked, rec.ReplyID)
+	delete(r.parkedSlotEpoch, rec.ReplyID)
+	delete(r.parkedCold, rec.ReplyID)
 	staleParkStop := r.parkStop[rec.ReplyID]
 	delete(r.parkStop, rec.ReplyID)
 	if claimWidth != nil {

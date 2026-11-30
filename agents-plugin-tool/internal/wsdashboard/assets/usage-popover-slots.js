@@ -122,6 +122,10 @@
     function eligibleConversations() {
       if (!accountData || !Array.isArray(accountData.conversations)) return [];
       return accountData.conversations.filter(function (c) {
+        if (!c || c.hidden === true) return false;
+        if (c.lifecycle === "archived" || c.lifecycle === "child_waiting" || c.lifecycle === "asleep") return false;
+        if (c.process === false) return false;
+        if (c.status === "closed" || c.status === "handed_off") return false;
         var list = slotsOf(c.backend);
         return list.length > 1 || !!c.pending_account_slot;
       });

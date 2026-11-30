@@ -49,6 +49,7 @@ func (c *conv) setHidden(hidden bool) error {
 			return fmt.Errorf("the session was not archived: %w", err)
 		}
 	} else {
+		c.syncHarnessAccountSlotOnUnarchive()
 		c.signalMail()
 		c.signalInbox()
 	}
