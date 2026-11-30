@@ -204,6 +204,13 @@ type conv struct {
 	compactAwaitTurn                                                                                               bool
 	compactHardSteered, compactHardHandled, compactHardAtStart                                                     bool
 	compactHardSteerID                                                                                             string
+	// Pre-hard worker milestone steer state (loop-owned, in-memory only):
+	// compactWorkerBand tracks the 1-based index of the highest granular
+	// milestone band already steered in this rotation segment; reset on
+	// compaction/rotation and disarmed when usage drops or thresholds rise.
+	compactWorkerBand      int
+	compactWorkerSteerID   string
+	compactWorkerSteerBand int
 	// Stage 2 hard-cap overflow: post-steer model-step boundaries seen since
 	// the first hard steer, whether a fresh post-steer usage update arrived
 	// before the next tool boundary, daemon-initiated interrupt vs cap abort

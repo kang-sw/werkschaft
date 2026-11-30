@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -11,6 +12,11 @@ import (
 	"sync/atomic"
 	"time"
 )
+
+// errCompactionSteerTurnSettled signals that an ACP compaction steer was
+// skipped because the mapper already settled the active prompt before the
+// runner drained a buffered ToolBoundary/usage event.
+var errCompactionSteerTurnSettled = errors.New("compaction steer skipped: ACP prompt already settled")
 
 // acp_process.go is the shared ACP agent process: the handshake, the
 // session request, prompts, and controls. What differs between ACP harnesses
@@ -278,7 +284,22 @@ func (p *acpProcess) sendPrompt(text, acknowledgedText string) error {
 func (p *acpProcess) Steer(text string) error { return p.Send(text) }
 
 func (p *acpProcess) steerCompaction(text string) (string, error) {
-	return "", p.sendPrompt(text, "")
+	id := p.newID(acpKindPrompt)
+	sid, active := p.m.beginCompactionSteer(id)
+	if sid == "" {
+		return "", fmt.Errorf("the %s session is not open", p.m.d.label())
+	}
+	if !active {
+		return "", errCompactionSteerTurnSettled
+	}
+	err := p.writeLine(map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/prompt", "params": map[string]any{
+		"sessionId": sid,
+		"prompt":    []any{map[string]any{"type": "text", "text": text}},
+	}})
+	if err != nil {
+		p.m.promptDropped(id)
+	}
+	return "", err
 }
 
 // ClearSteered is a no-op for ACP. Its acknowledgement is the prior prompt's
