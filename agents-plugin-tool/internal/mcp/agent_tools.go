@@ -34,6 +34,8 @@ type AgentHost interface {
 type AgentRunner interface {
 	AgentSpawn(wsagent.AgentCaller, wsagent.AgentSpawnRequest) (wsagent.AgentSpawnResult, error)
 	AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error)
+	AgentSpawnBatch(wsagent.AgentCaller, wsagent.AgentBatchRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentBatchResult, error)
+	AgentCollectionRelease(wsagent.AgentCaller, string) error
 	AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error)
 	AgentList(wsagent.AgentCaller) []wsagent.AgentChild
 	AgentTiers(wsagent.AgentCaller) (wsagent.AgentTiers, error)
@@ -44,7 +46,7 @@ type AgentRunner interface {
 
 func isAgentTool(name string) bool {
 	switch name {
-	case "agent.spawn", spawnPlaybookTool, "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.spawn", spawnPlaybookTool, spawnBatchTool, collectionReleaseTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return true
 	}
 	return false
@@ -82,6 +84,14 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	caller.PolicyKey = key
 	runner := s.agents
 	switch tool {
+	case spawnBatchTool:
+		return s.handleAgentBatch(ctx, id, key, caller, args)
+	case collectionReleaseTool:
+		collection, err := stringArg(tool, "id", args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		return agentReleaseResponse(id, collection, runner.AgentCollectionRelease(caller, collection))
 	case spawnPlaybookTool:
 		req, err := parseAgentPlaybookSpawn(args, false)
 		if err != nil {
@@ -90,7 +100,7 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 		res, err := runner.AgentSpawnPlaybook(caller, req, s.renderAgentPlaybook)
 		return agentPlaybookSpawnResponse(id, res, args, false, err)
 	case "agent.spawn":
-		req, err := agentSpawnRequest(args)
+		req, err := agentSpawnRequest(args, false)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -163,10 +173,20 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 		return toolTextResponse(id, "", fmt.Errorf("%s: unknown_session: session key not found", tool))
 	}
 	switch tool {
+	case spawnBatchTool:
+		return s.forwardAgentBatch(ctx, id, strings.TrimSpace(key), args)
+	case collectionReleaseTool:
+		collection, err := stringArg(tool, "id", args)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		var res map[string]string
+		err = agentRouteCapability(s.workerCall(ctx, collectionReleaseTool, map[string]string{"id": collection}, workerForwardTimeout, &res), "collection requires batch support")
+		return agentReleaseResponse(id, collection, err)
 	case spawnPlaybookTool:
 		return s.forwardAgentPlaybook(ctx, id, args)
 	case "agent.spawn":
-		req, err := agentSpawnRequest(args)
+		req, err := agentSpawnRequest(args, false)
 		if err != nil {
 			return toolTextResponse(id, "", err)
 		}
@@ -225,8 +245,13 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 
 // agentSpawnRequest reads agent.spawn's arguments. The runner checks
 // authority, tier, and the at-most-one pairs.
-func agentSpawnRequest(args map[string]any) (wsagent.AgentSpawnRequest, error) {
+func agentSpawnRequest(args map[string]any, item bool) (wsagent.AgentSpawnRequest, error) {
 	const tool = "agent.spawn"
+	if item {
+		if err := batchItemEnvelopeArg(args); err != nil {
+			return wsagent.AgentSpawnRequest{}, err
+		}
+	}
 	prompt, err := rawStringArg(tool, "prompt", args)
 	if err == nil && strings.TrimSpace(prompt) == "" {
 		err = fmt.Errorf("%s: prompt is required", tool)
@@ -448,7 +473,7 @@ func AgentCheckoutReleased(log io.Writer) func(from, id, checkout, reason string
 func agentToolDefinitions() []map[string]any {
 	key := stringProperty("Your ws session key.")
 	format := stringProperty(`"json" for structured output.`)
-	return []map[string]any{
+	return append([]map[string]any{
 		{
 			"name":        "agent.spawn",
 			"description": agentSpawnDescription(false),
@@ -508,7 +533,7 @@ func agentToolDefinitions() []map[string]any {
 				"required": []string{"session_key"},
 			},
 		},
-	}
+	}, agentBatchToolDefinitions(key)...)
 }
 
 func agentSpawnDescription(worker bool) string {

@@ -104,6 +104,20 @@ IDs, unique within the conversation so the user can cite any item:
   Pass an explicit `cwd` through to plain spawn. Keep the prompt, label, and
   authority, passing `read-only` explicitly if omitted. Surface other launch
   errors without retrying through plain spawn.
+- Use `{{.McpNamespace}}/agent.spawn_batch` when discovery advertises it and
+  several independent children can launch in one call. Use collection when
+  their output should arrive together. For children that need replies during
+  their first turn, use `any_mail` or set a timeout so questions can reach you
+  before the turn ends. Send collected mail with the child's spawn key.
+  An explicit worker-role render can mint a second key whose mail bypasses
+  collection.
+- If discovery omits batch, MCP returns `unknown tool: agent.spawn_batch`,
+  or the forwarder reports `agent.spawn_batch: unsupported operation on the current daemon`,
+  launch each plain item with `{{.McpNamespace}}/agent.spawn` and each playbook
+  item with the bundled launch or explicit render fallback above. This
+  delivers each child's output separately. Preserve successful siblings
+  from a partial result. If the call loses its response, reconcile launched
+  children before retrying an item to avoid duplicate launches.
 <!-- ws:hosted-only:end -->
 - Explicit render for native delegation, excluded playbooks, or the hosted
   fallback → `{{.McpNamespace}}/playbook.render` with the lead

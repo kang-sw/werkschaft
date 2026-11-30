@@ -26,6 +26,7 @@ func (r *Runner) Close() {
 		}
 		close(r.quit)
 		r.mu.Unlock()
+		r.stopCollections()
 		for _, stop := range stops {
 			stop()
 		}

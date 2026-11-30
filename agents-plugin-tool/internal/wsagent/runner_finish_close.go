@@ -1,0 +1,31 @@
+package wsagent
+
+// finishClose is the rest of a close, once the conversation is marked
+// closed. It runs in the loop.
+func (c *conv) finishClose() {
+	c.stopQuotaTimer()
+	c.syncHost(false)
+	c.stopProcess("")
+	if len(c.rec.Mail) > 0 || len(c.rec.Reports) > 0 {
+		c.parkedReports = 0
+		c.update(func(rec *Record) { rec.Mail, rec.Reports = nil, nil })
+	}
+	c.heldSenders = nil
+	c.r.revokeToken(c.rec.ReplyID)
+	c.collectionClosed()
+	c.hold(nil)
+	c.dropHeld()
+	c.live.setAdapter("")
+	c.writeRegistration()
+	if c.rec.TurnOpen {
+		c.update(func(rec *Record) {
+			finishActiveTurn(rec, c.r.opts.Now().UnixMilli())
+			rec.TurnOpen = false
+		})
+	}
+	c.signalSettled()
+	c.watched()
+	if c.rec.CompanionRole != "" && c.r.opts.OnCompanionClose != nil {
+		c.r.opts.OnCompanionClose(c.rec.CompanionRole, c.rec.ReplyID, c.rec.WSKey, "close")
+	}
+}

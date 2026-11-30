@@ -86,6 +86,10 @@ type agentPlaybookLaunch struct {
 
 // AgentSpawnPlaybook starts a child using the same admission and launch as plain spawn.
 func (r *Runner) AgentSpawnPlaybook(caller AgentCaller, req AgentPlaybookSpawnRequest, render AgentPlaybookRenderer) (AgentSpawnResult, error) {
+	return r.agentSpawnPlaybook(caller, req, render, nil)
+}
+
+func (r *Runner) agentSpawnPlaybook(caller AgentCaller, req AgentPlaybookSpawnRequest, render AgentPlaybookRenderer, member *collectionMember) (AgentSpawnResult, error) {
 	ref, err := req.Validate()
 	if err != nil {
 		return AgentSpawnResult{}, err
@@ -98,5 +102,5 @@ func (r *Runner) AgentSpawnPlaybook(caller AgentCaller, req AgentPlaybookSpawnRe
 	}
 	return r.agentSpawn(caller, AgentSpawnRequest{
 		Prompt: req.Prompt, Authority: req.Authority, Cwd: req.Cwd, Worktree: req.Worktree, Label: req.Label,
-	}, &agentPlaybookLaunch{ref: ref, render: render})
+	}, &agentPlaybookLaunch{ref: ref, render: render}, member)
 }

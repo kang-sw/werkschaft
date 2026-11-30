@@ -862,6 +862,28 @@ type agentTokenRequest struct {
 
 // serveAgentToken serves a token holder's agent.* op (serveToken).
 func (r *Runner) serveAgentToken(w http.ResponseWriter, req *http.Request, caller *conv, op, allowedTools string) {
+	if op == AgentSpawnBatchTool {
+		var body AgentBatchRequest
+		if !decode(w, req, &body) {
+			return
+		}
+		ac := r.holderCaller(caller.record())
+		ac.AllowedTools = allowedTools
+		res, err := r.AgentSpawnBatch(ac, body, nil)
+		writeAnswer(w, http.StatusCreated, res, err)
+		return
+	}
+	if op == AgentCollectionReleaseTool {
+		var body struct {
+			ID string `json:"id"`
+		}
+		if !decode(w, req, &body) {
+			return
+		}
+		err := r.AgentCollectionRelease(r.holderCaller(caller.record()), body.ID)
+		writeAnswer(w, http.StatusOK, map[string]string{"id": body.ID}, err)
+		return
+	}
 	if op == AgentSpawnPlaybookTool {
 		var body AgentPlaybookSpawnRequest
 		if !decode(w, req, &body) {
