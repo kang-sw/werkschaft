@@ -300,7 +300,7 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
       c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
       h.run(source('dashboard-composer-input'));
       const delivery = source('dashboard-composer-delivery');
-      h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+      h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
       c.cancelEntry('held-1', () => assert.fail('stale cancel ran failed UI'));
       const req = h.requests[0]; assert.equal(req.url, '/s/s1/cancel');
       const body = deferred();
@@ -317,13 +317,26 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
   }
 });
 
+test('cold page boot starts cancel restores ready and restores an immediate successful cancel', async () => {
+  const h = harness(), c = h.ctx, restored = [];
+  c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  assert.equal(c.cancelRestoreBooted, true);
+  c.cancelEntry('held', () => assert.fail('unexpected refusal'));
+  h.requests[0].resolve(response({ text: 'cold boot restore' })); await tick();
+  assert.equal(restored[0][0].text, 'cold boot restore');
+});
+
 test('cancel started after reset and resolved before destination boot restores on origin return', async () => {
   const h = harness(), c = h.ctx, restored = [];
   c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   h.boot('s1'); h.reset();
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -352,7 +365,7 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   c.grow = () => {};
   h.run(source('dashboard-composer-restore'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
   h.requests[0].resolve(response({ text: 'A cancelled', images: ['a.png'],
@@ -392,7 +405,7 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   c.saveDraft = () => outgoing.promise;
   c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
   c.root.setAttribute('data-kind', 'session');
@@ -430,12 +443,13 @@ test('aborted pre-reset swap restores A cancel queue before reload', async () =>
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   c.saveDraft = () => outgoing.promise;
   c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
   c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
   c.window.history = c.history = { state: null, replaceState: () => {} };
-  c.location = { replace: () => {}, reload: () => {} }; c.shPost = () => {};
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
   c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
   c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
   const swap = source('dashboard-session-swap');
@@ -445,7 +459,36 @@ test('aborted pre-reset swap restores A cancel queue before reload', async () =>
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
   c.swapSession({ rid: '' }); await tick();
   assert.equal(restored.length, 1); assert.equal(restored[0][0].text, 'cancelled A');
+  assert.equal(reloads, 0);
+  outgoing.resolve(); await tick();
+  assert.equal(reloads, 1);
   assert.equal(c.rid, 's1');
+});
+
+test('post-reset empty-rid cancel keeps the reset restore gate closed before reload', async () => {
+  const h = harness(), c = h.ctx, outgoing = deferred();
+  c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
+  c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = () => {};
+  h.run(source('dashboard-composer-input'));
+  const delivery = source('dashboard-composer-delivery');
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
+  c.saveDraft = () => outgoing.promise;
+  c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live'; c.root.setAttribute('data-kind', 'session');
+  c.window.WsShell = { src: m => m.path }; c.window.fetch = c.fetch;
+  c.window.history = c.history = { state: null, replaceState: () => {} };
+  let reloads = 0;
+  c.location = { replace: () => {}, reload: () => { reloads++; } }; c.shPost = () => {};
+  c.swapGen = 0; c.swapping = false; c.agClearLoading = () => {};
+  c.wsSaveSessionView = () => {}; c.sessionCurrent = () => () => true; c.sessionAbort = () => null;
+  c.resetSession = () => h.reset();
+  const swap = source('dashboard-session-swap');
+  h.run(swap.slice(swap.indexOf('  var swapGen'), swap.indexOf('  // swapCapable')) + '\n' + extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
+  outgoing.resolve(); await tick();
+  assert.equal(c.swapReset, true);
+  c.swapSession({ rid: '' }); await tick();
+  assert.equal(c.cancelRestoreBooted, false);
+  assert.equal(reloads, 1);
 });
 
 test('successful cancel after destination boot waits for the origin boot', async () => {
@@ -454,7 +497,7 @@ test('successful cancel after destination boot waits for the origin boot', async
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   h.boot('s1'); c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = 'B draft'; c.imgs = [{ ref: 'b.png', n: 1 }];
   h.boot('s2'); await tick();
@@ -481,7 +524,7 @@ test('pre-boot cancel while re-booting the same session waits for its draft and 
   h.run(source('dashboard-composer-input'));
   h.run(source('dashboard-composer-restore'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = ''; c.draftReady = null;
@@ -500,7 +543,7 @@ test('cancel restore runs when draft readiness rejects without an unhandled reje
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
@@ -519,7 +562,7 @@ test('current-session cancel still restores held content and focuses the compose
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
   const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  // outboxSync')));
+  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  // outboxSync')));
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'recover me' })); await tick();
   assert.equal(restored[0][0].text, 'recover me'); assert.equal(focuses, 1); assert.equal(c.notices, 1);
