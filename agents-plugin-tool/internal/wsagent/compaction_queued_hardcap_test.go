@@ -23,15 +23,18 @@ func noSteerWorker(reg *BackendRegistration) {
 	noNativeWorkerCompaction(reg)
 }
 
-func TestQueuedCompactReasonTellsCallerToEndTurn(t *testing.T) {
-	h, id, _ := wsWorkerHarness(t)
+func TestQueuedCompactReasonTellsCallerToWaitForToolBatch(t *testing.T) {
+	h := nativeCompactionHarness(t)
+	id, holder := h.runLead("work")
+	h.holders.out(holder, initLine("lead", "auto"))
+	h.sync(id, holder)
 	key := h.record(id).WSKey
 	res := h.runner.Compact(key, "", nil)
-	if res.Status != "queued" || !strings.Contains(res.Reason, "end your turn now") {
-		t.Fatalf("queued self-compaction must tell the caller to end its turn: %+v", res)
+	if res.Status != "queued" || !strings.Contains(res.Reason, "current tool batch") {
+		t.Fatalf("queued self-compaction must tell the caller it waits for the current tool batch: %+v", res)
 	}
 	again := h.runner.Compact(key, "", nil)
-	if again.Status != "queued" || !strings.Contains(again.Reason, "already pending") || !strings.Contains(again.Reason, "end your turn now") {
+	if again.Status != "queued" || !strings.Contains(again.Reason, "already pending") || !strings.Contains(again.Reason, "current tool batch") {
 		t.Fatalf("repeat call must repeat the instruction: %+v", again)
 	}
 }
@@ -45,6 +48,7 @@ func TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce(t *
 	}
 	bt := newBatchTracker("t")
 	c.do(func() {
+		c.compactPending.selfQueued = false
 		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
 		// Below hard: nothing fires.
 		c.handle(hardUsage(150_000, 320_000))
@@ -119,6 +123,7 @@ func TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts(t *testing.T) 
 	}
 	bt := newBatchTracker("t")
 	c.do(func() {
+		c.compactPending.selfQueued = false
 		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
 		c.handle(hardUsage(220_000, 320_000))
 		if c.compactHardSteered {
@@ -166,6 +171,7 @@ func TestQueuedCompactPromptTurnEndNeitherSteersNorInterrupts(t *testing.T) {
 	}
 	bt := newBatchTracker("t")
 	c.do(func() {
+		c.compactPending.selfQueued = false
 		c.compactHard = wsconfig.Threshold{Tokens: 200_000}
 		c.handle(hardUsage(150_000, 320_000))
 	})

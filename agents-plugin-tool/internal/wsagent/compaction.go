@@ -184,6 +184,7 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 }
 
 type compactRequest struct {
+	selfQueued         bool
 	resume             bool
 	internal           bool
 	auto               bool
@@ -345,7 +346,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			}
 		}
 		if dest.compactPending != nil || dest.compacting || dest.compactCommand {
-			out = CompactResult{"queued", "compaction already pending" + compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "compaction already pending" + dest.compactQueuedGuidance(dest == own)}
 			return
 		}
 		if lead != nil && !lead.Empty() {
@@ -364,6 +365,7 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			}
 		}
 		req := &compactRequest{
+			selfQueued:  dest == own && dest.turn,
 			resume:      again,
 			internal:    internal,
 			auto:        dest.compactStage1Active && dest.compactStage1Auto,
@@ -371,13 +373,13 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 			triggerPath: triggerPath,
 			lead:        lead,
 		}
-		dest.compactPending = req
+		dest.compactPending, dest.compactCutResume = req, false
 		dest.publishCompaction(false)
 		usesRotation := (lead != nil && !lead.Empty()) || (wsWorker && !dest.canNativeCompact())
 		if usesRotation {
-			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "ws-managed compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		} else {
-			out = CompactResult{"queued", "native compaction waits for the idle boundary" + compactQueuedGuidance(dest == own)}
+			out = CompactResult{"queued", "native compaction waits for the idle boundary" + dest.compactQueuedGuidance(dest == own)}
 		}
 		dest.kick()
 		if req.err != nil {
@@ -387,17 +389,6 @@ func (r *Runner) CompactWithSummary(callerKey, target string, resume *bool, lead
 		}
 	})
 	return out
-}
-
-// compactQueuedGuidance tells a caller that queued compaction runs only once
-// the target's turn ends. A session compacting itself mid-turn must therefore
-// stop calling tools; one that keeps working is steered or interrupted once
-// usage passes the hard cap.
-func compactQueuedGuidance(self bool) string {
-	if self {
-		return ". Stop calling tools and end your turn now: compaction runs only after this turn ends, and a turn that keeps running past the hard cap is steered or interrupted"
-	}
-	return ". It runs once the target's current turn ends"
 }
 
 func (r *Runner) compactDescendant(own, child Record) bool {
@@ -1410,7 +1401,7 @@ func (c *conv) resetHardOverflow() {
 func (c *conv) escalateHardOverflow() {
 	if !c.turn || c.proc == nil || c.quitting || c.replaying || c.wrapHold || c.closed || c.hidden ||
 		c.compacting || c.compactCommand || (c.compactPending != nil && !c.compactQueuedForIdle()) || c.compactInternalTurn ||
-		c.compactHardInterrupt || c.compactHardAbort || c.compactNoShrink >= compactNoShrinkCap ||
+		c.compactInterruptOwned() || c.compactNoShrink >= compactNoShrinkCap ||
 		c.caps != nil && !c.caps.Allows(ItemInterrupt) {
 		return
 	}
@@ -1822,7 +1813,7 @@ func (c *conv) allowsCompactionSteer() bool {
 func (c *conv) canSteerCompaction() bool {
 	return c.turn && c.proc != nil && !c.quitting && !c.replaying && !c.wrapHold && !c.closed && !c.hidden &&
 		!c.compacting && !c.compactCommand && (c.compactPending == nil || c.compactQueuedForIdle()) && !c.compactHardHandled && !c.compactHardIssued &&
-		c.allowsCompactionSteer() &&
+		c.compactCut.issued == nil && c.allowsCompactionSteer() &&
 		// A turn that outlived its checkout's release gets no guidance.
 		c.released() == ""
 }

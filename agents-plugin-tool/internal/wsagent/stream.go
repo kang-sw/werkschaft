@@ -91,8 +91,9 @@ type streamProcess struct {
 
 	// feedMu serializes feed and finish, so events is never closed under a
 	// send; a send blocked on a full channel ends when closing closes.
-	feedMu   sync.Mutex
-	finished bool
+	feedMu     sync.Mutex
+	finished   bool
+	boundaries compactBoundaryClock
 
 	writeMu sync.Mutex
 	ctlMu   sync.Mutex
@@ -300,6 +301,7 @@ func (p *streamProcess) feed(line []byte, seq uint64, replay bool) {
 	} else {
 		evs = p.mapper.mapLine(line, replies)
 	}
+	p.boundaries.observe(evs, replay)
 	for _, ev := range evs {
 		if ev.Fatal != nil && !replay {
 			p.child.kill()
@@ -346,6 +348,7 @@ func (p *streamProcess) finish(err error) {
 		return
 	}
 	p.finished = true
+	p.boundaries.Add(1)
 	close(p.exited)
 	p.closeAudit()
 	select {
@@ -602,7 +605,9 @@ func (t *batchTracker) addCall(group, id, name, args string, inBytes int, now in
 		t.batch = &toolBatch{group: group, seq: t.seq, startedAt: now}
 	}
 	t.batch.calls = append(t.batch.calls, &toolCall{id: id, name: name, args: args, startedAt: now, inBytes: max(inBytes, 0)})
-	return append(out, t.event())
+	ev := t.event()
+	ev.toolStarted = true
+	return append(out, ev)
 }
 
 // setUsage replaces the current message's usage, never adds it: Claude may

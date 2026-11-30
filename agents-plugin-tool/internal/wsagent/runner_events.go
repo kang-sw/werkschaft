@@ -103,7 +103,7 @@ func (c *conv) handle(ev Event) {
 				c.kickInput()
 			}
 		}
-		if !quiet && ev.ToolBoundary {
+		if !quiet && ev.ToolBoundary && !ev.boundary.stale() && !c.cutAtToolBoundary(ev) {
 			c.escalateHardOverflow()
 			c.steerCompaction(true)
 		}
@@ -168,7 +168,7 @@ func (c *conv) handle(ev Event) {
 			}
 			c.disarmModelWait()
 			// Every turn end lifts an earlier hold; a lever turn arms anew.
-			c.holdForLever(ev.CompactRequested && !c.interruptAsked)
+			c.holdForLever(ev.CompactRequested && !c.interruptAsked && c.compactPending == nil)
 			c.interruptAsked = false
 		}
 		if ev.ModelFailure != "" {
@@ -491,6 +491,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd, Reason: c.summaryReason}, quiet)
 	}
+	cut := c.consumeCompactCut(turnErr, quiet)
 	c.turnSettled(turnErr, quiet, compactCommand)
 	internalPrompt := c.clearAgyInternalPrompt()
 	if c.replaying && c.rec.Parent != nil {
@@ -518,7 +519,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 			c.compactIdleInternal = false
 			c.compactTurnRotations = 0
 		} else {
-			c.compactContinueAtIdle = turnErr == "" && (c.summaryReason != wslive.TurnAborted || hardInt)
+			c.compactContinueAtIdle = turnErr == "" && (c.summaryReason != wslive.TurnAborted || hardInt || cut)
 			c.compactIdleInternal = c.compactInternalTurn
 			if c.compactStage1Active {
 				resume, internal, auto, usageLimited := c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited
@@ -932,6 +933,7 @@ func (c *conv) processExitedWithoutRecovery() {
 	// No compaction follows from a process that is gone.
 	c.holdForLever(false)
 	c.interruptAsked = false
+	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.replaying && c.rec.Parent != nil {
 		// Apply any completed replayed turn before handling an exited child.
 		if c.rec.TurnOpen && !c.turn && c.replayBoundary {
@@ -1141,6 +1143,7 @@ func (c *conv) releaseHolder(proc Process) {
 
 // stopProcess ends the process, if any; a running turn ends with it.
 func (c *conv) stopProcess(reason string) {
+	c.compactCut, c.compactCutResume = compactTurnCut{}, false
 	if c.turn && c.compactCommand {
 		c.setStatus(func() { c.turn = false })
 		c.apply(wslive.Event{Kind: wslive.KindTurnEnd})
@@ -1401,25 +1404,12 @@ func (c *conv) cancelTurn() (bool, error) {
 		return false, nil
 	}
 	c.interruptAsked = true
+	if c.compactCut.issued != nil {
+		c.compactCut.issued = nil
+		return true, nil
+	}
 	c.disarmModelWait()
 	return true, c.proc.Interrupt()
-}
-
-// leverHoldCap bounds how long queued input waits, after a turn that
-// carried a successful compaction lever call, for that compaction to start.
-const leverHoldCap = 5 * time.Second
-
-// holdForLever lifts the lever hold, ending its cap timer, and with arm
-// starts it anew. Lifting submits nothing itself: the caller's own kick
-// (a turn end's) or the compaction turn's end does.
-func (c *conv) holdForLever(arm bool) {
-	if c.leverStop != nil {
-		c.leverStop()
-	}
-	c.leverC, c.leverStop = nil, nil
-	if arm {
-		c.leverC, c.leverStop = c.r.opts.Timer(leverHoldCap)
-	}
 }
 
 func (c *conv) checkModelSetting(model *string) error {

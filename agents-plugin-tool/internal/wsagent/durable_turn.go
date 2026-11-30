@@ -97,10 +97,11 @@ func (c *conv) admitDurableTurn(text string, rest []QueuedInput, mark uint64, st
 }
 
 // compactDurableContinue admits a requested, separate continuation through
-// the same journal as every other prompt. Existing user input stays queued.
+// the same journal as every other prompt. A cut's continuation supersedes
+// the unfinished result atomically, leaving ordinary inputs queued.
 func (c *conv) compactDurableContinue() bool {
 	c.compactResume = false
-	if c.heldRes != nil && c.holdsReport() {
+	if !c.compactCutResume && c.heldRes != nil && c.holdsReport() {
 		c.compactResume = true
 		return false
 	}
@@ -116,7 +117,7 @@ func (c *conv) compactDurableContinue() bool {
 	var committed bool
 	err := c.sendStandalonePrompt(true, func() error {
 		var err error
-		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false, true, false)
+		committed, err = c.admitDurableTurn(text, c.rec.Queued, c.rec.TurnMark, start.UnixMilli(), false, false, !c.compactCutResume, false)
 		return err
 	})
 	if checkout, ok := releasedInput(err); ok {
@@ -128,6 +129,7 @@ func (c *conv) compactDurableContinue() bool {
 		return true
 	}
 	if committed {
+		c.compactCutResume = false
 		c.compactNote = ""
 		c.compactResumeInternal = false
 	}
