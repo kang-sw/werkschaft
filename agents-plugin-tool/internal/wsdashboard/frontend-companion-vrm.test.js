@@ -2580,3 +2580,352 @@ test("VRM rig buffers early triggerBreakout before coLead init as timed breakout
     m2.rig.dispose();
   }
 });
+
+test("Companion VRM aliasing fix: MToon isOutline hiding, alphaToCoverage, texture normalization, and tightened camera near/far", async () => {
+  const { C } = loadCompanion();
+  const THREE = { LinearMipmapLinearFilter: 1008 };
+
+  const mkTex = (extra = {}) => ({
+    isTexture: true,
+    anisotropy: 1,
+    minFilter: 1006,
+    generateMipmaps: false,
+    needsUpdate: false,
+    ...extra
+  });
+  const sharedColorMap = mkTex({ anisotropy: 16 });
+  const shadeMap = mkTex({ anisotropy: 1 });
+  const compressedTex = mkTex({ isCompressedTexture: true, anisotropy: 1 });
+  const dataTex = mkTex({ isDataTexture: true, anisotropy: 1 });
+
+  const outlineMat = { isOutline: true, visible: true, transparent: false, alphaTest: 0.5, alphaToCoverage: false, map: sharedColorMap };
+  const maskHairMat = { isOutline: false, visible: true, transparent: false, alphaTest: 0.5, alphaToCoverage: false, needsUpdate: false, map: sharedColorMap, shadeMultiplyTexture: shadeMap };
+  const opaqueSkinMat = { isOutline: false, visible: true, transparent: false, alphaTest: 0, alphaToCoverage: false, needsUpdate: false, map: sharedColorMap, rimMultiplyTexture: compressedTex };
+  const blendBlushMat = { isOutline: false, visible: true, transparent: true, alphaTest: 0.1, alphaToCoverage: false, needsUpdate: false, map: dataTex };
+
+  const root = {
+    children: [
+      { isMesh: true, material: [maskHairMat, outlineMat] },
+      { isMesh: true, material: [opaqueSkinMat, outlineMat] },
+      { isMesh: true, material: blendBlushMat }
+    ],
+    traverse(fn) {
+      fn(this);
+      for (const c of this.children) fn(c);
+    }
+  };
+
+  const webgl2Renderer = { capabilities: { isWebGL2: true, getMaxAnisotropy: () => 16 } };
+  const stats = C.vrmAvatar.normalizeDockedVrmMaterials(THREE, root, webgl2Renderer);
+
+  assert.equal(outlineMat.visible, false, "MToon isOutline material must be hidden so projectObject skips draw calls");
+  assert.equal(root.children[0].material.length, 2, "multi-material array keeps outline entry intact for VRMUtils.deepDispose");
+  assert.equal(maskHairMat.visible, true);
+  assert.equal(maskHairMat.alphaToCoverage, true, "non-transparent alphaTest>0 material must enable alphaToCoverage");
+  assert.equal(maskHairMat.needsUpdate, true);
+  assert.equal(opaqueSkinMat.alphaToCoverage, false, "opaque alphaTest==0 material must not enable alphaToCoverage");
+  assert.equal(blendBlushMat.alphaToCoverage, false, "transparent material must not enable alphaToCoverage");
+  assert.equal(outlineMat.alphaToCoverage, false, "outline material must not enable alphaToCoverage");
+
+  assert.equal(sharedColorMap.anisotropy, 4, "anisotropy must be capped at 4");
+  assert.equal(sharedColorMap.minFilter, THREE.LinearMipmapLinearFilter, "WebGL2 2D texture must use mipmapped linear filter");
+  assert.equal(sharedColorMap.generateMipmaps, true);
+  assert.equal(sharedColorMap.needsUpdate, true);
+  assert.equal(shadeMap.anisotropy, 4);
+  assert.equal(shadeMap.minFilter, THREE.LinearMipmapLinearFilter);
+  assert.equal(compressedTex.anisotropy, 1, "compressed texture must be skipped");
+  assert.equal(compressedTex.minFilter, 1006);
+  assert.equal(dataTex.anisotropy, 4, "data texture anisotropy is normalized");
+  assert.equal(dataTex.minFilter, 1006, "data texture minFilter must not be forced to mipmap");
+  assert.deepEqual({ ...stats }, { outlinesHidden: 1, alphaToCoverageEnabled: 1, texturesNormalized: 3 });
+
+  // WebGL1 must not force mipmap filtering on potentially NPOT textures.
+  const webgl1Tex = mkTex({ anisotropy: 1 });
+  const webgl1Root = {
+    traverse(fn) { fn({ isMesh: true, material: { visible: true, transparent: false, alphaTest: 0, map: webgl1Tex } }); }
+  };
+  C.vrmAvatar.normalizeDockedVrmMaterials(THREE, webgl1Root, { capabilities: { isWebGL2: false, getMaxAnisotropy: () => 2 } });
+  assert.equal(webgl1Tex.anisotropy, 2, "anisotropy respects device maxAnisotropy < 4");
+  assert.equal(webgl1Tex.minFilter, 1006, "WebGL1 must not force mipmaps");
+
+  // Camera near/far defaults tightened for depth precision without clipping.
+  assert.equal(C.vrmOverlayMath.CAMERA_NEAR, 0.35);
+  assert.equal(C.vrmOverlayMath.CAMERA_FAR, 12);
+  const f = C.vrmOverlayMath.computeAsymmetricFrustum(
+    { left: 0, top: 694, width: 280, height: 240 },
+    { left: 0, top: 694, width: 280, height: 240 }
+  );
+  assert.equal(f.near, 0.35);
+  assert.equal(f.far, 12);
+});
+
+test("Companion VRM aliasing fix: slot-scoped MSAA supersampling lifecycle, fallback, headroom readPixels, and 1:1 fractional DPI alignment", async () => {
+  const doc = {
+    documentElement: { dataset: {}, getAttribute: () => null },
+    createElement: tag => makeFakeElement(tag, doc),
+    querySelector: () => null
+  };
+  const { C } = loadCompanion({
+    document: doc,
+    window: { innerWidth: 1535, innerHeight: 863, devicePixelRatio: 1 },
+    fetch: async () => ({ ok: true, status: 200, arrayBuffer: async () => new Uint8Array([1, 2, 3, 4]).buffer })
+  });
+
+  const base = makeFakeVrmRuntime("1");
+  const rtEvents = { created: [], resized: [], disposed: [], geoDisposed: 0, matDisposed: 0, renderCalls: [], readPixelsTargets: [], boundTarget: null, cameraRef: null };
+  let isWebGL2 = true;
+  let maxSamples = 8;
+  let hasColorFloat = true;
+
+  class WebGLRenderTarget {
+    constructor(w, h, opts = {}) {
+      this.width = w;
+      this.height = h;
+      this.options = opts;
+      this.samples = opts.samples || 0;
+      this.texture = { isRenderTargetTexture: true, id: rtEvents.created.length + 1 };
+      rtEvents.created.push({ w, h, opts });
+    }
+    setSize(w, h) {
+      this.width = w;
+      this.height = h;
+      rtEvents.resized.push({ w, h });
+    }
+    dispose() { rtEvents.disposed.push({ w: this.width, h: this.height }); }
+  }
+  class OrthographicCamera {
+    constructor(l, r, t, b, n, f) { this.isOrthographicCamera = true; this.l = l; this.r = r; this.t = t; this.b = b; this.n = n; this.f = f; }
+  }
+  class PlaneGeometry {
+    constructor(w, h) { this.w = w; this.h = h; }
+    dispose() { rtEvents.geoDisposed++; }
+  }
+  class ShaderMaterial {
+    constructor(opts) { Object.assign(this, opts); }
+    dispose() { rtEvents.matDisposed++; }
+  }
+  class Mesh {
+    constructor(geo, mat) { this.geometry = geo; this.material = mat; this.frustumCulled = true; }
+  }
+  class TrackedPerspectiveCamera extends base.runtime.THREE.PerspectiveCamera {
+    constructor(fov, aspect, near, far) {
+      super(fov, aspect, near, far);
+      this.projectionMatrix = { makePerspective() {} };
+      this.projectionMatrixInverse = { copy() { return { invert() {} }; } };
+      rtEvents.cameraRef = this;
+    }
+  }
+  class WebGL2Renderer {
+    constructor(opts = {}) {
+      this.canvas = opts.canvas;
+      this.shadowMap = { enabled: true };
+      this.dpr = 1;
+      this.w = 0;
+      this.h = 0;
+      this.capabilities = {
+        get isWebGL2() { return isWebGL2; },
+        get maxSamples() { return maxSamples; },
+        maxTextureSize: 4096,
+        maxRenderbufferSize: 4096,
+        getMaxAnisotropy: () => 8
+      };
+      this.extensions = { has: name => (name === "EXT_color_buffer_float" ? hasColorFloat : false) };
+      this.info = {
+        autoReset: true,
+        render: { calls: 0, triangles: 0 },
+        reset() { this.render.calls = 0; this.render.triangles = 0; }
+      };
+    }
+    setClearColor() {}
+    setPixelRatio(r) { this.dpr = r; }
+    getPixelRatio() { return this.dpr; }
+    setSize(w, h) {
+      this.w = w;
+      this.h = h;
+      if (this.canvas) {
+        this.canvas.width = Math.floor(w * this.dpr);
+        this.canvas.height = Math.floor(h * this.dpr);
+      }
+    }
+    setScissorTest() {}
+    setScissor() {}
+    setViewport() {}
+    clear() {}
+    setRenderTarget(rt) { rtEvents.boundTarget = rt; }
+    getRenderTarget() { return rtEvents.boundTarget; }
+    getContext() {
+      return {
+        RGBA: 6408,
+        UNSIGNED_BYTE: 5121,
+        readPixels: (_x, _y, w, h, _f, _t, buf) => {
+          rtEvents.readPixelsTargets.push(rtEvents.boundTarget);
+          // Populate an opaque row near 12% from top (bottom-up GL coords).
+          const row = Math.floor(h * 0.88);
+          for (let i = 0; i < Math.min(8, w); i++) buf[(row * w + i) * 4 + 3] = 255;
+        }
+      };
+    }
+    render(scene, cam) {
+      if (this.info.autoReset) this.info.reset();
+      const isQuad = !!(cam && cam.isOrthographicCamera);
+      this.info.render.calls += isQuad ? 1 : 9;
+      this.info.render.triangles += isQuad ? 2 : 6200;
+      rtEvents.renderCalls.push({ target: rtEvents.boundTarget, isQuad });
+    }
+    dispose() {}
+    forceContextLoss() {}
+  }
+
+  const outlineMat = { isOutline: true, visible: true };
+  const mainMat = { isOutline: false, visible: true, transparent: false, alphaTest: 0.5, alphaToCoverage: false };
+  class OutlinedGLTFLoader extends base.runtime.GLTFLoader {
+    async parseAsync() {
+      const gltf = await super.parseAsync();
+      gltf.userData.vrm.scene.add({ isMesh: true, material: [mainMat, outlineMat], traverse(fn) { fn(this); } });
+      return gltf;
+    }
+  }
+
+  C.vrmRuntimeLoader = async () => ({
+    ...base.runtime,
+    GLTFLoader: OutlinedGLTFLoader,
+    THREE: {
+      ...base.runtime.THREE,
+      PerspectiveCamera: TrackedPerspectiveCamera,
+      WebGLRenderer: WebGL2Renderer,
+      WebGLRenderTarget,
+      OrthographicCamera,
+      PlaneGeometry,
+      ShaderMaterial,
+      Mesh,
+      LinearFilter: 1006,
+      LinearMipmapLinearFilter: 1008,
+      HalfFloatType: 1016,
+      UnsignedByteType: 1009,
+      NoBlending: 0
+    }
+  });
+
+  const rig = C.makeVrmRig({ id: "vrm-ss", rev: "r1", renderer: "vrm", modelFile: "a.vrm", manifest: {}, expressionMap: {}, animations: {} });
+  const container = makeFakeElement("div", doc);
+  await rig.mount(container, {
+    width: 280, height: 240, dpr: 1,
+    viewport: { width: 1680, height: 960, dpr: 1 },
+    anchorRect: { left: 0, top: 694, width: 280, height: 240 }
+  });
+
+  // 1. Camera near/far tightened + MToon outline hidden during parseVrmBuffer.
+  assert.equal(rtEvents.cameraRef.near, 0.35);
+  assert.equal(rtEvents.cameraRef.far, 12);
+  assert.equal(outlineMat.visible, false);
+  assert.equal(mainMat.alphaToCoverage, true);
+  assert.equal(rig.debugState().materialStats.outlinesHidden, 1);
+  assert.equal(rig.debugState().materialStats.alphaToCoverageEnabled, 1);
+
+  // 2. dpr=1 docked mode creates slot-scoped 2x MSAA RT (560x480, never 1680x960) and runs 2-pass blit.
+  assert.equal(rtEvents.created.length, 1);
+  assert.equal(rtEvents.created[0].w, 560);
+  assert.equal(rtEvents.created[0].h, 480);
+  assert.equal(rtEvents.created[0].opts.samples, 4);
+  assert.equal(rtEvents.created[0].opts.type, 1016, "uses HalfFloatType when EXT_color_buffer_float is available");
+  assert.equal(rtEvents.created[0].opts.resolveDepthBuffer, false);
+  assert.equal(rtEvents.created[0].opts.storeMultisampledDepthBuffer, false);
+  assert.equal(rtEvents.renderCalls.length, 2);
+  assert.ok(rtEvents.renderCalls[0].target !== null && !rtEvents.renderCalls[0].isQuad, "Pass 1 renders scene into RT");
+  assert.ok(rtEvents.renderCalls[1].target === null && rtEvents.renderCalls[1].isQuad, "Pass 2 downsamples quad to default framebuffer");
+  assert.equal(rtEvents.boundTarget, null, "default framebuffer stays bound after render");
+
+  // renderer.info preserves scene + blit totals instead of clobbering to 1/2.
+  const dbg = rig.debugState();
+  assert.equal(dbg.drawCalls, 10);
+  assert.equal(dbg.triangles, 6202);
+  assert.equal(dbg.renderMetrics.supersample.active, true);
+  assert.equal(dbg.renderMetrics.supersample.width, 560);
+  assert.equal(dbg.renderMetrics.supersample.height, 480);
+  assert.equal(dbg.renderMetrics.supersample.samples, 4);
+
+  // Shader contract: un-premultiplies linear RGBA before sRGB OETF and re-premultiplies.
+  assert.match(C.vrmViewport.SS_BLIT_FRAG, /c\.rgb \/ a/);
+  assert.match(C.vrmViewport.SS_BLIT_FRAG, /linearToSrgb/);
+  assert.match(C.vrmViewport.SS_BLIT_FRAG, /straightSrgb \* a/);
+
+  // 3. Steady frames reuse RT with zero allocations, and calibrateHeadroom reads default framebuffer (null).
+  const view = rig.view("stand", null, "idle", []);
+  for (let i = 1; i <= 7; i++) view.render(i * 0.05, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.created.length, 1);
+  assert.equal(rtEvents.resized.length, 0);
+  assert.ok(rtEvents.readPixelsTargets.length >= 1, "calibrateHeadroom ran gl.readPixels");
+  assert.equal(rtEvents.readPixelsTargets[0], null, "calibrateHeadroom must read from resolved default framebuffer");
+
+  // 4. Slot resize updates RT in place via setSize without recreating.
+  rig.setAnchorRect({ left: 0, top: 654, width: 320, height: 260 });
+  view.render(0.5, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.created.length, 1);
+  assert.equal(rtEvents.resized.length, 1);
+  assert.deepEqual(rtEvents.resized[0], { w: 640, h: 520 });
+
+  // 5. Bleed/roam modes fall back cleanly to single-pass direct rendering.
+  const callsBeforeBleed = rtEvents.renderCalls.length;
+  rig.setRenderMode("bleed");
+  view.render(0.6, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.renderCalls.length - callsBeforeBleed, 1, "bleed uses single direct pass");
+  assert.equal(rtEvents.renderCalls.at(-1).target, null);
+  assert.equal(rig.getRenderMetrics().supersample.active, false);
+
+  // Returning to docked resumes supersampling cleanly.
+  const callsBeforeDocked = rtEvents.renderCalls.length;
+  rig.setRenderMode("docked");
+  view.render(0.7, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.renderCalls.length - callsBeforeDocked, 2);
+  assert.equal(rig.getRenderMetrics().supersample.active, true);
+
+  // 6. Fractional Windows 125% DPI aligns canvas CSS size & slot coordinates 1:1 to physical pixel grid.
+  rig.setViewport(1535, 863, 1.25);
+  rig.setAnchorRect({ left: 10.2, top: 600.3, width: 280.4, height: 240.2 });
+  // floor(1535 * 1.25) = 1918 -> 1918 / 1.25 = 1534.4px; floor(863 * 1.25) = 1078 -> 1078 / 1.25 = 862.4px.
+  assert.equal(container.style.getPropertyValue("--vrm-canvas-w"), "1534.4px");
+  assert.equal(container.style.getPropertyValue("--vrm-canvas-h"), "862.4px");
+  const slotL = parseFloat(container.style.getPropertyValue("--vrm-slot-left"));
+  const slotT = parseFloat(container.style.getPropertyValue("--vrm-slot-top"));
+  const slotW = parseFloat(container.style.getPropertyValue("--vrm-slot-width"));
+  const slotH = parseFloat(container.style.getPropertyValue("--vrm-slot-height"));
+  for (const [label, v] of [["left", slotL], ["top", slotT], ["width", slotW], ["height", slotH]]) {
+    assert.ok(Math.abs(v * 1.25 - Math.round(v * 1.25)) < 1e-9, `slot ${label}=${v} must align to 1.25 DPR pixel grid`);
+  }
+
+  // 7. Raising DPR to >= 1.5 disables supersampling and disposes the GPU render target.
+  rig.setViewport(1680, 960, 1.5);
+  view.render(0.8, { x: 0, y: 0 }, null, {});
+  assert.equal(rig.getRenderMetrics().supersample.active, false);
+  assert.equal(rtEvents.disposed.length, 1);
+  assert.equal(rtEvents.geoDisposed, 1);
+  assert.equal(rtEvents.matDisposed, 1);
+
+  // 8. Dropping back to dpr=1 without EXT_color_buffer_float falls back to UnsignedByteType,
+  //    and rig.dispose() cleans up all supersample resources with zero leaks.
+  hasColorFloat = false;
+  rig.setViewport(1680, 960, 1);
+  view.render(0.9, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.created.length, 2);
+  assert.equal(rtEvents.created[1].opts.type, 1009, "falls back to UnsignedByteType without EXT_color_buffer_float");
+
+  // WebGL1 fallback skips supersampling cleanly.
+  isWebGL2 = false;
+  const callsBeforeGl1 = rtEvents.renderCalls.length;
+  view.render(1.0, { x: 0, y: 0 }, null, {});
+  assert.equal(rtEvents.renderCalls.length - callsBeforeGl1, 1);
+  assert.equal(rig.getRenderMetrics().supersample.active, false);
+
+  rig.dispose();
+  assert.equal(rtEvents.disposed.length, 2);
+  assert.equal(rtEvents.geoDisposed, 2);
+  assert.equal(rtEvents.matDisposed, 2);
+
+  // 9. CSS check: docked canvas wrap removes chained drop-shadow filter and uses --vrm-canvas-w/h.
+  const css = fs.readFileSync(path.join(__dirname, "assets", "dashboard-companion.css"), "utf8");
+  const dockWrapRule = css.match(/\.ws-companion\[data-dock="rail-slot"\]\s+\.ws-companion-vrm-canvas-wrap\s*\{[^}]*\}/);
+  assert.ok(dockWrapRule, "docked rail-slot canvas-wrap rule present");
+  assert.doesNotMatch(dockWrapRule[0], /drop-shadow|filter\s*:/, "docked rail-slot canvas-wrap must not apply drop-shadow filter");
+  assert.match(css, /width:\s*var\(--vrm-canvas-w,\s*100vw\)/);
+  assert.match(css, /height:\s*var\(--vrm-canvas-h,\s*100vh\)/);
+});

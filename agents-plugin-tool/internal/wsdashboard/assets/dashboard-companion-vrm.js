@@ -234,8 +234,7 @@
       exprCtrl.applyEyeSmile();
       if (syncPhone && !held) S.coLead.syncPhoneToHand(S.palmSampler);
       const { rect: R, bounds, primaryBounds } = vp.computeActiveScissorRect();
-      vp.beginFrameScissor(R, bounds);
-      S.renderer.render(S.scene, S.camera);
+      vp.renderFrame(R, bounds);
       avatar.maybeCalibrateHeadroom(R, bounds);
       vp.syncCharBoundsAfterRender(primaryBounds);
       vp.syncLaptopBoundsIfDirty();
@@ -258,7 +257,9 @@
       const { THREE } = rt;
       const anchorRect = vp.getAnchorRect();
       S.scene = new THREE.Scene();
-      S.camera = new THREE.PerspectiveCamera(BASE_FOV, anchorRect.width / Math.max(1, anchorRect.height), 0.08, 25);
+      const camNear = C.vrmOverlayMath?.CAMERA_NEAR ?? 0.35;
+      const camFar = C.vrmOverlayMath?.CAMERA_FAR ?? 12;
+      S.camera = new THREE.PerspectiveCamera(BASE_FOV, anchorRect.width / Math.max(1, anchorRect.height), camNear, camFar);
       S.camera.position.set(0, 1.38, 1.85);
       S.lookTarget = new THREE.Object3D();
       S.headPosVec = new THREE.Vector3();
@@ -670,6 +671,7 @@
           badge: S.badge ? S.badge.getDiagnostics() : null,
           fingerBoneCount: av.fingerBoneCount,
           headroomCalibPending: av.headroomCalibPending,
+          materialStats: av.materialStats,
           slotPoints: S.runtime && S.vrm ? C.vrmStudio.measureSlotPoints(S.runtime.THREE, S.camera, S.vrm, S.coLead?.getPropObjects?.()) : null,
           contextLost: S.contextLost,
           paused: S.paused,

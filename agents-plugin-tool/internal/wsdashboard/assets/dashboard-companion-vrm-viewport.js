@@ -13,6 +13,47 @@
     DEFAULT_BLEED_PADDING
   } = C.vrmExprInternals;
 
+  const SS_DPR_THRESHOLD = 1.5;
+  const SS_TARGET_DPR = 2;
+  const SS_MAX_SAMPLES = 4;
+  const SS_MAX_DIM = 2048;
+
+  const SS_BLIT_VERT =
+    "varying vec2 vUv;\n" +
+    "void main() {\n" +
+    "  vUv = uv;\n" +
+    "  gl_Position = vec4(position.xy, 0.0, 1.0);\n" +
+    "}\n";
+
+  // RT holds premultiplied linear RGBA (Three.js workingColorSpace).
+  // Linear bilinear sampling in premultiplied space avoids dark edge fringes;
+  // un-premultiplying before sRGB OETF and re-premultiplying matches direct
+  // SRGBColorSpace + premultipliedAlpha canvas output with zero color shift.
+  const SS_BLIT_FRAG =
+    "uniform sampler2D tDiffuse;\n" +
+    "varying vec2 vUv;\n" +
+    "vec3 linearToSrgb(vec3 c) {\n" +
+    "  vec3 lo = c * 12.92;\n" +
+    "  vec3 hi = pow(max(c, vec3(0.0)), vec3(0.41666)) * 1.055 - vec3(0.055);\n" +
+    "  return mix(hi, lo, vec3(lessThanEqual(c, vec3(0.0031308))));\n" +
+    "}\n" +
+    "void main() {\n" +
+    "  vec4 c = texture2D(tDiffuse, vUv);\n" +
+    "  float a = clamp(c.a, 0.0, 1.0);\n" +
+    "  if (a <= 1e-5) {\n" +
+    "    gl_FragColor = vec4(0.0);\n" +
+    "    return;\n" +
+    "  }\n" +
+    "  vec3 straightLin = clamp(c.rgb / a, 0.0, 1.0);\n" +
+    "  vec3 straightSrgb = clamp(linearToSrgb(straightLin), 0.0, 1.0);\n" +
+    "  gl_FragColor = vec4(straightSrgb * a, a);\n" +
+    "}\n";
+
+  function snapCssToDevicePixel(val, activeDpr) {
+    const s = Number.isFinite(activeDpr) && activeDpr > 0 ? activeDpr : 1;
+    return Math.round(val * s) / s;
+  }
+
   function create(deps) {
     const S = deps.state;
     const CHAR_BOUNDS_TTL_MS = 120;
@@ -35,6 +76,15 @@
     let viewportResizeCount = 0, anchorUpdateCount = 0, shrinkClearCount = 0;
     let lastBotbarH = 0, lastTopbarH = 0;
     let cachedChromeBounds = null;
+    let ssTarget = null;
+    let ssScene = null;
+    let ssCamera = null;
+    let ssQuadGeo = null;
+    let ssQuadMat = null;
+    let ssQuadMesh = null;
+    let ssActive = false;
+    let ssWidth = 0, ssHeight = 0, ssSamples = 0, ssScaleApplied = 1;
+    let ssTargetCreateCount = 0, ssTargetResizeCount = 0, ssTargetDisposeCount = 0;
 
     function invalidateBounds() {
       charBoundsDirty = true;
@@ -84,16 +134,26 @@
       return refreshChromeBounds();
     }
 
+    function syncCanvasCssSize(w, h, clampedDpr) {
+      const style = S.container?.style;
+      if (!style || typeof style.setProperty !== "function") return;
+      const backingW = S.canvas && S.canvas.width > 0 ? S.canvas.width : Math.max(1, Math.floor(w * clampedDpr));
+      const backingH = S.canvas && S.canvas.height > 0 ? S.canvas.height : Math.max(1, Math.floor(h * clampedDpr));
+      style.setProperty("--vrm-canvas-w", (backingW / clampedDpr) + "px");
+      style.setProperty("--vrm-canvas-h", (backingH / clampedDpr) + "px");
+    }
+
     function syncSlotStyleVars() {
       if (!S.container) return;
       S.container.dataset.renderMode = renderMode;
       S.container.dataset.overlay = overlayMode ? "1" : "0";
       const style = S.container.style;
       if (!style || typeof style.setProperty !== "function") return;
-      const slotL = Math.round(anchorRect.left);
-      const slotT = Math.round(anchorRect.top);
-      const slotW = Math.max(1, Math.round(anchorRect.width));
-      const slotH = Math.max(1, Math.round(anchorRect.height));
+      const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 2);
+      const slotL = snapCssToDevicePixel(anchorRect.left, activeDpr);
+      const slotT = snapCssToDevicePixel(anchorRect.top, activeDpr);
+      const slotW = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.width), activeDpr));
+      const slotH = Math.max(1 / activeDpr, snapCssToDevicePixel(Math.max(1, anchorRect.height), activeDpr));
       // Subtle 7% bottom-rim fade in docked mode only (never dissolves laptop/phone).
       const rimPct = Math.min(8, Math.max(6, Math.round((Math.max(10, Math.round(slotH * 0.07)) / slotH) * 100)));
       const fadeStartPct = 100 - rimPct;
@@ -107,12 +167,17 @@
       style.setProperty("--vrm-fade-end", "100%");
       style.setProperty("--vrm-chrome-top", Math.max(0, Math.round(lastTopbarH)) + "px");
       style.setProperty("--vrm-chrome-bottom", Math.max(0, Math.round(lastBotbarH)) + "px");
+      const cw = Math.max(64, Math.round(overlayMode ? viewport.width : width));
+      const ch = Math.max(64, Math.round(overlayMode ? viewport.height : height));
+      syncCanvasCssSize(cw, ch, activeDpr);
     }
 
     function applyAsymmetricProjection(rect) {
       if (!S.camera) return null;
       const fov = S.avatar?.getCameraFraming().fov ?? BASE_FOV;
-      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, S.camera.near || 0.08, S.camera.far || 25, fov);
+      const near = S.camera.near || C.vrmOverlayMath?.CAMERA_NEAR || 0.35;
+      const far = S.camera.far || C.vrmOverlayMath?.CAMERA_FAR || 12;
+      const f = C.vrmOverlayMath.computeAsymmetricFrustum(anchorRect, rect, near, far, fov);
       S.camera.fov = fov;
       S.camera.aspect = Math.max(0.45, anchorRect.width / Math.max(1, anchorRect.height));
       if (S.camera.projectionMatrix && typeof S.camera.projectionMatrix.makePerspective === "function") {
@@ -191,6 +256,149 @@
       prevScissorRect = { left: R.left, top: R.top, width: R.width, height: R.height };
     }
 
+    function disposeSupersampleResources() {
+      if (ssTarget) {
+        try { ssTarget.dispose?.(); } catch (_) { /* ignore */ }
+        ssTarget = null;
+        ssTargetDisposeCount++;
+      }
+      if (ssQuadGeo) {
+        try { ssQuadGeo.dispose?.(); } catch (_) { /* ignore */ }
+        ssQuadGeo = null;
+      }
+      if (ssQuadMat) {
+        try { ssQuadMat.dispose?.(); } catch (_) { /* ignore */ }
+        ssQuadMat = null;
+      }
+      ssQuadMesh = null;
+      ssScene = null;
+      ssCamera = null;
+      ssActive = false;
+      ssWidth = 0;
+      ssHeight = 0;
+      ssSamples = 0;
+      ssScaleApplied = 1;
+    }
+
+    function resolveSupersampleSpec(R) {
+      const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 2);
+      if (renderMode !== "docked" || !(activeDpr < SS_DPR_THRESHOLD)) return null;
+      const renderer = S.renderer;
+      const THREE = S.runtime?.THREE;
+      const caps = renderer?.capabilities;
+      if (!renderer || !THREE || !caps?.isWebGL2) return null;
+      if (typeof renderer.setRenderTarget !== "function" ||
+          typeof THREE.WebGLRenderTarget !== "function" ||
+          typeof THREE.OrthographicCamera !== "function" ||
+          typeof THREE.PlaneGeometry !== "function" ||
+          typeof THREE.ShaderMaterial !== "function" ||
+          typeof THREE.Scene !== "function" ||
+          typeof THREE.Mesh !== "function") {
+        return null;
+      }
+      if (!R || !(R.width > 0) || !(R.height > 0)) return null;
+      const ssScale = Math.min(2, Math.max(1, SS_TARGET_DPR / activeDpr));
+      const maxTex = Number.isFinite(caps.maxTextureSize) && caps.maxTextureSize > 0 ? caps.maxTextureSize : SS_MAX_DIM;
+      const maxRb = Number.isFinite(caps.maxRenderbufferSize) && caps.maxRenderbufferSize > 0 ? caps.maxRenderbufferSize : maxTex;
+      const capDim = Math.min(SS_MAX_DIM, maxTex, maxRb);
+      const rtW = Math.min(capDim, Math.max(1, Math.round(R.width * activeDpr * ssScale)));
+      const rtH = Math.min(capDim, Math.max(1, Math.round(R.height * activeDpr * ssScale)));
+      const maxSamples = Number.isFinite(caps.maxSamples) && caps.maxSamples > 0 ? caps.maxSamples : 0;
+      const samples = maxSamples > 0 ? Math.min(SS_MAX_SAMPLES, maxSamples) : 0;
+      return { rtW, rtH, samples, ssScale, activeDpr };
+    }
+
+    function ensureSupersampleResources(spec) {
+      const { THREE } = S.runtime;
+      if (!ssTarget) {
+        const hasColorFloat = !!(S.renderer.extensions?.has?.("EXT_color_buffer_float"));
+        const rtType = hasColorFloat && THREE.HalfFloatType !== undefined
+          ? THREE.HalfFloatType
+          : THREE.UnsignedByteType;
+        ssTarget = new THREE.WebGLRenderTarget(spec.rtW, spec.rtH, {
+          type: rtType,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          depthBuffer: true,
+          stencilBuffer: false,
+          generateMipmaps: false,
+          samples: spec.samples,
+          resolveDepthBuffer: false,
+          resolveStencilBuffer: false,
+          storeMultisampledDepthBuffer: false,
+          storeMultisampledStencilBuffer: false
+        });
+        ssTargetCreateCount++;
+      } else if (ssTarget.width !== spec.rtW || ssTarget.height !== spec.rtH) {
+        ssTarget.setSize(spec.rtW, spec.rtH);
+        ssTargetResizeCount++;
+      }
+      if (!ssScene) {
+        ssCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+        ssQuadGeo = new THREE.PlaneGeometry(2, 2);
+        ssQuadMat = new THREE.ShaderMaterial({
+          uniforms: { tDiffuse: { value: ssTarget.texture } },
+          vertexShader: SS_BLIT_VERT,
+          fragmentShader: SS_BLIT_FRAG,
+          depthTest: false,
+          depthWrite: false,
+          transparent: false,
+          blending: THREE.NoBlending,
+          toneMapped: false,
+          fog: false,
+          lights: false
+        });
+        ssQuadMesh = new THREE.Mesh(ssQuadGeo, ssQuadMat);
+        ssQuadMesh.frustumCulled = false;
+        ssScene = new THREE.Scene();
+        ssScene.add(ssQuadMesh);
+      } else if (ssQuadMat.uniforms?.tDiffuse) {
+        ssQuadMat.uniforms.tDiffuse.value = ssTarget.texture;
+      }
+      ssWidth = spec.rtW;
+      ssHeight = spec.rtH;
+      ssSamples = spec.samples;
+      ssScaleApplied = spec.ssScale;
+    }
+
+    function renderFrame(R, bounds) {
+      const spec = resolveSupersampleSpec(R);
+      if (!spec) {
+        ssActive = false;
+        const activeDpr = Math.min(Math.max((overlayMode ? viewport.dpr : dpr) || 1, 1), 2);
+        if (ssTarget && !(activeDpr < SS_DPR_THRESHOLD)) disposeSupersampleResources();
+        beginFrameScissor(R, bounds);
+        S.renderer.render(S.scene, S.camera);
+        return;
+      }
+      ensureSupersampleResources(spec);
+      ssActive = true;
+      const info = S.renderer.info;
+      const manageInfo = !!(info && typeof info.reset === "function");
+      const prevAutoReset = manageInfo ? info.autoReset : undefined;
+      if (manageInfo) {
+        info.autoReset = false;
+        info.reset();
+      }
+      try {
+        // Pass 1: render docked slot into slot-sized 2x MSAA render target.
+        // Three.js resolves MSAA 1:1 into ssTarget.texture at render() end.
+        if (overlayMode) applyAsymmetricProjection(R);
+        else applyCanonicalSlotProjection();
+        S.renderer.setRenderTarget(ssTarget);
+        S.renderer.render(S.scene, S.camera);
+      } finally {
+        S.renderer.setRenderTarget(null);
+      }
+      try {
+        // Pass 2: linear downsample resolved texture into scissored slot rect R.
+        beginFrameScissor(R, bounds);
+        S.renderer.render(ssScene, ssCamera);
+      } finally {
+        if (manageInfo) info.autoReset = prevAutoReset;
+      }
+    }
+
     function syncFxCanvasSize() {
       if (!S.fxCanvas) return;
       const activeDpr = overlayMode ? viewport.dpr : dpr;
@@ -216,6 +424,8 @@
       const h = Math.max(64, Math.round(overlayMode ? viewport.height : height));
       S.renderer.setPixelRatio(clampedDpr);
       S.renderer.setSize(w, h, false);
+      syncCanvasCssSize(w, h, clampedDpr);
+      if (ssTarget && !(clampedDpr < SS_DPR_THRESHOLD)) disposeSupersampleResources();
       viewportResizeCount++;
       prevScissorRect = null;
       needsFullClear = true;
@@ -264,6 +474,7 @@
     }
 
     function resetOnRendererDispose(forceLoss) {
+      disposeSupersampleResources();
       if (forceLoss) {
         manualRenderMode = "docked";
         renderMode = "docked";
@@ -718,7 +929,17 @@
         anchorUpdateCount,
         shrinkClearCount,
         topbarHeight: lastTopbarH,
-        botbarHeight: lastBotbarH
+        botbarHeight: lastBotbarH,
+        supersample: {
+          active: ssActive,
+          width: ssWidth,
+          height: ssHeight,
+          samples: ssSamples,
+          scale: ssScaleApplied,
+          createCount: ssTargetCreateCount,
+          resizeCount: ssTargetResizeCount,
+          disposeCount: ssTargetDisposeCount
+        }
       };
     }
 
@@ -758,6 +979,8 @@
       applyCanonicalSlotProjection,
       computeActiveScissorRect,
       beginFrameScissor,
+      renderFrame,
+      disposeSupersampleResources,
       syncFxCanvasSize,
       applyViewportResize,
       applyBreakoutWorldOffset,
@@ -790,5 +1013,5 @@
     };
   }
 
-  C.vrmViewport = { create };
+  C.vrmViewport = { create, snapCssToDevicePixel, SS_DPR_THRESHOLD, SS_TARGET_DPR, SS_MAX_SAMPLES, SS_BLIT_VERT, SS_BLIT_FRAG };
 })(window.WsCompanion);

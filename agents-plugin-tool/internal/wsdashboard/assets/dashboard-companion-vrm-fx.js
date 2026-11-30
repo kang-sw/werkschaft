@@ -323,6 +323,8 @@
   // ============================================================================
   const DEG = Math.PI / 180;
   const BASE_FOV = 26;
+  const CAMERA_NEAR = 0.35;
+  const CAMERA_FAR = 12;
 
   function readChromeBounds(container, overlayMode, viewport, fallbackW, fallbackH) {
     const vw = Math.max(1, Math.round(overlayMode ? viewport.width : fallbackW));
@@ -375,7 +377,7 @@
       (inner.top + inner.height) <= (outer.top + outer.height);
   }
 
-  function computeAsymmetricFrustum(anchorRect, rect, near = 0.08, far = 25, baseFov = BASE_FOV) {
+  function computeAsymmetricFrustum(anchorRect, rect, near = CAMERA_NEAR, far = CAMERA_FAR, baseFov = BASE_FOV) {
     const slotW = Math.max(1, anchorRect.width);
     const slotH = Math.max(1, anchorRect.height);
     const slotCenterX = anchorRect.left + slotW * 0.5;
@@ -405,7 +407,7 @@
       camera.projectionMatrix &&
       typeof projCornerVec.applyMatrix4 === "function"
     );
-    const nearPlaneZ = -(Number.isFinite(camera.near) && camera.near > 0 ? camera.near : 0.08) - 1e-4;
+    const nearPlaneZ = -(Number.isFinite(camera.near) && camera.near > 0 ? camera.near : CAMERA_NEAR) - 1e-4;
 
     let uMinX = Infinity, uMinY = Infinity, uMaxX = -Infinity, uMaxY = -Infinity;
     let pMinX = Infinity, pMinY = Infinity, pMaxX = -Infinity, pMaxY = -Infinity;
@@ -530,6 +532,8 @@
     },
     vrmOverlayMath: {
       BASE_FOV,
+      CAMERA_NEAR,
+      CAMERA_FAR,
       readChromeBounds,
       clampRectToChrome,
       rectContains,
