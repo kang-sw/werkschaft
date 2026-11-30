@@ -74,6 +74,19 @@ func TestPlaybookPrintGoldenLeadWorkflowManualRendersExploreAgent(t *testing.T) 
 	}
 }
 
+func TestPlaybookPrintAgentlessManualKeepsNativeExploration(t *testing.T) {
+	t.Setenv(envNoAgent, "1")
+	t.Setenv(envNamespace, "wsflow")
+	rsrcRoot := filepath.Join("..", "..", "..", "agents-plugin-wsflow", "rsrc")
+	s := newTestServerWithHarness(t, "claude")
+	body, _, err := printPlaybook(s, os.DirFS(rsrcRoot), "lead-workflow-manual", nil, isolatedPlaybookConfigOptions(t), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, "agentless manual", body, "the Explore agent")
+	assertLacks(t, "agentless manual", body, "/agent.spawn", "Hosted exploration defaults", "ws:full-only")
+}
+
 // ---------------------------------------------------------------------------
 // Loud failure paths
 // ---------------------------------------------------------------------------

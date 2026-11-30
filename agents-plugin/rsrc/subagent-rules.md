@@ -6,18 +6,20 @@ file directly.
 
 ## Exploration Helper
 
-For scoped exploration beyond direct file search:
+Use direct search for a known target. When the external harness owns
+delegation, use its native exploration worker for broader evidence gathering.
+Give the worker a scoped English question, checkout or search boundaries,
+and a read-only task. Collect the answer, cited evidence, gaps, and follow-ups.
 
-```text
-Caller: spawn a host-native exploration worker with an English scoped task prompt.
-Caller: collect a concise report with the answer, cited evidence, gaps, and follow-up needs.
-```
-
-Prefer direct file reads and search when the target is known. Use a
-host-native exploration worker when the investigation requires broad or
-multi-step search that would consume too much main-session context, or for broad
-cross-module tracing. The worker prompt must include the scoped question,
-read-only boundary, expected evidence citations, gaps, and follow-up needs.
+For hosted exploration through the workflow `agent.spawn` tool, use the
+packaged `explore` prompt and read-only authority. When the spawn schema
+supports inline playbook selection, select `explore` and leave the tier unset
+to adopt the configured small recommendation. Otherwise call the workflow
+`playbook.render` tool for `explore` in the worker's checkout and pass the
+returned path and tier to spawn. For broader work, request a medium render
+override or explicitly select `explore:medium` when the harness policy
+allows it. Use the same arguments per item when batch collection is available,
+or spawn each worker individually.
 
 ## Branches
 

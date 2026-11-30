@@ -81,11 +81,22 @@ IDs, unique within the conversation so the user can cite any item:
 
 ### Spawning helpers
 
-- Bounded evidence gathering that benefits from an independent read →
+- Direct search for a known target. For scoped questions that benefit from an
+  independent read, use
   {{.ExploreAgent}} at the tier the question needs (`### Choosing a tier`).
-  English prompt with the scoped question; require cited evidence, gaps, and
-  follow-ups. Run independent questions in parallel; synthesize once the
-  decision has enough evidence.
+  Give the worker an English question with the relevant checkout or search
+  boundaries. Request cited evidence, gaps, and follow-ups. Run independent
+  questions in parallel and synthesize once the decision has enough evidence.
+<!-- ws:full-only:start -->
+- When that route uses `{{.McpNamespace}}/agent.spawn`, use the packaged
+  `explore` prompt with read-only authority. If the spawn schema supports
+  inline playbook selection, select `explore` there. Otherwise render it with
+  `{{.McpNamespace}}/playbook.render` and use the returned prompt path and tier.
+  Render against the worker's checkout when it differs from yours.
+- For independent hosted questions, use `{{.McpNamespace}}/agent.spawn_batch`
+  with collection when advertised, using the same spawn arguments per item.
+  Use individual spawns when batch is unavailable.
+<!-- ws:full-only:end -->
 - Bundled delegate prompt → `{{.McpNamespace}}/playbook.render` with the lead
   `session_key`; give the subagent the returned path and spawn it with the
   tier and bindings the render returns. Delegate works in another worktree →
@@ -98,6 +109,13 @@ naming a model.
 
 - A rendered playbook → the tier its render recommends, passed as returned;
   a role tier such as `ticket-worker:large` is valid there.
+<!-- ws:full-only:start -->
+- Hosted exploration defaults to the configured exploration route at small.
+  With inline selection, leave the tier unset to adopt that recommendation.
+  For broader exploration, render with `tier_override: "medium"` and pass through the
+  returned tier, or explicitly select `explore:medium` at spawn where the
+  harness policy allows it.
+<!-- ws:full-only:end -->
 - small: well-specified work with no design calls — mechanical edits,
   running and reading commands, lookups, straightforward investigation.
 - medium: ordinary engineering with a clear target and approach — a scoped

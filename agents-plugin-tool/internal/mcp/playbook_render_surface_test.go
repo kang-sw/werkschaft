@@ -765,11 +765,13 @@ func TestRenderShippedExploreForAgentSpawn(t *testing.T) {
 	if !strings.HasPrefix(rendered, "# Explore Worker\n\nYou are ") {
 		t.Fatalf("rendered explore is not addressed to the spawned worker:\n%s", rendered)
 	}
-	if strings.Contains(rendered, "**Continuity tip:** This playbook delegates") {
-		t.Fatalf("rendered explore carries a caller continuity tip:\n%s", rendered)
+	assertExploreWorkerContract(t, rendered)
+	children, err := s.sessions.children(leadKey, 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(rendered, "{{.") {
-		t.Fatalf("rendered explore has an unresolved variable:\n%s", rendered)
+	if len(children) != 0 {
+		t.Fatalf("lead render minted %d child keys", len(children))
 	}
 }
 
