@@ -110,6 +110,10 @@
 .ucmd-trigger.is-empty {
   color: var(--wb-muted-fg);
   padding: 0 7px;
+  opacity: .6;
+}
+.ucmd-trigger.is-empty:hover, .ucmd-trigger.is-empty:focus-visible, .ucmd-trigger.is-empty[aria-expanded="true"] {
+  opacity: 1;
 }
 .ucmd-trigger-cnt {
   font-family: var(--wb-mono);

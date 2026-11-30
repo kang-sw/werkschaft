@@ -67,7 +67,7 @@ async function main() {
     await lan.close();
     assert.deepEqual(lanErrors, [], `LAN errors: ${lanErrors.join('; ')}`);
 
-    // 2. Localhost live session (0 running jobs -> #bgbadge is hidden).
+    // 2. Localhost live session (0 running jobs -> #bgbadge stays visible and dimmed).
     const errors = [];
     const context = await browser.newContext({
       viewport: { width: 1280, height: 860 },
@@ -92,8 +92,9 @@ async function main() {
     const rowBox = await view.locator('details.exec-notice[data-exec-id="exec_done_ok"]').first().boundingBox();
     assert.ok(rowBox && rowBox.height > 0 && rowBox.height < 42, `collapsed exec row should be single-line compact, got height=${rowBox && rowBox.height}`);
 
-    // #bgbadge must be hidden (0 running jobs).
-    assert.equal(await view.locator('#bgbadge').isVisible(), false, '#bgbadge should be hidden when 0 jobs are running');
+    // #bgbadge stays visible but dimmed at zero jobs.
+    assert.equal(await view.locator('#bgbadge').isVisible(), true, '#bgbadge should stay visible when 0 jobs are running');
+    assert.equal(await view.locator('#bgbadge').evaluate((el) => el.classList.contains('idle')), true, '#bgbadge should be dimmed when 0 jobs are running');
 
     // Expand ok row and verify zero /exec/bg/* requests while monitor is closed.
     const okRow = view.locator('details.exec-notice[data-exec-id="exec_done_ok"]').first();
@@ -107,9 +108,10 @@ async function main() {
     assert.equal(closedStats.counts.bgList || 0, 0, 'zero bg/jobs requests while monitor is closed');
     assert.equal(closedStats.counts.bgOutput || 0, 0, 'zero bg/output requests while monitor is closed');
 
-    // 3. Click "View output" while #bgbadge is hidden -> opens #bgpop strictly on-screen, selects exec_done_ok, loads tail.
+    // 3. Click "View output" -> opens #bgpop strictly on-screen, selects exec_done_ok, loads tail.
     await okRow.locator('.exec-view-out').click();
     await view.waitForSelector('#bgpop:not([hidden])', { timeout: 5000 });
+    assert.equal(await view.locator('#bgbadge').evaluate((el) => el.classList.contains('idle')), false, '#bgbadge should brighten while its popover is open');
     await view.waitForFunction(
       () => (document.querySelector('#bgpop .bgp-tail')?.textContent || '').includes('PASS: TestExecEnvelope'),
       null,
