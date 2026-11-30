@@ -280,7 +280,8 @@
     if (typeof swapBoot !== "undefined" && swapBoot) {
       wsReadPhase(function () {
         var needs = convo && visible(convo) && ConvoScroll.plannedTop() < 160;
-        wsWritePhase(function () { if (needs) loadHistory(); });
+        // Visibility was measured above; the fetch must not measure it again after boot writes.
+        wsWritePhase(function () { if (needs) fetchHistoryPage({ force: true }); });
       });
       return;
     }

@@ -172,16 +172,33 @@ test('saved reading overrides a queued pin and places from a geometry snapshot w
 });
 
 test('nearTop uses planned pin/restore, starts at most one request, and never recursively queues itself', () => {
-  const w = world(), { ctx: c } = w;
-  vm.runInContext(fn('dashboard-conv-navigation.js', 'nearTop'), c);
-  let top = 700, history = 0;
-  c.ConvoScroll.plannedTop = () => top;
-  c.loadHistory = () => history++;
-  c.nearTop(); c.swapBoot = false; c.wsLayoutFlush();
-  assert.equal(history, 0, 'a planned bottom pin does not fetch from the old scrollTop');
-  c.swapBoot = true; top = 40; c.nearTop(); c.swapBoot = false; c.wsLayoutFlush();
-  assert.equal(history, 1);
-  assert.equal(w.scheduler.frames.size, 0);
+  for (const [top, shown, count] of [[700, true, 0], [40, true, 1], [160, true, 0], [40, false, 0]]) {
+    const w = world(), { ctx: c, nodes: n } = w, requests = [];
+    const box = w.node('entries-box'), oldest = w.node('oldest'), entries = w.node('r-entries');
+    oldest.setAttribute('data-entry', 'oldest-key'); oldest.setAttribute('data-at', '123');
+    box.firstElementChild = oldest;
+    entries.querySelector = selector => { assert.equal(selector, '.centries'); return box; };
+    n.convo.getClientRects = () => { w.read('convo:visible'); return shown ? [1] : []; };
+    n.convo.addEventListener = () => {};
+    c.ConvoScroll.plannedTop = () => top;
+    c.rid = 'current';
+    c.fetch = url => { requests.push(url); w.log.push('fetch'); return new Promise(() => {}); };
+    const conversation = asset('dashboard-conversation.js');
+    vm.runInContext(conversation.slice(conversation.indexOf('  function entriesBox('), conversation.indexOf('  function frag(')), c);
+    vm.runInContext(fn('dashboard-conversation.js', 'firstEntryEl'), c);
+    const navigation = asset('dashboard-conv-navigation.js');
+    vm.runInContext(navigation.slice(navigation.indexOf('  var histBefore ='), navigation.indexOf('  // --- #entry=')), c);
+    c.wsWritePhase(() => w.write('boot-apply'));
+    c.nearTop(); c.nearTop(); c.nearTop();
+    c.swapBoot = false; c.wsLayoutFlush();
+    assert.equal(requests.length, count, `planned top=${top}, visible=${shown}`);
+    if (count) assert.equal(requests[0], '/s/current/history?n=50&before=oldest-key');
+    assert.equal(w.flushes, 1, w.log.join('\n'));
+    const applied = w.log.indexOf('w:boot-apply');
+    assert.ok(applied > w.log.findLastIndex(x => x.startsWith('r:')), w.log.join('\n'));
+    if (count) assert.ok(w.log.indexOf('fetch') > applied);
+    assert.equal(w.scheduler.frames.size, 0);
+  }
 });
 
 test('saved session restoration keeps its row/offset, root scroll and readiness; a hash keeps navigation precedence', () => {
