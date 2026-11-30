@@ -3,7 +3,7 @@ import { milliseconds } from "./clock.ts";
 import type { ClipMarker, Loop } from "./clock.ts";
 import type { ClipClosure, ResolvedClip } from "./closure.ts";
 import { compileValue } from "./value.ts";
-import type { ValueProgram } from "./value.ts";
+import type { AnchorReference, ValueProgram } from "./value.ts";
 import type { ClipV2Document } from "./validate.ts";
 import { inferValueType } from "./validate-value.ts";
 
@@ -20,7 +20,7 @@ interface CueOptions {
   tick: number;
   duration: number;
   ease?: string;
-  anchors: readonly string[];
+  anchors: readonly AnchorReference[];
   weight?: ValueProgram;
   rotation?: ValueProgram;
   rotOf?: string;
@@ -101,7 +101,7 @@ function compileOptions(options: Options, tick: number): CueOptions {
   const rotOf = options.rot_of as string | undefined;
   const weight = optionValue(options, "w");
   const anchors = [weight, rotation, aim, arc, via, offset].flatMap(node => node?.anchors ?? []);
-  if (rotOf) anchors.push(rotOf);
+  if (rotOf) anchors.push({ name: rotOf });
   return {
     tick, duration: milliseconds((options.dur as number | undefined) ?? 0),
     ease: options.ease as string | undefined,
@@ -112,7 +112,7 @@ function compileOptions(options: Options, tick: number): CueOptions {
 function uses(options: CueOptions, ...nodes: (ValueProgram | string | undefined)[]): CueOptions {
   const anchors = [...options.anchors];
   for (const node of nodes) {
-    if (typeof node === "string") anchors.push(node);
+    if (typeof node === "string") anchors.push({ name: node });
     else if (node) anchors.push(...node.anchors);
   }
   return { ...options, anchors };

@@ -75,13 +75,33 @@ async function installRigTrace(page) {
         return { chest: bone('chest'), head: bone('head'), left: bone('leftHand'), right: bone('rightHand'),
           phone: describe(scene.getObjectByName('ws-colead-phone')), cup: describe(scene.getObjectByName('ws-clip-coffee')) };
       };
-      return createClipRig(engine, options);
+      const rig = createClipRig(engine, options);
+      const frame = rig.frame;
+      rig.frame = (evaluate, config) => frame(host => {
+        const sources = evaluate(host);
+        const trace = window.clipTrace;
+        const watch = trace.watch;
+        if (!watch || watch.weights) return sources;
+        const clip = trace.rig?.debugState().activeClip;
+        if (clip?.key === watch.key && clip.time >= watch.wrap && !clip.fadingOut) {
+          watch.weights = sources.flatMap(source => source.tracks.filter(({ cue }) => (
+            watch.key === "phone_check" ? cue.kind === "ik" && cue.effector === "hand_r"
+              : cue.kind === "look" || cue.kind === "expr" && cue.name === "focused"
+          )).map(({ maskWeight }) => maskWeight));
+        }
+        return sources;
+      }, config);
+      return rig;
     };
-    C.makeVrmRig = (pack, options) => create(pack, {
-      ...options,
-      onClipMark: mark => window.clipTrace.marks.push(mark),
-      onClipError: error => window.clipTrace.errors.push(error.message),
-    });
+    C.makeVrmRig = (pack, options) => {
+      const rig = create(pack, {
+        ...options,
+        onClipMark: mark => window.clipTrace.marks.push(mark),
+        onClipError: error => window.clipTrace.errors.push(error.message),
+      });
+      window.clipTrace.rig = rig;
+      return rig;
+    };
   });
 }
 
@@ -130,7 +150,7 @@ async function motion(page, id, key, schema, time, ttl = 7500) {
   await capture(page.locator('#rail-companion-slot'), id, key);
   await page.waitForFunction(key => window.WsCompanion?.debugStage?.()?.vrm?.activeClip?.key !== key, key, { timeout: 25_000 })
     .catch(async error => {
-      const last = await page.evaluate(() => ({ clip: window.WsCompanion.debugStage().vrm?.activeClip, trace: window.clipTrace }));
+      const last = await page.evaluate(() => ({ clip: window.WsCompanion.debugStage().vrm?.activeClip, marks: window.clipTrace.marks, errors: window.clipTrace.errors }));
       throw new Error(id + ' ' + key + ' did not finish: ' + JSON.stringify(last), { cause: error });
     });
 }
@@ -218,12 +238,27 @@ async function studio(context, pack, original, errors) {
       await activate(page, pack.id);
       await capture(page.locator('#rail-companion-slot'), pack.id, 'idle');
       const schema = 'ws-companion-clip/v2';
-      await motion(page, pack.id, 'wave', schema, 0.46, 1800);
-      await page.evaluate(() => { window.clipTrace.marks.length = 0; });
+      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('typing'));
+      await page.waitForFunction(() => window.WsCompanion.debugStage().vrm.coLead?.typing);
+      await motion(page, pack.id, 'wave', schema, 0.46, 2500);
+      await page.evaluate(() => {
+        window.WsCompanion.setCoLeadBeat('auto');
+        window.clipTrace.marks.length = 0;
+        window.clipTrace.watch = { key: 'phone_check', wrap: 2.2 };
+      });
       await motion(page, pack.id, 'phone_check', schema, 1.19, 4400);
       const marks = await page.evaluate(() => window.clipTrace.marks);
       assert.ok(marks.filter(mark => mark === 'tap_loop').length >= 2, JSON.stringify(marks));
       assert.equal(marks.filter(mark => mark === 'putdown').length, 1, JSON.stringify(marks));
+      assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1], pack.id + ' phone loop wrap');
+      await page.evaluate(() => {
+        window.clipTrace.watch = { key: 'laptop_work', wrap: 2.4 };
+        window.WsCompanion.setCoLeadBeat('working');
+      });
+      await page.waitForFunction(() => window.clipTrace.watch.weights, null, { timeout: 25_000 });
+      assert.deepEqual(await page.evaluate(() => window.clipTrace.watch.weights), [1, 1], pack.id + ' laptop loop wrap');
+      await capture(page.locator('#rail-companion-slot'), pack.id, 'laptop_work');
+      await page.evaluate(() => window.WsCompanion.setCoLeadBeat('auto'));
       await motion(page, pack.id, 'coffee', schema, 1.15, 3300);
       await motion(page, pack.id, 'headrub', schema, 0.95);
       await motion(page, pack.id, v1Key, v1.schema, 0.55);

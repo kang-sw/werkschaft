@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadClipClosure } from "./closure.ts";
@@ -383,4 +384,125 @@ test("v1 early stop fades down from its current weight", async () => {
   player.stop();
   assert.deepEqual(player.frame(0.055, empty), []);
   assert.equal(player.state(), null);
+});
+
+test("phone_check and laptop_work retain their initial touched weights across wraps", async () => {
+  const library = new URL("../../../../internal/wsdashboard/assets/companion/clip-std/", import.meta.url);
+  const load = (ref: string) => readFileSync(new URL(ref.slice(4) + ".clip2.json", library), "utf8");
+  const trackWeights = async (key: string, time: number, release?: number) => {
+    const ref = "std:motion/" + key;
+    const closure = await loadClipClosure(ref, (source, ref) => source === "std" ? load(ref) : undefined);
+    const playback = createPlayback(compileClosure(closure));
+    return playback.eval(time, empty, { release }).sources[0]!.tracks;
+  };
+  const phone = (time: number) => trackWeights("phone_check", time).then(tracks =>
+    tracks.find(({ cue }) => cue.kind === "ik" && cue.effector === "hand_r")?.maskWeight);
+  assert.equal(await phone(0.85), 0);
+  assert.equal(await phone(2.2), 1);
+  assert.equal(await phone(3.55), 1);
+  const laptop = async (time: number) => (await trackWeights("laptop_work", time))
+    .filter(track => track.cue.kind === "expr" || track.cue.kind === "look").map(track => track.maskWeight);
+  assert.deepEqual(await laptop(0), [0, 0]);
+  assert.deepEqual(await laptop(2.4), [1, 1]);
+  assert.deepEqual(await laptop(4.8), [1, 1]);
+});
+
+test("a track introduced in the outro ramps after release even after multiple wraps", async () => {
+  const playback = createPlayback(await program(raw("root", [
+    ["at", 0.5], ["bone", "head", 0, 20, 0, { dur: 0.25 }],
+    ["at", 1], ["bone", "head", 0, 0, 0, { dur: 0.2 }],
+    ["expr", "happy", 0.4, { dur: 0.5 }],
+  ], { loop: [0.5, 1] })));
+  const weights = (total: number) => playback.eval(total, empty, { scrub: true, release: 2.06 })
+    .sources[0]!.tracks.map(track => track.maskWeight);
+  assert.deepEqual(weights(1.5), [1]);
+  assert.deepEqual(weights(2.06), [1, 0]);
+  assert.deepEqual(weights(2.31), [1, 0.5]);
+});
+
+test("an internal add blend changes arm and hips transforms without claiming override ownership", async () => {
+  const std = new Map([["std:fx/shift", raw("shift", [
+    ["bone", "leftUpperArm", 10, 0, 0],
+    ["hips", [0, 0.1, 0], [12, 20, 35]],
+  ])]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:fx/shift", { mode: "add", mirror: true }],
+  ]), std));
+  const host: MixerHost = { ...empty, base: () => ({ bones: new Map() }), pose() {} };
+  const pose = createMixer(host).frame(playback.eval(0.1, host).sources, { total: 0.1, dt: 0.1 });
+  assert.deepEqual([...pose.touched], []);
+  approx(pose.bones.get("rightUpperArm")!, eulerXYZ([10, 0, 0]));
+  approx(pose.bones.get("hips")!, eulerXYZ([12, -20, -35]));
+  approx(pose.hips!, [0, 0.1, 0]);
+});
+
+test("mirrored pin captures and follows the effective hand in the hips frame", async () => {
+  const std = new Map([["std:pose/pin", raw("pin", [["ik", "hand_l", ["pin"]]])]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:pose/pin", { mirror: true }],
+  ]), std));
+  let hipsX = 0;
+  const points: Vec3[] = [];
+  const captures: string[] = [];
+  const host: MixerHost = {
+    anchor: name => name === "hips" ? { position: [hipsX, 0, 0], rotation: IDENTITY } : undefined,
+    base: () => ({ bones: new Map() }), pose() {},
+    captureEffector(effector) {
+      captures.push(effector);
+      return { position: [effector === "hand_l" ? 1 : -1, 0, 0], rotation: IDENTITY };
+    },
+    arm(target) {
+      assert.equal(target.effector, "hand_r");
+      points.push(target.point);
+    },
+  };
+  const mixer = createMixer(host);
+  for (const total of [0, 0.1]) {
+    mixer.frame(playback.eval(total, host).sources, { total, dt: 0.1 });
+    hipsX += 0.5;
+  }
+  assert.deepEqual(captures, ["hand_r"]);
+  assert.deepEqual(points, [[-1, 0, 0], [-0.5, 0, 0]]);
+});
+
+test("mirrored IK plans and samples bone anchors while leaving surfaces and world anchors fixed", async () => {
+  const std = new Map([["std:pose/reach", raw("reach", [
+    ["ik", "hand_l", ["add", ["pos_of", "palm_r"], ["local", "shoulder_r", 0, 1, 0]], { rot_of: "rightHand" }],
+    ["at", 1], ["ik", "hand_l", ["uv_of", "palm_r", 0.5, 0.5], { rot_of: "desk#spot" }],
+  ])], ["std:pose/assist", raw("assist", [["ik", "hand_l", ["pos_of", "desk#spot"]]])]]);
+  const playback = createPlayback(await program(raw("root", [
+    ["blend", "std:pose/reach", { mirror: true, id: "reach" }],
+    ["blend", "std:pose/assist", { id: "assist" }],
+  ]), std));
+  const anchors = new Map<string, AnchorFrame>([
+    ["palm_l", { position: [0, 0, 0], rotation: IDENTITY }],
+    ["palm_r", { position: [-3, 0, 0], rotation: IDENTITY, surface: [1, 1] }],
+    ["shoulder_l", { position: [5, 0, 0], rotation: eulerXYZ([0, 0, -90]) }],
+    ["leftHand", { position: [0, 0, 0], rotation: eulerXYZ([12, 3, 4]) }],
+    ["desk#spot", { position: [2, 0, 0], rotation: eulerXYZ([21, 3, 4]) }],
+  ]);
+  const order: string[] = [];
+  const points: Vec3[] = [];
+  const rotations: Quat[] = [];
+  const host: MixerHost = {
+    anchor: name => anchors.get(name), base: () => ({ bones: new Map() }), pose() {},
+    arm(target) {
+      order.push(target.effector);
+      if (target.effector === "hand_l") {
+        anchors.set("palm_l", { position: target.point, rotation: IDENTITY });
+      } else {
+        points.push(target.point);
+        rotations.push(target.rotation!);
+      }
+    },
+  };
+  const mixer = createMixer(host);
+  for (const total of [0.1, 1.1]) {
+    mixer.frame(playback.eval(total, host, { scrub: true }).sources, { total, dt: 0.1, scrub: true });
+  }
+  assert.deepEqual(order.slice(0, 2), ["hand_l", "hand_r"], "the left arm updates its anchor before the mirrored right arm");
+  approx(points[0]!, [3, 0, 0]);
+  approx(rotations[0]!, anchors.get("leftHand")!.rotation);
+  approx(points[1]!, [-3, 0, 0]);
+  approx(rotations[1]!, anchors.get("desk#spot")!.rotation);
 });

@@ -1,9 +1,12 @@
 import type { Cue } from "./compile.ts";
+import { anchorName } from "./value.ts";
+import { isHumanoidBone } from "./validate.ts";
 
 export interface StageInput {
   cue: Cue;
   previous?: Cue;
   name: string;
+  mirrorIK?: boolean;
 }
 
 export interface StageNode<T> {
@@ -14,9 +17,11 @@ export interface StageNode<T> {
 }
 
 export function anchorOwner(anchor: string): string {
-  if (anchor === "palm_l" || anchor === "hand_l" || anchor === "leftHand") return "ik:hand_l";
-  if (anchor === "palm_r" || anchor === "hand_r" || anchor === "rightHand") return "ik:hand_r";
-  const id = anchor.split("#", 1)[0];
+  const id = anchor.split("#", 1)[0]!;
+  const alias = /^(?:palm|hand|shoulder)_([lr])$/.exec(id);
+  if (alias) return `ik:hand_${alias[1]}`;
+  const arm = isHumanoidBone(id) && /^(left|right)(?:Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.exec(id);
+  if (arm) return arm[1] === "left" ? "ik:hand_l" : "ik:hand_r";
   return id === "head" || id === "neck" ? "ik:head" : `prop:${id}`;
 }
 
@@ -36,7 +41,7 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
     }
     node.items.push(item);
     for (const anchor of cue.anchors) {
-      const owner = anchorOwner(anchor);
+      const owner = anchorOwner(anchorName(anchor, item.mirrorIK));
       if (owner !== key) node.required.add(owner);
       if (owner === "ik:head" && key !== owner) node.stage = 2;
     }
@@ -63,7 +68,7 @@ export function planStages<T extends StageInput>(inputs: readonly T[]): {
             && task.items.some(({ cue, previous }) => cue.kind === "prop"
               && cue.placement.kind === "attach" && anchorOwner(cue.placement.socket) === node.key
               && cue.duration > 0 && previous?.kind === "prop"
-              && !previous.anchors.some(anchor => anchorOwner(anchor) === node.key))));
+              && !previous.anchors.some(anchor => anchorOwner(anchor.name) === node.key))));
           if (!eligible.length || eligible.length !== blocked.length) return false;
           handoffs = eligible;
           return true;

@@ -155,7 +155,7 @@
       if (options.pose) options.pose(result.bones, time.dt);
       else for (const [name, value] of result.bones) bones.get(name)?.quaternion.fromArray(value);
       if (hipsRest && result.hips) hips.position.copy(hips.parent.worldToLocal(v.fromArray(result.hips)));
-      options.afterPose?.();
+      options.afterPose?.(result);
       vrm.scene.updateMatrixWorld(true);
     }
 

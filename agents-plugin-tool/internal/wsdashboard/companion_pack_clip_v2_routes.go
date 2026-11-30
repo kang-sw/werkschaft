@@ -260,13 +260,17 @@ func (disk *companionClipV2Disk) checkRevisionFile(pack *companionPack, name str
 	want, old := pack.clips[name]
 	digest, hashed := pack.catalog.v2.digests[name]
 	have, err := disk.read(name)
+	base, v2 := strings.CutPrefix(name, companionClipsV2DirName+"/")
+	key := strings.TrimSuffix(base, companionClipV2Ext)
 	switch {
 	case old && err == nil && bytes.Equal(want, have):
 		return nil
 	case !old && hashed && err == nil && sha256.Sum256(have) == digest:
 		return nil
-	case !old && !hashed && errors.Is(err, fs.ErrNotExist) && !pack.catalog.v2.files[strings.TrimPrefix(name, companionClipsV2DirName+"/")]:
+	case !old && !hashed && errors.Is(err, fs.ErrNotExist) && !pack.catalog.v2.files[base]:
 		return nil
+	case v2 && !old && !hashed && err == nil && !pack.catalog.v2.declared[key]:
+		return companionClipRefuse(http.StatusConflict, "uncatalogued v2 clip file %s already exists on disk", name)
 	default:
 		return companionClipRefuse(http.StatusConflict, "%s changed on disk; reload the pack", name)
 	}

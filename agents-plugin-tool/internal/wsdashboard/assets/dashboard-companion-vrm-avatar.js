@@ -598,24 +598,34 @@
           S.exprCtrl.setClipTargets(null);
         }
 
-        const afterPose = () => {
-          if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && !steppedClip) {
-            keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW);
+        const afterPose = pose => {
+          let leftOwned = false, rightOwned = false;
+          if (pose) {
+            for (const name of pose.touched) {
+              const arm = /^(left|right)(?:Shoulder|UpperArm|LowerArm|Hand|Thumb|Index|Middle|Ring|Little)/.exec(name);
+              if (arm?.[1] === "left") leftOwned = true;
+              if (arm?.[1] === "right") rightOwned = true;
+            }
+          }
+          const deskAvailable = !steppedClip && !pose?.full && !(leftOwned && rightOwned);
+          const allowArm = leftOwned || rightOwned ? name => name === "hand_l" ? !leftOwned : !rightOwned : undefined;
+          if (avatarSinkY > 0 && coState?.keyboardW > 0.002 && deskAvailable) {
+            keyboardReach?.apply(S.coLead, avatarSinkY, coState.keyboardW, allowArm);
           }
           // Rail-alert peek: pin both hands on the keys while the spine leans.
           const br = coState?.breakout;
-          const deskLockW = br?.reason === "rail-alert" && !steppedClip && !coState.swapActive && !coState.dizzyActive &&
+          const deskLockW = br?.reason === "rail-alert" && deskAvailable && !coState.swapActive && !coState.dizzyActive &&
             coState.phoneHoldW < 0.01 ? (br.env || 0) * C.clamp(coState.keyboardW, 0, 1) : 0;
           if (deskLockW > 0.002) {
             deskArmLock ||= C.vrmDeskMotion?.createDeskArmLock(THREE, S.vrm.humanoid);
-            deskArmLock?.apply(deskLockW);
+            deskArmLock?.apply(deskLockW, allowArm);
           } else {
             deskArmLock?.reset();
           }
           // Phone-typing right arm: world-space quaternion IK over the FK pose.
           S.coLead?.applyArmIK?.(S.vrm, THREE, dt);
 
-            const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
+          const gestureHandler = S.activeGesture ? vrmGestures.get(S.activeGesture) : null;
           if (gestureHandler) {
             const ctx = {
               vrm: S.vrm,

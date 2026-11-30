@@ -31,6 +31,10 @@ const bones = new Set([
       ["Proximal", "Intermediate", "Distal"].map((segment) => finger + segment)),
   ].map((part) => side + part)),
 ]);
+export function isHumanoidBone(name: string): boolean {
+  return bones.has(name);
+}
+
 const cueForms = new Map<string, CueForm>([
   ["at", [1, 1]],
   ["mark", [1, 1]],

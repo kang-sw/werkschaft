@@ -99,8 +99,11 @@ function selectTrack(
     if (!valueFrame.scrub) memory.set(key, trackMemory);
   }
   const first = track[0]!;
+  // Looping a cue can repeat its transition without giving up L1 ownership.
+  const introClock = before ?? clock;
+  const maskTime = loop && first.tick < loop[1] && introClock.cycle > 0 ? introClock.total : view.cue;
   const maskWeight = mask === "touched"
-    ? transitionFraction(view.cue - first.tick, first.duration)
+    ? transitionFraction(maskTime - first.tick, first.duration)
     : 1;
   return {
     cue, previous, releaseFrom, fraction: transitionFraction(view.cue - cue.tick, cue.duration),

@@ -1,5 +1,6 @@
 import { add, clamp, lerp, mixVec, rotate, scale, sub } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
+import { isHumanoidBone } from "./validate.ts";
 
 export interface AnchorFrame {
   position: Vec3;
@@ -16,8 +17,26 @@ export interface ValueInputs {
 }
 
 export type Value = number | Vec3;
+
+export interface AnchorReference {
+  name: string;
+  surface?: boolean;
+}
+
+export function anchorName({ name, surface }: AnchorReference, mirrored?: boolean): string {
+  if (!mirrored || surface) return name;
+  const base = name.split("#", 1)[0]!;
+  const suffix = name.slice(base.length);
+  const alias = /^(hand|palm|shoulder)_([lr])$/.exec(base);
+  if (alias) return alias[1] + (alias[2] === "l" ? "_r" : "_l") + suffix;
+  if (!isHumanoidBone(base)) return name;
+  if (base.startsWith("left")) return "right" + base.slice(4) + suffix;
+  if (base.startsWith("right")) return "left" + base.slice(5) + suffix;
+  return name;
+}
+
 export type ValueProgram = {
-  anchors: readonly string[];
+  anchors: readonly AnchorReference[];
   eval(frame: ValueFrame): Value | undefined;
 };
 
@@ -25,6 +44,7 @@ export interface ValueFrame {
   total: number;
   scrub: boolean;
   inputs: ValueInputs;
+  mirrorIK?: boolean;
   phases: Map<ValueProgram, { total: number; phase: number }>;
 }
 
@@ -54,8 +74,9 @@ export function compileValue(raw: unknown): ValueProgram {
   const named = namedOps.has(op);
   const name = named ? (items[1] as string) : "";
   const args = (op === "vec" && typeof items[0] !== "string" ? items : items.slice(named ? 2 : 1)).map(compileValue);
-  const anchors = new Set(args.flatMap(arg => arg.anchors));
-  if (anchorOps.has(op)) anchors.add(name);
+  const reference = { name, surface: op === "uv_of" };
+  const anchors = args.flatMap(arg => arg.anchors);
+  if (anchorOps.has(op)) anchors.push(reference);
 
   function invoke(values: Value[], frame: ValueFrame): Value | undefined {
     const a = values[0]!;
@@ -103,7 +124,7 @@ export function compileValue(raw: unknown): ValueProgram {
       case "uv_of":
       case "rel":
       case "local": {
-        const anchor = frame.inputs.anchor(name);
+        const anchor = frame.inputs.anchor(anchorName(reference, frame.mirrorIK));
         if (!anchor) return undefined;
         if (op === "pos_of") return anchor.position;
         if (op === "local") return rotate([x, y, z], anchor.rotation);
@@ -121,7 +142,7 @@ export function compileValue(raw: unknown): ValueProgram {
   }
 
   const program: ValueProgram = {
-    anchors: [...anchors],
+    anchors,
     eval(frame) {
       const values: Value[] = [];
       for (const arg of args) {

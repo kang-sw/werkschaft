@@ -1,6 +1,7 @@
 import type { Cue, Effector, Reflex, ReflexState, Solver, Tip } from "./compile.ts";
 import { add, clamp, ease, eulerXYZ, IDENTITY, inverse, lerp, mixVec, multiply, rotate, scale, slerp, sub, ZERO } from "./math.ts";
 import type { Quat, Vec3 } from "./math.ts";
+import { anchorName } from "./value.ts";
 import type { ValueFrame, ValueProgram } from "./value.ts";
 
 export interface Transform { position: Vec3; rotation: Quat }
@@ -88,7 +89,7 @@ function orientation(
   const angles = vector(cue.rotation, frame);
   if ((cue.aim && !aimed) || (cue.rotation && !angles)) return null;
   if (cue.rotOf) {
-    const anchor = frame.inputs.anchor(cue.rotOf);
+    const anchor = frame.inputs.anchor(anchorName({ name: cue.rotOf }, frame.mirrorIK));
     if (!anchor) return null;
     base = anchor.rotation;
   }
@@ -101,11 +102,11 @@ function shift(point: Vec3, cue: Cue, frame: ValueFrame, rotation = IDENTITY): V
   return offset && add(point, rotate(offset, rotation));
 }
 
-function pinPoint(cue: Extract<Cue, { kind: "ik" }>, frame: ValueFrame, host: CaptureInputs, memory: TrackMemory, time: number): Transform | undefined {
+function pinPoint(effector: Effector, frame: ValueFrame, host: CaptureInputs, memory: TrackMemory, time: number): Transform | undefined {
   const hips = frame.inputs.anchor("hips");
   if (!hips) return undefined;
   if (!memory.pin) {
-    const captured = host.captureEffector?.(cue.effector, time);
+    const captured = host.captureEffector?.(effector, time);
     if (!captured) return undefined;
     const unrotate = inverse(hips.rotation);
     memory.pin = {
@@ -125,6 +126,7 @@ function evaluate(
   host: CaptureInputs,
   memory: TrackMemory,
   time: number,
+  effectiveEffector?: Effector,
 ): Channel | undefined {
   const rawWeight = scalar(cue.weight, frame, 1);
   if (rawWeight === undefined) return undefined;
@@ -143,16 +145,18 @@ function evaluate(
         ? { kind: "hips", position, relative: cue.relative, rotation, weight } : undefined;
     }
     case "ik": {
-      const pinned = cue.target === "pin" ? pinPoint(cue, frame, host, memory, time) : undefined;
+      const effector = effectiveEffector ?? cue.effector;
+      const pinned = cue.target === "pin" ? pinPoint(effector, frame, host, memory, time) : undefined;
       const target = cue.target === "pin" ? pinned?.position : vector(cue.target, frame);
       const split = scalar(cue.split, frame, 0.5);
       const pole = vector(cue.pole, frame);
       if (!target || split === undefined || (cue.pole && !pole)) return undefined;
-      const basis = cue.target === "pin" ? pinned?.rotation : frame.inputs.anchor(cue.target.anchors[0] ?? "")?.rotation;
+      const reference = cue.target === "pin" ? undefined : cue.target.anchors[0];
+      const basis = reference ? frame.inputs.anchor(anchorName(reference, frame.mirrorIK))?.rotation : pinned?.rotation;
       const point = shift(target, cue, frame, basis);
       const rotation = orientation(cue, target, frame, pinned?.rotation);
       return point && rotation !== null ? {
-        kind: "ik", effector: cue.effector, point, rotation, pole, split: clamp(split),
+        kind: "ik", effector, point, rotation, pole, split: clamp(split),
         tip: cue.tip, solver: cue.solver, avoid: cue.avoid, weight,
       } : undefined;
     }
@@ -264,22 +268,24 @@ function finiteChannel(channel: Channel | undefined): channel is Channel {
   }
 }
 
-export function sampleTrack(track: TrackSample, host: CaptureInputs): Channel | undefined {
-  const { cue, previous, frame, memory, totalAtCue } = track;
+export function sampleTrack(track: TrackSample, host: CaptureInputs, effector?: Effector, mirrorIK?: boolean): Channel | undefined {
+  const { cue, previous, memory, totalAtCue } = track;
+  const frame = mirrorIK ? { ...track.frame, mirrorIK } : track.frame;
   if (memory.cue !== cue || frame.scrub) {
     const priorFrame = { ...frame, scrub: true, total: totalAtCue };
     const boundary = track.releaseFrom;
     if (boundary) {
-      const start = boundary.previous && evaluate(boundary.previous, boundary.frame, host, {}, boundary.frame.total);
+      const prior = mirrorIK ? { ...boundary.frame, mirrorIK } : boundary.frame;
+      const start = boundary.previous && evaluate(boundary.previous, prior, host, {}, prior.total, effector);
       const u = boundary.fraction >= 1 ? 1 : ease(boundary.fraction, boundary.cue.ease);
-      const target = evaluate(boundary.cue, boundary.frame, host, { from: start }, boundary.frame.total);
+      const target = evaluate(boundary.cue, prior, host, { from: start }, prior.total, effector);
       memory.from = boundary.cue.kind === "ik_off" && start?.kind === "ik"
         ? { ...start, weight: start.weight * (1 - clamp(u)) }
-        : target && transition(boundary.cue, start, target, u, boundary.frame);
+        : target && transition(boundary.cue, start, target, u, prior);
       if (!finiteChannel(memory.from)) memory.from = frame.scrub ? undefined : memory.last;
     } else {
       memory.from = (frame.scrub ? undefined : memory.last)
-        ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue));
+        ?? (previous && evaluate(previous, priorFrame, host, {}, totalAtCue, effector));
     }
     memory.cue = cue;
     memory.pin = undefined;
@@ -289,7 +295,7 @@ export function sampleTrack(track: TrackSample, host: CaptureInputs): Channel | 
   if (cue.kind === "ik_off") {
     if (memory.from?.kind === "ik") next = { ...memory.from, weight: memory.from.weight * (1 - clamp(u)) };
   } else {
-    const target = evaluate(cue, frame, host, memory, totalAtCue);
+    const target = evaluate(cue, frame, host, memory, totalAtCue, effector);
     if (target) next = transition(cue, memory.from, target, u, frame);
   }
   const candidate = finiteChannel(next) ? next : frame.scrub ? undefined : memory.last;

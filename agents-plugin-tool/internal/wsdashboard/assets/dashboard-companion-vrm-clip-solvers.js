@@ -33,9 +33,11 @@
       return true;
     }
     return {
-      apply(coLead, sink, weight) {
+      apply(coLead, sink, weight, allowArm) {
         if (!coLead?.readKeyboardWorld(key)) return;
-        for (const arm of arms.values()) reachToPlane(arm, key.y, sink, weight);
+        for (const [name, arm] of arms) {
+          if (!allowArm || allowArm(name)) reachToPlane(arm, key.y, sink, weight);
+        }
       },
       applyTarget: (effector, point, weight) => reachToPlane(arms.get(effector), point[1], 0, weight)
     };
@@ -70,11 +72,10 @@
     const qHips = new THREE.Quaternion(), sw1 = new THREE.Quaternion(), sw2 = new THREE.Quaternion();
     const qTmp = new THREE.Quaternion(), qTw = new THREE.Quaternion();
     const hipsInv = new THREE.Matrix4();
-    let armed = false;
     const stats = { active: false, armed: false, weight: 0, frames: 0, residual: 0, maxResidual: 0, clamped: false };
 
     function reset() {
-      armed = false;
+      for (const arm of arms) arm.armed = false;
       stats.active = false;
       stats.armed = false;
       stats.weight = 0;
@@ -139,23 +140,31 @@
       return true;
     }
 
-    function apply(weight) {
+    function apply(weight, allowArm) {
       const w = C.clamp(Number.isFinite(weight) ? weight : 0, 0, 1);
       if (!hips || !arms.length || !(w > 0.002)) { reset(); return false; }
       // One refresh per arm: shoulders now carry this frame's FK spine lean.
-      for (let i = 0; i < arms.length; i++) arms[i].hand.updateWorldMatrix(true, false);
+      for (const arm of arms) arm.hand.updateWorldMatrix(true, false);
       hips.matrixWorld.decompose(v1, qHips, sc);
-      if (!armed) {
-        hipsInv.copy(hips.matrixWorld).invert();
-        for (let i = 0; i < arms.length; i++) {
-          const arm = arms[i];
-          arm.hand.matrixWorld.decompose(arm.anchorPos, qTmp, sc);
-          arm.anchorPos.applyMatrix4(hipsInv);
-          arm.anchorQ.copy(qHips).invert().multiply(qTmp);
+      let hasArm = false, hasInverse = false;
+      for (const arm of arms) {
+        if (allowArm && !allowArm(arm.effector)) {
+          arm.armed = false;
+          continue;
         }
-        armed = true;
-        stats.maxResidual = 0;
+        hasArm = true;
+        if (arm.armed) continue;
+        if (!hasInverse) {
+          hipsInv.copy(hips.matrixWorld).invert();
+          hasInverse = true;
+        }
+        arm.hand.matrixWorld.decompose(arm.anchorPos, qTmp, sc);
+        arm.anchorPos.applyMatrix4(hipsInv);
+        arm.anchorQ.copy(qHips).invert().multiply(qTmp);
+        arm.armed = true;
       }
+      if (!hasArm) { reset(); return false; }
+      if (!stats.active) stats.maxResidual = 0;
       mid.set(0, 0, 0);
       for (let i = 0; i < arms.length; i++) mid.add(v1.setFromMatrixPosition(arms[i].upper.matrixWorld));
       mid.multiplyScalar(1 / arms.length);
@@ -163,13 +172,13 @@
       let residual = 0;
       for (let i = 0; i < arms.length; i++) {
         const arm = arms[i];
-        if (!solveArm(arm, w)) continue;
+        if (!arm.armed || !solveArm(arm, w)) continue;
         arm.hand.updateWorldMatrix(true, false);
         v1.setFromMatrixPosition(arm.hand.matrixWorld);
         residual = Math.max(residual, v1.distanceTo(v2.copy(arm.anchorPos).applyMatrix4(hips.matrixWorld)));
       }
       stats.active = true;
-      stats.armed = armed;
+      stats.armed = true;
       stats.weight = w;
       stats.frames++;
       stats.residual = residual;

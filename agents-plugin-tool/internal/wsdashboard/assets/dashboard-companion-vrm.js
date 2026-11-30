@@ -263,8 +263,8 @@
         propPoint: (id, anchor) => S.coLead?.getPropAnchorWorld?.(THREE, id, anchor),
         framing: avatar.getCameraFraming,
         pose: bones => S.clipBase.follow(bones),
-        afterPose() {
-          S.clipBase.afterPose();
+        afterPose(pose) {
+          S.clipBase.afterPose(pose);
           S.coLead?.syncPhoneToHand?.(S.palmSampler);
         },
         expressions(amounts, reflexes) {

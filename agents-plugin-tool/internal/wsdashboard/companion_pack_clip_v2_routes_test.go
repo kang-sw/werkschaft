@@ -143,6 +143,48 @@ func TestCompanionClipV2RoundTripAndLegacyWrites(t *testing.T) {
 	f.absent(t, companionClipV2File("hello"))
 }
 
+func TestCompanionClipV2LongCatalogDuration(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	const key = "long"
+	clip := strings.Replace(companionTestClipV2(key, `["bone","head",1,0,0]`), `"dur":1,`, `"dur":120,`, 1)
+	entry := `{"key":"long","duration_s":120,"description":"Long motion","expose":true}`
+	w := f.author(http.MethodPut, companionTestClipV2Path(key), f.rev(t), companionTestPutBody(clip, entry))
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT long clip: %d %s", w.Code, w.Body)
+	}
+	pack := f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack]
+	if len(pack.catalog.v2.actions) != 1 {
+		t.Fatalf("reload lost catalog entry: %v", pack.info.ClipWarnings)
+	}
+	action := pack.catalog.v2.actions[0]
+	if !action.loaded || action.Duration == nil || *action.Duration != 120 {
+		t.Fatalf("unexpected catalog action after reload: %+v", action)
+	}
+}
+
+func TestCompanionClipV2UncataloguedFileConflict(t *testing.T) {
+	f := newCompanionClipFixture(t, "")
+	const key = "orphan"
+	name := companionClipV2File(key)
+	original := companionTestClipV2(key, `["bone","head",1,0,0]`)
+	replacement := companionTestClipV2(key, `["bone","head",2,0,0]`)
+	rev := f.rev(t)
+	companionTestWriteFile(t, f.dir, name, []byte(original))
+	body := companionTestPutBody(replacement, companionTestClipV2Entry(key))
+	assertConflict := func(rev string) {
+		t.Helper()
+		w := f.author(http.MethodPut, companionTestClipV2Path(key), rev, body)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "uncatalogued v2 clip file "+name+" already exists on disk") {
+			t.Fatalf("PUT over uncatalogued v2: %d %s", w.Code, w.Body)
+		}
+	}
+	assertConflict(rev)
+	assertConflict(f.d.companionPacks.reload(f.opts()).byID[companionClipTestPack].info.Rev)
+	if !bytes.Equal(f.file(t, name), []byte(original)) {
+		t.Fatal("rejected PUT modified the file")
+	}
+}
+
 func TestCompanionClipV2Collisions(t *testing.T) {
 	const key = "shared"
 	v1 := companionTestClipJSON(key, false, "")

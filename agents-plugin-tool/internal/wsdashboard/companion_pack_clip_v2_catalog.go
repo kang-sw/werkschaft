@@ -69,8 +69,8 @@ func parseCompanionClipV2Entry(raw json.RawMessage, sentinel string) (companionC
 		entry.Loop = &loop
 	}
 	if _, has := obj["duration_s"]; has {
-		if duration < companionClipDurationMin || duration > companionClipDurationMax {
-			return entry, fmt.Errorf("duration_s must be between %g and %g", companionClipDurationMin, companionClipDurationMax)
+		if duration < companionClipDurationMin || duration > float64(clipV2MaxTime) {
+			return entry, fmt.Errorf("duration_s must be between %g and %g", companionClipDurationMin, float64(clipV2MaxTime))
 		}
 		entry.Duration = &duration
 	}
