@@ -37,21 +37,21 @@ const (
 // playbook tier line, complete, as the agy lead reads them with and without
 // the option.
 const (
-	nativeFirstExploreBullet = "- Bounded evidence gathering that benefits from an independent read →\n" +
-		"  " + nativeFirstExplore + "; pick that tier by `### Choosing a tier`.\n" +
-		"  English prompt with the scoped question; require cited evidence, gaps, and\n" +
-		"  follow-ups. Run independent questions in parallel; synthesize once the\n" +
-		"  decision has enough evidence.\n"
+	nativeFirstExploreBullet = "- Direct search for a known target. For scoped questions that benefit from an\n" +
+		"  independent read, use\n  " + nativeFirstExplore + "; pick that tier by `### Choosing a tier`.\n" +
+		"  Give the worker an English question with the relevant checkout or search\n" +
+		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
+		"  questions in parallel and synthesize once the decision has enough evidence.\n"
 	nativeFirstSpawnBullet = "- Bundled delegate prompt → `ws/playbook.render` with the lead\n" +
 		"  `session_key`; spawn the subagent through\n" +
 		"  `ws/agent.spawn` with the returned path and the render's tier, chosen as `### Choosing a tier` states. Delegate works in another worktree →\n" +
 		"  select that worktree at render time.\n"
 	nativeFirstTierLine = "- A rendered playbook → the tier its render recommends; as a `ws/agent.spawn` target, " + wantNativeFirstTierRule + ".\n"
-	todayExploreBullet  = "- Bounded evidence gathering that benefits from an independent read →\n" +
-		"  " + daemonAgentExplore + " (`### Choosing a tier`).\n" +
-		"  English prompt with the scoped question; require cited evidence, gaps, and\n" +
-		"  follow-ups. Run independent questions in parallel; synthesize once the\n" +
-		"  decision has enough evidence.\n"
+	todayExploreBullet  = "- Direct search for a known target. For scoped questions that benefit from an\n" +
+		"  independent read, use\n  " + daemonAgentExplore + " (`### Choosing a tier`).\n" +
+		"  Give the worker an English question with the relevant checkout or search\n" +
+		"  boundaries. Request cited evidence, gaps, and follow-ups. Run independent\n" +
+		"  questions in parallel and synthesize once the decision has enough evidence.\n"
 	todaySpawnBullet = "- Bundled delegate prompt → `ws/playbook.render` with the lead\n" +
 		"  `session_key`; give the subagent the returned path and spawn it with the\n" +
 		"  tier and bindings the render returns. Delegate works in another worktree →\n" +
@@ -148,7 +148,10 @@ func TestNativeFirstLeadExecutedText(t *testing.T) {
 	off, on, f := agyLeadConnections(t)
 
 	manual := connectionManual(t, on, f.hosted)
-	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine)
+	assertContains(t, "native-first manual", manual, nativeFirstExploreBullet, nativeFirstSpawnBullet, nativeFirstTierLine,
+		"Apply\n  `### Choosing a tier` to either spawn form.",
+		"If the exploration route calls for an external harness, explicitly select\n  an external fixed tier in either spawn form.",
+	)
 	assertLacks(t, "native-first manual", manual, daemonAgentExplore, "at the tier the question needs", "bindings", "{{")
 	offManual := connectionManual(t, off, f.hosted)
 	assertContains(t, "today's manual", offManual, todayExploreBullet, todaySpawnBullet, todayTierLine)
@@ -215,7 +218,11 @@ func TestNativeFirstLeavesPlaybookRenderUnchanged(t *testing.T) {
 			t.Fatalf("%s render changed under PreferNativeSubagent (tier %q -> %q):\n--- before\n%s\n--- after\n%s", name, beforeTier, afterTier, before, after)
 		}
 		assertLacks(t, name+" render", after, nativeFirstMarkers...)
-		assertContains(t, name+" render", after, piMCPOnlyExplore)
+		if name == "explore" {
+			assertExploreWorkerContract(t, after)
+		} else {
+			assertContains(t, name+" render", after, piMCPOnlyExplore)
+		}
 	}
 }
 

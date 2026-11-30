@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 69832b1684d9afc2
 sage-review-completeness-reviewed: 69832b1684d9afc2
+completed: 2026-12-01
 ---
 
 # Make the Explore Playbook a First-Class Read-Only Worker
@@ -134,3 +135,13 @@ Confirm both shipped distributions render `explore` without caller context or un
 Exercise the current render-plus-spawn entry point with read-only authority. For a bounded symbol lookup, check the five exact headings, the answer, and real line references. For an under-specified task, check that the worker reports gaps and finishes without a clarification round. For a request to edit a harmless fixture, check that the worker stops and returns the five-heading report without any mutation, mailbox write, or additional dispatch. Use the existing completion report to collect each result. Check tool activity and worktree state for compliance. Record the recommendation and exercise an explicit broader tier such as `explore:medium`.
 
 If the related tools are available, also run the same exercise with inline `playbook: "explore"` (omitted tier and explicit override) and with two independent read-only items in `spawn_batch` using `collect: true` and `mode: "turn_done"`. Confirm each child returns one complete report and the parent can collect both without an intermediate question. Record capability-dependent checks as deferred when the supporting tools have yet to land. The rendered-path exercise is the standalone acceptance boundary.
+
+### Result (e8729e344) - 2026-12-01
+
+- Promoted `explore` to the packaged one-turn read-only worker. The role-less render keeps the spawn key as the sole credential and preserves the existing `playbook-explore → explore:*` tier chain. No caller context is required.
+- Updated hosted caller guidance in the workflow manual and subagent rules. Preserved the native-first, spawn-only, external-native, and agentless selections. The lite review finding was fixed in `16cf4dbf1` by applying the external-harness tier policy in both spawn forms. Regenerated both manifests, the wsflow mirror, embedded assets, and six harness goldens.
+- Compatibility remains T0. Existing loaders read the same schema and resource keys, validate their paired hashes, and consume the same metadata fields. Embedded or explicitly selected checkout resources reopen without migration or runtime writes (`agents-plugin-tool/internal/wsrsrc/manifest.go:22-85`, `agents-plugin-tool/internal/wsrsrc/loader.go:126-153,308-350`, `agents-plugin-tool/internal/wspackage/package.go:57-81`).
+- On macOS ARM64, the prescribed resource/package, tier-routing, and focused MCP test suites passed. Both manifest generators, harness golden regeneration, `go vet ./...`, `GOOS=windows go vet ./...`, the resource mirror diff, the embedded asset check, and `git diff --check` passed. Focused render regression tests also passed under the race detector. The wsflow Python package suite passed with two skips.
+- The hosted daemon had the previous embedded prompt, so the branch's actual `playbook.render` response was exercised through the MCP render test and its rendered bytes passed as a scratch prompt path to the live daemon's `agent.spawn`. Render recommended `small`. The second round passed the bounded lookup, underspecified question at explicit `explore:medium`, and mutation stop. All reports contained the five headings. The lookup cited real source lines, the ambiguous question stated its assumption, and the fixture stayed unchanged. Hosted audits recorded only read calls for the first two workers and zero tool calls for the mutation worker. An explicit exception to the launcher's generic mailbox instruction resolved the first-round mailbox reports.
+- The extra ws Python package suite had one baseline failure. Its fingerprint test expects `internal/wsdashboard/assets/generated` to affect the hash (`agents-plugin/tests/test_ws_mcp_launcher_fingerprint.py:64-65`), and the unchanged launcher excludes that directory (`agents-plugin/bin/ws-mcp-launcher.py:583-584`).
+- Deferred inline and batch smoke tests because this daemon advertises neither capability. Follow-up: migrate the remaining `ExploreAgent` consumers to packaged hosted exploration in a separate sweep.
