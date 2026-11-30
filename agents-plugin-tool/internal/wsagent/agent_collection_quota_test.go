@@ -3,9 +3,11 @@ package wsagent
 import (
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/kang-sw/devenv/internal/wsconfig"
 	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
@@ -39,6 +41,92 @@ func TestCollectionQuotaReportRoutesPastExhaustedParent(t *testing.T) {
 	if pending := env.record(t, member).PendingReports; len(pending) != 0 {
 		t.Fatalf("the routed report stayed pending: %v", pending)
 	}
+}
+
+func TestCollectionQuotaAfterManualReleaseKeepsLegacyPark(t *testing.T) {
+	env := newHopTestEnv(t, false, map[string]string{
+		wsconfig.ItemAgentQuotaContinuation + "." + BackendClaude: "auto",
+	})
+	env.h.runner.Close()
+	reg := env.h.config.Backends[BackendClaude]
+	reg.PermissionLevels = BuiltinBackendRegistrations()[BackendClaude].PermissionLevels
+	env.h.config.Backends[BackendClaude] = reg
+	routing, proceed := make(chan struct{}), make(chan struct{})
+	var startOnce, proceedOnce sync.Once
+	unblock := func() { proceedOnce.Do(func() { close(proceed) }) }
+	t.Cleanup(unblock)
+	env.h.config.WorktreeNudge = func(_, _ string) string {
+		startOnce.Do(func() { close(routing) })
+		<-proceed
+		return ""
+	}
+
+	env.h.start()
+	r := env.h.runner
+
+	// The conversation-parent path uses the recorded permission selection.
+	lead, err := r.CreateLead(BackendClaude, env.h.root, LeadOptions{
+		Model: "claude-large", PermissionLevel: PermissionReadOnly,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Send(lead.ID, "work"); err != nil {
+		t.Fatal(err)
+	}
+	leadProc := env.h.backend.waitProc(t, 0)
+	leadProc.nextSent(t)
+	resetsAt := env.currentNow().Add(10 * time.Minute).UnixMilli()
+	env.failWithUsageLimit(leadProc, "lead quota", resetsAt)
+	eventually(t, "lead scheduled quota continuation", func() bool {
+		qc := env.h.state(lead.ID).QuotaContinuation
+		return qc != nil && qc.Status == QuotaContinuationScheduled
+	})
+
+	caller := LeadCaller(lead.ID, env.h.root, BackendClaude, env.h.config.Config)
+	caller.Parent.Kind = ParentConversation
+	out, err := r.AgentSpawnBatch(caller, AgentBatchRequest{
+		Collect: true, Agents: []AgentBatchItem{collectionItem("leaf")},
+	}, nil)
+	if err != nil || out.Collection == nil {
+		t.Fatalf("batch = %+v, %v", out, err)
+	}
+	member := out.Collection.Members[0]
+	childProc := env.h.backend.waitProc(t, 1)
+	childProc.nextSent(t)
+	env.failWithUsageLimit(childProc, "member quota", resetsAt)
+	select {
+	case <-routing:
+	case <-time.After(5 * time.Second):
+		t.Fatal("exhaustion report did not reach its routing step")
+	}
+	pending := env.record(t, member).PendingReports
+	if len(pending) != 1 || pending[0].Result.collectionMember == nil {
+		t.Fatalf("expected a live collected exhaustion report before release: %+v", pending)
+	}
+	if err := r.AgentCollectionRelease(caller, out.Collection.ID); err != nil {
+		t.Fatal(err)
+	}
+	unblock()
+	parent := r.conv(lead.ID)
+	eventually(t, "legacy quota handoff parks the report", func() bool {
+		var parked bool
+		parent.do(func() {
+			parked = parent.reportsParked() && len(parent.rec.Reports) == 1 &&
+				strings.Contains(parent.rec.Reports[0], "ALL ANCESTORS QUOTA-EXHAUSTED") &&
+				strings.Contains(parent.rec.Reports[0], AgentAddress(member))
+		})
+		return parked
+	})
+	if len(env.record(t, member).PendingReports) != 0 || r.CollectionRestoreState(lead.ID) != "" {
+		t.Fatal("the released report remained queued on the child or in the collection")
+	}
+	for _, report := range env.reportsFor(lead.ID) {
+		if report.Parent.Kind == ParentLead {
+			t.Fatal("the parked report produced an immediate lead notification")
+		}
+	}
+	noSend(t, leadProc, "parked report must wait for the scheduled continuation")
 }
 
 func TestCollectionQuotaRetryKeepsMemberPending(t *testing.T) {
