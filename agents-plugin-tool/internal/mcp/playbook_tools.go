@@ -243,11 +243,7 @@ func (s *Server) readPlaybook(name, keyStr string, callerContext map[string]stri
 			trackerOn = false
 		}
 	}
-	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn)
-	if err != nil {
-		return "", err
-	}
-	body, err = s.applyDiagramPreference(body, name, keyStr, whiteboardOn)
+	body, err = applyKnobVariants(s, rsrcRoot, name, body, whiteboardOn, trackerOn, keyStr)
 	if err != nil {
 		return "", err
 	}
