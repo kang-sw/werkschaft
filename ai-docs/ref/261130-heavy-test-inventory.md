@@ -106,13 +106,26 @@ tracker read canceled before it stopped. Check whether its hook scan
 persisted the baseline cursor before shutdown, and whether the second
 daemon observed the comment before its own first successful scan.
 
-The concurrent macOS module runs started before the review fixes. Both
-reported failures in the caffeinate subprocess, bare command resolution,
-and the child compaction restore assertion. The full run also reported
-dashboard failures and the historical fixture's missing packaged assets
-before the fix. The two module runs still produce their final timings and
-counts in the local logs below. The Phase 1 profile records the earlier
-warm-cache baseline and expensive lite cases.
+The concurrent macOS module runs started before the review fixes. The lite
+run finished in 1,196.04 seconds with exit 1 and three failing packages.
+Caffeinate subprocess tests failed in `internal/wsawake`, bare command
+resolution failed in `internal/execjob`, and `internal/wsagent` reported
+failures in child compaction restore ordering, same-second expiry, and
+dashboard publication after worker rejoin. The full run reported those
+same subprocess and compaction failures, dashboard failures, and the
+historical fixture's missing packaged assets before the fix. Its final
+elapsed time was pending when this checkpoint was updated.
+
+| Package | Lite package seconds | Pass | Skip | Fail |
+|---|---:|---:|---:|---:|
+| `cmd/ws-mcp` | 8.181 | 131 | 85 | 0 |
+| `internal/wsdashboard` | 179.449 | 1177 | 1144 | 0 |
+| `internal/wswhiteboard` | 570 | 621 | 78 | 0 |
+| `internal/wsagent` | 674.682 | 1459 | 51 | 3 |
+| `internal/mcp` | 1192.037 | 1662 | 78 | 0 |
+
+Package times reflect concurrent execution. The Phase 1 profile records
+the warm-cache baseline and expensive lite cases.
 
 - `/private/tmp/ws-lite-66d3c860/phase2-lite.{json,time,summary}`
 - `/private/tmp/ws-lite-66d3c860/phase2-full.{json,time,summary}`
