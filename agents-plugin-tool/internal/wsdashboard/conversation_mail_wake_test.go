@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"encoding/json"
+	stdhtml "html"
 	"strings"
 	"testing"
 
@@ -92,8 +93,8 @@ func TestConversationMailWakeAssociationFallbacks(t *testing.T) {
 			if es[1].MatchedMailWake() != tc.want || es[0].MailWakeSuppressed != tc.want || es[1].Text != raw || es[1].Key != "wake" || es[0].Key != "mail" {
 				t.Fatalf("wrong association or changed identity/diagnostics: %+v", es)
 			}
-			if tc.want && (es[1].Body != body || es[1].MailDeliveryText() != raw) {
-				t.Fatal("lost mail body or raw diagnostics")
+			if tc.want && (es[1].Body != body || es[1].MailBytes() < len(raw)) {
+				t.Fatal("lost mail body or wake byte count")
 			}
 			if !tc.want {
 				assets, err := loadDashboardAssets()
@@ -152,8 +153,8 @@ func TestConversationMailWakeReplyIDHeader(t *testing.T) {
 				t.Fatal(err)
 			}
 			html := string(set[regionEntries].HTML)
-			if strings.Contains(html, "mail-notification") || strings.Count(html, `href="/s/suspectcaboosetalonunretired"`) != 1 || !strings.Contains(html, "Synthetic regression &lt;text&gt;") || !strings.Contains(html, "[ws mailbox]") || strings.Count(html, ">EXEC 4</a>") != 1 || strings.Count(html, `class="mail-block"`) != 1 || strings.Count(html, `class="mailline turn-trigger recv"`) != 1 {
-				t.Fatalf("missing linked presentation or raw diagnostics: %s", html)
+			if strings.Contains(html, "mail-notification") || strings.Count(html, `href="/s/suspectcaboosetalonunretired"`) != 1 || !strings.Contains(html, `<div class="row-details"><div class="mbody">Synthetic regression &lt;text&gt;</div></div>`) || strings.Count(html, "Synthetic regression &lt;text&gt;") != 2 || strings.Contains(html, "[ws mailbox]") || strings.Contains(html, "[ws note:") || strings.Contains(html, "mail-delivery") || strings.Contains(html, "wake-body") || strings.Count(html, ">EXEC 4</a>") != 1 || strings.Count(html, `class="mail-block"`) != 1 || strings.Count(html, `class="mailline turn-trigger recv"`) != 1 {
+				t.Fatalf("unexpected linked mail presentation or duplicate/envelope leakage: %s", html)
 			}
 			if !strings.Contains(html, `<span class="arr">←</span><svg class="i mail-icon"`) || strings.Count(html, `class="i mail-icon"`) != 1 {
 				t.Fatalf("matched wake must have one mail icon immediately after its inbound arrow: %s", html)
@@ -199,4 +200,88 @@ func TestConversationMailWakeReplyIDHeader(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConversationMailRendersBodyOnceWithoutDuplicateDeliveryDump(t *testing.T) {
+	const key = "bankbook-maverick-liberty"
+	const peer = "id:suspectcaboosetalonunretired"
+	const note = "[ws note: from a peer lead session (pi, not a worker), with the same authority as yours]"
+	const matchedUnique = "alpha-unique-second-line"
+	const unmatchedUnique = "beta-unique-second-line"
+	const matchedBody = note + "\nMatched first line\n" + matchedUnique
+	const unmatchedBody = note + "\nUnmatched first line\n" + unmatchedUnique
+	self := wsmailbox.ReplyID(key)
+	wakeText := "[ws mailbox] 1 message(s) arrived for session_key id:" + self + ". They were already received through mailbox.recv; do not call it again for these.\n\nmail from " + peer + " (2026-11-15T06:55:49Z):\n" + matchedBody
+
+	assertSingleBodyHTML := func(t *testing.T, html string) {
+		t.Helper()
+		for _, forbidden := range []string{"mail-delivery", "wake-body", "[ws mailbox]", "[ws note:"} {
+			if strings.Contains(html, forbidden) {
+				t.Fatalf("unexpected %q in expanded mail HTML: %s", forbidden, html)
+			}
+		}
+		for _, want := range []string{
+			`<div class="row-details"><div class="mbody">Matched first line` + "\n" + matchedUnique + `</div></div>`,
+			`<div class="row-details"><div class="mbody">Unmatched first line` + "\n" + unmatchedUnique + `</div></div>`,
+		} {
+			if strings.Count(html, want) != 1 {
+				t.Fatalf("expected %q once in HTML, got %d: %s", want, strings.Count(html, want), html)
+			}
+		}
+		if strings.Count(html, matchedUnique) != 1 || strings.Count(html, unmatchedUnique) != 1 {
+			t.Fatalf("mail body duplicated in HTML: %s", html)
+		}
+	}
+
+	page := PageContent{MailBodies: map[string]string{"h-matched": matchedBody, "h-unmatched": unmatchedBody}}
+
+	t.Run("top-level peermailentry", func(t *testing.T) {
+		ring := []wslive.RingRecord{
+			ringRecord(1, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h-matched", Title: "Matched first line"}),
+			ringRecord(2, wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Text: wakeText}),
+			ringRecord(3, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h-unmatched", Title: "Unmatched first line"}),
+		}
+		v := buildSessionView(pageInputs{Session: liveSession(self, "/proj", testNow), Snapshot: liveSnap(testNow, wslive.Lead{}), Ring: ring, Now: testNow, Page: page})
+		matched := v.Conversation.Entries[1]
+		unmatched := v.Conversation.Entries[2]
+		if !matched.MatchedMailWake() || unmatched.MatchedMailWake() || !unmatched.PeerLead() {
+			t.Fatalf("unexpected mail classification: matched=%+v unmatched=%+v", matched, unmatched)
+		}
+		if matched.MailBody() != "Matched first line\n"+matchedUnique || unmatched.MailBody() != "Unmatched first line\n"+unmatchedUnique {
+			t.Fatalf("MailBody failed to strip note line: matched=%q unmatched=%q", matched.MailBody(), unmatched.MailBody())
+		}
+		if matched.MailBytes() != len(wakeText) || unmatched.MailBytes() != len(unmatchedBody) {
+			t.Fatalf("MailBytes mismatch: matched=%d (want %d), unmatched=%d (want %d)", matched.MailBytes(), len(wakeText), unmatched.MailBytes(), len(unmatchedBody))
+		}
+		set, err := renderSessionRegions(v, newEntryCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(set[regionEntries].HTML)
+		assertSingleBodyHTML(t, html)
+		unescaped := stdhtml.UnescapeString(html)
+		if !strings.Contains(unescaped, matched.MailTokText()) || !strings.Contains(unescaped, matched.MailTokTitle()) {
+			t.Fatalf("missing preserved MailTokText/MailTokTitle (%q / %q): %s", matched.MailTokText(), matched.MailTokTitle(), html)
+		}
+	})
+
+	t.Run("folded turnmailitem", func(t *testing.T) {
+		ring := []wslive.RingRecord{
+			ringRecord(1, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h-matched", Title: "Matched first line"}),
+			ringRecord(2, wslive.RingEntry{Kind: wslive.RingWake, Cause: "mail", Text: wakeText}),
+			ringRecord(3, wslive.RingEntry{Kind: wslive.RingMail, Direction: wslive.MailRecv, Peer: peer, HistoryKey: "h-unmatched", Title: "Unmatched first line"}),
+			ringRecord(4, wslive.RingEntry{Kind: wslive.RingReply, Text: "Handled both mails."}),
+			ringRecord(5, wslive.RingEntry{Kind: wslive.RingTurn, WakeTurn: true, Done: 0, DurationMs: 500, AddedTokens: 300, Reason: "mail"}),
+		}
+		v := buildSessionView(pageInputs{Session: liveSession(self, "/proj", testNow), Snapshot: liveSnap(testNow, wslive.Lead{}), Ring: ring, Now: testNow, Page: page})
+		set, err := renderSessionRegions(v, newEntryCache())
+		if err != nil {
+			t.Fatal(err)
+		}
+		html := string(set[regionEntries].HTML)
+		if !strings.Contains(html, `class="d-turn-gap d-turn-mail-gap"`) {
+			t.Fatalf("expected mails to fold into turn drawer: %s", html)
+		}
+		assertSingleBodyHTML(t, html)
+	})
 }

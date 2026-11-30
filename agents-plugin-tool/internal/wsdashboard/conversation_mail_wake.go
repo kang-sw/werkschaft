@@ -291,19 +291,15 @@ func boardNudgeMail(text string) (reasons, topics []string) {
 
 func (e ConvEntry) MatchedMailWake() bool { return e.Kind == wslive.RingMail && e.Cause == "mail" }
 
-func (e ConvEntry) MailDeliveryText() string {
-	if e.MatchedMailWake() {
-		return e.Text
-	}
-	return e.Body
-}
-
 // MailBytes returns the payload byte count for a mail or mail-wake row,
-// combining persisted BodyBytes, hydrated Body, matched delivery text, and
+// combining persisted BodyBytes, hydrated Body, matched wake Text, and
 // summed collapsed board-nudge payloads.
 func (e ConvEntry) MailBytes() int {
 	if e.Kind == wslive.RingMail {
-		return max(e.BodyBytes, len(e.Body), len(e.MailDeliveryText()))
+		if e.MatchedMailWake() {
+			return max(e.BodyBytes, len(e.Body), len(e.Text))
+		}
+		return max(e.BodyBytes, len(e.Body))
 	}
 	if e.MailWake() {
 		if e.BoardNudgeBytes > 0 {
