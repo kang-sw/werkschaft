@@ -111,6 +111,12 @@ type Record struct {
 	// Additive top-level member on Record; preserved as unknown by older
 	// daemons (T0).
 	PendingAccountSlotID string `json:"pending_account_slot,omitempty"`
+	// AccountSlotRev is the durable per-harness AccountSlotRegistry active
+	// revision this conversation's slot binding has observed or was explicitly
+	// chosen at, ordering cold wakes against global harness switches across
+	// daemon restarts. Additive top-level member on Record; preserved as
+	// unknown by older daemons (T0).
+	AccountSlotRev uint64 `json:"account_slot_rev,omitempty"`
 	// PermissionMode is the permission mode the next process launches in.
 	PermissionMode string `json:"permission_mode,omitempty"`
 	// AgyBypass is ws-side approval intent; PermissionMode stays native.

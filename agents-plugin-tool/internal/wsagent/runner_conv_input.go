@@ -481,6 +481,9 @@ func (c *conv) kickInput() {
 		}
 		return
 	}
+	if c.proc == nil {
+		c.reconcileAdoptedAccountSlot()
+	}
 	if c.proc == nil && !(!durable && c.hasPendingAccountSlot() && c.frontBoundaryCommandPending(held)) {
 		if c.rec.Lead && c.rec.HolderID != "" && !c.r.scanDone() {
 			// The holder the record names may still run unseen: the start

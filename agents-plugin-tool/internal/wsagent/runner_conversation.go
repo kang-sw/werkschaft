@@ -147,10 +147,10 @@ func (r *Runner) startConv(rec Record, seed []wslive.SlashCommand) *conv {
 }
 
 func (r *Runner) startConvWith(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding) *conv {
-	return r.startConvWithEpoch(rec, seed, spawnPending, claimWidth, loaded, 0, false)
+	return r.startConvWithCursor(rec, seed, spawnPending, claimWidth, loaded, slotCursor{}, false, false)
 }
 
-func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initEpoch uint64, hasInitEpoch bool) *conv {
+func (r *Runner) startConvWithCursor(rec Record, seed []wslive.SlashCommand, spawnPending bool, claimWidth func(), loaded *resolvedAgentBinding, initCursor slotCursor, hasInitCursor bool, syncSlotOnStart bool) *conv {
 	dir := wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID)
 	c := &conv{
 		r:            r,
@@ -238,9 +238,6 @@ func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spaw
 			fmt.Fprintf(r.opts.Log, "agent %s: %s\n", rec.ReplyID, c.lastErr)
 		}
 		c.hidden = hidden
-		if loaded != nil && hidden {
-			c.archivedAtStart = true
-		}
 	}
 	c.live.wake = func() {
 		if slot := c.live.currentSlot(); slot != nil {
@@ -346,6 +343,9 @@ func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spaw
 	}
 	// Mirror initial awake/closed state before exposing c in r.convs or liveOwners.
 	c.syncStateLocked()
+	if syncSlotOnStart && r.opts.beforeUnparkPublish != nil {
+		r.opts.beforeUnparkPublish(rec.ReplyID)
+	}
 	r.mu.Lock()
 	if r.closing {
 		if claimWidth != nil {
@@ -356,10 +356,19 @@ func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spaw
 		close(c.done)
 		return c
 	}
-	if hasInitEpoch {
-		c.harnessSlotEpoch = initEpoch
-	} else {
-		c.harnessSlotEpoch = r.harnessSlotEpoch[rec.Backend]
+	c.syncSlotOnStart = syncSlotOnStart
+	switch {
+	case hasInitCursor:
+		c.harnessSlotCursor = initCursor
+	case loaded != nil:
+		c.harnessSlotCursor = slotCursor{rev: rec.AccountSlotRev}
+	default:
+		cur := r.harnessSlotCursor[rec.Backend]
+		if cur.rev == rec.AccountSlotRev {
+			c.harnessSlotCursor = cur
+		} else {
+			c.harnessSlotCursor = slotCursor{rev: rec.AccountSlotRev}
+		}
 	}
 	r.convs[rec.ReplyID] = c
 	if r.convGen == nil {
@@ -373,8 +382,7 @@ func (r *Runner) startConvWithEpoch(rec Record, seed []wslive.SlashCommand, spaw
 	delete(r.closed, rec.ReplyID)
 	delete(r.closedRows, rec.ReplyID)
 	delete(r.parked, rec.ReplyID)
-	delete(r.parkedSlotEpoch, rec.ReplyID)
-	delete(r.parkedCold, rec.ReplyID)
+	delete(r.parkedSlotCursor, rec.ReplyID)
 	staleParkStop := r.parkStop[rec.ReplyID]
 	delete(r.parkStop, rec.ReplyID)
 	if claimWidth != nil {

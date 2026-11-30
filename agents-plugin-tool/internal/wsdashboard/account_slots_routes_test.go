@@ -748,3 +748,49 @@ func TestAccountSlotConversationAdditiveT0JSONFields(t *testing.T) {
 		t.Fatalf("round-trip decoded = %+v, want Hidden=true Lifecycle=%q", decoded, SessionActiveOn)
 	}
 }
+
+type stubRevAccountSlotHost struct {
+	stubAccountSlotHost
+	revs []uint64
+}
+
+func (h *stubRevAccountSlotHost) QueueHarnessAccountSlotAt(harness, slotID string, rev uint64) (int, int, error) {
+	h.mu.Lock()
+	h.revs = append(h.revs, rev)
+	h.mu.Unlock()
+	return h.QueueHarnessAccountSlot(harness, slotID)
+}
+
+func TestHandleAccountSlotsSwitchPassesCommittedRevision(t *testing.T) {
+	d := authFixture(t)
+	d.dir = t.TempDir()
+	reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), "auth", wscred.AccountSlotsFileName))
+	t.Cleanup(reg.Close)
+	slotA := filepath.Join(t.TempDir(), "codex-a")
+	slotB := filepath.Join(t.TempDir(), "codex-b")
+	if err := os.MkdirAll(slotA, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(slotB, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-a", Harness: "codex", Label: "A", ConfigDir: slotA}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(wscred.AccountSlot{ID: "slot-b", Harness: "codex", Label: "B", ConfigDir: slotB}); err != nil {
+		t.Fatal(err)
+	}
+	host := &stubRevAccountSlotHost{}
+	d.accountSlots = reg
+	d.agents = host
+
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-a"}`); w.Code != http.StatusOK {
+		t.Fatalf("switch slot-a = %d %s", w.Code, w.Body.String())
+	}
+	if w := requestAccount(t, d, http.MethodPost, "slots/switch", `{"harness":"codex","slot_id":"slot-b"}`); w.Code != http.StatusOK {
+		t.Fatalf("switch slot-b = %d %s", w.Code, w.Body.String())
+	}
+	if len(host.revs) != 2 || host.revs[0] != 1 || host.revs[1] != 2 {
+		t.Fatalf("QueueHarnessAccountSlotAt revs = %v, want [1 2]", host.revs)
+	}
+}

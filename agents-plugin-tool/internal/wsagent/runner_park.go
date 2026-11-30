@@ -3,7 +3,6 @@ package wsagent
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/kang-sw/devenv/internal/wsdashboard"
@@ -93,14 +92,10 @@ func (r *Runner) loadParked(rec Record) {
 	st := r.parkedState(rec)
 	r.mu.Lock()
 	gen := r.registerParkedLocked(rec)
-	if r.parkedSlotEpoch == nil {
-		r.parkedSlotEpoch = map[string]uint64{}
+	if r.parkedSlotCursor == nil {
+		r.parkedSlotCursor = map[string]slotCursor{}
 	}
-	if r.parkedCold == nil {
-		r.parkedCold = map[string]bool{}
-	}
-	r.parkedSlotEpoch[rec.ReplyID] = 0
-	r.parkedCold[rec.ReplyID] = true
+	r.parkedSlotCursor[rec.ReplyID] = slotCursor{rev: rec.AccountSlotRev}
 	if r.closedRows == nil {
 		r.closedRows = map[string]State{}
 	}
@@ -178,8 +173,7 @@ func (r *Runner) watchParked(rec Record, gen uint64) {
 // dropParkedLocked forgets id's parked state and stops its mail watch.
 func (r *Runner) dropParkedLocked(id string) {
 	delete(r.parked, id)
-	delete(r.parkedSlotEpoch, id)
-	delete(r.parkedCold, id)
+	delete(r.parkedSlotCursor, id)
 	r.liveOwners.CompareAndDelete(id, parkedOwnerSentinel)
 	if stop := r.parkStop[id]; stop != nil {
 		delete(r.parkStop, id)
@@ -246,62 +240,32 @@ func (r *Runner) unparkWithGen(id string, gen uint64, checkGen bool) *conv {
 		}
 		r.unparking[id] = ch
 		rec := r.closed[id]
-		parkedEpoch := r.parkedSlotEpoch[id]
-		coldParked := r.parkedCold[id]
-		harnessEpoch := r.harnessSlotEpoch[rec.Backend]
-		harnessTarget := r.harnessSlotTarget[rec.Backend]
+		parkedCur := r.parkedSlotCursor[id]
 		stop := r.parkStop[id]
 		delete(r.parkStop, id)
 		r.mu.Unlock()
 		if stop != nil {
 			stop()
 		}
-		curEpoch := max(parkedEpoch, harnessEpoch)
-		slotChanged := false
-		switch {
-		case harnessEpoch > parkedEpoch && harnessTarget != "":
-			slotChanged = applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true)
-		case coldParked && strings.TrimSpace(rec.PendingAccountSlotID) == "" && r.opts.AccountSlots != nil:
-			if active := r.opts.AccountSlots.ActiveSlot(rec.Backend).ID; active != "" {
-				slotChanged = applyAdoptedAccountSlotToRecord(&rec, active, false)
+		harnessTarget, harnessCur := r.effectiveHarnessSlotTarget(rec.Backend)
+		initCur := maxSlotCursor(parkedCur, harnessCur)
+		if harnessTarget != "" && harnessCur.after(parkedCur) {
+			if applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true, true, harnessCur.rev) {
+				_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
 			}
 		}
-		if slotChanged {
-			_ = r.persistAgentRecord(wsdashboard.SessionDir(r.opts.Dir, rec.ReplyID), rec)
-		}
-		c := r.startConvWithEpoch(rec, nil, false, nil, nil, curEpoch, true)
-		// Reconcile any harness slot switch that bumped the epoch while
-		// startConvWithEpoch ran (before c entered r.convs). r.unparking[id] is
-		// still held here so c cannot re-park until reconciliation completes.
-		for {
-			r.mu.Lock()
-			closed := r.closing
-			lateEpoch := r.harnessSlotEpoch[rec.Backend]
-			lateTarget := r.harnessSlotTarget[rec.Backend]
-			if closed || c == nil || lateEpoch <= curEpoch || lateTarget == "" {
-				delete(r.unparking, id)
-				r.mu.Unlock()
-				close(ch)
-				if closed {
-					return nil
-				}
-				break
-			}
-			r.mu.Unlock()
-			if !c.do(func() {
-				c.applyQueuedAccountSlot(rec.Backend, lateTarget, lateEpoch)
-			}) {
-				r.mu.Lock()
-				closed := r.closing
-				delete(r.unparking, id)
-				r.mu.Unlock()
-				close(ch)
-				if closed {
-					return nil
-				}
-				break
-			}
-			curEpoch = lateEpoch
+		// startConvWithCursor enables syncSlotOnStart so c.loop() reconciles
+		// any broadcast that landed between snapshotting harnessCur above and
+		// inserting c into r.convs BEFORE entering select (before c.do returns
+		// and before any inbox/mail/first-turn kick can execute).
+		c := r.startConvWithCursor(rec, nil, false, nil, nil, initCur, true, true)
+		r.mu.Lock()
+		closed := r.closing
+		delete(r.unparking, id)
+		r.mu.Unlock()
+		close(ch)
+		if closed {
+			return nil
 		}
 		if c != nil && c.hasHeldInbox() {
 			// Kick any inbox entry already on disk when rehydrating (e.g., a
@@ -451,11 +415,10 @@ func (c *conv) maybePark() bool {
 	// BEFORE marking c.closedOrParked=true so a concurrent lock-free OwnsLive
 	// never observes a false negative across the live -> parked handoff.
 	gen := r.registerParkedLocked(rec)
-	if r.parkedSlotEpoch == nil {
-		r.parkedSlotEpoch = map[string]uint64{}
+	if r.parkedSlotCursor == nil {
+		r.parkedSlotCursor = map[string]slotCursor{}
 	}
-	r.parkedSlotEpoch[rec.ReplyID] = c.harnessSlotEpoch
-	delete(r.parkedCold, rec.ReplyID)
+	r.parkedSlotCursor[rec.ReplyID] = c.harnessSlotCursor
 	c.parkedOut = true
 	c.syncStateLocked()
 	delete(r.convs, rec.ReplyID)

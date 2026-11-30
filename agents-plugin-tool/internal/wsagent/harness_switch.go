@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
@@ -259,6 +260,9 @@ type harnessSwitchState struct {
 	prevLastErr               string
 	prevUnrequestedCmdWarn    string
 	prevActionNeeded          string
+	prevSlotCursor            slotCursor
+	targetSlotID              string
+	targetSlotCursor          slotCursor
 }
 
 // beginHarnessSwitch snapshots prior record and loop state, resets harness-bound
@@ -266,6 +270,19 @@ type harnessSwitchState struct {
 // and applies target fields to c.rec in memory before startLead launches.
 func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	prevRec := c.record()
+	c.mu.Lock()
+	prevSlotCursor := c.harnessSlotCursor
+	c.mu.Unlock()
+	var targetSlotID string
+	targetSlotCursor := c.r.currentHarnessSlotCursor(target.backend)
+	if c.r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(target.backend) {
+		dstSlot, dstCur := c.r.effectiveHarnessSlotTarget(target.backend)
+		if dstSlot == "" {
+			dstSlot = c.r.opts.AccountSlots.ActiveSlot(target.backend).ID
+		}
+		targetSlotID = storedAccountSlotID(dstSlot)
+		targetSlotCursor = dstCur
+	}
 	var prevFailure *wslive.Notice
 	if c.failure != nil {
 		f := *c.failure
@@ -303,6 +320,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevLastErr:             c.lastErr,
 		prevUnrequestedCmdWarn:  c.unrequestedCmdWarn,
 		prevActionNeeded:        c.actionNeeded,
+		prevSlotCursor:          prevSlotCursor,
+		targetSlotID:            targetSlotID,
+		targetSlotCursor:        targetSlotCursor,
 	}
 
 	// Stop quota timer in memory only; persisted QuotaContinuation stays intact
@@ -359,8 +379,9 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.rec.SessionID = ""
 	c.rec.SessionFile = ""
 	c.rec.PermissionMode = ""
-	c.rec.AccountSlotID = ""
+	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
+	c.rec.AccountSlotRev = s.targetSlotCursor.rev
 	c.rec.AgyBypass = false
 	c.rec.Tier = ""
 	c.rec.PluginIsolation = ""
@@ -384,6 +405,7 @@ func (c *conv) restoreSwitchRecordLocked(prev Record) {
 	c.rec.PermissionMode = prev.PermissionMode
 	c.rec.AccountSlotID = prev.AccountSlotID
 	c.rec.PendingAccountSlotID = prev.PendingAccountSlotID
+	c.rec.AccountSlotRev = prev.AccountSlotRev
 	c.rec.AgyBypass = prev.AgyBypass
 	c.rec.QuotaContinuation = cloneQuotaContinuation(prev.QuotaContinuation)
 	c.rec.Tier = prev.Tier
@@ -403,6 +425,7 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.wmu.Lock()
 	c.mu.Lock()
 	c.restoreSwitchRecordLocked(s.prevRec)
+	c.harnessSlotCursor = s.prevSlotCursor
 	c.rec.HolderID = ""
 	c.rec.HostPID = 0
 	c.rec.HolderSeq = 0
@@ -465,6 +488,9 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 		c.syncHost(false)
 	}
 	c.writeRegistration()
+	// Reconcile any source-harness slot broadcast skipped while c.rec.Backend
+	// provisionally held target.backend during the aborted switch.
+	c.reconcileAdoptedAccountSlot()
 }
 
 // commitHarnessSwitch persists all switched harness fields and PendingCompaction
@@ -484,8 +510,10 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	c.rec.SessionID = ""
 	c.rec.SessionFile = ""
 	c.rec.PermissionMode = ""
-	c.rec.AccountSlotID = ""
+	c.rec.AccountSlotID = s.targetSlotID
 	c.rec.PendingAccountSlotID = ""
+	c.rec.AccountSlotRev = s.targetSlotCursor.rev
+	c.harnessSlotCursor = s.targetSlotCursor
 	c.rec.AgyBypass = false
 	c.rec.QuotaContinuation = nil
 	c.rec.Tier = ""
@@ -501,6 +529,7 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 		c.deferRecordPersist = true
 		c.mu.Lock()
 		c.restoreSwitchRecordLocked(s.prevRec)
+		c.harnessSlotCursor = s.prevSlotCursor
 		c.syncStateLocked()
 		c.mu.Unlock()
 		c.wmu.Unlock()
@@ -525,6 +554,9 @@ func (c *conv) commitHarnessSwitch(s *harnessSwitchState, target *harnessTarget,
 	if s.hadHostAlert {
 		c.syncHost(false)
 	}
+	// Adopt any destination-harness slot switch that landed while the
+	// replacement process was starting (between beginHarnessSwitch and commit).
+	c.reconcileAdoptedAccountSlot()
 	c.changed(false)
 	c.watched()
 	return nil

@@ -50,14 +50,15 @@ type conv struct {
 	closed    bool
 	held      int // inbox messages, maintained at inbox changes/drains under mu
 	hidden    bool
-	// archivedAtStart is true when a hosted lead loaded hidden on daemon start
-	// and has not yet been unarchived/synced against the harness active slot.
+	// syncSlotOnStart tells loop() to run reconcileAdoptedAccountSlot before
+	// entering its select loop (before any kick, inbox, or mail is admitted),
+	// closing the unpark pre-publication broadcast window. Loop-owned after
+	// startConvWithCursor.
+	syncSlotOnStart bool
+	// harnessSlotCursor is the highest per-harness (durable rev, memory epoch)
+	// cursor this conversation has observed or been explicitly pinned at.
 	// Guarded by mu.
-	archivedAtStart bool
-	// harnessSlotEpoch is the highest Runner.harnessSlotEpoch[backend] this
-	// conversation has observed or superseded via an explicit per-session slot
-	// action. Guarded by mu.
-	harnessSlotEpoch uint64
+	harnessSlotCursor slotCursor
 	// parkedOut is set under mu when the conversation left memory for the
 	// runner's parked set (runner_park.go); its loop ends right after.
 	parkedOut     bool
@@ -644,6 +645,10 @@ func (c *conv) loop() {
 	c.reportLast()
 	if c.settle() {
 		return
+	}
+	if c.syncSlotOnStart {
+		c.syncSlotOnStart = false
+		c.reconcileAdoptedAccountSlot()
 	}
 	// A rejoined child whose record shows its turn open runs it under a
 	// trusted holder: publish that before the replay settles it.

@@ -236,20 +236,27 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Harness-level switch (D13): update harness default slot AND fan out
-	// PendingAccountSlotID to all live conversations of that harness.
+	// Harness-level switch (D13): update harness default slot atomically with a
+	// durable revision AND fan out PendingAccountSlotID ordered by that revision
+	// so concurrent requests can never apply an older switch over a newer one.
 	harness := strings.TrimSpace(body.Harness)
 	if !wscred.SupportedSlotHarness(harness) {
 		accountError(w, http.StatusBadRequest, "account_slot_unsupported")
 		return
 	}
-	if err := d.accountSlots.SetActive(harness, slotID); err != nil {
+	rev, err := d.accountSlots.SetActiveWithRevision(harness, slotID)
+	if err != nil {
 		accountSlotError(w, err)
 		return
 	}
 	var queued, skipped int
-	if host, ok := d.agents.(AgentAccountSlotHost); ok {
-		var err error
+	if revHost, ok := d.agents.(AgentAccountSlotRevisionHost); ok {
+		queued, skipped, err = revHost.QueueHarnessAccountSlotAt(harness, slotID, rev)
+		if err != nil {
+			accountSlotHostError(w, err)
+			return
+		}
+	} else if host, ok := d.agents.(AgentAccountSlotHost); ok {
 		queued, skipped, err = host.QueueHarnessAccountSlot(harness, slotID)
 		if err != nil {
 			accountSlotHostError(w, err)

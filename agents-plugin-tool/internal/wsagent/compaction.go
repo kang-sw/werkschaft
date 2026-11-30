@@ -183,15 +183,16 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 }
 
 type compactRequest struct {
-	resume      bool
-	internal    bool
-	auto        bool
-	crossing    bool
-	stage1      bool
-	triggerPath string
-	err         error
-	lead        *wscompact.LeadSummary
-	target      *harnessTarget
+	resume          bool
+	internal        bool
+	auto            bool
+	crossing        bool
+	stage1          bool
+	triggerPath     string
+	err             error
+	lead            *wscompact.LeadSummary
+	target          *harnessTarget
+	slotOverrideRev uint64
 }
 
 // recordWorkerInstruction persists a worker's bounded original prompt and
@@ -1391,6 +1392,9 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 				if pendingSlot != "" {
 					rec.AccountSlotID = storedAccountSlotID(pendingSlot)
 					rec.PendingAccountSlotID = ""
+				}
+				if req.slotOverrideRev > rec.AccountSlotRev {
+					rec.AccountSlotRev = req.slotOverrideRev
 				}
 				rec.PendingCompaction = saved
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {

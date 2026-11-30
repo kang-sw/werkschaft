@@ -222,11 +222,20 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	if c.turn || c.compacting || c.compactCommand {
 		return wsdashboard.AccountSlotSwitchResult{}, &requestError{status: http.StatusConflict, msg: "conversation_busy"}
 	}
-	c.syncHarnessSlotEpoch()
+	// Capture the harness cursor at admission, but commit it only on a
+	// successful switch so a failed 2a/2b attempt never suppresses an earlier
+	// in-flight harness broadcast.
+	admitCur := c.r.currentHarnessSlotCursor(rec.Backend)
 	current := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
 	if current == target {
-		if rec.PendingAccountSlotID != "" {
-			c.update(func(r *Record) { r.PendingAccountSlotID = "" })
+		c.commitHarnessSlotCursor(admitCur)
+		if rec.PendingAccountSlotID != "" || admitCur.rev > rec.AccountSlotRev {
+			c.update(func(r *Record) {
+				r.PendingAccountSlotID = ""
+				if admitCur.rev > r.AccountSlotRev {
+					r.AccountSlotRev = admitCur.rev
+				}
+			})
 			c.changed(false)
 			c.watched()
 		}
@@ -238,9 +247,13 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	}
 	// If no backend session exists yet and no process is running, bind directly.
 	if rec.SessionID == "" && c.proc == nil {
+		c.commitHarnessSlotCursor(admitCur)
 		c.update(func(r *Record) {
 			r.AccountSlotID = storedAccountSlotID(target)
 			r.PendingAccountSlotID = ""
+			if admitCur.rev > r.AccountSlotRev {
+				r.AccountSlotRev = admitCur.rev
+			}
 		})
 		c.changed(false)
 		c.watched()
@@ -253,7 +266,7 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 
 	// Attempt Path 2a when the backend implements accountSlotContinuity.
 	if rec.SessionID != "" {
-		if ok, err := c.trySlot2aSwitch(rec, target); ok && err == nil {
+		if ok, err := c.trySlot2aSwitch(rec, target, admitCur); ok && err == nil {
 			return wsdashboard.AccountSlotSwitchResult{
 				ConversationID: rec.ReplyID,
 				AccountSlotID:  target,
@@ -267,19 +280,22 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	prevPending := rec.PendingAccountSlotID
 	c.update(func(r *Record) { r.PendingAccountSlotID = target })
 	req := &compactRequest{
-		resume:      false,
-		triggerPath: "account_slot_2b",
-		lead:        emptyWorkerSummary(),
+		resume:          false,
+		triggerPath:     "account_slot_2b",
+		lead:            emptyWorkerSummary(),
+		slotOverrideRev: admitCur.rev,
 	}
 	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
 	if err != nil || !rotated {
-		// Restore prior pending slot on rotation failure.
+		// Restore prior pending slot on rotation failure without advancing
+		// harnessSlotCursor so earlier in-flight broadcasts remain eligible.
 		c.update(func(r *Record) { r.PendingAccountSlotID = prevPending })
 		if err == nil {
 			err = errors.New("account_slot_switch_failed")
 		}
 		return wsdashboard.AccountSlotSwitchResult{}, err
 	}
+	c.commitHarnessSlotCursor(admitCur)
 	return wsdashboard.AccountSlotSwitchResult{
 		ConversationID: rec.ReplyID,
 		AccountSlotID:  target,
@@ -287,7 +303,7 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	}, nil
 }
 
-func (c *conv) trySlot2aSwitch(rec Record, target string) (bool, error) {
+func (c *conv) trySlot2aSwitch(rec Record, target string, admitCur slotCursor) (bool, error) {
 	sc := c.r.slotContinuity(rec.Backend)
 	if sc == nil {
 		return false, nil
@@ -323,9 +339,13 @@ func (c *conv) trySlot2aSwitch(rec Record, target string) (bool, error) {
 	c.accountSlotBoundaryPending = false
 	c.slot2aVerifyPending = true
 	c.slot2aFallbackRetried = false
+	c.commitHarnessSlotCursor(admitCur)
 	c.update(func(r *Record) {
 		r.AccountSlotID = storedAccountSlotID(target)
 		r.PendingAccountSlotID = ""
+		if admitCur.rev > r.AccountSlotRev {
+			r.AccountSlotRev = admitCur.rev
+		}
 	})
 	c.changed(false)
 	c.watched()
@@ -370,6 +390,10 @@ func (r *Runner) AccountSlotConversations(harness string) []wsdashboard.AccountS
 		if label == "" {
 			label = filepath.Base(st.Root)
 		}
+		lifecycle := st.Lifecycle
+		if lifecycle == "" {
+			lifecycle = wsdashboard.SessionActiveOn
+		}
 		out = append(out, wsdashboard.AccountSlotConversation{
 			ID:                   st.ID,
 			Backend:              st.Backend,
@@ -379,7 +403,7 @@ func (r *Runner) AccountSlotConversations(harness string) []wsdashboard.AccountS
 			Status:               st.Status,
 			Process:              st.Process,
 			Hidden:               st.Hidden,
-			Lifecycle:            st.Lifecycle,
+			Lifecycle:            lifecycle,
 			AccountSlotID:        wscred.NormalizeAccountSlotID(st.AccountSlotID),
 			PendingAccountSlotID: st.PendingAccountSlotID,
 		})
@@ -393,24 +417,67 @@ func (r *Runner) AccountSlotConversations(harness string) []wsdashboard.AccountS
 	return out
 }
 
-func (r *Runner) currentHarnessSlotEpoch(harness string) uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.harnessSlotEpoch[harness]
+// slotCursor totally orders global harness account-slot switches against
+// per-session explicit choices for one harness: durable AccountSlotRegistry
+// revisions take precedence across restarts, while runner-wide monotonic epochs
+// order in-memory broadcasts that did not advance the registry revision.
+type slotCursor struct {
+	rev   uint64
+	epoch uint64
 }
 
-// syncHarnessSlotEpoch advances c.harnessSlotEpoch to the harness's current
-// broadcast epoch and clears cold-archived adoption so an explicit per-session
-// slot choice survives park/unpark and unarchive without being clobbered by a
-// stale concurrent QueueHarnessAccountSlot.
-func (c *conv) syncHarnessSlotEpoch() {
-	harness := c.record().Backend
-	epoch := c.r.currentHarnessSlotEpoch(harness)
-	c.mu.Lock()
-	if epoch > c.harnessSlotEpoch {
-		c.harnessSlotEpoch = epoch
+func (c slotCursor) after(other slotCursor) bool {
+	if c.rev != other.rev {
+		return c.rev > other.rev
 	}
-	c.archivedAtStart = false
+	return c.epoch > other.epoch
+}
+
+func maxSlotCursor(a, b slotCursor) slotCursor {
+	if b.after(a) {
+		return b
+	}
+	return a
+}
+
+// effectiveHarnessSlotTarget returns the latest known global target slot and
+// cursor for harness, combining AccountSlotRegistry's durable active state with
+// Runner's in-memory QueueHarnessAccountSlot broadcast state. Never holds r.mu
+// across AccountSlots.mu.
+func (r *Runner) effectiveHarnessSlotTarget(harness string) (string, slotCursor) {
+	var regTarget string
+	var regRev uint64
+	if r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(harness) {
+		regTarget, regRev = r.opts.AccountSlots.ActiveSlotState(harness)
+	}
+	r.mu.Lock()
+	memCur := r.harnessSlotCursor[harness]
+	memTarget := r.harnessSlotTarget[harness]
+	r.mu.Unlock()
+
+	regCur := slotCursor{rev: regRev}
+	if regRev > memCur.rev && regTarget != "" {
+		return regTarget, regCur
+	}
+	if memTarget != "" {
+		return memTarget, memCur
+	}
+	if regRev > 0 && regTarget != "" {
+		return regTarget, regCur
+	}
+	return "", memCur
+}
+
+func (r *Runner) currentHarnessSlotCursor(harness string) slotCursor {
+	_, cur := r.effectiveHarnessSlotTarget(harness)
+	return cur
+}
+
+func (c *conv) commitHarnessSlotCursor(cur slotCursor) {
+	c.mu.Lock()
+	if cur.after(c.harnessSlotCursor) {
+		c.harnessSlotCursor = cur
+	}
 	c.mu.Unlock()
 }
 
@@ -421,112 +488,129 @@ func (c *conv) slotFanoutEligible(harness string) bool {
 }
 
 // applyAdoptedAccountSlotToRecord lazily adopts a harness active/switched slot
-// onto an idle record (unparking child or unarchiving lead) without rewriting
-// parked files during QueueHarnessAccountSlot. When no native session exists
-// yet (SessionID == ""), AccountSlotID is bound directly; otherwise
-// PendingAccountSlotID is updated for the next compaction or /clear boundary.
-func applyAdoptedAccountSlotToRecord(rec *Record, target string, overwritePending bool) bool {
+// onto a record (unparking child, unarchiving lead, or rolled-back transition)
+// without rewriting parked files during QueueHarnessAccountSlot. When
+// allowDirectBind is true and no native session exists yet (SessionID == ""),
+// AccountSlotID is bound directly; otherwise PendingAccountSlotID is updated
+// for the next compaction or /clear boundary.
+func applyAdoptedAccountSlotToRecord(rec *Record, target string, overwritePending, allowDirectBind bool, rev uint64) bool {
 	if rec == nil || rec.ClosedAt != "" || rec.handedOff() || !wscred.SupportedSlotHarness(rec.Backend) {
 		return false
 	}
 	target = wscred.NormalizeAccountSlotID(target)
 	cur := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
-	if cur == target {
+	changed := false
+	switch {
+	case cur == target:
 		if overwritePending && rec.PendingAccountSlotID != "" {
 			rec.PendingAccountSlotID = ""
-			return true
+			changed = true
 		}
+	case !overwritePending && strings.TrimSpace(rec.PendingAccountSlotID) != "":
 		return false
-	}
-	if !overwritePending && strings.TrimSpace(rec.PendingAccountSlotID) != "" {
-		return false
-	}
-	if rec.SessionID == "" {
+	case allowDirectBind && rec.SessionID == "":
 		stored := storedAccountSlotID(target)
-		if rec.AccountSlotID == stored && rec.PendingAccountSlotID == "" {
-			return false
+		if rec.AccountSlotID != stored || rec.PendingAccountSlotID != "" {
+			rec.AccountSlotID = stored
+			rec.PendingAccountSlotID = ""
+			changed = true
 		}
-		rec.AccountSlotID = stored
-		rec.PendingAccountSlotID = ""
-		return true
+	default:
+		if rec.PendingAccountSlotID != target {
+			rec.PendingAccountSlotID = target
+			changed = true
+		}
 	}
-	if rec.PendingAccountSlotID == target {
-		return false
+	if changed && rev > rec.AccountSlotRev {
+		rec.AccountSlotRev = rev
 	}
-	rec.PendingAccountSlotID = target
-	return true
+	return changed
 }
 
-// syncHarnessAccountSlotOnUnarchive adopts any harness slot switch that landed
-// while a hosted lead was archived (or before daemon startup for a cold
-// archived lead). Runs on c's loop; writes zero files when unchanged and
-// launches nothing.
-func (c *conv) syncHarnessAccountSlotOnUnarchive() {
-	harness := c.record().Backend
-	if !wscred.SupportedSlotHarness(harness) {
-		return
-	}
-	c.r.mu.Lock()
-	harnessEpoch := c.r.harnessSlotEpoch[harness]
-	harnessTarget := c.r.harnessSlotTarget[harness]
-	c.r.mu.Unlock()
-
+// reconcileAdoptedAccountSlot adopts any newer harness-wide slot target onto c
+// (runs on c's loop). Used by the unpark pre-kick startup gate, kickInput's
+// pre-start check, unarchive, and failed archive / SwitchHarness rollbacks.
+// Uses the unified direct-bind (SessionID == "" && proc == nil) vs. pending
+// rule, writes zero files when unchanged, and launches nothing.
+func (c *conv) reconcileAdoptedAccountSlot() {
 	c.mu.Lock()
-	convEpoch := c.harnessSlotEpoch
-	coldArchived := c.archivedAtStart
-	c.archivedAtStart = false
-	if harnessEpoch > c.harnessSlotEpoch {
-		c.harnessSlotEpoch = harnessEpoch
-	}
+	closed, hidden := c.closed, c.hidden
 	rec := c.rec
 	c.mu.Unlock()
-
-	var changed bool
-	switch {
-	case harnessEpoch > convEpoch && harnessTarget != "":
-		changed = applyAdoptedAccountSlotToRecord(&rec, harnessTarget, true)
-	case coldArchived && strings.TrimSpace(rec.PendingAccountSlotID) == "" && c.r.opts.AccountSlots != nil:
-		if active := c.r.opts.AccountSlots.ActiveSlot(harness).ID; active != "" {
-			changed = applyAdoptedAccountSlotToRecord(&rec, active, false)
-		}
-	}
-	if !changed {
+	harness := rec.Backend
+	if closed || hidden || rec.ClosedAt != "" || rec.handedOff() || !wscred.SupportedSlotHarness(harness) {
 		return
 	}
-	newSlot, newPending := rec.AccountSlotID, rec.PendingAccountSlotID
+	target, harnessCur := c.r.effectiveHarnessSlotTarget(harness)
+	if target == "" {
+		return
+	}
+	c.mu.Lock()
+	if c.closed || c.hidden || c.rec.ClosedAt != "" || c.rec.handedOff() || c.rec.Backend != harness {
+		c.mu.Unlock()
+		return
+	}
+	convCur := c.harnessSlotCursor
+	if !harnessCur.after(convCur) {
+		c.mu.Unlock()
+		return
+	}
+	c.harnessSlotCursor = harnessCur
+	rec = c.rec
+	hasProc := c.proc != nil
+	c.mu.Unlock()
+
+	if !applyAdoptedAccountSlotToRecord(&rec, target, true, !hasProc, harnessCur.rev) {
+		return
+	}
+	newSlot, newPending, newRev := rec.AccountSlotID, rec.PendingAccountSlotID, rec.AccountSlotRev
 	c.update(func(r *Record) {
 		r.AccountSlotID = newSlot
 		r.PendingAccountSlotID = newPending
+		if newRev > r.AccountSlotRev {
+			r.AccountSlotRev = newRev
+		}
 	})
 	c.changed(false)
 	c.watched()
 }
 
-func (c *conv) applyQueuedAccountSlot(harness, target string, epoch uint64) (queued, skipped bool) {
+func (c *conv) applyQueuedAccountSlot(harness, target string, cur slotCursor) (queued, skipped bool) {
 	c.mu.Lock()
 	if c.closed || c.hidden || c.rec.ClosedAt != "" || c.rec.handedOff() || c.rec.Backend != harness {
 		c.mu.Unlock()
 		return false, false
 	}
-	if epoch <= c.harnessSlotEpoch {
+	if !cur.after(c.harnessSlotCursor) {
 		c.mu.Unlock()
 		return false, false
 	}
-	c.harnessSlotEpoch = epoch
-	cur := wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)
+	c.harnessSlotCursor = cur
+	curSlot := wscred.NormalizeAccountSlotID(c.rec.AccountSlotID)
 	curPending := c.rec.PendingAccountSlotID
+	curRev := c.rec.AccountSlotRev
 	c.mu.Unlock()
 
-	if cur == target {
+	if curSlot == target {
 		if curPending != "" {
-			c.update(func(r *Record) { r.PendingAccountSlotID = "" })
+			c.update(func(r *Record) {
+				r.PendingAccountSlotID = ""
+				if cur.rev > r.AccountSlotRev {
+					r.AccountSlotRev = cur.rev
+				}
+			})
 			c.changed(false)
 			c.watched()
 		}
 		return false, true
 	}
-	if curPending != target {
-		c.update(func(r *Record) { r.PendingAccountSlotID = target })
+	if curPending != target || cur.rev > curRev {
+		c.update(func(r *Record) {
+			r.PendingAccountSlotID = target
+			if cur.rev > r.AccountSlotRev {
+				r.AccountSlotRev = cur.rev
+			}
+		})
 		c.changed(false)
 		c.watched()
 	}
@@ -534,14 +618,26 @@ func (c *conv) applyQueuedAccountSlot(harness, target string, epoch uint64) (que
 }
 
 // QueueHarnessAccountSlot implements wsdashboard.AgentAccountSlotHost (D13):
-// records the new harness slot target/epoch in memory and fans out
+// records the new harness slot target/cursor in memory and fans out
 // PendingAccountSlotID only to non-archived resident conversations of harness
 // (zero disk I/O for parked children or archived leads). Parked children and
-// archived leads adopt the newer epoch lazily when unparked or unarchived.
+// archived leads adopt the newer cursor lazily when unparked or unarchived.
 // Already-on-target conversations are skipped (clearing any stale pending
 // slot); an existing pending slot on a conversation is overwritten (last write
 // wins).
 func (r *Runner) QueueHarnessAccountSlot(harness, slotID string) (queued, skipped int, err error) {
+	return r.queueHarnessAccountSlot(harness, slotID, 0)
+}
+
+// QueueHarnessAccountSlotAt implements wsdashboard.AgentAccountSlotRevisionHost,
+// ordering harness-wide fan-out directly by the committed monotonic registry
+// revision rev returned by AccountSlotRegistry.SetActiveWithRevision so a
+// delayed older HTTP switch request can never overwrite a newer committed one.
+func (r *Runner) QueueHarnessAccountSlotAt(harness, slotID string, rev uint64) (queued, skipped int, err error) {
+	return r.queueHarnessAccountSlot(harness, slotID, rev)
+}
+
+func (r *Runner) queueHarnessAccountSlot(harness, slotID string, rev uint64) (queued, skipped int, err error) {
 	harness = strings.TrimSpace(harness)
 	if !wscred.SupportedSlotHarness(harness) {
 		return 0, 0, badRequest("account_slot_unsupported")
@@ -552,17 +648,34 @@ func (r *Runner) QueueHarnessAccountSlot(harness, slotID string) (queued, skippe
 			return 0, 0, &requestError{status: http.StatusNotFound, msg: "account_slot_not_found"}
 		}
 	}
+	var regTarget string
+	var regRev uint64
+	if rev == 0 && r.opts.AccountSlots != nil {
+		regTarget, regRev = r.opts.AccountSlots.ActiveSlotState(harness)
+	}
 
 	r.mu.Lock()
-	if r.harnessSlotEpoch == nil {
-		r.harnessSlotEpoch = map[string]uint64{}
+	if r.harnessSlotCursor == nil {
+		r.harnessSlotCursor = map[string]slotCursor{}
 	}
 	if r.harnessSlotTarget == nil {
 		r.harnessSlotTarget = map[string]string{}
 	}
-	r.slotEpoch++
-	epoch := r.slotEpoch
-	r.harnessSlotEpoch[harness] = epoch
+	prev := r.harnessSlotCursor[harness]
+	var cur slotCursor
+	if rev > 0 {
+		if rev <= prev.rev {
+			r.mu.Unlock()
+			return 0, 0, nil
+		}
+		cur = slotCursor{rev: rev}
+	} else if regRev > prev.rev && regTarget == target {
+		cur = slotCursor{rev: regRev}
+	} else {
+		r.slotEpoch++
+		cur = slotCursor{rev: max(prev.rev, regRev), epoch: r.slotEpoch}
+	}
+	r.harnessSlotCursor[harness] = cur
 	r.harnessSlotTarget[harness] = target
 	convs := make([]*conv, 0, len(r.convs))
 	for _, c := range r.convs {
@@ -576,7 +689,7 @@ func (r *Runner) QueueHarnessAccountSlot(harness, slotID string) (queued, skippe
 		}
 		var didQueue, didSkip bool
 		if !c.do(func() {
-			didQueue, didSkip = c.applyQueuedAccountSlot(harness, target, epoch)
+			didQueue, didSkip = c.applyQueuedAccountSlot(harness, target, cur)
 		}) {
 			continue
 		}
@@ -615,11 +728,17 @@ func (r *Runner) QueueConversationAccountSlot(id, slotID string) (wsdashboard.Ac
 					return
 				}
 			}
-			c.syncHarnessSlotEpoch()
+			admitCur := c.r.currentHarnessSlotCursor(rec.Backend)
+			c.commitHarnessSlotCursor(admitCur)
 			cur := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
 			if cur == target {
-				if rec.PendingAccountSlotID != "" {
-					c.update(func(r *Record) { r.PendingAccountSlotID = "" })
+				if rec.PendingAccountSlotID != "" || admitCur.rev > rec.AccountSlotRev {
+					c.update(func(r *Record) {
+						r.PendingAccountSlotID = ""
+						if admitCur.rev > r.AccountSlotRev {
+							r.AccountSlotRev = admitCur.rev
+						}
+					})
 					c.changed(false)
 					c.watched()
 				}
@@ -630,7 +749,12 @@ func (r *Runner) QueueConversationAccountSlot(id, slotID string) (wsdashboard.Ac
 				}
 				return
 			}
-			c.update(func(r *Record) { r.PendingAccountSlotID = target })
+			c.update(func(r *Record) {
+				r.PendingAccountSlotID = target
+				if admitCur.rev > r.AccountSlotRev {
+					r.AccountSlotRev = admitCur.rev
+				}
+			})
 			c.changed(false)
 			c.watched()
 			res = wsdashboard.AccountSlotSwitchResult{
@@ -670,7 +794,10 @@ func (r *Runner) SwitchConversationAccountSlotNow(id, slotID string) (wsdashboar
 	}
 }
 
-var _ wsdashboard.AgentAccountSlotHost = (*Runner)(nil)
+var (
+	_ wsdashboard.AgentAccountSlotHost         = (*Runner)(nil)
+	_ wsdashboard.AgentAccountSlotRevisionHost = (*Runner)(nil)
+)
 
 // SlotAuthPreflight validates a harness account slot directory using the
 // backend's registered accountSlotContinuity pre-flight check (D14).

@@ -258,6 +258,13 @@ type AgentAccountSlotHost interface {
 	SwitchConversationAccountSlotNow(id, slotID string) (AccountSlotSwitchResult, error)
 }
 
+// AgentAccountSlotRevisionHost is an optional AgentAccountSlotHost extension
+// that orders harness-wide account slot fan-out by the committed monotonic
+// registry revision returned by AccountSlotRegistry.SetActiveWithRevision.
+type AgentAccountSlotRevisionHost interface {
+	QueueHarnessAccountSlotAt(harness, slotID string, rev uint64) (queued, skipped int, err error)
+}
+
 // MetaPruner is an optional LiveHost that prunes expired registrations for its
 // own state directory using daemon-owned agent metadata in memory.
 type MetaPruner interface {

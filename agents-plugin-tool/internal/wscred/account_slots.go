@@ -305,21 +305,26 @@ func RegisteredSlotDirs() []string {
 }
 
 type accountSlotsDocument struct {
-	version int
-	active  map[string]string
-	slots   []AccountSlot
-	extra   map[string]json.RawMessage
+	version         int
+	active          map[string]string
+	activeRevisions map[string]uint64
+	slots           []AccountSlot
+	extra           map[string]json.RawMessage
 }
 
 func (d accountSlotsDocument) clone() accountSlotsDocument {
 	out := accountSlotsDocument{
-		version: d.version,
-		active:  make(map[string]string, len(d.active)),
-		slots:   slices.Clone(d.slots),
-		extra:   make(map[string]json.RawMessage, len(d.extra)),
+		version:         d.version,
+		active:          make(map[string]string, len(d.active)),
+		activeRevisions: make(map[string]uint64, len(d.activeRevisions)),
+		slots:           slices.Clone(d.slots),
+		extra:           make(map[string]json.RawMessage, len(d.extra)),
 	}
 	for k, v := range d.active {
 		out.active[k] = v
+	}
+	for k, v := range d.activeRevisions {
+		out.activeRevisions[k] = v
 	}
 	for k, v := range d.extra {
 		out.extra[k] = v
@@ -329,9 +334,10 @@ func (d accountSlotsDocument) clone() accountSlotsDocument {
 
 func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 	doc := accountSlotsDocument{
-		version: accountSlotsSchema,
-		active:  map[string]string{},
-		extra:   map[string]json.RawMessage{},
+		version:         accountSlotsSchema,
+		active:          map[string]string{},
+		activeRevisions: map[string]uint64{},
+		extra:           map[string]json.RawMessage{},
 	}
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return doc, nil
@@ -356,6 +362,16 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 					doc.active[h] = id
 				}
 			}
+		case "active_revisions":
+			var revs map[string]uint64
+			if err := json.Unmarshal(value, &revs); err != nil {
+				return accountSlotsDocument{}, errInvalidFile
+			}
+			for h, rev := range revs {
+				if h != "" && rev > 0 {
+					doc.activeRevisions[h] = rev
+				}
+			}
 		case "slots":
 			var slots []AccountSlot
 			if err := json.Unmarshal(value, &slots); err != nil {
@@ -370,12 +386,15 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 }
 
 func (d accountSlotsDocument) encode() ([]byte, error) {
-	top := make(map[string]any, len(d.extra)+3)
+	top := make(map[string]any, len(d.extra)+4)
 	for k, v := range d.extra {
 		top[k] = v
 	}
 	top["schema_version"] = d.version
 	top["active"] = d.active
+	if len(d.activeRevisions) > 0 {
+		top["active_revisions"] = d.activeRevisions
+	}
 	if d.slots == nil {
 		top["slots"] = []AccountSlot{}
 	} else {
@@ -415,9 +434,10 @@ func NewAccountSlotRegistry(path string) *AccountSlotRegistry {
 		path: path,
 		now:  time.Now,
 		doc: accountSlotsDocument{
-			version: accountSlotsSchema,
-			active:  map[string]string{},
-			extra:   map[string]json.RawMessage{},
+			version:         accountSlotsSchema,
+			active:          map[string]string{},
+			activeRevisions: map[string]uint64{},
+			extra:           map[string]json.RawMessage{},
 		},
 	}
 }
@@ -626,6 +646,18 @@ func (r *AccountSlotRegistry) ActiveSlot(harness string) AccountSlotView {
 	return AccountSlotView{ID: DefaultAccountSlotID, Harness: harness, Label: "Default", Implicit: true, Active: true}
 }
 
+// ActiveSlotState returns the active slot ID and its durable monotonic revision
+// for harness from memory (zero disk I/O after startup load).
+func (r *AccountSlotRegistry) ActiveSlotState(harness string) (slotID string, rev uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_ = r.loadLocked(false)
+	if !SupportedSlotHarness(harness) {
+		return DefaultAccountSlotID, 0
+	}
+	return r.activeIDLocked(harness), r.doc.activeRevisions[harness]
+}
+
 // ActiveSlots returns the active slot ID per supported harness from memory.
 func (r *AccountSlotRegistry) ActiveSlots() map[string]string {
 	r.mu.Lock()
@@ -723,16 +755,24 @@ func (r *AccountSlotRegistry) AddSlot(slot AccountSlot) (AccountSlot, error) {
 
 // SetActive sets the default active account slot for harness.
 func (r *AccountSlotRegistry) SetActive(harness, slotID string) error {
+	_, err := r.SetActiveWithRevision(harness, slotID)
+	return err
+}
+
+// SetActiveWithRevision sets the default active account slot for harness,
+// atomically advances its durable monotonic revision in account-slots.json, and
+// returns the committed revision for ordering downstream fan-out.
+func (r *AccountSlotRegistry) SetActiveWithRevision(harness, slotID string) (uint64, error) {
 	harness = strings.TrimSpace(harness)
 	if !SupportedSlotHarness(harness) {
-		return fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
+		return 0, fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, harness)
 	}
 	id := NormalizeAccountSlotID(slotID)
 
 	r.mu.Lock()
 	if err := r.prepareWriteLocked(); err != nil {
 		r.mu.Unlock()
-		return err
+		return 0, err
 	}
 	if id != DefaultAccountSlotID {
 		found := false
@@ -744,12 +784,8 @@ func (r *AccountSlotRegistry) SetActive(harness, slotID string) error {
 		}
 		if !found {
 			r.mu.Unlock()
-			return ErrAccountSlotNotFound
+			return 0, ErrAccountSlotNotFound
 		}
-	}
-	if r.activeIDLocked(harness) == id {
-		r.mu.Unlock()
-		return nil
 	}
 	next := r.doc.clone()
 	if id == DefaultAccountSlotID {
@@ -757,13 +793,18 @@ func (r *AccountSlotRegistry) SetActive(harness, slotID string) error {
 	} else {
 		next.active[harness] = id
 	}
+	rev := next.activeRevisions[harness] + 1
+	next.activeRevisions[harness] = rev
 	published, err := r.writeLocked(next)
 	cb := r.onChange
 	r.mu.Unlock()
 	if published && cb != nil {
 		cb()
 	}
-	return err
+	if !published {
+		return 0, err
+	}
+	return rev, err
 }
 
 // RemoveSlot deletes a registered slot. Removing the active slot falls back to
@@ -798,6 +839,7 @@ func (r *AccountSlotRegistry) RemoveSlot(harness, slotID string) error {
 	next.slots = append(next.slots[:idx], next.slots[idx+1:]...)
 	if next.active[harness] == id {
 		delete(next.active, harness)
+		next.activeRevisions[harness]++
 	}
 	published, err := r.writeLocked(next)
 	cb := r.onChange

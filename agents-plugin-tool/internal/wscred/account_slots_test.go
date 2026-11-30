@@ -258,3 +258,99 @@ func TestAccountSlotLabelRuneBounds(t *testing.T) {
 		t.Fatalf("UpdateSlotLabel missing = %v, want ErrAccountSlotNotFound", err)
 	}
 }
+
+func TestAccountSlotRegistryActiveRevisionsT0(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, AccountSlotsFileName)
+	slotA := filepath.Join(dir, "codex-a")
+	slotB := filepath.Join(dir, "codex-b")
+
+	reg := NewAccountSlotRegistry(path)
+	t.Cleanup(reg.Close)
+
+	if id, rev := reg.ActiveSlotState("codex"); id != DefaultAccountSlotID || rev != 0 {
+		t.Fatalf("initial ActiveSlotState = (%q, %d), want (default, 0)", id, rev)
+	}
+	if _, err := reg.AddSlot(AccountSlot{ID: "slot-a", Harness: "codex", ConfigDir: slotA}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.AddSlot(AccountSlot{ID: "slot-b", Harness: "codex", ConfigDir: slotB}); err != nil {
+		t.Fatal(err)
+	}
+	// Adding slots does not change active revision.
+	if id, rev := reg.ActiveSlotState("codex"); id != DefaultAccountSlotID || rev != 0 {
+		t.Fatalf("after AddSlot ActiveSlotState = (%q, %d), want (default, 0)", id, rev)
+	}
+
+	rev1, err := reg.SetActiveWithRevision("codex", "slot-a")
+	if err != nil || rev1 != 1 {
+		t.Fatalf("SetActiveWithRevision(slot-a) = (%d, %v), want (1, nil)", rev1, err)
+	}
+	rev2, err := reg.SetActiveWithRevision("codex", DefaultAccountSlotID)
+	if err != nil || rev2 != 2 {
+		t.Fatalf("SetActiveWithRevision(default) = (%d, %v), want (2, nil)", rev2, err)
+	}
+	rev3, err := reg.SetActiveWithRevision("codex", "slot-b")
+	if err != nil || rev3 != 3 {
+		t.Fatalf("SetActiveWithRevision(slot-b) = (%d, %v), want (3, nil)", rev3, err)
+	}
+	// Removing an inactive slot keeps active revision at 3.
+	if err := reg.RemoveSlot("codex", "slot-a"); err != nil {
+		t.Fatal(err)
+	}
+	if id, rev := reg.ActiveSlotState("codex"); id != "slot-b" || rev != 3 {
+		t.Fatalf("after removing inactive slot = (%q, %d), want (slot-b, 3)", id, rev)
+	}
+	// Removing the active slot falls back to default and increments revision to 4.
+	if err := reg.RemoveSlot("codex", "slot-b"); err != nil {
+		t.Fatal(err)
+	}
+	if id, rev := reg.ActiveSlotState("codex"); id != DefaultAccountSlotID || rev != 4 {
+		t.Fatalf("after removing active slot = (%q, %d), want (default, 4)", id, rev)
+	}
+
+	// Simulate an older binary rewriting account-slots.json via schema_version/active/slots + extra:
+	// active_revisions lives in extra on the older binary and survives rewrite (T0).
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var oldTop map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &oldTop); err != nil {
+		t.Fatal(err)
+	}
+	if string(oldTop["schema_version"]) != "1" {
+		t.Fatalf("schema_version = %s, want 1", oldTop["schema_version"])
+	}
+	if len(oldTop["active_revisions"]) == 0 {
+		t.Fatalf("missing active_revisions in persisted doc: %s", raw)
+	}
+	// Old binary mutates slots while keeping unknown top-level keys (extra).
+	oldTop["slots"] = json.RawMessage(`[{"id":"slot-c","harness":"codex","label":"C","config_dir":` + mustJSONString(t, slotA) + `}]`)
+	rewritten, err := json.MarshalIndent(oldTop, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, rewritten, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	reg2 := NewAccountSlotRegistry(path)
+	t.Cleanup(reg2.Close)
+	if id, rev := reg2.ActiveSlotState("codex"); id != DefaultAccountSlotID || rev != 4 {
+		t.Fatalf("reloaded after old-binary rewrite = (%q, %d), want (default, 4)", id, rev)
+	}
+	rev5, err := reg2.SetActiveWithRevision("codex", "slot-c")
+	if err != nil || rev5 != 5 {
+		t.Fatalf("SetActiveWithRevision after reload = (%d, %v), want (5, nil)", rev5, err)
+	}
+}
+
+func mustJSONString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

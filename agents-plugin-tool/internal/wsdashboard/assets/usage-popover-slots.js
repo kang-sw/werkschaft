@@ -123,17 +123,20 @@
       if (!accountData || !Array.isArray(accountData.conversations)) return [];
       return accountData.conversations.filter(function (c) {
         if (!c || c.hidden === true) return false;
-        if (c.lifecycle === "archived" || c.lifecycle === "child_waiting" || c.lifecycle === "asleep") return false;
-        if (c.process === false) return false;
         if (c.status === "closed" || c.status === "handed_off") return false;
+        if (c.lifecycle && c.lifecycle !== "active_on") return false;
+        var live = c.process === true || c.status === "running" || c.lifecycle === "active_on";
+        if (!live) return false;
         var list = slotsOf(c.backend);
         return list.length > 1 || !!c.pending_account_slot;
       });
     }
-    function drawSessions() {
+    function drawSessions(preserveScrollTop, revealConfirm) {
       if (!popover) return;
       var box = popover.querySelector(".up-sess");
       if (!box) return;
+      var prevBody = box.querySelector(".up-sess-body");
+      var savedScrollTop = typeof preserveScrollTop === "number" ? preserveScrollTop : (prevBody ? prevBody.scrollTop : 0);
       box.textContent = "";
       if (!switcherOn || !accountData) { box.hidden = true; return; }
       var list = eligibleConversations();
@@ -161,6 +164,7 @@
       if (!list.length) {
         body.appendChild(el("div", "up-sess-empty", t("sessEmpty")));
       }
+      var confirmRow = null;
       list.forEach(function (conv) {
         var row = el("div", "up-srow");
         row.setAttribute("data-conv-id", conv.id);
@@ -191,7 +195,7 @@
             if (ev && ev.stopPropagation) ev.stopPropagation();
             if (isCur || switchBusy) return;
             confirmConv = { convId: conv.id, backend: conv.backend, slotId: slot.id, slotLabel: lbl, convTitle: titleText };
-            drawSessions();
+            drawSessions(null, true);
             place();
           });
           slotsWrap.appendChild(sb);
@@ -235,15 +239,22 @@
           });
           cf.appendChild(cancelBtn);
           row.appendChild(cf);
+          confirmRow = row;
         }
         body.appendChild(row);
       });
       box.appendChild(body);
+      if (savedScrollTop > 0) body.scrollTop = savedScrollTop;
+      if (revealConfirm && confirmRow && typeof confirmRow.scrollIntoView === "function") {
+        confirmRow.scrollIntoView({ block: "nearest" });
+      }
     }
     function drawGroup1(now) {
       if (!popover) return;
       var g = popover.querySelector(".up-grp1");
       if (!g) return;
+      var prevSessBody = g.querySelector(".up-sess-body");
+      var savedSessScroll = prevSessBody ? prevSessBody.scrollTop : 0;
       g.textContent = "";
       rowCache = [];
       lastAppliedVisSig = null;
@@ -349,5 +360,5 @@
       var sess = el("div", "up-sess");
       rows.appendChild(sess);
       g.appendChild(rows);
-      drawSessions();
+      drawSessions(savedSessScroll);
     }
