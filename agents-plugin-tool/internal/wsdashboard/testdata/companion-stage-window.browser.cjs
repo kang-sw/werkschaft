@@ -319,12 +319,14 @@ async function verifyInertia(page, list) {
         last: el === parent.lastElementChild, unregistered: !!parent.querySelector('details.rws-unreg'),
         bleed: Math.max(...rows.map(row => row.getBoundingClientRect().bottom - rect.top)),
         pointer: getComputedStyle(el).pointerEvents, padding: getComputedStyle(parent).paddingBottom,
+        scrollPadding: getComputedStyle(parent).scrollPaddingBottom,
         dpr: el.firstElementChild.width / rect.width,
       };
     });
     assert.ok(geometry.last && geometry.unregistered && geometry.bleed <= 0, JSON.stringify(geometry));
     assert.equal(geometry.pointer, 'none');
-    assert.equal(geometry.padding, '28px');
+    assert.equal(geometry.padding, '0px');
+    assert.equal(geometry.scrollPadding, '0px');
     assert.ok(Math.abs(geometry.dpr - 1.25) < 0.004);
 
     const moved = await list.evaluate(el => {
