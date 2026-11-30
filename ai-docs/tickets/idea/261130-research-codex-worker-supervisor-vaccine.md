@@ -2,9 +2,18 @@
 title: "Codex 과검증 방지 감독관(리드 경유 경보·백신 피드백 루프) 리서치"
 related:
   261130-feat-test-suite-lite-heavy-split: complementary proactive fast verification paths (1859=a)
+  261201-feat-ws-worker-supervisor-two-stage: actionable Layer 1 two-stage worker supervisor split (todo/, 2026-12-01)
 ---
 
 # Codex Worker Supervisor and Preventive Vaccine Feedback Loop
+
+> **2026-12-01 Update:** The **Layer 1** single-turn worker supervisor
+> (two-stage `small` triage -> `medium` alert funnel, zero disk log polling,
+> runtime `agy.*` ToS exclusion, lead-routed alerts only) has been split into
+> actionable ticket `261201-feat-ws-worker-supervisor-two-stage` (`todo/`).
+> This research ticket remains in `idea/` for **Layer 2**
+> (cross-turn lead / topic-cycle repair-round supervision) and as the blind
+> benchmark archive.
 
 ## Problem Statement and Scope
 
