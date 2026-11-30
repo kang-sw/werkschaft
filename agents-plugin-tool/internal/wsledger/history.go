@@ -150,7 +150,9 @@ func (l *Ledger) readHistoryGraph(ctx context.Context, changes []historyChange) 
 		if err != nil {
 			return nil, fmt.Errorf("ledger: read stream ancestry for %d refs starting at %s: %w", len(batch), batch[0].ref, err)
 		}
-		for line := range strings.SplitSeq(string(out), "\n") {
+		for rest := string(out); rest != ""; {
+			var line string
+			line, rest, _ = strings.Cut(rest, "\n")
 			fields := strings.Fields(line)
 			if len(fields) != 0 && oidRe.MatchString(fields[0]) {
 				graph[fields[0]] = fields[1:]
