@@ -15,7 +15,8 @@ import (
 )
 
 // The companion's gear, quick menu, Dashboard Settings /settings?section=companion
-// section (core, director gating, VRM avatar & memory/sources, disabled-but-editable),
+// section (the level radio and its off/messenger/avatar gating, director gating,
+// VRM avatar & memory/sources),
 // and a directed command with its quip, on the real shell page in Chromium.
 // WS_COMPANION_SHOTS (absolute) keeps the captures.
 func TestCompanionSettingsBrowser(t *testing.T) {
@@ -31,10 +32,10 @@ func TestCompanionSourcesBrowser(t *testing.T) {
 }
 
 // Dashboard Settings Companion section visual/layout invariants in both Dark
-// and Light themes, VRM-only avatar and Pack Sources controls, disabled-but-
-// editable banner, inline 2-step delete, Advanced .zip accordion, and gear-to-
-// settings handoff. When WS_COMPANION_QA_SHOTS (absolute) is set, captures all
-// 4 high-DPI QA screenshots.
+// and Light themes, VRM-only avatar and Pack Sources controls, the three
+// companion levels, inline 2-step delete, Advanced .zip accordion, and gear-to-
+// settings handoff. When WS_COMPANION_QA_SHOTS (absolute) is set, captures the
+// high-DPI QA screenshots, Dark and Light for each level state.
 func TestCompanionSettingsVrmAndThemeBrowser(t *testing.T) {
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
@@ -214,8 +215,11 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 	parseInt := func(s string) (any, error) { return strconv.ParseInt(s, 10, 64) }
 	catalog, err := wsconfigservice.NewCatalog([]wsconfigservice.Rule{
 		{Key: "workflow.lang", Type: "string", Default: "English"},
+		{Key: "dashboard.companion_level", Type: "enum", Enum: []string{"off", "messenger", "avatar"}, Default: "off", GlobalOnly: true},
 		{Key: "dashboard.companion_enabled", Type: "boolean", Default: "false", GlobalOnly: true, Decode: parseBool, Normalize: normBool},
 		{Key: "dashboard.companion_director", Type: "enum", Enum: []string{"rules", "agent"}, Default: "rules", GlobalOnly: true},
+		{Key: "dashboard.companion_work_tier", Type: "string", Default: "", GlobalOnly: true},
+		{Key: "dashboard.companion_body_tier", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_pack", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_preset", Type: "string", Default: "", GlobalOnly: true},
 		{Key: "dashboard.companion_outfit", Type: "string", Default: "", GlobalOnly: true},
@@ -238,7 +242,8 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		t.Fatal(err)
 	}
 	overrides := map[string]string{
-		"dashboard.companion_enabled":                strconv.FormatBool(initial.Enabled),
+		"dashboard.companion_level":                  initial.EffectiveLevel(),
+		"dashboard.companion_enabled":                strconv.FormatBool(initial.EffectiveLevel() != CompanionLevelOff),
 		"dashboard.companion_director":               initial.Director,
 		"dashboard.companion_pack":                   initial.Pack,
 		"dashboard.companion_preset":                 initial.Preset,
@@ -305,6 +310,10 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		}
 		if v, ok := file.Overrides["dashboard.companion_enabled"]; ok {
 			cfg.Enabled = v == "true"
+		}
+		if v, ok := file.Overrides["dashboard.companion_level"]; ok {
+			cfg.Level = v
+			cfg.Enabled = cfg.EffectiveLevel() != CompanionLevelOff
 		}
 		if v, ok := file.Overrides["dashboard.companion_director"]; ok {
 			cfg.Director = v

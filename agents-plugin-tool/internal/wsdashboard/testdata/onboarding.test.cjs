@@ -677,6 +677,9 @@ test("budgets: every onboarding source stays under 40,960 bytes and keeps litera
   files.forEach((f) => assert.ok(Buffer.byteLength(read(f)) < 40960, f));
   const js = files.filter((f) => /onboarding.*\.js$/.test(f)).map(read).join("\n");
   assert.doesNotMatch(js, /"js\.onboarding\.[a-z0-9_.]*"\s*\+/, "no concatenated i18n keys");
+  // Home frames ship every js.* key except js.settings.* (frame_assets.go), so
+  // the card speaks only its own keys.
+  assert.doesNotMatch(js, /"js\.settings\./, "no js.settings.* key reaches the Home card");
   assert.doesNotMatch(js, /js\.onboarding\.(skip|replay|banner)/, "no Skip, Replay, or banner");
   assert.doesNotMatch(js, /\bsleep\(/, "no sleep helper");
   assert.equal((js.match(/setInterval\(/g) || []).length, 1, "the only interval is the sign-in poll");

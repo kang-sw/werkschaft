@@ -98,7 +98,7 @@
 .wob-sub { margin: 4px 0 10px; color: var(--wb-muted-fg); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
 .wob-ready { display: flex; flex-direction: column; gap: 8px; margin: 12px 0 0; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--wb-ok) 13%, transparent); color: var(--wb-ok); }
 .wob-ready-head { margin: 0; font-size: 13px; font-weight: 700; line-height: 1.45; }
-.wob-ready-head::before { content: "¹3 a0"; }
+.wob-ready-head::before { content: "\2713\00a0"; }
 .wob-ready-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .wob-ready-actions:empty { display: none; }
 .wob-link-pill { display: inline-flex; align-items: center; gap: 5px; height: 27px; padding: 0 11px; border: 0; border-radius: 999px; background: var(--wb-card);

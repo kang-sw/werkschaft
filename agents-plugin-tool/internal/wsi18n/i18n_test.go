@@ -24,6 +24,7 @@ func TestLanguagesAreDiscoveredFromTables(t *testing.T) {
 
 func TestTFallsBackToEnglishForAMissingKey(t *testing.T) {
 	const key = "test.only.english"
+	load() // tables fill lazily; run alone (-run) this test touches them first
 	tables[Default][key] = "english only {0}"
 	defer delete(tables[Default], key)
 	if got := T("ko", key, 3); got != "english only 3" {

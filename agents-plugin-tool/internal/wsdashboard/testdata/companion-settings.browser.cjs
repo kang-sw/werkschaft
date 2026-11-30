@@ -7,6 +7,14 @@ const [base, shots] = process.argv.slice(2);
 
 const persona = { name: 'Fixture Fox', voice: 'Speaks in short, upbeat lines.\nNever uses more than one exclamation mark.', quipLanguage: 'en' };
 
+// The fixture daemon has no harness registry behind /api/companion/agents (the
+// MCP server installs one); a fixed readback lets the Brain and Body tier rows draw.
+const agentsReadback = {
+  body: { configured: '', harness: 'claude', tier: 'small', model: 'claude-small', effort: 'low', available: true },
+  work: { configured: '', harness: 'claude', tier: 'medium', model: 'claude-medium', effort: '', available: true },
+  options: [{ value: 'auto', kind: 'auto' }, { value: 'claude.small', kind: 'harness', harness: 'claude', tier: 'small', model: 'claude-small', effort: 'low' }]
+};
+
 async function shot(page, name) {
   if (!shots) return;
   fs.mkdirSync(shots, { recursive: true });
@@ -33,6 +41,11 @@ async function shot(page, name) {
         writes.push(JSON.parse(request.postData()));
         return route.continue();
       }
+      if (url.pathname === '/api/companion/agents') return route.fulfill({ json: { resolved_agents: agentsReadback } });
+      // Nor a tracker store or a Brain host; idle answers keep the console clean.
+      if (url.pathname === '/tracker/stores') return route.fulfill({ json: { rev: 1, stores: [] } });
+      if (url.pathname === '/api/companion/brain') return route.fulfill({ json: { replyId: '', ready: false } });
+      if (url.pathname === '/support/choices') return route.fulfill({ json: { harnesses: [] } });
       if (url.pathname === '/api/companion/packs' && request.method() === 'GET') {
         const response = await route.fetch();
         const catalog = await response.json();
@@ -44,6 +57,10 @@ async function shot(page, name) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
+    const consoleErrors = [];
+    page.on('console', m => { if (m.type() === 'error') consoleErrors.push(m.text()); });
+    const failedUrls = [];
+    page.on('response', r => { if (r.status() >= 400) failedUrls.push(r.status() + ' ' + r.url()); });
     await page.goto(base + '/s/livesession');
     await page.frameLocator('.sframe.on').locator('#grid').waitFor();
     await page.locator('.ws-companion-hit:not([hidden])').waitFor();
@@ -136,7 +153,9 @@ async function shot(page, name) {
     assert.equal(generalState.machineMode, true, 'Companion General uses machine-wide chrome');
     assert.equal(generalState.precHidden, true, 'top scope precedence bar hidden on Companion General');
     assert.equal(generalState.filtersHidden, true, 'top filter bar hidden on Companion General');
-    assert.ok(generalState.groups.includes('core'), 'core group renders on Companion General');
+    assert.deepEqual(generalState.groups, ['core', 'brain', 'body'], 'level, Brain, and Body cards render on Companion General');
+    assert.equal(await panel.locator('[data-companion-level-choice="avatar"]').getAttribute('aria-checked'), 'true', 'the fixture starts at the avatar level');
+    assert.equal(await panel.locator('[data-config-key="dashboard.companion_enabled"]').count(), 0, 'no row writes the legacy companion_enabled key');
     assert.equal(generalState.cooldownDisabled, true, 'cooldown gated when director=rules');
     assert.equal(generalState.capDisabled, true, 'hourly cap gated when director=rules');
     assert.equal(generalState.overflow, false, 'zero horizontal overflow on Companion General');
@@ -156,16 +175,40 @@ async function shot(page, name) {
     assert.ok(writes.some(w => w.scope === 'global' && w.key === 'dashboard.companion_agent_cooldown_seconds' && w.value === 45),
       'cooldown integer write recorded: ' + JSON.stringify(writes));
 
-    // Toggle companion_enabled OFF -> disabled-but-editable banner appears on General.
-    const enabledRow = panel.locator('[data-config-key="dashboard.companion_enabled"]');
-    await enabledRow.locator('button[role="switch"]').click();
-    await enabledRow.locator('button[type="submit"]').click();
+    // Pick the off level -> the off banner appears and Brain and Body dim.
+    const levelWrites = () => writes.filter(w => w.key === 'dashboard.companion_level').map(w => w.scope + ':' + w.value);
+    await panel.locator('[data-companion-level-choice="off"]').click();
     await panel.locator('[data-companion-disabled-banner]').waitFor();
     assert.equal(await panel.locator('[data-companion-status-pill]').getAttribute('data-companion-status-pill'), 'off');
+    assert.equal(await panel.locator('[data-companion-group="brain"]').getAttribute('data-dim'), '1', 'off dims Brain');
+    assert.equal(await panel.locator('[data-companion-body-controls]').getAttribute('data-dim'), '1', 'off dims the Body controls');
+    await shot(page, 'companion-settings-off');
 
-    // Switch to Avatars & Packs sub-page -> VRM hero, persona, no 2D wardrobe, dropzone & sources remain editable while disabled.
+    // The off banner's switch moves to messenger: Brain wakes, Body keeps its
+    // crisp header with the avatar-only badge over dimmed controls.
+    await panel.locator('[data-companion-disabled-banner] [data-companion-switch-level="messenger"]').click();
+    await panel.locator('[data-companion-status-pill="messenger"]').waitFor();
+    assert.equal(await panel.locator('[data-companion-disabled-banner]').count(), 0);
+    assert.equal(await panel.locator('[data-companion-group="brain"]').getAttribute('data-dim'), null, 'messenger runs the Brain');
+    assert.equal(await panel.locator('[data-companion-group="body"]').getAttribute('data-dim'), null, 'the Body header stays crisp');
+    assert.equal(await panel.locator('[data-companion-avatar-only="1"]').count(), 1, 'the avatar-only badge shows');
+    assert.equal(await panel.locator('[data-companion-body-controls]').getAttribute('data-dim'), '1', 'messenger dims the Body controls');
+    assert.equal(await panel.locator('[data-companion-group="body"] [data-companion-switch-level="avatar"]').count(), 1, 'the Body card offers the 1-click switch');
+    await shot(page, 'companion-settings-messenger');
+    assert.deepEqual(levelWrites(), ['global:off', 'global:messenger']);
+
+    // Switch to Avatars & Packs sub-page at the messenger level -> the callout sits above the dimmed pack grid.
     await sframe.locator('[data-settings-section="companion_avatars"]').click();
     await panel.locator('[data-companion-avatar-hero][data-active-renderer="vrm"]').waitFor();
+    await panel.locator('[data-companion-avatar-callout]').waitFor();
+    const dimmedAvatars = await panel.evaluate(el => [...el.querySelectorAll('[data-companion-group]')].map(g => g.dataset.dim + ':' + g.hasAttribute('inert')));
+    assert.ok(dimmedAvatars.length > 0 && dimmedAvatars.every(v => v === '1:true'), 'messenger dims and disables every avatars card: ' + dimmedAvatars);
+    assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), true, 'the VRM upload is out of reach below the avatar level');
+    await shot(page, 'companion-settings-avatars-messenger');
+    // The callout's 1-click switch moves to the avatar level and wakes the grid.
+    await panel.locator('[data-companion-avatar-callout] [data-companion-switch-level="avatar"]').click();
+    await panel.locator('[data-companion-avatar-callout]').waitFor({ state: 'detached' });
+    assert.deepEqual(levelWrites(), ['global:off', 'global:messenger', 'global:avatar']);
     const avatarState = await sframe.locator('[data-settings-view]').evaluate(view => {
       const sc = document.querySelector('.scontent') || document.documentElement;
       const el = view.querySelector('[data-companion-settings-panel]');
@@ -187,8 +230,8 @@ async function shot(page, name) {
     assert.match(avatarState.personaText, /Fixture Fox/);
     assert.match(avatarState.personaText, /short, upbeat lines/);
     assert.equal(avatarState.overflow, false, 'zero horizontal overflow on Avatars & Packs');
-    assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), false, 'VRM upload stays editable when disabled');
-    assert.equal(await panel.locator('[data-companion-source-input]').isDisabled(), false, 'Pack Sources stays editable when disabled');
+    assert.equal(await panel.locator('[data-companion-vrm-choose]').isDisabled(), false, 'VRM upload is editable at the avatar level');
+    assert.equal(await panel.locator('[data-companion-source-input]').isDisabled(), false, 'Pack Sources is editable at the avatar level');
 
     // Switch to Soul & Memory sub-page -> verify 4 tabs, consolidated companion_soul_dir, scrubber approval flow, and left-rail .cnt badge.
     await sframe.locator('[data-settings-section="companion_soul"]').click();
@@ -217,12 +260,13 @@ async function shot(page, name) {
     });
     assert.equal(soulOverflow, false, 'zero horizontal overflow on Soul & Memory');
 
-    // Switch back to Companion General and re-enable companion.
+    // Switch back to Companion General: the avatar level runs every card.
     await sframe.locator('[data-settings-section="companion"]').click();
-    const enabledRow2 = panel.locator('[data-config-key="dashboard.companion_enabled"]');
-    await enabledRow2.locator('button[role="switch"]').click();
-    await enabledRow2.locator('button[type="submit"]').click();
-    await panel.locator('[data-companion-status-pill="on"]').waitFor();
+    await panel.locator('[data-companion-status-pill="avatar"]').waitFor();
+    assert.equal(await panel.locator('[data-companion-body-controls]').getAttribute('data-dim'), null, 'avatar wakes the Body controls');
+    assert.equal(await panel.locator('[data-companion-avatar-only="0"]').count(), 1);
+    await shot(page, 'companion-settings-avatar');
+    assert.equal(writes.some(w => w.key === 'dashboard.companion_enabled'), false, 'no UI wrote the legacy companion_enabled key');
 
     // Close Dashboard Settings via close button.
     await sframe.locator('[data-settings-close]').click();
@@ -301,6 +345,8 @@ async function shot(page, name) {
     assert.equal(await page.evaluate(() => document.querySelector('.ws-companion').dataset.scenario), '', 'rules engine resumes after the TTL');
 
     assert.deepEqual(errors, [], 'no page errors');
+    assert.deepEqual(failedUrls, [], 'no failed requests');
+    assert.deepEqual(consoleErrors, [], 'no console errors');
     console.log('companion settings browser: ok', JSON.stringify({ writes: writes.length }));
   } finally {
     await browser.close();

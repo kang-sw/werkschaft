@@ -23,9 +23,9 @@
   var ENABLED_KEY = "dashboard.companion_enabled";
   var LEVELS = ["off", "messenger", "avatar"];
   var LEVEL_LABELS = {
-    off: "js.settings.key.dashboard.companion_level.off",
-    messenger: "js.settings.key.dashboard.companion_level.messenger",
-    avatar: "js.settings.key.dashboard.companion_level.avatar"
+    off: "js.onboarding.vrm.level_off",
+    messenger: "js.onboarding.vrm.level_messenger",
+    avatar: "js.onboarding.vrm.level_avatar"
   };
   var OFFICIAL = "official";
   // The daemon refuses a larger upload (companionVrmAssetCap); checking here
