@@ -30,15 +30,14 @@ func (agyDialect) timing() acpTiming {
 	}
 }
 
-// instructions is the rule appended to a non-ephemeral session's system
-// prompt. A cutover session runs commands through the ws exec tools, whose
-// completions come as messages; one outside it keeps run_command and the
-// rule that keeps its turn open while a background one runs.
+// instructions appends the ws exec guidance only under the exec cutover.
+// Outside it, Antigravity's native reactive wakeup resumes background work;
+// ws tracks background tasks and holds worker reports until they settle.
 func (agyDialect) instructions(spec StartSpec) string {
 	if spec.ExecCutover {
 		return agyExecCutoverInstruction
 	}
-	return agyBgShellRule
+	return ""
 }
 
 // openMeta carries the appended system prompt under _meta.antigravity.

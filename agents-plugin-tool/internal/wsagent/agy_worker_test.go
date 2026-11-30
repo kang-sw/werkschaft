@@ -195,13 +195,18 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 		t.Fatalf("default agent in the user's home: %q", argv)
 	}
 	text, _ := os.ReadFile(path)
-	// Outside the exec cutover the worker keeps run_command and the rule
-	// that keeps its turn open while a background one runs.
-	for _, want := range []string{"WORKER-SPINE", "invoke_subagent", "agent.spawn", rec.WSKey, `"optionId":"yes"`, "Never end your turn while a non-daemon"} {
+	// Outside the exec cutover the worker relies on native reactive wakeup.
+	for _, want := range []string{"WORKER-SPINE", "invoke_subagent", "agent.spawn", rec.WSKey, `"optionId":"yes"`} {
 		if !strings.Contains(string(text), want) {
 			t.Errorf("ACP log lacks %q", want)
 		}
 	}
+	for _, gone := range []string{"Never end your turn", "manage_task", agyExecCutoverInstruction} {
+		if strings.Contains(string(text), gone) {
+			t.Errorf("ACP log contains unexpected guidance %q", gone)
+		}
+	}
+
 	h.asleep(id)
 	if _, _, ok := h.runner.ResolveMCPToken(first); ok {
 		t.Fatal("stopped worker token still resolves")

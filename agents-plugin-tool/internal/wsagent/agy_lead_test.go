@@ -457,8 +457,7 @@ func TestAgyLeadRejoinOfMovedRouteRestartsWithSessionResume(t *testing.T) {
 // (_meta.antigravity.systemPrompt.append); with no manual it appends the
 // key sentence and the call to fetch it. A lead under the exec cutover
 // then appends the exec instruction; one outside it (the rollout switch
-// off, an unverified version) keeps the background-command rule its
-// run_command still needs.
+// off, an unverified version) relies on native reactive wakeup.
 func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 	for name, tc := range map[string]struct {
 		manual  *leadManualRender
@@ -505,14 +504,16 @@ func TestAgyLeadPromptCarriesTheWorkflowManual(t *testing.T) {
 					t.Fatalf("the manual renders once, for agy, the lead's directory, and its key: %v", calls)
 				}
 			}
-			if tc.cutover == strings.Contains(text, "Never end your turn") {
-				t.Fatalf("cutover %v, background-command rule present %v: %q", tc.cutover, !tc.cutover, text)
+			for _, gone := range []string{"Never end your turn", "manage_task"} {
+				if strings.Contains(text, gone) {
+					t.Fatalf("cutover %v, unexpected polling guidance %q: %q", tc.cutover, gone, text)
+				}
 			}
-			got, want := strings.TrimRight(text, "\n"), strings.TrimRight(base, "\n")+"\n\n"+agyBgShellRule
+			got, want := strings.TrimRight(text, "\n"), strings.TrimRight(base, "\n")
 			if tc.cutover {
 				want = strings.TrimRight(base, "\n") + "\n\n" + agyExecCutoverInstruction
 			}
-			if !strings.HasSuffix(text, "\n") {
+			if tc.cutover && !strings.HasSuffix(text, "\n") {
 				t.Fatalf("the appended rule ends the prompt with a newline: %q", text)
 			}
 			if got != want {
