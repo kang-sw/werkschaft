@@ -98,6 +98,9 @@ func TestAssembleDashboardScriptsNonASCIIBoundary(t *testing.T) {
 }
 
 func TestDevAssetsRecomputesSourceMap(t *testing.T) {
+	if testing.Short() {
+		t.Skip("rebuilds dev assets to verify source maps")
+	}
 	baseA, err := loadDashboardAssets()
 	if err != nil {
 		t.Fatal(err)

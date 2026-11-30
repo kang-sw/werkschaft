@@ -19,6 +19,9 @@ import (
 // never run in parallel.
 func devSource(t *testing.T) (dashboard func(name string) string, whiteboard func(name string) string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("copies and rebuilds the dashboard and whiteboard asset trees")
+	}
 	root := t.TempDir()
 	dash := filepath.Join(root, "internal", "wsdashboard", "assets")
 	wb := filepath.Join(root, "internal", "wswhiteboard", "assets")
@@ -54,6 +57,9 @@ func editFile(t *testing.T, path, old, repl string) {
 }
 
 func TestDevAssetsOffServesTheEmbeddedPages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("compares embedded assets with a rebuilt dev asset tree")
+	}
 	f := startPageFixture(t)
 	_, session := get(t, f.base+"/s/livesession")
 	if strings.Contains(session, "devmark") {

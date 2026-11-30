@@ -45,6 +45,9 @@ func firstAssets(t *testing.T, url string) string {
 // give the same identity on every build, and a changed script, stylesheet,
 // or template gives another.
 func TestAssetIDFollowsAssetContent(t *testing.T) {
+	if testing.Short() {
+		t.Skip("rebuilds the embedded dashboard for every asset")
+	}
 	build := func(edit string) string {
 		t.Helper()
 		a, err := buildDashboardAssets(func(name string) ([]byte, error) {

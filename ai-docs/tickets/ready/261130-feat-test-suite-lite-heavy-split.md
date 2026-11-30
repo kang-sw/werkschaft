@@ -316,6 +316,27 @@ completed. Its fetch did not run; no local fetch temp directory remained.
 The timings above were preserved from its emitted output. No further remote
 job, merge, or push is authorized during the hold.
 
+#### Checkpoint - 2026-11-30 (macOS resume)
+
+Phase 1 still requires acceptance on w5090. The resumed worker added short
+guards for the measured dashboard asset rebuilds before the expensive work.
+The shared dev asset fixture skips before copying both source trees. The
+embedded asset identity scan skips before its repeated builds. Embedded asset
+page and stream delivery coverage remains active. The fixture inventory was
+split into linked files under 40,960 bytes, preserving every prior row.
+
+The macOS worktree could not resolve the configured `w5090` name. The
+local Windows SSH hop timed out and the Parallels control service was
+unavailable. No Go tests ran. Resume on a host with the configured
+`sys_lock` runner, remeasure the dashboard and cmd/ws-mcp warm-cache budgets,
+then complete the module profile, representative full and race samples,
+and real batching evidence. Phase 2 remains pending.
+
+The branch-wide size audit against `d8419234e` found 15 previously oversized
+paths that grew in the office checkpoint and one Go test file that crossed
+40,960 bytes. The resumed asset guards and inventory split introduce no size
+violations. Resolve the inherited growth before final acceptance.
+
 ### Phase 2: Isolate selected heavy suites and enforce CI coverage
 
 Depends on Phase 1's landed Result and established lite/full behavior. Move
