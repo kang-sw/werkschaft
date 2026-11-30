@@ -12,6 +12,7 @@
 #                                         I N are given, selects shard I of N
 #                                         (balanced heavy-package pins + sorted
 #                                         mod assignment for all other packages)
+#   ci-test-shard.sh lite <selector>      run any selector above with -short
 #   ci-test-shard.sh verify               prove the CI shard partitions cover
 #                                         100% of packages and sharded top-level
 #                                         tests with zero gaps and zero duplicates
@@ -259,13 +260,13 @@ run_pkg_shard() {
     local pattern
     pattern="^($(IFS='|'; echo "${picked[*]}"))\$"
     if (( ${#pattern} <= max_run_bytes )); then
-      exec go test -count=1 -timeout 30m -run "$pattern" "$@" "$pkg"
+      exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} -run "$pattern" "$@" "$pkg"
     fi
     local status=0
-    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m "$@" || status=$?
+    run_test_batches "$pkg" "${picked[@]}" -- -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" || status=$?
     exit "$status"
   fi
-  exec go test -count=1 -timeout 30m "$@" "$pkg"
+  exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "$pkg"
 }
 
 verify_shards() {
@@ -349,8 +350,22 @@ verify_shards() {
   echo "OK: $total_count packages total ($default_count default = mcp + wsdashboard + rest[$r0_count,$r1_count,$r2_count], plus ${#long_pkgs[@]} long); mcp/4 and wsdashboard/2 test shards verified with zero gaps and zero duplicates."
 }
 
-mode="${1:?usage: ci-test-shard.sh all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|verify [go test args...]}"
+lite_flag=""
+mode="${1:?usage: ci-test-shard.sh [lite] all|rest [I N]|long|mcp [I N]|wsdashboard [I N]|verify [go test args...]}"
 shift
+if [[ "$mode" == lite ]]; then
+  mode="${1:-}"
+  if (( $# > 0 )); then shift; fi
+  case "$mode" in
+    all|rest|long|mcp|wsdashboard)
+      lite_flag="-short"
+      ;;
+    *)
+      echo "invalid lite selector: $mode" >&2
+      exit 2
+      ;;
+  esac
+fi
 
 case "$mode" in
   all)
@@ -360,7 +375,7 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   rest)
     index=0
@@ -376,10 +391,10 @@ case "$mode" in
       [[ -z "$pkg" ]] && continue
       pkgs+=("$pkg")
     done <<< "$selected"
-    exec go test -count=1 -timeout 30m "$@" "${pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${pkgs[@]}"
     ;;
   long)
-    exec go test -count=1 -timeout 30m "$@" "${long_pkgs[@]}"
+    exec go test -count=1 -timeout 30m ${lite_flag:+"$lite_flag"} "$@" "${long_pkgs[@]}"
     ;;
   mcp)
     run_pkg_shard ./internal/mcp "$@"

@@ -116,6 +116,30 @@ fi
 		})
 	}
 
+	// Lite composes with package selectors, preserving package membership and
+	// forwarding build/test flags. Bare selectors retain the full argument list.
+	for _, selector := range [][]string{
+		{"all"}, {"rest"}, {"rest", "0", "3"}, {"rest", "1", "3"}, {"rest", "2", "3"},
+		{"long"}, {"mcp"}, {"wsdashboard"}, {"mcp", "0", "4"}, {"wsdashboard", "1", "2"},
+	} {
+		args := append(append([]string{}, selector...), "-race", "-v", "-parallel", "3")
+		full := run(args...)
+		want := append([]string{}, full[:4]...) // test -count=1 -timeout 30m
+		want = append(want, "-short")
+		want = append(want, full[4:]...)
+		if got := run(append([]string{"lite"}, args...)...); !reflect.DeepEqual(got, want) {
+			t.Fatalf("lite %v = %q, want %q", selector, got, want)
+		}
+	}
+	for _, args := range [][]string{{"lite", "verify"}, {"lite"}, {"lite", "unknown"}, {"lite", "lite", "all"}} {
+		cmd := exec.Command(bash, append([]string{path}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "invalid lite selector:") {
+			t.Fatalf("%v = %v, %s; want invalid selector exit 2", args, err, out)
+		}
+	}
+
 	// 3-way rest shards pin heavy packages to distinct buckets and cover every
 	// remaining (including future) package with zero gaps and zero duplicates.
 	restSeen := map[string]int{}
@@ -182,6 +206,31 @@ fi
 	if !reflect.DeepEqual(got, wantBatched) {
 		t.Fatalf("batched wsdashboard 1 2 = %q, want %q", got, wantBatched)
 	}
+	// The lane supplies short itself in lite batches; full batches must not
+	// acquire it. Both compile once and retain race, timeout and bounded runs.
+	for _, lite := range []bool{false, true} {
+		args := []string{"wsdashboard", "1", "2", "-race", "-v", "-parallel", "3"}
+		var want []string
+		for _, line := range wantBatched {
+			if line == "build:-short=true" || line == "-test.short=true" {
+				continue
+			}
+			want = append(want, line)
+			if lite && line == "build:30m" {
+				want = append(want, "build:-short")
+			}
+			if lite && line == "-test.timeout=30m" {
+				want = append(want, "-test.short")
+			}
+		}
+		if lite {
+			args = append([]string{"lite"}, args...)
+		}
+		if got := run(args...); !reflect.DeepEqual(got, want) {
+			t.Fatalf("batch %v = %q, want %q", args, got, want)
+		}
+	}
+
 	t.Setenv("CI_TEST_SHARD_MAX_RUN_BYTES", "")
 
 	// Self-check verify mode must pass on the synthetic module.
