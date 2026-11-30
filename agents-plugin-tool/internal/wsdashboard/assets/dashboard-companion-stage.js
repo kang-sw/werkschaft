@@ -253,6 +253,10 @@
     };
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
+    const stageWindow = rail && C.stageWindow?.(rail,
+      () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
+      () => S.vrmIdleMode,
+      () => { markVrmActivity(); schedule(); });
     function markVrmActivity() {
       S.lastVrmActivityAt = performance.now();
       if (S.vrmIdleMode) {
@@ -292,6 +296,7 @@
       if (S.rig && typeof S.rig.dispose === "function") S.rig.dispose();
       S.rig = null;
       S.model = null;
+      stageWindow?.sync();
       S.view = null;
       S.beat = null;
       S.viewBeat = null;
@@ -466,6 +471,7 @@
 
     function apply(next) {
       S.currentConfig = next;
+      stageWindow?.sync();
       requestPack();
     }
 
@@ -597,6 +603,7 @@
     requestPack();
     const api = {
       apply,
+      railSwapped() { stageWindow?.sync(); },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -671,6 +678,7 @@
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
         stopAway?.();
+        stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
         window.WsCompanionMessenger?.dispose?.();
@@ -715,6 +723,7 @@
     triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
     abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
+    railSwapped() { mountedStage?.railSwapped(); },
     phoneWake() { mountedStage?.phoneWake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

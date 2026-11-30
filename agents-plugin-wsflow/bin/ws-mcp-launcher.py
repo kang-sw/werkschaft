@@ -572,13 +572,7 @@ def generate_package_assets(tool_dir: Path) -> None:
 
 
 def local_devenv_source_fingerprint(plugin_dir: Path, os_name: str) -> str | None:
-    # Fingerprint source drift for an advisory, not permission to rebuild a
-    # usable selected runtime. Uses only path/size/mtime metadata for source and
-    # canonical package inputs; generated output is derived and excluded. Every
-    # regular file under tool_dir counts, so //go:embed inputs (assets, i18n
-    # tables, embedded rsrc) are covered without parsing embed patterns; test
-    # files, testdata, node_modules, dist* output, dot-directories, and the independent
-    # top-level desktop package cannot change the binary and are skipped.
+    # Stamp build-input metadata for the drift advisory.
     contract = read_local_devenv_contract(plugin_dir, os_name)
     if contract is None:
         return None
@@ -586,7 +580,7 @@ def local_devenv_source_fingerprint(plugin_dir: Path, os_name: str) -> str | Non
     entries = []
     walk_errors = []
     for dirpath, dirnames, filenames in os.walk(tool_dir, onerror=walk_errors.append):
-        if Path(dirpath) == tool_dir / "internal" / "wspackage":
+        if Path(dirpath) in (tool_dir / "internal/wspackage", tool_dir / "internal/wsdashboard/assets"):
             dirnames[:] = [d for d in dirnames if d != "generated"]
         if Path(dirpath) == tool_dir and "desktop" in dirnames:
             dirnames.remove("desktop")
@@ -708,6 +702,14 @@ def build_local_devenv_runtime(runtime_dir: Path, binary: Path, contract: dict, 
         generate_package_assets(tool_dir)
         identity = source_runtime_metadata(tool_dir)
         build_env = local_devenv_build_env(os_name)
+        frontend = tool_dir / "frontend" / "build.mjs"
+        if frontend.is_file():
+            node = shutil.which("node", path=build_env.get("PATH"))
+            if node:
+                subprocess.run([node, str(frontend), "--install"], cwd=tool_dir,
+                               env=build_env, timeout=RUNTIME_BUILD_TIMEOUT, check=True)
+            else:
+                note("Node unavailable; the stage uses fallback graphics")
         proc = subprocess.run(
             [str(go_binary), "build", "-o", str(tmp), "./cmd/ws-mcp"],
             cwd=str(tool_dir),

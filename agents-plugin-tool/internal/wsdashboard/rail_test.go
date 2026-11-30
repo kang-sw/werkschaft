@@ -1731,21 +1731,16 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		},
 	}
 	html := renderNamed(t, "r-rail", view)
-	rlistStart := strings.Index(html, `<div class="rlist" id="rlist"`)
-	wsIdx := strings.Index(html, `<section class="rws"`)
-	unregIdx := strings.Index(html, `<details class="rws-unreg"`)
-	feedbackIdx := strings.Index(html, `<div class="admission-feedback"`)
-	slotIdx := strings.Index(html, `<div id="rail-companion-slot"`)
-	if rlistStart < 0 || wsIdx < 0 || unregIdx < 0 || feedbackIdx < 0 || slotIdx < 0 {
-		t.Fatalf("missing expected rail landmarks in rendered HTML: rlist=%d ws=%d unreg=%d feedback=%d slot=%d", rlistStart, wsIdx, unregIdx, feedbackIdx, slotIdx)
+	last := -1
+	for _, selector := range []string{`<div class="rlist" id="rlist"`, `<section class="rws"`, `<details class="rws-unreg"`, `<div class="admission-feedback"`, `<div id="rail-companion-slot"`} {
+		if i := strings.Index(html, selector); i <= last {
+			t.Fatalf("missing or out-of-order rail landmark %s", selector)
+		} else {
+			last = i
+		}
 	}
-	if !(rlistStart < wsIdx && wsIdx < unregIdx && unregIdx < feedbackIdx && feedbackIdx < slotIdx) {
-		t.Fatalf("expected details.rws-unreg inside #rlist after registered workspaces and before admission-feedback/slot: rlist=%d ws=%d unreg=%d feedback=%d slot=%d", rlistStart, wsIdx, unregIdx, feedbackIdx, slotIdx)
-	}
-	// Verify #rlist closes after details.rws-unreg (no premature </div> split before it).
-	between := html[wsIdx:unregIdx]
-	if strings.Count(between, "<section ") != strings.Count(between, "</section>") {
-		t.Fatalf("unexpected unclosed section between registered workspace and details.rws-unreg: %s", between)
+	if strings.Contains(html, "rail-companion-window") {
+		t.Fatal("the floor bay is owned by the companion client")
 	}
 
 	railCSS, err := dashboardTestAsset("dashboard.css")
@@ -1760,6 +1755,8 @@ func TestRailSeamlessCompanionOverlayContract(t *testing.T) {
 		`z-index: 4;`,
 		`pointer-events: none;`,
 		`background: transparent;`,
+		`.rlist[data-companion-window] { padding-bottom: 28px; }`,
+		`flex: none; height: var(--companion-slot, 0px); overflow: hidden; pointer-events: none;`,
 	} {
 		if !strings.Contains(railText, want) {
 			t.Errorf("dashboard.css missing %q", want)

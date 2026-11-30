@@ -1,0 +1,219 @@
+import { palette } from "./companion-stage/palette.ts";
+import { createRenderer, type Frame, type Preset } from "./companion-stage/renderer.ts";
+import { projection, scrollLock } from "./companion-stage/window-geometry.ts";
+
+interface Options {
+  bay: HTMLElement;
+  canvas: HTMLCanvasElement;
+  fallback: (enabled: boolean) => void;
+  isIdle: () => boolean;
+  activity: () => void;
+}
+
+export function mount({ bay, canvas, fallback, isIdle, activity }: Options, initial: Preset) {
+  const doc = bay.ownerDocument;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  const wide = matchMedia("(min-width: 1600px)");
+  const lifetime = new AbortController();
+  const options = { signal: lifetime.signal };
+  let preset = initial;
+  let list: HTMLElement | null = null;
+  let listListeners: AbortController | null = null;
+  let intersection: IntersectionObserver | null = null;
+  let gl: WebGL2RenderingContext | null = null;
+  let renderer: ReturnType<typeof createRenderer> | null = null;
+  let unavailable = false;
+  let lost = false;
+  let frame = 0;
+  let timer = 0;
+  let visible = false;
+  let lastD = -1, lastElev = -1, lastScrollTop = 0;
+  let lastDraw = -Infinity, lastTimeBucket = -1, time = 0;
+  const state: Frame = {
+    w: 1, h: 1, dpr: 1, y: 0, rows: 0, win: [1, 1, 0, 0],
+    projection: [0, 0, 0, 0], time: 0, timeOfDay: 0, tp: palette(0),
+  };
+
+  function stop() {
+    if (frame) cancelAnimationFrame(frame);
+    if (timer) clearTimeout(timer);
+    frame = timer = 0;
+    lastDraw = -Infinity;
+  }
+
+  function measure() {
+    visible = false;
+    if (!list || doc.hidden || (!wide.matches && !doc.documentElement.classList.contains("rail-open"))) return false;
+    const pane = bay.getBoundingClientRect(), viewport = list.getBoundingClientRect();
+    if (!pane.width || !pane.height || !viewport.height) return false;
+    const dpr = Math.min(devicePixelRatio || 1, 1.25);
+    const w = Math.max(1, Math.round(pane.width * dpr)), h = Math.max(1, Math.round(pane.height * dpr));
+    const bottom = Math.min(pane.bottom, viewport.top + list.clientHeight);
+    const top = Math.max(pane.top, viewport.top);
+    if (bottom <= top) return false;
+    const y = Math.max(0, Math.ceil((pane.bottom - bottom) * dpr));
+    const rows = Math.min(h, Math.floor((pane.bottom - top) * dpr + 0.001)) - y;
+    visible = rows > 0;
+    if (!visible) return false;
+
+    const { distance, elevation } = scrollLock(list.scrollHeight, list.clientHeight, list.scrollTop, pane.height);
+    const changed = w !== state.w || h !== state.h || y !== state.y || rows !== state.rows ||
+      Math.abs(distance - lastD) > 0.05 || Math.abs(elevation - lastElev) > 0.0001;
+    state.w = w;
+    state.h = h;
+    state.dpr = dpr;
+    state.y = y;
+    state.rows = rows;
+    state.win[0] = pane.width;
+    state.win[1] = pane.height;
+    state.win[2] = distance;
+    state.win[3] = elevation;
+    state.projection = projection(w / dpr, h / dpr, pane.width, pane.height, distance);
+    return changed;
+  }
+
+  function render(now: number) {
+    if (!visible || lost || unavailable) return;
+    try {
+      if (!renderer) {
+        gl ??= canvas.getContext("webgl2", { alpha: false, antialias: true, depth: true });
+        if (!gl) throw new Error("WebGL2 unavailable");
+        renderer = createRenderer(gl);
+        fallback(false);
+      }
+      if (canvas.width !== state.w) canvas.width = state.w;
+      if (canvas.height !== state.h) canvas.height = state.h;
+      const interval = motion.matches ? 60000 : 1000;
+      const bucket = Math.floor(Date.now() / interval) * interval;
+      if (bucket !== lastTimeBucket) {
+        const local = new Date(bucket);
+        state.timeOfDay = local.getHours() + local.getMinutes() / 60 + local.getSeconds() / 3600;
+        state.tp = palette(state.timeOfDay);
+        lastTimeBucket = bucket;
+      }
+      if (Number.isFinite(lastDraw)) time += Math.min(200, Math.max(0, now - lastDraw)) / 1000;
+      state.time = motion.matches ? 0 : time;
+      renderer.render(preset, state);
+      lastDraw = now;
+      lastD = state.win[2];
+      lastElev = state.win[3];
+    } catch (error) {
+      // A context lost during allocation can recover via webglcontextrestored.
+      unavailable = !gl?.isContextLost();
+      renderer?.dispose();
+      renderer = null;
+      if (unavailable && gl) console.warn("Companion stage rendering failed", error);
+      fallback(true);
+    }
+  }
+
+  function tick(now: number) {
+    frame = 0;
+    if (now - lastDraw >= 1000 / (isIdle() ? 6 : 30)) render(now);
+    schedule();
+  }
+
+  function schedule() {
+    if (!visible || lost || unavailable || frame || timer) return;
+    if (motion.matches) {
+      timer = window.setTimeout(() => {
+        timer = 0;
+        render(performance.now());
+        schedule();
+      }, 60000 - Date.now() % 60000);
+    } else {
+      const remaining = 1000 / (isIdle() ? 6 : 30) - (performance.now() - lastDraw);
+      if (remaining <= 12) frame = requestAnimationFrame(tick);
+      else timer = window.setTimeout(() => {
+        timer = 0;
+        frame = requestAnimationFrame(tick);
+      }, remaining - 10);
+    }
+  }
+
+  function refresh(force = false) {
+    const changed = measure();
+    if (!visible) {
+      stop();
+      return;
+    }
+    if (changed || force || lastDraw === -Infinity) {
+      render(performance.now());
+      if (unavailable || lost) stop();
+    }
+    schedule();
+  }
+
+  function onScroll() {
+    if (list && list.scrollTop !== lastScrollTop) {
+      lastScrollTop = list.scrollTop;
+      activity();
+    }
+    refresh();
+  }
+
+  const size = new ResizeObserver(() => refresh());
+  size.observe(bay);
+  let drawerOpen = doc.documentElement.classList.contains("rail-open");
+  const railClass = new MutationObserver(() => {
+    const open = doc.documentElement.classList.contains("rail-open");
+    if (open === drawerOpen) return;
+    drawerOpen = open;
+    refresh();
+  });
+  railClass.observe(doc.documentElement, { attributes: true, attributeFilter: ["class"] });
+  doc.addEventListener("visibilitychange", () => refresh(true), options);
+  wide.addEventListener("change", () => refresh(), options);
+  motion.addEventListener("change", () => { stop(); refresh(true); }, options);
+  canvas.addEventListener("webglcontextlost", (event) => {
+    event.preventDefault();
+    lost = true;
+    renderer = null;
+    stop();
+    fallback(true);
+  }, options);
+  canvas.addEventListener("webglcontextrestored", () => {
+    lost = false;
+    unavailable = false;
+    refresh(true);
+  }, options);
+
+  function bind(next: HTMLElement | null) {
+    if (next === list) return;
+    stop();
+    intersection?.disconnect();
+    listListeners?.abort();
+    if (list) size.unobserve(list);
+    list = next;
+    if (list) {
+      const current = list;
+      listListeners = new AbortController();
+      lastScrollTop = current.scrollTop;
+      current.addEventListener("scroll", onScroll, { passive: true, signal: listListeners.signal });
+      size.observe(current);
+      intersection = new IntersectionObserver(() => {
+        if (list === current) refresh();
+      }, { root: current });
+      intersection.observe(bay);
+    }
+    refresh(true);
+  }
+
+  return {
+    bind,
+    setPreset(next: Preset) {
+      if (next === preset) return;
+      preset = next;
+      refresh(true);
+    },
+    dispose() {
+      stop();
+      lifetime.abort();
+      listListeners?.abort();
+      intersection?.disconnect();
+      size.disconnect();
+      railClass.disconnect();
+      renderer?.dispose();
+    },
+  };
+}

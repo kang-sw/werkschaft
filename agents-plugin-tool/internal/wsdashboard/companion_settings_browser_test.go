@@ -251,6 +251,9 @@ func companionSettingsBackend(t *testing.T, initial CompanionConfig) *ConfigBack
 		"dashboard.companion_agent_cooldown_seconds": strconv.Itoa(initial.AgentCooldownSeconds),
 		"dashboard.companion_agent_hourly_cap":       strconv.Itoa(initial.AgentHourlyCap),
 	}
+	if initial.StageScene != "" {
+		overrides[CompanionStageSceneKey] = initial.StageScene
+	}
 	if initial.Sources != "" {
 		overrides["dashboard.companion_sources"] = initial.Sources
 	}

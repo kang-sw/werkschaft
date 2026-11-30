@@ -208,17 +208,22 @@ class GenerationTests(unittest.TestCase):
     def test_launcher_generates_before_build_without_running_go(self):
         launcher = load(REPO / 'agents-plugin/bin/ws-mcp-launcher.py', 'launcher_build_assets')
         runtime = self.repo / 'runtime'
+        frontend = self.repo / 'agents-plugin-tool/frontend/build.mjs'
+        frontend.parent.mkdir(parents=True)
+        frontend.touch()
         events = []
         def run(argv, **kwargs):
             events.append(argv)
-            return subprocess.CompletedProcess(argv, 0 if len(events) == 1 else 1)
+            return subprocess.CompletedProcess(argv, 1 if argv[1] == 'build' else 0)
         with mock.patch.object(launcher, 'source_runtime_metadata', return_value={}), \
+             mock.patch.object(launcher.shutil, 'which', return_value='node'), \
              mock.patch.object(launcher.subprocess, 'run', side_effect=run):
             self.assertFalse(launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},
                 {'tool_dir': self.repo / 'agents-plugin-tool', 'go': self.repo / 'go'}, 'linux'))
-        self.assertEqual(len(events), 2)
+        self.assertEqual(len(events), 3)
         self.assertTrue(events[0][1].endswith('generate-package-assets.py'))
-        self.assertEqual(events[1][1], 'build')
+        self.assertEqual(events[1], ['node', str(frontend), '--install'])
+        self.assertEqual(events[2][1], 'build')
         with mock.patch.object(launcher.subprocess, 'run', side_effect=subprocess.CalledProcessError(1, 'generator')) as run:
             with self.assertRaises(subprocess.CalledProcessError):
                 launcher.build_local_devenv_runtime(runtime, runtime / 'ws-mcp', {},

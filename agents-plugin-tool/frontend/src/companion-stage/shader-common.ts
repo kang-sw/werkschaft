@@ -1,3 +1,5 @@
+import { focalLength, horizon } from "./window-geometry.ts";
+
 export const GL3_COMMON_HEADER = [
   "#version 300 es",
   "precision highp float;",
@@ -16,8 +18,9 @@ export const GL3_COMMON_HEADER = [
   "uniform vec3 uGlow;",
   "uniform vec3 uAmb;",
   "uniform vec4 uMisc;",    // x: stars, y: night, z: hour, w: dawn mist
-  "const float F = 1.2;",
-  "const float HOR = 0.46;",
+  "uniform vec4 uProjection;",
+  `const float F = ${focalLength};`,
+  `const float HOR = ${horizon};`,
   "float ss(float a, float b, float x){ float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }",
   "float hash21(vec2 p){ p = fract(p * vec2(234.34, 435.345)); p += dot(p, p + 34.23); return fract(p.x * p.y); }",
   "float vn(vec2 p){",
@@ -31,11 +34,8 @@ export const GL3_COMMON_HEADER = [
   "// Exact rail-anchored asymmetric window projection matching viewQ() / viewRay()",
   "vec4 projectWin(vec3 worldPos, vec3 ro, float tilt, float zNear, float zFar){",
   "  vec3 v = worldPos - ro;",
-  "  float wCss = max(1.0, uRes.x / uDpr);",
-  "  float hCss = max(1.0, uRes.y / uDpr);",
-  "  float H = uWin.y, W = uWin.x, D = uWin.z;",
-  "  float cx = (2.0 * F * H / wCss) * v.x + (W / wCss - 1.0) * v.z;",
-  "  float cy = (2.0 * F * H / hCss) * v.y + (2.0 * ((tilt + HOR) * H + D) / hCss - 1.0) * v.z;",
+  "  float cx = uProjection.x * v.x + uProjection.z * v.z;",
+  "  float cy = uProjection.y * v.y + (uProjection.w + tilt * uProjection.y / F) * v.z;",
   "  float cz = ((zFar + zNear) / (zFar - zNear)) * v.z - (2.0 * zFar * zNear / (zFar - zNear));",
   "  return vec4(cx, cy, cz, v.z);",
   "}",

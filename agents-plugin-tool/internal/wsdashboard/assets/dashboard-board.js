@@ -248,7 +248,10 @@
     if (name === "entries") syncChead();
     if (name === "head" && !sseOn) connected(false);
     if (name === "head") labelSwapped();
-    if (name === "rail") { railMarks(); railScrollTo(railTop); railRefocus(railFoc); }
+    if (name === "rail") {
+      window.WsCompanion?.railSwapped?.();
+      railMarks(); railScrollTo(railTop); railRefocus(railFoc);
+    }
     if (name === "head" || name === "convlive") leadSwapped(name);
     if (name === "rail" || name === "sessions") apScan(el, name);
     } finally {

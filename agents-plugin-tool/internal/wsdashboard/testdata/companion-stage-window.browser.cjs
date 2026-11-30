@@ -1,0 +1,299 @@
+// Real shell, synthetic VRM, and real WebGL2 with callbacks attributed to the stage module.
+const assert = require('node:assert/strict');
+const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const base = process.argv[2];
+const visualDir = process.env.WS_STAGE_VISUAL_DIR;
+const stageSource = /companion-stage-window-[0-9a-f]+\.mjs/;
+
+async function instrument(page, webgl = true) {
+  await page.addInitScript(({ webgl, capture }) => {
+    if (self !== top) return;
+    const workers = navigator.serviceWorker;
+    if (workers) Object.getPrototypeOf(workers).register = async () => { throw new Error('No service workers in fixture'); };
+    const p = window.stageProbe = { contexts: 0, draws: 0, instances: 0, raf: new Set(), timers: new Set(), win: null };
+    const belongs = canvas => canvas.closest('.rail-companion-window') && !canvas.classList.contains('rail-window-fallback');
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      if (type !== 'webgl2' || !belongs(this)) return getContext.call(this, type, ...args);
+      p.contexts++;
+      if (!webgl) return null;
+      if (capture) args[0] = { ...args[0], preserveDrawingBuffer: true };
+      p.gl = getContext.call(this, type, ...args);
+      return p.gl;
+    };
+    const prototype = WebGL2RenderingContext.prototype;
+    for (const method of ['drawArrays', 'drawElementsInstanced', 'drawArraysInstanced']) {
+      const original = prototype[method];
+      prototype[method] = function (...args) {
+        if (this === p.gl) {
+          p.draws++;
+          if (method !== 'drawArrays') p.instances++;
+        }
+        return original.apply(this, args);
+      };
+    }
+    if (capture) {
+      p.timing = { gpu: [], js: [], enabled: false };
+      const enable = prototype.enable, disable = prototype.disable;
+      let pending, armed, started, ext;
+      prototype.enable = function (cap) {
+        if (this === p.gl && cap === this.SCISSOR_TEST && p.timing.enabled) {
+          started = performance.now();
+          ext ??= this.getExtension('EXT_disjoint_timer_query_webgl2');
+          if (ext && pending && this.getQueryParameter(pending, this.QUERY_RESULT_AVAILABLE)) {
+            if (!this.getParameter(ext.GPU_DISJOINT_EXT)) p.timing.gpu.push(this.getQueryParameter(pending, this.QUERY_RESULT) / 1e6);
+            this.deleteQuery(pending);
+            pending = null;
+          }
+          if (ext && !pending) {
+            pending = this.createQuery();
+            this.beginQuery(ext.TIME_ELAPSED_EXT, pending);
+            armed = true;
+          }
+        }
+        return enable.call(this, cap);
+      };
+      prototype.disable = function (cap) {
+        disable.call(this, cap);
+        if (this !== p.gl || cap !== this.SCISSOR_TEST || started === undefined) return;
+        if (armed) this.endQuery(ext.TIME_ELAPSED_EXT);
+        armed = false;
+        p.timing.js.push(performance.now() - started);
+        started = undefined;
+      };
+    }
+    const uniformLocation = prototype.getUniformLocation;
+    const winLocations = new WeakSet();
+    prototype.getUniformLocation = function (program, name) {
+      const location = uniformLocation.call(this, program, name);
+      if (this === p.gl && location && name === 'uWin') winLocations.add(location);
+      return location;
+    };
+    const uniform = prototype.uniform4f;
+    prototype.uniform4f = function (location, ...v) {
+      if (location && winLocations.has(location)) p.win = v;
+      return uniform.call(this, location, ...v);
+    };
+    for (const [request, cancel, ids] of [
+      ['requestAnimationFrame', 'cancelAnimationFrame', p.raf], ['setTimeout', 'clearTimeout', p.timers],
+    ]) {
+      const schedule = window[request].bind(window), stop = window[cancel].bind(window);
+      window[request] = function (fn, ...args) {
+        if (!/companion-stage-window-[0-9a-f]+\.mjs/.test(new Error().stack)) return schedule(fn, ...args);
+        const id = schedule((...values) => { ids.delete(id); return fn(...values); }, ...args);
+        ids.add(id);
+        return id;
+      };
+      window[cancel] = id => { ids.delete(id); stop(id); };
+    }
+  }, { webgl, capture: !!visualDir });
+  await page.route('**/tracker/stores', route => route.fulfill({ json: { stores: [], rev: 0 } }));
+  // Test seam on the bundled shell only, to drive the real swap function with
+  // precisely one row update and one full replacement.
+  await page.route(base + '/s/alpha01', async route => {
+    const response = await route.fetch();
+    const html = await response.text();
+    const needle = 'function swap(name, hash, html, still) {';
+    assert.ok(html.includes(needle), 'shell is missing the rail swap entry point');
+    await route.fulfill({ response, body: html.replace(needle, 'window.stageTestSwap = swap;\n' + needle) });
+  });
+}
+
+function select(page, scene, level = 'avatar', pack = 'stage-fixture') {
+  return page.evaluate(({ scene, level, pack }) => document.dispatchEvent(new CustomEvent('ws-companion-config', {
+    detail: { level, director: 'rules', pack, stageScene: scene },
+  })), { scene, level, pack });
+}
+
+function floor(page, elevation = 0) {
+  return page.evaluate(elevation => {
+    const list = document.getElementById('rlist');
+    const height = list.querySelector('.rail-companion-window')?.getBoundingClientRect().height || 0;
+    list.scrollTop = list.scrollHeight - list.clientHeight - elevation * height;
+    return list.scrollTop;
+  }, elevation);
+}
+
+async function paused(page, reason) {
+  await page.waitForFunction(() => stageProbe.raf.size + stageProbe.timers.size === 0, null, { timeout: 5000 })
+    .catch(async error => {
+      const state = await page.evaluate(() => {
+        const list = document.getElementById('rlist'), bay = list?.querySelector('.rail-companion-window');
+        return { raf: stageProbe.raf.size, timers: stageProbe.timers.size, scrollTop: list?.scrollTop,
+          bayTop: bay?.getBoundingClientRect().top, listBottom: list?.getBoundingClientRect().bottom };
+      });
+      throw new Error(reason + ': ' + JSON.stringify(state), { cause: error });
+    });
+  const draws = await page.evaluate(() => stageProbe.draws);
+  await page.waitForTimeout(220);
+  assert.deepEqual(await page.evaluate(() => [stageProbe.raf.size, stageProbe.timers.size, stageProbe.draws]),
+    [0, 0, draws], reason);
+}
+
+(async () => {
+  const browser = await chromium.launch({
+    headless: true,
+    args: [
+      // The browser fixture uses a loopback-only daemon and websocket.
+      '--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSocket',
+      ...(visualDir ? ['--enable-gpu'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']),
+    ],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1680, height: 960 }, deviceScaleFactor: 2 });
+    const errors = [], moduleRequests = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', event => {
+      if (event.type() === 'error' || event.text().includes('Companion stage rendering failed')) errors.push(event.text());
+    });
+    page.on('request', req => { if (stageSource.test(req.url())) moduleRequests.push(req.url()); });
+    await instrument(page);
+    await page.goto(base + '/s/alpha01');
+    await page.waitForFunction(() => window.WsCompanion?.debugStage?.()?.vrm?.loaded);
+    const list = page.locator('#rlist'), bay = list.locator(':scope > .rail-companion-window');
+
+    await paused(page, 'scene off');
+    assert.equal(await bay.count(), 0);
+    assert.equal(await page.evaluate(() => stageProbe.contexts), 0);
+    assert.equal(moduleRequests.length, 0);
+
+    await select(page, 'ocean', 'messenger');
+    await page.waitForFunction(() => !window.WsCompanion?.debugStage?.());
+    await paused(page, 'messenger');
+    await select(page, 'ocean', 'avatar', '');
+    await page.waitForFunction(() => window.WsCompanion?.debugStage?.()?.renderer === 'none');
+    await paused(page, 'no pack');
+    assert.equal(await bay.count(), 0);
+    assert.equal(await page.evaluate(() => stageProbe.contexts), 0);
+    assert.equal(moduleRequests.length, 0);
+
+    await select(page, 'off');
+    await page.waitForFunction(() => window.WsCompanion?.debugStage?.()?.vrm?.loaded);
+    const before = await floor(page);
+    await select(page, 'ocean');
+    await bay.waitFor();
+    await page.waitForFunction(() => stageProbe.draws > 0);
+    assert.equal(moduleRequests.length, 1);
+    assert.equal(await floor(page), before);
+    const geometry = await bay.evaluate(el => {
+      const rect = el.getBoundingClientRect(), parent = el.parentElement;
+      const rows = [...parent.querySelectorAll('.rws, details.rws-unreg')];
+      return {
+        last: el === parent.lastElementChild, unregistered: !!parent.querySelector('details.rws-unreg'),
+        bleed: Math.max(...rows.map(row => row.getBoundingClientRect().bottom - rect.top)),
+        pointer: getComputedStyle(el).pointerEvents, padding: getComputedStyle(parent).paddingBottom,
+        dpr: el.firstElementChild.width / rect.width,
+      };
+    });
+    assert.ok(geometry.last && geometry.unregistered && geometry.bleed <= 0, JSON.stringify(geometry));
+    assert.equal(geometry.pointer, 'none');
+    assert.equal(geometry.padding, '28px');
+    assert.ok(Math.abs(geometry.dpr - 1.25) < 0.004);
+
+    const moved = await list.evaluate(el => {
+      const height = el.querySelector('.rail-companion-window').getBoundingClientRect().height;
+      el.scrollTop = el.scrollHeight - el.clientHeight - 0.6 * height;
+      const previous = stageProbe.draws;
+      el.dispatchEvent(new Event('scroll'));
+      const draws = stageProbe.draws;
+      el.dispatchEvent(new Event('scroll'));
+      return { elev: stageProbe.win[3], drew: draws > previous, deduped: draws === stageProbe.draws };
+    });
+    assert.ok(Math.abs(moved.elev - 0.6) < 0.004 && moved.drew && moved.deduped, JSON.stringify(moved));
+    const clip = await page.evaluate(() => Array.from(stageProbe.gl.getParameter(stageProbe.gl.SCISSOR_BOX)));
+    assert.ok(clip[1] > 0 && clip[3] < geometry.dpr * (await bay.boundingBox()).height, clip);
+    await floor(page);
+
+    for (const preset of ['midwater', 'meadow', 'city', 'cloud', 'forest', 'earth', 'ocean']) {
+      const previous = await page.evaluate(() => [stageProbe.draws, stageProbe.instances]);
+      await select(page, preset);
+      await page.waitForFunction(draws => stageProbe.draws > draws, previous[0]);
+      if (!['ocean', 'cloud'].includes(preset)) {
+        await page.waitForFunction(instances => stageProbe.instances > instances, previous[1]);
+      }
+      assert.equal(await page.evaluate(() => stageProbe.gl.getError()), 0, preset);
+      assert.equal(await page.locator('.rail-window-fallback').count(), 0, preset);
+    }
+    assert.equal(await page.evaluate(() => stageProbe.contexts), 1);
+
+    const swaps = await page.evaluate(() => {
+      const oldList = document.getElementById('rlist'), node = oldList.lastElementChild, canvas = node.firstElementChild;
+      const rail = oldList.closest('[data-region="rail"]');
+      const server = rail.cloneNode(true);
+      server.querySelector('.rail-companion-window').remove();
+      delete server.querySelector('#rlist').dataset.companionWindow;
+      const before = WsRail.rowInputFull(server.innerHTML, document);
+      window.stageTestSwap('rail', rail.dataset.h, before, true);
+      const row = server.querySelector('.rs[data-rid]');
+      row.setAttribute('data-stage-test-row', 'changed');
+      const after = WsRail.rowInputFull(server.innerHTML, document);
+      window.stageTestSwap('rail', 'stage-row-test', after, true);
+      const merged = document.getElementById('rlist') === oldList && oldList.lastElementChild === node &&
+        rail.querySelector('[data-stage-test-row="changed"]') !== null;
+      window.stageTestSwap('rail', 'stage-full-test', server.innerHTML + '<span hidden data-stage-test-swap></span>', true);
+      const newList = document.getElementById('rlist');
+      return { merged, full: oldList !== newList && newList.lastElementChild === node &&
+        node.firstElementChild === canvas && !!rail.querySelector('[data-stage-test-swap]') &&
+        stageProbe.gl.canvas === canvas && !stageProbe.gl.isContextLost() };
+    });
+    assert.deepEqual(swaps, { merged: true, full: true });
+    await floor(page);
+
+    await list.evaluate(async el => {
+      // Flush the full swap's pending scroll restore and ensure enough rows
+      // to put the entire aperture below the viewport with this fixture.
+      await new Promise(requestAnimationFrame);
+      el.querySelector('.rws').style.minHeight = '1250px';
+      el.scrollTop = 0;
+      if (el.lastElementChild.getBoundingClientRect().top < el.getBoundingClientRect().bottom) {
+        throw new Error('offscreen fixture did not move the bay out of view');
+      }
+    });
+    await paused(page, 'offscreen');
+    await floor(page);
+    await page.waitForFunction(() => stageProbe.raf.size + stageProbe.timers.size > 0);
+
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await paused(page, 'hidden');
+    await page.evaluate(() => { delete document.hidden; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForFunction(() => stageProbe.raf.size + stageProbe.timers.size > 0);
+    await page.setViewportSize({ width: 1400, height: 960 });
+    await paused(page, 'closed drawer');
+    await page.setViewportSize({ width: 1680, height: 960 });
+    await bay.waitFor();
+    await floor(page);
+    await page.waitForFunction(() => stageProbe.raf.size + stageProbe.timers.size > 0);
+
+    if (visualDir) {
+      await require('./companion-stage-window-visual.cjs')({ page, browser, dir: visualDir, select, floor });
+    }
+
+    // Changing only the scene tears down the bay and restores the slot padding.
+    await select(page, 'off');
+    await bay.waitFor({ state: 'detached' });
+    await paused(page, 'scene turned off');
+    assert.ok(parseFloat(await list.evaluate(el => getComputedStyle(el).paddingBottom)) > 28);
+    assert.deepEqual(errors, []);
+    await page.close();
+
+    const fallback = await browser.newPage({ viewport: { width: 1680, height: 960 } });
+    await instrument(fallback, false);
+    await fallback.goto(base + '/s/alpha01');
+    await select(fallback, 'midwater');
+    await fallback.locator('.rail-companion-window').waitFor();
+    await floor(fallback);
+    const fallbackCanvas = fallback.locator('.rail-window-fallback');
+    await fallbackCanvas.waitFor();
+    const first = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
+    await select(fallback, 'earth');
+    const second = await fallbackCanvas.evaluate(canvas => canvas.toDataURL());
+    assert.notEqual(first, second);
+    await paused(fallback, 'Canvas2D fallback');
+    console.log('Companion stage window: 7 presets, scroll lock, clipped viewport, persistent canvas, paused callbacks and Canvas2D fallback verified');
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
