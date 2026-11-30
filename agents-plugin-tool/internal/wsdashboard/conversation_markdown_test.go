@@ -189,8 +189,8 @@ func TestLeadReplyBareLinksAreActionLinks(t *testing.T) {
 	render := replyMarkdown("/proj", "self")
 	bare := "open http://127.0.0.1:29417/s/self/x, docs/a.md:12 and /etc/hosts. `docs/b.md` `https://code.example/`"
 	written := "open [http://127.0.0.1:29417/s/self/x](http://127.0.0.1:29417/s/self/x), [docs/a.md:12](docs/a.md) and [/etc/hosts](/etc/hosts). `docs/b.md` `https://code.example/`"
-	for name, r := range map[string]func(string) template.HTML{"finished": render.finished, "streaming": render.streaming} {
-		got, want := string(r(bare)), string(r(written))
+	for name, r := range map[string]func(string, string) template.HTML{"finished": render.finished, "streaming": render.streaming} {
+		got, want := string(r(bare, "")), string(r(written, ""))
 		if got != want {
 			t.Errorf("%s reply:\nbare    %s\nwritten %s", name, got, want)
 		}
@@ -213,7 +213,8 @@ func TestLeadReplyBareLinksAreActionLinks(t *testing.T) {
 // markers included, while a refused href leaves the anchor's text alone and a
 // refused src leaves the image's path as text.
 func TestFinishedReplyRawLinksMatchMarkdownLinks(t *testing.T) {
-	render := replyMarkdown("/proj", "self").finished
+	finished := replyMarkdown("/proj", "self").finished
+	render := func(s string) template.HTML { return finished(s, "") }
 	for _, target := range []string{"docs/a.md", "/etc/hosts", "../up.md", "https://example.com/x?a=1&b=2", "#sec"} {
 		md, raw := string(render("[L]("+target+")")), string(render(`<a href="`+target+`">L</a>`))
 		if md != raw || !strings.HasPrefix(md, "<a ") {
@@ -259,7 +260,7 @@ func TestFinishedReplyCannotReachSystemOpen(t *testing.T) {
 		`<img src="x" onerror="fetch('/s/self/open',{method:'POST',body:'{}'})">` + "\n\n" +
 		`<svg><a href="/s/self/open"><text>s</text></a></svg>` + "\n\n" +
 		`<a href="javascript:fetch('/s/self/open')">j</a> <a href="/s/self/open?target=https://evil.example/" formaction="/s/self/open">q</a>`
-	got := string(replyMarkdown("/proj", "self").finished(text))
+	got := string(replyMarkdown("/proj", "self").finished(text, ""))
 	for _, bad := range []string{"<form", "<input", "<button", "formaction", "enctype", "onerror", "fetch(", "javascript:", "evil.example/\"", `data-wl="url"`} {
 		if strings.Contains(got, bad) {
 			t.Errorf("reply keeps %q:\n%s", bad, got)

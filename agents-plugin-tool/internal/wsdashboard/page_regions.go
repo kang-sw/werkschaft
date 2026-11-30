@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"fmt"
 	"html/template"
+	"strconv"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wswhiteboard"
 )
 
 // renderedRegion is one region's HTML and its content hash.
@@ -206,7 +208,15 @@ func renderEntries(a *dashboardAssets, cache *entryCache, replyID string, cv *Co
 		}
 		html, err := cache.render(replyID, e, func() (template.HTML, error) {
 			if e.Kind == wslive.RingReply && cv.markdown != nil {
-				e.HTML = cv.markdown(e.Text)
+				segments := wswhiteboard.SplitReplySegments(e.Text)
+				e.ReplySegments = make([]template.HTML, 0, len(segments))
+				for j, segment := range segments {
+					salt := ""
+					if len(segments) > 1 {
+						salt = "entry:" + e.Key + ":" + strconv.Itoa(j)
+					}
+					e.ReplySegments = append(e.ReplySegments, cv.markdown(segment, salt))
+				}
 			}
 			var buf bytes.Buffer
 			if err := a.templateFor(cv.Lang).ExecuteTemplate(&buf, "entry", e); err != nil {

@@ -8,6 +8,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 0a491070a009ee53
 sage-review-completeness-reviewed: 0a491070a009ee53
+completed: 2026-11-30
 ---
 
 # Multi-Bubble Assistant Reply Splitting (`<ws:split/>`) and Companion Brain Reply-First Guidance
@@ -174,6 +175,12 @@ Per `ai-docs/manuals/release-compatibility.md`:
 
 **Verification Boundary:** `go test` on `w5090` for `wswhiteboard`, `wsconvidx`, and the Phase 1 `wsdashboard` non-UI strip and whiteboard-preview unit tests (the preview tests confirm `replacePreviewFragments` behaves the same on the moved primitives).
 
+### Result (a0ea0f2f3) - 2026-11-30
+
+`83f88e2c4`, `34b2c2b1c`, and `a0ea0f2f3` added the shared streaming and finished split scanner, per-segment Markdown and sanitizer IDs, and split-free rail, Director, and search snippets. Boundary trimming preserves indentation and Markdown hard-break spaces. Existing SQLite rows are projected from raw Markdown when building snippets, which preserves old data and avoids a reindex.
+
+The independent lite review identified fenced code inside lists, setext heading boundaries, and snippets from previously indexed replies. `a0ea0f2f3` fixed all three and added regression cases. The full local `wswhiteboard` and `wsconvidx` suites, focused scanner and index race tests, and dashboard Whiteboard preview tests passed.
+
 ### Phase 2: Streaming & Replay UI Projection, Keyed DOM Patching, Copy & Whiteboard-Only Fold
 
 **Goal:** Render multi-bubble replies across both Lead chat and Companion Brain Messenger (`data-compact="1"`), with minimal keyed DOM updates during streaming and full compatibility with Copy, `mergeEntries`, `contain: paint`, and Whiteboard-Only turn folding.
@@ -198,6 +205,16 @@ Per `ai-docs/manuals/release-compatibility.md`:
 **Deferred to Phase 3:** Agent/Companion Brain system prompt and persona JSON updates.
 
 **Verification Boundary:** `w5090` `go test` on `wsdashboard` (template/region rendering, `entryCache`, Copy route, plus headless browser / Node DOM tests verifying streaming keyed patching without recreating prior segments, persisted `.reply-batch` replay, per-bubble Copy, compact Messenger layout, and `wbFoldSync` turn folding). One handoff test streams a multi-segment reply to completion, then asserts that the persisted `.reply-batch` has the same segment count and boundaries as the final live `[data-live-seg]` set (`SplitReplySegmentsStreaming` on the complete text equals `SplitReplySegments`; the fixture does not end in a bare tag prefix, per D2), and that Copy on each bubble returns the matching `SplitReplySegments` block.
+
+### Result (1d2d97b57) - 2026-11-30
+
+`e82c9bc30` and `696ba6c09` added keyed live updates and one keyed replay batch per split reply, with per-bubble Copy, audit, Whiteboard-Only folding, and compact Messenger layout. The reply template was extracted to reduce `dashboard.tmpl`. Tag-only finished replies retain a hidden replay key. `c2c082db5` preserved the hidden sent-answer node across unchanged updates, and `1d2d97b57` kept paint containment rules for single replies and split batches.
+
+The Go overlay and stream-to-replay tests, Node DOM mutation and Copy tests, and Chromium tests for live streaming, replay, Copy, folding, and compact layout passed locally. Both full Node globs ran with `WS_PLAYWRIGHT_MODULE` unset. The four failures in `*.test.js` and fourteen in `testdata/*.test.cjs` were reproduced on `8f7cc4f3b`.
+
+#### Edition (0c371d890) - 2026-11-30
+
+Restored adjacency between the streamed reply and the activity markup. The reasoning-summary placement assertion and the Chromium and Node split-reply tests passed after this template correction.
 
 ### Phase 3: Prompt Surfaces, Persona Quirks, and End-to-End Verification
 
@@ -226,3 +243,11 @@ Per `ai-docs/manuals/release-compatibility.md`:
   - Verify all 7 persona JSON files parse cleanly and carry their expected `speech_quirks` prose without raw `<ws:split/>` syntax.
 
 **Verification Boundary:** Full `wsagent` and `wsdashboard` Go test suites (including browser/Node DOM tests) executed on `w5090` via `D:/sys_lock.sh remote w5090 run`, confirming all existing and new tests pass.
+
+### Result (de8e73191) - 2026-11-30
+
+`746b02163` added the exact hosted Lead and Companion Brain guidance and the seven preset traits. `de8e73191` updated four hosted launch transcript fixtures to cover the new paragraph. Tests exercise the CLI and subagent exclusions, the Brain behavior with an empty prompt, the equal Messenger and Avatar head fingerprints, and the launch budget.
+
+The lead authorized verification on macOS using cached Chromium and Windows-targeted vet. Full `wswhiteboard` and `wsconvidx` passed. Full `wsagent` passed before the final template correction. Two account-slot tests failed on its rerun, then passed three isolated runs on the branch and baseline. Focused feature and race checks, the daemon build, and Windows-targeted vet passed. The source audit checked 44 hand-authored files. All met the size budget, with zero new `:has(` selectors.
+
+The six Chromium-enabled dashboard shards reported 51 failing tests. Targeted comparisons on `8f7cc4f3b` reproduced 46 by name. Four passed in isolation on the branch (`TestPlanUsageAgyActivityDoesNotWaitForStoreLock`, `TestCompanionVrmSwapDizzyBrowser`, `TestConversationScrollBrowser`, and `TestTreeRowsBrowser`). The remaining failure was the reply markup adjacency regression fixed in `0c371d890`. The final focused dashboard run passed, including reasoning-summary placement, live split updates, replay, per-bubble Copy, Whiteboard-Only folding, compact Messenger layout, and Companion prompt and preset checks.

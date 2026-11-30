@@ -440,10 +440,10 @@ type ConversationView struct {
 	MailboxCtx mailboxContext
 	Entries    []ConvEntry
 	// Reply is the lead's reply text still streaming; nil when none.
-	// ReplyHTML is its text rendered as markdown with raw HTML escaped.
-	Reply     *wslive.Reply
-	ReplyHTML template.HTML
-	Summary   *SummaryView
+	// ReplySegments are its bubbles rendered as markdown with raw HTML escaped.
+	Reply         *wslive.Reply
+	ReplySegments []template.HTML
+	Summary       *SummaryView
 	// Phase and Permission drive the trailing activity or approval line.
 	Phase      string
 	Permission *wslive.Permission
@@ -466,7 +466,7 @@ type ConversationView struct {
 	Sent []SentMark
 	// markdown renders a finished lead reply (replyRender.finished); an
 	// entry runs it only when the entry cache misses (renderEntries).
-	markdown func(string) template.HTML
+	markdown func(string, string) template.HTML
 }
 
 // SubagentCount is the running subagents of a session: Direct are its own

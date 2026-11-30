@@ -248,10 +248,10 @@ func preSlicePanelPayload(s string, maxLines, maxRunes int) string {
 		}
 
 		if fenceLen == 0 {
-			if ch, n, _, ok := parseFenceOpen(line); ok {
+			if ch, n, _, ok := wswhiteboard.ParseFenceOpen(line); ok {
 				fenceChar, fenceLen = ch, n
 			}
-		} else if isFenceClose(line, fenceChar, fenceLen) {
+		} else if wswhiteboard.IsFenceClose(line, fenceChar, fenceLen) {
 			fenceChar, fenceLen = 0, 0
 		}
 	}
@@ -277,45 +277,6 @@ func sliceRunes(s string, maxRunes int) string {
 	return s
 }
 
-func parseFenceOpen(line string) (ch byte, n int, info string, ok bool) {
-	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
-	}
-	if i >= len(line) || (line[i] != '`' && line[i] != '~') {
-		return 0, 0, "", false
-	}
-	ch = line[i]
-	j := i
-	for j < len(line) && line[j] == ch {
-		j++
-	}
-	n = j - i
-	if n < 3 {
-		return 0, 0, "", false
-	}
-	info = strings.TrimSpace(line[j:])
-	if ch == '`' && strings.ContainsRune(info, '`') {
-		return 0, 0, "", false
-	}
-	return ch, n, info, true
-}
-
-func isFenceClose(line string, ch byte, minLen int) bool {
-	i := 0
-	for i < len(line) && i < 3 && line[i] == ' ' {
-		i++
-	}
-	j := i
-	for j < len(line) && line[j] == ch {
-		j++
-	}
-	if j-i < minLen {
-		return false
-	}
-	return strings.Trim(line[j:], " \t") == ""
-}
-
 func isMermaidInfo(info string) bool {
 	fields := strings.Fields(strings.ToLower(info))
 	return len(fields) > 0 && fields[0] == "mermaid"
@@ -331,6 +292,7 @@ func sentinelToken(kind string) string {
 func replacePreviewFragments(s string) string {
 	var out strings.Builder
 	atLineStart := true
+	var backticks wswhiteboard.BacktickClosers
 	for i := 0; i < len(s); {
 		if atLineStart {
 			lineStop := i
@@ -338,7 +300,7 @@ func replacePreviewFragments(s string) string {
 				lineStop++
 			}
 			line := s[i:lineStop]
-			if ch, n, info, ok := parseFenceOpen(line); ok {
+			if ch, n, info, ok := wswhiteboard.ParseFenceOpen(line); ok {
 				next := lineStop
 				if next < len(s) && s[next] == '\n' {
 					next++
@@ -356,7 +318,7 @@ func replacePreviewFragments(s string) string {
 						cur = s[pos:]
 						curEnd = len(s)
 					}
-					if isFenceClose(cur, ch, n) {
+					if wswhiteboard.IsFenceClose(cur, ch, n) {
 						endPos = curEnd
 						break
 					}
@@ -387,7 +349,7 @@ func replacePreviewFragments(s string) string {
 			atLineStart = true
 			continue
 		}
-		if b == '\\' && i+1 < len(s) && isASCIIPunct(s[i+1]) {
+		if b == '\\' && i+1 < len(s) && wswhiteboard.IsASCIIPunct(s[i+1]) {
 			out.WriteString(s[i : i+2])
 			i += 2
 			atLineStart = false
@@ -398,7 +360,7 @@ func replacePreviewFragments(s string) string {
 			for i+ticks < len(s) && s[i+ticks] == '`' {
 				ticks++
 			}
-			if closeEnd, ok := findClosingBackticks(s, i+ticks, ticks); ok {
+			if closeEnd, ok := backticks.Find(s, i+ticks, ticks); ok {
 				out.WriteString(s[i:closeEnd])
 				atLineStart = strings.HasSuffix(s[i:closeEnd], "\n")
 				i = closeEnd
@@ -424,39 +386,6 @@ func replacePreviewFragments(s string) string {
 		atLineStart = false
 	}
 	return out.String()
-}
-
-func isASCIIPunct(b byte) bool {
-	return strings.IndexByte("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~", b) >= 0
-}
-
-func findClosingBackticks(s string, start, count int) (int, bool) {
-	pos := start
-	for pos < len(s) {
-		if s[pos] == '\n' {
-			// A blank line ends the paragraph so inline code cannot cross it.
-			after := pos + 1
-			for after < len(s) && (s[after] == ' ' || s[after] == '\t') {
-				after++
-			}
-			if after < len(s) && s[after] == '\n' {
-				return 0, false
-			}
-		}
-		if s[pos] == '`' {
-			n := 0
-			for pos+n < len(s) && s[pos+n] == '`' {
-				n++
-			}
-			if n == count {
-				return pos + n, true
-			}
-			pos += n
-			continue
-		}
-		pos++
-	}
-	return 0, false
 }
 
 // consumeHTMLFragment matches raw HTML / SVG / <wb:raw> / comments starting at s[pos] == '<',

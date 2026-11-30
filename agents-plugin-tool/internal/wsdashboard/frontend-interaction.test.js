@@ -330,6 +330,7 @@ test('board reveal\'s visibilitychange respects the corrected docHidden', () => 
 function chatBlocks() {
   class El {
     constructor(cls, attrs, parent) { this.cls = cls; this.attrs = Object.assign({}, attrs); this.parentNode = parent || null; this.kids = []; if (parent) parent.kids.push(this); }
+    get children() { return this.kids; }
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; }
     setAttribute(k, v) { this.attrs[k] = String(v); }
     removeAttribute(k) { delete this.attrs[k]; }

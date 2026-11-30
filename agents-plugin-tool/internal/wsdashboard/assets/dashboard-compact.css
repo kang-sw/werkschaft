@@ -142,6 +142,11 @@
 }
 
 /* Messenger-density tonal bubbles */
+:root[data-compact="1"] .reply-batch {
+  align-self: stretch;
+  gap: 3px;
+}
+
 :root[data-compact="1"] .msg.user {
   align-self: flex-end;
   max-width: 86%;
@@ -181,6 +186,10 @@
   padding: 8px 11px;
   box-shadow: var(--ws-compact-shadow);
   font-size: 12.5px;
+}
+
+:root[data-compact="1"] .msg.fromlead.is-cont > .bub {
+  border-top-left-radius: 14px;
 }
 
 :root[data-compact="1"] .msg.fromlead > .d-acts,
