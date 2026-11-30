@@ -472,17 +472,7 @@
       "registered_at": "2026-11-29T22:56:29Z"
     },
     "261130-feat-ws-companion-three-tier-activation": {
-      "registered_at": "2026-11-30T00:42:56Z",
-      "lease": {
-        "email": "ki6080@gmail.com",
-        "clone_id": "9091c57d68d03c76",
-        "track": "develop",
-        "phase": "closed",
-        "touched_at": "2026-11-30T01:03:02Z",
-        "impl": {
-          "branch": "impl/develop/lion-had-smile"
-        }
-      }
+      "registered_at": "2026-11-30T00:42:56Z"
     }
   }
 }
