@@ -550,3 +550,15 @@ prerequisites, rather than only compiling or skipping. Confirm full/release comm
 heavy tags and preserve the existing long choice. Record runtime comparisons,
 partition verification, targeted race results, and any remaining expensive
 short-mode work before declaring the split complete.
+
+#### Verification checkpoint (27c1c9c8f) - 2026-11-30
+
+The implementation and one-pass review fixes are committed. The
+[heavy inventory and verification checkpoint](../../ref/261130-heavy-test-inventory.md)
+records the selection criterion, test-to-shard mapping, macOS verification,
+and Windows cross-compilation. The embedded fixture now launches the pinned
+historical daemon and passes the hosted launcher step. Its later
+post-reupgrade tracker hook assertion failed in the full cutover selection
+and in the single-test retry. The module runs also reproduced the child
+compaction restore ordering failure. Phase 2 still needs the failed fixture
+verification and native Windows CI evidence before closure.
