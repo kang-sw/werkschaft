@@ -12,9 +12,10 @@
   const SIZES = ["small", "medium", "large", "xlarge"];
   const SHORT = { small: "S", medium: "M", large: "L", xlarge: "XL" };
   const MAX_HOPS = 8;
-  // The harness cards always offered as pointer targets. Any other harness
-  // (a retired pi, caller-only pi-rpc) shows only while a stored route uses it.
-  const PALETTE = ["claude", "codex", "agy", "werk"];
+  // The harness cards always offered as pointer targets (pi-rpc is a full
+  // worker-capable harness in the default palette). Any other harness (such as
+  // retired pi) shows only while a stored route uses it.
+  const PALETTE = ["claude", "codex", "agy", "werk", "pi-rpc"];
   const RESERVED_TIERS = ["small", "light", "haiku", "medium", "core", "sonnet", "large", "deep", "opus", "xlarge"];
   const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
