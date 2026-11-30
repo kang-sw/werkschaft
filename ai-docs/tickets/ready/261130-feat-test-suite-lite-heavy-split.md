@@ -449,21 +449,20 @@ The last dashboard profile had three top-level entries at or above 3s.
   The earlier diagnostic is `exec_crumb-shut-jargon` (`all-first.json`
   and `all-first.time`). The log summarizer `profile.py` there emits
   package totals, active/skipped counts, and every top-level entry at or
-  above 3s. In the latest module run, wswhiteboard passed with 621 active
-  and 78 skipped in 334.318s package elapsed. Wsagent finished in 378.638s
-  package elapsed with 1,461 passing, 51 skipped, and one failure. MCP
-  was still running at handoff, with 706 passing and 19 skipped so far.
-  The largest observed residuals were whiteboard folder recovery at 55.89s,
-  whiteboard folder revision identity at 44.99s, and the XML command growth
-  benchmark at 27.12s. Complete module wall time, MCP totals, and the
-  residual list remain to be collected from the finished logs.
+  above 3s. The latest module run finished in **1,292.98s wall** with
+  wsagent as the sole failed package among 55. Wswhiteboard passed with
+  621 active and 78 skipped in 334.318s package elapsed. Wsagent finished
+  in 378.638s package elapsed with 1,461 passing, 51 skipped, and one
+  failure. MCP passed in 1,290.128s package elapsed with 1,662 passing and
+  78 skipped. The [macOS module profile](../../ref/261130-lite-module-profile-macos.md)
+  records the representative counts and all 181 top-level entries at or
+  above 3s.
 
 The earlier macOS module diagnostic then finished in **1,585.48s wall**,
 exiting 1 on the compaction restore failure recorded above. On that earlier
 snapshot, MCP passed in 1,581.678s package elapsed with 1,662 passing and
-78 skipped. The later module run was still in progress when this evidence
-was appended. Its independently reproduced wsagent expiry failure remains
-the blocker.
+78 skipped. The wsagent expiry failure from the later module run
+remains the blocker.
 
 The 15 inherited size deltas are listed in the preceding checkpoint.
 Resumed paths meet the size limits or shrank from their previous sizes.
