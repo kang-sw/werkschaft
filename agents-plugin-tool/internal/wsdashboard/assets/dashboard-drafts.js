@@ -5,7 +5,6 @@
   var draftTimer = null, restoring = false, draftUnsaved = false, draftDetached = false;
   var draftDB = null, draftReady = null, draftLoaded = false;
   var draftLegacy = null, draftCommitted = null, draftWrite = null, draftWriteKey = "";
-  var draftCancelReceipts = [];
   var draftDeliveryState = new Map(), draftRetained = null, draftRetainedImages = [];
   // Image IDs this renderer has loaded or written, each with its content
   // key ("" until its bytes are read). Another window's image in the shared
@@ -61,7 +60,7 @@
     return new Promise(function (resolve, reject) {
       var tx = (db || draftDB).transaction("drafts", write ? "readwrite" : "readonly");
       var store = tx.objectStore("drafts"), request = store.get(key), result;
-      var cancels = withCancels ? store.get(["cancel", key]) : null;
+      var cancels = withCancels && readCancelRecords(store, key);
       request.onsuccess = function () {
         result = request.result || null;
         if (!write) return;
@@ -74,7 +73,7 @@
           else store.delete(key);
         } catch (e) { tx.abort(); }
       };
-      tx.oncomplete = function () { resolve(cancels ? [result, cancels.result] : result); };
+      tx.oncomplete = function () { resolve(cancels ? [result, cancels()] : result); };
       tx.onabort = function () { reject(tx.error || new Error("Draft transaction aborted")); };
     });
   }
@@ -155,11 +154,17 @@
   }
   function saveDraft() {
     if (!draftStore || !draftLoaded || restoring || draftDetached) return Promise.resolve(!draftUnsaved);
+    var saved = commitDraft();
+    retireSavedCancels(saved);
+    return saved;
+  }
+  function commitDraft() {
     clearTimeout(draftTimer);
     draftTimer = null;
     var row = rid, live = typeof sessionCurrent === "function" ? sessionCurrent() : function () { return true; };
     var d = readDraft(), previous = draftLegacy;
     delete d.stamp;
+    delete d.cancelReceipts;
     if (draftCancelReceipts.length) d.cancelReceipts = draftCancelReceipts;
     var projection = draftProjection(d);
     var stamp = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
@@ -436,29 +441,16 @@
       deliveries.forEach(function (m) { draftDeliveryState.set(m.id, m.state); });
       restoreDeliveries(deliveries);
       if (record) draftCommitted = draftRecoveryKey(active || null, draftDeliveryState);
+      draftCancelReceipts = Array.from(new Set(cancelReceipts(legacy).concat(cancelReceipts(active && active.draft))));
       if (ctext) {
-        var storedCancels = loaded.cancels && loaded.cancels.entries;
-        var cancels = Object.assign({}, storedCancels, readCancelJournal(row));
-        var ids = Object.keys(cancels);
-        var applied = prepared && Array.isArray(prepared.cancelReceipts) ? prepared.cancelReceipts : [];
-        var replay = ids.filter(function (id) { return !applied.includes(id); });
-        if (replay.length) restoreHeld(replay.map(function (id) { return cancels[id]; }));
-        draftCancelReceipts = ids;
+        var cancels = readLocalCancels(row, loaded.cancels || new Map());
+        applyCancelRestores(row, cancels);
       }
     }).finally(function () {
       if (!live()) return;
       draftLoaded = true;
       if (grid) grid.inert = false;
-      if (!draftDetached && ctext) {
-        var receipts = draftCancelReceipts, db = draftDB;
-        var saved = saveDraft();
-        if (receipts.length) saved.then(function (ok) {
-          if (!ok) return;
-          return clearCancelJournal(row, receipts, db).then(function (cleared) {
-            if (cleared && live() && draftCancelReceipts === receipts) draftCancelReceipts = [];
-          });
-        }).catch(function () {});
-      }
+      if (!draftDetached && ctext) saveDraft();
     });
   }
   function boardDraft(d) {
@@ -602,75 +594,6 @@
       restoring = false;
     }
   }
-  // Cancels are recovery deltas, separate from the stamped draft mirror.
-  // Replay against the authoritative draft, which can still hold IDB blobs.
-  // Keep a receipt in that draft until the journal entries can be removed.
-  var cancelJournalIDs = new WeakMap();
-  function cancelJournalKey(row) { return "ws.dashboard.draft-cancel." + row; }
-  function readCancelJournal(row) {
-    try { return JSON.parse(railStore.load(cancelJournalKey(row))) || {}; }
-    catch (e) { return {}; }
-  }
-  function writeCancelJournal(row, entries) {
-    try { return railStore.save(cancelJournalKey(row), Object.keys(entries).length ? JSON.stringify(entries) : null) !== false; }
-    catch (e) { return false; }
-  }
-  function clearCancelJournal(row, ids, db) {
-    function rest(entries) {
-      var next = Object.assign({}, entries);
-      ids.forEach(function (id) { delete next[id]; });
-      return next;
-    }
-    var entries = readCancelJournal(row);
-    var local = !ids.some(function (id) { return Object.hasOwn(entries, id); }) || writeCancelJournal(row, rest(entries));
-    if (!db) return Promise.resolve(local);
-    return draftTransaction(true, function (stored) {
-      if (!stored) return undefined;
-      var next = rest(stored.entries);
-      return Object.keys(next).length ? { entries: next } : null;
-    }, ["cancel", row], db).then(function () { return local; }, function () { return false; });
-  }
-  function persistCancelRestores(syncOnly, attempted) {
-    var pending = window.wsPendingCancelRestores;
-    if (!draftStore || !pending || !pending.size) return Promise.resolve();
-    attempted = attempted || new Set();
-    var writes = [], database;
-    pending.forEach(function (list, row) {
-      var batch = list.filter(function (res) { return !attempted.has(res); }), entries = {};
-      if (!batch.length) return;
-      batch.forEach(function (res) {
-        attempted.add(res);
-        var id = cancelJournalIDs.get(res);
-        if (!id) {
-          id = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-          cancelJournalIDs.set(res, id);
-        }
-        entries[id] = res;
-      });
-      function committed() {
-        if (pending.get(row) !== list) return;
-        batch.forEach(function (res) {
-          var i = list.indexOf(res);
-          if (i >= 0) list.splice(i, 1);
-        });
-        if (!list.length) pending.delete(row);
-      }
-      if (writeCancelJournal(row, Object.assign(readCancelJournal(row), entries))) { committed(); return; }
-      if (syncOnly) return;
-      database = database || (draftDB ? Promise.resolve(draftDB) : draftDatabase());
-      writes.push(database.then(function (db) {
-        if (!db) return;
-        return draftTransaction(true, function (stored) {
-          return { entries: Object.assign({}, stored && stored.entries, entries) };
-        }, ["cancel", row], db).then(committed);
-      }).catch(function () {}));
-    });
-    // A cancel can complete while another RID's transaction is in flight.
-    return writes.length ? Promise.all(writes).then(function () {
-      return persistCancelRestores(syncOnly, attempted);
-    }) : Promise.resolve();
-  }
-  window.wsPersistCancelRestores = persistCancelRestores;
   if (draftStore) {
     ["input", "change", "click", "toggle"].forEach(function (t) { doc.addEventListener(t, queueDraft, true); });
     window.addEventListener("pagehide", function () { persistCancelRestores(true); saveDraft(); });
