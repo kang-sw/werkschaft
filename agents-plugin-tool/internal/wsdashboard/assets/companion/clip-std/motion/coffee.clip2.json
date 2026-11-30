@@ -1,0 +1,39 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "coffee",
+  "mask": "touched",
+  "dur": 2.72,
+  "fade": [
+    0.15,
+    0.22
+  ],
+  "steps": [
+    ["at", 0],
+    ["prop", "coffee", ["attach", "desk#spot"], {"show": true, "pos": [-0.15, 0, 0]}],
+    ["at", 0.1],
+    ["ik", "hand_r", ["pos_of", "coffee#grip"], {"rot_of": "coffee#grip", "arc": [0, 0.04, 0], "dur": 0.29, "ease": "ease_out"}],
+    ["look", ["pos_of", "coffee#grip"], {"dur": 0.26, "w": 0.7}],
+    ["blend", "std:hand/fist", {"side": "right", "w": 0.78, "dur": 0.22}],
+    ["at", 0.41],
+    ["mark", "grab"],
+    ["prop", "coffee", ["attach", "palm_r"], {"dur": 0.12}],
+    ["ik", "hand_r", ["rel", "head#chin", -0.1, -0.07, 0.14], {"rot_of": "head", "rot": [-12, 0, 0], "dur": 0.48}],
+    ["at", 0.94],
+    ["mark", "sip"],
+    ["ik", "hand_r", ["rel", "head#chin", -0.075, -0.063, 0.11], {"rot_of": "head", "rot": [-27, 0, 0], "dur": 0.24}],
+    ["expr", "half_lid", 0.37, {"dur": 0.22}],
+    ["at", 1.45],
+    ["ik", "hand_r", ["rel", "chest", -0.28, -0.26, 0.34], {"rot": [0, 0, 0], "dur": 0.4}],
+    ["look", ["pos_of", "desk#spot"], {"dur": 0.35, "w": 0.5}],
+    ["expr", "half_lid", 0, {"dur": 0.3}],
+    ["at", 1.87],
+    ["mark", "putdown"],
+    ["prop", "coffee", ["attach", "desk#spot"], {"pos": [-0.15, 0, 0], "dur": 0.29}],
+    ["ik", "hand_r", ["pos_of", "coffee#grip"], {"rot_of": "coffee#grip", "dur": 0.29}],
+    ["at", 2.18],
+    ["ik_off", "hand_r", {"dur": 0.34}],
+    ["blend_off", "std:hand/fist", {"side": "right", "dur": 0.31}],
+    ["at", 2.49],
+    ["prop", "coffee", ["attach", "desk#spot"], {"show": false, "pos": [-0.15, 0, 0]}]
+  ]
+}

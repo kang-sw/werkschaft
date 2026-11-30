@@ -5,6 +5,37 @@
   "dur": 1,
   "steps": [
     ["at", 0],
-    ["bone", "leftIndexProximal", 0, 0, 0]
+    ["pose", {
+      "leftThumbMetacarpal": [9, 16, -6],
+      "leftThumbProximal": [6, 0, -6],
+      "leftThumbDistal": [4, 0, -4],
+      "leftIndexProximal": [0, -4, -5],
+      "leftIndexIntermediate": [0, 0, -8],
+      "leftIndexDistal": [0, 0, -4],
+      "leftMiddleProximal": [0, 0, -6],
+      "leftMiddleIntermediate": [0, 0, -9],
+      "leftMiddleDistal": [0, 0, -5],
+      "leftRingProximal": [0, 3, -9],
+      "leftRingIntermediate": [0, 0, -12],
+      "leftRingDistal": [0, 0, -6],
+      "leftLittleProximal": [0, 7, -13],
+      "leftLittleIntermediate": [0, 0, -15],
+      "leftLittleDistal": [0, 0, -7],
+      "rightThumbMetacarpal": [9, -16, 6],
+      "rightThumbProximal": [6, 0, 6],
+      "rightThumbDistal": [4, 0, 4],
+      "rightIndexProximal": [0, 4, 5],
+      "rightIndexIntermediate": [0, 0, 8],
+      "rightIndexDistal": [0, 0, 4],
+      "rightMiddleProximal": [0, 0, 6],
+      "rightMiddleIntermediate": [0, 0, 9],
+      "rightMiddleDistal": [0, 0, 5],
+      "rightRingProximal": [0, -3, 9],
+      "rightRingIntermediate": [0, 0, 12],
+      "rightRingDistal": [0, 0, 6],
+      "rightLittleProximal": [0, -7, 13],
+      "rightLittleIntermediate": [0, 0, 15],
+      "rightLittleDistal": [0, 0, 7]
+    }]
   ]
 }

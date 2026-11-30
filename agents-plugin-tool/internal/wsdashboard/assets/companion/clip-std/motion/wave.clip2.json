@@ -1,0 +1,24 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "wave",
+  "mask": "touched",
+  "dur": 1.35,
+  "fade": [
+    0.15,
+    0.22
+  ],
+  "steps": [
+    ["at", 0],
+    ["pose", {
+      "rightUpperArm": [0, 14, 29],
+      "rightLowerArm": [-16, 6, -112],
+      "rightHand": [0, -8, 0]
+    }, {"dur": 0.27, "ease": "ease_out"}],
+    ["blend", "std:hand/open", {"side": "right", "dur": 0.2}],
+    ["expr", "happy", 0.38, {"dur": 0.24}],
+    ["at", 0.27],
+    ["bone", "rightHand", 0, -8, ["osc", 23, 2.7, 0.27], {"dur": 0.12}],
+    ["at", 1.02],
+    ["bone", "rightHand", 0, -8, 0, {"dur": 0.12}]
+  ]
+}

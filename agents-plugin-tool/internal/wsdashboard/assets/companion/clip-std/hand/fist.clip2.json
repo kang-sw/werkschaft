@@ -1,0 +1,41 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "fist",
+  "mask": "hands",
+  "dur": 1,
+  "steps": [
+    ["at", 0],
+    ["pose", {
+      "leftThumbMetacarpal": [24, 43, -28],
+      "leftThumbProximal": [27, 0, -32],
+      "leftThumbDistal": [18, 0, -24],
+      "leftIndexProximal": [0, 0, -59],
+      "leftIndexIntermediate": [0, 0, -84],
+      "leftIndexDistal": [0, 0, -53],
+      "leftMiddleProximal": [0, 0, -66],
+      "leftMiddleIntermediate": [0, 0, -89],
+      "leftMiddleDistal": [0, 0, -54],
+      "leftRingProximal": [0, 0, -70],
+      "leftRingIntermediate": [0, 0, -91],
+      "leftRingDistal": [0, 0, -57],
+      "leftLittleProximal": [0, 0, -72],
+      "leftLittleIntermediate": [0, 0, -92],
+      "leftLittleDistal": [0, 0, -58],
+      "rightThumbMetacarpal": [24, -43, 28],
+      "rightThumbProximal": [27, 0, 32],
+      "rightThumbDistal": [18, 0, 24],
+      "rightIndexProximal": [0, 0, 59],
+      "rightIndexIntermediate": [0, 0, 84],
+      "rightIndexDistal": [0, 0, 53],
+      "rightMiddleProximal": [0, 0, 66],
+      "rightMiddleIntermediate": [0, 0, 89],
+      "rightMiddleDistal": [0, 0, 54],
+      "rightRingProximal": [0, 0, 70],
+      "rightRingIntermediate": [0, 0, 91],
+      "rightRingDistal": [0, 0, 57],
+      "rightLittleProximal": [0, 0, 72],
+      "rightLittleIntermediate": [0, 0, 92],
+      "rightLittleDistal": [0, 0, 58]
+    }]
+  ]
+}

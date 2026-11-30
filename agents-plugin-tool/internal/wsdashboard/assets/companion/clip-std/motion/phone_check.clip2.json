@@ -1,0 +1,43 @@
+{
+  "schema": "ws-companion-clip/v2",
+  "key": "phone_check",
+  "mask": "touched",
+  "dur": 2.74,
+  "fade": [
+    0.22,
+    0.3
+  ],
+  "loop": [
+    0.85,
+    2.2
+  ],
+  "steps": [
+    ["at", 0],
+    ["prop", "phone", ["attach", "desk#spot"], {"show": true, "rot_of": "desk#spot"}],
+    ["blend", "std:fx/breath-calm", {"id": "breath", "mode": "add"}],
+    ["at", 0.15],
+    ["ik", "hand_l", ["pos_of", "phone#grip"], {"rot_of": "phone#grip", "arc": [0, 0.06, 0], "dur": 0.25, "ease": "ease_out"}],
+    ["blend", "std:hand/phone-grip", {"side": "left", "dur": 0.2}],
+    ["at", 0.42],
+    ["mark", "grab"],
+    ["prop", "phone", ["attach", "palm_l"], {"dur": 0.1}],
+    ["ik", "hand_l", ["rel", "chest", 0.18, -0.14, 0.34], {"dur": 0.35, "ease": "spring"}],
+    ["ik", "head", ["pos_of", "phone#screen"], {"split": 0.48, "dur": 0.3}],
+    ["look", ["pos_of", "phone#screen"], {"dur": 0.25}],
+    ["expr", "curious", 0.5, {"dur": 0.25}],
+    ["at", 0.85],
+    ["mark", "tap_loop"],
+    ["ik", "hand_r", ["uv_of", "phone#screen", 0.45, 0.52, ["add", 0.025, ["pulse", -0.022, 3.2, 0.35]]], {"tip": "index", "solver": "phone_tap", "dur": 0.28, "ease": "spring"}],
+    ["blend", "std:hand/point", {"side": "right", "dur": 0.2}],
+    ["at", 2.2],
+    ["mark", "putdown"],
+    ["ik_off", "hand_r", {"dur": 0.28}],
+    ["blend_off", "std:hand/point", {"side": "right", "dur": 0.2}],
+    ["prop", "phone", ["attach", "desk#spot"], {"rot_of": "desk#spot", "dur": 0.25}],
+    ["ik_off", "hand_l", {"dur": 0.3}],
+    ["ik_off", "head", {"dur": 0.3}],
+    ["expr", "curious", 0, {"dur": 0.25}],
+    ["at", 2.45],
+    ["blend_off", "std:hand/phone-grip", {"side": "left", "dur": 0.25}]
+  ]
+}
