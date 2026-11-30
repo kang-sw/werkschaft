@@ -140,7 +140,7 @@ func remoteArgs(args ...string) []string {
 
 // fetchNamespace sets one snapshot namespace to exactly the remote's
 // branches under it. A fetch with nothing new transfers no objects. The
-// combined output is returned for the caller to read git's warnings.
+// output includes the diagnostic stream so the caller can read warnings.
 func (g *gitRepo) fetchNamespace(ctx context.Context, ns string, mode ...string) ([]byte, error) {
 	args := append([]string{"fetch", "--no-tags", "--no-write-fetch-head",
 		"--prune", "--no-auto-gc", "--no-recurse-submodules"}, mode...)
