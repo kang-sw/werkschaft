@@ -111,7 +111,7 @@ test("companion timing overrides safe curves and falls back from opaque v1 exten
   assert.equal(edited.passive.replying.pose, "legacy");
   assert.equal(edited.passive.replying.gaze, "prop:drone");
   assert.equal(timing({passive: {replying: {}, streaming: {pose: "legacy"}}}).passive.replying.pose, "typing");
-  assert.equal(edited.passive.thinking.gesture, "coffee");
+  assert.equal(edited.passive.thinking.gesture, undefined);
   assert.equal(defaults.passive.thinking.fx, "ponder");
 });
 

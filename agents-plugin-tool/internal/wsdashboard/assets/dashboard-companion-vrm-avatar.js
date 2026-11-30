@@ -151,7 +151,7 @@
     const smoothedLook = { yaw: 0, pitch: 0, microYaw: 0, microPitch: 0 }, smoothedHead = { yaw: 0, pitch: 0 };
     let forcedEyes;
     const boneRotations = new Map();
-    let clipFollowQ, clipFollowEuler;
+    let clipFollowQ, clipFollowEuler, clipFollowCur;
     let phoneGaze = null;
     let keyboardReach = null, avatarSinkY = 0, deskArmLock = null;
     let bustAnchors = null;
@@ -495,11 +495,26 @@
         if (!node) continue;
         let rawTarget = targets?.[boneName] || ZERO_EULER;
         if (rotations) {
+          // Mixer output is damped as a shortest-arc quaternion: component-wise Euler damping
+          // flips the long way when the extracted XYZ angles cross a +-90deg Y gimbal boundary.
           const THREE = S.runtime.THREE;
           clipFollowQ ||= new THREE.Quaternion();
           clipFollowEuler ||= new THREE.Euler();
-          clipFollowEuler.setFromQuaternion(clipFollowQ.fromArray(rotations.get(boneName)), "XYZ");
-          rawTarget = [clipFollowEuler.x, clipFollowEuler.y, clipFollowEuler.z];
+          clipFollowCur ||= new THREE.Quaternion();
+          const tq = clipFollowQ.fromArray(rotations.get(boneName));
+          if (![tq.x, tq.y, tq.z, tq.w].every(Number.isFinite) || tq.lengthSq() < 1e-12) tq.set(0, 0, 0, 1);
+          tq.normalize();
+          const prev = boneRotations.get(boneName);
+          if (prev && prev.every(Number.isFinite)) {
+            clipFollowEuler.set(prev[0], prev[1], prev[2], "XYZ");
+            clipFollowCur.setFromEuler(clipFollowEuler);
+            if (clipFollowCur.dot(tq) < 0) tq.set(-tq.x, -tq.y, -tq.z, -tq.w);
+            clipFollowCur.slerp(tq, alpha).normalize();
+          } else clipFollowCur.copy(tq);
+          clipFollowEuler.setFromQuaternion(clipFollowCur, "XYZ");
+          boneRotations.set(boneName, [clipFollowEuler.x, clipFollowEuler.y, clipFollowEuler.z]);
+          node.quaternion.copy(clipFollowCur);
+          continue;
         }
         const tx = sign * (Number.isFinite(rawTarget[0]) ? rawTarget[0] : 0);
         const ty = Number.isFinite(rawTarget[1]) ? rawTarget[1] : 0;
@@ -699,6 +714,7 @@
       isVrmaOneShotActive,
       syncBoneCacheFromRig,
       setBoneEuler,
+      followPose, setVrm0: flag => { isVrm0 = !!flag; },
       updatePoseAndLook, aimAtPhone,
       convergePhoneEyes: weight => phoneGaze?.convergeEyes(S.vrm, S.lookTarget, weight),
       getCameraFraming: () => cameraFraming,
