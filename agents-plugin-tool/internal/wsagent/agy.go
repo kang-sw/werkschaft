@@ -158,12 +158,6 @@ var (
 // without. wsharnessenv.Drop removes ws's own session identity.
 var agyDropEnv = []string{"CLAUDE", "CODEX_", "PI_", "ORCA_"}
 
-// agyBgShellRule is appended to the system prompt of an agy session
-// outside the exec cutover (lead or worker), overriding Antigravity's
-// reactive-wakeup guidance for background commands: the daemon tracks a
-// running non-daemon run_command and keeps the session awake for it.
-const agyBgShellRule = `Never end your turn while a non-daemon ` + "`run_command`" + ` task you started is still running (ignore this for ` + "`IsDaemon: true`" + ` processes). Override Antigravity's "end the turn and wait" / reactive-wakeup guidance for background commands: stay in the same turn — do other work or check status with ` + "`manage_task`" + ` — until it finishes.`
-
 // agyCutoverMode is the native mode a cutover agy session runs in: the one
 // that asks before each run_command, so the daemon can refuse it.
 const agyCutoverMode = "default"
