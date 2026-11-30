@@ -65,7 +65,7 @@ func definiteDaemonRefusal(err error) bool {
 
 // workerCall posts one forwarded call to the token route and decodes its
 // answer into out; a non-2xx answer is a *daemonRefusal.
-func (s *Server) workerCall(ctx context.Context, op string, body map[string]any, timeout time.Duration, out any) error {
+func (s *Server) workerCall(ctx context.Context, op string, body any, timeout time.Duration, out any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	token, endpoint, _ := s.workerForward()

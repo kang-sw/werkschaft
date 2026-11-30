@@ -152,6 +152,10 @@ func (s *Server) precheckToolArguments(name string, arguments map[string]any) (s
 			if name == "compact" && argument == "lead_summary" {
 				continue
 			}
+			// Retained for declared variables and the explicit plan flow.
+			if argument == "context" && (name == "playbook.read" || name == "playbook.render") {
+				continue
+			}
 			unknown = append(unknown, argument)
 		}
 		sort.Strings(unknown)

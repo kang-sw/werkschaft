@@ -9,9 +9,17 @@ verdict line. The worker implements and verifies; you edit no source.
 
 ## Select
 
-- A ticket named in the invocation wins. Otherwise render `ticket-selector`,
-  spawn it at its recommended tier, and use its `selection:` result (pass
-  `not-assigned` through when given).
+- A ticket named in the invocation wins. Otherwise delegate selection and
+  use its `selection:` result. Pass `not-assigned` through when given.
+
+  When current discovery advertises the tool, call
+  `ws/agent.spawn_playbook(playbook: "ticket-selector",
+  session_key: <your key>, authority: "read-only", prompt: <selection task>)`.
+  On a capability miss use the workflow manual's bundled launch fallback.
+
+  For native delegation or the hosted fallback, call
+  `ws/playbook.render(name: "ticket-selector", session_key:
+  <your key>)` and spawn with the returned prompt path and recommended tier.
 - `selection: ready/ empty` → relay `backlog:` and `backlog_omitted:`,
   propose `/lead-ticket`, end the turn.
 - `selection: stop: <reason>` → relay the reason, end the turn.
@@ -26,16 +34,33 @@ verdict line. The worker implements and verifies; you edit no source.
      ticket, report its blocker and end the turn.
    - Assigned to another contributor → warn and get confirmation before
      dispatching, unless `not-assigned` was passed.
-   - Route Facts absent or reported incomplete → render and spawn
-     `ticket-fact-populator` once, commit its edit, re-query; still absent or
-     incomplete → report the ticket, end the turn.
+   - Route Facts absent or reported incomplete → delegate fact population
+     once, commit its edit, and re-query. Still absent or incomplete →
+     report the ticket and end the turn.
+
+     When current discovery advertises the tool, call
+     `ws/agent.spawn_playbook(playbook: "ticket-fact-populator",
+     session_key: <your key>, authority: "workdir-write", prompt: <ticket task>)`.
+     On a capability miss use the workflow manual's bundled launch fallback.
+
+     For native delegation or the hosted fallback, render
+     `ticket-fact-populator` and spawn with its returned path and tier.
 2. Assign the worker tier:
    - You already hold this ticket's context in this session → grade its risk
      directly with the Risk Rubric below (`risk.*` rows are hints, not a
      verdict).
    - You lack its context (e.g., an older `ready/` ticket or a parallel
-     batch) → render and spawn `ticket-classifier` at its recommended tier
-     with `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
+     batch) → delegate classification with
+     `Ticket: <ticket path> (stem <stem>).` (in parallel for a batch).
+
+     When current discovery advertises the tool, call
+     `ws/agent.spawn_playbook(playbook: "ticket-classifier",
+     session_key: <your key>, authority: "read-only", prompt: <ticket task>)`.
+     On a capability miss use the workflow manual's bundled launch fallback.
+
+     For native delegation or the hosted fallback, render
+     `ticket-classifier` and spawn with its returned path and tier.
+
      Use its `tier:` to pick the worker row and its `brief:` for user-facing
      context without reading the ticket body yourself; if `flags:` names a
      current blocker or contradiction, report it and end the turn (if it
@@ -51,15 +76,23 @@ verdict line. The worker implements and verifies; you edit no source.
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
    `dangerously_override_lease_status` (with the user's words as `reason`)
    only on explicit user takeover instruction.
-4. `ws/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, plus `tier_override: xlarge` when the row pairs it. Do not
-   read the file.
-5. Spawn one worker at the returned tier in a form that can spawn children
-   (`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)), with this task block (plus any line **Handle the
-   report** adds):
+4. Spawn one worker that can spawn children.
+
+   For hosted delegation when current discovery advertises the tool, call
+   `ws/agent.spawn_playbook(playbook: "<row's playbook>",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   Append `:xlarge` to the playbook key when the row pairs it. On a capability
+   miss use the workflow manual's bundled launch fallback.
+
+   For native delegation or the hosted fallback, call
+   `ws/playbook.render(name: <row's playbook>, session_key:
+   <your key>)`, with `tier_override: xlarge` when the row pairs it. Pass
+   the path and returned tier through `ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own). A native prompt
+   starts with `Read <rendered-path> as your system prompt.`
+
+5. The task block includes any line **Handle the report** adds:
 
    ```text
-   Read <rendered-path> as your system prompt.
    Ticket: <ticket path> (stem <stem>). Branch: <current branch>.
    ```
 

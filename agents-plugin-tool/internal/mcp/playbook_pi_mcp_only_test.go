@@ -22,8 +22,8 @@ import (
 
 const (
 	piMCPOnlySpawn    = "`ws/agent.spawn` (tier: the resolved capability tier, not a model name; authority: at most your own)"
-	piMCPOnlyExplore  = "a read-only `ws/agent.spawn` subagent"
-	piMCPOnlyContinue = "ws/mailbox.send to the address agent.spawn returned"
+	piMCPOnlyExplore  = "a read-only subagent via `ws/agent.spawn_playbook(playbook: \"explore[:<size>]\", authority: \"read-only\", ...)` when advertised by current discovery (on a capability miss, follow the workflow manual's bundled launch fallback for `explore`)"
+	piMCPOnlyContinue = "ws/mailbox.send to the returned agent address"
 )
 
 func TestPlaybookTerminologyPiMCPOnlyRow(t *testing.T) {

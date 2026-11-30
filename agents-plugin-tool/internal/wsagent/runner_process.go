@@ -221,7 +221,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	instructions := ""
 	if !attach {
-		if err := c.r.opts.Keys.Ensure(rec.Root, rec.WSKey); err != nil {
+		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
 		if rec.SystemPrompt && c.systemPrompt == "" {
@@ -310,7 +310,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		env[EnvPiToken], env[EnvPiEndpoint] = "", ""
 		if mayHoldToken(rec, def) {
 			if !attach {
-				token, endpoint := c.r.issueToken(rec.ReplyID)
+				token, endpoint := c.r.issueToken(rec.ReplyID, env[EnvAllowedTools])
 				env[EnvPiToken], env[EnvPiEndpoint] = token, endpoint
 				if c.r.opts.Holders != nil {
 					c.update(func(rec *Record) { rec.Capability = token })

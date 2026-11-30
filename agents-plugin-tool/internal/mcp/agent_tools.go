@@ -33,6 +33,7 @@ type AgentHost interface {
 // AgentRunner is the daemon runner's agent.* side (*wsagent.Runner).
 type AgentRunner interface {
 	AgentSpawn(wsagent.AgentCaller, wsagent.AgentSpawnRequest) (wsagent.AgentSpawnResult, error)
+	AgentSpawnPlaybook(wsagent.AgentCaller, wsagent.AgentPlaybookSpawnRequest, wsagent.AgentPlaybookRenderer) (wsagent.AgentSpawnResult, error)
 	AgentInterrupt(wsagent.AgentCaller, string) (wsagent.AgentInterruptResult, error)
 	AgentList(wsagent.AgentCaller) []wsagent.AgentChild
 	AgentTiers(wsagent.AgentCaller) (wsagent.AgentTiers, error)
@@ -43,7 +44,7 @@ type AgentRunner interface {
 
 func isAgentTool(name string) bool {
 	switch name {
-	case "agent.spawn", "agent.interrupt", "agent.list", "agent.tiers":
+	case "agent.spawn", spawnPlaybookTool, "agent.interrupt", "agent.list", "agent.tiers":
 		return true
 	}
 	return false
@@ -81,6 +82,13 @@ func (s *Server) handleAgentTool(ctx context.Context, id json.RawMessage, tool s
 	caller.PolicyKey = key
 	runner := s.agents
 	switch tool {
+	case spawnPlaybookTool:
+		req, err := parseAgentPlaybookSpawn(args, false)
+		if err != nil {
+			return toolTextResponse(id, "", err)
+		}
+		res, err := runner.AgentSpawnPlaybook(caller, req, s.renderAgentPlaybook)
+		return agentPlaybookSpawnResponse(id, res, args, false, err)
 	case "agent.spawn":
 		req, err := agentSpawnRequest(args)
 		if err != nil {
@@ -155,6 +163,8 @@ func (s *Server) handleAgentForward(ctx context.Context, id json.RawMessage, too
 		return toolTextResponse(id, "", fmt.Errorf("%s: unknown_session: session key not found", tool))
 	}
 	switch tool {
+	case spawnPlaybookTool:
+		return s.forwardAgentPlaybook(ctx, id, args)
 	case "agent.spawn":
 		req, err := agentSpawnRequest(args)
 		if err != nil {
@@ -459,6 +469,7 @@ func agentToolDefinitions() []map[string]any {
 				"required": []string{"session_key", "prompt", "tier", "authority"},
 			},
 		},
+		agentPlaybookToolDefinition(key, format),
 		{
 			"name":        "agent.interrupt",
 			"description": "Interrupt a direct child's running turn. The child stays; unconsumed messages return to you, and its next message starts a new turn. Refuses an address you did not spawn directly. Text by default; format=json for structured output.",

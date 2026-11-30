@@ -36,6 +36,12 @@ type ChildKeyStore interface {
 	MintChild(root, parentKey string) (string, error)
 }
 
+// PlaybookChildKeyStore mints the launch credential with the eligible playbook role.
+type PlaybookChildKeyStore interface {
+	MintPlaybookChild(root, parentKey, role string) (string, PlaybookCredential, error)
+	EnsurePlaybookChild(root, key string, credential PlaybookCredential) error
+}
+
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
 // session (Profile.Lead); ws-mcp's key store implements it.
 type LeadKeyStore interface {
@@ -141,6 +147,8 @@ type Options struct {
 	Dir      string
 	Backends map[string]BackendRegistration
 	Keys     KeyStore
+	// RenderAgentPlaybook handles token-forwarded requests in the daemon.
+	RenderAgentPlaybook AgentPlaybookRenderer
 	// Config is the base of each profile resolution; RepoRoot is replaced by
 	// the conversation's working root.
 	Config wsconfig.Options
@@ -370,7 +378,7 @@ type Options struct {
 	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
-	removeRetiredPiArchive func(string) error // archive removal fault in tests
+	removeRetiredPiArchive      func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
 }
@@ -538,7 +546,7 @@ type Runner struct {
 	// loopback base URL (SetEndpoint), tokens the capability tokens of
 	// the running processes by token, and tokenOf by conversation id.
 	endpoint string
-	tokens   map[string]string
+	tokens   map[string]workerToken
 	tokenOf  map[string]string
 	// mcpTokens are the hosted ws-mcp session tokens (mcp_session.go) by
 	// token, and mcpTokenOf by conversation id.

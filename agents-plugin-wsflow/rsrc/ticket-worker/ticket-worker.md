@@ -15,8 +15,8 @@ variables:
 # Ticket Worker
 
 Execute the ticket in your task block starting from the branch named there,
-using your session key: the spawn key in your system prompt serves every ws call, and a key spliced into this file is for a lead-only tool the spawn key is refused (without a spawn key, the spliced key serves every call). The Worker Protocol appended
-below governs; read it first.
+using the key and key-use instructions in your credential block. Read the
+appended Worker Protocol first.
 
 ## Scope
 

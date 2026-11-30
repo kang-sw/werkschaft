@@ -84,9 +84,13 @@ appropriate configured tier for each. Useful subjects include existing
 interfaces and callers, behavioral tests, reuse points, and compatibility
 effects.
 
-Dispatch {{.ExploreAgent}} through the host-native spawn mechanism. Use the
-selected model and any nonempty reasoning-effort binding explicitly. On Codex,
-use
+<!-- ws:hosted-only:start -->
+For daemon delegation, dispatch {{.ExploreAgent}} at the selected size.
+<!-- ws:hosted-only:end -->
+<!-- ws:native-only:start -->
+When using the host-native spawn mechanism, dispatch a read-only explorer.
+Use the selected model and any nonempty reasoning-effort binding explicitly.
+On Codex, use
 `spawn_agent.model` and `spawn_agent.reasoning_effort`, with `fork_turns: "none"`;
 on other hosts use their native binding fields. Record unavailable or rejected
 bindings in `omitted:`.
@@ -96,6 +100,7 @@ bindings in `omitted:`.
 | small | {{.SmallTierModel}} | {{.SmallTierReasoningEffort}} |
 | medium | {{.MediumTierModel}} | {{.MediumTierReasoningEffort}} |
 | large | {{.LargeTierModel}} | {{.LargeTierReasoningEffort}} |
+<!-- ws:native-only:end -->
 
 Give each explorer the ticket path, a bounded question, relevant artifacts, and
 a read-only boundary. Keep exploration within the ticket and cross-ticket

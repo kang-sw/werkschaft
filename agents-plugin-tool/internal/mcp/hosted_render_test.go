@@ -38,7 +38,7 @@ func TestHostedPlaybookCommandRender(t *testing.T) {
 		if m := foreign.FindString(manual); m != "" {
 			t.Fatalf("%s manual names %q:\n%s", harness, m, manual)
 		}
-		for _, want := range []string{"## Session Key\n" + key, "ws/agent.spawn", "a read-only `ws/agent.spawn` subagent at the tier the question needs"} {
+		for _, want := range []string{"## Session Key\n" + key, "ws/agent.spawn", piMCPOnlyExplore + " at the tier the question needs"} {
 			if !strings.Contains(manual, want) {
 				t.Fatalf("%s manual lacks %q:\n%s", harness, want, manual)
 			}

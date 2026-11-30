@@ -861,7 +861,18 @@ type agentTokenRequest struct {
 }
 
 // serveAgentToken serves a token holder's agent.* op (serveToken).
-func (r *Runner) serveAgentToken(w http.ResponseWriter, req *http.Request, caller *conv, op string) {
+func (r *Runner) serveAgentToken(w http.ResponseWriter, req *http.Request, caller *conv, op, allowedTools string) {
+	if op == AgentSpawnPlaybookTool {
+		var body AgentPlaybookSpawnRequest
+		if !decode(w, req, &body) {
+			return
+		}
+		ac := r.holderCaller(caller.record())
+		ac.AllowedTools = allowedTools
+		res, err := r.AgentSpawnPlaybook(ac, body, nil)
+		writeAnswer(w, http.StatusCreated, res, err)
+		return
+	}
 	var body agentTokenRequest
 	if !decode(w, req, &body) {
 		return
