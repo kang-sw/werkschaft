@@ -131,6 +131,11 @@
   box-shadow: 1px -1px 0 var(--wb-line);
 }
 
+/* Laid out above or below its entry (placePopup): no side to point from. */
+.ws-cm-caret[data-side="none"] {
+  display: none;
+}
+
 /* Header */
 .ws-cm-header {
   flex: none;

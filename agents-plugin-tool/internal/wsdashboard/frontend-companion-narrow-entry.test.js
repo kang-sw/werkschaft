@@ -75,7 +75,7 @@ function loadCompanion({ document, window: winExtra = {}, ...globals }) {
     ...globals, window: win
   });
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "messenger-host", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(assets(`dashboard-companion-${name}.js`), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
@@ -84,7 +84,7 @@ function loadCompanion({ document, window: winExtra = {}, ...globals }) {
 const tick = () => new Promise(r => setImmediate(r));
 const snapshot = (extra = {}) => ({ seq: 1, state: "laptop_ambient", posture: "laptop", messages: [], unreadClient: 0, unreadAgent: 0, tier1Summary: [], ...extra });
 
-test("below 1600px the companion stage ships a quiet messenger entry that opens and closes the messenger", async () => {
+test("below 1600px the avatar stage without a VRM ships the Variant A entry bottom-left that opens and closes the messenger", async () => {
   const doc = fakeDoc();
   const errors = [];
   const { C, M } = loadCompanion({
@@ -110,7 +110,9 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   const stage = C.mount({ pack: "", preset: "" }, () => {}, () => {});
   await tick();
   const root = doc.body.children.find(el => el.className === "ws-companion");
-  const entry = root.all().find(el => el.id === "companion-narrow-entry");
+  // The entry is its own body child (dashboard-companion-messenger-host.js), not inside the stage.
+  const box = doc.body.children.find(el => el.className === "ws-companion-entry");
+  const entry = box?.all().find(el => el.id === "companion-narrow-entry");
   const character = root.all().find(el => el.className === "ws-companion-character");
   const laptop = root.all().find(el => el.className === "ws-companion-laptop-hit");
   assert.ok(entry && character && laptop, "the narrow entry mounts with the stage");
@@ -118,21 +120,26 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   assert.equal(entry.tagName, "BUTTON");
   assert.equal(entry.className, "ws-companion-narrow-entry");
   assert.equal(entry.getAttribute("aria-controls"), "companion-messenger");
-  assert.ok(entry.getAttribute("aria-label"), "the entry is labelled");
-  assert.equal(entry.title, "Open companion messenger", "the entry reuses the open label (tOr fallback for an untranslated key)");
-  assert.equal(entry.title, laptop.title, "the entry and laptop hit share the localized open label");
+  assert.equal(box.dataset.place, "float", "1100-1599px without a docked body: the bottom-left floating place");
+  assert.equal(entry.getAttribute("aria-label"), "Open messenger", "the body_open label (tOr fallback for an untranslated key)");
+  assert.equal(entry.title, "", "no native title: the hover pill carries the label");
+  const tip = entry.all().find(el => el.className === "ws-companion-fab-tip");
+  assert.equal(tip.textContent, "Open messenger");
 
-  // CSS shows the entry below 1600px: emulate that layout box.
-  entry.getBoundingClientRect = () => ({ left: 1152, top: 724, right: 1188, bottom: 760, width: 36, height: 36 });
+  // CSS floats the entry bottom-left above #shell-bottom: emulate that layout box.
+  entry.getBoundingClientRect = () => ({ left: 12, top: 716, right: 56, bottom: 760, width: 44, height: 44 });
   assert.equal(M.isOpen(), false);
   entry.dispatchEvent({ type: "click", stopPropagation() {} });
   await tick();
   assert.equal(M.isOpen(), true, "clicking the narrow entry opens the messenger");
   assert.equal(entry.getAttribute("aria-expanded"), "true");
+  assert.equal(entry.getAttribute("aria-label"), "Close messenger", "the label follows the open state");
+  assert.equal(tip.textContent, "Close messenger");
   assert.equal(character.getAttribute("aria-expanded"), "true", "the body mirrors the open state");
   const popup = doc.body.children.find(el => el.id === "companion-messenger");
-  assert.ok(parseInt(popup.style.left, 10) + parseInt(popup.style.width, 10) <= 1152,
-    `the popup anchors beside the entry without covering it (left=${popup.style.left} width=${popup.style.width})`);
+  assert.ok(parseInt(popup.style.top, 10) + parseInt(popup.style.height, 10) <= 706,
+    `the popup opens above the entry without covering it (top=${popup.style.top} height=${popup.style.height})`);
+  assert.equal(popup.style.left, "16px", "left-aligned with the entry");
 
   // The same trigger's pointerdown must not close the popup before its click toggles it.
   doc.dispatch({ type: "pointerdown", target: entry });
@@ -158,34 +165,87 @@ test("below 1600px the companion stage ships a quiet messenger entry that opens 
   assert.equal(badge.textContent, "4");
 
   stage.dispose();
-  assert.equal(root.removed, true, "disabling the companion removes the stage together with its entry");
+  assert.equal(root.removed, true, "disabling the companion removes the stage");
+  assert.equal(box.removed, true, "and its entry");
   assert.deepEqual(errors, [], "no console errors");
 });
 
-test("narrow entry CSS: hidden by default, shown only below 1600px (or a collapsed rail), borderless tonal chip", () => {
-  const css = assets("dashboard-companion.css");
+test("avatar level without a pack: the stage docks the same Variant A entry in the wide rail slot and never asks for packs or the VRM runtime", async () => {
+  const rail = fakeElement("aside", null);
+  const slot = fakeElement("div", null);
+  slot.id = "rail-companion-slot";
+  slot.hidden = true;
+  rail.append(slot);
+  rail.querySelector = sel => (sel === "#rail-companion-slot" ? slot : null);
+  const doc = fakeDoc({ getElementById: id => (id === "rail" ? rail : null) });
+  const fetches = [];
+  const { C } = loadCompanion({
+    document: doc,
+    window: {
+      innerWidth: 1680,
+      innerHeight: 960,
+      matchMedia: q => ({ matches: q.includes("min-width: 1600px"), addEventListener() {}, removeEventListener() {} }),
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      WsShell: { companionContext: () => ({ routeKind: "home", activity: "idle", landmarks: {}, events: [] }) }
+    },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    MutationObserver: class { observe() {} disconnect() {} },
+    wsT: k => k,
+    requestAnimationFrame: () => 1,
+    cancelAnimationFrame() {},
+    fetch: async url => { fetches.push(String(url)); return { ok: false, status: 404, json: async () => ({}) }; }
+  });
+  const stage = C.mount({ level: "avatar", enabled: true, pack: "", preset: "" }, () => {}, () => {});
+  await tick();
+  const box = slot.children.find(el => el.className === "ws-companion-entry");
+  assert.ok(box, "the entry rides #rail-companion-slot");
+  assert.equal(box.dataset.place, "rail");
+  assert.equal(slot.hidden, false);
+  assert.equal(rail.dataset.companionDock, "rail-slot");
+  assert.equal(rail.style.getPropertyValue("--companion-slot"), "58px");
+  const gear = box.children.find(el => el.className === "ws-companion-entry-gear");
+  assert.equal(gear.hidden, false, "the settings gear rides beside the icon to pick a pack");
+  assert.equal(stage.debugState().entry, "rail");
+  assert.equal(stage.debugState().renderer, "none");
+  assert.deepEqual(fetches.filter(u => u.includes("/api/companion/packs") || u.includes("vrm-runtime")), [], "no pack catalog or VRM runtime request");
+  stage.dispose();
+  assert.equal(slot.hidden, true, "dispose hands the slot back");
+  assert.equal(slot.dataset.companionEntry, undefined, "the entry's slot marker is dropped");
+});
+
+test("entry CSS: Variant A places (rail footer, bottom-left float, top-right below 1100px), borderless tonal 44px icon", () => {
+  const css = assets("dashboard-companion-messenger-host.css");
   const base = css.match(/\n\.ws-companion-narrow-entry \{([^}]*)\}/);
   assert.ok(base, "base rule exists");
-  assert.match(base[1], /display:\s*none/);
   assert.match(base[1], /border:\s*0/);
   assert.doesNotMatch(base[1], /border:\s*1px/);
-  assert.match(base[1], /background:\s*var\(--companion-fab-bg\)/, "same translucent Material Blue surface as the rail FAB");
+  assert.match(base[1], /background:\s*var\(--companion-fab-bg\)/, "translucent Material Blue surface");
   assert.match(base[1], /width:\s*44px/);
   assert.match(base[1], /height:\s*44px/);
-  assert.match(css, /@media \(max-width: 1599\.98px\) \{\s*\.ws-companion-narrow-entry \{ display: grid; \}\s*\}/);
-  assert.match(css, /:root\[data-rail-collapsed="true"\] \.ws-companion-narrow-entry \{ display: grid; \}/);
-  assert.match(css, /\.ws-companion:not\(\[data-dock="rail-slot"\]\) \.ws-companion-narrow-entry \{ display: grid; \}/,
-    "a wide rail without a docked VRM body still shows the entry");
-  assert.doesNotMatch(css, /ws-companion-chat-btn/, "the dock chat button styles are gone");
-  const small = css.match(/@media \(max-width: 1099\.98px\) \{\s*\.ws-companion-narrow-entry \{([^}]*)\}/);
-  assert.ok(small, "the one-column layout moves the chip off the bottom-right composer corner");
-  assert.match(small[1], /top:\s*calc\(var\(--toph, 36px\)/);
-  assert.match(small[1], /bottom:\s*auto/);
+  assert.match(base[1], /border-radius:\s*50%/);
+  assert.doesNotMatch(css, /1px solid/, "no outer 1px borders");
+  const float = css.match(/\.ws-companion-entry\[data-place="float"\] \{([^}]*)\}/);
+  assert.ok(float, "floating place rule");
+  assert.match(float[1], /left:\s*max\(12px, env\(safe-area-inset-left\)\)/);
+  assert.match(float[1], /bottom:\s*calc\(40px \+ env\(safe-area-inset-bottom\)\)/);
+  const top = css.match(/\.ws-companion-entry\[data-place="top"\] \{([^}]*)\}/);
+  assert.ok(top, "top-right place rule");
+  assert.match(top[1], /top:\s*calc\(var\(--toph, 36px\)/);
+  assert.match(top[1], /right:\s*max\(12px, env\(safe-area-inset-right\)\)/);
+  assert.match(css, /\.ws-companion-entry\[data-place="hidden"\],\s*\.ws-companion-entry\[data-place="hidden"\] \.ws-companion-narrow-entry \{ display: none; \}/, "hidden (a docked VRM body is the trigger): the icon itself reports display none");
+  assert.match(css, /\.ws-companion-entry\[data-place="float"\] \.ws-companion-entry-gear,\s*\.ws-companion-entry\[data-place="top"\] \.ws-companion-entry-gear \{ display: none; \}/,
+    "the gear rides only the rail footer");
+  const gear = css.match(/\n\.ws-companion-entry-gear \{([^}]*)\}/);
+  assert.match(gear[1], /width:\s*22px/);
+  assert.match(gear[1], /opacity:\s*\.22/, "quiet at rest, revealed on hover");
+  assert.match(css, /\.ws-companion-entry:hover \.ws-companion-entry-gear/);
+  assert.match(css, /\.ws-companion-narrow-entry:is\(:hover, :focus-visible\) \.ws-companion-fab-tip \{ opacity: 1; \}/);
   assert.match(css, /\.ws-companion-narrow-entry \.ws-companion-unread \{[^}]*font-size:\s*9px/, "scoped smaller unread badge");
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ws-companion-narrow-entry \{ transition: none; \}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.ws-companion-narrow-entry, \.ws-companion-fab-tip, \.ws-companion-entry-gear \{ transition: none; \}/);
+  assert.doesNotMatch(assets("dashboard-companion.css"), /\n\.ws-companion-narrow-entry \{/, "the old bottom-right chip rules are gone");
   const rail = assets("dashboard-rail.css");
   assert.match(rail, /@media \(max-width: 1599\.98px\) \{\s*\.rail \.rail-companion-slot \{ display: none !important; \}/,
-    "the rail slot stays hidden below 1600px, which is why the entry exists");
+    "the rail slot stays hidden below 1600px (outside Home), which is why the entry floats there");
 });
 
 test("docked rail CSS: only data-body-hit hands the silhouette the pointer; the dock keeps just the gear and a passive badge", () => {

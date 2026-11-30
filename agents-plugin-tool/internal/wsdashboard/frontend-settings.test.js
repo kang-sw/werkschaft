@@ -128,6 +128,11 @@ test("companion director labels use key-specific translations and retain transla
   const settingsContext = {document: {querySelector: () => null}};
   vm.runInNewContext(source, settingsContext);
   assert.equal(JSON.stringify(settingsContext.wsSettingsChoiceLabels), JSON.stringify({
+    "dashboard.companion_level": {
+      off: "js.settings.key.dashboard.companion_level.off",
+      messenger: "js.settings.key.dashboard.companion_level.messenger",
+      avatar: "js.settings.key.dashboard.companion_level.avatar"
+    },
     "dashboard.companion_director": {
       rules: "js.settings.key.dashboard.companion_director.rules",
       agent: "js.settings.key.dashboard.companion_director.agent"
@@ -185,7 +190,7 @@ test("settings panel includes all active companion keys and skips deprecated row
   assert.deepEqual(shown, [
     "dashboard.companion_agent_cooldown_seconds", "dashboard.companion_agent_hourly_cap",
     "dashboard.companion_body_tier", "dashboard.companion_director",
-    "dashboard.companion_enabled", "dashboard.companion_pack",
+    "dashboard.companion_level", "dashboard.companion_pack",
     "dashboard.companion_soul", "dashboard.companion_soul_dir",
     "dashboard.companion_sources", "dashboard.companion_work_tier"
   ]);
@@ -197,7 +202,8 @@ test("settings panel includes all active companion keys and skips deprecated row
   // panel row renders them and their legacy overrides do not increment tab counts.
   const deprecated = catalog.filter(spec => spec.surface === "deprecated").map(spec => spec.key);
   assert.deepEqual(deprecated, [
-    "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines", "dashboard.companion_mode",
+    "agent.tier_aliases", "git.merge_size_soft_lines", "git.merge_size_hard_lines",
+    "dashboard.companion_enabled", "dashboard.companion_mode",
     "dashboard.companion_preset", "dashboard.companion_outfit", "dashboard.companion_hair",
     "dashboard.companion_eyes", "dashboard.companion_attachments", "dashboard.companion_palette"
   ]);
@@ -366,7 +372,7 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   doc.body.appendChild(view);
 
   const values = {
-    "dashboard.companion_enabled": false,
+    "dashboard.companion_level": "off",
     "dashboard.companion_director": "rules",
     "dashboard.companion_agent_cooldown_seconds": 30,
     "dashboard.companion_agent_hourly_cap": 20,
@@ -385,9 +391,9 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
     return {
       key,
       value: val,
-      default: key === "dashboard.companion_enabled" ? false : (key === "dashboard.companion_director" ? "rules" : ""),
+      default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -485,7 +491,12 @@ test("companion settings section supports ?section=companion, 3 sub-pages, agent
   assert.ok(sectionsNav.querySelector('[data-settings-section="companion"]'));
   assert.ok(sectionsNav.querySelector('[data-settings-section="companion_avatars"]'));
   assert.ok(sectionsNav.querySelector('[data-settings-section="companion_soul"]'));
-  assert.ok(content.querySelector("[data-companion-disabled-banner]"), "companion_enabled=false shows disabled-but-editable banner");
+  assert.ok(content.querySelector("[data-companion-disabled-banner]"), "companion_level=off shows the off banner");
+  assert.equal(panel.dataset.companionLevel, "off");
+  const offChoice = content.querySelector('[data-companion-level-choice="off"]');
+  assert.equal(offChoice.getAttribute("aria-checked"), "true", "off is the checked radio");
+  assert.equal(content.querySelector('[data-companion-level-choice="avatar"]').getAttribute("aria-checked"), "false");
+  assert.equal(content.querySelector("[data-companion-body-controls]").dataset.dim, "1", "off dims the Body controls");
 
   // 2. requires_companion_agent_director disables agent cooldown/hourly cap in rules mode and enables them in agent mode.
   const cooldownRow = content.querySelector('.krow[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
@@ -614,7 +625,7 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
   win.WsShell = shell;
 
   const values = {
-    "dashboard.companion_enabled": true,
+    "dashboard.companion_level": "avatar",
     "dashboard.companion_director": "rules",
     "dashboard.companion_pack": "alpha-vrm",
     "dashboard.companion_agent_cooldown_seconds": 30,
@@ -636,9 +647,9 @@ test("companion settings uninstalling active pack with remaining VRM pack switch
     return {
       key,
       value: val,
-      default: key === "dashboard.companion_enabled" ? false : (key === "dashboard.companion_director" ? "rules" : ""),
+      default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -1881,7 +1892,7 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
   doc.body.appendChild(view);
 
   const values = {
-    "dashboard.companion_enabled": true,
+    "dashboard.companion_level": "avatar",
     "dashboard.companion_director": "rules",
     "dashboard.companion_pack": "default",
     "dashboard.companion_preset": "werkschaft-d1",
@@ -1894,9 +1905,9 @@ test("companion settings Memory / Soul drawer supports persona/profile edits, sc
     return {
       key,
       value: val,
-      default: key === "dashboard.companion_enabled" ? false : "",
+      default: key === "dashboard.companion_level" ? "off" : "",
       type: spec?.control === "toggle" ? "boolean" : "string",
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       editable: true,
       selectors: {},
       layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
@@ -2296,7 +2307,7 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
 
   const values = {
     "workflow.lang": "en",
-    "dashboard.companion_enabled": true,
+    "dashboard.companion_level": "avatar",
     "dashboard.companion_director": "rules",
     "dashboard.companion_agent_cooldown_seconds": 30,
     "dashboard.companion_agent_hourly_cap": 20,
@@ -2312,9 +2323,9 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
     return {
       key,
       value: val,
-      default: key === "dashboard.companion_enabled" ? false : (key === "dashboard.companion_director" ? "rules" : ""),
+      default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
       type: spec?.control === "toggle" ? "boolean" : (spec?.control === "number" ? "integer" : "string"),
-      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : undefined,
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
       // Simulate backend repo-scope snapshot where global-only companion keys arrive read-only!
       editable: false,
       disabled_reason: isCompanion ? "global_only" : "repo_read_only",
@@ -2371,17 +2382,23 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   // 1. Companion General opened from ?scope=repo: machine-wide mode active, no repo banner, controls editable & write to global scope!
   assert.equal(view.classList.contains("account-active"), true, "companion hides top scope/filter chrome");
   assert.equal(content.querySelector(".repo-banner"), null, "companion suppresses repo read-only banner");
-  const enabledRow = content.querySelector('.krow[data-config-key="dashboard.companion_enabled"]');
-  const enabledBtn = enabledRow && enabledRow.querySelector("button.tg");
-  assert.ok(enabledBtn && !enabledBtn.disabled, "companion_enabled stays editable from repo scope");
-  enabledBtn.click();
-  enabledRow.querySelector("form").dispatchEvent(new FakeEvent("submit"));
+  assert.equal(content.querySelector('.krow[data-config-key="dashboard.companion_enabled"]'), null, "no row writes the legacy companion_enabled key");
+  const messengerChoice = content.querySelector('[data-companion-level-choice="messenger"]');
+  assert.ok(messengerChoice && !messengerChoice.disabled, "the companion level radio stays editable from repo scope");
+  messengerChoice.click();
+  await flush();
   await flush();
   assert.equal(extensionSubmits.length, 0, "companion writes must bypass repo extension.submit");
   assert.equal(configWrites.length, 1);
   assert.equal(configWrites[0].scope, "global", "companion write forces scope=global");
   assert.equal(configWrites[0].target, "", "companion write clears non-global target");
-  assert.equal(configWrites[0].key, "dashboard.companion_enabled");
+  assert.equal(configWrites[0].key, "dashboard.companion_level");
+  assert.equal(configWrites[0].value, "messenger");
+  content.querySelector('[data-companion-level-choice="avatar"]').click();
+  await flush();
+  await flush();
+  assert.equal(configWrites.length, 2);
+  assert.deepEqual([configWrites[1].key, configWrites[1].value, configWrites[1].scope], ["dashboard.companion_level", "avatar", "global"]);
 
   // 2. Left-rail companion_soul attention badge populated proactively via refreshAttention even while on companion General.
   const soulNavBtn = sectionsNav.querySelector('[data-settings-section="companion_soul"]');
@@ -2412,4 +2429,242 @@ test("companion 3 sub-pages stay editable and write to global scope from repo sc
   await flush();
   assert.equal(view.classList.contains("account-active"), false, "leaving companion restores scope/filter chrome");
   assert.ok(content.querySelector(".repo-banner"), "repo read-only banner returns on scoped sections");
+});
+
+// mountCompanionLevel boots the real settings bundle (rows, nav, agents,
+// companion sub-pages) on the fake DOM at a given dashboard.companion_level.
+async function mountCompanionLevel(level, section = "companion") {
+  const catalog = JSON.parse(read("dashboard-settings-catalog.json"));
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const { doc, win, FakeEvent } = createFakeDOM();
+  doc.createElementNS = (_ns, tag) => doc.createElement(tag);
+  const origCreate = doc.createElement.bind(doc);
+  doc.createElement = tag => {
+    const el = origCreate(tag);
+    if (tag === "select") el.add = opt => el.appendChild(opt);
+    return el;
+  };
+  class Option {
+    constructor(text, value, _defaultSelected, selected) {
+      const opt = origCreate("option");
+      opt.textContent = text;
+      opt.value = value;
+      opt.selected = !!selected;
+      return opt;
+    }
+  }
+  const view = doc.createElement("main");
+  view.setAttribute("data-settings-view", "1");
+  const parts = ["data-settings-search", "data-settings-count", "data-settings-target-display", "data-settings-precedence", "data-settings-sections", "data-settings-filters", "data-settings-content"]
+    .map(attr => {
+      const node = doc.createElement(attr === "data-settings-search" ? "input" : "div");
+      node.setAttribute(attr, "1");
+      return node;
+    });
+  parts[2].append(doc.createElement("span"), doc.createElement("code"));
+  view.append(...parts);
+  doc.body.appendChild(view);
+  const sectionsNav = parts[4];
+  const content = parts[6];
+
+  const values = {
+    "dashboard.companion_level": level,
+    "dashboard.companion_body_tier": "",
+    "dashboard.companion_work_tier": "",
+    "dashboard.companion_director": "rules",
+    "dashboard.companion_agent_cooldown_seconds": 30,
+    "dashboard.companion_agent_hourly_cap": 20,
+    "dashboard.companion_pack": "studio-vrm",
+    "dashboard.companion_sources": "",
+    "dashboard.companion_soul": "default",
+    "dashboard.companion_soul_dir": ""
+  };
+  const makeEntry = key => {
+    const spec = catalog.find(s => s.key === key);
+    const val = values[key];
+    return {
+      key,
+      value: val,
+      default: key === "dashboard.companion_level" ? "off" : (key === "dashboard.companion_director" ? "rules" : ""),
+      type: spec?.control === "number" ? "integer" : "string",
+      enum: key === "dashboard.companion_director" ? ["rules", "agent"] : (key === "dashboard.companion_level" ? ["off", "messenger", "avatar"] : undefined),
+      editable: true,
+      selectors: {},
+      layers: [{ scope: "builtin", value: "" }, { scope: "global", value: val, selected: val }]
+    };
+  };
+  const fetches = [];
+  const configWrites = [];
+  const agents = {
+    body: { configured: "", harness: "claude", tier: "small", model: "claude-small", available: true },
+    work: { configured: "", harness: "claude", tier: "medium", model: "claude-medium", available: true },
+    options: [{ value: "auto", kind: "auto" }]
+  };
+  win.window = win;
+  win.wsT = k => k;
+  win.localStorage = { removeItem() {}, getItem: () => null, setItem() {} };
+  win.parent = { location: { hash: "" }, document: { querySelectorAll: () => [] }, postMessage() {} };
+  win.WsShell = shell;
+  win.WsSettingsCatalog = catalog;
+  const ctx = vm.createContext({
+    window: win, document: doc,
+    location: new URL("http://localhost:19544/settings?scope=global&section=" + section + "&frame=1"),
+    URL, URLSearchParams, Map, Set, Option, Event: FakeEvent,
+    fetch: async (reqUrl, opts = {}) => {
+      const url = String(reqUrl);
+      fetches.push(url);
+      if (url.startsWith("/api/config/snapshot")) {
+        return { ok: true, status: 200, json: async () => ({ scope: "global", target: "", context: { worktree: "", session: "" }, entries: Object.keys(values).map(makeEntry) }) };
+      }
+      if (url === "/api/config/set") {
+        const body = JSON.parse(opts.body);
+        configWrites.push(body);
+        values[body.key] = body.value;
+        return { ok: true, status: 200, json: async () => ({ entry: makeEntry(body.key) }) };
+      }
+      if (url === "/api/companion/agents") return { ok: true, status: 200, json: async () => ({ resolved_agents: agents }) };
+      if (url === "/api/companion/packs") {
+        return { ok: true, status: 200, json: async () => ({ resolvedAuto: { packId: "studio-vrm" }, packs: [{ id: "studio-vrm", name: "Studio Avatar", renderer: "vrm", rev: "v1", origin: { kind: "local" } }] }) };
+      }
+      if (url === "/api/companion/soul") {
+        return { ok: true, status: 200, json: async () => ({ soulId: "default", persona: "# Test\n", personaSource: "user", profile: "", recentEntries: [], presets: [], pendingCount: 2, episodeCount: 0 }) };
+      }
+      throw new Error("unexpected fetch " + url);
+    }
+  });
+  for (const name of ["dashboard-settings-rows.js", "dashboard-settings-tier-matrix.js", "dashboard-settings-nav.js", "dashboard-settings-companion-agents.js",
+    "dashboard-settings-companion.js", "dashboard-settings-companion-packs.js", "dashboard-settings-companion-sources.js",
+    "dashboard-settings-companion-soul.js", "dashboard-settings-companion-memory-queue.js", "dashboard-settings.js"]) {
+    vm.runInContext(read(name), ctx);
+  }
+  for (let i = 0; i < 4; i++) await flush();
+  const group = id => content.querySelector(`[data-companion-group="${id}"]`);
+  return { content, sectionsNav, values, fetches, configWrites, group, flush, win, doc };
+}
+
+const settle = async h => { for (let i = 0; i < 4; i++) await h.flush(); };
+
+test("companion panel cards follow the ctx search term and filter like other settings cards", async () => {
+  const h = await mountCompanionLevel("messenger");
+  const entries = Object.entries(h.values).map(([key, value]) => ({ key, value, default: "", layers: [] }));
+  const el = (tag, cls, text) => { const n = h.doc.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== "") n.textContent = String(text); return n; };
+  const ctxFor = over => Object.assign({
+    section: "companion", el, append: (p, ...kids) => { p.append(...kids.filter(Boolean)); return p; },
+    button: (cls, text, fn) => { const b = el("button", cls, text); b.addEventListener("click", fn); return b; },
+    svgIcon: () => el("span", "icon"), tr: k => k, scope: "global", entries,
+    specFor: k => JSON.parse(read("dashboard-settings-catalog.json")).find(s => s.key === k),
+    editable: () => true, selected: e => e.value, renderRow: e => el("article", "srow", e.key),
+    renderKeyProvenance: () => ({ node: el("span", "prov"), drawer: null }), submitConfig: async () => {}, rerender() {},
+    notifyStageAction() {}
+  }, over);
+  const panel = over => h.win.WsSettingsCompanion.render(ctxFor(over));
+  assert.equal(panel({ matches: () => false, filter: "all", searchTerm: "zzz-no-match" }), null, "a search that matches nothing hides every companion card");
+  assert.equal(panel({ matches: () => false, filter: "overridden", searchTerm: "" }), null, "a non-all filter with no matching key hides every card, stage reset included");
+  const resetOnly = panel({ matches: () => false, filter: "all", searchTerm: "reset" });
+  assert.ok(resetOnly, "the stage reset row still answers its own search terms");
+  assert.equal(resetOnly.querySelector('[data-companion-group="core"]'), null, "the level card hides when its key does not match");
+  assert.ok(resetOnly.querySelector("[data-companion-stage-reset]"), "the Body card carries only the reset row");
+  const full = panel({ matches: () => true, filter: "all", searchTerm: "" });
+  assert.ok(full.querySelector('[data-companion-group="core"]') && full.querySelector("[data-companion-stage-reset]"), "unfiltered shows the level card and reset row");
+});
+
+test("companion level radio writes dashboard.companion_level and re-renders the tier cards", async () => {
+  const h = await mountCompanionLevel("off");
+  const radios = h.content.querySelectorAll("[data-companion-level-choice]");
+  assert.deepEqual(radios.map(b => b.dataset.companionLevelChoice), ["off", "messenger", "avatar"]);
+  assert.deepEqual(radios.map(b => b.getAttribute("role")), ["radio", "radio", "radio"]);
+  assert.deepEqual(radios.map(b => b.getAttribute("aria-checked")), ["true", "false", "false"]);
+  assert.equal(h.content.querySelector("[data-companion-status-pill]").dataset.companionStatusPill, "off");
+
+  h.content.querySelector('[data-companion-level-choice="messenger"]').click();
+  await settle(h);
+  assert.deepEqual(h.configWrites.map(w => [w.key, w.value, w.scope]), [["dashboard.companion_level", "messenger", "global"]]);
+  assert.equal(h.content.querySelector('[data-companion-level-choice="messenger"]').getAttribute("aria-checked"), "true");
+  assert.equal(h.content.querySelector("[data-companion-status-pill]").dataset.companionStatusPill, "messenger");
+  assert.equal(h.content.querySelector("[data-companion-disabled-banner]"), null, "the off banner leaves with off");
+
+  h.content.querySelector('[data-companion-level-choice="messenger"]').click();
+  await settle(h);
+  assert.equal(h.configWrites.length, 1, "re-picking the current level writes nothing");
+  assert.ok(!h.configWrites.some(w => w.key === "dashboard.companion_enabled"), "no UI writes the legacy companion_enabled key");
+});
+
+test("companion off dims Brain and Body and the off banner switches to messenger", async () => {
+  const h = await mountCompanionLevel("off");
+  const banner = h.content.querySelector("[data-companion-disabled-banner]");
+  assert.ok(banner, "off shows the banner");
+  assert.equal(banner.querySelector("[data-companion-switch-level]").dataset.companionSwitchLevel, "messenger");
+  assert.equal(h.group("brain").dataset.dim, "1", "off dims the Brain card");
+  assert.equal(h.group("brain").getAttribute("inert"), "");
+  assert.equal(h.content.querySelector("[data-companion-body-controls]").dataset.dim, "1", "off dims the Body controls");
+  assert.equal(h.group("core").dataset.dim, undefined, "the level card itself stays live");
+  assert.ok(!h.fetches.includes("/api/companion/soul"), "off skips the companion attention probe");
+  banner.querySelector("[data-companion-switch-level]").click();
+  await settle(h);
+  assert.deepEqual(h.configWrites.map(w => [w.key, w.value]), [["dashboard.companion_level", "messenger"]]);
+});
+
+test("companion messenger keeps Brain live and gates Body behind the avatar-only badge and switch", async () => {
+  const h = await mountCompanionLevel("messenger");
+  assert.equal(h.content.querySelector("[data-companion-disabled-banner]"), null);
+  assert.equal(h.group("brain").dataset.dim, undefined, "Brain runs at the messenger level");
+  assert.ok(h.group("brain").querySelector('[data-companion-agent-role="work"]'), "Brain hosts the work tier");
+  const body = h.group("body");
+  assert.equal(body.dataset.dim, undefined, "the Body header stays crisp");
+  assert.equal(body.querySelector("[data-companion-avatar-only]").dataset.companionAvatarOnly, "1", "the avatar-only badge shows");
+  const toAvatar = body.querySelector('[data-companion-switch-level="avatar"]');
+  assert.ok(toAvatar, "the Body header offers the 1-click switch");
+  const controls = body.querySelector("[data-companion-body-controls]");
+  assert.equal(controls.dataset.dim, "1", "the Body controls dim");
+  assert.ok(controls.querySelector('[data-companion-agent-role="body"]'), "the Body tier lives inside the dimmed block");
+  assert.ok(h.fetches.includes("/api/companion/soul"), "messenger probes companion attention");
+  assert.equal(h.sectionsNav.querySelector('[data-settings-section="companion_soul"]').querySelector(".cnt").textContent, "2");
+  toAvatar.click();
+  await settle(h);
+  assert.deepEqual(h.configWrites.map(w => [w.key, w.value]), [["dashboard.companion_level", "avatar"]]);
+  assert.equal(h.group("body").querySelector("[data-companion-body-controls]").dataset.dim, undefined, "avatar wakes the Body controls");
+  assert.equal(h.group("body").querySelector("[data-companion-switch-level]"), null);
+});
+
+test("companion avatar runs every card; cooldown and cap still follow the director", async () => {
+  const h = await mountCompanionLevel("avatar");
+  assert.equal(h.group("brain").dataset.dim, undefined);
+  const body = h.group("body");
+  assert.equal(body.querySelector("[data-companion-avatar-only]").dataset.companionAvatarOnly, "0");
+  assert.equal(body.querySelector("[data-companion-body-controls]").dataset.dim, undefined);
+  assert.equal(body.querySelector("[data-companion-switch-level]"), null);
+  const cooldown = h.content.querySelector('.krow[data-config-key="dashboard.companion_agent_cooldown_seconds"]');
+  assert.equal(cooldown.querySelector("input").disabled, true, "rules director keeps the cooldown off");
+  assert.ok(h.fetches.includes("/api/companion/soul"), "avatar probes companion attention");
+});
+
+test("companion avatars page shows the level callout above the dimmed pack grid below the avatar level", async () => {
+  for (const [level, key] of [["messenger", "js.settings.companion.avatars.callout_messenger"], ["off", "js.settings.companion.avatars.callout_off"]]) {
+    const h = await mountCompanionLevel(level, "companion_avatars");
+    const box = h.content.querySelector("[data-companion-avatar-callout]");
+    assert.ok(box, level + " shows the avatars callout");
+    assert.ok(box.textContent.includes(key), level + " callout copy");
+    assert.equal(box.querySelector("[data-companion-switch-level]").dataset.companionSwitchLevel, "avatar");
+    const groups = h.content.querySelectorAll("[data-companion-group]");
+    assert.ok(groups.length > 0);
+    assert.ok(groups.every(g => g.dataset.dim === "1"), level + " dims every avatars card");
+    box.querySelector("[data-companion-switch-level]").click();
+    await settle(h);
+    assert.deepEqual(h.configWrites.map(w => [w.key, w.value]), [["dashboard.companion_level", "avatar"]]);
+  }
+  const live = await mountCompanionLevel("avatar", "companion_avatars");
+  assert.equal(live.content.querySelector("[data-companion-avatar-callout]"), null);
+  assert.ok(live.content.querySelectorAll("[data-companion-group]").every(g => g.dataset.dim === undefined));
+});
+
+test("companion soul page dims only at the off level", async () => {
+  const off = await mountCompanionLevel("off", "companion_soul");
+  const box = off.content.querySelector("[data-companion-soul-callout]");
+  assert.ok(box);
+  assert.equal(box.querySelector("[data-companion-switch-level]").dataset.companionSwitchLevel, "messenger");
+  assert.ok(off.content.querySelectorAll("[data-companion-group]").every(g => g.dataset.dim === "1"));
+  const messenger = await mountCompanionLevel("messenger", "companion_soul");
+  assert.equal(messenger.content.querySelector("[data-companion-soul-callout]"), null);
+  assert.ok(messenger.content.querySelector("[data-companion-soul-live]"), "Soul shows the live pill once the Brain runs");
+  assert.ok(messenger.content.querySelectorAll("[data-companion-group]").every(g => g.dataset.dim === undefined));
 });

@@ -3,8 +3,9 @@
 // card in headless Chromium: the card on Home with its table of contents and
 // live marks, opening on the first unfinished Setup step; the session rail
 // docked open on Home at 1440, 1024, and 1700 with a collapsed preference,
-// which stays stored, Ctrl+` included; Harnesses readiness; the Companion tiers (on/off, the
-// stubbed-empty official catalog, the coming-soon placeholder, bring your own); the
+// which stays stored, Ctrl+` included; Harnesses readiness; the Companion levels (off,
+// messenger finishing at once with its open-Messenger link, avatar with the
+// stubbed-empty official catalog, a real .vrm upload through the bring-your-own card); the
 // live tour over the real rail (title card, HUD Previous/Next, finish);
 // persisted completion; the viewport-fitted card with an internally scrolling
 // chapter body; a reload opening on the first step; and zero console errors. Waits are
@@ -13,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
+const { vrm1 } = require('./companion-zip-fixture.cjs');
 
 const [login, shots] = process.argv.slice(2);
 const origin = new URL(login).origin;
@@ -48,6 +50,10 @@ async function stubRoutes(context) {
     route.fulfill({ json: { rev: 1, stores: [] } }));
   await context.route(url => url.origin === origin && url.pathname === '/api/account/status', route =>
     route.fulfill({ json: accountStatus }));
+  // The Companion step opens the Messenger, which reads the Brain; the fixture
+  // daemon has no Brain host (the MCP server installs one), so it answers idle.
+  await context.route(url => url.origin === origin && url.pathname === '/api/companion/brain', route =>
+    route.fulfill({ json: { replyId: '', ready: false } }));
   // The shipped official catalog lists real packs hosted on GitHub; this test
   // stays offline, so the official fetch answers an empty catalog and an
   // install (which the empty state never offers) fails loudly.
@@ -138,7 +144,7 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '1 of 3 done');
     assert.equal(await home.locator('[data-onboarding-skip], [data-onboarding-replay]').count(), 0, 'no Skip, no Replay');
     docked(await layout(page, home), '1440');
-    const tour = await page.evaluate(() => WsOnboarding.tour.filterSteps(WsOnboarding.tour.messages(wsT), [document], 'x').map(s => s.target.selector));
+    const tour = await page.evaluate(() => WsOnboarding.tour.filterSteps(WsOnboarding.tour.messages(wsT, 'avatar'), [document], 'x').map(s => s.target.selector));
     assert.equal(tour[0], '#rail .rail-session-panel', 'the tour frames the docked session list, not the rail button: ' + tour.join(' '));
     assert.ok(tour.includes('#rail .radd[data-add="ws"]') || tour.includes('#rail .rail-empty-add'), 'the tour frames + Add workspace: ' + tour.join(' '));
 
@@ -157,32 +163,82 @@ const toc = (home, id) => home.locator(`.wob-toc-item[data-chapter="${id}"]`);
     await page.emulateMedia({ colorScheme: 'dark' });
     await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
 
-    // --- Companion: on/off, the official cast, bring your own ----------------------------
+    // --- Companion: off / messenger / avatar, the official cast, bring your own ---------
+    // bothThemes keeps a Dark and a Light capture of the Companion step.
+    const bothThemes = async (name) => {
+      const across = await home.locator('.wob').evaluate(card => [...card.querySelectorAll('*')]
+        // A screen-reader-only clip box (.wob-sr) is 1px wide by design.
+        .filter(el => !el.closest('.wob-sr') && el.clientWidth > 1 && el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).overflowX !== 'visible')
+        .map(el => el.className));
+      assert.deepEqual(across, [], name + ': nothing in the card scrolls across');
+      await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
+      await shot(page, name + '-dark.png', home);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: light)').matches);
+      await shot(page, name + '-light.png', home);
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await home.waitForFunction(() => matchMedia('(prefers-color-scheme: dark)').matches);
+    };
     await home.locator('.wob-next').click();
     const vrm = home.locator('.wob-vrm[data-state="empty"]');
     await vrm.waitFor();
-    assert.deepEqual(await home.locator('.wob-feat').evaluateAll(n => n.map(f => f.dataset.feature)), ['avatar', 'chat', 'guide']);
-    if (await vrm.getAttribute('data-enabled') === 'on') {
-      await home.locator('[data-onboarding-enabled="off"]').click();
-      await home.locator('.wob-vrm[data-enabled="off"]').waitFor();
+    assert.deepEqual(await home.locator('.wob-feat').evaluateAll(n => n.map(f => f.dataset.feature)), ['chat', 'avatar', 'guide']);
+    assert.deepEqual(await home.locator('[data-onboarding-level]').evaluateAll(n => n.map(b => b.dataset.onboardingLevel)), ['off', 'messenger', 'avatar']);
+    if (await vrm.getAttribute('data-level') !== 'off') {
+      await home.locator('[data-onboarding-level="off"]').click();
+      await home.locator('.wob-vrm[data-level="off"]').waitFor();
     }
-    assert.equal(await home.locator('.wob-tier[data-tier="byo"]').getAttribute('data-dim'), '1', 'off dims the avatar tiers');
-    assert.equal(await home.locator('[data-onboarding-official]').isDisabled(), true, 'off makes the avatar tiers inert');
-    await home.locator('[data-onboarding-enabled="on"]').click();
-    await home.locator('.wob-vrm[data-enabled="on"] .wob-tier[data-tier="official"]:not([data-dim])').waitFor();
-    assert.equal(await home.locator('[data-onboarding-enabled="on"]').getAttribute('aria-checked'), 'true');
+    // Off: the step stays unfinished; the cast is one collapsed, dimmed, inert note.
+    assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'off dims the avatar opt-in');
+    assert.equal(await home.locator('.wob-tier[data-tier="official"], .wob-tier[data-tier="byo"]').count(), 0, 'off keeps the cast collapsed');
+    assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'off leaves the step unfinished');
+    await bothThemes('f2-step2-off');
+
+    // Messenger: done at once, with the confirmation and its quick links.
+    await home.locator('[data-onboarding-level="messenger"]').click();
+    await home.locator('.wob-vrm[data-level="messenger"] [data-onboarding-ready="messenger"]').waitFor();
+    assert.equal(await home.locator('[data-onboarding-level="messenger"]').getAttribute('aria-checked'), 'true');
+    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done', 'messenger finishes the step');
+    assert.equal(await home.locator('[data-onboarding-open-messenger]').isVisible(), true, 'the framed Home offers to open the Messenger');
+    assert.equal(await home.locator('[data-onboarding-persona]').isVisible(), true);
+    assert.equal(await home.locator('.wob-tier[data-tier="avatar"]').getAttribute('data-dim'), '1', 'the VRM picker stays collapsed and muted');
+    await bothThemes('f2-step2-messenger');
+    await home.locator('[data-onboarding-open-messenger]').click();
+    await page.waitForFunction(() => window.WsCompanionMessenger && window.WsCompanionMessenger.isOpen(), null, { timeout: 5000 });
+    await page.evaluate(() => window.WsCompanionMessenger.close());
+    await page.waitForFunction(() => !window.WsCompanionMessenger.isOpen());
+
+    // Avatar: the official cast and bring-your-own expand; done only with a pack.
+    await home.locator('[data-onboarding-level="avatar"]').click();
+    await home.locator('.wob-vrm[data-level="avatar"] .wob-tier[data-tier="official"]:not([data-dim])').waitFor();
+    assert.equal(await home.locator('[data-onboarding-level="avatar"]').getAttribute('aria-checked'), 'true');
     assert.equal(await home.locator('[data-onboarding-official]').isEnabled(), true);
+    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="todo"]').waitFor();
+    await bothThemes('f2-step2-avatar');
     await home.locator('[data-onboarding-official]').click();
     const note = home.locator('[data-onboarding-official-note="empty"]');
     await note.waitFor();
     assert.match(await note.textContent(), /publishing soon/i, 'an empty catalog gets the honest note');
     assert.equal(await home.locator('[data-onboarding-official]').isDisabled(), true);
-    assert.equal((await home.locator('.wob-castcard[data-cast="male"] .wob-pill').textContent()).trim(), 'Coming soon');
-    assert.equal(await home.locator('.wob-castcard[data-cast="male"] button').count(), 0);
-    assert.equal(await home.locator('[data-onboarding-drop="empty"]').isVisible(), true);
+    assert.deepEqual(await home.locator('.wob-castcard').evaluateAll(n => n.map(c => c.dataset.cast)), ['official', 'byo'], 'the official cast and your own .vrm, no placeholder');
     assert.equal(await home.locator('[data-onboarding-file]').getAttribute('accept'), '.vrm');
+    assert.equal(await home.locator('[data-onboarding-settings="companion"]').count(), 0, 'no installed packs yet, no quick-pick list');
+    assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'avatar without a pack is not done');
+    // Bring your own: the pill opens the picker; the import activates the new pack.
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), home.locator('[data-onboarding-byo]').click()]);
+    assert.equal(chooser.isMultiple(), false);
+    await chooser.setFiles({ name: 'Onboarding Mine.vrm', mimeType: 'model/gltf-binary', buffer: vrm1(5) });
+    await home.locator('[data-onboarding-byo]', { hasText: 'In use' }).waitFor();
+    await home.locator('.wob-toc-item[data-chapter="vrm"][data-status="done"]').waitFor();
+    assert.match(await home.locator('[data-onboarding-ready="avatar"]').textContent(), /Onboarding Mine/, 'the imported pack answers');
+    assert.equal((await home.locator('[data-onboarding-badge]').textContent()).trim(), '2 of 3 done');
+    assert.equal(await home.locator('.wob-pack[data-active]').count(), 1, 'the quick picks list the import as active');
     assert.equal(await home.locator('[data-onboarding-settings="companion"]').isVisible(), true);
-    assert.equal(await toc(home, 'vrm').getAttribute('data-status'), 'todo', 'on without an avatar is not done');
+    const cfg = await home.evaluate(() => fetch('/api/config/snapshot?scope=global', { credentials: 'same-origin' }).then(r => r.json()));
+    const value = (k) => { const e = (cfg.entries || []).find(x => x.key === k); return e ? e.value : undefined; };
+    assert.equal(value('dashboard.companion_level'), 'avatar');
+    assert.ok(value('dashboard.companion_pack'), 'the uploaded pack is the active one');
     await home.locator('.wob-main').evaluate(el => el.scrollIntoView({ block: 'start' }));
     await shot(page, 'v2-step2-companion-dark.png', home);
 

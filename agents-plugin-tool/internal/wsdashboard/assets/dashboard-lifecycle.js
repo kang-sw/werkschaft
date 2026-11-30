@@ -52,6 +52,7 @@
     doc.addEventListener("ws-companion-command", function (event) { if (shCompanion) shCompanion.command(event.detail); });
     doc.addEventListener("ws-companion-phone", function (event) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(event.detail);
+      if (shCompanionHost) shCompanionHost.phoneState(event.detail);
       if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.applySnapshot === "function") window.WsCompanionMessenger.applySnapshot(event.detail);
     });
     window.WsCompanion?.reflex?.setSignalHandler?.(function (signal) { shCompanion?.receiveSignal?.(signal); });
@@ -62,12 +63,14 @@
         if (shCompanion && typeof shCompanion.setMood === "function") shCompanion.setMood(detail.mood);
         else window.WsCompanion?.setCompanionMood?.(detail.mood);
       }
-      window.WsCompanion?.reflex?.onBrainState?.(detail);
+      // Only the avatar stage has a body for the reflex layer to move.
+      if (shCompanion) window.WsCompanion?.reflex?.onBrainState?.(detail);
       if (detail.kind === "handoff") window.WsCompanionMessenger?.onBrainChanged?.(detail);
     });
     shCompanionConfigure(window.wsCompanionConfig);
     if (window.wsCompanionPhoneState) {
       if (shCompanion && typeof shCompanion.phoneState === "function") shCompanion.phoneState(window.wsCompanionPhoneState);
+      if (shCompanionHost) shCompanionHost.phoneState(window.wsCompanionPhoneState);
       if (window.WsCompanionMessenger && typeof window.WsCompanionMessenger.applySnapshot === "function") window.WsCompanionMessenger.applySnapshot(window.wsCompanionPhoneState);
     }
     doc.addEventListener("ws-companion-focus", function (event) {
@@ -77,7 +80,7 @@
     doc.addEventListener("ws-companion-config", function (event) { window.WsCompanion?.focus?.config(event.detail); });
     window.WsCompanion?.focus?.config(window.wsCompanionConfig);
     window.WsCompanion?.focus?.token(window.wsCompanionFocusToken);
-    window.addEventListener("pagehide", function (event) { if (!event.persisted) shCompanionStop(); });
+    window.addEventListener("pagehide", function (event) { if (!event.persisted) { shCompanionStop(); shCompanionHostStop(); } });
   }
   if (window === window.top) {
     window.wsNativeCloseReady = async function () {

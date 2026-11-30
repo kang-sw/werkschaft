@@ -78,8 +78,8 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				t.Fatalf("rejected: %v", declared.rejected)
 			}
 			own := loadDeclaredConfig(pkg.own)
-			if len(declared.keys) != len(own.keys)+32 {
-				t.Fatalf("%d keys loaded, want the package's %d plus 32 dashboard keys", len(declared.keys), len(own.keys))
+			if len(declared.keys) != len(own.keys)+33 {
+				t.Fatalf("%d keys loaded, want the package's %d plus 33 dashboard keys", len(declared.keys), len(own.keys))
 			}
 			onboarding, ok := declared.lookup(DashboardOnboardingCompletedKey)
 			if !ok || onboarding.Type != "boolean" || onboarding.DefaultValue != false || onboarding.DefaultScope != wsconfig.ScopeGlobal ||
@@ -93,6 +93,7 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 				valid              string
 				invalid            []string
 			}{
+				{"dashboard.companion_level", "enum", "", "off", []string{"off", "messenger", "avatar"}, "messenger", []string{"on", "true", "visual"}},
 				{"dashboard.companion_enabled", "boolean", "", false, nil, "true", []string{"yes", "2"}},
 				{"dashboard.companion_mode", "enum", "", "off", []string{"off", "visual", "full"}, "full", []string{"on", "true", "other"}},
 				{"dashboard.companion_director", "enum", "", "rules", []string{"rules", "agent"}, "agent", []string{"sidecar", "lead-tool", "other"}},
@@ -122,10 +123,10 @@ func TestShippedDashboardManifestsLoadBesideEachPackageManifest(t *testing.T) {
 					}
 				}
 			}
-			// All 17 companion keys are global-only: registered with wsconfig,
+			// All 18 companion keys are global-only: registered with wsconfig,
 			// and companion tier / soul descriptions state so explicitly.
 			for _, companionKey := range []string{
-				wsdashboard.CompanionEnabledKey, wsdashboard.CompanionModeKey, wsdashboard.CompanionDirectorKey,
+				wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionModeKey, wsdashboard.CompanionDirectorKey,
 				wsdashboard.CompanionPackKey, wsdashboard.CompanionPresetKey,
 				wsdashboard.CompanionOutfitKey, wsdashboard.CompanionHairKey, wsdashboard.CompanionEyesKey,
 				wsdashboard.CompanionAttachmentsKey, wsdashboard.CompanionPaletteKey,

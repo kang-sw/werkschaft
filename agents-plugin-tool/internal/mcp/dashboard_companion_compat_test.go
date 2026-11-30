@@ -130,7 +130,7 @@ func TestCompanionLegacyModeTuneIsAnAlias(t *testing.T) {
 		wantEnabled bool
 	}{{"visual", true}, {"full", true}, {"off", false}} {
 		text := tuneCompanion(t, s, "dashboard.companion_mode", tc.mode)
-		if !strings.Contains(text, "deprecated") || !strings.Contains(text, wsdashboard.CompanionEnabledKey) {
+		if !strings.Contains(text, "deprecated") || !strings.Contains(text, wsdashboard.CompanionLevelKey) {
 			t.Errorf("tune %s: reply does not name the replacement: %q", tc.mode, text)
 		}
 		stored := rawCompanionOverrides(t, opts)
@@ -206,19 +206,19 @@ func TestCompanionStoredLegacyValuesAreHonoured(t *testing.T) {
 		want            wsdashboard.CompanionConfig
 	}{
 		{"visual keeps the pet on", `{"overrides":{"dashboard.companion_mode":"visual"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"full keeps the pet on", `{"overrides":{"dashboard.companion_mode":"full","dashboard.companion_pack":"auto"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "rules", Pack: "auto", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "avatar", Enabled: true, Director: "rules", Pack: "auto", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"off stays off", `{"overrides":{"dashboard.companion_mode":"off"}}`,
-			wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"an unknown mode falls back to the default", `{"overrides":{"dashboard.companion_mode":"loud"}}`,
-			wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"removed director values mean rules", `{"overrides":{"dashboard.companion_mode":"visual","dashboard.companion_director":"sidecar"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"lead-tool means rules", `{"overrides":{"dashboard.companion_director":"lead-tool"}}`,
-			wsdashboard.CompanionConfig{Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "off", Director: "rules", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 		{"a stored new key without the legacy key stands", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_director":"agent"}}`,
-			wsdashboard.CompanionConfig{Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
+			wsdashboard.CompanionConfig{Level: "messenger", Enabled: true, Director: "agent", Pack: "", Preset: "werkschaft-d1", AgentCooldownSeconds: 30, AgentHourlyCap: 20}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := companionCompatServer(t)
@@ -346,4 +346,194 @@ func boolString(v bool) string {
 		return "true"
 	}
 	return "false"
+}
+
+// v054WriteEnabled replays a 0.52-0.54 writer toggling the companion: its
+// mirror writes companion_enabled and companion_mode together and keeps every
+// key it does not know (companion_level among them) in the overrides map.
+func v054WriteEnabled(t *testing.T, opts wsconfig.Options, enabled bool) {
+	t.Helper()
+	path, err := wsconfig.GlobalPath(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	overrides, _ := file["overrides"].(map[string]any)
+	if overrides == nil {
+		overrides = map[string]any{}
+	}
+	overrides[wsdashboard.CompanionEnabledKey] = boolString(enabled)
+	if !enabled {
+		overrides[wsdashboard.CompanionModeKey] = "off"
+	} else if mode, _ := overrides[wsdashboard.CompanionModeKey].(string); mode != "visual" && mode != "full" {
+		overrides[wsdashboard.CompanionModeKey] = "visual"
+	}
+	file["overrides"] = overrides
+	raw, err := json.Marshal(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// v054CompanionEnabled replays how a 0.52-0.54 reader read the companion
+// state: the stored companion_enabled, default false (it ignores
+// companion_level).
+func v054CompanionEnabled(overrides map[string]string) bool {
+	return strings.TrimSpace(overrides[wsdashboard.CompanionEnabledKey]) == "true"
+}
+
+// The three-tier level is an additive key mirrored onto both legacy keys, so
+// 0.51.0-0.54 readers see a matching on/off state and their writes are
+// honoured (T0).
+func TestCompanionLevelKeepsOldBinariesInStep(t *testing.T) {
+	s := companionCompatServer(t)
+	opts := s.configOptions()
+	level := func() string {
+		t.Helper()
+		got, err := s.resolveConfigGet("", wsdashboard.CompanionLevelKey)
+		if err != nil || len(got.Warnings) != 0 {
+			t.Fatalf("config.get level = %+v, %v", got, err)
+		}
+		value, _ := got.Value.(string)
+		return value
+	}
+
+	// Fresh install: nothing stored, every key reads its default, and a read
+	// injects no level.
+	if got := effectiveCompanion(t, s); got.Level != "off" || got.Enabled {
+		t.Fatalf("fresh install: %+v", got)
+	}
+	if level() != "off" || len(rawCompanionOverrides(t, opts)) != 0 {
+		t.Fatalf("fresh install stored %v", rawCompanionOverrides(t, opts))
+	}
+
+	// New writes: each level lands with both legacy keys an old reader reads.
+	for _, tc := range []struct {
+		level, mode string
+		enabled     bool
+	}{{"messenger", "visual", true}, {"avatar", "visual", true}, {"off", "off", false}} {
+		if text := tuneCompanion(t, s, "dashboard.companion_level", tc.level); strings.Contains(text, "deprecated") {
+			t.Errorf("tune level=%s reported a deprecation: %q", tc.level, text)
+		}
+		stored := rawCompanionOverrides(t, opts)
+		if stored[wsdashboard.CompanionLevelKey] != tc.level || v054CompanionEnabled(stored) != tc.enabled || v0510CompanionMode(stored) != tc.mode {
+			t.Errorf("tune level=%s stored %v", tc.level, stored)
+		}
+		if got := effectiveCompanion(t, s); got.Level != tc.level || got.Enabled != tc.enabled {
+			t.Errorf("tune level=%s: shell %+v", tc.level, got)
+		}
+	}
+	if resp := dashCall(t, s, "config.tune", map[string]any{"key": "dashboard.companion_level", "value": "on"}); !toolIsError(t, resp) {
+		t.Errorf("tune level=on was accepted: %s", resp)
+	}
+
+	// An old binary turns the companion off under messenger: honoured.
+	tuneCompanion(t, s, "dashboard.companion_level", "messenger")
+	v054WriteEnabled(t, opts, false)
+	if got := effectiveCompanion(t, s); got.Level != "off" || got.Enabled {
+		t.Errorf("after a 0.54 disable: %+v, want off", got)
+	}
+	if level() != "off" {
+		t.Errorf("config.get level after a 0.54 disable = %q", level())
+	}
+	// Back on from the old binary: the stored level is still messenger, which
+	// agrees with on, so it stands.
+	v054WriteEnabled(t, opts, true)
+	if got := effectiveCompanion(t, s); got.Level != "messenger" {
+		t.Errorf("after a 0.54 re-enable: %+v, want messenger", got)
+	}
+
+	// An old binary turns the companion on while the stored level is off.
+	tuneCompanion(t, s, "dashboard.companion_level", "off")
+	v054WriteEnabled(t, opts, true)
+	if got := effectiveCompanion(t, s); got.Level != "messenger" || !got.Enabled {
+		t.Errorf("0.54 enable over off without a pack: %+v, want messenger", got)
+	}
+	tuneCompanion(t, s, "dashboard.companion_level", "off")
+	tuneCompanion(t, s, "dashboard.companion_pack", "auto")
+	v0510WriteMode(t, opts, "full")
+	if got := effectiveCompanion(t, s); got.Level != "avatar" || !got.Enabled {
+		t.Errorf("0.51 enable over off with a pack: %+v, want avatar", got)
+	}
+	// The old writers kept the level string they did not know.
+	if stored := rawCompanionOverrides(t, opts); stored[wsdashboard.CompanionLevelKey] != "off" || stored[wsdashboard.CompanionPackKey] != "auto" {
+		t.Errorf("old writers dropped unknown keys: %v", stored)
+	}
+	// The next new write puts all three back in step.
+	tuneCompanion(t, s, "dashboard.companion_level", "avatar")
+	if stored := rawCompanionOverrides(t, opts); stored[wsdashboard.CompanionLevelKey] != "avatar" || !v054CompanionEnabled(stored) || v0510CompanionMode(stored) != "full" {
+		t.Errorf("a new write left %v out of step", stored)
+	}
+
+	// A reset of any of the three keys clears all three.
+	for _, key := range []string{"dashboard.companion_level", "dashboard.companion_enabled", "dashboard.companion_mode"} {
+		tuneCompanion(t, s, "dashboard.companion_level", "avatar")
+		tuneCompanion(t, s, key, "")
+		stored := rawCompanionOverrides(t, opts)
+		for _, alias := range []string{wsdashboard.CompanionLevelKey, wsdashboard.CompanionEnabledKey, wsdashboard.CompanionModeKey} {
+			if _, left := stored[alias]; left {
+				t.Errorf("reset of %s left %s in %v", key, alias, stored)
+			}
+		}
+		if got := effectiveCompanion(t, s); got.Level != "off" || got.Enabled {
+			t.Errorf("reset of %s: %+v", key, got)
+		}
+	}
+
+	// A legacy companion_enabled tune names its replacement.
+	if text := tuneCompanion(t, s, "dashboard.companion_enabled", "true"); !strings.Contains(text, "deprecated") || !strings.Contains(text, wsdashboard.CompanionLevelKey) {
+		t.Errorf("tune enabled: reply does not name companion_level: %q", text)
+	}
+	if got := effectiveCompanion(t, s); got.Level != "avatar" {
+		t.Errorf("legacy enable with the pack stored: %+v, want avatar", got)
+	}
+}
+
+// Upgrading from 0.54: the level was never stored, so the read infers it from
+// companion_enabled and companion_pack without writing anything.
+func TestCompanionLevelInferredOnUpgrade(t *testing.T) {
+	catalog, err := DashboardConfigCatalog("ws")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, overrides, level string
+	}{
+		{"disabled", `{"overrides":{"dashboard.companion_enabled":"false","dashboard.companion_mode":"off","dashboard.companion_pack":"auto"}}`, "off"},
+		{"enabled with a pack", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_mode":"visual","dashboard.companion_pack":"auto"}}`, "avatar"},
+		{"enabled without a pack", `{"overrides":{"dashboard.companion_enabled":"true","dashboard.companion_mode":"visual"}}`, "messenger"},
+		{"nothing stored", `{"overrides":{"dashboard.companion_pack":"auto"}}`, "off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := companionCompatServer(t)
+			opts := s.configOptions()
+			path, err := wsconfig.GlobalPath(opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, filepath.Dir(path), filepath.Base(path), tc.overrides)
+			got, err := dashboardCompanionConfig(catalog, opts)
+			if err != nil || got.Level != tc.level || got.Enabled != (tc.level != "off") {
+				t.Fatalf("config = %+v, %v; want level %q", got, err, tc.level)
+			}
+			value, err := s.resolveConfigGet("", wsdashboard.CompanionLevelKey)
+			if err != nil || value.Value != tc.level || len(value.Warnings) != 0 {
+				t.Errorf("config.get level = %+v, %v; want %q", value, err, tc.level)
+			}
+			if _, injected := rawCompanionOverrides(t, opts)[wsdashboard.CompanionLevelKey]; injected {
+				t.Errorf("a read wrote the level: %v", rawCompanionOverrides(t, opts))
+			}
+		})
+	}
 }

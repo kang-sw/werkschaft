@@ -173,6 +173,8 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	deprecatedKeys := []string{
 		wsconfig.ItemAgentTierAliases,
 		"dashboard.companion_mode",
+		// The three-state companion_level replaced the binary toggle.
+		"dashboard.companion_enabled",
 		"dashboard.companion_preset",
 		"dashboard.companion_outfit",
 		"dashboard.companion_hair",
@@ -203,7 +205,7 @@ func TestDashboardSettingsUICatalogSurface(t *testing.T) {
 	}
 	want := []string{
 		"dashboard.companion_agent_cooldown_seconds", "dashboard.companion_agent_hourly_cap",
-		"dashboard.companion_body_tier", "dashboard.companion_director", "dashboard.companion_enabled",
+		"dashboard.companion_body_tier", "dashboard.companion_director", "dashboard.companion_level",
 		"dashboard.companion_pack", "dashboard.companion_soul", "dashboard.companion_soul_dir",
 		"dashboard.companion_sources", "dashboard.companion_work_tier",
 	}

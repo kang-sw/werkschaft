@@ -10,6 +10,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: cdc8a2011530d919
 sage-review-completeness-reviewed: cdc8a2011530d919
+completed: 2026-11-30
 ---
 
 # Three-Tier Companion Activation (`off | messenger | avatar`) and Bottom-Left Messenger-Only Entry
@@ -211,3 +212,60 @@ Recommended implementation sequence within Phase 1: (1) config manifests, mirror
   - Verify `off` mounts nothing; `messenger` mounts the lightweight Messenger host with `0` VRM runtime imports, `0` WebGL canvases, `0` `companion-relay`/`focus`/`reflex` activity (including `WsCompanion.focus` posting zero `/api/companion/focus` requests even when `director == "agent"`), `companion-gate { active: false }`, and working `#companion-messenger` open/close + `handoff` iframe swap; `avatar` + empty pack falls back cleanly; Settings 3-tier dimming/1-click switch and Home Step 2 immediate completion on `messenger` pass automated browser/DOM checks.
 - **Side-by-side visual comparison (mandatory against approved mockup):**
   - Capture live screenshots across Dark & Light themes for: (1) Shell Wide `>=1600px` `messenger` Variant A (closed + popup open), (2) Shell Mid/collapsed `messenger` bottom-left FAB, (3) Shell Mobile `<1100px` top-right FAB + popup, (4) Settings `companion` (`off` / `messenger` / `avatar`) + `companion_avatars` (`messenger` callout), (5) Home Setup Step 2 (`off` / `messenger` completed / `avatar` opt-in expanded). Compare side by side against `ai-docs/assets/mockups/261130/companion-activation-tiers/index.html` (`486b609`) and record the comparison evidence in `### Result`.
+
+### Result (7f08fb2bb) - 2026-11-30
+
+Landed on `impl/develop/lion-had-smile` as `9ab644327..7f08fb2bb` (10 commits).
+
+**What landed**
+- **Config, compat and backend (`8f4fcedc7`):**
+  - New global-only enum key `dashboard.companion_level` (`off | messenger | avatar`, default `off`) in both manifests, the settings catalog and all 11 i18n tables. `companion_enabled` is now `surface: deprecated`.
+  - Writing any of `companion_level`, `companion_enabled` or `companion_mode` mirrors the other two in the same file write. The reconcile on read follows the ticket's table, including the old-binary on/off toggles and a reset of one key clearing all three.
+  - `CompanionConfig` carries `Level` beside the legacy `Enabled`, with `EffectiveLevel` and `AvatarActive`.
+  - `directorActive` and the Brain observers run the Puppeteer only at `avatar`, with a pack and director `agent`. `SetCompanionBrainReplyID` still emits `handoff` at `messenger`.
+  - The Brain launch-prompt line no longer mentions the level, so a tier switch causes no handoff. The prompt hash changes once on upgrade, as accepted.
+  - Docs: the rigging manual and the release-compatibility scenario row.
+- **Shell (`c2d7974a7`, `9ae391c37`, `c35194fc4`, `9472e241d`):**
+  - `WsCompanion.levelOf(config)` is the single resolver: when `level` is missing it falls back to `enabled ? avatar : off`.
+  - `off` mounts nothing.
+  - `messenger` mounts the new lightweight `dashboard-companion-messenger-host.js/.css`: the entry, `WsCompanionMessenger` and presence. It has no Stage, PackLoader, WebGL, rAF loop, relay or reflex, and `companion-gate` never goes active.
+  - `avatar` keeps today's Stage. With no pack it shows the same Variant A entry; the old bottom-right `#companion-narrow-entry` fallback is replaced, keeping its id and aria contract.
+  - Switching level at runtime tears the previous host down. `WsCompanion.focus.agent()` is true only at `avatar` with director `agent`.
+  - Variant A entry placements:
+    - ≥1600 with the rail expanded, or on Home: a 58px footer in the rail slot with the 44px icon, tooltip and a 22px gear shown on hover.
+    - Mid 1100–1599, or the rail collapsed at any desktop width: floating bottom-left (left 12, bottom 40).
+    - Below 1100: top-right under the topbar.
+  - Decision taken during the comparison, following the mockup's own fix (`styles.css:1286`): at Mid width and with the rail collapsed, the floating icon covered the live composer, because the live composer is left-aligned where the mockup's is centred. While the icon floats, the shell sends frames `companion-entry {float}`, and the frame insets its composer by 52px. The handshake sends it only while floating, so frames with the companion off get no extra message.
+- **Settings and Home (`b6f433722`, `1f8b5d983`, `82855d3ba`, `f14076797`, `7f08fb2bb`):**
+  - Settings `companion` opens with the 3-way level radio, which writes `dashboard.companion_level`. No UI writes `companion_enabled` any more; tests check this.
+  - `off` shows a banner with a switch to Messenger and dims Brain and Body. `messenger` keeps Brain live and keeps the Body header clear, with the avatar-only badge and a 1-click switch to Avatar, while its controls dim and become `inert`. `avatar` makes everything live.
+  - `companion_avatars` shows a Messenger callout with a switch to Avatar. `companion_soul` keeps working at `messenger`. Built-in presets are read from the list, never counted.
+  - `probeCompanionAttention` runs whenever the level is not `off`.
+  - Home Step 2 is reframed as Companion (AI Messenger plus an optional 3D Avatar) with the same radio. `off` leaves the step incomplete. `messenger` completes it at once and links to "Open the Messenger" (a small shell `open-messenger` hook) and "Pick a persona". `avatar` opens two cards: the official cast (the existing install flow) and a "Bring your own .vrm" upload that uses the Settings import path and then activates the pack. That replaces the old "coming soon" placeholder. The step completes when `level === "avatar" && pack`.
+  - The Step 3 tour highlights the rail slot, or the floating icon, at both active levels.
+  - Card icons are inline SVG, not CSS `data:` URIs, which keeps the landing page's no-inline-image check passing.
+
+**Verification**
+- `python3 agents-plugin-tool/scripts/generate-package-assets.py --check`: exit 0. `go build ./...` and `go vet`: clean.
+- Local `node --test *.test.js testdata/*.test.cjs` in `internal/wsdashboard`: 1816 tests, 1799 pass, 0 fail, 17 skipped.
+- w5090 `go test ./internal/wsconfig ./internal/mcp ./internal/wsi18n ./internal/wspackage`: all ok. These include the new level mirror and reconcile tests, the v0.51–v0.54 old-binary compat scenarios, and the gating tests `TestCompanionMessengerLevelRunsNoPuppeteer` and `TestCompanionBrainPromptIgnoresLevel`.
+- w5090 `go test ./internal/wsdashboard` (routine form, no browser env): passes except the daemon screenshot-bridge tests (`TestDaemonScreenshotTierBCredentialScopingIsolationAndRevocation`, "bridge request timed out"), which fail identically at base `9ab644327` (3/3 at both).
+- w5090 Chromium subset (`Companion|Settings|HomeOnboarding|IdeShell|ShellPostLayout|CompactComposer|DaemonConfirmInline`): everything this ticket touches passes:
+  - Messenger host and entry: `TestCompanionMessengerLevelBrowser` (messenger and avatar-nopack: 0 VRM runtime requests, 0 WebGL, 0 focus POSTs, gate never active, popup open/close, handoff swap, 0 console errors in dark and light), `TestCompanionNarrowEntryBrowser`, `TestCompanionMessengerPolishBrowser`, `TestCompanionEmptyStateBrowser`, `TestCompanionVrmRailDockBrowser`, `TestCompanionBodyClickMessengerKnockBrowser`.
+  - Settings and Home: `TestCompanionSettingsBrowser`, `TestCompanionSettingsVrmAndThemeBrowser`, `TestCompanionSourcesBrowser`, `TestHomeOnboardingWizardBrowser` (including the BYO upload through the real file chooser).
+  - Shell and composer: `TestCompactComposerBrowser`, `TestIdeShellPhase1/2Browser`.
+  - Twelve browser tests failed here and also fail at base `9ab644327` (each re-run at base on w5090): `TestCompanionVrmStep4Phase1Browser`, `TestCompanionRailSeamlessOverlayBrowser`, `TestCompanionVrmBadgeBrowser`, `TestCompanionVrmBrowser`, `TestIdeShellPhase3Browser`, `TestComposerControlsAndMeterBrowser`, `TestSettingsAndEmptyRootBrowser`, `TestSettingsProductionBrowser`, `TestSettingsComboboxBrowser`, and, outside the companion area, the board, audit, HUD and background-exec browser tests. None is caused by this branch.
+- Side-by-side comparison against `ai-docs/assets/mockups/261130/companion-activation-tiers/index.html` (`486b609`), in dark and light (live shots in English, mockup in Korean):
+  - compared Shell Wide closed, hover and popup-open vs the mockup: match. The gear uses the live shell's gear glyph, and the popup sits 10px above the bottom bar.
+  - compared Shell Mid and rail-collapsed closed and open vs the mockup: match after the composer-inset decision. The icon sits in a 52px gutter with the composer starting 12px to its right.
+  - compared Shell Mobile closed and open vs the mockup: match. The entry is 12px from the right at top 44; the sheet runs 12/12 at the sides, from top 96 to bottom 38.
+  - compared Settings `companion` at `off`, `messenger` and `avatar` vs the mockup: match. Live keeps its provenance chips on the tier rows.
+  - compared Settings `companion_avatars` at `messenger` (callout, dimmed cards) vs the mockup: match. Live keeps its existing sources and advanced sections below.
+  - compared Home Step 2 at `off`, `messenger` (completed) and `avatar` (official cast plus BYO cards) vs the mockup: match. The live official card title is generic until the pack is checked.
+- Lite review (fresh reviewer): no Critical or Important findings. Minor 1 (level card and stage reset ignored a filtering ctx) is fixed in `f14076797` with a node test that fails without the fix. The live settings caller never filters the companion pages, so users see no change. Minor 2 is accepted below.
+
+**Decisions and accepted limitations**
+- Composer inset while the entry floats: decided above, from the mockup's own `.ide-composer-slot{padding-left:52px}`.
+- An old binary (0.51–0.54) resetting `companion_enabled` and `companion_mode` leaves a stored non-off `companion_level`, so the companion stays on. That state can't be told apart from a fresh write of the level alone, so it is accepted rather than reconciled.
+- Home Step 2 "In use" for the official and BYO cards lasts for the current page visit only, because the pack listing has no origin field. After a reload, the installed-pack quick picks still show the active pack.
+- Settings dimming also sets `inert` and `aria-disabled`, so dimmed controls can't be reached by keyboard.

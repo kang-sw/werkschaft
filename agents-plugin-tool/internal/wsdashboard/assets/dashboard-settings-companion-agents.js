@@ -197,9 +197,22 @@
     return card;
   }
 
+  // renderRoleBlock answers one role's row (and its agy terms notice) for a
+  // host card: the level-aware Companion page puts the Brain (work) role in
+  // the Brain card and the Puppeteer (body) role in the avatar-only Body card.
+  function renderRoleBlock(ctx, id) {
+    var role = ROLES.find(function (item) { return item.id === id; });
+    var row = role ? renderRole(ctx, role) : null;
+    if (!row) return null;
+    if (!state.data && !state.loading && !state.error) load(ctx.rerender);
+    var terms = termsNotice(ctx, [role]);
+    return terms ? [row, terms] : [row];
+  }
+
   window.WsSettingsCompanionAgents = {
     keys: ROLES.map(function (role) { return role.key; }),
     render: render,
+    renderRoleBlock: renderRoleBlock,
     refresh: refresh,
     resetState: function () {
       state.seq++;

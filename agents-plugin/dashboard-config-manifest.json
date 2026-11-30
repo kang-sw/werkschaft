@@ -75,7 +75,19 @@
       "type": "boolean",
       "default": false,
       "default_scope": "global",
-      "description": "When true, the dashboard shows the companion character beside the conversation. Only the global value applies."
+      "description": "Deprecated alias of dashboard.companion_level: true when the level is messenger or avatar, false when it is off. A write to either key updates the other; true keeps a stored messenger or avatar level and otherwise picks avatar when a pack is selected, else messenger. Use dashboard.companion_level instead. Only the global value applies."
+    },
+    {
+      "key": "dashboard.companion_level",
+      "type": "enum",
+      "enum": [
+        "off",
+        "messenger",
+        "avatar"
+      ],
+      "default": "off",
+      "default_scope": "global",
+      "description": "Companion activation level: off (no companion), messenger (the AI Messenger and its Brain session without the 3D avatar or the agent that animates it), or avatar (the Messenger plus the 3D avatar stage once a VRM pack is selected). Only the global value applies."
     },
     {
       "key": "dashboard.companion_mode",
@@ -87,7 +99,7 @@
       ],
       "default": "off",
       "default_scope": "global",
-      "description": "Deprecated alias of dashboard.companion_enabled, kept so 0.51.0 clients and scripts keep working: off hides the companion; visual and full both show it and behave the same. A write to either key updates the other, and a value stored here by an older version decides whether the companion shows. Use dashboard.companion_enabled instead. Only the global value applies."
+      "description": "Deprecated alias of dashboard.companion_level, kept so 0.51.0 clients and scripts keep working: off turns the companion off; visual and full both turn it on and behave the same. A write to either key updates the other, and a value stored here by an older version decides whether the companion is on. Use dashboard.companion_level instead. Only the global value applies."
     },
     {
       "key": "dashboard.companion_director",

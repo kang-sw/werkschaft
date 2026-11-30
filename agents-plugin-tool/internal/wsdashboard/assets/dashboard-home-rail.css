@@ -10,9 +10,6 @@
    as they are and apply again on a session page. The rail button hides,
    since there is nothing on Home for it to open or close. */
 :root[data-shell][data-home-rail] .dwrap > .top .back { visibility: hidden; pointer-events: none; }
-/* With the companion docked in the Home rail, its dock is the messenger
-   entry, so the narrow-viewport chip stands down. */
-:root[data-home-rail] .ws-companion[data-dock="rail-slot"] .ws-companion-narrow-entry { display: none; }
 
 @media (max-width: 1599.98px) {
   :root[data-shell][data-home-rail] { --well-left: var(--rail-w, 280px); }

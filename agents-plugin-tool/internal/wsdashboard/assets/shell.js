@@ -79,6 +79,8 @@
   //     rail-layout {width, collapsed} shell's live docked rail width and
   //                                   collapse state for stage/gallery math
   //     companion-gate {active}       enable or release companion observations
+  //     companion-entry {float}       the companion entry floats bottom-left:
+  //                                   inset the composer clear of it
   //     swap    {rid, path, hash, anchor} show session rid in this frame: the
   //                                   frame fetches its fragment
   //                                   (/s/<rid>/fragment) and swaps it in,
@@ -117,6 +119,7 @@
     settings: { layout: "string", input: "string" },
     "rail-layout": { width: "number", collapsed: "boolean" },
     "companion-gate": { active: "boolean" },
+    "companion-entry": { float: "boolean" },
     "companion-packs-changed": {},
     "companion-stage-action": { action: "string" },
     "companion-phone": { state: "string", posture: "string" },

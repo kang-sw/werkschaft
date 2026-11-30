@@ -69,11 +69,19 @@
       ? state.pendingItems.length
       : (state.soulData && typeof state.soulData.pendingCount === "number" ? state.soulData.pendingCount : 0);
 
-    var rightPill = null;
-    if (pendingCount > 0) {
-      rightPill = ctx.el("span", "cs-pill warn", ctx.tr("js.settings.companion.memory.pending_badge", pendingCount));
-      rightPill.dataset.companionMemoryPendingBadge = String(pendingCount);
+    // The Soul serves the Brain, which runs at the messenger and avatar levels.
+    var rightPill = ctx.el("span", "cs-group-head-right");
+    if (typeof S.levelOf === "function" && S.levelOf(ctx) !== "off") {
+      var livePill = ctx.el("span", "cs-pill ok", ctx.tr("js.settings.companion.brain.pill_on"));
+      livePill.dataset.companionSoulLive = "1";
+      rightPill.append(livePill);
     }
+    if (pendingCount > 0) {
+      var pendingPill = ctx.el("span", "cs-pill warn", ctx.tr("js.settings.companion.memory.pending_badge", pendingCount));
+      pendingPill.dataset.companionMemoryPendingBadge = String(pendingCount);
+      rightPill.append(pendingPill);
+    }
+    if (!rightPill.children.length) rightPill = null;
 
     var group = makeGroup(ctx, "memory", "i-repo",
       "js.settings.companion.group.memory.title",

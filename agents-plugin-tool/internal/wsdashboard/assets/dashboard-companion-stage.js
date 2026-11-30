@@ -30,30 +30,6 @@
     return svg;
   }
 
-  function chatIcon(doc) {
-    const ns = "http://www.w3.org/2000/svg";
-    const svg = doc.createElementNS(ns, "svg");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("aria-hidden", "true");
-    const bubble = doc.createElementNS(ns, "path");
-    bubble.setAttribute("d", "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z");
-    bubble.setAttribute("fill", "none");
-    bubble.setAttribute("stroke", "currentColor");
-    bubble.setAttribute("stroke-width", "2");
-    bubble.setAttribute("stroke-linecap", "round");
-    bubble.setAttribute("stroke-linejoin", "round");
-    svg.append(bubble);
-    for (const cx of ["9.2", "12.5", "15.8"]) {
-      const dot = doc.createElementNS(ns, "circle");
-      dot.setAttribute("cx", cx);
-      dot.setAttribute("cy", "11.5");
-      dot.setAttribute("r", "1.05");
-      dot.setAttribute("fill", "currentColor");
-      svg.append(dot);
-    }
-    return svg;
-  }
-
   function createStageDom(doc, options, handlers) {
     const node = doc.createElement("div");
     node.className = "ws-companion";
@@ -108,27 +84,6 @@
     unreadBadge.className = "ws-companion-unread";
     unreadBadge.hidden = true;
     unreadBadge.setAttribute("aria-live", "polite");
-    // The fallback messenger entry whenever no docked VRM body is on screen:
-    // below 1600px, with a collapsed rail, or with no VRM loaded (CSS keys it
-    // off .ws-companion[data-dock]); the stage exists only while companion is on.
-    const narrowBtn = doc.createElement("button");
-    narrowBtn.type = "button";
-    narrowBtn.id = "companion-narrow-entry";
-    narrowBtn.className = "ws-companion-narrow-entry";
-    narrowBtn.title = openLabel;
-    narrowBtn.setAttribute("aria-label", openLabel);
-    narrowBtn.setAttribute("aria-expanded", "false");
-    narrowBtn.setAttribute("aria-pressed", "false");
-    narrowBtn.setAttribute("aria-controls", "companion-messenger");
-    narrowBtn.append(chatIcon(doc));
-    const narrowBadge = doc.createElement("span");
-    narrowBadge.className = "ws-companion-unread";
-    narrowBadge.hidden = true;
-    narrowBtn.append(narrowBadge);
-    narrowBtn.addEventListener("click", event => {
-      event.stopPropagation();
-      handlers.onChatClick(narrowBtn);
-    }, options);
     const laptopHit = doc.createElement("button");
     laptopHit.type = "button";
     laptopHit.className = "ws-companion-laptop-hit";
@@ -158,12 +113,12 @@
     menu.className = "ws-companion-menu";
     menu.setAttribute("aria-label", wsT("js.companion.character"));
     menu.hidden = true;
-    node.append(stageOverlay, hit, dock, narrowBtn, grip, menu);
+    node.append(stageOverlay, hit, dock, grip, menu);
     doc.body.append(node);
-    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadBadge, narrowBtn, narrowBadge, laptopHit, knockFxLayer, menu };
+    return { node, hit, dock, character, stageOverlay, vrmContainer, grip, gear, unreadBadge, laptopHit, knockFxLayer, menu };
   }
 
-  function mount(config, mute, openSettings) {
+  function mount(config, mute, openSettings, onEntryPlace) {
     const doc = document, root = doc.documentElement, rail = doc.getElementById("rail");
     const cancel = new AbortController(), options = { signal: cancel.signal };
     let controls = null;
@@ -184,6 +139,22 @@
         schedule();
       }
     });
+    // The messenger entry wherever no docked VRM body is on screen (below
+    // 1600px, a collapsed rail, or no VRM loaded): the same Variant A entry the
+    // messenger level mounts, which takes the rail slot only while no VRM can.
+    // Its predicates read S lazily; the first refresh runs once S exists.
+    const entry = C.messengerEntry?.({
+      doc,
+      signal: cancel.signal,
+      openSettings: openSettings ? opener => { controls.close(); openSettings(opener); } : null,
+      onToggle(button) {
+        controls.close();
+        window.WsCompanionMessenger?.toggle?.(button);
+      },
+      allowDock: () => !isVrm(),
+      vrmDocked: () => S.node.dataset.dock === "rail-slot",
+      onPlace: typeof onEntryPlace === "function" ? onEntryPlace : null
+    }) || null;
 
     const S = {
       doc,
@@ -192,6 +163,9 @@
       cancel,
       options,
       ...dom,
+      entry,
+      narrowBtn: entry?.button || null,
+      narrowBadge: entry?.badge || null,
       model: null,
       rig: null,
       view: null,
@@ -361,6 +335,9 @@
       S.last = 0;
       S.lastVrmRenderAt = -Infinity;
       S.home = { x: 0, y: 0, vrm: false, rail: false, hidden: true, avoiding: false };
+      // clearRailDock's refresh ran while the dock still read rail-slot; with
+      // the body gone the entry takes the slot (or floats) now.
+      S.entry?.refresh?.();
       reportFocus();
     }
 
@@ -484,6 +461,7 @@
     });
 
     layoutCtrl.bindLayout(controls);
+    S.entry?.refresh();
 
     function apply(next) {
       S.currentConfig = next;
@@ -655,6 +633,7 @@
           renderer: S.rig?.renderer || "none",
           pack: S.model?.id || "",
           dock: S.node.dataset.dock || "",
+          entry: S.entry?.place?.() || "",
           hidden: S.hit.hidden,
           vrmRailVisible: S.vrmRailVisible,
           size: S.size,
@@ -696,6 +675,7 @@
         S.rig?.stopSpeech?.();
         if (typeof S.rig?.dispose === "function") S.rig.dispose();
         S.rig = null;
+        S.entry?.dispose();
         layoutCtrl.dispose();
         loader.dispose();
         S.quipCtrl?.dispose?.();

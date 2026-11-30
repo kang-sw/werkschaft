@@ -547,11 +547,11 @@ test("resize: the focus-visible grip tints the ink, never a background (no solid
   assert.match(css, /\[data-edge="corner"\]\s*\{[^}]*width:\s*12px;[^}]*height:\s*12px/, "the corner hit box stays clear of the header's close button");
 });
 
-test("resize: <= 640px renders a full-width bottom sheet without caret or grips", () => {
+test("resize: <= 640px renders a full-width sheet between the top-right entry and #shell-bottom, without caret or grips", () => {
   const css = ["dashboard-companion-messenger.css", "dashboard-companion-messenger-cards.css"].map(read).join("\n");
   const m = css.match(/@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}\n/);
   assert.ok(m, "a 640px sheet media block exists");
-  assert.match(m[1], /\.ws-cm-popup\s*\{[^}]*left:\s*8px !important;[^}]*right:\s*8px !important;[^}]*top:\s*auto !important;[^}]*width:\s*auto !important;[^}]*height:[^;]*!important/);
+  assert.match(m[1], /\.ws-cm-popup\s*\{[^}]*left:\s*12px !important;[^}]*right:\s*12px !important;[^}]*top:\s*calc\(var\(--toph, 36px\)[^;]*\+ 60px[^;]*!important;[^}]*bottom:\s*calc\(38px \+ env\(safe-area-inset-bottom\)\) !important;[^}]*width:\s*auto !important;[^}]*height:\s*auto !important/);
   assert.match(m[1], /\.ws-cm-caret,\s*\.ws-cm-grip\s*\{\s*display:\s*none/);
 });
 

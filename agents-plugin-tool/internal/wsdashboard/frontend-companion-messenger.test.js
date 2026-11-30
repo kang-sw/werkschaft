@@ -144,7 +144,7 @@ function loadCompanionWithMessenger(globals = {}) {
   });
   // Keep globalThis aliases consistent with browser window.
   context.globalThis = context;
-  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
+  for (const name of ["builtins", "packs", "focus", "compositor", "scenarios", "menu", "vrm-fx", "vrm-studio", "vrm-motion", "vrm-props-paint", "vrm-props-stickers", "vrm-props-models", "vrm-props", "vrm-variants", "vrm-pose", "vrm-colead", "vrm-speech", "vrm-expr", "vrm-viewport", "vrm-avatar", "vrm", "messenger-host", "stage-signals", "stage-layout", "stage", "messenger-md", "messenger-control", "messenger"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "assets", `dashboard-companion-${name}.js`), "utf8"), context);
   }
   return { C: context.window.WsCompanion, M: context.window.WsCompanionMessenger, context };
@@ -450,7 +450,8 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   const characterBtn = companionRoot.all().find(el => el.className === "ws-companion-character");
   const dockEl = companionRoot.children.find(el => el.className === "ws-companion-dock");
   const unreadBadge = dockEl?.children.find(el => el.className === "ws-companion-unread");
-  const narrowBtn = companionRoot.all().find(el => el.id === "companion-narrow-entry");
+  // The messenger entry is its own body child (dashboard-companion-messenger-host.js).
+  const narrowBtn = doc.body.all().find(el => el.id === "companion-narrow-entry");
   const knockLayer = companionRoot.all().find(el => el.className === "ws-companion-knock-fx");
   assert.ok(characterBtn && dockEl && unreadBadge && narrowBtn && knockLayer);
   assert.equal(companionRoot.all().some(el => el.id === "companion-chat-btn"), false, "the dock chat button is gone");
@@ -490,6 +491,18 @@ test("Step 4 Phase 1: a VRM body click knocks and toggles the messenger; unread 
   assert.equal(unreadBadge.hidden, true);
   assert.equal(narrowBadge.hidden, true);
   assert.equal(characterBtn.dataset.unread, "0");
+
+  // Clearing the pack at runtime drops the docked body; the entry then takes
+  // the rail slot it stood down from (clearRailDock refreshed it while the
+  // dock still read rail-slot).
+  const entryBox = doc.body.all().find(el => el.className === "ws-companion-entry");
+  assert.equal(entryBox.dataset.place, "hidden", "a docked VRM body is the trigger, so the entry stands down");
+  stage.apply({ pack: "", preset: "" });
+  for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r));
+  assert.equal(companionRoot.dataset.dock, "hidden", "the empty pack docks no body");
+  assert.equal(entryBox.dataset.place, "rail", "the entry rides the rail slot once the body is gone");
+  assert.ok(slotEl.children.includes(entryBox), "the entry moved into #rail-companion-slot");
+  assert.equal(slotEl.hidden, false);
 
   stage.dispose();
 });
@@ -1112,7 +1125,8 @@ test("Stage VRM body click: silhouette knocks and toggles once, keyboard/Escape 
   const companionRoot = doc.body.children.find(el => el.className === "ws-companion");
   const hitEl = companionRoot.all().find(el => el.className === "ws-companion-hit");
   const characterBtn = companionRoot.all().find(el => el.className === "ws-companion-character");
-  const narrowBtn = companionRoot.all().find(el => el.id === "companion-narrow-entry");
+  // The messenger entry is its own body child (dashboard-companion-messenger-host.js).
+  const narrowBtn = doc.body.all().find(el => el.id === "companion-narrow-entry");
   const rowEl = makeFakeElement("div", doc);
   rowEl.className = "row";
   railEl.append(rowEl);

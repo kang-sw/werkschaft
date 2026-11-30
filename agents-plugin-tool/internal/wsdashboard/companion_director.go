@@ -302,12 +302,15 @@ func (c *companionDirector) dropLocked(reason string) {
 }
 
 // directorActive is the one check every hook makes first: an in-memory read.
+// The Puppeteer runs only on the avatar level with a pack selected and the
+// agent director: the messenger level and an avatar level without a pack spend
+// no Puppeteer tokens.
 func (d *Daemon) directorActive() bool {
 	if d.director.pool == nil {
 		return false
 	}
 	cfg := d.companion.current().config
-	return cfg.Enabled && cfg.Director == "agent"
+	return cfg.AvatarActive() && cfg.Director == "agent"
 }
 
 // directorObserveSnapshot runs on a hosted session's Publish. changed is

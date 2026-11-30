@@ -264,13 +264,6 @@ func (d *Daemon) CompanionPhone() *CompanionPhoneStore {
 	return &d.companionPhone
 }
 
-// CompanionDirectorEnabled reports whether companion agent mode is active
-// (dashboard.companion_enabled && dashboard.companion_director == "agent").
-func (d *Daemon) CompanionDirectorEnabled() bool {
-	cfg := d.companion.current().config
-	return cfg.Enabled && cfg.Director == "agent"
-}
-
 // companionResolvePackID resolves a pack selector (including literal "auto")
 // through the pack store's deterministic auto-resolution rules so daemon
 // helpers never pass literal "auto" into snap.byID.

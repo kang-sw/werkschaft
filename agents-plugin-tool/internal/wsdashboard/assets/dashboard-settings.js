@@ -1,4 +1,9 @@
 var wsSettingsChoiceLabels = {
+  "dashboard.companion_level": {
+    off: "js.settings.key.dashboard.companion_level.off",
+    messenger: "js.settings.key.dashboard.companion_level.messenger",
+    avatar: "js.settings.key.dashboard.companion_level.avatar"
+  },
   "dashboard.companion_director": {
     rules: "js.settings.key.dashboard.companion_director.rules",
     agent: "js.settings.key.dashboard.companion_director.agent"
@@ -588,9 +593,18 @@ var wsSettingsChoiceLabels = {
     }
   }
 
+  // companionLevel reads dashboard.companion_level from the snapshot; an
+  // older daemon without it falls back to the legacy enabled flag (on = avatar).
+  function companionLevel() {
+    var find = function (key) { return snapshot && snapshot.entries.find(function (e) { return e.key === key; }); };
+    var level = find("dashboard.companion_level");
+    if (level && ["off", "messenger", "avatar"].includes(level.value)) return level.value;
+    var enabled = find("dashboard.companion_enabled");
+    return enabled && (enabled.value === true || enabled.value === "true") ? "avatar" : "off";
+  }
+
   function probeCompanionAttention() {
-    var ce = snapshot && snapshot.entries.find(function (e) { return e.key === "dashboard.companion_enabled"; });
-    if (ce && (ce.value === true || ce.value === "true") && window.WsSettingsCompanion && typeof window.WsSettingsCompanion.refreshAttention === "function") {
+    if (companionLevel() !== "off" && window.WsSettingsCompanion && typeof window.WsSettingsCompanion.refreshAttention === "function") {
       window.WsSettingsCompanion.refreshAttention(renderCompanionSoulCount);
     }
   }
