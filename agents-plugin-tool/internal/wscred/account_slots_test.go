@@ -258,3 +258,54 @@ func TestAccountSlotLabelRuneBounds(t *testing.T) {
 		t.Fatalf("UpdateSlotLabel missing = %v, want ErrAccountSlotNotFound", err)
 	}
 }
+
+func TestStripWindowsExtendedPrefixAndAgyPaths(t *testing.T) {
+	longPath := `\\?\C:\` + strings.Repeat("a", 250)
+	longUNC := `\\?\UNC\server\share\` + strings.Repeat("b", 240)
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{`\\?\C:\Users\me\.cache\ws\slots\agy\work`, `C:\Users\me\.cache\ws\slots\agy\work`},
+		{`\\?\d:\Workspace\slot`, `d:\Workspace\slot`},
+		{`\\?\UNC\fileserver\share\slots\agy\work`, `\\fileserver\share\slots\agy\work`},
+		{`\\?\unc\fileserver\share\dir`, `\\fileserver\share\dir`},
+		{longPath, longPath},
+		{longUNC, longUNC},
+		{`/home/user/.cache/ws/slots/agy/work`, `/home/user/.cache/ws/slots/agy/work`},
+		{`C:\Users\me\slots\agy\work`, `C:\Users\me\slots\agy\work`},
+		{`\\?\Volume{1234}\foo`, `\\?\Volume{1234}\foo`},
+		{`  \\?\C:\Users\me\slot  `, `C:\Users\me\slot`},
+	}
+	for _, tc := range cases {
+		if got := StripWindowsExtendedPrefix(tc.in); got != tc.want {
+			t.Errorf("StripWindowsExtendedPrefix(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	// AgyGeminiDir and AgySlotLoginSpec strip the Windows extended-length prefix.
+	geminiDir := AgyGeminiDir(`\\?\C:\Users\me\slots\agy\work`)
+	if strings.HasPrefix(geminiDir, `\\?\`) || !strings.HasSuffix(geminiDir, ".gemini") {
+		t.Fatalf("AgyGeminiDir did not strip prefix cleanly: %q", geminiDir)
+	}
+	args, _ := AgySlotLoginSpec(`\\?\C:\Users\me\slots\agy\work`)
+	if len(args) < 3 || args[1] != "--gemini-dir" || strings.HasPrefix(args[2], `\\?\`) {
+		t.Fatalf("AgySlotLoginSpec args = %v", args)
+	}
+
+	// Existing account-slots.json entries carrying \\?\ are normalized on load.
+	p := filepath.Join(t.TempDir(), AccountSlotsFileName)
+	raw := `{"schema_version":1,"slots":[{"id":"legacy","harness":"agy","label":"Legacy","config_dir":"\\\\?\\C:\\Users\\me\\slots\\agy\\legacy"}]}`
+	if err := os.WriteFile(p, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reg := NewAccountSlotRegistry(p)
+	defer reg.Close()
+	slot, ok := reg.ResolveSlot("agy", "legacy")
+	if !ok {
+		t.Fatal("expected legacy slot to resolve")
+	}
+	if slot.ConfigDir != `C:\Users\me\slots\agy\legacy` {
+		t.Fatalf("loaded legacy ConfigDir = %q, want %q", slot.ConfigDir, `C:\Users\me\slots\agy\legacy`)
+	}
+}

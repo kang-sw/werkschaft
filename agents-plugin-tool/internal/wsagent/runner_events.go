@@ -482,9 +482,13 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 				c.compactStage1Active, c.compactStage1Resume, c.compactStage1Internal, c.compactStage1Auto, c.compactStage1UsageLimited = false, false, false, false, false
 				if c.compactPending != nil {
 					// Lead queued ws/compact during Stage 1; kick() below runs it.
-				} else if usageLimited {
-					// Quota exhausted during Stage 1: suppress immediate Stage 2
-					// native /compact so quota continuation can recover cleanly.
+				} else if c.quotaFailoverSlot != "" {
+					// 429 slot failover is staged for this turn end and will
+					// rotate/switch directly without a redundant Stage 2 fallback.
+				} else if usageLimited && c.authenticatedPendingAccountSlot("stage1_fallback") == "" {
+					// Quota exhausted during Stage 1 with no authenticated pending slot:
+					// suppress immediate Stage 2 native /compact so quota continuation
+					// can recover cleanly.
 				} else if c.proc != nil {
 					c.compactPending = &compactRequest{resume: resume, internal: internal, auto: auto, crossing: auto, triggerPath: "stage1_fallback"}
 					c.publishCompaction(false)
@@ -497,6 +501,17 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 		}
 		if !c.compacting && !c.compactCommand && c.compactPending == nil && !c.compactResume && !c.compactStage1Active {
 			c.compactTurnRotations = 0
+		}
+	}
+	// For a worker with a staged 429 slot failover, attempt failover before
+	// settling TurnFailed so a successful continuation on a healthy alternate
+	// slot avoids sending a premature exhaustion report to the parent.
+	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
+		c.unsteer()
+		if c.executeQuotaSlotFailover() && c.turn {
+			c.wrapHold = false
+			c.flushRecord()
+			return
 		}
 	}
 	// Observers must see the terminal diagnostic in the same emission as
@@ -544,6 +559,9 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// goes as the next one (children.go).
 	c.unsteer()
 	c.applySettings()
+	if c.quotaFailoverSlot != "" && !c.turn {
+		c.executeQuotaSlotFailover()
+	}
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()
 	c.kick()

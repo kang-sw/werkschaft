@@ -2,6 +2,7 @@ package wsdashboard
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -232,6 +233,9 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 		}
 		d.notifyPiRuntimeChanged()
 		d.accountChanged()
+		if d.log != nil {
+			fmt.Fprintf(d.log, "dashboard: account slot switch conversation=%s slot_id=%s mode=%s\n", convID, res.AccountSlotID, res.Mode)
+		}
 		writeJSON(w, http.StatusOK, res)
 		return
 	}
@@ -258,6 +262,9 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 	}
 	d.notifyPiRuntimeChanged()
 	d.accountChanged()
+	if d.log != nil {
+		fmt.Fprintf(d.log, "dashboard: account slot switch harness=%s slot_id=%s queued=%d skipped=%d\n", harness, slotID, queued, skipped)
+	}
 	writeJSON(w, http.StatusOK, AccountSlotSwitchResult{
 		AccountSlotID: slotID,
 		Mode:          "harness_default",

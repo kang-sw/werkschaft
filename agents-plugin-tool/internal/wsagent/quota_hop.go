@@ -50,6 +50,7 @@ type quotaView struct {
 	failure        *wslive.Notice
 	qc             *QuotaContinuation
 	backend, model string
+	accountSlotID  string
 	rec            Record
 }
 
@@ -57,12 +58,13 @@ func (c *conv) quotaView() quotaView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v := quotaView{
-		closed:  c.closed,
-		lead:    c.rec.Lead,
-		qc:      cloneQuotaContinuation(c.rec.QuotaContinuation),
-		backend: c.rec.Backend,
-		model:   c.rec.Model,
-		rec:     c.rec,
+		closed:        c.closed,
+		lead:          c.rec.Lead,
+		qc:            cloneQuotaContinuation(c.rec.QuotaContinuation),
+		backend:       c.rec.Backend,
+		model:         c.rec.Model,
+		accountSlotID: c.rec.AccountSlotID,
+		rec:           c.rec,
 	}
 	if p := c.rec.Parent; p != nil {
 		parent := *p
@@ -78,7 +80,7 @@ func (c *conv) quotaView() quotaView {
 // quotaExhausted reports whether a hosted ancestor's quota is out at nowMs:
 // a usage-limit failure whose reset has not passed, a quota continuation not
 // yet proven (exhausted, in flight, or scheduled for later), or a cached
-// reset time still ahead for its backend and model.
+// reset time still ahead for its backend, account slot, and model.
 func (r *Runner) quotaExhausted(v quotaView, nowMs int64) bool {
 	if f := v.failure; f != nil && f.Kind == wslive.NoticeUsageLimit && (f.ResetsAt <= 0 || nowMs < f.ResetsAt) {
 		return true
@@ -93,7 +95,7 @@ func (r *Runner) quotaExhausted(v quotaView, nowMs int64) bool {
 			}
 		}
 	}
-	if lookup := r.opts.QuotaResetAt; lookup != nil && lookup(v.backend, v.model) > nowMs {
+	if r.quotaResetAt(v.backend, v.accountSlotID, v.model) > nowMs {
 		return true
 	}
 	return false

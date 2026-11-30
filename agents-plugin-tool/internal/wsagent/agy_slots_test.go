@@ -125,3 +125,31 @@ func TestAgyStallLogDirFollowsSlot(t *testing.T) {
 		t.Fatalf("override log dir = %q, want %q", log.dir, r.opts.AgyLogDir)
 	}
 }
+
+func TestAgyLaunchArgsStripsWindowsExtendedPrefix(t *testing.T) {
+	args := agyLaunchArgs([]string{"agy"}, StartSpec{
+		AccountConfigDir: `\\?\C:\Users\me\.cache\ws\dashboard\slots\agy\work`,
+	})
+	idx := slices.Index(args, "--gemini-dir")
+	if idx < 0 || idx+1 >= len(args) {
+		t.Fatalf("missing --gemini-dir in %v", args)
+	}
+	got := args[idx+1]
+	if strings.HasPrefix(got, `\\?\`) {
+		t.Fatalf("--gemini-dir kept Windows extended prefix: %q", got)
+	}
+	if !strings.HasPrefix(got, `C:\Users\me\`) || !strings.HasSuffix(got, ".gemini") {
+		t.Fatalf("--gemini-dir = %q, want clean C:\\Users\\me\\...\\.gemini", got)
+	}
+
+	uncArgs := agyLaunchArgs(nil, StartSpec{
+		AccountConfigDir: `\\?\UNC\srv\share\slots\agy\team`,
+	})
+	uncIdx := slices.Index(uncArgs, "--gemini-dir")
+	if uncIdx < 0 || uncIdx+1 >= len(uncArgs) {
+		t.Fatalf("missing --gemini-dir in %v", uncArgs)
+	}
+	if strings.HasPrefix(uncArgs[uncIdx+1], `\\?\`) || !strings.HasPrefix(uncArgs[uncIdx+1], `\\srv\share\`) {
+		t.Fatalf("UNC --gemini-dir = %q", uncArgs[uncIdx+1])
+	}
+}

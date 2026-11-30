@@ -61,6 +61,137 @@ func (r *Runner) slotAuthPreflight(backend, configDir string, sc accountSlotCont
 	return sc.slotAuthPreflight(configDir)
 }
 
+// slotTargetAuthPreflight verifies that targetSlotID exists and holds valid
+// credentials for rec's harness (and Pi RPC provider when set) before any
+// automatic slot switch, compaction commit, or failover. Never acquires r.mu
+// or c.mu.
+func (r *Runner) slotTargetAuthPreflight(rec Record, targetSlotID string) error {
+	backend := rec.Backend
+	target := wscred.NormalizeAccountSlotID(targetSlotID)
+	if !wscred.SupportedSlotHarness(backend) {
+		return errors.New("account_slot_unsupported")
+	}
+	var configDir string
+	if target != wscred.DefaultAccountSlotID {
+		if r != nil && r.opts.AccountSlots != nil {
+			slot, ok := r.opts.AccountSlots.ResolveSlot(backend, target)
+			if !ok {
+				return errors.New("account_slot_not_found")
+			}
+			configDir = strings.TrimSpace(slot.ConfigDir)
+		}
+		if configDir == "" {
+			return errors.New("slot_unauthenticated")
+		}
+	} else {
+		configDir = r.resolveAccountSlotHome(backend, target)
+	}
+	if r != nil && r.opts.SlotAuthPreflight != nil {
+		return r.opts.SlotAuthPreflight(backend, configDir)
+	}
+	if target == wscred.DefaultAccountSlotID && r != nil && r.lifecycle(backend).DefaultSlotUsesKeychain {
+		return nil
+	}
+	if ac := r.slotAuthChecker(backend); ac != nil {
+		return ac.slotTargetAuthPreflight(rec, target, configDir)
+	}
+	if sc := r.slotContinuity(backend); sc != nil {
+		return sc.slotAuthPreflight(configDir)
+	}
+	if !wscred.SlotAuthReady(backend, configDir) {
+		return errors.New("slot_unauthenticated")
+	}
+	return nil
+}
+
+func isNonFallbackStartError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var refused *admissionRefusal
+	return errors.As(err, &refused) || errors.Is(err, errExecNotBound) || errors.Is(err, errHandedOff) || errors.Is(err, errDurableStopping)
+}
+
+// authenticatedPendingAccountSlot returns PendingAccountSlotID when it targets
+// a different slot AND passes slotTargetAuthPreflight; otherwise logs once and
+// returns "" so callers never switch into an unauthenticated slot.
+func (c *conv) authenticatedPendingAccountSlot(reason string) string {
+	pending := c.pendingAccountSlot()
+	if pending == "" {
+		return ""
+	}
+	if err := c.r.slotTargetAuthPreflight(c.record(), pending); err != nil {
+		fmt.Fprintf(c.r.opts.Log, "agent %s: refusing pending account slot %s (%s): %v\n", c.rec.ReplyID, pending, reason, err)
+		return ""
+	}
+	return pending
+}
+
+// applyPendingAccountSlotOnStart automatically applies a queued, authenticated
+// PendingAccountSlotID whenever a processless conversation starts/wakes:
+//   - SessionID == "": commits directly and starts on the target slot.
+//   - accountSlotContinuity backend (claude, codex, pi-rpc): runs Path 2a
+//     native resume (falling back to Path 2b rotateExternalSession on migration
+//     or resume failure).
+//   - Other slot harnesses (agy): runs Path 2b rotateExternalSession
+//     (<ws-restore>) to start fresh on the target slot with ws state intact.
+//
+// When target auth preflight fails, it refuses the switch and returns
+// (false, nil) so the caller starts on the current slot safely.
+func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (bool, error) {
+	pending := c.authenticatedPendingAccountSlot("start")
+	if pending == "" {
+		return false, nil
+	}
+	if rec.SessionID == "" {
+		fresh := rec
+		fresh.AccountSlotID = storedAccountSlotID(pending)
+		fresh.PendingAccountSlotID = ""
+		start := c.startLead
+		if !fresh.Lead {
+			start = c.startWorker
+		}
+		if err := start(fresh, rp.Definition, false); err != nil {
+			return true, err
+		}
+		c.accountSlotBoundaryPending = false
+		c.slot2aVerifyPending = false
+		c.slot2aFallbackRetried = false
+		c.update(func(r *Record) {
+			r.AccountSlotID = storedAccountSlotID(pending)
+			r.PendingAccountSlotID = ""
+		})
+		c.changed(false)
+		c.watched()
+		return true, nil
+	}
+	if c.r.slotContinuity(rec.Backend) != nil {
+		ok, err := c.trySlot2aSwitch(rec, pending)
+		if ok && err == nil {
+			return true, nil
+		}
+		if isNonFallbackStartError(err) {
+			return true, err
+		}
+	}
+	req := &compactRequest{
+		resume:      false,
+		triggerPath: "account_slot_restart_2b",
+		lead:        emptyWorkerSummary(),
+	}
+	rotated, err := c.rotateExternalSession(req, wslive.TriggerManual)
+	if err != nil {
+		if checkout, ok := releasedInput(err); ok {
+			return true, deadCheckoutRefusal(checkout)
+		}
+		return true, err
+	}
+	if !rotated {
+		return true, errors.New("account slot restart rotation did not complete")
+	}
+	return true, nil
+}
+
 func (c *conv) isSlot2aTurnRejection(err error) bool {
 	if err == nil {
 		return false
@@ -297,7 +428,7 @@ func (c *conv) trySlot2aSwitch(rec Record, target string) (bool, error) {
 	}
 	srcHome := c.r.resolveAccountSlotHome(rec.Backend, rec.AccountSlotID)
 	dstHome := c.r.resolveAccountSlotHome(rec.Backend, target)
-	if err := c.r.slotAuthPreflight(rec.Backend, dstHome, sc); err != nil {
+	if err := c.r.slotTargetAuthPreflight(rec, target); err != nil {
 		fmt.Fprintf(c.r.opts.Log, "agent %s: slot 2a preflight failed (%v); falling back to 2b\n", rec.ReplyID, err)
 		return false, err
 	}

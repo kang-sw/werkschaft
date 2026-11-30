@@ -136,6 +136,11 @@ func (c *conv) startProcess() error {
 		}
 		rec.SessionID = session
 	}
+	if !c.r.durableProcess(rec.Backend) {
+		if handled, err := c.applyPendingAccountSlotOnStart(rec, rp); handled || err != nil {
+			return err
+		}
+	}
 	if rec.Lead {
 		return c.startLead(rec, rp.Definition, false)
 	}

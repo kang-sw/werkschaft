@@ -401,3 +401,32 @@ func containsEntry(env []string, want string) bool {
 	}
 	return false
 }
+
+func TestAgySlotSignInAuditLogAndOptInActivate(t *testing.T) {
+	capture := filepath.Join(t.TempDir(), "stdin.txt")
+	env := newAgySignInEnv(t, agyLoginScript(t, capture, agyFinishOK))
+	started := env.start(t, `{"harness":"agy","slot_id":"active-work","label":"Active Work","mode":"browser","copy_only":true,"activate":true}`)
+	env.waitFor(t, "stdin ready", func(s accountSlotSignInStatus) bool { return s.StdinReady && s.AuthorizeURL != "" })
+	if r := env.complete(t, started.Attempt, agyTestCode); r.Code != http.StatusAccepted {
+		t.Fatalf("complete = %d %s", r.Code, r.Body)
+	}
+	env.waitFor(t, "success", func(s accountSlotSignInStatus) bool { return s.State == "succeeded" })
+
+	if got := env.d.accountSlots.ActiveSlot("agy").ID; got != "active-work" {
+		t.Fatalf("active slot after opt-in activate = %q, want active-work", got)
+	}
+	logText := env.log.String()
+	if !strings.Contains(logText, `account slot sign-in completed harness=agy slot_id=active-work label="Active Work" activated=true`) {
+		t.Fatalf("expected sign-in audit log, got: %q", logText)
+	}
+
+	// Verify slots/switch also writes a concise audit log with zero secrets.
+	w := requestAccount(t, env.d, http.MethodPost, "slots/switch", `{"harness":"agy","slot_id":"default"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("switch = %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(env.log.String(), "account slot switch harness=agy slot_id=default queued=0 skipped=0") {
+		t.Fatalf("expected switch audit log, got: %q", env.log.String())
+	}
+	env.assertNoSecrets(t, agyTestCode, agyTestTokenSecret)
+}

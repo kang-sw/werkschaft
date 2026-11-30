@@ -316,3 +316,108 @@ func TestClassifyActiveSlotsNeverTreatsAgyAsGPT(t *testing.T) {
 		t.Fatalf("activeSlotForHarnessLocked(agy) = %q, want agySlotID %q", got, s.agySlotID)
 	}
 }
+
+func TestPlanUsageAgySlotKeyedGroupsSurviveSwitchesAndQuotaResetAtForSlot(t *testing.T) {
+	now := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	defReset := now.Add(3 * time.Hour).UnixMilli()
+	workReset := now.Add(5 * time.Hour).UnixMilli()
+
+	s := newTestPlanUsageStore(t.TempDir(), t.TempDir(), func(string) string { return "" })
+	s.now = func() time.Time { return now }
+	s.readFile = func(string) ([]byte, error) {
+		t.Fatalf("quotaResetAtForSlot must never perform disk reads")
+		return nil, nil
+	}
+	dirs := wireAgySlots(t, s, "work", "personal")
+	// Start on default slot.
+	if err := s.accountSlots.SetActive("agy", wscred.DefaultAccountSlotID); err != nil {
+		t.Fatal(err)
+	}
+	s.seedSlots()
+
+	s.mu.Lock()
+	// Populate exhausted default slot groups.
+	s.agyGroups = []planUsageEntry{{
+		Harness: "agy",
+		Group:   "gemini",
+		Windows: []planUsageWindow{{Kind: "five_hour", Percent: 100, ResetsAt: defReset}},
+	}}
+	// Switch to work slot (stashes default groups).
+	if !s.syncAgySlotLocked("work", dirs["work"]) {
+		t.Fatal("expected reset switching default -> work")
+	}
+	if len(s.agyGroups) != 0 {
+		t.Fatalf("work slot should start empty, got %+v", s.agyGroups)
+	}
+	// Populate healthy work slot groups (20% gemini, 100% claude_gpt).
+	s.agyGroups = []planUsageEntry{
+		{
+			Harness: "agy",
+			Group:   "gemini",
+			Windows: []planUsageWindow{{Kind: "five_hour", Percent: 20, ResetsAt: workReset}},
+		},
+		{
+			Harness: "agy",
+			Group:   "claude_gpt",
+			Windows: []planUsageWindow{{Kind: "five_hour", Percent: 100, ResetsAt: workReset}},
+		},
+	}
+	// Switch to personal slot (stashes work groups without losing default).
+	if !s.syncAgySlotLocked("personal", dirs["personal"]) {
+		t.Fatal("expected reset switching work -> personal")
+	}
+	if len(s.agyGroups) != 0 {
+		t.Fatalf("personal slot should start empty, got %+v", s.agyGroups)
+	}
+	s.mu.Unlock()
+
+	// While personal is active, slot-scoped quotaResetAtForSlot still distinguishes
+	// exhausted default vs healthy work (gemini) vs exhausted work (claude_gpt)!
+	if got := s.quotaResetAtForSlot("agy", wscred.DefaultAccountSlotID, "gemini-2.5-pro"); got != defReset {
+		t.Fatalf("default gemini reset = %d, want %d", got, defReset)
+	}
+	if got := s.quotaResetAtForSlot("agy", "work", "gemini-2.5-pro"); got != 0 {
+		t.Fatalf("work gemini reset = %d, want 0 (healthy)", got)
+	}
+	if got := s.quotaResetAtForSlot("agy", "work", "claude-sonnet-4-6"); got != workReset {
+		t.Fatalf("work claude_gpt reset = %d, want %d", got, workReset)
+	}
+	if got := s.quotaResetAtForSlot("agy", "personal", "gemini-2.5-pro"); got != 0 {
+		t.Fatalf("personal gemini reset = %d, want 0", got)
+	}
+
+	// Switching back to work restores work's cached groups immediately!
+	s.mu.Lock()
+	if !s.syncAgySlotLocked("work", dirs["work"]) {
+		t.Fatal("expected switch personal -> work")
+	}
+	if len(s.agyGroups) != 2 || s.agyGroups[0].Group != "gemini" || s.agyGroups[0].Windows[0].Percent != 20 {
+		t.Fatalf("work groups not restored on return: %+v", s.agyGroups)
+	}
+	// Switching back to default restores default's cached groups immediately!
+	if !s.syncAgySlotLocked(wscred.DefaultAccountSlotID, "") {
+		t.Fatal("expected switch work -> default")
+	}
+	if len(s.agyGroups) != 1 || s.agyGroups[0].Windows[0].Percent != 100 {
+		t.Fatalf("default groups not restored on return: %+v", s.agyGroups)
+	}
+	s.agyBilledLatch = map[string]bool{"work": true, "personal": true}
+	s.mu.Unlock()
+
+	// Removing "work" slot and calling invalidateSlots prunes its cached groups & latch.
+	if err := s.accountSlots.RemoveSlot("agy", "work"); err != nil {
+		t.Fatal(err)
+	}
+	s.invalidateSlots()
+	s.mu.Lock()
+	if _, exists := s.agySlotGroups["work"]; exists {
+		t.Fatal("removed agy slot groups were not pruned by invalidateSlots")
+	}
+	if s.agyBilledLatch["work"] {
+		t.Fatal("removed agy slot billed latch was not pruned by invalidateSlots")
+	}
+	if _, exists := s.agySlotGroups[wscred.DefaultAccountSlotID]; !exists {
+		t.Fatal("default agy slot groups must be retained after pruning another slot")
+	}
+	s.mu.Unlock()
+}

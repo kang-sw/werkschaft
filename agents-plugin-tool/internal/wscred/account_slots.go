@@ -102,7 +102,37 @@ func DefaultSlotDir(cacheHome, harness, slotID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(root, harness, slotID), nil
+	return StripWindowsExtendedPrefix(filepath.Join(root, harness, slotID)), nil
+}
+
+// StripWindowsExtendedPrefix removes a Windows extended-length path prefix
+// (`\\?\C:\...` -> `C:\...`, `\\?\UNC\server\share` -> `\\server\share`) when
+// the resulting path fits below the 248-character Windows directory limit.
+// Long paths (>= 248 chars) and non-extended paths are returned unchanged.
+func StripWindowsExtendedPrefix(path string) string {
+	p := strings.TrimSpace(path)
+	if len(p) < 4 || !strings.HasPrefix(p, `\\?\`) {
+		return p
+	}
+	rest := p[4:]
+	if len(rest) >= 4 && strings.EqualFold(rest[:4], `UNC\`) {
+		tail := rest[4:]
+		if tail == "" {
+			return p
+		}
+		stripped := `\\` + tail
+		if len(stripped) < 248 {
+			return stripped
+		}
+		return p
+	}
+	if len(rest) >= 2 && ((rest[0] >= 'A' && rest[0] <= 'Z') || (rest[0] >= 'a' && rest[0] <= 'z')) && rest[1] == ':' &&
+		(len(rest) == 2 || rest[2] == '\\' || rest[2] == '/') {
+		if len(rest) < 248 {
+			return rest
+		}
+	}
+	return p
 }
 
 // CreateManagedSlotDir allocates <cacheRoot>/dashboard/slots/<harness>/<slotID>
@@ -112,6 +142,7 @@ func CreateManagedSlotDir(cacheHome, harness, slotID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	dir = StripWindowsExtendedPrefix(dir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -204,16 +235,16 @@ func ResolveHarnessHome(opts HarnessHomeOptions) string {
 		return ""
 	}
 	if dir := strings.TrimSpace(opts.SlotConfigDir); dir != "" {
-		return filepath.Clean(dir)
+		return StripWindowsExtendedPrefix(filepath.Clean(StripWindowsExtendedPrefix(dir)))
 	}
-	explicitHome := strings.TrimSpace(opts.ExplicitHome)
+	explicitHome := StripWindowsExtendedPrefix(strings.TrimSpace(opts.ExplicitHome))
 	if explicitHome == "" {
 		getenv := opts.Getenv
 		if getenv == nil {
 			getenv = os.Getenv
 		}
 		if envDir := strings.TrimSpace(getenv(envKey)); envDir != "" {
-			return filepath.Clean(envDir)
+			return StripWindowsExtendedPrefix(filepath.Clean(StripWindowsExtendedPrefix(envDir)))
 		}
 		homeFn := opts.UserHomeDir
 		if homeFn == nil {
@@ -223,9 +254,9 @@ func ResolveHarnessHome(opts HarnessHomeOptions) string {
 		if err != nil || strings.TrimSpace(home) == "" {
 			return ""
 		}
-		return filepath.Join(filepath.Clean(home), subdir)
+		return StripWindowsExtendedPrefix(filepath.Join(filepath.Clean(StripWindowsExtendedPrefix(home)), subdir))
 	}
-	return filepath.Join(filepath.Clean(explicitHome), subdir)
+	return StripWindowsExtendedPrefix(filepath.Join(filepath.Clean(explicitHome), subdir))
 }
 
 // ResolveHarnessHomeFromRegistry resolves the config home for (harness, slotID).
@@ -360,6 +391,11 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 			var slots []AccountSlot
 			if err := json.Unmarshal(value, &slots); err != nil {
 				return accountSlotsDocument{}, errInvalidFile
+			}
+			for i := range slots {
+				if slots[i].ConfigDir != "" {
+					slots[i].ConfigDir = StripWindowsExtendedPrefix(slots[i].ConfigDir)
+				}
 			}
 			doc.slots = slots
 		default:
@@ -504,8 +540,8 @@ func (r *AccountSlotRegistry) syncDenyDirsLocked() {
 	}
 	var dirs []string
 	for _, slot := range r.doc.slots {
-		if d := strings.TrimSpace(slot.ConfigDir); d != "" {
-			dirs = append(dirs, filepath.Clean(d))
+		if d := StripWindowsExtendedPrefix(strings.TrimSpace(slot.ConfigDir)); d != "" {
+			dirs = append(dirs, StripWindowsExtendedPrefix(filepath.Clean(d)))
 		}
 	}
 	updateRegisteredSlotDirs(r, dirs)
@@ -666,8 +702,8 @@ func (r *AccountSlotRegistry) ConfigDirs() []string {
 	_ = r.loadLocked(false)
 	var out []string
 	for _, slot := range r.doc.slots {
-		if d := strings.TrimSpace(slot.ConfigDir); d != "" {
-			out = append(out, filepath.Clean(d))
+		if d := StripWindowsExtendedPrefix(strings.TrimSpace(slot.ConfigDir)); d != "" {
+			out = append(out, StripWindowsExtendedPrefix(filepath.Clean(d)))
 		}
 	}
 	return out
@@ -678,7 +714,7 @@ func (r *AccountSlotRegistry) AddSlot(slot AccountSlot) (AccountSlot, error) {
 	slot.Harness = strings.TrimSpace(slot.Harness)
 	slot.ID = strings.TrimSpace(slot.ID)
 	slot.Label = strings.TrimSpace(slot.Label)
-	slot.ConfigDir = strings.TrimSpace(slot.ConfigDir)
+	slot.ConfigDir = StripWindowsExtendedPrefix(strings.TrimSpace(slot.ConfigDir))
 	if !SupportedSlotHarness(slot.Harness) {
 		return AccountSlot{}, fmt.Errorf("%w: unsupported harness %q", ErrInvalidAccountSlot, slot.Harness)
 	}
@@ -688,7 +724,7 @@ func (r *AccountSlotRegistry) AddSlot(slot AccountSlot) (AccountSlot, error) {
 	if slot.ConfigDir == "" || !filepath.IsAbs(slot.ConfigDir) {
 		return AccountSlot{}, fmt.Errorf("%w: config_dir must be an absolute path", ErrInvalidAccountSlot)
 	}
-	slot.ConfigDir = filepath.Clean(slot.ConfigDir)
+	slot.ConfigDir = StripWindowsExtendedPrefix(filepath.Clean(slot.ConfigDir))
 	if utf8.RuneCountInString(slot.Label) > maxAccountSlotLabelRunes {
 		return AccountSlot{}, fmt.Errorf("%w: label exceeds %d characters", ErrInvalidAccountSlot, maxAccountSlotLabelRunes)
 	}

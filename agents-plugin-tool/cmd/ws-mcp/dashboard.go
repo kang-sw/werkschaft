@@ -107,6 +107,13 @@ func dashboardCommand(args []string) {
 		}
 		return 0
 	}
+	var quotaResetAtForSlot atomic.Pointer[func(backend, slotID, model string) int64]
+	callQuotaResetAtForSlot := func(backend, slotID, model string) int64 {
+		if fn := quotaResetAtForSlot.Load(); fn != nil && *fn != nil {
+			return (*fn)(backend, slotID, model)
+		}
+		return 0
+	}
 	var onHired atomic.Pointer[func(replyID, requestID, label string)]
 	callOnHired := func(replyID, requestID, label string) {
 		if fn := onHired.Load(); fn != nil && *fn != nil {
@@ -169,7 +176,7 @@ func dashboardCommand(args []string) {
 		accountSlots = wscred.NewAccountSlotRegistry(slotsPath)
 	}
 	piRuntime := wspiruntime.NewManager(wspiruntime.Options{})
-	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callOnHired, callWerkUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
+	agents := newAgentRunnerWithHooks(dir, logw, trackerChanged.call, agyActivity.call, callQuotaResetAt, callQuotaResetAtForSlot, callOnHired, callWerkUsage, companionHooks, holders, boards, labels.label, credentials, accountSlots, piRuntime)
 	// The hosted exec jobs bind after the runner starts (openHostedExec):
 	// until then no held report is released and no session sleeps.
 	agents.ExpectExecJobs()
@@ -357,6 +364,8 @@ func dashboardCommand(args []string) {
 	agyActivity.set(daemon.AgyActivity)
 	quotaFn := daemon.QuotaResetAt
 	quotaResetAt.Store(&quotaFn)
+	quotaSlotFn := daemon.QuotaResetAtForSlot
+	quotaResetAtForSlot.Store(&quotaSlotFn)
 	werkUsageFn := daemon.RecordWerkUsage
 	werkUsage.Store(&werkUsageFn)
 	host.live.Store(daemon)
@@ -668,10 +677,10 @@ type companionRunnerHooks struct {
 }
 
 func newAgentRunnerWithHired(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry) *wsagent.Runner {
-	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, onHired, onWerkUsage, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
+	return newAgentRunnerWithHooks(dir, logw, trackerChanged, agyActivity, quotaResetAt, nil, onHired, onWerkUsage, companionRunnerHooks{}, holders, boards, labels, credentials, accountSlots, nil)
 }
 
-func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
+func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActivity func(), quotaResetAt func(backend, model string) int64, quotaResetAtForSlot func(backend, slotID, model string) int64, onHired func(replyID, requestID, label string), onWerkUsage func(wsdashboard.WerkUsageDelta), companion companionRunnerHooks, holders *wsholder.Manager, boards *mcp.WhiteboardStores, labels mcp.MailLabelFunc, credentials *wscred.Store, accountSlots *wscred.AccountSlotRegistry, piRuntime *wspiruntime.Manager) *wsagent.Runner {
 	modelWaitSeconds := wsagent.DefaultAgyModelWaitTimeoutSeconds
 	modelWaitRetries := wsagent.DefaultAgyModelWaitRetries
 	if name, _, err := wsagent.ResolveHostedPackage(); err == nil && name == "wsflow" {
@@ -735,6 +744,7 @@ func newAgentRunnerWithHooks(dir string, logw io.Writer, trackerChanged, agyActi
 		TrackerChanged:      trackerChanged,
 		AgyActivity:         agyActivity,
 		QuotaResetAt:        quotaResetAt,
+		QuotaResetAtForSlot: quotaResetAtForSlot,
 		WhiteboardRevision:  boards.Revision,
 		OnHired:             onHired,
 		OnCompanionTurnEnd:  companion.onTurnEnd,

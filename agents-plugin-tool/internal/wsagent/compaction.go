@@ -789,7 +789,7 @@ func (c *conv) compactIdle() bool {
 	}
 	if c.accountSlotBoundaryPending {
 		c.accountSlotBoundaryPending = false
-		if c.hasPendingAccountSlot() && !c.r.durableProcess(c.rec.Backend) {
+		if !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact_boundary") != "" {
 			if !c.rec.Lead && !c.compactResume {
 				if err := c.retireAndCommitPendingSlot(); err != nil {
 					c.setStatus(func() { c.lastErr = "account slot switch: " + err.Error() })
@@ -820,7 +820,7 @@ func (c *conv) compactIdle() bool {
 			}
 			defer release()
 		}
-		pendingAccountSwitch := !c.r.durableProcess(c.rec.Backend) && c.hasPendingAccountSlot()
+		pendingAccountSwitch := !c.r.durableProcess(c.rec.Backend) && c.authenticatedPendingAccountSlot("compact") != ""
 		if c.proc == nil && !pendingAccountSwitch {
 			c.compactPending = nil
 			if !c.rec.Lead && c.rec.PendingCompaction != nil {
@@ -878,7 +878,7 @@ func (c *conv) compactIdle() bool {
 		}
 		c.compactOrigin = trigger
 		_, acceptsSummary := c.proc.(leadSummaryCompactor)
-		if req.lead != nil && !acceptsSummary {
+		if req.lead != nil && (!acceptsSummary || pendingAccountSwitch) {
 			rotated, err := c.rotateExternalSession(req, trigger)
 			if checkout, ok := releasedInput(err); ok {
 				req.err = err
@@ -1310,7 +1310,11 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		fresh.SessionID, fresh.SessionFile = "", ""
 		pendingSlot := ""
 		if req.target == nil {
-			pendingSlot = c.pendingAccountSlot()
+			if req.triggerPath == "account_slot_2b" {
+				pendingSlot = c.pendingAccountSlot()
+			} else {
+				pendingSlot = c.authenticatedPendingAccountSlot("rotate")
+			}
 			if pendingSlot != "" {
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
 				fresh.PendingAccountSlotID = ""

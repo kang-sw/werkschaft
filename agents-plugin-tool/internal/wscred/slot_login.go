@@ -55,7 +55,8 @@ func SlotLoginModes(harness string) []SlotLoginMode {
 // CreateManagedSlotDirUnder allocates <baseDir>/slots/<harness>/<slotID> with
 // owner-only permissions (0700 on POSIX, protected User-SID DACL on Windows).
 func CreateManagedSlotDirUnder(baseDir, harness, slotID string) (string, error) {
-	if strings.TrimSpace(baseDir) == "" {
+	baseDir = StripWindowsExtendedPrefix(strings.TrimSpace(baseDir))
+	if baseDir == "" {
 		return CreateManagedSlotDir("", harness, slotID)
 	}
 	if !SupportedSlotHarness(harness) {
@@ -64,7 +65,7 @@ func CreateManagedSlotDirUnder(baseDir, harness, slotID string) (string, error) 
 	if !ValidAccountSlotID(slotID) || slotID == DefaultAccountSlotID {
 		return "", fmt.Errorf("%w: invalid slot id %q", ErrInvalidAccountSlot, slotID)
 	}
-	dir := filepath.Join(filepath.Clean(baseDir), slotsDirName, harness, slotID)
+	dir := StripWindowsExtendedPrefix(filepath.Join(filepath.Clean(baseDir), slotsDirName, harness, slotID))
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -86,7 +87,7 @@ var tempSlotDirs = struct {
 // RegisterTempSlotDir adds dir to the in-memory deny set until the returned
 // release function is called.
 func RegisterTempSlotDir(dir string) func() {
-	clean := filepath.Clean(strings.TrimSpace(dir))
+	clean := StripWindowsExtendedPrefix(filepath.Clean(StripWindowsExtendedPrefix(strings.TrimSpace(dir))))
 	if clean == "" || clean == "." {
 		return func() {}
 	}
