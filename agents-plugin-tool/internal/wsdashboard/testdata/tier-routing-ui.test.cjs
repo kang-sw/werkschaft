@@ -267,7 +267,7 @@ function buildView(routing, scope = 'global', callerHarness = 'claude') {
     };
   }
   const bundles = Object.entries((routing && routing.bundles) || {}).map(([name, b]) => ({
-    name, harness: b.harness, model: b.model, effort: b.effort || '', inbound: [], route: { token: name, harness: b.harness, model: b.model }
+    name, ...b, inbound: [], route: { token: name, harness: b.harness, model: b.model }
   }));
 
   function resolve(name, size) {
@@ -392,7 +392,12 @@ async function mountEditor({ table = enTable, scope = 'global', editable = true,
         }
         const h = u.searchParams.get('harness') || 'claude';
         const stored = sc === 'project' ? (storedProject || storedGlobal) : storedGlobal;
-        return { ok: true, status: 200, json: async () => buildView(stored, sc, h) };
+        const v = buildView(stored, sc, h);
+        if (sc === 'project' && !storedProject) {
+          v.stored = undefined;
+          v.inherits = true;
+        }
+        return { ok: true, status: 200, json: async () => v };
       }
       if (url === '/api/config/tier-routing/preview') {
         const body = JSON.parse(opts.body);
@@ -716,4 +721,25 @@ test('node hover patches classes without rebuilding cards or measuring layout', 
   assert.ok(caller.classList.contains('lit'), 'outgoing terminal stays lit');
   assert.equal(card.querySelector('[data-node="ticket-impl"]'), role);
   assert.equal(card.querySelector('[data-node="implement"]'), group);
+});
+
+test('Project pointers can pin a Global bundle without copying its definition', async () => {
+  const { card, previews } = await mountEditor({
+    scope: 'project',
+    storedGlobal: { bundles: { 'cost-saver': { slots: { small: { harness: 'claude', model: 'haiku' } } } } }
+  });
+  const matrix = card.querySelector('[data-bundle-matrix="global"]');
+  assert.ok(matrix.textContent.includes('Read-only'));
+  assert.equal(matrix.querySelectorAll('.bm-cell.is-sink').length, 3);
+  assert.ok(card.querySelector('[data-id="h:pi-rpc"]'));
+  selectNode(card, 'review');
+  const [target, size] = card.querySelectorAll('[data-tier-inspector] .prow select');
+  target.value = 'bundle:cost-saver';
+  target.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(size.disabled, false);
+  assert.equal(previews.at(-1).value.nodes.review['*'], 'cost-saver:*');
+  assert.equal(previews.at(-1).value.bundles, undefined);
+  size.value = 'large';
+  size.dispatchEvent({ type: 'change', bubbles: true });
+  assert.equal(previews.at(-1).value.nodes.review['*'], 'cost-saver:large');
 });

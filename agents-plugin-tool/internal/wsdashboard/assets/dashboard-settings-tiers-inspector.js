@@ -11,7 +11,7 @@
   const M = window.WsTierModel;
   const G = window.WsTierGraph;
   const tr = (...args) => window.wsT(...args);
-  const el = G.el, btn = G.btn;
+  const el = G.el, btn = G.btn, matrixText = G.matrixText;
   const RETIRED = "pi";
 
   function option(value, text) {
@@ -20,11 +20,6 @@
     return node;
   }
   function retiredLabel() { return RETIRED + " (" + tr("js.settings.tier_routing.retired_pi") + ")"; }
-  function field(label, control) {
-    const wrap = el("label", "field");
-    wrap.append(el("span", "flbl", label), control);
-    return wrap;
-  }
   function slug(host, name) {
     const view = host.S.view;
     if (!M.SLUG.test(name)) return tr("js.settings.tier_routing.name.hint");
@@ -38,7 +33,7 @@
   function pointerRow(host, node, selector, primary) {
     const view = host.S.view;
     const current = node.pointers[selector] !== undefined ? node.pointers[selector] : (selector === "*" ? "" : null);
-    const d = current === null ? { kind: "inherit", name: "", size: "*" } : M.decode(current);
+    const d = current === null ? { kind: "inherit", name: "", size: "*" } : M.decode(current, view);
     const row = el("div", "prow");
     const target = el("select", "sel mono");
     target.setAttribute("aria-label", tr("js.settings.tier_routing.target") + " " + M.sh(selector));
@@ -83,8 +78,9 @@
     target.value = want;
     size.value = d.size ? d.size : "*";
     function sync() {
-      const kind = target.value.split(":")[0];
-      size.disabled = kind === "none" || kind === "inherit" || kind === "bundle";
+      const [kind, name] = target.value.split(":");
+      const bundle = kind === "bundle" && M.findBundle(view, name);
+      size.disabled = kind === "none" || kind === "inherit" || (kind === "bundle" && !bundle?.slots);
     }
     sync();
     function commit() {
@@ -98,13 +94,19 @@
         host.edit(editLabel, function (r) { M.clearSel(r, node.name, selector); });
       } else if (kind === "none") host.edit(tr("js.settings.tier_routing.edit.pointer", label, tr("js.settings.tier_routing.chip.caller")), function (r) { M.setPtr(r, node.name, selector, ""); });
       else {
-        const pointer = M.encode({ kind: kind, name: name, size: size.value });
+        const pointer = M.encode({ kind: kind, name: name, size: kind === "bundle" && size.disabled ? "" : size.value });
         host.edit(tr("js.settings.tier_routing.edit.pointer", label, pointer), function (r) { M.setPtr(r, node.name, selector, pointer); });
       }
     }
-    target.addEventListener("change", commit);
+    target.addEventListener("change", function () { if (size.disabled) size.value = "*"; commit(); });
     size.addEventListener("change", commit);
     row.append(target, size);
+    const edge = node.edges.find(function (e) { return e.selector === selector && e.dangling; });
+    if (edge) {
+      row.classList.add("tr-dangling");
+      target.title = matrixText("dangling", edge.target || edge.to);
+      target.setAttribute("aria-invalid", "true");
+    }
     return row;
   }
 
@@ -174,117 +176,267 @@
     box.append(foot);
   }
 
-  function bundlePanel(host, box, head, close, isNew) {
-    const S = host.S, view = S.view;
-    const bundle = isNew ? S.bundleDraft : M.findBundle(view, S.selected.name);
-    if (!bundle) return;
-    const cb = window.WsSettingsCombobox || null;
-    head.append(el("b", "iname", isNew ? tr("js.settings.tier_routing.modal.new_bundle") : tr("js.settings.tier_routing.modal.bundle", bundle.name)),
-      el("span", "tag bundle", tr("js.settings.tier_routing.kind.bundle")), el("span", "sp"), close);
-    box.append(head);
-    const body = el("div", "insp-body");
-    const name = el("input", "inp mono");
-    name.type = "text";
-    name.value = bundle.name;
-    name.disabled = !isNew;
-    name.setAttribute("aria-label", tr("js.settings.tier_routing.name"));
+  function slotFields(slot, size, readOnly, update) {
+    const cb = window.WsSettingsCombobox;
     const harness = el("select", "sel mono tr-bundle-harness");
-    M.PALETTE.concat(view.harnesses.filter(function (h) { return M.PALETTE.indexOf(h) < 0; }), bundle.harness === RETIRED ? [RETIRED] : [])
-      .filter(function (h, i, all) { return all.indexOf(h) === i; })
-      .forEach(function (h) { harness.append(option(h, h === RETIRED ? retiredLabel() : h)); });
-    harness.value = bundle.harness;
-    harness.setAttribute("aria-label", tr("js.settings.tier_routing.harness"));
-    let previous = harness.value;
     const provider = el("select", "sel mono tr-bundle-provider");
-    provider.setAttribute("aria-label", tr("js.settings.tier_routing.provider"));
-    function ensureProvider(value) {
-      if (value && !Array.from(provider.options).some(function (o) { return o.value === value; })) provider.append(option(value, value));
-    }
-    function providers(selected) {
-      const current = selected !== undefined ? selected : provider.value;
-      provider.replaceChildren(option("", tr("js.settings.tier_routing.provider.default")));
-      (cb && cb.providerOptions ? cb.providerOptions("werk") : ["openrouter", "openai"]).forEach(function (p) { provider.append(option(p, p)); });
-      ensureProvider(current);
-      provider.value = current || "";
-    }
-    providers(harness.value === "werk" ? (bundle.provider || "") : "");
-    const providerField = field(tr("js.settings.tier_routing.provider"), provider);
-    providerField.hidden = harness.value !== "werk";
+    const effort = el("select", "sel mono tr-bundle-effort");
     const model = el("input", "inp mono tr-bundle-model");
-    model.type = "text";
-    model.value = harness.value === "werk" && cb ? cb.modelKey(bundle.model, bundle.provider) : bundle.model;
-    model.setAttribute("aria-label", tr("js.settings.tier_routing.model"));
-    const effort = el("input", "inp mono tr-bundle-effort");
-    effort.type = "text";
-    effort.value = bundle.effort || "";
-    effort.setAttribute("aria-label", tr("js.settings.tier_routing.effort"));
-    const modelCtl = cb ? cb.attach(model, { getOptions: function () { return cb.modelOptions(harness.value); } }) : null;
-    const effortCtl = cb ? cb.attach(effort, { getOptions: function () { return cb.effortOptions(harness.value); } }) : null;
-    if (cb && cb.loadChoices) cb.loadChoices().then(function () { if (box.isConnected && harness.value === "werk") providers(provider.value); });
-    function value() {
-      let m = model.value.trim(), p = "";
-      if (harness.value === "werk") {
-        const picked = cb ? cb.modelSelection(m, provider.value) : { model: m, provider: provider.value };
-        m = picked.model;
-        p = picked.provider;
-      }
-      const v = { harness: harness.value, model: m };
-      if (p) v.provider = p;
-      if (effort.value.trim()) v.effort = effort.value.trim();
-      return v;
+    const modelCell = el("div", "bm-model-cell");
+    const label = (key) => tr("js.settings.tier_routing." + key) + (size ? " " + M.sh(size) : "");
+    [[harness, "harness"], [provider, "provider"], [effort, "effort"], [model, "model"]].forEach(function ([control, key]) {
+      control.setAttribute("aria-label", label(key));
+      control.disabled = readOnly;
+    });
+    M.PALETTE.concat(slot.harness === RETIRED ? [RETIRED] : []).forEach(function (h) {
+      harness.append(option(h, h === RETIRED ? retiredLabel() : h));
+    });
+    harness.value = slot.harness;
+    model.value = harness.value === "werk" && cb ? cb.modelKey(slot.model, slot.provider) : slot.model;
+    function choices(select, values, selected, defaultLabel) {
+      select.replaceChildren(option("", defaultLabel));
+      Array.from(new Set(values.concat(selected ? [selected] : []))).forEach(function (value) {
+        select.append(option(value, value));
+      });
+      select.value = selected || "";
     }
-    model.addEventListener("input", function () {
-      if (harness.value !== "werk" || !cb) return;
-      const picked = cb.modelSelection(model.value.trim(), "");
-      if (picked.provider) { ensureProvider(picked.provider); provider.value = picked.provider; }
+    function sync(p, e) {
+      provider.hidden = harness.value !== "werk";
+      choices(provider, cb ? cb.providerOptions("werk") : [], p, tr("js.settings.tier_routing.provider.default"));
+      choices(effort, cb ? cb.effortOptions(harness.value).map(function (v) { return v.id; }) : [], e, "—");
+    }
+    sync(slot.provider, slot.effort);
+    const modelCtl = cb && !readOnly ? cb.attach(model, { getOptions: function () {
+      return cb.modelOptions(harness.value).filter(function (opt) {
+        return harness.value !== "werk" || !provider.value || cb.modelSelection(opt.id, "").provider === provider.value;
+      });
+    } }) : null;
+    modelCell.append(provider, modelCtl ? modelCtl.node : model);
+    if (cb && !readOnly) cb.loadChoices().then(function () {
+      if (harness.isConnected) sync(provider.value, effort.value);
     });
+    function commit() {
+      const typed = model.value.trim();
+      if (!typed) return;
+      const picked = harness.value === "werk" && cb ? cb.modelSelection(typed, provider.value) : { model: typed, provider: "" };
+      if (!picked.model) return;
+      const value = { harness: harness.value, model: picked.model };
+      if (picked.provider) value.provider = picked.provider;
+      if (effort.value) value.effort = effort.value;
+      update(value);
+    }
+    model.addEventListener("change", commit);
+    effort.addEventListener("change", commit);
     provider.addEventListener("change", function () {
-      if (harness.value !== "werk" || !cb) return;
-      const bare = cb.modelSelection(model.value.trim(), "").model;
-      if (bare) model.value = cb.modelKey(bare, provider.value);
-    });
-    harness.addEventListener("change", function () {
-      providerField.hidden = harness.value !== "werk";
-      if (harness.value === "werk") providers(provider.value);
-      else {
-        if (previous === "werk" && cb) model.value = cb.modelSelection(model.value.trim(), "").model;
-        provider.value = "";
-      }
-      previous = harness.value;
+      if (cb && model.value.trim()) model.value = cb.modelKey(cb.modelSelection(model.value.trim(), "").model, provider.value);
       if (modelCtl) modelCtl.refresh();
-      if (effortCtl) effortCtl.refresh();
+      commit();
     });
+    let previous = harness.value;
+    harness.addEventListener("change", function () {
+      if (previous === "werk" && cb) model.value = cb.modelSelection(model.value.trim(), "").model;
+      previous = harness.value;
+      sync("", "");
+      if (modelCtl) modelCtl.refresh();
+      commit();
+    });
+    return [harness, modelCell, effort];
+  }
+
+  function slotRow(size, slot, fallback, readOnly, canClear, update) {
+    const row = el("tr", "bm-slot");
+    row.dataset.bundleSlot = size || "*";
+    const tier = el("th", "mono", M.sh(size || "*"));
+    tier.scope = "row";
+    row.append(tier);
+    const action = el("td", "bm-slot-action");
+    function active(value) {
+      row.replaceChildren(tier);
+      slotFields(value, size, readOnly, function (updated) { slot = updated; update(updated); }).forEach(function (control) {
+        const td = el("td");
+        td.append(control);
+        row.append(td);
+      });
+      action.replaceChildren();
+      if (size && !readOnly) {
+        const reset = btn("x", "×", function () {
+          if (slot) update(null);
+          slot = null;
+          unset();
+        }, matrixText("reset", M.sh(size)));
+        reset.disabled = Boolean(slot) && !canClear;
+        action.append(reset);
+      }
+      row.append(action);
+    }
+    function unset() {
+      const sink = el("td", "is-sink mono", matrixText("caller_default", size));
+      sink.colSpan = 3;
+      action.replaceChildren();
+      if (!readOnly) action.append(btn("btn ghost", matrixText("assign"), function () {
+        active({ harness: fallback, model: "" });
+        row.querySelector(".tr-bundle-model").focus();
+      }));
+      row.replaceChildren(tier, sink, action);
+    }
+    if (slot) active(slot); else unset();
+    return row;
+  }
+
+  function bundlePanel(host, box, head, close, isNew) {
+    const S = host.S, view = S.view, selected = S.selected;
+    const legacyProject = Boolean(selected.legacy);
+    const bundle = isNew ? S.bundleDraft : legacyProject ? M.findBundle(view, selected.name) : M.findGlobalBundle(view, selected.name);
+    if (!bundle) return;
+    box.setAttribute("aria-label", isNew ? tr("js.settings.tier_routing.kind.bundle") : tr("js.settings.tier_routing.modal.bundle", bundle.name));
+    const readOnly = !host.editable || S.scope === "project" || bundle.read_only;
+    const multi = Boolean(bundle.slots);
+    head.append(el("b", "mono iname", isNew ? tr("js.settings.tier_routing.modal.new_bundle") : bundle.name),
+      el("span", "tag " + (multi ? "bundle" : "mine"), matrixText(multi ? "multi" : "legacy")), el("span", "sp"));
+    if (S.scope === "project" && !legacyProject && host.canEditGlobal) {
+      const jump = btn("btn ghost", matrixText("edit_global"), function () { host.editGlobal(bundle.name); });
+      jump.classList.add("bm-jump");
+      head.append(jump);
+    }
+    head.append(close);
+    box.append(head);
+
+    const body = el("div", "insp-body");
     const err = el("p", "ierr");
     err.hidden = true;
     err.setAttribute("role", "alert");
     function fail(text) { err.textContent = text; err.hidden = !text; }
-    if (isNew) body.append(field(tr("js.settings.tier_routing.name"), name));
-    body.append(field(tr("js.settings.tier_routing.harness"), harness), providerField,
-      field(tr("js.settings.tier_routing.model"), modelCtl ? modelCtl.node : model),
-      field(tr("js.settings.tier_routing.effort"), effortCtl ? effortCtl.node : effort), err);
-    if (!isNew && bundle.inbound.length) body.append(el("p", "hint tr-inbound", tr("js.settings.tier_routing.inbound", M.refsText(bundle.inbound))));
-    if (!isNew) {
-      const trace = el("div", "itrace");
-      trace.append(el("b", "", tr("js.settings.tier_routing.live_trace", view.harness)), G.routeChips(bundle.route, ""));
-      body.append(trace);
+    const meta = el("div", "bm-meta-bar");
+    const name = el("input", "inp mono");
+    name.value = bundle.name;
+    name.disabled = readOnly;
+    name.setAttribute("aria-label", tr("js.settings.tier_routing.name"));
+    name.addEventListener("input", function () { if (isNew) bundle.name = name.value; });
+    meta.append(name);
+    if (!readOnly && !isNew) {
+      const rename = btn("btn ghost", matrixText("rename"), function () {
+        const next = name.value.trim();
+        if (next === bundle.name) return;
+        const why = slug(host, next);
+        if (why) { fail(why); return; }
+        host.renameBundle(bundle.name, next);
+      });
+      meta.append(rename);
     }
+    function store(value, rebuild) {
+      if (isNew) {
+        if (rebuild) {
+          S.bundleDraft = Object.assign({ name: name.value }, value);
+          host.select(selected);
+        } else {
+          Object.assign(bundle, value);
+          renderPreview();
+        }
+      } else {
+        host.edit(tr("js.settings.tier_routing.edit.edit_bundle", bundle.name), function (routing) {
+          routing.bundles = routing.bundles || {};
+          routing.bundles[bundle.name] = typeof value === "function" ? value(routing.bundles[bundle.name]) : value;
+        });
+      }
+    }
+    function singleSlot() {
+      const { harness, model, provider, effort } = bundle;
+      const value = { harness: harness || view.harness, model: model || "" };
+      if (provider) value.provider = provider;
+      if (effort) value.effort = effort;
+      return value;
+    }
+    if (!readOnly) {
+      const modes = el("div", "seg bm-mode");
+      [true, false].forEach(function (nextMulti) {
+        const mode = btn(nextMulti === multi ? "on" : "", matrixText(nextMulti ? "multi" : "legacy"), function () {
+          if (nextMulti === multi) return;
+          if (nextMulti) {
+            const slot = singleSlot();
+            store({ slots: slot.model ? { large: slot } : {} }, true);
+          } else store(bundle.slots.large || M.SIZES.map(function (size) { return bundle.slots[size]; }).find(Boolean) || { harness: view.harness, model: "" }, true);
+        });
+        mode.setAttribute("aria-pressed", String(nextMulti === multi));
+        modes.append(mode);
+      });
+      meta.append(modes);
+    } else meta.append(el("span", "tag", matrixText("read_only")));
+    body.append(meta);
+
+    const scroll = el("div", "bm-edit-wrap"), table = el("table", "bm-edit-tbl");
+    const thead = el("thead"), header = el("tr"), tbody = el("tbody");
+    [matrixText("tier"), tr("js.settings.tier_routing.harness"), tr("js.settings.tier_routing.model"),
+      tr("js.settings.tier_routing.effort"), matrixText("action")].forEach(function (text) {
+      const th = el("th", "", text);
+      th.scope = "col";
+      header.append(th);
+    });
+    thead.append(header);
+    const columns = el("colgroup");
+    ["bm-tier-col", "bm-harness-col", "", "bm-effort-col", "bm-action-col"].forEach(function (className) {
+      columns.append(el("col", className));
+    });
+    table.append(columns, thead, tbody);
+    (multi ? M.SIZES : [""]).forEach(function (size) {
+      tbody.append(slotRow(size, multi ? bundle.slots[size] : singleSlot(), view.harness, readOnly,
+        isNew || !multi || Object.keys(bundle.slots).length > 1, function (slot) {
+          if (!multi) { store(slot); return; }
+          function setSlot(current) {
+            const slots = Object.assign({}, current.slots);
+            if (slot) slots[size] = slot; else if (isNew || Object.keys(slots).length > 1) delete slots[size];
+            return { slots: slots };
+          }
+          store(isNew ? setSlot(bundle) : setSlot);
+        }));
+    });
+    scroll.append(table);
+    body.append(scroll, err);
+    const preview = el("div", "itrace bm-preview");
+    const previewCells = el("div", "bm-preview-strip");
+    preview.append(el("b", "", matrixText("preview")), previewCells);
+    function renderPreview() {
+      previewCells.replaceChildren();
+      M.SIZES.forEach(function (size) {
+        const slot = multi ? bundle.slots[size] : singleSlot();
+        const route = isNew ? (slot?.model ? slot : {}) : (bundle.routes || []).find(function (r) { return r.size === size; }) || bundle.route || {};
+        const sink = route.caller_sink || (multi && !slot);
+        const cell = el("div", "bm-preview-cell" + (sink ? " bm-preview-sink" : ""));
+        cell.append(el("b", "sz", M.sh(size)));
+        if (sink) {
+          const caller = el("span", "is-sink mono", "caller." + size);
+          caller.title = caller.textContent;
+          cell.append(caller);
+        }
+        if (route.harness) cell.append(G.slotChip(route));
+        const summary = route.error || route.binding_error || G.slotSummary(route);
+        if (summary) {
+          const result = el("span", "bm-cell-txt mono", summary);
+          result.title = summary;
+          cell.append(result);
+        }
+        previewCells.append(cell);
+      });
+    }
+    renderPreview();
+    body.append(preview);
+    const refs = bundle.inbound || [];
+    if (refs.length) body.append(el("p", "hint tr-inbound", tr("js.settings.tier_routing.inbound", M.refsText(refs))));
     box.append(body);
+
     const foot = el("div", "insp-foot");
     if (isNew) {
       foot.append(btn("btn pri tr-save", tr("js.settings.tier_routing.bundle.add"), function () {
         const nm = name.value.trim(), why = slug(host, nm);
         if (why) { fail(why); return; }
-        if (!model.value.trim()) { fail(tr("js.settings.tier_routing.bundle.model_required")); return; }
-        const v = value();
+        const value = multi ? { slots: bundle.slots } : singleSlot();
+        if (multi ? !Object.keys(value.slots).length : !value.model) { fail(tr("js.settings.tier_routing.bundle.model_required")); return; }
         S.bundleDraft = null;
         S.selected = { type: "bundle", name: nm };
-        host.edit(tr("js.settings.tier_routing.edit.add_bundle", nm), function (r) { r.bundles = r.bundles || {}; r.bundles[nm] = v; });
+        host.edit(tr("js.settings.tier_routing.edit.add_bundle", nm), function (r) { r.bundles = r.bundles || {}; r.bundles[nm] = value; });
       }));
-    } else {
-      function change() { host.edit(tr("js.settings.tier_routing.edit.edit_bundle", bundle.name), function (r) { r.bundles = r.bundles || {}; r.bundles[bundle.name] = value(); }); }
-      [harness, provider, model, effort].forEach(function (c) { c.addEventListener("change", change); });
-      foot.append(btn("btn danger tr-delete", tr("js.settings.tier_routing.delete"), function () {
-        if (bundle.inbound.length) { fail(tr("js.settings.tier_routing.refused_delete", M.refsText(bundle.inbound))); return; }
+    } else if (!readOnly || (host.editable && legacyProject && S.scope === "project")) {
+      foot.append(btn("btn danger tr-delete", matrixText("remove"), function () {
+        if (!legacyProject && (bundle.refs || refs.length)) { fail(tr("js.settings.tier_routing.refused_delete", M.refsText(refs))); return; }
         host.select(null);
         host.edit(tr("js.settings.tier_routing.edit.delete_bundle", bundle.name), function (r) { delete r.bundles[bundle.name]; });
       }));
@@ -303,7 +455,7 @@
       const node = M.findNode(S.view, S.selected.name);
       if (node) nodePanel(host, box, head, close, node);
     } else bundlePanel(host, box, head, close, S.selected.type === "newbundle");
-    if (!host.editable) box.querySelectorAll("select, input, button:not(.close)").forEach(function (c) { c.disabled = true; });
+    if (!host.editable) box.querySelectorAll("select, input, button:not(.close):not(.bm-jump)").forEach(function (c) { c.disabled = true; });
     return box;
   }
 

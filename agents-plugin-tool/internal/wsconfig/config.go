@@ -889,6 +889,24 @@ func updateConfigFileBeforeReplace(path string, mutate func(*Config) error, befo
 	return cfg, nil
 }
 
+func acquireConfigLock(lockPath string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
+		return nil, fmt.Errorf("create config lock dir: %w", err)
+	}
+	fl := flock.New(lockPath)
+	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
+	defer cancel()
+	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
+	if err != nil {
+		return nil, fmt.Errorf("acquire config lock: %w", err)
+	}
+	if !locked {
+		return nil, fmt.Errorf("timed out waiting for config file lock: %s", lockPath)
+	}
+	return func() { _ = fl.Unlock() }, nil
+
+}
+
 // rewriteLocked holds lockPath's flock across reading path, transform, and an
 // atomic temp-write + rename of transform's payload, so every writer of one
 // file serializes against every other while unlocked readers see the old or
@@ -899,20 +917,11 @@ func rewriteLocked(path, lockPath string, transform func(raw []byte, exists bool
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("create config dir: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0o755); err != nil {
-		return fmt.Errorf("create config lock dir: %w", err)
-	}
-	fl := flock.New(lockPath)
-	ctx, cancel := context.WithTimeout(context.Background(), lockTimeout)
-	defer cancel()
-	locked, err := fl.TryLockContext(ctx, 50*time.Millisecond)
+	unlock, err := acquireConfigLock(lockPath)
 	if err != nil {
-		return fmt.Errorf("acquire config lock: %w", err)
+		return err
 	}
-	if !locked {
-		return fmt.Errorf("timed out waiting for config file lock: %s", lockPath)
-	}
-	defer fl.Unlock() //nolint:errcheck
+	defer unlock()
 
 	raw, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {

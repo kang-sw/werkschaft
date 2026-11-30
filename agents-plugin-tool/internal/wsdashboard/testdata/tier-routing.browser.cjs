@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require(process.env.WS_PLAYWRIGHT_MODULE);
-const [login, shots] = process.argv.slice(2);
+const [login, shots, projectPath] = process.argv.slice(2);
 const shot = name => shots ? path.join(shots, name) : undefined;
 const SIZES = ['small', 'medium', 'large', 'xlarge'];
 // Objects from the page's realm compare by shape only through JSON.
@@ -79,7 +79,54 @@ const plain = value => JSON.parse(JSON.stringify(value));
       await settle(300);
     }
 
+    const matrix = card.locator('[data-bundle-matrix=global]');
+    const panel = card.locator('[data-tier-inspector]');
+    const bundle = name => matrix.locator('[data-bundle="' + name + '"]');
+    const matrixRow = name => matrix.locator('tbody tr:has([data-bundle="' + name + '"])');
+    const slot = size => panel.locator('[data-bundle-slot="' + size + '"]');
+    const closePanel = () => panel.locator('.close').click();
+    async function captureComparison(name) {
+      if (!shots) return;
+      const dialog = page.locator('#workflow-settings');
+      const height = await dialog.evaluate(el => {
+        const previous = el.style.height;
+        el.style.height = 'calc(100% - 32px)';
+        return previous;
+      });
+      const scrollTop = await card.evaluate(el => el.closest('.scontent').scrollTop);
+      try {
+        await card.evaluate(el => el.scrollIntoView({ block: 'start' }));
+        await card.screenshot({ path: shot(name) });
+      } finally {
+        await dialog.evaluate((el, previous) => { el.style.height = previous; }, height);
+        await card.evaluate((el, previous) => { el.closest('.scontent').scrollTop = previous; }, scrollTop);
+      }
+    }
+    await page.route('**/support/choices', route => route.fulfill({ json: { harnesses: [
+      { harness: 'claude', available: true, models: [{ id: 'haiku' }, { id: 'claude-sonnet-4-6' }, { id: 'opus' }], efforts: ['low', 'medium', 'high'] },
+      { harness: 'codex', available: true, models: [{ id: 'gpt-5.6-luna' }], efforts: ['medium'] }
+    ] } }));
     await openSettings();
+    assert.deepEqual(await matrix.locator('thead th').allTextContents(), ['Bundle', 'S', 'M', 'L', 'XL', 'Refs']);
+    assert.match(await matrixRow('cost-saver').locator('.is-sink').textContent(), /caller/i);
+    assert.equal(await matrixRow('opus-max').locator('td[colspan="4"]').count(), 1);
+    await captureComparison('global-matrix.png');
+    await bundle('cost-saver').click();
+    assert.deepEqual(await panel.locator('[data-bundle-slot]').evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), SIZES);
+    assert.equal(await panel.locator('.bm-preview-cell').count(), 4);
+    assert.equal(await panel.locator('.bm-preview-cell .is-sink').textContent(), 'caller.large');
+    assert.match(traceOf(await view('global'), 'budget-review', 'large'), /claude\.large \[caller_sink\]/);
+    await captureComparison('global-multi-editor.png');
+    await closePanel();
+    await bundle('opus-max').click();
+    assert.equal(await slot('*').locator('.tr-bundle-model').inputValue(), 'opus');
+    await captureComparison('global-legacy-editor.png');
+    await closePanel();
+    await matrix.locator('.addb').click();
+    assert.equal(await panel.locator('[data-bundle-slot]').count(), 4);
+    assert.equal(await panel.locator('[data-bundle-slot] .is-sink').count(), 4);
+    await captureComparison('global-new-editor.png');
+    await closePanel();
     await card.screenshot({ path: shot('global-light.png') });
 
     // 1. Layout: the cards are one line each and nothing overflows sideways,
@@ -106,7 +153,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(await card.locator('[data-id="h:pi"]').count(), 0, 'retired pi has no terminal');
     assert.equal(await card.locator('[data-tier-caller=pi]').count(), 0, 'retired pi is no caller');
     assert.equal(await card.locator('[data-tier-caller=pi-rpc]').count(), 1, 'pi-rpc stays a caller');
-    assert.equal(await card.locator('[data-id="h:pi-rpc"]').count(), 0, 'pi-rpc is caller-only without a stored route');
+    assert.equal(await card.locator('[data-id="h:pi-rpc"]').count(), 1, 'pi-rpc always appears in the palette');
     assert.equal(await card.locator('[data-node=lead-explore] .tag.mine').textContent(), 'custom group', 'custom L1 group is labelled custom group');
     assert.equal(await card.locator('[data-node=lead-explore] .tag.caller-pill').textContent(), '→ Caller', 'empty custom L1 group shows Caller pill');
     assert.equal(await card.locator('[data-node=review] .tag.caller-pill').count(), 0, 'pointed group omits Caller pill');
@@ -142,6 +189,30 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.equal(pv.inherits, true);
     assert.equal((await view('global')).project_override, undefined, 'no shadow notice without a project value');
     await card.screenshot({ path: shot('project-inherit-light.png') });
+    assert.equal(await matrix.locator('.addb').count(), 0);
+    await bundle('cost-saver').click();
+    assert.equal(await slot('small').locator('.tr-bundle-model').isDisabled(), true);
+    assert.equal(await slot('small').locator('.tr-bundle-harness').isDisabled(), true);
+    assert.equal(await panel.locator('.bm-mode, .tr-delete, .bm-slot-action button').count(), 0);
+    await captureComparison('project-read-only.png');
+    await panel.locator('.bm-jump').click();
+    await panel.locator('.bm-mode').waitFor();
+    assert.equal(await badge(), 'global');
+    const model = slot('small').locator('.tr-bundle-model');
+    const options = frame.locator('.scb-pop:visible .scb-opt-id');
+    await model.fill('clson46');
+    await options.first().waitFor();
+    assert.deepEqual(await options.allTextContents(), ['claude-sonnet-4-6']);
+    await model.press('ArrowDown');
+    await model.press('Enter');
+    await dirtyOn().waitFor();
+    await save();
+    assert.equal((await view('global')).stored.bundles['cost-saver'].slots.small.model, 'claude-sonnet-4-6');
+    await slot('small').locator('.bm-slot-action .x').click();
+    await panel.locator('.bm-preview-cell').first().locator('.is-sink').waitFor();
+    assert.equal(await panel.locator('.bm-preview-cell').first().locator('.is-sink').textContent(), 'caller.small');
+    await card.locator('.tr-discard').click();
+    await setScope('project');
     console.log('scope: global has no bare card; project inherits and shows it with the precedence chain');
 
     // 3. Silent copy-on-first-edit: one drag in the inheriting project
@@ -211,7 +282,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     assert.match(traceOf(v, 'explore', 'large'), /claude\.large/);
     assert.match(traceOf(v, 'review', 'large'), /claude\.medium/, 'a size chip pins the size');
     // Cycle: two custom groups, then g2 onto g1 after g1 onto g2; also test reserved tier name refusal & initial target select.
-    await card.locator('.tool-bar button', { hasText: '+ Group' }).click();
+    await card.locator('.tr-add-group').click();
     await card.locator('.grp-form input').fill('small');
     await card.locator('.grp-form input').press('Enter');
     await card.locator('.grp-form .grp-err').waitFor();
@@ -222,7 +293,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await settle(300);
     assert.equal(await card.locator('[data-node=grp-codex] .tag.caller-pill').count(), 0);
     for (const name of ['grp-a', 'grp-b']) {
-      await card.locator('.tool-bar button', { hasText: '+ Group' }).click();
+      await card.locator('.tr-add-group').click();
       await card.locator('.grp-form input').fill(name);
       await card.locator('.grp-form input').press('Enter');
       await settle(300);
@@ -292,10 +363,15 @@ const plain = value => JSON.parse(JSON.stringify(value));
       const res = await page.request.post(origin + path, { headers: { Origin: origin }, data });
       assert.equal(res.status(), 200, await res.text());
     };
-    await projectWrite('/api/config/set', {
-      nodes: { review: { '*': 'pi.*' }, 'pi-user': { '*': 'pi-bundle' } },
+    // Simulate configuration written by an older release before Project
+    // bundle creation was forbidden. Use the real backend for all UI saves.
+    fs.mkdirSync(path.dirname(projectPath), { recursive: true });
+    fs.writeFileSync(projectPath, JSON.stringify({ structured_overrides: { 'agent.tier_routing': {
+      nodes: { review: { '*': 'pi.*' }, 'pi-user': { '*': 'pi-bundle' },
+        'opus-max': { '*': 'claude.*' }, 'project-budget': { '*': 'cost-saver:*', medium: 'cost-saver:small' },
+        dangling: { '*': 'missing-bundle:small' } },
       bundles: { 'pi-bundle': { harness: 'pi', model: 'pi-model' } }
-    });
+    } } }));
     await page.evaluate(() => localStorage.setItem('ws.settings.tierCaller', 'pi'));
     await page.reload();
     await openSettings();
@@ -307,16 +383,20 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await setScope('project');
     assert.equal(await badge(), 'override');
     assert.equal(await card.locator('[data-id="h:pi"] [data-tier-retired=pi]').count(), 1, 'the stored pi route keeps its retired terminal');
-    assert.equal(await card.locator('[data-bundle=pi-bundle]').count(), 1, 'the stored pi bundle loads');
-    // A stored pi bundle keeps its labelled retired harness through an edit.
-    await card.locator('[data-bundle=pi-bundle]').click();
-    const bh = card.locator('.tr-bundle-harness');
-    await bh.waitFor();
+    assert.equal(await card.locator('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]').count(), 1, 'the stored pi bundle loads');
+    assert.match(await card.locator('[data-bundle-matrix=legacy]').textContent(), /legacy/i);
+    assert.match(await matrixRow('opus-max').locator('.tr-warning').textContent(), /shadow/i);
+    assert.match(await card.locator('[data-node=opus-max] .tr-warning').textContent(), /shadow/i);
+    await card.locator('[data-node=dangling]').click();
+    assert.match(await panel.locator('.tr-dangling select').first().getAttribute('title'), /missing-bundle/);
+    await card.locator('[data-node=project-budget]').click();
+    assert.equal(await panel.locator('[data-exception=medium] select').last().inputValue(), 'small');
+    await card.locator('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]').click();
+    const bh = panel.locator('.tr-bundle-harness');
     assert.equal(await bh.inputValue(), 'pi');
-    assert.match(await bh.locator('option[value=pi]').textContent(), /^pi \(.+\)$/, 'the retired harness is labelled');
-    await card.locator('.tr-bundle-effort').fill('high');
-    await card.locator('.tr-bundle-effort').dispatchEvent('change');
-    await settle(300);
+    assert.equal(await bh.isDisabled(), true);
+    assert.match(await bh.locator('option[value=pi]').textContent(), /^pi \(.+\)$/);
+    assert.equal(await panel.locator('.tr-delete').isEnabled(), true);
     // A stored pi pointer keeps its labelled retired option; other nodes never get one.
     await card.locator('[data-node=review]').click();
     const primary = card.locator('[data-tier-inspector] .prow select').first();
@@ -331,27 +411,64 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await save();
     proj = await view('project');
     assert.deepEqual(plain(proj.stored.nodes.review), { '*': 'pi.*', small: 'claude.*' }, 'the pi pointer survives an edit and save');
-    assert.deepEqual(plain(proj.stored.bundles['pi-bundle']), { harness: 'pi', model: 'pi-model', effort: 'high' }, 'the pi bundle survives an edit and save');
+    assert.deepEqual(plain(proj.stored.bundles['pi-bundle']), { harness: 'pi', model: 'pi-model' }, 'the legacy bundle survives a pointer save');
     assert.deepEqual(plain(proj.stored.nodes['pi-user']), { '*': 'pi-bundle' });
     assert.equal(await card.locator('[data-id="h:pi"] [data-tier-retired=pi]').count(), 1);
-    // A new bundle never offers pi, even with stored pi routes around.
-    await card.locator('.addb').click();
-    const nh = card.locator('.tr-bundle-harness');
-    await nh.waitFor();
-    assert.equal(await nh.locator('option[value=pi]').count(), 0, 'a new bundle does not offer pi');
-    assert.ok(await nh.locator('option').count() > 1);
-    await card.locator('[data-node=explore]').click();
-    console.log('pi: stale caller reset, no pi offered, stored pi route and bundle kept through edit and save');
+    // Rename commits immediately. Global references are rewritten and the
+    // loaded Project references remain visible as dangling pointers.
+    await setScope('global');
+    await bundle('cost-saver').click();
+    const globalBeforeRename = await view('global');
+    const concurrent = plain(globalBeforeRename.stored);
+    concurrent.bundles['opus-max'].effort = 'medium';
+    const otherWrite = await page.request.post(origin + '/api/config/set', {
+      headers: { Origin: origin },
+      data: { scope: 'global', key: 'agent.tier_routing', selectors: {}, revision: globalBeforeRename.revision, value: concurrent }
+    });
+    assert.equal(otherWrite.status(), 200, await otherWrite.text());
+    async function renameBudget() {
+      const reply = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
+      await panel.locator('.bm-meta-bar input').fill('budget-mix');
+      await panel.locator('.bm-meta-bar').getByRole('button', { name: 'Rename bundle', exact: true }).click();
+      return reply;
+    }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const refused = await renameBudget();
+      assert.equal(refused.status(), 409, await refused.text());
+      assert.equal(refused.request().postDataJSON().revision, globalBeforeRename.revision);
+      await card.locator('.note[role=alert]').waitFor();
+    }
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
+    await card.locator('.tr-discard').click();
+    await card.locator('.note[role=alert]').waitFor({ state: 'hidden' });
+    const renamed = await renameBudget();
+    assert.equal(renamed.status(), 200, await renamed.text());
+    assert.equal((await view('global')).stored.bundles['opus-max'].effort, 'medium');
+    assert.equal((await renamed.json()).project_references_left.length, 2);
+    await bundle('budget-mix').waitFor();
+    assert.equal((await view('global')).stored.nodes['budget-review']['*'], 'budget-mix:*');
+    assert.equal((await view('project')).stored.nodes['project-budget'].medium, 'cost-saver:small');
+    await setScope('project');
+    await card.locator('[data-node=project-budget]').click();
+    assert.equal(await panel.locator('.tr-dangling').count(), 2);
 
-    // 8c. The project override notice (global side) and the cross-scope refresh
-    // in the other direction; a stale revision names itself and keeps the draft.
+    // Remove the legacy bundle after its inbound pointer has been removed.
+    await card.locator('[data-node=pi-user]').click();
+    await panel.locator('.tr-delete').click();
+    await card.locator('[data-bundle-matrix=legacy] [data-bundle=pi-bundle]').click();
+    await panel.locator('.tr-delete').click();
+    await save();
+    assert.equal(await card.locator('[data-bundle-matrix=legacy]').count(), 0);
+    console.log('Project legacy, shadow, dangling, and Global rename cases passed');
+
+    // A stale Project revision names itself and keeps the draft.
     await setScope('global');
     assert.equal(await card.locator('[data-tier-shadowed]').count(), 1, 'the global view notes the project override at once');
     assert.ok((await view('global')).project_override, 'the daemon reports the override');
     await setScope('project');
     // Another writer changes the project value behind the page's revision.
     const elsewhere = plain((await view('project')).stored);
-    elsewhere.bundles['other-writer'] = { harness: 'claude', model: 'claude-opus-4-6' };
+    elsewhere.nodes['other-writer'] = { '*': 'claude.*' };
     await projectWrite('/api/config/set', elsewhere);
     await card.locator('[data-node=explore]').click();
     await card.locator('[data-exception=medium] select').first().selectOption('harness:codex');
@@ -392,6 +509,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await card.locator('.grp-form button', { hasText: 'Cancel' }).click();
 
     // 10. The new-session picker offers the saved bundles.
+    await page.unroute('**/support/choices');
+    const tiers = v.bundles.flatMap(b => b.slots
+      ? SIZES.filter(size => b.slots[size]).map(size => ({ name: b.name + ':' + size, ...b.slots[size] }))
+      : [{ name: b.name, ...b.route }]);
     const MODES = ['auto', 'default', 'acceptEdits', 'plan'];
     const choices = {
       harnesses: [
@@ -399,7 +520,7 @@ const plain = value => JSON.parse(JSON.stringify(value));
         { harness: 'codex', lead: true, available: true, models: [{ id: 'gpt-5.5' }, { id: 'gpt-5.5-mini' }], efforts: ['low', 'medium', 'high'], permission_modes: ['read-only', 'workspace-write'], permission_levels: ['read-only', 'workdir-write', 'full'] }
       ],
       last: {},
-      tiers: v.bundles.map(b => ({ name: b.name, trace: b.route.trace, harness: b.route.harness, model: b.route.model, effort: b.route.effort }))
+      tiers
     };
     const posts = [];
     await page.route('**/support/choices', route => route.fulfill({ json: choices, headers: { 'Cache-Control': 'no-store' } }));
@@ -418,10 +539,10 @@ const plain = value => JSON.parse(JSON.stringify(value));
     await picker.waitFor();
     await settle(200);
     await picker.click();
-    const names = ['', ...v.bundles.map(b => b.name)];
+    const names = ['', ...tiers.map(t => t.name)];
     assert.deepEqual(await pop.locator('.ns-tier .ns-cb-list li').evaluateAll(os => os.map(o => o.getAttribute('data-val'))), names);
     await page.keyboard.press('Escape');
-    const pick = v.bundles.find(b => b.harness === 'claude');
+    const pick = tiers.find(t => t.name === 'deep-design');
     await picker.click();
     await pop.locator(`.ns-tier .ns-cb-list li[data-val="${pick.name}"]`).dispatchEvent('mousedown');
     assert.equal(await pop.locator('[data-harness=claude]').getAttribute('aria-checked'), 'true');

@@ -572,13 +572,7 @@ func (r *Runner) agentRouting(caller AgentCaller, usable map[string]map[string]w
 		}
 		return e
 	}
-	bundles := graph.Bundles()
-	names := make([]string, 0, len(bundles))
-	for name := range bundles {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+	for _, name := range graph.BundleTokens() {
 		out.Bundles = append(out.Bundles, entry(name))
 	}
 	for _, token := range graph.BareTokens() {
@@ -698,7 +692,7 @@ func (r *Runner) routeBare(caller AgentCaller, raw string) (res wsconfig.TierRes
 	if err != nil {
 		return res, false, err
 	}
-	return res, !res.CallerFallthrough, nil
+	return res, true, nil
 }
 
 // routedBundle is resolveTier's result for a routing-graph bundle terminal:

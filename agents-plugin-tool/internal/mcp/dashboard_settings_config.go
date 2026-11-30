@@ -91,6 +91,20 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 			// that is not installed still validates.
 			rule.Type = "object"
 			rule.Editable, rule.ProjectStored = true, true
+			rule.CheckObject = func(opts wsconfig.Options, scope wsconfig.Scope, raw json.RawMessage, current wsconfig.Config) error {
+				if scope != wsconfig.ScopeProject {
+					return nil
+				}
+				routing, err := wsconfig.ParseTierRouting(raw)
+				if err != nil {
+					return err
+				}
+				roles, err := packagedTierRoles(rsrc)
+				if err != nil {
+					return err
+				}
+				return wsconfig.CheckProjectTierRoutingWrite(opts, routing, roles, wsagent.TierHarnesses(), current)
+			}
 			rule.NormalizeObject = func(value any, scope wsconfig.Scope) (json.RawMessage, error) {
 				if _, ok := value.(map[string]any); !ok || !wsconfig.TierRoutingScope(scope) {
 					return nil, wsconfigservice.ErrInvalid
@@ -106,12 +120,14 @@ func dashboardConfigCatalog(pkg, rsrc fs.FS) (*wsconfigservice.Catalog, error) {
 				if err := wsconfig.ValidateTierRoutingScope(routing, scope); err != nil {
 					return nil, err
 				}
-				roles, err := packagedTierRoles(rsrc)
-				if err != nil {
-					return nil, err
-				}
-				if err := wsconfig.NewTierGraph(roles, routing, nil, wsagent.TierHarnesses()).Err(); err != nil {
-					return nil, err
+				if scope == wsconfig.ScopeGlobal {
+					roles, err := packagedTierRoles(rsrc)
+					if err != nil {
+						return nil, err
+					}
+					if err := wsconfig.NewTierGraph(roles, routing, nil, wsagent.TierHarnesses()).Err(); err != nil {
+						return nil, err
+					}
 				}
 				return json.Marshal(routing)
 			}

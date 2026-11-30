@@ -34,6 +34,7 @@ func TestSettingsProposalDeliversOnceToAnActiveLeadWithoutWritingRepo(t *testing
 		{`{"target":"` + target + `","operations":[]}`, own, "invalid_request", 400},
 		{strings.Replace(body, target, strings.Trim(string(projectJSON), `"`), 1), own, "target_not_found", 404},
 		{strings.Replace(body, `"harness":"*"`, `"harness":"codex"`, 1), own, "invalid_request", 400},
+		{`{"target":"` + target + `","operations":[{"action":"set","key":"agent.tier_routing","value":{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}}]}`, own, "invalid_request", 400},
 		{strings.Replace(body, "workflow.profile", "agent.profile.test", 1), own, "invalid_request", 400},
 	} {
 		if got := try(tc.body, tc.origin); got.Code != tc.status || !strings.Contains(got.Body.String(), tc.code) {

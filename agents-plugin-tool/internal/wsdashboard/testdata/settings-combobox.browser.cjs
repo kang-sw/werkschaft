@@ -72,7 +72,9 @@ const CHOICES = {
     let choicesRequests = 0;
     let endpointModels = [];
     await page.route('**/support/choices', async route => {
-      choicesRequests++;
+      // The dashboard backdrop fetches its own choices. Track the Settings iframe's cache.
+      const source = route.request().frame();
+      if (source.parentFrame() && new URL(source.url()).pathname === '/settings') choicesRequests++;
       const pickers = [{ harness: 'werk', available: true, models: endpointModels }];
       await route.fulfill({ json: { ...CHOICES, pickers }, headers: { 'Cache-Control': 'no-store' } });
     });
@@ -93,8 +95,17 @@ const CHOICES = {
 
     async function openBundle() {
       await frame().locator('[data-settings-section=tier_routing]').click();
-      await frame().locator('[data-tier-routing] [data-id="b:deep-design"]').waitFor();
-      await frame().locator('[data-id="b:deep-design"]').click();
+      await frame().locator('[data-tier-routing] .bm-name[data-bundle="deep-design"]').click();
+    }
+
+    async function assertBundleControls(row, catalog) {
+      const model = row.locator('input.tr-bundle-model');
+      assert.equal(await model.getAttribute('role'), 'combobox');
+      assert.equal(await model.getAttribute('aria-autocomplete'), 'list');
+      assert.equal(await row.locator('select.tr-bundle-harness').inputValue(), catalog.harness);
+      const efforts = await row.locator('select.tr-bundle-effort option').evaluateAll(options => options.map(option => option.value));
+      assert.deepEqual(efforts, ['', ...catalog.efforts]);
+      assert.equal(await row.locator('.scb-btn').count(), 1, 'only Model uses the fuzzy combobox');
     }
 
     async function closeBundle() {
@@ -309,15 +320,15 @@ const CHOICES = {
     await werkInputs.nth(1).press('Escape');
     await frame().locator('[data-bucket-key="agents.tier"][data-settings-bucket="' + activeBucket + '"]').click();
 
-    // Bundle inspector in dark theme: the popup mounts on the body, aligned with its input.
+    // The saved legacy bundle exposes one Model combobox and native Harness and Effort selects.
     await openBundle();
     const modal = frame().locator('[data-tier-inspector]');
     await modal.waitFor();
-    const bundleModelInp = modal.locator('.tr-bundle-model');
-    const bundleEffortInp = modal.locator('.tr-bundle-effort');
-    assert.equal(await bundleModelInp.getAttribute('role'), 'combobox');
-    assert.equal(await bundleEffortInp.getAttribute('role'), 'combobox');
-    await modal.locator('.scb-btn').first().click();
+    const legacyRow = modal.locator('[data-bundle-slot="*"]');
+    assert.deepEqual(await modal.locator('[data-bundle-slot]').evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), ['*']);
+    await assertBundleControls(legacyRow, CHOICES.harnesses[0]);
+    const bundleModelInp = legacyRow.locator('.tr-bundle-model');
+    await legacyRow.locator('.scb-btn').click();
     const dlgPopup = frame().locator('.scb-pop');
     await dlgPopup.waitFor({ state: 'visible' });
 
@@ -328,13 +339,13 @@ const CHOICES = {
       const popRect = pop.getBoundingClientRect();
       const inpRect = dlg.querySelector('.tr-bundle-model').getBoundingClientRect();
       return {
-        mountedInDialog: pop.parentElement === document.body,
+        mountedOnBody: pop.parentElement === document.body,
         position: getComputedStyle(pop).position,
         alignedWithInput: Math.abs(popRect.left - inpRect.left) <= 2,
         visibleAboveDialogBounds: popRect.width > 0 && popRect.height > 0 && dlgRect.width > 0
       };
     });
-    assert.equal(topLayer.mountedInDialog, true);
+    assert.equal(topLayer.mountedOnBody, true);
     assert.equal(topLayer.position, 'fixed');
     assert.equal(topLayer.alignedWithInput, true);
     assert.equal(topLayer.visibleAboveDialogBounds, true);
@@ -345,14 +356,50 @@ const CHOICES = {
     await bundleModelInp.press('Escape');
     assert.equal(await dlgPopup.count(), 0);
     assert.equal(await modal.isVisible(), true, 'Escape closed only dropdown, inspector stays open');
+    await bundleModelInp.fill('clson46');
+    assert.deepEqual(await dlgPopup.locator('.scb-opt-id').allTextContents(), ['claude-sonnet-4-6']);
+    await dlgPopup.locator('.scb-opt').click();
+    const routingSave = page.waitForResponse(r => r.url().endsWith('/api/config/set') && r.request().method() === 'POST');
+    await frame().locator('[data-tier-routing] .dock .tr-save').click();
+    assert.equal((await routingSave).status(), 200);
+    const persisted = await page.request.get(new URL('/api/config/tier-routing?scope=global', page.url()).href);
+    assert.equal(persisted.status(), 200);
+    const stored = (await persisted.json()).stored.bundles['deep-design'];
+    assert.equal(stored.model, 'claude-sonnet-4-6');
+    assert.equal(stored.harness, 'claude');
+    assert.equal(stored.slots, undefined);
+    await bundleModelInp.waitFor();
 
-    // Switching harness select updates bundle model & effort options
-    await modal.locator('.tr-bundle-harness').selectOption('codex');
-    await modal.locator('.scb-btn').first().click();
+    // A new bundle starts with four caller defaults. Assign Large and select a model from Codex.
+    await modal.locator('.close').click();
+    await frame().locator('[data-tier-routing] .addb').click();
+    const slots = modal.locator('[data-bundle-slot]');
+    const sizes = ['small', 'medium', 'large', 'xlarge'];
+    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), sizes);
+    for (const size of sizes) {
+      assert.match(await modal.locator(`[data-bundle-slot="${size}"] .is-sink`).innerText(), new RegExp(`caller\\.${size}\\b`));
+    }
+    const large = modal.locator('[data-bundle-slot="large"]');
+    await large.getByRole('button', { name: '+ Assign', exact: true }).click();
+    await large.locator('select.tr-bundle-harness').selectOption('codex');
+    await assertBundleControls(large, CHOICES.harnesses[1]);
+    const largeEffort = large.locator('select.tr-bundle-effort');
+    await largeEffort.focus();
+    await largeEffort.selectOption('xhigh');
+    await large.locator('.scb-btn').click();
     await dlgPopup.waitFor({ state: 'visible' });
     assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), CHOICES.harnesses[1].models.map(m => m.id));
-    await dlgPopup.locator('.scb-opt').first().click();
-    assert.equal(await bundleModelInp.inputValue(), 'gpt-5.4');
+    const largeModel = large.locator('.tr-bundle-model');
+    await largeModel.fill('53cx');
+    assert.deepEqual(await dlgPopup.locator('.scb-opt .scb-opt-id').allTextContents(), ['gpt-5.3-codex']);
+    await dlgPopup.locator('.scb-opt').click();
+    assert.equal(await largeModel.inputValue(), 'gpt-5.3-codex');
+
+    await modal.getByRole('button', { name: 'Legacy single slot', exact: true }).click();
+    assert.deepEqual(await slots.evaluateAll(rows => rows.map(row => row.dataset.bundleSlot)), ['*']);
+    await assertBundleControls(legacyRow, CHOICES.harnesses[1]);
+    assert.equal(await bundleModelInp.inputValue(), 'gpt-5.3-codex');
+    assert.equal(await legacyRow.locator('select.tr-bundle-effort').inputValue(), 'xhigh');
     await closeBundle();
 
     // 2. Light theme visual captures
@@ -365,9 +412,7 @@ const CHOICES = {
     await lightMedium.locator('input.scb-inp').nth(1).press('Escape');
 
     await openBundle();
-    const lightModal = frame().locator('[data-tier-inspector]');
-    await lightModal.waitFor();
-    await lightModal.locator('.scb-btn').first().click();
+    await legacyRow.locator('.scb-btn').click();
     await frame().locator('.scb-pop').waitFor({ state: 'visible' });
     if (shots) await page.screenshot({ path: shot('bundle-modal-model-open-light.png') });
     await closeBundle();

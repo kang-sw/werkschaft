@@ -23,6 +23,8 @@ func settingsTestBackend(t *testing.T) *ConfigBackend {
 		{Key: "agent.profile.*", Structured: true, ValidateName: func(string) error { return nil },
 			NormalizeObject: func(any, wsconfig.Scope) (json.RawMessage, error) { return nil, wsconfigservice.ErrInvalid }},
 		{Key: "preference.*"},
+		{Key: wsconfig.ItemAgentTierRouting, Type: "object", Structured: true, GlobalOnly: true, Editable: true, ProjectStored: true,
+			NormalizeObject: func(value any, _ wsconfig.Scope) (json.RawMessage, error) { return json.Marshal(value) }},
 	})
 	if err != nil {
 		t.Fatal(err)

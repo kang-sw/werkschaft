@@ -634,3 +634,14 @@ func TestDynamicTierRouterForwardingWorkerPath(t *testing.T) {
 		t.Fatalf("pool calls = %d, want 1", claudePool.callCount())
 	}
 }
+
+func TestDynamicTierCandidatesAdmitPinnedBundle(t *testing.T) {
+	tiers := wsagent.AgentTiers{Routing: &wsagent.AgentRouting{Bundles: []wsagent.AgentRouteEntry{
+		{Tier: "budget:small", Model: "fast", Effort: "low"},
+		{Tier: "budget:large", Error: "unavailable"},
+	}}}
+	got := allowedDynamicTierCandidates(tiers)
+	if len(got) != 1 || got[0].Tier != "budget:small" || got[0].Label != "fast effort=low" {
+		t.Fatalf("dynamic candidates = %+v", got)
+	}
+}
