@@ -130,6 +130,7 @@ var companionPersonaPresetOrder = []string{
 	"cheeky-imp",
 	"loyal-marine",
 	"lethargic",
+	"machine-logic",
 }
 
 // companionPersonaPresetRank places a known preset at its curated slot and any
