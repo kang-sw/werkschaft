@@ -14,6 +14,7 @@ const { h, page, flush, read, ONBOARDING_FILES } = require("./onboarding-fake-do
 const DONE = "dashboard.onboarding_completed";
 const PACK = "dashboard.companion_pack";
 const ENABLED = "dashboard.companion_enabled";
+const LEVEL = "dashboard.companion_level";
 const CHAPTER_IDS = ["harness", "vrm", "tour"];
 const STEPS = ["open", "workspace", "new", "ask", "board", "answer", "files", "settings"];
 
@@ -67,12 +68,18 @@ test("chapters, status, and initialChapter pick the first unfinished setup step,
   const p = open({ mode: "session", home: false });
   const { chapters, status, initialChapter, forcedQuery } = NS(p);
   assert.deepEqual(plain(chapters().map((c) => [c.id, c.kind])), CHAPTER_IDS.map((id) => [id, "setup"]));
-  assert.deepEqual(plain(status({ readyCount: 1, companionOn: true, companionPack: "a" })), { harness: true, vrm: true, tour: false });
-  assert.equal(status({ readyCount: 2, companionOn: true }).vrm, false, "an avatar must be picked too");
-  assert.equal(status({ readyCount: 0, companionPack: "a" }).vrm, false, "the companion must be on");
+  assert.deepEqual(plain(status({ readyCount: 1, companionLevel: "avatar", companionPack: "a" })), { harness: true, vrm: true, tour: false });
+  assert.equal(status({ readyCount: 1, companionLevel: "messenger" }).vrm, true, "messenger finishes the step without an avatar");
+  assert.equal(status({ readyCount: 2, companionLevel: "avatar" }).vrm, false, "avatar needs a pack picked too");
+  assert.equal(status({ readyCount: 0, companionLevel: "off", companionPack: "a" }).vrm, false, "off leaves the step unfinished");
+  assert.equal(status({ readyCount: 0, companionPack: "a" }).vrm, false, "no level is off");
+  assert.equal(status({ readyCount: 1, companionOn: true, companionPack: "a" }).vrm, true, "an older daemon's enabled flag reads as avatar");
+  assert.equal(status({ companionLevel: "off", companionOn: true, companionPack: "a" }).vrm, false, "the stored level wins over the legacy flag");
+  assert.deepEqual(["messenger", "avatar", "off", "bogus", ""].map((l) => NS(p).levelOf({ companionLevel: l })), ["messenger", "avatar", "off", "off", "off"]);
   assert.equal(initialChapter({ readyCount: 0 }), 0);
   assert.equal(initialChapter({ readyCount: 1 }), 1);
-  assert.equal(initialChapter({ readyCount: 1, companionOn: true, companionPack: "a" }), 2);
+  assert.equal(initialChapter({ readyCount: 1, companionLevel: "avatar", companionPack: "a" }), 2);
+  assert.equal(initialChapter({ readyCount: 1, companionLevel: "messenger" }), 2);
   assert.equal(initialChapter({ completed: true, readyCount: 0 }), 0, "a finished setup opens the first step");
   assert.equal(initialChapter({ completed: true, forced: true }), 0, "?onboarding=1 opens Setup");
   assert.equal(forcedQuery("?frame=1&onboarding=1"), true);
@@ -216,7 +223,7 @@ test("the shell showing the frame again and a storage change reread the config w
   const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot } });
   await flush();
   assert.equal(chapter(p), "vrm");
-  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
   const before = reads(p, "/api/config/snapshot");
   p.message({ wsShell: "shown", shown: false }, parent);
   assert.equal(reads(p, "/api/config/snapshot"), before, "hiding does not read");
@@ -247,9 +254,9 @@ test("the shell closing Settings rereads the config and harnesses and redraws an
   const p = open({ parent, routes: { "GET /api/config/snapshot": () => snapshot, "/api/companion/packs": () => ({ packs }) } });
   await flush();
   assert.equal(chapter(p), "vrm");
-  assert.equal(q(p, `[data-onboarding-enabled=on]`).getAttribute("aria-checked"), "false");
+  assert.equal(q(p, `[data-onboarding-level=avatar]`).getAttribute("aria-checked"), "false");
   const cfg = reads(p, "/api/config/snapshot"), status = reads(p, "/api/account/status");
-  snapshot = snap([{ key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  snapshot = snap([{ key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
   p.message({ wsShell: "settings-closed" }, parent);
   await flush();
   assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "the config is read again");
@@ -257,9 +264,9 @@ test("the shell closing Settings rereads the config and harnesses and redraws an
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
   assert.equal(chapter(p), "vrm", "the user stays where they were");
-  assert.equal(q(p, `[data-onboarding-enabled=on]`).getAttribute("aria-checked"), "true", "the open chapter shows the new value");
+  assert.equal(q(p, `[data-onboarding-level=avatar]`).getAttribute("aria-checked"), "true", "the open chapter shows the new value");
   assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
-  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: ENABLED, value: true }]);
+  snapshot = snap([{ key: DONE, value: true }, { key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }]);
   p.message({ wsShell: "settings-closed" }, {});
   await flush();
   assert.equal(reads(p, "/api/config/snapshot"), cfg + 1, "only the parent shell is heard");
@@ -295,11 +302,12 @@ test("a Companion write still checks Companion when the config snapshot could no
   await flush();
   assert.equal(chapter(p), "vrm");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
-  q(p, "[data-onboarding-enabled=on]").click();
+  q(p, "[data-onboarding-level=avatar]").click();
   await flush();
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "avatar without a pack is not done");
   q(p, "[data-onboarding-use=a]").click();
   await flush();
-  assert.deepEqual(sets(p).slice(-2), [{ scope: "global", key: PACK, value: "a" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.deepEqual(sets(p).slice(-2), [{ scope: "global", key: PACK, value: "a" }, { scope: "global", key: LEVEL, value: "avatar" }]);
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done", "the facts follow the write");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
 });
@@ -446,39 +454,84 @@ test("the landing re-rendering remounts through the grid observer", async () => 
   assert.equal(chapter(p), "vrm");
 });
 
-test("Companion explains itself and offers on/off; off dims the avatar tiers and makes them inert", async () => {
+test("Companion explains itself and offers off/messenger/avatar; below avatar the cast stays one dimmed, inert note", async () => {
   const p = open();
   await flush();
   assert.equal(chapter(p), "vrm");
-  assert.deepEqual(qa(p, ".wob-feat").map((f) => f.getAttribute("data-feature")), ["avatar", "chat", "guide"]);
-  const seg = (v) => q(p, `[data-onboarding-enabled=${v}]`);
-  assert.equal(seg("on").getAttribute("role"), "radio");
-  assert.equal(seg("on").getAttribute("aria-checked"), "false");
+  assert.deepEqual(qa(p, ".wob-feat").map((f) => f.getAttribute("data-feature")), ["chat", "avatar", "guide"]);
+  const seg = (v) => q(p, `[data-onboarding-level=${v}]`);
+  assert.deepEqual(qa(p, "[data-onboarding-level]").map((b) => b.getAttribute("data-onboarding-level")), ["off", "messenger", "avatar"]);
+  assert.equal(seg("messenger").getAttribute("role"), "radio");
   assert.equal(seg("off").getAttribute("aria-checked"), "true");
-  assert.equal(q(p, ".wob-vrm").getAttribute("data-enabled"), "off");
-  ["official", "byo"].forEach((id) => {
-    const tier = q(p, `.wob-tier[data-tier=${id}]`);
-    assert.equal(tier.getAttribute("data-dim"), "1", id);
-    assert.equal(tier.hasAttribute("inert"), true, id);
-    assert.equal(tier.getAttribute("aria-disabled"), "true", id);
-  });
+  assert.equal(seg("messenger").getAttribute("aria-checked"), "false");
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "off");
   assert.match(q(p, ".wob-tier[data-tier=enable]").text(), /vrm\.off_note/);
-  seg("on").click();
+  const optIn = q(p, ".wob-tier[data-tier=avatar]");
+  assert.equal(optIn.getAttribute("data-dim"), "1");
+  assert.equal(optIn.hasAttribute("inert"), true);
+  assert.equal(optIn.getAttribute("aria-disabled"), "true");
+  assert.match(optIn.text(), /vrm\.off_cast_note/);
+  assert.equal(!!q(p, ".wob-tier[data-tier=official]"), false, "the cast stays collapsed");
+  assert.equal(!!q(p, ".wob-tier[data-tier=byo]"), false, "the upload stays collapsed");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "off leaves the step unfinished");
+
+  seg("messenger").click();
   await flush();
-  assert.deepEqual(sets(p), [{ scope: "global", key: ENABLED, value: true }]);
-  assert.equal(seg("on").getAttribute("aria-checked"), "true");
-  assert.equal(q(p, ".wob-tier[data-tier=official]").hasAttribute("inert"), false);
-  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("data-dim"), false);
-  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "on without an avatar is not done yet");
+  assert.deepEqual(sets(p), [{ scope: "global", key: LEVEL, value: "messenger" }]);
+  assert.equal(seg("messenger").getAttribute("aria-checked"), "true");
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "messenger");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done", "messenger finishes the step at once");
+  assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
+  const ready = q(p, "[data-onboarding-ready=messenger]");
+  assert.ok(ready, "messenger confirms with quick links");
+  assert.equal(!!q(p, "[data-onboarding-open-messenger]"), false, "an unframed Home has no shell to open the Messenger in");
+  assert.ok(q(p, "[data-onboarding-persona]"));
+  assert.match(q(p, ".wob-tier[data-tier=avatar]").text(), /vrm\.messenger_cast_note/);
+  assert.equal(q(p, ".wob-tier[data-tier=avatar]").hasAttribute("inert"), true, "the cast stays muted at the messenger level");
   assert.deepEqual(plain(p.channels.map((c) => c.sent[0])), [{ type: "companion-packs-changed", pack: "" }]);
+
+  seg("avatar").click();
+  await flush();
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: LEVEL, value: "avatar" });
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "avatar");
+  assert.equal(!!q(p, ".wob-tier[data-tier=avatar]"), false);
+  assert.equal(q(p, ".wob-tier[data-tier=official]").hasAttribute("inert"), false, "avatar expands the official cast");
+  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("data-dim"), false, "and the upload");
+  assert.match(q(p, ".wob-tier[data-tier=enable]").text(), /vrm\.avatar_note/);
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo", "avatar without a pack is not done yet");
+
   seg("off").click();
   await flush();
-  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: ENABLED, value: false });
-  assert.equal(q(p, ".wob-tier[data-tier=byo]").hasAttribute("inert"), true);
+  assert.deepEqual(sets(p).slice(-1)[0], { scope: "global", key: LEVEL, value: "off" });
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "todo");
+  assert.equal(sets(p).some((b) => b.key === ENABLED), false, "the step never writes the legacy enabled flag");
   assert.equal(p.log.some((c) => /brain|warm/.test(c.url)), false, "the chapter never wakes the companion brain");
 });
 
-const ON = { "GET /api/config/snapshot": snap([{ key: ENABLED, value: true }]) };
+test("an older daemon's enabled flag opens the chapter at the avatar level", async () => {
+  const p = open({ routes: { "GET /api/config/snapshot": snap([{ key: ENABLED, value: true }]) } });
+  await flush();
+  assert.equal(q(p, ".wob-vrm").getAttribute("data-level"), "avatar");
+  assert.equal(q(p, "[data-onboarding-level=avatar]").getAttribute("aria-checked"), "true");
+  assert.equal(NS(p).vrm.readLevel("messenger", true), "messenger", "a stored level wins");
+  assert.equal(NS(p).vrm.readLevel(undefined, "true"), "avatar");
+  assert.equal(NS(p).vrm.readLevel(undefined, false), "off");
+});
+
+test("a framed Home's messenger confirmation asks the shell to open the Messenger", async () => {
+  const parent = { posted: [], WsShell: {}, location: { search: "" }, postMessage(m) { this.posted.push(plain(m)); } };
+  let opened = "";
+  const p = open({ frame: true, parent, routes: { "GET /api/config/snapshot": snap([{ key: LEVEL, value: "messenger" }]) }, build: (doc, win) => { win.wsOpenSettings = (href) => { opened = href; }; } });
+  await flush();
+  NS(p).open("vrm");
+  await flush();
+  q(p, "[data-onboarding-open-messenger]").click();
+  assert.deepEqual(parent.posted.filter((m) => m.op === "open-messenger").map((m) => [m.wsShell, m.op]), [["onboarding", "open-messenger"]]);
+  q(p, "[data-onboarding-persona]").click();
+  assert.equal(opened, "/settings?section=companion_soul");
+});
+
+const ON = { "GET /api/config/snapshot": snap([{ key: LEVEL, value: "avatar" }]) };
 const fetches = (p, url) => p.log.filter((c) => c.method === "POST" && c.url === url).map((c) => c.body);
 
 test("Official cast: an empty catalog gets an honest note and the male character is a placeholder", async () => {
@@ -515,20 +568,21 @@ test("Official cast installs the first official pack and turns the companion on 
   q(p, "[data-onboarding-official]").click();
   await flush();
   assert.deepEqual(fetches(p, "/api/companion/sources/install"), [{ source: "official", ids: ["wren"] }], "a hand-made directory is passed over");
-  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "wren" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "wren" }, { scope: "global", key: LEVEL, value: "avatar" }]);
   assert.equal(q(p, ".wob-castcard[data-cast=official]").getAttribute("data-state"), "done");
-  assert.match(q(p, "[data-onboarding-ready]").text(), /ready\|Wren/);
+  assert.match(q(p, "[data-onboarding-ready=avatar]").text(), /ready\|Wren/);
   assert.equal(q(p, ".wob-pack[data-pack=wren]").getAttribute("data-active"), "1");
   assert.equal(item(p, "vrm").getAttribute("data-status"), "done");
   assert.equal(badge(p).textContent, "js.onboarding.badge.progress|2,3");
   assert.deepEqual(plain(p.channels.map((c) => [c.name, c.sent[0], c.closed])), [["ws-companion-packs", { type: "companion-packs-changed", pack: "wren" }, true]]);
-  q(p, "[data-onboarding-enabled=off]").click();
+  q(p, "[data-onboarding-level=messenger]").click();
   await flush();
   // (a boolean: a failing assert would otherwise inspect the whole fake tree)
-  assert.equal(!!q(p, "[data-onboarding-ready]"), false, "turning the companion off retracts \"Wren is your companion now\"");
-  q(p, "[data-onboarding-enabled=on]").click();
+  assert.equal(!!q(p, "[data-onboarding-ready=avatar]"), false, "leaving the avatar level retracts \"Wren is your companion now\"");
+  assert.equal(item(p, "vrm").getAttribute("data-status"), "done", "messenger is still done");
+  q(p, "[data-onboarding-level=avatar]").click();
   await flush();
-  assert.equal(!!q(p, "[data-onboarding-ready]"), false, "and turning it back on does not bring the stale line back");
+  assert.match(q(p, "[data-onboarding-ready=avatar]").text(), /ready\|Wren/, "back at the avatar level the picked pack still answers");
 });
 
 test("an official source failure shows its reason and leaves the button usable", async () => {
@@ -579,7 +633,7 @@ test("Bring your own .vrm validates, imports a dropped file, keeps the highlight
   assert.equal(imp.url, "/api/companion/packs/import-vrm?name=Alice&filename=Alice.vrm");
   assert.equal(imp.opts.headers["Content-Type"], "model/gltf-binary");
   assert.equal(imp.opts.body, file, "the raw file is the body");
-  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "alice" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "alice" }, { scope: "global", key: LEVEL, value: "avatar" }]);
   assert.match(q(p, "[data-onboarding-ready]").text(), /ready\|Alice/);
   assert.equal(q(p, ".wob-vrm").getAttribute("data-state"), "populated");
   assert.equal(qa(p, ".wob-pack").length, 1, "only VRM packs are listed");
@@ -591,10 +645,10 @@ test("Bring your own .vrm validates, imports a dropped file, keeps the highlight
 test("installed packs offer a quick pick", async () => {
   const p = open({ routes: {
     "/api/companion/packs": { packs: [{ id: "a", name: "Aria", renderer: "vrm" }, { id: "b", name: "Bea", renderer: "vrm" }] },
-    "GET /api/config/snapshot": snap([{ key: PACK, value: "a" }, { key: ENABLED, value: "true" }])
+    "GET /api/config/snapshot": snap([{ key: PACK, value: "a" }, { key: LEVEL, value: "avatar" }])
   } });
   await flush();
-  assert.equal(chapter(p), "tour", "a companion on with an avatar is done");
+  assert.equal(chapter(p), "tour", "the avatar level with an avatar is done");
   NS(p).open("vrm");
   await flush();
   assert.equal(q(p, ".wob-pack[data-pack=a]").getAttribute("data-active"), "1");
@@ -602,7 +656,7 @@ test("installed packs offer a quick pick", async () => {
   q(p, "[data-onboarding-use=b]").click();
   await flush();
   assert.equal(q(p, ".wob-pack[data-pack=b]").getAttribute("data-active"), "1");
-  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "b" }, { scope: "global", key: ENABLED, value: true }]);
+  assert.deepEqual(sets(p), [{ scope: "global", key: PACK, value: "b" }, { scope: "global", key: LEVEL, value: "avatar" }]);
 });
 
 test("a failed completion save keeps the setup unfinished", async () => {

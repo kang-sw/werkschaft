@@ -329,7 +329,7 @@
             var affected = new Map((result.affected_entries || [result.entry]).map(item => [entryID(item), item]));
             snapshot.entries = snapshot.entries.map(item => affected.get(entryID(item)) || item);
             warnings.set(id, result.warnings || []);
-            if ((entry.key === "dashboard.companion_enabled" || entry.key === "dashboard.companion_director") && companion) {
+            if ((entry.key === "dashboard.companion_level" || entry.key === "dashboard.companion_director") && companion) {
               ctx.renderCounts();
               ctx.renderContent();
             } else {

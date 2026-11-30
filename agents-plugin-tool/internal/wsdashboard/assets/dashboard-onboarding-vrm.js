@@ -1,32 +1,49 @@
 // --- Home onboarding Setup 2: the Companion -------------------------------------
-// Four tiers. (1) What the Companion is: a 3D VRM Co-Lead in the session rail,
-// the Companion Messenger chat, and a guide that spotlights the UI. (2) An
-// on/off choice for dashboard.companion_enabled (/api/config/set); while it is
-// off the two avatar tiers dim and go inert. (3) The official cast: the
-// official pack source (POST /api/companion/sources/fetch, then /install with
-// the picked ID, both {source: "official"}) checked only on a click, with an
-// honest note while the catalog is empty, and a male character placeholder
-// that is not out yet. (4) Bring your own .vrm: the installed VRM packs with a
-// quick pick, a dropzone and file picker importing the same way Settings does
-// (POST /api/companion/packs/import-vrm, raw model/gltf-binary body, 32 MB),
-// and a link to the avatar settings. Picking an avatar turns the companion on
-// with it and tells open pages through the "ws-companion-packs" channel. The
-// step never loads the companion brain.
+// (1) What the Companion is: the Companion Messenger chat, an optional 3D VRM
+// Co-Lead in the session rail, and a guide that spotlights the UI. (2) The
+// 3-way activation level, dashboard.companion_level (/api/config/set): off
+// leaves the step unfinished; messenger finishes it at once (no avatar needed)
+// with quick links to open the Messenger and pick a persona; avatar finishes
+// it once a VRM pack is picked. Below the avatar level the avatar tiers stay
+// one collapsed, dimmed, inert opt-in note. At the avatar level: (3) the
+// official cast: the official pack source (POST /api/companion/sources/fetch,
+// then /install with the picked ID, both {source: "official"}) checked only on
+// a click, with an honest note while the catalog is empty, and a male
+// character placeholder that is not out yet; (4) bring your own .vrm: the
+// installed VRM packs with a quick pick, a dropzone and file picker importing
+// the same way Settings does (POST /api/companion/packs/import-vrm, raw
+// model/gltf-binary body, 32 MB), and a link to the avatar settings. Picking
+// an avatar sets the avatar level with it and tells open pages through the
+// "ws-companion-packs" channel. The step never loads the companion brain.
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
   var PACK_KEY = "dashboard.companion_pack";
+  var LEVEL_KEY = "dashboard.companion_level";
   var ENABLED_KEY = "dashboard.companion_enabled";
+  var LEVELS = ["off", "messenger", "avatar"];
+  var LEVEL_LABELS = {
+    off: "js.settings.key.dashboard.companion_level.off",
+    messenger: "js.settings.key.dashboard.companion_level.messenger",
+    avatar: "js.settings.key.dashboard.companion_level.avatar"
+  };
   var OFFICIAL = "official";
   // The daemon refuses a larger upload (companionVrmAssetCap); checking here
   // spares the transfer.
   var MAX_BYTES = 32 << 20;
   var INSTALLABLE = ["available", "update", "other", "installed"];
   var FEATURES = [
-    ["avatar", "js.onboarding.vrm.feat_avatar", "js.onboarding.vrm.feat_avatar_text"],
     ["chat", "js.onboarding.vrm.feat_chat", "js.onboarding.vrm.feat_chat_text"],
+    ["avatar", "js.onboarding.vrm.feat_avatar", "js.onboarding.vrm.feat_avatar_text"],
     ["guide", "js.onboarding.vrm.feat_guide", "js.onboarding.vrm.feat_guide_text"]
   ];
+
+  // readLevel answers the stored level, else (an older daemon) the legacy
+  // enabled flag, on meaning avatar.
+  function readLevel(level, enabled) {
+    if (LEVELS.indexOf(level) >= 0) return level;
+    return enabled === true || enabled === "true" ? "avatar" : "off";
+  }
 
   function vrmPacks(catalog) {
     var packs = catalog && Array.isArray(catalog.packs) ? catalog.packs : [];
@@ -78,18 +95,18 @@
 
   function mount(ctx, host) {
     var t = ctx.t, el = ctx.el, button = ctx.button;
-    var st = { disposed: false, loading: true, packs: [], active: "", enabled: false, busy: false, feedback: null, ready: "", official: { state: "idle", text: "" } };
+    var st = { disposed: false, loading: true, packs: [], active: "", level: "off", busy: false, feedback: null, ready: "", official: { state: "idle", text: "" } };
     var root = el("div", "wob-step wob-vrm");
     root.setAttribute("data-onboarding-step", "vrm");
     host.appendChild(root);
 
     function load() {
-      return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(ENABLED_KEY)]).then(function (r) {
+      return Promise.all([ctx.api("/api/companion/packs"), ctx.config(PACK_KEY), ctx.config(LEVEL_KEY), ctx.config(ENABLED_KEY)]).then(function (r) {
         if (st.disposed) return;
         st.loading = false;
         st.packs = r[0].ok ? vrmPacks(r[0].data) : [];
         st.active = typeof r[1] === "string" ? r[1] : "";
-        st.enabled = r[2] === true || r[2] === "true";
+        st.level = readLevel(r[2], r[3]);
         render();
       });
     }
@@ -100,35 +117,37 @@
         if (extra && !st.packs.some(function (p) { return p.id === extra.id; })) st.packs.push({ id: extra.id, name: extra.name, renderer: "vrm" });
       });
     }
-    // activate points the companion at a pack and turns it on; the shell
-    // hears the change from the daemon's companion push.
+    // activate points the companion at a pack and sets the avatar level; the
+    // shell hears the change from the daemon's companion push.
     function activate(id) {
       return ctx.setConfig(PACK_KEY, id).then(function (a) {
         if (!a.ok) return a;
-        return ctx.setConfig(ENABLED_KEY, true);
+        return ctx.setConfig(LEVEL_KEY, "avatar");
       }).then(function (b) {
         if (st.disposed) return b;
         if (b.ok) {
           st.active = id;
-          st.enabled = true;
+          st.level = "avatar";
           ctx.remember(PACK_KEY, id);
-          ctx.remember(ENABLED_KEY, true);
+          ctx.remember(LEVEL_KEY, "avatar");
           ctx.notifyPacks(id);
         }
         return b;
       });
     }
-    function setEnabled(want) {
-      if (st.busy || st.disposed || want === st.enabled) return;
+    // setLevel writes dashboard.companion_level (the daemon mirrors the
+    // legacy enabled flag in the same write).
+    function setLevel(want) {
+      if (st.busy || st.disposed || want === st.level || LEVELS.indexOf(want) < 0) return;
       st.busy = true;
       render();
-      ctx.setConfig(ENABLED_KEY, want).then(function (r) {
+      ctx.setConfig(LEVEL_KEY, want).then(function (r) {
         if (st.disposed) return;
         st.busy = false;
         if (r.ok) {
-          st.enabled = want;
-          if (!want) st.ready = ""; // "<Name> is your companion now." no longer holds
-          ctx.remember(ENABLED_KEY, want);
+          st.level = want;
+          if (want !== "avatar") st.ready = ""; // "<Name> is your 3D companion now." no longer holds
+          ctx.remember(LEVEL_KEY, want);
           ctx.notifyPacks(st.active);
         }
         else st.feedback = { kind: "err", text: t("js.onboarding.vrm.save_failed") };
@@ -222,8 +241,15 @@
         s.setAttribute("inert", "");
         s.setAttribute("aria-disabled", "true");
       }
-      s.appendChild(el("p", "wob-tier-label", t(label)));
+      var head = el("p", "wob-tier-label");
+      head.appendChild(el("span", "", t(label)));
+      s.appendChild(head);
       return s;
+    }
+    function tierPill(s, text) {
+      var pill = el("span", "wob-tier-pill", text);
+      s.querySelector(".wob-tier-label").appendChild(pill);
+      return pill;
     }
     function about() {
       var s = tier("about", "js.onboarding.vrm.tier_about", false);
@@ -243,22 +269,62 @@
       s.appendChild(ul);
       return s;
     }
+    // activeName answers the picked pack's display name, or "".
+    function activeName() {
+      if (st.ready) return st.ready;
+      // "auto" speaks through the first installed pack.
+      var p = st.active === "auto" ? st.packs[0] : st.packs.filter(function (x) { return x.id === st.active; })[0];
+      return p ? (p.name || p.id) : st.active;
+    }
+    function ready(kind, text) {
+      var box = el("div", "wob-ready");
+      box.setAttribute("data-onboarding-ready", kind);
+      box.setAttribute("role", "status");
+      box.appendChild(el("p", "wob-ready-head", text));
+      return box;
+    }
+    function messengerReady() {
+      var box = ready("messenger", t("js.onboarding.vrm.messenger_ready"));
+      var acts = el("div", "wob-ready-actions");
+      if (ctx.shell && ctx.shell.available()) {
+        var open = button("wob-link-pill", t("js.onboarding.vrm.open_messenger"), function () { ctx.shell.post("open-messenger", {}); });
+        open.setAttribute("data-onboarding-open-messenger", "1");
+        acts.appendChild(open);
+      }
+      var persona = button("wob-link-pill", t("js.onboarding.vrm.pick_persona"), function () { ctx.openSettings("/settings?section=companion_soul"); });
+      persona.setAttribute("data-onboarding-persona", "1");
+      acts.appendChild(persona);
+      box.appendChild(acts);
+      return box;
+    }
     function choice() {
       var s = tier("enable", "js.onboarding.vrm.tier_enable", false);
+      s.querySelector(".wob-tier-label").appendChild(el("code", "wob-tier-key", LEVEL_KEY));
       var seg = el("div", "wob-seg");
       seg.setAttribute("role", "radiogroup");
       seg.setAttribute("aria-label", t("js.onboarding.vrm.tier_enable"));
-      [[true, "on", "js.onboarding.vrm.on"], [false, "off", "js.onboarding.vrm.off"]].forEach(function (o) {
-        var on = st.enabled === o[0];
-        var b = button("wob-seg-btn", t(o[2]), function () { setEnabled(o[0]); });
+      LEVELS.forEach(function (id) {
+        var b = button("wob-seg-btn", t(LEVEL_LABELS[id]), function () { setLevel(id); });
         b.setAttribute("role", "radio");
-        b.setAttribute("aria-checked", on ? "true" : "false");
-        b.setAttribute("data-onboarding-enabled", o[1]);
+        b.setAttribute("aria-checked", st.level === id ? "true" : "false");
+        b.setAttribute("data-onboarding-level", id);
+        b.setAttribute("data-tier-choice", id);
         b.disabled = st.busy;
         seg.appendChild(b);
       });
       s.appendChild(seg);
-      if (!st.enabled) s.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.off_note")));
+      if (st.level === "off") s.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.off_note")));
+      else if (st.level === "messenger") s.appendChild(messengerReady());
+      else if (st.active) s.appendChild(ready("avatar", t("js.onboarding.vrm.ready", activeName())));
+      else s.appendChild(el("p", "wob-tier-note", t("js.onboarding.vrm.avatar_note")));
+      return s;
+    }
+    // optIn is the collapsed avatar tier below the avatar level: one dimmed,
+    // inert note that the avatar level opens the cast and the upload.
+    function optIn() {
+      var s = tier("avatar", "js.onboarding.vrm.tier_avatar", true);
+      tierPill(s, t("js.onboarding.vrm.avatar_optional"));
+      s.appendChild(el("p", "wob-tier-note", t(st.level === "messenger" ? "js.onboarding.vrm.messenger_cast_note" : "js.onboarding.vrm.off_cast_note")));
       return s;
     }
     function silhouette(kind) {
@@ -268,7 +334,8 @@
       return sil;
     }
     function cast() {
-      var s = tier("official", "js.onboarding.vrm.tier_official", !st.enabled);
+      var s = tier("official", "js.onboarding.vrm.tier_avatar", false);
+      tierPill(s, t("js.onboarding.vrm.avatar_active"));
       var grid = el("div", "wob-cast");
       var o = st.official;
       var a = el("article", "wob-castcard");
@@ -356,7 +423,7 @@
       return z;
     }
     function packCard(p) {
-      var on = st.enabled && st.active === p.id;
+      var on = st.level === "avatar" && st.active === p.id;
       var c = el("article", "wob-pack");
       c.setAttribute("data-pack", p.id);
       if (on) c.setAttribute("data-active", "1");
@@ -382,7 +449,7 @@
       return c;
     }
     function byo() {
-      var s = tier("byo", "js.onboarding.vrm.tier_byo", !st.enabled);
+      var s = tier("byo", "js.onboarding.vrm.tier_byo", false);
       s.appendChild(el("p", "wob-tier-text", t("js.onboarding.vrm.byo_text")));
       if (st.packs.length) {
         s.appendChild(el("p", "wob-sub", t("js.onboarding.vrm.packs")));
@@ -401,7 +468,7 @@
     function render() {
       if (st.disposed) return;
       root.textContent = "";
-      root.setAttribute("data-enabled", st.enabled ? "on" : "off");
+      root.setAttribute("data-level", st.level);
       root.appendChild(el("h3", "wob-step-title", t("js.onboarding.vrm.title")));
       root.appendChild(el("p", "wob-step-lead", t("js.onboarding.vrm.lead")));
       root.appendChild(about());
@@ -413,13 +480,12 @@
       }
       root.setAttribute("data-state", st.packs.length ? "populated" : "empty");
       root.appendChild(choice());
-      if (st.enabled && st.ready) {
-        var ok = el("p", "wob-ready", t("js.onboarding.vrm.ready", st.ready));
-        ok.setAttribute("data-onboarding-ready", "1");
-        root.appendChild(ok);
+      if (st.level === "avatar") {
+        root.appendChild(cast());
+        root.appendChild(byo());
+      } else {
+        root.appendChild(optIn());
       }
-      root.appendChild(cast());
-      root.appendChild(byo());
       if (st.feedback) {
         var f = el("p", "wob-feedback", st.feedback.text);
         f.setAttribute("data-kind", st.feedback.kind);
@@ -434,12 +500,12 @@
       dispose: function () { st.disposed = true; root.remove(); },
       handleFile: handleFile,
       official: official,
-      setEnabled: setEnabled
+      setLevel: setLevel
     };
   }
 
   NS.vrm = {
-    mount: mount, validate: validate, stem: stem, vrmPacks: vrmPacks, errorText: errorText, importUrl: importUrl,
+    mount: mount, readLevel: readLevel, validate: validate, stem: stem, vrmPacks: vrmPacks, errorText: errorText, importUrl: importUrl,
     officialPick: officialPick, installedPack: installedPack, MAX_BYTES: MAX_BYTES
   };
 })();

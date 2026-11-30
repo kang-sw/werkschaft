@@ -15,6 +15,8 @@ function rail(doc, opts) {
   opts = opts || {};
   const companion = h(doc, "div#rail-companion-slot");
   if (opts.zeroCompanion) companion.rect = { left: 0, top: 0, width: 0, height: 0 };
+  // The Messenger host floats its entry icon while the rail slot is undocked.
+  if (opts.floating) companion.style.display = "none";
   const search = h(doc, "input#tkqs");
   search.style.display = "none";
   const nodes = [
@@ -29,6 +31,7 @@ function rail(doc, opts) {
     h(doc, "div#shell-bottom", [h(doc, "button.r-config-global"), h(doc, "a.rail-home")]),
     h(doc, "div[data-daemon-confirm]", [h(doc, "button.rnew")])
   ];
+  if (opts.floating) nodes.push(h(doc, "button#companion-narrow-entry"));
   if (opts.hideAll) nodes.forEach((n) => { n.hidden = true; });
   if (opts.collapsed) nodes[1].hidden = true;
   nodes.forEach((n) => doc.body.appendChild(n));
@@ -106,6 +109,50 @@ test("a collapsed rail swaps the session-list step for the header button that op
   const noAlt = Object.assign({}, MSGS, { rail: "" });
   assert.deepEqual(plain(T.filterSteps(noAlt, [p.doc], "Done")).map((s) => s.target.selector)[0], "#qsslot",
     "an alt step without text is dropped too");
+});
+
+test("the companion step spotlights the rail slot or the floating Messenger icon, worded by the level", () => {
+  const T = (p) => p.win.WsOnboarding.tour;
+  const docked = page({ mode: "session", files: ONBOARDING_FILES, build: (doc) => rail(doc) });
+  const floating = page({ mode: "session", files: ONBOARDING_FILES, build: (doc) => rail(doc, { floating: true }) });
+  const target = (p, msgs) => plain(T(p).filterSteps(msgs, [p.doc], "Done")).find((s) => s.target.selector.includes("companion"));
+  for (const level of ["messenger", "avatar"]) {
+    const msgs = plain(T(docked).messages((k) => k, level));
+    const want = level === "messenger" ? "js.onboarding.tour.s.messenger" : "js.onboarding.tour.s.companion";
+    assert.equal(msgs.companion, want, level + " words the companion step");
+    const d = target(docked, msgs);
+    assert.equal(d.target.selector, "#rail-companion-slot", level + ": the docked rail slot");
+    assert.equal(d.message, want);
+    const f = target(floating, msgs);
+    assert.equal(f.target.selector, "#companion-narrow-entry", level + ": the floating Messenger icon while the slot is hidden");
+    assert.equal(f.message, want);
+  }
+  const off = plain(T(docked).messages((k) => k, "off"));
+  assert.equal(Object.hasOwn(off, "companion"), false, "an off companion has no step");
+  assert.equal(target(docked, off), undefined);
+  assert.equal(plain(T(docked).messages((k) => k)).companion, "js.onboarding.tour.s.companion", "an unknown level keeps the avatar text");
+});
+
+test("the shell opens the Companion Messenger for the frame, retrying until its host mounts", () => {
+  const r = shell();
+  let calls = 0, mounted = false;
+  r.p.win.WsCompanionMessenger = { open() { calls++; return mounted; } };
+  r.p.message({ wsShell: "onboarding", op: "open-messenger", params: {} }, { postMessage() {} });
+  assert.equal(calls, 0, "a stranger cannot open it");
+  r.p.message({ wsShell: "onboarding", op: "open-messenger", params: {} }, r.frameWin);
+  assert.equal(calls, 1);
+  r.p.clock.advance(250);
+  assert.equal(calls, 2, "a missing host is tried again");
+  mounted = true;
+  r.p.clock.advance(250);
+  assert.equal(calls, 3);
+  r.p.clock.advance(5000);
+  assert.equal(calls, 3, "an open host stops the retries");
+  assert.equal(r.p.clock.count(), 0);
+  const none = shell();
+  none.p.message({ wsShell: "onboarding", op: "open-messenger", params: {} }, none.frameWin);
+  none.p.clock.advance(5000);
+  assert.equal(none.p.clock.count(), 0, "without a Messenger the retries give up");
 });
 
 test("the shell runner starts a WsDaemonGuide script, plays the title card, relays guide states, and saves the finish once", async () => {
@@ -226,7 +273,7 @@ function framed(opts) {
   const p = page({
     mode: "index", frame: true, parent: opts.noShell ? undefined : parent,
     routes: {
-      "GET /api/config/snapshot": { entries: [] },
+      "GET /api/config/snapshot": { entries: opts.entries || [] },
       "/support/choices": { harnesses: [{ harness: "claude", available: true }] },
       "/api/account/status": { harness_auth: [], pi_runtime: null },
       "/api/companion/packs": { packs: [] },
@@ -274,6 +321,18 @@ test("the Live tour chapter runs the tour through the shell, which saves the fin
   f.q("[data-onboarding-start-session]").click();
   assert.equal(f.parent.posted.pop().op, "new-session");
   assert.equal(f.p.clock.count(), 0);
+});
+
+test("the Live tour asks for the companion step by the card's companion level", async () => {
+  const words = {};
+  for (const level of ["off", "messenger", "avatar"]) {
+    const f = framed({ entries: [{ key: "dashboard.companion_level", value: level }] });
+    await f.toTour();
+    f.q("[data-onboarding-tour-start]").click();
+    const ask = f.parent.posted.filter((m) => m.op === "tour-start").pop();
+    words[level] = ask.params.messages.companion || "";
+  }
+  assert.deepEqual(words, { off: "", messenger: "js.onboarding.tour.s.messenger", avatar: "js.onboarding.tour.s.companion" });
 });
 
 test("a shell save the daemon refused shows on the closing card and keeps the setup unfinished", async () => {

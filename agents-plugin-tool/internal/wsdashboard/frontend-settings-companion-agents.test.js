@@ -303,7 +303,10 @@ test("the card hides with its rows and never fetches while hidden", async () => 
 
 test("the card is wired into the Companion core group and the settings bundle", () => {
   const companion = fs.readFileSync(path.join(__dirname, "assets", "dashboard-settings-companion.js"), "utf8");
-  assert.match(companion, /WsSettingsCompanionAgents\.render\(ctx\)/);
+  assert.match(companion, /var agents = window\.WsSettingsCompanionAgents;/);
+  assert.match(companion, /agents\.renderRoleBlock\(ctx, id\)/);
+  assert.match(companion, /roleBlock\(ctx, "work"\)/, "the Brain group hosts the work role");
+  assert.match(companion, /roleBlock\(ctx, "body"\)/, "the Body group hosts the body role");
   assert.match(companion, /WsSettingsCompanionAgents\.resetState\(\)/);
   const pages = fs.readFileSync(path.join(__dirname, "pages.go"), "utf8");
   const agentsAt = pages.indexOf("\"dashboard-settings-companion-agents.js\"");

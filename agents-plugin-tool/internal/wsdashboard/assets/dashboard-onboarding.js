@@ -23,7 +23,9 @@
   var NS = window.WsOnboarding = window.WsOnboarding || {};
   var DONE_KEY = "dashboard.onboarding_completed";
   var PACK_KEY = "dashboard.companion_pack";
+  var LEVEL_KEY = "dashboard.companion_level";
   var ENABLED_KEY = "dashboard.companion_enabled";
+  var LEVELS = ["off", "messenger", "avatar"];
   var CACHE_KEY = "ws.onboarding.done";
   var HOME_RAIL = "data-home-rail";
   var SETUP = [
@@ -78,11 +80,21 @@
   function chapters() {
     return SETUP.map(function (c) { return { id: c.id, label: c.label, kind: "setup" }; });
   }
+  // levelOf answers the companion level the facts hold: the stored
+  // dashboard.companion_level, else (an older daemon) the legacy enabled
+  // flag, on meaning avatar, as WsCompanion.levelOf reads it.
+  function levelOf(f) {
+    f = f || {};
+    if (LEVELS.indexOf(f.companionLevel) >= 0) return f.companionLevel;
+    return f.companionOn ? "avatar" : "off";
+  }
   // status answers which Setup chapters are done: one ready harness, a
-  // companion that is on with an avatar picked, and the finished setup.
+  // companion at the messenger level (no avatar needed) or at the avatar
+  // level with a pack picked, and the finished setup.
   function status(f) {
     f = f || {};
-    return { harness: f.readyCount > 0, vrm: !!(f.companionOn && f.companionPack), tour: !!f.completed };
+    var level = levelOf(f);
+    return { harness: f.readyCount > 0, vrm: level === "messenger" || (level === "avatar" && !!f.companionPack), tour: !!f.completed };
   }
   // initialChapter picks the chapter Home opens on: Setup's first unfinished
   // step, or the first step once the setup is finished.
@@ -184,7 +196,7 @@
   P.mount = function () {
     var token = ++this.token;
     this.userMoved = false;
-    this.facts = { completed: readCache(), readyCount: 0, companionOn: false, companionPack: "" };
+    this.facts = { completed: readCache(), readyCount: 0, companionOn: false, companionLevel: "", companionPack: "" };
     this.renderCard();
     if (this.forceNext) { this.forceNext = false; this.userMoved = true; this.go(0, false); }
     else if (this.facts.completed) this.go(0, false);
@@ -229,6 +241,8 @@
       f.completed = truthy(entryValue(snap, DONE_KEY));
       writeCache(f.completed);
       f.companionOn = truthy(entryValue(snap, ENABLED_KEY));
+      var level = entryValue(snap, LEVEL_KEY);
+      f.companionLevel = typeof level === "string" ? level : "";
       var pack = entryValue(snap, PACK_KEY);
       f.companionPack = typeof pack === "string" ? pack : "";
     }
@@ -454,6 +468,7 @@
   P.fact = function (key, value) {
     var f = this.facts;
     if (key === ENABLED_KEY) f.companionOn = truthy(value);
+    else if (key === LEVEL_KEY) f.companionLevel = typeof value === "string" ? value : "";
     else if (key === PACK_KEY) f.companionPack = typeof value === "string" ? value : "";
     else if (key === DONE_KEY) f.completed = truthy(value);
   };
@@ -484,6 +499,9 @@
       t: t, el: el, button: button, api: api, postJson: postJson, setConfig: setConfig,
       state: this.state,
       config: function (key) { return self.config(key); },
+      // level is the companion level the card knows now (the tour picks its
+      // companion step by it).
+      level: function () { return levelOf(self.facts); },
       // remember keeps the cached snapshot (when one was read) and the facts
       // in step with a write, then redraws the status marks.
       remember: function (key, value) {
@@ -552,6 +570,7 @@
   }
 
   NS.status = status;
+  NS.levelOf = levelOf;
   NS.initialChapter = initialChapter;
   NS.chapters = chapters;
   NS.forcedQuery = forcedQuery;

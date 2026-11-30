@@ -1,8 +1,10 @@
 // --- Home onboarding Step 3: live tour -------------------------------------------
 // The framed Home asks the shell (onboarding {op: "tour-start"}) to run a
 // client-side WsDaemonGuide script over the shell's own controls: the session
-// list, the add-workspace and new-session buttons, search, the companion slot,
-// Settings, and Home. The shell keeps only the steps whose target is visible
+// list, the add-workspace and new-session buttons, search, the companion (the
+// rail slot, or the floating Messenger icon while the slot is hidden; its text
+// follows the companion level, and an off companion has no step), Settings,
+// and Home. The shell keeps only the steps whose target is visible
 // now, plays the local title card, and reports the guide's ws:guide-state back
 // (onboarding-state). A shell without the guide, or with no visible target,
 // answers "unavailable" and the step shows three inline cards instead. The
@@ -10,7 +12,8 @@
 // that asked is still shown, there, or navigated away, and the shell reports
 // the outcome back ("saved"); Finish now and the last inline card are saved
 // by the frame. Either way the step shows the closing card: Start first
-// session.
+// session. The setup card's Step 2 also asks the shell to open the Companion
+// Messenger (onboarding {op: "open-messenger"}).
 (function () {
   "use strict";
   var NS = window.WsOnboarding = window.WsOnboarding || {};
@@ -24,7 +27,7 @@
     { key: "workspace", msg: "js.onboarding.tour.s.workspace", sels: ["#rail .radd[data-add=\"ws\"]", "#rail .rail-empty-add"] },
     { key: "new", msg: "js.onboarding.tour.s.new", sels: ["#rail .rnew"] },
     { key: "search", msg: "js.onboarding.tour.s.search", sels: ["#tkqs", "#qsslot"] },
-    { key: "companion", msg: "js.onboarding.tour.s.companion", sels: ["#rail-companion-slot"] },
+    { key: "companion", msg: "js.onboarding.tour.s.companion", sels: ["#rail-companion-slot", "#companion-narrow-entry"] },
     { key: "settings", msg: "js.onboarding.tour.s.settings", sels: ["#shell-bottom .r-config-global", ".rfoot .r-config-global"] },
     { key: "home", msg: "js.onboarding.tour.s.home", sels: ["#shell-bottom .rail-home", ".rfoot .rail-home"] }
   ];
@@ -62,12 +65,17 @@
     }
     return null;
   }
-  function messages(t) {
+  // messages answers each step's text. The companion step speaks of the
+  // Messenger at the messenger level and of the avatar at the avatar level
+  // (also the answer when the level is unknown); an off companion has none.
+  function messages(t, level) {
     var out = {};
     CANDIDATES.forEach(function (c) {
       out[c.key] = t(c.msg);
       if (c.alt) out[c.alt.key] = t(c.alt.msg);
     });
+    if (level === "messenger") out.companion = t("js.onboarding.tour.s.messenger");
+    else if (level === "off") delete out.companion;
     return out;
   }
   function pick(c, msgs, docs) {
@@ -190,6 +198,18 @@
     if (G.intro && typeof G.intro.play === "function") { try { G.intro.play({ title: title, subtitle: subtitle }); } catch (_) {} }
     reply(src, "started", { step: 1, total: steps.length });
   }
+  // openMessenger opens the Companion Messenger for the setup card. A level
+  // just switched on mounts its host on the daemon's next companion push, so
+  // a missing messenger is tried again a few times.
+  function openMessenger() {
+    var tries = 0;
+    (function attempt() {
+      var M = window.WsCompanionMessenger;
+      var opened = false;
+      try { opened = !!(M && typeof M.open === "function" && M.open()); } catch (_) {}
+      if (!opened && ++tries < 6) setTimeout(attempt, 250);
+    })();
+  }
   function onShellMessage(e) {
     if (e.origin !== location.origin) return;
     var S = window.WsShell, m = S && typeof S.message === "function" ? S.message(e.data) : null;
@@ -198,6 +218,7 @@
     if (m.op === "tour-start") tourStart(e.source, p);
     else if (m.op === "tour-stop") tourStop();
     else if (m.op === "new-session") clickNew(document);
+    else if (m.op === "open-messenger") openMessenger();
   }
   function shellInit() {
     if (shellOn) return;
@@ -253,7 +274,7 @@
       }, WAIT_MS);
       var sent = ctx.shell.post("tour-start", {
         title: t("js.onboarding.tour.intro_title"), subtitle: t("js.onboarding.tour.intro_sub"),
-        messages: messages(t), finish_label: t("js.onboarding.tour.done_label")
+        messages: messages(t, typeof ctx.level === "function" ? ctx.level() : ""), finish_label: t("js.onboarding.tour.done_label")
       });
       if (!sent) { clearWait(); st.phase = "fallback"; render(); }
     }
@@ -358,6 +379,6 @@
   NS.tour = {
     mount: mount, shellInit: shellInit, filterSteps: filterSteps, messages: messages, shown: shown,
     clickNew: clickNew, candidates: CANDIDATES, TOUR_ID: TOUR_ID, WAIT_MS: WAIT_MS,
-    _shell: { tourStart: tourStart, tourStop: tourStop, onMessage: onShellMessage, alive: alive, persist: persistHere, running: function () { return !!run; } }
+    _shell: { tourStart: tourStart, tourStop: tourStop, onMessage: onShellMessage, openMessenger: openMessenger, alive: alive, persist: persistHere, running: function () { return !!run; } }
   };
 })();
