@@ -31,6 +31,8 @@ test("passive thinking emits no gesture while explicit coffee still resolves std
   const V2 = loadModules(["clip-v2"]).clipV2;
   assert.ok(V2.motionKeys.includes("coffee"));
   const entries = V2.catalog({});
+  assert.equal(V2.selection({}, entries, "coffee", ""), null); // arm clips gated in live default
+  V2.allowStockArmClips = true;
   const picked = V2.selection({}, entries, "coffee", "");
   assert.equal(picked.ref, "std:motion/coffee");
   assert.equal(picked.kind, "clip-v2");

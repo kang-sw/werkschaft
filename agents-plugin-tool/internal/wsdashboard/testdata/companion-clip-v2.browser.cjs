@@ -57,6 +57,12 @@ function trackErrors(page, label, errors) {
 async function installRigTrace(page) {
   await page.evaluate(() => {
     const C = window.WsCompanion;
+    // Live default gates stock arm clips; assert that, then opt in so the harness can exercise them.
+    const live = C.vrmVocabulary({}).gestures;
+    for (const key of ['coffee', 'headrub', 'point', 'wave', 'cheer', 'phone_check']) {
+      if (Object.hasOwn(live, key) || C.clipV2.selection({}, C.clipV2.catalog({}), key, '')) throw new Error('arm clip live by default: ' + key);
+    }
+    C.clipV2.allowStockArmClips = true;
     const create = C.makeVrmRig;
     window.clipTrace = { marks: [], errors: [] };
     const createClipRig = C.createClipRig;
