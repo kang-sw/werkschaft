@@ -20,7 +20,8 @@
 # `mcp` (or `mcp 0..3 4`), `wsdashboard 0..1 2`, and `rest 0..2 3` partition
 # `all` with zero gaps and zero duplicates. Adding `long` covers the entire
 # module. Extra arguments after the shard selector are passed to `go test`
-# (for example -list to preview a shard without running tests).
+# (for example -list to preview a shard without running tests). The lane
+# controls build tags for both discovery and execution.
 #
 # A test shard whose -run regex would exceed CI_TEST_SHARD_MAX_RUN_BYTES
 # (default 4000) compiles the package's test binary once and runs it in
@@ -369,6 +370,15 @@ if [[ "$mode" == lite ]]; then
       ;;
   esac
 fi
+
+for arg in "$@"; do
+  case "$arg" in
+    -tags|--tags|-tags=*|--tags=*)
+      echo "build tags are set by the full or lite selector" >&2
+      exit 2
+      ;;
+  esac
+done
 
 case "$mode" in
   all)

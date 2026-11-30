@@ -145,6 +145,19 @@ fi
 		}
 	}
 
+	for _, args := range [][]string{
+		{"all", "-tags", "custom"},
+		{"wsdashboard", "1", "2", "-tags=custom"},
+		{"lite", "wsdashboard", "1", "2", "--tags=heavy"},
+	} {
+		cmd := exec.Command(bash, append([]string{path}, args...)...)
+		cmd.Env = append(os.Environ(), "PATH="+root+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "build tags are set by the full or lite selector") {
+			t.Fatalf("%v = %v, %s; want build tag rejection exit 2", args, err, out)
+		}
+	}
+
 	// 3-way rest shards pin heavy packages to distinct buckets and cover every
 	// remaining (including future) package with zero gaps and zero duplicates.
 	restSeen := map[string]int{}
