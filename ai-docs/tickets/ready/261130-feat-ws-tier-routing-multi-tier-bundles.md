@@ -5,7 +5,7 @@ related:
   261119-feat-ws-named-custom-tiers: prior art introducing single-slot named bundles in agent.tier_routing
 sage-review-design: completed
 sage-review-completeness: completed
-sage-review-design-reviewed: 1b5fb2ccf25d9e15
+sage-review-design-reviewed: 4e30e7073bff75a6
 sage-review-completeness-reviewed: 1b5fb2ccf25d9e15
 ---
 
@@ -198,11 +198,19 @@ and fuzzy-search model selection matching the `agents.tier` matrix editor.
 - **Write-side Global-only guard location (`(19)`, technical):** The
   add/modify-vs-delete guard on Project `bundles` compares the incoming value
   with the stored Project value inside the shared `wsconfig` structured write
-  path (the locked read-modify-write every writer uses), so `config.set` /
-  `config.tune`, the dashboard config routes (`wsdashboard/config_routes.go`),
-  and config proposals (`wsdashboard/config_proposals.go`) all inherit it.
-  One chokepoint over per-writer checks - `ValidateTierRoutingScope` has no
-  prior value, and a per-writer copy would drift.
+  path (the locked read-modify-write every writer uses), so both config
+  writers inherit it: MCP `config.tune` (dispatched in
+  `mcp/server_dispatch.go`) and dashboard `POST /api/config/set`
+  (`handleConfigMutation`, routed in `wsdashboard/daemon_http.go`, handled via
+  `wsdashboard/config_routes.go`). There is no MCP `config.set` tool, and no
+  new writer API is introduced. Dashboard `POST /api/config/propose`
+  (`wsdashboard/config_proposals.go`) is not a writer: it validates every
+  operation against `repo` scope and mails the proposal to the lead without
+  writing config, so its contract here is only that a repo-scope
+  `agent.tier_routing` operation is refused at that validation, before
+  delivery (`agent.tier_routing` has no repo layer). One chokepoint over
+  per-writer checks - `ValidateTierRoutingScope` has no prior value, and a
+  per-writer copy would drift.
 - **Mockup fidelity scope (`(20)`, technical):** The legacy-Project-bundle
   listing, shadow flag, and dangling-pointer flag have no state in the approved
   mockup; they follow `ai-docs/manuals/dashboard-style.md` tokens and existing
@@ -328,8 +336,10 @@ and fuzzy-search model selection matching the `agents.tier` matrix editor.
      config write may delete a legacy Project bundle but not add or modify
      one, while Project pointers may reference Global bundles. Implement the
      guard once in the shared `wsconfig` structured write path, comparing
-     against the stored Project value, so `config.set` / `config.tune`,
-     dashboard config routes, and config proposals all inherit it (`(19)`). Loading keeps
+     against the stored Project value, so both writers - MCP `config.tune` and
+     dashboard `POST /api/config/set` - inherit it; `POST /api/config/propose`
+     writes nothing and refuses a repo-scope `agent.tier_routing` operation at
+     validation, before delivery (`(19)`). Loading keeps
      legacy Project bundles readable: the effective bundle set of a stored
      Project value is Global bundles overlaid by legacy Project bundles
      (Project shadows a same-named Global bundle, with no syntax reaching the
@@ -407,8 +417,11 @@ and fuzzy-search model selection matching the `agents.tier` matrix editor.
      `<bundle>:<unknown-size>` target rejecting the stored value at parse,
      a `bare` route pointing at `<bundle>:*`, `<legacy>:<size>` resolution and
      rank, companion tier options and a stored bare multi-tier companion value,
-     `allowedDynamicTierCandidates` admitting `<bundle>:<size>`, the write guard
-     through `config.set`, a dashboard config route, and a proposal,
+     `allowedDynamicTierCandidates` admitting `<bundle>:<size>`, the Project
+     bundle write guard (add/modify refused, delete allowed) through MCP
+     `config.tune` and through dashboard `POST /api/config/set`,
+     `POST /api/config/propose` rejecting a repo-scope `agent.tier_routing`
+     operation before delivery (no proposal mailed),
      cycle/hop-limit safety, and API preview payloads.
 
 ### Phase 2: Compact Matrix Settings UI, Fuzzy-Search Model Combobox & Translations (`wsdashboard`, `wsi18n`)
