@@ -40,7 +40,8 @@ func summaryIntake(t *testing.T, s *Server, key string, ev map[string]any) respo
 	t.Helper()
 	args := map[string]any{"session_key": key, "adapter": s.currentHarness(), "events": []any{ev}}
 	p, _ := json.Marshal(map[string]any{"name": dashboardIntakeTool, "arguments": args})
-	op := s.intake.ingress(request{Method: "tools/call", Params: p})
+	o := s.intakeOrder()
+	op := o.ingress(request{Method: "tools/call", Params: p})
 	defer op.finish()
 	if err := op.await(s); err != nil {
 		return toolTextResponse(json.RawMessage("1"), "", err)
@@ -59,7 +60,7 @@ func newSummaryIntakeFixture(t *testing.T) (liveFixture, *summaryIntakeSlot) {
 	f := newLiveFixture(t, true)
 	t.Setenv(envHarnessPID, strconv.Itoa(os.Getpid()))
 	f.server.ownerPID = os.Getpid()
-	f.server.intake = &intakeOrder{}
+	f.server.setIntakeOrder(&intakeOrder{})
 	f.server.sessionHarness = "fixture"
 	f.server.agentBackendSource = wsagent.NewRunner(wsagent.Options{Backends: harnessExtensionRegistrations()})
 	slot := &summaryIntakeSlot{owned: true}

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/kang-sw/devenv/internal/mcpframe"
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -58,7 +59,7 @@ type Server struct {
 	compactDrafts compactDraftCache
 	// intake tracks canonical operations from connection open; direct/file-only
 	// handler callers do not negotiate reasoning_summary_v1.
-	intake *intakeOrder
+	intake atomic.Pointer[intakeOrder]
 	// dashboard is the dashboard session registry and nudge state
 	// (dashboard_sessions.go).
 	dashboard dashboardLink
@@ -254,7 +255,8 @@ func NewServer(root, version string, sourceCommit ...string) *Server {
 }
 
 func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) error {
-	s.intake = &intakeOrder{}
+	intake := &intakeOrder{}
+	s.setIntakeOrder(intake)
 	// Restoring the launcher's dashboard rows scans the registry and the
 	// session store; run it beside the serve loop so requests are read (and
 	// refused while draining) at once, even when a drain starts right after
@@ -356,7 +358,7 @@ func (s *Server) ServeStdio(ctx context.Context, in io.Reader, out io.Writer) er
 			}
 			continue
 		}
-		op := s.intake.ingress(req)
+		op := intake.ingress(req)
 		reqCtx, cancel := context.WithCancel(ctx)
 		requests.Store(id, cancel)
 		wg.Add(1)
