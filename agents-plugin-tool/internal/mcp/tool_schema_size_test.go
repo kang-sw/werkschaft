@@ -137,11 +137,11 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 			var over []string
 			seenExec := map[string]int{}
 			var seenCompact *listedToolSize
-			var spawnPlaybookSize int
+			agentSizes := map[string]int{}
 			for i := range sizes {
 				tool := sizes[i]
-				if tool.name == spawnPlaybookTool {
-					spawnPlaybookSize = tool.size
+				if isAgentTool(tool.name) {
+					agentSizes[tool.name] = tool.size
 				}
 				if tool.name == "compact" {
 					seenCompact = &tool
@@ -153,10 +153,12 @@ func TestListedToolSchemasFitByteCap(t *testing.T) {
 					over = append(over, fmt.Sprintf("%s: %d B", tool.name, tool.size))
 				}
 			}
-			if spawnPlaybookSize == 0 {
-				t.Error("authorized surface missing agent.spawn_playbook")
-			} else {
-				t.Logf("agent.spawn_playbook: %d B", spawnPlaybookSize)
+			for _, name := range []string{spawnPlaybookTool, spawnBatchTool, collectionReleaseTool} {
+				if size := agentSizes[name]; size == 0 {
+					t.Errorf("authorized surface missing %s", name)
+				} else {
+					t.Logf("%s: %d B", name, size)
+				}
 			}
 			if seenCompact == nil {
 				t.Errorf("surface missing compact")

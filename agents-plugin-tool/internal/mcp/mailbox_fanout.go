@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wswake"
 )
 
 // mailbox_fanout.go is mailbox.send's explicit multi-recipient path: an
@@ -203,6 +202,7 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	content := composeMailboxFanOutBody(body, marker, false, s.currentHarness(), namespace)
 
 	var delivered, failed []mailboxFanOutResult
+	wake := false
 	var history []mailboxHistoryEntry
 	var historyNames []string
 	for _, r := range f.recipients {
@@ -212,6 +212,7 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 			failed = append(failed, mailboxFanOutResult{Address: r.address, Role: r.role, Error: err.Error()})
 			continue
 		}
+		wake = wake || !d.held
 		label, value := d.stamp()
 		delivered = append(delivered, mailboxFanOutResult{Address: r.address, Role: r.role, Stamp: label, StampValue: value})
 		history = append(history, d.history...)
@@ -226,9 +227,8 @@ func (s *Server) handleMailboxFanOut(id json.RawMessage, args map[string]any, se
 	}
 	s.markMailboxReplyOpened(sessionKey)
 	// One wake and one nudge cover every enqueued copy.
-	wswake.Mailbox.Wake()
-	if s.live.host == nil {
-		s.dashboardMailNudge(sessionKey, entry.root)
+	if wake {
+		s.wakeMailbox(sessionKey, entry.root)
 	}
 	s.recordLiveMail(sessionKey, history, historyNames)
 

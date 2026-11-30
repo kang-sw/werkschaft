@@ -1,0 +1,154 @@
+package wsmailbox
+
+import "slices"
+
+// QueueHold follows a slot in the live mailbox instance. Its callbacks
+// run under the store lock and must not read mail. No hold is serialized.
+type QueueHold interface {
+	Enqueued()
+	Held() bool
+	Removed()
+}
+
+type queueSlot struct {
+	path string // empty for the reply registry
+	name string
+}
+
+func (tx *Tx) queue(path, name string) (queueSlot, *map[string][]Envelope, error) {
+	if path == "" {
+		return queueSlot{name: name}, &tx.Reply().Queues, nil
+	}
+	slot := queueSlot{tx.in.key(path), name}
+	store, err := tx.Named(slot.path)
+	if err != nil {
+		return slot, nil, err
+	}
+	return slot, &store.Queues, nil
+}
+
+func (tx *Tx) holds(slot queueSlot) []QueueHold {
+	if holds, ok := tx.queueHolds[slot]; ok {
+		return holds
+	}
+	return tx.in.queueHolds[slot]
+}
+
+func (tx *Tx) setHolds(slot queueSlot, holds []QueueHold) {
+	if tx.queueHolds == nil {
+		tx.queueHolds = make(map[queueSlot][]QueueHold)
+	}
+	tx.queueHolds[slot] = holds
+}
+
+// Enqueue preserves the identity of held entries through queue copies
+// and trims, including when adjacent envelopes have identical contents.
+func (tx *Tx) Enqueue(path, name string, env Envelope, hold QueueHold) error {
+	slot, queues, err := tx.queue(path, name)
+	if err != nil {
+		return err
+	}
+	queue := (*queues)[name]
+	if holds := tx.holds(slot); hold != nil || len(holds) != 0 {
+		next := make([]QueueHold, len(queue)+1)
+		copy(next, holds)
+		next[len(queue)] = hold
+		if len(next) > MaxQueueLen {
+			tx.removeHolds(next[:len(next)-MaxQueueLen])
+			next = next[len(next)-MaxQueueLen:]
+		}
+		tx.setHolds(slot, next)
+	}
+	*queues = AppendQueue(*queues, name, env)
+	if hold != nil {
+		tx.queueCallbacks = append(tx.queueCallbacks, hold.Enqueued)
+	}
+	return nil
+}
+
+// PrependReply returns claimed mail without restoring its former holds.
+func (tx *Tx) PrependReply(name string, returned []Envelope) {
+	slot := queueSlot{name: name}
+	reply := tx.Reply()
+	if holds := tx.holds(slot); len(holds) > 0 {
+		tx.setHolds(slot, append(make([]QueueHold, len(returned)), holds...))
+	}
+	if reply.Queues == nil {
+		reply.Queues = make(map[string][]Envelope)
+	}
+	reply.Queues[name] = append(returned, reply.Queues[name]...)
+}
+
+// ClaimQueue takes deliverable entries for automatic consumers and every
+// entry for explicit pulls. Claims notify holds only after commit.
+func (tx *Tx) ClaimQueue(path, name string, automatic bool) ([]Envelope, error) {
+	slot, queues, err := tx.queue(path, name)
+	if err != nil {
+		return nil, err
+	}
+	queue, holds := (*queues)[name], tx.holds(slot)
+	if len(holds) == 0 || !automatic {
+		delete(*queues, name)
+		if len(holds) > 0 {
+			tx.removeHolds(holds)
+			tx.setHolds(slot, nil)
+		}
+		return queue, nil
+	}
+	var claimed, held []Envelope
+	var kept []QueueHold
+	for i, env := range queue {
+		hold := holds[i]
+		if hold != nil && hold.Held() {
+			held = append(held, env)
+			kept = append(kept, hold)
+		} else {
+			claimed = append(claimed, env)
+			if hold != nil {
+				tx.queueCallbacks = append(tx.queueCallbacks, hold.Removed)
+			}
+		}
+	}
+	(*queues)[name] = held
+	tx.setHolds(slot, kept)
+	return claimed, nil
+}
+
+func (tx *Tx) removeHolds(holds []QueueHold) {
+	for _, hold := range holds {
+		if hold != nil {
+			tx.queueCallbacks = append(tx.queueCallbacks, hold.Removed)
+		}
+	}
+}
+
+func (tx *Tx) commitHolds() {
+	for slot, holds := range tx.queueHolds {
+		tagged := slices.ContainsFunc(holds, func(h QueueHold) bool { return h != nil })
+		if !tagged {
+			delete(tx.in.queueHolds, slot)
+			continue
+		}
+		if tx.in.queueHolds == nil {
+			tx.in.queueHolds = make(map[queueSlot][]QueueHold)
+		}
+		tx.in.queueHolds[slot] = holds
+	}
+	for _, callback := range tx.queueCallbacks {
+		callback()
+	}
+}
+
+func (in *instance) visibleQueue(slot queueSlot, queue []Envelope, automatic bool) []Envelope {
+	holds := in.queueHolds[slot]
+	if !automatic || len(holds) == 0 {
+		return slices.Clone(queue)
+	}
+	var visible []Envelope
+	for i, entry := range queue {
+		if holds[i] == nil || !holds[i].Held() {
+			visible = append(visible, entry)
+		}
+	}
+	return visible
+}

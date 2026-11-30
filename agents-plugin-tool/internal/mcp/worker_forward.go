@@ -56,6 +56,20 @@ type daemonRefusal struct {
 
 func (e *daemonRefusal) Error() string { return e.msg }
 
+type unsupportedAgentOperation struct{ fallback string }
+
+func (e *unsupportedAgentOperation) Error() string {
+	return "unsupported operation on the current daemon; " + e.fallback
+}
+
+func agentRouteCapability(err error, fallback string) error {
+	var refusal *daemonRefusal
+	if errors.As(err, &refusal) && refusal.status == http.StatusNotFound && refusal.msg == "unknown agent route" {
+		return &unsupportedAgentOperation{fallback: fallback}
+	}
+	return err
+}
+
 // definiteDaemonRefusal reports whether err is a daemon's written refusal,
 // not a call whose outcome is unknown.
 func definiteDaemonRefusal(err error) bool {

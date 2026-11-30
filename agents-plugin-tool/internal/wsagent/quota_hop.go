@@ -285,12 +285,13 @@ func (c *conv) routeExhausted(parent *conv) map[string]string {
 				break
 			}
 			text := c.r.exhaustionText(rec, p.Result, note, route)
-			if route.conv != nil && route.conv == parent && route.ref.Kind == ParentConversation && !route.all {
+			if route.conv == parent && route.ref.Kind == ParentConversation && (!route.all || p.Result.collectionMember != nil) {
 				texts[p.ID] = text
 				break
 			}
 			rep := TurnReport{Child: c.state(), Result: p.Result}
 			if c.handOffExhaustion(route, text, rep, p.ID) {
+				p.Result.collectionMember.noReport()
 				break
 			}
 		}
@@ -330,6 +331,7 @@ func (c *conv) handOffExhaustion(route exhaustRoute, text string, rep TurnReport
 			if route.all && t.parkable() {
 				drop()
 				t.parkReport(text)
+				rep.Result.collectionMember.noReport()
 				delivered = true
 				return
 			}
@@ -348,10 +350,8 @@ func (c *conv) handOffExhaustion(route exhaustRoute, text string, rep TurnReport
 		}
 	}
 	drop()
-	if report := c.r.opts.Report; report != nil {
-		rep.Parent, rep.Text = route.ref, text
-		report(rep)
-	}
+	rep.Parent, rep.Text = route.ref, text
+	c.collectionLeadReport(rep, c.rec.ReportID)
 	return true
 }
 

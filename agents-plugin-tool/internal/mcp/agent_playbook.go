@@ -3,9 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/kang-sw/devenv/internal/wsagent"
@@ -19,6 +17,11 @@ const spawnPlaybookTool = wsagent.AgentSpawnPlaybookTool
 // and response format.
 func parseAgentPlaybookSpawn(args map[string]any, item bool) (wsagent.AgentPlaybookSpawnRequest, error) {
 	var req wsagent.AgentPlaybookSpawnRequest
+	if item {
+		if err := batchItemEnvelopeArg(args); err != nil {
+			return req, err
+		}
+	}
 	for name, value := range args {
 		str, ok := value.(string)
 		if !ok {
@@ -41,9 +44,6 @@ func parseAgentPlaybookSpawn(args map[string]any, item bool) (wsagent.AgentPlayb
 		case "label":
 			req.Label = str
 		case "session_key", "format":
-			if item {
-				return req, fmt.Errorf("%s: %s belongs on the batch call", spawnPlaybookTool, name)
-			}
 		default:
 			return req, fmt.Errorf("%s: unknown argument %q", spawnPlaybookTool, name)
 		}
@@ -63,11 +63,7 @@ func (s *Server) forwardAgentPlaybook(ctx context.Context, id json.RawMessage, a
 		return toolTextResponse(id, "", err)
 	}
 	var res wsagent.AgentSpawnResult
-	err = s.workerCall(ctx, spawnPlaybookTool, req, workerForwardTimeout, &res)
-	var refusal *daemonRefusal
-	if errors.As(err, &refusal) && refusal.status == http.StatusNotFound && refusal.msg == "unknown agent route" {
-		err = errors.New("unsupported operation on the current daemon; use playbook.render then agent.spawn")
-	}
+	err = agentRouteCapability(s.workerCall(ctx, spawnPlaybookTool, req, workerForwardTimeout, &res), "use playbook.render then agent.spawn")
 	return agentPlaybookSpawnResponse(id, res, args, true, err)
 }
 

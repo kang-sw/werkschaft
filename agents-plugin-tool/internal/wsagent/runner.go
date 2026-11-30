@@ -420,6 +420,11 @@ type Runner struct {
 	closed        map[string]Record
 	childrenIndex map[ParentRef]map[string]bool // mu; parent identity is immutable
 	pendingSpawns map[ParentRef]int             // mu; in-flight width-checked spawns until registered
+
+	collectionMu      sync.Mutex
+	collections       map[string]*spawnCollection
+	collectionMembers map[string]*collectionMember
+	collectionReports map[collectionReport]*spawnCollection
 	// liveOwners mirrors resident *conv entries and parked records
 	// (parkedOwnerSentinel) for lock-free OwnsLive lookups without r.mu or c.mu.
 	liveOwners sync.Map

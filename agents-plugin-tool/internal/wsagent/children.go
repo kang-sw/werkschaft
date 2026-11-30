@@ -470,6 +470,10 @@ func (r *Runner) deliver(id string) {
 	if len(rec.PendingReports) == 0 || rec.Parent == nil || rec.Parent.Kind != ParentConversation {
 		return
 	}
+	ready := func(p PendingReport) bool { return r.collectionReportReady(id, p.ID) }
+	if !slices.ContainsFunc(rec.PendingReports, ready) {
+		return
+	}
 	parent := r.conv(rec.Parent.ReplyID)
 	if parent == nil {
 		return
@@ -482,28 +486,16 @@ func (r *Runner) deliver(id string) {
 			return
 		}
 		texts := child.routeExhausted(parent)
-		var taken []PendingReport
+		child.prepareCollectionReports(texts)
+		if !slices.ContainsFunc(child.rec.PendingReports, ready) {
+			return
+		}
 		parent.do(func() {
 			if parent.closed {
 				return
 			}
-			child.update(func(rec *Record) {
-				if !child.closed {
-					taken, rec.PendingReports = rec.PendingReports, nil
-				}
-			})
-			if len(taken) == 0 {
-				return
-			}
-			st := child.state()
-			for i, rep := range taken {
-				text, ok := texts[rep.ID]
-				if !ok {
-					text = ReportText(TurnReport{Parent: *rec.Parent, Child: st, Result: rep.Result})
-				}
-				if i == len(taken)-1 {
-					text += nudge
-				}
+			taken := child.takePendingReports(ready)
+			for _, text := range child.reportTexts(taken, nudge, func(id string) string { return texts[id] }) {
 				parent.takeReport(text)
 			}
 		})
@@ -1015,6 +1007,10 @@ func (r *Runner) wait(ctx context.Context, id string, timeout time.Duration, asP
 					rec.PendingReports = slices.DeleteFunc(rec.PendingReports, func(p PendingReport) bool { return p.ID == report })
 					handed = len(rec.PendingReports) == n
 				})
+				if !handed {
+					c.forgetCollectionReport(report)
+					last.collectionMember.noReport()
+				}
 			}
 			if !c.do(take) {
 				take()

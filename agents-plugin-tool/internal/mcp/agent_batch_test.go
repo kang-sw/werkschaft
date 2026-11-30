@@ -1,0 +1,309 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wslive"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wswake"
+)
+
+type batchTestProcess struct {
+	key, token string
+	proc       *lifecycleProcess
+}
+
+type batchTestBackend struct {
+	lifecycleBackend
+	procs chan batchTestProcess
+}
+
+func (b *batchTestBackend) Start(ctx context.Context, spec wsagent.StartSpec) (wsagent.Process, error) {
+	p, err := b.lifecycleBackend.Start(ctx, spec)
+	if err == nil {
+		b.procs <- batchTestProcess{key: spec.WSMCP.Env[wsagent.EnvAgentSessionKey], token: spec.WSMCP.Env[wsagent.EnvPiToken], proc: p.(*lifecycleProcess)}
+	}
+	return p, err
+}
+
+func (b *batchTestBackend) next(t *testing.T) batchTestProcess {
+	t.Helper()
+	select {
+	case p := <-b.procs:
+		return p
+	case <-time.After(5 * time.Second):
+		t.Fatal("no process started")
+		return batchTestProcess{}
+	}
+}
+
+func (b *batchTestBackend) finish(p *lifecycleProcess, text string) {
+	p.events <- wsagent.Event{Live: &wslive.Event{Kind: wslive.KindReply, Text: text, Final: true}}
+	p.events <- wsagent.Event{TurnEnd: true}
+}
+
+func batchObject(prompt string) map[string]any {
+	return map[string]any{"prompt": prompt, "tier": "small", "authority": "read-only"}
+}
+
+func batchToolResult(t *testing.T, s *Server, key string, args map[string]any) wsagent.AgentBatchResult {
+	t.Helper()
+	raw := callToolWithKey(t, s, 20, key, spawnBatchTool, args)
+	var got wsagent.AgentBatchResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("batch response = %q (%v)", raw, err)
+	}
+	return got
+}
+
+func TestAgentBatchLocalAndForwarded(t *testing.T) {
+	f := agentLeadFixture(t, wsManifests(), nil)
+	if _, err := wsmailbox.OpenPersistent(wsmailbox.Paths{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wsmailbox.ClosePersistent() })
+	dir, err := wsdashboard.Dir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &batchTestBackend{procs: make(chan batchTestProcess, 16)}
+	reg := wsagent.BuiltinBackendRegistrations()[wsagent.BackendClaude]
+	reg.Backend = backend
+	report := AgentTurnReporter(io.Discard)
+	runner := wsagent.NewRunner(wsagent.Options{
+		Dir: dir, Keys: NewAgentKeyStore(), TierRoles: PackagedTierRoles,
+		Backends: map[string]wsagent.BackendRegistration{wsagent.BackendClaude: reg},
+		WSMCP:    func(string) (wsagent.MCPCommand, error) { return wsagent.MCPCommand{Command: "fixture"}, nil },
+		Report: func(rep wsagent.TurnReport) {
+			report(rep)
+			if rep.CollectionHold() != nil {
+				report(rep) // Duplicate callback must not append another report.
+			}
+		},
+		RenderAgentPlaybook: func(caller wsagent.AgentCaller, ref wsagent.AgentPlaybookRef, resolve func(string) (string, error)) (wsagent.AgentPlaybook, error) {
+			return RenderAgentPlaybook(os.Environ(), HostedRender{Harness: caller.Harness}, caller, ref, resolve)
+		},
+	})
+	daemon := httptest.NewServer(runner.Handler())
+	t.Cleanup(daemon.Close)
+	runner.SetEndpoint(daemon.URL)
+	runner.Start(nil)
+	t.Cleanup(runner.Close)
+	f.server.agents, f.server.callerBinding = runner, runner
+	parentID := wsmailbox.ReplyID(f.key)
+	items := []any{
+		batchObject("plain"),
+		map[string]any{"playbook": "code-review-lite", "prompt": "default reviewer"},
+		map[string]any{"playbook": "code-review-lite:large", "prompt": "large reviewer"},
+		map[string]any{"playbook": nil, "prompt": "does not use plain", "tier": "small", "authority": "read-only"},
+		map[string]any{"playbook": "", "prompt": "empty playbook"},
+		map[string]any{"playbook": "code-review-lite:giant", "prompt": "bad size"},
+		map[string]any{"playbook": "code-review-lite", "prompt": "incompatible", "system_prompt_path": "fixture"},
+		map[string]any{"playbook": "code-review-lite", "prompt": "own envelope", "session_key": nil},
+		map[string]any{"prompt": "own envelope", "tier": "small", "authority": "read-only", "session_key": "unused"},
+		map[string]any{"playbook": "code-review-lite", "prompt": "own format", "format": nil},
+		map[string]any{"prompt": "own format", "tier": "small", "authority": "read-only", "format": "json"},
+		map[string]any{"prompt": "bad worktree", "tier": "small", "authority": "read-only", "worktree": "missing"},
+		map[string]any{"prompt": "bad authority", "tier": "small", "authority": "no"},
+	}
+	out := batchToolResult(t, f.server, f.key, map[string]any{"agents": items, "collect": true, "timeout_sec": 60})
+	if len(out.Results) != len(items) || out.Collection == nil || out.Collection.Mode != wsagent.CollectionTurnDone || len(out.Collection.Members) != 3 || out.Collection.TimeoutSec != 60 {
+		t.Fatalf("local batch = %+v", out)
+	}
+	for i, item := range out.Results {
+		if i < 3 {
+			if !item.OK || item.ID != out.Collection.Members[i] || item.Address != "id:"+item.ID {
+				t.Fatalf("success %d = %+v", i, item)
+			}
+		} else if item.OK || item.Error == "" {
+			t.Fatalf("failure %d = %+v", i, item)
+		}
+	}
+	if out.Results[7].Error != out.Results[8].Error || out.Results[9].Error != out.Results[10].Error {
+		t.Fatalf("envelope errors differ by item type: %+v", out.Results)
+	}
+	plain, ok := runner.RecordByReplyID(out.Results[0].ID)
+	if !ok {
+		t.Fatal("plain member missing")
+	}
+	var token string
+	for range 3 {
+		started := backend.next(t)
+		if started.key == plain.WSKey {
+			token = started.token
+		}
+	}
+	if token == "" {
+		t.Fatal("plain worker launched without a token")
+	}
+	worker := NewServerWithOptions(ServerOptions{
+		Root: f.root, Version: "test", Harness: wsagent.BackendClaude, CallerBinding: runner,
+		Env: append(os.Environ(), wsagent.EnvPiToken+"="+token, wsagent.EnvPiEndpoint+"="+daemon.URL, envAllowedTools+"="+strings.Join(wsagent.AgentWSTools, ",")),
+	})
+	t.Cleanup(worker.Close)
+	forward := batchToolResult(t, worker, plain.WSKey, map[string]any{
+		"agents":  []any{batchObject("nested plain"), map[string]any{"playbook": "code-review-lite:small", "prompt": "nested review"}, map[string]any{"playbook": false, "prompt": "bad"}},
+		"collect": true,
+	})
+	if len(forward.Results) != 3 || !forward.Results[0].OK || !forward.Results[1].OK || forward.Results[2].OK || forward.Collection == nil {
+		t.Fatalf("forwarded batch = %+v", forward)
+	}
+	if got := callToolWithKey(t, worker, 25, plain.WSKey, collectionReleaseTool, map[string]any{"id": forward.Collection.ID}); !strings.Contains(got, forward.Collection.ID) {
+		t.Fatalf("forwarded release = %q", got)
+	}
+
+	sub := wswake.Mailbox.Subscribe()
+	t.Cleanup(sub.Close)
+	for i := 0; i < 2; i++ {
+		mustSend(t, worker, 30+i, plain.WSKey, "id:"+parentID, "intermediate collected")
+	}
+	select {
+	case <-sub.Hard():
+		t.Fatal("held member mail caused a wake")
+	default:
+	}
+	mail := NewLeadMailbox(dir)
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 0 {
+		t.Fatalf("automatic drain before release=%+v, %v", got, err)
+	}
+	if got := callToolWithKey(t, f.server, 40, f.key, "mailbox.recv", nil); strings.Count(got, "intermediate collected") != 2 {
+		t.Fatalf("explicit pull did not bypass collection: %s", got)
+	}
+	mustSend(t, worker, 42, plain.WSKey, "id:"+parentID, "released by hand")
+	if got := callToolWithKey(t, f.server, 43, f.key, "workflow_state", nil); !strings.Contains(got, out.Collection.ID) || !strings.Contains(got, "1 held entries") {
+		t.Fatalf("workflow state omitted the live group: %s", got)
+	}
+	if got := callToolWithKey(t, f.server, 44, f.key, collectionReleaseTool, map[string]any{"id": out.Collection.ID}); !strings.Contains(got, out.Collection.ID) {
+		t.Fatalf("release = %q", got)
+	}
+	select {
+	case <-sub.Hard():
+	default:
+		t.Fatal("release did not wake the parent")
+	}
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 1 || !strings.Contains(got[0].Text, "released by hand") {
+		t.Fatalf("released automatic drain=%+v, %v", got, err)
+	}
+	select {
+	case <-sub.Hard():
+		t.Fatal("release produced an extra wake")
+	default:
+	}
+	if got := batchToolResult(t, f.server, f.key, map[string]any{"agents": []any{map[string]any{"playbook": false}}, "collect": true}); got.Collection != nil || len(got.Results) != 1 || got.Results[0].OK {
+		t.Fatalf("all-failed batch = %+v", got)
+	}
+	plainOut := batchToolResult(t, f.server, f.key, map[string]any{"agents": []any{batchObject("independent")}, "mode": "ignored"})
+	if plainOut.Collection != nil || !plainOut.Results[0].OK {
+		t.Fatalf("independent batch = %+v", plainOut)
+	}
+	// Consume the two nested starts and the independent start before the
+	// report test creates and settles two more direct children.
+	for range 3 {
+		backend.next(t)
+	}
+	reports := batchToolResult(t, f.server, f.key, map[string]any{"agents": []any{batchObject("report one"), batchObject("report two")}, "collect": true, "mode": "any_mail"})
+	if reports.Collection == nil {
+		t.Fatalf("reports batch = %+v", reports)
+	}
+	first := backend.next(t)
+	second := backend.next(t)
+	backend.finish(first.proc, "completion one")
+	lifecycleEventually(t, "one queued report", func() bool { return strings.Contains(runner.CollectionRestoreState(parentID), "1 held entries") })
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 0 {
+		t.Fatalf("completion leaked before the second member: %v %v", got, err)
+	}
+	backend.finish(second.proc, "completion two")
+	select {
+	case <-sub.Hard():
+	case <-time.After(5 * time.Second):
+		t.Fatal("collected reports did not wake the parent")
+	}
+	if got, err := mail.Drain(f.root, f.key, nil); err != nil || len(got) != 2 {
+		t.Fatalf("duplicate callback or missing report: %v %v", got, err)
+	}
+	for i, params := range []map[string]any{
+		{"agents": []any{}},
+		{"agents": []any{batchObject("x")}, "timeout_sec": 0},
+		{"agents": []any{batchObject("x")}, "timeout_sec": 1.5},
+	} {
+		params["session_key"] = f.key
+		raw := callToolOnce(t, f.server, 50+i, spawnBatchTool, params)
+		if !toolIsError(t, raw) {
+			t.Fatalf("invalid envelope was accepted: %s", raw)
+		}
+	}
+}
+
+func TestAgentBatchForwardCapabilityMissDoesNotReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		unsupported bool
+	}{
+		{"old route", http.StatusNotFound, "unknown agent route", true},
+		{"different 404", http.StatusNotFound, "collection not found", false},
+		{"different status", http.StatusForbidden, "unknown agent route", false},
+		{"unreadable success", http.StatusCreated, "not a batch reply", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := agentLeadFixture(t, wsManifests(), nil)
+			var paths []string
+			var mu sync.Mutex
+			daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.Path)
+				mu.Unlock()
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/"+spawnBatchTool):
+					w.WriteHeader(tc.status)
+					_, _ = io.WriteString(w, tc.body)
+				case strings.HasSuffix(r.URL.Path, "/agent.spawn"):
+					_ = json.NewEncoder(w).Encode(wsagent.AgentSpawnResult{Address: "id:plain"})
+				case strings.HasSuffix(r.URL.Path, "/"+spawnPlaybookTool):
+					_ = json.NewEncoder(w).Encode(wsagent.AgentSpawnResult{Address: "id:playbook"})
+				}
+			}))
+			t.Cleanup(daemon.Close)
+			s := NewServerWithOptions(ServerOptions{
+				Root: f.root, Harness: wsagent.BackendClaude,
+				Env: append(os.Environ(), wsagent.EnvPiToken+"=tok", wsagent.EnvPiEndpoint+"="+daemon.URL),
+			})
+			t.Cleanup(s.Close)
+			items := []any{batchObject("plain"), map[string]any{"playbook": "code-review-lite", "prompt": "review"}}
+			raw := callToolWithKey(t, s, 5, f.key, spawnBatchTool, map[string]any{"agents": items, "collect": true})
+			mu.Lock()
+			calls := append([]string(nil), paths...)
+			mu.Unlock()
+			if strings.Contains(raw, "unsupported operation on the current daemon") != tc.unsupported || len(calls) != 1 {
+				t.Fatalf("failure=%q, calls=%v", raw, calls)
+			}
+			if tc.unsupported {
+				plain := items[0].(map[string]any)
+				playbook := items[1].(map[string]any)
+				if got := callToolWithKey(t, s, 6, f.key, "agent.spawn", plain); !strings.Contains(got, "id:plain") {
+					t.Fatalf("plain compatibility path=%q", got)
+				}
+				if got := callToolWithKey(t, s, 7, f.key, spawnPlaybookTool, playbook); !strings.Contains(got, "id:playbook") {
+					t.Fatalf("playbook compatibility path=%q", got)
+				}
+			}
+		})
+	}
+	transport := errors.New("connection closed during response")
+	if got := agentRouteCapability(transport, "fallback"); got != transport {
+		t.Fatalf("ambiguous transport failure rewritten: %v", got)
+	}
+}

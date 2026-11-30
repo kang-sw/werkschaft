@@ -121,7 +121,7 @@ func (m *LeadMailbox) watch(w *leadMailWatch, root string, changed func()) {
 	// Owner-checked: a wait the session armed itself may have replaced it.
 	defer func() { _ = paths.ClearListeningMarker(w.key, pid) }()
 
-	target := wsmailbox.WaitTarget{SessionKey: w.key, Root: root, Paths: paths}
+	target := wsmailbox.WaitTarget{SessionKey: w.key, Root: root, Paths: paths, Automatic: true}
 	// pause waits out d; it reports false when the watch stopped.
 	pause := func(d time.Duration, early <-chan struct{}) bool {
 		t := time.NewTimer(d)
@@ -177,7 +177,7 @@ func (m *LeadMailbox) Drain(root, key string, relation func(sender string) strin
 	if !found {
 		return nil, fmt.Errorf("mailbox: unknown session key")
 	}
-	drained, history, keys, err := m.server.claimMail(key, entry)
+	drained, history, keys, err := m.server.claimMail(key, entry, true)
 	if err != nil {
 		return nil, err
 	}
@@ -264,11 +264,8 @@ func (m *LeadMailbox) Return(root, key string, texts []string) error {
 		returned = append(returned, parseMailText(text))
 	}
 	replyID := m.server.mailboxReplyID(key)
-	if err := m.server.mailboxPaths().Store().WithReplyLock(func(store *wsmailbox.ReplyStore) error {
-		if store.Queues == nil {
-			store.Queues = map[string][]wsmailbox.Envelope{}
-		}
-		store.Queues[replyID] = append(returned, store.Queues[replyID]...)
+	if err := m.server.mailboxPaths().Store().Update("reply", func(tx *wsmailbox.Tx) error {
+		tx.PrependReply(replyID, returned)
 		return nil
 	}); err != nil {
 		return err

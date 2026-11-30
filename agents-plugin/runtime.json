@@ -92,6 +92,8 @@
     "pi.transcript": ">=0.54.0-dev <0.55.0",
     "agent.spawn": ">=0.54.0-dev <0.55.0",
     "agent.spawn_playbook": ">=0.54.0-dev <0.55.0",
+    "agent.spawn_batch": ">=0.54.0-dev <0.55.0",
+    "agent.collection_release": ">=0.54.0-dev <0.55.0",
     "agent.interrupt": ">=0.54.0-dev <0.55.0",
     "agent.list": ">=0.54.0-dev <0.55.0",
     "agent.tiers": ">=0.54.0-dev <0.55.0",

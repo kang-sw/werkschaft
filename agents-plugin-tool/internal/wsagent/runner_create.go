@@ -434,6 +434,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	if spawn != nil {
 		claimWidth = spawn.claimWidth
 		spawnPending = claimWidth != nil
+		if spawn.collectionMember != nil {
+			spawn.collectionMember.enroll(rec)
+		}
 	}
 	if claimWidth == nil {
 		claimWidth = claimParent

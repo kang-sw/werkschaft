@@ -22,10 +22,17 @@ import (
 
 // AgentSpawn starts a child of caller (agent.spawn).
 func (r *Runner) AgentSpawn(caller AgentCaller, req AgentSpawnRequest) (AgentSpawnResult, error) {
-	return r.agentSpawn(caller, req, nil)
+	return r.agentSpawn(caller, req, nil, nil)
 }
 
-func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook *agentPlaybookLaunch) (AgentSpawnResult, error) {
+func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook *agentPlaybookLaunch, member *collectionMember) (res AgentSpawnResult, retErr error) {
+	if member != nil {
+		defer func() {
+			if retErr != nil {
+				member.discard()
+			}
+		}()
+	}
 	tool := "agent.spawn"
 	if playbook != nil {
 		tool = AgentSpawnPlaybookTool
@@ -163,6 +170,7 @@ func (r *Runner) agentSpawn(caller AgentCaller, req AgentSpawnRequest, playbook 
 		spawnerBackend:     caller.VerifiedBackend,
 		policyKey:          caller.PolicyKey,
 		inlinePlaybook:     inline,
+		collectionMember:   member,
 	})
 	if err != nil {
 		return AgentSpawnResult{}, err
