@@ -152,7 +152,7 @@ type mergePlanWork struct {
 	drivers              mergePlanDrivers
 	paths                map[string]struct{}
 	checkedAttributes    map[string]int
-	attributeComparisons map[[2]string]bool
+	attributeComparisons map[[2]string][]string
 	probes               map[mergePlanComparison]mergePlanProbe
 	diffs                map[[2]string][]string
 	bases                map[[2]string][]string
@@ -173,7 +173,7 @@ func planGitMerges(ctx context.Context, root string, env []string, req mergePlan
 	for _, oid := range refs {
 		tips[oid] = struct{}{}
 	}
-	git, cleanup, err := git.scratch(sortedPlanPaths(tips))
+	git, cleanup, err := git.scratch(refs[target], tips)
 	if err != nil {
 		return result, err
 	}
@@ -188,7 +188,7 @@ func planGitMerges(ctx context.Context, root string, env []string, req mergePlan
 	}
 	work := mergePlanWork{
 		git: git, drivers: drivers, paths: map[string]struct{}{},
-		checkedAttributes: map[string]int{}, attributeComparisons: map[[2]string]bool{},
+		checkedAttributes: map[string]int{}, attributeComparisons: map[[2]string][]string{},
 		probes: map[mergePlanComparison]mergePlanProbe{},
 		diffs:  map[[2]string][]string{}, bases: map[[2]string][]string{},
 	}

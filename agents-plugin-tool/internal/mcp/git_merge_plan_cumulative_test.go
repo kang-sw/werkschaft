@@ -116,7 +116,7 @@ func TestGitMergePlanUnsupportedGitAndScratchCleanup(t *testing.T) {
 	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("WS_MERGE_TEST_REAL_GIT", real)
 	for _, tc := range []struct{ name, guard, diagnostic string }{
-		{"attribute source", `case "$3" in --attr-source=*) echo "unsupported" >&2; exit 129;; esac`, "explicit Git attribute sources"},
+		{"attribute source", `case " $* " in *" --attr-source="*) echo "unsupported" >&2; exit 129;; esac`, "explicit Git attribute sources"},
 		{"failed probe", `case " $* " in *" merge-tree "*) echo "merge failure" >&2; exit 1;; esac`, "invalid structured Git merge-tree output"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

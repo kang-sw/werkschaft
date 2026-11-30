@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -55,7 +54,7 @@ func newMergePlanGit(ctx context.Context, root string, env []string) (mergePlanG
 }
 
 func (g mergePlanGit) command(input io.Reader, args ...string) ([]byte, int, error) {
-	cmd := exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root}, args...)...)
+	cmd := exec.CommandContext(g.ctx, g.bin, append([]string{"-C", g.root, "-c", "core.fsmonitor=false"}, args...)...)
 	cmd.Env, cmd.Stdin = g.env, input
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -143,20 +142,6 @@ func validPlanOID(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
-}
-
-func (g mergePlanGit) scratch(tips []string) (mergePlanGit, func() error, error) {
-	dir, err := os.MkdirTemp("", "ws-merge-plan-")
-	if err != nil {
-		return g, nil, err
-	}
-	cleanup := func() error { return os.RemoveAll(dir) }
-	scratch := g
-	scratch.env = append(append([]string(nil), g.env...), "GIT_OBJECT_DIRECTORY="+dir)
-	if err := g.copyObjects(scratch, tips); err != nil {
-		return g, nil, errors.Join(err, cleanup())
-	}
-	return scratch, cleanup, nil
 }
 
 func (g mergePlanGit) copyObjects(scratch mergePlanGit, tips []string) error {

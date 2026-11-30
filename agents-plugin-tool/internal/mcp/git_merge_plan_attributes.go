@@ -64,14 +64,14 @@ func (w *mergePlanWork) preparePaths(result mergePlanResult, eligible []int) err
 
 func (w *mergePlanWork) collectAttributePaths(a, b string) error {
 	key := [2]string{a, b}
-	if w.attributeComparisons[key] {
+	if _, found := w.attributeComparisons[key]; found {
 		return nil
 	}
-	w.attributeComparisons[key] = true
 	bases, err := w.mergeBases(a, b)
 	if err != nil {
 		return err
 	}
+	comparison := map[string]struct{}{}
 	for _, base := range bases {
 		for _, tip := range []string{a, b} {
 			paths, err := w.changedPaths(base, tip)
@@ -79,7 +79,7 @@ func (w *mergePlanWork) collectAttributePaths(a, b string) error {
 				return err
 			}
 			for _, path := range paths {
-				w.paths[path] = struct{}{}
+				comparison[path] = struct{}{}
 			}
 		}
 	}
@@ -89,13 +89,39 @@ func (w *mergePlanWork) collectAttributePaths(a, b string) error {
 			if err := w.collectAttributePaths(base, other); err != nil {
 				return err
 			}
+			for _, path := range w.attributeComparisons[[2]string{base, other}] {
+				comparison[path] = struct{}{}
+			}
 		}
 	}
+	// Git may rename a file to an unused synthesized name during a
+	// file/directory conflict, then run a low-level content merge there.
+	// The attribute rules for that name cannot be inferred from either tree.
+	for _, path := range sortedPlanPaths(comparison) {
+		if parent := planPrefixIn(path, comparison); parent != "" {
+			return fmt.Errorf("merge preview cannot verify %s for a synthesized conflict path at %q (changed path %q)", w.drivers.externalSettings(), parent, path)
+		}
+		w.paths[path] = struct{}{}
+	}
+	w.attributeComparisons[key] = sortedPlanPaths(comparison)
 	return nil
 }
 
 func (d mergePlanDrivers) external() bool {
 	return len(d.merge) > 0 || (d.renormalize && len(d.filters) > 0)
+}
+
+func (d mergePlanDrivers) externalSettings() string {
+	settings := map[string]struct{}{}
+	for name := range d.merge {
+		settings["merge."+name+".driver"] = struct{}{}
+	}
+	if d.renormalize {
+		for _, setting := range d.filters {
+			settings[setting] = struct{}{}
+		}
+	}
+	return summarizePlanPaths(sortedPlanPaths(settings))
 }
 
 func (w *mergePlanWork) checkAttributes(oid string) error {

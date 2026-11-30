@@ -89,11 +89,26 @@ func (w *mergePlanWork) schedule(result *mergePlanResult, eligible []int, pairs 
 		}
 	}
 
-	result.Plan.Clusters = mergePlanClusters(result.Branches, pairs, evidence, pairOnly)
+	postWaveChanges := map[int][]string{}
+	for idx := range evidence {
+		branch := result.Branches[idx]
+		bases, err := w.mergeBases(tip, branch.OID)
+		if err != nil {
+			return err
+		}
+		for _, base := range bases {
+			paths, err := w.changedPaths(base, branch.OID)
+			if err != nil {
+				return err
+			}
+			postWaveChanges[idx] = append(postWaveChanges[idx], paths...)
+		}
+	}
+	result.Plan.Clusters = mergePlanClusters(result.Branches, pairs, evidence, pairOnly, postWaveChanges)
 	return nil
 }
 
-func mergePlanClusters(branches []mergePlanBranch, pairs map[[2]int][]string, evidence map[int][]string, pairOnly map[int]bool) []mergePlanCluster {
+func mergePlanClusters(branches []mergePlanBranch, pairs map[[2]int][]string, evidence map[int][]string, pairOnly map[int]bool, postWaveChanges map[int][]string) []mergePlanCluster {
 	pending := make([]int, 0, len(evidence))
 	for idx := range evidence {
 		pending = append(pending, idx)
@@ -127,6 +142,9 @@ func mergePlanClusters(branches []mergePlanBranch, pairs map[[2]int][]string, ev
 			branch := branches[idx]
 			cluster.Branches = append(cluster.Branches, branch.Branch)
 			for _, path := range branch.changed {
+				touched[path] = struct{}{}
+			}
+			for _, path := range postWaveChanges[idx] {
 				touched[path] = struct{}{}
 			}
 			for _, path := range evidence[idx] {
@@ -184,12 +202,28 @@ func sharePlanPaths(a, b []string) bool {
 
 func independentPlanPaths(a, b map[string]struct{}) bool {
 	// A file/directory collision may have no identical path on both sides.
-	for x := range a {
-		for y := range b {
-			if x == y || strings.HasPrefix(x, y+"/") || strings.HasPrefix(y, x+"/") {
-				return false
-			}
+	for path := range a {
+		if _, same := b[path]; same || planPrefixIn(path, b) != "" {
+			return false
+		}
+	}
+	for path := range b {
+		if planPrefixIn(path, a) != "" {
+			return false
 		}
 	}
 	return true
+}
+
+func planPrefixIn(path string, paths map[string]struct{}) string {
+	for {
+		separator := strings.LastIndexByte(path, '/')
+		if separator < 0 {
+			return ""
+		}
+		path = path[:separator]
+		if _, found := paths[path]; found {
+			return path
+		}
+	}
 }
