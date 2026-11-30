@@ -331,10 +331,29 @@
       s.appendChild(el("p", "wob-tier-note", t(st.level === "messenger" ? "js.onboarding.vrm.messenger_cast_note" : "js.onboarding.vrm.off_cast_note")));
       return s;
     }
+    // tile draws the card's icon as an inline SVG (a sparkle for the official
+    // cast, an upload arrow for your own file); a CSS data: URI would inline
+    // an image into every page that ships this stylesheet.
+    var SIL_PATHS = {
+      official: ["M12 3l2.2 5.8L20 11l-5.8 2.2L12 19l-2.2-5.8L4 11l5.8-2.2z"],
+      byo: ["M12 16V4M7 9l5-5 5 5", "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"]
+    };
     function tile(kind) {
       var sil = el("span", "wob-sil");
       sil.setAttribute("data-sil", kind);
       sil.setAttribute("aria-hidden", "true");
+      if (typeof document.createElementNS === "function") {
+        var ns = "http://www.w3.org/2000/svg";
+        var svg = document.createElementNS(ns, "svg");
+        [["viewBox", "0 0 24 24"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"],
+          ["stroke-linecap", "round"], ["stroke-linejoin", "round"]].forEach(function (a) { svg.setAttribute(a[0], a[1]); });
+        (SIL_PATHS[kind] || []).forEach(function (d) {
+          var path = document.createElementNS(ns, "path");
+          path.setAttribute("d", d);
+          svg.appendChild(path);
+        });
+        sil.appendChild(svg);
+      }
       return sil;
     }
     // inUse answers whether the pack a card put in place is still the active
