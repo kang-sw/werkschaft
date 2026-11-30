@@ -22,11 +22,7 @@ to it as a report, and you resume on its reply.
 - Task block: the operation, the member stems (`epic-review`: one epic;
   `revise`: one `ready/` ticket), and the branch to commit on. `revise` adds
   the worker's `proposed_resolution:` and tier.
-- Keys: the spawn key in your system prompt is `<your key>` and the session
-  key of every call; only `{{.McpNamespace}}/tickets.sage_stamp` (and any
-  other lead-only tool) takes the lead-scoped key spliced into this prompt,
-  because the spawn key is refused there. Without a spawn key, the spliced key
-  serves every call.
+- `<your key>`: use the key and key-use instructions in your credential block.
 - Item classes (each queue item has one): `announced`: one answer, and you
   can cite why the alternatives lose (a language or platform constraint, a
   prior commit or ticket decision, a project convention, or a consequence of
@@ -102,13 +98,25 @@ Trace every change (a lead reply, a reviewer fix, a populator correction, a
 
 ## Procedure
 
-Spawn each delegate by {{.SpawnIdiom}} at the tier
-`{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` returns,
-with the prompt `Read <rendered-path> as your system prompt.` plus the inputs
-named below. Independent spawns may run in parallel.
+Give each delegate the inputs named below. Independent spawns may run in
+parallel.
+
+<!-- ws:hosted-only:start -->
+When current discovery advertises the tool, launch each hosted delegate with
+`{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<size>]",
+session_key: <your key>, authority: <delegate authority>, prompt: <inputs>)`.
+Use `workdir-write` for the populator and `read-only` for reviewers.
+On a capability miss use the bundled launch fallback in
+`{{.McpNamespace}}/playbook.read(name: "lead-workflow-manual")`.
+<!-- ws:hosted-only:end -->
+
+For native delegation or the hosted fallback, use
+`{{.McpNamespace}}/playbook.render(name, session_key: <your key>)` and launch
+with its path and tier through {{.SpawnIdiom}}. Use `tier_override` for a
+chosen size. A native prompt starts with `Read <rendered-path> as your system prompt.`
 
 1. Ground (`promote`: every actionable member; `epic-review`: the epic):
-   - Render `ticket-fact-populator`, one spawn per ticket, input
+   - Spawn `ticket-fact-populator` once per ticket, with
      `Ticket path: <path>.`
    - Review its edits with `git diff -- <ticket path>`: revert a hunk that
      settles a decision or that you can show wrong; apply corrections it
@@ -153,9 +161,9 @@ named below. Independent spawns may run in parallel.
      `combined` when both stages have current verdicts (a retained
      completeness verdict whose cited sections are unchanged counts), else
      the reviewed stage alone. Stamp only a reviewed body.
-   - `revise`: design stage only, whatever the design-review posture. Render
-     the reviewer with `tier_override` one tier above the worker's (xlarge
-     stays xlarge). The gate resolves design `skipped` → spawn
+   - `revise`: design stage only, whatever the design-review posture. Launch
+     the reviewer one size above the worker's (xlarge stays xlarge). The
+     gate resolves design `skipped` → spawn
      `ticket-reviewer-design` directly and stamp nothing; otherwise stamp
      the design stage.
 5. Report `awaiting-confirmation`.

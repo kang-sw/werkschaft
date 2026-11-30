@@ -86,7 +86,26 @@ IDs, unique within the conversation so the user can cite any item:
   English prompt with the scoped question; require cited evidence, gaps, and
   follow-ups. Run independent questions in parallel; synthesize once the
   decision has enough evidence.
-- Bundled delegate prompt → `{{.McpNamespace}}/playbook.render` with the lead
+<!-- ws:hosted-only:start -->
+- For hosted bundled launches, use
+  `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<stem>[:<size>]",
+  session_key: <your key>, prompt: <task>)` when current discovery advertises
+  it (`tools/list` or `{{.McpNamespace}}/call` on your surface). Use `worktree`
+  for an acquired checkout and request write authority when the task needs it.
+  Choose a size explicitly for tier-less playbooks. Use the configured role
+  route to select a destination harness.
+- For a hosted launch, fall back to explicit render and plain spawn only
+  when current discovery omits the tool, MCP returns
+  `unknown tool: agent.spawn_playbook`, or the forwarder reports
+  `agent.spawn_playbook: unsupported operation on the current daemon; use playbook.render then agent.spawn`.
+  Pass the size suffix as `tier_override`, and use the returned tier and
+  `system_prompt_path` on `{{.McpNamespace}}/agent.spawn`. For a worktree,
+  pass the same path as render's `root_override` and spawn's `worktree`.
+  Keep the prompt, label, and authority, passing `read-only` explicitly if
+  omitted. Surface other launch errors without retrying through plain spawn.
+<!-- ws:hosted-only:end -->
+- Explicit render for native delegation, excluded playbooks, or the hosted
+  fallback → `{{.McpNamespace}}/playbook.render` with the lead
   `session_key`; give the subagent the returned path and spawn it with the
   tier and bindings the render returns. Delegate works in another worktree →
   select that worktree at render time.

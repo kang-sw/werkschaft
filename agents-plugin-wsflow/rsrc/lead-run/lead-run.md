@@ -59,15 +59,25 @@ verdict line. The worker implements and verifies; you edit no source.
    branch; refusal or error → report it, dispatch nothing, end the turn. Set
    `dangerously_override_lease_status` (with the user's words as `reason`)
    only on explicit user takeover instruction.
-4. `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
-   <your key>)`, plus `tier_override: xlarge` when the row pairs it. Do not
-   read the file.
-5. Spawn one worker at the returned tier in a form that can spawn children
-   ({{.SpawnIdiom}}), with this task block (plus any line **Handle the
-   report** adds):
+4. Spawn one worker that can spawn children.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "<row's playbook>",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   Append `:xlarge` to the playbook key when the row pairs it. On a capability
+   miss use the workflow manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: <row's playbook>, session_key:
+   <your key>)`, with `tier_override: xlarge` when the row pairs it. Pass
+   the path and returned tier through {{.SpawnIdiom}}. A native prompt
+   starts with `Read <rendered-path> as your system prompt.`
+
+5. The task block includes any line **Handle the report** adds:
 
    ```text
-   Read <rendered-path> as your system prompt.
    Ticket: <ticket path> (stem <stem>). Branch: <current branch>.
    ```
 

@@ -34,14 +34,24 @@ Classify the request before delegating:
    board is not active). Confirm open policy choices before spawning; if
    existing code or tokens matter and you have not read them, spawn
    {{.ExploreAgent}} or pass the paths to `mockup-writer`.
-2. **Render and spawn `mockup-writer`.**
-   - Call `{{.McpNamespace}}/playbook.render(name: "mockup-writer",
-     session_key: <your key>)`, passing `tier_override` (`small`–`xlarge`)
-     when complexity warrants stepping up or down from its default `medium`
-     tier. Do not read the rendered file.
-   - Spawn one worker at the returned tier ({{.SpawnIdiom}}) with a task block
-     naming:
-     - `Read <rendered-path> as your system prompt.`
+2. **Spawn `mockup-writer`.** Choose a size override when complexity warrants
+   stepping up or down from `medium`.
+
+   <!-- ws:hosted-only:start -->
+   For hosted delegation when current discovery advertises the tool, call
+   `{{.McpNamespace}}/agent.spawn_playbook(playbook: "mockup-writer",
+   session_key: <your key>, authority: "workdir-write", prompt: <task block>)`.
+   Append `:<size>` for an override. On a capability miss use the workflow
+   manual's bundled launch fallback.
+   <!-- ws:hosted-only:end -->
+
+   For native delegation or the hosted fallback, call
+   `{{.McpNamespace}}/playbook.render(name: "mockup-writer",
+   session_key: <your key>)` with `tier_override` when chosen and use its
+   path and tier through {{.SpawnIdiom}}. A native prompt starts with
+   `Read <rendered-path> as your system prompt.`
+
+   - The task block names:
      - `Mode: visual | interactive-mock`
      - `Target: ai-docs/assets/mockups/YYMMDD/<topic>/index.html`
      - Settled requirements, options to compare, and any project visual style

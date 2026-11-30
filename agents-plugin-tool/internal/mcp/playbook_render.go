@@ -11,26 +11,24 @@ import (
 	"github.com/kang-sw/devenv/internal/wsrsrc"
 )
 
-func renderProductModePlaybookBody(body string, noAgent bool) string {
-	return selectProductModeBlocks(body, noAgent)
-}
-
 const (
 	fullOnlyStart   = "<!-- ws:full-only:start -->"
 	fullOnlyEnd     = "<!-- ws:full-only:end -->"
 	wsflowOnlyStart = "<!-- ws:wsflow-only:start -->"
 	wsflowOnlyEnd   = "<!-- ws:wsflow-only:end -->"
+	hostedOnlyStart = "<!-- ws:hosted-only:start -->"
+	hostedOnlyEnd   = "<!-- ws:hosted-only:end -->"
 )
 
-// selectProductModeBlocks removes marker comments and keeps only the sections
-// that apply to the current product mode. The source rsrc remains shared; the
-// rendered playbook is the product-specific contract. noAgent selects the
-// agentless (wsflow) product mode.
-func selectProductModeBlocks(body string, noAgent bool) string {
+// selectPlaybookBlocks selects sections for the product and delegation surface.
+// Hosted sections still check live discovery because older binaries may read
+// these resources from a dev checkout, and a forwarder may target an old daemon.
+func selectPlaybookBlocks(body string, noAgent, daemonAgents bool) string {
 	lines := strings.Split(body, "\n")
 	filtered := make([]string, 0, len(lines))
 	fullOnly := false
 	wsflowOnly := false
+	hostedOnly := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
@@ -46,8 +44,14 @@ func selectProductModeBlocks(body string, noAgent bool) string {
 		case wsflowOnlyEnd:
 			wsflowOnly = false
 			continue
+		case hostedOnlyStart:
+			hostedOnly = true
+			continue
+		case hostedOnlyEnd:
+			hostedOnly = false
+			continue
 		}
-		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) {
+		if (fullOnly && noAgent) || (wsflowOnly && !noAgent) || (hostedOnly && !daemonAgents) {
 			continue
 		}
 		filtered = append(filtered, line)
@@ -199,7 +203,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	if pb.Meta.Delegates {
 		spawnedWith := ""
 		if nativeFirst {
-			spawnedWith = s.runtimeNamespace() + "/agent.spawn"
+			spawnedWith = s.runtimeNamespace() + "/agent.spawn` or `" + s.runtimeNamespace() + "/agent.spawn_playbook"
 		}
 		body += delegationTip(terminology, spawnedWith)
 	}
@@ -250,7 +254,7 @@ func renderPlaybookBodyForCaller(s *Server, callerKey, profile string, rsrcRoot 
 	// A daemon-agent caller is recommended the playbook's role tier, which
 	// agent.spawn routes through agent.tier_routing; the body above used
 	// the bare size either way.
-	return renderProductModePlaybookBody(body, s.noAgentMode()), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
+	return selectPlaybookBlocks(body, s.noAgentMode(), daemonAgents), roleRecommendedTier(daemonAgents, pb.Meta.TierRole, recommendedTier), nil
 }
 
 func playbookCredential(key, use string) string {

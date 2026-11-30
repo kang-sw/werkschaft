@@ -14,6 +14,8 @@ import (
 	"github.com/kang-sw/devenv/internal/wslive"
 )
 
+const wantHostedSpawnSteer = "Use ws `agent.spawn_playbook` for bundled playbooks when current tool discovery advertises it. Use ws `agent.spawn` for raw prompts and the explicit render path. Continue a hosted child with ws `mailbox.send`."
+
 // TestSubagentSteerFollowsPolicyAndCatalog: the native-subagent line goes
 // to a session under the removal policy (a lead, an agent.spawn worker)
 // whose backend's catalog names its native subagent tool for that role,
@@ -28,7 +30,7 @@ func TestSubagentSteerFollowsPolicyAndCatalog(t *testing.T) {
 		BackendPi:     {},
 	}}}
 	steer := func(tool string) string {
-		return "Never use the native `" + tool + "` tool. Start a subagent only with the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool."
+		return "Never use the native `" + tool + "` tool. " + wantHostedSpawnSteer
 	}
 	for _, tc := range []struct {
 		name string
@@ -70,9 +72,9 @@ func TestNativeFirstSteerForPreferNativeSubagentLead(t *testing.T) {
 	agyLead := Record{Backend: BackendAgy, Lead: true, WSKey: "k-agy"}
 	steer := r.subagentSteer(agyLead)
 	want := "Use your native subagent tool for exploration and research that needs no ws tools; it runs at your harness's default model, so when a question needs a specific tier, use a read-only ws `agent.spawn` subagent at an external-harness tier instead. " +
-		"Run rendered ws playbooks and any work that needs ws tools through the ws `agent.spawn` tool, and continue it with the ws `mailbox.send` tool. " +
+		wantHostedSpawnSteer + " " +
 		"Pass a rendered tier as returned: a role tier keeps its configured route, model and effort, and may end on agy, which is allowed. An agy route carries the Antigravity terms risk, so when another harness fits the work, choose an external fixed tier such as `claude.small` for `playbook-explore:small` instead; never put a harness prefix before a role tier. " +
-		"A native subagent is one-shot: ask a follow-up of a new one; `mailbox.send` continues only agents started with `agent.spawn`."
+		"A native subagent is one-shot: ask a follow-up of a new one; `mailbox.send` continues hosted children."
 	if steer != want {
 		t.Fatalf("agy lead steer =\n%s\nwant\n%s", steer, want)
 	}
@@ -90,7 +92,7 @@ func TestNativeFirstSteerForPreferNativeSubagentLead(t *testing.T) {
 	}
 
 	never := func(tool string) string {
-		return "Never use the native `" + tool + "` tool. Start a subagent only with the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool."
+		return "Never use the native `" + tool + "` tool. " + wantHostedSpawnSteer
 	}
 	for _, tc := range []struct {
 		rec  Record
@@ -213,7 +215,7 @@ func TestHostedLeadPlaybookCommands(t *testing.T) {
 	merged := append([]wslive.SlashCommand{{Name: "compact", Description: "Free up context"}}, playbooks...)
 	eventually(t, "the merged command list", func() bool { return slices.Equal(h.snapshot(id).Commands, merged) })
 	wantPrompt := leadKeySentence(key) +
-		"Never use the native `Agent` tool. Start a subagent only with the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool. " +
+		"Never use the native `Agent` tool. " + wantHostedSpawnSteer + " " +
 		"This session has no ws skills: a `/<name>` reference such as `/lead-run` names a workflow playbook. " +
 		"The user runs one as that dashboard command, which sends you its playbook; you run one by reading it with the ws `playbook.read` tool and following it. " +
 		"The workflow manual below is binding and stays in this prompt across compaction. " +
@@ -301,7 +303,7 @@ func TestAgentChildPromptCarriesTheSteer(t *testing.T) {
 	want := "You are the cache probe.\n\nYour ws session key is `" + h.record(a).WSKey + "`. Pass it as the `session_key` argument of every ws tool call. " +
 		"This key is bound to worktree `" + h.record(a).Root + "`; if work moves to another worktree, use a key minted for that destination (from a direct spawn there or a legitimate acquisition that returns one), because this key is never rebound. " +
 		"Your direct parent's mailbox reply address is `id:" + leadParent.ReplyID + "`; send it reports or questions with `mailbox.send`. " +
-		"Never use the native `Agent` tool. Start a subagent only with the ws `agent.spawn` tool, and continue one with the ws `mailbox.send` tool.\n"
+		"Never use the native `Agent` tool. " + wantHostedSpawnSteer + "\n"
 	if text != want {
 		t.Fatalf("the child's appended prompt = %q, want %q", text, want)
 	}
@@ -368,8 +370,7 @@ func TestAgySubagentConfigOverridesSteer(t *testing.T) {
 			avoid:  "true",
 			wantContains: []string{
 				"Never use the native `invoke_subagent` tool.",
-				"ws `agent.spawn` tool",
-				"ws `mailbox.send` tool",
+				wantHostedSpawnSteer,
 				"never put a harness prefix before a role tier",
 				"Antigravity terms risk",
 				"`claude.small`",
@@ -382,8 +383,7 @@ func TestAgySubagentConfigOverridesSteer(t *testing.T) {
 			avoid:  "false",
 			wantContains: []string{
 				"Never use the native `invoke_subagent` tool.",
-				"ws `agent.spawn` tool",
-				"ws `mailbox.send` tool",
+				wantHostedSpawnSteer,
 				"never put a harness prefix before a role tier",
 			},
 			wantNotContains: []string{"Use your native", "Antigravity terms risk", "`claude.small`", "external fixed tier"},

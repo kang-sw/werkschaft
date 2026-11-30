@@ -70,6 +70,34 @@ class SkillDispatchContractsTest(unittest.TestCase):
             self.assertNotIn("tier:", head)
         self.assertFalse((SKILLS_DIR / "delegate-implementer").exists())
 
+    def test_hosted_playbook_dispatch_is_discovery_guarded(self):
+        stems = (
+            "lead-audit-doc", "lead-delegate", "lead-mockup", "lead-review",
+            "lead-run", "lead-ship", "lead-ticket", "review-handler", "ticket-handler",
+        )
+        paths = [RSRC_DIR / stem / f"{stem}.md" for stem in stems]
+        paths.append(RSRC_DIR / "worker-stop-protocol.md")
+        for path in paths:
+            with self.subTest(path=path.name):
+                body = path.read_text(encoding="utf-8")
+                hosted = body.split("<!-- ws:hosted-only:start -->", 1)[1]
+                hosted, explicit = hosted.split("<!-- ws:hosted-only:end -->", 1)
+                self.assertIn("current discovery advertises", hosted)
+                self.assertIn("{{.McpNamespace}}/agent.spawn_playbook(", hosted)
+                self.assertRegex(hosted, r"capability\s+miss")
+                self.assertIn("{{.McpNamespace}}/playbook.render", explicit)
+                self.assertNotIn('playbook: "delegate-implementer', hosted)
+
+    def test_explicit_plan_flows_keep_render_and_report_uses_size(self):
+        lead = (RSRC_DIR / "lead-delegate" / "lead-delegate.md").read_text(encoding="utf-8")
+        self.assertIn("context: {plan_stem:", lead)
+        self.assertIn("write the brief into that file\n  before spawning", lead)
+        self.assertIn('playbook: "delegate-report:<size>"', lead)
+        self.assertIn("tier_override: <size>", lead)
+        elevated = (RSRC_DIR / "ticket-worker-elevated" / "ticket-worker-elevated.md").read_text(encoding="utf-8")
+        self.assertIn('playbook.render(name: "delegate-implementer"', elevated)
+        self.assertNotIn('playbook: "delegate-implementer', elevated)
+
     def test_lead_skill_surface_is_collapsed(self):
         actual = {path.name for path in SKILLS_DIR.iterdir() if path.is_dir()}
         self.assertEqual(actual, EXPECTED_LEAD_SKILLS)

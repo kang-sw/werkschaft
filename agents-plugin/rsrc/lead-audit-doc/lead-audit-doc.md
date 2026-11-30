@@ -13,9 +13,20 @@ stop, and rationale written to defend the author rather than guide the reader.
 The document keeps its own structure and style.
 
 After writing, if the user did not already request an independent audit, ask
-whether to spawn one. On acceptance, render `fresh-read-doc-auditor` through
-`{{.McpNamespace}}/playbook.render` with the target path or excerpts and spawn
-it with the returned bindings. Give it no conversation context.
+whether to spawn one. Give the independent auditor only the target paths or
+excerpts.
+
+<!-- ws:hosted-only:start -->
+For hosted delegation when current discovery advertises the tool, call
+`{{.McpNamespace}}/agent.spawn_playbook(playbook: "fresh-read-doc-auditor",
+session_key: <your key>, authority: "read-only", prompt: <paths or excerpts>)`.
+On a capability miss use the workflow manual's bundled launch fallback.
+<!-- ws:hosted-only:end -->
+
+For native delegation or the hosted fallback, render `fresh-read-doc-auditor`
+through `{{.McpNamespace}}/playbook.render` with
+`context: {TargetFiles: <paths or excerpts>}` and spawn with the returned
+bindings.
 
 Apply meaning-preserving findings. Return any finding that would change policy
 or intent to the user.
