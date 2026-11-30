@@ -1,5 +1,9 @@
 ---
 title: "리드·워커 공통 ws/compact ToolBoundary 턴 컷 및 메일 배리어"
+sage-review-design: completed
+sage-review-completeness: completed
+sage-review-design-reviewed: 3ebd978cfad2df41
+sage-review-completeness-reviewed: 3ebd978cfad2df41
 ---
 
 # Shared ws/compact turn cut and mail barrier for leads and workers
@@ -68,12 +72,56 @@ without a compaction steer escalate at the ceiling alone
   new daemon versions exchange the same hello and read and write the same
   persisted data. Reopening on the new version uses existing recovery;
   a recovered request has no new in-memory self-cut provenance to replay.
+- **(1907) Worker visibility uses existing surfaces.** For workers,
+  `State.Compacting` shows queued or running work. The existing
+  `KindCompact` start/end/failure live events from the runner
+  (`wsagent/compaction.go:1173-1174,1601-1602`) mark actual execution.
+  The daemon diagnostic stream identifies the issued cut. No worker
+  live phase is added. `PhaseCompacting` stays lead-only
+  (`wslive/snapshot.go:101-103`). Rejected: a new worker-facing
+  waiting/cutting/running state. (1871)=c names existing session and
+  diagnostic surfaces, and Constraints keep live-event definitions
+  outside the new mechanism.
+- **(1908) Delivery order is preserved within each input kind.** Held
+  mail keeps its `Record.Mail` order, and held child completions keep
+  their `Record.Reports` order. Each kind is admitted through its existing
+  continuation or next-turn path (`wsagent/compaction.go:1291-1293`).
+  Rejected: one arrival order across both kinds. The two kinds are stored
+  separately (`wsagent/record.go:168,232`). A cross-kind order would need
+  new persisted sequencing, which Constraints and T0 transparency exclude.
+- **(1909)=a — pending compaction outranks every mid-turn inbox steer.**
+  While `compactPending` is set, `c.steer()` holds every inbox entry
+  kind: user-marked steers, system notices and cron prompts. The interrupt,
+  the clear and the context re-injection come first. Held entries are
+  delivered through the existing continuation or next-turn path after
+  compaction. The accepted trade-off: for a descendant request, which
+  waits for the target's natural turn end, an operator steer to that
+  target also waits until that turn ends and compaction finishes.
+  Rejected: holding only notices and cron prompts while user steers go
+  through, and leaving `c.steer()` unchanged. Either way a steer enters
+  the turn about to be cut and can be missing from a summary-based
+  rotation.
+- **(1910) A self cut is not terminal for batch collection.** A
+  collection releases only on the collected worker's one final
+  settlement. That follows the "one final settlement, no false abort"
+  rule in Phase 1 step 3. Rejected: letting the cut's interrupt or the
+  continuation turn count as terminal. That would release the
+  collection before the real result arrives.
+- **(1911) The agy fallback stays disarmed through a cut.** The
+  silence-watchdog fallback rearm also checks the self-cut attribution.
+  Rejected: relying on `interruptAsked` alone, because the cut uses its
+  own attribution.
+- **(1912) A `resume: false` self cut settles with the cut turn's
+  reply.** It is delivered as `TurnDone`. Rejected: a synthetic
+  "compaction ended" note. It would add caller-visible wording and hide
+  the pre-cut work. If the reply is empty, the existing empty-reply
+  settlement applies.
 
 ### Compatibility evidence
 
 | Surface | Existing writer and reader to preserve |
 | --- | --- |
-| MCP call | `mcp/compaction.go:168-176` declares the arguments, including the existing role-specific `resume` defaults. `mcp/server_dispatch.go:472` dispatches the tool and `mcp/compaction.go:361-377` chooses the runner path. Preserve argument validation, summary/agenda support and result fields. |
+| MCP call | `mcp/compaction.go:168-176` declares the arguments, including the existing `resume` default of true for self and false for descendants (`wsagent/compaction.go:317-329`). `mcp/server_dispatch.go:472` dispatches the tool and `mcp/compaction.go:361-377` chooses the runner path. Preserve argument validation, summary/agenda support and result fields. |
 | Daemon hello | `wsdashboard/proxy.go:59-85` defines the received hello and `:259-284` validates it, including the existing same-minor check. Neither the launcher hello nor the daemon acceptance or response needs a field or version change. |
 | Shared store | The private `compactRequest` (`wsagent/compaction.go:186-201`) is distinct from the serialized `Record.PendingCompaction` (`wsagent/record.go:103`, `wsagent/compaction.go:63-72`). Existing worker writes use `persistWorkerPendingCompaction` (`compaction.go:165-183`), and reopening uses `restorePendingCompaction` (`:97`). Keep the serialized fields and stage values, existing record read/write paths (`record.go:444-485`), and live ring/audit schemas. Both daemon versions can read each other's records. Compaction-recovery tests already cover unknown fields and stale handoff on downgrade/reopen (`wsagent/ws_managed_compaction_test.go:1084,1552`). |
 | Tracker | The tracker writes through `wstracker/tracker.go:110-115`, consumes existing ledger `Event.Type` and `Payload` (`wsledger/types.go:92-105`), and folds events through `wstracker/replay.go:131-157`. The barrier and cut add no tracker dispatch or event type, so existing history replays the same in either direction. |
@@ -93,8 +141,14 @@ without a compaction steer escalate at the ceiling alone
 - Follow [ws MCP Operations Runbook](../../manuals/ws-mcp.md) for hosted
   worker delivery and Level 1 Go/MCP verification. Keep the behavior
   behind the existing daemon entry point including the HTTP worker path.
-- Use the common runner and capability seam for Claude, Codex, agy and
-  Werk. Keep zero new harness-name branches or allowlist exceptions.
+- Convention: ai-docs/manuals/shipped-surface-boundary.md (declared for agents-plugin-tool/)
+- Convention: ai-docs/manuals/ws-mcp.md (declared for agents-plugin-tool/internal/mcp/)
+- Convention: ai-docs/manuals/release-compatibility.md (declared for agents-plugin-tool/internal/)
+- Convention: ai-docs/manuals/performance.md (declared for agents-plugin-tool/)
+- Use the common runner and capability seam for the five registered
+  adapters: Claude, Codex, agy, Werk and Pi-RPC
+  (`wsagent/registration.go:203-208`). Keep zero new harness-name branches
+  or allowlist exceptions.
   `TestCommonCodeHasNoHarnessNameBranch` documents and enforces the
   boundary (`wsagent/harness_name_scan_test.go:18-50,562`). Use the
   existing capability lookup under its synchronization convention.
@@ -134,6 +188,33 @@ Other inspected file sizes in bytes under `wsagent/` are
 `wslive/snapshot.go` are 9,413 and 25,378 B, and
 `mcp/compaction.go` is 15,826 B.
 
+## Prior Decisions
+
+- 00c3abd9a (2026-11-30, commit): "settled prompts return errCompactionSteerTurnSettled" — bearing: constrains
+- 9a1334e27 (2026-11-30, commit): "Voluntary ws/compact(summary) still rotates directly." — bearing: constrains
+- 261130-feat-ws-agent-spawn-batch-collect (2026-11-30, Decisions): "Default mode turn_done holds each collected child's intermediate mailbox.send messages AND automatic completion notice until its target turn generation is terminal" — bearing: constrains
+- b5b1c2b83 (2026-11-28, commit): "Rejected: upgrading the queued request to resume=true when Stage 2 interrupts." — bearing: supports
+- 8dae16abc (2026-11-24, commit): "On a commit failure preserve the prior turn or hold and leave waits and callbacks untouched." — bearing: constrains
+- 261121-bug-compaction-advisory-followups (2026-11-22, Phase 1 Result): "Hard guidance delivery and idle compaction are separate." — bearing: supports
+- 261117-feat-ws-hosted-compaction-lifecycle (2026-11-19, commit): "Harness command, lifecycle and prompt-persistence facts stay on descriptors; common code does not branch on harness names." — bearing: constrains
+- dab9f6c35 (2026-11-08, commit): "Interrupt sends abort without waiting, because pi answers abort only after the run settles." — bearing: constrains
+
+## Route Facts
+
+| fact | value | evidence |
+|---|---|---|
+| scope.span | multi-file | `wsagent/compaction.go`, `runner_conv_input.go`, `children.go`, `runner_events.go`, and a new helper and test file |
+| scope.surface | cross-module | The common runner changes MCP caller timing, worker result settlement, and operator-visible compaction state |
+| scope.new_public_symbol | no | The plan uses the existing MCP tool, private request state, and the current capability interface |
+| scope.new_type_contract | no | The plan prescribes private provenance and retains the wire and persisted schemas |
+| scope.test_surface | new-files | Phase 1 calls for a companion test file and reuses the queued hard-cap and managed compaction tests |
+| complexity.reuse_points | confirmed | `steersMail`, `takeSteerLive`, `batchTracker.endCall`, `settleTurn`, `holdDurable`, `compactDurableContinue`, and `compactIdle` |
+| complexity.side_effect_risk | high | Interrupts can cancel live tools or contend with the watchdog, manual stop, or hard-cap interruption |
+| risk.correctness | high | Stale boundaries or incorrect abort attribution can cancel the wrong turn, replay durable input, or settle a worker early |
+| risk.fit | high | The common path spans five adapters and both external and durable settlement, with distinct terminal events |
+| risk.test | high | Verification needs real mapper ordering, parallel batches, stale events, interrupt failure, and report timing across continuation |
+| risk.security_or_contract | high | Self versus descendant ownership determines interruption authority, and callers and parents rely on explicit `resume` and one final settlement |
+
 ## Phases
 
 ### Phase 1: Enforce the compaction barrier and cut self-queued turns after the tool batch
@@ -145,6 +226,12 @@ Other inspected file sizes in bytes under `wsagent/` are
    (`wsagent/compaction.go:326-329,347-350,366-387`). Apply the pending
    guard to `steersMail()`. It routes refused steers to the existing
    ordered `Record.Mail` hold (`wsagent/runner_conv_input.go:53-71`).
+   Apply the same guard to the inbox steer path `c.steer()`
+   (`wsagent/runner_conv_input.go:274-322`) for every entry kind:
+   user-marked steers, system notices and cron prompts, on the lead,
+   worker (`steerWorker`) and durable (`steerDurableInbox`) branches.
+   Held entries stay in the inbox and go through the existing
+   continuation or next-turn path after compaction (decision (1909)).
    Verify the direct child completion route as well. It calls
    `parent.takeReport` separately from mailbox drain, and the worker
    branch of `takeSteerLive` can steer it through either the durable
@@ -173,7 +260,13 @@ Other inspected file sizes in bytes under `wsagent/` are
    mapped stream and the absence of trailing work in the deterministic
    boundary fixture. The observed boundary is an adapter event. Check
    real adapter ordering where a harness can start its next step
-   while the daemon is processing that event.
+   while the daemon is processing that event. Before interrupting,
+   re-check on the conversation loop that the batch tracker still has
+   no open call and that no tool start or model output for a later step
+   has been taken since that boundary. A boundary overtaken by a later
+   batch is stale. It issues no interrupt and leaves the request armed
+   for the next all-done boundary of that later batch, or for the
+   natural turn end.
 3. **Complete the logical turn.** Event intake sets
    `c.summaryReason = ev.TurnReason` then calls
    `endTurn(ev.TurnError, quiet)`. The existing `interruptAsked` is
@@ -181,7 +274,7 @@ Other inspected file sizes in bytes under `wsagent/` are
    attribution or equivalent must survive until settlement
    (`wsagent/runner_events.go:154-200`). Attribute only the expected
    stop for an issued self cut. The current Claude mapper returns an
-   empty error for an `aborted_*` terminal state without setting
+   empty error for a terminal state prefixed `aborted` without setting
    `TurnReason` (`wsagent/claude_events.go:287,292-306`). Exercise that
    mapping as well as explicit `TurnAborted` and distinguish a genuine
    natural result that wins the cancellation race. If a mapper needs
@@ -210,7 +303,9 @@ Other inspected file sizes in bytes under `wsagent/` are
    and waiters receive one final result, with coverage of the original
    work and no false abort, premature completion or report from the
    internal compaction command. With `resume: false`, complete
-   compaction and settle once without a continuation prompt. A genuine
+   compaction and settle once without a continuation prompt. The settled
+   result is the cut turn's own reply, delivered as `TurnDone` on the
+   existing `resume: false` settlement timing (decision (1912)). A genuine
    failure must follow the existing diagnostics and settlement path and
    must leave the worker able to settle or recover.
 
@@ -231,15 +326,30 @@ Other inspected file sizes in bytes under `wsagent/` are
    the cut cannot start or rearm a watchdog retry and that a subsequent
    normal turn can still arm its watchdog
    (`agy_watchdog.go:268-275,328-345,526-551`,
-   `runner_events.go:159-169`).
+   `runner_events.go:159-169`). If `261130-feat-ws-agy-worker-silence-watchdog`
+   has landed, the fallback timer rearms when pending tools clear and
+   is gated on `!c.interruptAsked`. Gate that rearm on the in-flight
+   self-cut attribution too, so a boundary that clears pending tools
+   and issues the cut leaves no armed fallback (decision (1911)).
+
+   If `261130-feat-ws-agent-spawn-batch-collect` has landed, its
+   collection tracker treats an interrupted member or a new turn
+   generation as terminal. Neither the self-cut abort nor the
+   post-compaction continuation turn of a collected worker may release
+   its collection. The collection sees the worker's one final
+   settlement only, and that settlement is not delivered again as
+   follow-up mail after release (decision (1910)).
 4. **Show the transition.** Keep the existing `queued` response and
    describe the wait for the tool batch for eligible self requests.
-   The operator can see pending work from `State.Compacting` and the
-   current turn, and execution from the live compact phase after the
-   real start. For diagnosis, identify the issued cut once using the
-   existing daemon diagnostic stream and keep the turn-end record
-   truthful. The current boolean deliberately covers queued and
-   running, so use it with the live phase, and retain the existing
+   The operator can see queued or running work from `State.Compacting`
+   and the current turn. The live compact phase shows execution for
+   the main conversation after the real start (`wslive/snapshot.go:101-103`).
+   For workers, the existing `KindCompact` start/end/failure events mark
+   execution (decision (1907)). Add no worker live phase.
+   For diagnosis, identify the issued cut once using the existing daemon
+   diagnostic stream and keep the turn-end record truthful. The current
+   boolean covers queued and running, so use it with the live phase
+   where available, and retain the existing
    start/end/failure events for actual compaction
    (`compaction.go:2342-2355`, `runner_state.go:67-75`,
    `runner_conv_state.go:94-108`, `wsdashboard/pageview_hud.go:70-75,283`,
@@ -254,19 +364,25 @@ Other inspected file sizes in bytes under `wsagent/` are
 
 #### Verification
 
-- For each of the four active adapters, exercise the real
-  `ToolBoundary` mapping for a parallel tool batch. Include a hosted
-  lead and a spawned worker using the caller entry point. Below hard,
+- For each of the five registered adapters, exercise the real
+  `ToolBoundary` mapping for a parallel tool batch. Pi-RPC also sends
+  tool completion through the batch tracker (`wsagent/pirpc_mapper.go:541-559`).
+  Include a hosted lead and a spawned worker using the caller entry point. Below hard,
   assert that the compact call and its siblings return successfully,
   a partial batch produces no interrupt, and the first live all-done
   boundary produces one interrupt and one idle compaction. Exercise
   duplicate and stale boundaries, a naturally ended turn, an
   unavailable interrupt capability, interrupt failure and a genuine
-  turn failure. Keep idle requests working without a turn cut.
-- Queue mail and child completions before and after the request is
+  turn failure. Include an all-done boundary handled after the adapter
+  has started the next tool batch. Assert that this boundary sends no
+  interrupt, every call in the later batch completes, and the cut fires
+  once at that batch's own all-done boundary. Keep idle requests working
+  without a turn cut.
+- Queue mail, child completions and inbox steers (a user-marked steer,
+  a system notice and a cron prompt) before and after the request is
   accepted. Assert the barrier holds subsequent arrivals for lead and
   worker, including a descendant compact requested by its parent,
-  preserves delivery order and admits held input through the existing
+  preserves delivery order within each input kind (decision (1908)) and admits held input through the existing
   continuation or next-turn path after compaction. Assert the
   descendant request sends no cut, and the target compacts once on
   natural turn end. Retain independent hard-cap behavior on its own
@@ -277,7 +393,12 @@ Other inspected file sizes in bytes under `wsagent/` are
   compaction, and after the continuation settles. Check one final
   settlement, preserved held input, correct failure reporting, and
   no spurious agy watchdog continuation. Check an in-flight manual
-  cancel or watchdog cancel cannot be claimed by the new cut.
+  cancel or watchdog cancel cannot be claimed by the new cut. For an
+  explicit `resume: false` self cut, assert the parent receives the cut
+  turn's reply as `TurnDone`, not `TurnFailed`. Where the batch-collect
+  or agy-silence-watchdog tickets have landed, assert that a cut
+  collected worker releases its collection once on final settlement,
+  and that no agy fallback timer remains armed after the cut.
 - Reuse `TestQueuedCompactSteerCapableWorkerSteersThenInterruptsThenCompactsOnce`,
   `TestQueuedCompactNoSteerWorkerInterruptsAtCeilingAndCompacts`,
   `TestQueuedCompactPromptTurnEndNeitherSteersNorInterrupts` and
