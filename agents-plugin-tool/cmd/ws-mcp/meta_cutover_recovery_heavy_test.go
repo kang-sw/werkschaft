@@ -8,12 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/kang-sw/devenv/internal/wsagent"
-	"github.com/kang-sw/devenv/internal/wsdashboard"
-	"github.com/kang-sw/devenv/internal/wsmailbox"
-	"github.com/kang-sw/devenv/internal/wsmeta"
-	"github.com/kang-sw/devenv/internal/wstrackerhook"
-	_ "modernc.org/sqlite"
 	"net/http"
 	"net/url"
 	"os"
@@ -23,6 +17,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kang-sw/devenv/internal/wsagent"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
+	"github.com/kang-sw/devenv/internal/wsmailbox"
+	"github.com/kang-sw/devenv/internal/wsmeta"
+	"github.com/kang-sw/devenv/internal/wstrackerhook"
+	_ "modernc.org/sqlite"
 )
 
 // TestMetaCutoverPinnedOldBinaryAgainstFencedState exercises the real pinned
@@ -102,6 +103,26 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		laterStoreDir = real
 	}
 
+	// Give the pinned daemon a hook so it can persist the legacy cursor.
+	hookLog := filepath.Join(t.TempDir(), "hook-events.log")
+	hookScript := filepath.Join(t.TempDir(), "log-hook.py")
+	writeLegacyFile(t, hookScript, []byte(fmt.Sprintf(
+		"import sys\ndata = sys.stdin.read()\nwith open(%q, 'a', encoding='utf-8') as f:\n    f.write(data.strip() + '\\n')\n",
+		hookLog,
+	)))
+	pyBin, err := exec.LookPath("python3")
+	if err != nil {
+		t.Fatalf("python3 required for hook test: %v", err)
+	}
+	hooksDoc := map[string]any{
+		"hooks": []map[string]any{{
+			"command": []string{pyBin, hookScript},
+			"scope":   wstrackerhook.ScopeAll,
+		}},
+	}
+	hooksBytes, _ := json.Marshal(hooksDoc)
+	writeLegacyFile(t, filepath.Join(dir, wsmeta.LegacyTrackerHooksConfigName), append(hooksBytes, '\n'))
+
 	// Start pinned old daemon first to spawn TWO REAL held processes (one lead,
 	// one child worker at meDir) that will survive cutover into the downgrade test!
 	// Use one constant loopback port across restarts (matching real daemon
@@ -161,6 +182,13 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	}
 	waitAgentState(t, oldPre.ep, preCookie, childHeldID, 15*time.Second, func(s wsagent.State) bool {
 		return s.Process && s.Status == wsagent.StatusRunning
+	})
+	// The cutover must import a cursor created by the historical daemon.
+	// Without it the re-upgraded daemon's first scan can absorb the comment
+	// under test into its startup baseline.
+	waitUntil(t, 15*time.Second, "legacy tracker hook cursor", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "tracker-hooks", "me.json"))
+		return err == nil
 	})
 	oldPre.stop(t)
 
@@ -262,26 +290,6 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 		Root: laterStoreDir, WSKey: childLaterStoreKey, Parent: &wsagent.ParentRef{Kind: wsagent.ParentConversation, ReplyID: leadWithPermID}, CreatedAt: nowStr,
 	})
 
-	// 10. Seed legacy tracker-hooks.json + legacy tracker-hooks state file.
-	hookLog := filepath.Join(t.TempDir(), "hook-events.log")
-	hookScript := filepath.Join(t.TempDir(), "log-hook.py")
-	writeLegacyFile(t, hookScript, []byte(fmt.Sprintf(
-		"import sys\ndata = sys.stdin.read()\nwith open(%q, 'a', encoding='utf-8') as f:\n    f.write(data.strip() + '\\n')\n",
-		hookLog,
-	)))
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Fatalf("python3 required for hook test: %v", err)
-	}
-	hooksDoc := map[string]any{
-		"hooks": []map[string]any{{
-			"command": []string{pyBin, hookScript},
-			"scope":   wstrackerhook.ScopeAll,
-		}},
-	}
-	hooksBytes, _ := json.Marshal(hooksDoc)
-	writeLegacyFile(t, filepath.Join(dir, wsmeta.LegacyTrackerHooksConfigName), append(hooksBytes, '\n'))
-
 	// Pre-cutover sanity check: verify pinned oldBin DOES accept tracker.update
 	// from supportKey and childAtStoreKey BEFORE cutover!
 	preUpdate := func(key, text string) error {
@@ -360,7 +368,7 @@ func TestMetaCutoverPinnedOldBinaryAgainstFencedState(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, wsmeta.TrackerHooksWitnessName)); err != nil {
 		t.Fatalf("tracker-hooks-v2.json missing after cutover: %v", err)
 	}
-	// Stop newD1 (live holders stay running!).
+	// Stop newD1 while its live holders stay running.
 	newD1.stop(t)
 
 	// === STEP 2: POST-CUTOVER PROFILE OVERRIDE + SENTINEL-NAMED PROFILE + NEW STORE ===

@@ -106,6 +106,23 @@ tracker read canceled before it stopped. Check whether its hook scan
 persisted the baseline cursor before shutdown, and whether the second
 daemon observed the comment before its own first successful scan.
 
+The retry compared the exact test on the implementation merge base
+`d8419234e` in the same embedded-package environment. It failed earlier
+at hosted startup because its pinned archive also lacked the generated
+inventory. A second base run added only the pinned asset build and cursor
+diagnostics in the disposable source archive. It passed, and its SQLite
+inspection found zero hook cursor rows after the first upgraded daemon
+stopped and one after re-upgrade. That control shows the older fixture
+could reach the second daemon without a cursor. The hook runner treats
+events found on a first scan with no cursor as baseline events. The
+fixture previously wrote the legacy hook configuration after stopping
+the pinned daemon, so there was no legacy hook cursor to import.
+
+The revised fixture configures hooks before the pinned daemon starts and
+waits for its atomic legacy cursor file before stopping it. The assertions
+for disabled old-daemon hooks, post-reupgrade delivery, and reload without
+replaying the earlier event remain in place.
+
 The concurrent macOS module runs started before the review fixes. The lite
 run finished in 1,196.04 seconds with exit 1 and three failing packages.
 Caffeinate subprocess tests failed in `internal/wsawake`, bare command
@@ -132,6 +149,8 @@ the warm-cache baseline and expensive lite cases.
 - `/private/tmp/ws-lite-66d3c860/phase2-full.{json,time,summary}`
 - `/private/tmp/ws-lite-66d3c860/phase2-cutover-final.log`
 - `/private/tmp/ws-lite-66d3c860/phase2-pinned-isolated.log`
+- `/private/tmp/ws-lite-66d3c860/phase2-pinned-base-exact.log`
+- `/private/tmp/ws-lite-66d3c860/phase2-pinned-base-asset-control.log`
 - [Phase 1 macOS lite profile](261130-lite-module-profile-macos.md)
 
 Native Windows CI on the implementation commit remains pending. This
