@@ -424,6 +424,33 @@ and fuzzy-search model selection matching the `agents.tier` matrix editor.
      operation before delivery (no proposal mailed),
      cycle/hop-limit safety, and API preview payloads.
 
+### Result (e8ed3356f) - 2026-11-30
+
+- Implemented the v0.55.0 T3 bundle schema, legacy round trips, sized
+  pointers and direct tokens, and explicit `caller_sink` traces. Project
+  routes can use Global bundles and keep resolving their own names when
+  Global routing is invalid. Unmatched Project names fail per token.
+- The shared structured writer guards legacy Project bundles. Both
+  `config.tune` and dashboard `POST /api/config/set` reject additions and
+  changes and allow deletion. The registered proposal endpoint,
+  `POST /api/config/proposal`, rejects the repo-scope operation before
+  mailbox delivery.
+- Dashboard GET and preview expose `global_bundles`, read-only and shadow
+  metadata, dangling edges, reference counts, and four resolved sizes per
+  bundle. For a Global rename, send `bundle_rename: {from, to}` with the
+  revision and draft still keyed by `from` to `POST /api/config/set`. The
+  save rewrites Global references and reports surviving references in
+  `project_references_left`. Global set and reset guard deletions against
+  loaded Project references. Project routing saves hold the Global lock
+  through publication so these checks cannot race a Project write.
+- Verification passed: targeted Go tests for routing, bundle consumers,
+  companion and dynamic tiers, config resolution and proposals across
+  `wsconfig`, `wsconfigservice`, `wsagent`, `mcp`, and `wsdashboard`;
+  `GOOS=windows go vet` for those packages and `wsi18n`; package asset
+  parity; and `git diff --check`. Lite review found two Critical and one
+  Important issue. The reset guard, lock ordering, and production
+  dashboard validation coverage were fixed and verified in `e8ed3356f`.
+
 ### Phase 2: Compact Matrix Settings UI, Fuzzy-Search Model Combobox & Translations (`wsdashboard`, `wsi18n`)
 
 *Depends on Phase 1 backend schema and `/api/config/tier-routing` API contract.*
