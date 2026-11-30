@@ -782,11 +782,13 @@ links resolved against the file's own directory, other UTF-8 text as
 `text/plain`, and a binary or over-2-MiB file as a page offering the path
 copies. A preview card shows an HTML or SVG file inside the session's own
 root in a sandboxed frame, through a 15-minute capability on
-`/s/<reply-id>/fs/cap/`; for a viewer on this machine the capability route
-refuses only a dot-named path, and for a LAN viewer a dot-named or
-git-ignored path (failing closed when the ignore check fails), and a file it
+`/s/<reply-id>/fs/cap/`; for loopback and LAN viewers alike the capability route
+allows non-dot gitignored files while enforcing `dotDenied`, root
+containment, and a CSP sandbox, matching `fs/view`, and a file it
 refuses previews as its source (`internal/wsdashboard/fs_capability.go`
-states the rules). A file outside the root offers the copies only, not the file view,
+states the rules). Static web cards retain `webCardDenied`: dot paths and
+gitignored files are refused, and gitignore errors fail closed inside a
+repository. A file outside the root offers the copies only, not the file view,
 with two exceptions. For a viewer on this machine, a link to one on the
 board or in a lead reply the live ring still holds opens in the preview
 card, and an HTML file also in a sandboxed tab of its own: the click posts
@@ -798,8 +800,8 @@ folder, served to this machine only on `/s/<reply-id>/fs/ocap/` and
 grants the linked file alone; `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`,
 `~/.netrc`, and `~/.docker` never open; below the granted folder a
 dot-named path is refused, the linked file itself excepted, while a
-git-ignored one is served, as the in-root capability route serves it to this
-machine (`internal/wsdashboard/fs_outside.go` states the rules). A card re-mints on
+git-ignored one is served, as the in-root capability route serves it to every
+viewer (`internal/wsdashboard/fs_outside.go` states the rules). A card re-mints on
 every load, and a tab whose capability expired lands on a page that re-posts
 the mint. The other exception is an image
 written as an absolute path in a lead reply, a board item field, or (through

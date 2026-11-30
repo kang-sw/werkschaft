@@ -10,6 +10,11 @@ into it afterwards, which keeps `main` an ancestor of `develop`.
 
 ## Version Strategy
 
+For release `X.Y.Z`, source/build defaults and development examples advance
+to `X.Y.(Z+1)-dev` (for example, `0.54.2-dev` for `0.54.1`). Strict SemVer
+keeps post-release development daemons newer than the release. Runtime ranges
+retain `X.Y.Z-dev` as their lower bound so the release also satisfies them.
+
 The Pi retirement cut uses **0.52.0**, the approved T3 minor for the launcher
 and tool boundary. The release lead applies that bump at the cut. For other
 cuts, use the patch strategy below unless an approved T3 boundary specifies

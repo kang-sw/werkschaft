@@ -375,8 +375,7 @@ func TestFileViewRendersHTMLPage(t *testing.T) {
 		t.Errorf("POST to the page route without the token = %d, want the guard's 401", rec.Code)
 	}
 	// A capability verifies on its own route only: a preview's capability
-	// opens no page, so it cannot read what only the page route serves
-	// (a file git ignores), and the page's opens no preview.
+	// opens no page, and the page's opens no preview.
 	capability := strings.TrimSuffix(strings.TrimPrefix(prefix, "/s/livesession/fs/view/"), "/")
 	if rec := serve(f.d, bare, http.MethodGet, "/s/livesession/fs/cap/"+capability+"/docs/guide/page.html", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("the page's capability on the capability route = %d, want 404", rec.Code)
@@ -425,11 +424,8 @@ func TestFileViewRendersHTMLPage(t *testing.T) {
 // TestFileViewPageServesAnIgnoredFolder pins that the page route serves a
 // document and its assets in a folder git ignores whole, where a paged
 // document's working folder usually lives (its .gitignore holds "*"): the
-// page cannot fetch, so the ignored set is not the secret store it is for a
-// framed preview. The preview's capability route serves them to a browser
-// on this machine as well (a LAN viewer's refusal is pinned by
-// TestFSCapabilityRefusesDotAndIgnoredPaths). A dot-named path stays
-// refused.
+// page cannot fetch. Preview and page routes both serve non-dot ignored
+// files for loopback and LAN viewers. Dot-named paths stay refused.
 func TestFileViewPageServesAnIgnoredFolder(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")

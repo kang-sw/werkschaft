@@ -54,8 +54,8 @@ import (
 //     never opens, by written/resolved path or file identity, whatever links
 //     it; Linux process environment files are denied too;
 //   - below the granted folder, a path with a dot-named segment is refused
-//     as the in-root capability route refuses it for a browser on this
-//     machine (framedDenied, which every viewer of these routes is), so a
+//     as the in-root capability route refuses it for every viewer
+//     (dotDenied), so a
 //     file git ignores is served, except the linked file itself, which the
 //     lead named: it opens dot-named too. The folder's own position is not
 //     judged, so a link into ~/.cache/proj opens;
