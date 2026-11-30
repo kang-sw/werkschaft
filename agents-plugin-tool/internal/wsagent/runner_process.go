@@ -233,6 +233,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 		Model:            rec.Model,
 		Provider:         rec.Provider,
 		Effort:           rec.Effort,
+		AccountSlotID:    c.r.resolveAccountSlotID(rec.Backend, rec.AccountSlotID),
 		AccountConfigDir: c.r.resolveAccountSlotConfigDir(rec.Backend, rec.AccountSlotID),
 		SessionID:        rec.SessionID,
 		Cwd:          rec.Cwd,

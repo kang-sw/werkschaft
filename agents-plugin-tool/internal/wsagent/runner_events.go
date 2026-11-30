@@ -169,12 +169,17 @@ func (c *conv) handle(ev Event) {
 			ev.TurnError = agyTerminalFailureError(ev.ModelFailure, ev.TurnError)
 			ev.TurnReason = "error"
 		}
+		// Capture 2a post-resume verification state before endTurn so a new
+		// Path 2a turn started inside endTurn (e.g. 429 slot failover or queued
+		// start) is never consumed by the closing TurnEnd of the old turn.
+		verify2a := !quiet && !c.replaying && c.slot2aVerifyPending
+		verify2aGen := c.slot2aVerifyGen
 		c.summaryReason = ev.TurnReason
 		c.live.summaryNaturalEnd = true
 		c.endTurn(ev.TurnError, quiet)
 		c.live.summaryNaturalEnd = false
 		c.live.summarySource, c.summaryReason, c.summaryGap = "", "", false
-		if !quiet && !c.replaying && c.slot2aVerifyPending {
+		if verify2a && c.slot2aVerifyPending && c.slot2aVerifyGen == verify2aGen {
 			c.slot2aVerifyPending = false
 			turnErrVal := ev.TurnErrorVal
 			if turnErrVal == nil && ev.TurnError != "" {
@@ -508,10 +513,18 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	// slot avoids sending a premature exhaustion report to the parent.
 	if !c.rec.Lead && !c.replaying && c.quotaFailoverSlot != "" && !c.turn {
 		c.unsteer()
-		if c.executeQuotaSlotFailover() && c.turn {
+		wasTurnOpen := c.rec.TurnOpen
+		if c.executeQuotaSlotFailover(false) && c.turn {
 			c.wrapHold = false
 			c.flushRecord()
 			return
+		}
+		// Path 2b rotateExternalSession calls sendStandalonePrompt(false, ...)
+		// which clears TurnOpen for held internal workers; if continuation send
+		// then failed, restore TurnOpen so settleTurn still reports TurnFailed
+		// to the parent instead of silently swallowing the interrupted work.
+		if wasTurnOpen && !c.rec.TurnOpen {
+			c.update(func(rec *Record) { rec.TurnOpen = true })
 		}
 	}
 	// Observers must see the terminal diagnostic in the same emission as
@@ -560,7 +573,7 @@ func (c *conv) endTurn(turnErr string, quiet bool) {
 	c.unsteer()
 	c.applySettings()
 	if c.quotaFailoverSlot != "" && !c.turn {
-		c.executeQuotaSlotFailover()
+		c.executeQuotaSlotFailover(true)
 	}
 	compactionFirst := c.compactPending != nil || c.compactResume
 	c.restartIfDue()

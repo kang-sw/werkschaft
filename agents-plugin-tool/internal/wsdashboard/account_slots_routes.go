@@ -234,7 +234,11 @@ func (d *Daemon) handleAccountSlotsSwitch(w http.ResponseWriter, r *http.Request
 		d.notifyPiRuntimeChanged()
 		d.accountChanged()
 		if d.log != nil {
-			fmt.Fprintf(d.log, "dashboard: account slot switch conversation=%s slot_id=%s mode=%s\n", convID, res.AccountSlotID, res.Mode)
+			target := res.AccountSlotID
+			if res.PendingAccountSlotID != "" {
+				target = res.PendingAccountSlotID
+			}
+			fmt.Fprintf(d.log, "dashboard: account slot switch conversation=%s slot_id=%s target_slot_id=%s mode=%s\n", convID, res.AccountSlotID, target, res.Mode)
 		}
 		writeJSON(w, http.StatusOK, res)
 		return

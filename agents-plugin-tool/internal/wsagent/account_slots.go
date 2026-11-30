@@ -24,6 +24,27 @@ func storedAccountSlotID(slotID string) string {
 	return id
 }
 
+// clearPendingAccountSlotIfApplied clears rec.PendingAccountSlotID only when
+// it is non-empty and matches appliedSlotID, so an unrelated newer user-queued
+// slot choice is never silently discarded by an automatic failover or start.
+func clearPendingAccountSlotIfApplied(rec *Record, appliedSlotID string) {
+	if rec == nil || strings.TrimSpace(rec.PendingAccountSlotID) == "" {
+		return
+	}
+	if wscred.NormalizeAccountSlotID(rec.PendingAccountSlotID) == wscred.NormalizeAccountSlotID(appliedSlotID) {
+		rec.PendingAccountSlotID = ""
+	}
+}
+
+// resolveAccountSlotID returns the normalized slot ID ("default" or named slot)
+// for a slot-capable harness launch, or "" for unsupported harnesses.
+func (r *Runner) resolveAccountSlotID(backend, slotID string) string {
+	if r == nil || !wscred.SupportedSlotHarness(backend) {
+		return ""
+	}
+	return wscred.NormalizeAccountSlotID(slotID)
+}
+
 // resolveAccountSlotConfigDir returns the explicit isolated config_dir to
 // inject via StartSpec.AccountConfigDir for (backend, slotID), or "" for the
 // implicit default slot (preserving the user's default home untouched).
@@ -159,7 +180,7 @@ func (c *conv) applyPendingAccountSlotOnStart(rec Record, rp ResolvedProfile) (b
 		c.slot2aFallbackRetried = false
 		c.update(func(r *Record) {
 			r.AccountSlotID = storedAccountSlotID(pending)
-			r.PendingAccountSlotID = ""
+			clearPendingAccountSlotIfApplied(r, pending)
 		})
 		c.changed(false)
 		c.watched()
@@ -256,7 +277,7 @@ func (c *conv) retireAndCommitPendingSlot() error {
 	c.passive.clearAdvisory()
 	c.update(func(rec *Record) {
 		rec.AccountSlotID = storedAccountSlotID(pending)
-		rec.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(rec, pending)
 		rec.SessionID, rec.SessionFile = "", ""
 	})
 	c.changed(false)
@@ -282,7 +303,7 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	}
 	fresh := c.record()
 	fresh.AccountSlotID = storedAccountSlotID(pending)
-	fresh.PendingAccountSlotID = ""
+	clearPendingAccountSlotIfApplied(&fresh, pending)
 	fresh.SessionID, fresh.SessionFile = "", ""
 	start := c.startLead
 	if !fresh.Lead {
@@ -299,7 +320,7 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	c.appendRestoreInstructions()
 	c.update(func(rec *Record) {
 		rec.AccountSlotID = storedAccountSlotID(pending)
-		rec.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(rec, pending)
 		rec.SessionID, rec.SessionFile = "", ""
 	})
 	c.changed(false)
@@ -384,6 +405,12 @@ func (c *conv) switchAccountSlotNow(slotID string) (wsdashboard.AccountSlotSwitc
 	// Attempt Path 2a when the backend implements accountSlotContinuity.
 	if rec.SessionID != "" {
 		if ok, err := c.trySlot2aSwitch(rec, target); ok && err == nil {
+			// An explicit user "Switch Now" supersedes any unrelated queued slot.
+			if c.record().PendingAccountSlotID != "" {
+				c.update(func(r *Record) { r.PendingAccountSlotID = "" })
+				c.changed(false)
+				c.watched()
+			}
 			return wsdashboard.AccountSlotSwitchResult{
 				ConversationID: rec.ReplyID,
 				AccountSlotID:  target,
@@ -441,7 +468,7 @@ func (c *conv) trySlot2aSwitch(rec Record, target string) (bool, error) {
 	}
 	fresh := c.record()
 	fresh.AccountSlotID = storedAccountSlotID(target)
-	fresh.PendingAccountSlotID = ""
+	clearPendingAccountSlotIfApplied(&fresh, target)
 	start := c.startLead
 	if !fresh.Lead {
 		start = c.startWorker
@@ -452,10 +479,11 @@ func (c *conv) trySlot2aSwitch(rec Record, target string) (bool, error) {
 	}
 	c.accountSlotBoundaryPending = false
 	c.slot2aVerifyPending = true
+	c.slot2aVerifyGen++
 	c.slot2aFallbackRetried = false
 	c.update(func(r *Record) {
 		r.AccountSlotID = storedAccountSlotID(target)
-		r.PendingAccountSlotID = ""
+		clearPendingAccountSlotIfApplied(r, target)
 	})
 	c.changed(false)
 	c.watched()

@@ -222,6 +222,7 @@ type conv struct {
 	// Account-slot boundary state (loop-owned, in-memory only).
 	accountSlotBoundaryPending bool
 	slot2aVerifyPending        bool
+	slot2aVerifyGen            uint64
 	slot2aFallbackRetried      bool
 	// deferRecordPersist suppresses disk record writes under wmu while an
 	// in-place harness switch launches the target process before atomic commit.

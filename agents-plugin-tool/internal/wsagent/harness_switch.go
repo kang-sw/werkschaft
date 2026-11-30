@@ -3,6 +3,7 @@ package wsagent
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -249,7 +250,12 @@ type harnessSwitchState struct {
 	prevQuotaHandled          bool
 	prevAccountSlotBoundary   bool
 	prevSlot2aVerify          bool
+	prevSlot2aVerifyGen       uint64
 	prevSlot2aFallback        bool
+	prevSlotExhaustedUntil    map[string]int64
+	prevQuotaFailoverSlot     string
+	prevQuotaFailoverNotice   *wslive.Notice
+	prevQuotaFailoverManual   bool
 	prevDirtyModel            bool
 	prevDirtyEffort           bool
 	prevDirtyMode             bool
@@ -270,6 +276,11 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	if c.failure != nil {
 		f := *c.failure
 		prevFailure = &f
+	}
+	var prevFailoverNotice *wslive.Notice
+	if c.quotaFailoverNotice != nil {
+		n := *c.quotaFailoverNotice
+		prevFailoverNotice = &n
 	}
 	hadRetiredHostState := c.bgTasks != 0 || c.background != nil || c.monitors != nil || c.retry != nil || c.alerted
 	s := &harnessSwitchState{
@@ -293,7 +304,12 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 		prevQuotaHandled:        c.quotaUsageLimitHandled,
 		prevAccountSlotBoundary: c.accountSlotBoundaryPending,
 		prevSlot2aVerify:        c.slot2aVerifyPending,
+		prevSlot2aVerifyGen:     c.slot2aVerifyGen,
 		prevSlot2aFallback:      c.slot2aFallbackRetried,
+		prevSlotExhaustedUntil:  maps.Clone(c.slotExhaustedUntil),
+		prevQuotaFailoverSlot:   c.quotaFailoverSlot,
+		prevQuotaFailoverNotice: prevFailoverNotice,
+		prevQuotaFailoverManual: c.quotaFailoverManualOnly,
 		prevDirtyModel:          c.dirtyModel,
 		prevDirtyEffort:         c.dirtyEffort,
 		prevDirtyMode:           c.dirtyMode,
@@ -345,7 +361,12 @@ func (c *conv) beginHarnessSwitch(target *harnessTarget) *harnessSwitchState {
 	c.quotaUsageLimitHandled = false
 	c.accountSlotBoundaryPending = false
 	c.slot2aVerifyPending = false
+	c.slot2aVerifyGen = 0
 	c.slot2aFallbackRetried = false
+	c.slotExhaustedUntil = nil
+	c.quotaFailoverSlot = ""
+	c.quotaFailoverNotice = nil
+	c.quotaFailoverManualOnly = false
 	c.dirtyModel, c.dirtyEffort, c.dirtyMode, c.dirtyPermission, c.reconcileMode = false, false, false, false, false
 
 	c.wmu.Lock()
@@ -451,7 +472,12 @@ func (c *conv) rollbackHarnessSwitch(s *harnessSwitchState, noteBefore string) {
 	c.quotaUsageLimitHandled = s.prevQuotaHandled
 	c.accountSlotBoundaryPending = s.prevAccountSlotBoundary
 	c.slot2aVerifyPending = s.prevSlot2aVerify
+	c.slot2aVerifyGen = s.prevSlot2aVerifyGen
 	c.slot2aFallbackRetried = s.prevSlot2aFallback
+	c.slotExhaustedUntil = s.prevSlotExhaustedUntil
+	c.quotaFailoverSlot = s.prevQuotaFailoverSlot
+	c.quotaFailoverNotice = s.prevQuotaFailoverNotice
+	c.quotaFailoverManualOnly = s.prevQuotaFailoverManual
 	c.dirtyModel = s.prevDirtyModel
 	c.dirtyEffort = s.prevDirtyEffort
 	c.dirtyMode = s.prevDirtyMode

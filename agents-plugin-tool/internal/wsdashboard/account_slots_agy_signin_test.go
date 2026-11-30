@@ -428,5 +428,35 @@ func TestAgySlotSignInAuditLogAndOptInActivate(t *testing.T) {
 	if !strings.Contains(env.log.String(), "account slot switch harness=agy slot_id=default queued=0 skipped=0") {
 		t.Fatalf("expected switch audit log, got: %q", env.log.String())
 	}
+
+	// Per-conversation queued switch must log the requested pending target slot
+	// alongside the current slot (never only the old current slot).
+	env.d.agents = &queuedTargetSlotHost{
+		stubAccountSlotHost: stubAccountSlotHost{
+			convs: []AccountSlotConversation{
+				{ID: "conv-agy-1", Backend: "agy", Label: "Lead", AccountSlotID: "default"},
+			},
+		},
+	}
+	wConv := requestAccount(t, env.d, http.MethodPost, "slots/switch", `{"conversation_id":"conv-agy-1","slot_id":"active-work","mode":"queue"}`)
+	if wConv.Code != http.StatusOK {
+		t.Fatalf("queued conv switch = %d %s", wConv.Code, wConv.Body.String())
+	}
+	if !strings.Contains(env.log.String(), "account slot switch conversation=conv-agy-1 slot_id=default target_slot_id=active-work mode=queued") {
+		t.Fatalf("expected queued conversation switch log with target_slot_id=active-work, got: %q", env.log.String())
+	}
 	env.assertNoSecrets(t, agyTestCode, agyTestTokenSecret)
+}
+
+type queuedTargetSlotHost struct {
+	stubAccountSlotHost
+}
+
+func (h *queuedTargetSlotHost) QueueConversationAccountSlot(convID, slotID string) (AccountSlotSwitchResult, error) {
+	return AccountSlotSwitchResult{
+		ConversationID:       convID,
+		AccountSlotID:        "default",
+		PendingAccountSlotID: slotID,
+		Mode:                 "queued",
+	}, nil
 }

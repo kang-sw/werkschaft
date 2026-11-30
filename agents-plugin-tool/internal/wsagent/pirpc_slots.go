@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/kang-sw/devenv/internal/wscred"
 )
 
 var (
@@ -39,15 +41,7 @@ func (PiRPCBackend) isSlot2aTurnRejection(err error) bool {
 }
 
 func pirpcAuthEntryHasCredential(entry map[string]any) bool {
-	for k, v := range entry {
-		if k == "type" {
-			continue
-		}
-		if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
-			return true
-		}
-	}
-	return false
+	return wscred.PiAuthEntryHasCredential(entry)
 }
 
 // pirpcSlotAuthPreflightForProvider verifies that configDir holds a readable,

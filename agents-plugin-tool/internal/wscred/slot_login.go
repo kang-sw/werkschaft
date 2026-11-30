@@ -136,6 +136,37 @@ func SlotLoginCommandSpec(harness string, mode SlotLoginMode) (defaultCmd string
 	}
 }
 
+// PiAuthEntryHasCredential reports whether one provider entry from Pi's
+// auth.json holds a non-empty secret credential field (rejecting metadata-only
+// entries such as email or projectId). Never returns or logs raw token values.
+func PiAuthEntryHasCredential(entry map[string]any) bool {
+	if len(entry) == 0 {
+		return false
+	}
+	nonEmpty := func(keys ...string) bool {
+		for _, k := range keys {
+			if s, ok := entry[k].(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+		return false
+	}
+	typ := ""
+	if raw, ok := entry["type"].(string); ok {
+		typ = strings.TrimSpace(raw)
+	}
+	switch typ {
+	case "api_key":
+		return nonEmpty("key", "apiKey", "api_key")
+	case "oauth":
+		return nonEmpty("access", "refresh", "access_token", "refresh_token", "accessToken", "refreshToken")
+	case "":
+		return nonEmpty("key", "apiKey", "api_key", "access", "refresh", "access_token", "refresh_token", "accessToken", "refreshToken", "token")
+	default:
+		return false
+	}
+}
+
 // SlotAuthReady reports whether configDir contains a readable, structurally
 // valid authentication credential file for harness. Never returns or logs raw
 // token material.
@@ -191,13 +222,11 @@ func SlotAuthReady(harness, configDir string) bool {
 			return false
 		}
 		for provider, entry := range doc {
-			if strings.TrimSpace(provider) == "" || len(entry) == 0 {
+			if strings.TrimSpace(provider) == "" {
 				continue
 			}
-			for _, val := range entry {
-				if s, ok := val.(string); ok && strings.TrimSpace(s) != "" {
-					return true
-				}
+			if PiAuthEntryHasCredential(entry) {
+				return true
 			}
 		}
 		return false

@@ -14,6 +14,7 @@ import (
 	"github.com/kang-sw/devenv/internal/wsaudit"
 	"github.com/kang-sw/devenv/internal/wscompact"
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
 	"github.com/kang-sw/devenv/internal/wsdashboard"
 	"github.com/kang-sw/devenv/internal/wsinbox"
 	"github.com/kang-sw/devenv/internal/wslive"
@@ -183,15 +184,16 @@ func (c *conv) persistWorkerPendingCompaction(stage string, afterSeq uint64) {
 }
 
 type compactRequest struct {
-	resume      bool
-	internal    bool
-	auto        bool
-	crossing    bool
-	stage1      bool
-	triggerPath string
-	err         error
-	lead        *wscompact.LeadSummary
-	target      *harnessTarget
+	resume       bool
+	internal     bool
+	auto         bool
+	crossing     bool
+	stage1       bool
+	triggerPath  string
+	err          error
+	lead         *wscompact.LeadSummary
+	target       *harnessTarget
+	targetSlotID string
 }
 
 // recordWorkerInstruction persists a worker's bounded original prompt and
@@ -1310,14 +1312,16 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		fresh.SessionID, fresh.SessionFile = "", ""
 		pendingSlot := ""
 		if req.target == nil {
-			if req.triggerPath == "account_slot_2b" {
+			if req.targetSlotID != "" {
+				pendingSlot = wscred.NormalizeAccountSlotID(req.targetSlotID)
+			} else if req.triggerPath == "account_slot_2b" {
 				pendingSlot = c.pendingAccountSlot()
 			} else {
 				pendingSlot = c.authenticatedPendingAccountSlot("rotate")
 			}
 			if pendingSlot != "" {
 				fresh.AccountSlotID = storedAccountSlotID(pendingSlot)
-				fresh.PendingAccountSlotID = ""
+				clearPendingAccountSlotIfApplied(&fresh, pendingSlot)
 			}
 		}
 		start := c.startLead
@@ -1394,7 +1398,7 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 				rec.SessionID, rec.SessionFile = "", ""
 				if pendingSlot != "" {
 					rec.AccountSlotID = storedAccountSlotID(pendingSlot)
-					rec.PendingAccountSlotID = ""
+					clearPendingAccountSlotIfApplied(rec, pendingSlot)
 				}
 				rec.PendingCompaction = saved
 				if !rec.Lead && rec.InitialPrompt == "" && initialPrompt != "" {

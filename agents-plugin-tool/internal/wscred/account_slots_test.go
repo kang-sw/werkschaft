@@ -260,12 +260,34 @@ func TestAccountSlotLabelRuneBounds(t *testing.T) {
 }
 
 func TestStripWindowsExtendedPrefixAndAgyPaths(t *testing.T) {
+	// Exact 247 vs 248 character boundary for drive paths (rest len 247 strips, 248 keeps).
+	drive247 := `C:\` + strings.Repeat("a", 244)
+	drive248 := `C:\` + strings.Repeat("a", 245)
+	if len(drive247) != 247 || len(drive248) != 248 {
+		t.Fatalf("unexpected drive boundary lengths: %d, %d", len(drive247), len(drive248))
+	}
+	// Exact 247 vs 248 character boundary for UNC paths (stripped len 247 strips, 248 keeps).
+	uncTail247 := `s\h\` + strings.Repeat("b", 241) // `\\` + tail => 247
+	uncTail248 := `s\h\` + strings.Repeat("b", 242) // `\\` + tail => 248
+	if len(`\\`+uncTail247) != 247 || len(`\\`+uncTail248) != 248 {
+		t.Fatalf("unexpected UNC boundary lengths: %d, %d", len(`\\`+uncTail247), len(`\\`+uncTail248))
+	}
 	longPath := `\\?\C:\` + strings.Repeat("a", 250)
 	longUNC := `\\?\UNC\server\share\` + strings.Repeat("b", 240)
 	cases := []struct {
 		in   string
 		want string
 	}{
+		{"", ""},
+		{"   ", ""},
+		{`slots/agy/work`, `slots/agy/work`},
+		{`.\slots\agy\work`, `.\slots\agy\work`},
+		{`..\slots\agy\work`, `..\slots\agy\work`},
+		{`\\?\UNC\`, `\\?\UNC\`},
+		{`\\?\` + drive247, drive247},
+		{`\\?\` + drive248, `\\?\` + drive248},
+		{`\\?\UNC\` + uncTail247, `\\` + uncTail247},
+		{`\\?\UNC\` + uncTail248, `\\?\UNC\` + uncTail248},
 		{`\\?\C:\Users\me\.cache\ws\slots\agy\work`, `C:\Users\me\.cache\ws\slots\agy\work`},
 		{`\\?\d:\Workspace\slot`, `d:\Workspace\slot`},
 		{`\\?\UNC\fileserver\share\slots\agy\work`, `\\fileserver\share\slots\agy\work`},
