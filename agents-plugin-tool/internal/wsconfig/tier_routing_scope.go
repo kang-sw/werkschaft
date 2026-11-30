@@ -82,16 +82,11 @@ func (r TierRouting) ShadowsBundle(name string) bool {
 	return node || bundle
 }
 
-// RenameGlobalTierBundle rewrites the edited Global value. The dashboard
-// saves one scope per request, so it reports the loaded Project references
-// a successful rename will leave dangling.
-func RenameGlobalTierBundle(global *TierRouting, project TierRouting, from, to string) ([]TierBundleReference, error) {
+// RenameGlobalTierBundle renames a bundle and rewrites its stored Global pointers.
+func RenameGlobalTierBundle(global *TierRouting, from, to string) error {
 	bundle, exists := global.Bundles[from]
 	if !exists || from == to || !tierSlugPattern.MatchString(to) || global.ShadowsBundle(to) {
-		return nil, fmt.Errorf("cannot rename tier bundle %q to %q", from, to)
-	}
-	if project.ShadowsBundle(to) {
-		return nil, fmt.Errorf("cannot rename tier bundle to %q: the loaded Project shadows that name", to)
+		return fmt.Errorf("cannot rename tier bundle %q to %q", from, to)
 	}
 	for _, ref := range global.BundleReferences(ScopeGlobal, from) {
 		pointers := global.Nodes[ref.Node]
@@ -102,8 +97,5 @@ func RenameGlobalTierBundle(global *TierRouting, project TierRouting, from, to s
 	}
 	delete(global.Bundles, from)
 	global.Bundles[to] = bundle
-	if project.ShadowsBundle(from) {
-		return nil, nil
-	}
-	return project.BundleReferences(ScopeProject, from), nil
+	return nil
 }

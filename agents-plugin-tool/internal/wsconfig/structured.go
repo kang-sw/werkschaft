@@ -158,6 +158,19 @@ func (r *Resolver) SetStructuredIf(itemKey string, value json.RawMessage, scope 
 			return nil
 		})
 	}
+	if itemKey == ItemAgentTierRouting && scope == ScopeProject {
+		globalPath, err := GlobalPath(r.opts)
+		if err != nil {
+			return err
+		}
+		// Take the Global lock first. Project target validation and Global
+		// reference validation must each see the other's published value.
+		unlockGlobal, err := acquireConfigLock(globalPath + ".lock")
+		if err != nil {
+			return err
+		}
+		defer unlockGlobal()
+	}
 	_, err = updateConfigFile(path, func(cfg *Config) error {
 		if check != nil {
 			if err := check(*cfg); err != nil {

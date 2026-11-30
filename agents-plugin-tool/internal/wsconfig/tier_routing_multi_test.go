@@ -2,11 +2,13 @@ package wsconfig
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const multiRouting = `{
@@ -170,5 +172,76 @@ func TestTierRoutingMultiBundleMaintainsHopLimit(t *testing.T) {
 	}
 	if err := NewTierGraph(nil, routing, nil, nil).Err(); err == nil || !strings.Contains(err.Error(), "more than 8 hops") {
 		t.Fatalf("bundle sink hop limit = %v", err)
+	}
+}
+
+func TestTierRoutingBundleCrossScopeWritesSerialize(t *testing.T) {
+	for _, firstScope := range []Scope{ScopeProject, ScopeGlobal} {
+		t.Run(string(firstScope), func(t *testing.T) {
+			opts := Options{ConfigHome: t.TempDir(), CacheHome: t.TempDir()}
+			r := NewResolver(opts, nil, nil, nil)
+			if err := r.SetStructured(ItemAgentTierRouting, json.RawMessage(multiRouting), ScopeGlobal); err != nil {
+				t.Fatal(err)
+			}
+			projectRaw := json.RawMessage(`{"nodes":{"review":{"*":"budget:small"}}}`)
+			project := mustRouting(t, string(projectRaw))
+			firstEntered, secondEntered, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+			removed := errors.New("Project references budget")
+			write := func(scope Scope, entered chan struct{}, done chan error, wait bool) {
+				check := func(current Config) error {
+					close(entered)
+					if scope == ScopeProject {
+						if err := CheckProjectTierRoutingWrite(opts, project, nil, nil, current); err != nil {
+							return err
+						}
+					} else {
+						project, err := LoadTierRoutingStored(opts, ScopeProject)
+						if err != nil {
+							return err
+						}
+						if len(project.Routing.BundleReferences(ScopeProject, "budget")) > 0 {
+							return removed
+						}
+					}
+					if wait {
+						<-release
+					}
+					return nil
+				}
+				if scope == ScopeProject {
+					done <- r.SetStructuredIf(ItemAgentTierRouting, projectRaw, scope, check)
+				} else {
+					done <- r.UnsetStructuredIf(ItemAgentTierRouting, scope, check)
+				}
+			}
+			secondScope := ScopeProject
+			if firstScope == ScopeProject {
+				secondScope = ScopeGlobal
+			}
+			go write(firstScope, firstEntered, firstDone, true)
+			select {
+			case <-firstEntered:
+			case err := <-firstDone:
+				t.Fatalf("first write never entered precondition: %v", err)
+			case <-time.After(2 * time.Second):
+				close(release)
+				t.Fatal("first write never reached its precondition")
+			}
+			go write(secondScope, secondEntered, secondDone, false)
+			select {
+			case <-secondEntered:
+				t.Error("second precondition ran before first write published")
+			case <-time.After(125 * time.Millisecond):
+			}
+			close(release)
+			if err := <-firstDone; err != nil {
+				t.Fatalf("first write: %v", err)
+			}
+			err := <-secondDone
+			if secondScope == ScopeGlobal && !errors.Is(err, removed) || secondScope == ScopeProject && !errors.Is(err, errTierTargetMissing) {
+				t.Fatalf("second write should observe first: %v", err)
+			}
+		})
 	}
 }

@@ -187,8 +187,11 @@ func TestSettingsTierRoutingBundleRenameReferences(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := settingsRequest(t, d, http.MethodPost, "/api/config/set", `{"scope":"global","key":"agent.tier_routing","value":{},"revision":"`+revision+`"}`, own)
-	if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "still references") {
-		t.Fatalf("referenced delete = %d %s", got.Code, got.Body)
+	for action, value := range map[string]string{"set": `,"value":{}`, "reset": ""} {
+		body := `{"scope":"global","key":"agent.tier_routing","revision":"` + revision + `"` + value + `}`
+		got := settingsRequest(t, d, http.MethodPost, "/api/config/"+action, body, own)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "still references") {
+			t.Fatalf("referenced %s = %d %s", action, got.Code, got.Body)
+		}
 	}
 }

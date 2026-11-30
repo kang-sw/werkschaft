@@ -411,12 +411,12 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	action := strings.TrimPrefix(r.URL.Path, "/api/config/")
 	var projectReferencesLeft []wsconfig.TierBundleReference
 	var globalDraft wsconfig.TierRouting
-	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal && action == "set"
-	if request.BundleRename != nil && !globalEdit {
+	globalEdit := request.Key == wsconfig.ItemAgentTierRouting && request.Scope == wsconfig.ScopeGlobal
+	if request.BundleRename != nil && (!globalEdit || action != "set") {
 		writeConfigError(w, badConfigRequest)
 		return
 	}
-	if globalEdit {
+	if globalEdit && action == "set" {
 		var err error
 		globalDraft, err = wsconfig.ParseTierRouting(request.Value)
 		if err != nil {
@@ -424,12 +424,7 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if rename := request.BundleRename; rename != nil {
-			project, err := wsconfig.LoadTierRoutingStored(resolved.opts, wsconfig.ScopeProject)
-			if err != nil {
-				writeConfigError(w, configUnavailable)
-				return
-			}
-			projectReferencesLeft, err = wsconfig.RenameGlobalTierBundle(&globalDraft, project.Routing, rename.From, rename.To)
+			err = wsconfig.RenameGlobalTierBundle(&globalDraft, rename.From, rename.To)
 			if err != nil {
 				writeConfigError(w, configError{400, "invalid_request", err.Error()})
 				return
@@ -481,6 +476,9 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 				prior, _ := wsconfig.ParseTierRouting(current.StructuredOverrides[request.Key])
+				if request.BundleRename == nil && !tierBundleRemoved(prior.Bundles, globalDraft.Bundles) {
+					return nil
+				}
 				project, err := wsconfig.LoadTierRoutingStored(resolved.opts, wsconfig.ScopeProject)
 				if err != nil && request.BundleRename != nil {
 					return err
@@ -560,6 +558,15 @@ func (d *Daemon) handleConfigMutation(w http.ResponseWriter, r *http.Request) {
 	entry := d.config.Catalog.Entry(mutation.Key, mutation.Selectors, request.Scope, layers)
 	affected := d.config.Catalog.AffectedEntries(mutation, request.Scope, layers)
 	writeJSON(w, http.StatusOK, configResult{Entry: entry, Affected: affected, Warnings: warnings, ProjectReferencesLeft: projectReferencesLeft})
+}
+
+func tierBundleRemoved(prior, next map[string]wsconfig.TierBundle) bool {
+	for name := range prior {
+		if _, ok := next[name]; !ok {
+			return true
+		}
+	}
+	return false
 }
 
 // tierRoutingRequest is a draft preview: the candidate agent.tier_routing

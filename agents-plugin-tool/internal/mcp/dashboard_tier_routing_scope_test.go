@@ -2,10 +2,14 @@ package mcp
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wsdashboard"
 )
 
 func setTierRoutingStored(t *testing.T, opts wsconfig.Options, scope wsconfig.Scope, raw string) {
@@ -174,5 +178,64 @@ func TestDashboardTierRoutingMultiBundlePreviewAndRefs(t *testing.T) {
 	preview, err := dashboardTierRoutingScopedView(rsrc, opts, wsconfig.ScopeGlobal, json.RawMessage(global), "claude", nil)
 	if err != nil || preview.Error != "" || preview.GlobalBundles[0].Refs != 1 || preview.GlobalBundles[0].ReadOnly || !preview.GlobalBundles[0].Routes[3].CallerSink {
 		t.Fatalf("Global preview: %v %+v", err, preview)
+	}
+}
+
+func TestDashboardTierRoutingProjectSaveValidatesChangedTargets(t *testing.T) {
+	_, opts := dashboardTierFixture(t)
+	backend, err := DashboardConfigBackend("ws", opts, NewDashboardSessionSource(), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := wsdashboard.Dir(opts.CacheHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	daemon, err := wsdashboard.StartDaemon(wsdashboard.DaemonOptions{Dir: dir, Home: t.TempDir(), Config: backend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(daemon.Close)
+	base := fmt.Sprintf("http://127.0.0.1:%d", daemon.Endpoint().Port)
+	cookie := dashboardCookieForTest(t, daemon)
+	prior := `{"nodes":{"review":{"*":"gone:*"}}}`
+	seedProjectTierRouting(t, opts, prior)
+	setTierRoutingStored(t, opts, wsconfig.ScopeGlobal, `{"bundles":{"budget":{"slots":{"small":{"harness":"claude","model":"fast"}}}}}`)
+	stored := func() wsconfig.TierRoutingStored {
+		t.Helper()
+		got, err := wsconfig.LoadTierRoutingStored(opts, wsconfig.ScopeProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	save := func(value string) *httptest.ResponseRecorder {
+		t.Helper()
+		body := fmt.Sprintf(`{"scope":"project","key":"agent.tier_routing","value":%s,"revision":%q}`, value, stored().Revision)
+		req := httptest.NewRequest(http.MethodPost, base+"/api/config/set", strings.NewReader(body))
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", base)
+		rec := httptest.NewRecorder()
+		daemon.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+	revision := stored().Revision
+	for _, invalid := range []string{
+		`{"nodes":{"review":{"*":"gone:*"},"mine":{"*":"missing:small"}}}`,
+		`{"nodes":{"review":{"*":"gone:small"}}}`,
+	} {
+		got := save(invalid)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "unknown node or bundle") || stored().Revision != revision {
+			t.Fatalf("unmatched Project pointer = %d %s", got.Code, got.Body)
+		}
+	}
+	got := save(`{"nodes":{"review":{"*":"gone:*"},"implement":{"*":"budget:small"}}}`)
+	if got.Code != http.StatusOK {
+		t.Fatalf("save with unmodified dangling pointer = %d %s", got.Code, got.Body)
+	}
+	routing := stored().Routing
+	if routing.Nodes["review"]["*"] != "gone:*" || routing.Nodes["implement"]["*"] != "budget:small" {
+		t.Fatalf("saved Project = %+v", routing)
 	}
 }
