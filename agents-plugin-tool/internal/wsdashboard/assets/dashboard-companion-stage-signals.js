@@ -292,6 +292,7 @@
     function clearDialogue() {
       if (!S.quipUntil) return;
       S.quipUntil = 0;
+      S.pendingQuip = "";
       S.quipCtrl?.hide?.();
       S.rig?.stopSpeech?.();
     }
@@ -300,7 +301,7 @@
       if (!text || !S.rig || !S.vrmRailVisible || S.doc.hidden || S.rig.isContextLost?.()) return false;
       const durationMs = Math.min(ttl, C.vrmSpeech?.estimateDurationMs?.(text) || ttl);
       S.quipUntil = performance.now() + durationMs;
-      S.quipCtrl?.set(text);
+      S.pendingQuip = text;
       S.rig.startSpeech?.(text, { durationMs, mouthOnly: true });
       return true;
     }
@@ -582,6 +583,11 @@
               "px," + (-Math.sin(progress * Math.PI) * (10 + i * 3)) + "px)";
           }
         }
+      }
+      // Reveal during the same frame that anchors the bubble to the head.
+      if (S.pendingQuip) {
+        S.quipCtrl?.set(S.pendingQuip);
+        S.pendingQuip = "";
       }
       let quipBox = null;
       // One crown projection per rendered frame, shared by quip and pill.

@@ -864,6 +864,7 @@ test("companion stage renders FX spans and directed command quip safely with TTL
   const before = views;
   const quip = "<img src=x onerror=alert(1)>";
   assert.equal(send({ quip, ttl_ms: 15000 }), true);
+  assert.equal(quipNode(), undefined);
   step();
   assert.equal(root.dataset.pose, "typing");
   assert.equal(views, before);

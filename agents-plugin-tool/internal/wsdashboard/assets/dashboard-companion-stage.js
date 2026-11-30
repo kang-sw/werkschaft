@@ -219,6 +219,7 @@
       alertCtrl: C.alertSource?.create?.(dom.node, doc) || null,
       alertUntil: -Infinity,
       quipUntil: 0,
+      pendingQuip: "",
       wasVrmSpeaking: false,
       size: 96,
       vrmHeight: 240,
