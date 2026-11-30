@@ -829,3 +829,25 @@ fn start_wait_and_starter_timeout_match_go_ensure_budget() {
     assert!(STARTER_TIMEOUT > Duration::from_secs(135));
     assert_eq!(STARTER_TIMEOUT, Duration::from_secs(140));
 }
+
+#[test]
+fn compare_daemon_versions_follows_semver_and_rejects_unparseable() {
+    assert_eq!(
+        compare_daemon_versions("0.55.0", "0.54.1"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_daemon_versions(" 0.54.1 ", "v0.54.1-dev"),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        compare_daemon_versions("0.54.0", "0.54.1"),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        compare_daemon_versions("0.54.1+build.1", "0.54.1+build.2"),
+        Some(Ordering::Equal)
+    );
+    assert_eq!(compare_daemon_versions("", "0.54.1"), None);
+    assert_eq!(compare_daemon_versions("0.55.0", ""), None);
+}

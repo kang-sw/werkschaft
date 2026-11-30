@@ -169,6 +169,7 @@ fn compare_prerelease(a: Option<&str>, b: Option<&str>) -> Ordering {
 }
 
 fn parse_version(version: &str) -> Option<ParsedVersion<'_>> {
+    let version = version.trim();
     let version = version.strip_prefix('v').unwrap_or(version);
     let version = match version.split_once('+') {
         Some((base, build)) if valid_dot_identifiers(build) => base,
@@ -196,6 +197,10 @@ fn parse_version(version: &str) -> Option<ParsedVersion<'_>> {
         .next()
         .is_none()
         .then_some(ParsedVersion { core: numeric, pre })
+}
+
+pub(crate) fn compare_daemon_versions(a: &str, b: &str) -> Option<Ordering> {
+    Some(parse_version(a)?.cmp(&parse_version(b)?))
 }
 
 pub(crate) fn version_core(version: &str) -> Option<[u64; 3]> {

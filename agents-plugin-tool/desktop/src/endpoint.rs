@@ -108,7 +108,7 @@ fn agent(timeout: u64) -> ureq::Agent {
 fn check_health(ep: &Endpoint) -> Result<(Url, Health)> {
     let root = Url::parse(&format!("http://127.0.0.1:{}/", ep.port))
         .map_err(|_| "Invalid dashboard URL")?;
-    let mut response = agent(2)
+    let mut response = agent(SHUTDOWN_TIMEOUT_SECS)
         .get(root.join("health").unwrap().as_str())
         .call()
         .map_err(|_| "Dashboard health check failed; start the dashboard normally")?;
@@ -391,6 +391,11 @@ impl Daemon {
             .read_json()
             .map_err(|_| refused)?;
         Ok(redeemed.paths)
+    }
+
+    /// The cache root recorded when this daemon was discovered, if any.
+    pub fn cache_root_path(&self) -> Option<&Path> {
+        (!self.root.as_os_str().is_empty()).then_some(self.root.as_path())
     }
 
     /// Asks only the daemon process to shut down gracefully (`POST /shutdown`,

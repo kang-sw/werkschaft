@@ -14,7 +14,7 @@ use url::Url;
 
 use crate::{
     close::{self, MAIN_WINDOW},
-    endpoint,
+    daemon, endpoint,
     navigation::{destination, local_view, Destination, CONNECT_VIEW, LOCAL_ORIGIN},
     shell::Connection,
 };
@@ -506,7 +506,7 @@ impl Controller<tauri::Wry> {
             "Could not save the dashboard draft. Send or discard it, then try again."
         } else {
             apply_update_with(
-                || pre_drain_daemon(connection),
+                || pre_drain_daemon(connection, &offer.update.version),
                 || offer.update.install(bytes).map_err(|_| ()),
                 || self.app.request_restart(),
             )?
@@ -666,19 +666,41 @@ impl Controller<tauri::Wry> {
     }
 }
 
+fn discover_live_daemon(connection: &Connection) -> Option<endpoint::Daemon> {
+    if let Some(pinned) = connection.pinned_daemon() {
+        return match pinned.cache_root_path() {
+            Some(root) => endpoint::discover_at(root)
+                .map_err(|reason| crate::shell_log!("Pre-update daemon shutdown skipped: {reason}"))
+                .ok(),
+            None => Some(pinned),
+        };
+    }
+    let root = endpoint::active_cache_root().ok()?;
+    endpoint::discover_at(&root)
+        .map_err(|reason| crate::shell_log!("Pre-update daemon shutdown skipped: {reason}"))
+        .ok()
+}
+
 /// Best-effort graceful daemon-only shutdown (`POST /shutdown`) before an
-/// update installs and restarts. Never calls `/shutdown/all` (session holders
-/// stay alive) and never blocks or aborts the update on failure.
-fn pre_drain_daemon(connection: &Connection) {
-    let daemon = connection.pinned_daemon().or_else(|| {
-        endpoint::active_cache_root()
-            .ok()
-            .and_then(|root| endpoint::discover_at(&root).ok())
-    });
-    if let Some(daemon) = daemon {
-        if let Err(reason) = daemon.request_shutdown() {
-            crate::shell_log!("Pre-update daemon shutdown skipped: {reason}");
-        }
+/// update installs and restarts. Queries live `/health` first and skips
+/// shutdown when the running daemon is strictly newer than `target_version`.
+/// Never calls `/shutdown/all` (session holders stay alive) and never blocks
+/// or aborts the update on failure.
+fn pre_drain_daemon(connection: &Connection, target_version: &str) {
+    let Some(daemon) = discover_live_daemon(connection) else {
+        return;
+    };
+    if daemon::compare_daemon_versions(&daemon.version, target_version)
+        == Some(std::cmp::Ordering::Greater)
+    {
+        crate::shell_log!(
+            "Pre-update daemon shutdown skipped: running daemon v{} is newer than update v{target_version}",
+            daemon.version
+        );
+        return;
+    }
+    if let Err(reason) = daemon.request_shutdown() {
+        crate::shell_log!("Pre-update daemon shutdown skipped: {reason}");
     }
 }
 
