@@ -3,7 +3,10 @@ package wsledger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -27,7 +30,9 @@ func (r uncertainJoinRunner) RunGit(ctx context.Context, root string, args ...st
 			return nil, err
 		}
 	}
-	r.cancel()
+	if r.cancel != nil {
+		r.cancel()
+	}
 	return nil, errors.New("transport stopped before acknowledgement")
 }
 
@@ -41,11 +46,15 @@ func TestRegisterAtomicPushUncertain(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			o := w.remoteOpts("bo", "c1")
-			o.Runner = uncertainJoinRunner{apply: apply, cancel: cancel}
+			fault := uncertainJoinRunner{apply: apply}
+			if !apply {
+				fault.cancel = cancel
+			}
+			o.Runner = fault
 			if l, err := Register(ctx, o, remote); err == nil {
 				l.Close()
 				t.Fatal("registration succeeded without an acknowledgement")
-			} else if !errors.Is(err, context.Canceled) || !strings.Contains(err.Error(), "outcome uncertain") || !strings.Contains(err.Error(), "same key") {
+			} else if errors.Is(err, context.Canceled) == apply || !strings.Contains(err.Error(), "outcome uncertain") || !strings.Contains(err.Error(), "same key") {
 				t.Fatalf("diagnostic = %v", err)
 			}
 			before := remoteRefs(t, remote)
@@ -80,5 +89,53 @@ func TestRegisterRequiresAtomicPush(t *testing.T) {
 	}
 	if after := remoteRefs(t, remote); !maps.Equal(before, after) {
 		t.Fatalf("failed push changed remote refs: before %v, after %v", before, after)
+	}
+}
+
+type registrationLogFailure struct{ stderr string }
+
+func (r registrationLogFailure) RunGit(ctx context.Context, root string, args ...string) ([]byte, error) {
+	if slices.Contains(args, "log") && slices.Contains(args, "-p") {
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestRegistrationLogChild$")
+		cmd.Env = append(os.Environ(), "WS_LEDGER_LOG_FAIL=1", "WS_LEDGER_LOG_STDERR="+r.stderr)
+		return gitbatch.RunOutput(ctx, cmd, args)
+	}
+	return (wsgit.ExecRunner{Env: GitEnv, Output: gitbatch.RunOutput}).RunGit(ctx, root, args...)
+}
+
+func TestRegistrationLogChild(t *testing.T) {
+	if os.Getenv("WS_LEDGER_LOG_FAIL") != "1" {
+		return
+	}
+	fmt.Fprint(os.Stderr, os.Getenv("WS_LEDGER_LOG_STDERR"))
+	os.Exit(1)
+}
+
+func TestRegisterHistoryReadReportsGitExit(t *testing.T) {
+	for _, tc := range []struct{ name, diagnostic string }{
+		{"stderr", "cannot read packed object"},
+		{"silent", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newWorld(t)
+			remote := w.newRemote("r")
+			w.register(w.remoteOpts("ada", "c1"), remote)
+			before := remoteRefs(t, remote)
+			o := w.remoteOpts("bo", "c1")
+			o.Runner = registrationLogFailure{stderr: tc.diagnostic}
+			l, err := Register(context.Background(), o, remote)
+			if err == nil {
+				l.Close()
+				t.Fatal("registration succeeded after Git log failed")
+			}
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 1 || !strings.Contains(err.Error(), "read registration history before push") ||
+				!strings.Contains(err.Error(), "git log: exit status 1") || !strings.Contains(err.Error(), tc.diagnostic) {
+				t.Fatalf("registration error = %v", err)
+			}
+			if after := remoteRefs(t, remote); !maps.Equal(before, after) {
+				t.Fatal("the failed history read changed the remote")
+			}
+		})
 	}
 }

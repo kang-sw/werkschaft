@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +19,7 @@ type historyRecorder struct {
 	inner                 wsgit.Runner
 	graph, patches, total int
 	failPatch             bool
+	failAtPatch           int
 }
 
 func (r *historyRecorder) RunGit(ctx context.Context, dir string, args ...string) ([]byte, error) {
@@ -24,7 +27,7 @@ func (r *historyRecorder) RunGit(ctx context.Context, dir string, args ...string
 	switch {
 	case slices.Contains(args, "--no-walk=unsorted"):
 		r.patches++
-		if r.failPatch {
+		if r.failPatch || r.patches == r.failAtPatch {
 			return nil, errors.New("injected patch history failure")
 		}
 	case args[0] == "rev-list":
@@ -211,5 +214,95 @@ func TestBatchHistoryInvocationCounts(t *testing.T) {
 				t.Fatalf("warm one-ref update ran %d Git commands", r.total-before)
 			}
 		})
+	}
+}
+
+func TestRefreshHistoryAfterPrunedStreamTip(t *testing.T) {
+	w := newWorld(t)
+	l := w.create("ada", "c1")
+	defer l.Close()
+	ctx := context.Background()
+	root := refTip(t, l, l.ownRef())
+	tree, err := l.git.treeOf(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := historyCommit(t, l, tree, "old tip", root)
+	replacement := historyCommit(t, l, tree, "valid replacement", root)
+	ref := memberRef("other", "c1")
+	setRef(t, l, ref, old, "")
+	if _, err := l.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setRef(t, l, ref, replacement, old)
+	if err := os.Remove(filepath.Join(l.git.dir, "objects", old[:2], old[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Open(ctx, l.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	if !reflect.DeepEqual(l.refs[ref], fresh.refs[ref]) {
+		t.Fatal("warm history differs from a fresh load after pruning the old tip")
+	}
+}
+
+func TestRefreshRetriesLaterHistoryBatch(t *testing.T) {
+	w := newWorld(t)
+	l := w.create("ada", "c1")
+	defer l.Close()
+	bo := w.join("bo", "c1")
+	defer bo.Close()
+	ctx := context.Background()
+	if _, err := l.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := l.Events(Cursor{})
+	note := appendOne(t, bo, "note", map[string]string{"n": "after batch retry"})
+	if _, err := bo.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	root := refTip(t, l, l.ownRef())
+	tree, err := l.git.treeOf(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range historyBatchSize + 1 {
+		member := fmt.Sprintf("bad%d", i)
+		oid := historyCommit(t, l, tree, member, root)
+		setRef(t, l, memberRef(member, "c1"), oid, "")
+	}
+	r := &historyRecorder{inner: l.git.runner, failAtPatch: 2}
+	l.git.runner = r
+	if _, err := l.Reload(ctx); err == nil || !strings.Contains(err.Error(), "injected patch history failure") {
+		t.Fatalf("later history batch returned %v", err)
+	}
+	if got, _ := l.Events(Cursor{}); !reflect.DeepEqual(got, before) {
+		t.Fatal("failed history batch advanced the folded view")
+	}
+	got, err := l.Reload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Open(ctx, l.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	want, err := fresh.Reload(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Warnings, want.Warnings) || got.Pending != want.Pending ||
+		!reflect.DeepEqual(l.Identity(), fresh.Identity()) ||
+		!reflect.DeepEqual(eventsByID(l), eventsByID(fresh)) || !reflect.DeepEqual(l.sigCache, fresh.sigCache) {
+		t.Fatal("retry differs from a fresh reader's warnings, pending state, identity, events or signatures")
+	}
+	if event, ok := eventsByID(l)[note]; !ok || event.Verdict != Valid {
+		t.Fatalf("signed advance missing from retry: %+v", event)
 	}
 }

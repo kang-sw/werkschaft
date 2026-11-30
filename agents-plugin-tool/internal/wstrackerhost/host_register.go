@@ -167,7 +167,7 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 		if res.Profile, err = writeProfile(ctx, st, profile, req.Origin); err != nil {
 			return err
 		}
-		return h.addEntry(entry)
+		return h.registerEntry(ctx, entry, &profile)
 	}()
 	if err != nil {
 		if st.ledger != nil {
@@ -191,7 +191,6 @@ func (h *Host) Register(ctx context.Context, req RegisterRequest) (RegisterResul
 		_ = writeJSON(filepath.Join(entry.Dir, syncStateFile), state)
 	}
 	res.Entry = entry
-	_ = h.SaveProfile(profile) // the store is registered; a lost profile save costs only the default
 	return res, nil
 }
 

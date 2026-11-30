@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gofrs/flock"
 )
 
 // TestRegisterCreateJoinRoundTrip: one machine creates a store on an empty
@@ -43,6 +45,7 @@ func TestRegisterCreateJoinRoundTrip(t *testing.T) {
 	}
 
 	// Registry and profiles round trip through a new Host on the same root.
+	b.Close()
 	again, err := New(Options{Root: b.Root(), Clock: w.clock})
 	if err != nil {
 		t.Fatal(err)
@@ -69,6 +72,9 @@ func TestRegisterCreateJoinRoundTrip(t *testing.T) {
 	}
 	if got := view(t, a, "team").Members["jon"].Profile; got == jon {
 		t.Fatalf("registration published profile in the foreground: %+v", got)
+	}
+	if got := view(t, again, "alpha").Members["jon"].Profile; got != jon {
+		t.Fatalf("reopened store lost the pending profile: %+v", got)
 	}
 	w.clock.Advance(time.Hour)
 	if _, err := a.Check(ctx, "team"); err != nil {
@@ -255,5 +261,73 @@ func TestRegisterFailureInsideTheLedgerAfterPush(t *testing.T) {
 		if w.remoteTip("refs/heads/tracker/id/"+member) == "" {
 			t.Fatalf("%s: the remote must hold the member's claim", name)
 		}
+	}
+}
+
+func TestRegisterEntryUsesCallerDeadline(t *testing.T) {
+	root := t.TempDir()
+	h, err := New(Options{Root: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Close()
+	lock := flock.New(filepath.Join(root, rootLockFile))
+	if err := lock.Lock(); err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	entry := StoreEntry{ID: "team", Dir: filepath.Join(root, "team"), Member: "ada"}
+	err = h.registerEntry(ctx, entry, &wstracker.Profile{Given: "Ada"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("registry wait returned %v, want caller deadline", err)
+	}
+	if _, err := h.Entry(entry.ID); !errors.Is(err, ErrNotRegistered) {
+		t.Fatalf("expired registration left an entry: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, profilesFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired registration saved a profile: %v", err)
+	}
+}
+
+type registrationDeadlineProbe struct {
+	deadline time.Time
+}
+
+func (r *registrationDeadlineProbe) RunGit(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	r.deadline, _ = ctx.Deadline()
+	return nil, errors.New("stop after capturing deadline")
+}
+
+func TestRegisterBoundsRemoteContext(t *testing.T) {
+	for _, shorter := range []bool{false, true} {
+		t.Run(map[bool]string{false: "host cap", true: "caller cap"}[shorter], func(t *testing.T) {
+			probe := &registrationDeadlineProbe{}
+			h, err := New(Options{Root: t.TempDir(), Runner: probe})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer h.Close()
+			ctx := context.Background()
+			if shorter {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+			}
+			start := time.Now()
+			_, err = h.Register(ctx, RegisterRequest{ID: "team", Member: "ada", Remote: "unused", Profile: &wstracker.Profile{Given: "Ada"}})
+			end := time.Now()
+			if err == nil || !strings.Contains(err.Error(), "stop after capturing deadline") {
+				t.Fatalf("registration returned %v", err)
+			}
+			if expected, ok := ctx.Deadline(); ok {
+				if !probe.deadline.Equal(expected) {
+					t.Fatalf("deadline = %v, want caller deadline %v", probe.deadline, expected)
+				}
+			} else if probe.deadline.Before(start.Add(3*time.Minute)) || probe.deadline.After(end.Add(3*time.Minute)) {
+				t.Fatalf("deadline = %v, want three-minute host ceiling", probe.deadline)
+			}
+		})
 	}
 }

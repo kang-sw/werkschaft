@@ -161,15 +161,25 @@ func writeJSON(path string, v any) error {
 // withRootLock serializes registry and profile read-modify-writes across
 // processes.
 func (h *Host) withRootLock(fn func() error) error {
+	return h.withRootLockContext(context.Background(), fn)
+}
+
+func (h *Host) withRootLockContext(ctx context.Context, fn func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(h.root, 0o700); err != nil {
 		return err
 	}
 	fl := flock.New(filepath.Join(h.root, rootLockFile))
-	ctx, cancel := context.WithTimeout(context.Background(), lockWait)
+	ctx, cancel := context.WithTimeout(ctx, lockWait)
 	defer cancel()
 	locked, err := fl.TryLockContext(ctx, 20*time.Millisecond)
-	if err != nil || !locked {
-		return fmt.Errorf("tracker: root lock %s not acquired: %v", fl.Path(), err)
+	if err != nil {
+		return fmt.Errorf("tracker: root lock %s not acquired: %w", fl.Path(), err)
+	}
+	if !locked {
+		return fmt.Errorf("tracker: root lock %s not acquired", fl.Path())
 	}
 	defer fl.Unlock() //nolint:errcheck
 	return fn()
@@ -365,7 +375,11 @@ func (h *Host) restoreEntry(e StoreEntry, at int) error {
 
 // addEntry appends e to the registry; an id already there is refused.
 func (h *Host) addEntry(e StoreEntry) error {
-	return h.withRootLock(func() error {
+	return h.registerEntry(context.Background(), e, nil)
+}
+
+func (h *Host) registerEntry(ctx context.Context, e StoreEntry, profile *wstracker.Profile) error {
+	return h.withRootLockContext(ctx, func() error {
 		path := filepath.Join(h.root, registryFile)
 		doc := registryDoc{Version: 1}
 		if err := readJSON(path, &doc); err != nil {
@@ -378,7 +392,16 @@ func (h *Host) addEntry(e StoreEntry) error {
 		}
 		doc.Version = 1
 		doc.Stores = append(doc.Stores, e)
-		return h.writeRegistry(doc)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := h.writeRegistry(doc); err != nil {
+			return err
+		}
+		if profile != nil && ctx.Err() == nil {
+			_ = h.saveProfileLocked(*profile)
+		}
+		return nil
 	})
 }
 
@@ -398,24 +421,26 @@ func (h *Host) SaveProfile(p wstracker.Profile) error {
 	if err != nil {
 		return err
 	}
-	return h.withRootLock(func() error {
-		saved, err := h.Profiles()
-		if err != nil {
-			return err
+	return h.withRootLock(func() error { return h.saveProfileLocked(p) })
+}
+
+func (h *Host) saveProfileLocked(p wstracker.Profile) error {
+	saved, err := h.Profiles()
+	if err != nil {
+		return err
+	}
+	saved.Version = 1
+	saved.Last = -1
+	for i, have := range saved.Profiles {
+		if have == p {
+			saved.Last = i
 		}
-		saved.Version = 1
-		saved.Last = -1
-		for i, have := range saved.Profiles {
-			if have == p {
-				saved.Last = i
-			}
-		}
-		if saved.Last < 0 {
-			saved.Profiles = append(saved.Profiles, p)
-			saved.Last = len(saved.Profiles) - 1
-		}
-		return writeJSON(filepath.Join(h.root, profilesFile), saved)
-	})
+	}
+	if saved.Last < 0 {
+		saved.Profiles = append(saved.Profiles, p)
+		saved.Last = len(saved.Profiles) - 1
+	}
+	return writeJSON(filepath.Join(h.root, profilesFile), saved)
 }
 
 // cleanProfile trims every field; given is required.

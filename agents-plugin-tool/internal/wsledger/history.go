@@ -133,7 +133,10 @@ func (l *Ledger) readHistoryGraph(ctx context.Context, changes []historyChange) 
 	}
 	graph := make(map[string][]string)
 	for batch := range slices.Chunk(streams, historyBatchSize) {
-		args := []string{"rev-list", "--parents"}
+		// A replaced stream's cached tip can already be pruned. Git may
+		// ignore missing arguments here. Patch reads still require every
+		// selected commit to exist.
+		args := []string{"rev-list", "--parents", "--ignore-missing"}
 		seen := make(map[string]bool)
 		var excludes []string
 		for _, stream := range batch {

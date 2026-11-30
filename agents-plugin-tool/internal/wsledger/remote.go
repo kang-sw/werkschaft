@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -241,7 +242,14 @@ func (g *gitRepo) pushRefs(ctx context.Context, specs ...pushSpec) (pushOutcome,
 			return pushRejected, nil
 		}
 	}
-	return pushOK, err
+	var notStarted *exec.Error
+	var pathError *os.PathError
+	if errors.As(err, &notStarted) || errors.As(err, &pathError) ||
+		strings.Contains(err.Error(), "does not support --atomic") ||
+		strings.Contains(string(out), "\t[remote rejected]") || strings.Contains(err.Error(), "\t[remote rejected]") {
+		return pushOK, err
+	}
+	return pushOK, &uncertainPushError{cause: err}
 }
 
 func (l *Ledger) hasRemote(ctx context.Context) bool {
@@ -501,7 +509,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 	if genesis != "" {
 		out, err := l.git.push(ctx, genesisRef, nil)
 		if err != nil {
-			return false, pushError(ctx, err)
+			return false, fmt.Errorf("ledger: push: %w", err)
 		}
 		if out == pushRejected {
 			err = lost()
@@ -571,7 +579,7 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 	}
 	out, err := l.git.pushRefs(ctx, specs...)
 	if err != nil {
-		return false, pushError(ctx, err)
+		return false, fmt.Errorf("ledger: push: %w", err)
 	}
 	if out == pushRejected {
 		// Deleted, rewound, or advanced by another writer: the fetch that
@@ -594,16 +602,9 @@ func (l *Ledger) pushAll(ctx context.Context, step stepFn) (bool, error) {
 type uncertainPushError struct{ cause error }
 
 func (e *uncertainPushError) Error() string {
-	return "ledger: push outcome uncertain: " + e.cause.Error()
+	return "push outcome uncertain: " + e.cause.Error()
 }
 func (e *uncertainPushError) Unwrap() error { return e.cause }
-
-func pushError(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return &uncertainPushError{cause: err}
-	}
-	return fmt.Errorf("ledger: push: %w", err)
-}
 
 // knownOwnMaxSeq is the highest seq of this clone's ref the remote is known
 // to hold.
@@ -773,7 +774,7 @@ func Register(ctx context.Context, opts Options, url string) (*Ledger, error) {
 			return fmt.Errorf("ledger: prepare registration: %w", err)
 		}
 		landed, err := l.pushAll(ctx, held)
-		if !landed && err != nil && ctx.Err() != nil {
+		if !landed && err != nil {
 			var uncertain *uncertainPushError
 			if errors.As(err, &uncertain) {
 				return fmt.Errorf("ledger: retry registration with the same key: %w", err)

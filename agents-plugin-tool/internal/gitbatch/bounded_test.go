@@ -1,11 +1,15 @@
 package gitbatch
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -87,4 +91,81 @@ func TestGitOutputChild(t *testing.T) {
 		os.Exit(0)
 	}
 	os.Exit(1)
+}
+
+func TestBoundStopsGitDescendantHoldingPipes(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	child := ShellQuote(filepath.ToSlash(os.Args[0]))
+	cmd := exec.CommandContext(ctx, git, "-c", "alias.hold=!"+child+" -test.run=^TestGitPipeChild$", "hold")
+	cmd.Env = append(os.Environ(), "WS_TEST_GIT_PIPE_CHILD=1")
+	input, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	defer hold.Close()
+	output, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	defer writer.Close()
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = input, writer, writer
+	Bound(cmd)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	writer.Close()
+	ready := make(chan string, 1)
+	closed := make(chan error, 1)
+	go func() {
+		reader := bufio.NewReader(output)
+		initial, _ := reader.ReadString('\n')
+		ready <- initial
+		_, err := io.Copy(io.Discard, reader)
+		closed <- err
+	}()
+	waited := make(chan error, 1)
+	go func() { waited <- cmd.Wait() }()
+	var pid int
+	select {
+	case first := <-ready:
+		pid, err = strconv.Atoi(strings.TrimSpace(first))
+		if err != nil || pid <= 0 {
+			t.Fatalf("Git descendant did not report a PID: %q", first)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Git descendant did not start")
+	}
+	cancel()
+	select {
+	case err := <-waited:
+		if err == nil {
+			t.Fatal("canceled Git succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Git was still running after cancellation")
+	}
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatalf("read inherited pipes: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Git descendant still held inherited pipes after cancellation")
+	}
+}
+
+func TestGitPipeChild(t *testing.T) {
+	if os.Getenv("WS_TEST_GIT_PIPE_CHILD") != "1" {
+		return
+	}
+	fmt.Fprintln(os.Stdout, os.Getpid())
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	os.Exit(0)
 }
