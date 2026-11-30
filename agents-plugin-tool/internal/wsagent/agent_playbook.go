@@ -50,6 +50,14 @@ func (req *AgentPlaybookSpawnRequest) Validate() (AgentPlaybookRef, error) {
 	return AgentPlaybookRef{Stem: stem, Size: size}, nil
 }
 
+// PlaybookCredential records the scope and policy lineage chosen at mint.
+// The runner keeps it beside the key so a cold start can recover pruned keys.
+type PlaybookCredential struct {
+	Scope      string `json:"scope"`
+	SpawnerKey string `json:"spawner_key"`
+	Parented   bool   `json:"parented,omitempty"`
+}
+
 // AgentPlaybook is the prepared system prompt. Bind adds the credential in memory.
 type AgentPlaybook struct {
 	Role string
@@ -59,6 +67,17 @@ type AgentPlaybook struct {
 // AgentPlaybookRenderer resolves the route from playbook metadata, then renders
 // for the selected harness. The runner owns process and tier admission.
 type AgentPlaybookRenderer func(AgentCaller, AgentPlaybookRef, func(tier string) (harness string, err error)) (AgentPlaybook, error)
+
+func (r *Runner) ensureWorkerKey(rec Record) error {
+	if rec.PlaybookCredential == nil {
+		return r.opts.Keys.Ensure(rec.Root, rec.WSKey)
+	}
+	keys, ok := r.opts.Keys.(PlaybookChildKeyStore)
+	if !ok {
+		return badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
+	}
+	return keys.EnsurePlaybookChild(rec.Root, rec.WSKey, *rec.PlaybookCredential)
+}
 
 type agentPlaybookLaunch struct {
 	ref    AgentPlaybookRef

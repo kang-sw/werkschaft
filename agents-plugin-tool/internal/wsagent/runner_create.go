@@ -65,11 +65,11 @@ type LeadOptions struct {
 	// companion session launch ("companion-body" or "companion-work"), never HTTP.
 	CompanionRole         string
 	CompanionSystemPrompt string
-	Model           string
-	Provider        string
-	Effort          string
-	PermissionMode  string
-	PluginIsolation string
+	Model                 string
+	Provider              string
+	Effort                string
+	PermissionMode        string
+	PluginIsolation       string
 	// AccountSlotID selects the harness account slot for the new lead (empty
 	// uses the harness's active default slot). Additive T0 field.
 	AccountSlotID string
@@ -272,6 +272,7 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 		defer releaseDurableCreation()
 	}
 	var key string
+	var playbookCredential *PlaybookCredential
 	if lead != nil && lead.CompanionRole != "" {
 		cks, ok := r.opts.LeadKeys.(CompanionLeadKeyStore)
 		if !ok {
@@ -299,7 +300,9 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 			if !ok {
 				return State{}, badRequest("%s: playbook key store unavailable", AgentSpawnPlaybookTool)
 			}
-			key, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			var credential PlaybookCredential
+			key, credential, err = child.MintPlaybookChild(root, spawn.policyKey, spawn.inlinePlaybook.Role)
+			playbookCredential = &credential
 		} else if child, ok := r.opts.Keys.(ChildKeyStore); ok && spawn != nil && spawn.policyKey != "" {
 			key, err = child.MintChild(root, spawn.policyKey)
 		} else {
@@ -314,16 +317,17 @@ func (r *Runner) create(profile, root string, lead *LeadOptions, spawn *SpawnSpe
 	}
 	now := r.opts.Now()
 	rec := Record{
-		ReplyID:   wsmailbox.ReplyID(key),
-		Profile:   rp.Name,
-		Backend:   rp.Definition.Backend,
-		Provider:  rp.Definition.Provider,
-		Root:      root,
-		Model:     rp.Definition.Model,
-		Effort:    rp.Definition.Effort,
-		WSKey:     key,
-		Listed:    rp.Definition.ListInIndex,
-		CreatedAt: now.UTC().Format(time.RFC3339),
+		ReplyID:            wsmailbox.ReplyID(key),
+		Profile:            rp.Name,
+		Backend:            rp.Definition.Backend,
+		Provider:           rp.Definition.Provider,
+		Root:               root,
+		Model:              rp.Definition.Model,
+		Effort:             rp.Definition.Effort,
+		WSKey:              key,
+		PlaybookCredential: playbookCredential,
+		Listed:             rp.Definition.ListInIndex,
+		CreatedAt:          now.UTC().Format(time.RFC3339),
 		// The same instant at nanosecond precision, for the release
 		// boundary.
 		CreatedUnixNano: now.UnixNano(),

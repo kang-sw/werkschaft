@@ -221,7 +221,7 @@ func (c *conv) startWorker(rec Record, def Profile, attach bool) error {
 	}
 	instructions := ""
 	if !attach {
-		if err := c.r.opts.Keys.Ensure(rec.Root, rec.WSKey); err != nil {
+		if err := c.r.ensureWorkerKey(rec); err != nil {
 			return fmt.Errorf("ws session key: %w", err)
 		}
 		if rec.SystemPrompt && c.systemPrompt == "" {

@@ -38,7 +38,8 @@ type ChildKeyStore interface {
 
 // PlaybookChildKeyStore mints the launch credential with the eligible playbook role.
 type PlaybookChildKeyStore interface {
-	MintPlaybookChild(root, parentKey, role string) (string, error)
+	MintPlaybookChild(root, parentKey, role string) (string, PlaybookCredential, error)
+	EnsurePlaybookChild(root, key string, credential PlaybookCredential) error
 }
 
 // LeadKeyStore mints and keeps the lead ws session key of each hosted lead
@@ -377,7 +378,7 @@ type Options struct {
 	// afterUnparkStartupReconcile pauses startConvWithCursor right after the
 	// startup c.do no-op returns and before Mail.Watch/unpark return (tests).
 	afterUnparkStartupReconcile func(id string)
-	removeRetiredPiArchive func(string) error // archive removal fault in tests
+	removeRetiredPiArchive      func(string) error // archive removal fault in tests
 	// suppressReportDelivery simulates loss after settlement commits in tests.
 	suppressReportDelivery func(Record) bool
 }

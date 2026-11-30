@@ -29,12 +29,12 @@ func TestInlinePlaybookRoleKeyMatrix(t *testing.T) {
 		}
 		for role, expected := range roles {
 			t.Run(string(callerScope)+"/"+role, func(t *testing.T) {
-				key, err := keys.MintPlaybookChild(destination, parent, role)
+				key, credential, err := keys.MintPlaybookChild(destination, parent, role)
 				if err != nil {
 					t.Fatal(err)
 				}
 				reopened := NewAgentKeyStore()
-				if err := reopened.Ensure(destination, key); err != nil {
+				if err := reopened.EnsurePlaybookChild(destination, key, credential); err != nil {
 					t.Fatalf("cold start rejected inline child: %v", err)
 				}
 				got, ok := reopened.store.lookup(key)
@@ -51,6 +51,22 @@ func TestInlinePlaybookRoleKeyMatrix(t *testing.T) {
 				}
 				if policy, ok := reopened.store.policyParentOf(dirs, key); !ok || policy != parent {
 					t.Fatal("inline child lost policy lineage")
+				}
+
+				// A waiting conversation can outlive its pruned key directory.
+				if err := os.RemoveAll(dirs.keyDir(key)); err != nil {
+					t.Fatal(err)
+				}
+				cold := NewAgentKeyStore()
+				if err := cold.EnsurePlaybookChild(destination, key, credential); err != nil {
+					t.Fatalf("recover pruned key: %v", err)
+				}
+				recovered, ok := cold.store.lookup(key)
+				if !ok || recovered != got {
+					t.Fatalf("recovered identity = %+v, want %+v", recovered, got)
+				}
+				if policy, ok := cold.store.policyParentOf(dirs, key); !ok || policy != parent {
+					t.Fatal("recovered key lost policy lineage")
 				}
 			})
 		}
@@ -264,6 +280,11 @@ func TestInlinePlaybookEndToEnd(t *testing.T) {
 		t.Fatalf("forwarded body diverged from explicit destination render: %v, %q", err, explicit)
 	}
 	entry, ok := keys.store.lookup(nested.WSKey)
+	if nested.PlaybookCredential == nil || *nested.PlaybookCredential != (wsagent.PlaybookCredential{
+		Scope: string(roleLead), SpawnerKey: parent.WSKey, Parented: true,
+	}) {
+		t.Fatal("conversation record lost its inline credential metadata")
+	}
 	if !ok || entry.scope != roleLead || entry.parent != parent.WSKey || entry.isTopLevelLead() {
 		t.Fatalf("forwarded role identity = %+v", entry)
 	}

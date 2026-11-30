@@ -54,17 +54,34 @@ func (a *AgentKeyStore) MintChild(root, parentKey string) (string, error) {
 }
 
 // MintPlaybookChild grants the playbook role only to children of lead-scoped keys.
-func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string, error) {
+func (a *AgentKeyStore) MintPlaybookChild(root, parentKey, role string) (string, wsagent.PlaybookCredential, error) {
 	parent, ok := a.store.lookup(parentKey)
 	if !ok {
-		return "", fmt.Errorf("unknown spawning session key")
+		return "", wsagent.PlaybookCredential{}, fmt.Errorf("unknown spawning session key")
 	}
+	credential := wsagent.PlaybookCredential{Scope: string(roleDelegate), SpawnerKey: parentKey}
+	var credentialParent string
 	if parent.scope == roleLead {
 		if scope, ok := childRoleForPlaybookRole(role); ok {
-			return a.store.mintWithPolicyParent(root, scope, parentKey, parentKey)
+			credential.Scope = string(scope)
+			credential.Parented = true
+			credentialParent = parentKey
 		}
 	}
-	return a.MintChild(root, parentKey)
+	key, err := a.store.mintWithPolicyParent(root, toolRole(credential.Scope), credentialParent, parentKey)
+	return key, credential, err
+}
+
+// EnsurePlaybookChild restores the launch-time scope and lineage of a pruned
+// key. The conversation's record owns that identity even if the caller's key
+// was pruned as well.
+func (a *AgentKeyStore) EnsurePlaybookChild(root, key string, credential wsagent.PlaybookCredential) error {
+	scope := toolRole(credential.Scope)
+	if !sessionKeyFilenamePattern.MatchString(credential.SpawnerKey) || credential.SpawnerKey == key ||
+		(scope != roleDelegate && !(credential.Parented && (scope == roleLead || scope == roleLeaf))) {
+		return fmt.Errorf("invalid inline playbook credential")
+	}
+	return a.ensure(root, key, scope, "", &credential)
 }
 
 // MintLead creates a parent-less lead key at root's canonical setup root (its
@@ -87,7 +104,7 @@ func (a *AgentKeyStore) MintLead(root string) (string, error) {
 // written again with the same key in the split layout, and a record rooted
 // elsewhere or of another scope is an error.
 func (a *AgentKeyStore) Ensure(root, key string) error {
-	return a.ensure(root, key, roleDelegate, "")
+	return a.ensure(root, key, roleDelegate, "", nil)
 }
 
 // LeadRoot is root's canonical setup root, the root MintLead records: its git
@@ -100,7 +117,7 @@ func (a *AgentKeyStore) LeadRoot(root string) (string, error) {
 // EnsureLead is Ensure for a hosted lead session's key: canonical is the
 // root MintLead recorded (LeadRoot).
 func (a *AgentKeyStore) EnsureLead(canonical, key string) error {
-	return a.ensure(canonical, key, roleLead, "")
+	return a.ensure(canonical, key, roleLead, "", nil)
 }
 
 // MintCompanionLead creates a parent-less lead key carrying a companion
@@ -123,7 +140,7 @@ func (a *AgentKeyStore) EnsureCompanionLead(canonical, key, role string) error {
 	if role != CompanionRoleBody && role != CompanionRoleWork {
 		return fmt.Errorf("invalid companion role %q", role)
 	}
-	return a.ensure(canonical, key, roleLead, role)
+	return a.ensure(canonical, key, roleLead, role, nil)
 }
 
 // LeadSession finds the parent-less lead key rooted at root whose reply-id
@@ -152,7 +169,7 @@ func (a *AgentKeyStore) LeadSession(root, replyID string) (wsagent.LeadSession, 
 	return wsagent.LeadSession{}, false
 }
 
-func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole string) error {
+func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole string, credential *wsagent.PlaybookCredential) error {
 	if !sessionKeyFilenamePattern.MatchString(key) {
 		return fmt.Errorf("malformed session key")
 	}
@@ -160,17 +177,20 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 	if err != nil {
 		return err
 	}
-	if record, ok := a.store.readRecord(d, key, partKey); ok {
-		ordinary := record.Scope == string(scope) && record.Parent == ""
-		inline := false
-		if scope == roleDelegate && companionRole == "" && record.Parent != "" {
-			// An inline child's policy marker is written by the runner's mint.
-			// An explicit-render credential has Parent but lacks that marker.
-			parent, found := a.store.policyParentOf(d, key)
-			inline = found && parent == record.Parent &&
-				(record.Scope == string(roleLead) || record.Scope == string(roleDelegate) || record.Scope == string(roleLeaf))
+	var parent, policyParent string
+	if credential != nil {
+		policyParent = credential.SpawnerKey
+		if credential.Parented {
+			parent = policyParent
 		}
-		if record.Root != root || (!ordinary && !inline) || record.CompanionRole != companionRole {
+	}
+	if record, ok := a.store.readRecord(d, key, partKey); ok {
+		matches := record.Scope == string(scope) && record.Parent == parent
+		if matches && policyParent != "" {
+			policy, ok := a.store.policyParentOf(d, key)
+			matches = ok && policy == policyParent
+		}
+		if record.Root != root || !matches || record.CompanionRole != companionRole {
 			return fmt.Errorf("session key record is not this conversation's (root %s, scope %s)", record.Root, record.Scope)
 		}
 		a.store.touch(d, key)
@@ -181,12 +201,13 @@ func (a *AgentKeyStore) ensure(root, key string, scope toolRole, companionRole s
 		SchemaVersion: sessionRecordSchemaVersion,
 		Root:          root,
 		Scope:         string(scope),
+		Parent:        parent,
 		CompanionRole: companionRole,
 	})
 	if err != nil {
 		return err
 	}
-	claimed, err := a.store.claimKey(d, key, payload)
+	claimed, err := a.store.claimKeyWithPolicyParent(d, key, payload, policyParent)
 	if err != nil {
 		return err
 	}
