@@ -8,7 +8,9 @@
     if ((!hostedPage && !handedPage) || !window.fetch) return;
     if (lead.busy) { lead.again = true; return; }
     lead.busy = true;
+    var live = typeof sessionCurrent === "function" ? sessionCurrent() : null;
     tkFetch("/agents/" + encodeURIComponent(rid), undefined, function (status, v) {
+      if (live && !live()) return;
       lead.busy = false;
       // A daemon that no longer runs the session answers 404: the page then
       // shows it as any session it only watches.
@@ -671,4 +673,24 @@
     });
     window.addEventListener("resize", composerPlacePop);
   }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    composerPop.busy = false;
+    composerClosePop(false);
+    var apbox = $("apbox");
+    if (apbox) { apbox.textContent = ""; apbox.hidden = true; }
+    if (typeof convo !== "undefined" && convo) convo.classList.remove("ap-on");
+    var qcbox = $("qcbox");
+    if (qcbox) { qcbox.textContent = ""; qcbox.hidden = true; }
+    quotaState.busy = false;
+    quotaState.sig = "";
+    if (handedEl) { handedEl.remove(); handedEl = null; }
+    if (typeof lead !== "undefined") {
+      lead.st = lead.need = null;
+      lead.busy = lead.again = lead.gone = false;
+      lead.key = "";
+      lead.cards = {};
+      lead.answered = {};
+      lead.approvalChanged = false;
+    }
+  });
 

@@ -118,8 +118,48 @@
   // --- agents island ---------------------------------------------------------
   // The streamed tree is authoritative; the compact HUD and full popover
   // project from it without moving tree nodes, preserving disclosure state.
-  var agpop = $("agpop"), agpin = $("agpin"), agisland = $("agisland"), agcompact = $("agcompact"), agidle = $("agidle");
+  var agpop = $("agpop"), agpin = $("agpin"), agisland = $("agisland"), agcompact = $("agcompact"), agidle = $("agidle"), agloading = $("agloading");
   var AGPIN_KEY = "ws.dashboard.agpop.pin", agFull = {}, agRunning = 0, agSeen = false, agDismissed = false;
+  function ensureAgLoading() {
+    if (agloading && (!agisland || agloading.parentNode === agisland)) return agloading;
+    if (!agisland) return null;
+    agloading = agisland.querySelector && agisland.querySelector(".agloading");
+    if (!agloading && doc.createElement) {
+      agloading = doc.createElement("div");
+      agloading.id = "agloading";
+      agloading.className = "agview agloading";
+      agloading.setAttribute("aria-hidden", "true");
+      var sp = doc.createElement("span");
+      sp.className = "spin";
+      agloading.appendChild(sp);
+      if (agpop && agpop.parentNode === agisland) agisland.insertBefore(agloading, agpop);
+      else agisland.appendChild(agloading);
+    }
+    return agloading;
+  }
+  function agClearInlineSize() {
+    if (!agisland || !agisland.style) return;
+    agisland.style.width = "";
+    agisland.style.height = "";
+    if (agisland.style.removeProperty) {
+      agisland.style.removeProperty("--ag-cw");
+      agisland.style.removeProperty("--ag-ch");
+      agisland.style.removeProperty("--ag-fw");
+    } else {
+      delete agisland.style["--ag-cw"];
+      delete agisland.style["--ag-ch"];
+      delete agisland.style["--ag-fw"];
+    }
+  }
+  function agClearLoading() {
+    if (!agisland || agisland.getAttribute("data-mode") !== "loading") return;
+    if (agpop && !agpop.hidden) { agOpen(true); return; }
+    var nextHidden = !agSeen;
+    var nextMode = agRunning ? "compact" : "idle";
+    if (agisland.hidden !== nextHidden) agisland.hidden = nextHidden;
+    if (agisland.getAttribute("data-mode") !== nextMode) agisland.setAttribute("data-mode", nextMode);
+    if (!nextHidden) agSize();
+  }
   // agSize keeps the island's pixel size in step with its view. The streamed
   // tree swaps every second or so, so a routine update must not read layout:
   // a read right after the swap's DOM writes forces a synchronous layout of the
@@ -136,6 +176,7 @@
   function agObserved(entries) {
     if (!agisland) return;
     var mode = agisland.getAttribute("data-mode");
+    if (mode === "loading") return;
     var hit = entries.some(function (e) {
       var t = e.target;
       return t === $("convo") || (mode === "full" && t === agpop) || (mode === "compact" && t !== agpop);
@@ -154,6 +195,7 @@
   function agSize() {
     if (!agisland || agisland.hidden) return;
     var mode = agisland.getAttribute("data-mode");
+    if (mode === "loading") return;
     if (!agRO) { agMeasure(); return; }
     agWatch();
     if (mode === "compact") {
@@ -174,7 +216,9 @@
   // (clean layout) or, without a ResizeObserver, from every update.
   function agMeasure() {
     if (!agisland || agisland.hidden) return;
-    var mode = agisland.getAttribute("data-mode"), view = mode === "full" ? agpop : mode === "compact" ? agcompact : agidle;
+    var mode = agisland.getAttribute("data-mode");
+    if (mode === "loading") return;
+    var view = mode === "full" ? agpop : mode === "compact" ? agcompact : agidle;
     if (agisland.getClientRects && !agisland.getClientRects().length) {
       if (mode === "compact") agBox = { hidden: true }; else agDone = agSig(mode);
       return;
@@ -258,19 +302,42 @@
   function agProject() {
     if (!agisland || !agcompact || !agidle) return;
     var tree = region("tree");
-    if (!tree) return;
+    if (!tree) { agClearLoading(); return; }
     var info = hudProject(tree, agcompact, agidle, agpop, agOpen);
     var firstSeen = !agSeen && (info.visibleCount > 0 || q(".tgroup .agent", tree).length > 0);
     if (firstSeen) agSeen = true;
     agRunning = info.visibleCount;
     if (firstSeen && agPinned() && !agDismissed && agpop.hidden) agOpen(true);
-    else if (agpop.hidden) agOpen(false); else agSize();
+    else if (agpop.hidden) agOpen(false);
+    else { agClearLoading(); agSize(); }
   }
   function agSwapped() {
     if (!agpop) return;
     q("details[data-key]", agpop).forEach(function (d) { d.classList.toggle("d-full", !!agFull[d.getAttribute("data-key")]); });
     agProject();
     syncBadge();
+  }
+  function agReset() {
+    if (agpop && !agpop.hidden) agpop.hidden = true;
+    [sbadge, agcompact, agidle].forEach(function (el) {
+      if (el && el.getAttribute("aria-expanded") !== "false") el.setAttribute("aria-expanded", "false");
+    });
+    agFull = {};
+    agRunning = 0;
+    agSeen = false;
+    agDismissed = false;
+    agBox = undefined;
+    agDone = "";
+    if (typeof hudReset === "function") hudReset();
+    agClearInlineSize();
+    if (agisland) {
+      var ld = ensureAgLoading();
+      var sp = ld && ld.querySelector ? ld.querySelector(".spin") : null;
+      if (sp) { sp.wsAnimationStamp = ""; if (sp.style) sp.style.animationDelay = ""; }
+      if (agisland.hidden) agisland.hidden = false;
+      if (agisland.getAttribute("data-mode") !== "loading") agisland.setAttribute("data-mode", "loading");
+      if (typeof syncSpinnerPhases === "function") syncSpinnerPhases(ld || agisland);
+    }
   }
   if (agpop && sbadge && agpin) {
     sbadge.addEventListener("click", function () { agDismissed = !agpop.hidden; agOpen(agpop.hidden); });
@@ -305,6 +372,8 @@
     agProject();
     if (!agisland && agPinned()) agOpen(true);
   }
+  if (typeof onSessionReset === "function") onSessionReset(agReset);
+  if (typeof onSessionBoot === "function") onSessionBoot(agSwapped);
   function interruptTurn() {
     if (interrupting) return;
     interrupting = true;
@@ -550,3 +619,17 @@
     });
     if (changedSent.length && typeof syncWbUpdateItems === "function") syncWbUpdateItems(changedSent, sentHints);
   }
+  if (typeof onSessionReset === "function") onSessionReset(function () {
+    interrupting = false;
+    interruptedTurn = "";
+    steeringAll = false;
+    sentSig = null;
+    if (ibadge) { ibadge.hidden = true; ibadge.disabled = false; if (ibadge.classList) ibadge.classList.remove("busy"); }
+    if (bgbadge) { bgbadge.hidden = true; if (bgbadge.classList) bgbadge.classList.remove("has-exec"); }
+    if (monbadge) monbadge.hidden = true;
+    if (steerAllBtn) { steerAllBtn.hidden = true; steerAllBtn.disabled = false; }
+    if (sbadge && !sbadge.hidden) subBadge(sbadge, null, !!agpop, !!agpop);
+  });
+  if (typeof onSessionBoot === "function") onSessionBoot(function () {
+    if (typeof mode !== "undefined") liveMode = mode === "live";
+  });
