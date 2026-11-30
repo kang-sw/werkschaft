@@ -407,5 +407,5 @@ func selectionDraftSource(t *testing.T) string {
 	if block == "" {
 		t.Fatal("missing draft section")
 	}
-	return strings.TrimSuffix(block, "// --- iframe shell")
+	return mustAsset(t, "dashboard-cancel-journal.js") + strings.TrimSuffix(block, "// --- iframe shell")
 }

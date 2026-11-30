@@ -1,10 +1,6 @@
 package wsdashboard
 
-import (
-	"regexp"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // railJSHarness is a minimal DOM (children, attributes, classes, one-class
 // querySelector, insertBefore, removeChild, nextSibling) and an in-memory
@@ -659,11 +655,7 @@ func TestRailDraftRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := string(data)
-	block := regexp.MustCompile(`(?s)\n  // --- per-session drafts -.*?\n\n  // --- iframe shell`).FindString(src)
-	if block == "" {
-		t.Fatal("dashboard.js holds no per-session drafts block ending before the iframe shell block")
-	}
-	block = strings.TrimSuffix(block, "// --- iframe shell")
+	block := selectionDraftSource(t)
 	runNode(t, "draft restore", selectionCodecSource(t)+railJSHarness+string(rail)+railDraftPrelude+composerFunc(t, src, "validCloseRequests")+boardBoxSrc(t, src)+block+`
 draftLoaded = true;
 var outbox = [];

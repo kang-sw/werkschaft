@@ -14,7 +14,8 @@ const src = fs.readFileSync(path.join(__dirname, '../assets/dashboard-drafts.js'
 const start = src.indexOf('  // --- per-session drafts ---');
 const end = src.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');
-const block = src.slice(start, end);
+const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
+const block = journal + '\n' + src.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -46,6 +47,7 @@ function keyedDB() {
         if (db.gate) db.gate.then(run); else run();
         return req;
       },
+      getAll() { return { result: [] }; },
       put(value, key) { pending = { key, value: copy(value) }; },
       delete(key) { pending = { key, del: true }; },
     });
@@ -59,7 +61,7 @@ function keyedDB() {
 // deliveries back in the outbox, as the composer does.
 function renderer(db, legacy, rid) {
   const ctx = {
-    Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid, shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [], restored: [],

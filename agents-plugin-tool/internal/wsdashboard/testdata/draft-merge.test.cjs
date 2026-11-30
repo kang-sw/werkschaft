@@ -13,7 +13,8 @@ const lifecycle = fs.readFileSync(path.join(__dirname, '../assets/dashboard-draf
 const start = lifecycle.indexOf('  // --- per-session drafts ---');
 const end = lifecycle.indexOf('  if (draftStore) {\n    ["input"');
 assert.ok(start >= 0 && end > start, 'the draft block is found');
-const block = lifecycle.slice(start, end);
+const journal = fs.readFileSync(path.join(__dirname, '../assets/dashboard-cancel-journal.js'), 'utf8');
+const block = journal + '\n' + lifecycle.slice(start, end);
 const railWindow = {};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../assets/rail.js'), 'utf8'), { window: railWindow });
 const WsRail = railWindow.WsRail;
@@ -61,6 +62,7 @@ function fakeDB() {
         });
         return req;
       },
+      getAll() { return { result: [] }; },
       put(value) { pending = { value }; },
       delete() { pending = { del: true }; },
     });
@@ -80,7 +82,7 @@ function renderer(db, legacy = new Map()) {
     return out;
   };
   const ctx = {
-    Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
+    IDBKeyRange: { bound() {} }, Blob, URL, crypto: globalThis.crypto, setTimeout, clearTimeout, console,
     WsRail, railStore: { load: k => (legacy.has(k) ? legacy.get(k) : null), save: (k, v) => { if (v === null) legacy.delete(k); else legacy.set(k, v); return true; } },
     rid: 'session', shell: false, mode: 'live', live: false, grid: { inert: false }, doc: {},
     imgs: [], imgSeq: 0, outbox: [], mentions: [], bselections: [], openState: {}, warnings: [],

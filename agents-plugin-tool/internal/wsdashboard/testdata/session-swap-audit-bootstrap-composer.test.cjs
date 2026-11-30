@@ -72,6 +72,10 @@ function harness() {
     flushTimers: () => flush(timers), flushFrames: () => flush(frames), costs: () => ({ writes, layouts }) };
 }
 
+function loadCancelEntry(h) {
+  h.run(source('dashboard-cancel-journal') + '\n' + extractFn(source('dashboard-composer-delivery'), 'cancelEntry'));
+}
+
 function auditHarness() {
   const h = harness();
   h.run(source('dashboard-audit-window') + '\n' + source('dashboard-audit'));
@@ -299,8 +303,7 @@ test('cancelEntry pins old rid and refuses draft restoration, focus, and error U
       c.CSS = { supports: () => true };
       c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
       h.run(source('dashboard-composer-input'));
-      const delivery = source('dashboard-composer-delivery');
-      h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+      loadCancelEntry(h);
       c.cancelEntry('held-1', () => assert.fail('stale cancel ran failed UI'));
       const req = h.requests[0]; assert.equal(req.url, '/s/s1/cancel');
       const body = deferred();
@@ -322,8 +325,7 @@ test('cancel started after reset and resolved before destination boot restores o
   c.ctext = { value: '', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   h.boot('s1'); h.reset();
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -351,8 +353,7 @@ test('successful cancel survives a warm swap and merges once after the origin dr
   h.run(source('dashboard-composer-input'));
   c.grow = () => {};
   h.run(source('dashboard-composer-restore'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
   h.requests[0].resolve(response({ text: 'A cancelled', images: ['a.png'],
@@ -391,8 +392,7 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   c.saveDraft = () => outgoing.promise;
   c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
   c.root.setAttribute('data-kind', 'session');
@@ -409,7 +409,7 @@ test('cancel during outgoing draft write queues for A and never leaks to B', asy
   let resets = 0;
   c.resetSession = () => { resets++; h.reset(); c.ctext.value = ''; };
   const swap = source('dashboard-session-swap');
-  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.run(['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
   h.boot('s1'); c.swapSession({ rid: 's2', path: '/s/s2' });
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -429,8 +429,7 @@ test('cold initial boot arms cancel restore before the first warm swap', async (
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  var pendingCancelRestores'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   c.saveDraft = () => outgoing.promise;
   c.framed = true; c.compact = false; c.worktree = ''; c.mode = 'live';
   c.root.setAttribute('data-kind', 'session');
@@ -442,7 +441,7 @@ test('cold initial boot arms cancel restore before the first warm swap', async (
   c.resetSession = () => { h.reset(); c.ctext.value = ''; };
   c.applySwap = () => { c.rid = 's2'; h.boot('s2'); c.ctext.value = 'B draft'; };
   const swap = source('dashboard-session-swap');
-  h.run(extractFn(swap, 'swapCapable') + '\n' + extractFn(swap, 'swapSession'));
+  h.run(['swapCapable', 'prepareCancelLeave', 'swapSession'].map(name => extractFn(swap, name)).join('\n'));
   c.swapSession({ rid: 's2', path: '/s/s2' });
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'cancelled A' })); await tick();
@@ -459,8 +458,7 @@ test('successful cancel after destination boot waits for the origin boot', async
   c.ctext = { value: 'A draft', focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   h.boot('s1'); c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = 'B draft'; c.imgs = [{ ref: 'b.png', n: 1 }];
   h.boot('s2'); await tick();
@@ -486,8 +484,7 @@ test('pre-boot cancel while re-booting the same session waits for its draft and 
   c.validCloseRequests = c.validPicks = c.validConsoles = list => list || [];
   h.run(source('dashboard-composer-input'));
   h.run(source('dashboard-composer-restore'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset(); c.ctext.value = ''; c.draftReady = null;
@@ -505,8 +502,7 @@ test('cancel restore runs when draft readiness rejects without an unhandled reje
   c.ctext = { focus: () => {} }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   h.boot('s1');
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.reset();
@@ -524,8 +520,7 @@ test('current-session cancel still restores held content and focuses the compose
   c.ctext = { focus: () => focuses++ }; c.CSS = { supports: () => true };
   c.outbox = []; c.outboxDrop = () => {}; c.restoreHeld = rows => restored.push(rows);
   h.run(source('dashboard-composer-input'));
-  const delivery = source('dashboard-composer-delivery');
-  h.run(delivery.slice(delivery.indexOf('  // Keep successful cancellations'), delivery.indexOf('  function outboxSync(')));
+  loadCancelEntry(h);
   c.cancelEntry('held', () => assert.fail('unexpected refusal'));
   h.requests[0].resolve(response({ text: 'recover me' })); await tick();
   assert.equal(restored[0][0].text, 'recover me'); assert.equal(focuses, 1); assert.equal(c.notices, 1);
