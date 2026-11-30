@@ -468,6 +468,42 @@ The 15 inherited size deltas are listed in the preceding checkpoint.
 Resumed paths meet the size limits or shrank from their previous sizes.
 The branch adds zero CSS `:has(` lines.
 
+### Result (55ca4ccb3) - 2026-11-30
+
+Phase 1 landed short-mode guards, composable lite selectors, and routine
+verification guidance. The lead approved local macOS acceptance in place
+of w5090. With a warm compile cache, cmd/ws-mcp lite passed in **39.06s
+wall** with 131 passing and 126 skipped. Final-snapshot dashboard lite
+passed in **47.17s wall** with 1,177 passing and 1,153 skipped in the
+uncontended run. Both meet the 60s bar. These timings used arm64 macOS
+and Go 1.26.2, with `WS_PLAYWRIGHT_MODULE` unset.
+
+The module diagnostic took 1,292.98s wall. The [macOS module profile](../../ref/261130-lite-module-profile-macos.md)
+records its 55 packages, representative counts, and all top-level
+residuals at or above 3s. Wsagent's
+`TestExpiryAbortsOnSameSecondCompletedTurn` caused the sole package
+failure. An isolated initial branch rerun reproduced the assertion.
+The matched isolated baseline (`d8419234e`, the develop merge base) and
+implementation (`55ca4ccb3`) each passed once, then passed 35 repeats
+with `GOMAXPROCS=2` and 120 with the default scheduler. The failing test,
+its harness helpers, and all Go runtime source match the baseline. The
+earlier failure could not be reproduced in the matched comparison, and
+the source comparison found no changed path for the isolated assertion.
+The case stays active. The lead authorized proceeding with this
+intermittent failure outside the split's scope.
+
+Shard verification proved coverage for 57 packages, with 55 default
+and two long, and zero gaps or duplicates for both test-level partitions.
+`TestCITestShardSelection`, invalid lite selectors, script syntax, four
+real compiled batches at a 20-byte regex limit, and targeted race checks
+passed. Full samples exercised real binary builds, daemon lifecycle,
+Node, asset rebuilding, and stream coordination. The lite samples
+retained fast in-memory HTTP and endpoint and ticket decoding. The
+[fixture inventory](../../ref/261130-lite-fixture-inventory.md) records
+guard placement and retained fixtures. The moved terminal test file is
+38,183 B, and the inherited oversized-file deltas are recorded above.
+The allocated Phase 1 lite review was completed at the office checkpoint.
+
 ### Phase 2: Isolate selected heavy suites and enforce CI coverage
 
 Depends on Phase 1's landed Result and established lite/full behavior. Move
