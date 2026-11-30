@@ -788,6 +788,9 @@ func (c *conv) compactIdle() bool {
 	if (strings.HasPrefix(c.compactNote, restartRestoreMarker) || strings.HasPrefix(c.compactNote, compactionRestoreMarker)) && !c.r.startupReady() {
 		return true
 	}
+	if c.accountSlotBoundaryPending || c.compactPending != nil {
+		c.reconcileAdoptedAccountSlot()
+	}
 	if c.accountSlotBoundaryPending {
 		c.accountSlotBoundaryPending = false
 		if c.hasPendingAccountSlot() && !c.r.durableProcess(c.rec.Backend) {
@@ -1307,6 +1310,12 @@ func (c *conv) rotateExternalSession(req *compactRequest, trigger string) (bool,
 		// Launch with an empty native binding and keep the prior on-disk
 		// SessionID/SessionFile intact until both startLead and
 		// commitAuditCheckpoint succeed, so a failed rotation rolls back cleanly.
+		// Rotation may spend time retiring the holder. Refresh a global
+		// pending choice immediately before consuming it; explicit SwitchNow
+		// keeps its admission cursor and commits that choice only on success.
+		if req.target == nil && req.triggerPath != "account_slot_2b" {
+			c.reconcileAdoptedAccountSlot()
+		}
 		fresh := c.record()
 		fresh.SessionID, fresh.SessionFile = "", ""
 		pendingSlot := ""

@@ -355,10 +355,11 @@ func activeIDFromDoc(doc accountSlotsDocument, harness string) string {
 // mutated active[h] or removed the active slot without bumping
 // active_revisions[h], and advances active_revisions[h] in memory so stale
 // revisions never mask the legacy active change.
-func reconcileActiveRevisions(doc *accountSlotsDocument) {
+func reconcileActiveRevisions(doc *accountSlotsDocument) bool {
 	if doc == nil || len(doc.activeRevSlots) == 0 {
-		return
+		return false
 	}
+	changed := false
 	for h, provSlot := range doc.activeRevSlots {
 		if h == "" || provSlot == "" {
 			continue
@@ -367,8 +368,10 @@ func reconcileActiveRevisions(doc *accountSlotsDocument) {
 		if effective != provSlot {
 			doc.activeRevisions[h]++
 			doc.activeRevSlots[h] = effective
+			changed = true
 		}
 	}
+	return changed
 }
 
 func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
@@ -432,7 +435,6 @@ func decodeAccountSlotsDocument(raw []byte) (accountSlotsDocument, error) {
 			doc.extra[name] = value
 		}
 	}
-	reconcileActiveRevisions(&doc)
 	return doc, nil
 }
 
@@ -574,6 +576,16 @@ func (r *AccountSlotRegistry) loadLocked(retry bool) error {
 	doc, err := decodeAccountSlotsDocument(raw)
 	if err != nil {
 		r.loadErr = fmt.Errorf("account slot registry %s is not valid JSON", r.path)
+		return r.loadErr
+	}
+	// Future schemas remain readable but read-only, as in prepareWriteLocked.
+	if doc.version <= accountSlotsSchema && reconcileActiveRevisions(&doc) {
+		// writeLocked installs only published generations, including replacements
+		// whose retiring-file scrub failed after publication.
+		_, err := r.writeLocked(doc)
+		if err != nil {
+			r.loadErr = fmt.Errorf("repair account slot registry: %w", err)
+		}
 		return r.loadErr
 	}
 	r.doc = doc

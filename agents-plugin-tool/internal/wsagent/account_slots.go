@@ -110,6 +110,13 @@ func (r *Runner) reconcileLoadedSlotProvenance(rec *Record) (cur slotCursor, rep
 	normSlot := wscred.NormalizeAccountSlotID(rec.AccountSlotID)
 	normPending := normalizedPendingSlotID(rec.PendingAccountSlotID)
 	if stamp.SlotID != normSlot || stamp.Pending != normPending {
+		// An older daemon can consume an already-stamped pending choice at
+		// /clear or compaction without knowing the stamp. This is completion
+		// of the earlier choice, so retain its revision for newer globals.
+		if stamp.Pending != "" && normSlot == stamp.Pending && normPending == "" {
+			rec.stampAccountSlot(rec.AccountSlotRev)
+			return slotCursor{rev: rec.AccountSlotRev}, true
+		}
 		var regRev uint64
 		if r != nil && r.opts.AccountSlots != nil && wscred.SupportedSlotHarness(rec.Backend) {
 			_, regRev = r.opts.AccountSlots.ActiveSlotState(rec.Backend)
@@ -208,12 +215,18 @@ func (c *conv) frontBoundaryCommandPending(held []wsinbox.Record) bool {
 // PendingAccountSlotID with cleared native session identity, leaving the
 // conversation idle so its next wake launches cleanly on the target slot (D6).
 func (c *conv) retireAndCommitPendingSlot() error {
+	c.reconcileAdoptedAccountSlot()
 	pending := c.pendingAccountSlot()
 	if pending == "" {
 		return nil
 	}
 	if err := c.retireCompactionProcess(); err != nil {
 		return fmt.Errorf("retire process: %w", err)
+	}
+	c.reconcileAdoptedAccountSlot()
+	pending = c.pendingAccountSlot()
+	if pending == "" {
+		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}
 	c.accountSlotBoundaryPending = false
 	c.slot2aVerifyPending = false
@@ -234,6 +247,7 @@ func (c *conv) retireAndCommitPendingSlot() error {
 // pending account slot, clears native thread identity, and respawns on the new
 // slot with <ws-restore> queued for the next turn (D6).
 func (c *conv) coldRestartPendingAccountSlot(reason string) error {
+	c.reconcileAdoptedAccountSlot()
 	pending := c.pendingAccountSlot()
 	if pending == "" {
 		return nil
@@ -245,6 +259,11 @@ func (c *conv) coldRestartPendingAccountSlot(reason string) error {
 	}
 	if err := c.retireCompactionProcess(); err != nil {
 		return fmt.Errorf("retire process: %w", err)
+	}
+	c.reconcileAdoptedAccountSlot()
+	pending = c.pendingAccountSlot()
+	if pending == "" {
+		pending = wscred.NormalizeAccountSlotID(c.record().AccountSlotID)
 	}
 	fresh := c.record()
 	fresh.AccountSlotID = storedAccountSlotID(pending)
@@ -625,7 +644,8 @@ func applyAdoptedAccountSlotToRecord(rec *Record, target string, overwritePendin
 
 // reconcileAdoptedAccountSlot adopts any newer harness-wide slot target onto c
 // (runs on c's loop). Used by the unpark pre-kick startup gate, kickInput's
-// pre-start check, unarchive, and failed archive / SwitchHarness rollbacks.
+// pre-start and live account-boundary checks, unarchive, and failed archive /
+// SwitchHarness rollbacks.
 // Uses the unified direct-bind (SessionID == "" && proc == nil) vs. pending
 // rule, writes zero files when unchanged, and launches nothing.
 func (c *conv) reconcileAdoptedAccountSlot() {
@@ -671,6 +691,15 @@ func (c *conv) reconcileAdoptedAccountSlot() {
 }
 
 func (c *conv) applyQueuedAccountSlot(harness, target string, cur slotCursor) (queued, skipped bool) {
+	// Fan-out can wait on an earlier conversation while a newer registry
+	// generation commits. Revalidate on this loop, outside c.mu/r.mu; the
+	// registry getter is memory-only and releases reg.mu before we lock c.
+	if cur.rev > 0 && c.r.opts.AccountSlots != nil {
+		_, regRev := c.r.opts.AccountSlots.ActiveSlotState(harness)
+		if regRev > cur.rev {
+			return false, false
+		}
+	}
 	c.mu.Lock()
 	if c.closed || c.hidden || c.rec.ClosedAt != "" || c.rec.handedOff() || c.rec.Backend != harness {
 		c.mu.Unlock()

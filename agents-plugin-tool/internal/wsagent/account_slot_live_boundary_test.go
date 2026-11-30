@@ -1,0 +1,165 @@
+package wsagent
+
+import (
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/kang-sw/devenv/internal/wsconfig"
+	"github.com/kang-sw/devenv/internal/wscred"
+	"github.com/kang-sw/devenv/internal/wsinbox"
+)
+
+// Pause A after it installs on the first live conversation, then commit B
+// without delivering B's callback. A must skip the remaining conversation, and
+// the earlier pending A must be refreshed before any live account boundary.
+func TestQueueHarnessAccountSlotMidFanoutLiveBoundary(t *testing.T) {
+	for _, boundary := range []string{"clear", "compact", "cold_restart", "retire"} {
+		t.Run(boundary, func(t *testing.T) {
+			root, home := t.TempDir(), t.TempDir()
+			reg := wscred.NewAccountSlotRegistry(filepath.Join(t.TempDir(), wscred.AccountSlotsFileName))
+			t.Cleanup(reg.Close)
+			dirs := map[string]string{}
+			for _, id := range []string{"slot-a", "slot-b"} {
+				dirs[id] = t.TempDir()
+				if _, err := reg.AddSlot(wscred.AccountSlot{ID: id, Harness: BackendCodex, ConfigDir: dirs[id]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			backend := &slotTestBackend{rejectClearCmd: true}
+			runner, first := newSlotTestRunner(t, root, wsconfig.CompactionModeNative, reg, home, backend)
+			second, err := runner.CreateLead(BackendCodex, root, LeadOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids := []string{first, second.ID}
+			for i, id := range ids {
+				if _, err := runner.Send(id, "warm up"); err != nil {
+					t.Fatal(err)
+				}
+				waitWSCompact(t, "warm process", func() bool {
+					starts, _, _ := backend.snapshot()
+					if len(starts) != i+1 {
+						return false
+					}
+					sends, _ := backend.latest().sent()
+					return len(sends) == 1
+				})
+				p := backend.latest()
+				p.events <- Event{SessionID: "native-" + id}
+				p.events <- Event{TurnStart: true}
+				p.events <- Event{TurnEnd: true}
+				waitWSCompact(t, "idle live conversation", func() bool {
+					var ready bool
+					c := runner.conv(id)
+					c.do(func() { ready = c.proc != nil && !c.turn && c.rec.SessionID == "native-"+id })
+					return ready
+				})
+			}
+
+			entered := make(chan string, 1)
+			gate := make(chan struct{})
+			var pause, release sync.Once
+			unblock := func() { release.Do(func() { close(gate) }) }
+			defer unblock()
+			for _, id := range ids {
+				c := runner.conv(id)
+				c.do(func() {
+					c.onPersistRecord = func(rec Record) error {
+						if rec.PendingAccountSlotID == "slot-a" {
+							pause.Do(func() { entered <- rec.ReplyID; <-gate })
+						}
+						return nil
+					}
+				})
+			}
+			revA, _, err := reg.SetActiveWithRevision(BackendCodex, "slot-a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			type fanoutResult struct {
+				queued, skipped int
+				err             error
+			}
+			finished := make(chan fanoutResult, 1)
+			go func() {
+				q, s, err := runner.QueueHarnessAccountSlotAt(BackendCodex, "slot-a", revA)
+				finished <- fanoutResult{q, s, err}
+			}()
+			var appliedID string
+			select {
+			case appliedID = <-entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("A did not reach the mid-fan-out barrier")
+			}
+			revB, _, err := reg.SetActiveWithRevision(BackendCodex, "slot-b")
+			if err != nil || revB <= revA {
+				t.Fatalf("commit B = (%d, %v), A = %d", revB, err, revA)
+			}
+			unblock()
+			select {
+			case result := <-finished:
+				if result.err != nil || result.queued != 1 || result.skipped != 0 {
+					t.Fatalf("A fan-out = %+v, want exactly the pre-B installation", result)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("A fan-out did not finish")
+			}
+			for _, id := range ids {
+				if id != appliedID {
+					rec := runner.conv(id).record()
+					if rec.PendingAccountSlotID != "" || rec.AccountSlotRev != 0 {
+						t.Fatalf("A installed after B committed: %+v", rec)
+					}
+				}
+			}
+			c := runner.conv(appliedID)
+			if rec := c.record(); rec.PendingAccountSlotID != "slot-a" || rec.AccountSlotRev != revA {
+				t.Fatalf("pre-B pending choice = %+v", rec)
+			}
+			// B's callback is still withheld. Only boundary reconciliation can
+			// prevent the already-pending A from being consumed by this holder.
+			var boundaryErr error
+			if boundary == "clear" || boundary == "compact" {
+				if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{Command: &wsinbox.Command{Name: boundary}}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				c.signalInbox()
+			} else {
+				c.do(func() {
+					if boundary == "retire" {
+						boundaryErr = c.retireAndCommitPendingSlot()
+					} else {
+						boundaryErr = c.coldRestartPendingAccountSlot("test_boundary")
+					}
+				})
+			}
+			if boundaryErr != nil {
+				t.Fatal(boundaryErr)
+			}
+			waitSlotRecord(t, runner, appliedID, "slot-b", "live boundary must consume B")
+			if got := c.record().AccountSlotRev; got != revB {
+				t.Fatalf("boundary revision = %d, want %d", got, revB)
+			}
+			starts, _, _ := backend.snapshot()
+			for _, spec := range starts {
+				if spec.AccountConfigDir == dirs["slot-a"] {
+					t.Fatal("superseded A was launched")
+				}
+			}
+			if boundary != "retire" && starts[len(starts)-1].AccountConfigDir != dirs["slot-b"] {
+				t.Fatalf("boundary launch = %+v, want B", starts[len(starts)-1])
+			}
+			if _, _, err := runner.QueueHarnessAccountSlotAt(BackendCodex, "slot-b", revB); err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range ids {
+				rec := runner.conv(id).record()
+				if rec.AccountSlotID != "slot-b" && rec.PendingAccountSlotID != "slot-b" {
+					t.Fatalf("B callback failed to converge %s: %+v", id, rec)
+				}
+			}
+		})
+	}
+}
