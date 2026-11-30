@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="ko" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>컴패니언 3단계 활성화 목업 · Werkschaft</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body class="dash live">
+  <div class="preview-shell">
+    <!-- Top Review Toolbar -->
+    <header class="review-bar" role="region" aria-label="목업 리뷰 도구 모음">
+      <div class="review-bar-left">
+        <div class="review-brand">
+          <span class="review-dot" aria-hidden="true"></span>
+          <span class="review-title">컴패니언 활성화 3단계</span>
+          <code class="mono review-key">dashboard.companion_level</code>
+        </div>
+        <nav class="seg review-tabs" role="tablist" aria-label="화면 전환">
+          <button type="button" role="tab" data-surface-tab="shell" aria-selected="true">대시보드 셸</button>
+          <button type="button" role="tab" data-surface-tab="settings" aria-selected="false">설정 (컴패니언)</button>
+          <button type="button" role="tab" data-surface-tab="onboarding" aria-selected="false">홈 3단계 Setup</button>
+        </nav>
+      </div>
+
+      <div class="review-bar-right">
+        <div class="review-control-group">
+          <span class="review-lbl">전역 단계</span>
+          <div class="seg tier-seg" role="radiogroup" aria-label="전역 컴패니언 활성화 단계">
+            <button type="button" role="radio" data-global-tier="off" aria-checked="false">비활성</button>
+            <button type="button" role="radio" data-global-tier="messenger" aria-checked="true">메신저</button>
+            <button type="button" role="radio" data-global-tier="avatar" aria-checked="false">아바타</button>
+          </div>
+        </div>
+
+        <button type="button" class="theme-toggle" data-theme-toggle aria-label="다크/라이트 테마 전환" title="다크/라이트 테마 전환">
+          <span class="theme-dot" aria-hidden="true"></span>
+          <span data-theme-label>다크</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Surface Mount -->
+    <main class="review-stage" id="review-stage" aria-live="polite"></main>
+  </div>
+</body>
+</html>
