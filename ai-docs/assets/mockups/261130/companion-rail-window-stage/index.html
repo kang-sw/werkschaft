@@ -22,7 +22,7 @@
 
 <div class="crs-shell">
   <!-- Left session rail (rail-slot dock), Korean UI -->
-  <aside class="rail" id="rail" data-companion-dock="rail-slot" data-gl-layer="behind" aria-label="세션 레일">
+  <aside class="rail" id="rail" data-companion-dock="rail-slot" aria-label="세션 레일">
     <div class="rhd">
       <span>세션</span>
       <span class="chip" title="실행 중인 세션">실행 7</span>
@@ -32,7 +32,7 @@
       <button class="rref" type="button" title="워크스페이스 추가"><svg class="i"><use href="#ic-plus"/></svg></button>
     </div>
     <div class="rail-session-panel" id="rail-session-panel">
-      <canvas class="crs-gl" id="crs-gl" aria-hidden="true"></canvas>
+      <!-- rows, then the floor-attached window bay (appended by app.js after "미등록 워크스페이스 (0)") -->
       <div class="rlist" id="rlist"></div>
       <div class="rail-companion-slot" id="rail-companion-slot">
         <canvas class="crs-bust" id="crs-bust" aria-label="컴패니언 흉상 (스프링본 관성 시뮬레이션)"></canvas>
@@ -50,7 +50,7 @@
     <section class="crs-panel" aria-label="비교 패널">
       <div class="crs-card">
         <h1 class="crs-title">컴패니언 레일 창 · 배경 3종 비교</h1>
-        <p class="crs-sub">레일을 스크롤하면 시점이 위아래로 이동합니다. 맨 아래로 내리면 세션 목록 아래 빈 공간에서 창이 열립니다.</p>
+        <p class="crs-sub">세션 목록은 불투명한 벽입니다. 아래로 스크롤하면 <b>미등록 워크스페이스 (0)</b> 바로 밑 바닥에 붙은 창틀이 스크롤과 1:1로 올라오며, 그 창을 통해서만 바깥 풍경이 보입니다.</p>
       </div>
 
       <div class="crs-card">
@@ -63,10 +63,8 @@
       </div>
 
       <div class="crs-card">
-        <div class="crs-row"><span>게이트/엘리베이터 프레임<span class="h">창틀·게이트·난간 표시</span></span><button class="crs-switch" id="sw-frame" type="button" role="switch" aria-checked="true" aria-label="프레임"></button></div>
+        <div class="crs-row"><span>게이트/엘리베이터 프레임<span class="h">프리셋 창틀·아치·덧창·난간 (끄면 무지 창틀)</span></span><button class="crs-switch" id="sw-frame" type="button" role="switch" aria-checked="true" aria-label="프레임"></button></div>
         <div class="crs-row"><span>의자 미세 바운스<span class="h">스크롤 가속에 1–2px 스프링</span></span><button class="crs-switch" id="sw-bounce" type="button" role="switch" aria-checked="true" aria-label="의자 바운스"></button></div>
-        <div class="crs-row"><span>배경 레이어<span class="h">세션 행 기준 위치</span></span>
-          <span class="crs-seg" id="seg-layer"><button type="button" data-v="behind" aria-pressed="true">목록 뒤</button><button type="button" data-v="front" aria-pressed="false">목록 앞</button></span></div>
         <div class="crs-row" style="flex-wrap:wrap"><span>관성 강도<span class="h">머리카락·끈 SpringBone 반응</span></span>
           <span class="crs-range"><input id="rg-inertia" type="range" min="0" max="150" step="5" value="100" aria-label="관성 강도"><output id="out-inertia">100%</output></span></div>
       </div>
@@ -100,7 +98,7 @@
           <dt>scrollVy</dt><dd id="rd-vy">0 px/s</dd>
           <dd class="crs-bar vy"><i id="bar-vy"></i></dd>
           <dt>고도 / 시선 높이</dt><dd id="rd-alt">—</dd>
-          <dt>창 열림 uReveal</dt><dd id="rd-rev">0.00</dd>
+          <dt>창 노출 (보이는 높이)</dt><dd id="rd-rev">0 px</dd>
           <dd class="crs-bar"><i id="bar-rev"></i></dd>
           <dt>FPS</dt><dd id="rd-fps">—</dd>
         </dl>
@@ -109,19 +107,19 @@
 
     <section class="crs-explain" aria-label="패럴랙스 설명">
       <div class="crs-card">
-        <p class="crs-lbl">원근 패럴랙스 (스크롤 = 시점 하강)</p>
+        <p class="crs-lbl">창 너머 패럴랙스 (창이 올라온 만큼 각 층이 화면에서 움직인 거리)</p>
         <ul class="crs-layers">
           <li><span class="ln">근경</span><span class="lt"><i id="lx-near"></i></span><span class="lv" id="lv-near">0.00</span></li>
           <li><span class="ln">중경</span><span class="lt"><i id="lx-mid"></i></span><span class="lv" id="lv-mid">0.00</span></li>
           <li><span class="ln">원경·지평선</span><span class="lt"><i id="lx-far"></i></span><span class="lv" id="lv-far">0.00</span></li>
         </ul>
-        <p class="crs-note" style="margin-top:10px">근경(프레임·가까운 구름/파도/능선)은 강하게, 중경은 중간, 원경과 지평선(<code>uHorizonY</code>)은 완만하게 이동합니다. 목록 맨 위는 높은 층에서 내려다보는 시선, 맨 아래는 낮은 층·열린 창 높이입니다.</p>
+        <p class="crs-note" style="margin-top:10px">창틀은 스크롤과 <b>1:1</b>(지연 없음)로 움직입니다. 풍경은 창에 붙은 스티커가 아니라 레일 화면 기준 월드 좌표에 놓여, 근경(바깥 구름 자락·난간·앞 능선)은 창을 따라 크게, 중경(구름바다·안개·중간 능선)은 중간, 원경(하늘·지평선 <code>uHorizonY</code>·해/달)은 거의 제자리에 있어 올라오는 창이 벽 뒤 풍경을 드러냅니다.</p>
       </div>
       <div class="crs-card">
-        <p class="crs-lbl">렌더 예산</p>
-        <p class="crs-note"><b>+1 draw call</b> — 단일 풀스크린 삼각형 + 프리셋별 프래그먼트 셰이더(2D FBM/삼각함수, 5옥타브 이하). 흉상은 2D Canvas로 그려 실제 VRM 자리만 표시합니다.</p>
-        <p class="crs-note" style="margin-top:6px">유니폼: <code>uScrollNorm</code> <code>uScrollPx</code> <code>uHorizonY</code> <code>uReveal</code> <code>uFrame</code> <code>uBaseAlpha</code> <code>uTime</code> <code>uTimeOfDay</code> (→ 하늘·글로우·해/달 궤도·별·지형 톤, 낮에도 어두운 UI용 노출로 제한)</p>
-        <p class="crs-note" style="margin-top:6px">상단 페더(<code>smoothstep</code>)로 슬롯 위 경계가 끊기지 않고, <code>uReveal</code>이 오르면 안개가 걷히고 창/게이트가 살짝 넓어집니다.</p>
+        <p class="crs-lbl">렌더 예산 · 클리핑</p>
+        <p class="crs-note"><b>+1 draw call</b> — 단일 풀스크린 삼각형 + 프리셋별 프래그먼트 셰이더(2D FBM/삼각함수, 5옥타브 이하). 캔버스는 창 안(<code>.crs-aperture</code>)에만 있고, 보이는 줄만 <code>gl.scissor</code>로 그립니다. 창이 화면 밖이면 그리지 않습니다. 흉상은 2D Canvas로 그려 실제 VRM 자리만 표시합니다.</p>
+        <p class="crs-note" style="margin-top:6px">유니폼: <code>uWinRect</code>(창 위치·크기) <code>uWinOff</code>(창이 제자리보다 아래 있는 정도, scrollTop과 1:1) <code>uNorm</code> <code>uHorizonY</code> <code>uFrame</code> <code>uTime</code> <code>uTimeOfDay</code> (→ 하늘·글로우·해/달 궤도·별·지형 톤, 낮에도 어두운 UI용 노출로 제한)</p>
+        <p class="crs-note" style="margin-top:6px">세션 목록 영역은 언제나 불투명한 레일 면입니다. 페더·반투명 배경 없이 창 안쪽만 불투명하게 그립니다.</p>
       </div>
       <div class="crs-card">
         <p class="crs-lbl">SpringBone 관성</p>
