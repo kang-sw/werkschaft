@@ -7,6 +7,7 @@ sage-review-design: completed
 sage-review-completeness: completed
 sage-review-design-reviewed: 4e30e7073bff75a6
 sage-review-completeness-reviewed: 1b5fb2ccf25d9e15
+completed: 2026-11-30
 ---
 
 # Tier Routing: Multi-Tier Global Bundles and Compact Matrix UI (`v0.55.0`)
@@ -499,3 +500,35 @@ and fuzzy-search model selection matching the `agents.tier` matrix editor.
      (the legacy-listing and flag states are outside the mockup and excluded
      from the comparison, `(20)`),
      plus `GOOS=windows go vet ./internal/wsconfig/... ./internal/wsagent/... ./internal/mcp/... ./internal/wsdashboard/... ./internal/wsi18n/...`.
+
+### Result (09411be3c) - 2026-11-30
+
+- Added the Global Bundles matrix and compact terminal palette. Project
+  pointers use the effective namespace, with a read-only Global matrix, a
+  Global edit jump, a removable legacy Project listing, and shadow and
+  dangling-target indicators.
+- Added the four-row editor, legacy mode, inline Werk provider, and
+  four-size preview. Editable Model fields use the shared fuzzy combobox.
+  The new-bundle draft starts with all four slots unset and requires at
+  least one assignment. Added 22 strings across all 11 locales.
+- Global rename submits the revision and source-keyed draft with
+  `bundle_rename`, and reports any Project references left. The lite review
+  identified a stale-revision overwrite risk, a legacy persistence coverage
+  gap, and missing visual evidence. Fixed the first two in `75c55eab7`.
+  The Chromium test retries a stale rename twice and verifies the other
+  writer's edit survives, then renames after discarding the stale draft.
+- Tier Routing and Settings combobox Chromium, model and UI tests, all 19
+  new-session picker tests, `wsi18n`, `wspackage`, Windows cross-vet, asset
+  parity, and `git diff --check` passed. The full dashboard Node run had
+  the same 20 failures as `3e51fa36e` and no new failures. The full Go
+  Settings run reproduced the baseline failures in
+  `TestSettingsAndEmptyRootBrowser` and `TestSettingsProductionBrowser`.
+- Compared five Chromium captures in
+  `/tmp/ws-tier-routing-implementation/comparison.html` against the approved
+  `ai-docs/assets/mockups/261130/tier-routing-multi-tier-bundles/index.html`.
+  Matrix, multi-tier, legacy, new-bundle, and Project read-only states
+  have the requested layouts. Exact visual comparison differs: the live
+  Settings frame is narrower and its real graph has more nodes, it uses
+  the shared fuzzy control, and the mockup preassigns Small in new bundles.
+  The legacy Project listing and shadow and dangling flags follow the
+  dashboard styling and are excluded from mockup comparison under (20).
