@@ -452,11 +452,22 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 				}}, nil
 			}
 		},
-		next, next, werkMessage("processed held input"),
+		next, next,
+		func(ctx context.Context, _ werk.Request) (*werk.Response, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
 	}}
 	h, fleet, reports := werkHarness(t, model)
 	h.runner.Close()
 	h.opts.AuditSink = openStoreSink(t, t.TempDir())
+	t.Cleanup(func() {
+		select {
+		case <-finishCompactTool:
+		default:
+			close(finishCompactTool)
+		}
+	})
 	fleet.tools = append(fleet.tools, werk.MCPTool{Name: "compact"})
 	fleet.onCall = func(hello wsdashboard.ProxyHello, name string) string {
 		if name != "compact" {
@@ -505,8 +516,18 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	h.mail.deliver(first.WSKey, "first durable mail", "second durable mail")
 	h.mailSettled(id)
 	c.do(func() {
-		if !slices.Equal(c.rec.Mail, []string{"first durable mail", "second durable mail"}) {
-			t.Errorf("durable barrier mail = %q", c.rec.Mail)
+		c.takeReport("first durable report")
+		c.takeReport("second durable report")
+		if _, _, err := wsinbox.Send(c.inbox, wsinbox.Entry{
+			Parts: []string{"durable inbox steer"}, User: true, Steer: true,
+		}, h.opts.Now()); err != nil {
+			t.Error(err)
+		}
+		c.steer()
+		held, err := wsinbox.Held(c.inbox)
+		if err != nil || len(held) != 1 || !slices.Equal(c.rec.Mail, []string{"first durable mail", "second durable mail"}) ||
+			!slices.Equal(c.rec.Reports, []string{"first durable report", "second durable report"}) {
+			t.Errorf("durable barrier lost delivery: inbox=%v mail=%q reports=%q err=%v", held, c.rec.Mail, c.rec.Reports, err)
 		}
 	})
 	close(finishCompactTool)
@@ -558,14 +579,16 @@ func TestCompactCutDurableWorkerSettlesAfterContinuation(t *testing.T) {
 	if got := reports.list()[0].Result; got.Status != res.Status || got.Message != res.Message {
 		t.Fatalf("durable parent report=%+v", got)
 	}
-	eventually(t, "durable held mail sent on its own next turn", func() bool {
+	eventually(t, "durable held input sent on its own next turn", func() bool {
 		model.mu.Lock()
 		defer model.mu.Unlock()
 		if len(model.reqs) < 4 {
 			return false
 		}
 		text := string(model.reqs[3].Input[len(model.reqs[3].Input)-1])
-		first, second := strings.Index(text, "first durable mail"), strings.Index(text, "second durable mail")
-		return first >= 0 && second > first
+		firstMail, secondMail := strings.Index(text, "first durable mail"), strings.Index(text, "second durable mail")
+		firstReport, secondReport := strings.Index(text, "first durable report"), strings.Index(text, "second durable report")
+		return firstMail >= 0 && secondMail > firstMail && firstReport >= 0 && secondReport > firstReport &&
+			strings.Contains(text, "durable inbox steer")
 	})
 }
