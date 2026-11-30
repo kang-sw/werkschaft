@@ -227,6 +227,10 @@ func TestCompanionGlobalOnly(t *testing.T) {
 }
 
 func TestCompanionStdioHandoff(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if root := os.Getenv("WS_TEST_COMPANION_ROOT"); root != "" {
 		t.Setenv("WS_CACHE_HOME", os.Getenv("WS_TEST_COMPANION_CACHE"))
 		t.Setenv("WS_CONFIG_HOME", os.Getenv("WS_TEST_COMPANION_CONFIG"))

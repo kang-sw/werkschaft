@@ -29,6 +29,10 @@ const (
 // terminate it, which on Windows orphans the wait the way a host stopping the
 // launcher does.
 func TestMailboxWaitParentHelperProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := os.Getenv(waitParentHelperBinEnv)
 	if bin == "" {
 		t.Skip("helper parent for TestMailboxWait_EndsWhenParentExits")
@@ -50,6 +54,10 @@ func TestMailboxWaitParentHelperProcess(t *testing.T) {
 // cancel_wait parent-exit lifecycle event — instead of lingering until its
 // --timeout.
 func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	t.Setenv("WS_CACHE_HOME", cacheHomeFromEnv(t, env))
@@ -133,6 +141,10 @@ func TestMailboxWait_EndsWhenParentExits(t *testing.T) {
 // arms watchProcessExit against it, kills it, and asserts the callback fires
 // within a bounded timeout.
 func TestWatchProcessExit_FiresOnRealExit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	// ping -n keeps a headless process alive ~1s per echo without needing a
 	// console; unlike `timeout`, it survives the redirected stdin that go test
 	// hands its children (timeout exits immediately under redirection, which
@@ -172,6 +184,10 @@ func TestWatchProcessExit_FiresOnRealExit(t *testing.T) {
 // reaped-then-reused object (already signaled), onExit never fires. The former
 // "accepted PID-reuse race" is closed by that at-open guard.
 func TestWatchProcessExit_DeadPIDNeverFires(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	helper := exec.Command("ping", "127.0.0.1", "-n", "20")
 	if err := helper.Start(); err != nil {
 		t.Fatalf("start helper: %v", err)

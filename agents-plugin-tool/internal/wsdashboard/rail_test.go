@@ -885,6 +885,10 @@ func (f *railFakeSource) ReadRepoWorktrees(repo string, regs []Registration) (Re
 // is read once a stream opens and lands on the rail; the refresh route
 // needs an open page.
 func TestSessionPagesShareOneRailRender(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	src := &railFakeSource{railFakeRead{reads: map[string]int{}}}
 	f := startPageFixture(t, withWorkspaces(t), func(o *DaemonOptions) { o.Worktrees = src })
 	repo := t.TempDir()

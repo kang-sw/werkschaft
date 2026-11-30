@@ -13,6 +13,10 @@ import (
 // through tkSearch, the shell's own path, but only while the user is acting:
 // a body's script posting the message alone opens nothing.
 func TestSearchKeyFromDocFrame(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	listener := regexp.MustCompile(`window\.addEventListener\("message", function \(e\) \{\n    var f = docFrame\(e\.source\), m = e\.data;\n    if \(!f \|\| !m \|\| typeof m !== "object"\) return;\n[\s\S]*?\n  \}\);\n`).FindString(js)
 	if !strings.Contains(listener, `m.wbDoc === "search"`) {

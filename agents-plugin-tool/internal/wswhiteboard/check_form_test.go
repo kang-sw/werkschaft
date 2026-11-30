@@ -85,6 +85,10 @@ function key(note, text) { note.value = text; fire(note, "input"); }
 // and neither the all-ok box nor the topic bar's bulk buttons tick a check.
 // The cases execute under node when it is installed.
 func TestCheckRowsStageAnswersInTheReplyBar(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; check staging cases not executed")
@@ -144,6 +148,10 @@ process.stdout.write(bad.join("\n"));`
 // the check board. Completed checks stay plain history rows, the open check is
 // stacked after history, and the assumed check keeps its correction control.
 func TestFullPageOmitsCheckHideToggleUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; check hide toggle cases not executed")
@@ -199,6 +207,10 @@ check("the withdrawn history check stays a void row", ids(".timeline-ask .wb-hit
 // dashboard's boardAnswers) flush the waiting build first. The cases execute
 // under node when it is installed.
 func TestTypingBuildsTheReplyOnceAFrame(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; typing cases not executed")
@@ -262,6 +274,10 @@ process.stdout.write(bad.join("\n"));`
 // .wsc-backing textareas (avoiding forced style/layout flushes on capsule-backed
 // board notes) while still auto-growing plain visible textarea.note fields.
 func TestFormGrowSkipsWscBackingTextarea(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; form grow cases not executed")

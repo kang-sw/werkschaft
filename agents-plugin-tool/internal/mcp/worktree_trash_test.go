@@ -290,6 +290,10 @@ func TestRemoveWorktreeFailedRollbackIsLoud(t *testing.T) {
 // TestRemoveWorktreeRefusesLockedWorktree: a locked worktree is refused
 // before any hook or change, as git worktree remove --force refuses it.
 func TestRemoveWorktreeRefusesLockedWorktree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := profileWorktreeFixture(t)
 	ctx := context.Background()
 	runner := wsgit.ExecRunner{}

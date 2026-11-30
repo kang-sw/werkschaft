@@ -65,6 +65,10 @@ func TestRailHomeButtonLocalized(t *testing.T) {
 // Execute the real click handler, including the early no-op return: the
 // shell's later link listener must not navigate or close the rail either.
 func TestRailNavigationClick(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	handler := regexp.MustCompile(`(?s)    railEl\.addEventListener\("click", function \(e\) \{\n.*?\n    \}\);`).FindString(js)
 	if handler == "" {
@@ -133,6 +137,10 @@ process.stdout.write(bad.join("\n"));
 // daemon. The desktop case runs the Tauri update bridge over a stub native
 // transport in headless Chromium.
 func TestRailNavigationBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

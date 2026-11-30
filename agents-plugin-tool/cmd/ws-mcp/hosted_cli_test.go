@@ -224,6 +224,10 @@ func TestHostedCLIOmittedHomeOverridesDoNotInheritDaemon(t *testing.T) {
 }
 
 func TestHostedCLIAuthenticatedUpgradeCarriesOptionalStdin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	h := startHostedDaemon(t)
 	hello := h.hello(wsdashboard.ProxyModeCLI, []string{"git", "commit", "--description-file", "-"}, os.Getpid(), nil)
 	hello.Stdin = "one-shot input"

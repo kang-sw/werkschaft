@@ -60,6 +60,10 @@ function press(p, k) { var b = p.querySelectorAll(".oq-seg").filter(function (b)
 // a segment jumping to the nearest item of that state at its edge. The cases
 // execute under node when it is installed.
 func TestPillSegments(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)
@@ -105,6 +109,10 @@ process.stdout.write(bad.join("\n"));`
 // while delayed observer reports alternate the visibility of two of them.
 // Reports are invalidations, never an alternate pending-item inventory.
 func TestPillPendingCountIgnoresObserverDelivery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +145,10 @@ process.stdout.write(bad.join("\n"));`
 // topic crossing the view, or in no topic, reads its own. The cases
 // execute under node when it is installed.
 func TestPillReadsFarItemsByTheirTopic(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/pill.js")
 	if err != nil {
 		t.Fatal(err)

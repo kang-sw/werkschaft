@@ -16,6 +16,10 @@ import (
 // ring is 18px, nothing overflows, and the panel resizes within 320-760 x
 // 340-85vh with a single storage write per drag.
 func TestCompactComposerBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Playwright browser tests")
 	}

@@ -101,6 +101,10 @@ func anchorTerminalCreate(t *testing.T, f *termFixture, dir string) TerminalInfo
 }
 
 func TestTerminalLocalBrowseAnchorExactFolderAndRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	holdersDir, python := termHoldersDir(t)
 	f := startTermFixture(t, holdersDir, python, 0)
 	work := wstestutil.CanonicalTempDir(t)

@@ -32,6 +32,10 @@ func TestSessionOverlayLayerScale(t *testing.T) {
 // The mirrored header button must send search to the shown frame even when
 // the click lands on its SVG. The frame-side receiver is covered separately.
 func TestShellSearchButtonClick(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	search := regexp.MustCompile(`(?s)\n  function shSearch\(\) \{.*?\n  \}\n`).FindString(js)
 	click := regexp.MustCompile(`(?s)    if \(shTop\) shTop.addEventListener\("click", function \(e\) \{.*?\n    \}\);`).FindString(js)
@@ -65,6 +69,10 @@ process.stdout.write(bad.join("\n"));
 // Session pages have #drawer/#shandle (sbody) and must omit #tkqs from #qsslot
 // while still mounting WsTracker; index pages lack sbody and must mount #tkqs.
 func TestSessionOmitsDuplicateSearchButtonAndIndexKeepsIt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	paletteSearch := dashboardJSBlock(t, "\n  function paletteSearch(o) {", "\n  // tkSearch opens")
 	runTrackerNode(t, "tkMount qsSlot routing", `
 var bad = [];
@@ -114,6 +122,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSearchTriggerBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

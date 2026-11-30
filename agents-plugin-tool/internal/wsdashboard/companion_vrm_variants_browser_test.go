@@ -16,6 +16,10 @@ import (
 // TestCompanionVrmVariantsContracts runs the node contracts for the laptop
 // direction variants (shuffle bag, swap profiles, working deltas, slide limit).
 func TestCompanionVrmVariantsContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/companion-vrm-variants.test.cjs")
 }
 
@@ -23,6 +27,10 @@ func TestCompanionVrmVariantsContracts(t *testing.T) {
 // polish: phone_hold off-hand clearance, grounded desk phone, and livelier
 // typing/working shoulders + head.
 func TestCompanionVrmPolish1778Contracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/companion-vrm-polish-1778.test.cjs")
 }
 
@@ -35,6 +43,10 @@ func TestCompanionVrmPolish1778Contracts(t *testing.T) {
 // Optional WS_COMPANION_VARIANTS_QA_SHOTS (absolute dir) writes the renders
 // vrm{0,1}-{dive,heave,working}-{left,center,right}.png and contact-vrm{0,1}.png.
 func TestCompanionVrmLaptopVariantsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

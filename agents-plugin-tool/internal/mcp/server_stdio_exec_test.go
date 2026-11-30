@@ -21,6 +21,10 @@ import (
 // on a still-running job) must not delay a tools/list that arrives after it.
 // A serialized dispatch loop would answer id 1 first and stall the client.
 func TestServeStdioDoesNotBlockToolsListBehindLongCall(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	useLeadProfile(t)
 	root := t.TempDir()
 	initGit(t, root)
@@ -95,6 +99,10 @@ func TestServeStdioDoesNotBlockToolsListBehindLongCall(t *testing.T) {
 }
 
 func TestExecToolsListNoAgentAndMCPFlow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "x\n")
@@ -178,6 +186,10 @@ func TestExecToolsListNoAgentAndMCPFlow(t *testing.T) {
 }
 
 func TestExecMCPRunningLargeAndAbort(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "x\n")
@@ -334,6 +346,10 @@ func reapExecKeys(t *testing.T, server *Server, root string, keys []string) {
 }
 
 func TestExecMCPResultReadableJSONStdoutAndTimeout(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	useLeadProfile(t)
 	root := t.TempDir()
 	mustWrite(t, root, "README.md", "x\n")

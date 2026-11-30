@@ -20,6 +20,10 @@ import (
 // capsule. WS_SELECTION_SHOTS, when set to a directory, also receives dark
 // and light screenshots at 1440 and 700 wide.
 func TestSelectionCapsuleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
 	}

@@ -109,6 +109,10 @@ func (s *denySessions) Notify(id string, gen uint64, eventID, text string) (exec
 
 func openComposerFixture(t *testing.T, gen uint64) (*composerExec, *composerRunnerFake, *denySessions, *hostedExecDaemon, string, *[]string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	skipWithoutPOSIXShell(t)
 	return openComposerFixtureAnyShell(t, gen)
 }
@@ -118,6 +122,10 @@ func openComposerFixture(t *testing.T, gen uint64) (*composerExec, *composerRunn
 // Bash on Windows).
 func openComposerFixtureAnyShell(t *testing.T, gen uint64) (*composerExec, *composerRunnerFake, *denySessions, *hostedExecDaemon, string, *[]string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	state := t.TempDir()
 	var events []string
 	sessions := &denySessions{gen: gen, events: &events}
@@ -132,6 +140,10 @@ func openComposerFixtureAnyShell(t *testing.T, gen uint64) (*composerExec, *comp
 // TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell runs real shell lines
 // through the same hosted jobs and holders exec.shell uses.
 func TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	c, runner, sessions, _, root, _ := openComposerFixture(t, 1)
 	run := func(line string, window time.Duration) (wsdashboard.ComposerJob, error) {
 		return c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: runner.target.Owner.Gen, Line: line, Window: window})
@@ -210,6 +222,10 @@ func TestComposerExecRunsTheLinesAsTheLeadsOwnExecShell(t *testing.T) {
 // job runs in the lead's bound worktree. It skips only where there is no such
 // shell at all.
 func TestComposerExecSelectsItsShellThroughShellArgv(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	want, err := execjob.ShellArgv("true", os.Environ())
 	if err != nil {
 		t.Skipf("no shell for exec.shell here: %v", err)
@@ -240,6 +256,10 @@ func TestComposerExecSelectsItsShellThroughShellArgv(t *testing.T) {
 // input before any completion notice, and the lead's close cascade stops it
 // like an exec.shell job.
 func TestComposerExecConvertsPastTheWindowAndMakesTheIDVisibleFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	c, runner, sessions, _, _, events := openComposerFixture(t, 2)
 	job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 2, Line: "sleep 0.4; echo late", Window: 100 * time.Millisecond})
 	if err != nil || job.Terminal() || !job.Async || job.ExecID == "" || job.Gen != 2 {
@@ -292,6 +312,10 @@ func TestComposerExecConvertsPastTheWindowAndMakesTheIDVisibleFirst(t *testing.T
 // produced, whichever side of the launch the revival lands on: before the
 // binding reads the runner, or between that read and the job's registration.
 func TestComposerExecGenerationInterleavingsFromZero(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("revived before the binding reads the runner", func(t *testing.T) {
 		c, runner, _, _, _, _ := openComposerFixture(t, 0)
 		jobs, _ := c.hosted.List("lead")
@@ -333,6 +357,10 @@ func TestComposerExecGenerationInterleavingsFromZero(t *testing.T) {
 // to the pending input and the notice release), against a quick run's whole
 // launch (holder start, process, end).
 func TestComposerExecConversionProbe(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if os.Getenv("WS_COMPOSER_PERF") == "" {
 		t.Skip("set WS_COMPOSER_PERF=1 to print the conversion probe")
 	}
@@ -379,6 +407,10 @@ func TestComposerExecConversionProbe(t *testing.T) {
 // job still converts and its one completion notice, which carries the id,
 // reaches the lead: nothing was handed, so the notice is the single delivery.
 func TestComposerExecRefusedHandOffLeavesTheOrdinaryNotice(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	c, runner, sessions, _, _, _ := openComposerFixture(t, 1)
 	runner.handErr = errors.New("the conversation reopened since this command was submitted")
 	job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 1, Line: "sleep 0.3; echo late", Window: 100 * time.Millisecond})
@@ -403,6 +435,10 @@ func TestComposerExecRefusedHandOffLeavesTheOrdinaryNotice(t *testing.T) {
 // stopped and marked, hands a stopped receipt to the lead's pending input
 // (the same runner seam the id receipt used), and sends no steered notice.
 func TestComposerJobUserStopHandsAStoppedReceiptAndWakesNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	c, _, sessions, _, _, _ := openComposerFixture(t, 2)
 	job, err := c.Launch(context.Background(), make(chan struct{}), wsdashboard.ComposerLaunch{ReplyID: "lead", Gen: 2, Line: "echo started; sleep 30", Window: 100 * time.Millisecond})
 	if err != nil || !job.Async || job.Terminal() {
@@ -441,6 +477,10 @@ func TestComposerJobUserStopHandsAStoppedReceiptAndWakesNothing(t *testing.T) {
 // lead bound elsewhere is refused and starts nothing, while a line with no
 // expected worktree (a typed one) runs in the lead's.
 func TestComposerExecRefusesAUserCommandReadForAnotherWorktree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	c, runner, _, _, root, _ := openComposerFixture(t, 3)
 	jobs, _ := c.hosted.List("lead")
 	before := len(jobs)

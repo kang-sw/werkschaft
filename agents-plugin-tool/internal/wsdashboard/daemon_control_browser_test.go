@@ -29,6 +29,10 @@ import (
 //     /agents/<id>/settings/dashboard-control, renders inline restart badge +
 //     "Stop now" whenever running && persisted != effective).
 func TestDaemonControlBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

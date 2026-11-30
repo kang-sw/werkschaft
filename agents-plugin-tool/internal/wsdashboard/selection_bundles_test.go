@@ -9,6 +9,10 @@ import (
 )
 
 func TestSelectionClientCanonicalCodec(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js, err := os.ReadFile("assets/dashboard-bundles.js")
 	if err != nil {
 		t.Fatal(err)

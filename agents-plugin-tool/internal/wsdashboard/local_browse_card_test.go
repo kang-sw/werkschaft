@@ -7,6 +7,10 @@ import (
 )
 
 func TestHoldersLocalBrowseAnchorCard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if !strings.Contains(mustAsset(t, "dashboard.js"), `fetch("/s/`+LocalBrowseAnchor+`/terminals"`) {
 		t.Fatal("holders popup does not read the stable anchor's unfiltered terminal list")
 	}

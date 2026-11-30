@@ -197,6 +197,10 @@ func seedFourStateRail(t *testing.T, dir, devenv, game, bulk string, bulkArchive
 // WS_FOUR_STATE_SHOTS set to an absolute directory it also saves the
 // mockup-matched screenshots there (1440px and 700px, dark and light).
 func TestRailFourStateBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

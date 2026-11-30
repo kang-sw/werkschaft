@@ -89,6 +89,10 @@ func TestFSLocalDeniedIdentitiesFollowReplacement(t *testing.T) {
 // provider credential file, its directory, or a hardlink to it, at the
 // default cache root or a relocated one.
 func TestFSLocalDeniedProviderCredentials(t *testing.T) {
+	if testing.Short() {
+		t.Skip("exercises multiple daemon and hardlink fixtures across credential locations")
+	}
+
 	for _, relocated := range []bool{false, true} {
 		t.Run(map[bool]string{false: "default", true: "relocated"}[relocated], func(t *testing.T) {
 			o := startOutsideFixture(t)

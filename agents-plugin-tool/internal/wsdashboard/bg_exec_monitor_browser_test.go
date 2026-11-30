@@ -210,6 +210,10 @@ func (s *bgExecBrowserSvc) stopLocked(owners map[string]bool, id string, agentOn
 // stop, read-only can_control=false hiding, narrow 480px layout, and dark/light
 // theme parity.
 func TestBgExecMonitorBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

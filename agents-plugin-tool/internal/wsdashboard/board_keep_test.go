@@ -62,6 +62,10 @@ func TestBoardKeepWiring(t *testing.T) {
 }
 
 func TestBoardKeepUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := dashboardFuncs(t, "boardKeep", "watchBoard") + dashboardJSBlock(t, "\n  var scrollRestore =", "\n  [\"wheel\"")
 	runNode(t, "board owner captures", animationFrameHarness+`
 var bad = [], log = [], owned = null, convo = null, stick = false;

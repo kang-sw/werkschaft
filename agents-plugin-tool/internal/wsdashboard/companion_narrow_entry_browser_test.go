@@ -16,6 +16,10 @@ import (
 // (this fixture's pack is empty).
 // WS_COMPANION_SHOTS (absolute) keeps the captures.
 func TestCompanionNarrowEntryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

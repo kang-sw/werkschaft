@@ -403,6 +403,10 @@ func TestUserCommandRemoveRacesAClick(t *testing.T) {
 // sends the opaque usercmd revision on connect and again after each change, and
 // nothing while the revision stands.
 func TestUserCommandRevisionEventOnTheStream(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startUserCommandFixture(t)
 	events := openSSE(t, f.base+"/s/livesession/events")
 	revs := func(got []sseEvent) (out []string) {
@@ -749,6 +753,10 @@ func TestUserCommandRunOverridesCwdFenceAndIdempotency(t *testing.T) {
 // pushes a usercmd SSE event to every session on the same root and NOT to a
 // session bound to a different root.
 func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startUserCommandFixture(t)
 	otherRoot := filepath.Join(t.TempDir(), "other-wt")
 	if err := os.MkdirAll(otherRoot, 0o755); err != nil {
@@ -829,6 +837,10 @@ func TestUserCommandRootScopedSSEFanOut(t *testing.T) {
 // the v2 popover contracts and the compact two-zone tiles (one-line $ collapse,
 // the bash-highlighted overlay editor, inline rename, and its CSS contract).
 func TestUserCommandClientSuites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/composer-usercmd-v2.test.cjs")
 	runNodeTestSuite(t, "testdata/composer-usercmd-compact.test.cjs")
 }

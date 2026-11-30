@@ -458,6 +458,10 @@ func TestFolderCacheRecoveryAfterPartialPublication(t *testing.T) {
 }
 
 func TestFolderCacheObservesAnotherProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := FolderStore{Dir: t.TempDir()}
 	var cache FolderCache
 	if _, err := cache.Open(f, &State{Topics: []TopicDoc{{Name: "topic", Body: "body"}}}); err != nil {

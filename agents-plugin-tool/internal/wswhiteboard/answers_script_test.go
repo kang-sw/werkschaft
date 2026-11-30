@@ -14,6 +14,10 @@ import (
 // delivered message) to one grammar: each case runs through both and the
 // blocks must be equal. The cases execute under node when it is installed.
 func TestAnswersScriptMatchesTheServerBlock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cases := []struct {
 		Chips  []wsinbox.Chip      `json:"chips"`
 		Topics []wsinbox.TopicNote `json:"topics"`

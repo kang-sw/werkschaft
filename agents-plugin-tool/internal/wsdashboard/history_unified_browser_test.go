@@ -22,6 +22,10 @@ import (
 // The same test-only helper can run in a retained baseline source archive;
 // none of its production renderer or assets are replaced by current code.
 func TestUnifiedHistoryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw := os.Getenv("WS_BOARD_ACCEPTANCE_CASE")
 	if raw == "" {
 		t.Skip("set WS_BOARD_ACCEPTANCE_CASE for one owned acceptance case")

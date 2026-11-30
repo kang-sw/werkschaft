@@ -134,6 +134,10 @@ func TestWorktreeAcquireProcessHelper(t *testing.T) {
 
 func startAcquireProcess(t *testing.T, spec acquireProcessSpec) func() acquireProcessResult {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := json.Marshal(spec)
 	if err != nil {
 		t.Fatal(err)
@@ -206,6 +210,10 @@ func assertAcquiredLease(t *testing.T, s *Server, acq worktreeAcquireResult, bra
 }
 
 func TestWorktreeAcquireConcurrentProcesses(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	for _, profileName := range []string{worktreeProfileFull, worktreeProfileHousekeeping} {
 		for _, idle := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/idle=%t", profileName, idle), func(t *testing.T) {
@@ -329,6 +337,10 @@ func TestWorktreeAcquireLockTimeoutAndCancellation(t *testing.T) {
 }
 
 func TestWorktreeAcquireRollbackRetainsLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, failure := range []string{"mint", "lease", "post_provision", "post_acquire", "ticket_board"} {
 		t.Run(failure, func(t *testing.T) {
 			s, root, base, parent := worktreeListServer(t)

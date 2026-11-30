@@ -137,6 +137,10 @@ func selectionProductionRuntime(t *testing.T) string {
 // selected dashboard fragments. Browser APIs/storage/fetch alone are synthetic.
 func runSelectionRuntime(t *testing.T, name, body string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	quoted := func(s string) string {
 		b, err := json.Marshal(s)
 		if err != nil {
@@ -196,6 +200,10 @@ async function respond(ok,value){var request=pendingFetch.shift();if(!request)th
 `
 
 func TestSelectionComposerPopupImagesAndOwnership(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runSelectionRuntime(t, "selection popup ownership", `
 var source = {topic:"plan",entry:"e7",id:"3",text:"captured <source> [Image #1]"};
 var sourceFrame = doc.body.appendChild(new El("iframe"));
@@ -244,6 +252,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSelectionComposerCompactMemoEditor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runSelectionRuntime(t, "compact selection memo editor", `
 ctext.value = "ordinary text stays exact";
 var first = {mentions:[{topic:"plan",entry:"e7",text:"first"},{topic:"plan",entry:"e8",text:"second"}],comment:"",images:[]};
@@ -274,6 +286,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSelectionComposerMemoCaretAndAnchor(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runSelectionRuntime(t, "saved memo caret and chip anchor", `
 var memo = "Saved memo 한글\nSecond line 😀";
 bselections = [{mentions:[{topic:"plan",entry:"e7",text:"source"}],comment:memo,images:[]}];
@@ -302,6 +318,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSelectionComposerMemoBlurPreservesImageRemoval(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := string(mustAsset(t, "dashboard.js"))
 	click := regexp.MustCompile(`(?s)  // --- clicks: delegated.*?\n  doc.addEventListener\("click", function \(e\) \{.*?\n  \}\);`).FindString(js)
 	if click == "" {
@@ -335,6 +355,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSelectionComposerSendSnapshotsAndCancel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runSelectionRuntime(t, "selection send snapshots", `
 var first = {mentions:[{topic:"plan",entry:"e7",text:"literal [Image #1]"}],comment:"memo [Image #1]",images:[1]};
 bselections = [first]; imgs = [{n:1,name:"one",data:"QUJD",ref:"",url:"blob:one"}];
@@ -371,6 +395,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSelectionComposerDraftTextOnlyAndLostBytes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runSelectionRuntime(t, "selection drafts", `
 var group = {mentions:[{topic:"plan",entry:"e7",text:"source [Image #2] <literal>"}],comment:"memo [Image #2] &amp;",images:[1,2]};
 bselections = [group]; ctext.value = "@bob ordinary";

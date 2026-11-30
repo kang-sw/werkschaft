@@ -140,6 +140,10 @@ func agyWorkerLog(t *testing.T, path string) []map[string]json.RawMessage {
 }
 
 func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -236,6 +240,10 @@ func TestAgyWorkerLaunchApprovalAndResume(t *testing.T) {
 }
 
 func TestAgyWorkerEffortMechanisms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

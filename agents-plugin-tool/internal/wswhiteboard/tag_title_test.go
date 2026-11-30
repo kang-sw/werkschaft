@@ -29,6 +29,10 @@ function hover(el) { (listeners.mouseover || []).forEach(function (fn) { fn({ ta
 // dashboard board swap) adds no second handler. The cases execute under
 // node when it is installed.
 func TestClassTagTitleOnHover(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/form.js")
 	if err != nil {
 		t.Fatal(err)

@@ -17,6 +17,10 @@ import (
 // Opt in with WS_PLAYWRIGHT_MODULE pointing at an installed playwright module.
 // This uses only disposable fixture sessions, never an installed/shared daemon.
 func TestSelectionNoteBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

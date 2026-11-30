@@ -35,6 +35,10 @@ func dashboardJSBlock(t *testing.T, start, end string) string {
 // remote asks for nothing typed. A refusal shows the host's sentence in
 // the dialog; success closes it and toasts once.
 func TestTrackerStoreRegistryUI(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	block := trackerJSBlock(t, "\n  // The store registry on this machine", "\n  function asciiId(")
 	runTrackerNode(t, "store registry", `
 var bad = [], toasts = [], opened = [], calls = [], replaced = [], cleared = [], menuClosed = 0, dialogsClosed = 0, orgEdClosed = 0;
@@ -213,6 +217,10 @@ process.stdout.write(bad.join("\n"));
 // every listed store's registry entry; a store that left the list loses
 // its cached view, error, and seen marks.
 func TestTrackerAdapterHiddenStores(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	block := dashboardJSBlock(t, "\n  function tkErrText(status, v) {", "\n  // tkReload re-reads")
 	runTrackerNode(t, "adapter hidden stores", `
 var tkApi = {}, tkOrder = [], tkHidden = [], tkInfo = {}, tkViews = {}, tkErrs = {}, tkSeen = {}, tkHostErr = null, tkSupport = false, tkLastRev = null;
@@ -247,6 +255,10 @@ process.stdout.write(bad.join("\n"));
 // the reload that shows it; a refusal answers at once with the daemon's
 // message and kind, and reloads nothing.
 func TestTrackerAdapterRegistryWrites(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	block := dashboardJSBlock(t, "\n  function tkRegistryWrite(", "\n  var tkAdapter = {")
 	runTrackerNode(t, "adapter registry writes", `
 var posts = [], reloads = [], answers = [], bad = [], next = null;
@@ -281,6 +293,10 @@ process.stdout.write(bad.join("\n"));
 // deleted) and its notification baseline and waiting arrivals, while a
 // listed store's are kept.
 func TestTrackerSupportChatOfAGoneStoreDrops(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	sup := dashboardJSBlock(t, "\n  function supRendered(", "\n  // supLoad reads")
 	tl := dashboardJSBlock(t, "\n  var tlBaseKeys = {}", "\n  function tlNotice(")
 	runTrackerNode(t, "support chat of a gone store", `

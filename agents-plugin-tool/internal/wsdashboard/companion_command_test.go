@@ -27,6 +27,10 @@ func TestNormalizeCompanionCommand(t *testing.T) {
 }
 
 func TestCompanionCommandReachesOnlyRailStreams(t *testing.T) {
+	if testing.Short() {
+		t.Skip("repeated SSE settling windows")
+	}
+
 	f := startPageFixture(t)
 	// A command published before a stream connects is never replayed.
 	f.d.PublishCompanionCommand(CompanionCommand{SessionID: "livesession", Quip: "stale"})

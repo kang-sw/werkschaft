@@ -10,6 +10,10 @@ import (
 )
 
 func TestComposerMentionBodyNavigatesAndOnlyRemoveDeletes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := string(mustAsset(t, "dashboard.js"))
 	click := regexp.MustCompile(`(?s)  // --- clicks: delegated.*?\n  doc.addEventListener\("click", function \(e\) \{.*?\n  \}\);`).FindString(js)
 	if click == "" {

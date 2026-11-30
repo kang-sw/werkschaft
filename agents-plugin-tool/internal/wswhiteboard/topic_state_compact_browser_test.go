@@ -15,6 +15,10 @@ import (
 // This fixture composes the production regions and assets without a daemon or
 // shared store. WS_TOPIC_STATE_SHOTS keeps the acceptance captures.
 func TestTopicStateCompactBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

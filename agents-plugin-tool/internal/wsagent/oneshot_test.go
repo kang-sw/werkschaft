@@ -84,6 +84,10 @@ func TestOneShotUnsupportedHarnessSpawnsNothing(t *testing.T) {
 // the child is a real process that runs TestOneShotHelperProcess.
 func fakeOneShot(t *testing.T, mode string) BackendRegistration {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Setenv("WS_TEST_ONESHOT_MODE", mode)
 	t.Setenv("WS_MCP_HARNESS", "must-be-dropped")
 	return BackendRegistration{
@@ -95,6 +99,10 @@ func fakeOneShot(t *testing.T, mode string) BackendRegistration {
 }
 
 func TestOneShotRoundTripNeutralCwd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg := fakeOneShot(t, "echo")
 	got, err := runOneShot(context.Background(), reg, "fake", "m1", "e1", "hello prompt\n")
 	if err != nil {
@@ -121,6 +129,10 @@ func TestOneShotRoundTripNeutralCwd(t *testing.T) {
 }
 
 func TestOneShotNonZeroExitIsError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg := fakeOneShot(t, "fail")
 	_, err := runOneShot(context.Background(), reg, "fake", "", "", "x")
 	if err == nil || !strings.Contains(err.Error(), "boom") {
@@ -129,6 +141,10 @@ func TestOneShotNonZeroExitIsError(t *testing.T) {
 }
 
 func TestOneShotOutputCapIsError(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	reg := fakeOneShot(t, "flood")
 	start := time.Now()
 	_, err := runOneShot(context.Background(), reg, "fake", "", "", "x")
@@ -141,6 +157,10 @@ func TestOneShotOutputCapIsError(t *testing.T) {
 }
 
 func TestOneShotTimeoutKillsProcessTree(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("pid liveness probe is Unix-only")
 	}
@@ -193,6 +213,10 @@ func TestOneShotTimeoutKillsProcessTree(t *testing.T) {
 
 // TestOneShotHelperProcess is the fake harness executable, not a test.
 func TestOneShotHelperProcess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	mode := os.Getenv("WS_TEST_ONESHOT_MODE")
 	if mode == "" {
 		t.Skip("helper process only")

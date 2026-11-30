@@ -22,6 +22,10 @@ import (
 // a board swap held while hidden, and checks that topic cards fill the middle
 // of #bcol without any user scroll. Set WS_PLAYWRIGHT_MODULE to run.
 func TestBoardRevealBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium board reveal regression")
 	}

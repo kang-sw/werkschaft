@@ -138,6 +138,10 @@ func TestFolderMemoProcessWorker(t *testing.T) {
 // Another process's commit reaches this process's cached reader and writer
 // even with every topic memoized: nothing relies on a write-through.
 func TestFolderMemoSeesAnotherProcessCommit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := folderPanelBoard(t, 4)
 	var cache FolderCache
 	if _, err := cache.Open(f, nil); err != nil {

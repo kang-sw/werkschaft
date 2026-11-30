@@ -16,6 +16,10 @@ import (
 // WS_HELDCMD_SHOT, when set to a file path, also receives a dark 1440 shot of
 // the composer after the first cancel.
 func TestHeldCommandCancelRestoresInlineCapsuleBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

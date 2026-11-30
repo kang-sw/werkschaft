@@ -85,6 +85,10 @@ func TestLucideIconsAreVendoredWithTheirLicense(t *testing.T) {
 // topics, the board's own controls); and a board update that settles
 // around the cards without ever moving one, whatever the topics do.
 func TestBoardCardPlacement(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -199,6 +203,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestSharedCardActionSnapshots(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -255,6 +263,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardTopicRevealUsesFoldOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -522,6 +534,10 @@ function paneOf(n) { return n.parentNode && n.parentNode.classList.contains("gal
 // every pin; a topic of a fetched closed page gets its pin button; a pin dropped while
 // a pinned topic is still being fetched keeps that topic's order.
 func TestBoardTopicPins(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -666,6 +682,10 @@ process.stdout.write(bad.join("\n"));
 // neither a page switch, a width crossing nor a board morph moves a
 // docked unit's node.
 func TestBoardGallery(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -840,6 +860,10 @@ process.stdout.write(bad.join("\n"));
 // and the gallery build reading that save migrates the flat pins back one
 // per page.
 func TestGalleryRecordInPreviousBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	old, err := os.ReadFile("testdata/pre_gallery/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -920,6 +944,10 @@ process.stdout.write(bad.join("\n"));
 // ws.dashboard.bgal.w on release; dblclick resets to 540px; non-primary buttons
 // drag nothing; legacy per-session w/bw/bb fields are ignored.
 func TestPinnedColumnWidth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -999,6 +1027,10 @@ process.stdout.write(bad.join("\n"));
 // after a reload; a one-column grid drags nothing; a double click goes
 // back to the stylesheet's split; a press of another button drags nothing.
 func TestConversationSplitWidth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1059,6 +1091,10 @@ process.stdout.write(bad.join("\n"));
 // as cw, keeping SPLITB_MIN for the board) without ever writing retired
 // --boardw / data-boardw / bw / bb.
 func TestColumnGrabsPush(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1105,6 +1141,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestBoardModeWidthsSurviveOtherModeSaves(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1146,6 +1186,10 @@ process.stdout.write(bad.join("\n"));
 // at the pages' head, so the next page starts where the server's index
 // does, neither skipping a topic nor showing one twice.
 func TestBoardPinnedClosedPagesCount(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1214,6 +1258,10 @@ process.stdout.write(bad.join("\n"));
 // TestFilesToolbarSheet keeps the page-owned explorer separate from the tab
 // through the shared sheet lifecycle, board swaps and card/preview reveal.
 func TestFilesToolbarSheet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "Files toolbar sheet", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 El.prototype.focus = function () { this.ownerDocument.activeElement = this; };
@@ -1272,6 +1320,10 @@ process.stdout.write(bad.join("\n"));
 // large panel's head does not fold it; a large node the board stops serving
 // takes the scrim with it.
 func TestBoardSheet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/cards.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1339,6 +1391,10 @@ process.stdout.write(bad.join("\n"));
 // TestFullscreenPanelWidth exercises the shared transient width state through
 // actual cards, topics, entry panels, Files and live renderer replacements.
 func TestFullscreenPanelWidth(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cards, _ := json.Marshal(mustAsset(t, "cards.js"))
 	runNode(t, "fullscreen panel width", "var CARDS = "+string(cards)+";\n"+cardsDOM+`
 var A, panel, owner = { el: null, shown: function () {}, hidden: function () {} }, store = {};

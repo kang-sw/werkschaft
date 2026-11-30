@@ -19,6 +19,10 @@ import (
 // that the header's counts and the clear control dispatch through data-act.
 // The cases execute under node when it is installed.
 func TestTrackerTeamDrillMatchesTheCounts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/tracker.js")
 	if err != nil {
 		t.Fatal(err)

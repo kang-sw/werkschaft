@@ -10,6 +10,10 @@ import (
 // default `go test ./internal/wsdashboard/...` always verifies precedence,
 // virtualization lookup, memo flattening, hold delegation, and fallback.
 func TestChatStreamQuestionCardsUnit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := whiteboardBridgeFunctions(t, string(mustAsset(t, "dashboard.js")),
 		"wbUpdateNormID",
 		"wbUpdateItemID",
@@ -339,6 +343,10 @@ process.stdout.write(bad.join("\n"));
 }
 
 func TestChatWbCardStagedEmptyContract(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; run testdata/chat-wb-card-staged-empty.test.cjs locally")

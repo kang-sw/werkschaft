@@ -262,6 +262,10 @@ func TestWaitingOnNudgesReceiptAndFaultOrdering(t *testing.T) {
 }
 
 func TestWaitingOnHistoricalWriter(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	binary := buildHistoricalWriter(t)
 	for _, pending := range []bool{false, true} {
 		t.Run(fmt.Sprint("pending=", pending), func(t *testing.T) {

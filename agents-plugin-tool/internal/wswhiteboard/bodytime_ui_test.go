@@ -13,6 +13,10 @@ import (
 // This executes the shipped JS, with only browser primitives stubbed. Actual
 // hit testing, CSS geometry and opaque frames are covered by the finite probe.
 func TestBodyTimeUIBehaviorUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed; body-time JS cases not executed")
@@ -41,6 +45,10 @@ func TestBodyTimeUIBehaviorUnderNode(t *testing.T) {
 // the Python runner. An absent/partial/launching owner is unknown, not clean;
 // cleanup must preserve the command failure and never signal an unverified PID.
 func TestBodyTimeVerificationRunnerEarlyExitCleanup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not installed; finite-runner regression not executed")
@@ -56,6 +64,10 @@ func TestBodyTimeVerificationRunnerEarlyExitCleanup(t *testing.T) {
 // This imports the prepared supervisor but mocks its Popen, inventory and
 // signals. It checks receipt semantics, not the host's actual process state.
 func TestBodyTimeNextSupervisorReceipts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Skip("python3 not installed; next-supervisor receipt regression not executed")

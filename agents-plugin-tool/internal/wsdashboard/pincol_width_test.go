@@ -117,6 +117,10 @@ func TestGalleryNoReservedColumnWithoutAPage(t *testing.T) {
 // pages with the left rail open, >= 2094px with it collapsed, >= 2128px on
 // 900px board-first pages).
 func TestGalleryLayoutModes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	js := mustAsset(t, "dashboard.js")
 	cardsJS := mustAsset(t, "cards.js")
 	mode := regexp.MustCompile(`(?s)\n  function galMode\(\) \{.*?\n  \}\n`).FindString(js)
@@ -305,5 +309,9 @@ func TestTrackerStopsAtItsWidestLayout(t *testing.T) {
 // TestBgalWidthContracts runs the Band 4 #bgal width expansion and dynamic
 // viewport-clamp unit suite without a browser.
 func TestBgalWidthContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/bgal-width.test.cjs")
 }

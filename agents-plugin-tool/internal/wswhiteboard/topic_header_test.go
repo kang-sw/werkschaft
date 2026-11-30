@@ -346,6 +346,10 @@ var window = {};
 // click changes nothing, and a second run of the script (a dashboard board
 // swap) wires no chip twice.
 func TestTopicCountChipsStageEveryAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := assetFS.ReadFile("assets/form.js")
 	if err != nil {
 		t.Fatal(err)

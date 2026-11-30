@@ -244,6 +244,10 @@ func seedLifecycleDragRail(t *testing.T, dir, devenv, soloWt, game string) {
 // 0/0 fold reveal, risk confirmation popovers, refusal hints, 500 error recovery,
 // positioned restore, and atomic reopen-to-archive routing.
 func TestRailLifecycleDragBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

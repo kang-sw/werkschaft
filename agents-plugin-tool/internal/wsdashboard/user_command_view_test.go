@@ -233,6 +233,10 @@ func TestUserCommandWithAdjacentImages(t *testing.T) {
 }
 
 func TestOutboxBubbleHydratesUserCommandCard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	fns := composerFunc(t, src, "ucmdUnescapeXml") +
 		composerFunc(t, src, "parseUcmdAddBlock") +
@@ -362,6 +366,10 @@ func TestUserCommandAddRequestRendersTonalBubbleWithoutGuidance(t *testing.T) {
 // TestOutboxParsesUserCommandAddBlock: the client mirror of the Go parser reads
 // a <ws:ucmd-add> turn as an add request and previews it as the request text.
 func TestOutboxParsesUserCommandAddBlock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := mustAsset(t, "dashboard.js")
 	fns := composerFunc(t, src, "ucmdUnescapeXml") +
 		composerFunc(t, src, "parseUcmdAddBlock") +

@@ -13,6 +13,10 @@ import (
 )
 
 func TestPanelMentionTemplateAndBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	view := BuildView(panelVersionsState(t), ViewInput{Layout: LayoutFull, ReplyID: "panel-mention", Location: time.UTC})
 	view.Lang = "en"
 	regions, err := RenderRegions(view)

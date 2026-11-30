@@ -589,6 +589,10 @@ if (bad.length) console.log(bad.join("\n"));
 // and entry mark, the hand-off notice, and an approval card's input
 // preview.
 func TestRailScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)
@@ -646,6 +650,10 @@ function wsT(k, n) { return k + ":" + n; }
 // not in the recovery store has its marker stripped. A held image whose
 // blob is missing still triggers the browser guard.
 func TestRailDraftRestore(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	rail, err := dashboardFS.ReadFile("assets/rail.js")
 	if err != nil {
 		t.Fatal(err)

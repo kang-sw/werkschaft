@@ -90,6 +90,10 @@ func openNativeSSE(t *testing.T, f *nativeFixture, attempt string) (closeFn func
 }
 
 func TestPiNativeBlocksPTYStartAndSlotRemoval(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.holders = piStubHost{}
 	code, out := f.do(t, http.MethodPost, "pi/native-login/start", map[string]any{"provider": "openai", "method": "api_key", "label": "Work"})
@@ -116,6 +120,10 @@ func TestPiNativeBlocksPTYStartAndSlotRemoval(t *testing.T) {
 }
 
 func TestPiNativeLogoutStartingBlocksPTYAndSlotRemoval(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	f.d.holders = piStubHost{}
 	f.d.piNative.mu.Lock()
@@ -133,6 +141,10 @@ func TestPiNativeLogoutStartingBlocksPTYAndSlotRemoval(t *testing.T) {
 }
 
 func TestPiNativeLogoutRefusedWhileRuntimeBusy(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	f.d.piRuntimeState.mu.Lock()
 	f.d.piRuntimeState.installing = true
@@ -146,6 +158,10 @@ func TestPiNativeLogoutRefusedWhileRuntimeBusy(t *testing.T) {
 }
 
 func TestPiNativeNeverConnectedCancelsAfterGrace(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piNative.disconnectGrace = 250 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Idle"})
@@ -160,6 +176,10 @@ func TestPiNativeNeverConnectedCancelsAfterGrace(t *testing.T) {
 }
 
 func TestPiNativeSSEDisconnectGraceCancels(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piNative.disconnectGrace = 600 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Tab"})
@@ -181,6 +201,10 @@ func TestPiNativeSSEDisconnectGraceCancels(t *testing.T) {
 }
 
 func TestPiNativeSSEReconnectKeepsAttempt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "block", true)
 	f.d.piNative.disconnectGrace = 900 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Flaky"})
@@ -195,6 +219,10 @@ func TestPiNativeSSEReconnectKeepsAttempt(t *testing.T) {
 }
 
 func TestPiNativeKillTreeSkipsExitedChild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	spawn := func() (*exec.Cmd, <-chan struct{}) {
 		cmd := exec.Command(os.Args[0], "-test.run=^TestPiNativeHelper2Process$")
 		cmd.Env = append(os.Environ(), "WS_PI_NATIVE_HELPER2=sleep")
@@ -231,6 +259,10 @@ func TestPiNativeKillTreeSkipsExitedChild(t *testing.T) {
 }
 
 func TestPiNativeBridgeErrorMessageNotForwarded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	f.useHelper2("berr")
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Err"})
@@ -245,6 +277,10 @@ func TestPiNativeBridgeErrorMessageNotForwarded(t *testing.T) {
 }
 
 func TestPiNativeOversizedBridgeLineFailsFast(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "apikey", true)
 	f.useHelper2("bigline")
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Big"})
@@ -263,6 +299,10 @@ func TestPiNativeOversizedBridgeLineFailsFast(t *testing.T) {
 }
 
 func TestPiNativeFinishedAttemptReleasedAfterRetention(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	f := newNativeFixture(t, "links", true)
 	f.d.piNative.lastRetain = 150 * time.Millisecond
 	attempt := f.start(t, map[string]any{"provider": "openai", "method": "api_key", "label": "Ret"})

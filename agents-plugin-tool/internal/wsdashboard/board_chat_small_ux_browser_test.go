@@ -28,6 +28,10 @@ import (
 // WS_PLAYWRIGHT_MODULE to execute and optionally WS_UX_CAPTURES to write
 // light/dark before/after PNGs.
 func TestBoardChatSmallUXBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run isolated Chromium acceptance")
 	}

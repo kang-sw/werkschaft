@@ -21,6 +21,10 @@ import (
 // stay bounded: one session banner, folded runs, and a capped open-below
 // fetch. WS_AUDIT_BOUND_SHOTS names a directory for a screenshot.
 func TestAuditRowsBoundBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE for disposable Chromium acceptance")
 	}

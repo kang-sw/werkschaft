@@ -21,6 +21,10 @@ func trackerFn(t *testing.T, open string, oneLine bool) string {
 // rest, and a Shift-click with no anchor shown toggles. It also pins the
 // selection badge: pinned atop the list body, not a header chip.
 func TestTrackerSelectionModeIsMultiSelect(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	panel := trackerBlock(t, `var nsel = mselIds\(\)\.length`, `\n    TF = null;`)
 	if !strings.Contains(panel, `'<div class="mselbar" role="status"><span class="chip mselc">'`) || !strings.Contains(panel, `attr('act', 'msel-clear')`) {
 		t.Errorf("the selection badge is not the list's sticky bar with its clear button:\n%s", panel)
@@ -54,6 +58,10 @@ done();
 // the picked labels and a non-default priority (a topic sends no priority).
 // The kanban idea column's row stays title-only.
 func TestTrackerQuickAddRow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	row := trackerFn(t, `function newRowHtml\(\)`, false)
 	for _, want := range []string{`id="tknkind"' + attr('act', 'nkind')`, `SI.svg(n.kind === 'topic' ? 'topic' : 'todo')`, `tipAttr(kl)`} {
 		if !strings.Contains(row, want) {
@@ -160,6 +168,10 @@ func TestTrackerPriorityChipAndLabelPicker(t *testing.T) {
 // offers the store settings' label dialog. Escape on the step closes it,
 // focus back on the row.
 func TestTrackerPropertyCardLabelPicker(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if !strings.Contains(trackerFn(t, `function propertyCard\(it\)`, false), "'</dt><dd>' + labelsProp(it) + '</dd>'") {
 		t.Error("the property card's label row is not labelsProp")
 	}
@@ -238,6 +250,10 @@ done();
 // while that write is in flight (labelWrite) draws and applies its picks over
 // live labels with each pending write's own picks, until it lands or is refused.
 func TestTrackerLabelStepAppliesOnClose(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cm := trackerFn(t, `function closeMenu\(refocus, quiet\)`, false)
 	for _, want := range []string{"var lw = labelPending(m), rw = rangePending(m);", "if (lw) labelWrite(lw);"} {
 		if !strings.Contains(cm, want) {
@@ -340,6 +356,10 @@ done();
 // startEdit over the item's labels as they are at save, so a label another
 // viewer wrote meanwhile is kept, and an untouched label row writes none.
 func TestTrackerItemEditLabelPicks(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "item edit label picks", trackerCheckJS+`
 var VS = { items: { i1: { id: 'i1', title: 'T', body: '', project: '', labels: ['L1'] } }, labels: [{ id: 'L1' }, { id: 'L2' }, { id: 'L3' }] };
 var ui = { win: true, item: 'i1', edpv: {}, eatt: {} }, sent = [], AD = {};
@@ -371,6 +391,10 @@ done();
 // unchanged draft write nothing. An unheld topic prefills no holder. A save
 // closes only its own draft. There is no blur rule, as in the new row.
 func TestTrackerRowTitleEdit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if !strings.Contains(trackerFn(t, `function irow\(o\)`, false), "return editRowHtml(o);") {
 		t.Error("the list row does not give way to the edit row")
 	}
@@ -506,6 +530,10 @@ done();
 // TestTrackerEditRowRetainsFallbackCreator checks that keeping the fallback
 // creator beside a new assignee explicitly assigns both before fallback displacement.
 func TestTrackerEditRowRetainsFallbackCreator(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "row edit retains fallback creator", trackerCheckJS+`
 var VS = { viewer: { member: 'me', reach: {} }, priority: { default: 1, names: ['low', 'mid'] }, labels: [],
   items: { i1: { id: 'i1', kind: 'task', title: 'Task', status: 'todo', priority: 1, labels: [], author: 'me', assignments: ['fb'] } },
@@ -546,6 +574,10 @@ done();
 // chip offers no status and a save writes none; a live holding still offers
 // the viewer's own statuses.
 func TestTrackerEditRowWrappedStatus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "row edit wrapped status", trackerCheckJS+`
 var rec = null, VS = { viewer: { member: 'me', reach: {} }, priority: { default: 1, names: ['low', 'mid', 'high'] }, labels: [],
   items: { i1: { id: 'i1', kind: 'task', title: 'T', priority: 1, labels: [], author: 'me', assignments: [] } } };
@@ -575,6 +607,10 @@ done();
 // cannot change an item's kind (item.edit has no kind field), so it carries
 // neither the new row's toggle act nor its "click to make it a ..." tooltip.
 func TestTrackerEditRowClickOpensNothing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	click := trackerBlock(t, `document\.addEventListener\('click', function \(e\) \{`, `\n    document\.addEventListener\('submit'`)
 	if !strings.Contains(click, "var it = clickItem(t);\n      if (it) { e.preventDefault(); showItem(") {
 		t.Error("the click handler's item-window fallback does not go through clickItem")
@@ -621,6 +657,10 @@ done();
 // carries a marker; a tick where a place is (insOpts), an x where none is.
 // The guide line starts past the deepest slot when the badge is shallower.
 func TestTrackerInsertDepthMarkers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	show := trackerFn(t, `function insShow\(list, g, x\)`, false)
 	for _, want := range []string{
 		`'<div class="hins" aria-hidden="true"><span class="hdep"></span><span class="hl"></span>`,
@@ -664,6 +704,10 @@ done();
 // root place outlines nothing; a depth change moves the outline; hiding the
 // insert clears it, and so does a re-render.
 func TestTrackerInsertParentOutline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if show := trackerFn(t, `function insShow\(list, g, x\)`, false); !strings.Contains(show, "insPar(insParRow(g.a, o));") {
 		t.Errorf("insShow does not outline the place's parent:\n%s", show)
 	}
@@ -724,6 +768,10 @@ func trackerTakeJS(t *testing.T) string {
 // request; approving also needs that assignment not done or dropped
 // (check.go takeWrapped), while a denial stays open.
 func TestTrackerTakeRules(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "take rules", trackerCheckJS+trackerTakeJS(t)+`
 var VS = { viewer: { member: 'me', admin: false, isMember: true }, members: { ada: {}, me: {}, kim: {}, gone: { removed: true } }, assignments: {} };
 function rec(id, to, status, o) { var r = { id: id, to: to, status: status, state: 'live', fallback: false, ruleRequest: false }; Object.keys(o || {}).forEach(function (k) { r[k] = o[k]; }); VS.assignments[id] = r; return r; }
@@ -754,6 +802,10 @@ done();
 // is a handoff of a done or dropped assignment; actList still offers the
 // decline then.
 func TestTrackerAcceptRule(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if !strings.Contains(trackerFn(t, `function actList\(it\)`, false), "if (canAccept(it)) out.push(['accept', 'accept', wsT(\"js.tk.act.accept\"), { item: id }, 1]);\n      out.push(['note', 'decline'") {
 		t.Error("actList does not gate accept alone on canAccept")
 	}
@@ -784,6 +836,10 @@ done();
 // assignments of others on a shown item, none while the viewer holds a live
 // or pending record there, and not one the viewer already asked for.
 func TestTrackerOpenAndRequestRules(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "open and request rules", trackerCheckJS+trackerTakeJS(t)+`
 var VS = { viewer: { member: 'me', admin: false, isMember: true }, members: { ada: {}, me: {}, kim: {}, lee: {}, gone: { removed: true } }, assignments: {}, requests: {} };
 function rec(id, to, state, status, o) { var r = { id: id, to: to, state: state, status: status, fallback: false, ruleRequest: false }; Object.keys(o || {}).forEach(function (k) { r[k] = o[k]; }); VS.assignments[id] = r; return id; }
@@ -840,6 +896,10 @@ done();
 // the item rule alone. It also pins moveRoots: the members of a selection
 // with no ancestor in it, in tree order.
 func TestTrackerMoveRules(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	src := trackerFn(t, `function alias\(id\)`, true) + trackerFn(t, `function A\(id\)`, true) + trackerFn(t, `function mineLive\(it\)`, true) +
 		trackerFn(t, `function canMove\(it\)`, false) + trackerFn(t, `function moveWhy\(id, dest\)`, false) + trackerFn(t, `function moveRoots\(ids\)`, false)
 	runTrackerCases(t, "move rules", trackerCheckJS+src+`
@@ -887,6 +947,10 @@ done();
 // toggle redraws the list; the scroll a render's restore fires keeps the
 // item menu while its opener stays put.
 func TestTrackerRowPartsOpenTheirPickers(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	irow := trackerFn(t, `function irow\(o\)`, false)
 	for _, want := range []string{
 		"ed = canEdit(it) && it.kind !== 'topic'",
@@ -1059,6 +1123,10 @@ done();
 // below keeps the user's pick or the default class. The quick-add row's
 // picks go through the same asgEvents.
 func TestTrackerAssignCompletionBelowTheViewer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	draw := trackerFn(t, `function asgDraw\(\)`, false)
 	if !strings.Contains(draw, `b.hidden = b.getAttribute('data-c') === 'assignee' && asgBelow(S);`) {
 		t.Errorf("asgDraw does not hide the assignee radio for a pick below the viewer:\n%s", draw)

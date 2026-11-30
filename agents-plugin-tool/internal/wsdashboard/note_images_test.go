@@ -117,6 +117,10 @@ function noteRow(n) { var r = n.nextSibling; return r && r.classList.contains("n
 // image no restored text names a composer marker. The cases execute under
 // node when it is installed.
 func TestBoardNoteImages(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)
@@ -207,6 +211,10 @@ process.stdout.write(bad.join("\n"));
 // answer one board item, the restore keeps the newest send's answer (by
 // sentAt), a later message winning a tie, while the texts keep queue order.
 func TestRestoreHeldKeepsTheNewestSendsAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

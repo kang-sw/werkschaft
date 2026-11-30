@@ -42,6 +42,10 @@ func panelHeaderRowsState(t *testing.T) *State {
 // header layout in Chromium across wide (1280px) and narrow (360–420px) widths in
 // light and dark themes, including dashboard docked-pane styling.
 func TestPanelHeaderRowsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	view := BuildView(panelHeaderRowsState(t), ViewInput{Layout: LayoutFull, ReplyID: "panel-header-rows", Location: time.UTC})
 	view.Lang = "ko"
 	regions, err := RenderRegions(view)

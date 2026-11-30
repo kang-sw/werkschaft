@@ -6,6 +6,10 @@ import "testing"
 // deliveries outside that callback, reading current widths even if the
 // drawer closed or its regions changed before the frame runs.
 func TestDrawerRoomResizeFrame(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	observer := dashboardJSBlock(t, "\n    if (window.ResizeObserver) {\n      var drRoomFrame = 0;", "\n    // The board-first page scrolls")
 	runTrackerNode(t, "drawer room resize frame", `
 var bad = [], frames = [], deliveries, watched = [], calls = [], width = 178;
@@ -36,6 +40,10 @@ process.stdout.write(bad.join("\n"));
 // TestDrawersUseFixedMaximum pins the shared read-only maximum, standalone
 // viewport fallback, resize/display updates and active-handle CSS contract.
 func TestDrawersUseFixedMaximum(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerNode(t, "drawer fixed maximum", drawerFixedMaxNode)
 }
 
@@ -150,6 +158,10 @@ if (bad.length) process.exitCode = 1;
 // its opener. Tracker fold buttons never show on the store page, and closing
 // preserves the handle's signals.
 func TestDrawerFoldButtons(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	fold := dashboardJSBlock(t, "\n  function drFoldShow(mode) {", "\n  function drTitle() {")
 	apply := dashboardJSBlock(t, "\n  function drApply(anim) {", "\n  // The session drawer and a tracker")
 	setOpen := dashboardJSBlock(t, "\n  function drSetOpen(open, mode) {", "\n  if (drawer) {")

@@ -18,6 +18,10 @@ import (
 // the reader's top message held at the same viewport offset: no rocket to the
 // top, no runaway chain of pages, no snap to the bottom.
 func TestConvOlderScrollBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	// 400 entries of varying height (short lines, long paragraphs, code
 	// blocks), so every 50-entry page is several screens tall.
 	entries := make([]wslive.RingEntry, 0, 400)
@@ -47,6 +51,10 @@ func TestConvOlderScrollBrowser(t *testing.T) {
 // cuts a turn and the box's top row is that turn's summary, which the next
 // page supersedes (dedupTurn absorbs it into a hidden marker).
 func TestConvOlderScrollTurnsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	var entries []wslive.RingEntry
 	for turn := 0; turn < 8; turn++ {
 		entries = append(entries, wslive.RingEntry{Kind: wslive.RingUser, Text: fmt.Sprintf("Turn #%d question", turn)})
@@ -74,6 +82,10 @@ func TestConvOlderScrollTurnsBrowser(t *testing.T) {
 // t2..t4, with 42+ hidden rows after it. The older page brings t1, which
 // joins the run, so the header is rebuilt above and the old one removed.
 func TestConvOlderScrollWhiteboardOnlyBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	var entries []wslive.RingEntry
 	turn := func(n, replies int) {
 		entries = append(entries, wslive.RingEntry{Kind: wslive.RingTools, Tools: &wslive.ToolSummary{
@@ -120,6 +132,10 @@ type convOlderRun struct {
 
 func runConvOlderScroll(t *testing.T, entries []wslive.RingEntry, run convOlderRun) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

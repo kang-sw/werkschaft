@@ -30,6 +30,10 @@ func TestDocFrameHandsRailKey(t *testing.T) {
 // keeps them (tracker.js qShortcut), so an editor in the body hands them on
 // too. The cases execute under node when it is installed.
 func TestDocFrameHandsSearchKey(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	raw, err := assetFS.ReadFile("assets/doc-frame.js")
 	if err != nil {
 		t.Fatal(err)

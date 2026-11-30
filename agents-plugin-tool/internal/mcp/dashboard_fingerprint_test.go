@@ -196,6 +196,10 @@ func TestDashboardPageServesHistoryFromStore(t *testing.T) {
 // status. Neither render gives the topic a ticket-derived glow, and stored
 // links remain queryable.
 func TestDashboardTopicTicketMoveInvalidatesTheBoard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	f := newWhiteboardFixture(t)
 	src := dashboardPageSource(t, nil, f.s.sessions.boards)
 	reg := wsdashboard.Registration{ReplyID: f.replyID(), Project: f.root}

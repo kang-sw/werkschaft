@@ -298,6 +298,10 @@ func (b *broker) subscriptions() int {
 // one that answers stays connected past it, and a peer that closes ends its
 // stream too.
 func TestWebSocketStreamDropsASilentPeer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: repeated real-time stream settling")
+	}
+
 	const keepAlive = 300 * time.Millisecond
 	f := startPageFixture(t, func(o *DaemonOptions) { o.keepAlive = keepAlive })
 	live := openWS(t, f.base, "/s/livesession/events", f.base, true)

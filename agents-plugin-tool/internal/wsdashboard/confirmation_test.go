@@ -9,6 +9,10 @@ import (
 )
 
 func TestDashboardConfirmation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	nativeConfirm := regexp.MustCompile(`\bconfirm\s*\(`)
 	files, err := fs.Glob(dashboardFS, "assets/*.js")
 	if err != nil {

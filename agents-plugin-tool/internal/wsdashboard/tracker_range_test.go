@@ -82,6 +82,10 @@ function chipPicker(n) { ui.nrow.s1 = n; MN = { kind: 'new', ed: false, step: 'd
 // tried is spent) and dropped by one that cannot (resize, scroll, stale); a
 // gone item or edit right writes nothing; a late write keeps the picker open.
 func TestTrackerRangePickerAppliesOnClose(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "range picker close", rangeHarness(t)+`
 var r = picker('i1');
 check('the picker opens on the item\'s ends, one panel on the due\'s month', [r.s, r.d, r.lm, r.rm, r.err], ['', '2026-11-19', '2026-11', null, false]);
@@ -266,6 +270,10 @@ func TestTrackerRangeDrawFollowsDrag(t *testing.T) {
 // (tracker.js rangeDown), so Esc and Tab still reach menuKey; a press on a
 // control, or on another menu, takes focus as usual.
 func TestTrackerPickerPressKeepsFocus(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "picker press focus", trackerCheckJS+`
 var MN = null, draws = 0;
 function rangeDraw() { draws++; }
@@ -298,6 +306,10 @@ done();
 // recomputes the error and never inverts the pair; a press on a handle
 // still starts a drag.
 func TestTrackerRangePickerClick(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "range picker click", trackerCheckJS+`
 var MN = null, draws = 0;
 function rangeDraw() { draws++; }
@@ -410,6 +422,10 @@ done();
 // draft live, go back to what the picker opened on; the capsule shows for
 // the range and label pickers only.
 func TestTrackerLabelPickerDiscard(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "label picker discard", rangeHarness(t)+`
 MN = { kind: 'item', item: 'i1', step: 'labels', from: null, backEl: opener, back: '#opener', lset: null };
 MN.lset = labelFlip(MN.lset, labelBase(VS.items.i1), 'L2');
@@ -456,6 +472,10 @@ done();
 // collapse when they share one; a drag clamps at the other end; a drag past
 // a panel edge opens the neighbouring month or pages that end's panel only.
 func TestTrackerRangePickerGrid(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "range picker grid", trackerCheckJS+`
 var VS = { now: '2026-11-13T09:00:00Z' }, MN = null;
 function today() { return String(VS.now).slice(0, 10); }
@@ -530,6 +550,10 @@ done();
 // (tracker.js calendarBody): the header runs Sun..Sat and the first of a
 // month sits on its Sunday-first column, the same grid the range picker draws.
 func TestTrackerCalendarIsSundayFirst(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "calendar week start", trackerCheckJS+`
 var VS = { now: '2026-11-13T09:00:00Z', items: {} }, ui = { calMonth: { all: '2026-10' } };
 function wsT(k) { return k; }
@@ -551,6 +575,10 @@ done();
 // after the due (concurrent edits can fold one) is a one-day bar at the due;
 // no due, no bar.
 func TestTrackerGanttBarStart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "gantt start", trackerCheckJS+trackerFn(t, `function dayNum\(d\)`, true)+trackerFn(t, `function ganttSpan\(it\)`, false)+`
 function days(r) { return r && r.map(function (n) { return new Date(n * 86400000).toISOString().slice(0, 10); }); }
 var base = { kind: 'task', due: '2026-11-19', started: '2026-11-08T10:00:00Z', ts: '2026-11-01T10:00:00Z' };
@@ -573,6 +601,10 @@ done();
 // the picker for an editor; a task with both ends keeps the due's D-N form,
 // marked as a range, the start in its tooltip.
 func TestTrackerStartBadge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "start badge", trackerCheckJS+`
 var VS = { now: '2026-11-13T09:00:00Z' };
 function wsT(k, a, b) { return k + (a != null ? '(' + a + ')' : '') + (b != null ? '(' + b + ')' : ''); }
@@ -602,6 +634,10 @@ done();
 // create carries it beside due, and a save the store refuses (a start after
 // a due another viewer moved) toasts the refusal and keeps the draft.
 func TestTrackerRowEditStart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runTrackerCases(t, "row edit start", trackerCheckJS+`
 var sent = [], toasts = [], refuse = null, ui = {}, elv = { value: 'Old', focus: function () {}, select: function () {} };
 var VS = { viewer: { member: 'me' }, priority: { default: 1, names: ['low', 'mid', 'high'] }, labels: [],

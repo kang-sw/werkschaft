@@ -7,6 +7,10 @@ import (
 )
 
 func TestSelectionNoteStaysInsideItsGroup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNode(t, "selection grouped context", selectionCodecSource(t)+`
 var assert = require('assert');
 var ms = [{topic:"plan",id:"3",entry:"e7",text:"first <quote>\nsecond line"},{topic:"plan",entry:"e8",text:"other excerpt"}];
@@ -33,6 +37,10 @@ assert.deepStrictEqual(splitSelectionText(selectionPrefix([{mentions:ms,comment:
 // well-formed mentions a cancel or a draft returns. The cases execute under
 // node when it is installed.
 func TestBoardMentionFromSelection(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	data, err := dashboardTestAsset("assets/dashboard.js")
 	if err != nil {
 		t.Fatal(err)

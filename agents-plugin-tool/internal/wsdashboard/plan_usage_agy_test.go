@@ -22,6 +22,10 @@ import (
 // and returns a planUsageStore wired to resolve "agy" from that PATH only.
 func fakeAgyEnv(t *testing.T, scriptBody string) (*planUsageStore, string, string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script fake agy helper runs on unix")
 	}
@@ -131,6 +135,10 @@ func waitAgyActivityProbe(t *testing.T, d *Daemon, s *planUsageStore) {
 }
 
 func TestPlanUsageAgyActivityDoesNotWaitForStoreLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	base := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	s, countFile, _ := fakeAgyEnv(t, "cat <<'EOF'\n"+validAgyFixtureJSON(base.Add(3*time.Hour).Format(time.RFC3339), base.Add(4*24*time.Hour).Format(time.RFC3339))+"\nEOF")
 	d := &Daemon{planUsage: s}
@@ -167,6 +175,10 @@ func TestPlanUsageAgyActivityDoesNotWaitForStoreLock(t *testing.T) {
 }
 
 func TestPlanUsageAgyActivitySharesPopoverProbePath(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	base := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	payload := validAgyFixtureJSON(base.Add(3*time.Hour).Format(time.RFC3339), base.Add(4*24*time.Hour).Format(time.RFC3339))
 	var files [2][2][]byte
@@ -208,6 +220,10 @@ func TestPlanUsageAgyActivitySharesPopoverProbePath(t *testing.T) {
 }
 
 func TestPlanUsageAgyActivityRespectsDebounceAndHolds(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, tc := range []struct {
 		name, body string
 		advance    time.Duration
@@ -304,6 +320,10 @@ func TestPlanUsageAgyBlockingGoHelper(t *testing.T) {
 }
 
 func TestPlanUsageAgyDaemonShutdownCancelsGoHelper(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	dir := filepath.Join(root, "state")
@@ -375,6 +395,10 @@ func TestPlanUsageAgyDaemonShutdownCancelsGoHelper(t *testing.T) {
 }
 
 func TestPlanUsageAgyParseClampMalformedAndDisabled(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	base := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	reset5h := base.Add(3 * time.Hour).Format(time.RFC3339)
 	resetWeekly := base.Add(4 * 24 * time.Hour).Format(time.RFC3339)
@@ -479,6 +503,10 @@ func TestPlanUsageAgyParseClampMalformedAndDisabled(t *testing.T) {
 }
 
 func TestPlanUsageAgyEmptyStoreDoesNotBlockForcedRefresh(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	base := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	reset5h := base.Add(3 * time.Hour).Format(time.RFC3339)
 	resetWeekly := base.Add(4 * 24 * time.Hour).Format(time.RFC3339)
@@ -529,6 +557,10 @@ func TestPlanUsageAgyEmptyStoreDoesNotBlockForcedRefresh(t *testing.T) {
 }
 
 func TestPlanUsageAgyBilledTurnLatch(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, tc := range []struct {
 		name string
 		body string
@@ -567,6 +599,10 @@ func TestPlanUsageAgyBilledTurnLatch(t *testing.T) {
 }
 
 func TestPlanUsageAgyAuthHoldPersistsAcrossForcedRefreshes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	s, countFile, _ := fakeAgyEnv(t, "printf 'Authentication required. Please visit the URL https://example.invalid/auth\\n' >&2; exit 1")
@@ -599,6 +635,10 @@ func TestPlanUsageAgyAuthHoldPersistsAcrossForcedRefreshes(t *testing.T) {
 }
 
 func TestPlanUsageAgyDebounceCoversFailedProbes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	var clockMu sync.Mutex
 	s, countFile, _ := fakeAgyEnv(t, "echo 'not json'; exit 1")
@@ -630,6 +670,10 @@ func TestPlanUsageAgyDebounceCoversFailedProbes(t *testing.T) {
 }
 
 func TestPlanUsageAgyTimeoutAndOversizeKeepPreviousValue(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	for _, mode := range []string{"timeout", "oversize"} {
 		t.Run(mode, func(t *testing.T) {
 			now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
@@ -803,6 +847,10 @@ func TestPlanUsageAgyResetTimeAndStatusValidation(t *testing.T) {
 }
 
 func TestPlanUsageAgyOverflowLatchesAndAuthHold(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	t.Run("billed_stdout_with_stderr_overflow", func(t *testing.T) {
 		var clockMu sync.Mutex
 		now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)

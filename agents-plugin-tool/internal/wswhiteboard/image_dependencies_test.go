@@ -22,6 +22,10 @@ func TestFileImagePathsIncludesDeferredAndHistoricalContent(t *testing.T) {
 }
 
 func TestHistoryImageStampRefreshesRetainedFramesUnderNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runLazyHistoryScript(t, `(async function(){
   function imageTopic(version,inGap){var frame='<div class="doc-frame" data-doc-key="entry:e1" data-relay="/s/r/image?path=a.png&amp;v='+version+'" data-srcdoc="image-version-'+version+'"></div><img src="/s/r/image?path=b.png&amp;v='+version+'">';return '<section class="topic closed" data-topic="t">'+(inGap?'<template data-history-gap>'+frame+'</template>':frame)+'</section>';}
   root=templates(parse(imageTopic('one')+'<template data-history-images="one"></template>'));

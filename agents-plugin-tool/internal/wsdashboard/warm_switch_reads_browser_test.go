@@ -15,6 +15,10 @@ import (
 // hidden framed page held apply on its show with one scroll read phase, not
 // one per region.
 func TestWarmSwitchReadsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runPageBrowser(t, "testdata/warm-switch-reads.browser.cjs", nil)
 }
 
@@ -24,6 +28,10 @@ func TestWarmSwitchReadsBrowser(t *testing.T) {
 // sessions in its one frame. livepeer is a second live session of
 // livesession's kind; boardsession, of another kind, loads in the same frame.
 func TestSessionSwapBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runPageBrowser(t, "testdata/session-swap.browser.cjs", func(f *pageFixture) {
 		addLivePeer(t, f)
 		// Each session has a real panel so the browser pins the served article.
@@ -53,6 +61,10 @@ func TestSessionSwapBrowser(t *testing.T) {
 // phase (dashboard-layout-phase.js), not one per write, and the count stays
 // within the script's bound.
 func TestSwapForcedLayoutsBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runPageBrowser(t, "testdata/swap-layouts.browser.cjs", func(f *pageFixture) { addLivePeer(t, f) })
 }
 
@@ -70,6 +82,10 @@ func addLivePeer(t *testing.T, f *pageFixture) {
 // runPageBrowser runs a Chromium script against a page fixture.
 func runPageBrowser(t *testing.T, script string, setup func(*pageFixture)) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

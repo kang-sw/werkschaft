@@ -160,6 +160,9 @@ type werkDaemonFixture struct {
 
 func newWerkDaemonFixture(t *testing.T) *werkDaemonFixture {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("coordinates a real Git fixture and hosted daemon replacement")
+	}
 	f := &werkDaemonFixture{t: t, state: t.TempDir(), home: t.TempDir(),
 		reports: make(chan wsagent.TurnReport, 8), log: replacementTestLog{t},
 		credential: fixtureWerkCredential{}, configured: func(string) (bool, error) { return true, nil }}

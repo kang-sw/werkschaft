@@ -18,6 +18,10 @@ import (
 // tonal gap band, left gutter, and right-aligned borderless load action in
 // both themes. Needs WS_PLAYWRIGHT_MODULE.
 func TestHistoryAutoFoldBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

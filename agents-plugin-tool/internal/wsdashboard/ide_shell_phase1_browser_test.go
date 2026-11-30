@@ -19,6 +19,10 @@ import (
 // active tonal+left-bar rail row, and scrolled index/worktree well clip.
 // Set WS_IDE_SHELL_SHOTS (absolute dir) to retain visual captures.
 func TestIdeShellPhase1Browser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to use cached Chromium")
 	}

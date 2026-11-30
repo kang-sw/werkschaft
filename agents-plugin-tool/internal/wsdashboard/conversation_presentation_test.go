@@ -82,6 +82,10 @@ func TestConversationBoardReferenceTokenizer(t *testing.T) {
 }
 
 func TestConversationBadgeNavigationNode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")

@@ -24,6 +24,10 @@ func TestAgySlotsAddRejectsUnmanagedFolder(t *testing.T) {
 }
 
 func TestAgyAuthSnapshotFollowsActiveSlot(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, _, _ := fakeAgyEnv(t, "exit 0")
 	t.Cleanup(func() { s.close(context.Background()) })
 	if got := s.agyAuthState().SlotID; got != "default" {
@@ -44,6 +48,10 @@ func TestAgyAuthSnapshotFollowsActiveSlot(t *testing.T) {
 }
 
 func TestAgyHarnessAuthStartBlockedWhileNamedSlotActive(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, countFile, _ := fakeAgyEnv(t, "exit 0")
 	t.Cleanup(func() { s.close(context.Background()) })
 	wireAgySlots(t, s, "work")
@@ -70,6 +78,10 @@ func TestAgyHarnessAuthStartBlockedWhileNamedSlotActive(t *testing.T) {
 }
 
 func TestPlanUsageAgyStaleProbeDroppedWhenGenerationAdvances(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	s, countFile, _ := fakeAgyEnv(t, "sleep 1\ncat <<'EOF'\n"+validAgyFixtureJSON("2026-11-19T17:00:00Z", "2026-11-26T12:00:00Z")+"\nEOF")
 	t.Cleanup(func() { s.close(context.Background()) })
 	wireAgySlots(t, s, "a", "b")

@@ -18,6 +18,10 @@ import (
 // Optional WS_COMPANION_PHASE3_QA_SHOTS (absolute dir) writes the Phase 3
 // Dark/Light x VRM 0.x/1.0 bleed/roam contact sheets.
 func TestCompanionVrmPhase3MotionBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	shots := os.Getenv("WS_COMPANION_PHASE3_QA_SHOTS")
 	if shots != "" && !filepath.IsAbs(shots) {
 		t.Fatal("WS_COMPANION_PHASE3_QA_SHOTS must be absolute")

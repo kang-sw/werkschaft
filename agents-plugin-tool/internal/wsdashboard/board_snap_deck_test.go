@@ -8,6 +8,10 @@ import (
 
 func runNodeTestSuite(t *testing.T, script string) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skipf("node not installed; run node --test %s locally", script)
@@ -20,29 +24,57 @@ func runNodeTestSuite(t *testing.T, script string) {
 }
 
 func TestBoardAnchorContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-anchor.test.cjs")
 }
 
 func TestBoardScrollStabilityContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-scroll-stability.test.cjs")
 }
 
 func TestBoardDialAndPreviewContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-dial-and-preview.test.cjs")
 }
 
 func TestBoardFreeCanvasContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-free-canvas.test.cjs")
 }
 
 func TestBoardVirtualizeContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-virtualize.test.cjs")
 }
 
 func TestTitleClickScrollTopContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/title-click-scroll-top.test.cjs")
 }
 
 func TestBoardCvSkipsAsksContracts(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	runNodeTestSuite(t, "testdata/board-cv-asks.test.cjs")
 }

@@ -84,6 +84,10 @@ func seedWorktreeInbox(t *testing.T, env []string, root, name, ownerKey, content
 
 func runMailboxCodexStopHook(t *testing.T, bin string, env []string, stdin string, args ...string) (string, int) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	return runMailboxCodexStopHookInDir(t, bin, env, "", stdin, args...)
 }
 
@@ -94,6 +98,10 @@ func runMailboxCodexStopHook(t *testing.T, bin string, env []string, stdin strin
 // resolves against.
 func runMailboxCodexStopHookInDir(t *testing.T, bin string, env []string, dir string, stdin string, args ...string) (string, int) {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	cmd := exec.Command(bin, append([]string{"mailbox", "codex-stop-hook"}, args...)...)
 	cmd.Env = env
 	cmd.Dir = dir
@@ -117,6 +125,10 @@ func withMailboxEnv(env []string, slug string) []string {
 }
 
 func TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -138,6 +150,10 @@ func TestMailboxCodexStopHookBlocksWhenNamedInboxHasUnreadMail(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookSlugFlagOverridesEnv(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -152,6 +168,10 @@ func TestMailboxCodexStopHookSlugFlagOverridesEnv(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookSilentWhenQueueEmpty(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -162,6 +182,10 @@ func TestMailboxCodexStopHookSilentWhenQueueEmpty(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookGuardsAgainstStopHookActiveLoop(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -180,6 +204,10 @@ func TestMailboxCodexStopHookGuardsAgainstStopHookActiveLoop(t *testing.T) {
 // then go silent, confirming the CLI wiring (not just the package function)
 // carries the round-1 "unbounded re-block" fix end to end.
 func TestMailboxCodexStopHookBoundsRepeatedFiringAtSameCount(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -197,6 +225,10 @@ func TestMailboxCodexStopHookBoundsRepeatedFiringAtSameCount(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookNoOpWithoutMailboxIdentity(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -207,6 +239,10 @@ func TestMailboxCodexStopHookNoOpWithoutMailboxIdentity(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookFailsOpenOnMalformedPayload(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -221,6 +257,10 @@ func TestMailboxCodexStopHookFailsOpenOnMalformedPayload(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookFailsOpenOnUnresolvableSlug(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -234,6 +274,10 @@ func TestMailboxCodexStopHookFailsOpenOnUnresolvableSlug(t *testing.T) {
 }
 
 func TestMailboxCodexStopHookAcceptsEmptyStdin(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")
@@ -266,6 +310,10 @@ func TestMailboxCodexStopHookAcceptsEmptyStdin(t *testing.T) {
 // decision:block response is possible only if the CLI actually resolved
 // --root's default against payload.Cwd, not the subprocess's own OS cwd.
 func TestMailboxCodexStopHookUsesPayloadCwdForWorktreeSlug(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 
@@ -297,6 +345,10 @@ func TestMailboxCodexStopHookUsesPayloadCwdForWorktreeSlug(t *testing.T) {
 // entirely (e.g. a typo dropping it from the flag set) would have gone
 // unnoticed by every other test here, which all leave it at its default.
 func TestMailboxCodexStopHookHonorsExplicitReason(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	bin := buildWsMCPMailboxTestBin(t)
 	env := mailboxTestEnv(t)
 	seedNamedInbox(t, env, "lead", "owner-key", "run ticket X")

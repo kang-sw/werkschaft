@@ -13,6 +13,10 @@ import (
 )
 
 func TestComposerExecJobsRetryBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}
@@ -32,6 +36,10 @@ func TestComposerExecJobsRetryBrowser(t *testing.T) {
 // fail-closed behavior, the attachment refusal that keeps the draft, and the
 // card's absence from the shared transcript and from a LAN view.
 func TestComposerExecBrowser(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess, browser, build, or coordination wait")
+	}
+
 	if os.Getenv("WS_PLAYWRIGHT_MODULE") == "" {
 		t.Skip("set WS_PLAYWRIGHT_MODULE to run Chromium acceptance")
 	}

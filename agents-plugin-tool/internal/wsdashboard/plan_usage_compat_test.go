@@ -363,6 +363,10 @@ func TestPlanUsageHistoryMixedVersionNonDestruction(t *testing.T) {
 }
 
 func TestPlanUsageAgyT0CompatibilityLeavesExistingFilesUnchanged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("heavy fixture: subprocess or external harness")
+	}
+
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	reset5h := now.Add(3 * time.Hour).Format(time.RFC3339)
 	resetWeekly := now.Add(4 * 24 * time.Hour).Format(time.RFC3339)

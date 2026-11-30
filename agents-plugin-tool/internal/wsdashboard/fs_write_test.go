@@ -162,13 +162,19 @@ func TestFSWriteHelpers(t *testing.T) {
 	if err := renameNoReplace(filepath.Join(dir, "from.txt"), filepath.Join(dir, "to.txt")); err != nil {
 		t.Errorf("renameNoReplace to a free name = %v", err)
 	}
-	for i := 3; i < fsWriteNameTries+2; i++ {
-		os.WriteFile(filepath.Join(dir, suffixedName("full.txt", i-2, false)), nil, 0o644)
-	}
-	os.WriteFile(filepath.Join(dir, "full.txt"), nil, 0o644)
-	if _, _, err := createUnique(dir, "full.txt", 0o644); !errors.Is(err, errWriteNoName) {
-		t.Errorf("createUnique with every name taken = %v, want errWriteNoName", err)
-	}
+	t.Run("exhausted names", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("creates a thousand occupied paths")
+		}
+
+		for i := 3; i < fsWriteNameTries+2; i++ {
+			os.WriteFile(filepath.Join(dir, suffixedName("full.txt", i-2, false)), nil, 0o644)
+		}
+		os.WriteFile(filepath.Join(dir, "full.txt"), nil, 0o644)
+		if _, _, err := createUnique(dir, "full.txt", 0o644); !errors.Is(err, errWriteNoName) {
+			t.Errorf("createUnique with every name taken = %v, want errWriteNoName", err)
+		}
+	})
 }
 
 // TestFSCopyRoute pins fs/copy: a file and a folder tree copied into a folder
