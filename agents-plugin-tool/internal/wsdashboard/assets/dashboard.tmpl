@@ -70,15 +70,10 @@ window.wbMermaidFile = {{.Assets.MermaidFile}};</script>
 </body></html>
 {{end}}
 
-{{/* The iframe shell (shellPageData, shell.js): the session rail and the
-top header, which stay across navigations, over the frames the dashboard's
-pages load in (#frames, the first one the page asked for). Each frame's page
-lays itself out as it stands alone, under placeholders for the rail and the
-header's shell-owned items (railph, data-frame), and hands its head to the
-shell. The rail takes its stored marks before it ever shows: rail.js loads
-in the head, and the inline script right after the rail applies the marks
-(rail.js marks) and lifts data-premark, which keeps the rail's rows unseen
-until then. */}}
+{{/* The shell owns rail and header across frame navigation. Frames lay out
+against placeholders (railph, data-frame) and hand their head to the shell.
+Before first paint the inline rail.js marks pass restores state and removes
+data-premark to reveal the rows. */}}
 {{define "shell"}}<!DOCTYPE html>
 <html data-mode="shell" data-shell="1" data-rid="{{.RID}}" data-assets="{{.Assets.ID}}" data-lang="{{lang}}" data-langpref="{{.LangPref}}"{{with .Theme}} data-theme="{{.}}"{{end}}{{if .SysOpen}} data-sysopen="1" data-can-control="1"{{end}}>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><script>{{.Assets.CaptureScript}}</script>{{firstPaint}}{{pwa .Theme}}
@@ -125,7 +120,8 @@ until then. */}}
 <script>{{.Assets.MemoScript}}</script>
 <script>{{.Assets.UsageScript}}</script>
 <script>window.wsCompanionConfig = {{.Companion}};
-window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";</script>
+window.wsCompanionVrmRuntime = "/s/{{.Assets.CompanionVrmFile}}";{{if .Assets.StageWindowFile}}
+window.wsCompanionStageWindow = "/s/{{.Assets.StageWindowFile}}";{{end}}</script>
 <script>{{.Assets.CompanionScript}}</script>
 <script>{{.Assets.ShellScript}}</script>{{if .SysOpen}}
 <script>{{.Assets.CardsScript}}</script>

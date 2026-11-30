@@ -442,7 +442,7 @@
       const roll = Number.isFinite(wo?.roll) ? wo.roll : 0;
       const { pos: vrmBasePos, rot: vrmBaseRot } = S.avatar.getBaseTransform();
       const rotSign = Math.cos(vrmBaseRot.y) >= 0 ? 1 : -1;
-      S.vrm.scene.position?.set?.(vrmBasePos.x + dx, vrmBasePos.y + dy, vrmBasePos.z + dz);
+      S.vrm.scene.position?.set?.(vrmBasePos.x + dx, vrmBasePos.y + dy + (S.scrollBounceY || 0), vrmBasePos.z + dz);
       S.vrm.scene.rotation?.set?.(vrmBaseRot.x + pitch * rotSign, vrmBaseRot.y + yaw, vrmBaseRot.z + roll * rotSign);
     }
 
@@ -765,10 +765,7 @@
       return hasCachedCharBounds ? { ...cachedCharBounds } : null;
     }
 
-    // Per-frame O(1) crown anchor: the load-time head-local crown point
-    // (S.headCrown) through the head bone's current world matrix, projected
-    // into the active rect with updateCharacterBounds' math. No vector
-    // allocations; null without a rig/head/camera or behind the camera.
+    // Project the cached head-local crown into the active rect without allocating vectors.
     function getHeadAnchor() {
       const crown = S.headCrown;
       if (S.disposed || !S.vrm || !S.camera || !crown?.node || !crown.local || !crown.scratch) return null;

@@ -253,13 +253,66 @@
     };
 
     function isVrm() { return S.rig?.renderer === "vrm"; }
-    function markVrmActivity() {
+    const stageWindow = rail && C.stageWindow?.(rail,
+      () => isVrm() && S.model ? S.currentConfig.stageScene : "off",
+      () => S.vrmIdleMode,
+      () => { markVrmActivity(true); schedule(); });
+    function markVrmActivity(fromWindowScroll = false) {
       S.lastVrmActivityAt = performance.now();
       if (S.vrmIdleMode) {
         S.vrmIdleMode = false;
         if (S.idleTimer) { clearTimeout(S.idleTimer); S.idleTimer = 0; }
+        if (!fromWindowScroll) stageWindow?.wake();
       }
     }
+
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+    let scrollList = null, scrollTop = 0, scrollAt = 0, motionAt = 0;
+    let railVelocity = 0, railAcceleration = 0;
+
+    function resetScrollMotion() {
+      scrollAt = motionAt = railVelocity = railAcceleration = 0;
+    }
+
+    function settleScrollMotion(now) {
+      if (!scrollAt) return;
+      const elapsed = Math.max(0, now - Math.max(motionAt, scrollAt + 48));
+      if (!elapsed) return;
+      railVelocity *= Math.exp(-elapsed / 95);
+      railAcceleration *= Math.exp(-elapsed / 130);
+      motionAt = now;
+      if (Math.abs(railVelocity) < 0.002 && Math.abs(railAcceleration) < 0.002) resetScrollMotion();
+    }
+
+    function onRailScroll() {
+      const top = scrollList.scrollTop;
+      const delta = top - scrollTop;
+      scrollTop = top;
+      if (!delta || !S.vrmRailVisible || doc.hidden || reducedMotion?.matches) return;
+      const now = performance.now();
+      settleScrollMotion(now);
+      const elapsed = scrollAt ? clamp(now - scrollAt, 8, 70) : 16;
+      // Normalize against 2,000 px/s and 12,000 px/s² before smoothing.
+      const sample = clamp(delta / elapsed / 2, -1, 1);
+      const accel = clamp((sample - railVelocity) / (0.006 * elapsed), -1, 1);
+      railVelocity += (sample - railVelocity) * (1 - Math.exp(-elapsed / 45));
+      railAcceleration += (accel - railAcceleration) * (1 - Math.exp(-elapsed / 60));
+      scrollAt = motionAt = now;
+      markVrmActivity();
+      schedule();
+    }
+
+    function bindScrollMotion(next) {
+      if (scrollList === next) return;
+      scrollList?.removeEventListener("scroll", onRailScroll);
+      scrollList = next;
+      scrollTop = next?.scrollTop ?? 0;
+      resetScrollMotion();
+      next?.addEventListener("scroll", onRailScroll, { passive: true });
+    }
+
+    reducedMotion?.addEventListener?.("change", resetScrollMotion, options);
+    doc.addEventListener("visibilitychange", resetScrollMotion, options);
 
     // The focus report carries the session this stage shows and the pack it
     // renders; when no VRM pack is active, empty pack is reported.
@@ -294,6 +347,8 @@
       if (S.rig && typeof S.rig.dispose === "function") S.rig.dispose();
       S.rig = null;
       S.model = null;
+      bindScrollMotion(null);
+      stageWindow?.sync();
       S.view = null;
       S.beat = null;
       S.viewBeat = null;
@@ -397,6 +452,8 @@
       if (prevRig && prevRig !== next && typeof prevRig.dispose === "function") prevRig.dispose();
       S.model = pack;
       S.rig = next;
+      resetScrollMotion();
+      bindScrollMotion(rail?.querySelector("#rlist") || null);
       signals.replayPhoneToRig();
       S.runner = C.scenarioRunner(pack.manifest.scenarios);
       S.timing = C.timing(pack.manifest);
@@ -465,6 +522,7 @@
 
     function apply(next) {
       S.currentConfig = next;
+      stageWindow?.sync();
       requestPack();
     }
 
@@ -554,7 +612,11 @@
         S.lastVrmGazeY = S.gaze.y;
         markVrmActivity();
       }
+      if (S.vrmIdleMode || reducedMotion?.matches) resetScrollMotion();
+      else settleScrollMotion(performance.now());
       const vrmExtra = {
+        railVelocity,
+        railAcceleration,
         progress,
         age,
         beat: next,
@@ -615,6 +677,12 @@
     requestPack();
     const api = {
       apply,
+      railSwapped() {
+        if (isVrm()) bindScrollMotion(rail?.querySelector("#rlist") || null);
+        stageWindow?.sync();
+      },
+      railRowsChanged() { stageWindow?.refresh(); },
+      railScrollRestored(list) { if (scrollList === list) scrollTop = list.scrollTop; },
       reset: signals.reset,
       context: signals.context,
       receiveSignal: signals.receiveSignal,
@@ -689,6 +757,8 @@
         if (mountedRailObserver === signals.observeRail) mountedRailObserver = null;
         if (mountedStage === api) mountedStage = null;
         stopAway?.();
+        bindScrollMotion(null);
+        stageWindow?.dispose();
         for (const tid of S.knockTimers) clearTimeout(tid);
         S.knockTimers.clear();
         window.WsCompanionMessenger?.dispose?.();
@@ -731,6 +801,9 @@
     triggerVrmBreakout(mode, spec) { return mountedStage ? mountedStage.triggerBreakout(mode, spec) : (vrmTriggerBreakout?.(mode, spec) ?? "docked"); },
     abortVrmBreakout(reason) { return mountedStage ? mountedStage.abortBreakout(reason) : (vrmAbortBreakout?.(reason) ?? false); },
     wakeStage() { mountedStage?.wake?.(); },
+    railSwapped() { mountedStage?.railSwapped(); },
+    railRowsChanged() { mountedStage?.railRowsChanged(); },
+    railScrollRestored(list) { mountedStage?.railScrollRestored(list); },
     phoneWake() { mountedStage?.phoneWake?.(); },
     phoneState(snap) { mountedStage?.phoneState?.(snap); },
     toggleMessenger() { return window.WsCompanionMessenger?.toggle?.() ?? false; },

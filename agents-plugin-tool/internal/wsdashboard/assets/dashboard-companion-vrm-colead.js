@@ -53,10 +53,7 @@
     const knockTimestamps = [];
     let knockKind = "", knockElapsed = 0, knockDuration = 0, knockCount = 0, knockX, knockY;
     let phoneMode = "desk", phoneFaceDown = false, phoneAnimElapsed = 0, phoneUnreadAgent = 0, phoneLastSnapState = "laptop_ambient";
-    // Server-confirmed hold: null until the first snapshot, then whether the
-    // latest snapshot said the phone is held. A pickup/typing pose the server
-    // does not confirm within PHONE_UNCONFIRMED_GRACE is put back down, so a
-    // lost putdown command can never strand the phone in hand.
+    // Release unconfirmed holds after the grace period so a lost putdown cannot strand the phone.
     let phoneSnapHeld = null, phoneUnconfirmedElapsed = 0;
     const PHONE_UNCONFIRMED_GRACE = 4;
     let phoneHoldWeight = 0, phoneTypingWeight = 0, phoneMerongWeight = 0, knockJoltWeight = 0, annoyedTapWeight = 0, actionFxKind = "", actionFxAlpha = 0;
@@ -1198,7 +1195,8 @@
       layoutProp, step, syncPhoneToHand, applyArmIK, setLaptopAccent, setLaptopSeed, syncInitialSession, onSessionSwitch,
       setCoLeadBeat, setWorkingDirOverride, setHover, setBreakoutState, triggerBreakout, abortBreakout, setMood,
       triggerKnock, triggerGesture, setPhoneState, setSentinelDurations,
-      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld, getPhoneScreenWorld: props.getPhoneScreenWorld,
+      setCalibration: props.setCalibration, getPropAnchorWorld: props.getPropAnchorWorld,
+      getPhoneScreenWorld: props.getPhoneScreenWorld, offsetHeldPhone: props.offsetHeldPhone,
       readKeyboardWorld: props.readKeyboardWorld,
       getLaptopObject: props.getLaptopObject, projectLaptopBounds: props.projectLaptopBounds,
       getPropObjects: props.getPropObjects, getCoLeadState, debugState: getCoLeadState, dispose: props.dispose
